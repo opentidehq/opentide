@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
-import hashlib
 import importlib.util
 import json
 import os
@@ -222,7 +221,7 @@ class Selection:
     crates: list[str] = field(default_factory=list)
     targets: list[str] = field(default_factory=list)
     waiting: list[str] = field(default_factory=list)
-    instrument: str = ""
+    reached: str = ""  # the changed crates the selected targets reach (the summary names them)
     lines: dict[str, int] = field(default_factory=dict)
 
     @property
@@ -236,7 +235,7 @@ class Selection:
             "changed_crates": self.crates,
             "targets": self.targets,
             "waiting_for_the_nightly": self.waiting,
-            "instrument": self.instrument,
+            "reached_crates": self.reached,
             "lines_reached": self.lines,
             "budget": {
                 "cores": CORES,
@@ -337,7 +336,7 @@ def select(
         for name in out.targets:
             r = reaches[name]
             touched |= set(lines) if r is None else set(lines) & r
-        out.instrument = ",".join(sorted(touched))
+        out.reached = ",".join(sorted(touched))
     return out
 
 
@@ -354,6 +353,11 @@ def shards_for(selection: Selection) -> list[dict[str, Any]]:
         shards.append(
             {
                 "name": str(index + 1),
+                # `nightly_fuzz.py shard` keeps each target's figures under its class (a KeyError
+                # without one: every shard of the PR tier died after its first target, #2978).
+                "class": "pr",
+                "class_minutes": selection.minutes,
+                "floors": {},
                 "targets": mine,
                 "cores": CORES,
                 "minutes": selection.minutes,
@@ -365,13 +369,6 @@ def shards_for(selection: Selection) -> list[dict[str, Any]]:
     return shards
 
 
-def instrument_key(instrument: str) -> str:
-    """The cache key of an instrument list: a hash (a key may not hold a comma); `all` for none."""
-    if not instrument:
-        return "all"
-    return hashlib.sha256(instrument.encode()).hexdigest()[:12]
-
-
 def summary(selection: Selection) -> str:
     if selection.mode == "none":
         return "### PR fuzzing\n\nThe change touches no fuzzed code: nothing to run.\n"
@@ -379,7 +376,8 @@ def summary(selection: Selection) -> str:
         "### PR fuzzing\n\n",
         f"Mode: **{selection.mode}**: {len(selection.targets)} target(s), "
         f"{CORES} cores x {selection.minutes:g} min each on up to {SHARDS} runners.\n\n",
-        f"Instrumented crates: `{selection.instrument or 'every crate'}`.\n\n",
+        f"Changed crates the targets reach: `{selection.reached or 'none'}`; the engine is built "
+        "with every crate instrumented, as the nightly's is, so the compiler cache serves it.\n\n",
     ]
     lines += [f"- `{t}`\n" for t in selection.targets]
     if selection.waiting:
@@ -437,8 +435,6 @@ def select_command(args: argparse.Namespace) -> int:
         {
             "any": "true" if shards else "false",
             "shards": json.dumps(matrix, separators=(",", ":")),
-            "instrument": selection.instrument,
-            "instrument-key": instrument_key(selection.instrument),
             "corpus-run": nightly_corpus_run(),
             "engine-run": nightly_corpus_run(ENGINE_ARTIFACT),
         }

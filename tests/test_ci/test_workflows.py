@@ -751,9 +751,11 @@ def test_the_pr_fuzzing_has_no_secret_and_no_write_and_stays_outside_the_gate() 
     ]
     assert jobs["fuzz-pr"]["needs"] == "fuzz-pr-select"
     assert "pull_request_target" not in text
-    # The build instruments the changed crates, from the selection.
-    env = jobs["fuzz-pr"]["env"]
-    assert env["OPENTIDE_FUZZ_INSTRUMENT"] == "${{ needs.fuzz-pr-select.outputs.instrument }}"
+    # The build instruments every crate, as the nightly's and `fuzz-smoke`'s do (#2978): a narrowed
+    # list changes the compiler flags of every crate that leaves it, and the cache misses them all.
+    assert "OPENTIDE_FUZZ_INSTRUMENT" not in jobs["fuzz-pr"]["env"]
+    outputs = jobs["fuzz-pr-select"]["outputs"]
+    assert not {"instrument", "instrument-key"} & set(outputs)
     # A crash that is new fails the job, after the shard ran.
     runs = [str(s.get("run", "")) for s in jobs["fuzz-pr"]["steps"]]
     assert any("pr_fuzz.py classify" in run for run in runs)

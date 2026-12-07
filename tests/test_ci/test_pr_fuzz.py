@@ -105,7 +105,7 @@ def test_a_changed_crate_selects_the_targets_that_name_it_first(config: dict[str
     # `kql` names the crate; `cli` reaches it by following everything (`deep`); `core` and
     # `jsonc` do not reach it: `jsonc`'s command line is a dispatcher, not followed.
     assert out.targets == ["kql", "cli"]
-    assert out.instrument == "opentide-kql"
+    assert out.reached == "opentide-kql"
     assert out.waiting == []
 
 
@@ -115,7 +115,7 @@ def test_a_lower_crate_reaches_what_depends_on_it_but_not_below_a_dispatcher(
     out = pick(config, "crates/opentide-core/src/lib.rs")
     assert out.targets[0] == "core"
     assert set(out.targets) == {"core", "jsonc", "kql", "spl", "cli"}
-    assert out.instrument == "opentide-core"
+    assert out.reached == "opentide-core"
 
 
 def test_a_dispatcher_change_selects_the_targets_that_name_it(config: dict[str, Any]) -> None:
@@ -136,7 +136,7 @@ def test_the_most_changed_lines_come_first_and_the_rest_wait_for_the_nightly() -
 def test_lines_changed_in_several_crates_add_up_per_target(config: dict[str, Any]) -> None:
     out = pick(config, "crates/opentide-kql/src/a.rs:3", "crates/opentide-spl/src/a.rs:50")
     assert out.targets[:2] == ["spl", "kql"] or out.targets[:2] == ["kql", "spl"]
-    assert out.instrument == "opentide-kql,opentide-spl"
+    assert out.reached == "opentide-kql,opentide-spl"
 
 
 @pytest.mark.parametrize(
@@ -159,7 +159,7 @@ def test_a_change_that_touches_no_fuzzable_code_runs_nothing(
     config: dict[str, Any], paths: list[str]
 ) -> None:
     out = pick(config, *paths)
-    assert (out.mode, out.targets, out.instrument) == ("none", [], "")
+    assert (out.mode, out.targets, out.reached) == ("none", [], "")
     assert pf.shards_for(out) == []
     assert "nothing to run" in pf.summary(out)
 
@@ -184,7 +184,7 @@ def test_the_harness_or_the_toolchain_runs_every_target_briefly(
     assert out.mode == "all"
     assert out.targets == sorted(config)
     assert out.minutes == pf.FULL_MINUTES < pf.MINUTES
-    assert out.instrument == ""  # every crate is instrumented
+    assert out.reached == ""  # every crate is instrumented
     shards = pf.shards_for(out)
     assert sorted(t for s in shards for t in s["targets"]) == sorted(config)
     assert all(s["minutes"] == pf.FULL_MINUTES for s in shards)
@@ -203,7 +203,7 @@ def test_a_saved_input_selects_its_target_and_a_known_toml_none(config: dict[str
     out = pick(
         config, "crates/opentide-fuzz/seeds/kql/a1", "crates/opentide-fuzz/regressions/spl/b2"
     )
-    assert (out.mode, sorted(out.targets), out.instrument) == ("targets", ["kql", "spl"], "")
+    assert (out.mode, sorted(out.targets), out.reached) == ("targets", ["kql", "spl"], "")
     assert pick(config, "crates/opentide-fuzz/known.toml").mode == "none"
     assert pick(config, "crates/opentide-fuzz/seeds/nope/x").mode == "none"
 
@@ -232,16 +232,16 @@ def test_a_language_catalog_selects_its_target_and_instruments_its_crate(lang: s
     targets = pf.read_targets(CONFIG)
     out = pf.select([(f"data/catalogs/{lang}/functions.toml", 5)], targets, real_metadata())
     assert out.mode == "targets" and out.targets[0] == lang
-    assert f"opentide-{lang}" in out.instrument.split(",")
-    assert "opentide-highlight" in out.instrument.split(",")
+    assert f"opentide-{lang}" in out.reached.split(",")
+    assert "opentide-highlight" in out.reached.split(",")
 
 
 def test_the_ecs_and_carbon_black_catalogs_select_the_crates_that_read_them() -> None:
     targets = pf.read_targets(CONFIG)
     ecs = pf.select([("data/catalogs/ecs/fields.json", 1)], targets, real_metadata())
-    assert ecs.instrument == "opentide-ecs" and {"eql", "esql", "kuery"} <= set(ecs.targets)
+    assert ecs.reached == "opentide-ecs" and {"eql", "esql", "kuery"} <= set(ecs.targets)
     cb = pf.select([("data/catalogs/carbon_black/x.toml", 1)], targets, real_metadata())
-    assert cb.instrument == "opentide-lucene" and cb.targets[0] == "lucene"
+    assert cb.reached == "opentide-lucene" and cb.targets[0] == "lucene"
 
 
 def test_a_catalog_no_crate_is_known_to_read_runs_every_target() -> None:
@@ -303,7 +303,7 @@ def test_the_dry_run_prints_the_selection_and_writes_nothing(tmp_path: Path) -> 
     out = run_select("--config", str(cfg), "--metadata", str(meta), "--paths",
                      "crates/opentide-kql/src/a.rs:7")  # fmt: skip
     assert out["mode"] == "targets" and out["targets"][0] == "kql"
-    assert out["instrument"] == "opentide-kql"
+    assert out["reached_crates"] == "opentide-kql"
     assert out["budget"]["max_targets"] == pf.MAX_TARGETS
     assert sorted(p.name for p in tmp_path.iterdir()) == ["fuzz.toml", "meta.json"]
 
@@ -365,7 +365,7 @@ def test_the_kql_example_of_the_issue_selects_kql_and_instruments_only_kql() -> 
     targets = pf.read_targets(CONFIG)
     out = pf.select([("crates/opentide-kql/src/schema/new_tree.rs", 30)], targets, real_metadata())
     assert out.mode == "targets" and out.targets[0] == "kql"
-    assert out.instrument == "opentide-kql"
+    assert out.reached == "opentide-kql"
     assert len(out.targets) <= pf.MAX_TARGETS
 
 
@@ -482,15 +482,46 @@ def test_known_classes_are_the_target_and_code_of_each_class_row(tmp_path: Path)
     assert all(isinstance(t, str) and isinstance(c, str) for t, c in real)
 
 
-def test_a_targeted_run_is_one_target_a_runner_and_the_cache_key_has_no_comma() -> None:
+def test_a_targeted_run_is_one_target_a_runner_of_the_pr_class() -> None:
     targets = pf.read_targets(CONFIG)
     out = pf.select([("crates/opentide-kql/src/a.rs", 3)], targets, real_metadata())
     shards = pf.shards_for(out)
     assert [len(s["targets"]) for s in shards] == [1] * len(out.targets)
-    assert pf.instrument_key("") == "all"
-    key = pf.instrument_key("opentide-kql,opentide-highlight")
-    assert len(key) == 12 and "," not in key
-    assert key != pf.instrument_key("opentide-kql")
+    assert {s["class"] for s in shards} == {"pr"}
+
+
+def test_a_pr_shard_runs_through_the_nightlys_shard_and_keeps_its_figures(
+    tmp_path: Path,
+) -> None:
+    """#2978: the plan lacked the `class` the nightly's `shard` files each target's figures
+    under, so every shard of the PR tier died on a KeyError once a target had run."""
+    import argparse
+
+    from tests.test_ci.test_nightly_fuzz import FakeCall
+
+    targets = pf.read_targets(CONFIG)
+    selection = pf.select([("crates/opentide-kql/src/a.rs", 3)], targets, real_metadata())
+    shards = pf.shards_for(selection)
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    (plan / "shards.json").write_text(json.dumps(shards), encoding="utf-8")
+    first = shards[0]
+
+    class WithFigures(FakeCall):
+        def __call__(self, argv: Any, stdout_path: Path | None = None) -> int:
+            code = super().__call__(argv, stdout_path)
+            if argv[3] == "run":
+                out = Path(argv[argv.index("--out") + 1])
+                (out / "stats").mkdir(parents=True)
+                (out / "stats" / "summary.json").write_text('{"inputs": 5}', encoding="utf-8")
+            return code
+
+    args = argparse.Namespace(plan=plan, shard=first["name"], work=tmp_path / "work", carried=None)
+    assert pf.nightly.shard(args, WithFigures({})) == 0
+    kept = json.loads(
+        (tmp_path / "work" / "stats" / f"{first['targets'][0]}.json").read_text(encoding="utf-8")
+    )
+    assert kept["class_"] == "pr" and kept["minutes"] == pf.MINUTES and kept["inputs"] == 5
 
 
 @pytest.mark.parametrize("kind", ["timeout", "out-of-memory"])
