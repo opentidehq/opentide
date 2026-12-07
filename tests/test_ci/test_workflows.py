@@ -840,3 +840,10 @@ def test_the_xtask_binary_is_restored_by_its_sources_and_saved_from_development(
     save = next(s for s in jobs["fuzz-smoke"]["steps"] if s.get("name") == "Save the xtask binary")
     assert "github.ref == 'refs/heads/development'" in save["if"]
     assert "cache-hit != 'true'" in save["if"]
+
+
+def test_the_pr_tiers_shard_runs_the_built_xtask() -> None:
+    """#2978: the shard's `cargo xtask fuzz run` recompiled xtask (about 200 s) after the build
+    step had it: the step names the binary the build left in `target/debug/`."""
+    step = next(s for s in ci_jobs()["fuzz-pr"]["steps"] if s.get("name") == "Fuzz the shard")
+    assert step["env"]["OPENTIDE_XTASK"] == "${{ github.workspace }}/target/debug/xtask"
