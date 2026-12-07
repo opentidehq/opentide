@@ -139,14 +139,10 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
 - [ ] **`Cargo.lock` changes only with a dependency change.** CI builds with `--locked`.
 - [ ] **No test was weakened to get green**: no new `#[ignore]`, no deleted test or loosened
       assertion, no `pytest.skip` / `xfail`, no retry.
-- [ ] **The tests would notice the code changing** ([`mutants`](../mutants/SKILL.md) section 6;
-      #2872 found 638 survivors in one night of code whose tests ran it without checking it).
-      Every new or changed function has a test asserting its exact result, not `is_ok()`,
-      `is_some()`, `!is_empty()` or "did not panic". Each `match` arm and guard, and each side of
-      an `&&`/`||`, has an input only it takes. Each `<`/`<=` is tested at its boundary.
-      A fuzz oracle, checker, validator or lint has a known-bad case asserted as reported. The
-      tests live in the package that holds the code. Test tooling (`opentide-fuzz*`, `xtask`) is
-      held to the same bar.
+- [ ] **For new or changed Rust logic, the tests would notice the code changing**: each function's
+      exact result asserted, every arm and each side of a condition and boundary taken, every
+      oracle or checker seen to fail, in the package that holds the code, test tooling included
+      ([`mutants`](../mutants/SKILL.md) section 6 has the seven habits and why: #2872).
 - [ ] **The PR body has its mutation counts** for new or changed Rust logic:
       `cargo mutants --in-diff` (narrowed with `-F` where slow), `0 missed` or each miss with its
       verdict. A reviewer who finds a test that only touches a line runs the mutant on it.
