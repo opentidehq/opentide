@@ -695,8 +695,10 @@ impl Memo {
         &&& self.regex.wf(b, REGEX)
         &&& memo_blk(b, self.block.from, self.block.stop)
         &&& memo_raw(b, self.raw@.from)
-        &&& 0 <= self.string.work().reads <= self.string.work().front <= len
-        &&& 0 <= self.regex.work().reads <= self.regex.work().front <= len
+        &&& 0 <= self.string.work().reads
+        &&& 0 <= self.string.work().front <= len
+        &&& 0 <= self.regex.work().reads
+        &&& 0 <= self.regex.work().front <= len
         &&& self.block.stop <= len
         &&& self.raw@.stop <= len
         &&& 0 <= self.reads@
@@ -804,6 +806,14 @@ pub proof fn lemma_paid_earlier(before: Work, after: Work, earlier: int, start: 
     ;
 }
 
+/// Adds to this thread's count, in tests, the bytes a quote memo spanned
+/// between two of its counts (`opentide_parse::Skip::spans`, which only grows).
+fn count_spans(before: usize, after: usize) {
+    if before <= after {
+        count_reads(after - before);
+    }
+}
+
 /// A string after the opening `"` that ends at `m`, through the memo: its
 /// end, after the closing quote, or none: the toolkit's quote scanner
 /// (`opentide_parse::quote_end`) under [`STRING`], which is `str_ref`
@@ -830,9 +840,9 @@ pub fn scan_string(text: &str, m: usize, memo: &mut Memo) -> (r: Option<usize>)
         // A close is after the opener's next byte.
         lemma_quoted(text.spec_bytes(), STRING, m as int);
     }
-    let before = memo.string.reads();
+    let before = memo.string.spans();
     let r = quote_end(text, m - 1, STRING, &mut memo.string);
-    count_reads(memo.string.reads() - before);
+    count_spans(before, memo.string.spans());
     proof {
         memo.string.lemma_wf(text.spec_bytes(), STRING);
         lemma_front_bound(*memo, len as int);
@@ -873,9 +883,9 @@ pub fn scan_regex(text: &str, m: usize, memo: &mut Memo) -> (r: Option<usize>)
         // A close is after the opener's next byte.
         lemma_quoted(text.spec_bytes(), REGEX, m as int);
     }
-    let before = memo.regex.reads();
+    let before = memo.regex.spans();
     let r = quote_end(text, m - 1, REGEX, &mut memo.regex);
-    count_reads(memo.regex.reads() - before);
+    count_spans(before, memo.regex.spans());
     proof {
         memo.regex.lemma_wf(text.spec_bytes(), REGEX);
         lemma_front_bound(*memo, len as int);
