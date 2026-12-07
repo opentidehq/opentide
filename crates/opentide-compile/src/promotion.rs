@@ -1161,7 +1161,6 @@ fn expected_after(
 pub fn replacement(target: &str) -> Result<String, Error> {
     let document = node::load(target).map_err(|error| Error::Unreadable(placed(&error)))?;
     let plain = document.root_node().is_some_and(|root| match root.value() {
-        Value::Seq(_) | Value::Map(_) => false,
         Value::Str(text) => text == target,
         // A null, boolean or number (YAML 1.2's `1e3`, `0o7`, `-.5` included) is not
         // the string.
