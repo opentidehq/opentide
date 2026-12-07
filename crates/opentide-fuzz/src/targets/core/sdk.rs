@@ -153,13 +153,18 @@ fn file_for(choice: u32, u: &mut Unstructured<'_>) -> Result<File> {
 
 /// The root and the files of a run: up to six, within [`MAX_BYTES`] together.
 fn drawn_files(u: &mut Unstructured<'_>) -> Result<(&'static str, Vec<File>)> {
+    files_within(u, MAX_BYTES)
+}
+
+/// [`drawn_files`] with a size of `max` bytes of paths and contents.
+fn files_within(u: &mut Unstructured<'_>, max: usize) -> Result<(&'static str, Vec<File>)> {
     let root = ROOTS[usize::from(u.arbitrary::<u8>()?) % ROOTS.len()];
     let mut files = Vec::new();
     let mut total = 0;
     for _ in 0..u.int_in_range(0..=6)? {
         let (path, bytes) = file(u)?;
         total += bytes.len() + path.len();
-        if total > MAX_BYTES {
+        if total > max {
             break;
         }
         files.push((path, bytes));
@@ -382,5 +387,27 @@ mod tests {
             strays |= STRAY.contains(&path.as_str()) && !path.is_empty();
         }
         assert!(objects && configs && strays, "{objects} {configs} {strays}");
+    }
+
+    #[test]
+    fn files_are_kept_while_their_paths_and_contents_fit_the_size() {
+        let bytes: Vec<u8> = (0..4000_u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        let (_, all) = files_within(&mut Unstructured::new(&bytes), usize::MAX).expect("files");
+        assert!(all.len() >= 2, "{}", all.len());
+        let size = |f: &File| f.0.len() + f.1.len();
+        // The first file alone fits a size of exactly its own.
+        let (_, one) = files_within(&mut Unstructured::new(&bytes), size(&all[0])).expect("files");
+        assert_eq!(one, all[..1]);
+        // One byte less keeps nothing; a size for two keeps two, one less one.
+        let (_, none) =
+            files_within(&mut Unstructured::new(&bytes), size(&all[0]) - 1).expect("files");
+        assert!(none.is_empty());
+        let two = size(&all[0]) + size(&all[1]);
+        let (_, kept) = files_within(&mut Unstructured::new(&bytes), two).expect("files");
+        assert_eq!(kept, all[..2]);
+        let (_, kept) = files_within(&mut Unstructured::new(&bytes), two - 1).expect("files");
+        assert_eq!(kept, all[..1]);
     }
 }
