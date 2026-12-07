@@ -1180,3 +1180,122 @@ def test_a_disagreement_the_ledger_lists_is_known_not_warned_and_never_filed(
     wf.differential_report(args, run_gh=gh)
     assert len(gh.filed) == 1 and "T | where" in gh.filed[0]["body"]
     assert LEDGERED not in gh.filed[0]["body"]
+
+
+# --- Classes of disagreement `exceptions.toml` lists (#3084) ---------------------------------
+
+FIELDLESS = r"/@++[+++++o\/"  # the #3053 entry: Lucene rejects it, the engine only warns
+
+
+def classed_report(
+    tmp_path: Path, rows: list[tuple[str, str, str, str, str]]
+) -> argparse.Namespace:
+    """A Lucene feed with one entry per (file name, text, ours, theirs, codes)."""
+    reports, feed = tmp_path / "reports", tmp_path / "feed"
+    (reports / "lucene").mkdir(parents=True)
+    (feed / "lucene").mkdir(parents=True)
+    for name, text, *_ in rows:
+        (feed / "lucene" / name).write_text(text)
+    (reports / "lucene" / "oracle-feed-lucene.json").write_text(
+        json.dumps(
+            {
+                "language": "lucene",
+                "reference": "Lucene QueryParser",
+                "queries": len(rows),
+                "disagreements": [
+                    {"id": n, "ours": o, "theirs": t, "codes": c} for n, _, o, t, c in rows
+                ],
+            }
+        )
+    )
+    return argparse.Namespace(
+        reports=reports, feed=feed, release_report=None, queries=None, file_issues=True, known=False
+    )
+
+
+def test_the_ledger_lists_the_fieldless_regexp_class() -> None:
+    listed = wf.ledger_classes()["lucene"]
+    assert [(c.id, c.ours, sorted(c.codes)) for c in listed] == [
+        ("lucene-regexp-with-no-field-is-lenient", "accepts", ["lucene_regexp"])
+    ]
+    # Every entry with `codes` is a class; the others (by path or by name) are not.
+    assert "kql" not in wf.ledger_classes()
+
+
+@pytest.mark.parametrize(
+    ("ours", "codes", "klass"),
+    [
+        ("accepts", "lucene_regexp", True),
+        ("accepts", "lucene_lowercase_operator,lucene_regexp", True),
+        ("accepts", "lucene_lowercase_operator", False),
+        ("accepts", "", False),
+        ("rejects (lucene_regexp: m)", "lucene_regexp", False),
+    ],
+)
+def test_a_disagreement_is_of_the_class_only_with_its_verdict_and_one_of_its_codes(
+    ours: str, codes: str, klass: bool
+) -> None:
+    row = {"id": "x", "ours": ours, "theirs": "rejects (e)", "codes": codes}
+    found = wf.class_of(row, wf.ledger_classes()["lucene"])
+    assert (found is not None and found.id) == (
+        "lucene-regexp-with-no-field-is-lenient" if klass else False
+    )
+    # A row of an older report, with no `codes`, is never of a class.
+    assert (
+        wf.class_of(
+            {"id": "x", "ours": ours, "theirs": "rejects (e)"}, wf.ledger_classes()["lucene"]
+        )
+        is None
+    )
+
+
+def test_a_listed_class_is_known_and_files_nothing_while_an_unlisted_one_still_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    args = classed_report(
+        tmp_path,
+        [
+            # Another field-less regexp the engine only warns on: the listed class.
+            (
+                "a.lucene",
+                FIELDLESS + " OR x",
+                "accepts",
+                "rejects (unexpected end-of-string)",
+                "lucene_regexp",
+            ),
+            # The engine accepts it with no finding, and Lucene rejects it: not listed.
+            ("b.lucene", "a AND (", "accepts", "rejects (m)", ""),
+            # The engine rejects what Lucene accepts, with the class's code: not the class.
+            ("c.lucene", "x:/a/", "rejects (lucene_regexp: m)", "accepts", "lucene_regexp"),
+        ],
+    )
+    assert wf.summary_command(argparse.Namespace(reports=args.reports, feed=args.feed)) == 0
+    out = capsys.readouterr().out
+    warned = [x for x in out.splitlines() if x.startswith("::warning")]
+    assert len(warned) == 2 and not any("a.lucene" in w for w in warned)
+    text = (tmp_path / "summary.md").read_text()
+    assert "| lucene | Lucene QueryParser | 3 | 2 | 1 |" in text
+    assert (
+        "| `a.lucene` | accepts | rejects (unexpected end-of-string) | "
+        "known (class lucene-regexp-with-no-field-is-lenient) |"
+    ) in text
+    assert "| `b.lucene` | accepts | rejects (m) | new |" in text
+    assert "| `c.lucene` | rejects (lucene_regexp: m) | accepts | new |" in text
+    gh = FakeGh()
+    wf.differential_report(args, run_gh=gh)
+    bodies = "\n".join(f["body"] for f in gh.filed)
+    assert len(gh.filed) == 2
+    assert "a AND (" in bodies and "x:/a/" in bodies and "OR x" not in bodies
+
+
+def test_a_class_entry_without_its_verdict_or_codes_is_refused(tmp_path: Path) -> None:
+    for entry in ('codes = ["c"]', 'ours = "accepts"\ncodes = []', 'ours = "maybe"\ncodes = ["c"]'):
+        root = tmp_path / str(abs(hash(entry)))
+        (root / "crates/testdata/oracles").mkdir(parents=True)
+        (root / "crates/testdata/oracles/exceptions.toml").write_text(
+            f'[[lucene]]\nid = "x"\nreason = "r"\n{entry}\npaths = []\n'
+        )
+        with pytest.raises(ValueError, match=r"\[\[lucene\]\] x"):
+            wf.ledger_classes(root)

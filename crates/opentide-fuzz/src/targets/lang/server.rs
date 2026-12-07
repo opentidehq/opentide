@@ -586,4 +586,26 @@ mod tests {
             None
         );
     }
+    /// The extension the server reads each language from.
+    #[test]
+    fn each_language_is_opened_under_its_own_extension() {
+        let want = [
+            (LanguageId::Kql, "kql"),
+            (LanguageId::Spl, "spl"),
+            (LanguageId::Esql, "esql"),
+            (LanguageId::Eql, "eql"),
+            (LanguageId::Kuery, "kuery"),
+            (LanguageId::Lucene, "lucene"),
+            (LanguageId::Falco, "falco"),
+            (LanguageId::Cql, "cql"),
+            (LanguageId::Yara, "yar"),
+            (LanguageId::Exabeam, "exabeam"),
+            (LanguageId::Yaral, "yaral"),
+            (LanguageId::Datadog, "datadog"),
+            (LanguageId::TideYaml, "txt"),
+        ];
+        for (language, extension_of) in want {
+            assert_eq!(extension(language), extension_of, "{language:?}");
+        }
+    }
 }

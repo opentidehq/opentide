@@ -165,4 +165,33 @@ mod tests {
         assert!(shrunk.bytes.len() > 4, "stopped early");
         assert!(fails(&shrunk.bytes), "what is left still fails");
     }
+
+    #[test]
+    fn chunks_start_at_half_and_halve_to_one_byte() {
+        let mut lengths = Vec::new();
+        let mut never = |bytes: &[u8]| {
+            lengths.push(bytes.len());
+            false
+        };
+        let shrunk = shrink(b"abcdefgh", BUDGET, &mut never);
+        assert_eq!(shrunk.bytes, b"abcdefgh");
+        // Chunks of 4 (two), of 2 (four), of 1 (eight), each cut from a whole input of 8.
+        let mut wanted = vec![4; 2];
+        wanted.extend([6; 4]);
+        wanted.extend([7; 8]);
+        assert_eq!(lengths, wanted);
+        assert_eq!(shrunk.probes, 14);
+    }
+
+    #[test]
+    fn a_three_byte_input_is_cut_one_byte_at_a_time() {
+        let mut seen = Vec::new();
+        let mut fails = |bytes: &[u8]| {
+            seen.push(bytes.to_vec());
+            false
+        };
+        assert_eq!(shrink(b"xyz", BUDGET, &mut fails).probes, 3);
+        // 3 bytes: a chunk of 1 (3 / 2) only, so each byte is cut once.
+        assert_eq!(seen, [b"yz".to_vec(), b"xz".to_vec(), b"xy".to_vec()]);
+    }
 }
