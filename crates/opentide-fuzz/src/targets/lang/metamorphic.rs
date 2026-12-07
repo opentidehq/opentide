@@ -384,4 +384,112 @@ mod tests {
             assert!(!names(language).contains(&"a let renamed"), "{language:?}");
         }
     }
+
+    #[test]
+    fn a_comment_is_a_line_comment_except_in_spl() {
+        assert_eq!(comment(LanguageId::Kql, "b"), ("// b".to_string(), true));
+        assert_eq!(
+            comment(LanguageId::Spl, "b"),
+            ("```b```".to_string(), false)
+        );
+    }
+
+    #[test]
+    fn the_comments_are_put_first_and_last() {
+        let out = rewrites(LanguageId::Kql, "T", &[]);
+        assert_eq!(out[0], ("a comment first", "// note\nT".to_string()));
+        assert_eq!(out[1], ("a comment last", "T\n// note".to_string()));
+        let out = rewrites(LanguageId::Spl, "a=1", &[]);
+        assert_eq!(out[0], ("a comment first", "```note``` a=1".to_string()));
+        assert_eq!(out[1], ("a comment last", "a=1\n```note```".to_string()));
+    }
+
+    #[test]
+    fn whitespace_is_doubled_only_outside_tokens() {
+        let text = "a b\nc d";
+        let spans = |v: &[(usize, usize)]| -> Vec<ByteSpan> {
+            v.iter().map(|&(a, b)| ByteSpan::new(a, b)).collect()
+        };
+        assert_eq!(
+            doubled_gaps(text, &spans(&[(0, 1), (2, 3), (4, 5), (6, 7)])),
+            "a  b\n\nc  d"
+        );
+        // A token that covers the first space, and one that starts on the second.
+        assert_eq!(
+            doubled_gaps(text, &spans(&[(0, 3), (4, 5), (6, 7)])),
+            "a b\n\nc  d"
+        );
+        assert_eq!(doubled_gaps(text, &spans(&[(1, 2)])), "a b\n\nc  d");
+        assert_eq!(doubled_gaps("ab", &[]), "ab");
+    }
+
+    #[test]
+    fn only_a_kql_text_that_is_one_query_is_one_query() {
+        assert!(is_one_query("print 1"));
+        assert!(!is_one_query("let x = 1; print x"));
+    }
+
+    #[test]
+    fn a_kql_query_is_wrapped_whole() {
+        assert_eq!(
+            parenthesised(LanguageId::Kql, "print 1").as_deref(),
+            Some("(print 1\n)")
+        );
+        assert_eq!(parenthesised(LanguageId::Kql, "print 1; print 2"), None);
+        assert_eq!(parenthesised(LanguageId::Kql, ".show tables"), None);
+        for text in [
+            "",
+            "  ",
+            "print '1'",
+            "print \"1\"",
+            "print 1 // c",
+            "print `1`",
+        ] {
+            assert_eq!(parenthesised(LanguageId::Kql, text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn an_implicit_spl_search_is_wrapped_whole() {
+        assert_eq!(
+            parenthesised(LanguageId::Spl, "a=1 b=2").as_deref(),
+            Some("(a=1 b=2\n)")
+        );
+        for text in ["a=1 | stats count", "a=1 (b=2)", "tstats count", "a=1 [x]"] {
+            assert_eq!(parenthesised(LanguageId::Spl, text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_eql_condition_is_wrapped() {
+        assert_eq!(
+            parenthesised(LanguageId::Eql, "process where x == 1").as_deref(),
+            Some("process where (x == 1\n)")
+        );
+        for text in [
+            "process where x == 1 | head 1",
+            "sequence by x [process where a]",
+            "sample by x [process where a]",
+            "process where ",
+            "process",
+            "any where [x]",
+        ] {
+            assert_eq!(parenthesised(LanguageId::Eql, text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_esql_condition_with_a_pipe_or_unbalanced_is_not_wrapped() {
+        assert_eq!(
+            parenthesised(LanguageId::Esql, "FROM a | WHERE x > 1").as_deref(),
+            Some("FROM a | WHERE (x > 1\n)")
+        );
+        assert_eq!(
+            parenthesised(LanguageId::Esql, "from a | where x || y"),
+            None
+        );
+        assert_eq!(parenthesised(LanguageId::Esql, "from a | where f(x"), None);
+        assert_eq!(parenthesised(LanguageId::Esql, "from a"), None);
+        assert_eq!(parenthesised(LanguageId::Cql, "x"), None);
+    }
 }
