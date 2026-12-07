@@ -17,12 +17,12 @@ use anyhow::{Context, Result, anyhow};
 use arbitrary::Unstructured;
 use libafl::HasMetadata;
 use libafl::HasNamedMetadata;
-use libafl::corpus::{Corpus, InMemoryOnDiskCorpus, OnDiskCorpus};
+use libafl::corpus::{Corpus, InMemoryOnDiskCorpus, OnDiskCorpus, Testcase};
 use libafl::events::SimpleEventManager;
 use libafl::executors::{ExitKind, InProcessExecutor, ShadowExecutor};
 use libafl::feedback_or_fast;
 use libafl::feedbacks::{CrashFeedback, MapFeedbackMetadata, MaxMapFeedback, TimeoutFeedback};
-use libafl::fuzzer::{Fuzzer, StdFuzzer};
+use libafl::fuzzer::{Fuzzer, HasScheduler, StdFuzzer};
 use libafl::generators::RandBytesGenerator;
 use libafl::inputs::{BytesInput, HasTargetBytes};
 use libafl::monitors::SimpleMonitor;
@@ -31,7 +31,7 @@ use libafl::mutators::{
     tokens_mutations,
 };
 use libafl::observers::{CanTrack, HitcountsIterableMapObserver, MultiMapObserver, StdCmpObserver};
-use libafl::schedulers::QueueScheduler;
+use libafl::schedulers::{QueueScheduler, Scheduler};
 use libafl::stages::{ShadowTracingStage, StdMutationalStage, SyncFromDiskStage};
 use libafl::state::{HasCorpus, HasExecutions, StdState};
 use libafl_bolts::ownedref::{OwnedMutSlice, OwnedRefMut};
@@ -324,6 +324,65 @@ fn initial_inputs(options: &Options, with_seeds: bool) -> Vec<PathBuf> {
     initial
 }
 
+/// Takes `carry`'s entries into the corpus without running them, and tells the feedback what
+/// the run that loaded them saw.
+fn take_in<F, S, Sc>(
+    fuzzer: &mut impl HasScheduler<F, S, Scheduler = Sc>,
+    state: &mut S,
+    carry: &Carry,
+) -> Result<(), libafl::Error>
+where
+    S: HasCorpus<BytesInput> + HasNamedMetadata,
+    Sc: Scheduler<BytesInput, S>,
+{
+    if let Ok(metadata) = state.named_metadata_mut::<MapFeedbackMetadata<u8>>("edges") {
+        // LibAFL leaves the map empty and sizes it at the first input it judges.
+        metadata.history_map.clear();
+        metadata.history_map.extend_from_slice(&carry.history);
+        metadata.num_covered_map_indexes = metadata.history_map.iter().filter(|&&h| h > 0).count();
+    }
+    for input in &carry.inputs {
+        let id = state.corpus_mut().add(Testcase::new(input.clone()))?;
+        fuzzer.scheduler_mut().on_add(state, id)?;
+    }
+    Ok(())
+}
+
+/// The corpus's inputs, in order.
+fn corpus_inputs<S: HasCorpus<BytesInput>>(state: &S) -> Result<Vec<BytesInput>, libafl::Error> {
+    let corpus = state.corpus();
+    let mut inputs = Vec::with_capacity(corpus.count());
+    let mut next = corpus.first();
+    while let Some(id) = next {
+        inputs.push(corpus.cloned_input_for_id(id)?);
+        next = corpus.next(id);
+    }
+    Ok(inputs)
+}
+
+/// The feedback's history map, or empty when it has none.
+fn history<S: HasNamedMetadata>(state: &S) -> Vec<u8> {
+    state
+        .named_metadata::<MapFeedbackMetadata<u8>>("edges")
+        .map_or_else(|_| Vec::new(), |metadata| metadata.history_map.clone())
+}
+
+/// `history` (laid out over `pieces`) cut to the `keep` pieces, a subsequence of them.
+fn project(history: &[u8], pieces: &[(usize, usize)], keep: &[(usize, usize)]) -> Vec<u8> {
+    let mut cut = Vec::new();
+    let mut at = 0;
+    let mut wanted = keep.iter().peekable();
+    for piece in pieces {
+        if wanted.peek().is_some_and(|next| *next == piece) {
+            wanted.next();
+            let end = (at + piece.1).min(history.len());
+            cut.extend_from_slice(history.get(at..end).unwrap_or_default());
+        }
+        at += piece.1;
+    }
+    cut
+}
+
 /// What one round is to do.
 struct Plan<'a> {
     /// The counters it observes.
@@ -344,6 +403,18 @@ struct Plan<'a> {
     began: Instant,
     /// Inputs and time the earlier rounds' fuzzing loops took, for `stats.json`.
     fuzz_before: (u64, Duration),
+    /// What the scan before this round loaded, so that it loads nothing again: the corpus is
+    /// taken in without running it (#2973).
+    carry: Option<Carry>,
+}
+
+/// A loaded corpus, handed from a scan to the round that fuzzes after it.
+struct Carry {
+    /// The corpus entries, in the order the scan kept them.
+    inputs: Vec<BytesInput>,
+    /// What the scan's feedback knew of the counters the next round observes (a cut of its
+    /// history map): without it every carried entry would count as new again.
+    history: Vec<u8>,
 }
 
 /// What one round did.
@@ -351,6 +422,8 @@ struct Round {
     report: Report,
     /// The pieces of the observed counters some input touched.
     touched: Vec<(usize, usize)>,
+    /// The corpus at the end of the round and the feedback's history over the observed counters.
+    loaded: Carry,
 }
 
 /// Loads the corpus under `plan.observed` and fuzzes until `plan.until`.
@@ -426,23 +499,29 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     // What an earlier process left in the corpus folder starts this one (LibAFL keeps a counter
     // for a name it saves again, and writes it once, so loading from the folder it saves to
     // makes no copies), then the seeds that are there.
-    let initial = initial_inputs(options, plan.with_seeds);
-    // Forced: an input that finds no new edge still starts a corpus, and the scheduler needs one.
-    if initial.is_empty() {
-        state
-            .generate_initial_inputs_forced(
-                &mut fuzzer,
-                &mut executor,
-                &mut RandBytesGenerator::new(nonzero!(32)),
-                &mut manager,
-                8,
-            )
-            .map_err(lib)?;
+    if let Some(carry) = &plan.carry {
+        // The scan already ran these: take them in with what it saw, and run nothing.
+        take_in(&mut fuzzer, &mut state, carry).map_err(lib)?;
     } else {
-        state
-            .load_initial_inputs_forced(&mut fuzzer, &mut executor, &mut manager, &initial)
-            .context("load the seeds")
-            .map_err(|error| anyhow!("{error:#}"))?;
+        let initial = initial_inputs(options, plan.with_seeds);
+        // Forced: an input that finds no new edge still starts a corpus, and the scheduler
+        // needs one.
+        if initial.is_empty() {
+            state
+                .generate_initial_inputs_forced(
+                    &mut fuzzer,
+                    &mut executor,
+                    &mut RandBytesGenerator::new(nonzero!(32)),
+                    &mut manager,
+                    8,
+                )
+                .map_err(lib)?;
+        } else {
+            state
+                .load_initial_inputs_forced(&mut fuzzer, &mut executor, &mut manager, &initial)
+                .context("load the seeds")
+                .map_err(|error| anyhow!("{error:#}"))?;
+        }
     }
     let start_edges = covered(&state);
 
@@ -514,6 +593,10 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     Ok(Round {
         report: summary,
         touched: touched(&state, plan.observed),
+        loaded: Carry {
+            inputs: corpus_inputs(&state).map_err(lib)?,
+            history: history(&state),
+        },
     })
 }
 
@@ -525,8 +608,10 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
 /// over every counter, in pieces of `options.chunk`; the rounds that fuzz then observe only the
 /// pieces some input touched, and after `options.recheck_execs` inputs the next scan looks at
 /// every counter again, so code that became reachable is not left out for good. The corpus is on
-/// disk, so each round loads it again: a second load is the price of a new observer, whose maps
-/// LibAFL fixes when the executor is built. The time is the run's: it counts from the start of
+/// disk and the scan loads it, running every entry once; the round that fuzzes after it builds a
+/// new observer (LibAFL fixes its maps when the executor is built) and takes the scan's entries in
+/// without running them, with the feedback history the scan gathered, cut to the observed pieces
+/// (#2973). The time is the run's: it counts from the start of
 /// the first load, and past it the harness runs no more inputs, so that a slow load or one slow
 /// entry through the stages overruns by at most the input in flight.
 ///
@@ -561,6 +646,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
             before: 0,
             began,
             fuzz_before: (0, Duration::ZERO),
+            carry: None,
         };
         return Ok(round(options, &plan)?.report);
     }
@@ -580,6 +666,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
             before,
             began,
             fuzz_before: (fuzz_executions, fuzz_time),
+            carry: None,
         };
         let scanned = round(options, &scan)?;
         if first {
@@ -592,6 +679,10 @@ pub fn fuzz(options: &Options) -> Result<Report> {
         } else {
             scanned.touched
         };
+        let carry = Carry {
+            history: project(&scanned.loaded.history, &pieces, &keep),
+            inputs: scanned.loaded.inputs,
+        };
         let fuzzing = Plan {
             observed: &keep,
             until: Some(hard),
@@ -601,6 +692,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
             before,
             began,
             fuzz_before: (fuzz_executions, fuzz_time),
+            carry: Some(carry),
         };
         let mut done = round(options, &fuzzing)?;
         before += done.report.executions;
@@ -825,6 +917,72 @@ mod tests {
             STAND_IN[0].fetch_add(1, Relaxed);
         }
         Ok(())
+    }
+
+    /// Runs of the target by `counts_runs`.
+    static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// Counts its runs; each input first byte has a counter of its own.
+    fn counts_runs(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        RUNS.fetch_add(1, Relaxed);
+        let first: u8 = input.arbitrary().unwrap_or(0);
+        STAND_IN[usize::from(first)].fetch_add(1, Relaxed);
+        Ok(())
+    }
+
+    #[test]
+    fn a_pruned_run_runs_each_corpus_entry_once_at_startup() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let seeds = out.path().join("seeds");
+        std::fs::create_dir_all(&seeds).expect("a seeds folder");
+        for number in 0..12u8 {
+            std::fs::write(seeds.join(format!("seed{number}")), [number, 7, 7]).expect("a seed");
+        }
+        let mut options = Options::new(counts_runs, Duration::from_secs(5), out.path().join("a"));
+        options.seed = Some(11);
+        options.seeds = vec![seeds];
+        options.chunk = 16;
+        guard::install(guard::Config {
+            target: options.name.clone(),
+            sink: guard::Sink::Beside(options.out.join("crashes")),
+            rss_limit_mb: options.rss_limit_mb,
+            timeout: EXEC_TIMEOUT,
+        })
+        .expect("the monitor starts");
+        let began = Instant::now();
+        let pieces = chunks(&regions(), options.chunk);
+        let plan = |observed, until, carry, with_seeds| Plan {
+            observed,
+            until,
+            hard: began + options.duration,
+            max_execs: Some(0),
+            with_seeds,
+            before: 0,
+            began,
+            fuzz_before: (0, Duration::ZERO),
+            carry,
+        };
+        RUNS.store(0, Relaxed);
+        let scan = round(&options, &plan(&pieces, None, None, true)).expect("the scan runs");
+        assert_eq!(RUNS.load(Relaxed), 12, "the scan runs each seed once");
+        let keep = if scan.touched.is_empty() {
+            pieces.clone()
+        } else {
+            scan.touched
+        };
+        let carry = Carry {
+            history: project(&scan.loaded.history, &pieces, &keep),
+            inputs: scan.loaded.inputs,
+        };
+        let fuzzing = plan(&keep, Some(began), Some(carry), false);
+        let done = round(&options, &fuzzing).expect("the round runs");
+        assert_eq!(RUNS.load(Relaxed), 12, "the round loads nothing again");
+        assert_eq!(done.report.corpus, 12, "{:?}", done.report);
+        assert_eq!(done.report.executions, 0, "{:?}", done.report);
+        assert_eq!(done.report.start_edges, scan.report.end_edges);
     }
 
     #[test]
