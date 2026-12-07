@@ -946,3 +946,24 @@ fn the_proved_scans_are_the_ones_before_them() {
         same(&source);
     }
 }
+
+/// Whether `source` is told an `in` list mixes strings and numbers.
+fn mixes_in_list(source: &str) -> bool {
+    analyze(source)
+        .diagnostics
+        .iter()
+        .any(|d| d.code == codes::EQL_ARGUMENT_TYPE && d.message.contains("mixes strings"))
+}
+
+/// A sign on a number leaves it a number, and a sign on a string makes its
+/// type unknown; parentheses alone change neither.
+#[test]
+fn signs_and_parentheses_decide_the_type_an_in_list_value_has() {
+    assert!(mixes_in_list(r#"any where x in ("a", 1)"#));
+    // Parentheses keep a string a string.
+    assert!(mixes_in_list(r#"any where x in (("a"), 1)"#));
+    // A signed number is still a number.
+    assert!(mixes_in_list(r#"any where x in ("a", -1)"#));
+    // A signed string is not known to be a string.
+    assert!(!mixes_in_list(r#"any where x in (-"a", 1)"#));
+}
