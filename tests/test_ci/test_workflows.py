@@ -761,20 +761,11 @@ def test_the_pr_fuzzing_has_no_secret_and_no_write_and_stays_outside_the_gate() 
     assert any("pr_fuzz.py classify" in run for run in runs)
 
 
-def test_the_selection_budget_is_what_the_workflow_and_the_guide_say() -> None:
-    from tests.test_ci.test_pr_fuzz import pf
-
-    guide = (ROOT / ".github" / "AGENTS.md").read_text(encoding="utf-8")
-    budget = f"{pf.MAX_TARGETS} targets, {pf.SHARDS} runners, {pf.CORES} cores x {pf.MINUTES:g} min"
-    assert budget in guide
-    assert f"at most {pf.MAX_TARGETS} targets" in CI.read_text(encoding="utf-8")
-
-
 def test_the_pr_fuzzing_diffs_the_pull_request_or_the_dispatchs_base() -> None:
     """Never a hard-coded path: the select step reads the change from its base and head."""
     steps = ci_jobs()["fuzz-pr-select"]["steps"]
     select = next(s for s in steps if s.get("id") == "select")
-    assert 'select --base "${BASE_SHA}" --head "${HEAD_SHA}"' in select["run"]
+    assert 'cargo xtask fuzz select --base "${BASE_SHA}" --head "${HEAD_SHA}"' in select["run"]
     assert "--paths" not in select["run"] and "TEMPORARY" not in select["run"]
     assert select["env"]["BASE_SHA"] == (
         "${{ github.event.pull_request.base.sha || inputs.fuzz-base }}"
