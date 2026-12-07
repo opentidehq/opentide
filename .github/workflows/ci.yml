@@ -543,7 +543,10 @@ jobs:
 
   # Every query language in every table it must be in (xtask's
   # language_wiring test, the add-language skill): when a file outside a crate
-  # that the test reads changes. A crate's change runs it in `build`.
+  # that the test reads changes. A crate's change runs it in `build`. Also xtask's
+  # whole-tree source tests, which read every crate's Rust (`unsafe_listing`:
+  # docs/internal/unsafe.md lists each `unsafe`; `engine_vocabulary`, `lint_policy`): on any
+  # `.rs` change, since xtask is not in the reverse closure of every crate (#3074).
   wiring:
     name: Language wiring
     needs: changes
@@ -578,7 +581,7 @@ jobs:
         run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
 
       - name: Every query language is wired, and the docs' platform tables are the registry's
-        run: cargo nextest run --locked -p xtask --test language_wiring --test platform_docs
+        run: cargo nextest run --locked -p xtask --test language_wiring --test platform_docs --test unsafe_listing --test engine_vocabulary --test lint_policy
 
       # The fuzz floors only rise (#2891): xtask/coverage.toml's [fuzz.floor] and
       # xtask/fuzz.toml's floor_inputs against the base's. A pull request that
@@ -1926,6 +1929,18 @@ jobs:
       - name: cargo xtask fuzz smoke
         run: cargo xtask fuzz smoke
 
+      # The run's crash inputs (also printed in base64 in the log): the next
+      # step is replaying one (`cargo xtask fuzz replay`), and a run is time-boxed,
+      # so a second one may not find it again (#3051).
+      - name: Upload the crash inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-smoke-crashes
+          path: target/fuzz-smoke-crashes/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Save the compiler cache
         if: ${{ !cancelled() }}
         uses: ./.github/actions/sccache-save
@@ -1933,7 +1948,7 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
-  # The pull request's fuzzing (#2766, ADR 0020, scripts/ci/pr_fuzz.py), opt-in: a pull
+  # The pull request's fuzzing (#2766, ADR 0020, `cargo xtask fuzz select` and scripts/ci/pr_fuzz.py), opt-in: a pull
   # request with the `fuzz` label, or Run workflow with `fuzz-base` (the build is 9-13
   # minutes cold, so the tier does not fit the 10 minutes #2766 asks for). Only the
   # targets the change reaches, from the seeds, the regressions and the last
@@ -1943,7 +1958,7 @@ jobs:
   # seconds (not held to the targeted run's time). Budget: at most 8 targets, one a runner, 2 cores x 3 minutes
   # each (the rest wait for the nightly); the build instruments only the changed
   # crates (OPENTIDE_FUZZ_INSTRUMENT). A crash no known class or open
-  # `area:fuzzing` issue holds fails `fuzz-pr`, and its input is the job's
+  # `area:fuzzing` issue holds, and the nightly's engine does not crash on either (#2976), fails `fuzz-pr`, and its input is the job's
   # `fuzz-pr-triage-*` artifact. A fork's pull request runs the same with a
   # read-only token and no secret: nothing here writes except this run's own
   # artifacts. Both jobs stay outside `gate` until 20 pull requests pass
@@ -1956,7 +1971,8 @@ jobs:
       (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'fuzz'))
       || (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # `cargo xtask` is built here (the compiler cache is restored, never saved).
+    timeout-minutes: 25
     permissions:
       contents: read
       actions: read # the last night's fuzz-corpus artifact (gh api)
@@ -1965,24 +1981,36 @@ jobs:
       shards: ${{ steps.select.outputs.shards }}
       instrument: ${{ steps.select.outputs.instrument }}
       instrument-key: ${{ steps.select.outputs.instrument-key }}
-      corpus-run: ${{ steps.select.outputs.corpus-run }}
+      corpus-run: ${{ steps.corpus.outputs.corpus-run }}
+      engine-run: ${{ steps.corpus.outputs.engine-run }}
     env:
       GH_TOKEN: ${{ github.token }}
       BASE_BRANCH: ${{ github.base_ref || 'development' }}
+      CARGO_INCREMENTAL: "0"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A pull request's head and base, for `git diff base...head`.
           fetch-depth: 0
           persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: fuzz-smoke
       - name: The targets this change reaches
         id: select
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.fuzz-base }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          # The runner's stable cargo reads the manifests: no toolchain install.
-          RUSTUP_TOOLCHAIN: stable
-        run: python3 scripts/ci/pr_fuzz.py select --base "${BASE_SHA}" --head "${HEAD_SHA}" --out fuzz-pr-plan
+        run: cargo xtask fuzz select --base "${BASE_SHA}" --head "${HEAD_SHA}" --out fuzz-pr-plan
+      - name: The last night's corpus
+        id: corpus
+        run: python3 scripts/ci/pr_fuzz.py corpus-run
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.select.outputs.any == 'true'
         with:
@@ -2078,12 +2106,30 @@ jobs:
             echo "- fuzz and triage: $(( $(date +%s) - start )) s"
           } >> "${GITHUB_STEP_SUMMARY}"
           exit "${status:-0}"
+      # The nightly's engine (development's own build): a new crash's input is replayed on it, and a
+      # crash it has too is reported, not failed on (#2976). None (expired, first night): every new
+      # crash fails, as before.
+      - name: The nightly's engine
+        if: needs.fuzz-pr-select.outputs.engine-run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-engine
+          path: fuzz-baseline
+          run-id: ${{ needs.fuzz-pr-select.outputs.engine-run }}
+          github-token: ${{ github.token }}
       - name: A crash that is new fails the job
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p fuzz-work/triage
-          python3 scripts/ci/pr_fuzz.py classify --triage fuzz-work/triage
+          baseline=()
+          engine="$(find fuzz-baseline -name opentide-fuzz-engine -type f 2>/dev/null | head -n 1)"
+          if [[ -n "${engine}" ]]; then
+            chmod +x "${engine}"
+            baseline=(--baseline "${engine}")
+          fi
+          python3 scripts/ci/pr_fuzz.py classify --triage fuzz-work/triage "${baseline[@]}"
       - name: Upload the triage (the crashes' inputs)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -2108,8 +2154,10 @@ jobs:
   # publishing/ placeholder crate (its own lock, published) is checked for
   # everything. The advisory database is fetched fresh,
   # so a new advisory fails the next pull request until it is fixed or
-  # excepted with a reason in deny.toml. cargo-deny is the prebuilt release,
-  # checksum-checked, at the version pinned here.
+  # excepted with a reason in deny.toml. An exception that no longer matches
+  # fails the workspace run (`-D advisory-not-detected`), so it removes itself
+  # (docs/internal/supply-chain.md, "Advisories"). cargo-deny is the prebuilt
+  # release, checksum-checked, at the version pinned here.
   deny:
     name: Supply chain (cargo deny)
     needs: changes
@@ -2132,8 +2180,11 @@ jobs:
         with:
           tools: cargo-deny@0.20.2
           fallback: none
+      # `-D advisory-not-detected`: an `ignore` entry whose advisory no crate
+      # of the graph matches any more is an error, not a warning. The
+      # placeholder run below never has libafl, so the flag is for this run only.
       - name: cargo deny (workspace)
-        run: cargo deny --config deny.toml --locked check
+        run: cargo deny --config deny.toml --locked check -D advisory-not-detected
       # The crate that reserves `opentide` on crates.io: a workspace and lock of
       # its own, published, so every check applies.
       - name: cargo deny (publishing/ placeholder crate)

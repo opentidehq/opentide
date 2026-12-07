@@ -286,18 +286,7 @@ fn adc(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         pairs.push(("GCE_METADATA_HOST".to_owned(), string(u)?));
     }
     let env = Environment::from_pairs(pairs);
-    let value = match u.int_in_range(0..=4)? {
-        0 => None,
-        1 => Some(Credential::Value(Secret::new(path))),
-        2 => Some(Credential::Value(Secret::new(key_text))),
-        3 => Some(Credential::Value(Secret::new(format!(
-            "{PLANTED_VALUE}{}",
-            string(u)?
-        )))),
-        _ => Some(Credential::Placeholder {
-            variable: string(u)?,
-        }),
-    };
+    let value = adc_value(u, &path, &key_text)?;
     // The key's private parts, and a value that is no key, are never in the
     // loaded credentials' `Debug` or in the reason (`LoadError` has no `Display`).
     let mut planted: Vec<&str> = ["private_key", "client_secret", "refresh_token"]
@@ -314,6 +303,27 @@ fn adc(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         Err(error) => debug_of(&planted, error),
     }
     Ok(())
+}
+
+/// What the setup's credential value holds: none, the key file's path, the key
+/// itself, a value that is no key, or a placeholder for a variable.
+fn adc_value(
+    u: &mut Unstructured<'_>,
+    path: &str,
+    key_text: &str,
+) -> arbitrary::Result<Option<Credential>> {
+    Ok(match u.int_in_range(0..=4)? {
+        0 => None,
+        1 => Some(Credential::Value(Secret::new(path))),
+        2 => Some(Credential::Value(Secret::new(key_text))),
+        3 => Some(Credential::Value(Secret::new(format!(
+            "{PLANTED_VALUE}{}",
+            string(u)?
+        )))),
+        _ => Some(Credential::Placeholder {
+            variable: string(u)?,
+        }),
+    })
 }
 
 /// A CA bundle of any bytes, and a proxy URL of any text.
@@ -423,9 +433,27 @@ fn head_of(repo: &std::path::Path) -> Option<String> {
     Some(head.trim().to_owned())
 }
 
+/// The value a CI variable is given: `true` for the flags, an event name, a
+/// branch ref, or any text.
+fn ci_value(u: &mut Unstructured<'_>, name: &str) -> arbitrary::Result<String> {
+    Ok(match name {
+        "GITHUB_ACTIONS" | "TF_BUILD" | "CI" => "true".to_owned(),
+        "GITHUB_EVENT_NAME" => (*u.choose(&["push", "pull_request", "schedule"])?).to_owned(),
+        "GITHUB_REF" => format!("refs/heads/{}", string(u)?),
+        _ => string(u)?,
+    })
+}
+
 /// The variables of a CI run (GitHub's, GitLab's, Azure's) and the event file
 /// GitHub writes: the diff source, the pushed branch, the default branch, and
 /// the files changed in a repository of two commits.
+/// The value of the variable `name` in a CI environment built by hand.
+fn variable_in(vars: &[(&str, String)], name: &str) -> Option<String> {
+    vars.iter()
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| value.clone())
+}
+
 fn ci_event(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let (Ok(dir), Some(repo)) = (tempfile::tempdir(), repository()) else {
         return Ok(());
@@ -477,14 +505,7 @@ fn ci_event(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         "OPENTIDE_PUSH_BASE",
     ] {
         if u.ratio(1, 3)? {
-            let value = match name {
-                "GITHUB_ACTIONS" | "TF_BUILD" | "CI" => "true".to_owned(),
-                "GITHUB_EVENT_NAME" => {
-                    (*u.choose(&["push", "pull_request", "schedule"])?).to_owned()
-                }
-                "GITHUB_REF" => format!("refs/heads/{}", string(u)?),
-                _ => string(u)?,
-            };
+            let value = ci_value(u, name)?;
             vars.push((name, value));
         }
     }
@@ -507,11 +528,7 @@ fn ci_event(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         vars.push(("CI_COMMIT_SHA", head.clone()));
         vars.push(("BUILD_SOURCEVERSION", head));
     }
-    let lookup = |name: &str| {
-        vars.iter()
-            .find(|(key, _)| *key == name)
-            .map(|(_, value)| value.clone())
-    };
+    let lookup = |name: &str| variable_in(&vars, name);
     let ci = git::ci(&lookup);
     let _ = git::is_change_request(ci, &lookup);
     let _ = git::pushed_branch(ci, &lookup);
@@ -529,13 +546,10 @@ fn ci_event(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     Ok(())
 }
 
-/// A rev spec of any text through `commit_changes` in a repository of two
-/// commits: the files of a commit, or an error that says something.
-fn revision(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    let Some(repo) = repository() else {
-        return Ok(());
-    };
-    let spec = match u.int_in_range(0..=6)? {
+/// A rev spec: `HEAD`, an ancestor, a peeled ref, a reflog or a search, each
+/// of any text, or any text at all.
+fn revision_spec(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
+    Ok(match u.int_in_range(0..=6)? {
         0 => "HEAD".to_owned(),
         1 => format!("HEAD~{}", string(u)?),
         2 => format!("HEAD^{{{}}}", string(u)?),
@@ -543,7 +557,16 @@ fn revision(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         4 => format!("@{{{}}}", string(u)?),
         5 => format!(":/{}", string(u)?),
         _ => string(u)?,
+    })
+}
+
+/// A rev spec of any text through `commit_changes` in a repository of two
+/// commits: the files of a commit, or an error that says something.
+fn revision(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let Some(repo) = repository() else {
+        return Ok(());
     };
+    let spec = revision_spec(u)?;
     let folder = (*u.choose(&["", "rules", "rules/a.yaml", "."])?).to_owned();
     let folder = if u.ratio(1, 4)? { string(u)? } else { folder };
     let no_env = |_: &str| None::<std::ffi::OsString>;
@@ -564,4 +587,302 @@ fn revision(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         ),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::values::{drawing_arm, seeded_inputs};
+    use super::*;
+    use opentide_connectors::TenantLabel;
+
+    type Arm = fn(&mut Unstructured<'_>) -> arbitrary::Result<()>;
+
+    /// The arms of `credentials`, in the order of its draw.
+    const ARMS: [Arm; 6] = [
+        resolve,
+        entra_source,
+        adc,
+        bundle_and_proxy,
+        ci_event,
+        revision,
+    ];
+
+    #[test]
+    fn a_variable_is_found_by_its_name_and_the_first_one_wins() {
+        let vars = vec![
+            ("A", "one".to_owned()),
+            ("B", "two".to_owned()),
+            ("A", "three".to_owned()),
+        ];
+        assert_eq!(variable_in(&vars, "A").as_deref(), Some("one"));
+        assert_eq!(variable_in(&vars, "B").as_deref(), Some("two"));
+        assert_eq!(variable_in(&vars, "C"), None);
+        assert_eq!(variable_in(&[], "A"), None);
+    }
+
+    #[derive(Debug)]
+    struct Leaky(&'static str);
+
+    impl std::fmt::Display for Leaky {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "refused {}", self.0)
+        }
+    }
+
+    #[test]
+    fn credentials_runs_the_arm_its_first_draw_names() {
+        for bytes in seeded_inputs().take(1200) {
+            let arm = Unstructured::new(&bytes)
+                .int_in_range(0..=5)
+                .expect("bytes");
+            let mut whole = Unstructured::new(&bytes);
+            let mut by_hand = Unstructured::new(&bytes);
+            by_hand.int_in_range(0..=5).expect("bytes");
+            let ran = credentials(&mut whole);
+            let expected = ARMS[arm](&mut by_hand);
+            assert_eq!(ran, expected, "arm {arm}");
+            assert_eq!(whole.len(), by_hand.len(), "arm {arm} read other bytes");
+        }
+    }
+
+    #[test]
+    fn each_arm_of_credentials_draws_from_its_input() {
+        for (arm, run) in ARMS.iter().enumerate() {
+            let mut most = 0;
+            for bytes in seeded_inputs().take(300) {
+                let mut u = Unstructured::new(&bytes);
+                // A short run is one of the inputs that ran out, not an error here.
+                let _ = run(&mut u);
+                most = most.max(bytes.len() - u.len());
+            }
+            assert!(most > 10, "arm {arm} read at most {most} bytes");
+        }
+    }
+
+    #[test]
+    fn a_secret_in_what_a_value_shows_is_found() {
+        let result = std::panic::catch_unwind(|| debug_of(&[SECRET], &format!("x {SECRET} y")));
+        assert!(result.is_err());
+        debug_of(&[SECRET], &"nothing planted");
+    }
+
+    #[test]
+    fn a_secret_in_a_result_is_found_whether_it_is_a_value_or_an_error() {
+        let in_value = std::panic::catch_unwind(|| {
+            shows(&[SECRET], &Ok::<_, Leaky>(format!("value {SECRET}")));
+        });
+        assert!(in_value.is_err(), "a planted secret in a value");
+        let in_display = std::panic::catch_unwind(|| {
+            shows(&[SECRET], &Err::<(), _>(Leaky(SECRET)));
+        });
+        assert!(in_display.is_err(), "a planted secret in an error");
+        shows(&[SECRET], &Ok::<_, Leaky>("clean"));
+        shows(&[SECRET], &Err::<(), _>(Leaky("clean")));
+    }
+
+    #[test]
+    fn a_client_that_shows_a_planted_secret_in_its_debug_is_found() {
+        let env = Environment::default();
+        let settings = HttpSettings::default();
+        let clean = HttpClient::new(&TenantLabel::new("sentinel", "t"), &settings, &env, None)
+            .expect("a client");
+        http_client_debug(&clean);
+        // The label is part of a client's `Debug`.
+        let leaky = HttpClient::new(&TenantLabel::new("sentinel", SECRET), &settings, &env, None)
+            .expect("a client");
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            http_client_debug(&leaky);
+        }));
+        assert!(result.is_err());
+    }
+
+    fn drawn<T>(
+        max: u8,
+        arm: u8,
+        draw: impl Fn(&mut Unstructured<'_>) -> arbitrary::Result<T>,
+    ) -> Vec<T> {
+        drawing_arm(max, arm)
+            .take(40)
+            .map(|bytes| draw(&mut Unstructured::new(&bytes)).expect("bytes"))
+            .collect()
+    }
+
+    #[test]
+    fn a_setup_value_is_a_reference_the_secret_or_a_string() {
+        for value in drawn(5, 0, setup_value) {
+            assert!(
+                value.starts_with('$') && !value.ends_with('}') || value.starts_with("${"),
+                "{value}"
+            );
+        }
+        for value in drawn(5, 1, setup_value) {
+            assert!(value.starts_with("${") && value.ends_with('}'), "{value}");
+        }
+        assert!(drawn(5, 2, setup_value).iter().all(|v| v == SECRET));
+        assert!(
+            drawn(5, 3, setup_value)
+                .iter()
+                .all(|v| *v == format!("${SECRET}"))
+        );
+        let strings = drawn(5, 4, setup_value);
+        assert!(strings.iter().any(|v| !v.is_empty()));
+        assert!(strings.iter().all(|v| v != SECRET));
+        assert!(drawn(5, 0, setup_value).iter().any(|v| v == "$TOKEN"));
+        assert!(drawn(5, 1, setup_value).iter().any(|v| v == "${AZ-SECRET}"));
+    }
+
+    #[test]
+    fn a_variable_is_token_az_secret_or_a_string() {
+        assert!(drawn(3, 0, variable).iter().all(|v| v == "TOKEN"));
+        assert!(drawn(3, 1, variable).iter().all(|v| v == "AZ-SECRET"));
+        let strings = drawn(3, 2, variable);
+        assert!(strings.iter().any(|v| !v.is_empty() && v != "TOKEN"));
+    }
+
+    #[test]
+    fn an_environment_holds_the_secret_in_a_variable_and_in_a_proxy_url() {
+        let (mut with_token, mut with_proxy, mut pairs) = (0, 0, 0);
+        for bytes in seeded_inputs().take(1000) {
+            let env = environment(&mut Unstructured::new(&bytes)).expect("bytes");
+            pairs += env.iter().count();
+            if env.get("TOKEN") == Some(SECRET) {
+                with_token += 1;
+            }
+            if ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"]
+                .iter()
+                .any(|name| env.get(name).is_some_and(|url| url.contains(SECRET)))
+            {
+                with_proxy += 1;
+            }
+        }
+        assert!(pairs > 1000, "{pairs}");
+        assert!((300..700).contains(&with_token), "{with_token}");
+        assert!((100..400).contains(&with_proxy), "{with_proxy}");
+    }
+
+    #[test]
+    fn a_tenant_setup_names_a_few_keys_and_auth_is_one_of_three_words() {
+        let (mut auth, mut keys) = (0, 0);
+        for bytes in seeded_inputs().take(1000) {
+            let setup = tenant_setup(&mut Unstructured::new(&bytes)).expect("bytes");
+            keys += setup.len();
+            for (key, value) in &setup {
+                assert!(SETUP_KEYS.contains(&key.as_str()), "{key}");
+                if key == "auth" {
+                    auth += 1;
+                    let word = value.as_str();
+                    // Or the one in eight that is an object of its own.
+                    assert!(
+                        word.is_none_or(|w| ["client_secret", "oidc", "other"].contains(&w))
+                            || matches!(value, Json::Object(_)),
+                        "{value:?}"
+                    );
+                }
+            }
+        }
+        assert!(keys > 2000, "{keys}");
+        assert!(auth > 100, "{auth}");
+    }
+
+    #[test]
+    fn a_tenant_setup_keeps_auth_to_its_words_and_the_other_keys_to_theirs() {
+        let mut other_words = 0;
+        for bytes in seeded_inputs().take(1500) {
+            let setup = tenant_setup(&mut Unstructured::new(&bytes)).expect("bytes");
+            for (key, value) in &setup {
+                if key == "auth" {
+                    if let Some(word) = value.as_str() {
+                        assert!(["client_secret", "oidc", "other"].contains(&word), "{word}");
+                    }
+                } else if value.as_str() == Some("client_secret") {
+                    other_words += 1;
+                }
+            }
+        }
+        assert_eq!(other_words, 0);
+    }
+
+    #[test]
+    fn the_repository_holds_two_commits_and_its_head_is_the_main_ref() {
+        let repo = repository().expect("git builds the repository");
+        assert!(repo.join("rules/a.yaml").is_file());
+        assert!(repo.join("rules/b.yaml").is_file());
+        let head = head_of(repo).expect("a head");
+        let file = std::fs::read_to_string(repo.join(".git/refs/heads/main")).unwrap();
+        assert_eq!(head, file.trim());
+        assert_eq!(head.len(), 40, "{head}");
+        assert!(head.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(head_of(&repo.join("rules")), None);
+    }
+
+    #[test]
+    fn a_credential_value_is_none_a_path_a_key_a_planted_value_or_a_placeholder() {
+        let path = "/tmp/key.json";
+        let key = "{\"type\":\"service_account\"}";
+        let draw = |u: &mut Unstructured<'_>| adc_value(u, path, key);
+        assert!(drawn(4, 0, draw).iter().all(Option::is_none));
+        for value in drawn(4, 1, draw) {
+            assert!(matches!(&value, Some(Credential::Value(s)) if s.expose() == path));
+        }
+        for value in drawn(4, 2, draw) {
+            assert!(matches!(&value, Some(Credential::Value(s)) if s.expose() == key));
+        }
+        for value in drawn(4, 3, draw) {
+            assert!(
+                matches!(&value, Some(Credential::Value(s)) if s.expose().starts_with(PLANTED_VALUE))
+            );
+        }
+        assert!(
+            drawn(4, 4, draw)
+                .iter()
+                .all(|v| matches!(v, Some(Credential::Placeholder { .. })))
+        );
+    }
+
+    #[test]
+    fn a_ci_variable_is_given_the_value_its_name_calls_for() {
+        let bytes: Vec<u8> = (0..=255).collect();
+        for name in ["GITHUB_ACTIONS", "TF_BUILD", "CI"] {
+            let value = ci_value(&mut Unstructured::new(&bytes), name).expect("bytes");
+            assert_eq!(value, "true", "{name}");
+        }
+        let mut events = std::collections::BTreeSet::new();
+        for bytes in seeded_inputs().take(200) {
+            events.insert(
+                ci_value(&mut Unstructured::new(&bytes), "GITHUB_EVENT_NAME").expect("bytes"),
+            );
+        }
+        assert_eq!(
+            events.into_iter().collect::<Vec<_>>(),
+            ["pull_request", "push", "schedule"]
+        );
+        let reference = ci_value(&mut Unstructured::new(&bytes), "GITHUB_REF").expect("bytes");
+        assert!(reference.starts_with("refs/heads/"), "{reference}");
+        let other = ci_value(&mut Unstructured::new(&bytes), "CI_COMMIT_BRANCH").expect("bytes");
+        assert!(
+            !other.starts_with("refs/heads/") && other != "true",
+            "{other}"
+        );
+    }
+
+    #[test]
+    fn a_rev_spec_has_the_shape_its_draw_names() {
+        let draw = revision_spec;
+        assert!(drawn(6, 0, draw).iter().all(|s| s == "HEAD"));
+        assert!(drawn(6, 1, draw).iter().all(|s| s.starts_with("HEAD~")));
+        for spec in drawn(6, 2, draw) {
+            assert!(spec.starts_with("HEAD^{") && spec.ends_with('}'), "{spec}");
+        }
+        for spec in drawn(6, 3, draw) {
+            assert!(spec.contains("^{") && spec.ends_with('}'), "{spec}");
+        }
+        assert!(drawn(6, 3, draw).iter().any(|s| !s.starts_with("HEAD^{")));
+        for spec in drawn(6, 4, draw) {
+            assert!(spec.starts_with("@{") && spec.ends_with('}'), "{spec}");
+        }
+        assert!(drawn(6, 5, draw).iter().all(|s| s.starts_with(":/")));
+        let plain = drawn(6, 6, draw);
+        assert!(plain.iter().all(|s| s != "HEAD" && !s.starts_with("HEAD~")));
+        assert!(plain.iter().any(|s| !s.is_empty()));
+    }
 }

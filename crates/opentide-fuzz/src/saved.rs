@@ -239,6 +239,12 @@ pub fn selected_by_environment(name: &str) -> bool {
     selected(name, limit.as_deref())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The text [`known`] reads on this thread, for a test.
+    static TEST_KNOWN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
 /// One input a target fails on and nobody has fixed: a row of `known.toml`.
 ///
 /// The replay expects it to fail, and fails when it starts to pass. The fix
@@ -288,6 +294,11 @@ pub fn parse_known(text: &str) -> Result<Vec<Known>, toml::de::Error> {
 /// When the file is missing or does not parse.
 pub fn known() -> Vec<Known> {
     let path = crate_dir().join("known.toml");
+    // A unit test gives its thread a file of its own: the real one may have no rows.
+    #[cfg(test)]
+    if let Some(text) = TEST_KNOWN.with_borrow(Clone::clone) {
+        return parse_known(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    }
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     parse_known(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
@@ -419,5 +430,114 @@ mod tests {
     #[test]
     fn a_missing_directory_holds_nothing() {
         assert!(files(Path::new("/no/such/directory")).is_empty());
+    }
+
+    #[test]
+    fn crate_dir_is_this_crates_folder() {
+        let dir = crate_dir();
+        assert!(dir.join("Cargo.toml").is_file(), "{}", dir.display());
+        assert!(dir.join("known.toml").is_file());
+        assert!(dir.ends_with("opentide-fuzz"), "{}", dir.display());
+    }
+
+    /// What the probe prints for the variable the child process is given.
+    const PROBE: &str = "OPENTIDE_FUZZ_SAVED_PROBE";
+
+    /// Not a test of its own: the child process of [`in_a_child`] runs it, with the environment
+    /// the test under study asks for (a test cannot set a variable in its own process), and
+    /// prints what the function under study made of it. Run alone it does nothing.
+    #[test]
+    fn environment_probe() {
+        let Some(what) = std::env::var_os(PROBE) else {
+            return;
+        };
+        match what.to_str() {
+            Some("corpus") => println!("PROBE: {:?}", corpus_from_environment()),
+            Some(name) => println!("PROBE: {}", selected_by_environment(name)),
+            None => unreachable!("the probe is named in text"),
+        }
+    }
+
+    /// What `environment_probe` prints (or `Err` with its output when it fails), for `probe`
+    /// and the extra variables.
+    fn in_a_child(probe: &str, vars: &[(&str, &str)]) -> Result<String, String> {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", "saved::tests::environment_probe", "--nocapture"])
+            .env_remove(CORPUS_VARIABLE)
+            .env_remove(TARGET_VARIABLE)
+            .env(PROBE, probe);
+        for (name, value) in vars {
+            command.env(name, value);
+        }
+        let output = command.output().unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if !output.status.success() {
+            return Err(text);
+        }
+        text.lines()
+            .find_map(|line| line.strip_prefix("PROBE: "))
+            .map(str::to_owned)
+            .ok_or(text)
+    }
+
+    #[test]
+    fn the_corpus_is_the_folder_the_variable_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let named = dir.path().to_str().unwrap();
+        assert_eq!(in_a_child("corpus", &[]).unwrap(), "None");
+        // An empty value is no value.
+        assert_eq!(
+            in_a_child("corpus", &[(CORPUS_VARIABLE, "")]).unwrap(),
+            "None"
+        );
+        assert_eq!(
+            in_a_child("corpus", &[(CORPUS_VARIABLE, named)]).unwrap(),
+            format!("Some({:?})", dir.path())
+        );
+        let missing = dir.path().join("no-such-folder");
+        let error = in_a_child("corpus", &[(CORPUS_VARIABLE, missing.to_str().unwrap())])
+            .expect_err("a typo must not replay nothing and pass");
+        assert!(error.contains("is not a folder"), "{error}");
+    }
+
+    #[test]
+    fn the_variable_limits_a_replay_to_the_target_it_names() {
+        assert_eq!(in_a_child("kql", &[]).unwrap(), "true");
+        assert_eq!(in_a_child("spl", &[(TARGET_VARIABLE, "")]).unwrap(), "true");
+        assert_eq!(
+            in_a_child("kql", &[(TARGET_VARIABLE, "kql")]).unwrap(),
+            "true"
+        );
+        assert_eq!(
+            in_a_child("spl", &[(TARGET_VARIABLE, "kql")]).unwrap(),
+            "false"
+        );
+        let error = in_a_child("kql", &[(TARGET_VARIABLE, "no-such-target")])
+            .expect_err("a typo must not run nothing and pass");
+        assert!(error.contains("names no target"), "{error}");
+    }
+
+    #[test]
+    fn the_rows_of_known_toml_are_read_through_known() {
+        TEST_KNOWN.with_borrow_mut(|slot| {
+            *slot = Some(
+                "[[known]]\ntarget = \"kql\"\ninput = \"known/kql/a\"\nissue = 7\n".to_owned(),
+            );
+        });
+        let rows = known();
+        TEST_KNOWN.with_borrow_mut(|slot| *slot = None);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].target, "kql");
+        assert_eq!(rows[0].issue, 7);
+        // Without a file of its own the thread reads the crate's: no rows today.
+        assert_eq!(
+            known(),
+            parse_known(&std::fs::read_to_string(crate_dir().join("known.toml")).unwrap()).unwrap()
+        );
     }
 }

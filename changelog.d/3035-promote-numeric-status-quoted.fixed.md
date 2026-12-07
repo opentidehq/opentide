@@ -1,0 +1,1 @@
+- **`opentide promote` quotes a status that YAML reads as a number** ([#3035](https://github.com/opentidehq/opentide/issues/3035)). A target such as `1e3`, `0o7` or `-.5` was written as it is and read back as a number, not the text; it is now written as a quoted string.

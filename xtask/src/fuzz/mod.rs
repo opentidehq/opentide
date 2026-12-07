@@ -10,6 +10,7 @@
 //! (`run`, `cmin`, `triage`) are the engine's own (`opentide-fuzz-engine --help`); these start
 //! it with the folders and defaults of this workspace.
 
+pub mod select;
 pub mod smoke;
 pub mod wrapper;
 
@@ -75,6 +76,15 @@ pub enum Cmd {
     /// The engine's check for CI: `magic` is solved from a fixed seed within 60 s,
     /// and `kql` runs for 30 s without a crash
     Smoke(smoke::SmokeArgs),
+    /// The targets a pull request's change fuzzes (CI's PR tier, #2766)
+    ///
+    /// Reads the files `--base...--head` changes (or `--paths`, for a dry run), maps them to
+    /// workspace crates, and the crates to the targets that exercise them (`xtask/fuzz.toml`'s
+    /// `crates`, through the dependency graph). Prints the selection as JSON; with `--out`
+    /// it writes `shards.json` (the nightly's plan format) and `selection.json`, and in CI it
+    /// sets the step's outputs and summary. Docs and tests select nothing; the harness, the
+    /// lockfile and the toolchain select every target, briefly.
+    Select(select::SelectArgs),
 }
 
 /// `cargo xtask fuzz run`'s arguments.
@@ -174,6 +184,7 @@ pub fn run(command: &Cmd) -> Result<u8> {
         Cmd::Cmin(args) => cmin(args),
         Cmd::Triage(args) => triage(args),
         Cmd::Smoke(args) => smoke::run(args),
+        Cmd::Select(args) => select::run(args),
     }
 }
 
@@ -406,6 +417,22 @@ pub fn run_engine(
     out: &Path,
     seed_files: &[PathBuf],
 ) -> Result<Outcome> {
+    run_engine_with(binary, target, seconds, seed, out, seed_files, &[])
+}
+
+/// [`run_engine`] with more arguments for the worker (`--no-cmplog`).
+///
+/// # Errors
+/// When the engine cannot be started or the crash folder cannot be read.
+pub fn run_engine_with(
+    binary: &Path,
+    target: &str,
+    seconds: u64,
+    seed: Option<u64>,
+    out: &Path,
+    seed_files: &[PathBuf],
+    extra: &[&str],
+) -> Result<Outcome> {
     let mut command = Command::new(binary);
     command
         .arg("worker")
@@ -416,6 +443,7 @@ pub fn run_engine(
     if let Some(seed) = seed {
         command.args(["--seed", &seed.to_string()]);
     }
+    command.args(extra);
     command.args(seed_files);
     let status = command.status().context("run the engine")?;
     Ok(Outcome {
@@ -659,12 +687,16 @@ mod tests {
         std::fs::write(out.path().join("crashes/b"), b"x")?;
         std::fs::write(out.path().join("crashes/a"), b"x")?;
         std::fs::write(out.path().join("crashes/.hidden"), b"x")?;
+        // Only `<name>.json` beside `<name>` is a signature; other extensions are inputs.
+        std::fs::write(out.path().join("crashes/a.json"), b"{}")?;
+        std::fs::write(out.path().join("crashes/b.txt"), b"x")?;
+        std::fs::write(out.path().join("crashes/lone.json"), b"{}")?;
         std::fs::create_dir(out.path().join("crashes/dir"))?;
         let names: Vec<_> = crashes(out.path())?
             .iter()
             .filter_map(|path| path.file_name()?.to_str().map(str::to_string))
             .collect();
-        assert_eq!(names, ["a", "b"]);
+        assert_eq!(names, ["a", "b", "b.txt", "lone.json"]);
         Ok(())
     }
 
@@ -874,5 +906,33 @@ mod tests {
             Ok(Cmd::List)
         ));
         assert!(crate::parse_subcommand::<Cmd>(&["run"]).is_err());
+    }
+    #[test]
+    fn an_instrument_directory_is_named_for_the_crates_in_it() {
+        let base = Path::new("/t");
+        let names = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let directory = |list: &[&str]| {
+            target_directory_for(base, Some(names(list).as_slice()))
+                .strip_prefix("/t/fuzz-instrument")
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        // Letters, digits and underscores stay, a comma becomes `+`, anything else goes.
+        let label = |list: &[&str]| directory(list).rsplit_once('-').unwrap().0.to_owned();
+        assert_eq!(label(&["a_1", "b"]), "a_1+b");
+        assert_eq!(label(&["a-b.c", "d e"]), "abc+de");
+        assert_eq!(label(&["Z9"]), "Z9");
+        assert_eq!(label(&[]), "none");
+        // The label is cut at forty characters; the hash is twelve hex digits.
+        let long = "x".repeat(60);
+        assert_eq!(label(&[long.as_str()]), "x".repeat(40));
+        let hash = directory(&["a_1", "b"])
+            .rsplit_once('-')
+            .unwrap()
+            .1
+            .to_owned();
+        assert_eq!(hash.len(), 12);
+        assert!(hash.chars().all(|c| c.is_ascii_hexdigit()), "{hash}");
     }
 }

@@ -1,0 +1,372 @@
+//! `cargo xtask check-toml-values`, `check-languages` and `coverage fuzz` / `gaps` end to end, on
+//! scratch repositories and a stand-in for `cargo llvm-cov`: what each prints, what it writes
+//! and its exit status (0 passed, 1 failed, 2 could not run).
+
+#![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "test helpers outside #[test] functions")]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("xtask-cov-{name}-{}", std::process::id()));
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    std::fs::create_dir_all(dir.join("xtask")).unwrap();
+    dir
+}
+
+fn write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn text(output: &Output) -> String {
+    format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+/// `xtask <args>` as `cargo xtask` runs it in the repository `repo` (its `xtask` directory is
+/// `CARGO_MANIFEST_DIR`, from which the repository is found).
+fn xtask(repo: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
+    command
+        .args(args)
+        .current_dir(repo)
+        .env("CARGO_MANIFEST_DIR", repo.join("xtask"));
+    command
+}
+
+fn real_xtask(args: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
+    command
+        .args(args)
+        .env("CARGO_MANIFEST_DIR", env!("CARGO_MANIFEST_DIR"));
+    command.output().unwrap()
+}
+
+#[test]
+fn the_toml_value_check_passes_on_this_repository() {
+    let output = real_xtask(&["check-toml-values"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stdout).starts_with("check-toml-values: "),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn the_toml_value_check_fails_on_a_use_outside_the_listed_modules() {
+    let repo = scratch("toml-bad");
+    write(
+        &repo.join("crates/x/src/lib.rs"),
+        "pub fn f(v: &toml::Value) -> bool { v.is_table() }\n",
+    );
+    let output = xtask(&repo, &["check-toml-values"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(text(&output).contains("error: "), "{}", text(&output));
+    assert!(
+        text(&output).contains("check-toml-values: "),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn the_toml_value_check_cannot_run_outside_a_repository() {
+    let repo = scratch("toml-none");
+    let output = xtask(&repo, &["check-toml-values"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("run it from the repository"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn the_language_check_passes_on_this_repository() {
+    let output = real_xtask(&["check-languages"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stdout).starts_with("check-languages: "),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn the_language_check_fails_on_a_repository_missing_every_artefact() {
+    let repo = scratch("lang-bad");
+    write(&repo.join("crates/opentide-core/src/lib.rs"), "");
+    let output = xtask(&repo, &["check-languages"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("check-languages: "),
+        "{}",
+        text(&output)
+    );
+    assert!(text(&output).contains("violation(s)"), "{}", text(&output));
+}
+
+#[test]
+fn the_language_check_cannot_run_outside_a_repository() {
+    let repo = scratch("lang-none");
+    let output = xtask(&repo, &["check-languages"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("no crates/opentide-core/src/lib.rs under"),
+        "{}",
+        text(&output)
+    );
+}
+
+const LCOV: &str =
+    "SF:{root}/crates/kql/src/lib.rs\nDA:3,2\nDA:4,2\nDA:5,0\nDA:6,1\nDA:9,7\nend_of_record\n";
+
+/// A scratch workspace with `kql` and the harness, and a `cargo` that answers `metadata` and
+/// `llvm-cov` (logging each call, writing what `report` is asked to).
+struct Workspace {
+    dir: PathBuf,
+}
+
+impl Workspace {
+    fn new(name: &str) -> Self {
+        let dir = scratch(name);
+        let root = dir.join("root");
+        let here = dir.display();
+        let lcov = LCOV.replace("{root}", &root.display().to_string());
+        write(&dir.join("lcov.txt"), &lcov);
+        write(
+            &dir.join("summary.json"),
+            &format!(
+                r#"{{"type":"llvm.coverage.json.export","version":"2.0.1","data":[{{"files":[{{"filename":"{}/crates/kql/src/lib.rs","summary":{{"lines":{{"count":5,"covered":4,"percent":80.0}}}}}}],"totals":{{}}}}]}}"#,
+                root.display()
+            ),
+        );
+        write(
+            &dir.join("metadata.json"),
+            &format!(
+                r#"{{"packages":[{{"id":"kql 0.1.0","name":"kql","manifest_path":"{r}/crates/kql/Cargo.toml","dependencies":[]}},{{"id":"opentide-fuzz 0.1.0","name":"opentide-fuzz","manifest_path":"{r}/crates/opentide-fuzz/Cargo.toml","dependencies":[]}}],"workspace_members":["kql 0.1.0","opentide-fuzz 0.1.0"],"workspace_root":"{r}"}}"#,
+                r = root.display()
+            ),
+        );
+        std::fs::create_dir_all(root.join("xtask")).unwrap();
+        let script = dir.join("cargo");
+        let body = format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = metadata ]; then cat '{here}/metadata.json'; exit 0; fi\n\
+             echo \"$* target=$OPENTIDE_FUZZ_TARGET corpus=$OPENTIDE_FUZZ_CORPUS pwd=$(pwd)\" >> '{here}/llvm-cov.log'\n\
+             [ \"$1\" = llvm-cov ] || exit 9\n\
+             [ \"$2\" = nextest ] && [ -e '{here}/replay-fails' ] && exit 1\n\
+             if [ \"$2\" = report ]; then\n\
+               out=\n\
+               prev=\n\
+               for a in \"$@\"; do [ \"$prev\" = --output-path ] && out=$a; prev=$a; done\n\
+               case \"$3\" in\n\
+                 --lcov) cp '{here}/lcov.txt' \"$out\";;\n\
+                 --json) cp '{here}/summary.json' \"$out\";;\n\
+               esac\n\
+             fi\n\
+             exit 0\n"
+        );
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&script)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), body.as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+        Self { dir }
+    }
+
+    fn fuzz(&self, extra: &[&str]) -> Output {
+        let out = self.dir.join("out");
+        let mut command = xtask(&self.dir.join("root"), &["coverage", "fuzz", "--out"]);
+        command
+            .arg(&out)
+            .args(extra)
+            .env("CARGO", self.dir.join("cargo"));
+        command.output().unwrap()
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.dir.join("llvm-cov.log")).unwrap_or_default()
+    }
+}
+
+#[test]
+fn coverage_fuzz_replays_each_target_then_every_target_and_writes_the_reach() {
+    let ws = Workspace::new("fuzz");
+    let out = ws.dir.join("out");
+    // A map of a target since removed, and a run before this one, must not sit beside this run's.
+    write(&out.join("reach-by-target/gone.json"), "{}");
+    let output = ws.fuzz(&["--target", "kql"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(
+        stdout.contains(&format!(
+            "coverage fuzz: wrote {}/reach.json and 1 per-target maps under {}/reach-by-target",
+            out.display(),
+            out.display()
+        )),
+        "{stdout}"
+    );
+    assert!(stdout.contains("  kql: 4 / 5 lines"), "{stdout}");
+    assert!(!out.join("reach-by-target/gone.json").exists());
+    assert!(out.join("reach-by-target/kql.json").is_file());
+    let reach = std::fs::read_to_string(out.join("reach.json")).unwrap();
+    assert!(reach.contains("\"reached\": 4"), "{reach}");
+    assert!(reach.contains("crates/kql/src/lib.rs"), "{reach}");
+    let log = ws.log();
+    let calls: Vec<&str> = log
+        .lines()
+        .map(|line| line.split(" target=").next().unwrap())
+        .collect();
+    let nextest = "llvm-cov nextest --no-report --package opentide-fuzz --test replay";
+    assert_eq!(
+        calls,
+        [
+            "llvm-cov clean --workspace",
+            nextest,
+            &format!(
+                "llvm-cov report --lcov --output-path {}/replay.lcov",
+                out.display()
+            ),
+            "llvm-cov clean --profraw-only",
+            nextest,
+            &format!(
+                "llvm-cov report --json --summary-only --output-path {}/replay-summary.json",
+                out.display()
+            ),
+            &format!(
+                "llvm-cov report --lcov --output-path {}/replay.lcov",
+                out.display()
+            ),
+        ],
+        "{log}"
+    );
+    let targets: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains(" nextest "))
+        .map(|line| {
+            line.split("target=")
+                .nth(1)
+                .unwrap()
+                .split(' ')
+                .next()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(targets, ["kql", ""], "one target, then every target");
+    assert!(
+        log.lines()
+            .all(|l| l.contains(&format!("pwd={}/root", ws.dir.display()))),
+        "run in the workspace root: {log}"
+    );
+}
+
+#[test]
+fn coverage_fuzz_without_a_previous_run_creates_its_folders() {
+    let ws = Workspace::new("fuzz-fresh");
+    let output = ws.fuzz(&["--target", "kql"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(ws.dir.join("out/reach-by-target/kql.json").is_file());
+}
+
+#[test]
+fn coverage_fuzz_takes_a_grown_corpus_that_exists_and_refuses_one_that_does_not() {
+    let ws = Workspace::new("fuzz-corpus");
+    let corpus = ws.dir.join("grown");
+    std::fs::create_dir_all(&corpus).unwrap();
+    let output = ws.fuzz(&["--target", "kql", "--corpus", corpus.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let canonical = std::fs::canonicalize(&corpus).unwrap();
+    assert!(
+        ws.log()
+            .contains(&format!("corpus={}", canonical.display())),
+        "{}",
+        ws.log()
+    );
+    let output = ws.fuzz(&["--corpus", ws.dir.join("typo").to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("which is not a directory"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn coverage_fuzz_refuses_a_target_that_does_not_exist() {
+    let ws = Workspace::new("fuzz-unknown");
+    let output = ws.fuzz(&["--target", "no_such_target"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("no fuzz target called `no_such_target`"),
+        "{}",
+        text(&output)
+    );
+    assert!(ws.log().is_empty(), "nothing ran: {}", ws.log());
+}
+
+#[test]
+fn coverage_fuzz_stops_when_a_replay_fails() {
+    let ws = Workspace::new("fuzz-fails");
+    write(&ws.dir.join("replay-fails"), "");
+    let output = ws.fuzz(&["--target", "kql"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains(
+            "`cargo llvm-cov nextest --no-report --package opentide-fuzz --test replay` failed"
+        ),
+        "{}",
+        text(&output)
+    );
+    assert!(!ws.dir.join("out/reach.json").exists());
+}
+
+#[test]
+fn coverage_gaps_lists_what_the_suite_reaches_and_the_replay_does_not() {
+    let ws = Workspace::new("gaps");
+    let output = ws.fuzz(&["--target", "kql"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let root = ws.dir.join("root");
+    // The suite runs lines 3 to 6 and 9 of lib.rs, and all of b.rs; the replay reached 3, 4, 6 and 9.
+    let suite = ws.dir.join("suite.lcov");
+    write(
+        &suite,
+        &format!(
+            "SF:{r}/crates/kql/src/lib.rs\nDA:3,1\nDA:4,1\nDA:5,1\nDA:6,1\nDA:9,1\nend_of_record\n\
+             SF:{r}/crates/kql/src/b.rs\nDA:1,1\nDA:2,1\nDA:3,1\nend_of_record\n",
+            r = root.display()
+        ),
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["coverage", "gaps", "--reach"])
+        .arg(ws.dir.join("out/reach.json"))
+        .arg("--suite")
+        .arg(&suite)
+        .args(["--metadata"])
+        .arg(ws.dir.join("metadata.json"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("`kql`"), "{stdout}");
+    assert!(
+        stdout.contains("| `crates/kql/src/b.rs` | 3 | 3 | 0 |"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("| `crates/kql/src/lib.rs` | 1 | 5 | 4 |"),
+        "{stdout}"
+    );
+}

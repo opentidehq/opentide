@@ -47,19 +47,33 @@ pub(super) fn rewriters(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let mode = u.arbitrary::<u8>()? % 10;
     let limit = LIMITS[usize::from(u.arbitrary::<u8>()?) % LIMITS.len()];
     match mode {
-        0 => limited(text(u), limit, Kind::Kql),
-        1 => limited(text(u), limit, Kind::Cql),
-        2 => limited(text(u), limit, Kind::Esql),
-        3 => limited(text(u), limit, Kind::PowerQuery),
-        4 => splunk(text(u)),
+        0 => {
+            limited(text(u), limit, Kind::Kql);
+        }
+        1 => {
+            limited(text(u), limit, Kind::Cql);
+        }
+        2 => {
+            limited(text(u), limit, Kind::Esql);
+        }
+        3 => {
+            limited(text(u), limit, Kind::PowerQuery);
+        }
+        4 => {
+            splunk(text(u));
+        }
         5 => mask(text(u)),
-        6 => telemetry(text(u)),
+        6 => {
+            telemetry(text(u));
+        }
         7 => {
             let (query, kind) = pipeline(u)?;
             limited(&query, limit, kind);
         }
         8 => compile(u)?,
-        _ => compile_text(text(u)),
+        _ => {
+            compile_text(text(u));
+        }
     }
     Ok(())
 }
@@ -134,8 +148,11 @@ impl Kind {
         let text = text.as_str();
         let blank = mask_query(text, false);
         let (has, stage) = match self {
+            // No stage follows a text whose last statement is no query (a
+            // `let`: `let x = x` and `| take 11` parses, but limits the value,
+            // #3058), the reading `kql_with_limit` goes by.
             Self::Kql => (
-                ends_in_stage(&blank, &["take", "limit"]),
+                ends_in_stage(&blank, &["take", "limit"]) || !opentide_kql::ending(text).tabular,
                 format!("\n| take {n}"),
             ),
             Self::Cql => {
@@ -383,8 +400,9 @@ fn nested(text: &str) -> bool {
 
 /// `query` through the dialect's rewriter: the answer is the query and one
 /// limit stage, or the query as it is when it has one; it parses when the
-/// query did, and writing it again changes nothing.
-fn limited(query: &str, limit: usize, kind: Kind) {
+/// query did, and writing it again changes nothing. Returns whether it took the query: not
+/// one over [`MAX_TEXT`], with no code in it, or with a digit that is not ASCII.
+fn limited(query: &str, limit: usize, kind: Kind) -> bool {
     let rewrite = kind.rewrite();
     let language = kind.language();
     // A text with no code (blank, or only comments) is no query. The digits
@@ -393,7 +411,7 @@ fn limited(query: &str, limit: usize, kind: Kind) {
         || mask_query(query, true).trim().is_empty()
         || query.chars().any(|c| c.is_numeric() && !c.is_ascii_digit())
     {
-        return;
+        return false;
     }
     let once = rewrite(query, limit);
     // What the engine reads: its own text, or for a dialect with no engine
@@ -437,38 +455,32 @@ fn limited(query: &str, limit: usize, kind: Kind) {
     // `well_formed` leaves it out and the model needs no rule for them.
     if well_formed && !control && !block_comment {
         let expected = kind.expected(query, limit);
-        // KQL leaves a query as it is, with no stage, only where the stage
-        // would not parse after it: no tabular expression to limit (a text
-        // that ends in a `let`, #2981).
-        let declined = kind == Kind::Kql
-            && once == kind.trimmed(query)
-            && language
-                .is_some_and(|language| !oracles::syntax_errors(language, &expected).is_empty());
-        if !declined {
-            assert_eq!(
-                once, expected,
-                "{kind:?}: the rewrite of {query:?} is not the query and one limit stage"
-            );
-        }
+        assert_eq!(
+            once, expected,
+            "{kind:?}: the rewrite of {query:?} is not the query and one limit stage"
+        );
     }
     // Writing it again changes nothing. A text that is no query (an unclosed
     // string swallows what follows it) has no stages to read.
     if well_formed {
         oracles::idempotent(|text: &String| rewrite(text, limit), &once);
     }
+    true
 }
 
 /// `spl_search`: a query that does not start with a command gets `search `;
-/// the answer parses when the query did, and is not changed again.
-fn splunk(query: &str) {
+/// the answer parses when the query did, and is not changed again. Returns whether it took the
+/// query: not one over [`MAX_TEXT`] or a blank one.
+fn splunk(query: &str) -> bool {
     if query.len() > MAX_TEXT || query.trim().is_empty() {
-        return;
+        return false;
     }
     let once = spl_search(query);
     if oracles::syntax_errors(LanguageId::Spl, query).is_empty() {
         oracles::reparses(LanguageId::Spl, &once);
     }
     oracles::idempotent(|text: &String| spl_search(text), &once);
+    true
 }
 
 // ---- mask_query ----
@@ -516,13 +528,14 @@ fn quoted(text: &str) -> String {
 }
 
 /// A telemetry query that reads is a known source and filters of unique
-/// fields; written again, word by word, it reads as itself.
-fn telemetry(query: &str) {
+/// fields; written again, word by word, it reads as itself. Returns whether it took the query:
+/// not one over [`MAX_TEXT`].
+fn telemetry(query: &str) -> bool {
     if query.len() > MAX_TEXT {
-        return;
+        return false;
     }
     let Ok((source, filters)) = parse_telemetry_query(query) else {
-        return;
+        return true;
     };
     assert!(
         TELEMETRY_SOURCES.iter().any(|(name, _)| *name == source),
@@ -544,6 +557,7 @@ fn telemetry(query: &str) {
         Ok((source, filters)),
         "the query written again reads differently: {again:?}"
     );
+    true
 }
 
 // ---- A generated query of one dialect ----
@@ -672,6 +686,15 @@ const STRINGS: &[&str] = &[
 /// let is written once, with the last value given; an exclusion of another
 /// tenant is not in it; and it parses when the pieces do.
 fn compile(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let (base, tenant, exclusions) = compile_inputs(u)?;
+    compiled(base, &exclusions, tenant);
+    Ok(())
+}
+
+/// The base query, the tenant and the exclusions [`compile`] draws from the bytes.
+fn compile_inputs(
+    u: &mut Unstructured<'_>,
+) -> arbitrary::Result<(&'static str, &'static str, Vec<Exclusion>)> {
     let base = *u.choose(&["Event | where A == 1", "T", "SecurityEvent\n| project A"])?;
     let tenants = ["prod", "dev"];
     let tenant = *u.choose(&tenants)?;
@@ -700,22 +723,22 @@ fn compile(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
             lets,
         });
     }
-    compiled(base, &exclusions, tenant);
-    Ok(())
+    Ok((base, tenant, exclusions))
 }
 
 /// One exclusion that sets one string, from a text: the query, the
-/// exclusion's stage, the let's name and its value, `\0`-separated.
-fn compile_text(text: &str) {
+/// exclusion's stage, the let's name and its value, `\0`-separated. Returns whether it took the
+/// text: four parts, a name of letters, digits and `_`, and not over [`MAX_TEXT`].
+fn compile_text(text: &str) -> bool {
     let mut parts = text.split('\0');
     let (Some(base), Some(query), Some(name), Some(value)) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
-        return;
+        return false;
     };
     let is_name = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.is_empty();
     if text.len() > MAX_TEXT || !is_name {
-        return;
+        return false;
     }
     let exclusion = Exclusion {
         tenant: None,
@@ -723,14 +746,16 @@ fn compile_text(text: &str) {
         lets: vec![(name.to_owned(), LetValue::String(value.to_owned()))],
     };
     compiled(base, &[exclusion], "prod");
+    true
 }
 
 /// The compiled query holds the query, each let once, only the exclusions of
-/// its tenant, and parses when the pieces do.
-fn compiled(base: &str, exclusions: &[Exclusion], tenant: &str) {
+/// its tenant, and parses when the pieces do. Returns the compiled query, `None` when the pieces
+/// do not compile.
+fn compiled(base: &str, exclusions: &[Exclusion], tenant: &str) -> Option<String> {
     // A name that is no identifier (or a keyword) writes nothing.
     let Ok(out) = compile_kql_query(base, exclusions, tenant) else {
-        return;
+        return None;
     };
     assert!(out.contains(base), "the query is not in the compiled one");
     let mut last = std::collections::BTreeSet::new();
@@ -772,6 +797,7 @@ fn compiled(base: &str, exclusions: &[Exclusion], tenant: &str) {
     if alone && stageable && oracles::syntax_errors(LanguageId::Kql, base).is_empty() {
         oracles::reparses(LanguageId::Kql, &out);
     }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -822,6 +848,21 @@ mod tests {
         limited("a //\r|", 10, Kind::Cql);
     }
 
+    /// #3058: a text whose last statement is a `let` has no query to limit,
+    /// though `let x = x` and `| take 11` parses (it limits the value): it is
+    /// kept as written, and the check expects that, not a stage.
+    #[test]
+    fn a_kql_text_ending_in_a_let_expects_no_stage() {
+        assert_eq!(Kind::Kql.expected("let x =x;", 10), "let x =x");
+        assert_eq!(kql_with_limit("let x =x;", 10), "let x =x");
+        assert_eq!(
+            Kind::Kql.expected("let x = 1; T", 10),
+            "let x = 1; T\n| take 11"
+        );
+        limited("let x =x;", 10, Kind::Kql);
+        limited("let x = 1; T", 10, Kind::Kql);
+    }
+
     #[test]
     fn a_mask_is_a_mask() {
         mask("a \"b\" // c\n'd'");
@@ -830,5 +871,210 @@ mod tests {
     #[test]
     fn a_word_is_quoted_for_a_shell() {
         assert_eq!(quoted("a'b"), "'a'\"'\"'b'");
+    }
+
+    fn steps(text: &str) -> Vec<String> {
+        cql_steps(text)
+    }
+
+    #[test]
+    fn a_cql_pipeline_is_split_at_the_pipes_outside_brackets_strings_and_comments() {
+        assert_eq!(steps("a | b"), ["a ", " b"]);
+        assert_eq!(steps(""), [""]);
+        assert_eq!(steps("a |"), ["a ", ""]);
+        // Brackets of every kind hold a pipe, however deep, and close again.
+        assert_eq!(steps("f(a | b) | c"), ["f(a | b) ", " c"]);
+        assert_eq!(steps("f({a | [b | c]}) | d"), ["f({a | [b | c]}) ", " d"]);
+        assert_eq!(steps("f(a) | g(b | c) | h"), ["f(a) ", " g(b | c) ", " h"]);
+        // A string is one `"` atom, whatever it holds, and an escape does not close it.
+        assert_eq!(steps(r#"f("x | y") | g"#), ["f(\") ", " g"]);
+        assert_eq!(steps(r#""a\"b|c" | d"#), ["\" ", " d"]);
+        assert_eq!(steps(r#""a\\" | d"#), ["\" ", " d"]);
+        // A line comment is dropped to its line break, which stays.
+        assert_eq!(steps("a // x | y\n| b"), ["a \n", " b"]);
+        assert_eq!(steps("a // x | y\r| b"), ["a \r", " b"]);
+        // A block comment is dropped whole, and an unclosed one takes the rest.
+        assert_eq!(steps("a /* | */ | b"), ["a  ", " b"]);
+        assert_eq!(steps("a /* | b"), ["a "]);
+        assert_eq!(steps("a /* * / | */ | b"), ["a  ", " b"]);
+        // `//` right after a word character is no comment (#2982).
+        assert_eq!(steps("%//H | x"), ["%//H ", " x"]);
+        assert_eq!(steps("a //H | x"), ["a "]);
+    }
+
+    #[test]
+    fn a_cql_regex_literal_is_one_atom_where_an_atom_may_start() {
+        assert_eq!(steps("x = /a|b/i | y"), ["x = / ", " y"]);
+        assert_eq!(steps("/a(b/ | y"), ["/ ", " y"]);
+        assert_eq!(steps("f(/a)/) | y"), ["f(/) ", " y"]);
+        // Not after a word: a slash there is a slash, so the pipe in it splits.
+        assert_eq!(steps("a /b|c/ | y"), ["a /b", "c/ ", " y"]);
+        // One that does not close on its line is no regex.
+        assert_eq!(steps("x = /a|b\n| y"), ["x = /a", "b\n", " y"]);
+    }
+
+    fn end_of(text: &str, open: usize) -> Option<usize> {
+        let chars: Vec<char> = text.chars().collect();
+        regex_end(&chars, open)
+    }
+
+    #[test]
+    fn a_regex_literal_ends_after_its_closing_slash_and_its_flags() {
+        assert_eq!(end_of("/a/i x", 0), Some(4));
+        assert_eq!(end_of("/a/", 0), Some(3));
+        assert_eq!(end_of("/ab/ig|", 0), Some(6));
+        assert_eq!(end_of("x=/a/", 2), Some(5));
+        // An escape holds a slash; a class holds a slash and escapes its own bracket.
+        assert_eq!(end_of(r"/a\/b/", 0), Some(6));
+        assert_eq!(end_of("/[/]x/", 0), Some(6));
+        assert_eq!(end_of(r"/[\]]/", 0), Some(6));
+        assert_eq!(end_of(r"/[a\\]b/", 0), Some(8));
+        assert_eq!(end_of("/[a][b]/", 0), Some(8));
+        // No body, no closing slash, a line break, or an escape with nothing after it.
+        assert_eq!(end_of("//", 0), None);
+        assert_eq!(end_of("/abc", 0), None);
+        assert_eq!(end_of("/a\nb/", 0), None);
+        assert_eq!(end_of("/a\rb/", 0), None);
+        assert_eq!(end_of("/a\\", 0), None);
+        assert_eq!(end_of("/a\\\n/", 0), None);
+        assert_eq!(end_of("/[a\nb]/", 0), None);
+        assert_eq!(end_of("/[a", 0), None);
+    }
+
+    #[test]
+    fn a_query_is_taken_up_to_the_size_limit_and_not_when_it_has_no_code_or_a_wide_digit() {
+        let long = |n: usize| format!("T {}", "a ".repeat(n / 2));
+        assert!(limited(&long(2000), 10, Kind::Kql), "a query of 2 KB");
+        assert!(limited(&"a".repeat(MAX_TEXT), 10, Kind::Kql));
+        assert!(!limited(&"a".repeat(MAX_TEXT + 1), 10, Kind::Kql));
+        assert!(!limited("  ", 10, Kind::Kql));
+        assert!(!limited("// only a comment", 10, Kind::Kql));
+        assert!(!limited("T | where A == ٣", 10, Kind::Kql));
+        assert!(limited("T | where A == 3", 10, Kind::Kql));
+        for kind in [Kind::Cql, Kind::Esql, Kind::PowerQuery] {
+            assert!(limited("a = 1", 10, kind), "{kind:?}");
+            assert!(!limited(&"a".repeat(MAX_TEXT + 1), 10, kind), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn spl_and_telemetry_queries_are_taken_up_to_the_size_limit() {
+        assert!(splunk("index=main error"));
+        assert!(splunk(&"a ".repeat(MAX_TEXT / 2)));
+        assert!(!splunk(&"a ".repeat(MAX_TEXT / 2 + 1)));
+        assert!(!splunk("   "));
+        assert!(!splunk(""));
+        // A query that does not read is taken (and nothing is held to it).
+        assert!(telemetry("no such source x=1"));
+        assert!(telemetry("processes name=a"));
+        assert!(!telemetry(&format!(
+            "processes name={}",
+            "a".repeat(MAX_TEXT)
+        )));
+    }
+
+    #[test]
+    fn a_compile_text_needs_four_parts_a_name_and_a_size() {
+        assert!(compile_text("T\0| take 1\0E\0v"));
+        assert!(compile_text("T\0| take 1\0a_1\0"));
+        assert!(!compile_text("T\0| take 1\0E"));
+        assert!(!compile_text("T\0| take 1\0\0v"), "no name");
+        assert!(
+            !compile_text("T\0| take 1\0a-b\0v"),
+            "a name of letters, digits and _"
+        );
+        assert!(!compile_text(&format!(
+            "T\0| take 1\0E\0{}",
+            "v".repeat(MAX_TEXT)
+        )));
+        assert!(compile_text(&format!(
+            "T\0| take 1\0E\0{}",
+            "v".repeat(MAX_TEXT - 16)
+        )));
+    }
+
+    #[test]
+    fn a_compiled_query_holds_the_base_and_the_exclusions_of_its_tenant() {
+        let exclusion = |tenant: Option<&str>, query: &str| Exclusion {
+            tenant: tenant.map(str::to_owned),
+            query: query.to_owned(),
+            lets: vec![("a".to_owned(), LetValue::Long(5))],
+        };
+        let out = compiled(
+            "T",
+            &[
+                exclusion(Some("prod"), "| where A != 1"),
+                exclusion(Some("dev"), "| where B != 2"),
+                exclusion(None, "| where C != 3"),
+            ],
+            "prod",
+        )
+        .expect("these pieces compile");
+        assert!(
+            out.contains('T') && out.contains("A != 1") && out.contains("C != 3"),
+            "{out}"
+        );
+        assert!(!out.contains("B != 2"), "{out}");
+        assert_eq!(out.matches("let a = ").count(), 1, "{out}");
+        // No tail on a base that ends in a let, no tenant's: it is the base.
+        assert!(compiled("T", &[], "prod").is_some());
+        // A name that is a keyword compiles to nothing.
+        let keyword = Exclusion {
+            tenant: None,
+            query: "| take 1".to_owned(),
+            lets: vec![("let".to_owned(), LetValue::Bool(true))],
+        };
+        assert_eq!(compiled("T", &[keyword], "prod"), None);
+    }
+
+    #[test]
+    fn the_compile_draw_gives_every_kind_of_let_a_tenant_and_a_base() {
+        let (mut kinds, mut tenants, mut bases, mut own) = (
+            std::collections::BTreeSet::new(),
+            std::collections::BTreeSet::new(),
+            std::collections::BTreeSet::new(),
+            std::collections::BTreeSet::new(),
+        );
+        for seed in 0..200u32 {
+            let mut state = u64::from(seed).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let data: Vec<u8> = (0..120)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    u8::try_from((state >> 24) & 0xff).unwrap_or(0)
+                })
+                .collect();
+            let Ok((base, tenant, exclusions)) = compile_inputs(&mut Unstructured::new(&data))
+            else {
+                continue;
+            };
+            bases.insert(base);
+            tenants.insert(tenant);
+            for exclusion in &exclusions {
+                own.insert(exclusion.tenant.is_some());
+                assert!(exclusion.query.contains("// exclusion "), "{exclusion:?}");
+                for (_, value) in &exclusion.lets {
+                    kinds.insert(match value {
+                        LetValue::Bool(_) => "bool",
+                        LetValue::Long(_) => "long",
+                        LetValue::Real(_) => "real",
+                        LetValue::String(_) => "string",
+                    });
+                }
+            }
+        }
+        assert_eq!(kinds, ["bool", "long", "real", "string"].into());
+        assert_eq!(tenants, ["dev", "prod"].into());
+        assert_eq!(bases.len(), 3, "{bases:?}");
+        assert_eq!(own, [false, true].into());
+    }
+
+    #[test]
+    fn the_compile_mode_reads_its_draw() {
+        let data = vec![7u8; 300];
+        let mut u = Unstructured::new(&data);
+        compile(&mut u).expect("a long input is read");
+        assert!(u.len() < data.len());
     }
 }

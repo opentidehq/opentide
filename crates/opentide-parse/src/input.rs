@@ -771,3 +771,41 @@ impl<'s> Input<'s> {
         self.significant.get(n).and_then(|&i| self.lexemes.get(i))
     }
 }
+
+#[cfg(test)]
+mod resume_tests {
+    use super::*;
+
+    /// `Glued` is what a lexer at the start reads of the byte order mark and `a`;
+    /// started after the mark it reads `Plain`: the same end, a different token.
+    #[derive(logos::Logos, Clone, Copy, Debug, PartialEq, Eq)]
+    enum Token {
+        #[token("\u{feff}a")]
+        Glued,
+        #[token("a")]
+        Plain,
+    }
+
+    #[test]
+    fn the_lexer_starts_after_a_byte_order_mark_over_the_same_source() {
+        let kind = |token: Result<Token, ()>, _: &str| match token {
+            Ok(Token::Glued) => SyntaxKind(1),
+            Ok(Token::Plain) => SyntaxKind(2),
+            Err(()) => SyntaxKind(3),
+        };
+        let lexemes = lex_bom::<Token>("\u{feff}a", SyntaxKind(9), kind);
+        assert_eq!(
+            lexemes,
+            vec![
+                Lexeme {
+                    kind: SyntaxKind(9),
+                    range: range(0, 3)
+                },
+                Lexeme {
+                    kind: SyntaxKind(2),
+                    range: range(3, 4)
+                },
+            ]
+        );
+    }
+}

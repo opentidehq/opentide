@@ -21,22 +21,26 @@ feature-depth = 1
 
 # RustSec (https://rustsec.org). A vulnerability, an unsound crate, a yanked
 # version and an unmaintained crate all fail the check; each exception below
-# has its reason and the issue that removes it.
+# has its reason (docs/internal/supply-chain.md, "Advisories", is the policy).
 [advisories]
 db-urls = ["https://github.com/rustsec/advisory-db"]
 version = 2
 yanked = "deny"
 unmaintained = "all"
 unsound = "all"
-# An exception is an entry here with its reason and its follow-up issue
-# (docs/internal/supply-chain.md). RUSTSEC-2024-0449 (unsafe-libyaml,
+# An exception is an entry here with its reason (docs/internal/supply-chain.md).
+# ci.yml's workspace run passes `-D advisory-not-detected`, so an entry that no
+# longer matches fails CI: it removes itself. RUSTSEC-2024-0449 (unsafe-libyaml,
 # through serde_yaml) went with serde_yaml (#850); RUSTSEC-2026-0542
 # (humantime, through the dev-dependency trycmd) went with trycmd (#1513).
 ignore = [
   # libafl 0.16.1, the fuzzing engine's core (crates/opentide-fuzz-engine, ADR 0020),
   # serialises its state with bincode 2, whose team ceased development in 2025.
-  # The engine is Linux-only, publish = false and in no artifact we ship.
-  { id = "RUSTSEC-2025-0141", reason = "bincode 2.0.1, through libafl 0.16.1 (opentide-fuzz-engine: a tool, never shipped); drop it when libafl moves off bincode, #2786" },
+  # The engine is Linux-only, publish = false and in no artifact we ship, so
+  # this is accepted risk under the policy for unmaintained crates reached only
+  # through tools (supply-chain.md). No issue of ours tracks it: the tripwire
+  # fires when a libafl release drops bincode (AFLplusplus/LibAFL#3273).
+  { id = "RUSTSEC-2025-0141", reason = "unmaintained, not a vulnerability: bincode 2.0.1, reached only through libafl 0.16.1 (opentide-fuzz-engine: a tool, publish = false, in no artifact we ship); accepted risk under docs/internal/supply-chain.md; upstream AFLplusplus/LibAFL#3273; removed by the advisory-not-detected tripwire when libafl drops bincode" },
 ]
 
 # Licences of what we distribute. opentide is EUPL-1.2; every crate compiled

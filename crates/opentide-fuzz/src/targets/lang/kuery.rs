@@ -20,6 +20,10 @@
 //! - `missing`: `the query ends too early` is said only where the text before
 //!   it does not end in an operator or a dangling keyword, and `a value is
 //!   missing after` only where it does.
+//! - `expected`: a syntax error that expects `:` expects a range operator
+//!   too, and the other way: Kibana's grammar gives a field either (#3067).
+//! - `hover`: an answer is one of the operators' texts and names an operator
+//!   the query has; the crate's own table is not read (#3067).
 
 use opentide_analysis::HighlightToken;
 use opentide_core::{Diagnostic, LineIndex, codes};
@@ -63,6 +67,28 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], tokens: &[HighlightToken
         return;
     }
     for d in diagnostics {
+        if let Some(fault) = expected_fault(&d.message) {
+            known::fail(
+                "kuery_expected",
+                &format!("kuery_expected: {fault}: `{}`", text.escape_debug()),
+            );
+            return;
+        }
+    }
+    for offset in hover_offsets(text, tokens) {
+        let answer = opentide_kuery::hover(text, offset);
+        if let Some(fault) = hover_fault(text, answer.as_deref()) {
+            known::fail(
+                "kuery_hover",
+                &format!(
+                    "kuery_hover: at byte {offset} of `{}`: {fault}",
+                    text.escape_debug()
+                ),
+            );
+            return;
+        }
+    }
+    for d in diagnostics {
         let start = lines.offset(d.range.start);
         let end = lines.offset(d.range.end);
         if d.message.starts_with("Kibana needs whitespace") {
@@ -71,6 +97,66 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], tokens: &[HighlightToken
             missing(text, d, start);
         }
     }
+}
+
+/// What a message that lists what was expected says wrong, if it does: `:` and a range
+/// operator are what a field takes next, so a list holds both or neither.
+fn expected_fault(message: &str) -> Option<String> {
+    let (_, expected) = message.split_once("; expected ")?;
+    let colon = expected.contains("`:`");
+    let range = expected.contains("a range operator");
+    (colon != range).then(|| {
+        format!(
+            "`{message}` expects {} and not {}",
+            if colon { "`:`" } else { "a range operator" },
+            if colon { "a range operator" } else { "`:`" }
+        )
+    })
+}
+
+/// The offsets hover is asked at: the text's start and end, and each token's start and end, up
+/// to a few dozen.
+fn hover_offsets(text: &str, tokens: &[HighlightToken]) -> Vec<usize> {
+    let mut at = vec![0, text.len()];
+    for token in tokens.iter().take(32) {
+        at.push(token.span.start);
+        at.push(token.span.end);
+    }
+    at.sort_unstable();
+    at.dedup();
+    at
+}
+
+/// The operators hover explains, read off the text of its answer (`**`and`** (KQL)`): not
+/// the crate's table, so a table or an answer that drifts from it fails.
+const OPERATOR_WORDS: [&str; 8] = ["and", "or", "not", ":", "<", "<=", ">", ">="];
+
+/// What an answer of hover says wrong, if it does: it is nothing, or it names one operator, in
+/// the format hover writes, and the text has that operator (any case).
+fn hover_fault(text: &str, answer: Option<&str>) -> Option<String> {
+    let answer = answer?;
+    let Some(rest) = answer.strip_prefix("**`") else {
+        return Some(format!(
+            "the answer `{}` does not start with an operator",
+            answer.escape_debug()
+        ));
+    };
+    let Some((word, tail)) = rest.split_once("`** (KQL)\n\n") else {
+        return Some(format!(
+            "the answer `{}` is not an operator's text",
+            answer.escape_debug()
+        ));
+    };
+    if !OPERATOR_WORDS.contains(&word) {
+        return Some(format!("`{word}` is no operator"));
+    }
+    if !tail.contains("[Elastic docs](") {
+        return Some(format!("the answer for `{word}` has no link to the docs"));
+    }
+    if !text.to_ascii_lowercase().contains(word) {
+        return Some(format!("the text has no `{word}` to explain"));
+    }
+    None
 }
 
 /// A `Kibana needs whitespace around|after `word`` finding: the range is the
@@ -129,6 +215,146 @@ fn missing(text: &str, d: &Diagnostic, start: usize) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// The messages of the crate's analysis of `text`.
+    fn messages(text: &str) -> Vec<String> {
+        opentide_kuery::analyze(text, |_| false)
+            .diagnostics
+            .into_iter()
+            .map(|d| d.message)
+            .collect()
+    }
+
+    /// #3067: `SyntaxKind::describe` named no range operator, and the replay held nothing that
+    /// says what a field expects: a list with `:` and no range operator is a fault, whichever
+    /// is missing.
+    #[test]
+    fn a_field_expects_a_colon_and_a_range_operator_together() {
+        let said = messages("a )");
+        let message = said
+            .iter()
+            .find(|m| m.contains("; expected "))
+            .expect("a syntax error that lists what was expected");
+        assert!(message.contains("a range operator"), "{message}");
+        assert_eq!(expected_fault(message), None);
+        let no_range = message.replace(", a range operator", "");
+        assert!(expected_fault(&no_range).is_some_and(|f| f.contains("not a range operator")));
+        let no_colon = message.replace(", `:`", "");
+        assert!(expected_fault(&no_colon).is_some_and(|f| f.contains("not `:`")));
+        // Lists with neither, and messages with no list, are no fault.
+        assert_eq!(
+            expected_fault("KQL syntax error near `)`; expected a value, `not`, or `(`"),
+            None
+        );
+        assert_eq!(
+            expected_fault("KQL syntax error: the query ends too early"),
+            None
+        );
+    }
+
+    /// #3067: `hover` answered a fixed text and the replay never read the answer.
+    #[test]
+    fn hover_is_an_operators_text_for_an_operator_the_query_has() {
+        let query = "a and b";
+        let answer = opentide_kuery::hover(query, 2).expect("hover on `and`");
+        assert_eq!(hover_fault(query, Some(&answer)), None);
+        assert_eq!(hover_fault(query, None), None);
+        assert!(hover_fault(query, Some("xyzzy")).is_some());
+        assert!(hover_fault("a or b", Some(&answer)).is_some_and(|f| f.contains("no `and`")));
+        assert!(hover_fault(query, Some(&answer.replace("and", "xor"))).is_some());
+        assert!(hover_fault(query, Some(&answer.replace("[Elastic docs](", "("))).is_some());
+    }
+
+    /// The checks hold for the analysis of real queries, a range among them.
+    #[test]
+    fn the_checks_hold_for_queries_with_operators() {
+        for query in [
+            "a )",
+            "a:1 and b >= 2",
+            "NOT a < 3 or (b:c)",
+            "a: ",
+            "x:{y:1 or z <= 4}",
+        ] {
+            let found = opentide_kuery::analyze(query, |_| false);
+            exercise(query, &found.diagnostics, &found.tokens);
+        }
+    }
+
+    /// The offsets hover is asked at, exactly: the ends of the text and of each token, sorted,
+    /// once each (#3067: a function that returned none left hover unexercised).
+    #[test]
+    fn hover_is_asked_at_the_ends_of_the_text_and_of_each_token() {
+        let tokens = |query: &str| opentide_kuery::analyze(query, |_| false).tokens;
+        assert_eq!(
+            hover_offsets("a and b", &tokens("a and b")),
+            [0, 1, 2, 5, 6, 7]
+        );
+        // The text's end is not a token's: `a )` ends in a token, `a ) ` after it.
+        assert_eq!(hover_offsets("a )", &tokens("a )")), [0, 1, 2, 3]);
+        assert_eq!(hover_offsets("a ) ", &tokens("a ) ")), [0, 1, 2, 3, 4]);
+        assert_eq!(hover_offsets("", &[]), [0]);
+        // Only the first 32 tokens are used, so a long query costs a bounded number of hovers.
+        let long = "a:1 and ".repeat(40);
+        let offsets = hover_offsets(&long, &tokens(&long));
+        assert!(offsets.len() <= 2 + 2 * 32, "{}", offsets.len());
+        assert!(offsets.len() > 32, "{}", offsets.len());
+        assert!(
+            offsets.windows(2).all(|pair| pair[0] < pair[1]),
+            "{offsets:?}"
+        );
+    }
+
+    /// What `exercise` fails with, or `None` when it passes.
+    fn failure(
+        text: &str,
+        diagnostics: &[Diagnostic],
+        tokens: &[HighlightToken],
+    ) -> Option<String> {
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            exercise(text, diagnostics, tokens);
+        }));
+        caught.err().map(|payload| {
+            payload
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| payload.downcast_ref::<&str>().map(|m| (*m).to_owned()))
+                .unwrap_or_default()
+        })
+    }
+
+    /// Each check of `exercise` fails on an analysis that breaks it, one case each, and the
+    /// real analysis of the same text passes (#3067: replacing `exercise` with nothing passed).
+    #[test]
+    fn each_check_fails_on_an_analysis_that_breaks_it() {
+        let analysis = |query: &str| opentide_kuery::analyze(query, |_| false);
+        let good = analysis("a )");
+        assert_eq!(failure("a )", &good.diagnostics, &good.tokens), None);
+
+        // No tokens for a text with letters.
+        let message = failure("a )", &good.diagnostics, &[]).expect("tokens");
+        assert!(message.starts_with("[kuery_tokens]"), "{message}");
+        // A text the parse rejects, with no syntax diagnostic.
+        let message = failure("a )", &[], &good.tokens).expect("syntax");
+        assert!(message.starts_with("[kuery_syntax]"), "{message}");
+        // A syntax diagnostic for a text that parses.
+        let fine = analysis("a:1");
+        let mut broken = good.diagnostics.clone();
+        broken.truncate(1);
+        let message = failure("a:1", &broken, &fine.tokens).expect("syntax the other way");
+        assert!(message.starts_with("[kuery_syntax]"), "{message}");
+        // An expected set with `:` and no range operator.
+        let mut lopsided = good.diagnostics.clone();
+        for d in &mut lopsided {
+            d.message = d.message.replace(", a range operator", "");
+        }
+        let message = failure("a )", &lopsided, &good.tokens).expect("expected");
+        assert!(message.starts_with("[kuery_expected]"), "{message}");
+    }
+}
+
+#[cfg(test)]
+mod known_bad {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
     use opentide_analysis::{AnalyzeRequest, LanguageId, MemoryWorkspace};
