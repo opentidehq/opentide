@@ -47,25 +47,44 @@ use crate::input::text;
 const MAX_TEXT: usize = 8 * 1024;
 
 pub(super) fn docs(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    match u.arbitrary::<u8>()? % 7 {
+    docs_mode(u).map(|_| ())
+}
+
+/// `docs`, saying which check its mode byte (modulo 7) ran.
+fn docs_mode(u: &mut Unstructured<'_>) -> arbitrary::Result<&'static str> {
+    Ok(match u.arbitrary::<u8>()? % 7 {
         0 => {
             let options = u.arbitrary::<u8>()?;
             to_text(text(u), options);
+            "to_text"
         }
         1 => {
             let language = u.arbitrary::<u8>()?;
             engine_html(text(u), language);
+            "engine_html"
         }
         2 => {
             let source = u.arbitrary::<String>()?;
             made_up_html(&source, u)?;
+            "made_up_html"
         }
-        3 => helpers(text(u)),
-        4 => diagram(u)?,
-        5 => pages_and_exports(u)?,
-        _ => named_pages(u)?,
-    }
-    Ok(())
+        3 => {
+            helpers(text(u));
+            "helpers"
+        }
+        4 => {
+            diagram(u)?;
+            "diagram"
+        }
+        5 => {
+            pages_and_exports(u)?;
+            "pages_and_exports"
+        }
+        _ => {
+            named_pages(u)?;
+            "named_pages"
+        }
+    })
 }
 
 // ---- markdown::to_text ----
@@ -930,5 +949,29 @@ mod tests {
             amounts[0] != amounts[1] && amounts[1] != amounts[2] && amounts[0] != amounts[2],
             "{amounts:?}"
         );
+    }
+
+    #[test]
+    fn each_mode_byte_of_docs_names_its_check() {
+        let bytes: Vec<u8> = (0..400u32)
+            .map(|at| u8::try_from((at * 7 + 3) % 128).unwrap_or(1).max(32))
+            .collect();
+        let names: Vec<&str> = (0..14u8)
+            .map(|mode| {
+                let data = [&[mode][..], &bytes].concat();
+                docs_mode(&mut Unstructured::new(&data)).expect("a long input is read")
+            })
+            .collect();
+        let seven = [
+            "to_text",
+            "engine_html",
+            "made_up_html",
+            "helpers",
+            "diagram",
+            "pages_and_exports",
+            "named_pages",
+        ];
+        assert_eq!(names[..7], seven);
+        assert_eq!(names[7..], seven, "the mode is the byte modulo 7");
     }
 }
