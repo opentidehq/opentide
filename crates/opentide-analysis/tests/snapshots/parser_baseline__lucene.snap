@@ -8697,3 +8697,9 @@ lucene_parse_error error 0:0-0:6 Lucene rejects `*` or `?` in a field name; esca
 0..6 property
 6..7 operator
 7..8 string
+== oracles/lucene/regexp_default_field_ends_too_early.lucene
+lucene_regexp warning 0:0-0:13 invalid Lucene regular expression: the expression ends too early; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing
+0..13 string
+== oracles/lucene/regexp_default_field_unclosed_group.lucene
+lucene_regexp warning 0:0-0:4 invalid Lucene regular expression: the group opened at position 0 is never closed; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing
+0..4 string
