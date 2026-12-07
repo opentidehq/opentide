@@ -21,9 +21,12 @@
 //!   starts at most one byte before the memo's front, reads the bytes up to
 //!   where it answers and at most two more (a `\`'s next byte where it fails,
 //!   and under [`Escape::Prev`] the byte before its start), and moves the
-//!   front to where it stopped reading. Over a lex, one memo's scans read at
-//!   most the text once and two bytes per scan
-//!   (`opentide_spec::lemma_chain_bound` with `k = 2`, `f = 1` per memo).
+//!   front to where it stopped reading. The bound is per scan start: each
+//!   scan is paid against any token of one byte at least from where it
+//!   starts, whatever the lexer then cuts (a string it declines included).
+//!   Over a lex, one memo's scans read at most the text once and two bytes
+//!   per scan (`opentide_spec::lemma_chain_bound` with `k = 2`, `f = 1` per
+//!   memo).
 //!
 //! A lexer whose scan must stop before the end of the text (Datadog's
 //! template strings end with their tag) runs [`quoted_body`] over the slice
@@ -588,11 +591,20 @@ impl Skip {
         r
     }
 
+    /// The bytes the scans through this memo spanned, as a number: it only
+    /// grows ([`quote_end`] ensures so; `decline` and `pass` keep it).
+    pub closed spec fn span_count(self) -> int {
+        self.spans as int
+    }
+
     /// The bytes the scans through this memo spanned after their opening
     /// delimiter, at run time: what the tests hold to the text's length (the
-    /// proof counts every byte the scans read, `work()`).
+    /// proof counts every byte the scans read, `work()`). It only grows.
     #[must_use]
-    pub fn spans(&self) -> usize {
+    pub fn spans(&self) -> (r: usize)
+        ensures
+            r == self.span_count(),
+    {
         self.spans
     }
 
@@ -605,6 +617,7 @@ impl Skip {
         ensures
             final(self).last() == end,
             final(self).work() == old(self).work(),
+            final(self).span_count() == old(self).span_count(),
             forall|b: Seq<u8>, rule: QuoteRule|
                 old(self).wf(b, rule) && end <= b.len() ==> #[trigger] final(self).wf(b, rule),
     {
@@ -636,6 +649,7 @@ impl Skip {
             final(self).wf(b, rule),
             final(self).last() == start + 1,
             final(self).work() == old(self).work(),
+            final(self).span_count() == old(self).span_count(),
     {
         proof {
             lemma_quoted(b, rule, start as int + 1);
@@ -692,6 +706,10 @@ pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> 
         r matches Some(e) ==> final(memo).declinable(start as int, e as int),
         final(memo).last() == scan_end(start as int, r),
         paid(2, old(memo).work(), final(memo).work(), start as int, scan_end(start as int, r)),
+        // Paid against any token of one byte at least from `start`, whatever
+        // the lexer cuts there (a declined string included).
+        paid(2, old(memo).work(), final(memo).work(), start as int, start as int + 1),
+        old(memo).span_count() <= final(memo).span_count(),
 {
     let b = text.as_bytes();
     let len = b.len();
