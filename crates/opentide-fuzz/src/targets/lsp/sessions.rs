@@ -2030,16 +2030,20 @@ mod tests {
     }
 
     /// Operations drawn from a long run of bytes, by xorshift: the same every run.
-    fn drawn_ops() -> Vec<Op> {
+    fn drawn_bytes() -> Vec<u8> {
         let mut state = 0x9e37_79b9_7f4a_7c15u64;
-        let bytes: Vec<u8> = (0..400_000)
+        (0..400_000)
             .map(|_| {
                 state ^= state << 13;
                 state ^= state >> 7;
                 state ^= state << 17;
                 u8::try_from((state >> 24) & 0xff).unwrap_or(0)
             })
-            .collect();
+            .collect()
+    }
+
+    fn drawn_ops() -> Vec<Op> {
+        let bytes = drawn_bytes();
         let mut u = Unstructured::new(&bytes);
         let mut ops = Vec::new();
         while u.len() > 64 && ops.len() < 6000 {
@@ -2564,5 +2568,64 @@ mod tests {
         };
         check(&plan, Mode::Stepwise);
         assert_eq!(RERUNS.load(Ordering::Relaxed), 0);
+    }
+
+    /// `initializationOptions` is sent when documents are supplied, and only then.
+    #[test]
+    fn initialization_options_carry_the_supplied_documents_and_only_them() {
+        let base = Path::new("/b");
+        let plain = Init::default().initialize(3, None, base);
+        assert_eq!(plain["id"], 3);
+        assert_eq!(plain["method"], "initialize");
+        assert!(plain["params"].get("initializationOptions").is_none());
+        assert!(plain["params"].get("rootUri").is_none());
+        let init = Init {
+            supplied: BTreeMap::from([(1, "one".to_string())]),
+            ..Init::default()
+        };
+        let sent = init.initialize(0, Some(Path::new("/root")), base);
+        assert_eq!(
+            sent["params"]["initializationOptions"],
+            json!({ "workspace": { "documents": [
+                { "uri": "file:///b/objects/rules/supplied-1.yaml", "text": "one" }
+            ] } })
+        );
+        assert_eq!(sent["params"]["rootUri"], "file:///root");
+    }
+
+    /// The model's texts are its open buffers, by the URI of their file.
+    #[test]
+    fn the_texts_of_a_model_are_its_open_buffers_by_uri() {
+        let open = Op::Open {
+            file: 0,
+            text: String::new(),
+        };
+        let model = model_after("abc", vec![open]);
+        assert_eq!(
+            model.texts(),
+            BTreeMap::from([(
+                "file:///ws/objects/rules/a.yaml".to_string(),
+                "abc".to_string()
+            )])
+        );
+        assert!(model_after("abc", Vec::new()).texts().is_empty());
+    }
+
+    /// About a third of the files of a plan are not on disk at the start.
+    #[test]
+    fn a_plan_leaves_about_a_third_of_its_files_off_disk() {
+        let bytes = drawn_bytes();
+        let mut u = Unstructured::new(&bytes);
+        let (mut absent, mut total) = (0usize, 0usize);
+        while u.len() > 4000 && total < 6000 {
+            let plan = Plan::draw(&mut u).expect("a plan");
+            absent += plan.disk.iter().filter(|d| d.is_none()).count();
+            total += plan.disk.len();
+        }
+        assert!(total > 600, "{total} files");
+        assert!(
+            absent * 5 > total * 1 && absent * 5 < total * 2,
+            "{absent} of {total} absent"
+        );
     }
 }
