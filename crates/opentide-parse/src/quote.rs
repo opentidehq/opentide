@@ -86,6 +86,7 @@ impl ByteSet {
 
     /// No byte.
     #[must_use]
+    #[inline]
     pub const fn none() -> (r: Self)
         ensures
             r@ == ISet::<u8>::empty(),
@@ -103,6 +104,7 @@ impl ByteSet {
 
     /// This set and the ASCII byte `c`.
     #[must_use]
+    #[inline]
     pub const fn with(self, c: u8) -> (r: Self)
         requires
             c < 128,
@@ -123,6 +125,7 @@ impl ByteSet {
 
     /// Whether the set holds `c`.
     #[must_use]
+    #[inline]
     pub const fn contains(self, c: u8) -> (r: bool)
         ensures
             r == self@.contains(c),
@@ -316,6 +319,7 @@ pub open spec fn reach(len: int, r: Result<int, int>) -> int {
 /// how far it read (`reach`) once, and under [`Escape::Prev`] the byte before
 /// `from`, read once and then carried; so at most two more than where it
 /// answers.
+#[inline]
 pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule, reads: &mut Ghost<int>) -> (r: Result<
     usize,
     usize,
