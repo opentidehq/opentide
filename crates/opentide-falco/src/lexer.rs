@@ -7,7 +7,9 @@
 use crate::syntax::SyntaxKind;
 use SyntaxKind as K;
 use logos::Logos;
-use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, Skip, push_lexeme, quote_end};
+use opentide_parse::{
+    ByteSet, Escape, Lexeme, QuoteRule, Skip, lexeme_bounds, push_lexeme, quote_end,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lexeme_span, quoted_ref, scan_end, tiled};
 #[cfg(verus_keep_ghost)]
@@ -335,14 +337,14 @@ pub fn quote_scan(text: &str, start: usize, d: u8, memo: &mut Memo) -> (r: Optio
         old(memo).lemma_front(text.spec_bytes(), start as int);
     }
     let r = if d == b'"' {
-        let before = memo.double.reads();
+        let before = memo.double.spans();
         let r = quote_end(text, start, DOUBLE, &mut memo.double);
-        count_reads(memo.double.reads() - before);
+        count_spans(before, memo.double.spans());
         r
     } else {
-        let before = memo.single.reads();
+        let before = memo.single.spans();
         let r = quote_end(text, start, SINGLE, &mut memo.single);
-        count_reads(memo.single.reads() - before);
+        count_spans(before, memo.single.spans());
         r
     };
     proof {
@@ -360,6 +362,14 @@ fn count_reads(n: usize) {
     READS.set(READS.get() + n);
     #[cfg(not(test))]
     let _ = n;
+}
+
+/// Adds to this thread's count, in tests, the bytes a quote memo spanned
+/// between two of its counts (`opentide_parse::Skip::spans`, which only grows).
+fn count_spans(before: usize, after: usize) {
+    if before <= after {
+        count_reads(after - before);
+    }
 }
 
 /// A letter.
@@ -695,13 +705,12 @@ pub open spec fn spans_of(ls: Seq<Lexeme>) -> Seq<(int, int)> {
     ls.map_values(|l: Lexeme| lexeme_span(l))
 }
 
-/// The span of `l`. Trusted: rowan's `TextRange` is outside the proof.
-#[verifier::external_body]
+/// The span of `l`: the toolkit's one trusted read of it.
 fn span(l: &Lexeme) -> (r: (usize, usize))
     ensures
         (r.0 as int, r.1 as int) == lexeme_span(*l),
 {
-    (usize::from(l.range.start()), usize::from(l.range.end()))
+    lexeme_bounds(l)
 }
 
 /// `l` itself. Trusted: a `Lexeme` is `Copy`.
