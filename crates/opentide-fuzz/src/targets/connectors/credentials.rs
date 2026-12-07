@@ -447,6 +447,13 @@ fn ci_value(u: &mut Unstructured<'_>, name: &str) -> arbitrary::Result<String> {
 /// The variables of a CI run (GitHub's, GitLab's, Azure's) and the event file
 /// GitHub writes: the diff source, the pushed branch, the default branch, and
 /// the files changed in a repository of two commits.
+/// The value of the variable `name` in a CI environment built by hand.
+fn variable_in(vars: &[(&str, String)], name: &str) -> Option<String> {
+    vars.iter()
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| value.clone())
+}
+
 fn ci_event(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let (Ok(dir), Some(repo)) = (tempfile::tempdir(), repository()) else {
         return Ok(());
@@ -521,11 +528,7 @@ fn ci_event(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         vars.push(("CI_COMMIT_SHA", head.clone()));
         vars.push(("BUILD_SOURCEVERSION", head));
     }
-    let lookup = |name: &str| {
-        vars.iter()
-            .find(|(key, _)| *key == name)
-            .map(|(_, value)| value.clone())
-    };
+    let lookup = |name: &str| variable_in(&vars, name);
     let ci = git::ci(&lookup);
     let _ = git::is_change_request(ci, &lookup);
     let _ = git::pushed_branch(ci, &lookup);
@@ -603,6 +606,19 @@ mod tests {
         ci_event,
         revision,
     ];
+
+    #[test]
+    fn a_variable_is_found_by_its_name_and_the_first_one_wins() {
+        let vars = vec![
+            ("A", "one".to_owned()),
+            ("B", "two".to_owned()),
+            ("A", "three".to_owned()),
+        ];
+        assert_eq!(variable_in(&vars, "A").as_deref(), Some("one"));
+        assert_eq!(variable_in(&vars, "B").as_deref(), Some("two"));
+        assert_eq!(variable_in(&vars, "C"), None);
+        assert_eq!(variable_in(&[], "A"), None);
+    }
 
     #[derive(Debug)]
     struct Leaky(&'static str);
