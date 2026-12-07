@@ -552,6 +552,65 @@ FlowType_s = { type = "string" }
         );
     }
 
+    #[test]
+    fn a_crlf_array_gets_the_entry_on_a_line_of_its_own_before_the_line_break() {
+        let a = "{ name = \"A_CL\", system = \"sentinel\" }";
+        let b = "{ name = \"B_CL\", description = \"\", system = \"sentinel\" }";
+        // A comma after the last element.
+        let text = format!("logsources = [\r\n  {a},\r\n]\r\n");
+        assert_eq!(
+            declared(&text, "sentinel", "B_CL"),
+            format!("logsources = [\r\n  {a},\r\n  {b},\r\n]\r\n")
+        );
+        // No comma, a comment after the last element.
+        let text = format!("logsources = [\r\n  {a} # c\r\n]\r\n");
+        assert_eq!(
+            declared(&text, "sentinel", "B_CL"),
+            format!("logsources = [\r\n  {a}, # c\r\n  {b}\r\n]\r\n")
+        );
+    }
+
+    #[test]
+    fn the_comma_after_a_comment_after_the_last_element_is_found() {
+        let a = "{ name = \"A_CL\", system = \"sentinel\" }";
+        let b = "{ name = \"B_CL\", description = \"\", system = \"sentinel\" }";
+        let text = format!("logsources = [\n  {a} # note\n  ,\n]\n");
+        assert_eq!(
+            declared(&text, "sentinel", "B_CL"),
+            format!("logsources = [\n  {a} # note\n  ,\n  {b},\n]\n")
+        );
+        // A comma at the start of its line: the entry goes after it, not before.
+        let text = format!("logsources = [\n  {a} # note\n,\n]\n");
+        assert_eq!(
+            declared(&text, "sentinel", "B_CL"),
+            format!("logsources = [\n  {a} # note\n,\n  {b},\n]\n")
+        );
+        // The element after the comment is not mistaken for the comma.
+        let text = format!("logsources = [\n  {a} # note\n]\n");
+        assert_eq!(
+            declared(&text, "sentinel", "B_CL"),
+            format!("logsources = [\n  {a}, # note\n  {b}\n]\n")
+        );
+    }
+
+    /// `insert_into_array` only sees text `declare_dataset` has parsed, and TOML
+    /// has no bare carriage return: one before the closing `]` is refused.
+    #[test]
+    fn a_bare_carriage_return_before_the_closing_bracket_is_refused() {
+        for text in [
+            "logsources = [\n  { name = \"A_CL\", system = \"sentinel\" }\r]\n",
+            "logsources = [\n  { name = \"A_CL\", system = \"sentinel\" } # c\r]\n",
+        ] {
+            assert!(
+                matches!(
+                    declare_dataset(Some(text), "sentinel", "B_CL"),
+                    DatasetDeclaration::Refused(_)
+                ),
+                "{text:?}"
+            );
+        }
+    }
+
     mod property {
         use super::*;
         use proptest::prelude::*;

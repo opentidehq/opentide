@@ -511,6 +511,38 @@ mod tests {
     }
 
     #[test]
+    fn the_scans_count_the_bytes_they_read() {
+        let (phrase, regexp) = scan_reads("\"abc\"");
+        assert!(phrase > 0, "a phrase is read, not skipped");
+        assert_eq!(regexp, 0);
+        let (phrase, regexp) = scan_reads("/abc/");
+        assert_eq!(phrase, 0);
+        assert!(regexp > 0, "a regular expression is read, not skipped");
+        // They add up over the phrases of one text.
+        let (twice, _) = scan_reads("\"abc\" \"abc\"");
+        assert!(twice > scan_reads("\"abc\"").0);
+        let (_, twice) = scan_reads("/abc/ /abc/");
+        assert!(twice > scan_reads("/abc/").1);
+    }
+
+    #[test]
+    fn resuming_after_an_error_starts_a_normal_token_at_the_given_byte() {
+        let mut lexer = Lexer {
+            source: "[a é",
+            pos: 0,
+            pending: None,
+            mode: Mode::Upper,
+            from: 0,
+            stop: 0,
+            phrase_reads: 0,
+            regexp_reads: 0,
+        };
+        opentide_parse::TokenStream::resume(&mut lexer, 3);
+        assert_eq!(lexer.pos, 3);
+        assert!(lexer.mode == Mode::Normal);
+    }
+
+    #[test]
     fn hostile_queries_lex_in_linear_time() {
         let n = 300_000;
         for source in [
