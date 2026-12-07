@@ -106,7 +106,7 @@ pub const TIDE_TARGETS: &[&str] = &["semantic", "tide", "from_node"];
 /// What a byte mutation of a YAML file rarely writes by chance (#2993): an anchor, an alias, an
 /// alias and the comma that follows it in a list, for the first anchors a document names
 /// (`generate::alias` names a chain's `a0`, `a1`, ...) and the merge key.
-const ALIAS_TOKENS: &[&str] = &[
+pub const ALIAS_TOKENS: &[&str] = &[
     "&a0 ", "&a1 ", "&a2 ", "*a0", "*a1", "*a2", "*a3", "*a0, ", "*a1, ", "*a2, ", "*a3, ",
     "<<: *a0
 ",
