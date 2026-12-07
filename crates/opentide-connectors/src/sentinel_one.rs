@@ -18,7 +18,7 @@ use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, LiveCheck,
     LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
-    QueryRunner, Row, TenantContext, TimeWindow, kql_code, probe_verdict, utc_z,
+    QueryRunner, Row, TenantContext, TimeWindow, probe_verdict, quoted_code, utc_z,
 };
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient, object};
@@ -645,7 +645,7 @@ fn http_error(answer: &Answer) -> SentinelOneError {
 pub fn powerquery_with_limit(query: &str, limit: usize) -> String {
     static STAGE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
     let text = query.trim();
-    let code = kql_code(text);
+    let code = quoted_code(text);
     let outer = outside_parentheses(&code);
     let has_stage = STAGE
         .get_or_init(|| regex::Regex::new(r"(?i)\|\s*limit\s+\d+").ok())
@@ -1155,6 +1155,26 @@ mod tests {
         assert!(
             context.contains("bad ***") && !context.contains(TEST_BEARER),
             "{context}"
+        );
+    }
+
+    /// #2980: `~~~` is Kusto's multi-line string, not PowerQuery's: it must
+    /// not blank what follows it, the stage the rewrite wrote included, or
+    /// the next rewrite adds a second one.
+    #[test]
+    fn a_tilde_run_is_no_string_and_the_limit_is_written_once() {
+        for (query, limit, once) in [
+            ("~~~", 1, "~~~\n| limit 2"),
+            ("~~~", 10, "~~~\n| limit 11"),
+            ("a ~~~ b", 5, "a ~~~ b\n| limit 6"),
+        ] {
+            assert_eq!(powerquery_with_limit(query, limit), once, "{query:?}");
+            assert_eq!(powerquery_with_limit(once, limit), once, "{query:?} again");
+        }
+        // Quotes still hide a stage.
+        assert_eq!(
+            powerquery_with_limit("a = \"~~~\" | limit 5", 9),
+            "a = \"~~~\" | limit 5"
         );
     }
 
