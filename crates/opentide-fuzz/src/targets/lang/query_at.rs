@@ -53,14 +53,28 @@ pub fn run(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     Ok(())
 }
 
-/// What `analyze_query_at` must answer for one request.
+/// The comparisons [`check`] made besides the request's own answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Compared {
+    /// An ES|QL query with a stack that does not read was checked against the same
+    /// query with none: a stack that is no stack checks every one.
+    pub stackless: bool,
+    /// The findings were compared with the same query in its platform's rule
+    /// block: only a query read as a rule, on a platform whose block carries it,
+    /// for no particular stack.
+    pub block: bool,
+}
+
+/// What `analyze_query_at` must answer for one request. Returns the comparisons
+/// it made.
 pub fn check(
     language: LanguageId,
     platform: Option<&str>,
     position: QueryPosition,
     stack: Option<&str>,
     text: &str,
-) {
+) -> Compared {
+    let mut compared = Compared::default();
     let request = QueryRequest::new(language, text)
         .with_platform(platform)
         .with_stack(stack);
@@ -80,7 +94,7 @@ pub fn check(
             "query_at: a rule with no platform is one error and no check: {:?}",
             found.iter().map(|d| &d.code).collect::<Vec<_>>()
         );
-        return;
+        return compared;
     }
     assert!(needs == 0, "query_at: a request that is valid was refused");
     let ranges: Vec<Range> = found.iter().map(|d| d.range).collect();
@@ -105,6 +119,7 @@ pub fn check(
             None if language == LanguageId::Esql => {
                 let none = QueryRequest::new(language, text).with_platform(platform);
                 oracles::same_codes(&found, &analyze_query_at(&none, position));
+                compared.stackless = true;
             }
             None => {}
         }
@@ -115,8 +130,9 @@ pub fn check(
         && let Some(platform) = platform
         && let Some(object) = rule_object(language, platform, text)
     {
-        in_block(language, platform, text, &object, &found);
+        compared.block = in_block(language, platform, text, &object, &found);
     }
+    compared
 }
 
 /// The Tide object whose `platform` block carries `text` as its query, when
@@ -321,5 +337,106 @@ mod tests {
         assert!(rule_object(LanguageId::Yara, "harfanglab", "rule a {}").is_none());
         assert!(rule_object(LanguageId::Kql, "sentinel", " T").is_none());
         assert!(rule_object(LanguageId::Kql, "sentinel", "T\t| take 1").is_none());
+    }
+    /// The comparison with the rule block is made for a rule on a platform
+    /// whose block carries the query, and for nothing else.
+    #[test]
+    fn only_a_rule_on_a_platform_with_a_block_is_compared_with_it() {
+        let block = |language, platform, position, stack, text| {
+            check(language, platform, position, stack, text).block
+        };
+        let query = "SecurityEvent | take 1";
+        let sentinel = Some("sentinel");
+        assert!(block(
+            LanguageId::Kql,
+            sentinel,
+            QueryPosition::Rule,
+            None,
+            query
+        ));
+        // A search is no rule.
+        assert!(!block(
+            LanguageId::Kql,
+            sentinel,
+            QueryPosition::Search,
+            None,
+            query
+        ));
+        // A stack is a request for one engine: no block says it.
+        let esql = Some("elastic");
+        let from = "FROM a | LIMIT 1";
+        assert!(block(
+            LanguageId::Esql,
+            esql,
+            QueryPosition::Rule,
+            None,
+            from
+        ));
+        assert!(!block(
+            LanguageId::Esql,
+            esql,
+            QueryPosition::Rule,
+            Some("9.1"),
+            from
+        ));
+        // No platform: a search is not compared, a rule is refused.
+        assert!(!block(
+            LanguageId::Kql,
+            None,
+            QueryPosition::Search,
+            None,
+            query
+        ));
+        assert!(!block(
+            LanguageId::Kql,
+            None,
+            QueryPosition::Rule,
+            None,
+            query
+        ));
+        // A platform whose blocks the target does not build.
+        let yara = "rule a { condition: true }";
+        assert!(!block(
+            LanguageId::Yara,
+            Some("harfanglab"),
+            QueryPosition::Rule,
+            None,
+            yara
+        ));
+    }
+
+    /// An ES|QL query with a stack that is no stack is checked against the same
+    /// query with none; one with a stack that reads, with none, or in another
+    /// language, is not.
+    #[test]
+    fn a_stack_that_does_not_read_is_checked_against_none() {
+        let stackless = |language, platform, stack, text| {
+            check(language, platform, QueryPosition::Search, stack, text).stackless
+        };
+        let from = "FROM a | LIMIT 1";
+        let esql = Some("elastic");
+        assert!(stackless(
+            LanguageId::Esql,
+            esql,
+            Some("no such stack"),
+            from
+        ));
+        assert!(stackless(LanguageId::Esql, esql, Some(""), from));
+        assert!(!stackless(LanguageId::Esql, esql, Some("9.1"), from));
+        assert!(!stackless(LanguageId::Esql, esql, Some("serverless"), from));
+        assert!(!stackless(LanguageId::Esql, esql, None, from));
+        let kql = "SecurityEvent | take 1";
+        assert!(!stackless(
+            LanguageId::Kql,
+            Some("sentinel"),
+            Some("no such stack"),
+            kql
+        ));
+        assert!(!stackless(
+            LanguageId::Eql,
+            esql,
+            Some("no such stack"),
+            "process where a"
+        ));
     }
 }
