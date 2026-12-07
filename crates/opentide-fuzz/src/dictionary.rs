@@ -13,7 +13,7 @@
 //!
 //! The language targets have one: a target named for a query language
 //! (`opentide_core::LanguageId::QUERY_LANGUAGES`). The Tide file targets (`semantic`, `tide`,
-//! `from_node`) have a short one of their own, [`TIDE_TOKENS`] (#2992). Every other target's is
+//! `from_node`) have a short one of their own, [`TIDE_TOKENS`] and [`ALIAS_TOKENS`] (#2992, #2993). Every other target's is
 //! empty.
 
 use std::collections::BTreeSet;
@@ -105,6 +105,24 @@ fn extra(language: LanguageId) -> &'static [&'static str] {
 /// The targets that read a Tide object file (YAML) and have a dictionary.
 pub const TIDE_TARGETS: &[&str] = &["semantic", "tide", "from_node"];
 
+/// What a byte mutation of a YAML file rarely writes by chance (#2993): an anchor, an alias, an
+/// alias and the comma that follows it in a list, for the first anchors a document names
+/// (`generate::alias` names a chain's `a0`, `a1`, ...) and the merge key.
+pub const ALIAS_TOKENS: &[&str] = &[
+    "&a0 ",
+    "&a1 ",
+    "&a2 ",
+    "*a0",
+    "*a1",
+    "*a2",
+    "*a3",
+    "*a0, ",
+    "*a1, ",
+    "*a2, ",
+    "*a3, ",
+    "<<: *a0\n",
+];
+
 /// What a byte mutation of a YAML rule rarely writes by chance (#2992): characters of more than
 /// one byte (two, three and four: `é`, `日`, `😀`), which a model that treats a scalar's last
 /// byte as its last character fails on (#1926), and the closing quotes and unit letters of the
@@ -144,12 +162,13 @@ pub fn language_tokens(language: LanguageId) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// The dictionary of the target called `target`: the tokens of its language, [`TIDE_TOKENS`] for
-/// a Tide file target, none for any other.
+/// The dictionary of the target called `target`: the tokens of its language, [`TIDE_TOKENS`] and
+/// [`ALIAS_TOKENS`] for a Tide file target, none for any other.
 pub fn tokens(target: &str) -> Vec<Vec<u8>> {
     if TIDE_TARGETS.contains(&target) {
         return TIDE_TOKENS
             .iter()
+            .chain(ALIAS_TOKENS)
             .map(|token| token.as_bytes().to_vec())
             .collect();
     }
@@ -294,6 +313,17 @@ mod tests {
                     }),
                     "{target} has no character of {length} bytes"
                 );
+            }
+        }
+    }
+
+    /// #2993: the Tide file targets write anchors and aliases into a file.
+    #[test]
+    fn the_tide_targets_have_alias_tokens() {
+        for target in TIDE_TARGETS {
+            let dictionary = tokens(target);
+            for word in [&b"&a0 "[..], b"*a0", b"*a0, "] {
+                assert!(dictionary.iter().any(|token| token == word), "{target}");
             }
         }
     }

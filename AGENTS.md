@@ -225,7 +225,9 @@ fails when this table, its counts or those pages disagree with the registry.
    level it is used (unit, CLI E2E, MCP). **Behaviour is held by unit and end-to-end tests;
    snapshots hold the `--json` contract, the files a command writes, exit codes and a small
    rendering set** ([`tests/golden/README.md`](tests/golden/README.md)). A new snapshot case runs
-   in json mode; it is not a place to pin wording.
+   in json mode; it is not a place to pin wording. New or changed Rust logic also passes
+   `cargo mutants --in-diff` before review, with its counts in the PR body
+   ([`mutants`](.agents/skills/mutants/SKILL.md) section 6).
 2. `scripts/ci-local.sh --full` passes.
 3. User-visible change → a changelog fragment, `changelog.d/<issue>-<slug>.<category>.md` (the
    engine's in `crates/changelog.d/`), written to
