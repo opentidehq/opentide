@@ -1467,3 +1467,38 @@ fn a_threats_actors_show_their_sighting_and_count_the_aliases_left_out() {
         rows[1]
     );
 }
+
+/// Threat vectors with a kill-chain phase are listed by phase, each phase a
+/// heading of its own; the phases stay out of the page's contents line (the
+/// index is short, its headings are the page).
+#[test]
+fn the_threat_index_groups_by_phase_and_keeps_them_out_of_the_contents() {
+    let (_dir, workspace) = open_edited("tide-corpus", |ws| {
+        let file = ws.join("objects/threats/threat-0001-simulated-actor.yaml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        for (i, phase) in ["Alpha", "Beta", "Gamma", "Delta"].iter().enumerate() {
+            let copy = text
+                .replace("Simulated Actor", &format!("Actor {phase}"))
+                .replace(
+                    "uuid: 00000000-0000-4000-8001-000000000001",
+                    &format!("uuid: 00000000-0000-4000-8001-00000000010{i}"),
+                )
+                .replacen(
+                    "  mitre_attack:\n",
+                    &format!("  killchain:\n    - {phase}\n  mitre_attack:\n"),
+                    1,
+                );
+            std::fs::write(
+                ws.join(format!("objects/threats/threat-010{i}-{phase}.yaml")),
+                copy,
+            )
+            .unwrap();
+        }
+    });
+    let written = render(&workspace, Some("generic")).unwrap();
+    let index = page_at(&written, "docs/threats/README.md");
+    for phase in ["Alpha", "Beta", "Gamma", "Delta"] {
+        assert!(index.contains(&format!("## {phase}\n")), "{phase}: {index}");
+    }
+    assert!(!index.contains("On this page"), "{index}");
+}
