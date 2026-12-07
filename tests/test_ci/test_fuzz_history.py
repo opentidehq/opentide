@@ -86,7 +86,7 @@ def report_args(tmp_path: Path, results: Path, **extra: Any) -> argparse.Namespa
 def test_every_patch_has_a_target_and_the_inputs_it_reproduces_with() -> None:
     table = fh.targets(HISTORY)
     patches = sorted(p.stem for p in HISTORY.glob("*.patch"))
-    assert set(table) == {"2272", "1928"} and set(table) <= set(patches)
+    assert set(table) == {"1926", "1927", "2272", "1928"} and set(table) <= set(patches)
     assert {"1926", "1927", "1928"} <= set(patches)
     for issue in table:
         paths = fh.inputs_of(HISTORY, issue)

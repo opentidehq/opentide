@@ -47,25 +47,44 @@ use crate::input::text;
 const MAX_TEXT: usize = 8 * 1024;
 
 pub(super) fn docs(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    match u.arbitrary::<u8>()? % 7 {
+    docs_mode(u).map(|_| ())
+}
+
+/// `docs`, saying which check its mode byte (modulo 7) ran.
+fn docs_mode(u: &mut Unstructured<'_>) -> arbitrary::Result<&'static str> {
+    Ok(match u.arbitrary::<u8>()? % 7 {
         0 => {
             let options = u.arbitrary::<u8>()?;
             to_text(text(u), options);
+            "to_text"
         }
         1 => {
             let language = u.arbitrary::<u8>()?;
             engine_html(text(u), language);
+            "engine_html"
         }
         2 => {
             let source = u.arbitrary::<String>()?;
             made_up_html(&source, u)?;
+            "made_up_html"
         }
-        3 => helpers(text(u)),
-        4 => diagram(u)?,
-        5 => pages_and_exports(u)?,
-        _ => named_pages(u)?,
-    }
-    Ok(())
+        3 => {
+            helpers(text(u));
+            "helpers"
+        }
+        4 => {
+            diagram(u)?;
+            "diagram"
+        }
+        5 => {
+            pages_and_exports(u)?;
+            "pages_and_exports"
+        }
+        _ => {
+            named_pages(u)?;
+            "named_pages"
+        }
+    })
 }
 
 // ---- markdown::to_text ----
@@ -840,5 +859,119 @@ mod tests {
     #[test]
     fn a_helper_text_with_markup_is_text() {
         helpers("[a](b) <b>x</b> | y `z`");
+    }
+
+    #[test]
+    fn a_name_is_quoted_as_a_yaml_double_quoted_scalar() {
+        assert_eq!(quoted("plain"), "\"plain\"");
+        assert_eq!(quoted("a\"b\\c\nd"), "\"a\\\"b\\\\c\\nd\"");
+        assert_eq!(quoted(""), "\"\"");
+    }
+
+    #[test]
+    fn made_up_tokens_are_drawn_from_the_bytes_and_a_long_source_is_left() {
+        let before = |data: &[u8], source: &str| {
+            let mut u = Unstructured::new(data);
+            made_up_html(source, &mut u).expect("enough bytes");
+            data.len() - u.len()
+        };
+        // No token: the count byte only. Three tokens: that and two boundaries each, and a
+        // capture each.
+        assert_eq!(before(&[0, 9, 9, 9, 9, 9, 9, 9, 9], "abc"), 1);
+        assert!(before(&[3, 0, 1, 0, 1, 1, 2, 2, 3, 1, 0, 0, 0], "abc") > 1);
+        // A source over the limit is left alone: no byte of the draw is read.
+        assert_eq!(before(&[3, 0, 1, 2, 3], &"a".repeat(MAX_TEXT + 1)), 0);
+        assert!(before(&[3, 0, 1, 2, 3, 0, 1, 2, 3], &"a".repeat(MAX_TEXT)) > 0);
+        // Characters, not bytes: a boundary never cuts one.
+        before(
+            &[
+                12, 4, 3, 2, 1, 0, 4, 3, 2, 1, 0, 4, 3, 2, 1, 0, 4, 3, 2, 1, 0, 1, 2, 3,
+            ],
+            "é😀é",
+        );
+    }
+
+    #[test]
+    fn the_mode_that_draws_made_up_tokens_does_what_that_draw_does() {
+        // Mode 2 reads a `String` and draws tokens over it: whatever it leaves is what the
+        // draw alone leaves.
+        let bytes: Vec<u8> = (0..200u8).map(|at| at.wrapping_mul(13)).collect();
+        let mut by_hand = Unstructured::new(&bytes);
+        let source = by_hand.arbitrary::<String>().unwrap();
+        made_up_html(&source, &mut by_hand).unwrap();
+        let mut data = vec![2u8];
+        data.extend_from_slice(&bytes);
+        let mut u = Unstructured::new(&data);
+        docs(&mut u).unwrap();
+        assert_eq!(u.len(), by_hand.len());
+        // And it is not the mode that reads the rest.
+        assert!(!u.is_empty());
+    }
+
+    /// How many bytes of `data` (after the mode byte `mode`) `docs` leaves unread.
+    fn left_by_docs(mode: u8, rest: &[u8]) -> usize {
+        let data = [&[mode][..], rest].concat();
+        let mut u = Unstructured::new(&data);
+        docs(&mut u).expect("a long input is read");
+        u.len()
+    }
+
+    #[test]
+    fn each_mode_of_docs_runs_its_own_check() {
+        let bytes: Vec<u8> = (0..400u32)
+            .map(|at| u8::try_from((at * 7 + 3) % 128).unwrap_or(1).max(32))
+            .collect();
+        // The text modes (the options and language bytes aside) read all of what is left.
+        for mode in [0u8, 1, 3] {
+            assert_eq!(
+                left_by_docs(mode, &bytes),
+                0,
+                "mode {mode} reads the rest as text"
+            );
+        }
+        // The drawing modes read what they draw, and leave what the call alone leaves.
+        let drawn = |run: fn(&mut Unstructured<'_>) -> arbitrary::Result<()>| {
+            let mut u = Unstructured::new(&bytes);
+            run(&mut u).expect("a long input is read");
+            u.len()
+        };
+        assert_eq!(left_by_docs(4, &bytes), drawn(diagram));
+        assert_eq!(left_by_docs(5, &bytes), drawn(pages_and_exports));
+        assert_eq!(left_by_docs(6, &bytes), drawn(named_pages));
+        assert_eq!(
+            left_by_docs(7 + 4, &bytes),
+            drawn(diagram),
+            "the mode is the byte modulo 7"
+        );
+        // The three draw different amounts, so each mode is told from the others.
+        let amounts = [drawn(diagram), drawn(pages_and_exports), drawn(named_pages)];
+        assert!(
+            amounts[0] != amounts[1] && amounts[1] != amounts[2] && amounts[0] != amounts[2],
+            "{amounts:?}"
+        );
+    }
+
+    #[test]
+    fn each_mode_byte_of_docs_names_its_check() {
+        let bytes: Vec<u8> = (0..400u32)
+            .map(|at| u8::try_from((at * 7 + 3) % 128).unwrap_or(1).max(32))
+            .collect();
+        let names: Vec<&str> = (0..14u8)
+            .map(|mode| {
+                let data = [&[mode][..], &bytes].concat();
+                docs_mode(&mut Unstructured::new(&data)).expect("a long input is read")
+            })
+            .collect();
+        let seven = [
+            "to_text",
+            "engine_html",
+            "made_up_html",
+            "helpers",
+            "diagram",
+            "pages_and_exports",
+            "named_pages",
+        ];
+        assert_eq!(names[..7], seven);
+        assert_eq!(names[7..], seven, "the mode is the byte modulo 7");
     }
 }

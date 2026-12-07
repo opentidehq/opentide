@@ -216,8 +216,20 @@ fn sentinel_render(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         matches!(flat, Json::Object(_)),
         "flat_rule: anything in, an object out, not {flat:?}"
     );
-    // Every property survives, merged up: a key that snake-casing leaves as it
-    // is (lower case letters and digits) is there under its own name.
+    properties_survive(&rule, &flat);
+    if let Json::Object(flat) = &flat
+        && let Ok(Some((name, text))) = sentinel::render(flat, &tenant)
+    {
+        let _ = name;
+        reads_back("sentinel::render", &text);
+    }
+    let _ = sentinel::file_stem(&string(u)?, &tenant, &string(u)?);
+    Ok(())
+}
+
+/// Every property survives, merged up: a key that snake-casing leaves as it is
+/// (lower case letters and digits) is there under its own name.
+fn properties_survive(rule: &Json, flat: &Json) {
     if let Some(Json::Object(properties)) = rule.get("properties") {
         for key in properties.keys().filter(|key| {
             !key.is_empty()
@@ -231,14 +243,6 @@ fn sentinel_render(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
             );
         }
     }
-    if let Json::Object(flat) = &flat
-        && let Ok(Some((name, text))) = sentinel::render(flat, &tenant)
-    {
-        let _ = name;
-        reads_back("sentinel::render", &text);
-    }
-    let _ = sentinel::file_stem(&string(u)?, &tenant, &string(u)?);
-    Ok(())
 }
 
 fn defender_render(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
@@ -479,5 +483,193 @@ mod tests {
     #[should_panic(expected = "the file name is")]
     fn a_stem_that_makes_a_file_name_past_the_file_systems_limit_is_refused() {
         planned_stem_is_safe("test", &"s".repeat(FILE_NAME_MAX));
+    }
+
+    use super::super::values::seeded_inputs;
+
+    type Arm = fn(&mut Unstructured<'_>) -> arbitrary::Result<()>;
+
+    /// The arms of `extract`, in the order of its draw.
+    const ARMS: [Arm; 7] = [
+        sentinel_plan,
+        defender_plan,
+        elastic_plan,
+        sentinel_render,
+        defender_render,
+        elastic_document,
+        files_and_yaml,
+    ];
+
+    #[test]
+    fn extract_runs_the_arm_its_first_draw_names() {
+        for bytes in seeded_inputs().take(1500) {
+            let arm = Unstructured::new(&bytes)
+                .int_in_range(0..=6)
+                .expect("bytes");
+            let mut whole = Unstructured::new(&bytes);
+            let mut by_hand = Unstructured::new(&bytes);
+            by_hand.int_in_range(0..=6).expect("bytes");
+            let ran = extract(&mut whole);
+            let expected = ARMS[arm](&mut by_hand);
+            assert_eq!(ran, expected, "arm {arm}");
+            assert_eq!(whole.len(), by_hand.len(), "arm {arm} read other bytes");
+        }
+    }
+
+    #[test]
+    fn each_arm_of_extract_draws_from_its_input_and_ends_well() {
+        for (arm, run) in ARMS.iter().enumerate() {
+            let mut most = 0;
+            for bytes in seeded_inputs().take(300) {
+                let mut u = Unstructured::new(&bytes);
+                run(&mut u).expect("512 bytes are enough");
+                most = most.max(bytes.len() - u.len());
+            }
+            assert!(most > 20, "arm {arm} read at most {most} bytes");
+        }
+    }
+
+    #[test]
+    fn a_seeded_rule_is_an_object_that_mostly_names_itself() {
+        let (mut rules, mut named, mut unnamed, mut odd_name) = (0, 0, 0, 0);
+        for bytes in seeded_inputs().take(1500) {
+            let rule = seeded_rule(&mut Unstructured::new(&bytes)).expect("bytes");
+            let Json::Object(members) = rule else {
+                panic!("a seeded rule is an object, not {rule:?}")
+            };
+            rules += 1;
+            match members.get("name") {
+                Some(Json::Str(_)) => named += 1,
+                Some(_) => odd_name += 1,
+                None => unnamed += 1,
+            }
+        }
+        // Three in four get the five fields they lack.
+        assert!(named * 10 > rules * 6, "{named} of {rules} are named");
+        assert!(unnamed > 0, "a rule is sometimes left without a name");
+        assert!(odd_name > 0, "a name the listing made is kept as it was");
+    }
+
+    #[test]
+    fn a_property_that_snake_casing_leaves_alone_survives_in_the_flat_rule() {
+        // The check every run of `sentinel_render` makes, on rules it shapes.
+        let rule: Json =
+            serde_json::from_str(r#"{"properties": {"displayName": 1, "a": 2, "": 3, "q9": 4}}"#)
+                .unwrap();
+        let flat: Json =
+            serde_json::from_str(r#"{"display_name": 1, "a": 2, "q9": 4, "x": 5}"#).unwrap();
+        properties_survive(&rule, &flat);
+    }
+
+    #[test]
+    #[should_panic(expected = "the property \"q9\" is gone")]
+    fn a_plain_property_missing_from_the_flat_rule_is_refused() {
+        let rule: Json = serde_json::from_str(r#"{"properties": {"q9": 4}}"#).unwrap();
+        let flat: Json = serde_json::from_str(r#"{"a": 2}"#).unwrap();
+        properties_survive(&rule, &flat);
+    }
+
+    #[test]
+    fn sentinel_render_holds_on_every_input() {
+        for bytes in seeded_inputs().take(4000) {
+            sentinel_render(&mut Unstructured::new(&bytes)).expect("bytes");
+        }
+    }
+
+    #[test]
+    fn the_model_stem_is_cut_at_the_limit_in_bytes_on_a_character_boundary() {
+        let exact = "a".repeat(STEM_LIMIT);
+        assert_eq!(model_stem(&exact), exact);
+        assert_eq!(model_stem(&format!("{exact}a")), exact);
+        assert_eq!(model_stem(&"a".repeat(STEM_LIMIT + 50)), exact);
+        // Two-byte characters: the last one that fits, no half of one.
+        let wide = model_stem(&"é".repeat(STEM_LIMIT));
+        assert_eq!(wide.len(), STEM_LIMIT - STEM_LIMIT % 2);
+        assert!(wide.chars().all(|c| c == 'é'));
+        // A wide character that does not fit stops the stem, a narrow one after it too.
+        let near = format!("{}éa", "a".repeat(STEM_LIMIT - 1));
+        assert_eq!(model_stem(&near), "a".repeat(STEM_LIMIT - 1));
+        assert_eq!(model_stem("a<b>c\n"), "a b c ");
+    }
+
+    #[test]
+    fn a_stem_is_the_model_with_or_without_the_underscore_of_a_device_name() {
+        assert!(is_model_stem("a/b", "a b"));
+        assert!(is_model_stem("con", "_con"));
+        assert!(!is_model_stem("a/b", "a_b"));
+        assert!(!is_model_stem("a", "b"));
+        assert!(!is_model_stem("a", "__a"));
+    }
+
+    #[test]
+    #[should_panic(expected = "the stem is")]
+    fn a_stem_past_the_limit_is_refused() {
+        stem_is_safe("test", &"s".repeat(STEM_LIMIT + 2));
+    }
+
+    #[test]
+    fn a_stem_of_the_limit_and_a_device_underscore_is_accepted() {
+        stem_is_safe("test", &"s".repeat(STEM_LIMIT + 1));
+    }
+
+    #[test]
+    #[should_panic(expected = "a character no file name may")]
+    fn a_stem_with_a_separator_is_refused() {
+        stem_is_safe("test", "a/b");
+    }
+
+    fn file(stem: &str, text: &str) -> Plan {
+        let mut plan = Plan::default();
+        plan.items.push(Item::File {
+            stem: stem.to_owned(),
+            text: text.to_owned(),
+        });
+        plan
+    }
+
+    #[test]
+    #[should_panic(expected = "two files are named")]
+    fn two_files_of_one_name_in_different_case_are_refused() {
+        let mut taken = Vec::new();
+        check_plan("test", &file("Rule", "a: 1\n"), &mut taken);
+        check_plan("test", &file("rULE", "a: 1\n"), &mut taken);
+    }
+
+    #[test]
+    fn a_plan_of_distinct_safe_mappings_is_taken_in_lower_case() {
+        let mut taken = Vec::new();
+        check_plan("test", &file("Rule", "a: 1\n"), &mut taken);
+        check_plan("test", &file("Other", "b: 2\n"), &mut taken);
+        assert_eq!(taken, ["rule", "other"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "the file name is")]
+    fn a_plan_with_a_file_name_past_the_limit_is_refused() {
+        check_plan("test", &file(&"s".repeat(300), "a: 1\n"), &mut Vec::new());
+    }
+
+    #[test]
+    #[should_panic(expected = "is not a mapping")]
+    fn yaml_that_is_no_mapping_does_not_read_back() {
+        reads_back("test", "- a\n- b\n");
+    }
+
+    #[test]
+    #[should_panic(expected = "does not load")]
+    fn yaml_that_does_not_load_does_not_read_back() {
+        reads_back("test", "a: [\n");
+    }
+
+    #[test]
+    fn yaml_that_is_a_mapping_reads_back() {
+        reads_back("test", "a: 1\n");
+    }
+
+    #[test]
+    fn a_document_comes_back_as_it_was() {
+        let document =
+            object(&mut Unstructured::new(&[0xFF; 300]), 2, &["name", "query"]).expect("bytes");
+        document_round_trips("test", &document);
     }
 }

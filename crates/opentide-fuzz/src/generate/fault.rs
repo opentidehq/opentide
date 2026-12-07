@@ -4,6 +4,8 @@
 //! author does: a key removed, a value of the wrong type, `null`, an empty
 //! string, a name no vocabulary holds, a number out of range, a key the
 //! model does not know. What it did is returned, so a test can name it.
+//! [`multibyte`] is the one more fault: a short text that ends in a
+//! character of more than one byte.
 
 use opentide_core::json::Json;
 
@@ -28,7 +30,20 @@ pub enum Kind {
     UnknownKey,
     /// A list item is repeated.
     Repeated,
+    /// A short text (a duration, a status, a name) ends in a character of
+    /// two, three or four bytes: code that takes a text's last byte for its
+    /// last character fails on it (#1926). Made by [`multibyte`], not
+    /// [`inject`]: its choices are drawn after every other, so that the
+    /// inputs saved for the generators read as they did.
+    Multibyte,
 }
+
+/// The characters [`multibyte`] ends a text with: two, three and four bytes
+/// long.
+const MULTIBYTE: &[char] = &['\u{e9}', '\u{df}', '\u{20ac}', '\u{65e5}', '\u{1f600}'];
+
+/// The longest text, in characters, that [`multibyte`] picks.
+const SHORT: usize = 8;
 
 /// A broken field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,6 +191,41 @@ pub fn inject(draw: &mut Draw<'_, '_>, value: &mut Json) -> Option<Fault> {
     applied.then_some(Fault { path, kind })
 }
 
+/// Ends one short text of `value` with a character of more than one byte
+/// (#1926). The texts that start with a digit (`1h`, `30m`: the durations,
+/// which are read unit by unit) are picked when the tree has any, and any
+/// short text otherwise. `None` for a tree with no short text.
+pub fn multibyte(draw: &mut Draw<'_, '_>, value: &mut Json) -> Option<Fault> {
+    let mut paths = Vec::new();
+    collect(value, &mut Vec::new(), &mut paths);
+    let short: Vec<Vec<String>> = paths
+        .into_iter()
+        .filter(|path| {
+            matches!(at(value, path), Some(Json::Str(text)) if text.chars().count() <= SHORT)
+        })
+        .collect();
+    let durations: Vec<&Vec<String>> = short
+        .iter()
+        .filter(|path| {
+            matches!(at(value, path), Some(Json::Str(text)) if text.starts_with(|c: char| c.is_ascii_digit()))
+        })
+        .collect();
+    let path = if durations.is_empty() {
+        short.get(draw.below(short.len().max(1)))?.clone()
+    } else {
+        (*durations.get(draw.below(durations.len()))?).clone()
+    };
+    let ending = draw.pick(MULTIBYTE);
+    match at(value, &path)? {
+        Json::Str(text) => text.push(ending),
+        _ => return None,
+    }
+    Some(Fault {
+        path,
+        kind: Kind::Multibyte,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,9 +255,240 @@ mod tests {
         assert!(changed > 200, "{changed}");
     }
 
+    /// #1926: a duration of the tree gets a character of more than one byte at its end, and a
+    /// tree with no duration gets one at the end of another short text, never a long one.
+    #[test]
+    fn a_duration_ends_in_a_multi_byte_character() {
+        let tree = || {
+            Json::object([
+                ("frequency", Json::str("1h")),
+                ("status", Json::str("STAGING")),
+                ("query", Json::str("a query that is longer than a duration")),
+                ("n", Json::Int(3)),
+            ])
+        };
+        let mut ends = std::collections::BTreeSet::new();
+        for seed in 0..=255u8 {
+            let data = [seed, seed.wrapping_mul(31), seed.wrapping_add(7), 9];
+            let mut u = Unstructured::new(&data);
+            let mut value = tree();
+            let fault = multibyte(&mut Draw::new(&mut u), &mut value).expect("a short text");
+            assert_eq!(fault.kind, Kind::Multibyte);
+            assert_eq!(fault.path, ["frequency"], "{value:?}");
+            let Some(Json::Str(text)) = value.get("frequency") else {
+                panic!("{value:?}");
+            };
+            assert!(text.starts_with("1h"), "{text}");
+            let last = text.chars().next_back().unwrap_or_default();
+            assert!(last.len_utf8() > 1, "{text}");
+            ends.insert(last.len_utf8());
+        }
+        assert_eq!(
+            ends.len(),
+            3,
+            "every length of character is drawn: {ends:?}"
+        );
+
+        let mut other = Json::object([
+            ("status", Json::str("STAGING")),
+            ("query", Json::str("a query that is longer than a duration")),
+        ]);
+        let mut u = Unstructured::new(&[]);
+        let fault = multibyte(&mut Draw::new(&mut u), &mut other).expect("a short text");
+        assert_eq!(fault.path, ["status"]);
+        assert_eq!(multibyte(&mut Draw::new(&mut u), &mut Json::Int(3)), None);
+    }
+
     #[test]
     fn a_scalar_has_nothing_to_break() {
         let mut u = Unstructured::new(&[1, 2, 3]);
         assert_eq!(inject(&mut Draw::new(&mut u), &mut Json::Int(3)), None);
+    }
+
+    /// Every value `other_type` can return for `value`, over all first bytes and both coin flips.
+    fn other_types(value: &Json) -> Vec<Json> {
+        let mut seen: Vec<Json> = Vec::new();
+        for pick in 0..=255u8 {
+            for coin in 0..=1u8 {
+                let data = [pick, coin];
+                let mut u = Unstructured::new(&data);
+                let other = other_type(&mut Draw::new(&mut u), value);
+                if !seen.contains(&other) {
+                    seen.push(other);
+                }
+            }
+        }
+        seen
+    }
+
+    fn other_type_at(value: &Json, pick: u8) -> Json {
+        let data = [pick, 0];
+        let mut u = Unstructured::new(&data);
+        other_type(&mut Draw::new(&mut u), value)
+    }
+
+    #[test]
+    fn a_string_becomes_a_number_a_bool_or_a_list() {
+        let seen = other_types(&Json::str("s"));
+        assert!(seen.contains(&Json::Int(-5)), "{seen:?}");
+        assert!(seen.contains(&Json::Bool(false)), "{seen:?}");
+        assert!(seen.contains(&Json::Bool(true)), "{seen:?}");
+        assert!(
+            seen.contains(&Json::Array(vec![Json::str("x")])),
+            "{seen:?}"
+        );
+        assert!(
+            seen.iter()
+                .all(|v| matches!(v, Json::Int(-5..=50) | Json::Bool(_) | Json::Array(_))),
+            "{seen:?}"
+        );
+        // The number is drawn from -5 to 50: the low end is negative.
+        assert_eq!(other_type_at(&Json::str("s"), 0), Json::Int(-5));
+        assert_eq!(other_type_at(&Json::str("s"), 1), Json::Bool(false));
+        assert_eq!(
+            other_type_at(&Json::str("s"), 2),
+            Json::Array(vec![Json::str("x")])
+        );
+    }
+
+    #[test]
+    fn a_number_becomes_a_string_a_bool_or_an_empty_list() {
+        for number in [Json::Int(1), Json::UInt(1), Json::Float(1.5)] {
+            assert_eq!(other_type_at(&number, 0), Json::str("not a number"));
+            assert_eq!(other_type_at(&number, 1), Json::Bool(true));
+            assert_eq!(other_type_at(&number, 2), Json::Array(vec![]));
+        }
+    }
+
+    #[test]
+    fn a_bool_becomes_a_string_or_a_number() {
+        assert_eq!(other_type_at(&Json::Bool(true), 0), Json::str("maybe"));
+        assert_eq!(other_type_at(&Json::Bool(true), 1), Json::Int(2));
+    }
+
+    #[test]
+    fn a_list_becomes_a_string_an_object_or_a_number() {
+        let list = Json::Array(vec![]);
+        assert_eq!(other_type_at(&list, 0), Json::str("scalar"));
+        assert_eq!(other_type_at(&list, 1), Json::object([("k", Json::Int(1))]));
+        assert_eq!(other_type_at(&list, 2), Json::Int(0));
+    }
+
+    #[test]
+    fn an_object_becomes_a_string_a_list_or_a_bool() {
+        let object = Json::object([("a", Json::Int(1))]);
+        assert_eq!(other_type_at(&object, 0), Json::str("scalar"));
+        assert_eq!(other_type_at(&object, 1), Json::Array(vec![Json::Int(1)]));
+        assert_eq!(other_type_at(&object, 2), Json::Bool(false));
+    }
+
+    #[test]
+    fn null_becomes_a_string() {
+        assert_eq!(other_types(&Json::Null), vec![Json::str("not null")]);
+    }
+
+    /// Breaks `value` with the single byte `pick`: its one path is taken without a draw, so the
+    /// byte chooses the kind (`pick % 9`).
+    fn inject_with(pick: u8, mut value: Json) -> (Option<Fault>, Json) {
+        let data = [pick];
+        let mut u = Unstructured::new(&data);
+        let fault = inject(&mut Draw::new(&mut u), &mut value);
+        (fault, value)
+    }
+
+    fn fault(kind: Kind, path: &[&str]) -> Option<Fault> {
+        Some(Fault {
+            path: path.iter().map(|step| (*step).to_owned()).collect(),
+            kind,
+        })
+    }
+
+    #[test]
+    fn each_draw_breaks_a_field_in_its_own_way() {
+        let field = || Json::object([("a", Json::str("x"))]);
+        let (found, value) = inject_with(0, field());
+        assert_eq!(
+            (found, value),
+            (
+                fault(Kind::Removed, &["a"]),
+                Json::object(Vec::<(String, Json)>::new())
+            )
+        );
+        for pick in [1, 2] {
+            let (found, value) = inject_with(pick, field());
+            assert_eq!(found, fault(Kind::WrongType, &["a"]));
+            assert_eq!(value, Json::object([("a", Json::Int(-5))]));
+        }
+        let (found, value) = inject_with(3, field());
+        assert_eq!(found, fault(Kind::Null, &["a"]));
+        assert_eq!(value, Json::object([("a", Json::Null)]));
+        let (found, value) = inject_with(4, field());
+        assert_eq!(found, fault(Kind::Empty, &["a"]));
+        assert_eq!(value, Json::object([("a", Json::str(""))]));
+        let (found, value) = inject_with(5, field());
+        assert_eq!(found, fault(Kind::BadName, &["a"]));
+        assert_eq!(value, Json::object([("a", Json::str("not-a-known-value"))]));
+        let (found, value) = inject_with(6, field());
+        assert_eq!(found, fault(Kind::Huge, &["a"]));
+        assert_eq!(value, Json::object([("a", Json::Int(i64::MAX))]));
+        // A repeated item needs a list around the field: here there is none.
+        assert_eq!(inject_with(7, field()), (None, field()));
+        let (found, value) = inject_with(8, field());
+        assert_eq!(found, fault(Kind::UnknownKey, &["a"]));
+        assert_eq!(
+            value,
+            Json::object([("a", Json::str("x")), ("unknown_field", Json::Int(1))])
+        );
+    }
+
+    #[test]
+    fn a_list_item_is_removed_or_repeated() {
+        let list = || Json::Array(vec![Json::str("x")]);
+        let (found, value) = inject_with(0, list());
+        assert_eq!(found, fault(Kind::Removed, &["0"]));
+        assert_eq!(value, Json::Array(vec![]));
+        let (found, value) = inject_with(7, list());
+        assert_eq!(found, fault(Kind::Repeated, &["0"]));
+        assert_eq!(value, Json::Array(vec![Json::str("x"), Json::str("x")]));
+        // No object holds the key: a list cannot take an unknown key.
+        assert_eq!(inject_with(8, list()), (None, list()));
+    }
+
+    #[test]
+    fn an_unknown_key_goes_inside_an_object_field() {
+        let tree = Json::object([("o", Json::object([("d", Json::Int(1))]))]);
+        // Two places to break (`o`, `o.d`): the first byte picks `o`, the second the kind.
+        let mut u = Unstructured::new(&[0, 8]);
+        let mut value = tree;
+        let found = inject(&mut Draw::new(&mut u), &mut value);
+        assert_eq!(found, fault(Kind::UnknownKey, &["o"]));
+        assert_eq!(
+            value,
+            Json::object([(
+                "o",
+                Json::object([("d", Json::Int(1)), ("unknown_field", Json::Int(1))])
+            )])
+        );
+    }
+
+    #[test]
+    fn every_key_and_every_list_index_is_a_place_to_break() {
+        let mut paths = Vec::new();
+        collect(&tree(), &mut Vec::new(), &mut paths);
+        let steps: Vec<Vec<&str>> = paths
+            .iter()
+            .map(|path| path.iter().map(String::as_str).collect())
+            .collect();
+        assert_eq!(
+            steps,
+            vec![
+                vec!["a"],
+                vec!["b"],
+                vec!["b", "0"],
+                vec!["b", "1"],
+                vec!["c"],
+                vec!["c", "d"]
+            ]
+        );
     }
 }

@@ -223,3 +223,21 @@ fn saved_protocol_sessions_end_and_answer_shutdown() {
     }
     assert!(ran >= 3, "only {ran} sessions");
 }
+
+/// #2997: `**` is a secret, `*` the mask, and `b1` twice: the masks of the two
+/// `b1` stand next to each other and spell `**`. Masking cannot hide a secret
+/// made of the mask's own bytes (`opentide_core::mask` proves nothing for it),
+/// so the `core` target must not demand its removal. The input is the saved
+/// one; the fault was in the check, the product is right.
+#[test]
+fn a_secret_spelled_by_the_mask_is_not_one_masking_can_remove() {
+    let input =
+        std::fs::read(crate_dir().join("regressions/core/mask-secret-spelled-by-mask")).unwrap();
+    let target = opentide_fuzz::find("core").unwrap();
+    let mut u = arbitrary::Unstructured::new(&input);
+    (target.run)(&mut u).unwrap();
+    // The product's side of it: the secret is in the output, and that is all
+    // the masks can do.
+    let out = opentide_core::mask::mask_secrets("b1b1", &["**", "b1"], "*");
+    assert_eq!(out, "**");
+}

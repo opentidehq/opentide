@@ -139,6 +139,13 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
 - [ ] **`Cargo.lock` changes only with a dependency change.** CI builds with `--locked`.
 - [ ] **No test was weakened to get green**: no new `#[ignore]`, no deleted test or loosened
       assertion, no `pytest.skip` / `xfail`, no retry.
+- [ ] **For new or changed Rust logic, the tests would notice the code changing**: each function's
+      exact result asserted, every arm and each side of a condition and boundary taken, every
+      oracle or checker seen to fail, in the package that holds the code, test tooling included
+      ([`mutants`](../mutants/SKILL.md) section 6 has the seven habits and why: #2872).
+- [ ] **The PR body has its mutation counts** for new or changed Rust logic:
+      `cargo mutants --in-diff` (narrowed with `-F` where slow), `0 missed` or each miss with its
+      verdict. A reviewer who finds a test that only touches a line runs the mutant on it.
 - [ ] **Errors keep their meaning.** A public error is a typed enum mapped to a stable code, or in
       an engine crate an `opentide_core::Diagnostic` with its code; `anyhow` stays in binaries. A
       diagnostic code is a constant in `opentide_core::codes`, never a second string at the call
@@ -194,7 +201,9 @@ contract, the files a command writes, exit codes and a small rendering set; the 
 ## Definition of done
 
 1. A regression test that **fails without the fix** (prove it: stash the fix, run the test)
-   and passes with it, next to the existing tests for that module.
+   and passes with it, next to the existing tests for that module. New or changed Rust logic
+   also passes `cargo mutants --in-diff` with no unanswered survivor, its counts in the PR body
+   ([`mutants`](../mutants/SKILL.md) section 6).
 2. `scripts/ci-local.sh` green (`--full` before pushing anything that touches `src/` or tests).
    A Rust change also passes `cargo fmt --all --check`,
    `cargo clippy --workspace --all-targets -- -D warnings`, `cargo xtask check-layers`,

@@ -36,6 +36,8 @@ pub mod yara;
 pub mod yaral;
 
 #[cfg(test)]
+mod constructs;
+#[cfg(test)]
 mod rule_validity;
 
 #[cfg(test)]
@@ -57,7 +59,7 @@ mod tests {
     const SEED: u64 = 0x2769_0000_0001;
 
     /// `n` buffers of bytes of 64 to 1,024 bytes each, from `seed` (splitmix64).
-    fn buffers(n: usize, seed: u64) -> Vec<Vec<u8>> {
+    pub(super) fn buffers(n: usize, seed: u64) -> Vec<Vec<u8>> {
         let mut state = seed;
         let mut next = move || {
             state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
