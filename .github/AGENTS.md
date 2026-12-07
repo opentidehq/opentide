@@ -319,6 +319,26 @@ trigger stays harmless.
   is the Sunday schedule that calls it, because what ci.yml calls has none, and a Run workflow here
   takes `mode: weekly` too) plans the deep run of #2782 and times the bug history. `scripts/ci/nightly_fuzz.py` (tests: `tests/test_ci/test_nightly_fuzz.py`) holds the
   logic; `xtask/fuzz.toml` gives each target its class.
+- [`engine-fuzz-weekly.yml`](workflows/engine-fuzz-weekly.yml) is what the week adds to the nightly's
+  fuzzing (#2783), on a schedule (Sunday) and on demand (`per-crate`, `crates`, `per-target`,
+  `replay-filter`), never on a pull request, and reads the nightly's `fuzz-corpus` artifact without
+  committing anything. **The replay's mutation score**: `plan` samples each parser crate's mutants (30
+  a crate, by the ISO week: 30 at about 180 s fill a shard's 100-minute box) and packs them into shards
+  as the nightly's are; each `replay` shard first runs a canary mutant the replay must catch, then
+  cargo-mutants over its sample (`--shuffle`), judged by `cargo nextest run -p opentide-fuzz --test replay` over the
+  corpus (`--test-package`, with a baseline of its own: cargo-mutants' would run the mutated crate's
+  tests); `replay-report` lists the survivors and, on development, files one issue per crate with new
+  survivors (at most 3 a run; label `fuzz-mutants`, in the nightly's format and with its dedupe keys). **The differentials**: `differential` renders the week's new corpus entries
+  (`fuzz-render`), compares `validate query --json` of the last release (pinned with its SHA-256 in
+  `scripts/ci/last_release.toml`) and of the current build, and feeds the vendor oracles: `oracles`
+  calls oracle.yml with its `feed` input, which runs only the oracles that read a feed (Kusto.Language,
+  the Elastic and Lucene parsers, YARA-X, Falco) and reports, never fails on, a disagreement; each is a `::warning::` and `differential-report` files one
+  issue per oracle and signature (label `fuzz-differential`, deduped by key, at most 3 a run). The signature is coarse (the language, the engine's verdict and codes, the
+  reference's verdict; not the query's words), so two different bugs that share one are a single issue, and
+  a closed one hides the later ones until its key changes. The two report jobs alone hold `issues: write`. A release
+  moves the pin (release-management, step 5). `scripts/ci/weekly_fuzz.py` holds the logic (tests:
+  `tests/test_ci/test_weekly_fuzz.py`); it reuses `nightly_mutants.py`'s shard packing, `mutants.out`
+  reader, survivor keys and issue format.
 
   | Job | What | Permissions |
   |---|---|---|

@@ -352,6 +352,29 @@ fn stem_is_safe(what: &str, stem: &str) {
         "{what}: the stem is {} bytes, past {STEM_LIMIT}: {stem:?}",
         stem.len()
     );
+    stem_is_a_file_name(what, stem);
+}
+
+/// The longest file name the file systems the importer writes to accept, in bytes.
+const FILE_NAME_MAX: usize = 255;
+
+/// [`stem_is_safe`] for the stem of a plan's file, which a run that already holds the
+/// name makes unique: `sanitize_filename`'s stem (at most [`STEM_LIMIT`] bytes, a `_`
+/// before a device name) and a space with the first eight characters of the rule's id
+/// or with a counter. That is longer than [`STEM_LIMIT`] by design ("callers add a
+/// de-duplicating suffix and `.yaml`", `STEM_LIMIT`'s docs; #2999): what holds is that
+/// the file name is one the file systems accept.
+fn planned_stem_is_safe(what: &str, stem: &str) {
+    let file = format!("{stem}.yaml");
+    assert!(
+        file.len() <= FILE_NAME_MAX,
+        "{what}: the file name is {} bytes, past {FILE_NAME_MAX}: {file:?}",
+        file.len()
+    );
+    stem_is_a_file_name(what, stem);
+}
+
+fn stem_is_a_file_name(what: &str, stem: &str) {
     assert!(
         !stem
             .chars()
@@ -374,7 +397,7 @@ fn stem_is_safe(what: &str, stem: &str) {
 fn check_plan(what: &str, plan: &Plan, taken: &mut Vec<String>) {
     for item in &plan.items {
         if let Item::File { stem, text } = item {
-            stem_is_safe(what, stem);
+            planned_stem_is_safe(what, stem);
             reads_back(what, text);
             let lower = stem.to_lowercase();
             assert!(
@@ -411,4 +434,50 @@ fn document_round_trips(what: &str, document: &Object) {
         back.as_ref() == Some(&Json::Object(document.clone())),
         "{what}: the document did not come back as it was:\n   was: {document:?}\n  back: {back:?}\n  yaml: {text:?}"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Kibana rule named `name` under the rule id `id`.
+    fn kibana(id: &str, name: &str) -> Json {
+        serde_json::from_str(&format!(
+            r#"{{"rule_id": "{id}", "name": "{name}", "description": "d", "severity": "low",
+                "type": "query", "language": "kuery", "query": "x", "risk_score": 21}}"#
+        ))
+        .unwrap()
+    }
+
+    /// #2999: two rules whose names are the same and longer than the stem limit get
+    /// `sanitize_filename`'s stem and, for the second, the first characters of its id:
+    /// 209 bytes, which is a file name (`.yaml` makes it 214), not a fault.
+    #[test]
+    fn a_de_duplicated_stem_is_longer_than_the_limit_and_still_a_file_name() {
+        let name = "n".repeat(STEM_LIMIT + 60);
+        let mut names = Names::new();
+        let rules = [
+            kibana("aaaaaaaa-0000-4000-8000-000000000001", &name),
+            kibana("123e4567-0000-4000-8000-000000000002", &name),
+        ];
+        let plan = plan::elastic_page(&rules, false, &mut names);
+        let stems: Vec<usize> = plan
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::File { stem, .. } => Some(stem.len()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stems, [STEM_LIMIT, STEM_LIMIT + 1 + 8], "{plan:?}");
+        check_plan("elastic", &plan, &mut Vec::new());
+    }
+
+    /// The bound is the file system's, not a longer one: a stem that makes the file
+    /// name longer than 255 bytes is refused.
+    #[test]
+    #[should_panic(expected = "the file name is")]
+    fn a_stem_that_makes_a_file_name_past_the_file_systems_limit_is_refused() {
+        planned_stem_is_safe("test", &"s".repeat(FILE_NAME_MAX));
+    }
 }

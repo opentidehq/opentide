@@ -437,6 +437,20 @@ An issue's mutant is closed by a test that fails on it, or as equivalent with th
 here, as the workspace has no `mutants` dependency). The working loop is the
 [`mutants`](../../.agents/skills/mutants/SKILL.md) skill.
 
+### Every week: the replay's own score
+
+The nightly asks whether a package's unit tests notice a change. `engine-fuzz-weekly.yml` (#2783)
+asks the same of the fuzz replay alone: cargo-mutants mutates a sample of each parser crate (at most
+30 mutants a crate, drawn by the ISO week, `--shuffle`d, in shards packed as the nightly's, after a
+canary mutant the replay must catch) and judges each by
+`cargo nextest run -p opentide-fuzz --test replay` over the saved inputs and the nightly's corpus. A
+survivor is code the replay reaches without noticing a change, or does not reach. The report lists them
+and files one issue per crate with new survivors, labelled `fuzz-mutants` (the keys of the nightly's
+`mutants` issues are other gaps, so the two never hide each other); an issue is answered as a
+`mutants` one is, with an input or an oracle in the replay in place of a unit test. cargo-mutants'
+`--test-package` judges the mutants but not its baseline, so the workflow runs the replay on the
+unmutated tree first and skips the other (`--baseline skip`).
+
 ## Parity dashboard (retired)
 
 The dashboard (`cargo xtask parity dashboard`, `docs/internal/parity.md`, the `parity` workflow)
