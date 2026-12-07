@@ -413,10 +413,31 @@ pub fn drive(language: LanguageId, text: &str, offsets: &[usize]) -> BTreeSet<St
             .map(|(_, _, body)| body.clone())
             .collect::<Vec<_>>(),
     ));
+    let (mut answered, first_completion) = judge(text, &asked, &bodies_out);
+    // A second server, which was not asked the first one's questions, resolves
+    // the first completion item the first offered.
+    if let Some(item) = first_completion {
+        let resolve = request(1, "completionItem/resolve", &item);
+        let output = bodies(&session(language, text, &[resolve]));
+        if resolved(&output) {
+            answered.insert("completionItem/resolve".to_string());
+        }
+    }
+    answered
+}
+
+/// Holds the answers of the first session to what a client needs of them.
+/// Returns the methods answered without error and the first completion item
+/// the first completion answer offered.
+fn judge(
+    text: &str,
+    asked: &[(u64, String, String)],
+    bodies_out: &[Value],
+) -> (BTreeSet<String>, Option<Value>) {
     let mut answered = BTreeSet::new();
     let mut ranges: Vec<Range> = Vec::new();
     let mut first_completion: Option<Value> = None;
-    for body in &bodies_out {
+    for body in bodies_out {
         let Some(id) = body.get("id").and_then(Value::as_u64) else {
             continue;
         };
@@ -460,21 +481,21 @@ pub fn drive(language: LanguageId, text: &str, offsets: &[usize]) -> BTreeSet<St
         }
     }
     oracles::ranges_valid(text, &ranges);
-    // A second server, which was not asked the first one's questions, resolves
-    // the first completion item the first offered.
-    if let Some(item) = first_completion {
-        let resolve = request(1, "completionItem/resolve", &item);
-        let output = bodies(&session(language, text, &[resolve]));
-        for body in &output {
-            if body.get("id").and_then(Value::as_u64) == Some(1) {
-                if let Some(error) = body.get("error") {
-                    assert!(
-                        error.get("code").and_then(Value::as_i64) != Some(-32603),
-                        "completionItem/resolve: the server answered an internal error: {error}"
-                    );
-                } else {
-                    answered.insert("completionItem/resolve".to_string());
-                }
+    (answered, first_completion)
+}
+
+/// Whether the second server answered the resolve request (id 1) without error.
+fn resolved(output: &[Value]) -> bool {
+    let mut answered = false;
+    for body in output {
+        if body.get("id").and_then(Value::as_u64) == Some(1) {
+            if let Some(error) = body.get("error") {
+                assert!(
+                    error.get("code").and_then(Value::as_i64) != Some(-32603),
+                    "completionItem/resolve: the server answered an internal error: {error}"
+                );
+            } else {
+                answered = true;
             }
         }
     }
@@ -607,5 +628,334 @@ mod tests {
         for (language, extension_of) in want {
             assert_eq!(extension(language), extension_of, "{language:?}");
         }
+    }
+
+    fn pos(line: u32, character: u32) -> Position {
+        Position { line, character }
+    }
+
+    fn rng(from: (u32, u32), to: (u32, u32)) -> Range {
+        Range {
+            start: pos(from.0, from.1),
+            end: pos(to.0, to.1),
+        }
+    }
+
+    /// A range as the server writes it.
+    fn wire(from: (u32, u32), to: (u32, u32)) -> Value {
+        json!({
+            "start": {"line": from.0, "character": from.1},
+            "end": {"line": to.0, "character": to.1},
+        })
+    }
+
+    fn edit(line: u32, text: &str) -> Value {
+        json!({"range": wire((line, 0), (line, 1)), "newText": text})
+    }
+
+    fn quad(range: &Range) -> (u32, u32, u32, u32) {
+        (
+            range.start.line,
+            range.start.character,
+            range.end.line,
+            range.end.character,
+        )
+    }
+
+    #[test]
+    fn a_range_is_read_from_its_start_and_end() {
+        assert_eq!(range_of(&wire((1, 2), (3, 4))), Some(rng((1, 2), (3, 4))));
+        assert_eq!(
+            range_of(&json!({"start": {"line": 1, "character": 2}})),
+            None
+        );
+        assert_eq!(range_of(&Value::Null), None);
+    }
+
+    #[test]
+    fn every_range_of_an_answer_is_collected_wherever_it_sits() {
+        let answer = json!([
+            {"range": wire((0, 1), (0, 2)), "children": [{"selectionRange": wire((1, 0), (1, 3))}]},
+            {
+                "targetRange": wire((2, 0), (2, 1)),
+                "targetSelectionRange": wire((2, 2), (2, 5)),
+                "at": {"position": {"line": 3, "character": 4}},
+            },
+            {"other": wire((9, 9), (9, 9))},
+            {"range": 7},
+            {"position": "nowhere"},
+        ]);
+        let mut found = Vec::new();
+        collect(&answer, &mut found);
+        let mut found: Vec<_> = found.iter().map(quad).collect();
+        found.sort_unstable();
+        assert_eq!(
+            found,
+            [
+                (0, 1, 0, 2),
+                (1, 0, 1, 3),
+                (2, 0, 2, 1),
+                (2, 2, 2, 5),
+                (3, 4, 3, 4)
+            ]
+        );
+        let mut none = Vec::new();
+        collect(&json!("text"), &mut none);
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn the_edits_of_an_answer_are_read_from_a_list_changes_or_document_changes() {
+        let (first, second, third) = (
+            rng((0, 0), (0, 1)),
+            rng((1, 0), (1, 1)),
+            rng((2, 0), (2, 1)),
+        );
+        // A list is one set; an entry without a range or without a text is no edit.
+        let list =
+            json!([edit(0, "a"), edit(1, "b"), {"newText": "x"}, {"range": wire((5, 0), (5, 1))}]);
+        assert_eq!(
+            edits(&list),
+            vec![vec![(first, "a".to_string()), (second, "b".to_string())]]
+        );
+        assert_eq!(edits(&json!([])), vec![Vec::<(Range, String)>::new()]);
+        // `changes` is one set a document.
+        let changes =
+            json!({"changes": {"file:///a": [edit(0, "a")], "file:///b": [edit(1, "b")]}});
+        assert_eq!(
+            edits(&changes),
+            vec![
+                vec![(first, "a".to_string())],
+                vec![(second, "b".to_string())]
+            ]
+        );
+        // `documentChanges`: the entries that carry edits.
+        let document = json!({"documentChanges": [
+            {"textDocument": {"uri": "file:///a"}, "edits": [edit(2, "c")]},
+            {"kind": "rename"},
+        ]});
+        assert_eq!(edits(&document), vec![vec![(third, "c".to_string())]]);
+        assert!(edits(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn a_code_actions_edits_are_those_of_each_action_that_has_an_edit() {
+        let (first, second) = (rng((0, 0), (0, 1)), rng((1, 0), (1, 1)));
+        let actions = json!([
+            {"title": "one", "edit": {"changes": {"file:///a": [edit(0, "a")]}}},
+            {"title": "no edit"},
+            {"title": "two", "edit": {"documentChanges": [{"edits": [edit(1, "b")]}]}},
+        ]);
+        assert_eq!(
+            action_edits(&actions),
+            vec![
+                vec![(first, "a".to_string())],
+                vec![(second, "b".to_string())]
+            ]
+        );
+        assert!(action_edits(&json!({"edit": {"changes": {}}})).is_empty());
+        assert!(action_edits(&json!([{"title": "none"}])).is_empty());
+    }
+
+    #[test]
+    fn edits_that_keep_to_their_places_are_held() {
+        // Out of order in the answer, in order in the text; one outside the text.
+        let text = "abcd";
+        held_to_spans(
+            text,
+            &[
+                (rng((0, 2), (0, 3)), "y".into()),
+                (rng((0, 0), (0, 1)), "x".into()),
+            ],
+            "rename",
+        );
+        held_to_spans(text, &[(rng((4, 0), (4, 1)), "z".into())], "rename");
+    }
+
+    #[test]
+    #[should_panic(expected = "overlaps")]
+    fn edits_that_overlap_are_reported() {
+        held_to_spans(
+            "abcd",
+            &[
+                (rng((0, 0), (0, 2)), "x".into()),
+                (rng((0, 1), (0, 3)), "y".into()),
+            ],
+            "rename",
+        );
+    }
+
+    #[test]
+    fn a_selection_range_inside_its_parents_is_held() {
+        let chain = json!({
+            "range": wire((1, 0), (1, 5)),
+            "parent": {
+                "range": wire((1, 0), (1, 5)),
+                "parent": {"range": wire((0, 0), (2, 0)), "parent": null},
+            },
+        });
+        nested(&chain);
+        nested(&json!({"range": wire((1, 0), (1, 5))}));
+        nested(&json!({"parent": {"range": wire((0, 0), (0, 1))}}));
+    }
+
+    #[test]
+    #[should_panic(expected = "is not inside its parent")]
+    fn a_selection_range_that_starts_before_its_parent_is_reported() {
+        // The parent's start is later; its end holds.
+        nested(&json!({
+            "range": wire((1, 1), (2, 0)),
+            "parent": {"range": wire((1, 2), (3, 0))},
+        }));
+    }
+
+    #[test]
+    #[should_panic(expected = "is not inside its parent")]
+    fn a_selection_range_that_ends_after_its_parent_is_reported() {
+        // The parent's start holds; its end is earlier.
+        nested(&json!({
+            "range": wire((0, 1), (1, 4)),
+            "parent": {"range": wire((0, 0), (1, 3))},
+        }));
+    }
+
+    #[test]
+    #[should_panic(expected = "is not inside its parent")]
+    fn a_parent_that_is_outside_its_own_parent_is_reported() {
+        nested(&json!({
+            "range": wire((1, 0), (1, 1)),
+            "parent": {
+                "range": wire((1, 0), (1, 5)),
+                "parent": {"range": wire((2, 0), (3, 0))},
+            },
+        }));
+    }
+
+    /// An answer to request `id`, as the server writes it.
+    fn answer(id: u64, result: &Value) -> Value {
+        json!({"jsonrpc": "2.0", "id": id, "result": result})
+    }
+
+    fn asked(methods: &[&str]) -> Vec<(u64, String, String)> {
+        methods
+            .iter()
+            .zip(1u64..)
+            .map(|(method, id)| (id, (*method).to_string(), String::new()))
+            .collect()
+    }
+
+    #[test]
+    fn the_methods_answered_without_error_are_those_of_the_requests_asked() {
+        let sent = asked(&[
+            "textDocument/hover",
+            "textDocument/definition",
+            "textDocument/references",
+        ]);
+        let output = [
+            answer(1, &Value::Null),
+            json!({"id": 2, "error": {"code": -32601, "message": "no"}}),
+            answer(9, &Value::Null),
+            json!({"method": "window/logMessage"}),
+        ];
+        let (answered, first) = judge("abc", &sent, &output);
+        assert_eq!(answered, BTreeSet::from(["textDocument/hover".to_string()]));
+        assert_eq!(first, None);
+    }
+
+    #[test]
+    #[should_panic(expected = "the server answered an internal error")]
+    fn an_internal_error_is_reported() {
+        let sent = asked(&["textDocument/hover"]);
+        judge(
+            "abc",
+            &sent,
+            &[json!({"id": 1, "error": {"code": -32603, "message": "x"}})],
+        );
+    }
+
+    #[test]
+    fn the_first_completion_item_of_the_first_answer_is_kept() {
+        let sent = asked(&[
+            "textDocument/completion",
+            "textDocument/completion",
+            "textDocument/completion",
+        ]);
+        let output = [
+            answer(1, &json!({"isIncomplete": false, "items": []})),
+            answer(2, &json!({"items": [{"label": "one"}, {"label": "two"}]})),
+            answer(3, &json!([{"label": "three"}])),
+        ];
+        // The first answer offers nothing: the second is the first to offer an item.
+        let (_, first) = judge("abc", &sent, &output);
+        assert_eq!(first, Some(json!({"label": "one"})));
+        let output = [
+            answer(2, &json!({"items": [{"label": "one"}, {"label": "two"}]})),
+            answer(3, &json!([{"label": "three"}])),
+        ];
+        let (_, first) = judge("abc", &sent, &output);
+        assert_eq!(first, Some(json!({"label": "one"})));
+        // A list without `items` is the list of items.
+        let (_, first) = judge("abc", &sent, &[answer(3, &json!([{"label": "three"}]))]);
+        assert_eq!(first, Some(json!({"label": "three"})));
+    }
+
+    #[test]
+    fn the_edits_of_a_rename_a_format_and_a_code_action_are_each_held_to_their_places() {
+        let overlap = [
+            edit_span((0, 0), (0, 2), "x"),
+            edit_span((0, 1), (0, 3), "y"),
+        ];
+        let lists = [
+            (
+                "textDocument/rename",
+                json!({"changes": {"file:///w/fuzz.kql": overlap}}),
+            ),
+            ("textDocument/formatting", json!(overlap)),
+            (
+                "textDocument/codeAction",
+                json!([{"title": "fix", "edit": {"changes": {"file:///w/fuzz.kql": overlap}}}]),
+            ),
+        ];
+        for (method, result) in lists {
+            let sent = asked(&[method]);
+            let caught = std::panic::catch_unwind(|| judge("abcd", &sent, &[answer(1, &result)]));
+            assert!(
+                caught.is_err(),
+                "{method}: edits that overlap were let through"
+            );
+        }
+    }
+
+    fn edit_span(from: (u32, u32), to: (u32, u32), text: &str) -> Value {
+        json!({"range": wire(from, to), "newText": text})
+    }
+
+    #[test]
+    fn a_selection_range_outside_its_parent_is_held_in_the_answer() {
+        let sent = asked(&["textDocument/selectionRange"]);
+        let bad =
+            json!([{"range": wire((0, 0), (0, 3)), "parent": {"range": wire((0, 1), (0, 2))}}]);
+        let caught = std::panic::catch_unwind(|| judge("abcd", &sent, &[answer(1, &bad)]));
+        assert!(caught.is_err());
+        let good =
+            json!([{"range": wire((0, 1), (0, 2)), "parent": {"range": wire((0, 0), (0, 3))}}]);
+        let (answered, _) = judge("abcd", &sent, &[answer(1, &good)]);
+        assert_eq!(answered.len(), 1);
+    }
+
+    #[test]
+    fn the_resolve_answer_is_the_one_to_request_one() {
+        assert!(resolved(&[answer(1, &json!({"label": "x"}))]));
+        assert!(!resolved(&[answer(2, &json!({"label": "x"}))]));
+        assert!(!resolved(&[
+            json!({"id": 1, "error": {"code": -32602, "message": "bad"}})
+        ]));
+        assert!(!resolved(&[]));
+    }
+
+    #[test]
+    #[should_panic(expected = "the server answered an internal error")]
+    fn an_internal_error_of_the_resolve_is_reported() {
+        resolved(&[json!({"id": 1, "error": {"code": -32603, "message": "x"}})]);
     }
 }
