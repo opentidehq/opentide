@@ -1160,4 +1160,13 @@ mod tests {
         assert_eq!(cql_steps("a /* b | c */ | d"), ["a  ", " d"]);
         assert_eq!(cql_steps("a /* | */ b | c"), ["a  b ", " c"]);
     }
+
+    /// A block comment starts after its own `/*`: a `*/` just before it ends
+    /// nothing, and a comment far into the text is read from its start.
+    #[test]
+    fn a_cql_block_comment_is_read_from_its_start() {
+        assert_eq!(cql_steps("a*/* | */ b"), ["a* b"]);
+        assert_eq!(cql_steps("abcdef/* */| y"), ["abcdef", " y"]);
+        assert_eq!(cql_steps("abcdef/* | */ y"), ["abcdef y"]);
+    }
 }
