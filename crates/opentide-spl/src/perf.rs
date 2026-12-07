@@ -832,4 +832,145 @@ mod tests {
         assert_eq!(wildcards("é😀=* process=\"*\" x=é*"), 0);
         assert_eq!(wildcards("index=é é*😀"), 0);
     }
+
+    fn terms(src: &str) -> Vec<(&str, TermKind)> {
+        search_terms(src, 0, src.len())
+            .into_iter()
+            .map(|t| (cut(src, t.start, t.end), t.kind))
+            .collect()
+    }
+
+    #[test]
+    fn search_terms_reads_quoted_phrases_and_quoted_values() {
+        assert_eq!(terms("\"a b\""), [("\"a b\"", TermKind::Quoted)]);
+        assert_eq!(terms("'a b'"), [("'a b'", TermKind::Quoted)]);
+        assert_eq!(
+            terms("f=\"a b\" x"),
+            [("f=\"a b\"", TermKind::Word), ("x", TermKind::Word)]
+        );
+        assert_eq!(
+            terms("f='a b' x"),
+            [("f='a b'", TermKind::Word), ("x", TermKind::Word)]
+        );
+    }
+
+    #[test]
+    fn quote_closes_finds_the_closing_quote_before_end() {
+        let mut none = [None; 2];
+        assert!(quote_closes(b"\"ab\"", 0, 4, &mut none));
+        // The closing quote lies past `end`.
+        assert!(!quote_closes(b"\"ab\"", 0, 3, &mut [None; 2]));
+        // An escaped quote does not close; the escape skips exactly one byte.
+        assert!(!quote_closes(b"\"ab\\\"", 0, 5, &mut [None; 2]));
+        assert!(quote_closes(b"\"ab\\x\"", 0, 6, &mut [None; 2]));
+        // Single quotes are their own kind.
+        assert!(quote_closes(b"'ab'", 0, 4, &mut [None; 2]));
+        assert!(!quote_closes(b"'ab\"", 0, 4, &mut [None; 2]));
+    }
+
+    #[test]
+    fn search_terms_splits_words_phrases_macros_and_subsearches() {
+        use TermKind::{Macro, Quoted, Word};
+        type Case = (&'static str, usize, &'static [(&'static str, TermKind)]);
+        let cases: &[Case] = &[
+            ("a  b", 4, &[("a", Word), ("b", Word)]),
+            ("[x y] z", 7, &[("z", Word)]),
+            ("[xy] z", 6, &[("z", Word)]),
+            ("] [a b] c", 9, &[("c", Word)]),
+            ("[x y", 4, &[]),
+            ("x [a \"b c\" d", 12, &[("x", Word)]),
+            ("[a [b] c", 8, &[]),
+            ("[a [b] c] d", 11, &[("d", Word)]),
+            ("[a b] c [d e] f", 15, &[("c", Word), ("f", Word)]),
+            ("[a \"x]\" b] c", 12, &[("c", Word)]),
+            ("[a ' b", 6, &[]),
+            ("[a `m` b] c", 11, &[("c", Word)]),
+            ("] x", 3, &[("x", Word)]),
+            ("(a,b|c)", 7, &[("a", Word), ("b", Word), ("c", Word)]),
+            ("\"abc def", 8, &[("\"abc", Word), ("def", Word)]),
+            ("x'y z", 5, &[("x", Word), ("'y", Word), ("z", Word)]),
+            ("f=", 2, &[("f=", Word)]),
+            ("f=\"a b", 6, &[("f=", Word), ("\"a", Word), ("b", Word)]),
+            ("f=\"a\" b", 7, &[("f=\"a\"", Word), ("b", Word)]),
+            ("f=\"a b\"", 5, &[("f=", Word), ("\"a", Word)]),
+            ("a\"b c\"", 6, &[("a", Word), ("\"b c\"", Quoted)]),
+            ("\"a\" \"b\"", 7, &[("\"a\"", Quoted), ("\"b\"", Quoted)]),
+            ("\"a b\" c", 4, &[("\"a", Word), ("b", Word)]),
+            ("`m` x", 5, &[("`m`", Macro), ("x", Word)]),
+            ("a `m` b", 7, &[("a", Word), ("`m`", Macro), ("b", Word)]),
+            ("`m", 2, &[("m", Word)]),
+            ("abcdef", 3, &[("abc", Word)]),
+            ("x [a] y", 5, &[("x", Word)]),
+        ];
+        for (src, end, want) in cases {
+            let got: Vec<_> = search_terms(src, 0, *end)
+                .into_iter()
+                .map(|t| (cut(src, t.start, t.end), t.kind))
+                .collect();
+            assert_eq!(&got, want, "{src:?} up to {end}");
+        }
+    }
+
+    #[test]
+    fn quote_closes_remembers_the_first_unclosed_quote_of_each_kind() {
+        // An unclosed quote is remembered under its own kind.
+        let mut seen = [None; 2];
+        assert!(!quote_closes(b"\"ab", 0, 3, &mut seen));
+        assert_eq!(seen, [Some(0), None]);
+        let mut seen = [None; 2];
+        assert!(!quote_closes(b"'ab", 0, 3, &mut seen));
+        assert_eq!(seen, [None, Some(0)]);
+        // A quote after a remembered one of its kind has no close; the other kind is not affected.
+        let text = b"\"a \"b\" 'c'";
+        assert!(!quote_closes(text, 3, text.len(), &mut [Some(0), None]));
+        assert!(quote_closes(text, 7, text.len(), &mut [Some(0), None]));
+        // A quote at the remembered position itself is scanned again.
+        assert!(quote_closes(text, 3, text.len(), &mut [Some(3), None]));
+        assert!(!quote_closes(text, 3, text.len(), &mut [Some(2), None]));
+        assert!(quote_closes(text, 3, text.len(), &mut [Some(4), None]));
+    }
+
+    /// Runs `f` on the whole of `src` as a stage of a walk, which is where a closed subsearch's
+    /// end is known (`closing_bracket`); outside a walk every `[` is scanned through.
+    #[cfg(debug_assertions)]
+    fn in_walk<T>(src: &str, f: impl Fn(usize, usize) -> T) -> T {
+        let mut out = None;
+        walk_pipelines(
+            src,
+            (0, src.len()),
+            HiddenRule::Scan,
+            Order::SubsearchesFirst,
+            |_| (),
+            |(), _, (start, end)| {
+                if (start, end) == (0, src.len()) {
+                    out = Some(f(start, end));
+                }
+            },
+        );
+        out.expect("the whole text is a stage")
+    }
+
+    /// A closed subsearch is jumped over, not scanned byte by byte; one that is not closed
+    /// before `end` is scanned (debug builds count the scans).
+    #[cfg(debug_assertions)]
+    #[test]
+    fn search_terms_jumps_over_a_closed_subsearch() {
+        let run = |src: &str, cut_at: Option<usize>| {
+            in_walk(src, |start, end| {
+                let before = crate::scan::nested_scans();
+                let terms: Vec<_> = search_terms(src, start, cut_at.unwrap_or(end))
+                    .into_iter()
+                    .map(|t| cut(src, t.start, t.end))
+                    .collect();
+                (terms.join(" "), crate::scan::nested_scans() - before)
+            })
+        };
+        assert_eq!(run("a [xy] z", None), ("a z".to_string(), 0));
+        assert_eq!(run("a [x y] z", None), ("a z".to_string(), 0));
+        assert_eq!(run("a [x [y] z] b", None), ("a b".to_string(), 0));
+        assert_eq!(run("] [a b] c", None), ("c".to_string(), 0));
+        // The `]` lies at the cut: the subsearch is not closed before it.
+        assert_eq!(run("a [xy] z", Some(5)), ("a".to_string(), 1));
+        assert_eq!(run("a [xy] z", Some(6)), ("a".to_string(), 0));
+    }
 }

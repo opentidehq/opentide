@@ -2541,6 +2541,27 @@ pub(crate) fn top_levels() -> usize {
 mod plan_tests {
     use super::*;
 
+    fn installed_plan() -> Option<std::rc::Rc<Plan>> {
+        PLAN.with(|p| p.borrow().clone())
+    }
+
+    #[test]
+    fn a_dropped_plan_scope_puts_the_plan_before_it_back() {
+        assert!(installed_plan().is_none());
+        let outer = plan_scope("a | b");
+        let outer_plan = installed_plan().expect("the outer plan");
+        {
+            let _inner = plan_scope("c | d | e");
+            let inner_plan = installed_plan().expect("the inner plan");
+            assert!(!std::rc::Rc::ptr_eq(&outer_plan, &inner_plan));
+        }
+        let back = installed_plan().expect("the outer plan again");
+        assert!(std::rc::Rc::ptr_eq(&outer_plan, &back));
+        drop(back);
+        drop(outer);
+        assert!(installed_plan().is_none());
+    }
+
     // [`bracket_pairs`] and [`top_level`] as they were: `hidden` asked at
     // every byte. The scanning walk below reads them, as it did.
     /// Every `[` of `start..end` and the `]` that closes it, found in one pass;
