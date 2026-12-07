@@ -300,3 +300,109 @@ fn maxspan(u: &mut Unstructured<'_>) -> Result<()> {
     assert_eq!(millis, expected, "{value:?} {unit:?}");
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bytes a seed draws from.
+    fn bytes_of(seed: u32, len: usize) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..len)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[1]
+            })
+            .collect()
+    }
+
+    type Facet = fn(&mut Unstructured<'_>) -> Result<()>;
+
+    fn left_by(run: Facet, bytes: &[u8]) -> (bool, usize) {
+        let mut u = Unstructured::new(bytes);
+        let outcome = run(&mut u).is_ok();
+        (outcome, u.len())
+    }
+
+    #[test]
+    fn the_first_byte_picks_the_facet_by_its_remainder_by_four() {
+        let readers_of_text: Facet = |u| {
+            let profile = profile(u)?;
+            readers(text(u), profile);
+            Ok(())
+        };
+        let facets: [Facet; 4] = [readers_of_text, written, schedules, maxspan];
+        for seed in 0..12 {
+            let tail = bytes_of(seed, 200);
+            for (index, facet) in facets.iter().enumerate() {
+                for lap in [0_u8, 4, 8, 252] {
+                    let mut bytes = vec![index as u8 + lap];
+                    bytes.extend_from_slice(&tail);
+                    assert_eq!(
+                        left_by(run, &bytes),
+                        left_by(*facet, &tail),
+                        "byte {} of seed {seed}: facet {index}",
+                        bytes[0]
+                    );
+                }
+            }
+        }
+    }
+
+    /// Every facet's checks hold on a spread of inputs: an oracle whose
+    /// arithmetic is changed disagrees with the product on some of them.
+    #[test]
+    fn the_checks_hold_over_a_spread_of_inputs() {
+        for seed in 0..1500 {
+            for first in 0_u8..4 {
+                let mut bytes = vec![first];
+                bytes.extend(bytes_of(seed, 160));
+                assert!(run(&mut Unstructured::new(&bytes)).is_ok());
+            }
+        }
+        for text in [
+            "1d2h3m4s", "P1DT2H", "PT0S", "2h", "0", "0s", "30", "PT90M", "P2D",
+        ] {
+            readers(text, SENTINEL);
+            schedule_of(text);
+        }
+    }
+
+    #[test]
+    fn the_readers_agree_on_the_grammars_edge_cases() {
+        // A bound, the shorthand, a count, a window.
+        for text in [
+            "1d",
+            "24h",
+            "1440m",
+            "86400s",
+            "1s1s",
+            "",
+            " ",
+            "1 d",
+            "-1s",
+            "+1s",
+            "00",
+            "007",
+            "18446744073709551615",
+            "18446744073709551616",
+            "PT1H1M1S",
+            "pt1h",
+            "P1W",
+            "P1.5D",
+        ] {
+            readers(text, SENTINEL);
+            readers(
+                text,
+                Iso8601 {
+                    weeks: true,
+                    any_case: true,
+                    shorthand: true,
+                    max_seconds: u64::MAX,
+                },
+            );
+        }
+    }
+}

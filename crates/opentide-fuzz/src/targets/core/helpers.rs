@@ -43,14 +43,27 @@ fn piece(u: &mut Unstructured<'_>, max: usize) -> Result<String> {
     Ok(out)
 }
 
-fn words(u: &mut Unstructured<'_>) -> Result<()> {
-    let text = piece(u, 16)?;
-    let predicates: [fn(char) -> bool; 3] = [
+/// What a word is made of, three ways: letters and digits, ASCII ones and
+/// `_`, anything but blanks.
+fn predicates() -> [fn(char) -> bool; 3] {
+    [
         char::is_alphanumeric,
         |c| c.is_ascii_alphanumeric() || c == '_',
         |c| !c.is_whitespace(),
-    ];
-    let keep = predicates[usize::from(u.int_in_range(0..=2u8)?)];
+    ]
+}
+
+/// The offset a BOM strip moves: the far end, or a small one.
+fn bom_offset(u: &mut Unstructured<'_>) -> Result<usize> {
+    Ok(match u.int_in_range(0..=2)? {
+        0 => usize::MAX,
+        _ => usize::from(u.arbitrary::<u8>()?),
+    })
+}
+
+fn words(u: &mut Unstructured<'_>) -> Result<()> {
+    let text = piece(u, 16)?;
+    let keep = predicates()[usize::from(u.int_in_range(0..=2u8)?)];
     let start = word_start(&text, keep);
     assert!(text.is_char_boundary(start), "{start} in {text:?}");
     assert!(text[start..].chars().all(keep), "{start} in {text:?}");
@@ -60,10 +73,7 @@ fn words(u: &mut Unstructured<'_>) -> Result<()> {
     );
 
     // The mark of a mark: a BOM is not a column.
-    let offset = match u.int_in_range(0..=2)? {
-        0 => usize::MAX,
-        _ => usize::from(u.arbitrary::<u8>()?),
-    };
+    let offset = bom_offset(u)?;
     let (stripped, moved) = strip_bom_at(&text, offset);
     assert_eq!(stripped, strip_bom(&text));
     let shift = if text.starts_with('\u{feff}') { 3 } else { 0 };
@@ -95,7 +105,32 @@ fn ranges(u: &mut Unstructured<'_>) -> Result<()> {
         coordinate(u)?,
     ];
     // A range that marks at least one character.
-    let (l, c, el, ec) = nonempty_range(line, column, end_line, end_column);
+    check_nonempty(
+        (line, column, end_line, end_column),
+        nonempty_range(line, column, end_line, end_column),
+    );
+
+    // The end of a span on the line of its last character.
+    let last_length = if u.arbitrary::<bool>()? {
+        Some(coordinate(u)?)
+    } else {
+        None
+    };
+    check_last_line(
+        (line, column, end_line, end_column),
+        last_length,
+        end_on_last_line(line, column, end_line, end_column, last_length),
+    );
+    Ok(())
+}
+
+/// What holds of `nonempty_range` of `(line, column, end_line, end_column)`:
+/// it starts where the range does, ends where the range does when that is
+/// after the start and one column on otherwise, and is after its start.
+fn check_nonempty(
+    (line, column, end_line, end_column): (usize, usize, usize, usize),
+    (l, c, el, ec): (usize, usize, usize, usize),
+) {
     assert_eq!((l, c), (line, column));
     if after(end_line, end_column, line, column) {
         assert_eq!((el, ec), (end_line, end_column));
@@ -105,14 +140,16 @@ fn ranges(u: &mut Unstructured<'_>) -> Result<()> {
     if column < usize::MAX {
         assert!(after(el, ec, line, column));
     }
+}
 
-    // The end of a span on the line of its last character.
-    let last_length = if u.arbitrary::<bool>()? {
-        Some(coordinate(u)?)
-    } else {
-        None
-    };
-    let (rl, rc) = end_on_last_line(line, column, end_line, end_column, last_length);
+/// What holds of `end_on_last_line` of the same span and `last_length`: its
+/// line is not past the span's, it is the span's end unless that is column 1
+/// of a later line, and it is after the start.
+fn check_last_line(
+    (line, column, end_line, end_column): (usize, usize, usize, usize),
+    last_length: Option<usize>,
+    (rl, rc): (usize, usize),
+) {
     assert!(
         rl <= end_line,
         "{line} {column} {end_line} {end_column} {last_length:?}"
@@ -126,7 +163,18 @@ fn ranges(u: &mut Unstructured<'_>) -> Result<()> {
             "{line} {column} {end_line} {end_column} {last_length:?}: {rl} {rc}"
         );
     }
-    Ok(())
+}
+
+/// How many line numbers are asked of a table of `starts` lines: each, and
+/// two past the last.
+fn lines_asked(starts: usize) -> usize {
+    starts + 2
+}
+
+/// The offsets asked of a text: each up to two past its end, the asked one
+/// and the far end.
+fn offsets_asked(source: &str, asked: usize) -> Vec<usize> {
+    (0..=source.len() + 2).chain([asked, usize::MAX]).collect()
 }
 
 /// `CharLines`, held to a pass over the characters.
@@ -136,7 +184,7 @@ fn lines(u: &mut Unstructured<'_>) -> Result<()> {
     let starts: Vec<usize> = std::iter::once(0)
         .chain(source.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
-    for line in 0..starts.len() + 2 {
+    for line in 0..lines_asked(starts.len()) {
         let expected = starts.get(line).copied().unwrap_or(0);
         assert_eq!(
             table.line_start_byte(line),
@@ -145,7 +193,7 @@ fn lines(u: &mut Unstructured<'_>) -> Result<()> {
         );
     }
     let asked = usize::from(u.arbitrary::<u8>()?);
-    for offset in (0..=source.len() + 2).chain([asked, usize::MAX]) {
+    for offset in offsets_asked(&source, asked) {
         let (index, line, column) = table.mark(&source, offset);
         let end = source.floor_char_boundary(offset.min(source.len()));
         let before = &source[..end];
@@ -176,6 +224,13 @@ fn secrets(u: &mut Unstructured<'_>) -> Result<()> {
     let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
     let out = mask_secrets(&body, &refs, mask);
 
+    check_secrets(&body, &refs, mask, &out);
+    assert_eq!(mask_secrets(&body, &[], mask), body);
+    Ok(())
+}
+
+/// What holds of `out`, `body` with `refs` masked by `mask`.
+fn check_secrets(body: &str, refs: &[&str], mask: &str, out: &str) {
     // A secret longer than the mask cannot be formed again from what is left:
     // none of them is in the output (an empty secret is none). The exception
     // is a secret made of the mask's own bytes (`**` under the mask `*`): the
@@ -196,8 +251,6 @@ fn secrets(u: &mut Unstructured<'_>) -> Result<()> {
     if live.iter().all(|secret| !body.contains(**secret)) {
         assert_eq!(out, body, "{refs:?}");
     }
-    assert_eq!(mask_secrets(&body, &[], mask), body);
-    Ok(())
 }
 
 /// Whether `c` is a character a word is made of.
@@ -231,8 +284,8 @@ fn masked_by_hand(text: &str, identifiers: &[&str], mask: &str) -> String {
     out
 }
 
-fn identifiers(u: &mut Unstructured<'_>) -> Result<()> {
-    let body = piece(u, 20)?;
+/// Up to three identifiers, none empty.
+fn drawn_identifiers(u: &mut Unstructured<'_>) -> Result<Vec<String>> {
     let mut ids: Vec<String> = Vec::new();
     for _ in 0..u.int_in_range(0..=3)? {
         let id = piece(u, 3)?;
@@ -240,6 +293,12 @@ fn identifiers(u: &mut Unstructured<'_>) -> Result<()> {
             ids.push(id);
         }
     }
+    Ok(ids)
+}
+
+fn identifiers(u: &mut Unstructured<'_>) -> Result<()> {
+    let body = piece(u, 20)?;
+    let ids = drawn_identifiers(u)?;
     let mask = ["***", "*", "", "é"][usize::from(u.int_in_range(0..=3u8)?)];
     let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
     assert_eq!(
@@ -298,17 +357,29 @@ fn unquote(line: &str) -> Option<Vec<String>> {
     Some(words)
 }
 
-fn shell(u: &mut Unstructured<'_>) -> Result<()> {
+/// One to four words to quote: the empty word, one with every quote and
+/// substitution in it, one with blanks, a made-up piece, or the input's text.
+fn shell_words(u: &mut Unstructured<'_>) -> Result<Vec<String>> {
     let mut words: Vec<String> = Vec::new();
     for _ in 0..u.int_in_range(1..=4)? {
-        words.push(match u.int_in_range(0..=5)? {
-            0 => String::new(),
-            1 => "it's \"quoted\" $HOME `x` \\ end".to_owned(),
-            2 => " lead\ttab\nline ".to_owned(),
-            3 => piece(u, 6)?,
-            _ => text(u).chars().filter(|c| *c != '\0').take(24).collect(),
-        });
+        words.push(shell_word_for(u.int_in_range(0..=5)?, u)?);
     }
+    Ok(words)
+}
+
+/// The word a draw picks.
+fn shell_word_for(choice: u32, u: &mut Unstructured<'_>) -> Result<String> {
+    Ok(match choice {
+        0 => String::new(),
+        1 => "it's \"quoted\" $HOME `x` \\ end".to_owned(),
+        2 => " lead\ttab\nline ".to_owned(),
+        3 => piece(u, 6)?,
+        _ => text(u).chars().filter(|c| *c != '\0').take(24).collect(),
+    })
+}
+
+fn shell(u: &mut Unstructured<'_>) -> Result<()> {
+    let words = shell_words(u)?;
     for word in &words {
         assert_eq!(
             unquote(&shell_word(word)),
@@ -320,4 +391,310 @@ fn shell(u: &mut Unstructured<'_>) -> Result<()> {
     let line = shell_line(words.iter().map(String::as_str));
     assert_eq!(unquote(&line), Some(words.clone()), "{words:?} as {line}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bytes a seed draws from.
+    fn bytes_of(seed: u32) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..300)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[1]
+            })
+            .collect()
+    }
+
+    type Facet = fn(&mut Unstructured<'_>) -> Result<()>;
+
+    fn left_by(run: Facet, bytes: &[u8]) -> (bool, usize) {
+        let mut u = Unstructured::new(bytes);
+        let outcome = run(&mut u).is_ok();
+        (outcome, u.len())
+    }
+
+    #[test]
+    fn the_first_byte_picks_the_facet_by_its_remainder_by_six() {
+        let facets: [Facet; 6] = [words, ranges, lines, secrets, identifiers, shell];
+        for seed in 0..12 {
+            let tail = bytes_of(seed);
+            for (index, facet) in facets.iter().enumerate() {
+                for lap in [0_u8, 6, 12, 240] {
+                    let mut bytes = vec![index as u8 + lap];
+                    bytes.extend_from_slice(&tail);
+                    assert_eq!(
+                        left_by(run, &bytes),
+                        left_by(*facet, &tail),
+                        "byte {} of seed {seed}: facet {index}",
+                        bytes[0]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_made_up_text_is_made_of_every_piece_that_the_functions_tell_apart() {
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..300 {
+            let bytes = bytes_of(seed);
+            let text = piece(&mut Unstructured::new(&bytes), 16).expect("a piece");
+            assert!(text.chars().count() <= 16 * 2, "{text:?}");
+            for fragment in ["a", "b1", "é", "😀", " ", "\n", "-", "_", "\u{feff}", "*"] {
+                if text.contains(fragment) {
+                    seen.insert(fragment);
+                }
+            }
+        }
+        assert_eq!(seen.len(), 10, "{seen:?}");
+        let empty = piece(&mut Unstructured::new(&[]), 16).expect("a piece");
+        assert_eq!(empty, "");
+    }
+
+    #[test]
+    fn the_words_to_quote_include_the_empty_word_and_every_kind_of_hard_one() {
+        let mut empty = false;
+        let mut quoted = false;
+        let mut blanks = false;
+        let mut counts = std::collections::BTreeSet::new();
+        for seed in 0..400 {
+            let bytes = bytes_of(seed);
+            let drawn = shell_words(&mut Unstructured::new(&bytes)).expect("words");
+            counts.insert(drawn.len());
+            empty |= drawn.iter().any(String::is_empty);
+            quoted |= drawn
+                .iter()
+                .any(|w| w == "it's \"quoted\" $HOME `x` \\ end");
+            blanks |= drawn.iter().any(|w| w == " lead\ttab\nline ");
+        }
+        assert!(empty && quoted && blanks, "{empty} {quoted} {blanks}");
+        assert_eq!(counts.into_iter().collect::<Vec<_>>(), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_shell_reading_of_a_line_is_the_posix_one() {
+        assert_eq!(
+            unquote("a  'b c' \"d\\\"e\" f\\ g"),
+            Some(vec![
+                "a".to_owned(),
+                "b c".to_owned(),
+                "d\"e".to_owned(),
+                "f g".to_owned(),
+            ])
+        );
+        assert_eq!(unquote("''"), Some(vec![String::new()]));
+        assert_eq!(unquote("'open"), None);
+        assert_eq!(unquote("\"open"), None);
+        assert_eq!(unquote("a\\"), None);
+    }
+
+    #[test]
+    fn a_word_is_made_of_letters_of_ascii_and_an_underscore_or_of_anything_but_blanks() {
+        let [letters, ascii, visible] = predicates();
+        for (c, expected) in [
+            ('a', [true, true, true]),
+            ('Z', [true, true, true]),
+            ('7', [true, true, true]),
+            ('é', [true, false, true]),
+            ('_', [false, true, true]),
+            ('-', [false, false, true]),
+            ('*', [false, false, true]),
+            (' ', [false, false, false]),
+            ('\n', [false, false, false]),
+        ] {
+            assert_eq!([letters(c), ascii(c), visible(c)], expected, "{c:?}");
+        }
+    }
+
+    #[test]
+    fn the_words_facet_reads_its_draws() {
+        let mut bytes = bytes_of(4);
+        let before = bytes.len();
+        let mut u = Unstructured::new(&bytes);
+        assert!(words(&mut u).is_ok());
+        assert!(u.len() < before);
+        bytes.clear();
+    }
+
+    #[test]
+    fn a_bom_strip_asks_about_the_far_end_and_a_small_offset() {
+        let (mut far, mut small) = (false, false);
+        for seed in 0..100 {
+            let bytes = bytes_of(seed);
+            let offset = bom_offset(&mut Unstructured::new(&bytes)).expect("an offset");
+            far |= offset == usize::MAX;
+            small |= offset < 256;
+            assert!(offset == usize::MAX || offset < 256, "{offset}");
+        }
+        assert!(far && small, "{far} {small}");
+    }
+
+    #[test]
+    fn a_coordinate_is_at_the_edge_small_a_byte_or_anything() {
+        let (mut edge, mut tiny, mut byte, mut wide) = (false, false, false, false);
+        let mut zero_one = std::collections::BTreeSet::new();
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let c = coordinate(&mut Unstructured::new(&bytes)).expect("a coordinate");
+            edge |= c >= usize::MAX - 2;
+            tiny |= c < 4;
+            byte |= (4..256).contains(&c);
+            wide |= (256..usize::MAX - 2).contains(&c);
+            zero_one.insert(c.min(5));
+        }
+        assert!(edge && tiny && byte && wide, "{edge} {tiny} {byte} {wide}");
+        assert!(zero_one.len() >= 4, "{zero_one:?}");
+    }
+
+    /// Every facet's checks hold on a spread of inputs: an oracle whose
+    /// arithmetic is changed disagrees with the product on some of them.
+    #[test]
+    fn the_checks_hold_over_a_spread_of_inputs() {
+        for seed in 0..1200 {
+            for first in 0_u8..6 {
+                let mut bytes = vec![first];
+                bytes.extend(bytes_of(seed));
+                assert!(run(&mut Unstructured::new(&bytes)).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn a_position_is_after_another_only_when_it_comes_later() {
+        assert!(!after(1, 1, 1, 1));
+        assert!(after(1, 2, 1, 1));
+        assert!(!after(1, 0, 1, 1));
+        assert!(after(2, 0, 1, 5));
+        assert!(!after(0, 9, 1, 0));
+    }
+
+    fn fails(check: impl FnOnce() + std::panic::UnwindSafe) -> bool {
+        std::panic::catch_unwind(check).is_err()
+    }
+
+    #[test]
+    fn a_nonempty_range_is_held_to_its_start_its_end_and_to_marking_a_character() {
+        check_nonempty((1, 2, 3, 4), (1, 2, 3, 4));
+        check_nonempty((1, 2, 1, 2), (1, 2, 1, 3));
+        check_nonempty((1, usize::MAX, 0, 0), (1, usize::MAX, 1, usize::MAX));
+        assert!(
+            fails(|| check_nonempty((1, 2, 3, 4), (1, 3, 3, 4))),
+            "a start"
+        );
+        assert!(
+            fails(|| check_nonempty((1, 2, 3, 4), (1, 2, 3, 5))),
+            "an end past"
+        );
+        assert!(
+            fails(|| check_nonempty((1, 2, 1, 2), (1, 2, 1, 2))),
+            "an empty one"
+        );
+        assert!(
+            fails(|| check_nonempty((1, 2, 0, 0), (1, 2, 1, 4))),
+            "a wrong end"
+        );
+    }
+
+    #[test]
+    fn an_end_on_the_last_line_is_held_to_staying_on_the_span_and_after_its_start() {
+        check_last_line((1, 2, 3, 4), None, (3, 4));
+        check_last_line((1, 2, 3, 1), Some(5), (2, 5));
+        // At the last column there is no after: nothing is asked of it.
+        check_last_line((1, usize::MAX, 3, 1), Some(5), (2, 5));
+        assert!(
+            fails(|| check_last_line((1, 2, 3, 4), None, (4, 4))),
+            "past the end line"
+        );
+        assert!(
+            fails(|| check_last_line((1, 2, 3, 4), None, (3, 5))),
+            "moved"
+        );
+        assert!(
+            fails(|| check_last_line((1, 2, 3, 1), Some(5), (1, 0))),
+            "before the start"
+        );
+        assert!(
+            fails(|| check_last_line((1, 2, 1, 1), None, (1, 2))),
+            "a column-1 end on the start line moved"
+        );
+    }
+
+    #[test]
+    fn the_ranges_facet_reads_its_draws() {
+        let bytes = bytes_of(8);
+        let mut u = Unstructured::new(&bytes);
+        assert!(ranges(&mut u).is_ok());
+        assert!(u.len() < bytes.len());
+    }
+
+    #[test]
+    fn the_line_table_is_asked_each_line_and_two_past_and_each_offset_and_two_past() {
+        assert_eq!(lines_asked(1), 3);
+        assert_eq!(lines_asked(4), 6);
+        assert_eq!(offsets_asked("ab", 9), [0, 1, 2, 3, 4, 9, usize::MAX]);
+        assert_eq!(offsets_asked("", 0), [0, 1, 2, 0, usize::MAX]);
+    }
+
+    #[test]
+    fn a_masked_text_is_held_to_hiding_every_secret_a_mask_can_hide() {
+        let held = |body: &'static str,
+                    refs: &'static [&'static str],
+                    mask: &'static str,
+                    out: &'static str| {
+            !fails(move || check_secrets(body, refs, mask, out))
+        };
+        assert!(held("a secret x", &["secret"], "***", "a *** x"));
+        assert!(
+            !held("a secret x", &["secret"], "***", "a secret x"),
+            "a secret left"
+        );
+        // As long as the mask it can be formed again: nothing is asked.
+        assert!(held("xabx", &["ab"], "**", "xabx"));
+        assert!(!held("xabx", &["ab"], "*", "xabx"));
+        // Made of the mask's own bytes: nothing is asked.
+        assert!(held("x**x", &["**"], "*", "x**x"));
+        // Nothing to mask, nothing changed.
+        assert!(!held("abc", &["zzz"], "*", "changed"));
+        assert!(held("abc", &["zzz"], "*", "abc"));
+    }
+
+    #[test]
+    fn the_identifiers_drawn_are_never_empty_and_often_several() {
+        let mut several = false;
+        for seed in 0..300 {
+            let bytes = bytes_of(seed);
+            let ids = drawn_identifiers(&mut Unstructured::new(&bytes)).expect("identifiers");
+            assert!(ids.iter().all(|id| !id.is_empty()), "{ids:?}");
+            assert!(ids.len() <= 3);
+            several |= ids.len() >= 2;
+        }
+        assert!(several);
+    }
+
+    #[test]
+    fn a_word_to_quote_is_empty_hard_with_blanks_made_up_or_the_inputs_text() {
+        let own = [b'q', b'r', b's', 3, 4, 5, 6, 7];
+        let pick = |choice| shell_word_for(choice, &mut Unstructured::new(&own)).expect("a word");
+        assert_eq!(pick(0), "");
+        assert_eq!(pick(1), "it's \"quoted\" $HOME `x` \\ end");
+        assert_eq!(pick(2), " lead\ttab\nline ");
+        assert_ne!(pick(3), pick(4));
+        assert!(!pick(4).is_empty());
+    }
+
+    #[test]
+    fn each_remaining_facet_reads_its_draws() {
+        for first in [2_u8, 3, 4, 5] {
+            let mut bytes = vec![first];
+            bytes.extend(bytes_of(u32::from(first) + 20));
+            let mut u = Unstructured::new(&bytes);
+            assert!(run(&mut u).is_ok());
+            assert!(u.len() < bytes.len() - 1, "facet {first} read nothing");
+        }
+    }
 }

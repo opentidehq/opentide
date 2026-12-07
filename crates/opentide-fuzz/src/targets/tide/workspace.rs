@@ -194,13 +194,15 @@ pub fn lint_check(generated: &Generated, reach: &mut Reach) {
 
 /// `opentide lint` on the workspace, as the command line runs it.
 fn run_lint(workspace: &Workspace) -> opentide_workspace::lint::LintReport {
-    workspace.lint(
-        None,
-        &LintOptions {
-            cwd: PathBuf::from(ROOT),
-            ..LintOptions::default()
-        },
-    )
+    workspace.lint(None, &lint_options())
+}
+
+/// The options of a lint run: paths are the workspace's own.
+fn lint_options() -> LintOptions<'static> {
+    LintOptions {
+        cwd: PathBuf::from(ROOT),
+        ..LintOptions::default()
+    }
 }
 
 /// A `lint.toml` opentide cannot use refuses the run, and the editor says
@@ -822,6 +824,14 @@ fn shares_a_stem(generated: &Generated) -> bool {
 
 /// `lint --fix` renames files to their names and writes nothing else; run
 /// again it fixes nothing.
+/// The lint options of `--fix`: it fixes, and paths are the workspace's own.
+fn fix_options() -> LintOptions<'static> {
+    LintOptions {
+        fix: true,
+        ..lint_options()
+    }
+}
+
 fn lint_fix_check(generated: &Generated, reach: &mut Reach) {
     let fs = generated.fs();
     let Some(workspace) = generated::open(&fs) else {
@@ -830,11 +840,7 @@ fn lint_fix_check(generated: &Generated, reach: &mut Reach) {
     if parse_lint_config(workspace.configuration().resolved.get("lint")).is_err() {
         return;
     }
-    let options = LintOptions {
-        fix: true,
-        cwd: PathBuf::from(ROOT),
-        ..LintOptions::default()
-    };
+    let options = fix_options();
     let contents = |fs: &MemoryFs| -> Vec<Vec<u8>> {
         let mut all: Vec<Vec<u8>> = FAMILIES
             .iter()
@@ -1304,6 +1310,15 @@ fn issues(workspace: &Workspace) -> Vec<IssueKey> {
     keys
 }
 
+/// The kind of object an overlay writes into the family: a rule is a rule of the newest revision.
+fn overlay_kind(family: &str) -> ObjectKind {
+    match family {
+        "rule" => ObjectKind::RuleV1_1,
+        "threat" => ObjectKind::ThreatV1_0,
+        _ => ObjectKind::ObjectiveV1_0,
+    }
+}
+
 /// Puts new documents in an index the way the in-flight preview does
 /// (`Index::overlay`, `reindex_signals`, `refresh_references`): the index is
 /// then the one a full load of the written files makes.
@@ -1324,11 +1339,7 @@ fn overlay_check(
     let mut names = Names::default();
     for (family, members) in &index.objects {
         for object in members.values() {
-            let kind = match family.as_str() {
-                "rule" => ObjectKind::RuleV1_1,
-                "threat" => ObjectKind::ThreatV1_0,
-                _ => ObjectKind::ObjectiveV1_0,
-            };
+            let kind = overlay_kind(family);
             if let Some(root) = object.document.root_node() {
                 names.add(kind, &opentide_core::json::Json::from_node(root));
             }
@@ -1369,11 +1380,7 @@ fn overlay_check(
         } else {
             draw.pick_ref(&existing).clone()
         };
-        let kind = match family.as_str() {
-            "rule" => ObjectKind::RuleV1_1,
-            "threat" => ObjectKind::ThreatV1_0,
-            _ => ObjectKind::ObjectiveV1_0,
-        };
+        let kind = overlay_kind(&family);
         let mut value = linked(draw, kind, &names);
         set_uuid(&mut value, &uuid);
         let bytes = valid_file_text(draw, kind, value);
@@ -1687,7 +1694,18 @@ mod tests {
             assert_eq!(got.len(), report.findings.len());
             assert!(got.windows(2).all(|pair| pair[0] <= pair[1]), "{got:?}");
             for finding in &report.findings {
-                assert!(got.contains(&key(finding)), "{:?}", key(finding));
+                // What a finding is keyed by: its code, file, line and severity, as it says them.
+                let wanted = (
+                    finding.code().to_owned(),
+                    finding.path().to_owned(),
+                    finding.entry.yaml_line,
+                    finding.entry.severity.clone(),
+                );
+                assert_eq!(key(finding), wanted);
+                assert!(got.contains(&wanted), "{wanted:?}");
+                assert!(!wanted.0.is_empty() && !wanted.1.is_empty(), "{wanted:?}");
+                // Paths are shown from the working directory, which is the workspace root.
+                assert!(wanted.1.starts_with("objects/"), "{wanted:?}");
             }
             if got.len() >= 2 {
                 checked += 1;
@@ -1795,5 +1813,24 @@ mod tests {
             }
         }
         assert!(overlaid > 0, "no input of the spread overlays an object");
+    }
+
+    #[test]
+    fn the_lint_options_name_the_workspace_as_the_working_directory() {
+        let fix = fix_options();
+        assert!(fix.fix);
+        assert_eq!(fix.cwd, PathBuf::from(ROOT));
+        // A plain run does not fix and is rooted in the same place.
+        let plain = lint_options();
+        assert!(!plain.fix);
+        assert_eq!(plain.cwd, fix.cwd);
+    }
+
+    #[test]
+    fn an_overlay_writes_each_family_its_own_kind() {
+        assert_eq!(overlay_kind("rule"), ObjectKind::RuleV1_1);
+        assert_eq!(overlay_kind("threat"), ObjectKind::ThreatV1_0);
+        assert_eq!(overlay_kind("objective"), ObjectKind::ObjectiveV1_0);
+        assert_eq!(overlay_kind("anything else"), ObjectKind::ObjectiveV1_0);
     }
 }

@@ -154,7 +154,7 @@ fn cli_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 /// an error, a malformed or a doubled one, one held back or sent early, a
 /// cancel, leaving); the rest of the bytes are lines it sends first.
 fn serve_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    if u.int_in_range(0..=7)? == 0 {
+    if is_plain_session(u.int_in_range(0..=7)?) {
         serve(rest(u));
         return Ok(());
     }
@@ -166,6 +166,12 @@ fn serve_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     fetch::session(&mut Unstructured::new(draws), tail)
 }
 
+/// Whether the count a `serve` input starts with is 0: the input is the
+/// client's stdin and nothing else.
+fn is_plain_session(count: u32) -> bool {
+    count == 0
+}
+
 /// The `opentide` command line (UC-3.3, #825): `\0`-separated arguments
 /// through the whole clap tree, hoisting, the output modes and the usage
 /// errors. The run catches its own panics and reports them as a crash
@@ -175,8 +181,8 @@ fn serve_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 /// A line can be a server on stdio (`serve`, `mcp start`, `lsp start`),
 /// which reads the process's stdin until it closes: nextest gives a test
 /// `/dev/null`, and so does the fuzzer, but a shell's open pipe never ends.
-pub fn cli(data: &[u8]) {
-    run_checked(&argv_of(data), Vec::new(), None, &[]);
+pub fn cli(data: &[u8]) -> Option<i32> {
+    run_checked(&argv_of(data), Vec::new(), None, &[])
 }
 
 /// `data` as arguments: `\0`-separated, each read lossily.
@@ -189,7 +195,7 @@ fn argv_of(data: &[u8]) -> Vec<String> {
 /// Runs `argv` with the variables `env` adds to the isolation ones, in a
 /// folder that holds `workspace` when there is one, and checks the run.
 /// An argv that names its own proxy (`--proxy`) is not run, and so is not a
-/// pass: the input counts in a random run's tally, and checks nothing. (A
+/// pass: the input counts in a random run's tally, and checks nothing (`None`; else the exit code). (A
 /// proxy in the workspace's configuration is read by nothing: the setting is
 /// retired, `--proxy` is the one way.)
 fn run_checked(
@@ -197,19 +203,27 @@ fn run_checked(
     env: Vec<(String, String)>,
     workspace: Option<&crate::generate::workspace::Workspace>,
     planted: &[String],
-) {
+) -> Option<i32> {
     if names_a_proxy(argv) {
-        return;
+        return None;
     }
     let (code, stdout, stderr) = run_cli_with(argv, env, Folder::Generated(workspace));
+    check_run(argv, code, &stdout, &stderr, planted);
+    Some(code)
+}
+
+/// What a run of `argv` may have done: not crashed (`error[internal]`), exited
+/// 0 to 2, printed none of the `planted` secrets and, with `--json`, printed
+/// one document.
+fn check_run(argv: &[String], code: i32, stdout: &str, stderr: &str, planted: &[String]) {
     assert!(
         !stderr.contains("error[internal]"),
         "{argv:?} crashed: {stderr}"
     );
     assert!(matches!(code, 0..=2), "{argv:?} exited {code}");
     let planted: Vec<&str> = planted.iter().map(String::as_str).collect();
-    crate::oracles::no_secret(&planted, &stdout);
-    crate::oracles::no_secret(&planted, &stderr);
+    crate::oracles::no_secret(&planted, stdout);
+    crate::oracles::no_secret(&planted, stderr);
     // `--json` prints one document: stdout is exactly one JSON value, with
     // nothing before or after, whatever the exit code.
     // (After `--` it is an argument, not the option.)
@@ -218,7 +232,7 @@ fn run_checked(
         .take_while(|arg| *arg != "--")
         .any(|arg| arg == "--json")
     {
-        json_one_document(argv, code, &stdout);
+        json_one_document(argv, code, stdout);
     }
 }
 
@@ -404,10 +418,12 @@ pub fn copy_workspace(to: &std::path::Path) {
 /// an answer that is not one JSON-RPC message on one line, a `-32603`
 /// (the loop caught a failure of its own) or a session that does not end
 /// is the failure.
-pub fn serve(data: &[u8]) {
-    for line in serve_session(data) {
-        check_line(&line);
+pub fn serve(data: &[u8]) -> usize {
+    let lines = serve_session(data);
+    for line in &lines {
+        check_line(line);
     }
+    lines.len()
 }
 
 /// One message the server wrote: one line, a JSON-RPC message, no internal error.
@@ -648,5 +664,198 @@ mod tests {
             !stdout.contains("\"manifest_source\":\"remote\""),
             "{stdout}"
         );
+    }
+
+    /// A target that reads the whole input leaves nothing of it: one that
+    /// returns before the draws, and runs nothing, leaves all of it.
+    #[test]
+    fn the_cli_and_serve_targets_read_the_whole_input() {
+        for (name, target) in [
+            (
+                "cli",
+                cli_target as fn(&mut Unstructured<'_>) -> arbitrary::Result<()>,
+            ),
+            ("serve", serve_target),
+        ] {
+            for first in [0_u8, 1, 3, 7, 200] {
+                let bytes = [first, 0, 0, 0, 0, b'v', b'e', b'r', b's', b'i', b'o', b'n'];
+                let mut u = Unstructured::new(&bytes);
+                assert!(target(&mut u).is_ok(), "{name} {first}");
+                assert_eq!(u.len(), 0, "{name} {first} left bytes of the input");
+            }
+        }
+    }
+
+    #[test]
+    fn the_arguments_of_a_line_are_its_nul_separated_fields_read_lossily() {
+        assert_eq!(argv_of(b""), [""]);
+        assert_eq!(argv_of(b"a\0b\0"), ["a", "b", ""]);
+        assert_eq!(argv_of(b"\xffx"), ["\u{fffd}x"]);
+    }
+
+    #[test]
+    fn a_run_returns_its_code_and_what_it_printed() {
+        let (code, stdout, _) = run_cli(&["--version".to_owned()]);
+        assert_eq!(code, 0);
+        assert!(stdout.starts_with("opentide"), "{stdout}");
+        let (code, _, stderr) = run_cli(&["no-such-command".to_owned()]);
+        assert_eq!(code, 2);
+        assert!(stderr.contains("no-such-command"), "{stderr}");
+    }
+
+    #[test]
+    fn a_checked_run_is_held_to_what_it_may_print() {
+        // A secret in a variable the command line echoes would fail the check.
+        let secret = "planted-Abcdef12345".to_owned();
+        let run = std::panic::catch_unwind(|| {
+            run_checked(
+                &["--version".to_owned()],
+                vec![("MY_API_KEY".to_owned(), secret.clone())],
+                None,
+                std::slice::from_ref(&secret),
+            );
+        });
+        assert!(run.is_ok(), "a run that prints no secret passes");
+        // And it checks: a crash report in stderr, an exit past 2 and a
+        // `--json` run whose stdout is not one document each fail.
+        let json = std::panic::catch_unwind(|| {
+            json_one_document(&["--json".to_owned()], 0, "{} {}");
+        });
+        assert!(json.is_err(), "two documents are not one");
+        json_one_document(&["--json".to_owned()], 0, " {\"a\": 1}\n");
+    }
+
+    #[test]
+    fn a_run_names_its_proxy_only_before_the_end_of_options() {
+        assert!(!names_a_proxy(&["--proxyx".into()]));
+        assert!(names_a_proxy(&["a".into(), "--proxy".into()]));
+        assert!(!names_a_proxy(&[
+            "a".into(),
+            "--".into(),
+            "--proxy=x".into()
+        ]));
+    }
+
+    #[test]
+    fn a_canonical_path_is_the_paths_real_name() {
+        let temp = std::env::temp_dir();
+        let shown = canonical(&temp);
+        assert!(!shown.is_empty());
+        assert_eq!(
+            std::path::Path::new(&shown),
+            std::fs::canonicalize(&temp)
+                .expect("the temporary directory")
+                .as_path()
+        );
+        assert_eq!(
+            canonical(std::path::Path::new("/no/such/dir")),
+            "/no/such/dir"
+        );
+    }
+
+    #[test]
+    fn a_served_session_answers_each_request_and_every_answer_is_checked() {
+        let lines = serve_session(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].starts_with("{\"jsonrpc\":\"2.0\","), "{lines:?}");
+        assert!(lines[0].contains("\"id\":1"), "{lines:?}");
+        assert_eq!(
+            serve(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n"),
+            1
+        );
+        assert_eq!(serve(b""), 0);
+        // A line that is not a message, or is an internal error, fails.
+        for bad in [
+            "{\"a\":1}",
+            "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603}}",
+            "{\"jsonrpc\":\"2.0\",\"a\":1}\n",
+        ] {
+            assert!(
+                std::panic::catch_unwind(|| check_line(bad)).is_err(),
+                "{bad}"
+            );
+        }
+        check_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}");
+    }
+
+    #[test]
+    fn a_run_that_runs_nothing_plans_by_its_first_word_and_answers_ok() {
+        use opentide_cli::serve::Runner;
+        let request = |argv: &[&str]| opentide_cli::serve::RunRequest {
+            argv: argv.iter().map(|word| (*word).to_owned()).collect(),
+            cwd: None,
+            env: None,
+        };
+        let plan = NoRuns.plan(&request(&["lint", "--json"]));
+        assert_eq!(plan.words, ["lint"]);
+        assert_eq!(plan.refused, None);
+        // A word the server refuses is refused, with the words it was asked.
+        let plan = NoRuns.plan(&request(&["serve"]));
+        assert_eq!(plan.words, ["serve"]);
+        assert!(plan.refused.is_some(), "{:?}", plan.refused);
+    }
+
+    #[test]
+    fn a_serve_input_with_a_count_of_zero_is_the_clients_stdin_and_nothing_else() {
+        assert!(is_plain_session(0));
+        assert!((1..=7).all(|count| !is_plain_session(count)));
+    }
+
+    #[test]
+    fn the_command_line_target_answers_with_the_exit_code_of_the_run_it_made() {
+        assert_eq!(cli(b"--version"), Some(0));
+        assert_eq!(cli(b"no-such-command"), Some(2));
+        // A line that names a proxy is not run.
+        assert_eq!(cli(b"--proxy\0http://example.org\0doctor"), None);
+        assert_eq!(cli(b"--proxy=http://example.org"), None);
+    }
+
+    #[test]
+    fn a_run_is_held_to_no_crash_a_code_below_three_no_secret_and_one_json_document() {
+        let args =
+            |words: &[&str]| -> Vec<String> { words.iter().map(|w| (*w).to_owned()).collect() };
+        let planted = vec!["planted-Abcdef12345".to_owned()];
+        let held = |argv: Vec<String>, code: i32, stdout: &'static str, stderr: &'static str| {
+            let planted = planted.clone();
+            std::panic::catch_unwind(move || check_run(&argv, code, stdout, stderr, &planted))
+                .is_ok()
+        };
+        assert!(held(args(&["x"]), 0, "out", "err"));
+        assert!(held(args(&["x"]), 2, "out", "err"));
+        assert!(!held(args(&["x"]), 3, "out", "err"));
+        assert!(!held(args(&["x"]), -1, "out", "err"));
+        assert!(!held(args(&["x"]), 0, "out", "error[internal]: boom"));
+        assert!(!held(args(&["x"]), 0, "planted-Abcdef12345", ""));
+        assert!(!held(args(&["x"]), 0, "", "a planted-Abcdef12345 b"));
+        // `--json` is one document; after `--` it is an argument.
+        assert!(held(args(&["--json", "x"]), 0, "{\"a\": 1}", ""));
+        assert!(!held(args(&["--json", "x"]), 0, "not json", ""));
+        assert!(!held(args(&["x", "--json"]), 1, "", ""));
+        assert!(held(args(&["x", "--", "--json"]), 0, "plain text", ""));
+    }
+
+    #[test]
+    fn the_corpus_workspace_is_copied_with_its_folders() {
+        let dir = tempfile::tempdir().expect("a folder");
+        copy_workspace(dir.path());
+        let mut files = 0;
+        let mut deepest = 0;
+        let mut stack = vec![(dir.path().to_path_buf(), 0)];
+        while let Some((path, depth)) = stack.pop() {
+            for entry in std::fs::read_dir(&path).expect("a folder").flatten() {
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    stack.push((entry.path(), depth + 1));
+                } else {
+                    files += 1;
+                    deepest = deepest.max(depth);
+                }
+            }
+        }
+        assert!(files >= 10, "{files} files copied");
+        assert!(deepest >= 1, "no file in a folder of its own");
+        // The copy is where it was asked to go, even when that is made on the way.
+        let nested = dir.path().join("a").join("b");
+        copy_workspace(&nested);
+        assert!(nested.is_dir());
     }
 }

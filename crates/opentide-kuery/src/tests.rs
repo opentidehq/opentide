@@ -61,6 +61,91 @@ fn not_inside_an_unquoted_value_fails_in_kibana() {
     assert!(codes_of("file.name:PROGRA~1").is_empty());
 }
 
+/// The embedded `not` fix writes `not`'s `n` as `\u006E`, on `not`'s three
+/// bytes: Kibana decodes the escape before it looks for the keyword, so the
+/// value is the same unquoted text, a `match` and not a `match_phrase`, and a
+/// wildcard stays one. Quoting the value changed the search; quoting it over
+/// `not` alone wrote `can"cannot run" run` (#2925).
+#[test]
+fn the_embedded_not_fix_escapes_its_n() {
+    let fix = |src: &str| {
+        let d = find(src, codes::KUERY_PARSE_ERROR).unwrap_or_else(|| panic!("{src}"));
+        let span = (
+            d.range.start.character as usize,
+            d.range.end.character as usize,
+        );
+        (src.get(span.0..span.1).unwrap().to_owned(), d.suggestion)
+    };
+    let escaped = |s: &str| ("not".to_owned(), Some(s.to_owned()));
+    assert_eq!(fix("message: cannot run"), escaped(r"\u006Eot"));
+    assert_eq!(fix("message:cannot "), escaped(r"\u006Eot"));
+    assert_eq!(fix("message: can*not run"), escaped(r"\u006Eot"));
+    let upper = fix("message: CANNOT run");
+    assert_eq!(upper, ("NOT".into(), Some(r"\u004EOT".into())));
+    let mixed = fix("message: canNoT run");
+    assert_eq!(mixed, ("NoT".into(), Some(r"\u004EoT".into())));
+}
+
+/// Every embedded `not` fixed, by one edit each as `source.fixAll` applies
+/// them: the query parses with no error and no new finding, and each value
+/// reads as it did before (its text, and whether it is a wildcard), with
+/// tabs, line breaks, escapes, wildcards and multi-byte text around it.
+#[test]
+fn the_fixed_query_reads_as_the_same_value() {
+    use crate::syntax::SyntaxKind as K;
+    let values = |src: &str| -> Vec<(String, bool)> {
+        let parsed = crate::parser::parse_memo(src);
+        let (root, _) = &*parsed;
+        root.descendants()
+            .filter(|n| n.kind() == K::UnquotedLiteral)
+            .filter(|n| n.parent().is_some_and(|p| p.kind() != K::Field))
+            .map(|n| crate::ecs::literal(&rowan::NodeOrToken::Node(n), src))
+            .collect()
+    };
+    // Applies every embedded `not` fix of `text`, from the last so earlier
+    // offsets stay right, and returns the fixes applied.
+    let fix_once = |text: &mut String| -> Vec<Diagnostic> {
+        let mut found: Vec<Diagnostic> = analyze(text)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::KUERY_PARSE_ERROR)
+            .collect();
+        found.sort_by_key(|d| std::cmp::Reverse((d.range.start.line, d.range.start.character)));
+        let source = text.clone();
+        for d in &found {
+            let start = opentide_core::position_to_offset(&source, d.range.start);
+            let end = opentide_core::position_to_offset(&source, d.range.end);
+            text.replace_range(start..end, d.suggestion.as_deref().unwrap());
+        }
+        found
+    };
+    for src in [
+        "message: cannot run",
+        "message: CANNOT run and x:1",
+        "message: can*not run",
+        "message: a\\tb cannot run\\n",
+        "message: a\\:b cannot run",
+        "message: café 😀 cannot run",
+        "message: cannot knot run",
+        "message: cannot\trun",
+        "message: cannot\nrun",
+        "message: x\\*cannot run*",
+    ] {
+        // A value with two embedded `not`s has one finding at a time, the
+        // first: applied until none is left, as a second `source.fixAll` would.
+        let mut fixed = src.to_owned();
+        assert!(!fix_once(&mut fixed).is_empty(), "{src:?}");
+        for _ in 0..4 {
+            if fix_once(&mut fixed).is_empty() {
+                break;
+            }
+        }
+        let after = analyze(&fixed).diagnostics;
+        assert!(after.is_empty(), "{src:?} -> {fixed:?}: {after:?}");
+        assert_eq!(values(&fixed), values(src), "{src:?} -> {fixed:?}");
+    }
+}
+
 #[test]
 fn lucene_constructs_are_flagged() {
     for src in [
