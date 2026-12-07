@@ -340,8 +340,15 @@ impl TokenCache {
             // masked in the whole body first, in one pass (#2933): masking
             // each in turn left the part of one that an occurrence of the
             // other overlapped; cutting first would leave the head of a
-            // token that straddles the cut.
-            let masked = answer.text_masking(&[first.token.expose(), second.token.expose()]);
+            // token that straddles the cut. Each token in every form an echo
+            // may write it in (percent-encoded, JSON-escaped): the second
+            // request's credentials hold the second token so, not the first.
+            let forms: Vec<String> = [&first.token, &second.token]
+                .iter()
+                .flat_map(|token| crate::answer::secret_forms(token.expose()))
+                .collect();
+            let forms: Vec<&str> = forms.iter().map(String::as_str).collect();
+            let masked = answer.text_masking(&forms);
             let said: String = masked.chars().take(DETAIL_CHARS).collect();
             let said = said.trim();
             return Err(ConnectorError::Authentication {

@@ -280,6 +280,41 @@ async fn a_second_401_masks_two_tokens_that_overlap_whole() {
     }
 }
 
+/// An API that refuses both tokens and echoes the first percent-encoded
+/// (a JWT's `.`, `-` and `_` as `%2E`, `%2D`, `%5F`): it is masked as the
+/// second is, in every form an echo may write it in.
+#[tokio::test]
+async fn a_second_401_masks_the_first_token_percent_encoded() {
+    let stand = Stand::start("lab", SECRET).await;
+    let issued = std::sync::atomic::AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(move |_: &Request| {
+            let n = issued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let token = ["eyJh.bGc-iOi_J1", "second-token-22"][n.min(1)];
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"access_token": token, "expires_in": 3600}))
+        })
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rules"))
+        .respond_with(
+            ResponseTemplate::new(401).set_body_string("{\"seen\":\"eyJh%2EbGc%2DiOi%5FJ1\"}"),
+        )
+        .mount(&stand.server)
+        .await;
+    let error = post(&stand, &TokenCache::new()).await.unwrap_err();
+    let ConnectorError::Authentication {
+        detail: Some(detail),
+        ..
+    } = &error
+    else {
+        panic!("no detail: {error:?}");
+    };
+    assert_eq!(detail, "{\"seen\":\"***\"}");
+}
+
 #[tokio::test]
 async fn calls_answered_401_at_once_sign_in_again_once() {
     let stand = Stand::start("a", SECRET).await;
