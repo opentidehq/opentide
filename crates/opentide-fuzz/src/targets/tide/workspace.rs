@@ -822,6 +822,15 @@ fn shares_a_stem(generated: &Generated) -> bool {
 
 /// `lint --fix` renames files to their names and writes nothing else; run
 /// again it fixes nothing.
+/// The lint options of `--fix`: it fixes, and paths are the workspace's own.
+fn fix_options() -> LintOptions<'static> {
+    LintOptions {
+        fix: true,
+        cwd: PathBuf::from(ROOT),
+        ..LintOptions::default()
+    }
+}
+
 fn lint_fix_check(generated: &Generated, reach: &mut Reach) {
     let fs = generated.fs();
     let Some(workspace) = generated::open(&fs) else {
@@ -830,11 +839,7 @@ fn lint_fix_check(generated: &Generated, reach: &mut Reach) {
     if parse_lint_config(workspace.configuration().resolved.get("lint")).is_err() {
         return;
     }
-    let options = LintOptions {
-        fix: true,
-        cwd: PathBuf::from(ROOT),
-        ..LintOptions::default()
-    };
+    let options = fix_options();
     let contents = |fs: &MemoryFs| -> Vec<Vec<u8>> {
         let mut all: Vec<Vec<u8>> = FAMILIES
             .iter()
@@ -1697,6 +1702,8 @@ mod tests {
                 assert_eq!(key(finding), wanted);
                 assert!(got.contains(&wanted), "{wanted:?}");
                 assert!(!wanted.0.is_empty() && !wanted.1.is_empty(), "{wanted:?}");
+                // Paths are shown from the working directory, which is the workspace root.
+                assert!(wanted.1.starts_with("objects/"), "{wanted:?}");
             }
             if got.len() >= 2 {
                 checked += 1;
@@ -1804,5 +1811,19 @@ mod tests {
             }
         }
         assert!(overlaid > 0, "no input of the spread overlays an object");
+    }
+
+    #[test]
+    fn the_lint_options_name_the_workspace_as_the_working_directory() {
+        let fix = fix_options();
+        assert!(fix.fix);
+        assert_eq!(fix.cwd, PathBuf::from(ROOT));
+        // A plain run does not fix and is rooted in the same place.
+        let plain = LintOptions {
+            cwd: PathBuf::from(ROOT),
+            ..LintOptions::default()
+        };
+        assert!(!plain.fix);
+        assert_eq!(plain.cwd, fix.cwd);
     }
 }
