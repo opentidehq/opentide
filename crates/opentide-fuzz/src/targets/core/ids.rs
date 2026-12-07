@@ -116,3 +116,66 @@ fn spelled(u: &mut Unstructured<'_>) -> Result<()> {
     assert_eq!(is_v4(&canonical_text), id.get_version_num() == 4);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bytes a seed draws from.
+    fn bytes_of(seed: u32, len: usize) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..len)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[1]
+            })
+            .collect()
+    }
+
+    /// A drawn UUID is spelled every way `ids` reads, and every spelling reads
+    /// back as it: on a spread of inputs the checks all hold.
+    #[test]
+    fn a_uuid_in_every_spelling_reads_back_as_itself() {
+        for seed in 0..800 {
+            let mut bytes = vec![1_u8];
+            bytes.extend(bytes_of(seed, 80));
+            let mut u = Unstructured::new(&bytes);
+            assert!(run(&mut u).is_ok(), "{seed}");
+        }
+    }
+
+    #[test]
+    fn the_relations_hold_for_the_texts_that_look_like_ids() {
+        for text in [
+            "",
+            "123e4567-e89b-42d3-a456-426614174000",
+            "123E4567-E89B-42D3-A456-426614174000",
+            "123e4567-e89b-12d3-a456-426614174000",
+            "123e4567e89b42d3a456426614174000",
+            "{123e4567-e89b-42d3-a456-426614174000}",
+            "urn:uuid:123e4567-e89b-42d3-a456-426614174000",
+            "x 123e4567-e89b-42d3-a456-426614174000 y",
+            "123e4567-e89b-42d3-a456-42661417400",
+            "123e4567-e89b-42d3-a456-4266141740000",
+            "not an id",
+        ] {
+            relations(text);
+        }
+    }
+
+    #[test]
+    fn the_run_reads_its_input_both_ways() {
+        let mut bytes = vec![0_u8];
+        bytes.extend_from_slice(b"123e4567-e89b-42d3-a456-426614174000");
+        let mut u = Unstructured::new(&bytes);
+        assert!(run(&mut u).is_ok());
+        assert_eq!(u.len(), 0, "the text was not read to the end");
+        let mut bytes = vec![1_u8];
+        bytes.extend(bytes_of(3, 100));
+        let mut u = Unstructured::new(&bytes);
+        assert!(run(&mut u).is_ok());
+        assert!(!u.is_empty() && u.len() < bytes.len() - 1);
+    }
+}

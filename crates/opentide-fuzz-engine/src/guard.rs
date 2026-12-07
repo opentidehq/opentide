@@ -347,6 +347,17 @@ pub fn install(config: Config) -> std::io::Result<()> {
     spawned.map(|_| ())
 }
 
+/// Whether a run marked at `started` (see [`STARTED`]: its start in milliseconds, plus one) has
+/// taken longer than `timeout` by `now`, in milliseconds past [`epoch`].
+fn timed_out(now: u64, started: u64, timeout: Duration) -> bool {
+    Duration::from_millis(now.saturating_sub(started - 1)) > timeout
+}
+
+/// Whether a resident set of `rss_kb` is past the cap of `limit_kb` (0: no cap).
+fn over_cap(rss_kb: u64, limit_kb: u64) -> bool {
+    limit_kb > 0 && rss_kb > limit_kb
+}
+
 /// Polls for a run past its time and for memory past the cap; either ends the process (see
 /// [`finish`]).
 fn monitor() {
@@ -359,8 +370,7 @@ fn monitor() {
             continue;
         }
         let now = u64::try_from(epoch().elapsed().as_millis()).unwrap_or(u64::MAX);
-        let running = Duration::from_millis(now.saturating_sub(started - 1));
-        if running > config.timeout {
+        if timed_out(now, started, config.timeout) {
             record(
                 config,
                 Kind::Timeout,
@@ -370,9 +380,8 @@ fn monitor() {
             );
             finish(config);
         }
-        if limit_kb > 0
-            && let Some(rss) = resident_kb()
-            && rss > limit_kb
+        if let Some(rss) = resident_kb()
+            && over_cap(rss, limit_kb)
         {
             record(
                 config,
@@ -490,5 +499,108 @@ mod tests {
         std::fs::write(dir.path().join("abc.json"), b"{}").expect("write");
         assert_eq!(sidecar_of(&input), Some(dir.path().join("abc.json")));
         assert_eq!(read(&dir.path().join("abc.json")), None, "not a signature");
+    }
+
+    #[test]
+    fn a_location_in_the_standard_library_or_a_dependency_is_foreign() {
+        assert!(is_foreign("/rustc/abc/library/core/src/slice.rs:1:2"));
+        assert!(is_foreign(
+            "/home/u/.rustup/toolchains/x/lib/rustlib/src/library/core/a.rs:1:1"
+        ));
+        assert!(is_foreign(
+            "/home/u/.cargo/registry/src/idx/regex-1/src/a.rs:1:1"
+        ));
+        assert!(is_foreign("/home/u/.cargo/git/checkouts/dep/src/a.rs:1:1"));
+        assert!(!is_foreign("crates/opentide-kql/src/lex.rs:10:5"));
+        // Each test alone: one marker is enough.
+        assert!(is_foreign("/rustc/x.rs"));
+        assert!(is_foreign("a/library/b.rs"));
+        assert!(is_foreign("a/.cargo/registry/b.rs"));
+        assert!(is_foreign("a/.cargo/git/b.rs"));
+        assert!(!is_foreign("a/.cargo/bin/b.rs"));
+    }
+
+    #[test]
+    fn our_own_location_is_the_signatures_place_even_when_a_frame_is_known() {
+        let place = "crates/opentide-kql/src/lex.rs:10:5";
+        assert_eq!(
+            panic_signature(
+                "boom 7",
+                Some(place),
+                Some("crates/opentide-spl/src/p.rs:1:1")
+            ),
+            format!("{place}: boom #")
+        );
+        assert_eq!(
+            panic_signature("boom", None, Some("crates/opentide-spl/src/p.rs:1:1")),
+            "crates/opentide-spl/src/p.rs:1:1: boom"
+        );
+        assert_eq!(
+            panic_signature("boom", Some(place), None),
+            format!("{place}: boom")
+        );
+    }
+
+    #[test]
+    fn a_zero_is_a_digit_unless_an_x_follows() {
+        assert_eq!(normalise("got 0 and 05 and 10x"), "got # and # and #x");
+        assert_eq!(normalise("0x1fz and 0xZ"), "0x#z and 0x#Z");
+        assert_eq!(normalise("a0"), "a#");
+        assert_eq!(normalise("x0"), "x#");
+    }
+
+    #[test]
+    fn a_run_is_timed_out_only_past_the_limit() {
+        let limit = Duration::from_millis(2000);
+        // `started` is the start plus one, so a run begun at 100 ms is marked 101.
+        assert!(!timed_out(100, 101, limit));
+        assert!(
+            !timed_out(2100, 101, limit),
+            "exactly the limit is not past it"
+        );
+        assert!(timed_out(2101, 101, limit));
+        assert!(!timed_out(2099, 101, limit));
+        assert!(timed_out(10_000, 1, limit));
+        assert!(
+            !timed_out(0, 101, limit),
+            "a clock behind the start is not a timeout"
+        );
+    }
+
+    #[test]
+    fn memory_is_over_the_cap_only_past_it_and_a_zero_cap_is_none() {
+        assert!(!over_cap(100, 100));
+        assert!(over_cap(101, 100));
+        assert!(!over_cap(99, 100));
+        assert!(!over_cap(u64::MAX, 0));
+    }
+
+    #[test]
+    fn leaving_a_run_clears_its_mark_and_entering_sets_it() {
+        // Nextest runs each test in a process of its own, so no other test's run is marked here.
+        leave();
+        assert_eq!(STARTED.load(Ordering::Acquire), 0);
+        enter(b"abc");
+        assert_ne!(STARTED.load(Ordering::Acquire), 0, "a run is marked");
+        assert_eq!(*lock(), b"abc");
+        leave();
+        assert_eq!(STARTED.load(Ordering::Acquire), 0, "the mark is cleared");
+    }
+
+    #[test]
+    fn a_failure_that_is_not_a_panic_names_what_it_was() {
+        let panic = Failure::new(
+            Kind::Panic,
+            "index 9",
+            Some("crates/a/src/b.rs:1:2"),
+            None,
+            "t",
+            b"xy",
+        );
+        assert_eq!(panic.signature, "crates/a/src/b.rs:1:2: index #");
+        assert_eq!(panic.location.as_deref(), Some("crates/a/src/b.rs:1:2"));
+        assert_eq!(panic.message, "index 9");
+        assert_eq!(panic.size, 2);
+        assert_eq!(panic.target, "t");
     }
 }

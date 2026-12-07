@@ -202,12 +202,17 @@ pub fn configuration(data: &[u8]) -> usize {
             "{d:?}"
         );
     }
-    for offset in [0, text.len() / 3, text.len() / 2, text.len()] {
-        let offset = text.floor_char_boundary(offset);
+    for offset in probe_offsets(text) {
         let _ = opentide_analysis::configuration_hover(schemas, &path, text, offset);
         let _ = opentide_analysis::configuration_completions(schemas, &path, text, offset);
     }
     diagnostics.len()
+}
+
+/// Where hover and completion are asked: the start, a third, a half and the end of the buffer,
+/// each moved back onto a character.
+fn probe_offsets(text: &str) -> [usize; 4] {
+    [0, text.len() / 3, text.len() / 2, text.len()].map(|at| text.floor_char_boundary(at))
 }
 
 /// The severity a finding's field path gives it: by its length, around the four.
@@ -231,20 +236,26 @@ fn configuration_file(pick: u8) -> &'static str {
 /// samples, and the object models of UC-1.3: both rule revisions with their
 /// platform blocks (UC-1.4), the threat vector and the detection objective), and check what comes out. An error's span lies in the document; a value that
 /// converts is written back ([`opentide_schema::node::to_yaml`]) and reads
-/// back equal.
-pub fn from_node(data: &[u8]) {
+/// back equal. Returns how many of the six models the document converted into (`0` for bytes
+/// that are no document).
+pub fn from_node(data: &[u8]) -> usize {
     use opentide_schema::node;
     use opentide_schema::objects::{ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
     use opentide_schema::sample::{SampleV1_0, SampleV1_1};
     let Ok(document) = node::load_bytes(data) else {
-        return;
+        return 0;
     };
-    convert::<SampleV1_0>(&document);
-    convert::<SampleV1_1>(&document);
-    convert::<RuleV1_0>(&document);
-    convert::<RuleV1_1>(&document);
-    convert::<ThreatVectorV1_0>(&document);
-    convert::<ObjectiveV1_0>(&document);
+    [
+        convert::<SampleV1_0>(&document),
+        convert::<SampleV1_1>(&document),
+        convert::<RuleV1_0>(&document),
+        convert::<RuleV1_1>(&document),
+        convert::<ThreatVectorV1_0>(&document),
+        convert::<ObjectiveV1_0>(&document),
+    ]
+    .into_iter()
+    .filter(|converted| *converted)
+    .count()
 }
 
 /// Converts `document` into a `T` and checks the answer; whether it converted.
@@ -854,5 +865,194 @@ mod tests {
             CONFIGURATION_FILES[2]
         );
         assert_eq!(configuration_file(255), CONFIGURATION_FILES[255 % n]);
+    }
+
+    /// The rule of the seed with its first `query:` made `query`.
+    fn with_query(seed: u64, query: &str) -> Vec<u8> {
+        let rule = valid_rule(ObjectKind::RuleV1_1, seed);
+        let (head, tail) = rule
+            .split_once("      query: ")
+            .expect("the rule has a query");
+        let after = tail.split_once('\n').map_or("", |(_, after)| after);
+        format!("{head}      query: {query}\n{after}").into_bytes()
+    }
+
+    #[test]
+    fn the_validation_runs_the_query_engines_and_the_compile_check() {
+        // Seed 2's rule has a KQL block, 39's a block that compiles to nothing.
+        let kql = semantic_run(&with_query(2, "\"T | where (\"")).expect("runs");
+        let codes: Vec<&str> = kql
+            .validation
+            .report
+            .issues
+            .iter()
+            .map(|i| i.code.as_str())
+            .collect();
+        assert!(codes.contains(&"kql_parse_error"), "{codes:?}");
+        let empty = semantic_run(&with_query(39, "\"T | where (\"")).expect("runs");
+        let codes: Vec<&str> = empty
+            .validation
+            .report
+            .issues
+            .iter()
+            .map(|i| i.code.as_str())
+            .collect();
+        assert!(codes.contains(&"compile_empty_block"), "{codes:?}");
+    }
+
+    #[test]
+    fn the_workspace_holds_the_rule_and_the_dry_run_compiles_it_for_both_strategies() {
+        let rule = valid_rule(ObjectKind::RuleV1_1, 5);
+        let workspace = semantic_workspace(rule.as_bytes()).expect("the template opens");
+        assert_eq!(
+            workspace
+                .index()
+                .objects
+                .get("rule")
+                .map(|rules| rules.len()),
+            Some(1)
+        );
+        let run = semantic_run(rule.as_bytes()).expect("runs");
+        assert_eq!(run.dry_run.exit_code, 0);
+        let strategies = run
+            .dry_run
+            .payload
+            .get("strategies")
+            .expect("the payload names its strategies");
+        assert_eq!(
+            format!("{strategies:?}"),
+            r#"Array([Str("PREVIEW"), Str("RELEASE")])"#
+        );
+        // Paths are shown from the working directory, which is the workspace.
+        let unreadable = semantic_run(b"\xff\xfe: x").expect("runs");
+        assert_eq!(
+            unreadable
+                .dry_run
+                .payload
+                .get("message")
+                .and_then(|m| m.as_str()),
+            Some(
+                "objects/rules/fuzz.yaml: the file is not UTF-8 text (byte 0xff at offset 0); save it as UTF-8"
+            )
+        );
+        let nameless = semantic_run(b"name: x\n").expect("runs");
+        assert_eq!(
+            nameless
+                .dry_run
+                .payload
+                .get("message")
+                .and_then(|m| m.as_str()),
+            Some("/ws/objects/rules/fuzz.yaml: rule has no uuid")
+        );
+        // The files the dry run could not read are named from the working directory too.
+        assert_eq!(
+            nameless.dry_run.payload.get("warnings").map(|w| format!("{w:?}")),
+            Some(
+                r#"Array([Str("1 object file could not be read: objects/rules/fuzz.yaml; opentide validate shows where")])"#
+                    .to_owned()
+            )
+        );
+        let payloads = run.dry_run.payload.get("payloads").expect("payloads");
+        assert!(format!("{payloads:?}").len() > 40, "{payloads:?}");
+    }
+
+    #[test]
+    fn hover_and_completion_are_asked_at_the_start_a_third_a_half_and_the_end() {
+        assert_eq!(probe_offsets(""), [0, 0, 0, 0]);
+        assert_eq!(probe_offsets("abcdefghijkl"), [0, 4, 6, 12]);
+        assert_eq!(probe_offsets("abcdefg"), [0, 2, 3, 7]);
+        // Never inside a character: a third of 8 bytes is 2 and a half is 4, both in the middle
+        // of an `é`, so each moves back to the start of it.
+        assert_eq!(probe_offsets("aéééa"), [0, 1, 3, 8]);
+        assert_eq!(probe_offsets("日日日"), [0, 3, 3, 9]);
+    }
+
+    #[test]
+    fn a_document_is_converted_into_the_models_it_fits() {
+        // Seed 11's rule converts into both rule revisions and nothing else.
+        let rule = valid_rule(ObjectKind::RuleV1_1, 11);
+        assert_eq!(from_node(rule.as_bytes()), 2);
+        assert_eq!(from_node(b"\xff\xfe"), 0);
+        assert_eq!(from_node(b"- a\n- b\n"), 0);
+    }
+
+    /// The Splunk rule with a `lookback`.
+    const LOOKBACK: &[u8] =
+        b"configurations:\n  splunk:\n    scheduling:\n      timerange:\n        lookback: 5m\n";
+
+    /// The checks of `LOOKBACK` against a dry run whose Splunk payload holds `time`: whether
+    /// they hold, with `exact` and with the validation clean.
+    fn lookback_holds(time: &str, exact: bool) -> bool {
+        let run = semantic_run(LOOKBACK).expect("runs");
+        let mut validation = run.validation.clone();
+        validation.report.issues.clear();
+        let mut outcome = run.dry_run.clone();
+        let payload = opentide_core::json::Json::parse(&format!(
+            r#"{{"payloads":{{"splunk":{{"dispatch.earliest_time":"{time}"}}}}}}"#
+        ))
+        .expect("JSON");
+        let opentide_core::json::Json::Object(payload) = payload else {
+            panic!("an object");
+        };
+        outcome.payload = payload;
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            semantic_values(LOOKBACK, &validation, &outcome, exact);
+        }))
+        .is_ok()
+    }
+
+    #[test]
+    fn a_splunk_lookback_must_become_the_minutes_it_names() {
+        assert!(lookback_holds("-5m@m", true));
+        // Wrong minutes and a doubled minus are refused when the settings are the template's...
+        assert!(!lookback_holds("-6m@m", true));
+        assert!(!lookback_holds("--5m@m", true));
+        assert!(!lookback_holds("-9223372036854775808m@m", true));
+        // ...and with settings of their own only the sign and the width are held.
+        assert!(lookback_holds("-6m@m", false));
+        assert!(!lookback_holds("--5m@m", false));
+        assert!(!lookback_holds("-9223372036854775808m@m", false));
+        // A time that is not a lookback's (`-24h@h` is Splunk's own syntax) is left alone.
+        assert!(lookback_holds("-24h@h", false));
+    }
+
+    #[test]
+    fn a_lookback_is_digits_and_one_unit_of_minutes_hours_or_days() {
+        assert_eq!(lookback_minutes("5m"), Some(5));
+        assert_eq!(lookback_minutes("2h"), Some(120));
+        assert_eq!(lookback_minutes("3d"), Some(4320));
+        assert_eq!(lookback_minutes("0m"), Some(0));
+        assert_eq!(lookback_minutes("  7m \n"), Some(7));
+        // Up to 30 digits, in `u128`: a 30-digit number of days still fits.
+        let thirty = "9".repeat(30);
+        assert_eq!(
+            lookback_minutes(&format!("{thirty}d")),
+            Some(999_999_999_999_999_999_999_999_999_999 * 1440)
+        );
+        assert_eq!(lookback_minutes(&format!("{}m", "1".repeat(31))), None);
+        // No digits, no unit, another unit, a sign, a space or a letter among the digits.
+        for bad in [
+            "", "m", "5", "5x", "5s", "-5m", "+5m", "5 m", "1a2m", "1.5h", "٣m",
+        ] {
+            assert_eq!(lookback_minutes(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_earliest_times_are_found_at_any_depth_in_objects_and_lists() {
+        use opentide_core::json::Json;
+        let json = Json::parse(
+            r#"{"dispatch.earliest_time":"-1m@m","a":{"b":[{"dispatch.earliest_time":"-2m@m"},
+            [{"c":{"dispatch.earliest_time":"-3m@m"}}],"-9m@m",7],
+            "dispatch.earliest_time":{"dispatch.earliest_time":"-4m@m"}}}"#,
+        )
+        .expect("JSON");
+        let mut found = Vec::new();
+        earliest_times(&json, &mut found);
+        found.sort();
+        assert_eq!(found, ["-1m@m", "-2m@m", "-3m@m", "-4m@m"]);
+        let mut none = Vec::new();
+        earliest_times(&Json::parse("5").expect("JSON"), &mut none);
+        assert!(none.is_empty());
     }
 }

@@ -418,3 +418,21 @@ fn render_errors_read_as_the_phase_reports_them() {
     );
     assert_eq!(missing("").to_string(), "missing key `tlp`");
 }
+
+#[test]
+fn a_link_destination_encodes_what_would_end_it_or_its_text() {
+    assert_eq!(
+        link_destination("https://a.example/x y(z)[w]\\v|u`t<s>"),
+        "https://a.example/x%20y%28z%29%5Bw%5D%5Cv%7Cu%60t%3Cs%3E"
+    );
+    // A control character, white space that is not a control, and one that is both.
+    assert_eq!(
+        link_destination("a\u{1}b\u{a0}c\u{85}d"),
+        "a%01b%C2%A0c%C2%85d"
+    );
+    // Everything else, multi-byte text included, stays.
+    assert_eq!(
+        link_destination("https://é.example/a-b_c?d=e#f"),
+        "https://é.example/a-b_c?d=e#f"
+    );
+}

@@ -2,12 +2,13 @@
 
 The parsing toolkit every pure-Rust query parser builds on (ADR 0012, epic #1219), on the
 rust-analyzer pattern. Language-agnostic: kinds are `rowan::SyntaxKind` (`u16`), and a language
-names the few the toolkit needs in a `Grammar`. I/O-free, no `unsafe`, no workspace dependency.
+names the few the toolkit needs in a `Grammar`. I/O-free, no `unsafe`, no workspace dependency but `opentide-spec` (ghost lemmas, erased from a normal build).
 
 | Module | What |
 |--------|------|
 | `token_set.rs` | `TokenSet`: a 512-kind bitset (expected sets, recovery sets); a kind past `CAPACITY` panics, never vanishes |
 | `input.rs` | `Grammar`, `Lexeme`, `lex` (a logos token source that resumes one character after an error), `Input` (trivia kept, skipped for lookahead) |
+| `quote.rs` | `QuoteRule`, `ByteSet`, `quote_end`, `Skip`: the quoted-string scanner every lexer shares (#2903, #2910), proved equal to the plain scan `quoted_ref` whatever its memo holds, its end a char boundary, its reads counted in the loop and paid with two bytes per token byte (`Skip::decline` for a string the lexer declines, `Skip::pass` past a token of its own; `quoted_body` alone over a slice for a scan bounded before the text's end) |
 | `memo.rs` | `LastParse`: the last parse of a text, which a language keeps in a `thread_local!` of its own so the highlighting, fields and diagnostics of one text share one parse (`parse_memo` in Falco, Exabeam and Kibana KQL); a text past `MEMO_MAX` (64 KiB) is not kept |
 | `parser.rs` | `Parser` (`nth`/`at`/`eat`/`expect`/`bump_as`/`err_*`/`enter`/`exit`), `Marker`/`CompletedMarker::precede`, `Event`, `ErrorKind` |
 | `tree.rs` | `build`: events to a lossless rowan `GreenNode` and `SyntaxError`s, iteratively, no deeper than `MAX_TREE_DEPTH` |
@@ -19,7 +20,7 @@ names the few the toolkit needs in a `Grammar`. I/O-free, no `unsafe`, no worksp
 ## Place
 
 foundation, tier 1 (`xtask/layers.toml`), where `opentide-syntax` (tree-sitter, deleted in #1231)
-stood: it depends on no workspace crate, and the query engines (tier 2 and up) build on it. Published with them.
+stood: it depends on no workspace crate but `opentide-spec`, and the query engines (tier 2 and up) build on it. Published with them.
 
 ## Invariants
 

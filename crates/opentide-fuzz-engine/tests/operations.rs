@@ -782,3 +782,37 @@ fn list_hides_the_planted_targets() {
     assert!(names.lines().any(|line| line == "kql"));
     assert!(!names.contains("plant-"), "{names}");
 }
+
+#[test]
+fn a_worker_prints_its_figures_unless_it_is_quiet() {
+    let out = tempfile::tempdir().expect("a temporary directory");
+    let run = |name: &str, extra: &[&str]| {
+        let dir = out.path().join(name);
+        let mut args = vec![
+            "worker",
+            "plant-bytes",
+            "--seconds",
+            "1",
+            "--seed",
+            "1",
+            "--out",
+            dir.to_str().expect("UTF-8"),
+        ];
+        args.extend_from_slice(extra);
+        let output = engine(&args);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stderr)
+    };
+    let loud = run("loud", &[]);
+    assert!(loud.contains("edges instrumented: "), "{loud}");
+    assert!(loud.contains("start: edges "), "{loud}");
+    assert!(
+        loud.contains("\nend: ") || loud.starts_with("end: "),
+        "{loud}"
+    );
+    assert!(loud.contains("cmplog: "), "{loud}");
+    let quiet = run("quiet", &["--quiet"]);
+    assert!(!quiet.contains("edges instrumented"), "{quiet}");
+    assert!(!quiet.contains("start: edges"), "{quiet}");
+    assert!(!quiet.contains("end: "), "{quiet}");
+}

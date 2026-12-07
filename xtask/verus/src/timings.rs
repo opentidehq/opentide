@@ -361,4 +361,73 @@ const CONCURRENCY_DATA = [];
             );
         }
     }
+    #[test]
+    fn a_time_exactly_at_the_faster_edge_is_within() {
+        // budget 100, factor 2, slack 10: faster only below 100 / 2 - 10 = 40.
+        let big = Budgets::parse(&BUDGETS.replace("20.0", "100.0")).unwrap();
+        assert_eq!(judge(&big, "opentide-core", 40.0), Verdict::Within);
+        assert_eq!(judge(&big, "opentide-core", 39.9), Verdict::Faster);
+    }
+
+    #[test]
+    fn a_budget_of_zero_seconds_is_refused() {
+        let error = Budgets::parse(&BUDGETS.replace("= 20.0", "= 0.0")).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("opentide-core: a proof budget is a positive"),
+            "{error}"
+        );
+        assert!(Budgets::parse(&BUDGETS.replace("= 20.0", "= 0.1")).is_ok());
+    }
+
+    #[test]
+    fn the_newest_report_wins_and_the_first_of_equals_stays() {
+        let dir = std::env::temp_dir().join(format!("xtask-verus-newest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let now = SystemTime::now();
+        let write = |sub: &str, name: &str, age: u64| {
+            let at = if sub.is_empty() {
+                dir.join("cargo-timings")
+            } else {
+                dir.join(sub).join("cargo-timings")
+            };
+            std::fs::create_dir_all(&at).unwrap();
+            let file = at.join("cargo-timing.html");
+            let html = HTML.replace("opentide-spec", name);
+            std::fs::write(&file, html).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(now - std::time::Duration::from_secs(age))
+                .unwrap();
+        };
+        let since = now - std::time::Duration::from_secs(3600);
+        // The target's own report is older than the one a folder below it holds: the newer wins.
+        write("", "in-target", 100);
+        write("sub", "in-sub", 10);
+        let times = read_report(&dir, since).unwrap();
+        assert!(
+            times.contains_key("in-sub") && !times.contains_key("in-target"),
+            "{times:?}"
+        );
+        // The other way round, the target's own is the newer and stays.
+        write("", "in-target", 10);
+        write("sub", "in-sub", 100);
+        let times = read_report(&dir, since).unwrap();
+        assert!(
+            times.contains_key("in-target") && !times.contains_key("in-sub"),
+            "{times:?}"
+        );
+        // Equal times: the one found first, the target's own, stays.
+        write("", "in-target", 50);
+        write("sub", "in-sub", 50);
+        let times = read_report(&dir, since).unwrap();
+        assert!(
+            times.contains_key("in-target") && !times.contains_key("in-sub"),
+            "{times:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
