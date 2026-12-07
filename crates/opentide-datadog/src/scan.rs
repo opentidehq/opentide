@@ -11,11 +11,15 @@
 //! - [`word_end`]: the rest of a word, up to white space or a character a term
 //!   cannot hold unescaped.
 //! - [`escape_end`]: the one character a backslash takes.
-//! - [`phrase_end`]: the rest of a phrase, a backslash taking the byte after it.
-//!   With no closing quote it runs to the end of the text, so it is read once.
+//! - [`phrase_end`]: the rest of a phrase, a backslash taking the byte after it:
+//!   the toolkit's quote scanner (`opentide_parse::quoted_body`, #2919). With
+//!   no closing quote it runs to the end of the text, so it is read once.
 //!
 //! [`lemma_total`] bounds a whole lex: the callbacks read at most `len` bytes.
 
+use opentide_parse::{ByteSet, Escape, QuoteRule, quoted_body};
+#[cfg(verus_keep_ghost)]
+use opentide_parse::{lemma_quoted, quoted_ref};
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{lead_width, lemma_ascii_char, lemma_char_end};
 use vstd::prelude::*;
@@ -148,9 +152,55 @@ pub fn escape_end(text: &str, m: usize) -> (r: (Option<usize>, Ghost<int>))
     (Some(m + width), Ghost(1))
 }
 
+/// A phrase's rule for the toolkit's quote scanner: `"`, a backslash taking the
+/// byte after it, whatever it is, and no byte that stops it. A backslash's
+/// byte at a time reads what its character at a time did: a longer
+/// character's other bytes are never `"` or `\`.
+fn phrase_rule() -> (r: QuoteRule)
+    ensures
+        r.delim == 0x22u8,
+        r.escape is Backslash,
+        r.stops@ == ISet::<u8>::empty(),
+        r.unescaped@ == ISet::<u8>::empty(),
+{
+    QuoteRule { delim: b'"', escape: Escape::Backslash, stops: ByteSet::none(), unescaped: ByteSet::none() }
+}
+
+/// The kernel's scan under a phrase's rule is `phrase_ref`: it closes after
+/// the same quote, and a phrase it leaves unclosed runs to the end.
+proof fn lemma_phrase_kernel(b: Seq<u8>, rule: QuoteRule, i: int)
+    requires
+        0 <= i,
+        rule.delim == 0x22u8,
+        rule.escape is Backslash,
+        rule.stops@ == ISet::<u8>::empty(),
+        rule.unescaped@ == ISet::<u8>::empty(),
+    ensures
+        quoted_ref(b, rule, i) matches Ok(e) ==> phrase_ref(b, i) == (true, e),
+        quoted_ref(b, rule, i) is Err ==> phrase_ref(b, i) == (false, b.len() as int),
+    decreases b.len() - i,
+{
+    if i < b.len() {
+        assert(!rule.stops@.contains(b[i]));
+        if b[i] == 0x5Cu8 {
+            if i + 1 < b.len() {
+                assert(!rule.unescaped@.contains(b[i + 1]));
+                lemma_phrase_kernel(b, rule, i + 2);
+            } else {
+                // A backslash last takes nothing: the phrase runs to the end.
+                assert(phrase_ref(b, i + 2) == (false, b.len() as int));
+            }
+        } else if b[i] != 0x22u8 {
+            lemma_phrase_kernel(b, rule, i + 1);
+        }
+    }
+}
+
 /// The end of a phrase after its opening quote at `m - 1`: `Some` after the
-/// closing quote; with none, the end of the text. The bytes read: at most one
-/// for each byte taken.
+/// closing quote; with none, the end of the text. The scan is the toolkit's
+/// (`opentide_parse::quoted_body`, #2919), with no memo: an unclosed phrase
+/// takes the rest, so it is read once. The bytes read: at most one for each
+/// byte taken, counted in the kernel's loop.
 pub fn phrase_end(text: &str, m: usize) -> (r: (bool, usize, Ghost<int>))
     requires
         m <= text.spec_bytes().len(),
@@ -161,53 +211,24 @@ pub fn phrase_end(text: &str, m: usize) -> (r: (bool, usize, Ghost<int>))
         is_char_boundary(text.spec_bytes(), r.1 as int),
 {
     let b = text.as_bytes();
-    let len = b.len();
+    let rule = phrase_rule();
+    let mut reads = Ghost(0int);
     proof {
         encode_utf8_valid_utf8(text@);
         is_char_boundary_start_end_of_seq(text.spec_bytes());
+        lemma_phrase_kernel(b@, rule, m as int);
+        assert(!rule.stops@.contains(rule.delim));
+        lemma_quoted(b@, rule, m as int);
     }
-    let mut i = m;
-    let ghost mut reads: int = 0;
-    while i < len
-        invariant
-            m <= i <= len,
-            len == b@.len(),
-            b@ == text.spec_bytes(),
-            vstd::utf8::valid_utf8(b@),
-            is_char_boundary(b@, len as int),
-            phrase_ref(b@, i as int) == phrase_ref(b@, m as int),
-            reads <= i - m,
-        decreases len - i,
-    {
-        let byte = b[i];
-        if byte == b'"' {
+    match quoted_body(b, m, rule, &mut reads) {
+        Ok(end) => {
             proof {
-                lemma_ascii_char(b@, i as int);
-                reads = reads + 1;
+                lemma_ascii_char(b@, end as int - 1);
             }
-            return (true, i + 1, Ghost(reads));
-        }
-        proof {
-            reads = reads + 1;
-        }
-        if byte == b'\\' {
-            // The escaped byte is not read: the scan steps over it.
-            if len - i < 2 {
-                proof {
-                    assert(b@[i as int] == 0x5Cu8);
-                    assert(b@[i as int] != 0x22u8);
-                    assert(i + 2 > len);
-                    assert(phrase_ref(b@, i as int + 2) == (false, len as int));
-                    assert(phrase_ref(b@, i as int) == (false, len as int));
-                }
-                return (false, len, Ghost(reads));
-            }
-            i += 2;
-        } else {
-            i += 1;
-        }
+            (true, end, reads)
+        },
+        Err(_) => (false, b.len(), reads),
     }
-    (false, len, Ghost(reads))
 }
 
 /// A scan keeps the bound that the lexer's callbacks have read at most as many

@@ -27,13 +27,36 @@ use crate::input::text;
 use crate::oracles;
 
 pub fn catalogs(u: &mut Unstructured<'_>) -> Result<()> {
-    match u.arbitrary::<u8>()? % 6 {
-        0 => globs(u),
-        1 => visibility(u),
-        2 => declaring(u),
-        3 => tenants(u),
-        4 => fields(u),
-        _ => installed(u),
+    match facet_for(u.arbitrary::<u8>()?) {
+        Facet::Globs => globs(u),
+        Facet::Visibility => visibility(u),
+        Facet::Declaring => declaring(u),
+        Facet::Tenants => tenants(u),
+        Facet::Fields => fields(u),
+        Facet::Installed => installed(u),
+    }
+}
+
+/// The facets of the table above.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Facet {
+    Globs,
+    Visibility,
+    Declaring,
+    Tenants,
+    Fields,
+    Installed,
+}
+
+/// The facet a first byte picks: its remainder by six.
+fn facet_for(byte: u8) -> Facet {
+    match byte % 6 {
+        0 => Facet::Globs,
+        1 => Facet::Visibility,
+        2 => Facet::Declaring,
+        3 => Facet::Tenants,
+        4 => Facet::Fields,
+        _ => Facet::Installed,
     }
 }
 
@@ -82,8 +105,10 @@ fn glob_piece(u: &mut Unstructured<'_>, with_star: bool) -> Result<String> {
     Ok(out)
 }
 
-fn globs(u: &mut Unstructured<'_>) -> Result<()> {
-    let (pattern, subject) = match u.int_in_range(0..=2)? {
+/// A pattern and a text to match it against: made of pieces, made to be slow
+/// for a backtracking matcher, or the input's own strings.
+fn glob_case(u: &mut Unstructured<'_>) -> Result<(String, String)> {
+    Ok(match u.int_in_range(0..=2)? {
         0 => {
             let stars = u.arbitrary()?;
             (glob_piece(u, true)?, glob_piece(u, stars)?)
@@ -100,7 +125,11 @@ fn globs(u: &mut Unstructured<'_>) -> Result<()> {
             let subject = u.arbitrary::<String>()?;
             (pattern, subject)
         }
-    };
+    })
+}
+
+fn globs(u: &mut Unstructured<'_>) -> Result<()> {
+    let (pattern, subject) = glob_case(u)?;
     let found = glob_matches(&pattern, &subject);
     assert_eq!(
         found,
@@ -131,7 +160,12 @@ const SYSTEMS: &[&str] = &[
 /// A string for a TOML value: odd characters, blanks that trimming removes,
 /// the empty string.
 fn string(u: &mut Unstructured<'_>) -> Result<String> {
-    Ok(match u.int_in_range(0..=7)? {
+    string_for(u.int_in_range(0..=7)?, u)
+}
+
+/// The string a draw picks.
+fn string_for(choice: u32, u: &mut Unstructured<'_>) -> Result<String> {
+    Ok(match choice {
         0 => String::new(),
         1 => "  ".to_owned(),
         2 => format!(" {} ", u.arbitrary::<String>()?),
@@ -256,7 +290,8 @@ fn expected(sources: &[Source], system: &str) -> Vec<Expected> {
 }
 
 /// What the readers say of the datasets a file declares.
-fn declared_holds(declared: &DeclaredDatasets, names: &[&str]) {
+fn declared_holds(declared: &DeclaredDatasets, names: &[&str]) -> usize {
+    let mut checked = 0;
     for platform in names {
         let listed: Vec<&str> = declared
             .names(platform)
@@ -268,6 +303,7 @@ fn declared_holds(declared: &DeclaredDatasets, names: &[&str]) {
             .map(|s| s.name.as_str())
             .collect();
         assert_eq!(listed, sources, "{platform}");
+        checked += listed.len();
         assert_eq!(
             declared.declares(platform),
             !listed.is_empty(),
@@ -306,6 +342,7 @@ fn declared_holds(declared: &DeclaredDatasets, names: &[&str]) {
             Declaration::Unchecked
         );
     }
+    checked
 }
 
 fn visibility(u: &mut Unstructured<'_>) -> Result<()> {
@@ -388,29 +425,50 @@ fn refusal_is_justified(base: &str) -> bool {
     }
 }
 
-fn declaring(u: &mut Unstructured<'_>) -> Result<()> {
-    let platform = match u.int_in_range(0..=5)? {
+/// The platform to declare a dataset for: a string, or one of the systems.
+fn platform_for(choice: u32, u: &mut Unstructured<'_>) -> Result<String> {
+    Ok(match choice {
         0 => string(u)?,
         _ => SYSTEMS[usize::from(u.arbitrary::<u8>()?) % SYSTEMS.len()].to_owned(),
-    };
-    let name = string(u)?;
-    let mut sources = Vec::new();
-    let old: Option<String> = match u.int_in_range(0..=3)? {
+    })
+}
+
+/// A small file to edit: a comment, an entry with no table before it, a BOM
+/// and CRLF, or blank lines.
+fn small_file(choice: u32) -> String {
+    match choice {
+        0 => "# only a comment".to_owned(),
+        1 => "[[logsources]]\nname = \"A\"\nsystem = \"sentinel\"".to_owned(),
+        2 => "\u{feff}[[logsources]]\r\nname = \"A\"\r\nsystem = \"splunk\"\r\n".to_owned(),
+        _ => "\n\n".to_owned(),
+    }
+}
+
+/// The file `declare_dataset` edits: none, one that declares drawn `sources`,
+/// a small one, or the input's own text.
+fn old_file(
+    choice: u32,
+    u: &mut Unstructured<'_>,
+    sources: &mut Vec<Source>,
+) -> Result<Option<String>> {
+    Ok(match choice {
         0 => None,
         1 => {
             for _ in 0..u.int_in_range(0..=3)? {
                 sources.push(source(u)?);
             }
-            Some(visibility_file(&sources))
+            Some(visibility_file(sources))
         }
-        2 => Some(match u.int_in_range(0..=3)? {
-            0 => "# only a comment".to_owned(),
-            1 => "[[logsources]]\nname = \"A\"\nsystem = \"sentinel\"".to_owned(),
-            2 => "\u{feff}[[logsources]]\r\nname = \"A\"\r\nsystem = \"splunk\"\r\n".to_owned(),
-            _ => "\n\n".to_owned(),
-        }),
+        2 => Some(small_file(u.int_in_range(0..=3)?)),
         _ => Some(text(u).to_owned()),
-    };
+    })
+}
+
+fn declaring(u: &mut Unstructured<'_>) -> Result<()> {
+    let platform = platform_for(u.int_in_range(0..=5)?, u)?;
+    let name = string(u)?;
+    let mut sources = Vec::new();
+    let old = old_file(u.int_in_range(0..=3)?, u, &mut sources)?;
     // The editor's range is in the text without its mark.
     let base = old.as_deref().map_or("", opentide_core::strip_bom);
     let edit = match declare_dataset(old.as_deref(), &platform, &name) {
@@ -882,6 +940,472 @@ mod tests {
                 declared.names("splunk").iter().any(|n| n == "x\ny"),
                 "{after:?}"
             );
+        }
+    }
+
+    /// Bytes a seed draws from.
+    fn bytes_of(seed: u32) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..600)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[1]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_first_byte_picks_a_facet_by_its_remainder_by_six() {
+        let picked: Vec<Facet> = (0..=11).map(facet_for).collect();
+        let order = [
+            Facet::Globs,
+            Facet::Visibility,
+            Facet::Declaring,
+            Facet::Tenants,
+            Facet::Fields,
+            Facet::Installed,
+        ];
+        assert_eq!(picked[..6], order);
+        assert_eq!(picked[6..], order);
+        assert_eq!(facet_for(255), Facet::Tenants);
+    }
+
+    #[test]
+    fn a_toml_string_is_empty_blank_padded_a_name_or_anything() {
+        let (mut empty, mut blank, mut padded, mut glob, mut underscore, mut escapes) =
+            (false, false, false, false, false, false);
+        for seed in 0..800 {
+            let bytes = bytes_of(seed);
+            let Ok(text) = string(&mut Unstructured::new(&bytes)) else {
+                continue;
+            };
+            empty |= text.is_empty();
+            blank |= text == "  ";
+            padded |= text.len() > 2
+                && text.starts_with(' ')
+                && text.ends_with(' ')
+                && !text.trim().is_empty();
+            glob |= text == "logs-*";
+            underscore |= text == "Sec*_CL";
+            escapes |= text == "tab\tnew\nline\"quote'\\";
+        }
+        assert!(
+            empty && blank && padded && glob && underscore && escapes,
+            "{empty} {blank} {padded} {glob} {underscore} {escapes}"
+        );
+    }
+
+    #[test]
+    fn a_drawn_fields_file_is_json_with_rows_of_the_catalogs_shape() {
+        let (mut rows, mut text_only, mut wrong_type) = (0, 0, 0);
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let Ok(drawn) = fields_text(&mut Unstructured::new(&bytes)) else {
+                continue;
+            };
+            let Ok(Json::Object(file)) = Json::parse(&drawn) else {
+                text_only += 1;
+                continue;
+            };
+            let Some(Json::Array(list)) = file.member("fields") else {
+                continue;
+            };
+            for row in list {
+                let Json::Object(row) = row else { continue };
+                assert!(row.member("schema").is_some() && row.member("path").is_some());
+                rows += 1;
+                wrong_type += usize::from(matches!(row.member("title"), Some(Json::Int(_))));
+            }
+        }
+        assert!(rows > 100, "{rows} rows");
+        assert!(text_only > 0, "the input's own text was never used");
+        assert!(wrong_type > 0, "no row held the wrong type for a key");
+    }
+
+    #[test]
+    fn the_reference_glob_matches_by_characters_and_a_star_is_any_run() {
+        for (pattern, text, expected) in [
+            ("", "", true),
+            ("", "a", false),
+            ("a", "", false),
+            ("a", "a", true),
+            ("a", "b", false),
+            ("a", "aa", false),
+            ("*", "", true),
+            ("*", "abc", true),
+            ("a*", "a", true),
+            ("a*", "abc", true),
+            ("a*", "ba", false),
+            ("*c", "abc", true),
+            ("*c", "abd", false),
+            ("a*c", "abc", true),
+            ("a*c", "ac", true),
+            ("a*c", "acb", false),
+            ("a*b*c", "axxbyyc", true),
+            ("a*b*c", "axxcyyb", false),
+            ("**", "x", true),
+            ("é*", "éa😀", true),
+            ("?", "a", false),
+            ("?", "?", true),
+        ] {
+            assert_eq!(
+                reference_glob(pattern, text),
+                expected,
+                "{pattern:?} on {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_globs_visibility_declaring_and_tenants_facets_read_their_draws() {
+        for first in [0_u8, 1, 2, 3] {
+            for seed in 0..4 {
+                let mut bytes = vec![first];
+                bytes.extend(bytes_of(seed));
+                let mut u = Unstructured::new(&bytes);
+                assert!(catalogs(&mut u).is_ok());
+                assert!(u.len() < bytes.len() - 1, "facet {first}: nothing was read");
+            }
+        }
+    }
+
+    #[test]
+    fn the_glob_facet_holds_over_a_spread_of_inputs() {
+        for seed in 0..600 {
+            let mut bytes = vec![0_u8];
+            bytes.extend(bytes_of(seed));
+            assert!(globs(&mut Unstructured::new(&bytes[1..])).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_drawn_glob_is_letters_wide_characters_and_stars_only_when_asked() {
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..400 {
+            let bytes = bytes_of(seed);
+            let plain = glob_piece(&mut Unstructured::new(&bytes), false).expect("a glob");
+            assert!(!plain.contains('*'), "{plain:?}");
+            assert!(plain.chars().count() <= 12);
+            let starred = glob_piece(&mut Unstructured::new(&bytes), true).expect("a glob");
+            for part in ["a", "b", "é", "😀"] {
+                if plain.contains(part) {
+                    seen.insert(part);
+                }
+            }
+            if starred.contains('*') {
+                seen.insert("*");
+            }
+        }
+        assert_eq!(seen.len(), 5, "{seen:?}");
+    }
+
+    #[test]
+    fn a_drawn_source_names_each_system_and_keeps_its_column_keys_apart() {
+        let mut systems = std::collections::BTreeSet::new();
+        let mut known_systems = 0;
+        let (mut odd_system, mut columned, mut named, mut described) = (false, false, false, false);
+        for seed in 0..800 {
+            let bytes = bytes_of(seed);
+            let drawn = source(&mut Unstructured::new(&bytes)).expect("a source");
+            if SYSTEMS.contains(&drawn.system.as_str()) {
+                known_systems += 1;
+                systems.insert(drawn.system.clone());
+            } else {
+                odd_system = true;
+            }
+            columned |= drawn.columns.len() >= 2;
+            named |= drawn.name.is_some();
+            described |= drawn.description.is_some();
+            let mut keys: Vec<&String> = drawn.columns.iter().map(|c| &c.0).collect();
+            keys.sort();
+            keys.dedup();
+            assert_eq!(keys.len(), drawn.columns.len(), "{drawn:?}");
+            assert!(drawn.columns.len() <= 3);
+        }
+        assert_eq!(systems.len(), SYSTEMS.len(), "{systems:?}");
+        assert!(known_systems > 600, "{known_systems} of 800 name a system");
+        assert!(odd_system && columned && named && described);
+    }
+
+    #[test]
+    fn a_visibility_file_declares_each_source_with_its_columns_after_its_values() {
+        let plain = Source {
+            system: "splunk".to_owned(),
+            name: Some("A".to_owned()),
+            description: None,
+            columns: Vec::new(),
+        };
+        let columned = Source {
+            system: "sentinel".to_owned(),
+            name: Some("B".to_owned()),
+            description: Some("d".to_owned()),
+            columns: vec![("c".to_owned(), Some("string".to_owned()), None)],
+        };
+        let text = visibility_file(&[plain.clone(), columned.clone()]);
+        let parsed: toml::Table = toml::from_str(&text).expect("TOML");
+        let sources = parsed["logsources"].as_array().expect("an array");
+        assert_eq!(sources.len(), 2);
+        assert!(sources[0].get("columns").is_none(), "{text}");
+        assert!(sources[0].get("description").is_none());
+        assert_eq!(sources[1]["columns"]["c"]["type"].as_str(), Some("string"));
+        assert_eq!(sources[1]["description"].as_str(), Some("d"));
+        assert_eq!(sources[1]["name"].as_str(), Some("B"));
+    }
+
+    #[test]
+    fn a_glob_case_is_pieces_a_slow_run_or_the_inputs_own_strings() {
+        let (mut pieces, mut slow, mut own) = (false, false, false);
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let (pattern, subject) = glob_case(&mut Unstructured::new(&bytes)).expect("a case");
+            if pattern.starts_with("a*") && subject.len() > 12 && subject.chars().all(|c| c == 'a')
+            {
+                slow = true;
+                assert!(subject.len() <= 2400);
+            } else if !pattern.is_empty()
+                && !subject.is_empty()
+                && pattern.chars().all(|c| "abé😀*".contains(c))
+                && subject.chars().all(|c| "abé😀".contains(c) || c == '*')
+            {
+                pieces = true;
+            } else {
+                own = true;
+            }
+        }
+        assert!(pieces && slow && own, "{pieces} {slow} {own}");
+    }
+
+    #[test]
+    fn a_toml_string_draw_picks_each_kind() {
+        let own = [b'x', b'y', b'z', b'w', 4, 5, 6, 7, 8, 9, 10, 11];
+        let pick = |choice| string_for(choice, &mut Unstructured::new(&own)).expect("a string");
+        assert_eq!(pick(0), "");
+        assert_eq!(pick(1), "  ");
+        let padded = pick(2);
+        assert!(
+            padded.starts_with(' ') && padded.ends_with(' ') && padded.len() > 2,
+            "{padded:?}"
+        );
+        assert_eq!(pick(3), "logs-*");
+        assert_eq!(pick(4), "Sec*_CL");
+        assert_eq!(pick(5), "tab\tnew\nline\"quote'\\");
+        for choice in [6, 7, 99] {
+            let own_text = pick(choice);
+            assert!(!own_text.is_empty() && own_text != padded, "{own_text:?}");
+        }
+    }
+
+    #[test]
+    fn the_columns_a_read_must_hold_are_those_with_a_key_left_after_trimming() {
+        let source = Source {
+            system: "sentinel".to_owned(),
+            name: Some(" T ".to_owned()),
+            description: Some("  ".to_owned()),
+            columns: vec![
+                ("b".to_owned(), Some(" string ".to_owned()), None),
+                ("   ".to_owned(), None, None),
+                ("a".to_owned(), None, Some("d".to_owned())),
+            ],
+        };
+        let got = expected(std::slice::from_ref(&source), "sentinel");
+        assert_eq!(
+            got,
+            [(
+                "T".to_owned(),
+                None,
+                vec![
+                    ("a".to_owned(), None, Some("d".to_owned())),
+                    ("b".to_owned(), Some("string".to_owned()), None),
+                ]
+            )]
+        );
+        assert!(expected(std::slice::from_ref(&source), "splunk").is_empty());
+        let nameless = Source {
+            name: Some("  ".to_owned()),
+            ..source
+        };
+        assert!(expected(&[nameless], "sentinel").is_empty());
+    }
+
+    #[test]
+    fn what_the_readers_say_of_declared_datasets_is_counted_and_checked() {
+        let file = "[[logsources]]\nname = \"A\"\nsystem = \"splunk\"\n\n[[logsources]]\nname = \"B\"\nsystem = \"splunk\"\n\n[[logsources]]\nname = \"C\"\nsystem = \"sentinel\"\n";
+        let declared = DeclaredDatasets::from_visibility(file).expect("a file");
+        assert_eq!(declared_holds(&declared, SYSTEMS), 3);
+        assert_eq!(declared_holds(&declared, &["splunk"]), 2);
+        assert_eq!(declared_holds(&DeclaredDatasets::default(), SYSTEMS), 0);
+        // A platform that no source names is not declared, and is no check.
+        assert_eq!(declared_holds(&declared, &["nonsense"]), 0);
+    }
+
+    #[test]
+    fn a_file_to_edit_is_none_drawn_small_or_the_inputs_own() {
+        let mut sources = Vec::new();
+        let mut u = Unstructured::new(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+        assert_eq!(old_file(0, &mut u, &mut sources).expect("a file"), None);
+        assert!(sources.is_empty());
+        let drawn = old_file(1, &mut u, &mut sources)
+            .expect("a file")
+            .expect("Some");
+        assert!(
+            drawn.starts_with("logsources = []")
+                || drawn.contains("[[logsources]]")
+                || drawn.contains("logsources")
+        );
+        assert_eq!(drawn, visibility_file(&sources));
+        assert_eq!(
+            old_file(2, &mut Unstructured::new(&[0, 0, 0]), &mut Vec::new()).expect("a file"),
+            Some(small_file(0))
+        );
+        let own =
+            old_file(3, &mut Unstructured::new(b"own text"), &mut Vec::new()).expect("a file");
+        assert_eq!(own.as_deref(), Some("own text"));
+        assert_eq!(small_file(0), "# only a comment");
+        assert!(small_file(1).starts_with("[[logsources]]\nname"));
+        assert!(small_file(2).starts_with('\u{feff}') && small_file(2).contains("\r\n"));
+        assert_eq!(small_file(3), "\n\n");
+        assert_eq!(small_file(9), "\n\n");
+    }
+
+    #[test]
+    fn a_platform_to_declare_for_is_a_string_or_one_of_the_systems() {
+        let own = [b'q', b'r', b's', 4, 5, 6, 7, 8, 9, 10];
+        let text = platform_for(0, &mut Unstructured::new(&own)).expect("a platform");
+        assert!(
+            !SYSTEMS.contains(&text.as_str()) || text.is_empty(),
+            "{text:?}"
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        for byte in 0..=255_u8 {
+            let system = platform_for(1, &mut Unstructured::new(&[byte])).expect("a platform");
+            assert!(SYSTEMS.contains(&system.as_str()), "{system}");
+            seen.insert(system);
+        }
+        assert_eq!(seen.len(), SYSTEMS.len());
+    }
+
+    #[test]
+    fn dropping_the_installed_guard_puts_the_bundled_catalogs_back() {
+        // One test process each under nextest; the guard owns the process's
+        // catalog for this test.
+        let _guard = crate::global::hold("catalogs");
+        // A drawn `fields.json` the catalog accepts.
+        let installed = (0..400).any(|seed| {
+            let bytes = bytes_of(seed);
+            let text = fields_text(&mut Unstructured::new(&bytes)).expect("a file");
+            install_catalog(&Catalog {
+                fields: Some(text),
+                visibility: None,
+            })
+            .is_ok()
+                && catalog_is_workspace()
+        });
+        assert!(installed, "no drawn fields file installs");
+        drop(Installed::take());
+        assert!(!catalog_is_workspace());
+    }
+
+    #[test]
+    fn a_drawn_fields_file_mostly_has_rows_and_a_version_and_a_row_misses_or_mistypes_a_key() {
+        let (mut files, mut as_text, mut versioned, mut rows) = (0, 0, 0, 0);
+        let (mut no_title, mut int_title, mut text_title, mut negative_min) = (0, 0, 0, 0);
+        for seed in 0..1200 {
+            let bytes = bytes_of(seed);
+            let drawn = fields_text(&mut Unstructured::new(&bytes)).expect("a file");
+            files += 1;
+            let Ok(Json::Object(file)) = Json::parse(&drawn) else {
+                as_text += 1;
+                continue;
+            };
+            versioned += usize::from(file.member("opentide").is_some());
+            let Some(Json::Array(list)) = file.member("fields") else {
+                continue;
+            };
+            for row in list {
+                let Json::Object(row) = row else { continue };
+                rows += 1;
+                match row.member("title") {
+                    None => no_title += 1,
+                    Some(Json::Int(_)) => int_title += 1,
+                    Some(_) => text_title += 1,
+                }
+                negative_min += usize::from(matches!(row.member("min_items"), Some(Json::Int(-1))));
+            }
+        }
+        assert!(
+            as_text > 100 && as_text < files / 2,
+            "{as_text} of {files} are text"
+        );
+        let objects = files - as_text;
+        assert!(
+            versioned > objects / 2 && versioned < objects,
+            "{versioned} of {objects}"
+        );
+        assert!(rows > 300, "{rows}");
+        assert!(
+            no_title > 0 && int_title > 0 && text_title > no_title,
+            "{no_title} {int_title} {text_title}"
+        );
+        assert!(negative_min > 0, "no row had a wrong min_items");
+    }
+
+    #[test]
+    fn a_drawn_visibility_file_is_mostly_a_declaration_of_sources() {
+        let (mut declared, mut own, mut empty) = (0, 0, 0);
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let drawn = visibility_text(&mut Unstructured::new(&bytes)).expect("a file");
+            if drawn.starts_with("logsources = []") || drawn.contains("[[logsources]]") {
+                declared += 1;
+            } else if drawn.is_empty() {
+                empty += 1;
+            } else {
+                own += 1;
+            }
+        }
+        assert!(declared > 200, "{declared} declare sources");
+        assert!(own > 50 && own < declared, "{own} are the input's own text");
+        let _ = empty;
+    }
+
+    #[test]
+    fn the_fixed_texts_a_catalog_bears_on_are_analysed_and_a_catalog_changes_the_answer() {
+        let _guard = crate::global::hold("catalogs");
+        let _held = Installed::take();
+        let bundled = fixed_answer();
+        assert_eq!(bundled, fixed_answer(), "the same texts, the same answer");
+        // A workspace that declares a table the KQL text does not use.
+        let file = visibility_file(&[Source {
+            system: "sentinel".to_owned(),
+            name: Some("Declared_CL".to_owned()),
+            description: None,
+            columns: Vec::new(),
+        }]);
+        install_catalog(&Catalog {
+            fields: None,
+            visibility: Some(file),
+        })
+        .expect("a catalog installs");
+        let declared = fixed_answer();
+        assert!(!declared.is_empty(), "an undeclared table is not reported");
+        assert_ne!(declared, bundled);
+    }
+
+    #[test]
+    fn the_fields_and_installed_facets_read_their_draws_and_leave_the_bundled_catalogs() {
+        let _guard = crate::global::hold("catalogs");
+        for seed in 0..6 {
+            let bytes = bytes_of(seed);
+            let mut u = Unstructured::new(&bytes);
+            assert!(fields(&mut u).is_ok());
+            assert!(u.len() < bytes.len(), "fields read nothing");
+            assert!(!catalog_is_workspace());
+            let mut u = Unstructured::new(&bytes);
+            assert!(installed(&mut u).is_ok());
+            assert!(u.len() < bytes.len() - 1, "installed read nothing");
+            assert!(!catalog_is_workspace());
         }
     }
 }

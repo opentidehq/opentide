@@ -106,25 +106,32 @@ const ALIAS_ONE_IN: u8 = 4;
 /// is valid or has one field wrong.
 pub fn semantic_generated(u: &mut Unstructured<'_>) {
     let mut draw = Draw::new(u);
+    let (rule, config) = semantic_input(&mut draw);
+    if let Some((validation, dry_run)) = super::semantic_run_in(rule.text.as_bytes(), Some(&config))
+    {
+        super::semantic_check(rule.text.as_bytes(), &validation, dry_run.as_ref(), false);
+    }
+}
+
+/// The rule and the configuration folder [`semantic_generated`] draws: a rule of either revision,
+/// sometimes with a multi-byte character put in it and sometimes with an alias chain after it.
+fn semantic_input(draw: &mut Draw<'_, '_>) -> (Object, Config) {
     let kind = if draw.flip() {
         ObjectKind::RuleV1_1
     } else {
         ObjectKind::RuleV1_0
     };
-    let mut rule = objects::of_kind(&mut draw, kind);
-    let config = config::configuration(&mut draw);
+    let mut rule = objects::of_kind(draw, kind);
+    let config = config::configuration(draw);
     // After every other choice, so that an input saved before this one reads as it did (#1926).
-    if draw.chance(1, MULTIBYTE_ONE_IN) && fault::multibyte(&mut draw, &mut rule.value).is_some() {
-        rule.text = render::yaml(&mut draw, &rule.value);
+    if draw.chance(1, MULTIBYTE_ONE_IN) && fault::multibyte(draw, &mut rule.value).is_some() {
+        rule.text = render::yaml(draw, &rule.value);
     }
     // After the multi-byte step, for the same reason (#1927).
     if draw.chance(1, ALIAS_ONE_IN) {
-        rule.text.push_str(&alias::chain(&mut draw));
+        rule.text.push_str(&alias::chain(draw));
     }
-    if let Some((validation, dry_run)) = super::semantic_run_in(rule.text.as_bytes(), Some(&config))
-    {
-        super::semantic_check(rule.text.as_bytes(), &validation, dry_run.as_ref(), false);
-    }
+    (rule, config)
 }
 
 // --- revisions ----------------------------------------------------------------
@@ -986,5 +993,99 @@ mod tests {
         assert!(!folder.files.is_empty());
         assert_eq!(folder.files.len(), config.files.len());
         assert!(folder.folders.contains(&"platforms".to_owned()));
+    }
+
+    /// What [`semantic_input`] is: the choices, one after another, each made only when it is
+    /// reached.
+    fn semantic_input_by_hand(draw: &mut Draw<'_, '_>) -> String {
+        let kind = if draw.flip() {
+            ObjectKind::RuleV1_1
+        } else {
+            ObjectKind::RuleV1_0
+        };
+        let mut rule = objects::of_kind(draw, kind);
+        let _config = config::configuration(draw);
+        if draw.chance(1, MULTIBYTE_ONE_IN) && fault::multibyte(draw, &mut rule.value).is_some() {
+            rule.text = render::yaml(draw, &rule.value);
+        }
+        if draw.chance(1, ALIAS_ONE_IN) {
+            rule.text.push_str(&alias::chain(draw));
+        }
+        rule.text
+    }
+
+    #[test]
+    fn the_semantic_input_makes_each_choice_only_when_it_is_reached() {
+        let (mut multibyte, mut aliased) = (0, 0);
+        for seed in 0..300u64 {
+            let data = bytes(seed + 900, 900);
+            let mut u = Unstructured::new(&data);
+            let (rule, _) = semantic_input(&mut Draw::new(&mut u));
+            let mut by_hand = Unstructured::new(&data);
+            let expected = semantic_input_by_hand(&mut Draw::new(&mut by_hand));
+            assert_eq!(rule.text, expected, "seed {seed}");
+            assert_eq!(
+                u.len(),
+                by_hand.len(),
+                "seed {seed}: the same bytes are read"
+            );
+            multibyte += usize::from(!rule.text.is_ascii());
+            aliased += usize::from(rule.text.contains("&a0"));
+        }
+        assert!(
+            multibyte > 0 && aliased > 0,
+            "{multibyte} multi-byte, {aliased} aliased"
+        );
+    }
+
+    #[test]
+    fn a_files_json_is_laid_over_the_bundled_file_of_the_same_name() {
+        let bundled = Folder::bundled();
+        let (name, _) = bundled.files.first().expect("the bundled folder has files");
+        let tree = config_toml::parse("an_own_key = 1\n").expect("TOML");
+        let Json::Object(alone) = json_of(&tree) else {
+            panic!("a file is an object");
+        };
+        let Json::Object(layered) = layered_json(name, &tree) else {
+            panic!("a layered file is an object");
+        };
+        assert!(
+            layered.contains_key("an_own_key"),
+            "the file's own key is kept"
+        );
+        assert!(
+            layered.len() > alone.len(),
+            "the bundled keys of {name} are in: {} against {}",
+            layered.len(),
+            alone.len()
+        );
+        // A file the bundle has no copy of is only itself.
+        let Json::Object(unknown) = layered_json("no_such_file.toml", &tree) else {
+            panic!("an object");
+        };
+        assert_eq!(unknown.len(), alone.len());
+    }
+
+    #[test]
+    fn a_folder_checks_each_finding_against_the_file_it_names() {
+        // One finding (the unknown key), none, and two (an unknown key of a second file whose
+        // parent table is in that file and not in the first).
+        for (given, want) in [
+            (files(&[("deployment.toml", "no_such_key = 1\n")]), 1),
+            (files(&[("deployment.toml", "[deployment]\n")]), 0),
+            (
+                files(&[
+                    ("deployment.toml", "x = 1\n"),
+                    (
+                        "platforms/splunk.toml",
+                        "[platform]\nenabled = true\nbogus = 1\n",
+                    ),
+                ]),
+                2,
+            ),
+        ] {
+            let parsed = check_files(&given);
+            assert_eq!(check_folder(&given, &parsed), Some(want), "{given:?}");
+        }
     }
 }

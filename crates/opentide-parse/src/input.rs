@@ -289,6 +289,17 @@ pub fn push_lexeme(out: &mut Vec<Lexeme>, kind: SyntaxKind, start: usize, end: u
     out.push(Lexeme { kind, range: range(start, end) });
 }
 
+/// The span of `l`, as `lexeme_span` reads it: rowan's `TextRange` read back
+/// as offsets. Trusted, with `push_lexeme` (docs/internal/proofs.md): the one
+/// read of a lexeme's span every proved lexer can share.
+#[verifier::external_body]
+pub fn lexeme_bounds(l: &Lexeme) -> (r: (usize, usize))
+    ensures
+        (r.0 as int, r.1 as int) == lexeme_span(*l),
+{
+    (usize::from(l.range.start()), usize::from(l.range.end()))
+}
+
 /// The lexemes' spans tile `b` up to `pos`: in order, each non-empty, the
 /// first from 0, each from where the last ended, each ending on a char
 /// boundary, and the last at `pos`.

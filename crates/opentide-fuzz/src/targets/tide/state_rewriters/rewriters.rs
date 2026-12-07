@@ -423,6 +423,31 @@ fn nested(text: &str) -> bool {
 /// query did, and writing it again changes nothing. Returns whether it took the query: not
 /// one over [`MAX_TEXT`], with no code in it, or with a digit that is not ASCII.
 fn limited(query: &str, limit: usize, kind: Kind) -> bool {
+    limited_ran(query, limit, kind).is_some()
+}
+
+/// Which of the checks of [`limited`] ran on a query it took.
+#[derive(Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one flag for each check, which a test reads by name"
+)]
+struct Ran {
+    /// The engine's text, or a dialect's with no engine here, is one the
+    /// checks may hold the rewriter to.
+    well_formed: bool,
+    /// The rewritten query was read again by the engine.
+    reparsed: bool,
+    /// A control command was held to be left as written.
+    control_kept: bool,
+    /// The rewrite was held to the query and one limit stage.
+    expected: bool,
+    /// Writing it again was held to change nothing.
+    idempotent: bool,
+}
+
+/// [`limited`], saying which checks ran: `None` for a query it did not take.
+fn limited_ran(query: &str, limit: usize, kind: Kind) -> Option<Ran> {
     let rewrite = kind.rewrite();
     let language = kind.language();
     // A text with no code (blank, or only comments) is no query. The digits
@@ -431,7 +456,7 @@ fn limited(query: &str, limit: usize, kind: Kind) -> bool {
         || mask_query(query, true).trim().is_empty()
         || query.chars().any(|c| c.is_numeric() && !c.is_ascii_digit())
     {
-        return false;
+        return None;
     }
     let once = rewrite(query, limit);
     // What the engine reads: its own text, or for a dialect with no engine
@@ -450,10 +475,18 @@ fn limited(query: &str, limit: usize, kind: Kind) -> bool {
                 && nested(query)
         }
     };
+    let mut ran = Ran {
+        well_formed,
+        reparsed: false,
+        control_kept: false,
+        expected: false,
+        idempotent: false,
+    };
     if let Some(language) = language
         && well_formed
     {
         oracles::reparses(language, &once);
+        ran.reparsed = true;
     }
     // The limit appears once: the query and one stage, or the query alone
     // when it has the dialect's own. A control command is left as written
@@ -467,6 +500,7 @@ fn limited(query: &str, limit: usize, kind: Kind) -> bool {
             query.trim_end().trim_end_matches(';').trim_end(),
             "a control command was changed: {query:?}"
         );
+        ran.control_kept = true;
     }
     let block_comment = kind == Kind::Kql && query.contains("/*");
     // `'` and a backtick are no string delimiters in CQL: a query with one
@@ -479,13 +513,15 @@ fn limited(query: &str, limit: usize, kind: Kind) -> bool {
             once, expected,
             "{kind:?}: the rewrite of {query:?} is not the query and one limit stage"
         );
+        ran.expected = true;
     }
     // Writing it again changes nothing. A text that is no query (an unclosed
     // string swallows what follows it) has no stages to read.
     if well_formed {
         oracles::idempotent(|text: &String| rewrite(text, limit), &once);
+        ran.idempotent = true;
     }
-    true
+    Some(ran)
 }
 
 /// `spl_search`: a query that does not start with a command gets `search `;
@@ -1174,6 +1210,227 @@ mod tests {
             let data = [&[0, byte][..], &bytes].concat();
             let (_, limit) = rewriters_mode(&mut Unstructured::new(&data)).expect("read");
             assert_eq!(limit, LIMITS[usize::from(byte) % 5], "limit byte {byte}");
+        }
+    }
+
+    #[test]
+    fn the_target_reads_its_mode_from_the_input() {
+        let data = [&[8u8, 0][..], &[b'x'; 200][..]].concat();
+        let mut u = Unstructured::new(&data);
+        rewriters(&mut u).expect("a long input is read");
+        assert!(u.len() < data.len() - 2, "the mode's check read its input");
+    }
+
+    #[test]
+    fn each_dialect_names_its_engine() {
+        assert_eq!(Kind::Kql.language(), Some(LanguageId::Kql));
+        assert_eq!(Kind::Cql.language(), Some(LanguageId::Cql));
+        assert_eq!(Kind::Esql.language(), Some(LanguageId::Esql));
+        assert_eq!(Kind::PowerQuery.language(), None);
+    }
+
+    /// A `;` before a comment that ends the query is cut with the last one:
+    /// the comment is no code to stop at (#2983).
+    #[test]
+    fn a_kql_semicolon_before_a_trailing_comment_is_cut() {
+        assert_eq!(Kind::Kql.trimmed("T; // c"), "T // c");
+        assert_eq!(Kind::Kql.trimmed("T;"), "T");
+        assert_eq!(Kind::Kql.trimmed("T ; ;"), "T ");
+        assert_eq!(Kind::Esql.trimmed(" T; "), "T;");
+    }
+
+    /// A block comment ends at its `*/`, and the steps go on after it: a
+    /// pipe inside it is none, one after it is.
+    #[test]
+    fn a_cql_block_comment_is_skipped_to_its_end() {
+        assert_eq!(cql_steps("a /* b | c */ | d"), ["a  ", " d"]);
+        assert_eq!(cql_steps("a /* | */ b | c"), ["a  b ", " c"]);
+    }
+
+    /// A block comment starts after its own `/*`: a `*/` just before it ends
+    /// nothing, and a comment far into the text is read from its start.
+    #[test]
+    fn a_cql_block_comment_is_read_from_its_start() {
+        assert_eq!(cql_steps("a*/* | */ b"), ["a* b"]);
+        assert_eq!(cql_steps("abcdef/* */| y"), ["abcdef", " y"]);
+        assert_eq!(cql_steps("abcdef/* | */ y"), ["abcdef y"]);
+    }
+
+    #[test]
+    fn a_cql_word_is_made_of_letters_marks_and_non_ascii_text() {
+        for word in [
+            'a', 'Z', '7', '_', '#', '%', '&', '.', '@', '^', '~', '\\', '*', '+', '-', '/', ':',
+        ] {
+            assert!(is_word_char(word), "{word:?}");
+        }
+        // Non-ASCII, and no letter: a symbol is a word character.
+        assert!(is_word_char('\u{2192}'));
+        assert!(is_word_char('\u{e9}'));
+        for other in [
+            ' ', '(', ')', '|', '"', ',', '=', '\t', '\n', '\u{a0}', '\u{90}', '\u{2028}',
+        ] {
+            assert!(!is_word_char(other), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_regex_literal_skips_an_escape_and_an_escaped_bracket_in_a_class() {
+        let chars = |text: &str| text.chars().collect::<Vec<char>>();
+        // An escaped `/` is no end; the escape is two characters.
+        assert_eq!(regex_end(&chars("/abcd\\/e/"), 0), Some(9));
+        // An escaped `]` does not end a class, which holds a `/`.
+        assert_eq!(regex_end(&chars("/[\\]/]/"), 0), Some(7));
+        assert_eq!(regex_end(&chars("/[ab]/i"), 0), Some(7));
+        assert_eq!(regex_end(&chars("/[ab"), 0), None);
+    }
+
+    #[test]
+    fn a_cql_head_or_tail_step_is_the_limit_stage() {
+        assert!(cql_limited("a | head(limit=5)"));
+        assert!(cql_limited("a | TAIL(5)"));
+        assert!(cql_limited("head(3)"));
+        // The name and the bracket are both needed.
+        assert!(!cql_limited("a | head x"));
+        assert!(!cql_limited("a | abcd(x)"));
+        assert!(!cql_limited("a | headx(1)"));
+        assert!(!cql_limited("a | tail"));
+        assert!(!cql_limited("a | b"));
+    }
+
+    #[test]
+    fn a_trailing_cql_pipe_is_a_last_step_with_nothing_in_it() {
+        assert!(cql_trailing_pipe("a |"));
+        assert!(cql_trailing_pipe("a | b |  "));
+        assert!(!cql_trailing_pipe("a | b"));
+        // One step only: a blank text has no pipe.
+        assert!(!cql_trailing_pipe(""));
+        assert!(!cql_trailing_pipe("  "));
+    }
+
+    #[test]
+    fn a_stage_is_a_word_and_then_a_call_or_a_number() {
+        // A call: the word and then `(`, white space allowed between.
+        assert!(is_stage(" head(3)", &["head"], true));
+        assert!(is_stage("HEAD (3)", &["head"], true));
+        assert!(!is_stage("head 3", &["head"], true));
+        assert!(!is_stage("heads(3)", &["head"], true));
+        assert!(!is_stage("he", &["head"], true));
+        // A number: white space, then digits.
+        assert!(is_stage(" take 5", &["take", "limit"], false));
+        assert!(is_stage("LIMIT  7", &["take", "limit"], false));
+        assert!(!is_stage("take5", &["take"], false));
+        assert!(!is_stage("take", &["take"], false));
+        assert!(!is_stage("take x", &["take"], false));
+        assert!(!is_stage("limit 5", &["take"], false));
+        // A word with nothing after it: the stage is the word alone.
+        assert!(!is_stage("take", &["take"], true));
+        assert!(!is_stage("", &["take"], false));
+    }
+
+    #[test]
+    fn a_stage_is_read_after_a_pipe_only() {
+        assert!(any_stage("a | take 5", &["take"], false));
+        assert!(any_stage("a | b | take 5 | c", &["take"], false));
+        assert!(!any_stage("take 5", &["take"], false));
+        assert!(!any_stage("a | b", &["take"], false));
+        assert!(any_stage("a | head(1)", &["head"], true));
+    }
+
+    #[test]
+    fn a_query_ends_in_a_stage_when_the_last_one_is_the_stage_alone() {
+        assert!(ends_in_stage("a | take 5", &["take", "limit"]));
+        assert!(ends_in_stage("a | b | limit 5  ", &["take", "limit"]));
+        assert!(!ends_in_stage("a | take 5 | b", &["take", "limit"]));
+        assert!(!ends_in_stage("a | take 5 x", &["take", "limit"]));
+        assert!(!ends_in_stage("take 5", &["take", "limit"]));
+        assert!(!ends_in_stage("a | b", &["take", "limit"]));
+        // The pipe is needed, though the text reads as a stage.
+        assert!(!ends_in_stage("take 5", &["take"]));
+    }
+
+    #[test]
+    fn brackets_nest_when_each_closes_the_one_before() {
+        assert!(nested(""));
+        assert!(nested("a(b[c]{d})e"));
+        assert!(!nested("(]"));
+        assert!(!nested("([)]"));
+        assert!(!nested(")"));
+        assert!(!nested("(("));
+        assert!(!nested("(a"));
+    }
+
+    /// Which checks `limited` holds a rewrite to, for a query of each kind: a
+    /// well-formed one is held to every one, a text the engine would read
+    /// otherwise (an odd quote, an unclosed comment) to none.
+    #[test]
+    fn limited_says_which_checks_each_query_is_held_to() {
+        let all = Ran {
+            well_formed: true,
+            reparsed: true,
+            control_kept: false,
+            expected: true,
+            idempotent: true,
+        };
+        let none = Ran {
+            well_formed: false,
+            reparsed: false,
+            control_kept: false,
+            expected: false,
+            idempotent: false,
+        };
+        let ran = |query: &str, kind: Kind| limited_ran(query, 10, kind).expect("it was taken");
+        assert_eq!(ran("T | where a == 1", Kind::Kql), all);
+        assert_eq!(ran("FROM t", Kind::Esql), all);
+        assert_eq!(ran("a | b |", Kind::Cql), all);
+        // An odd number of a quote, though the engine reads the text.
+        assert_eq!(ran("T | where a == \"it's\"", Kind::Kql), none);
+        assert_eq!(ran("T | where a == 'x", Kind::Kql), none);
+        assert_eq!(ran("T | where a == 'x' and b == 'y", Kind::Kql), none);
+        assert_eq!(ran("T | where a == \"x", Kind::Kql), none);
+        // A `/*` with no `*/`: the text does not balance.
+        assert_eq!(ran("T | where a == \"/*\"", Kind::Kql), none);
+        // A balanced one, in a string: KQL has no block comment, so the
+        // rewrite is not held to the query and one stage.
+        assert_eq!(
+            ran("T | where a == \"/**/\"", Kind::Kql),
+            Ran {
+                expected: false,
+                ..all
+            }
+        );
+        assert_eq!(ran("FROM t | where a == \"/**/\"", Kind::Esql), all);
+        // A control command is kept as written, in KQL alone.
+        let control = Ran {
+            expected: false,
+            ..all
+        };
+        assert_eq!(
+            ran(".show tables", Kind::Kql),
+            Ran {
+                control_kept: true,
+                ..control
+            }
+        );
+        assert_eq!(ran(".show tables", Kind::Cql), control);
+        assert_eq!(ran(".show tables", Kind::Esql), control);
+        // PowerQuery has no engine here: its text must be plain, with no quote,
+        // `/`, `#`, non-ASCII or unclosed bracket.
+        let plain = Ran {
+            reparsed: false,
+            ..all
+        };
+        assert_eq!(ran("a | b", Kind::PowerQuery), plain);
+        assert_eq!(ran("a | (b)", Kind::PowerQuery), plain);
+        for text in [
+            "a | b\"",
+            "a | b '",
+            "a | b `",
+            "a | b /",
+            "a # b",
+            "a | caf\u{e9}",
+            "a (b",
+        ] {
+            assert_eq!(ran(text, Kind::PowerQuery), none, "{text:?}");
         }
     }
 }
