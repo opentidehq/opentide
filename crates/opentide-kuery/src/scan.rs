@@ -2,26 +2,32 @@
 //! each reads a bounded number of bytes per byte of the text, so a hostile
 //! query cannot make the lexer quadratic.
 //!
-//! The lexer's callbacks hand a kernel the text and the offset after what logos
-//! matched, and bump by what it returns (trusted, docs/internal/proofs.md).
-//! Both scans work on bytes. Every byte a scan stops at is ASCII, or the lead
-//! byte of a no-break space, so a stop is a char boundary, and a multi-byte
-//! character's other bytes are no delimiter, so a byte at a time reads what a
-//! character at a time did.
+//! The lexer's callbacks hand a kernel the text and where logos matched, and
+//! bump by what it returns (trusted, docs/internal/proofs.md). Both scans work
+//! on bytes. Every byte a scan stops at is ASCII, or the lead byte of a
+//! no-break space, so a stop is a char boundary, and a multi-byte character's
+//! other bytes are no delimiter, so a byte at a time reads what a character at
+//! a time did.
 //!
 //! - [`word_end`] takes the units of a word after the first: a character that
 //!   is not white space, a delimiter or a backslash, or one of Kibana's escapes.
 //!   It reads at most two bytes for each byte it takes, and six more where it
 //!   stops.
-//! - [`quote_end`] takes the rest of a quoted string, through a memo: a scan
-//!   that finds no closing quote reads to where it stopped once, and a later
-//!   scan from a quote it passed fails without reading.
+//! - [`quote_scan`] takes a quoted string: the toolkit's quote scanner
+//!   ([`opentide_parse::quote_end`]) under Kibana's [`RULE`], through its memo:
+//!   a scan that finds no closing quote reads to where it stopped once, and a
+//!   later scan from a quote it passed fails without reading (#2910).
 //!
-//! Each scanner's reads over a whole lex are bounded by [`lemma_total`]: at most
-//! `7 * len` bytes in all.
+//! Each scan is paid by the token it cuts (`opentide_spec::paid`), so over a
+//! whole lex the scans read at most `7 * len` bytes (`lex_reads_linear`).
 
+use opentide_parse::{ByteSet, Escape, QuoteRule, Skip, quote_end};
+#[cfg(verus_keep_ghost)]
+use opentide_parse::{closed, opt, quoted_ref, scan_end};
 #[cfg(verus_keep_ghost)]
 use opentide_spec::lemma_ascii_char;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{Work, chain_paid, lemma_chain_bound, no_work, paid};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -129,7 +135,7 @@ fn unit_at(b: &[u8], i: usize) -> (r: (usize, Ghost<int>))
         i < b@.len(),
     ensures
         r.0 as int == unit(b@, i as int),
-        r.1@ <= 6,
+        0 <= r.1@ <= 6,
         r.0 > 0 ==> r.1@ <= 2 * r.0,
         i + r.0 <= b@.len(),
 {
@@ -183,7 +189,7 @@ pub fn word_end(text: &str, m: usize) -> (r: (usize, Ghost<int>))
     ensures
         m <= r.0 <= text.spec_bytes().len(),
         r.0 as int == wend(text.spec_bytes(), m as int),
-        r.1@ <= 2 * (r.0 - m) + 6,
+        0 <= r.1@ <= 2 * (r.0 - m) + 6,
         is_char_boundary(text.spec_bytes(), r.0 as int),
 {
     let b = text.as_bytes();
@@ -201,7 +207,7 @@ pub fn word_end(text: &str, m: usize) -> (r: (usize, Ghost<int>))
             b@ == text.spec_bytes(),
             vstd::utf8::valid_utf8(b@),
             wend(b@, i as int) == wend(b@, m as int),
-            reads <= 2 * (i - m),
+            0 <= reads <= 2 * (i - m),
         decreases len - i,
     {
         let (n, Ghost(cost)) = unit_at(b, i);
@@ -226,339 +232,163 @@ pub fn word_end(text: &str, m: usize) -> (r: (usize, Ghost<int>))
     (i, Ghost(reads))
 }
 
-/// The scan of a quoted string's body from `i`: `(true, the closing quote's
-/// index)`; unclosed, `(false, where it stopped)`. A backslash takes the next
-/// character, and stops the scan at a line feed or the end after it.
-pub open spec fn lq(b: Seq<u8>, i: int) -> (bool, int)
-    decreases if 0 <= i < b.len() { b.len() - i + 1 } else { 0 },
+/// Kibana KQL's quoted string (`grammar.peggy`'s `QuotedString`): `"`, a
+/// backslash taking any byte but a line feed (`"x\<LF>` never closes), and
+/// no byte that stops it.
+pub const RULE: QuoteRule = QuoteRule {
+    delim: 0x22,
+    escape: Escape::Backslash,
+    stops: ByteSet(0),
+    // A line feed: bit 0x0A.
+    unescaped: ByteSet(0x400),
+};
+
+/// [`RULE`] is one the kernel scans by: its delimiter is ASCII, no `\`, and
+/// nothing stops it; a backslash cannot take a line feed and takes any other
+/// byte.
+pub proof fn lemma_rule()
+    ensures
+        RULE.wf(),
+        RULE.stops@ == ISet::<u8>::empty(),
+        RULE.unescaped@ == ISet::<u8>::empty().insert(0x0Au8),
 {
-    if i < 0 || i >= b.len() {
-        (false, b.len() as int)
-    } else if b[i] == 0x22u8 {
-        (true, i)
-    } else if b[i] == 0x5Cu8 {
-        if i + 1 >= b.len() {
-            (false, b.len() as int)
-        } else if b[i + 1] == 0x0Au8 {
-            (false, i + 1)
-        } else {
-            lq(b, i + 2)
-        }
-    } else {
-        lq(b, i + 1)
+    assert forall|c: u8| !RULE.stops@.contains(c) by {
+        let i = c as u128;
+        assert((0u128 >> i) & 1u128 != 1u128) by (bit_vector);
     }
+    assert(RULE.stops@ =~= ISet::<u8>::empty());
+    assert forall|c: u8| RULE.unescaped@.contains(c) == (c == 0x0Au8) by {
+        let i = c as u128;
+        assert(i < 128 ==> (((0x400u128 >> i) & 1u128 == 1u128) <==> i == 10)) by (bit_vector);
+    }
+    assert(RULE.unescaped@ =~= ISet::<u8>::empty().insert(0x0Au8));
 }
 
-/// The scan with no memo, after an opening `"` at `m - 1`: where the string
-/// ends (after its closing quote), or where the scan stopped.
-pub open spec fn quote_ref(b: Seq<u8>, m: int) -> (bool, int) {
-    let r = lq(b, m);
-    if r.0 {
-        (true, r.1 + 1)
-    } else {
+/// The bytes a lex reads per byte of its token, at most: the word scan's two
+/// per byte and six where it stops, over a token of at least one byte.
+pub open spec fn work_k() -> int {
+    6
+}
+
+/// The memos' fronts within the source: the quote memo's, once.
+pub open spec fn work_f() -> int {
+    1
+}
+
+/// The bytes a lex's scans read per byte of the source, at most.
+pub open spec fn work_c() -> int {
+    work_k() + work_f()
+}
+
+/// What the lexer's scans remember of the text (logos's `extras`, fresh for
+/// each text): the quote memo, and the bytes the word scans read (a ghost).
+#[derive(Clone, Copy)]
+pub struct Memo {
+    /// The quote scans' memo (`opentide_parse::Skip`) under [`RULE`].
+    pub quote: Skip,
+    /// The bytes the word scans have read.
+    pub words: Ghost<int>,
+}
+
+impl Memo {
+    /// The memo is true of the text `b`.
+    pub open spec fn wf(self, b: Seq<u8>) -> bool {
+        self.quote.wf(b, RULE) && 0 <= self.words@
+    }
+
+    /// The work of the scans so far: the quote scans' and the word scans'
+    /// reads, and the quote memo's front.
+    pub open spec fn work(self) -> Work {
+        Work { reads: self.quote.work().reads + self.words@, front: self.quote.work().front }
+    }
+
+    /// The memo that says nothing: true of every text, nothing read.
+    pub fn new() -> (r: Self)
+        ensures
+            forall|b: Seq<u8>| #[trigger] r.wf(b),
+            r.quote.last() == 0,
+            r.work() == no_work(),
+    {
+        let r = Memo { quote: Skip::new(), words: Ghost(0) };
+        proof {
+            assert forall|b: Seq<u8>| #[trigger] r.wf(b) by {
+                assert(r.quote.wf(b, RULE));
+            }
+        }
         r
     }
 }
 
-/// Whether the memo `(from, stop)` covers a scan from `m`: `from` and `stop`
-/// are counts of bytes left to the end, and the scan starts within the last
-/// `from` bytes and before the stop (`stop` bytes from the end).
-pub open spec fn covered(len: int, m: int, from: usize, stop: usize) -> bool {
-    len - m <= from && len - m > stop
-}
-
-/// What the memo says of the text: every scan it covers, from after a `"`,
-/// finds no close. A quote the failed scan passed was an escaped one, after
-/// which the scan was in the state a fresh scan starts in.
-pub open spec fn memo_ok(b: Seq<u8>, from: usize, stop: usize) -> bool {
-    forall|k: int|
-        1 <= k <= b.len() && covered(b.len() as int, k, from, stop) && #[trigger] b[k - 1]
-            == 0x22u8 ==> quote_ref(b, k).0 == false
-}
-
-/// A scan that stops at `s` from `m` and passes a `"` before `s` stops there
-/// from the byte after it: the quote was skipped by an escape (a visited one
-/// would have closed the scan), which lands on the next byte.
-proof fn lemma_stop_from(b: Seq<u8>, m: int, k: int)
+/// The scan of the quoted string whose `"` is at `start`, through the
+/// lexer's memo: the kernel's [`quote_end`] under [`RULE`], so the end after
+/// the closing quote, or none, as `opentide_parse::quoted_ref` reads it
+/// without a memo, on a char boundary. Paid by the token it cuts: the string,
+/// or the `"` alone when it is unclosed.
+pub fn quote_scan(text: &str, start: usize, memo: &mut Memo) -> (r: Option<usize>)
     requires
-        0 <= m <= k,
-        1 <= k,
-        k <= b.len(),
-        b[k - 1] == 0x22u8,
-        lq(b, m).0 == false,
-        k < lq(b, m).1,
+        old(memo).wf(text.spec_bytes()),
+        start < text.spec_bytes().len(),
+        text.spec_bytes()[start as int] == 0x22u8,
+        old(memo).quote.last() <= start,
     ensures
-        lq(b, k) == lq(b, m),
-    decreases k - m,
-{
-    if m < k {
-        assert(m < b.len());
-        if b[m] == 0x5Cu8 {
-            if m + 1 == k {
-                // `b[k - 1]` is this backslash, not the quote.
-                assert(false);
-            }
-            lemma_stop_from(b, m + 2, k);
-        } else {
-            lemma_stop_from(b, m + 1, k);
-        }
-    }
-}
-
-/// A failed scan from `m`, stopped at `at`, leaves a true memo.
-proof fn lemma_memo(b: Seq<u8>, m: int, at: int)
-    requires
-        b.len() <= usize::MAX,
-        m <= at <= b.len(),
-        0 <= m <= b.len(),
-        quote_ref(b, m) == (false, at),
-    ensures
-        memo_ok(b, (b.len() - m) as usize, (b.len() - at) as usize),
-{
-    assert(lq(b, m) == (false, at));
-    assert forall|k: int|
-        1 <= k <= b.len() && covered(
-            b.len() as int,
-            k,
-            (b.len() - m) as usize,
-            (b.len() - at) as usize,
-        ) && #[trigger] b[k - 1] == 0x22u8 implies quote_ref(b, k).0 == false by {
-        lemma_stop_from(b, m, k);
-    }
-}
-
-/// What a scan answers: where the string ends (after its closing quote), how
-/// many bytes it read, and the memo after it.
-pub struct Scanned {
-    /// The index after the close, or none.
-    pub end: Option<usize>,
-    /// The bytes the scan read.
-    pub read: usize,
-    /// The memo's `from` after the scan.
-    pub from: usize,
-    /// The memo's `stop` after the scan.
-    pub stop: usize,
-}
-
-/// How a scan answers `r` the reference scan's `want`, through a memo
-/// `(from, stop)`, from `m` in a text of `len` bytes.
-pub open spec fn answers(
-    len: int,
-    m: int,
-    from: usize,
-    stop: usize,
-    r: Scanned,
-    want: (bool, int),
-) -> bool {
-    match r.end {
-        Some(e) => {
-            &&& want == (true, e as int)
-            &&& m < e <= len
-            &&& r.read == e - m
-            &&& r.from == from
-            &&& r.stop == stop
-            &&& !covered(len, m, from, stop)
-        },
-        None => {
-            &&& want.0 == false
-            &&& if covered(len, m, from, stop) {
-                r.read == 0 && r.from == from && r.stop == stop
-            } else {
-                m <= want.1 <= len && r.read == want.1 - m && r.from == len - m && r.stop == len
-                    - want.1
-            }
-        },
-    }
-}
-
-/// The scan that stopped at `at`, from `m`: nothing closed, and the memo is
-/// now where it started and where it stopped.
-fn failed(len: usize, m: usize, at: usize) -> (r: Scanned)
-    requires
-        m <= at <= len,
-    ensures
-        r.end is None,
-        r.read == at - m,
-        r.from == len - m,
-        r.stop == len - at,
-{
-    Scanned { end: None, read: at - m, from: len - m, stop: len - at }
-}
-
-/// The scan after the opening `"` that ends at `m`, through the memo.
-/// Unclosed, it reads to where it stopped once and remembers where from and
-/// to: a scan from a quote inside that range reaches the same stop, and
-/// fails too. So `"\"\"\"…` without a closing quote is read once rather than
-/// once per quote.
-pub fn quote_end(text: &str, m: usize, from: usize, stop: usize) -> (r: Scanned)
-    requires
-        1 <= m <= text.spec_bytes().len(),
-        text.spec_bytes()[m as int - 1] == 0x22u8,
-        memo_ok(text.spec_bytes(), from, stop),
-    ensures
-        memo_ok(text.spec_bytes(), r.from, r.stop),
-        answers(
-            text.spec_bytes().len() as int,
-            m as int,
-            from,
-            stop,
-            r,
-            quote_ref(text.spec_bytes(), m as int),
+        final(memo).wf(text.spec_bytes()),
+        opt(r) == closed(quoted_ref(text.spec_bytes(), RULE, start as int + 1)),
+        r matches Some(e) ==> start < e <= text.spec_bytes().len() && is_char_boundary(
+            text.spec_bytes(),
+            e as int,
         ),
-        r.end matches Some(e) ==> is_char_boundary(text.spec_bytes(), e as int),
+        final(memo).quote.last() == scan_end(start as int, r),
+        paid(work_k(), old(memo).work(), final(memo).work(), start as int, scan_end(start as int, r)),
 {
-    let b = text.as_bytes();
-    let len = b.len();
-    if len - m <= from && len - m > stop {
-        proof {
-            assert(b@[m as int - 1] == 0x22u8);
-        }
-        return Scanned { end: None, read: 0, from, stop };
-    }
-    let mut i = m;
-    while i < len
-        invariant
-            m <= i <= len,
-            len == b@.len(),
-            b@ == text.spec_bytes(),
-            1 <= m,
-            memo_ok(b@, from, stop),
-            !covered(len as int, m as int, from, stop),
-            lq(b@, i as int) == lq(b@, m as int),
-        decreases len - i,
-    {
-        let byte = b[i];
-        if byte == b'"' {
-            proof {
-                encode_utf8_valid_utf8(text@);
-                lemma_ascii_char(b@, i as int);
-                assert(lq(b@, i as int) == (true, i as int));
-            }
-            return Scanned { end: Some(i + 1), read: i + 1 - m, from, stop };
-        }
-        if byte == b'\\' {
-            if i + 1 >= len {
-                proof {
-                    assert(lq(b@, i as int) == (false, len as int));
-                    lemma_memo(b@, m as int, len as int);
-                }
-                return failed(len, m, len);
-            }
-            if b[i + 1] == b'\n' {
-                proof {
-                    assert(lq(b@, i as int) == (false, i as int + 1));
-                    lemma_memo(b@, m as int, i as int + 1);
-                }
-                return failed(len, m, i + 1);
-            }
-            i += 2;
-        } else {
-            i += 1;
-        }
-    }
     proof {
-        assert(lq(b@, i as int) == (false, len as int));
-        lemma_memo(b@, m as int, len as int);
+        lemma_rule();
     }
-    failed(len, m, len)
+    quote_end(text, start, RULE, &mut memo.quote)
 }
 
-/// The quote scanner's reads against where the lexer is. `pos` is where it
-/// is, and `top`, where the memo's last failed scan stopped (none from
-/// nothing): every scan the memo does not cover starts at or after `top` (the
-/// lexer moves on, and the memo covers the bytes before it), so each byte is
-/// read by one failed scan, or by the scan that closes a string and the lexer
-/// then moves over.
-pub open spec fn wf(reads: int, from: usize, stop: usize, pos: int, len: int) -> bool {
-    &&& 0 <= pos <= len
-    &&& from == 0 || (len - pos <= from <= len && stop <= from)
-    &&& reads <= if from == 0 || pos >= len - stop {
-        pos
-    } else {
-        len - stop
-    }
-}
-
-/// A scan keeps `wf` (the lexer moves on to the end of the token it took, or
-/// past the opener it did not), as `answers` says.
-pub proof fn lemma_quote_step(
-    reads: int,
-    from: usize,
-    stop: usize,
-    pos: int,
-    len: int,
-    r: Scanned,
-    want: (bool, int),
-    pos_after: int,
-)
+/// The end of the word whose first unit ends at `m` ([`word_end`]), its
+/// reads added to the memo's: paid by the word, which starts at or before
+/// `m - 1`.
+pub fn word_scan(text: &str, m: usize, memo: &mut Memo) -> (r: usize)
     requires
-        wf(reads, from, stop, pos, len),
-        0 <= pos < len,
-        answers(len, pos + 1, from, stop, r, want),
-        pos_after == match r.end {
-            Some(e) => e as int,
-            None => pos + 1,
-        },
+        old(memo).wf(text.spec_bytes()),
+        1 <= m <= text.spec_bytes().len(),
     ensures
-        wf(reads + r.read, r.from, r.stop, pos_after, len),
+        final(memo).wf(text.spec_bytes()),
+        final(memo).quote == old(memo).quote,
+        r as int == wend(text.spec_bytes(), m as int),
+        m <= r <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), r as int),
+        paid(work_k(), old(memo).work(), final(memo).work(), m - 1, r as int),
 {
+    let (end, Ghost(cost)) = word_end(text, m);
+    memo.words = Ghost(memo.words@ + cost);
+    end
 }
 
-/// The lexer moving on, past bytes no quote scan starts in, keeps `wf`.
-pub proof fn lemma_quote_move(
-    reads: int,
-    from: usize,
-    stop: usize,
-    pos: int,
-    pos_after: int,
-    len: int,
-)
+/// The work bound over a whole lex: logos runs the callbacks one token at a
+/// time, each at its token's start (the `"`) or from the end of its first
+/// unit (a word), in order (trusted, docs/internal/proofs.md); each scan is
+/// paid for (the `ensures` of [`quote_scan`] and [`word_scan`]; the other
+/// tokens read nothing past what logos matched), and the tokens tile the
+/// source of `n` bytes (`opentide_parse::tiled`): then the scans read at most
+/// `work_c() * n` bytes in all, however hostile the text.
+pub proof fn lex_reads_linear(n: int, ends: Seq<int>, works: Seq<Work>)
     requires
-        wf(reads, from, stop, pos, len),
-        pos <= pos_after <= len,
+        0 <= n,
+        chain_paid(work_k(), work_f(), n, ends, works),
+        ends.len() == 0 ==> n == 0,
+        ends.len() > 0 ==> ends.last() == n,
     ensures
-        wf(reads, from, stop, pos_after, len),
+        works.last().reads <= work_c() * n,
 {
-}
-
-/// A word token keeps the word scanner's bound: the lexer was at `pos`, logos
-/// matched the first unit (at least one byte, to `m`), and the scan took the
-/// rest to `end`.
-pub proof fn lemma_word_step(reads: int, pos: int, m: int, end: int, cost: int)
-    requires
-        reads <= 6 * pos,
-        pos < m <= end,
-        cost <= 2 * (end - m) + 6,
-    ensures
-        reads + cost <= 6 * end,
-{
-}
-
-/// The lexer moving on keeps the word scanner's bound.
-pub proof fn lemma_word_move(reads: int, pos: int, pos_after: int)
-    requires
-        reads <= 6 * pos,
-        pos <= pos_after,
-    ensures
-        reads <= 6 * pos_after,
-{
-}
-
-/// Over a whole lex the two scanners read at most `7 * len` bytes: the quote
-/// scanner at most one per byte, the word scanner at most six.
-pub proof fn lemma_total(
-    word_reads: int,
-    quote_reads: int,
-    from: usize,
-    stop: usize,
-    len: int,
-)
-    requires
-        word_reads <= 6 * len,
-        wf(quote_reads, from, stop, len, len),
-    ensures
-        word_reads + quote_reads <= 7 * len,
-{
+    lemma_chain_bound(work_k(), work_f(), n, ends, works);
 }
 
 } // verus!
+
+impl Default for Memo {
+    fn default() -> Self {
+        Self::new()
+    }
+}

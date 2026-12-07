@@ -616,23 +616,10 @@ fn missing_after(before: &str) -> String {
     }
 }
 
-/// Byte offset of an opening `"` with no closing quote.
+/// Byte offset of the first opening `"` the lexer leaves unclosed: read from
+/// its lexemes (`lexer::unclosed_quote`), so it cannot disagree with them.
 fn unclosed_quote(source: &str) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let mut open: Option<usize> = None;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            // In a quoted string a backslash escapes any character but a
-            // line break, as the lexer reads it: `"x\<LF>` never closes.
-            b'\\' if open.is_some() && bytes.get(i + 1) == Some(&b'\n') => return open,
-            b'\\' => i += 1,
-            b'"' => open = if open.is_some() { None } else { Some(i) },
-            _ => {}
-        }
-        i += 1;
-    }
-    open
+    crate::lexer::unclosed_quote(source)
 }
 
 /// `/…/` with a regex metacharacter. A plain path such as
