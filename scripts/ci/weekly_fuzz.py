@@ -1078,17 +1078,70 @@ def ledger_texts(root: Path = REPO_ROOT) -> dict[str, set[str]]:
     return found
 
 
+@dataclass(frozen=True)
+class ListedClass:
+    """A class of disagreement an `exceptions.toml` entry lists: the engine's verdict (`ours`,
+    `accepts` or `rejects`) together with a diagnostic code it reported (any severity). The
+    entry's `reason` says why the engine and the reference differ on every such query."""
+
+    id: str
+    ours: str
+    codes: frozenset[str]
+
+
+def ledger_classes(root: Path = REPO_ROOT) -> dict[str, list[ListedClass]]:
+    """The classes `exceptions.toml` lists, by language: an entry with `codes` (a list of
+    diagnostic codes) and `ours` (`accepts` or `rejects`) next to its `paths` or `names`."""
+    data = tomllib.loads((root / EXCEPTIONS).read_text(encoding="utf-8"))
+    found: dict[str, list[ListedClass]] = {}
+    for language, entries in data.items():
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict) or "codes" not in entry:
+                continue
+            ours = str(entry.get("ours", ""))
+            codes = entry["codes"]
+            if ours not in ("accepts", "rejects") or not isinstance(codes, list) or not codes:
+                raise ValueError(
+                    f"[[{language}]] {entry.get('id')}: `codes` needs a list of codes and "
+                    "`ours` of `accepts` or `rejects`"
+                )
+            found.setdefault(language, []).append(
+                ListedClass(str(entry.get("id")), ours, frozenset(map(str, codes)))
+            )
+    return found
+
+
+def class_of(row: Mapping[str, str], listed: Sequence[ListedClass]) -> ListedClass | None:
+    """The listed class a disagreement belongs to: the engine's verdict is the entry's, and it
+    reported one of the entry's codes on the query."""
+    verdict = row["ours"].split()[0] if row["ours"].split() else ""
+    codes = {c for c in row.get("codes", "").split(",") if c}
+    return next((c for c in listed if c.ours == verdict and c.codes & codes), None)
+
+
 def split_known(
-    report: Mapping[str, Any], feed: Path | None, ledger: Mapping[str, set[str]]
+    report: Mapping[str, Any],
+    feed: Path | None,
+    ledger: Mapping[str, set[str]],
+    classes: Mapping[str, Sequence[ListedClass]] | None = None,
 ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
-    """A report's disagreements as (new, known): known when the fed query is in the ledger."""
+    """A report's disagreements as (new, known): known when the fed query is in the ledger, or
+    when it belongs to a class `exceptions.toml` lists (a known row of a class has its `class`)."""
     new: list[dict[str, str]] = []
     known: list[dict[str, str]] = []
     listed = ledger.get(report["language"], set())
+    listed_classes = (classes or {}).get(report["language"], [])
     for row in report["disagreements"]:
         path = (feed / report["language"] / row["id"]) if feed else None
         text = path.read_text(encoding="utf-8", errors="replace") if path and path.is_file() else ""
-        (known if text and normalise(text) in listed else new).append(row)
+        if text and normalise(text) in listed:
+            known.append(row)
+        elif (klass := class_of(row, listed_classes)) is not None:
+            known.append({**row, "class": klass.id})
+        else:
+            new.append(row)
     return new, known
 
 
@@ -1101,7 +1154,10 @@ def read_reports(folder: Path) -> list[dict[str, Any]]:
 
 
 def vendor_rows(
-    folder: Path, feed: Path | None = None, ledger: Mapping[str, set[str]] | None = None
+    folder: Path,
+    feed: Path | None = None,
+    ledger: Mapping[str, set[str]] | None = None,
+    classes: Mapping[str, Sequence[ListedClass]] | None = None,
 ) -> list[str]:
     """The summary's lines for the oracles' feed reports (`oracle-feed-<language>.json`):
     each disagreement new, or `known (ledger)` when `exceptions.toml` lists that query."""
@@ -1113,14 +1169,20 @@ def vendor_rows(
         "| Language | Reference | Queries | New disagreements | Known (ledger) |",
         "|---|---|---|---|---|",
     ]
-    split = [split_known(r, feed, ledger or {}) for r in reports]
+    split = [split_known(r, feed, ledger or {}, classes) for r in reports]
     for report, (new, known) in zip(reports, split, strict=True):
         lines.append(
             f"| {report['language']} | {report['reference']} | {report['queries']} | "
             f"{len(new)} | {len(known)} |"
         )
     for report, (new, known) in zip(reports, split, strict=True):
-        rows = [*((r, "new") for r in new), *((r, "known (ledger)") for r in known)]
+        rows = [
+            *((r, "new") for r in new),
+            *(
+                (r, f"known (class {r['class']})" if "class" in r else "known (ledger)")
+                for r in known
+            ),
+        ]
         if rows:
             lines += [
                 "",
@@ -1136,12 +1198,17 @@ def vendor_rows(
     return lines
 
 
-def summary_command(args: argparse.Namespace, ledger: Mapping[str, set[str]] | None = None) -> int:
+def summary_command(
+    args: argparse.Namespace,
+    ledger: Mapping[str, set[str]] | None = None,
+    classes: Mapping[str, Sequence[ListedClass]] | None = None,
+) -> int:
     ledger = ledger_texts() if ledger is None else ledger
-    lines = vendor_rows(args.reports, args.feed, ledger) if args.reports else []
+    classes = ledger_classes() if classes is None else classes
+    lines = vendor_rows(args.reports, args.feed, ledger, classes) if args.reports else []
     summarise("\n".join(lines) + "\n")
     for report in read_reports(args.reports) if args.reports else []:
-        for row in split_known(report, args.feed, ledger)[0]:
+        for row in split_known(report, args.feed, ledger, classes)[0]:
             sys.stdout.write(
                 annotate("warning", f"{report['language']} against {report['reference']}",
                          f"{row['id']}: ours {row['ours']}; {report['reference']} {row['theirs']}")
@@ -1195,13 +1262,20 @@ def findings_of(
     release: Path | None,
     queries: Path | None,
     ledger: Mapping[str, set[str]] | None = None,
+    classes: Mapping[str, Sequence[ListedClass]] | None = None,
 ) -> list[Finding]:
     """The disagreements of the oracles' reports and of the release comparison, by signature."""
     found: dict[str, Finding] = {}
     for report in read_reports(reports) if reports and reports.is_dir() else []:
         language = report["language"]
-        # A disagreement the oracles' ledger lists is known, and never filed.
-        for row in split_known(report, feed, ledger_texts() if ledger is None else ledger)[0]:
+        # A disagreement the oracles' ledger lists, by query or by class, is known, and never filed.
+        new = split_known(
+            report,
+            feed,
+            ledger_texts() if ledger is None else ledger,
+            ledger_classes() if classes is None else classes,
+        )[0]
+        for row in new:
             path = (feed / language / row["id"]) if feed else None
             text = (
                 path.read_text(encoding="utf-8", errors="replace")

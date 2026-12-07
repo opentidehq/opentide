@@ -1201,4 +1201,15 @@ mod tests {
         );
         assert!(matches!(rule_id("x1"), Err(SentinelOneError::BadId(_))));
     }
+
+    #[test]
+    fn only_the_outer_pipeline_is_left_outside_parentheses() {
+        // A closing parenthesis ends the blanking: what follows it is the outer pipeline.
+        assert_eq!(outside_parentheses("a (b) c"), "a     c");
+        assert_eq!(outside_parentheses("(a(b)c) d"), "        d");
+        // Line breaks are kept, inside parentheses too, so offsets and lines hold.
+        assert_eq!(outside_parentheses("(a\nb)\r\nc"), "  \n  \r\nc");
+        // An unmatched `)` does not go below the outer level.
+        assert_eq!(outside_parentheses(") (a) b"), "      b");
+    }
 }

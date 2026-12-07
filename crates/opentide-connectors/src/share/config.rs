@@ -97,3 +97,35 @@ fn api_key_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| Regex::new(r"^\$\{([A-Z][A-Z0-9_]*)\}$").expect("a valid pattern"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_shows_that_a_key_is_set_and_never_the_key() {
+        let block = Block {
+            name: "intel".into(),
+            url: "https://misp.example".into(),
+            max_tlp: "amber".into(),
+            api_key: Some("s3cr3t-key-value".into()),
+            enabled: true,
+            object_types: vec!["rule".into()],
+            rule_statuses: vec!["stable".into()],
+            organisation_uuid: None,
+            publish: false,
+            verify_ssl: true,
+        };
+        let shown = format!("{block:?}");
+        assert!(!shown.contains("s3cr3t-key-value"), "{shown}");
+        assert!(shown.starts_with("Block {"), "{shown}");
+        assert!(shown.contains(r#"name: "intel""#), "{shown}");
+        assert!(shown.contains(r#"api_key: Some("***")"#), "{shown}");
+        assert!(shown.contains("verify_ssl: true"), "{shown}");
+        let unset = Block {
+            api_key: None,
+            ..block
+        };
+        assert!(format!("{unset:?}").contains("api_key: None"));
+    }
+}

@@ -784,21 +784,44 @@ fn replay_envs(args: &MeasureArgs, target: Option<&str>) -> Vec<(&'static str, S
     envs
 }
 
+/// The nextest filterset that keeps `target`'s two tests of the replay binary
+/// (`<target>_saved`, `<target>_random`) and nothing else, `None` for every
+/// target.
+///
+/// The binary also holds checks that run inputs of several targets whatever
+/// `OPENTIDE_FUZZ_TARGET` says (the known inputs of `known.toml`, the
+/// harness's own mechanics): left in, their lines (the yara parser, the
+/// language server) would be in every target's map, and no target's reach
+/// would be narrower than the union of theirs (#3056).
+fn replay_filter(target: Option<&str>) -> Option<String> {
+    target.map(|name| format!("test(={name}_saved) | test(={name}_random)"))
+}
+
+/// The arguments of `cargo llvm-cov` for one replay: the whole replay binary, or
+/// only the tests `filter` keeps.
+fn replay_args(filter: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "nextest",
+        "--no-report",
+        "--package",
+        HARNESS,
+        "--test",
+        "replay",
+    ]
+    .map(str::to_owned)
+    .into();
+    if let Some(filter) = filter {
+        args.extend(["-E".to_owned(), filter.to_owned()]);
+    }
+    args
+}
+
 /// The replay, instrumented, over `target` alone or, `None`, over every target.
 fn replay(root: &Path, args: &MeasureArgs, target: Option<&str>) -> Result<()> {
     let envs = replay_envs(args, target);
-    llvm_cov(
-        root,
-        &envs,
-        &[
-            "nextest",
-            "--no-report",
-            "--package",
-            HARNESS,
-            "--test",
-            "replay",
-        ],
-    )
+    let command = replay_args(replay_filter(target).as_deref());
+    let command: Vec<&str> = command.iter().map(String::as_str).collect();
+    llvm_cov(root, &envs, &command)
 }
 
 /// Runs the replay for each target and for all of them, and writes `reach.json`
@@ -1196,6 +1219,41 @@ end_of_record
             .any(|(key, _)| key.starts_with("OPENTIDE_FUZZ_"))
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_target_replays_only_its_own_two_tests() {
+        // Exact names: `core` must not take `config_resolve`'s or any other
+        // target's tests, and the all-target checks of the binary stay out.
+        assert_eq!(
+            replay_filter(Some("kql")).as_deref(),
+            Some("test(=kql_saved) | test(=kql_random)")
+        );
+        assert_eq!(
+            replay_filter(Some("core")).as_deref(),
+            Some("test(=core_saved) | test(=core_random)")
+        );
+        // Every target: the whole binary, as before.
+        assert_eq!(replay_filter(None), None);
+    }
+
+    #[test]
+    fn the_filter_goes_to_nextest_after_the_binary_and_only_when_given() {
+        let whole = replay_args(None);
+        assert_eq!(
+            whole,
+            [
+                "nextest",
+                "--no-report",
+                "--package",
+                "opentide-fuzz",
+                "--test",
+                "replay"
+            ]
+        );
+        let one = replay_args(Some("test(=kql_saved)"));
+        assert_eq!(one[..6], whole[..]);
+        assert_eq!(one[6..], ["-E", "test(=kql_saved)"]);
     }
 
     #[test]

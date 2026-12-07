@@ -1948,7 +1948,7 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
-  # The pull request's fuzzing (#2766, ADR 0020, scripts/ci/pr_fuzz.py), opt-in: a pull
+  # The pull request's fuzzing (#2766, ADR 0020, `cargo xtask fuzz select` and scripts/ci/pr_fuzz.py), opt-in: a pull
   # request with the `fuzz` label, or Run workflow with `fuzz-base` (the build is 9-13
   # minutes cold, so the tier does not fit the 10 minutes #2766 asks for). Only the
   # targets the change reaches, from the seeds, the regressions and the last
@@ -1971,7 +1971,8 @@ jobs:
       (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'fuzz'))
       || (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # `cargo xtask` is built here (the compiler cache is restored, never saved).
+    timeout-minutes: 25
     permissions:
       contents: read
       actions: read # the last night's fuzz-corpus artifact (gh api)
@@ -1980,25 +1981,36 @@ jobs:
       shards: ${{ steps.select.outputs.shards }}
       instrument: ${{ steps.select.outputs.instrument }}
       instrument-key: ${{ steps.select.outputs.instrument-key }}
-      corpus-run: ${{ steps.select.outputs.corpus-run }}
-      engine-run: ${{ steps.select.outputs.engine-run }}
+      corpus-run: ${{ steps.corpus.outputs.corpus-run }}
+      engine-run: ${{ steps.corpus.outputs.engine-run }}
     env:
       GH_TOKEN: ${{ github.token }}
       BASE_BRANCH: ${{ github.base_ref || 'development' }}
+      CARGO_INCREMENTAL: "0"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A pull request's head and base, for `git diff base...head`.
           fetch-depth: 0
           persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: fuzz-smoke
       - name: The targets this change reaches
         id: select
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.fuzz-base }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          # The runner's stable cargo reads the manifests: no toolchain install.
-          RUSTUP_TOOLCHAIN: stable
-        run: python3 scripts/ci/pr_fuzz.py select --base "${BASE_SHA}" --head "${HEAD_SHA}" --out fuzz-pr-plan
+        run: cargo xtask fuzz select --base "${BASE_SHA}" --head "${HEAD_SHA}" --out fuzz-pr-plan
+      - name: The last night's corpus
+        id: corpus
+        run: python3 scripts/ci/pr_fuzz.py corpus-run
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.select.outputs.any == 'true'
         with:

@@ -304,4 +304,191 @@ mod tests {
         let mut u = Unstructured::new(&[1, 2, 3]);
         assert_eq!(inject(&mut Draw::new(&mut u), &mut Json::Int(3)), None);
     }
+
+    /// Every value `other_type` can return for `value`, over all first bytes and both coin flips.
+    fn other_types(value: &Json) -> Vec<Json> {
+        let mut seen: Vec<Json> = Vec::new();
+        for pick in 0..=255u8 {
+            for coin in 0..=1u8 {
+                let data = [pick, coin];
+                let mut u = Unstructured::new(&data);
+                let other = other_type(&mut Draw::new(&mut u), value);
+                if !seen.contains(&other) {
+                    seen.push(other);
+                }
+            }
+        }
+        seen
+    }
+
+    fn other_type_at(value: &Json, pick: u8) -> Json {
+        let data = [pick, 0];
+        let mut u = Unstructured::new(&data);
+        other_type(&mut Draw::new(&mut u), value)
+    }
+
+    #[test]
+    fn a_string_becomes_a_number_a_bool_or_a_list() {
+        let seen = other_types(&Json::str("s"));
+        assert!(seen.contains(&Json::Int(-5)), "{seen:?}");
+        assert!(seen.contains(&Json::Bool(false)), "{seen:?}");
+        assert!(seen.contains(&Json::Bool(true)), "{seen:?}");
+        assert!(
+            seen.contains(&Json::Array(vec![Json::str("x")])),
+            "{seen:?}"
+        );
+        assert!(
+            seen.iter()
+                .all(|v| matches!(v, Json::Int(-5..=50) | Json::Bool(_) | Json::Array(_))),
+            "{seen:?}"
+        );
+        // The number is drawn from -5 to 50: the low end is negative.
+        assert_eq!(other_type_at(&Json::str("s"), 0), Json::Int(-5));
+        assert_eq!(other_type_at(&Json::str("s"), 1), Json::Bool(false));
+        assert_eq!(
+            other_type_at(&Json::str("s"), 2),
+            Json::Array(vec![Json::str("x")])
+        );
+    }
+
+    #[test]
+    fn a_number_becomes_a_string_a_bool_or_an_empty_list() {
+        for number in [Json::Int(1), Json::UInt(1), Json::Float(1.5)] {
+            assert_eq!(other_type_at(&number, 0), Json::str("not a number"));
+            assert_eq!(other_type_at(&number, 1), Json::Bool(true));
+            assert_eq!(other_type_at(&number, 2), Json::Array(vec![]));
+        }
+    }
+
+    #[test]
+    fn a_bool_becomes_a_string_or_a_number() {
+        assert_eq!(other_type_at(&Json::Bool(true), 0), Json::str("maybe"));
+        assert_eq!(other_type_at(&Json::Bool(true), 1), Json::Int(2));
+    }
+
+    #[test]
+    fn a_list_becomes_a_string_an_object_or_a_number() {
+        let list = Json::Array(vec![]);
+        assert_eq!(other_type_at(&list, 0), Json::str("scalar"));
+        assert_eq!(other_type_at(&list, 1), Json::object([("k", Json::Int(1))]));
+        assert_eq!(other_type_at(&list, 2), Json::Int(0));
+    }
+
+    #[test]
+    fn an_object_becomes_a_string_a_list_or_a_bool() {
+        let object = Json::object([("a", Json::Int(1))]);
+        assert_eq!(other_type_at(&object, 0), Json::str("scalar"));
+        assert_eq!(other_type_at(&object, 1), Json::Array(vec![Json::Int(1)]));
+        assert_eq!(other_type_at(&object, 2), Json::Bool(false));
+    }
+
+    #[test]
+    fn null_becomes_a_string() {
+        assert_eq!(other_types(&Json::Null), vec![Json::str("not null")]);
+    }
+
+    /// Breaks `value` with the single byte `pick`: its one path is taken without a draw, so the
+    /// byte chooses the kind (`pick % 9`).
+    fn inject_with(pick: u8, mut value: Json) -> (Option<Fault>, Json) {
+        let data = [pick];
+        let mut u = Unstructured::new(&data);
+        let fault = inject(&mut Draw::new(&mut u), &mut value);
+        (fault, value)
+    }
+
+    fn fault(kind: Kind, path: &[&str]) -> Option<Fault> {
+        Some(Fault {
+            path: path.iter().map(|step| (*step).to_owned()).collect(),
+            kind,
+        })
+    }
+
+    #[test]
+    fn each_draw_breaks_a_field_in_its_own_way() {
+        let field = || Json::object([("a", Json::str("x"))]);
+        let (found, value) = inject_with(0, field());
+        assert_eq!(
+            (found, value),
+            (
+                fault(Kind::Removed, &["a"]),
+                Json::object(Vec::<(String, Json)>::new())
+            )
+        );
+        for pick in [1, 2] {
+            let (found, value) = inject_with(pick, field());
+            assert_eq!(found, fault(Kind::WrongType, &["a"]));
+            assert_eq!(value, Json::object([("a", Json::Int(-5))]));
+        }
+        let (found, value) = inject_with(3, field());
+        assert_eq!(found, fault(Kind::Null, &["a"]));
+        assert_eq!(value, Json::object([("a", Json::Null)]));
+        let (found, value) = inject_with(4, field());
+        assert_eq!(found, fault(Kind::Empty, &["a"]));
+        assert_eq!(value, Json::object([("a", Json::str(""))]));
+        let (found, value) = inject_with(5, field());
+        assert_eq!(found, fault(Kind::BadName, &["a"]));
+        assert_eq!(value, Json::object([("a", Json::str("not-a-known-value"))]));
+        let (found, value) = inject_with(6, field());
+        assert_eq!(found, fault(Kind::Huge, &["a"]));
+        assert_eq!(value, Json::object([("a", Json::Int(i64::MAX))]));
+        // A repeated item needs a list around the field: here there is none.
+        assert_eq!(inject_with(7, field()), (None, field()));
+        let (found, value) = inject_with(8, field());
+        assert_eq!(found, fault(Kind::UnknownKey, &["a"]));
+        assert_eq!(
+            value,
+            Json::object([("a", Json::str("x")), ("unknown_field", Json::Int(1))])
+        );
+    }
+
+    #[test]
+    fn a_list_item_is_removed_or_repeated() {
+        let list = || Json::Array(vec![Json::str("x")]);
+        let (found, value) = inject_with(0, list());
+        assert_eq!(found, fault(Kind::Removed, &["0"]));
+        assert_eq!(value, Json::Array(vec![]));
+        let (found, value) = inject_with(7, list());
+        assert_eq!(found, fault(Kind::Repeated, &["0"]));
+        assert_eq!(value, Json::Array(vec![Json::str("x"), Json::str("x")]));
+        // No object holds the key: a list cannot take an unknown key.
+        assert_eq!(inject_with(8, list()), (None, list()));
+    }
+
+    #[test]
+    fn an_unknown_key_goes_inside_an_object_field() {
+        let tree = Json::object([("o", Json::object([("d", Json::Int(1))]))]);
+        // Two places to break (`o`, `o.d`): the first byte picks `o`, the second the kind.
+        let mut u = Unstructured::new(&[0, 8]);
+        let mut value = tree;
+        let found = inject(&mut Draw::new(&mut u), &mut value);
+        assert_eq!(found, fault(Kind::UnknownKey, &["o"]));
+        assert_eq!(
+            value,
+            Json::object([(
+                "o",
+                Json::object([("d", Json::Int(1)), ("unknown_field", Json::Int(1))])
+            )])
+        );
+    }
+
+    #[test]
+    fn every_key_and_every_list_index_is_a_place_to_break() {
+        let mut paths = Vec::new();
+        collect(&tree(), &mut Vec::new(), &mut paths);
+        let steps: Vec<Vec<&str>> = paths
+            .iter()
+            .map(|path| path.iter().map(String::as_str).collect())
+            .collect();
+        assert_eq!(
+            steps,
+            vec![
+                vec!["a"],
+                vec!["b"],
+                vec!["b", "0"],
+                vec!["b", "1"],
+                vec!["c"],
+                vec!["c", "d"]
+            ]
+        );
+    }
 }

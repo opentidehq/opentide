@@ -66,7 +66,9 @@ fn config(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 
 fn semantic_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     match objects::mode(u) {
-        objects::Mode::Raw => semantic(rest(u)),
+        objects::Mode::Raw => {
+            semantic(rest(u));
+        }
         objects::Mode::Generated => objects::semantic_generated(u),
     }
     Ok(())
@@ -151,15 +153,18 @@ pub fn schemas() -> &'static opentide_analysis::ConfigurationSchemas {
 /// and each field path (`.`-separated, list items by index) is a finding to
 /// place, with a severity from its length. A path `!` is skipped (it made a
 /// host's checker fail, before the checks were native).
-pub fn configuration(data: &[u8]) {
+///
+/// Returns how many findings the engine placed in the buffer (`0` for an input it
+/// does not read).
+pub fn configuration(data: &[u8]) -> usize {
     use opentide_analysis::{ConfigIssue, Severity};
 
     let Some((&pick, rest)) = data.split_first() else {
-        return;
+        return 0;
     };
     let mut parts = rest.split(|b| *b == 0);
     let Some(Ok(text)) = parts.next().map(std::str::from_utf8) else {
-        return;
+        return 0;
     };
     let mut issues = Vec::new();
     for part in parts {
@@ -207,6 +212,7 @@ pub fn configuration(data: &[u8]) {
         let _ = opentide_analysis::configuration_hover(schemas, &path, text, offset);
         let _ = opentide_analysis::configuration_completions(schemas, &path, text, offset);
     }
+    diagnostics.len()
 }
 
 /// A Tide object from arbitrary bytes (`from_node`, UC-1.2): read them as the
@@ -230,7 +236,8 @@ pub fn from_node(data: &[u8]) {
     convert::<ObjectiveV1_0>(&document);
 }
 
-fn convert<T>(document: &opentide_schema::node::Document)
+/// Converts `document` into a `T` and checks the answer; whether it converted.
+fn convert<T>(document: &opentide_schema::node::Document) -> bool
 where
     T: opentide_schema::FromNode + serde::Serialize + PartialEq + std::fmt::Debug,
 {
@@ -247,6 +254,7 @@ where
                 |value: &T| node::to_yaml(value).map_err(|e| format!("does not write: {e:?}")),
                 &value,
             );
+            true
         }
         Err(errors) => {
             assert!(!errors.is_empty());
@@ -262,6 +270,7 @@ where
                     );
                 }
             }
+            false
         }
     }
 }
@@ -418,11 +427,15 @@ pub fn semantic_run_in(
 /// run's compile of each platform block, `Json::from_node` on the way. A
 /// panic is the failure, and so is a dry run that ends in an exit code the
 /// command does not have or a validation issue without a code.
-pub fn semantic(data: &[u8]) {
+///
+/// Returns whether it ran: `false` for an input over [`SEMANTIC_MAX_INPUT`] or a workspace
+/// that does not open.
+pub fn semantic(data: &[u8]) -> bool {
     let Some((validation, dry_run)) = semantic_run_in(data, None) else {
-        return;
+        return false;
     };
     semantic_check(data, &validation, dry_run.as_ref(), true);
+    true
 }
 
 /// What a `validate` and a dry run of the rule file `data` must hold (#2774):
@@ -586,4 +599,200 @@ fn lookback_minutes(lookback: &str) -> Option<u128> {
         return None;
     }
     digits.parse::<u128>().ok()?.checked_mul(per)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generate::Draw;
+    use crate::generate::objects::{self as drawn, ObjectKind};
+    use opentide_schema::node;
+    use opentide_schema::objects::{RuleV1_0, RuleV1_1};
+
+    /// Deterministic bytes, as the generator tests draw them.
+    fn bytes(seed: u64, len: usize) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        (0..len)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                u8::try_from((state >> 24) & 0xff).unwrap_or(0)
+            })
+            .collect()
+    }
+
+    /// A generated rule of `kind`, valid by construction.
+    fn valid_rule(kind: ObjectKind, seed: u64) -> String {
+        let data = bytes(seed, 600);
+        let mut u = Unstructured::new(&data);
+        let mut draw = Draw::new(&mut u);
+        let value = drawn::valid(&mut draw, kind);
+        drawn::finish_without_fault(&mut draw, kind, value).text
+    }
+
+    fn target(name: &str) -> &'static Target {
+        TARGETS
+            .iter()
+            .find(|target| target.name == name)
+            .unwrap_or_else(|| panic!("no target {name}"))
+    }
+
+    /// How many of `data`'s bytes the target `name` read.
+    fn read_by(name: &str, data: &[u8]) -> usize {
+        let mut u = Unstructured::new(data);
+        assert!(target(name).call(&mut u).is_ok(), "{name}");
+        data.len() - u.len()
+    }
+
+    #[test]
+    fn each_target_reads_its_input_and_the_raw_ones_read_it_all() {
+        let data = bytes(7, 64);
+        // `tide`, `from_node` and `semantic` take the mode byte first; `config` takes all.
+        assert!(read_by("tide", &data) >= 1);
+        assert!(read_by("from_node", &data) >= 1);
+        assert!(read_by("semantic", &data) >= 1);
+        assert_eq!(read_by("config", &data), 64);
+        // The raw mode reads the rest of the input as the text.
+        let mut raw = vec![0u8];
+        raw.extend_from_slice(b"name: a\n");
+        for name in ["tide", "from_node", "semantic"] {
+            assert!(read_by(name, &raw) >= 1, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_configuration_input_places_its_findings() {
+        // The file byte, the buffer, then one field path a finding each.
+        let input = b"\0name = 1\n\0a.b\0c";
+        assert_eq!(configuration(input), 2);
+        // A path `!` is skipped, an empty buffer's findings are still placed.
+        assert_eq!(configuration(b"\0\0!\0a"), 1);
+        // Nothing to read: no file byte, a buffer that is not text.
+        assert_eq!(configuration(b""), 0);
+        assert_eq!(configuration(b"\0\xff\xfe\0a"), 0);
+        assert_eq!(configuration(b"\0name = 1\n"), 0);
+    }
+
+    #[test]
+    fn a_rule_converts_and_a_document_that_lacks_its_fields_does_not() {
+        let rule = valid_rule(ObjectKind::RuleV1_1, 11);
+        let document = node::load(&rule).expect("a generated rule is YAML");
+        assert!(convert::<RuleV1_1>(&document), "{rule}");
+        assert!(convert::<RuleV1_0>(&document), "{rule}");
+        // A rule that lacks its fields, and a document that is no mapping, do not convert: the
+        // errors are checked and none is a conversion.
+        let bare = node::load("name: a\n").expect("YAML");
+        assert!(!convert::<RuleV1_1>(&bare));
+        let list = node::load("- a\n- b\n").expect("YAML");
+        assert!(!convert::<RuleV1_1>(&list));
+    }
+
+    #[test]
+    fn the_semantic_workspace_holds_the_rule_and_a_workspace_that_does_not_open_is_none() {
+        let workspace = semantic_workspace(b"name: a\n").expect("the template opens");
+        let _ = workspace;
+        assert!(semantic_workspace_in(b"name: a\n", None).is_some());
+    }
+
+    #[test]
+    fn semantic_says_whether_it_ran() {
+        assert!(semantic(valid_rule(ObjectKind::RuleV1_1, 5).as_bytes()));
+        assert!(semantic(b"not a rule"));
+        assert!(!semantic(&vec![b'a'; SEMANTIC_MAX_INPUT + 1]));
+        assert!(semantic(&vec![b'a'; SEMANTIC_MAX_INPUT]));
+    }
+
+    /// A rule file `validate` refuses, its validation and its dry run, for a test to bend.
+    fn refused() -> (Vec<u8>, SemanticRun) {
+        let data = b"a: 1\n".to_vec();
+        let run = semantic_run(&data).expect("a small file runs");
+        assert!(!run.validation.report.issues.is_empty());
+        (data, run)
+    }
+
+    fn rule_issue(run: &SemanticRun) -> opentide_workspace::diagnostic::Diagnostic {
+        let mut issue = run.validation.report.issues[0].clone();
+        issue.file_path = Some(std::path::PathBuf::from(SEMANTIC_RULE));
+        issue.line = None;
+        issue.yaml_line = None;
+        issue
+    }
+
+    fn checked(data: &[u8], run: &SemanticRun, issue: opentide_workspace::diagnostic::Diagnostic) {
+        let mut validation = run.validation.clone();
+        validation.report.issues = vec![issue];
+        validation.report.warnings.clear();
+        semantic_check(data, &validation, None, false);
+    }
+
+    #[test]
+    fn a_finding_inside_the_rule_passes_the_check() {
+        let (data, run) = refused();
+        semantic_check(&data, &run.validation, Some(&run.dry_run), true);
+        // `a: 1\n` is two lines by the check's upper bound, plus one: a finding on line 3
+        // (1-based) and a yaml line 2 (from 0) are the last it allows.
+        let mut last = rule_issue(&run);
+        last.line = Some(3);
+        last.yaml_line = Some(2);
+        checked(&data, &run, last);
+        let mut first = rule_issue(&run);
+        first.line = Some(1);
+        first.yaml_line = Some(0);
+        checked(&data, &run, first);
+        // A finding in another file is not held to the rule's lines.
+        let mut elsewhere = rule_issue(&run);
+        elsewhere.file_path = Some(std::path::PathBuf::from("/ws/elsewhere.yaml"));
+        elsewhere.line = Some(99);
+        checked(&data, &run, elsewhere);
+        // A warning is held to its code too, as an error is.
+        let mut validation = run.validation.clone();
+        validation.report.warnings = vec![rule_issue(&run)];
+        semantic_check(&data, &validation, None, false);
+    }
+
+    #[test]
+    #[should_panic(expected = "outside the 3 lines of the rule")]
+    fn a_finding_past_the_last_line_fails_the_check() {
+        let (data, run) = refused();
+        let mut issue = rule_issue(&run);
+        issue.line = Some(4);
+        checked(&data, &run, issue);
+    }
+
+    #[test]
+    #[should_panic(expected = "outside the 3 lines of the rule")]
+    fn a_finding_on_line_zero_fails_the_check() {
+        let (data, run) = refused();
+        let mut issue = rule_issue(&run);
+        issue.line = Some(0);
+        checked(&data, &run, issue);
+    }
+
+    #[test]
+    #[should_panic(expected = "outside the 3 lines of the rule")]
+    fn a_yaml_line_past_the_file_fails_the_check() {
+        let (data, run) = refused();
+        let mut issue = rule_issue(&run);
+        issue.yaml_line = Some(3);
+        checked(&data, &run, issue);
+    }
+
+    #[test]
+    #[should_panic(expected = "code: \"\"")]
+    fn a_finding_without_a_code_fails_the_check() {
+        let (data, run) = refused();
+        let mut issue = rule_issue(&run);
+        issue.code = String::new();
+        checked(&data, &run, issue);
+    }
+
+    #[test]
+    #[should_panic(expected = "exit 3")]
+    fn a_dry_run_with_an_exit_code_the_command_lacks_fails_the_check() {
+        let (data, run) = refused();
+        let mut outcome = run.dry_run.clone();
+        outcome.exit_code = 3;
+        semantic_check(&data, &run.validation, Some(&outcome), true);
+    }
 }
