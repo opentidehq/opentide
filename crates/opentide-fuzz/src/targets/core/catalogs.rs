@@ -1044,4 +1044,25 @@ mod tests {
             assert!(globs(&mut Unstructured::new(&bytes[1..])).is_ok());
         }
     }
+
+    #[test]
+    fn a_drawn_glob_is_letters_wide_characters_and_stars_only_when_asked() {
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..400 {
+            let bytes = bytes_of(seed);
+            let plain = glob_piece(&mut Unstructured::new(&bytes), false).expect("a glob");
+            assert!(!plain.contains('*'), "{plain:?}");
+            assert!(plain.chars().count() <= 12);
+            let starred = glob_piece(&mut Unstructured::new(&bytes), true).expect("a glob");
+            for part in ["a", "b", "é", "😀"] {
+                if plain.contains(part) {
+                    seen.insert(part);
+                }
+            }
+            if starred.contains('*') {
+                seen.insert("*");
+            }
+        }
+        assert_eq!(seen.len(), 5, "{seen:?}");
+    }
 }
