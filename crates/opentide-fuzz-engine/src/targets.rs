@@ -194,4 +194,11 @@ mod tests {
     fn the_planted_panic_panics_on_the_trigger() {
         let _ = plant_panic(&mut Unstructured::new(&[TRIGGER, 1, 2]));
     }
+
+    #[test]
+    fn the_slow_target_takes_its_time_for_each_input() {
+        let started = std::time::Instant::now();
+        assert!(plant_slow(&mut Unstructured::new(b"abc")).is_ok());
+        assert!(started.elapsed() >= SLOW, "{:?}", started.elapsed());
+    }
 }
