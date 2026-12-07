@@ -751,9 +751,11 @@ def test_the_pr_fuzzing_has_no_secret_and_no_write_and_stays_outside_the_gate() 
     ]
     assert jobs["fuzz-pr"]["needs"] == "fuzz-pr-select"
     assert "pull_request_target" not in text
-    # The build instruments the changed crates, from the selection.
-    env = jobs["fuzz-pr"]["env"]
-    assert env["OPENTIDE_FUZZ_INSTRUMENT"] == "${{ needs.fuzz-pr-select.outputs.instrument }}"
+    # The build instruments every crate, as the nightly's and `fuzz-smoke`'s do (#2978): a narrowed
+    # list changes the compiler flags of every crate that leaves it, and the cache misses them all.
+    assert "OPENTIDE_FUZZ_INSTRUMENT" not in jobs["fuzz-pr"]["env"]
+    outputs = jobs["fuzz-pr-select"]["outputs"]
+    assert not {"instrument", "instrument-key"} & set(outputs)
     # A crash that is new fails the job, after the shard ran.
     runs = [str(s.get("run", "")) for s in jobs["fuzz-pr"]["steps"]]
     assert any("pr_fuzz.py classify" in run for run in runs)
@@ -763,7 +765,8 @@ def test_the_pr_fuzzing_diffs_the_pull_request_or_the_dispatchs_base() -> None:
     """Never a hard-coded path: the select step reads the change from its base and head."""
     steps = ci_jobs()["fuzz-pr-select"]["steps"]
     select = next(s for s in steps if s.get("id") == "select")
-    assert 'cargo xtask fuzz select --base "${BASE_SHA}" --head "${HEAD_SHA}"' in select["run"]
+    # `${xtask}` is the restored binary, or `cargo xtask` on a cache miss (#2978).
+    assert '${xtask} fuzz select --base "${BASE_SHA}" --head "${HEAD_SHA}"' in select["run"]
     assert "--paths" not in select["run"] and "TEMPORARY" not in select["run"]
     assert select["env"]["BASE_SHA"] == (
         "${{ github.event.pull_request.base.sha || inputs.fuzz-base }}"
@@ -801,3 +804,60 @@ def test_the_xtask_tests_that_read_every_crates_rust_run_on_any_rust_change() ->
     assert "-p xtask" in command
     for name in walkers:
         assert f"--test {name}" in command, f"xtask/tests/{name}.rs reads every crate's Rust"
+
+
+def test_the_xtask_binary_is_restored_by_its_sources_and_saved_from_development() -> None:
+    """#2978: `cargo xtask` compiles xtask first, about 200 s of every PR-tier job. A pull request
+    restores the binary `fuzz-smoke` saved on a push to development (the one cache a pull request
+    can read), keyed on what xtask is built from, and runs it directly; a miss builds as before,
+    and the selection job (which the shards wait for) saves it for them."""
+    jobs = ci_jobs()
+    keys = []
+    for job_id in ("fuzz-pr-select", "fuzz-pr", "fuzz-smoke"):
+        steps = {s.get("name"): s for s in jobs[job_id]["steps"]}
+        restore = steps["The xtask binary"]
+        assert restore["uses"].startswith("actions/cache/restore@")
+        assert restore["with"]["path"] == "target/debug/xtask"
+        keys.append(restore["with"]["key"])
+        if job_id != "fuzz-pr":
+            assert steps["Save the xtask binary"]["with"]["key"] == restore["with"]["key"]
+        else:
+            assert "Save the xtask binary" not in steps, "the selection job saves it, once"
+    assert len(set(keys)) == 1, "the jobs that save and the jobs that restore share the key"
+    for part in ("xtask/**", "Cargo.lock", "rust-toolchain.toml"):
+        assert part in keys[0], part
+    # A hit runs the binary; a miss falls back to `cargo xtask`.
+    build = next(s for s in jobs["fuzz-pr"]["steps"] if s.get("name") == "Build the engine")
+    assert (
+        "target/debug/xtask fuzz build" in build["run"] and "cargo xtask fuzz build" in build["run"]
+    )
+    assert build["env"]["XTASK_CACHED"] == "${{ steps.xtask-cache.outputs.cache-hit }}"
+    select = next(
+        s
+        for s in jobs["fuzz-pr-select"]["steps"]
+        if s.get("name") == "The targets this change reaches"
+    )
+    assert "xtask=target/debug/xtask" in select["run"] and 'xtask="cargo xtask"' in select["run"]
+    assert "${xtask} fuzz select" in select["run"]
+    assert select["env"]["XTASK_CACHED"] == "${{ steps.xtask-cache.outputs.cache-hit }}"
+    # Saved from development's pushes by the smoke job, and by a repository's own runs by the
+    # selection job: never from a fork's pull request.
+    smoke = next(s for s in jobs["fuzz-smoke"]["steps"] if s.get("name") == "Save the xtask binary")
+    assert "github.ref == 'refs/heads/development'" in smoke["if"]
+    assert "cache-hit != 'true'" in smoke["if"]
+    saved = next(
+        s for s in jobs["fuzz-pr-select"]["steps"] if s.get("name") == "Save the xtask binary"
+    )
+    assert "head.repo.full_name == github.repository" in saved["if"]
+    assert "cache-hit != 'true'" in saved["if"]
+
+
+def test_the_pr_tiers_shard_runs_the_built_xtask() -> None:
+    """#2978: the shard's `cargo xtask fuzz run` recompiled xtask (about 200 s) after the build
+    step had it: the step names the binary the build left in `target/debug/`."""
+    step = next(s for s in ci_jobs()["fuzz-pr"]["steps"] if s.get("name") == "Fuzz the shard")
+    from tests.test_ci.test_nightly_fuzz import nf
+
+    # The script reads the variable the workflow sets: the names must be the same string.
+    assert nf.XTASK_BINARY_VAR == "OPENTIDE_XTASK"
+    assert step["env"][nf.XTASK_BINARY_VAR] == "${{ github.workspace }}/target/debug/xtask"

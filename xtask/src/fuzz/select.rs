@@ -37,11 +37,12 @@ use std::process::{Command, Stdio};
 pub const MAX_TARGETS: usize = 8;
 /// The runners a selection spreads over.
 pub const SHARDS: usize = 8;
-/// One target's run: cores. At most 8 runners x 2 cores x 3 minutes of fuzzing.
+/// One target's run: cores. At most 8 runners x 2 cores x 2 minutes of fuzzing (three made a
+/// shard 10-13 minutes with the build, #2978; the bar is 12 at the 90th percentile).
 pub const CORES: u32 = 2;
 /// One target's run: minutes.
-pub const MINUTES: f64 = 3.0;
-const SECONDS: u64 = 180;
+pub const MINUTES: f64 = 2.0;
+const SECONDS: u64 = 120;
 /// The harness changed: every target (about 50), 30 seconds each, over the same 8 runners. This
 /// tier is not held to the targeted run's time.
 pub const FULL_MINUTES: f64 = 0.5;
@@ -345,7 +346,8 @@ pub struct Selection {
     pub targets: Vec<String>,
     /// The targets that reach the change and wait for the nightly.
     pub waiting: Vec<String>,
-    /// The crates the build instruments, comma separated (empty: every crate).
+    /// The changed crates the selected targets reach, comma separated (the summary names them; the
+    /// build instruments every crate, so the compiler cache serves it, #2978).
     pub instrument: String,
     /// Per selected target, the changed lines it reaches.
     pub lines: BTreeMap<String, u64>,
@@ -726,6 +728,16 @@ pub struct Shard {
     pub plateau_minutes: Option<f64>,
     /// The job's time box, in minutes.
     pub timeout: u64,
+    /// The class `nightly_fuzz.py shard` files each target's figures under: it reads the key, and
+    /// without it every shard died after its first target (#2978).
+    pub class: String,
+    /// The class's minutes, in the figures.
+    pub class_minutes: f64,
+    /// A floor of inputs for a target: none (the nightly's floors are for its own classes).
+    pub floors: BTreeMap<String, u64>,
+    /// Whether to minimise the corpus after a run: never, a pull request keeps none (`cmin` took
+    /// 140-280 s after a short run, #2978).
+    pub cmin: bool,
 }
 
 /// The nightly's shards: targets dealt over the runners, the most reaching first.
@@ -750,20 +762,12 @@ pub fn shards_for(selection: &Selection) -> Vec<Shard> {
                 minutes: selection.minutes(),
                 plateau_minutes: None,
                 timeout,
+                class: "pr".to_string(),
+                class_minutes: selection.minutes(),
+                floors: BTreeMap::new(),
+                cmin: false,
             }
         })
-        .collect()
-}
-
-/// The cache key of an instrument list: a hash (a key may not hold a comma); `all` for none.
-#[must_use]
-pub fn instrument_key(instrument: &str) -> String {
-    if instrument.is_empty() {
-        return "all".to_string();
-    }
-    crate::files::sha256_hex(instrument.as_bytes())
-        .chars()
-        .take(12)
         .collect()
 }
 
@@ -779,11 +783,12 @@ pub fn summary(selection: &Selection) -> String {
     };
     let mut text = format!(
         "### PR fuzzing\n\nMode: **{mode}**: {} target(s), {CORES} cores x {} min each on up to \
-         {SHARDS} runners.\n\nInstrumented crates: `{}`.\n\n",
+         {SHARDS} runners.\n\nChanged crates the targets reach: `{}`; the engine is built with every crate \
+         instrumented, as the nightly's is, so the compiler cache serves it.\n\n",
         selection.targets.len(),
         selection.minutes(),
         if selection.instrument.is_empty() {
-            "every crate"
+            "none"
         } else {
             &selection.instrument
         },
@@ -865,6 +870,28 @@ pub struct SelectArgs {
     pub out: Option<PathBuf>,
 }
 
+/// The step outputs `fuzz-pr` reads: whether anything runs, and the job matrix. No instrument
+/// list: the PR tier builds every crate instrumented, so the compiler cache serves it (#2978).
+///
+/// # Errors
+/// When the matrix cannot be serialised.
+pub fn outputs(shards: &[Shard]) -> Result<Vec<(&'static str, String)>> {
+    let include: Vec<Value> = shards
+        .iter()
+        .map(|s| json!({ "shard": s.name, "timeout": s.timeout }))
+        .collect();
+    Ok(vec![
+        (
+            "any",
+            if shards.is_empty() { "false" } else { "true" }.to_string(),
+        ),
+        (
+            "shards",
+            serde_json::to_string(&json!({ "include": include }))?,
+        ),
+    ])
+}
+
 /// Runs `fuzz select`: the exit code.
 ///
 /// # Errors
@@ -920,22 +947,7 @@ pub fn run(args: &SelectArgs) -> Result<u8> {
             serde_json::to_string_pretty(&result)?,
         )?;
     }
-    let include: Vec<Value> = shards
-        .iter()
-        .map(|s| json!({ "shard": s.name, "timeout": s.timeout }))
-        .collect();
-    let values = [
-        (
-            "any",
-            if shards.is_empty() { "false" } else { "true" }.to_string(),
-        ),
-        (
-            "shards",
-            serde_json::to_string(&json!({ "include": include }))?,
-        ),
-        ("instrument", selection.instrument.clone()),
-        ("instrument-key", instrument_key(&selection.instrument)),
-    ];
+    let values = outputs(&shards)?;
     let mut stdout = std::io::stdout();
     let github_output = std::env::var_os("GITHUB_OUTPUT");
     write_outputs(
@@ -1531,7 +1543,7 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
             assert_eq!(shard.cores, CORES);
             assert!((shard.minutes - MINUTES).abs() < f64::EPSILON);
             assert_eq!(shard.plateau_minutes, None);
-            assert_eq!(shard.timeout, 3 + OVERHEAD_MINUTES);
+            assert_eq!(shard.timeout, 2 + OVERHEAD_MINUTES);
         }
     }
 
@@ -1575,16 +1587,17 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
         let value = serde_json::to_value(&shards_for(&out)[0]).unwrap();
         assert_eq!(
             value,
-            json!({"name": "1", "targets": ["kql"], "cores": 2, "minutes": 3.0,
-                   "plateau_minutes": null, "timeout": 28})
+            json!({"name": "1", "targets": ["kql"], "cores": 2, "minutes": 2.0,
+                   "plateau_minutes": null, "timeout": 27, "class": "pr",
+                   "class_minutes": 2.0, "floors": {}, "cmin": false})
         );
     }
 
     #[test]
     fn the_budget_bounds_the_cost() {
-        // Targeted: 8 targets x 3 min, one a runner of 2 cores; harness: ~50 x 30 s over the same 8.
+        // Targeted: 8 targets x 2 min, one a runner of 2 cores; harness: ~50 x 30 s over the same 8.
         assert_eq!((MAX_TARGETS, SHARDS, CORES), (8, 8, 2));
-        assert!((MINUTES - 3.0).abs() < f64::EPSILON);
+        assert!((MINUTES - 2.0).abs() < f64::EPSILON);
         const { assert!(MAX_TARGETS <= SHARDS, "one target a runner") };
         assert!((FULL_MINUTES - 0.5).abs() < f64::EPSILON);
         // The whole seconds the timeouts are sized from are those minutes.
@@ -1606,16 +1619,6 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
     }
 
     #[test]
-    fn the_cache_key_of_an_instrument_list_has_no_comma() {
-        assert_eq!(instrument_key(""), "all");
-        let key = instrument_key("opentide-kql,opentide-spl");
-        assert_eq!(key.len(), 12);
-        assert!(key.bytes().all(|b| b.is_ascii_hexdigit()));
-        assert_ne!(key, instrument_key("opentide-kql"));
-        assert_eq!(key, instrument_key("opentide-kql,opentide-spl"));
-    }
-
-    #[test]
     fn the_summary_names_what_runs_and_what_waits() {
         let out = Selection {
             mode: Mode::Targets,
@@ -1626,8 +1629,10 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
         };
         assert_eq!(
             summary(&out),
-            "### PR fuzzing\n\nMode: **targets**: 2 target(s), 2 cores x 3 min each on up to 8 \
-             runners.\n\nInstrumented crates: `opentide-kql`.\n\n- `kql`\n- `cli`\n\n\
+            "### PR fuzzing\n\nMode: **targets**: 2 target(s), 2 cores x 2 min each on up to 8 \
+             runners.\n\nChanged crates the targets reach: `opentide-kql`; the engine is built \
+             with every crate instrumented, as the nightly's is, so the compiler cache serves \
+             it.\n\n- `kql`\n- `cli`\n\n\
              Left for the nightly (more than 8 targets reach the change): `spl`\n"
         );
         let all = Selection {
@@ -1640,7 +1645,7 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
             text.contains("Mode: **all**: 1 target(s), 2 cores x 0.5 min"),
             "{text}"
         );
-        assert!(text.contains("Instrumented crates: `every crate`."));
+        assert!(text.contains("Changed crates the targets reach: `none`;"));
         assert!(!text.contains("Left for the nightly"));
     }
 
@@ -1656,7 +1661,7 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
         assert_eq!(value["lines_reached"], json!({"cli": 7, "kql": 7}));
         assert_eq!(
             value["budget"],
-            json!({"cores": 2, "minutes_per_target": 3.0, "max_targets": 8, "runners": 8})
+            json!({"cores": 2, "minutes_per_target": 2.0, "max_targets": 8, "runners": 8})
         );
         assert_eq!(pick(&["Cargo.lock"]).as_json()["mode"], "all");
         assert_eq!(pick(&["README.md"]).as_json()["mode"], "none");
@@ -2186,6 +2191,23 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
     }
 
     // --- The command and its outputs ---
+
+    #[test]
+    fn the_outputs_are_whether_anything_runs_and_the_matrix_and_no_instrument_list() {
+        let none = outputs(&[]).unwrap();
+        assert_eq!(
+            none.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+            ["any", "shards"]
+        );
+        assert_eq!(none[0].1, "false");
+        assert_eq!(none[1].1, r#"{"include":[]}"#);
+        let some = outputs(&shards_for(&pick(&["crates/opentide-kql/src/a.rs:3"]))).unwrap();
+        assert_eq!(some[0].1, "true");
+        assert_eq!(
+            some[1].1,
+            r#"{"include":[{"shard":"1","timeout":27},{"shard":"2","timeout":27}]}"#
+        );
+    }
 
     #[test]
     fn the_outputs_go_to_the_file_in_ci_and_to_stdout_outside_it() {
