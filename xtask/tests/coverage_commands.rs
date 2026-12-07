@@ -231,11 +231,13 @@ fn coverage_fuzz_replays_each_target_then_every_target_and_writes_the_reach() {
         .map(|line| line.split(" target=").next().unwrap())
         .collect();
     let nextest = "llvm-cov nextest --no-report --package opentide-fuzz --test replay";
+    // The target's replay keeps its own two tests only (#3096); the all-target replay runs the whole binary.
+    let nextest_kql = format!("{nextest} -E test(=kql_saved) | test(=kql_random)");
     assert_eq!(
         calls,
         [
             "llvm-cov clean --workspace",
-            nextest,
+            &nextest_kql,
             &format!(
                 "llvm-cov report --lcov --output-path {}/replay.lcov",
                 out.display()
@@ -325,7 +327,7 @@ fn coverage_fuzz_stops_when_a_replay_fails() {
     assert_eq!(output.status.code(), Some(2), "{}", text(&output));
     assert!(
         text(&output).contains(
-            "`cargo llvm-cov nextest --no-report --package opentide-fuzz --test replay` failed"
+            "`cargo llvm-cov nextest --no-report --package opentide-fuzz --test replay -E test(=kql_saved) | test(=kql_random)` failed"
         ),
         "{}",
         text(&output)
