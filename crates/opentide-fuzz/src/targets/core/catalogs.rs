@@ -290,7 +290,8 @@ fn expected(sources: &[Source], system: &str) -> Vec<Expected> {
 }
 
 /// What the readers say of the datasets a file declares.
-fn declared_holds(declared: &DeclaredDatasets, names: &[&str]) {
+fn declared_holds(declared: &DeclaredDatasets, names: &[&str]) -> usize {
+    let mut checked = 0;
     for platform in names {
         let listed: Vec<&str> = declared
             .names(platform)
@@ -302,6 +303,7 @@ fn declared_holds(declared: &DeclaredDatasets, names: &[&str]) {
             .map(|s| s.name.as_str())
             .collect();
         assert_eq!(listed, sources, "{platform}");
+        checked += listed.len();
         assert_eq!(
             declared.declares(platform),
             !listed.is_empty(),
@@ -340,6 +342,7 @@ fn declared_holds(declared: &DeclaredDatasets, names: &[&str]) {
             Declaration::Unchecked
         );
     }
+    checked
 }
 
 fn visibility(u: &mut Unstructured<'_>) -> Result<()> {
@@ -422,29 +425,50 @@ fn refusal_is_justified(base: &str) -> bool {
     }
 }
 
-fn declaring(u: &mut Unstructured<'_>) -> Result<()> {
-    let platform = match u.int_in_range(0..=5)? {
+/// The platform to declare a dataset for: a string, or one of the systems.
+fn platform_for(choice: u32, u: &mut Unstructured<'_>) -> Result<String> {
+    Ok(match choice {
         0 => string(u)?,
         _ => SYSTEMS[usize::from(u.arbitrary::<u8>()?) % SYSTEMS.len()].to_owned(),
-    };
-    let name = string(u)?;
-    let mut sources = Vec::new();
-    let old: Option<String> = match u.int_in_range(0..=3)? {
+    })
+}
+
+/// A small file to edit: a comment, an entry with no table before it, a BOM
+/// and CRLF, or blank lines.
+fn small_file(choice: u32) -> String {
+    match choice {
+        0 => "# only a comment".to_owned(),
+        1 => "[[logsources]]\nname = \"A\"\nsystem = \"sentinel\"".to_owned(),
+        2 => "\u{feff}[[logsources]]\r\nname = \"A\"\r\nsystem = \"splunk\"\r\n".to_owned(),
+        _ => "\n\n".to_owned(),
+    }
+}
+
+/// The file `declare_dataset` edits: none, one that declares drawn `sources`,
+/// a small one, or the input's own text.
+fn old_file(
+    choice: u32,
+    u: &mut Unstructured<'_>,
+    sources: &mut Vec<Source>,
+) -> Result<Option<String>> {
+    Ok(match choice {
         0 => None,
         1 => {
             for _ in 0..u.int_in_range(0..=3)? {
                 sources.push(source(u)?);
             }
-            Some(visibility_file(&sources))
+            Some(visibility_file(sources))
         }
-        2 => Some(match u.int_in_range(0..=3)? {
-            0 => "# only a comment".to_owned(),
-            1 => "[[logsources]]\nname = \"A\"\nsystem = \"sentinel\"".to_owned(),
-            2 => "\u{feff}[[logsources]]\r\nname = \"A\"\r\nsystem = \"splunk\"\r\n".to_owned(),
-            _ => "\n\n".to_owned(),
-        }),
+        2 => Some(small_file(u.int_in_range(0..=3)?)),
         _ => Some(text(u).to_owned()),
-    };
+    })
+}
+
+fn declaring(u: &mut Unstructured<'_>) -> Result<()> {
+    let platform = platform_for(u.int_in_range(0..=5)?, u)?;
+    let name = string(u)?;
+    let mut sources = Vec::new();
+    let old = old_file(u.int_in_range(0..=3)?, u, &mut sources)?;
     // The editor's range is in the text without its mark.
     let base = old.as_deref().map_or("", opentide_core::strip_bom);
     let edit = match declare_dataset(old.as_deref(), &platform, &name) {
@@ -1167,5 +1191,115 @@ mod tests {
             let own_text = pick(choice);
             assert!(!own_text.is_empty() && own_text != padded, "{own_text:?}");
         }
+    }
+
+    #[test]
+    fn the_columns_a_read_must_hold_are_those_with_a_key_left_after_trimming() {
+        let source = Source {
+            system: "sentinel".to_owned(),
+            name: Some(" T ".to_owned()),
+            description: Some("  ".to_owned()),
+            columns: vec![
+                ("b".to_owned(), Some(" string ".to_owned()), None),
+                ("   ".to_owned(), None, None),
+                ("a".to_owned(), None, Some("d".to_owned())),
+            ],
+        };
+        let got = expected(std::slice::from_ref(&source), "sentinel");
+        assert_eq!(
+            got,
+            [(
+                "T".to_owned(),
+                None,
+                vec![
+                    ("a".to_owned(), None, Some("d".to_owned())),
+                    ("b".to_owned(), Some("string".to_owned()), None),
+                ]
+            )]
+        );
+        assert!(expected(std::slice::from_ref(&source), "splunk").is_empty());
+        let nameless = Source {
+            name: Some("  ".to_owned()),
+            ..source
+        };
+        assert!(expected(&[nameless], "sentinel").is_empty());
+    }
+
+    #[test]
+    fn what_the_readers_say_of_declared_datasets_is_counted_and_checked() {
+        let file = "[[logsources]]\nname = \"A\"\nsystem = \"splunk\"\n\n[[logsources]]\nname = \"B\"\nsystem = \"splunk\"\n\n[[logsources]]\nname = \"C\"\nsystem = \"sentinel\"\n";
+        let declared = DeclaredDatasets::from_visibility(file).expect("a file");
+        assert_eq!(declared_holds(&declared, SYSTEMS), 3);
+        assert_eq!(declared_holds(&declared, &["splunk"]), 2);
+        assert_eq!(declared_holds(&DeclaredDatasets::default(), SYSTEMS), 0);
+        // A platform that no source names is not declared, and is no check.
+        assert_eq!(declared_holds(&declared, &["nonsense"]), 0);
+    }
+
+    #[test]
+    fn a_file_to_edit_is_none_drawn_small_or_the_inputs_own() {
+        let mut sources = Vec::new();
+        let mut u = Unstructured::new(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+        assert_eq!(old_file(0, &mut u, &mut sources).expect("a file"), None);
+        assert!(sources.is_empty());
+        let drawn = old_file(1, &mut u, &mut sources)
+            .expect("a file")
+            .expect("Some");
+        assert!(
+            drawn.starts_with("logsources = []")
+                || drawn.contains("[[logsources]]")
+                || drawn.contains("logsources")
+        );
+        assert_eq!(drawn, visibility_file(&sources));
+        assert_eq!(
+            old_file(2, &mut Unstructured::new(&[0, 0, 0]), &mut Vec::new()).expect("a file"),
+            Some(small_file(0))
+        );
+        let own =
+            old_file(3, &mut Unstructured::new(b"own text"), &mut Vec::new()).expect("a file");
+        assert_eq!(own.as_deref(), Some("own text"));
+        assert_eq!(small_file(0), "# only a comment");
+        assert!(small_file(1).starts_with("[[logsources]]\nname"));
+        assert!(small_file(2).starts_with('\u{feff}') && small_file(2).contains("\r\n"));
+        assert_eq!(small_file(3), "\n\n");
+        assert_eq!(small_file(9), "\n\n");
+    }
+
+    #[test]
+    fn a_platform_to_declare_for_is_a_string_or_one_of_the_systems() {
+        let own = [b'q', b'r', b's', 4, 5, 6, 7, 8, 9, 10];
+        let text = platform_for(0, &mut Unstructured::new(&own)).expect("a platform");
+        assert!(
+            !SYSTEMS.contains(&text.as_str()) || text.is_empty(),
+            "{text:?}"
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        for byte in 0..=255_u8 {
+            let system = platform_for(1, &mut Unstructured::new(&[byte])).expect("a platform");
+            assert!(SYSTEMS.contains(&system.as_str()), "{system}");
+            seen.insert(system);
+        }
+        assert_eq!(seen.len(), SYSTEMS.len());
+    }
+
+    #[test]
+    fn dropping_the_installed_guard_puts_the_bundled_catalogs_back() {
+        // One test process each under nextest; the guard owns the process's
+        // catalog for this test.
+        let _guard = crate::global::hold("catalogs");
+        // A drawn `fields.json` the catalog accepts.
+        let installed = (0..400).any(|seed| {
+            let bytes = bytes_of(seed);
+            let text = fields_text(&mut Unstructured::new(&bytes)).expect("a file");
+            install_catalog(&Catalog {
+                fields: Some(text),
+                visibility: None,
+            })
+            .is_ok()
+                && catalog_is_workspace()
+        });
+        assert!(installed, "no drawn fields file installs");
+        drop(Installed::take());
+        assert!(!catalog_is_workspace());
     }
 }
