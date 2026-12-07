@@ -61,6 +61,109 @@ fn not_inside_an_unquoted_value_fails_in_kibana() {
     assert!(codes_of("file.name:PROGRA~1").is_empty());
 }
 
+/// The embedded `not` finding covers the value and suggests it quoted: the
+/// quick fix replaces the finding's range, so a range on `not` alone made
+/// `message: cannot run` into `message: can"cannot run" run` (#2925).
+#[test]
+fn the_embedded_not_fix_quotes_the_whole_value() {
+    let fix = |src: &str| {
+        let d = find(src, codes::KUERY_PARSE_ERROR).unwrap_or_else(|| panic!("{src}"));
+        let span = (
+            d.range.start.character as usize,
+            d.range.end.character as usize,
+        );
+        (src.get(span.0..span.1).unwrap().to_owned(), d.suggestion)
+    };
+    let quoted = |s: &str| Some(s.to_owned());
+    assert_eq!(
+        fix("message: cannot run"),
+        ("cannot run".into(), quoted("\"cannot run\""))
+    );
+    assert_eq!(
+        fix("message:cannot "),
+        ("cannot".into(), quoted("\"cannot\""))
+    );
+    // The value is quoted as Kibana reads it unquoted, and escaped for the
+    // quotes: `\"`, `\\` and `\t` stay what they were, `\:` is a `:`.
+    assert_eq!(
+        fix(r#"message: a\"b cannot run"#),
+        (r#"a\"b cannot run"#.into(), quoted(r#""a\"b cannot run""#))
+    );
+    assert_eq!(
+        fix(r"message: C\\temp cannot run"),
+        (
+            r"C\\temp cannot run".into(),
+            quoted(r#""C\\temp cannot run""#)
+        )
+    );
+    assert_eq!(
+        fix(r"message: a\tb cannot run"),
+        (r"a\tb cannot run".into(), quoted(r#""a\tb cannot run""#))
+    );
+    assert_eq!(
+        fix(r"message: a\:b cannot run"),
+        (r"a\:b cannot run".into(), quoted(r#""a:b cannot run""#))
+    );
+    assert_eq!(
+        fix(r"message: \*cannot run"),
+        (r"\*cannot run".into(), quoted(r#""*cannot run""#))
+    );
+    // Kibana trims the decoded value, an escaped tab at its end with it.
+    assert_eq!(
+        fix(r"message: cannot run\t"),
+        (r"cannot run\t".into(), quoted(r#""cannot run""#))
+    );
+    // A wildcard is literal in quotes: no fix, the finding stays.
+    assert_eq!(fix("message: can*not run"), ("can*not run".into(), None));
+}
+
+/// `check::quoted` reads back, through the parser and Kibana's decoding, as
+/// the value it quotes, and is one quoted string: every text of up to three
+/// characters drawn from the ones its escaping is about.
+#[test]
+fn a_quoted_value_reads_back_as_itself() {
+    use crate::syntax::SyntaxKind as K;
+    // Exactly: control characters as escapes, so the value stays on one line.
+    assert_eq!(
+        crate::check::quoted("a\t\r\nb\\\"é\u{b}"),
+        "\"a\\t\\r\\nb\\\\\\\"é\u{b}\""
+    );
+    let alphabet = [
+        'a', '\\', '"', '\t', '\r', '\n', '*', ' ', 'é', '😀', 'u', '0', '\u{b}',
+    ];
+    let mut values = vec![String::new()];
+    let mut last = values.clone();
+    for _ in 0..3 {
+        last = last
+            .iter()
+            .flat_map(|v| alphabet.iter().map(move |c| format!("{v}{c}")))
+            .collect();
+        values.extend(last.iter().cloned());
+    }
+    for value in values {
+        let text = crate::check::quoted(&value);
+        let source = format!("message:{text}");
+        let parsed = crate::parser::parse_memo(&source);
+        let (root, parse) = &*parsed;
+        assert!(parse.errors.is_empty(), "{source:?}: {:?}", parse.errors);
+        let strings: Vec<_> = root
+            .descendants_with_tokens()
+            .filter(|e| e.kind() == K::QuotedString)
+            .collect();
+        assert_eq!(strings.len(), 1, "{source:?}");
+        assert_eq!(
+            usize::from(strings[0].text_range().len()),
+            text.len(),
+            "{source:?}"
+        );
+        assert_eq!(
+            crate::ecs::literal(&strings[0], &source),
+            (value.clone(), false),
+            "{source:?}"
+        );
+    }
+}
+
 #[test]
 fn lucene_constructs_are_flagged() {
     for src in [

@@ -243,18 +243,44 @@ fn embedded_not(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Optio
         end += rest.chars().next().map_or(0, char::len_utf8);
     }
     let window = source.get(start..end)?;
-    let m = re
-        .find_iter(window)
+    re.find_iter(window)
         .find(|m| m.start() == 0 || window.as_bytes()[m.start() - 1] != b'\\')?;
-    let at = start + m.start();
-    Some(
-        Diagnostic::error(
-            codes::KUERY_PARSE_ERROR,
-            "Kibana ends an unquoted value at `not ` and rejects the query; quote the value",
-            range(lines, ByteSpan::new(at, at + 3)),
-        )
-        .with_suggestion(format!("\"{}\"", text(node.text_range(), source))),
-    )
+    let diagnostic = Diagnostic::error(
+        codes::KUERY_PARSE_ERROR,
+        "Kibana ends an unquoted value at `not ` and rejects the query; quote the value",
+        // The whole value: the quick fix replaces the diagnostic's range, so a
+        // range on `not` alone wrote the quoted value in its place (#2925).
+        range(lines, node_span(node.text_range())),
+    );
+    // The value as Kibana decodes it unquoted, then trims. A wildcard is
+    // literal inside quotes, so a value with one gets no suggestion: quoting
+    // it would search another value.
+    let (value, wildcard) = crate::ecs::literal(&NodeOrToken::Node(node.clone()), source);
+    Some(if wildcard {
+        diagnostic
+    } else {
+        diagnostic.with_suggestion(quoted(value.trim()))
+    })
+}
+
+/// `value` as a Kibana quoted string that reads back as `value`: `\` and `"`
+/// escaped, a tab, carriage return and line feed written `\t`, `\r` and `\n`
+/// (Kibana's `QuotedCharacter`), every other character as it is.
+pub(crate) fn quoted(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\n' => out.push_str("\\n"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// A kind of Lucene syntax KQL reads as text: what `looks_like_lucene` counts.
