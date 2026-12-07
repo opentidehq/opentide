@@ -108,6 +108,11 @@ impl TokenSet {
   lemmas of `opentide_spec` (#2588, a crate of ghost code below every other, so a parser's proof
   uses it without depending on `opentide-core`) rather than one module's own; a lemma two crates
   need goes there.
+- **Quoted strings:** a lexer's string scan is `opentide_parse::quote_end` under a `QuoteRule`
+  (delimiter, backslash or libsinsp escape, stop bytes, bytes a backslash cannot take) through a
+  `Skip` memo (#2910): equal to `quoted_ref`, the memo sound whatever it holds, `paid` with
+  nothing per byte. Prove the language's own shape around it (triple quotes, a continuation);
+  never write another copy of the scan or its memo lemma.
 - **Outside crates at the edge:** an `assume_specification` states what the code relies on from
   `rowan`, `regex`, `url` or the standard library (`str::find`, `from_str_radix`), and nothing more.
   Write it to the true behaviour: `u8::from_str_radix` accepts a leading `+`, which is exactly what

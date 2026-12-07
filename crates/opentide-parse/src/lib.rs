@@ -60,6 +60,7 @@ mod green;
 mod input;
 mod memo;
 mod parser;
+mod quote;
 mod record;
 mod token_set;
 mod tree;
@@ -75,6 +76,11 @@ pub use input::{
 };
 pub use memo::{LastParse, MEMO_MAX};
 pub use parser::{CompletedMarker, ErrorKind, Event, Marker, Parser, TREE_BUDGET};
+pub use quote::{ByteSet, Escape, QuoteRule, Skip, quote_end, quoted_body};
+#[cfg(verus_keep_ghost)]
+pub use quote::{
+    bit, closed, fails, lemma_fails_from, lemma_quoted, opt, quoted_ref, res, scan_end,
+};
 pub use token_set::{TokenKind, TokenSet};
 pub use tree::{MAX_TREE_DEPTH, Parse, SyntaxError, build, repairs};
 pub use walk::{Ancestors, walk_once};

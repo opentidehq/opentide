@@ -92,8 +92,9 @@
 #   build.rs), and none of them may be below it.
 # - opentide-parse (ADR 0012, #1221) is foundation tier 1, where
 #   opentide-syntax (tree-sitter, deleted in #1231) stood: the pure-Rust
-#   parsers' toolkit (logos, rowan) depends on no workspace crate, and every
-#   query engine above it builds on it.
+#   parsers' toolkit (logos, rowan) depends on no workspace crate but
+#   opentide-spec (its proofs' ghost lemmas, erased from a normal build), and
+#   every query engine above it builds on it.
 
 # No crate has PyO3 but the Python binding and the tooling that reads its
 # extension (ADR 0018): a host's shape never comes back into an engine crate,

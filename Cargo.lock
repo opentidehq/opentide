@@ -4181,6 +4181,7 @@ dependencies = [
  "foldhash",
  "insta",
  "logos",
+ "opentide-spec",
  "rowan",
  "vstd",
 ]
