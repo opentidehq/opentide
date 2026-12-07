@@ -19,12 +19,15 @@
 //! - [`workspace`]: a Tide workspace in memory: objects with the references
 //!   between them drawn over the whole set, a configuration folder, a
 //!   `lint.toml`, and files that are not objects (#2775).
+//! - [`alias`]: a chain of anchored lists that repeat one another through aliases, the
+//!   document a loader has to hold to a budget (#1927).
 //! - [`render`]: JSON tree to YAML (every scalar style) and to TOML.
 //!
 //! Every generator is a pure function of its bytes. Running out of bytes is
 //! not an error: the choices that are left take their first option, so a
 //! short input is a small, plain object.
 
+pub mod alias;
 pub mod config;
 pub mod draw;
 pub mod fault;
