@@ -371,15 +371,10 @@ pub(crate) mod stdio {
     /// What `reserve_stdout` holds: descriptor 1 points at stderr while the frames
     /// have a stream of their own, and a write that does not go through Rust's
     /// `stdout` (a process the server starts, which inherits descriptor 1; a raw
-    /// write) lands on stderr, not in the frames' stream (#2893).
-    ///
-    /// A `println!` of a handler does not reach descriptor 1 at all while a server
-    /// runs: `app::main` holds the `stdout` lock for the whole command, so the print of
-    /// any thread but the main one waits for it for ever, and the answer it
-    /// belongs to stalls (the failure `tests/mcp_stdio.rs` shows, with or without
-    /// the `dup2`). This test is the one that holds the `dup2`: it runs in a child
-    /// of this test binary, with descriptor 1 a pipe, and what it writes to
-    /// descriptor 1 must be on stderr.
+    /// write) lands on stderr, not in the frames' stream (#2893). It runs in a
+    /// child of this test binary, with descriptor 1 a pipe, and fails without the
+    /// `dup2`. A `println!` of a handler thread lands there too, and is not
+    /// held up (`app::stdout_lock_tests`, #2962).
     #[cfg(all(test, unix))]
     #[expect(
         clippy::unwrap_used,

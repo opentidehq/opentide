@@ -28,6 +28,10 @@ use std::time::{Duration, Instant, SystemTime};
 /// The most times a run starts a worker again, all cores together.
 pub const MAX_RESTARTS: u32 = 100;
 
+/// How long past the run's time a worker may go on before it is stopped: an input in flight (at
+/// most the engine's two-second limit), the last `stats.json` and the process's end.
+pub const GRACE: Duration = Duration::from_secs(5);
+
 /// What `run` is given.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -81,10 +85,19 @@ pub struct Core {
     pub elapsed_ms: u64,
     /// Workers started again after a crash.
     pub restarts: u32,
+    /// Whether a worker was still running at the deadline and the grace period, and was stopped.
+    /// Its corpus is on disk and its `stats.json` is the last it wrote.
+    pub overran: bool,
     /// Corpus entries in its folder at the end.
     pub corpus: usize,
     /// Entries it found first (the others it took from a core that had).
     pub found: usize,
+    /// Edges its last process had covered.
+    pub edges: usize,
+    /// Inputs its fuzzing loops ran, over every process: the load of the corpus left out.
+    pub fuzz_executions: u64,
+    /// Milliseconds of its fuzzing loops, over every process, the load left out.
+    pub fuzz_ms: u64,
 }
 
 /// What a run did.
@@ -197,12 +210,17 @@ fn worker_command(
     command
 }
 
-/// Runs the worker `command` with its output in `log`, until it ends or the run is stopped.
-fn run_worker(
-    shared: &Shared<'_>,
-    mut command: Command,
-    log: &Path,
-) -> Result<std::process::ExitStatus> {
+/// How a worker ended.
+struct Stopped {
+    status: std::process::ExitStatus,
+    /// It was stopped for outstaying the deadline and the grace period.
+    overran: bool,
+}
+
+/// Runs the worker `command` with its output in `log`, until it ends, the run is stopped, or the
+/// deadline and [`GRACE`] have passed (the worker ends itself at the deadline; this is the bound
+/// for one that cannot).
+fn run_worker(shared: &Shared<'_>, mut command: Command, log: &Path) -> Result<Stopped> {
     let log = File::options().create(true).append(true).open(log)?;
     let mut child = command
         .stdin(Stdio::null())
@@ -212,11 +230,18 @@ fn run_worker(
         .context("start a worker")?;
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(status);
+            return Ok(Stopped {
+                status,
+                overran: false,
+            });
         }
-        if shared.stop.load(Ordering::Acquire) {
+        let overran = Instant::now() >= shared.deadline + GRACE;
+        if overran || shared.stop.load(Ordering::Acquire) {
             let _ = child.kill();
-            return Ok(child.wait()?);
+            return Ok(Stopped {
+                status: child.wait()?,
+                overran,
+            });
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -265,8 +290,8 @@ fn core_loop(shared: &Shared<'_>, index: usize) -> Core {
         let command = worker_command(options, index, &dir, seconds, core.restarts);
         let _ = std::fs::remove_file(dir.join("stats.json"));
         let spawned = Instant::now();
-        let status = match run_worker(shared, command, &log) {
-            Ok(status) => status,
+        let ended = match run_worker(shared, command, &log) {
+            Ok(ended) => ended,
             Err(error) => {
                 fail(shared, format!("core {index}: {error:#}"));
                 break;
@@ -274,8 +299,13 @@ fn core_loop(shared: &Shared<'_>, index: usize) -> Core {
         };
         if let Some(stats) = engine::read_stats(&dir) {
             core.executions += stats.executions;
+            core.edges = stats.edges;
+            core.fuzz_executions += stats.fuzz_executions;
+            core.fuzz_ms += stats.fuzz_ms;
         }
         core.elapsed_ms += u64::try_from(spawned.elapsed().as_millis()).unwrap_or(u64::MAX);
+        core.overran |= ended.overran;
+        let status = ended.status;
         // Crashes first: the ones this process saved.
         if let Err(error) = keep_crashes(shared, &dir) {
             fail(
@@ -286,6 +316,8 @@ fn core_loop(shared: &Shared<'_>, index: usize) -> Core {
         }
         match status.code() {
             Some(0) => break,
+            // Stopped at the deadline: not a crash, and no process starts after it.
+            _ if ended.overran => break,
             Some(2) => {
                 fail(
                     shared,
@@ -463,6 +495,47 @@ pub fn run(options: &Options) -> Result<Report> {
     })
 }
 
+/// The report as `<out>/stats/summary.json`, for the nightly's throughput table (#2890): inputs
+/// and seconds of the whole run (`executions`, `seconds`: loading the seeds and the corpus
+/// included, and the merge after), inputs and seconds of the fuzzing loops alone
+/// (`fuzz_executions`, the cores added up; `fuzz_seconds`, the longest core), corpus, edges at the
+/// end (the most any core covered) and restarts. A rate is judged on the fuzzing figures: a slow
+/// start (a large corpus to load) is not a slow target.
+#[must_use]
+pub fn summary_json(report: &Report) -> String {
+    let executions: u64 = report.cores.iter().map(|core| core.executions).sum();
+    let edges = report
+        .cores
+        .iter()
+        .map(|core| core.edges)
+        .max()
+        .unwrap_or(0);
+    let ended = match report.ended {
+        Ended::TimeUp => "time",
+        Ended::Plateau => "plateau",
+        Ended::RestartsExhausted => "restarts",
+    };
+    let fuzz_executions: u64 = report.cores.iter().map(|core| core.fuzz_executions).sum();
+    let fuzz_ms = report
+        .cores
+        .iter()
+        .map(|core| core.fuzz_ms)
+        .max()
+        .unwrap_or(0);
+    serde_json::json!({
+        "fuzz_executions": fuzz_executions,
+        "fuzz_seconds": Duration::from_millis(fuzz_ms).as_secs_f64(),
+        "executions": executions,
+        "seconds": report.elapsed.as_secs_f64(),
+        "cores": report.cores.len(),
+        "corpus": report.corpus,
+        "edges": edges,
+        "restarts": report.restarts(),
+        "ended": ended,
+    })
+    .to_string()
+}
+
 /// The report as the lines `cargo xtask fuzz run` prints.
 #[must_use]
 #[expect(clippy::cast_precision_loss, reason = "a rate for the log")]
@@ -481,6 +554,13 @@ pub fn render(report: &Report) -> String {
         report.cores.len(),
         report.restarts()
     );
+    for index in (0..report.cores.len()).filter(|index| report.cores[*index].overran) {
+        let _ = writeln!(
+            text,
+            "fuzz: core {index}: still running {} s past the time, stopped",
+            GRACE.as_secs()
+        );
+    }
     let mut total = 0;
     for (index, core) in report.cores.iter().enumerate() {
         total += core.executions;
@@ -506,4 +586,111 @@ pub fn render(report: &Report) -> String {
         let _ = writeln!(text, "fuzz: crash: {signature}");
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A worker that writes its figures and a corpus entry, then never ends: `exec` makes the
+    /// process the one `run_worker` kills.
+    const STUCK: &str = "#!/bin/sh\n\
+        while [ \"$1\" != \"--out\" ]; do shift; done\n\
+        out=$2\n\
+        echo '{\"executions\":7,\"elapsed_ms\":1,\"corpus\":1,\"edges\":1}' > \"$out/stats.json\"\n\
+        echo kept > \"$out/corpus/entry\"\n\
+        exec sleep 20\n";
+
+    #[test]
+    fn a_worker_that_cannot_end_is_killed_at_the_deadline_plus_the_grace_and_its_work_is_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let exe = dir.path().join("stuck-worker");
+        std::fs::write(&exe, STUCK).expect("the stand-in");
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let mut options = Options {
+            exe,
+            target: String::from("plant-bytes"),
+            duration: Duration::from_secs(1),
+            cores: 1,
+            seed: Some(1),
+            out: dir.path().join("run"),
+            seeds: Vec::new(),
+            plateau: None,
+            max_restarts: 10,
+            rss_limit_mb: 0,
+            prune: true,
+            chunk: 256,
+            recheck_execs: 1000,
+            cmp_per_site: 0,
+        };
+        let report = run(&options).expect("the run ends");
+        let wanted = options.duration + GRACE;
+        assert!(
+            report.elapsed >= wanted,
+            "killed early: {:?}",
+            report.elapsed
+        );
+        assert!(
+            report.elapsed < wanted + Duration::from_secs(3),
+            "killed late: {:?}",
+            report.elapsed
+        );
+        assert!(report.cores[0].overran, "{report:?}");
+        assert_eq!(report.restarts(), 0, "{report:?}");
+        assert_eq!(report.ended, Ended::TimeUp);
+        assert!(report.signatures.is_empty(), "{report:?}");
+        assert_eq!(report.cores[0].executions, 7, "the last stats are kept");
+        assert!(render(&report).contains("stopped"), "{}", render(&report));
+        let core = options.out.join("cores/0");
+        assert!(core.join("stats.json").is_file());
+        assert_eq!(
+            std::fs::read_to_string(core.join("corpus/entry")).expect("kept"),
+            "kept\n"
+        );
+        assert_eq!(report.corpus, 1, "the merge has it");
+        // A worker that ends before the grace is not marked.
+        options.exe = PathBuf::from("/bin/true");
+        options.duration = Duration::from_secs(1);
+        let quick = run(&options).expect("the run ends");
+        assert!(!quick.cores[0].overran, "{quick:?}");
+    }
+
+    #[test]
+    fn the_summary_adds_the_cores_and_keeps_the_most_edges() {
+        let core = |executions, edges| Core {
+            executions,
+            edges,
+            ..Core::default()
+        };
+        let report = Report {
+            ended: Ended::Plateau,
+            elapsed: Duration::from_millis(2500),
+            cores: vec![
+                Core {
+                    fuzz_executions: 90,
+                    fuzz_ms: 1500,
+                    ..core(100, 7)
+                },
+                Core {
+                    fuzz_executions: 40,
+                    fuzz_ms: 2000,
+                    ..core(50, 9)
+                },
+            ],
+            corpus: 12,
+            signatures: Vec::new(),
+        };
+        let value: serde_json::Value =
+            serde_json::from_str(&summary_json(&report)).unwrap_or_default();
+        assert_eq!(value["executions"], 150);
+        assert_eq!(value["edges"], 9);
+        assert_eq!(value["cores"], 2);
+        assert_eq!(value["corpus"], 12);
+        assert_eq!(value["seconds"], 2.5);
+        // The loops alone: the cores' inputs added up, the longest core's time.
+        assert_eq!(value["fuzz_executions"], 130);
+        assert_eq!(value["fuzz_seconds"], 2.0);
+        assert_eq!(value["ended"], "plateau");
+    }
 }

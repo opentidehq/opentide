@@ -93,13 +93,19 @@ def nightly_only(job: dict[str, Any]) -> bool:
 # --- The one required check ------------------------------------------------
 
 
+#: The PR fuzzing runs beside the gate, not in it, until 20 pull requests pass without a false
+#: alarm (#2766, .github/AGENTS.md, "PR fuzzing"): joining it is a one-line follow-up that
+#: removes the jobs from this set.
+OUTSIDE_THE_GATE = {"fuzz-pr-select", "fuzz-pr"}
+
+
 def test_the_gate_needs_every_job_that_is_not_the_nightlys() -> None:
     jobs = ci_jobs()
     gated = set(jobs["gate"]["needs"])
     expected = {
         job_id
         for job_id, job in jobs.items()
-        if job_id not in {"gate", "nightly-report"} and not nightly_only(job)
+        if job_id not in {"gate", "nightly-report"} | OUTSIDE_THE_GATE and not nightly_only(job)
     }
     assert gated == expected, {"missing": expected - gated, "extra": gated - expected}
     assert jobs["gate"]["name"] == "PR gate"
@@ -461,11 +467,14 @@ def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_jo
         "plan",
         "fuzz",
         "merge",
+        "throughput",
         "reach",
         "report",
         "history",
         "history-report",
     }
+    # The throughput table only warns: it reads the shards' figures and writes nothing.
+    assert jobs["throughput"]["permissions"] == {"contents": "read"}
     assert jobs["fuzz"]["strategy"]["matrix"] == "${{ fromJSON(needs.plan.outputs.shards) }}"
     writers = {
         job_id
@@ -591,3 +600,76 @@ def test_the_av_gates_clamav_job_scans_both_trees_and_extracts_first() -> None:
     assert runs_[extract].split()[-2:] == ["av-artifacts", "av-extracted"]
     assert runs_[scan].split()[-2:] == ["av-artifacts", "av-extracted"]
     assert (ROOT / "scripts" / "av" / "clamav-scan.sh").is_file()
+
+
+def test_the_pr_fuzzing_has_no_secret_and_no_write_and_stays_outside_the_gate() -> None:
+    """A fork's pull request runs it: a read-only token, no secret, no `pull_request_target`,
+    nothing saved to a cache. Both jobs run on a pull request only (#2766)."""
+    jobs = ci_jobs()
+    text = CI.read_text(encoding="utf-8")
+    for job_id in OUTSIDE_THE_GATE:
+        job = jobs[job_id]
+        assert job_id not in jobs["gate"]["needs"]
+        assert set(job["permissions"].values()) == {"read"}, job_id
+        assert "secrets." not in json.dumps(job), job_id
+        assert not any("sccache-save" in str(s.get("uses", "")) for s in job["steps"]), job_id
+        # A cache is saved from a pull request of this repository only: a fork restores.
+        for step in job["steps"]:
+            if "actions/cache/save" in str(step.get("uses", "")):
+                assert "head.repo.full_name == github.repository" in str(step["if"]), job_id
+    # Opt-in (#2958): the `fuzz` label on a pull request, or Run workflow with `fuzz-base`.
+    gate = " ".join(str(jobs["fuzz-pr-select"]["if"]).split())
+    assert gate == (
+        "(github.event_name == 'pull_request' && "
+        "contains(github.event.pull_request.labels.*.name, 'fuzz')) "
+        "|| (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')"
+    )
+    triggers = yaml.safe_load(CI.read_text(encoding="utf-8"))[True]
+    assert "labeled" in triggers["pull_request"]["types"]  # labelling starts the run
+    assert triggers["workflow_dispatch"]["inputs"]["fuzz-base"]["default"] == ""
+    # Nothing else runs it: no other job needs the selection, and `fuzz-pr` waits for it.
+    assert [j for j, job in jobs.items() if "fuzz-pr-select" in str(job.get("needs"))] == [
+        "fuzz-pr"
+    ]
+    assert jobs["fuzz-pr"]["needs"] == "fuzz-pr-select"
+    assert "pull_request_target" not in text
+    # The build instruments the changed crates, from the selection.
+    env = jobs["fuzz-pr"]["env"]
+    assert env["OPENTIDE_FUZZ_INSTRUMENT"] == "${{ needs.fuzz-pr-select.outputs.instrument }}"
+    # A crash that is new fails the job, after the shard ran.
+    runs = [str(s.get("run", "")) for s in jobs["fuzz-pr"]["steps"]]
+    assert any("pr_fuzz.py classify" in run for run in runs)
+
+
+def test_the_selection_budget_is_what_the_workflow_and_the_guide_say() -> None:
+    from tests.test_ci.test_pr_fuzz import pf
+
+    guide = (ROOT / ".github" / "AGENTS.md").read_text(encoding="utf-8")
+    budget = f"{pf.MAX_TARGETS} targets, {pf.SHARDS} runners, {pf.CORES} cores x {pf.MINUTES:g} min"
+    assert budget in guide
+    assert f"at most {pf.MAX_TARGETS} targets" in CI.read_text(encoding="utf-8")
+
+
+def test_the_pr_fuzzing_diffs_the_pull_request_or_the_dispatchs_base() -> None:
+    """Never a hard-coded path: the select step reads the change from its base and head."""
+    steps = ci_jobs()["fuzz-pr-select"]["steps"]
+    select = next(s for s in steps if s.get("id") == "select")
+    assert 'select --base "${BASE_SHA}" --head "${HEAD_SHA}"' in select["run"]
+    assert "--paths" not in select["run"] and "TEMPORARY" not in select["run"]
+    assert select["env"]["BASE_SHA"] == (
+        "${{ github.event.pull_request.base.sha || inputs.fuzz-base }}"
+    )
+    assert select["env"]["HEAD_SHA"] == "${{ github.event.pull_request.head.sha || github.sha }}"
+
+
+def test_the_fuzz_floors_step_runs_on_pull_requests_with_the_label_and_body_from_the_event() -> (
+    None
+):
+    """#2891: the floors-only-rise check sits in the `wiring` job, reads the labels and the
+    description through the environment (never the shell text) and fetches the base."""
+    steps = load(WORKFLOWS / "ci.yml")["jobs"]["wiring"]["steps"]
+    step = next(s for s in steps if s.get("name") == "The fuzz floors only rise")
+    assert step["if"] == "github.event_name == 'pull_request'"
+    assert set(step["env"]) == {"BASE_SHA", "FUZZ_FLOOR_LABELS", "FUZZ_FLOOR_BODY"}
+    assert "${{" not in step["run"]
+    assert 'cargo xtask fuzz-floors --base "${BASE_SHA}"' in step["run"]

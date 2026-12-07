@@ -1,0 +1,1245 @@
+//! YARA rules under the HarfangLab and Bitdefender profiles, and with none (#2773):
+//! a signature file drawn from the grammar of `yara-x-parser` (the language the
+//! engine checks) and the module catalogue the engine compiles in.
+//!
+//! A file is imports, then one to three rules: modifiers, tags, a `meta:` section,
+//! a `strings:` section (text strings with their modifiers, hex strings with
+//! wildcards, jumps and alternatives, regular expressions) and a `condition:`
+//! drawn over those strings and over the members and functions of the imported
+//! modules, with their types from the catalogue. Every string is used, the
+//! rules are named once, and a rule refers only to rules above it, so a draw
+//! is clean unless it has a [`Flaw`]. About one file in ten has one: an empty
+//! text string, an empty `of` tuple, a call with no arguments, a module or a name
+//! nothing defines, an `include`. Under the Bitdefender profile, which takes
+//! ASCII only, one file in thirty has a character outside it.
+//!
+//! The profile decides what is written: YARA-X-only syntax (`with`, booleans in an
+//! `of` tuple, digit separators, regexp flags, `.len()`) only in a raw `.yar`
+//! file, which allows it.
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use arbitrary::Unstructured;
+use opentide_yara::Dialect;
+use opentide_yara::catalog::{Catalog, Kind, Member};
+
+use super::combine::{Depth, Flaw, Flaws, length, weighted};
+use crate::generate::Draw;
+
+/// How many files in a hundred have a flaw.
+const FLAW_PERCENT: u8 = 10;
+
+/// What the generator reads of one module of the catalogue: the members with a
+/// type it can write an expression of, and the functions with their overloads.
+#[derive(Debug, Default)]
+struct Module {
+    /// Integer members (constants and fields), as written.
+    integers: Vec<String>,
+    /// Float members.
+    floats: Vec<String>,
+    /// String members.
+    strings: Vec<String>,
+    /// Boolean members (plain fields, not calls).
+    booleans: Vec<String>,
+    /// Functions: the path and, per overload, its argument letters and result.
+    functions: Vec<(String, Vec<(String, String)>)>,
+    /// Arrays of structures (`pe.sections`) and the scalar fields of an element.
+    arrays: Vec<(String, Vec<(String, Kind)>)>,
+    /// Dictionaries of strings (`pe.version_info["k"]`).
+    dicts: Vec<String>,
+}
+
+/// The modules a file may import, from the engine's catalogue.
+fn modules() -> &'static BTreeMap<String, Module> {
+    static MODULES: OnceLock<BTreeMap<String, Module>> = OnceLock::new();
+    MODULES.get_or_init(|| {
+        let catalog = Catalog::cached();
+        let mut out = BTreeMap::new();
+        for name in &catalog.known_modules {
+            let mut module = Module::default();
+            collect(catalog, name, "", &mut module);
+            out.insert(name.clone(), module);
+        }
+        out
+    })
+}
+
+/// Reads the members under `path` of `module`, a level at a time: a structure is
+/// walked into, an array of structures keeps its element's scalar fields.
+fn collect(catalog: &Catalog, module: &str, path: &str, into: &mut Module) {
+    let members: Vec<&Member> = catalog.children(module, path).collect();
+    for member in members {
+        if member.path.contains("[]") || member.path.contains("{}") {
+            continue;
+        }
+        // A member named like a keyword (`macho.segments[].filesize`) cannot be written.
+        if member
+            .path
+            .split('.')
+            .any(|segment| catalog.keywords.contains(segment.trim_end_matches("[]")))
+        {
+            continue;
+        }
+        let name = member.path.clone();
+        match member.kind {
+            Kind::Integer => into.integers.push(name),
+            Kind::Float => into.floats.push(name),
+            Kind::String => into.strings.push(name),
+            Kind::Boolean => into.booleans.push(name),
+            Kind::Struct => collect(catalog, module, &member.path, into),
+            Kind::Function => {
+                let overloads: Vec<(String, String)> = member
+                    .overloads
+                    .iter()
+                    .filter(|o| !o.args.contains('?') && !o.args.contains('b'))
+                    .map(|o| (o.args.clone(), o.ret.clone()))
+                    .collect();
+                if !overloads.is_empty() {
+                    into.functions.push((name, overloads));
+                }
+            }
+            Kind::Array if member.element == Some(Kind::Struct) => {
+                let element = format!("{}[]", member.path);
+                let fields: Vec<(String, Kind)> = catalog
+                    .children(module, &element)
+                    .filter_map(|m| {
+                        let leaf = m.path.strip_prefix(element.as_str())?.strip_prefix('.')?;
+                        (matches!(m.kind, Kind::Integer | Kind::String)
+                            && !leaf.contains(['[', '{'])
+                            && !catalog.keywords.contains(leaf))
+                        .then(|| (leaf.to_owned(), m.kind))
+                    })
+                    .collect();
+                if !fields.is_empty() {
+                    into.arrays.push((name, fields));
+                }
+            }
+            Kind::Dict if member.element == Some(Kind::String) => into.dicts.push(name),
+            _ => {}
+        }
+    }
+}
+
+/// A rule file drawn from `u`, for the profile `dialect` names (`None`: a raw
+/// `.yar` file).
+pub fn rule(u: &mut Unstructured<'_>, dialect: Option<Dialect>) -> String {
+    let mut draw = Draw::new(u);
+    let flaws = Flaws::draw(&mut draw, FLAW_PERCENT);
+    let non_ascii = dialect == Some(Dialect::Bitdefender) && draw.chance(1, 30);
+    File {
+        d: draw,
+        flaws,
+        dialect,
+        ascii_only: dialect == Some(Dialect::Bitdefender) && !non_ascii,
+        imports: Vec::new(),
+        rules: Vec::new(),
+        strings: Vec::new(),
+        used: Vec::new(),
+        loops: Vec::new(),
+        depth: Depth::new(3),
+        booleans: false,
+    }
+    .file()
+}
+
+/// A rule file drawn from `u` for the platform a setting names (`harfanglab`,
+/// `bitdefender`, or none).
+pub fn rule_for(u: &mut Unstructured<'_>, platform: &str) -> String {
+    rule(u, Dialect::for_platform(platform))
+}
+
+/// A string of the rule being written.
+#[derive(Debug, Clone)]
+struct Str {
+    /// The identifier without its `$`; empty for an anonymous string.
+    name: String,
+    /// A text or regexp string reads as text, a hex string as bytes.
+    hex: bool,
+}
+
+struct File<'u, 'a> {
+    d: Draw<'u, 'a>,
+    flaws: Flaws,
+    dialect: Option<Dialect>,
+    ascii_only: bool,
+    imports: Vec<String>,
+    rules: Vec<String>,
+    strings: Vec<Str>,
+    used: Vec<bool>,
+    /// The integer variables the loops around the term being written bind.
+    loops: Vec<String>,
+    depth: Depth,
+    /// Whether the last set of an `of` is a tuple of booleans (YARA-X only), which takes no `at` or `in`.
+    booleans: bool,
+}
+
+/// Text values, as the body of a double-quoted string: escapes, inner quotes,
+/// paths, text that looks like syntax.
+const TEXT: &[&str] = &[
+    "cmd.exe",
+    "powershell -enc ",
+    "C:\\\\Windows\\\\System32\\\\cmd.exe",
+    "say \\\"hi\\\"",
+    "tab\\there",
+    "line\\nbreak\\r",
+    "\\x41\\x42\\x43",
+    "http://host.test/a?b=1&c=2",
+    "a b c",
+    "'single'",
+    "$notastring",
+    "{ 4D 5A }",
+    "/not regex/",
+    "a//b",
+    "a/*b*/c",
+    "100%s",
+    "MZ",
+    "This program cannot be run in DOS mode",
+    "\\\\\\\\server\\\\share",
+    "x\\\\",
+];
+
+/// Text outside ASCII: two, three and four bytes in UTF-8, and a right-to-left mark.
+const WIDE_TEXT: &[&str] = &[
+    "caf\u{e9}",
+    "\u{65e5}\u{672c}\u{8a9e}",
+    "\u{1F600}",
+    "na\u{ef}ve \u{202e}",
+];
+
+/// Words rule names are built from (none is a keyword or a module).
+const NAMES: &[&str] = &[
+    "suspicious",
+    "dropper",
+    "loader",
+    "packed",
+    "beacon",
+    "stealer",
+    "wiper",
+    "backdoor",
+    "Ransom",
+    "x",
+    "_hidden",
+    "R2D2",
+];
+
+/// Tags.
+const TAGS: &[&str] = &["malware", "apt", "pe", "generic", "t1059", "Tag_2"];
+
+/// Meta keys (none is a keyword).
+const META_KEYS: &[&str] = &[
+    "author",
+    "description",
+    "reference",
+    "date",
+    "hash",
+    "score",
+    "version",
+    "severity",
+];
+
+/// Regexp atoms with a lazy quantifier, which only go with each other.
+const LAZY_ATOMS: &[&str] = &["a.*?b", "\\w+?x", "[0-9]{2,}?", "y*?z+?"];
+
+/// A regexp's building blocks, each a complete atom of a regexp.
+const REGEX_ATOMS: &[&str] = &[
+    "abc",
+    "\\x41\\x42",
+    "[a-z]+",
+    "[^\\n]*",
+    "\\w+@\\w+",
+    "(ab|cd)+",
+    "(foo|bar|baz)",
+    "\\d{2,4}",
+    "[0-9a-fA-F]{8}",
+    "\\.exe",
+    "\\/",
+    "[\\]x]",
+    "a.c",
+    "\\bword\\b",
+    "x{3,}",
+    "(a|b)?c",
+    "\\\\",
+    "\\t",
+    "\\s+",
+    "\\\"",
+    "\\$a",
+    "\\(\\)",
+];
+
+/// How many bytes the text of a string literal has once its escapes are read
+/// (`\\x41` is one, `\\"` is one).
+fn unescaped_len(body: &str) -> usize {
+    let mut length = 0;
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if chars.next() == Some('x') {
+                chars.next();
+                chars.next();
+            }
+            length += 1;
+        } else {
+            length += c.len_utf8();
+        }
+    }
+    length
+}
+
+impl File<'_, '_> {
+    /// Writes a name no other rule of the file has.
+    fn rule_name(&mut self) -> String {
+        let word = *self.d.pick_ref(NAMES);
+        let name = format!("{word}_{}", self.rules.len());
+        self.rules.push(name.clone());
+        name
+    }
+
+    fn comment(&mut self) -> String {
+        match self.d.below(6) {
+            0 => format!("// {}\n", self.d.word()),
+            1 => format!("/* {} */ ", self.d.word()),
+            _ => String::new(),
+        }
+    }
+
+    fn file(&mut self) -> String {
+        let mut out = String::new();
+        let names: Vec<&String> = modules().keys().collect();
+        let count = *weighted(&mut self.d, &[(5, 0usize), (6, 1), (3, 2), (1, 4)]);
+        for _ in 0..count {
+            let mut name = (*self.d.pick_ref(&names)).clone();
+            if self.flaws.take(Flaw::UnknownName) {
+                name = format!("no_{}_module", self.d.word());
+            }
+            if !self.imports.contains(&name) {
+                out.push_str(&format!("{}import \"{name}\"\n", self.comment()));
+                self.imports.push(name);
+            }
+        }
+        if self.flaws.take(Flaw::MissingArgument) {
+            out.push_str("include \"other.yar\"\n");
+        }
+        let rules = *weighted(&mut self.d, &[(6, 1usize), (3, 2), (1, 3)]);
+        for at in 0..rules {
+            let last = at + 1 == rules;
+            out.push_str(&self.rule_decl(last));
+        }
+        out
+    }
+
+    fn rule_decl(&mut self, last: bool) -> String {
+        let mut out = self.comment();
+        // The last rule has no modifier, so that a file is never only private
+        // or global rules (`yara_empty_signature`).
+        if !last {
+            match self.d.below(6) {
+                0 => out.push_str("private "),
+                1 => out.push_str("global "),
+                _ => {}
+            }
+        }
+        let name = self.rule_name();
+        out.push_str(&format!("rule {name}"));
+        let tags = *weighted(&mut self.d, &[(6, 0usize), (2, 1), (1, 3)]);
+        if tags > 0 {
+            let mut chosen: Vec<&str> = Vec::new();
+            for _ in 0..tags {
+                let tag = *self.d.pick_ref(TAGS);
+                if !chosen.contains(&tag) {
+                    chosen.push(tag);
+                }
+            }
+            out.push_str(&format!(" : {}", chosen.join(" ")));
+        }
+        out.push_str(" {\n");
+        if self.d.chance(2, 3) {
+            out.push_str(&self.meta());
+        }
+        self.strings.clear();
+        let strings = if self.d.chance(3, 4) {
+            self.strings_section()
+        } else {
+            String::new()
+        };
+        out.push_str(&strings);
+        self.used = vec![false; self.strings.len()];
+        self.loops.clear();
+        let condition = self.condition();
+        out.push_str(&format!("  condition:\n    {condition}\n}}\n"));
+        out
+    }
+
+    fn meta(&mut self) -> String {
+        let mut out = String::from("  meta:\n");
+        let count = 1 + self.d.below(4);
+        let mut keys: Vec<&str> = Vec::new();
+        for _ in 0..count {
+            let key = *self.d.pick_ref(META_KEYS);
+            if keys.contains(&key) {
+                continue;
+            }
+            keys.push(key);
+            let value = match self.d.below(6) {
+                0 => self.d.below(1000).to_string(),
+                1 => (*self.d.pick_ref(&["true", "false"])).to_owned(),
+                2 => "\"\"".to_owned(),
+                3 if self.dialect.is_none() && self.d.flip() => {
+                    format!("{}.{}", self.d.below(10), self.d.below(100))
+                }
+                _ => format!("\"{}\"", self.text_value()),
+            };
+            out.push_str(&format!("    {key} = {value}\n"));
+        }
+        if self.dialect == Some(Dialect::Harfanglab) && !keys.contains(&"context") {
+            let context = *self
+                .d
+                .pick_ref(&["file", "memory", "file.pe", "file,memory"]);
+            out.push_str(&format!("    context = \"{context}\"\n"));
+        }
+        out
+    }
+
+    /// The body of a text value: ASCII, or (outside the Bitdefender profile, bar
+    /// one file in thirty) a character that is not.
+    fn text_value(&mut self) -> String {
+        if !self.ascii_only && self.d.chance(1, 6) {
+            return (*self.d.pick_ref(WIDE_TEXT)).to_owned();
+        }
+        (*self.d.pick_ref(TEXT)).to_owned()
+    }
+
+    fn strings_section(&mut self) -> String {
+        let mut out = String::from("  strings:\n");
+        let count = length(&mut self.d, 1, 5);
+        for at in 0..count {
+            let anonymous = self.d.chance(1, 12);
+            let hidden = self.d.chance(1, 10);
+            let name = if anonymous {
+                String::new()
+            } else if hidden {
+                format!("_h{at}")
+            } else {
+                format!("s{at}")
+            };
+            let kind = *weighted(&mut self.d, &[(5, 0), (3, 1), (3, 2)]);
+            let (body, hex) = match kind {
+                0 => (self.text_string(), false),
+                1 => (self.hex_string(), true),
+                _ => (self.regex_string(), false),
+            };
+            out.push_str(&format!("    ${name} = {body}\n"));
+            self.strings.push(Str { name, hex });
+        }
+        out
+    }
+
+    fn text_string(&mut self) -> String {
+        let value = if self.flaws.take(Flaw::EmptyList) {
+            String::new()
+        } else {
+            // A string of 3 bytes or more, so that `base64` takes it.
+            let mut value = self.text_value();
+            while unescaped_len(&value) < 3 {
+                value.push('x');
+            }
+            value
+        };
+        let mods = self.text_modifiers(unescaped_len(&value) >= 3);
+        format!("\"{value}\"{mods}")
+    }
+
+    /// The modifiers of a text string, a set the compiler takes.
+    fn text_modifiers(&mut self, base64_ok: bool) -> String {
+        let mut out = String::new();
+        let mode = *weighted(&mut self.d, &[(5, 0), (3, 1), (2, 2), (4, 3)]);
+        match mode {
+            0 => {}
+            1 => {
+                // nocase, wide, ascii, fullword, private: each once.
+                for word in ["nocase", "wide", "ascii", "fullword", "private"] {
+                    if self.d.chance(1, 3) {
+                        out.push_str(&format!(" {word}"));
+                    }
+                }
+            }
+            2 => {
+                let xor = match self.d.below(4) {
+                    0 => " xor".to_owned(),
+                    1 => format!(" xor({})", self.d.below(256)),
+                    2 => {
+                        let low = self.d.below(100);
+                        format!(" xor({low}-{})", low + self.d.below(100))
+                    }
+                    _ => format!(" xor(0x{:02X}-0xFF)", self.d.below(200)),
+                };
+                out.push_str(&xor);
+                for word in ["wide", "ascii", "fullword", "private"] {
+                    if self.d.chance(1, 4) {
+                        out.push_str(&format!(" {word}"));
+                    }
+                }
+            }
+            _ if base64_ok => {
+                let word = if self.d.flip() {
+                    "base64"
+                } else {
+                    "base64wide"
+                };
+                if self.d.chance(1, 3) {
+                    out.push_str(&format!(" {word}(\"{}\")", self.alphabet()));
+                } else {
+                    out.push_str(&format!(" {word}"));
+                }
+                if self.d.chance(1, 4) {
+                    out.push_str(" private");
+                }
+                if self.d.chance(1, 5) {
+                    out.push_str(" ascii");
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// A base64 alphabet: the standard one, rotated.
+    fn alphabet(&mut self) -> String {
+        let standard: Vec<char> =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+                .chars()
+                .collect();
+        let by = self.d.below(64);
+        (0..64).map(|i| standard[(i + by) % 64]).collect()
+    }
+
+    fn hex_byte(&mut self) -> String {
+        match *weighted(&mut self.d, &[(10, 0), (2, 1), (1, 2), (1, 3), (2, 4)]) {
+            0 => format!("{:02X}", self.d.below(256)),
+            1 => "??".to_owned(),
+            2 => format!("{:X}?", self.d.below(16)),
+            3 => format!("?{:x}", self.d.below(16)),
+            _ => format!("{:02x}", self.d.below(256)),
+        }
+    }
+
+    /// A jump, as written between two bytes.
+    fn hex_jump(&mut self) -> String {
+        match self.d.below(6) {
+            0 => format!("[{}]", 1 + self.d.below(8)),
+            1 => {
+                let low = 1 + self.d.below(8);
+                format!("[{low}-{}]", low + self.d.below(8))
+            }
+            2 => "[-]".to_owned(),
+            3 => format!("[{}-]", self.d.below(8)),
+            4 => format!("[-{}]", 1 + self.d.below(8)),
+            _ => format!("[{}-{}]", self.d.below(3), 3 + self.d.below(300)),
+        }
+    }
+
+    /// A hex string: bytes, wildcards, nibbles, `~` bytes, jumps and alternatives,
+    /// never starting or ending with a jump.
+    fn hex_string(&mut self) -> String {
+        if self.flaws.take(Flaw::EmptyList) {
+            return "{ }".to_owned();
+        }
+        let mut parts: Vec<String> = Vec::new();
+        let count = length(&mut self.d, 1, 9);
+        for at in 0..count {
+            if at > 0 && self.d.chance(1, 5) {
+                parts.push(self.hex_jump());
+            }
+            match self.d.below(8) {
+                0 => {
+                    let branches = 2 + self.d.below(2);
+                    let branches: Vec<String> = (0..branches).map(|_| self.hex_branch()).collect();
+                    parts.push(format!("( {} )", branches.join(" | ")));
+                }
+                1 => parts.push(format!("~{:02X}", self.d.below(256))),
+                2 => parts.push(format!("~{:X}?", self.d.below(16))),
+                _ => {
+                    let byte = self.hex_byte();
+                    parts.push(byte);
+                }
+            }
+            // A jump needs a byte on both sides, and two jumps do not follow
+            // each other: the loop writes one after a part and a part after it.
+        }
+        let mut body = parts.join(" ");
+        match self.d.below(8) {
+            0 => body = format!("{} // {}\n    ", body, self.d.word()),
+            1 => body = format!("{} /* {} */", body, self.d.word()),
+            _ => {}
+        }
+        let private = if self.d.chance(1, 8) { " private" } else { "" };
+        format!("{{ {body} }}{private}")
+    }
+
+    /// One branch of a hex alternative: a byte, then a jump or a byte, then a byte.
+    fn hex_branch(&mut self) -> String {
+        let mut out = vec![self.hex_byte()];
+        match self.d.below(5) {
+            0 => {
+                out.push(format!("[{}]", 1 + self.d.below(4)));
+                out.push(self.hex_byte());
+            }
+            1 => {
+                out.push(self.hex_byte());
+                out.push(self.hex_byte());
+            }
+            2 => {
+                let jump = self.hex_jump();
+                out.push(jump);
+                out.push(self.hex_byte());
+            }
+            _ => {}
+        }
+        out.join(" ")
+    }
+
+    /// A regexp string. It starts with a literal run, so that it cannot match the
+    /// empty string, which the compiler refuses.
+    fn regex_string(&mut self) -> String {
+        let mut body = self.d.word().to_owned();
+        if self.d.chance(1, 8) {
+            // Lazy quantifiers only: the compiler refuses a mix of greedy and lazy.
+            body.push_str(self.d.pick_ref(LAZY_ATOMS));
+        } else {
+            let atoms = length(&mut self.d, 0, 3);
+            for _ in 0..atoms {
+                body.push_str(self.d.pick_ref(REGEX_ATOMS));
+            }
+        }
+        if self.d.chance(1, 8) {
+            body.insert(0, '^');
+        }
+        if self.d.chance(1, 8) {
+            body.push('$');
+        }
+        let mut flags = String::new();
+        if self.d.chance(1, 4) {
+            flags.push('i');
+        }
+        if self.d.chance(1, 6) {
+            flags.push('s');
+        }
+        let mods = self.text_modifiers(false);
+        // `xor` and `base64` take no regexp; `fullword`, `wide`, `ascii`, `nocase`
+        // and `private` do.
+        let mods = if mods.contains("xor") || mods.contains("base64") {
+            String::new()
+        } else {
+            mods
+        };
+        format!("/{body}/{flags}{mods}")
+    }
+
+    // ------------------------------------------------------------ the condition
+
+    fn condition(&mut self) -> String {
+        let mut out = self.boolean();
+        let mut unused: Vec<String> = Vec::new();
+        let mut anonymous = false;
+        for (at, string) in self.strings.iter().enumerate() {
+            if self.used[at] || string.name.starts_with('_') {
+                continue;
+            }
+            if string.name.is_empty() {
+                anonymous = true;
+            } else {
+                unused.push(format!("${}", string.name));
+            }
+        }
+        if anonymous {
+            out = format!("({out}) {} any of them", self.connective());
+        } else if !unused.is_empty() {
+            let tuple = if unused.len() == 1 {
+                unused.remove(0)
+            } else {
+                format!("any of ({})", unused.join(", "))
+            };
+            out = format!("({out}) {} {tuple}", self.connective());
+        }
+        out
+    }
+
+    fn connective(&mut self) -> &'static str {
+        if self.d.chance(2, 3) { "and" } else { "or" }
+    }
+
+    /// A boolean expression.
+    fn boolean(&mut self) -> String {
+        let count = *weighted(&mut self.d, &[(5, 1usize), (4, 2), (2, 3)]);
+        let mut out = self.term();
+        for _ in 1..count {
+            let joiner = if self.d.chance(2, 3) { "and" } else { "or" };
+            let next = self.term();
+            let mut break_line = String::new();
+            if self.d.chance(1, 6) {
+                break_line.push('\n');
+                break_line.push_str("    ");
+            }
+            out = format!("{out} {joiner} {break_line}{next}");
+        }
+        out
+    }
+
+    /// A parenthesised boolean, one level down, or a plain term at the bound.
+    fn nested(&mut self) -> String {
+        if !self.depth.enter() {
+            return "true".to_owned();
+        }
+        let inner = self.boolean();
+        self.depth.leave();
+        format!("({inner})")
+    }
+
+    fn string_with(&mut self, want_hex: Option<bool>) -> Option<usize> {
+        let candidates: Vec<usize> = self
+            .strings
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.name.is_empty() && want_hex.is_none_or(|h| h.eq(&s.hex)))
+            .map(|(at, _)| at)
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+        let at = *self.d.pick_ref(&candidates);
+        self.used[at] = true;
+        Some(at)
+    }
+
+    fn term(&mut self) -> String {
+        match *weighted(
+            &mut self.d,
+            &[
+                (6, 0),
+                (3, 1),
+                (4, 2),
+                (5, 3),
+                (3, 4),
+                (4, 5),
+                (4, 6),
+                (3, 7),
+                (2, 8),
+                (3, 9),
+                (2, 10),
+                (1, 11),
+                (1, 12),
+            ],
+        ) {
+            0 => self.string_term(),
+            1 => self.count_term(),
+            2 => self.of_term(),
+            3 => self.module_term(),
+            4 => self.file_term(),
+            5 => self.for_term(),
+            6 => self.string_operator_term(),
+            7 => self.nested(),
+            8 => {
+                let inner = self.term();
+                format!("not {inner}")
+            }
+            9 => self.rule_ref(),
+            10 => self.with_term(),
+            11 => (*self.d.pick_ref(&["true", "false"])).to_owned(),
+            _ => self.defined_term(),
+        }
+    }
+
+    fn rule_ref(&mut self) -> String {
+        // The rules above this one that are not the one being written.
+        let above = self.rules.len().saturating_sub(1);
+        if above > 0 && self.d.chance(2, 3) {
+            return self.rules[self.d.below(above)].clone();
+        }
+        self.file_term()
+    }
+
+    /// `$s`, `$s at N`, `$s in (a..b)`.
+    fn string_term(&mut self) -> String {
+        let Some(at) = self.string_with(None) else {
+            return self.file_term();
+        };
+        let name = self.strings[at].name.clone();
+        if self.flaws.take(Flaw::UnknownName) {
+            return format!("$undefined_{}", self.d.below(100));
+        }
+        match self.d.below(5) {
+            0 => format!("${name} at {}", self.offset()),
+            1 => {
+                let low = self.d.below(1000);
+                format!("${name} in ({low}..{})", low + self.d.below(5000))
+            }
+            2 => format!("${name} in (filesize - {}..filesize)", self.d.below(4096)),
+            _ => format!("${name}"),
+        }
+    }
+
+    /// `#s > N`, `@s[1] < N`, `!s == N`.
+    fn count_term(&mut self) -> String {
+        let Some(at) = self.string_with(None) else {
+            return self.file_term();
+        };
+        let name = self.strings[at].name.clone();
+        let compare = *self.d.pick_ref(&["==", "!=", "<", "<=", ">", ">="]);
+        let left = match self.d.below(5) {
+            0 => format!("#{name}"),
+            1 => format!("@{name}"),
+            2 => format!("@{name}[{}]", 1 + self.d.below(3)),
+            3 => format!("!{name}"),
+            _ => format!("!{name}[{}]", 1 + self.d.below(3)),
+        };
+        format!("{left} {compare} {}", self.small_int())
+    }
+
+    /// `any of them`, `2 of ($a, $b)`, `all of ($s*)`, `50% of them`, with a range
+    /// or an offset.
+    fn of_term(&mut self) -> String {
+        if self.strings.is_empty() {
+            return self.module_term();
+        }
+        let quantifier = match self.d.below(7) {
+            0 => "any".to_owned(),
+            1 => "all".to_owned(),
+            2 => "none".to_owned(),
+            3 => format!("{}", 1 + self.d.below(3)),
+            4 => format!("{}%", 1 + self.d.below(100)),
+            5 => "1".to_owned(),
+            _ => "any".to_owned(),
+        };
+        self.booleans = false;
+        let set = self.string_set();
+        let tail = match self.d.below(8) {
+            _ if self.booleans => String::new(),
+            0 if !quantifier.ends_with('%') => format!(" at {}", self.d.below(5000)),
+            1 if !quantifier.ends_with('%') => {
+                let low = self.d.below(1000);
+                format!(" in ({low}..{})", low + self.d.below(5000))
+            }
+            _ => String::new(),
+        };
+        if self.flaws.take(Flaw::EmptyList) {
+            return format!("{quantifier} of (){tail}");
+        }
+        // `at` and `in` take a quantifier of one string at a time: keep the
+        // tuple to what the compiler reads without a warning.
+        format!("{quantifier} of {set}{tail}")
+    }
+
+    /// `them`, a tuple of strings, a tuple with a wildcard, and (outside a profile) a tuple of booleans.
+    fn string_set(&mut self) -> String {
+        let named: Vec<usize> = (0..self.strings.len())
+            .filter(|at| !self.strings[*at].name.is_empty())
+            .collect();
+        if named.is_empty() || self.d.chance(1, 3) {
+            self.used.fill(true);
+            return "them".to_owned();
+        }
+        if self.d.chance(1, 5) {
+            // `$s*` matches the strings whose names start with `s`.
+            let mut any = false;
+            for at in &named {
+                if self.strings[*at].name.starts_with('s') {
+                    self.used[*at] = true;
+                    any = true;
+                }
+            }
+            if any {
+                return "($s*)".to_owned();
+            }
+        }
+        if self.dialect.is_none() && self.d.chance(1, 8) {
+            // A tuple of booleans: YARA-X only.
+            let a = self.file_term();
+            let b = self.file_term();
+            self.booleans = true;
+            return format!("({a}, {b})");
+        }
+        let count = 1 + self.d.below(named.len().min(3));
+        let mut chosen = Vec::new();
+        for _ in 0..count {
+            let at = *self.d.pick_ref(&named);
+            self.used[at] = true;
+            let name = format!("${}", self.strings[at].name);
+            if !chosen.contains(&name) {
+                chosen.push(name);
+            }
+        }
+        format!("({})", chosen.join(", "))
+    }
+
+    /// A loop: over a range, a tuple of integers, a module's array, or strings.
+    fn for_term(&mut self) -> String {
+        let quantifier = *self.d.pick_ref(&["any", "all", "none", "2", "1"]);
+        if self.depth.left() == 0 {
+            return self.file_term();
+        }
+        self.depth.enter();
+        let text = match self.d.below(4) {
+            0 if !self.strings.is_empty() => {
+                // `for any of them : ( $ at 0 )`: the string is `$`.
+                self.booleans = false;
+                let mut set = self.string_set();
+                if self.booleans {
+                    // A tuple of booleans has no `$` to loop over.
+                    "them".clone_into(&mut set);
+                }
+                let body = *self.d.pick_ref(&[
+                    "$",
+                    "# > 1",
+                    "@ < 1000",
+                    "! > 3",
+                    "$ at 0",
+                    "$ in (0..100)",
+                ]);
+                format!("for {quantifier} of {set} : ( {body} )")
+            }
+            1 => {
+                let var = format!("i{}", self.loops.len());
+                let range = match self.d.below(3) {
+                    0 => format!("(1..{})", 1 + self.d.below(9)),
+                    1 => format!("(0, {}, {})", self.d.below(5), 5 + self.d.below(50)),
+                    _ => match self.string_with(None) {
+                        Some(at) => format!("(1..#{})", self.strings[at].name),
+                        None => "(1..3)".to_owned(),
+                    },
+                };
+                self.loops.push(var.clone());
+                let body = self.loop_body();
+                self.loops.pop();
+                format!("for {quantifier} {var} in {range} : ( {body} )")
+            }
+            _ => match self.array_loop(quantifier) {
+                Some(text) => text,
+                None => {
+                    self.depth.leave();
+                    return self.file_term();
+                }
+            },
+        };
+        self.depth.leave();
+        text
+    }
+
+    /// The body of a loop over integers: a comparison on the variable, or a string
+    /// offset at it.
+    fn loop_body(&mut self) -> String {
+        let Some(var) = self.loops.last().cloned() else {
+            return "true".to_owned();
+        };
+        match self.d.below(4) {
+            0 => match self.string_with(None) {
+                Some(at) => {
+                    let name = self.strings[at].name.clone();
+                    format!("@{name}[{var}] < {}", self.offset())
+                }
+                None => format!("{var} > 0"),
+            },
+            1 => format!("{var} % 2 == 0"),
+            2 => format!("uint8({var}) != 0"),
+            _ => format!("{var} < {}", self.small_int()),
+        }
+    }
+
+    /// `for any s in pe.sections : ( s.name == ".text" )`.
+    fn array_loop(&mut self, quantifier: &str) -> Option<String> {
+        let all: Vec<(String, String, usize)> = self
+            .imports
+            .iter()
+            .filter_map(|name| modules().get(name).map(|m| (name.clone(), m)))
+            .flat_map(|(name, module)| {
+                module
+                    .arrays
+                    .iter()
+                    .enumerate()
+                    .map(move |(at, (path, _))| (name.clone(), path.clone(), at))
+            })
+            .collect();
+        if all.is_empty() {
+            return None;
+        }
+        let (module, path, at) = self.d.pick_ref(&all).clone();
+        let fields = &modules().get(&module)?.arrays.get(at)?.1;
+        let var = format!("e{}", self.loops.len());
+        let (field, kind) = self.d.pick_ref(fields).clone();
+        let condition = if kind == Kind::String {
+            let value = self.text_value_plain();
+            format!("{var}.{field} == \"{value}\"")
+        } else {
+            let compare = *self.d.pick_ref(&["==", "!=", "<", ">", ">="]);
+            format!("{var}.{field} {compare} {}", self.small_int())
+        };
+        Some(format!(
+            "for {quantifier} {var} in {module}.{path} : ( {condition} )"
+        ))
+    }
+
+    /// A text value with nothing in it that a comparison with a module string would trip on.
+    fn text_value_plain(&mut self) -> String {
+        match self.d.below(4) {
+            0 => String::new(),
+            1 => ".text".to_owned(),
+            2 => self.text_value(),
+            _ => self.d.word().to_owned(),
+        }
+    }
+
+    /// `uint16(0) == 0x5A4D`, `filesize < 2MB`, `entrypoint`-free forms.
+    fn file_term(&mut self) -> String {
+        let compare = *self.d.pick_ref(&["==", "!=", "<", "<=", ">", ">="]);
+        match self.d.below(6) {
+            0 => format!(
+                "uint16(0) == 0x{}",
+                ["5A4D", "4D5A", "5a4d"][self.d.below(3)]
+            ),
+            1 => format!("uint32(0) {compare} {}", self.int_expr()),
+            2 => format!("filesize {compare} {}", self.size()),
+            3 => {
+                let reader = *self.d.pick_ref(&[
+                    "int8", "int16", "int32", "uint8be", "uint16be", "uint32be", "int16be",
+                ]);
+                format!(
+                    "{reader}({}) {compare} {}",
+                    self.small_int(),
+                    self.small_int()
+                )
+            }
+            4 if self.dialect.is_none() => {
+                let reader = *self
+                    .d
+                    .pick_ref(&["uint64", "int64be", "float32", "float64be"]);
+                format!(
+                    "{reader}({}) {compare} {}",
+                    self.small_int(),
+                    self.small_int()
+                )
+            }
+            _ => format!("filesize {compare} {}", self.size()),
+        }
+    }
+
+    /// `1KB`, `2MB`, `4096`, `0x1000`.
+    fn size(&mut self) -> String {
+        match self.d.below(4) {
+            0 => format!("{}KB", 1 + self.d.below(900)),
+            1 => format!("{}MB", 1 + self.d.below(20)),
+            2 => format!("0x{:X}", self.d.below(100_000)),
+            _ => {
+                let value = self.d.below(1_000_000);
+                if self.dialect.is_none() && self.d.chance(1, 4) {
+                    // A digit separator: YARA-X only.
+                    format!("{}_{:03}", value / 1000 + 1, value % 1000)
+                } else {
+                    value.to_string()
+                }
+            }
+        }
+    }
+
+    /// A place in the file, as `at` and `in` take it: never negative, and a range
+    /// in order.
+    fn offset(&mut self) -> String {
+        match self.d.below(5) {
+            0 => format!("filesize - {}", self.d.below(4096)),
+            1 => format!(
+                "({} + {}) * {}",
+                self.d.below(50),
+                self.d.below(50),
+                self.d.below(9)
+            ),
+            2 => format!("0x{:X}", self.d.below(0x10000)),
+            _ => self.d.below(5000).to_string(),
+        }
+    }
+
+    fn small_int(&mut self) -> String {
+        match self.d.below(5) {
+            0 => "0".to_owned(),
+            1 => format!("0x{:X}", self.d.below(4096)),
+            _ => self.d.below(100).to_string(),
+        }
+    }
+
+    /// An integer expression: a literal, `filesize`, a count, arithmetic.
+    fn int_expr(&mut self) -> String {
+        match self.d.below(9) {
+            0 => "filesize".to_owned(),
+            1 => format!("filesize - {}", self.d.below(100)),
+            2 => format!(
+                "({} + {}) * {}",
+                self.small_int(),
+                self.small_int(),
+                self.d.below(9)
+            ),
+            3 => format!("{} \\ {}", self.small_int(), 1 + self.d.below(9)),
+            4 => format!("{} << {}", self.d.below(100), self.d.below(8)),
+            5 => format!("~{} & 0xFF", self.d.below(100)),
+            6 => format!("-{}", self.d.below(100)),
+            7 => format!(
+                "{} ^ {} | {}",
+                self.d.below(9),
+                self.d.below(9),
+                self.d.below(9)
+            ),
+            _ => self.small_int(),
+        }
+    }
+
+    /// A condition on a string a module gives, or a regexp.
+    fn string_operator_term(&mut self) -> String {
+        let operator = *weighted(
+            &mut self.d,
+            &[
+                (3, "contains"),
+                (2, "icontains"),
+                (2, "startswith"),
+                (1, "istartswith"),
+                (2, "endswith"),
+                (1, "iendswith"),
+                (2, "iequals"),
+                (2, "matches"),
+                (1, "=="),
+            ],
+        );
+        let left = self.string_source();
+        if operator == "matches" {
+            let atom = *self.d.pick_ref(REGEX_ATOMS);
+            let flag = if self.d.flip() { "i" } else { "" };
+            return format!("{left} matches /{}{atom}/{flag}", self.d.word());
+        }
+        let value = self.text_value_plain();
+        format!("{left} {operator} \"{value}\"")
+    }
+
+    /// A string expression: a module's string member, a dictionary entry, a
+    /// function's result, or a literal.
+    fn string_source(&mut self) -> String {
+        let imported: Vec<String> = self.imports.clone();
+        let mut options: Vec<String> = Vec::new();
+        for name in &imported {
+            let Some(module) = modules().get(name) else {
+                continue;
+            };
+            for path in &module.strings {
+                options.push(format!("{name}.{path}"));
+            }
+            for path in &module.dicts {
+                options.push(format!("{name}.{path}[\"{}\"]", self.d.word()));
+            }
+            for (path, fields) in &module.arrays {
+                if let Some((field, _)) = fields.iter().find(|(_, k)| *k == Kind::String) {
+                    options.push(format!("{name}.{path}[{}].{field}", self.d.below(3)));
+                }
+            }
+        }
+        if options.is_empty() || self.d.chance(1, 8) {
+            return format!("\"{}\"", self.text_value_plain());
+        }
+        self.d.pick_ref(&options).clone()
+    }
+
+    /// A condition on an imported module: a field compared, a predicate called, a
+    /// function called with the arguments of an overload.
+    fn module_term(&mut self) -> String {
+        if self.imports.is_empty() {
+            return self.file_term();
+        }
+        let name = self.d.pick_ref(&self.imports.clone()).clone();
+        let Some(module) = modules().get(&name) else {
+            // A module nothing defines (a flaw): use it as written.
+            return format!("{name}.is_dll() and {}", self.file_term());
+        };
+        let compare = *self.d.pick_ref(&["==", "!=", "<", "<=", ">", ">="]);
+        match self.d.below(6) {
+            0 if !module.integers.is_empty() => {
+                let path = self.d.pick_ref(&module.integers).clone();
+                format!("{name}.{path} {compare} {}", self.small_int())
+            }
+            1 if !module.booleans.is_empty() => {
+                let path = self.d.pick_ref(&module.booleans).clone();
+                format!("{name}.{path}")
+            }
+            2 if !module.floats.is_empty() => {
+                let path = self.d.pick_ref(&module.floats).clone();
+                format!(
+                    "{name}.{path} {compare} {}.{}",
+                    self.d.below(10),
+                    self.d.below(10)
+                )
+            }
+            3 if !module.strings.is_empty() || !module.arrays.is_empty() => {
+                self.string_operator_term()
+            }
+            _ if !module.functions.is_empty() => self.call_term(&name, module),
+            _ => self.file_term(),
+        }
+    }
+
+    /// A call of one of the module's functions with the arguments of an overload.
+    fn call_term(&mut self, name: &str, module: &Module) -> String {
+        let (path, overloads) = self.d.pick_ref(&module.functions).clone();
+        let (args, ret) = self.d.pick_ref(&overloads).clone();
+        let written: Vec<String> = if self.flaws.take(Flaw::MissingArgument) {
+            Vec::new()
+        } else {
+            args.chars().map(|letter| self.argument(letter)).collect()
+        };
+        let call = format!("{name}.{path}({})", written.join(", "));
+        match ret.as_str() {
+            "boolean" => call,
+            "string" => {
+                let value = self.text_value_plain();
+                format!("{call} == \"{value}\"")
+            }
+            "float" => format!("{call} > {}.{}", self.d.below(8), self.d.below(10)),
+            _ => {
+                let compare = *self.d.pick_ref(&["==", "!=", "<", ">", ">=", "<="]);
+                format!("{call} {compare} {}", self.small_int())
+            }
+        }
+    }
+
+    fn argument(&mut self, letter: char) -> String {
+        match letter {
+            's' => format!("\"{}\"", self.text_value_plain()),
+            'r' => format!("/{}{}/", self.d.word(), self.d.pick_ref(REGEX_ATOMS)),
+            'f' => format!("{}.{}", self.d.below(8), self.d.below(10)),
+            _ => match self.d.below(4) {
+                0 => "0".to_owned(),
+                1 => "filesize".to_owned(),
+                _ => self.small_int(),
+            },
+        }
+    }
+
+    /// `defined pe.number_of_sections`, `defined filesize`.
+    fn defined_term(&mut self) -> String {
+        let imported = self.imports.clone();
+        let integers: Vec<String> = imported
+            .iter()
+            .filter_map(|n| modules().get(n).map(|m| (n, m)))
+            .flat_map(|(n, m)| m.integers.iter().map(move |p| format!("{n}.{p}")))
+            .collect();
+        if integers.is_empty() {
+            return "defined filesize".to_owned();
+        }
+        format!("defined {}", self.d.pick_ref(&integers))
+    }
+
+    /// `with n = expr : ( n > 3 )`: YARA-X only.
+    fn with_term(&mut self) -> String {
+        if self.dialect.is_some() {
+            return self.file_term();
+        }
+        let var = format!("w{}", self.loops.len());
+        let value = self.small_int();
+        let compare = *self.d.pick_ref(&["==", "<", ">"]);
+        format!(
+            "with {var} = {value}, {var}2 = {} : ( {var} {compare} {var}2 )",
+            self.small_int()
+        )
+    }
+}

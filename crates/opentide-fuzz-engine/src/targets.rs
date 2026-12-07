@@ -15,6 +15,7 @@ const PLANTED: &[(&str, RunFn)] = &[
     ("plant-hang", plant_hang),
     ("plant-memory", plant_memory),
     ("plant-bytes", plant_bytes),
+    ("plant-slow", plant_slow),
     ("plant-thread-hang", plant_thread_hang),
     ("plant-thread-spin", plant_thread_spin),
     ("plant-thread-panic", plant_thread_panic),
@@ -117,6 +118,18 @@ fn plant_thread_panic(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 fn plant_bytes(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let bytes = input.peek_bytes(input.len()).unwrap_or_default().to_vec();
     count_bytes(&bytes);
+    Ok(())
+}
+
+/// How long [`plant_slow`] takes for an input.
+pub const SLOW: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Counts the input's bytes and takes [`SLOW`] for each input: a target of the speed `kql` has
+/// under instrumentation (80 to 100 ms), for the tests of the time budget (#2965).
+fn plant_slow(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let bytes = input.peek_bytes(input.len()).unwrap_or_default().to_vec();
+    count_bytes(&bytes);
+    std::thread::sleep(SLOW);
     Ok(())
 }
 

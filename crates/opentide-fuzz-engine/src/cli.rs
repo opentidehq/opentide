@@ -282,6 +282,15 @@ fn supervise(args: &RunArgs) -> ExitCode {
     match supervisor::run(&options) {
         Ok(report) => {
             eprint!("{}", supervisor::render(&report));
+            // A figure the nightly reads. It goes under `stats/`: `triage` reads the files
+            // directly in the run's folder as crashes. A failure to write it costs the figure.
+            let stats = out_of(args.out.as_ref(), &args.target).join("stats");
+            let _ = std::fs::create_dir_all(&stats).and_then(|()| {
+                std::fs::write(
+                    stats.join("summary.json"),
+                    supervisor::summary_json(&report),
+                )
+            });
             if report.ended == supervisor::Ended::RestartsExhausted {
                 eprintln!("fuzz: the restarts were used up before the time was");
                 ExitCode::from(2)
