@@ -22,7 +22,7 @@ use opentide_spec::Work;
 use opentide_spec::{
     chain_paid, lead_width, lemma_ascii_char, lemma_chain_bound, lemma_char_end,
     lemma_tiles_between_append, lemma_tiles_between_bounds, lemma_tiles_between_one, no_work, paid,
-    tiles_between, white_space_at,
+    tiles_between,
 };
 use rowan::{TextRange, TextSize};
 use vstd::prelude::*;
@@ -38,11 +38,17 @@ use vstd::utf8::{
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
 #[logos(extras = Memo)]
 enum Token {
-    /// What tree-sitter's `\s` was: the Unicode white space. One character
-    /// by the regex, the rest of the run by [`white_space_run`]: a repeated
-    /// class with multi-byte members is a repeated group of byte sequences,
-    /// which logos' generated code recurses on once per character.
-    #[regex(r"[\t\n\x0B\x0C\r \u{85}\u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}]", white_space_run)]
+    /// What Kusto.Language reads as white space (measured against 12.4.1 over
+    /// every character of the Basic Multilingual Plane, #3054): not Unicode's
+    /// `White_Space`. U+000B, U+0085, U+2028 and U+2029 are errors there, and
+    /// U+180E, U+200B and U+FEFF (a byte-order mark) are white space. One
+    /// character by the regex, the rest of the run by [`white_space_run`]: a
+    /// repeated class with multi-byte members is a repeated group of byte
+    /// sequences, which logos' generated code recurses on once per character.
+    #[regex(
+        r"[\t\n\x0C\r \u{A0}\u{1680}\u{180E}\u{2000}-\u{200B}\u{202F}\u{205F}\u{3000}\u{FEFF}]",
+        white_space_run
+    )]
     Whitespace,
     #[regex(r"//[^\n]*", allow_greedy = true)]
     Comment,
@@ -625,41 +631,65 @@ fn fenced_end(s: &str, at: usize, fence: u8, memo: &mut Memo) -> (r: (usize, boo
     (len, false)
 }
 
-/// `white_space_at`, read: at most the three bytes from `i`.
+/// Whether a white-space character starts at `i` of `b`, as Kusto.Language
+/// lexes it (#3054), as UTF-8 bytes: U+0009, U+000A, U+000C, U+000D, U+0020,
+/// U+00A0, U+1680, U+180E, U+2000 to U+200B, U+202F, U+205F, U+3000 and
+/// U+FEFF. Unicode's `White_Space` (`opentide_spec::white_space_at`) has
+/// U+000B, U+0085, U+2028 and U+2029 too, which Kusto.Language rejects, and
+/// lacks U+180E, U+200B and U+FEFF, which it accepts. A test holds the byte
+/// reader to a list of characters over every `char`.
+pub open spec fn kql_white_space_at(b: Seq<u8>, i: int) -> bool {
+    &&& 0 <= i < b.len()
+    &&& {
+        let c = b[i];
+        ||| c == 0x09u8 || c == 0x0Au8 || c == 0x0Cu8 || c == 0x0Du8 || c == 0x20u8
+        ||| c == 0xC2u8 && i + 1 < b.len() && b[i + 1] == 0xA0u8
+        ||| c == 0xE1u8 && i + 2 < b.len() && ((b[i + 1] == 0x9Au8 && b[i + 2] == 0x80u8) || (b[i
+            + 1] == 0xA0u8 && b[i + 2] == 0x8Eu8))
+        ||| c == 0xE2u8 && i + 2 < b.len() && b[i + 1] == 0x80u8 && (0x80u8 <= b[i + 2]
+            <= 0x8Bu8 || b[i + 2] == 0xAFu8)
+        ||| c == 0xE2u8 && i + 2 < b.len() && b[i + 1] == 0x81u8 && b[i + 2] == 0x9Fu8
+        ||| c == 0xE3u8 && i + 2 < b.len() && b[i + 1] == 0x80u8 && b[i + 2] == 0x80u8
+        ||| c == 0xEFu8 && i + 2 < b.len() && b[i + 1] == 0xBBu8 && b[i + 2] == 0xBFu8
+    }
+}
+
+/// `kql_white_space_at`, read: at most the three bytes from `i`.
 #[expect(clippy::manual_range_contains, reason = "Verus specifies no `RangeInclusive::contains`")]
 fn is_white_space_at(b: &[u8], i: usize) -> (r: bool)
     ensures
-        r == white_space_at(b@, i as int),
+        r == kql_white_space_at(b@, i as int),
 {
     let len = b.len();
     if i >= len {
         return false;
     }
     let c = b[i];
-    if (0x09 <= c && c <= 0x0D) || c == 0x20 {
+    if c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D || c == 0x20 {
         return true;
     }
     if c == 0xC2 {
-        return i + 1 < len && (b[i + 1] == 0x85 || b[i + 1] == 0xA0);
+        return i + 1 < len && b[i + 1] == 0xA0;
     }
     if len - i <= 2 {
         return false;
     }
     let (second, third) = (b[i + 1], b[i + 2]);
     match c {
-        0xE1 => second == 0x9A && third == 0x80,
-        0xE2 => (second == 0x80 && ((0x80 <= third && third <= 0x8A) || third == 0xA8 || third
-            == 0xA9 || third == 0xAF)) || (second == 0x81 && third == 0x9F),
+        0xE1 => (second == 0x9A && third == 0x80) || (second == 0xA0 && third == 0x8E),
+        0xE2 => (second == 0x80 && ((0x80 <= third && third <= 0x8B) || third == 0xAF))
+            || (second == 0x81 && third == 0x9F),
         0xE3 => second == 0x80 && third == 0x80,
+        0xEF => second == 0xBB && third == 0xBF,
         _ => false,
     }
 }
 
 /// Where `white_space_run` ends the run of white space of `s` whose first
 /// character ends at `at`: at the first character
-/// from `at` that is not white space (Unicode's `White_Space`, read from its
-/// UTF-8 bytes, `opentide_spec::white_space_at`, which a test holds to
-/// `char::is_whitespace` for every `char`), or the end. Each white-space
+/// from `at` that is not white space (Kusto.Language's, read from its UTF-8
+/// bytes, `kql_white_space_at`, which a test holds to a list of characters for
+/// every `char`), or the end. Each white-space
 /// character starts with a lead byte, so the end is `at` or a char boundary;
 /// each probe reads at most three bytes, for a character of one or more.
 fn white_space_end(s: &str, at: usize, memo: &mut Memo) -> (r: usize)
@@ -669,7 +699,7 @@ fn white_space_end(s: &str, at: usize, memo: &mut Memo) -> (r: usize)
     ensures
         at <= r <= s.spec_bytes().len(),
         r == at || is_char_boundary(s.spec_bytes(), r as int),
-        r < s.spec_bytes().len() ==> !white_space_at(s.spec_bytes(), r as int),
+        r < s.spec_bytes().len() ==> !kql_white_space_at(s.spec_bytes(), r as int),
         memo_ok(*final(memo), s.spec_bytes()),
         typed_kept(*old(memo), *final(memo)),
         paid(work_k(), old(memo).work(), final(memo).work(), at - 1, r as int),
@@ -1814,28 +1844,20 @@ pub(crate) mod tests {
         (bytes.len(), false)
     }
 
-    /// The white space `white_space_run` took before its scan read bytes
-    /// (#2711): tree-sitter's `\s`, by `char`.
-    fn is_white_space_as_before(c: char) -> bool {
+    /// What Kusto.Language reads as white space (#3054), by `char`: the
+    /// measured set `kql_white_space_at` and the lexer's regex both follow.
+    fn is_kusto_white_space(c: char) -> bool {
         matches!(
             c,
-            '\t' | '\n'
-                | '\u{0B}'
-                | '\u{0C}'
-                | '\r'
-                | ' '
-                | '\u{85}'
-                | '\u{A0}'
-                | '\u{1680}'
-                | '\u{2000}'
-                ..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+            '\t' | '\n' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{180E}' | '\u{2000}'
+                ..='\u{200B}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}'
         )
     }
 
-    /// `white_space_run`'s scan as it was before (#2711): the bytes to bump.
-    fn white_space_as_before(rest: &str) -> usize {
+    /// `white_space_run`'s scan by `char`: the bytes to bump.
+    fn white_space_by_char(rest: &str) -> usize {
         rest.char_indices()
-            .find(|&(_, c)| !is_white_space_as_before(c))
+            .find(|&(_, c)| !is_kusto_white_space(c))
             .map_or(rest.len(), |(at, _)| at)
     }
 
@@ -1875,13 +1897,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_proved_white_space_scan_is_the_one_before_it() {
+    fn the_proved_white_space_scan_is_the_one_by_char() {
         // Every white space by its lead byte, and the characters that share a
         // lead byte or a second byte with one but are not white space.
         let alphabet = [
-            " ", "\t", "\r", "x", "\u{85}", "\u{A0}", "\u{A1}", "\u{1680}", "\u{1681}", "\u{2000}",
-            "\u{200A}", "\u{200B}", "\u{2028}", "\u{202F}", "\u{205F}", "\u{2060}", "\u{3000}",
-            "\u{3001}", "\u{180E}",
+            " ", "\t", "\r", "x", "\u{B}", "\u{85}", "\u{A0}", "\u{A1}", "\u{1680}", "\u{1681}",
+            "\u{2000}", "\u{200A}", "\u{200B}", "\u{200C}", "\u{2028}", "\u{2029}", "\u{202F}",
+            "\u{205F}", "\u{2060}", "\u{3000}", "\u{3001}", "\u{180E}", "\u{180F}", "\u{FEFF}",
+            "\u{FEFE}",
         ];
         let mut cases = 0;
         for source in texts(&alphabet, 4) {
@@ -1889,7 +1912,7 @@ pub(crate) mod tests {
                 let end = white_space_end(&source, at, &mut Memo::new());
                 assert_eq!(
                     end - at,
-                    white_space_as_before(source.get(at..).unwrap_or_default()),
+                    white_space_by_char(source.get(at..).unwrap_or_default()),
                     "{source:?} {at}"
                 );
                 cases += 1;
@@ -2261,10 +2284,16 @@ pub(crate) mod tests {
     /// Found by review (#1314): a run of multi-byte white space (`\u{3000}`,
     /// `\u{A0}`) aborted on a 1 MB stack: the repeated class recursed once
     /// per character in logos' generated code. A run is one token whatever
-    /// its length or mix, and `\s` is still the set it was.
+    /// its length or mix.
     #[test]
     fn a_long_run_of_white_space_is_one_token_on_a_small_stack() {
-        for unit in ["\u{3000}", "\u{A0}", " \u{2028}\t", "\u{205F}\r\n"] {
+        for unit in [
+            "\u{3000}",
+            "\u{A0}",
+            " \u{FEFF}\t",
+            "\u{205F}\r\n",
+            "\u{200B}\u{180E}",
+        ] {
             let source = unit.repeat(1_000_000);
             let lexemes = std::thread::Builder::new()
                 .stack_size(1 << 20)
@@ -2274,26 +2303,89 @@ pub(crate) mod tests {
                 .expect("the lexer overflowed or panicked");
             assert_eq!(lexemes, 1, "{unit:?}");
         }
-        for c in (0..=0x3000).filter_map(char::from_u32) {
-            // `\s` is Unicode's White_Space, which is what `is_whitespace` reads.
-            let white = c.is_whitespace();
-            let source = format!("a{c}b");
-            let kinds: Vec<K> = lex_kql(&source)
-                .iter()
-                .map(|l| K::from_raw(l.kind))
-                .collect();
-            assert_eq!(kinds.get(1) == Some(&K::WHITESPACE), white, "{c:?}");
+    }
+
+    /// The lexeme kinds of `source`.
+    fn kinds_of(source: &str) -> Vec<K> {
+        lex_kql(source)
+            .iter()
+            .map(|l| K::from_raw(l.kind))
+            .collect()
+    }
+
+    /// #3054: the white space is Kusto.Language's, measured over the Basic
+    /// Multilingual Plane, not Unicode's `White_Space` (tree-sitter's `\s`,
+    /// which the lexer used to read). Every `char`, between two words.
+    #[test]
+    fn white_space_is_the_set_kusto_language_reads() {
+        for c in (0..=0xFFFF).filter_map(char::from_u32) {
+            let white = is_kusto_white_space(c);
+            assert_eq!(
+                kinds_of(&format!("a{c}b")).get(1) == Some(&K::WHITESPACE),
+                white,
+                "{c:?}"
+            );
+            // The byte reader (the proof's) agrees, with the character last
+            // in the text, and not when its last byte is missing.
+            let mut buf = [0; 4];
+            let bytes = c.encode_utf8(&mut buf).as_bytes();
+            assert_eq!(is_white_space_at(bytes, 0), white, "{c:?}");
+            assert!(
+                !is_white_space_at(&bytes[..bytes.len() - 1], 0) || bytes.len() == 1,
+                "{c:?} cut short"
+            );
+            // A run that ends in it (the scan's last read, no byte after).
+            let run = format!(" {c}");
+            assert_eq!(
+                white_space_end(&run, 1, &mut Memo::new()),
+                if white { run.len() } else { 1 },
+                "{c:?} at the end of a run"
+            );
+        }
+    }
+
+    /// #3054: each of these is white space in Kusto.Language and was not
+    /// here, or the reverse, one case a character.
+    #[test]
+    fn the_characters_kusto_language_and_unicode_disagree_on() {
+        // Kusto.Language reads them as white space.
+        for (name, c) in [
+            ("MONGOLIAN VOWEL SEPARATOR", '\u{180E}'),
+            ("ZERO WIDTH SPACE", '\u{200B}'),
+            ("BYTE ORDER MARK", '\u{FEFF}'),
+        ] {
+            assert_eq!(
+                kinds_of(&format!("T{c}|{c}take")),
+                [K::IDENT, K::WHITESPACE, K::PIPE, K::WHITESPACE, K::TAKE_KW],
+                "{name}"
+            );
+        }
+        // It does not: a vertical tab (the fuzzer's `mmag\u{B}`), the next
+        // line, and the line and paragraph separators.
+        for (name, c) in [
+            ("VERTICAL TABULATION", '\u{B}'),
+            ("NEXT LINE", '\u{85}'),
+            ("LINE SEPARATOR", '\u{2028}'),
+            ("PARAGRAPH SEPARATOR", '\u{2029}'),
+        ] {
+            assert_eq!(
+                kinds_of(&format!("mmag{c}")),
+                [K::IDENT, K::ERROR_TOKEN],
+                "{name}"
+            );
+            // Inside a run of white space it ends the run.
+            assert_eq!(
+                kinds_of(&format!(" {c} ")),
+                [K::WHITESPACE, K::ERROR_TOKEN, K::WHITESPACE],
+                "{name} in a run"
+            );
         }
     }
 
     #[test]
     fn unicode_white_space_is_trivia_and_other_characters_are_errors() {
-        let got: Vec<K> = lex_kql("a\u{A0}\u{3000}b é")
-            .iter()
-            .map(|l| K::from_raw(l.kind))
-            .collect();
         assert_eq!(
-            got,
+            kinds_of("a\u{A0}\u{3000}b é"),
             [
                 K::IDENT,
                 K::WHITESPACE,
