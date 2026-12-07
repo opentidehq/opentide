@@ -294,4 +294,32 @@ mod tests {
         // And each secret alone on a line at the end.
         assert!(text.ends_with("Secret0one\nSecret2two\n"), "{text}");
     }
+
+    #[test]
+    fn a_secret_is_eight_to_twenty_four_bytes_ending_in_a_letter_or_digit() {
+        let (mut symbol_inside, mut lengths) = (false, std::collections::BTreeSet::new());
+        for seed in 0..=255 {
+            let bytes = bytes_of(seed);
+            let Ok(drawn) = secret(&mut Unstructured::new(&bytes)) else {
+                continue;
+            };
+            assert!((8..=24).contains(&drawn.len()), "{drawn}");
+            lengths.insert(drawn.len());
+            let last = drawn.as_bytes()[drawn.len() - 1];
+            assert!(last.is_ascii_alphanumeric(), "{drawn}");
+            symbol_inside |= drawn.as_bytes()[..drawn.len() - 1]
+                .iter()
+                .any(|b| !b.is_ascii_alphanumeric());
+        }
+        assert!(symbol_inside, "no symbol of a real token was drawn");
+        assert!(lengths.len() > 6, "{lengths:?}");
+    }
+
+    #[test]
+    fn a_part_of_a_secret_is_the_characters_from_one_index_to_another() {
+        assert_eq!(part("abcdefghij", 0, 3), "abc");
+        assert_eq!(part("abcdefghij", 2, 5), "cde");
+        assert_eq!(part("abcdefghij", 7, 10), "hij");
+        assert_eq!(part("abcdefghij", 4, 4), "");
+    }
 }

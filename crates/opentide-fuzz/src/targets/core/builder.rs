@@ -231,12 +231,25 @@ fn depth_for(choice: u32, u: &mut Unstructured<'_>) -> Result<usize> {
 /// the tree's bound covers a walk of it, and a graft of it counts again.
 fn built(u: &mut Unstructured<'_>) -> Result<()> {
     let depth = depth_for(u.int_in_range(0..=5)?, u)?;
-    built_at(u, depth)
+    built_at(u, depth).map(|_checks| ())
+}
+
+/// What a built tree was held to: its nodes, and which checks its depth let
+/// run (none past the limit: the reader refuses it).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Checks {
+    nodes: u64,
+    /// Read back through the handles and as JSON.
+    read: bool,
+    /// Grafted twice, the bound counting each copy.
+    grafted: bool,
+    /// And the graft walked and written as JSON.
+    walked: bool,
 }
 
 /// [`built`] for a tree of `depth` collections (0: a value drawn from the
 /// bytes).
-fn built_at(u: &mut Unstructured<'_>, depth: usize) -> Result<()> {
+fn built_at(u: &mut Unstructured<'_>, depth: usize) -> Result<Checks> {
     let drawn = if depth > 0 {
         chain(u, depth)?
     } else {
@@ -257,7 +270,12 @@ fn built_at(u: &mut Unstructured<'_>, depth: usize) -> Result<()> {
     );
     // Past the limit the reader refuses a tree, and nothing walks it.
     let limit = MAX_DEPTH + 1;
+    let mut checks = Checks {
+        nodes,
+        ..Checks::default()
+    };
     if depth < limit {
+        checks.read = true;
         same(root, &drawn, mark);
         assert_eq!(walk(root), nodes);
         assert_eq!(
@@ -272,6 +290,7 @@ fn built_at(u: &mut Unstructured<'_>, depth: usize) -> Result<()> {
         let _ = format!("{root:?}");
     }
     if depth < limit - 1 {
+        checks.grafted = true;
         // A graft copies the tree each time and the bound counts each copy.
         let mut again = Builder::new();
         again.seq().graft(root).graft(root).end();
@@ -282,6 +301,7 @@ fn built_at(u: &mut Unstructured<'_>, depth: usize) -> Result<()> {
             twice.node().expansion_bound()
         );
         if depth < limit - 2 {
+            checks.walked = true;
             assert_eq!(walk(twice.node()), 2 * nodes + 1);
             let json = Json::from_node(twice.node());
             assert_eq!(
@@ -290,7 +310,7 @@ fn built_at(u: &mut Unstructured<'_>, depth: usize) -> Result<()> {
             );
         }
     }
-    Ok(())
+    Ok(checks)
 }
 
 /// One call of a builder.
@@ -706,5 +726,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_tree_is_held_to_the_checks_its_depth_allows() {
+        let limit = MAX_DEPTH + 1;
+        for depth in [
+            0,
+            1,
+            2,
+            5,
+            MAX_DEPTH - 3,
+            MAX_DEPTH - 2,
+            MAX_DEPTH - 1,
+            MAX_DEPTH,
+            MAX_DEPTH + 1,
+            MAX_DEPTH + 2,
+            MAX_DEPTH + 9,
+        ] {
+            let bytes = bytes_of(depth as u32);
+            let checks = built_at(&mut Unstructured::new(&bytes), depth).expect("a tree");
+            assert_eq!(checks.read, depth < limit, "read at depth {depth}");
+            assert_eq!(
+                checks.grafted,
+                depth + 1 < limit,
+                "grafted at depth {depth}"
+            );
+            assert_eq!(checks.walked, depth + 2 < limit, "walked at depth {depth}");
+            if depth > 0 {
+                assert!(checks.nodes > depth as u64, "{checks:?} at depth {depth}");
+            }
+        }
+        // Depth 0 is a drawn value, which is often more than a scalar.
+        let wide = (0..60).any(|seed| {
+            let bytes = bytes_of(seed);
+            built_at(&mut Unstructured::new(&bytes), 0).is_ok_and(|c| c.nodes > 1)
+        });
+        assert!(wide, "depth 0 never drew a collection");
+        let scalar_chain = built_at(&mut Unstructured::new(&bytes_of(3)), 1).expect("a tree");
+        assert!(scalar_chain.nodes >= 2);
     }
 }
