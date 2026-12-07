@@ -1883,5 +1883,10 @@ mod tests {
             other > 0,
             "no workspace of the spread defines a signal twice"
         );
+        // A signal is defined twice only by an input made to (4 of 200 workspaces of the spread).
+        assert!(
+            once > other * 10,
+            "{once} define each signal once, {other} do not"
+        );
     }
 }
