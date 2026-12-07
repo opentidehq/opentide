@@ -13,7 +13,8 @@
 //!
 //! It builds a second instrumented workspace, which takes minutes, so it is
 //! `#[ignore]`: `cargo test -p opentide-fuzz --test bug_history -- --ignored
-//! --nocapture`. #2782 runs it every week. `OPENTIDE_HISTORY_TARGET` names the
+//! --nocapture`. #2782 times every patch each week (`scripts/ci/fuzz_history.py`,
+//! `engine-fuzz.yml`'s `history` jobs): the first crash, in 30 minutes at most. `OPENTIDE_HISTORY_TARGET` names the
 //! Cargo target directory of the copy, to keep it from build to build.
 
 use std::path::{Path, PathBuf};
@@ -237,8 +238,62 @@ fn first_crash(crashes: &Path, started: std::time::SystemTime) -> Option<Duratio
 
 #[test]
 #[ignore = "builds the engine in a copy of the workspace, which takes minutes (#2782 runs it weekly)"]
-fn the_engine_finds_2272_on_kql_in_a_minute() {
+fn the_engine_finds_2272_on_kql_within_the_limit() {
     finds(2272, "kql");
+}
+
+#[test]
+fn every_history_patch_has_its_inputs_and_a_target() {
+    let history = repository().join("crates/opentide-fuzz/history");
+    let table: toml::Table = std::fs::read_to_string(history.join("targets.toml"))
+        .unwrap_or_else(|error| panic!("history/targets.toml: {error}"))
+        .parse()
+        .unwrap_or_else(|error| panic!("history/targets.toml is TOML: {error}"));
+    let mut patches = Vec::new();
+    for entry in
+        std::fs::read_dir(&history).unwrap_or_else(|error| panic!("the history folder: {error}"))
+    {
+        let path = entry
+            .unwrap_or_else(|error| panic!("an entry: {error}"))
+            .path();
+        if path.extension().is_some_and(|e| e == "patch") {
+            let issue = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            patches.push(issue.to_owned());
+        }
+    }
+    patches.sort();
+    // A patch may be kept without being run (no entry in targets.toml); an entry needs its patch.
+    for issue in table.keys() {
+        assert!(
+            patches.contains(issue),
+            "history/targets.toml: no {issue}.patch"
+        );
+    }
+    for issue in &patches {
+        let text = std::fs::read_to_string(history.join(format!("{issue}.inputs")))
+            .unwrap_or_else(|error| panic!("history/{issue}.inputs: {error}"));
+        for path in text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            assert!(
+                repository().join(path).is_file(),
+                "history/{issue}.inputs names {path}, which is not a file"
+            );
+        }
+        if !table.contains_key(issue) {
+            continue;
+        }
+        let target = table[issue].as_str().unwrap_or_default();
+        assert!(
+            opentide_fuzz::find(target).is_some(),
+            "#{issue}: {target} is no fuzz target"
+        );
+    }
 }
 
 #[test]

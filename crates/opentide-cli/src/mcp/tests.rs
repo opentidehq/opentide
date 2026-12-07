@@ -1898,6 +1898,84 @@ fn session_output(server: Server, input: &str) -> Vec<Value> {
         .collect()
 }
 
+/// A stream whose every write waits `DELAY` before it lands in `out`: the
+/// writer of a client that reads slowly.
+struct SlowWriter {
+    out: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl SlowWriter {
+    const DELAY: std::time::Duration = std::time::Duration::from_millis(300);
+}
+
+impl tokio::io::AsyncWrite for SlowWriter {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        let sleep = self
+            .sleep
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(Self::DELAY)));
+        std::task::ready!(sleep.as_mut().poll(cx));
+        self.sleep = None;
+        self.out.lock().unwrap().extend_from_slice(buf);
+        std::task::Poll::Ready(Ok(buf.len()))
+    }
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+/// #2974: the client's input ends right after its last request, and the
+/// answer is still written before `Server::run` returns, even when the stream
+/// is slow: `rmcp` closes the transport by dropping it, and the frames still
+/// queued must not be left to a task the process can end before it finishes.
+#[test]
+fn the_last_answer_is_written_before_run_returns_when_input_ends_after_it() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let initialize = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}},
+    });
+    let ping = json!({"jsonrpc": "2.0", "id": 2, "method": "ping"});
+    // The last line has no newline: the end of the input terminates it.
+    let input = format!("{initialize}\n{ping}");
+    let out = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let writer = SlowWriter {
+        out: std::sync::Arc::clone(&out),
+        sleep: None,
+    };
+    let server = server(&ws);
+    let started = std::time::Instant::now();
+    opentide_connectors::runtime::block_on(async move {
+        server
+            .run(std::io::Cursor::new(input.into_bytes()), writer)
+            .await
+    })
+    .unwrap()
+    .unwrap();
+    let text = String::from_utf8(out.lock().unwrap().clone()).unwrap();
+    let ids: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["id"].clone())
+        .collect();
+    assert_eq!(ids, [json!(1), json!(2)], "{text}");
+    // The wait is for what is queued, not for a timeout.
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
 /// #2880: the transport answers a line that is JSON but not a request with an
 /// error that has no `id`; JSON-RPC 2.0 requires the member, `null` when the
 /// id cannot be named; an id that can be read is echoed.
