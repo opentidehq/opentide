@@ -1160,4 +1160,25 @@ mod tests {
         }
         assert!(wide > 50, "{wide} objects with two keys or more");
     }
+
+    #[test]
+    fn padding_between_tokens_is_nothing_a_space_a_break_or_a_comment() {
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let Ok(text) = pad(&mut Unstructured::new(&bytes), "\n") else {
+                continue;
+            };
+            seen.insert(match text.as_str() {
+                "" => "nothing",
+                " " => "space",
+                "\n" => "break",
+                t if t.starts_with(" // c") => "line comment",
+                t if t.starts_with("/* c") => "block comment",
+                t if t.contains("/* a") => "long block",
+                other => panic!("{other:?}"),
+            });
+        }
+        assert_eq!(seen.len(), 6, "{seen:?}");
+    }
 }

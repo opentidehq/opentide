@@ -649,4 +649,41 @@ mod tests {
             "{text_keys} text, {other_keys} other keys"
         );
     }
+
+    #[test]
+    fn a_tree_is_held_to_the_model_it_was_built_from() {
+        let tree = |model: &Model, mark: Mark| {
+            let mut builder = Builder::new();
+            builder.at(mark);
+            feed(&mut builder, model);
+            builder.finish().expect("a model builds")
+        };
+        let model = Model::Seq(vec![Model::Int(1), Model::Str("a".to_owned())]);
+        let built = tree(&model, Mark::new(0, 4, 5));
+        same(built.node(), &model, (4, 5));
+        let fails = |expected: Model, mark: (usize, usize)| {
+            let built = tree(&model, Mark::new(0, 4, 5));
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                same(built.node(), &expected, mark);
+            }))
+            .is_err()
+        };
+        assert!(fails(model.clone(), (4, 6)), "a mark");
+        assert!(fails(
+            Model::Seq(vec![Model::Int(2), Model::Str("a".to_owned())]),
+            (4, 5)
+        ));
+        assert!(fails(Model::Seq(vec![Model::Int(1)]), (4, 5)), "a length");
+        assert!(fails(Model::Null, (4, 5)), "a kind");
+        let map = Model::Map(vec![(Model::Str("k".to_owned()), Model::Bool(true))]);
+        let mapped = tree(&map, Mark::new(0, 1, 1));
+        same(mapped.node(), &map, (1, 1));
+        let other = Model::Map(vec![(Model::Str("j".to_owned()), Model::Bool(true))]);
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                same(mapped.node(), &other, (1, 1));
+            }))
+            .is_err()
+        );
+    }
 }
