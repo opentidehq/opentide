@@ -59,7 +59,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import datetime
 import hashlib
 import json
 import math
@@ -71,7 +70,7 @@ import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -539,7 +538,7 @@ def plan(args: argparse.Namespace, run_gh: Run = gh) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "shards.json").write_text(json.dumps(shards, indent=2) + "\n", encoding="utf-8")
     mode = getattr(args, "baseline", "auto")
-    today = datetime.datetime.now(datetime.UTC).date()
+    today = datetime.now(UTC).date()
     wanted = baseline_targets(shards) if baseline_wanted(mode, today) else []
     matrix = {"include": [{"shard": s["name"], "timeout": timeout_minutes(s)} for s in shards]}
     write_outputs(
@@ -677,7 +676,7 @@ def keep_stats(
 # --- The baseline: every crate instrumented ------------------------------------
 
 
-def baseline_wanted(mode: str, today: datetime.date) -> bool:
+def baseline_wanted(mode: str, today: date) -> bool:
     """Whether the A/B baseline runs: `always`, `never`, or `auto` (Sundays, UTC: weekly)."""
     if mode not in ("auto", "always", "never"):
         raise ValueError(f"baseline: {mode!r} is not auto, always or never")
