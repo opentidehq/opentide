@@ -833,4 +833,29 @@ mod tests {
         assert!(!held(args(&["x", "--json"]), 1, "", ""));
         assert!(held(args(&["x", "--", "--json"]), 0, "plain text", ""));
     }
+
+    #[test]
+    fn the_corpus_workspace_is_copied_with_its_folders() {
+        let dir = tempfile::tempdir().expect("a folder");
+        copy_workspace(dir.path());
+        let mut files = 0;
+        let mut deepest = 0;
+        let mut stack = vec![(dir.path().to_path_buf(), 0)];
+        while let Some((path, depth)) = stack.pop() {
+            for entry in std::fs::read_dir(&path).expect("a folder").flatten() {
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    stack.push((entry.path(), depth + 1));
+                } else {
+                    files += 1;
+                    deepest = deepest.max(depth);
+                }
+            }
+        }
+        assert!(files >= 10, "{files} files copied");
+        assert!(deepest >= 1, "no file in a folder of its own");
+        // The copy is where it was asked to go, even when that is made on the way.
+        let nested = dir.path().join("a").join("b");
+        copy_workspace(&nested);
+        assert!(nested.is_dir());
+    }
 }

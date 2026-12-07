@@ -47,26 +47,35 @@ fn hex_digits(u: &mut Unstructured<'_>) -> Result<()> {
     Ok(())
 }
 
+/// A text made of what line endings tell apart: up to 24 of `\r\n`, `\r`,
+/// `\n`, a letter, an accented letter, an emoji and a blank.
+fn line_piece(u: &mut Unstructured<'_>) -> Result<String> {
+    let mut out = String::new();
+    for _ in 0..u.int_in_range(0..=24)? {
+        out.push_str(line_fragment(u.int_in_range(0..=6)?));
+    }
+    Ok(out)
+}
+
+/// The fragment a draw picks.
+fn line_fragment(choice: u32) -> &'static str {
+    match choice {
+        0 => "\r\n",
+        1 => "\r",
+        2 => "\n",
+        3 => "a",
+        4 => "é",
+        5 => "😀",
+        _ => " ",
+    }
+}
+
 /// The text `written` and `original` give: lines of `written` in
 /// `original`'s ending. The line breaks of a text are `\r\n`, a lone `\r`
 /// and `\n`.
 fn line_endings(u: &mut Unstructured<'_>) -> Result<()> {
     // Text made of what matters, so that breaks are common.
-    let piece = |u: &mut Unstructured<'_>| -> Result<String> {
-        let mut out = String::new();
-        for _ in 0..u.int_in_range(0..=24)? {
-            out.push_str(match u.int_in_range(0..=6)? {
-                0 => "\r\n",
-                1 => "\r",
-                2 => "\n",
-                3 => "a",
-                4 => "é",
-                5 => "😀",
-                _ => " ",
-            });
-        }
-        Ok(out)
-    };
+    let piece = line_piece;
     let written = piece(u)?;
     let original = piece(u)?;
     let ending = newline_of(&original);
@@ -316,6 +325,46 @@ mod tests {
                         bytes[0]
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_fragment_is_a_break_of_each_kind_or_a_character() {
+        let picked: Vec<&str> = (0..=7).map(line_fragment).collect();
+        assert_eq!(picked, ["\r\n", "\r", "\n", "a", "é", "😀", " ", " "]);
+    }
+
+    #[test]
+    fn a_drawn_text_is_made_of_those_fragments() {
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..200 {
+            let bytes = bytes_of(seed);
+            let text = line_piece(&mut Unstructured::new(&bytes)).expect("a text");
+            assert!(text.chars().count() <= 24 * 2);
+            for fragment in ["\r\n", "\n", "é", "😀", " "] {
+                if text.contains(fragment) {
+                    seen.insert(fragment);
+                }
+            }
+        }
+        assert_eq!(seen.len(), 5);
+    }
+
+    #[test]
+    fn each_facet_reads_what_it_draws_and_all_hold_over_a_spread() {
+        for first in 0_u8..6 {
+            let mut bytes = vec![first];
+            bytes.extend(bytes_of(u32::from(first) + 40));
+            let mut u = Unstructured::new(&bytes);
+            assert!(run(&mut u).is_ok());
+            assert!(u.len() < bytes.len() - 1, "facet {first} read nothing");
+        }
+        for seed in 0..1000 {
+            for first in 0_u8..6 {
+                let mut bytes = vec![first];
+                bytes.extend(bytes_of(seed));
+                assert!(run(&mut Unstructured::new(&bytes)).is_ok());
             }
         }
     }
