@@ -222,3 +222,18 @@ def test_every_page_of_files_is_read() -> None:
 @pytest.mark.usefixtures("pull")
 def test_an_empty_description_is_no_line() -> None:
     assert pr_mutants.main(Api([("added", "crates/a/src/lib.rs")], None)) == 1
+
+
+@pytest.mark.usefixtures("pull")
+def test_an_api_failure_is_a_clear_error_not_a_traceback(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import subprocess
+
+    def down(*args: str) -> str:
+        raise subprocess.CalledProcessError(1, list(args), stderr="gh: HTTP 503\nService down\n")
+
+    assert pr_mutants.main(down) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("::error::The GitHub API did not answer (Service down)")
+    assert "Re-run failed jobs" in out
