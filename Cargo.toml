@@ -240,7 +240,7 @@ indexmap = "2"
 # Text diffs (`validate --fix`'s unified diff, xtask's snapshot comparisons).
 # Version 2: `similar` 3 would be a second shipped copy, which cargo-deny's
 # bans refuse.
-similar = "2.7"
+similar = "3.2"
 # Temporary files and folders: `validate --fix`'s writes renamed into place,
 # and the tests' scratch workspaces.
 tempfile = "3"
