@@ -68,6 +68,120 @@ fn detection_query_is_clean() {
     assert!(r.tokens.iter().any(|t| t.capture == "keyword"));
 }
 
+/// Kibana 9.6 reads a `not` inside an unquoted value as text
+/// (elastic/kibana#297585): through the engine, with the stack a workspace
+/// targets, the finding is for an older or unknown Kibana only (#3124).
+#[test]
+fn an_embedded_not_is_text_from_kibana_9_6() {
+    use opentide_highlight::{QueryEngine, Setting};
+    let engine = Engine {
+        lucene_parses: |_| false,
+    };
+    let found = |stack: Option<&str>| -> Vec<String> {
+        engine
+            .analyze_for(
+                "message: cannot run",
+                &Setting {
+                    stack,
+                    ..Setting::default()
+                },
+            )
+            .diagnostics
+            .into_iter()
+            .map(|d| d.code)
+            .collect()
+    };
+    let parse_error = vec![codes::KUERY_PARSE_ERROR.to_string()];
+    for stack in [None, Some("8.19"), Some("9.5"), Some("nine"), Some("9.6.1")] {
+        assert_eq!(found(stack), parse_error, "{stack:?}");
+    }
+    for stack in [
+        Some("9.6"),
+        Some("9.7"),
+        Some("10.0"),
+        Some("serverless"),
+        Some(" Serverless "),
+    ] {
+        assert!(found(stack).is_empty(), "{stack:?}: {:?}", found(stack));
+    }
+    assert_eq!(Kibana::from_stack(Some("9.12")), Kibana::Line(9, 12));
+    assert_eq!(Kibana::from_stack(Some("+9.6")), Kibana::Unknown);
+    assert_eq!(Kibana::from_stack(None), Kibana::Unknown);
+}
+
+/// The codes the engine finds in `source` for the stack `stack` on
+/// `platform` (`""` for none).
+fn codes_on(source: &str, platform: &str, stack: Option<&str>) -> Vec<String> {
+    use opentide_highlight::{QueryEngine, Setting};
+    let engine = Engine {
+        lucene_parses: |_| false,
+    };
+    engine
+        .analyze_for(
+            source,
+            &Setting {
+                platform,
+                stack,
+                ..Setting::default()
+            },
+        )
+        .diagnostics
+        .into_iter()
+        .map(|d| d.code)
+        .collect()
+}
+
+/// Kibana 9.6's `TrailingNot`: a `not` that white space and no clause
+/// follow is text, so `response:200 and not ` searches `not` (#3253). An
+/// older or unknown Kibana fails the query there, as before.
+#[test]
+fn a_trailing_not_is_text_from_kibana_9_6() {
+    let syntax = codes::KUERY_PARSE_ERROR.to_string();
+    for source in [
+        "response:200 and not ",
+        "not ",
+        "(a and not )",
+        "f:(a or not )",
+        "n:{ a and not }",
+    ] {
+        for stack in [None, Some("9.5"), Some("8.19")] {
+            let found = codes_on(source, "", stack);
+            assert!(
+                found.contains(&syntax),
+                "{source:?} on {stack:?}: {found:?}"
+            );
+        }
+        for stack in [Some("9.6"), Some("serverless")] {
+            let found = codes_on(source, "elastic", stack);
+            assert!(
+                !found.contains(&syntax),
+                "{source:?} on {stack:?}: {found:?}"
+            );
+        }
+    }
+    // A `not` with a clause after it still negates it.
+    let (root, parse) = parser::parse_memo_on("a and not b", true).as_ref().clone();
+    assert!(parse.errors.is_empty());
+    assert!(
+        root.descendants()
+            .any(|n| n.kind() == crate::syntax::SyntaxKind::NotQuery),
+        "{root:#?}"
+    );
+}
+
+/// OpenSearch Dashboards runs its own fork of Kibana's grammar: a stack
+/// does not lift its findings (#3253, review of #3244).
+#[test]
+fn opensearch_kuery_is_not_targeted_by_a_kibana_stack() {
+    let parse_error = codes::KUERY_PARSE_ERROR.to_string();
+    let syntax = codes::KUERY_PARSE_ERROR.to_string();
+    for stack in [Some("9.6"), Some("serverless")] {
+        assert!(codes_on("message: cannot run", "opensearch", stack).contains(&parse_error));
+        assert!(codes_on("response:200 and not ", "opensearch", stack).contains(&syntax));
+        assert!(!codes_on("message: cannot run", "", stack).contains(&parse_error));
+    }
+}
+
 #[test]
 fn not_inside_an_unquoted_value_fails_in_kibana() {
     assert!(codes_of("message: cannot run").contains(&codes::KUERY_PARSE_ERROR.to_string()));

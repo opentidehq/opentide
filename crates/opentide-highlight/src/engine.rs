@@ -51,7 +51,9 @@ pub struct Setting<'a> {
     pub profile: Profile,
     /// The Elastic stack an ES|QL query runs on (`9.1`, `serverless`), as
     /// `opentide_esql::StackTarget::parse` reads it; `None` checks it
-    /// against the newest tracked line. Other languages ignore it.
+    /// against the newest tracked line. Kibana KQL reads it too
+    /// (`opentide_kuery::Kibana::from_stack`; `None` is the oldest tracked
+    /// Kibana there). Other languages ignore it.
     pub stack: Option<&'a str>,
 }
 

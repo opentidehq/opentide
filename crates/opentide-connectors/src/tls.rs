@@ -52,6 +52,10 @@ impl Default for TlsSettings {
 
 #[cfg(not(target_os = "wasi"))]
 /// The crypto provider every client uses: ring.
+#[expect(
+    deprecated,
+    reason = "rustls 0.23.48 deprecates ring's provider for its lack of post-quantum key exchange; the workspace stays on ring, without aws-lc-rs (its C build and OpenSSL licence), until a pure-Rust provider has it"
+)]
 pub fn provider() -> Arc<CryptoProvider> {
     static PROVIDER: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
     PROVIDER

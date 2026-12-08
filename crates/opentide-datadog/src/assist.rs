@@ -484,4 +484,52 @@ mod tests {
         );
         assert!(!names("source:(\"a b "), "inside a phrase of the group");
     }
+
+    /// A name that ends in a wildcard is a pattern, not a source: it is left out of a
+    /// single value and of a group, whatever stands before it.
+    #[test]
+    fn a_source_name_followed_by_a_wildcard_is_left_out() {
+        assert_eq!(source_values("ngi*"), Vec::<&str>::new());
+        assert_eq!(source_values("ngi?"), Vec::<&str>::new());
+        assert_eq!(source_values("nginx"), vec!["nginx"]);
+        assert_eq!(source_values("(ngi* OR nginx)"), vec!["nginx"]);
+        assert_eq!(source_values("(nginx OR ngi?)"), vec!["nginx"]);
+        // A wildcard before the name does not take the name with it.
+        assert_eq!(source_values("(?nginx)"), vec!["nginx"]);
+        assert_eq!(source_values("(*nginx)"), vec!["nginx"]);
+    }
+
+    /// A group's walk ends at its `)`, at a lone `:` and before the next term's key.
+    #[test]
+    fn a_source_group_ends_at_its_paren_a_colon_or_the_next_key() {
+        assert_eq!(source_values("(a) b"), vec!["a"]);
+        assert_eq!(source_values("(a OR b) c"), vec!["a", "b"]);
+        assert_eq!(source_values("(a : b)"), vec!["a"]);
+        assert_eq!(source_values("(a b:c)"), vec!["a"]);
+        assert_eq!(source_values("(a b OR c:d)"), vec!["a", "b"]);
+        // A word that no colon follows is a value of the group.
+        assert_eq!(source_values("(a b c)"), vec!["a", "b", "c"]);
+    }
+
+    /// A `"` that the lexer leaves open is a source value only right after the key.
+    #[test]
+    fn an_open_quote_is_a_source_value_only_right_after_the_key() {
+        assert!(in_source_value("source:\""));
+        assert!(in_source_value("a source:\""));
+        assert!(!in_source_value("source:nginx \""));
+        assert!(!in_source_value("source:nginx @msg:\""));
+        assert!(!in_source_value("source:(a) \""));
+        assert!(in_source_value("source:"));
+        assert!(!in_source_value("source:nginx "));
+    }
+
+    /// After an `OR`/`AND` a value is offered once white space follows it, not right on it.
+    #[test]
+    fn a_source_group_offers_a_value_after_an_operator_and_white_space_only() {
+        assert!(in_source_value("source:(a OR "));
+        assert!(in_source_value("source:(a AND "));
+        assert!(!in_source_value("source:(a OR"));
+        assert!(!in_source_value("source:(a AND"));
+        assert!(in_source_value("source:("));
+    }
 }

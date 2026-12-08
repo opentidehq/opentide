@@ -104,8 +104,7 @@ impl BlockCounts {
             if !matches!(block.value.value(), Value::Map(_)) {
                 continue;
             }
-            let status = fields::text(block.value.get("status"))
-                .filter(|status| !status.is_empty())
+            let status = opentide_compile::deploy::node_status(block.value.get("status"))
                 .unwrap_or_else(|| "unset".to_owned());
             *self.by_status.entry(status.clone()).or_default() += 1;
             *self

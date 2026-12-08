@@ -1223,7 +1223,7 @@ fn a_file_key_reads_the_folder_it_sits_in() {
 fn the_bundled_statuses_are_the_bundled_deployment_toml_s() {
     // #1614: the `[[statuses]]` names of the bundled file, read here with
     // the `toml` crate, in order.
-    let bundled: toml::Value = bundled::text("deployment.toml").unwrap().parse().unwrap();
+    let bundled: toml::Table = bundled::text("deployment.toml").unwrap().parse().unwrap();
     let names: Vec<&str> = bundled["statuses"]
         .as_array()
         .unwrap()

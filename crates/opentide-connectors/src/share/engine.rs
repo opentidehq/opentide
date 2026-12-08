@@ -556,18 +556,15 @@ fn ledger_uuids(
 }
 
 /// The statuses a block's `rule_statuses` is matched against:
-/// those of the enabled platform blocks, else the root's.
+/// those of the enabled platform blocks, else the root's; each a filled
+/// value as its text (`status: 1` is `"1"`), as the deploy's routing reads
+/// it (#3149).
 fn rule_statuses(document: &TideDocument) -> Vec<String> {
     let statuses: Vec<String> = match document.body.get("configurations") {
         Some(Json::Object(blocks)) => blocks
             .values()
-            .filter_map(|block| {
-                let block = block.as_object()?;
-                (block.get("enabled") == Some(&Json::Bool(true)))
-                    .then(|| block.get("status").and_then(Json::as_str))
-                    .flatten()
-                    .map(str::to_owned)
-            })
+            .filter(|block| block.get("enabled") == Some(&Json::Bool(true)))
+            .filter_map(opentide_compile::deploy::status)
             .collect(),
         _ => Vec::new(),
     };
@@ -577,8 +574,8 @@ fn rule_statuses(document: &TideDocument) -> Vec<String> {
     document
         .body
         .get("status")
-        .and_then(Json::as_str)
-        .map(|status| vec![status.to_owned()])
+        .and_then(opentide_compile::deploy::status_text)
+        .map(|status| vec![status])
         .unwrap_or_default()
 }
 
@@ -1505,6 +1502,20 @@ mod tests {
     use crate::misp::GalaxyCluster;
 
     use super::*;
+
+    /// #3149: a block's status is read as the deploy's routing reads it, so
+    /// `status: 1` is `"1"`, not left out; an empty one names no status.
+    #[test]
+    fn a_numeric_status_is_matched_as_its_text() {
+        let document = crate::share::document::load(
+            b"name: R\nconfigurations:\n  splunk: {enabled: true, status: 1}\n  \
+              sentinel: {enabled: true, status: ''}\n  elastic: {enabled: false, status: X}\n",
+            None,
+        );
+        assert_eq!(rule_statuses(&document), ["1"]);
+        let root = crate::share::document::load(b"name: R\nstatus: 2\n", None);
+        assert_eq!(rule_statuses(&root), ["2"]);
+    }
 
     /// #1950: a ledger that cannot be written is a typed error whose text is
     /// the reason a record carries, and a retraction tells it from a failed
