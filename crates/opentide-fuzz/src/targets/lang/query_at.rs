@@ -19,8 +19,19 @@ use super::{STACKS, platforms};
 use crate::input::{rest, valid_prefix};
 use crate::oracles;
 
-/// The target: see the module.
-pub fn run(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+/// What [`draw`] reads from the front of the input: the request [`check`] is
+/// asked, and the query's text.
+type Drawn<'a> = (
+    LanguageId,
+    Option<&'a str>,
+    QueryPosition,
+    Option<&'a str>,
+    &'a str,
+);
+
+/// Reads the language, the platform, the position and the stack from the first
+/// four bytes, each modulo its choices, and the text from the rest.
+fn draw<'a>(u: &mut Unstructured<'a>) -> Drawn<'a> {
     let mut byte = || {
         u.bytes(1)
             .ok()
@@ -49,6 +60,12 @@ pub fn run(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     };
     // An empty platform is no platform: a rule on it is refused.
     let platform = (!platform.is_empty() || stack_byte % 2 == 0).then_some(platform);
+    (language, platform, position, stack, text)
+}
+
+/// The target: see the module.
+pub fn run(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let (language, platform, position, stack, text) = draw(u);
     check(language, platform, position, stack, text);
     Ok(())
 }
@@ -243,6 +260,71 @@ fn in_block(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn drawn(bytes: &[u8]) -> Drawn<'_> {
+        draw(&mut Unstructured::new(bytes))
+    }
+
+    #[test]
+    fn the_first_byte_picks_the_language() {
+        assert_eq!(drawn(&[0, 0, 0, 0]).0, LanguageId::Kql);
+        for byte in [1u8, 13, 25] {
+            assert_eq!(drawn(&[byte, 0, 0, 0]).0, LanguageId::Spl, "{byte}");
+        }
+    }
+
+    #[test]
+    fn the_second_byte_picks_the_platform_of_the_language() {
+        // KQL's platforms: none, sentinel, microsoft_defender; with an even stack byte.
+        assert_eq!(drawn(&[0, 0, 0, 0]).1, Some(""));
+        assert_eq!(drawn(&[0, 3, 0, 0]).1, Some(""));
+        for byte in [1u8, 4] {
+            assert_eq!(drawn(&[0, byte, 0, 0]).1, Some("sentinel"), "{byte}");
+        }
+        for byte in [2u8, 5] {
+            assert_eq!(
+                drawn(&[0, byte, 0, 0]).1,
+                Some("microsoft_defender"),
+                "{byte}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_third_byte_picks_the_position() {
+        for byte in [0u8, 2, 4] {
+            assert!(drawn(&[0, 0, byte, 0]).2 == QueryPosition::Search, "{byte}");
+        }
+        for byte in [1u8, 3] {
+            assert!(drawn(&[0, 0, byte, 0]).2 == QueryPosition::Rule, "{byte}");
+        }
+    }
+
+    #[test]
+    fn the_fourth_byte_picks_the_stack_and_6_and_7_read_the_first_line() {
+        assert_eq!(drawn(&[0, 0, 0, 0]).3, None);
+        assert_eq!(drawn(&[0, 0, 0, 2]).3, Some("9.1"));
+        assert_eq!(drawn(&[0, 0, 0, 3]).3, Some("9.5"));
+        assert_eq!(drawn(&[0, 0, 0, 11]).3, Some("9.5"));
+        for byte in [6u8, 7, 14] {
+            let mut bytes = vec![0, 0, 0, byte];
+            bytes.extend_from_slice(b"9.1\nsecond");
+            assert_eq!(drawn(&bytes).3, Some("9.1"), "{byte}");
+            assert_eq!(drawn(&bytes).4, "9.1\nsecond");
+        }
+    }
+
+    /// An empty platform is no platform for an odd stack byte, and is the empty
+    /// platform, which a rule refuses, for an even one; a named platform is kept.
+    #[test]
+    fn an_empty_platform_is_none_for_an_odd_stack_byte() {
+        assert_eq!(drawn(&[0, 0, 0, 1]).1, None);
+        assert_eq!(drawn(&[0, 0, 0, 3]).1, None);
+        assert_eq!(drawn(&[0, 0, 0, 2]).1, Some(""));
+        assert_eq!(drawn(&[0, 0, 0, 4]).1, Some(""));
+        assert_eq!(drawn(&[0, 1, 0, 1]).1, Some("sentinel"));
+        assert_eq!(drawn(&[0, 1, 0, 2]).1, Some("sentinel"));
+    }
 
     /// The target reads a request from its bytes and checks it: it is not a
     /// no-op (a KQL query is parsed by it).

@@ -2012,3 +2012,89 @@ fn an_invalid_request_is_answered_with_an_id_member() {
         "{out:?}"
     );
 }
+
+/// The levels and messages of the events logged while a closure runs.
+#[derive(Clone, Default)]
+struct Events(std::sync::Arc<std::sync::Mutex<Vec<(tracing::Level, String)>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Events {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        struct Message(String);
+        impl tracing::field::Visit for Message {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "message" {
+                    self.0 = format!("{value:?}");
+                }
+            }
+        }
+        let mut message = Message(String::new());
+        event.record(&mut message);
+        self.0
+            .lock()
+            .unwrap()
+            .push((*event.metadata().level(), message.0));
+    }
+}
+
+/// A stream that is closed: every write is refused.
+struct ClosedWriter;
+
+impl tokio::io::AsyncWrite for ClosedWriter {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        _: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::task::Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+    }
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+/// Frames a closed client never read are a debug note, not a warning: only a
+/// client that is still there and does not read (the drain's timeout) is one.
+#[test]
+fn frames_a_closed_client_did_not_read_are_logged_below_warn() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let initialize = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}},
+    });
+    let input = format!("{initialize}\n");
+    let events = Events::default();
+    let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(events.clone()));
+    let server = server(&ws);
+    tracing::dispatcher::with_default(&dispatch, || {
+        let _ = opentide_connectors::runtime::block_on(async move {
+            server
+                .run(std::io::Cursor::new(input.into_bytes()), ClosedWriter)
+                .await
+        });
+    });
+    let events = events.0.lock().unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|(level, message)| *level == tracing::Level::DEBUG
+                && message.contains("last frames were not written")),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .all(|(level, _)| *level != tracing::Level::WARN),
+        "{events:?}"
+    );
+}
