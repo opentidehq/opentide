@@ -514,4 +514,37 @@ mod tests {
             },
         );
     }
+
+    use super::{Cql, Depth, Flaws, names};
+    use crate::generate::Draw;
+
+    /// What `f` writes over a range of draws, with no flaw.
+    fn draws(f: impl Fn(&mut Cql<'_, '_>) -> String) -> Vec<String> {
+        buffers(400, 0x3164_0000_0008)
+            .iter()
+            .map(|bytes| {
+                let mut u = Unstructured::new(bytes);
+                let mut d = Draw::new(&mut u);
+                let flaws = Flaws::draw(&mut d, 0);
+                f(&mut Cql {
+                    d,
+                    depth: Depth::new(2),
+                    flaws,
+                    cat: names(),
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_binary_expression_is_two_fields_and_an_arithmetic_operator() {
+        let texts = draws(|c| c.binary());
+        for operator in ["+", "-", "*", "/", "%"] {
+            let spaced = format!(" {operator} ");
+            assert!(texts.iter().any(|t| t.contains(&spaced)), "{operator}");
+        }
+        for text in &texts {
+            assert_eq!(text.split(' ').count(), 3, "{text}");
+        }
+    }
 }

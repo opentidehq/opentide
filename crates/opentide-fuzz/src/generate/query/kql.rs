@@ -634,4 +634,100 @@ mod tests {
             ],
         );
     }
+
+    #[test]
+    fn a_literal_is_one_of_the_eight_forms() {
+        let texts = draws(|k| k.literal());
+        let has = |f: &dyn Fn(&str) -> bool| texts.iter().any(|t| f(t));
+        assert!(has(&|t| t.chars().all(|c| c.is_ascii_digit())), "number");
+        assert!(has(&|t| t.starts_with(['"', '\'', '@', 'h'])), "string");
+        assert!(has(&|t| t == "true" || t == "false"), "bool");
+        assert!(
+            has(&|t| t.contains('.') && t.chars().all(|c| c.is_ascii_digit() || c == '.')),
+            "real"
+        );
+        assert!(
+            has(&|t| t.ends_with(['s', 'm', 'h', 'd'])
+                && t.starts_with(|c: char| c.is_ascii_digit())),
+            "span"
+        );
+        assert!(has(&|t| t.starts_with("datetime(2024-0")), "datetime");
+        assert!(has(&|t| t.starts_with("dynamic([")), "dynamic list");
+        assert!(has(&|t| t == "dynamic(null)"), "dynamic null");
+        assert!(texts.iter().all(|t| !t.is_empty() && t != "xyzzy"));
+    }
+
+    #[test]
+    fn a_binary_expression_is_parenthesised_and_a_list_operator_takes_a_list() {
+        let texts = draws(|k| k.binary());
+        assert!(
+            texts.iter().all(|t| t.starts_with('(') && t.ends_with(')')),
+            "parens"
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.ends_with("))") && t.contains(" in ")),
+            "list"
+        );
+        assert!(texts.iter().any(|t| t.contains("(1 .. 2))")), "between");
+        assert!(texts.iter().any(|t| t.contains(" == ")), "plain");
+        assert!(texts.iter().all(|t| t.len() > 5 && t != "xyzzy"));
+    }
+
+    #[test]
+    fn a_list_operation_is_a_column_an_operator_and_a_list() {
+        let texts = draws(|k| k.list_operation("has_any"));
+        for text in texts {
+            assert!(text.starts_with('(') && text.ends_with("))"), "{text}");
+            assert!(text.contains(" has_any ("), "{text}");
+            assert!(!text.starts_with("( "), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_let_binds_its_name_the_way_its_form_says() {
+        let (mut scalar, mut table, mut function) = (0, 0, 0);
+        for bytes in buffers(400, 0x3164_0000_0009) {
+            let mut u = Unstructured::new(&bytes);
+            let mut d = Draw::new(&mut u);
+            let flaws = Flaws::draw(&mut d, 0);
+            let mut kql = Kql {
+                d,
+                depth: Depth::new(3),
+                flaws,
+                scalars: Vec::new(),
+                tabulars: Vec::new(),
+                cat: catalog::kql(),
+            };
+            let text = kql.let_statement(7);
+            let name = text
+                .strip_prefix("let ")
+                .and_then(|rest| rest.split(" = ").next())
+                .expect(&text)
+                .to_owned();
+            assert!(name.ends_with("_7") && text.ends_with(';'), "{text}");
+            if text.contains(":string, ")
+                && text.contains(":long) { ")
+                && text.contains(" = (")
+                && !text.contains(" = ((")
+                && kql.tabulars.is_empty()
+            {
+                function += 1;
+                assert_eq!(kql.scalars, [name], "{text}");
+                assert!(kql.tabulars.is_empty(), "{text}");
+            } else if kql.tabulars.is_empty() {
+                scalar += 1;
+                assert_eq!(kql.scalars, [name], "{text}");
+            } else {
+                table += 1;
+                assert_eq!(kql.tabulars, [name], "{text}");
+                assert!(kql.scalars.is_empty(), "{text}");
+            }
+        }
+        assert!(
+            scalar > 20 && table > 20 && function > 5,
+            "{scalar} {table} {function}"
+        );
+    }
 }

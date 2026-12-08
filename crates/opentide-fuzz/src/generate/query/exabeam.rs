@@ -371,4 +371,66 @@ mod tests {
             },
         );
     }
+
+    use super::{Depth, Exabeam, Flaws, names};
+    use crate::generate::Draw;
+
+    /// What `f` writes over a range of draws, with no flaw.
+    fn draws(f: impl Fn(&mut Exabeam<'_, '_>) -> String) -> Vec<String> {
+        buffers(400, 0x3164_0000_0007)
+            .iter()
+            .map(|bytes| {
+                let mut u = Unstructured::new(bytes);
+                let mut d = Draw::new(&mut u);
+                let flaws = Flaws::draw(&mut d, 0);
+                f(&mut Exabeam {
+                    d,
+                    depth: Depth::new(2),
+                    flaws,
+                    cat: names(),
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_extracting_column_calls_rgx_extract_on_a_field_with_a_pattern() {
+        for text in draws(|e| e.extract_column()) {
+            assert!(text.starts_with("RGX_EXTRACT("), "{text}");
+            assert!(
+                text.contains(", \"(\\\\w+)") && text.ends_with("\")"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_ordering_term_ends_in_a_number_and_the_others_do_not_name_one() {
+        let texts = draws(|e| e.field_term());
+        let ordering: Vec<&String> = texts
+            .iter()
+            .filter(|t| t.contains(['<', '>']) && !t.contains('"'))
+            .collect();
+        assert!(ordering.len() > 10, "{}", ordering.len());
+        for text in ordering {
+            assert!(text.ends_with(|c: char| c.is_ascii_digit()), "{text}");
+        }
+        for operator in [":", "==", " != ", " > ", " >= ", " < ", ":>="] {
+            assert!(texts.iter().any(|t| t.contains(operator)), "{operator}");
+        }
+        assert!(texts.iter().all(|t| t.len() > 3));
+    }
+
+    #[test]
+    fn a_free_text_term_is_a_phrase_a_word_or_a_prefix() {
+        let texts = draws(|e| e.free_text());
+        let has = |f: &dyn Fn(&str) -> bool| texts.iter().any(|t| f(t));
+        assert!(
+            has(&|t| t.starts_with('"') && t.ends_with('"') && t.contains(' ')),
+            "phrase"
+        );
+        assert!(has(&|t| t.chars().all(|c| c.is_ascii_alphabetic())), "word");
+        assert!(has(&|t| t.ends_with('*')), "prefix");
+        assert!(texts.iter().all(|t| !t.is_empty() && t != "xyzzy"));
+    }
 }

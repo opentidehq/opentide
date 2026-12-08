@@ -489,4 +489,90 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_term_is_the_form_its_arm_writes() {
+        let texts = draws(|s: &mut Spl<'_, '_>| s.term());
+        let has = |f: &dyn Fn(&str) -> bool| texts.iter().any(|t| f(t));
+        assert!(has(&|t| t.starts_with("NOT ")), "NOT");
+        assert!(has(&|t| t.contains("!=") && !t.starts_with("NOT ")), "!=");
+        assert!(has(&|t| t.starts_with('(') && t.contains(" OR ")), "OR");
+        assert!(has(&|t| t.starts_with("earliest=-")), "earliest");
+        assert!(has(&|t| t.contains(" IN (")), "IN");
+        assert!(has(&|t| t.starts_with('"') && t.contains(' ')), "phrase");
+        assert!(has(&|t| t.chars().all(|c| c.is_ascii_alphabetic())), "word");
+        assert!(texts.iter().all(|t| !t.is_empty() && t != "xyzzy"));
+    }
+
+    #[test]
+    fn an_in_term_is_a_field_and_two_values() {
+        for text in draws(|s: &mut Spl<'_, '_>| s.in_term()) {
+            let (field, list) = text.split_once(" IN (").expect(&text);
+            assert!(!field.is_empty() && !field.contains(' '), "{text}");
+            assert!(list.ends_with(')') && list.contains(", "), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_condition_is_the_form_its_arm_writes() {
+        let texts = draws(|s: &mut Spl<'_, '_>| s.condition());
+        let has = |f: &dyn Fn(&str) -> bool| texts.iter().any(|t| f(t));
+        assert!(has(&|t| t.contains(" > ")), ">");
+        assert!(has(&|t| t.contains("=\"") && !t.contains("!=")), "=");
+        assert!(has(&|t| t.starts_with("like(")), "like");
+        assert!(has(&|t| t.starts_with("isnotnull(")), "isnotnull");
+        assert!(has(&|t| t.contains("!=") && t.contains(" AND ")), "AND");
+        assert!(texts.iter().all(|t| t.len() > 8));
+    }
+
+    #[test]
+    fn a_value_is_a_word_a_quoted_word_a_number_a_prefix_or_a_phrase() {
+        let texts = draws(|s: &mut Spl<'_, '_>| s.value());
+        let has = |f: &dyn Fn(&str) -> bool| texts.iter().any(|t| f(t));
+        assert!(has(&|t| t.chars().all(|c| c.is_ascii_alphabetic())), "word");
+        assert!(has(&|t| t.chars().all(|c| c.is_ascii_digit())), "number");
+        assert!(has(&|t| t.starts_with('"') && !t.contains(' ')), "quoted");
+        assert!(has(&|t| t.ends_with('*') && !t.starts_with('"')), "prefix");
+        assert!(has(&|t| t.starts_with('"') && t.contains(' ')), "phrase");
+        assert!(texts.iter().all(|t| !t.is_empty() && t != "xyzzy"));
+    }
+
+    #[test]
+    fn a_generating_command_starts_with_a_pipe_and_names_one_of_five() {
+        let texts = draws(|s: &mut Spl<'_, '_>| s.generating());
+        for prefix in [
+            "| tstats count where index=",
+            "| inputlookup ",
+            "| makeresults count=",
+            "| rest /services/",
+            "| metadata type=",
+        ] {
+            assert!(texts.iter().any(|t| t.starts_with(prefix)), "{prefix}");
+        }
+        assert!(texts.iter().all(|t| t.starts_with("| ")));
+    }
+
+    #[test]
+    fn an_eval_expression_is_a_name_a_value_a_call_an_operation_an_if_or_parentheses() {
+        let texts = draws(|s: &mut Spl<'_, '_>| s.expr());
+        let has = |f: &dyn Fn(&str) -> bool| texts.iter().any(|t| f(t));
+        assert!(has(&|t| t.starts_with("if(") && t.ends_with(')')), "if");
+        assert!(has(&|t| t.starts_with('(') && t.ends_with(')')), "parens");
+        assert!(
+            has(&|t| t.contains('(') && !t.starts_with(['(', 'i'])),
+            "call"
+        );
+        assert!(has(&|t| t.chars().all(|c| c.is_ascii_digit())), "number");
+        assert!(texts.iter().all(|t| !t.is_empty() && t != "xyzzy"));
+    }
+
+    #[test]
+    fn an_operation_is_a_field_an_operator_and_an_expression() {
+        let texts = draws(|s: &mut Spl<'_, '_>| s.operation());
+        for op in ["+", "-", "*", "/", "%", "."] {
+            let spaced = format!(" {op} ");
+            assert!(texts.iter().any(|t| t.contains(&spaced)), "{op}");
+        }
+        assert!(texts.iter().all(|t| t.matches(' ').count() >= 2));
+    }
 }
