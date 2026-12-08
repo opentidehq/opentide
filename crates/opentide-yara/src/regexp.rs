@@ -61,9 +61,9 @@ fn is_body_byte(c: u8) -> (r: bool)
     ensures
         r == body_byte(c),
 {
-    (b'0' <= c && c <= b'9') || matches!(
+    matches!(
         c,
-        b',' | b' ' | b'-' | b'a' | b'd' | b'e' | b'f' | b'h' | b'l' | b'n' | b'r' | b's' | b't'
+        b'0'..=b'9' | b',' | b' ' | b'-' | b'a' | b'd' | b'e' | b'f' | b'h' | b'l' | b'n' | b'r' | b's' | b't'
     )
 }
 
