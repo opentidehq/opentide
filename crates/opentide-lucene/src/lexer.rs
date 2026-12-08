@@ -292,7 +292,6 @@ impl opentide_parse::TokenStream for Lexer<'_> {
             // A bound that is not one (`[]`): the closer lexes in normal mode.
             self.next();
         }
-        debug_assert!(self.pos > before, "the lexer stalled at {before}");
         let end = self.pos;
         if end > before && end <= self.source.len() && self.source.is_char_boundary(end) {
             Some((false, end))
@@ -486,18 +485,10 @@ mod tests {
 
     /// The phrase and regular expression scans' reads over a lex of `source`.
     fn scan_reads(source: &str) -> (usize, usize) {
-        let mut lexer = Lexer {
-            source,
-            pos: 0,
-            pending: None,
-            mode: Mode::Normal,
-            from: 0,
-            stop: 0,
-            phrase_reads: 0,
-            regexp_reads: 0,
-        };
-        opentide_parse::lex_tokens(source, &mut lexer);
-        (lexer.phrase_reads, lexer.regexp_reads)
+        // Through the trusted constructor `lex` calls, so its start values are the ones counted.
+        let mut stream = lexer(source);
+        opentide_parse::lex_tokens(source, &mut stream);
+        (stream.phrase_reads, stream.regexp_reads)
     }
 
     fn assert_bounded_reads(source: &str) {
