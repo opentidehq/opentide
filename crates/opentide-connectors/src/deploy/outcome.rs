@@ -32,6 +32,8 @@ use opentide_spec::{decimal, digit_value, is_digit};
 #[cfg(verus_keep_ghost)]
 use opentide_workspace::state::shard::trimmed;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 use crate::connector::{DeployError, DeployFailure, DeployOutcome, DeployScope, Operation};
 
@@ -304,16 +306,16 @@ pub fn decide(
     if let IdKind::Nothing = keeps.id {
         return Decision::Nothing;
     }
-    // The id answered, when it is one: not blank.
-    let id = match remote {
-        Some(text) => {
-            if is_blank(text) {
-                None
-            } else {
-                Some(text)
-            }
-        },
-        None => None,
+    // The id answered, when it is one: not blank. (Not `Option::filter`:
+    // the proof would need the closure's spec.)
+    let blank = match remote {
+        Some(text) => is_blank(text),
+        None => false,
+    };
+    let id = if blank {
+        None
+    } else {
+        remote
     };
     let same = match (id, stored) {
         (Some(a), Some(b)) => same_text(a, b),
