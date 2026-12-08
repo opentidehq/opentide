@@ -29,8 +29,16 @@ use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
 #[cfg(verus_keep_ghost)]
-use opentide_core::ids::{canonical_of, lemma_canonical_idempotent};
+use opentide_core::ids::{
+    canonical_of, hyphen_at, lemma_canonical_idempotent, lemma_canonical_iff,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_core::yara::hex_value;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::char::{is_ascii_uppercase, to_ascii_lowercase};
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::iter::IteratorSpec;
 
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "Microsoft Defender";
@@ -477,16 +485,19 @@ pub fn rule_id(rule: &Rule) -> String {
 /// (`opentide-8f3c4a7e-...`, 45 characters, within Graph's 100). Every
 /// request that names a rule (deploy, disable, delete, `--prune`, the dry
 /// run's `api_request`) takes its id from here. An id that already starts
-/// with the prefix names the same rule, so it is returned as the same id.
+/// with the prefix names the same rule, so it is returned as the same id:
+/// the text is lowercased before it is read as a uuid ([`rule_id_tail`],
+/// proved idempotent), so `URN:UUID:<u>` names `<u>` the first time as it
+/// does the second (#2941).
 pub fn rule_id_of(uuid: &str) -> String {
-    let bare = bare_part(uuid);
-    let tail = uuid_tail(bare).unwrap_or_else(|| bare.to_ascii_lowercase());
-    format!("{RULE_ID_PREFIX}{tail}")
+    format!("{RULE_ID_PREFIX}{}", rule_id_tail(bare_part(uuid)))
 }
 
 /// `id` trimmed, without [`RULE_ID_PREFIX`] (any case) when it starts with
 /// it. shortcut: not proved (`str::trim`, `eq_ignore_ascii_case`); held by
-/// the tests, the part a round trip relies on is [`uuid_tail`]'s.
+/// the tests, the part a round trip relies on is [`rule_id_tail`]'s. Of a
+/// rule id it gives back its tail: the tail has no white space at its end
+/// (it is a trimmed text, lowercased), and it is what follows the prefix.
 fn bare_part(id: &str) -> &str {
     let trimmed = id.trim();
     trimmed
@@ -544,19 +555,133 @@ pub fn uuid_after_prefix(rest: &str) -> (r: Option<String>)
 
 /// The round trip (#2941): what [`uuid_of_rule_id`] reads back after the
 /// prefix of the id [`rule_id_of`] writes for `bare`, the tail
-/// [`uuid_tail`] then [`uuid_after_prefix`]. Proved: the canonical form of
-/// the uuid `bare` spells, exactly, and `None` exactly when `bare` is no
-/// uuid. With [`uuid_tail`]'s own contract (its tail is its own canonical
-/// form), the id of an id has the same tail: `rule_id_of` is idempotent
-/// once `bare_part` (not proved, tested) strips the prefix back off.
+/// [`rule_id_tail`] then [`uuid_after_prefix`]. Proved: the canonical form
+/// of the uuid `bare` spells in any case (`URN:UUID:` too), exactly, and
+/// `None` exactly when it spells none.
 pub fn uuid_read_back(bare: &str) -> (r: Option<String>)
     ensures
-        r is Some == canonical_of(bare@) is Some,
-        r is Some ==> r->Some_0@ == canonical_of(bare@)->Some_0,
+        r is Some == canonical_of(lower(bare@)) is Some,
+        r is Some ==> r->Some_0@ == canonical_of(lower(bare@))->Some_0,
 {
-    match uuid_tail(bare) {
-        Some(tail) => uuid_after_prefix(&tail),
-        None => None,
+    let tail = rule_id_tail(bare);
+    uuid_after_prefix(&tail)
+}
+
+/// `t` in ASCII lower case, as `str::to_ascii_lowercase` writes it.
+pub open spec fn lower(t: Seq<char>) -> Seq<char> {
+    t.map_values(|c: char| to_ascii_lowercase(c))
+}
+
+/// The tail of the rule id of `bare` ([`rule_id_tail`]): its lower case
+/// read as a uuid, in canonical form; the lower case itself when it is none.
+pub open spec fn tail_of(bare: Seq<char>) -> Seq<char> {
+    match canonical_of(lower(bare)) {
+        Some(c) => c,
+        None => lower(bare),
+    }
+}
+
+/// `text` in ASCII lower case (`lower`): `str::to_ascii_lowercase`, one
+/// char at a time.
+#[expect(
+    clippy::semicolon_if_nothing_returned,
+    reason = "Verus expands the proof block ending the loop to a statement without its semicolon"
+)]
+fn ascii_lowercase(text: &str) -> (out: String)
+    ensures
+        out@ == lower(text@),
+{
+    let ghost t = text@;
+    let mut out = String::new();
+    let mut chars = text.chars();
+    let ghost mut j: int = 0;
+    loop
+        invariant
+            t == text@,
+            0 <= j <= t.len(),
+            chars.remaining() == t.skip(j),
+            out@ == lower(t.take(j)),
+        ensures
+            out@ == lower(t),
+        decreases t.len() - j,
+    {
+        let Some(c) = chars.next() else {
+            assert(t.skip(j).len() == 0);
+            assert(t.take(j) =~= t);
+            break;
+        };
+        assert(c == t[j]);
+        out.push(c.to_ascii_lowercase());
+        proof {
+            assert(lower(t.take(j + 1)) =~= lower(t.take(j)).push(to_ascii_lowercase(c)));
+            j = j + 1;
+        }
+    }
+    out
+}
+
+/// ASCII lower case changes a lower-case text in nothing.
+proof fn lemma_lower_idempotent(t: Seq<char>)
+    ensures
+        lower(lower(t)) == lower(t),
+{
+    assert forall|i: int| 0 <= i < t.len() implies #[trigger] lower(lower(t))[i] == lower(t)[i] by {
+        let c = t[i];
+        if is_ascii_uppercase(c) {
+            assert(!is_ascii_uppercase(((c as u32) + 32) as char));
+        }
+    }
+    assert(lower(lower(t)) =~= lower(t));
+}
+
+/// A uuid in its canonical form holds no upper-case letter: ASCII lower
+/// case changes it in nothing.
+proof fn lemma_canonical_is_lower(t: Seq<char>)
+    requires
+        canonical_of(t) == Some(t),
+    ensures
+        lower(t) == t,
+{
+    lemma_canonical_iff(t);
+    assert forall|i: int| 0 <= i < t.len() implies #[trigger] lower(t)[i] == t[i] by {
+        if !hyphen_at(i) {
+            assert(hex_value(t[i]) is Some);
+        }
+    }
+    assert(lower(t) =~= t);
+}
+
+/// The tail of the Defender rule id of `bare` ([`rule_id_of`], after
+/// `bare_part`): `bare` in lower case, read as a uuid ([`uuid_tail`]) in
+/// its canonical form, or the lower case itself when it spells none.
+///
+/// Proved (#2941): it is `tail_of`; a uuid in any spelling `canonical`
+/// reads, in any case, is its canonical form; and the tail of a tail is
+/// itself, so `rule_id_of` of a rule id is that id (with `bare_part`, which
+/// gives a rule id's tail back: tested, not proved). Lowercasing first is
+/// what makes it so: `canonical` reads `urn:` and `uuid:` in lower case
+/// only, so `URN:UUID:<u>` read before lowercasing is no uuid, and its
+/// lower case is.
+pub fn rule_id_tail(bare: &str) -> (r: String)
+    ensures
+        r@ == tail_of(bare@),
+        canonical_of(lower(bare@)) is Some ==> canonical_of(r@) == Some(r@),
+        tail_of(r@) == r@,
+{
+    let lowered = ascii_lowercase(bare);
+    match uuid_tail(&lowered) {
+        Some(tail) => {
+            proof {
+                lemma_canonical_is_lower(tail@);
+            }
+            tail
+        },
+        None => {
+            proof {
+                lemma_lower_idempotent(bare@);
+            }
+            lowered
+        },
     }
 }
 
@@ -764,6 +889,13 @@ mod tests {
             " 2594bf5e-0000-4000-8000-000000000001\n",
             "opentide-2594bf5e-0000-4000-8000-000000000001",
             "OpenTide-{2594BF5E-0000-4000-8000-000000000001}",
+            // `canonical` reads `urn:` and `uuid:` in lower case only: the
+            // text is lowercased before it is read, so each names its uuid
+            // the first time, not only once lowercased (#2941).
+            "URN:UUID:2594bf5e-0000-4000-8000-000000000001",
+            "UUID:2594bf5e-0000-4000-8000-000000000001",
+            "Urn:2594bf5e-0000-4000-8000-000000000001",
+            "opentide-URN:uuid:2594BF5E-0000-4000-8000-000000000001",
         ] {
             let id = rule_id_of(uuid);
             assert_eq!(rule_id_of(&id), id, "{uuid}");
@@ -776,6 +908,10 @@ mod tests {
         );
         assert_eq!(
             uuid_read_back("{2594bf5e000040008000000000000001}").as_deref(),
+            Some(canonical)
+        );
+        assert_eq!(
+            uuid_read_back("URN:UUID:2594BF5E-0000-4000-8000-000000000001").as_deref(),
             Some(canonical)
         );
         assert_eq!(
