@@ -781,6 +781,7 @@ impl Deployer for Crowdstrike {
                 }
             };
             Ok(DeployOutcome {
+                id_change: None,
                 events: Vec::new(),
                 remote_id,
                 operation: request.operation,

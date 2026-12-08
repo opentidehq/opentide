@@ -497,6 +497,7 @@ impl Deployer for HarfangLab {
                 (_, Kind::Yara) => client.post_yara_rule(&rule).await?,
             }
             Ok(DeployOutcome {
+                id_change: None,
                 events: Vec::new(),
                 remote_id: None,
                 operation: request.operation,
