@@ -267,10 +267,6 @@ fn same_text(a: &str, b: &str) -> (r: bool)
 /// - and nothing it should write is dropped: a delete always forgets, a
 ///   partial that says the rule is missing always forgets, and a new id on
 ///   anything but a delete is always recorded (or refused as `NotANumber`).
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "the decision table's inputs, one column each"
-)]
 pub fn decide(
     keeps: Keeps,
     did: Did,
