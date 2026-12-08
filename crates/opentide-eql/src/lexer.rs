@@ -1546,4 +1546,11 @@ impl StringScans {
             _ => scans::question_end(s, start, &mut self.0),
         }
     }
+
+    /// The end of the backtick-quoted name the lexer cuts at the backtick at
+    /// `start` (`scans::quoted_name_end`); `None` when it cuts none there (the
+    /// backtick is an error token of one byte).
+    pub(crate) fn name_end(&mut self, s: &str, start: usize) -> Option<usize> {
+        scans::quoted_name_end(s, start, &mut self.0)
+    }
 }
