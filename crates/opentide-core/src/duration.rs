@@ -475,7 +475,7 @@ pub open spec fn unit_is(c: char, unit: char, any_case: bool) -> bool {
 }
 
 /// What a run of `<digits><unit>` parts has added up to so far, as the
-/// numbers they write: the specification of [`Reader`].
+/// numbers they write: the specification of the reader `Reader`.
 pub ghost struct Run {
     /// The seconds of the parts completed (`<digits><unit>`), exact.
     pub total: nat,
