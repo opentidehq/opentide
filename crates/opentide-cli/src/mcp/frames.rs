@@ -798,4 +798,19 @@ mod tests {
             assert!(answers.is_empty(), "{line}");
         }
     }
+
+    #[tokio::test]
+    async fn an_id_that_is_negative_or_past_i64_is_echoed_as_it_is() {
+        for id in ["-3", "18446744073709551615"] {
+            let line = format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"ping","params":5}}"#);
+            let (passed, answers) = refused(&format!("{line}\n"), 4096).await;
+            assert_eq!(passed, "", "{id}");
+            assert_eq!(answers.len(), 1, "{id}");
+            assert_eq!(answers[0]["id"].to_string(), id);
+        }
+        // An id that is neither a string nor an integer cannot be answered.
+        let line = r#"{"jsonrpc":"2.0","id":1.5,"method":"ping","params":5}"#;
+        let (_passed, answers) = refused(&format!("{line}\n"), 4096).await;
+        assert!(answers.is_empty());
+    }
 }

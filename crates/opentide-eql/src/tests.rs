@@ -967,3 +967,28 @@ fn signs_and_parentheses_decide_the_type_an_in_list_value_has() {
     // A signed string is not known to be a string.
     assert!(!mixes_in_list(r#"any where x in (-"a", 1)"#));
 }
+
+/// A cached span is the span: the whole file for the root, trivia around the
+/// query included, and the first to the last visible token for every node
+/// below it.
+#[test]
+fn the_cached_span_of_a_node_is_its_span() {
+    let source = "  process where true  // note\n";
+    let parse = crate::parser::parse(source);
+    let root = crate::syntax::SyntaxNode::new_root(parse.green.clone());
+    let mut edges = crate::nav::Edges::default();
+    assert_eq!(
+        edges.span(&root),
+        opentide_core::ByteSpan::new(0, source.len())
+    );
+    let mut nodes = 0;
+    for node in root.descendants() {
+        assert_eq!(edges.span(&node), crate::nav::span(&node), "{node:?}");
+        nodes += 1;
+    }
+    assert!(nodes > 2, "{nodes}");
+    // A node below the root starts at its first token, not at the file's start.
+    let query = root.first_child().unwrap();
+    assert_eq!(edges.span(&query).start, 2);
+    assert_eq!(edges.span(&query).end, "  process where true".len());
+}

@@ -170,6 +170,8 @@ fn the_fixed_query_reads_as_the_same_value() {
         "message: cannot\trun",
         "message: cannot\nrun",
         "message: x\\*cannot run*",
+        // #3135: an escaped backslash, then `not ` that ends the value.
+        "message: a\\\\not run",
     ] {
         // A value with two embedded `not`s has one finding at a time, the
         // first: applied until none is left, as a second `source.fixAll` would.
@@ -200,6 +202,67 @@ fn lucene_constructs_are_flagged() {
             codes_of(src).contains(&codes::KUERY_LUCENE_SYNTAX.to_string()),
             "{src}"
         );
+    }
+}
+
+/// #3179: Kibana reads `\n` as a newline whatever the case of what
+/// follows, so `\nOT`, `\nOt` and `\noT` are a newline too; `\NOT` is the
+/// escaped keyword, and `\\nOT` an escaped backslash then text. Each warning's
+/// fix writes the `n` as `\u006E`: the fixed value is the author's text and
+/// raises nothing.
+#[test]
+fn a_newline_escape_before_ot_in_any_case_is_named() {
+    let warned = |src: &str| -> Vec<(u32, u32, Option<String>)> {
+        analyze(src)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::KUERY_ESCAPE)
+            .map(|d| (d.range.start.character, d.range.end.character, d.suggestion))
+            .collect()
+    };
+    for rest in ["ot", "OT", "Ot", "oT"] {
+        let src = format!(r"message: a\n{rest} run");
+        let fix = format!(r"\u006E{rest}");
+        assert_eq!(warned(&src), [(10, 14, Some(fix))], "{src}");
+        let fixed = src.replace(r"\n", r"\u006E");
+        assert!(analyze(&fixed).diagnostics.is_empty(), "{fixed}");
+    }
+    assert_eq!(warned(r"message: a\NOT run"), []);
+    assert_eq!(warned(r"message: a\\nOT run"), []);
+    assert_eq!(warned(r"message: a\nox run"), []);
+    assert_eq!(warned(r"message: a\no"), []);
+    assert_eq!(
+        warned(r"message: a\\\nOT run"),
+        [(12, 16, Some(r"\u006EOT".into()))]
+    );
+}
+
+/// `escaped_at` against a scan from the start that pairs backslashes, on
+/// every text of up to six bytes of `\`, `a` and the first byte of `é`, at
+/// every offset and one past the end.
+#[test]
+fn escaped_at_pairs_backslashes_from_the_start() {
+    let alphabet = [b'\\', b'a', 0xC3];
+    let mut texts: Vec<Vec<u8>> = vec![Vec::new()];
+    let mut last = texts.clone();
+    for _ in 0..6 {
+        last = last
+            .iter()
+            .flat_map(|t| alphabet.iter().map(move |b| [t.as_slice(), &[*b]].concat()))
+            .collect();
+        texts.extend(last.iter().cloned());
+    }
+    for text in texts {
+        let mut pending = false;
+        for at in 0..=text.len() + 1 {
+            let expected = at <= text.len() && pending;
+            assert_eq!(
+                crate::check::escaped_at(&text, at),
+                expected,
+                "{text:?} at {at}"
+            );
+            pending = at < text.len() && !pending && text[at] == b'\\';
+        }
     }
 }
 

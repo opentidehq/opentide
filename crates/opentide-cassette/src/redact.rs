@@ -372,4 +372,39 @@ mod tests {
             assert!(masked.contains(REDACTED), "{masked}");
         }
     }
+
+    /// Only a body that is one form (no whitespace, a `=`) has its secret
+    /// fields masked, and only the secret fields: any other text, and a
+    /// form's other fields, stay as they are.
+    #[test]
+    fn a_form_body_is_masked_only_where_a_secret_field_has_a_value() {
+        let none = Redaction::default();
+        let masked = |body: &str| String::from_utf8(none.body(body.as_bytes())).unwrap();
+        // Not a form: prose that holds a `=`.
+        assert_eq!(
+            masked("the password=hunter2xyz is shown"),
+            "the password=hunter2xyz is shown"
+        );
+        // Not a form: nothing to split, with a value shaped like a secret.
+        assert_eq!(masked("hunter2xyz"), "hunter2xyz");
+        // A field that is not secret keeps its value, a secret field's is masked.
+        assert_eq!(
+            masked("user=alice&password=hunter2xyz"),
+            format!("user=alice&password={REDACTED}")
+        );
+        // A secret field with no value masks nothing.
+        assert_eq!(masked("password=&user=alice"), "password=&user=alice");
+    }
+
+    /// A secret field's value of under three characters is no secret worth a
+    /// mask (it would hit every `ab` of the body): it stays, and so do the
+    /// same characters elsewhere.
+    #[test]
+    fn a_form_value_under_three_characters_is_not_masked() {
+        let none = Redaction::default();
+        let masked = String::from_utf8(none.body(b"password=ab&note=ab-cd")).unwrap();
+        assert_eq!(masked, "password=ab&note=ab-cd");
+        let masked = String::from_utf8(none.body(b"password=abc&note=abc-cd")).unwrap();
+        assert_eq!(masked, format!("password={REDACTED}&note={REDACTED}-cd"));
+    }
 }

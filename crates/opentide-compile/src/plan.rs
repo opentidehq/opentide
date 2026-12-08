@@ -462,6 +462,7 @@ proof fn lemma_walked_shift(
 /// of the walk (`log`, a ghost record of each `Folders::list`), which has
 /// no duplicates: each folder is listed at most once.
 #[expect(clippy::too_many_lines, reason = "the proof's steps are most of its lines")]
+#[verifier::rlimit(20)]
 pub fn walk_folders_logged<F: Folders>(
     folders: &F,
     parts: &mut Vec<String>,
@@ -1711,6 +1712,820 @@ pub fn route(
     Routes { reached, unrouted }
 }
 
+/// Whether `v` holds `x`.
+pub open spec fn contains_index(v: Seq<usize>, x: int) -> bool {
+    exists|j: int| 0 <= j < v.len() && v[j] == x
+}
+
+/// Whether `v` is strictly increasing: in order, each value once.
+pub open spec fn increasing(v: Seq<usize>) -> bool {
+    forall|j: int, l: int| 0 <= j < l < v.len() ==> v[j] < v[l]
+}
+
+/// Whether the rule `read` reaches `tenants[t]` in a run of `runs`: the
+/// routing read it, and its block reaches that tenant.
+pub open spec fn rule_reaches(
+    tenants: Seq<Tenant>,
+    read: RuleRead,
+    t: int,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    &&& 0 <= t < tenants.len()
+    &&& match read.strategy {
+        Some(rule) => reaches(tenants[t], read.listed@, rule, runs, wide),
+        None => false,
+    }
+}
+
+/// Whether the rule `read` reaches no tenant of `tenants` in a run of `runs`.
+pub open spec fn reaches_none(
+    tenants: Seq<Tenant>,
+    read: RuleRead,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    forall|t: int| !#[trigger] rule_reaches(tenants, read, t, runs, wide)
+}
+
+/// The planned rules by tenant name ([`route_by_name`]): the shape of the
+/// deploy's and the dry run's targets before the tenants and rules are named.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ByTenant {
+    /// The tenants some rule reaches, as indices, each once, in the order
+    /// the rules first reach them (names one rule reaches first come in
+    /// that rule's tenant order, which the proof leaves open).
+    pub tenants: Vec<usize>,
+    /// For each of `tenants`, the rules that reach it, as indices, in order,
+    /// each once.
+    pub rules: Vec<Vec<usize>>,
+    /// The rules, in order, that reach no tenant.
+    pub unrouted: Vec<usize>,
+}
+
+/// Whether `v` holds `x` ([`contains_index`]).
+fn holds_index(v: &[usize], x: usize) -> (r: bool)
+    ensures
+        r == contains_index(v@, x as int),
+{
+    let mut i = 0;
+    while i < v.len()
+        invariant
+            0 <= i <= v@.len(),
+            forall|j: int| 0 <= j < i ==> v@[j] != x,
+        decreases v@.len() - i,
+    {
+        if v[i] == x {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The rules of `reached` (each rule's tenants) that reach the tenant `t`,
+/// in order, each once.
+fn rules_reaching(reached: &[Vec<usize>], t: usize) -> (r: Vec<usize>)
+    ensures
+        increasing(r@),
+        forall|j: int| 0 <= j < r@.len() ==> r@[j] < reached@.len(),
+        forall|k: int|
+            0 <= k < reached@.len() ==> (contains_index(r@, k) <==> contains_index(#[trigger] reached@[k]@, t as int)),
+{
+    let mut out: Vec<usize> = Vec::new();
+    let mut k = 0;
+    while k < reached.len()
+        invariant
+            0 <= k <= reached@.len(),
+            increasing(out@),
+            forall|j: int| 0 <= j < out@.len() ==> out@[j] < k,
+            forall|m: int| 0 <= m < k ==> (contains_index(out@, m) <==> contains_index(#[trigger] reached@[m]@, t as int)),
+        decreases reached@.len() - k,
+    {
+        let ghost before = out@;
+        let here = holds_index(reached[k].as_slice(), t);
+        if here {
+            out.push(k);
+        }
+        proof {
+            assert forall|m: int| 0 <= m < k + 1 implies (contains_index(out@, m) <==> contains_index(
+                #[trigger] reached@[m]@,
+                t as int,
+            )) by {
+                if contains_index(out@, m) {
+                    let j = choose|j: int| 0 <= j < out@.len() && out@[j] == m;
+                    if j < before.len() {
+                        assert(before[j] == m);
+                        assert(contains_index(before, m));
+                    }
+                }
+                if m < k && contains_index(before, m) {
+                    let j = choose|j: int| 0 <= j < before.len() && before[j] == m;
+                    assert(out@[j] == m);
+                }
+                if m == k && here {
+                    assert(out@[before.len() as int] == k);
+                }
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+/// Whether some rule before `m` names `x`.
+pub open spec fn named_before(reached: Seq<Vec<usize>>, x: int, m: int) -> bool {
+    exists|m2: int| 0 <= m2 < m && #[trigger] contains_index(reached[m2]@, x)
+}
+
+/// Whether some rule of `reached` names `x`.
+pub open spec fn named_by_some(reached: Seq<Vec<usize>>, x: int) -> bool {
+    exists|m: int| 0 <= m < reached.len() && #[trigger] contains_index(reached[m]@, x)
+}
+
+/// Whether `x` is named first no later than `y`: some rule names `x` before
+/// any rule names `y`.
+pub open spec fn first_no_later(reached: Seq<Vec<usize>>, x: int, y: int) -> bool {
+    exists|m: int|
+        0 <= m < reached.len() && #[trigger] contains_index(reached[m]@, x) && !named_before(
+            reached,
+            y,
+            m,
+        )
+}
+
+/// The tenants `reached` names, each once, in the order the rules first
+/// reach them (`first_no_later`), and only those; each below `bound` when
+/// every one `reached` names is.
+#[expect(clippy::too_many_lines, reason = "the proof's invariants and steps are most of its lines")]
+#[verifier::loop_isolation(false)]
+fn first_reached(reached: &[Vec<usize>], Ghost(bound): Ghost<int>) -> (r: Vec<usize>)
+    requires
+        forall|k: int, i: int|
+            0 <= k < reached@.len() && 0 <= i < reached@[k]@.len() ==> #[trigger] reached@[k]@[i]
+                < bound,
+    ensures
+        forall|a: int, b: int| 0 <= a < b < r@.len() ==> r@[a] != r@[b],
+        forall|k: int, i: int|
+            #![trigger reached@[k]@[i]]
+            0 <= k < reached@.len() && 0 <= i < reached@[k]@.len() ==> contains_index(
+                r@,
+                reached@[k]@[i] as int,
+            ),
+        forall|a: int| 0 <= a < r@.len() ==> #[trigger] r@[a] < bound,
+        forall|a: int| 0 <= a < r@.len() ==> #[trigger] named_by_some(reached@, r@[a] as int),
+        forall|a: int, b: int|
+            #![trigger r@[a], r@[b]]
+            0 <= a < b < r@.len() ==> first_no_later(reached@, r@[a] as int, r@[b] as int),
+{
+    let mut order: Vec<usize> = Vec::new();
+    // The rule at which each of `order` was first named, for the proof.
+    let ghost mut from: Seq<usize> = Seq::empty();
+    let ghost mut at: Seq<usize> = Seq::empty();
+    let mut k = 0;
+    while k < reached.len()
+        invariant
+            0 <= k <= reached@.len(),
+            forall|k2: int, i: int|
+                0 <= k2 < reached@.len() && 0 <= i < reached@[k2]@.len() ==> #[trigger] reached@[k2]@[i]
+                    < bound,
+            forall|a: int, b: int| 0 <= a < b < order@.len() ==> order@[a] != order@[b],
+            forall|m: int, i: int|
+                #![trigger reached@[m]@[i]]
+                0 <= m < k && 0 <= i < reached@[m]@.len() ==> contains_index(order@, reached@[m]@[i] as int),
+            forall|a: int| 0 <= a < order@.len() ==> #[trigger] order@[a] < bound,
+            from.len() == order@.len(),
+            at.len() == order@.len(),
+            forall|a: int|
+                #![trigger order@[a]]
+                #![trigger from[a]]
+                #![trigger at[a]]
+                0 <= a < order@.len() ==> 0 <= (from[a] as int) < k && (at[a] as int) < reached@[(
+                    from[a] as int)]@.len() && reached@[(from[a] as int)]@[(at[a] as int)] == order@[a],
+            forall|a: int, b: int|
+                #![trigger order@[a], order@[b]]
+                #![trigger from[a], order@[b]]
+                0 <= a < b < order@.len() ==> !named_before(reached@, order@[b] as int, (from[a] as int)),
+        decreases reached@.len() - k,
+    {
+        let these = reached[k].as_slice();
+        proof {
+            assert forall|a: int|
+                #![trigger order@[a]]
+                0 <= a < order@.len() implies 0 <= (from[a] as int) <= k && (at[a] as int)
+                < reached@[(from[a] as int)]@.len() && reached@[(from[a] as int)]@[(at[a] as int)]
+                == order@[a] by {
+                assert(0 <= (from[a] as int) < k);
+            }
+        }
+        let mut i = 0;
+        while i < these.len()
+            invariant
+                0 <= k < reached@.len(),
+                these@ == reached@[k as int]@,
+                0 <= i <= these@.len(),
+                forall|k2: int, i2: int|
+                    0 <= k2 < reached@.len() && 0 <= i2 < reached@[k2]@.len()
+                        ==> #[trigger] reached@[k2]@[i2] < bound,
+                forall|a: int, b: int| 0 <= a < b < order@.len() ==> order@[a] != order@[b],
+                forall|m: int, i2: int|
+                    #![trigger reached@[m]@[i2]]
+                    0 <= m < k && 0 <= i2 < reached@[m]@.len() ==> contains_index(
+                        order@,
+                        reached@[m]@[i2] as int,
+                    ),
+                forall|i2: int| 0 <= i2 < i ==> contains_index(order@, #[trigger] these@[i2] as int),
+                forall|a: int| 0 <= a < order@.len() ==> #[trigger] order@[a] < bound,
+                from.len() == order@.len(),
+                at.len() == order@.len(),
+                forall|a: int|
+                    #![trigger order@[a]]
+                    #![trigger from[a]]
+                    #![trigger at[a]]
+                    0 <= a < order@.len() ==> 0 <= (from[a] as int) <= k && (at[a] as int) < reached@[(
+                    from[a] as int)]@.len() && reached@[(from[a] as int)]@[(at[a] as int)] == order@[a],
+                forall|a: int, b: int|
+                    #![trigger order@[a], order@[b]]
+                    #![trigger from[a], order@[b]]
+                    0 <= a < b < order@.len() ==> !named_before(reached@, order@[b] as int, (from[a] as int)),
+            decreases these@.len() - i,
+        {
+            let t = these[i];
+            let ghost before = order@;
+            if !holds_index(order.as_slice(), t) {
+                order.push(t);
+                let ghost old_from = from;
+                let ghost old_at = at;
+                proof {
+                    from = from.push(k);
+                    at = at.push(i);
+                }
+                proof {
+                    assert(t < bound) by {
+                        assert(reached@[k as int]@[i as int] == t);
+                    }
+                    assert forall|x: int|
+                        #![trigger contains_index(before, x)]
+                        contains_index(before, x) implies contains_index(order@, x) by {
+                        let j = choose|j: int| 0 <= j < before.len() && before[j] == x;
+                        assert(order@[j] == x);
+                    }
+                    assert(contains_index(order@, t as int)) by {
+                        assert(order@[before.len() as int] == t);
+                    }
+                    assert(contains_index(reached@[k as int]@, t as int)) by {
+                        assert(reached@[k as int]@[i as int] == t);
+                    }
+                    // No rule before this one names `t`: it would be listed.
+                    assert forall|m2: int| 0 <= m2 < k implies !contains_index(
+                        #[trigger] reached@[m2]@,
+                        t as int,
+                    ) by {
+                        if contains_index(reached@[m2]@, t as int) {
+                            let i2 = choose|i2: int|
+                                0 <= i2 < reached@[m2]@.len() && reached@[m2]@[i2] == t;
+                            assert(contains_index(before, reached@[m2]@[i2] as int));
+                        }
+                    }
+                    assert forall|a: int|
+                        #![trigger order@[a]]
+                        0 <= a < order@.len() implies 0 <= (from[a] as int) <= k && contains_index(
+                        reached@[(from[a] as int)]@,
+                        order@[a] as int,
+                    ) by {
+                        if a < before.len() {
+                            assert(order@[a] == before[a]);
+                            assert(from[a] == old_from[a]);
+                            assert(at[a] == old_at[a]);
+                        }
+                    }
+                    assert forall|a: int, b: int|
+                        #![trigger order@[a], order@[b]]
+                        0 <= a < b < order@.len() implies !named_before(
+                        reached@,
+                        order@[b] as int,
+                        (from[a] as int),
+                    ) by {
+                        assert(order@[a] == before[a]);
+                        assert(from[a] == old_from[a]);
+                        if b == before.len() {
+                            if named_before(reached@, t as int, (from[a] as int)) {
+                                let m2 = choose|m2: int|
+                                    0 <= m2 < (from[a] as int) && #[trigger] contains_index(
+                                        reached@[m2]@,
+                                        t as int,
+                                    );
+                                assert(!contains_index(reached@[m2]@, t as int));
+                            }
+                        } else {
+                            assert(order@[b] == before[b]);
+                        }
+                    }
+                };
+            }
+            i += 1;
+        }
+        proof {
+            assert forall|m: int, i2: int|
+                #![trigger reached@[m]@[i2]]
+                0 <= m < k + 1 && 0 <= i2 < reached@[m]@.len() implies contains_index(
+                order@,
+                reached@[m]@[i2] as int,
+            ) by {
+                if m == k {
+                    assert(reached@[m]@[i2] == these@[i2]);
+                }
+            }
+        }
+        k += 1;
+    }
+    proof {
+        assert forall|a: int| 0 <= a < order@.len() implies #[trigger] named_by_some(
+            reached@,
+            order@[a] as int,
+        ) by {
+            let m = from[a] as int;
+            assert(reached@[m]@[(at[a] as int)] == order@[a]);
+            assert(contains_index(reached@[m]@, order@[a] as int));
+        }
+        assert forall|a: int, b: int|
+            #![trigger order@[a], order@[b]]
+            0 <= a < b < order@.len() implies first_no_later(
+            reached@,
+            order@[a] as int,
+            order@[b] as int,
+        ) by {
+            let m = from[a] as int;
+            assert(reached@[m]@[(at[a] as int)] == order@[a]);
+            assert(contains_index(reached@[m]@, order@[a] as int));
+            assert(!named_before(reached@, order@[b] as int, (from[a] as int)));
+        }
+    }
+    order
+}
+
+/// Each index in `reached[k]` is a tenant's, and it is there exactly when
+/// `reads[k]` reaches that tenant: [`route`]'s contract read per tenant.
+proof fn lemma_reached_per_tenant(
+    tenants: Seq<Tenant>,
+    reads: Seq<RuleRead>,
+    reached: Seq<Vec<usize>>,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+)
+    requires
+        reached.len() == reads.len(),
+        forall|k: int|
+            0 <= k < reads.len() ==> routes_rule(#[trigger] reached[k]@, tenants, reads[k], runs, wide),
+    ensures
+        forall|k: int, i: int|
+            0 <= k < reads.len() && 0 <= i < reached[k]@.len() ==> #[trigger] reached[k]@[i]
+                < tenants.len(),
+        forall|k: int, t: int|
+            0 <= k < reads.len() ==> (contains_index(reached[k]@, t) <==> #[trigger] rule_reaches(
+                tenants,
+                reads[k],
+                t,
+                runs,
+                wide,
+            )),
+{
+    assert forall|k: int, i: int|
+        0 <= k < reads.len() && 0 <= i < reached[k]@.len() implies #[trigger] reached[k]@[i]
+        < tenants.len() by {
+        assert(routes_rule(reached[k]@, tenants, reads[k], runs, wide));
+    }
+    assert forall|k: int, t: int| 0 <= k < reads.len() implies (contains_index(reached[k]@, t)
+        <==> #[trigger] rule_reaches(tenants, reads[k], t, runs, wide)) by {
+        assert(routes_rule(reached[k]@, tenants, reads[k], runs, wide));
+        match reads[k].strategy {
+            Some(rule) => {
+                if 0 <= t < tenants.len() {
+                    assert(reaches(tenants[t], reads[k].listed@, rule, runs, wide) <==> exists|
+                        j: int,
+                    | 0 <= j < reached[k]@.len() && reached[k]@[j] == t);
+                } else if contains_index(reached[k]@, t) {
+                    let j = choose|j: int| 0 <= j < reached[k]@.len() && reached[k]@[j] == t;
+                    assert(reached[k]@[j] < tenants.len());
+                }
+            },
+            None => {},
+        }
+    }
+}
+
+/// Whether tenants `a` and `b` have one name.
+pub open spec fn same_name(tenants: Seq<Tenant>, a: int, b: int) -> bool {
+    tenants[a].name@ == tenants[b].name@
+}
+
+/// Whether `r` is the first tenant named as `t` is.
+pub open spec fn is_rep(tenants: Seq<Tenant>, t: int, r: int) -> bool {
+    &&& 0 <= r <= t < tenants.len()
+    &&& same_name(tenants, r, t)
+    &&& forall|j: int| 0 <= j < r ==> !#[trigger] same_name(tenants, j, t)
+}
+
+/// Whether the rule `read` reaches a tenant named as `tenants[n]` is.
+pub open spec fn reaches_name(
+    tenants: Seq<Tenant>,
+    read: RuleRead,
+    n: int,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    exists|t: int| #[trigger] same_name(tenants, t, n) && rule_reaches(tenants, read, t, runs, wide)
+}
+
+/// Whether some rule of `reads` reaches the name of `x` before any rule
+/// reaches the name of `y`.
+pub open spec fn name_first_no_later(
+    tenants: Seq<Tenant>,
+    reads: Seq<RuleRead>,
+    x: int,
+    y: int,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    exists|k: int|
+        0 <= k < reads.len() && #[trigger] reaches_name(tenants, reads[k], x, runs, wide) && forall|
+            k2: int,
+        |
+            0 <= k2 < k ==> !#[trigger] reaches_name(tenants, reads[k2], y, runs, wide)
+}
+
+/// The first tenant named as `tenants[t]` is.
+fn first_of_name(tenants: &[Tenant], t: usize) -> (r: usize)
+    requires
+        t < tenants@.len(),
+    ensures
+        is_rep(tenants@, t as int, r as int),
+{
+    let mut j = 0;
+    while j < t
+        invariant
+            0 <= j <= t < tenants@.len(),
+            forall|i: int| 0 <= i < j ==> !#[trigger] same_name(tenants@, i, t as int),
+        decreases t - j,
+    {
+        if tenants[j].name.as_str() == tenants[t].name.as_str() {
+            return j;
+        }
+        j += 1;
+    }
+    t
+}
+
+/// Two tenants have one first-named tenant exactly when they have one name.
+proof fn lemma_rep(tenants: Seq<Tenant>, t: int, u: int, rt: int, ru: int)
+    requires
+        is_rep(tenants, t, rt),
+        is_rep(tenants, u, ru),
+    ensures
+        (rt == ru) == same_name(tenants, t, u),
+{
+    if same_name(tenants, t, u) {
+        if rt < ru {
+            assert(same_name(tenants, rt, u));
+        } else if ru < rt {
+            assert(same_name(tenants, ru, t));
+        }
+    }
+}
+
+/// Each rule's tenants, each replaced by the first tenant of its name.
+fn by_rep(reached: &[Vec<usize>], tenants: &[Tenant]) -> (r: Vec<Vec<usize>>)
+    requires
+        forall|k: int, i: int|
+            0 <= k < reached@.len() && 0 <= i < reached@[k]@.len() ==> #[trigger] reached@[k]@[i]
+                < tenants@.len(),
+    ensures
+        r@.len() == reached@.len(),
+        forall|k: int| 0 <= k < r@.len() ==> (#[trigger] r@[k])@.len() == reached@[k]@.len(),
+        forall|k: int, i: int|
+            #![trigger r@[k]@[i]]
+            0 <= k < r@.len() && 0 <= i < r@[k]@.len() ==> is_rep(
+                tenants@,
+                reached@[k]@[i] as int,
+                r@[k]@[i] as int,
+            ),
+{
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    let mut k = 0;
+    while k < reached.len()
+        invariant
+            0 <= k <= reached@.len(),
+            out@.len() == k,
+            forall|k2: int, i: int|
+                0 <= k2 < reached@.len() && 0 <= i < reached@[k2]@.len() ==> #[trigger] reached@[k2]@[i]
+                    < tenants@.len(),
+            forall|m: int| 0 <= m < k ==> (#[trigger] out@[m])@.len() == reached@[m]@.len(),
+            forall|m: int, i: int|
+                #![trigger out@[m]@[i]]
+                0 <= m < k && 0 <= i < out@[m]@.len() ==> is_rep(
+                    tenants@,
+                    reached@[m]@[i] as int,
+                    out@[m]@[i] as int,
+                ),
+        decreases reached@.len() - k,
+    {
+        let these = reached[k].as_slice();
+        let mut reps: Vec<usize> = Vec::new();
+        let mut i = 0;
+        while i < these.len()
+            invariant
+                0 <= k < reached@.len(),
+                these@ == reached@[k as int]@,
+                0 <= i <= these@.len(),
+                reps@.len() == i,
+                forall|k2: int, i2: int|
+                    0 <= k2 < reached@.len() && 0 <= i2 < reached@[k2]@.len()
+                        ==> #[trigger] reached@[k2]@[i2] < tenants@.len(),
+                forall|i2: int|
+                    0 <= i2 < i ==> is_rep(tenants@, these@[i2] as int, #[trigger] reps@[i2] as int),
+            decreases these@.len() - i,
+        {
+            proof {
+                assert(these@[i as int] == reached@[k as int]@[i as int]);
+            }
+            reps.push(first_of_name(tenants, these[i]));
+            i += 1;
+        }
+        let ghost before = out@;
+        out.push(reps);
+        proof {
+            assert forall|m: int, i2: int|
+                #![trigger out@[m]@[i2]]
+                0 <= m < k + 1 && 0 <= i2 < out@[m]@.len() implies is_rep(
+                tenants@,
+                reached@[m]@[i2] as int,
+                out@[m]@[i2] as int,
+            ) by {
+                if m < k {
+                    assert(out@[m] == before[m]);
+                } else {
+                    assert(out@[m]@ == reps@);
+                    assert(is_rep(tenants@, these@[i2] as int, reps@[i2] as int));
+                }
+            }
+            assert forall|m: int| 0 <= m < k + 1 implies (#[trigger] out@[m])@.len()
+                == reached@[m]@.len() by {
+                if m < k {
+                    assert(out@[m] == before[m]);
+                }
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+/// A rule names a first-named tenant `x` among its tenants' reps exactly
+/// when it reaches a tenant named as `x` is.
+proof fn lemma_rep_names(
+    tenants: Seq<Tenant>,
+    reads: Seq<RuleRead>,
+    reached: Seq<Vec<usize>>,
+    reps: Seq<Vec<usize>>,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+    k: int,
+    x: int,
+)
+    requires
+        0 <= k < reads.len(),
+        reached.len() == reads.len(),
+        reps.len() == reads.len(),
+        reps[k]@.len() == reached[k]@.len(),
+        is_rep(tenants, x, x),
+        forall|i: int|
+            0 <= i < reps[k]@.len() ==> is_rep(tenants, reached[k]@[i] as int, #[trigger] reps[k]@[i] as int),
+        forall|i: int| 0 <= i < reached[k]@.len() ==> #[trigger] reached[k]@[i] < tenants.len(),
+        forall|t: int|
+            (contains_index(reached[k]@, t) <==> #[trigger] rule_reaches(tenants, reads[k], t, runs, wide)),
+    ensures
+        contains_index(reps[k]@, x) <==> reaches_name(tenants, reads[k], x, runs, wide),
+{
+    if contains_index(reps[k]@, x) {
+        let i = choose|i: int| 0 <= i < reps[k]@.len() && reps[k]@[i] == x;
+        let t = reached[k]@[i] as int;
+        lemma_rep(tenants, t, x, x, x);
+        assert(contains_index(reached[k]@, t));
+        assert(rule_reaches(tenants, reads[k], t, runs, wide));
+        assert(same_name(tenants, t, x));
+    }
+    if reaches_name(tenants, reads[k], x, runs, wide) {
+        let t = choose|t: int| #[trigger] same_name(tenants, t, x) && rule_reaches(tenants, reads[k], t, runs, wide);
+        assert(contains_index(reached[k]@, t));
+        let i = choose|i: int| 0 <= i < reached[k]@.len() && reached[k]@[i] == t;
+        let r = reps[k]@[i] as int;
+        assert(is_rep(tenants, t, r));
+        lemma_rep(tenants, t, x, r, x);
+        assert(reps[k]@[i] == x);
+    }
+}
+
+/// Where the planned rules `reads` go, by tenant name ([`route`] grouped,
+/// #2937): each name some rule reaches, once (its first tenant's index), in
+/// the order the rules first reach them (ties, names one rule reaches first,
+/// in that rule's tenant order: not proved), with exactly the rules that reach a
+/// tenant of that name, in order, each once; every rule that reaches no
+/// tenant (or cannot be read) listed once, in order, in `unrouted`. No rule
+/// is left out: a rule is under each name it reaches, or unrouted.
+#[expect(clippy::too_many_lines, reason = "the proof's invariants and steps are most of its lines")]
+#[verifier::rlimit(40)]
+pub fn route_by_name(
+    tenants: &[Tenant],
+    reads: &[RuleRead],
+    runs: &[StatusStrategy],
+    wide: bool,
+) -> (r: ByTenant)
+    ensures
+        r.tenants@.len() == r.rules@.len(),
+        forall|a: int| 0 <= a < r.tenants@.len() ==> is_rep(tenants@, #[trigger] r.tenants@[a] as int, r.tenants@[a] as int),
+        forall|a: int, b: int|
+            #![trigger r.tenants@[a], r.tenants@[b]]
+            0 <= a < b < r.tenants@.len() ==> !same_name(tenants@, r.tenants@[a] as int, r.tenants@[b] as int),
+        forall|a: int, b: int|
+            #![trigger r.tenants@[a], r.tenants@[b]]
+            0 <= a < b < r.tenants@.len() ==> name_first_no_later(tenants@, reads@, r.tenants@[a] as int, r.tenants@[b] as int, runs@, wide),
+        forall|g: int| 0 <= g < r.rules@.len() ==> increasing(#[trigger] r.rules@[g]@),
+        forall|g: int, j: int|
+            0 <= g < r.rules@.len() && 0 <= j < r.rules@[g]@.len() ==> #[trigger] r.rules@[g]@[j]
+                < reads@.len(),
+        forall|g: int, k: int|
+            #![trigger r.rules@[g], reads@[k]]
+            0 <= g < r.rules@.len() && 0 <= k < reads@.len() ==> (contains_index(r.rules@[g]@, k)
+                <==> reaches_name(tenants@, reads@[k], r.tenants@[g] as int, runs@, wide)),
+        forall|k: int, t: int|
+            0 <= k < reads@.len() && #[trigger] rule_reaches(tenants@, reads@[k], t, runs@, wide)
+                ==> exists|g: int| 0 <= g < r.tenants@.len() && #[trigger] same_name(tenants@, r.tenants@[g] as int, t),
+        increasing(r.unrouted@),
+        forall|j: int| 0 <= j < r.unrouted@.len() ==> r.unrouted@[j] < reads@.len(),
+        forall|k: int|
+            #![trigger reads@[k]]
+            0 <= k < reads@.len() ==> (contains_index(r.unrouted@, k) <==> reaches_none(
+                tenants@,
+                reads@[k],
+                runs@,
+                wide,
+            )),
+{
+    let routes = route(tenants, reads, runs, wide);
+    let ghost reached = routes.reached@;
+    proof {
+        lemma_reached_per_tenant(tenants@, reads@, reached, runs@, wide);
+    }
+    let reps = by_rep(routes.reached.as_slice(), tenants);
+    let ghost rs = reps@;
+    proof {
+        assert forall|k: int, i: int|
+            0 <= k < rs.len() && 0 <= i < rs[k]@.len() implies #[trigger] rs[k]@[i] < tenants@.len() by {
+            assert(is_rep(tenants@, reached[k]@[i] as int, rs[k]@[i] as int));
+        }
+    }
+    let order = first_reached(reps.as_slice(), Ghost(tenants@.len() as int));
+    // The first-named tenants `order` holds, each its own first.
+    proof {
+        assert forall|a: int| 0 <= a < order@.len() implies is_rep(
+            tenants@,
+            #[trigger] order@[a] as int,
+            order@[a] as int,
+        ) by {
+            assert(named_by_some(rs, order@[a] as int));
+            let m = choose|m: int| 0 <= m < rs.len() && #[trigger] contains_index(rs[m]@, order@[a] as int);
+            let i = choose|i: int| 0 <= i < rs[m]@.len() && rs[m]@[i] == order@[a];
+            let t = reached[m]@[i] as int;
+            assert(is_rep(tenants@, t, rs[m]@[i] as int));
+            assert forall|j: int| 0 <= j < order@[a] implies !#[trigger] same_name(
+                tenants@,
+                j,
+                order@[a] as int,
+            ) by {
+                assert(!same_name(tenants@, j, t));
+            }
+        }
+        assert forall|k: int, x: int|
+            0 <= k < reads@.len() && is_rep(tenants@, x, x) implies (contains_index(rs[k]@, x)
+            <==> #[trigger] reaches_name(tenants@, reads@[k], x, runs@, wide)) by {
+            assert forall|i: int| 0 <= i < rs[k]@.len() implies is_rep(
+                tenants@,
+                reached[k]@[i] as int,
+                #[trigger] rs[k]@[i] as int,
+            ) by {}
+            assert forall|t: int| (contains_index(reached[k]@, t) <==> #[trigger] rule_reaches(
+                tenants@,
+                reads@[k],
+                t,
+                runs@,
+                wide,
+            )) by {
+                if contains_index(reached[k]@, t) {
+                    let i = choose|i: int| 0 <= i < reached[k]@.len() && reached[k]@[i] == t;
+                    assert(reached[k]@[i] < tenants@.len());
+                }
+            }
+            lemma_rep_names(tenants@, reads@, reached, rs, runs@, wide, k, x);
+        }
+    }
+    let mut rules: Vec<Vec<usize>> = Vec::new();
+    let mut g = 0;
+    while g < order.len()
+        invariant
+            0 <= g <= order@.len(),
+            rules@.len() == g,
+            rs == reps@,
+            rs.len() == reads@.len(),
+            forall|a: int| 0 <= a < g ==> increasing(#[trigger] rules@[a]@),
+            forall|a: int, j: int|
+                0 <= a < g && 0 <= j < rules@[a]@.len() ==> #[trigger] rules@[a]@[j] < reads@.len(),
+            forall|a: int, k: int|
+                #![trigger rules@[a], rs[k]]
+                0 <= a < g && 0 <= k < reads@.len() ==> (contains_index(rules@[a]@, k)
+                    <==> contains_index(rs[k]@, order@[a] as int)),
+        decreases order@.len() - g,
+    {
+        let these = rules_reaching(reps.as_slice(), order[g]);
+        let ghost old_rules = rules@;
+        rules.push(these);
+        proof {
+            assert forall|a: int, k: int|
+                #![trigger rules@[a], rs[k]]
+                0 <= a < g + 1 && 0 <= k < reads@.len() implies (contains_index(rules@[a]@, k)
+                <==> contains_index(rs[k]@, order@[a] as int)) by {
+                if a == g {
+                    assert(rules@[a] == these);
+                } else {
+                    assert(rules@[a] == old_rules[a]);
+                }
+            }
+        }
+        g += 1;
+    }
+    proof {
+        assert forall|g2: int, k: int|
+            #![trigger rules@[g2], reads@[k]]
+            0 <= g2 < rules@.len() && 0 <= k < reads@.len() implies (contains_index(rules@[g2]@, k)
+            <==> reaches_name(tenants@, reads@[k], order@[g2] as int, runs@, wide)) by {
+            assert(contains_index(rules@[g2]@, k) <==> contains_index(rs[k]@, order@[g2] as int));
+            assert(is_rep(tenants@, order@[g2] as int, order@[g2] as int));
+        }
+        assert forall|a: int, b: int|
+            #![trigger order@[a], order@[b]]
+            0 <= a < b < order@.len() implies !same_name(tenants@, order@[a] as int, order@[b] as int) by {
+            lemma_rep(tenants@, order@[a] as int, order@[b] as int, order@[a] as int, order@[b] as int);
+        }
+        assert forall|a: int, b: int|
+            #![trigger order@[a], order@[b]]
+            0 <= a < b < order@.len() implies name_first_no_later(tenants@, reads@, order@[a] as int, order@[b] as int, runs@, wide) by {
+            assert(first_no_later(rs, order@[a] as int, order@[b] as int));
+            let m = choose|m: int|
+                0 <= m < rs.len() && #[trigger] contains_index(rs[m]@, order@[a] as int) && !named_before(rs, order@[b] as int, m);
+            assert(is_rep(tenants@, order@[a] as int, order@[a] as int));
+            assert(is_rep(tenants@, order@[b] as int, order@[b] as int));
+            assert(reaches_name(tenants@, reads@[m], order@[a] as int, runs@, wide));
+            assert forall|k2: int| 0 <= k2 < m implies !#[trigger] reaches_name(tenants@, reads@[k2], order@[b] as int, runs@, wide) by {
+                if reaches_name(tenants@, reads@[k2], order@[b] as int, runs@, wide) {
+                    assert(contains_index(rs[k2]@, order@[b] as int));
+                }
+            }
+        }
+        assert forall|k: int, t: int|
+            0 <= k < reads@.len() && #[trigger] rule_reaches(tenants@, reads@[k], t, runs@, wide)
+                implies exists|g2: int| 0 <= g2 < order@.len() && #[trigger] same_name(tenants@, order@[g2] as int, t) by {
+            assert(contains_index(reached[k]@, t));
+            let i = choose|i: int| 0 <= i < reached[k]@.len() && reached[k]@[i] == t;
+            assert(is_rep(tenants@, t, rs[k]@[i] as int));
+            assert(contains_index(order@, rs[k]@[i] as int));
+            let g2 = choose|g2: int| 0 <= g2 < order@.len() && order@[g2] == rs[k]@[i];
+            assert(same_name(tenants@, order@[g2] as int, t));
+        }
+        assert forall|k: int|
+            #![trigger reads@[k]]
+            0 <= k < reads@.len() implies (contains_index(routes.unrouted@, k) <==> reaches_none(
+            tenants@,
+            reads@[k],
+            runs@,
+            wide,
+        )) by {
+            assert(reached[k]@.len() == 0 <==> exists|j: int|
+                0 <= j < routes.unrouted@.len() && routes.unrouted@[j] == k);
+            if reached[k]@.len() > 0 {
+                let t = reached[k]@[0] as int;
+                assert(contains_index(reached[k]@, t));
+                assert(rule_reaches(tenants@, reads@[k], t, runs@, wide));
+            } else {
+                assert forall|t: int| !#[trigger] rule_reaches(tenants@, reads@[k], t, runs@, wide) by {
+                    if rule_reaches(tenants@, reads@[k], t, runs@, wide) {
+                        assert(contains_index(reached[k]@, t));
+                    }
+                }
+            }
+        }
+    }
+    ByTenant { tenants: order, rules, unrouted: routes.unrouted }
+}
+
 } // verus!
 
 impl Tenant {
@@ -1801,6 +2616,133 @@ pub fn unrouted_reason(
 /// Why a planned rule the workspace's index does not hold is not sent: the
 /// run routes a rule by the block the index reads (#2618).
 pub const UNREAD_REASON: &str = "not sent: the workspace index holds no rule with this uuid";
+
+/// Each platform's tenants and the rules each takes, in the deployment's
+/// order (`deploy`'s and the dry run's targets).
+pub type Targets = IndexMap<String, IndexMap<String, Vec<String>>>;
+
+/// A rule no tenant of a platform takes: (platform, uuid, reason).
+pub type Unrouted = Vec<(String, String, String)>;
+
+/// Why a rule reaches no tenant: the status the routing read (its block
+/// is read again for a rule that reaches none, so a run keeps no copy of
+/// every rule's block), or the reason it could not read them.
+enum Unread {
+    /// The rule's status on the platform and its strategy.
+    Block {
+        status: String,
+        strategy: StatusStrategy,
+    },
+    /// The index does not hold it, or its status maps to no strategy.
+    Reason(String),
+}
+
+/// Where the rules of `deployment` go, per platform but those of `skip`
+/// (the dry run reports tenantless platforms on their own): each rule to
+/// the tenants it reaches, or in the unrouted rules with why. The deploy
+/// sends and the dry run previews this one routing (#2936, #2937): a rule
+/// the index does not hold, or whose status names no strategy, reaches no
+/// tenant and is listed, never dropped (#2618), and the status is read as
+/// the plan selected it (a number is its text). Proved
+/// ([`route_by_name`]): every rule is under exactly the tenant names it
+/// reaches, each once and in the rules' order, or unrouted, once.
+pub fn targets(
+    workspace: &opentide_workspace::Workspace,
+    owned: &crate::Owned,
+    deployment: &IndexMap<String, Vec<String>>,
+    skip: &[&String],
+    runs: &[StatusStrategy],
+    wide: bool,
+) -> (Targets, Unrouted) {
+    let index = workspace.index();
+    let mut targets: Targets = IndexMap::new();
+    let mut unrouted: Unrouted = Vec::new();
+    for (platform, uuids) in deployment {
+        if skip.contains(&platform) {
+            continue;
+        }
+        let tenants: Vec<Tenant> = tenants(&owned.config, &PlatformKey::new(platform))
+            .iter()
+            .map(Tenant::from_config)
+            .collect();
+        // The rule's block on the platform; `None` when the index does not
+        // hold the rule.
+        let block_of = |uuid: &String| -> Option<Json> {
+            let rule = index.get("rule", uuid).and_then(|object| object.root())?;
+            Some(
+                Json::from_node(rule)
+                    .get("configurations")
+                    .and_then(|configurations| configurations.get(platform))
+                    .cloned()
+                    .unwrap_or(Json::Null),
+            )
+        };
+        let unread = |reason: String| {
+            let read = RuleRead {
+                listed: Vec::new(),
+                strategy: None,
+            };
+            (read, Unread::Reason(reason))
+        };
+        let read = |uuid: &String| -> (RuleRead, Unread) {
+            let Some(block) = block_of(uuid) else {
+                return unread(UNREAD_REASON.to_owned());
+            };
+            // The status as the plan read it (`select`): a number is its text.
+            let status = block
+                .get("status")
+                .filter(|status| status.is_filled())
+                .map(Json::to_text)
+                .unwrap_or_default();
+            match owned.statuses.strategy(&status) {
+                Ok(strategy) => {
+                    let read = RuleRead {
+                        listed: listed_tenants(&block),
+                        strategy: Some(strategy),
+                    };
+                    (read, Unread::Block { status, strategy })
+                }
+                Err(error) => unread(format!("not sent: {error}")),
+            }
+        };
+        let (reads, why): (Vec<RuleRead>, Vec<Unread>) = uuids.iter().map(read).unzip();
+        // Proved (`route_by_name`): one entry a tenant name some rule
+        // reaches, in the order the rules first reach them, with exactly the
+        // rules that reach a tenant of that name, in order, each once; every
+        // other rule unrouted, once. Two tenants of one name (no check
+        // refuses them) share one entry.
+        let routes = route_by_name(&tenants, &reads, runs, wide);
+        let per_tenant: IndexMap<String, Vec<String>> = routes
+            .tenants
+            .iter()
+            .zip(&routes.rules)
+            .filter_map(|(&at, rules)| {
+                let named = rules
+                    .iter()
+                    .filter_map(|&k| uuids.get(k))
+                    .map(|uuid| canonical_uuid(uuid))
+                    .collect();
+                Some((tenants.get(at)?.name.clone(), named))
+            })
+            .collect();
+        let listed = routes
+            .unrouted
+            .iter()
+            .filter_map(|&at| Some((uuids.get(at)?, why.get(at)?)));
+        for (uuid, unread) in listed {
+            let reason = match unread {
+                Unread::Reason(reason) => reason.clone(),
+                Unread::Block { status, strategy } => {
+                    let block = block_of(uuid).unwrap_or(Json::Null);
+                    unrouted_reason(platform, &tenants, &block, status, *strategy, runs, wide)
+                }
+            };
+            unrouted.push((platform.clone(), canonical_uuid(uuid), reason));
+        }
+        targets.insert(platform.clone(), per_tenant);
+    }
+    (targets, unrouted)
+}
 
 verus! {
 
@@ -2299,6 +3241,8 @@ fn note_tenant(
 /// Proved (#2618): it names exactly the tenants with more than `limit`
 /// changes, each once, with its count (`changes_on`); `limit` 0 names none.
 #[expect(clippy::too_many_lines, reason = "the proof's invariants and steps are most of its lines")]
+// The routing proofs beside it (#2937) give the solver more to read.
+#[verifier::rlimit(30)]
 pub fn bulk(changes: &[Change], limit: usize) -> (r: Vec<Bulk>)
     ensures
         limit == 0 ==> r@.len() == 0,
