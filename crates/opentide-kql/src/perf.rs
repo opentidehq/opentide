@@ -66,10 +66,28 @@ impl<'a> Columns<'a> {
     }
 }
 
-/// The checks over the text of a query (`search`, `union *`, a wildcard
-/// table): a token scan that reads no tree, so it runs on broken input too.
-pub(crate) fn check_scope(source: &str, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
-    warn_scope(source, lines, out);
+/// The checks over the tokens of a query (`search`, `union *`, a wildcard
+/// table): a token scan that reads no tree's shape, so it runs on broken
+/// input too. The tokens are the tree's, gathered by the analysis's one walk
+/// ([`ScopeTokens::see`]): the lexer's, read once (#2915).
+pub(crate) fn check_scope(tokens: &ScopeTokens, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+    warn_scope(&tokens.0, lines, out);
+}
+
+/// The tokens the scope checks read, gathered as the analysis's walk meets
+/// them.
+#[derive(Default)]
+pub(crate) struct ScopeTokens(Vec<Tok>);
+
+impl ScopeTokens {
+    /// Takes in one token of the tree, in order.
+    pub(crate) fn see(&mut self, token: &crate::syntax::SyntaxToken) {
+        let range = token.text_range();
+        let (start, end) = (usize::from(range.start()), usize::from(range.end()));
+        if let Some(tok) = scope_token(token.kind(), start, end, token.text()) {
+            self.0.push(tok);
+        }
+    }
 }
 
 /// The pipeline starts from a table (or ASIM parser), not a `let`.
@@ -208,33 +226,45 @@ struct Tok {
     kind: Kind,
 }
 
-/// The tokens the scope checks read: the lexer's lexemes (`lexer::lex_kql`),
-/// trivia left out, so a string, a verbatim string, a comment and a fence end
-/// where the lexer ends them (#2915). A word is any lexeme that starts with a
-/// letter or `_` (names, keywords, word operators, a hyphen keyword whole); a
-/// quoted name (`['x']`) counts as a string, as its quotes did.
+/// The scope checks' reading of one of the lexer's tokens, of `kind` over
+/// `start..end` holding `text`: trivia is none, a quoted name counts as a
+/// string, as its quotes did, a word is any token that starts with a letter
+/// or `_` (names, keywords, word operators, a hyphen keyword whole), and any
+/// other token keeps its place (`Other`), so a string, a verbatim string, a
+/// comment and a fence end where the lexer ends them (#2915).
+fn scope_token(
+    kind: crate::syntax::SyntaxKind,
+    start: usize,
+    end: usize,
+    text: &str,
+) -> Option<Tok> {
+    use crate::syntax::SyntaxKind as K;
+    let kind = match kind {
+        K::WHITESPACE | K::COMMENT => return None,
+        K::STRING | K::QUOTED_IDENT => Kind::String,
+        K::NUMBER | K::TIMESPAN => Kind::Number,
+        K::STAR => Kind::Star,
+        K::PIPE => Kind::Pipe,
+        K::L_PAREN => Kind::LParen,
+        K::R_PAREN => Kind::RParen,
+        K::SEMICOLON => Kind::Semi,
+        _ if text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => {
+            Kind::Word(text.to_string())
+        }
+        _ => Kind::Other,
+    };
+    Some(Tok { start, end, kind })
+}
+
+/// The tokens of `source` the scope checks read, from the lexer
+/// (`lexer::lex_kql`): for a rule's checks, which have no tree.
 fn tokenize(source: &str) -> Vec<Tok> {
     use crate::syntax::SyntaxKind as K;
     crate::lexer::lex_kql(source)
         .into_iter()
         .filter_map(|l| {
             let (start, end) = (usize::from(l.range.start()), usize::from(l.range.end()));
-            let text = source.get(start..end)?;
-            let kind = match K::from_raw(l.kind) {
-                K::WHITESPACE | K::COMMENT => return None,
-                K::STRING | K::QUOTED_IDENT => Kind::String,
-                K::NUMBER | K::TIMESPAN => Kind::Number,
-                K::STAR => Kind::Star,
-                K::PIPE => Kind::Pipe,
-                K::L_PAREN => Kind::LParen,
-                K::R_PAREN => Kind::RParen,
-                K::SEMICOLON => Kind::Semi,
-                _ if text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => {
-                    Kind::Word(text.to_string())
-                }
-                _ => Kind::Other,
-            };
-            Some(Tok { start, end, kind })
+            scope_token(K::from_raw(l.kind), start, end, source.get(start..end)?)
         })
         .collect()
 }
@@ -245,8 +275,7 @@ enum SearchShape {
     Wildcard(Vec<(usize, usize)>),
 }
 
-fn warn_scope(source: &str, lines: &LineIndex, out: &mut Vec<Diagnostic>) {
-    let tokens = tokenize(source);
+fn warn_scope(tokens: &[Tok], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
     let mut depth = 0i32;
     let mut at_source = true;
     let mut after_pipe = false;
