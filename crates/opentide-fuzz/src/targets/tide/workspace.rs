@@ -114,8 +114,13 @@ macro_rules! check {
     };
 }
 
+/// `relative` under the workspace root, spelt as [`MemoryFs`] spells a path
+/// (rebuilt from its components), so a path handed to the index and one the
+/// filesystem lists are equal as text too: on Windows `Path::join` alone
+/// leaves `/ws\objects/rules/a.yaml` where the filesystem has
+/// `\ws\objects\rules\a.yaml`.
 fn absolute(relative: &str) -> PathBuf {
-    Path::new(ROOT).join(relative)
+    Path::new(ROOT).join(relative).components().collect()
 }
 
 fn text_of(fs: &MemoryFs, path: &Path) -> Option<String> {

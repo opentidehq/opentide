@@ -1188,13 +1188,12 @@ end_of_record
 
     #[test]
     fn a_relative_corpus_reaches_the_replay_as_an_absolute_path() {
-        let dir = std::env::temp_dir().join(format!("reach-corpus-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        // A path relative to the working directory: climb to the root, then down.
-        let depth = std::env::current_dir().unwrap().components().count() - 1;
-        let climbing: PathBuf = std::iter::repeat_n("..", depth)
-            .collect::<PathBuf>()
-            .join(dir.strip_prefix("/").unwrap());
+        // A path relative to the working directory: a folder made there. (Climbing to the root and
+        // down would not do on Windows, where the temporary folder may be on another drive.)
+        // `tempdir_in` removes it on a failed assertion too.
+        let held = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let dir = held.path().to_path_buf();
+        let climbing = PathBuf::from(dir.file_name().unwrap());
         assert!(climbing.is_relative());
         let resolved = absolute_corpus(&climbing).unwrap();
         assert!(resolved.is_absolute());
@@ -1218,7 +1217,6 @@ end_of_record
             .iter()
             .any(|(key, _)| key.starts_with("OPENTIDE_FUZZ_"))
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

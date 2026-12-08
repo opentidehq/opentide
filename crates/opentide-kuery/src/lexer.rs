@@ -359,10 +359,10 @@ mod tests {
         while let Some((i, c)) = chars.next() {
             match c {
                 '"' => return Some(m + i + 1),
-                '\\' => match chars.next() {
-                    Some((_, '\n')) | None => return None,
-                    Some(_) => {}
-                },
+                // A `\` takes any byte, a line feed too (#3204).
+                '\\' => {
+                    chars.next()?;
+                }
                 _ => {}
             }
         }
@@ -400,7 +400,6 @@ mod tests {
         let mut i = 0;
         while i < bytes.len() {
             match bytes[i] {
-                b'\\' if open.is_some() && bytes.get(i + 1) == Some(&b'\n') => return open,
                 b'\\' => i += 1,
                 b'"' => open = if open.is_some() { None } else { Some(i) },
                 _ => {}
@@ -420,7 +419,7 @@ mod tests {
                 "{text:?}"
             );
         }
-        assert_eq!(unclosed_quote("a:\"x\\\ny\""), Some(2));
+        assert_eq!(unclosed_quote("a:\"x\\\ny\""), None);
         assert_eq!(unclosed_quote("a:\"x\" b:\"y"), Some(8));
         assert_eq!(unclosed_quote("a:\"x\\\"\""), None);
     }

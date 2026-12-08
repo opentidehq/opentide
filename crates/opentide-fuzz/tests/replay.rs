@@ -413,7 +413,8 @@ mod mechanics {
         );
         assert_eq!(outcome.ran, 2);
         assert_eq!(outcome.failed.len(), 1, "{outcome:?}");
-        assert!(outcome.failed[0].contains("/saved/evil"), "{outcome:?}");
+        let evil = Path::new("/saved").join("evil").display().to_string();
+        assert!(outcome.failed[0].contains(&evil), "{outcome:?}");
         assert!(outcome.failed[0].contains("a bad input"), "{outcome:?}");
         assert!(outcome.mended.is_empty());
     }
