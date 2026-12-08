@@ -2,9 +2,11 @@
 //! rules, Lucene syntax that KQL reads as plain text, highlighting, hover, and
 //! completion. `kuery` is Elastic's KQL; Kusto KQL is the `kql` language.
 //!
-//! The grammar follows Kibana's `kuery/grammar/grammar.peggy`. Two Kibana
+//! The grammar follows Kibana's `kuery/grammar/grammar.peggy` at
+//! elastic/kibana@1623175defbc. Two Kibana
 //! behaviours sit below the grammar and are checked here: an unquoted literal
-//! ends at an unescaped `not` followed by whitespace, and Lucene operators
+//! ends at an unescaped `not` followed by whitespace (before Kibana 9.6:
+//! [`Kibana`]), and Lucene operators
 //! (`[a TO b]`, `_exists_`, `~`, `^`, `/re/`) are searched as literal text.
 //!
 //! The parser is pure Rust: a logos lexer and a hand-written recursive-descent
@@ -71,7 +73,63 @@ pub use opentide_highlight::AnalyzeResult;
 /// sign that it was written for `language: lucene`. The Lucene engine depends
 /// on this one ([`parses`]), so it cannot be called from here.
 pub fn analyze(source: &str, lucene_parses: fn(&str) -> bool) -> AnalyzeResult {
-    check::analyze(source, lucene_parses)
+    check::analyze(source, lucene_parses, Kibana::Unknown)
+}
+
+/// [`analyze`] for a query that runs on `kibana`: the checks that depend on
+/// Kibana's release read it (#3124).
+pub fn analyze_on(source: &str, lucene_parses: fn(&str) -> bool, kibana: Kibana) -> AnalyzeResult {
+    check::analyze(source, lucene_parses, kibana)
+}
+
+/// The Kibana a query runs on, as far as a check depends on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Kibana {
+    /// No release known: a check that depends on one holds for the oldest
+    /// tracked release.
+    #[default]
+    Unknown,
+    /// A release line, `MAJOR.MINOR`.
+    Line(u32, u32),
+    /// Elastic Cloud Serverless, later than every release line.
+    Serverless,
+}
+
+impl Kibana {
+    /// The stack a workspace targets, as `opentide_highlight::Setting`'s
+    /// `stack` names it and `opentide_esql::StackTarget::parse` reads it:
+    /// `serverless` (any case), or `MAJOR.MINOR` in digits. Anything else
+    /// (`nine`, `9`, `9.6.1`) and `None` are [`Kibana::Unknown`].
+    #[must_use]
+    pub fn from_stack(stack: Option<&str>) -> Self {
+        let Some(text) = stack.map(str::trim) else {
+            return Self::Unknown;
+        };
+        if text.eq_ignore_ascii_case("serverless") {
+            return Self::Serverless;
+        }
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        match text.split_once('.') {
+            Some((major, minor)) if digits(major) && digits(minor) => {
+                match (major.parse(), minor.parse()) {
+                    (Ok(major), Ok(minor)) => Self::Line(major, minor),
+                    _ => Self::Unknown,
+                }
+            }
+            _ => Self::Unknown,
+        }
+    }
+
+    /// Whether Kibana reads a `not` inside an unquoted value as text: from
+    /// 9.6 (elastic/kibana#297585), and on Serverless. Before, the value
+    /// ends at the `not ` and the query fails.
+    pub(crate) fn reads_embedded_not(self) -> bool {
+        match self {
+            Self::Unknown => false,
+            Self::Line(major, minor) => (major, minor) >= (9, 6),
+            Self::Serverless => true,
+        }
+    }
 }
 
 /// The Kibana KQL [`QueryEngine`](opentide_highlight::QueryEngine) (#1953).
@@ -93,9 +151,13 @@ impl opentide_highlight::QueryEngine for Engine {
     fn analyze_for(
         &self,
         source: &str,
-        _setting: &opentide_highlight::Setting<'_>,
+        setting: &opentide_highlight::Setting<'_>,
     ) -> AnalyzeResult {
-        analyze(source, self.lucene_parses)
+        analyze_on(
+            source,
+            self.lucene_parses,
+            Kibana::from_stack(setting.stack),
+        )
     }
 
     fn hover(
