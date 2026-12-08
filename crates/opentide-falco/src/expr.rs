@@ -370,12 +370,14 @@ proof fn lemma_falco_code(c: char)
     }
 }
 
-/// What `escape_str` writes for `c`: the table's escape, or `c` itself.
+/// What `escape_str` writes for `c`: a backslash and `c`'s code in
+/// `falco_named` (the table's escape), or `c` itself. Stated over the
+/// table's entries, as `kql_escape` and `yaml_escape` are; `falco_code`
+/// names the same codes as libsinsp writes them (`lemma_falco_code`).
 pub open spec fn escaped_char(c: char) -> Seq<char> {
-    if falco_code(c) is Some {
-        seq!['\\', falco_code(c)->Some_0]
-    } else {
-        seq![c]
+    match code_of(falco_named(), c) {
+        Some(k) => seq!['\\', k],
+        None => seq![c],
     }
 }
 
