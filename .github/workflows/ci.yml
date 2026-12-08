@@ -2540,7 +2540,9 @@ jobs:
           PY
 
   # The nightly's one issue: on a failure, open (or comment on) the issue
-  # labelled `nightly-failure`, with the failing jobs; nothing when it passed.
+  # labelled `nightly-failure`, with the failing jobs. A nightly that passed on
+  # the base branch closes it, with the run that passed (#2584 stayed open for
+  # days after its last failure: only a person could close it).
   nightly-report:
     name: Nightly report
     needs:
@@ -2570,6 +2572,13 @@ jobs:
             --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | "- [\(.name)](\(.html_url)): \(.conclusion)"')"
           if [[ -z "${failed}" ]]; then
             echo "The nightly passed."
+            if [[ "${REF}" == "development" ]]; then
+              issue="$(gh issue list --label nightly-failure --state open --limit 1 --json number --jq '.[0].number // empty')"
+              if [[ -n "${issue}" ]]; then
+                gh issue close "${issue}" --reason completed \
+                  --comment "$(printf 'The nightly on %s (%s) passed: %s\n' "${REF}" "${SHA:0:12}" "${RUN_URL}")"
+              fi
+            fi
             exit 0
           fi
           body="$(printf 'The nightly on %s (%s) failed: %s\n\n%s\n' "${REF}" "${SHA:0:12}" "${RUN_URL}" "${failed}")"

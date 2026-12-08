@@ -420,6 +420,13 @@ def test_the_nightly_is_one_workflow() -> None:
     # is missed, so it waits for every nightly job and the gate.
     nightly = {job_id for job_id, job in jobs.items() if nightly_only(job)} - {"nightly-report"}
     assert nightly | {"gate"} <= set(jobs["nightly-report"]["needs"])
+    # A passing nightly on the base branch closes the open failure issue; one on another
+    # branch (a Run workflow) never does (#2584 stayed open after its last failure).
+    script = "\n".join(str(s.get("run", "")) for s in jobs["nightly-report"]["steps"])
+    passed = script.index('echo "The nightly passed."')
+    closing = script.index('gh issue close "${issue}" --reason completed')
+    assert passed < closing < script.index("exit 0", passed)
+    assert script.index('if [[ "${REF}" == "development" ]]', passed) < closing
 
 
 def order_of(job: dict[Any, Any], name: str) -> int:
@@ -448,6 +455,9 @@ def test_the_weekly_fuzz_checks_run_on_a_schedule_only_and_write_issues_from_one
         str(s["run"]) for s in shards["steps"] if s.get("name") == "The shard's mutants, time-boxed"
     )
     assert 'timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m"' in script
+    # The tests run without the step's output files: a line a test appends there fails the
+    # step (run 47961310901, shard 14).
+    assert "env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY" in script
     assert "weekly_fuzz.py mutants-args --plan replay-plan" in script and '"${scope[@]}"' in script
     assert "--baseline skip" in script and "-- --test replay -E" in script
     assert "--shuffle" in script
@@ -527,6 +537,9 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
         str(s["run"]) for s in shards["steps"] if "cargo mutants" in str(s.get("run", ""))
     )
     assert 'timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m"' in script
+    # The tests run without the step's output files: a line a test appends there fails the
+    # step (run 47961310901, shard 14).
+    assert "env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY" in script
     assert "--in-diff mutants-plan/mutants.diff" in script and '"${scope[@]}"' in script
     assert int(shards["env"]["MUTANTS_MINUTES"]) + 30 <= shards["timeout-minutes"]
     # Each shard's packages and part come from the plan, which weighs them by cost against
