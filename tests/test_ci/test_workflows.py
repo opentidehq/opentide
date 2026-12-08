@@ -427,6 +427,7 @@ def test_the_nightly_is_one_workflow() -> None:
     closing = script.index('gh issue close "${issue}" --reason completed')
     assert passed < closing < script.index("exit 0", passed)
     assert script.index('if [[ "${REF}" == "development" ]]', passed) < closing
+    assert script.index('select(.title == "Nightly CI failure")', passed) < closing
 
 
 def order_of(job: dict[Any, Any], name: str) -> int:

@@ -2573,7 +2573,10 @@ jobs:
           if [[ -z "${failed}" ]]; then
             echo "The nightly passed."
             if [[ "${REF}" == "development" ]]; then
-              issue="$(gh issue list --label nightly-failure --state open --limit 1 --json number --jq '.[0].number // empty')"
+              # Only the issue this job opened: one a person retitled to track
+              # something else stays open.
+              issue="$(gh issue list --label nightly-failure --state open --limit 1 --json number,title \
+                --jq '.[0] | select(.title == "Nightly CI failure") | .number // empty')"
               if [[ -n "${issue}" ]]; then
                 gh issue close "${issue}" --reason completed \
                   --comment "$(printf 'The nightly on %s (%s) passed: %s\n' "${REF}" "${SHA:0:12}" "${RUN_URL}")"
