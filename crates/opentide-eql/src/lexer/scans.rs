@@ -18,9 +18,9 @@
 //! pass the lexer's own source and `extras` and extend the token by what the kernel returns is
 //! the edge (docs/internal/proofs.md).
 
-use super::{Memo, comment_scan, find_block_end};
 #[cfg(verus_keep_ghost)]
-use super::{line_break, memo_ok, triple_ok};
+use super::{DOUBLE, SINGLE, line_break, triple_ok};
+use super::{Memo, comment_scan, find_block_end};
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{Work, chain_paid_slack, lemma_chain_bound_slack, paid};
 use vstd::prelude::*;
@@ -108,8 +108,8 @@ pub(super) open spec fn is_ws(c: u8) -> bool {
 /// with no `*/` after it, once; the fuel spent).
 pub(super) open spec fn work(m: Memo, n: int) -> Work {
     Work {
-        reads: m.double.reads@ + m.triple.reads@ + m.single.reads@ + m.reads@,
-        front: m.double.front@ + m.triple.front@ + m.single.front@ + m.qd@ + m.qs@ + 2 * (
+        reads: m.double.work().reads + m.triple.reads@ + m.single.work().reads + m.reads@,
+        front: m.double.work().front + m.triple.front@ + m.single.work().front + m.qd@ + m.qs@ + 2 * (
         if m.tail is Some {
             n
         } else {
@@ -157,11 +157,11 @@ pub(super) open spec fn fuel_ok(fuel: Option<usize>, spent: int, n: int) -> bool
 /// The memo holds for the source `b`: the strings' memos are true of it, and the fronts of
 /// the scans below are where they say, behind the last token's end `last`.
 pub(super) open spec fn memo_wf(m: Memo, b: Seq<u8>) -> bool {
-    &&& memo_ok(m.double, b, 0x22u8)
-    &&& memo_ok(m.single, b, 0x27u8)
-    &&& triple_ok(m.triple, b, m.double.last@)
-    &&& m.double.last@ <= m.last@
-    &&& m.single.last@ <= m.last@
+    &&& m.double.wf(b, DOUBLE)
+    &&& m.single.wf(b, SINGLE)
+    &&& triple_ok(m.triple, b, m.double.last())
+    &&& m.double.last() <= m.last@
+    &&& m.single.last() <= m.last@
     &&& 0 <= m.last@ <= b.len()
     &&& 0 <= m.reads@
     &&& q_ok(m.qd@, 0x22u8, b, m.last@)
@@ -179,6 +179,8 @@ pub(super) proof fn lemma_work_front(m: Memo, b: Seq<u8>)
         0 <= work(m, b.len() as int).reads,
         0 <= work(m, b.len() as int).front <= work_f() * b.len() + work_d(),
 {
+    m.double.lemma_wf(b, DOUBLE);
+    m.single.lemma_wf(b, SINGLE);
     assert(m.spent@ <= fuel_spec(b.len() as int));
     assert(fuel_spec(b.len() as int) <= 6 * b.len() + 4096);
 }

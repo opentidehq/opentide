@@ -386,6 +386,18 @@ impl Answer {
         self.text().chars().take(chars).collect()
     }
 
+    /// The body as text, invalid UTF-8 replaced, with the request's
+    /// credentials and *also* (secrets the request did not send: a token an
+    /// earlier attempt used, a credential's other forms) masked by `***` in
+    /// one pass of the proved kernel (`opentide_core::mask`, #2632), so an
+    /// occurrence of one that overlaps another's is masked whole (#2933). An
+    /// empty secret is no secret.
+    pub(crate) fn text_masking(&self, also: &[&str]) -> String {
+        let mut secrets: Vec<&str> = self.credentials.0.iter().map(String::as_str).collect();
+        secrets.extend(also.iter().copied().filter(|secret| !secret.is_empty()));
+        opentide_core::mask::mask_secrets(&String::from_utf8_lossy(&self.body), &secrets, "***")
+    }
+
     /// Why a page that should be JSON is not, naming its `Content-Type`
     /// (`the page is not JSON (Content-Type text/html): HTTP 200 with an HTML
     /// page titled "Sign in"`), else `None`: a listing reads such a page as

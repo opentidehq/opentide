@@ -60,6 +60,7 @@ mod green;
 mod input;
 mod memo;
 mod parser;
+mod quote;
 mod record;
 mod token_set;
 mod tree;
@@ -67,7 +68,8 @@ pub mod walk;
 
 pub use debug::{debug_error_kinds, debug_errors, debug_kinds, debug_tree, describe_expected};
 pub use input::{
-    Grammar, Input, Lexeme, StrToken, TokenStream, lex, lex_bom, lex_tokens, push_lexeme, set_kind,
+    Grammar, Input, Lexeme, StrToken, TokenStream, lex, lex_bom, lex_tokens, lexeme_bounds,
+    push_lexeme, set_kind,
 };
 #[cfg(verus_keep_ghost)]
 pub use input::{
@@ -75,6 +77,12 @@ pub use input::{
 };
 pub use memo::{LastParse, MEMO_MAX};
 pub use parser::{CompletedMarker, ErrorKind, Event, Marker, Parser, TREE_BUDGET};
+pub use quote::{ByteSet, Escape, QuoteRule, Skip, quote_end, quoted_body};
+#[cfg(verus_keep_ghost)]
+pub use quote::{
+    bit, closed, closes_at, end_or, fails, lemma_closes_from, lemma_fails_from, lemma_quoted, opt,
+    quoted_ref, reach, res, scan_end,
+};
 pub use token_set::{TokenKind, TokenSet};
 pub use tree::{MAX_TREE_DEPTH, Parse, SyntaxError, build, repairs};
 pub use walk::{Ancestors, walk_once};

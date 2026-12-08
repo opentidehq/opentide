@@ -1,0 +1,2 @@
+#### `opentide-kuery`
+- **`kuery_escape` fires for `\n` before `ot` in any case, and suggests `\u006E` for the `n`** ([#3179](https://github.com/opentidehq/opentide/issues/3179)). `\nOT`, `\nOt` and `\noT` were not reported, though Kibana reads each as a newline. The suggestion replaces the four bytes with `\u006E` and the two letters as written, so the value is the author's text; it was `\NOT`. The message names the text it found. `escaped_at`, the backslash-pair reading both escaped-`not` checks use, is proved.

@@ -29,38 +29,62 @@ use crate::input::rest;
 const MAX_TEXT: usize = 8 * 1024;
 
 pub(super) fn promotion(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    match u.arbitrary::<u8>()? % 3 {
+    run(u).map(drop)
+}
+
+/// What an input's mode ran.
+#[derive(Debug, PartialEq)]
+enum Ran {
+    /// Mode 0: whether the rest was split, read as text and promoted.
+    Rest(bool),
+    /// Mode 1: a generated rule was promoted.
+    Generated,
+    /// Mode 2: spans were spliced.
+    Splice,
+}
+
+fn run(u: &mut Unstructured<'_>) -> arbitrary::Result<Ran> {
+    Ok(match u.arbitrary::<u8>()? % 3 {
         0 => {
             let bytes = rest(u);
             let mut parts = bytes.splitn(3, |b| *b == 0);
             let (Some(target), Some(statuses), Some(text)) =
                 (parts.next(), parts.next(), parts.next())
             else {
-                return Ok(());
+                return Ok(Ran::Rest(false));
             };
             let (Ok(target), Ok(statuses), Ok(text)) = (
                 std::str::from_utf8(target),
                 std::str::from_utf8(statuses),
                 std::str::from_utf8(text),
             ) else {
-                return Ok(());
+                return Ok(Ran::Rest(false));
             };
             let statuses: Vec<String> = statuses.split(',').map(str::to_owned).collect();
-            promote(target, &statuses, text);
+            Ran::Rest(promote(target, &statuses, text))
         }
         1 => {
             let (target, statuses, text) = generated(u)?;
             promote(&target, &statuses, &text);
+            Ran::Generated
         }
-        _ => splice(u)?,
-    }
-    Ok(())
+        _ => {
+            splice(u)?;
+            Ran::Splice
+        }
+    })
 }
 
 // ---- splice_spans ----
 
 /// A text, an insertion and spans of the text, mostly in order.
-fn splice(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+fn splice(u: &mut Unstructured<'_>) -> arbitrary::Result<Option<Vec<u8>>> {
+    let (text, spans, insert) = splice_input(u)?;
+    Ok(splices(&text, &spans, &insert))
+}
+
+/// The text, the spans and the insertion of a splice.
+fn splice_input(u: &mut Unstructured<'_>) -> arbitrary::Result<SpliceInput> {
     let text: Vec<u8> = u.arbitrary()?;
     let text = &text[..text.len().min(512)];
     let insert: Vec<u8> = u.arbitrary()?;
@@ -80,9 +104,10 @@ fn splice(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     if u.ratio(1, 12)? {
         spans.reverse();
     }
-    splices(text, &spans, insert);
-    Ok(())
+    Ok((text.to_vec(), spans, insert.to_vec()))
 }
+
+type SpliceInput = (Vec<u8>, Vec<(usize, usize)>, Vec<u8>);
 
 /// `text` with each of `spans` replaced by `insert`, written as the
 /// statement says it; `None` when the spans are not in order within it.
@@ -101,14 +126,14 @@ fn spliced(text: &[u8], spans: &[(usize, usize)], insert: &[u8]) -> Option<Vec<u
     Some(out)
 }
 
-fn splices(text: &[u8], spans: &[(usize, usize)], insert: &[u8]) {
+fn splices(text: &[u8], spans: &[(usize, usize)], insert: &[u8]) -> Option<Vec<u8>> {
     let got = splice_spans(text, spans, insert);
     let want = spliced(text, spans, insert);
     assert_eq!(
         got, want,
         "splice_spans({text:?}, {spans:?}, {insert:?}) is not what splicing says"
     );
-    if let Some(out) = got {
+    if let Some(out) = &got {
         let taken: usize = spans.iter().map(|(start, end)| end - start).sum();
         assert_eq!(
             out.len(),
@@ -116,6 +141,7 @@ fn splices(text: &[u8], spans: &[(usize, usize)], insert: &[u8]) {
             "the length of the splice"
         );
     }
+    got
 }
 
 // ---- promote_block_statuses ----
@@ -173,7 +199,7 @@ fn promote(target: &str, statuses: &[String], text: &str) -> bool {
             let (before, now): (Vec<&str>, Vec<&str>) =
                 (yaml_lines(text).collect(), yaml_lines(&promoted).collect());
             let block_status = block_scalar_status(text);
-            if before.len() == now.len() && !block_status {
+            if lines_are_comparable(before.len(), now.len(), block_status) {
                 for (at, (was, is)) in before.iter().zip(&now).enumerate() {
                     assert!(
                         was == is || was.contains("status") || continues_status(&before, at),
@@ -191,7 +217,7 @@ fn promote(target: &str, statuses: &[String], text: &str) -> bool {
             );
             // Promoting what is promoted moves nothing, unless the target is
             // itself one of the statuses (it is then written as it is).
-            if !statuses.iter().any(|status| status == target) {
+            if second_promotion_is_a_no_op(statuses, target) {
                 let again = promote_block_statuses(&after, statuses, target);
                 assert_eq!(again, Ok(None), "a second promotion moved more");
             }
@@ -209,6 +235,18 @@ fn promote(target: &str, statuses: &[String], text: &str) -> bool {
         }
     }
     true
+}
+
+/// Whether the lines of the text and of its promotion can be held side by side:
+/// there are as many, and no block scalar status took lines with it.
+fn lines_are_comparable(before: usize, now: usize, block_status: bool) -> bool {
+    before == now && !block_status
+}
+
+/// Whether promoting what is promoted moves nothing: not when the target is
+/// itself one of the statuses (it is then written as it is).
+fn second_promotion_is_a_no_op(statuses: &[String], target: &str) -> bool {
+    !statuses.iter().any(|status| status == target)
 }
 
 /// Whether `error` is one a file like this may give.
@@ -417,9 +455,12 @@ mod tests {
 
     #[test]
     fn the_splice_is_what_the_statement_says() {
-        splices(b"abcdef", &[(1, 2), (4, 4)], b"XY");
-        splices(b"abc", &[(2, 1)], b"X");
-        splices(b"abc", &[(0, 9)], b"X");
+        assert_eq!(
+            splices(b"abcdef", &[(1, 2), (4, 4)], b"XY"),
+            Some(b"aXYcdXYef".to_vec())
+        );
+        assert_eq!(splices(b"abc", &[(2, 1)], b"X"), None);
+        assert_eq!(splices(b"abc", &[(0, 9)], b"X"), None);
         assert_eq!(
             spliced(b"abcdef", &[(1, 2), (4, 4)], b"XY"),
             Some(b"aXYcdXYef".to_vec())
@@ -554,5 +595,181 @@ mod tests {
         let (target, statuses, _) = generated(&mut Unstructured::new(&data)).unwrap();
         assert_eq!(target, TARGETS[0]);
         assert_eq!(statuses, [STATUSES[0]]);
+    }
+
+    /// A reproducible byte string for seed `seed`.
+    fn bytes(seed: u64, n: usize) -> Vec<u8> {
+        let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        (0..n)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x.to_le_bytes()[3]
+            })
+            .collect()
+    }
+
+    fn doc(text: &str) -> node::Document {
+        node::load(text).unwrap()
+    }
+
+    #[test]
+    fn the_text_limit_is_eight_kibibytes() {
+        assert_eq!(MAX_TEXT, 8192);
+        let statuses = ["Draft".to_owned()];
+        assert!(promote("P", &statuses, &" ".repeat(8192)));
+        assert!(!promote("P", &statuses, &" ".repeat(8193)));
+    }
+
+    #[test]
+    fn mode_zero_splits_the_rest_into_target_statuses_and_text() {
+        let run_of = |rest: &[u8]| {
+            let mut data = vec![0u8];
+            data.extend_from_slice(rest);
+            run(&mut Unstructured::new(&data)).unwrap()
+        };
+        assert_eq!(run_of(b"T\0Draft\0name: R\n"), Ran::Rest(true));
+        // Two parts only: nothing to promote.
+        assert_eq!(run_of(b"T\0D"), Ran::Rest(false));
+        // Not UTF-8.
+        assert_eq!(run_of(b"T\0D\0\xff"), Ran::Rest(false));
+        // The text is a rule file that starts with a byte order mark: not taken.
+        assert_eq!(run_of("T\0D\0\u{feff}x".as_bytes()), Ran::Rest(false));
+    }
+
+    #[test]
+    fn modes_one_and_two_run_their_own_work() {
+        let data = |mode: u8| {
+            let mut d = bytes(7, 600);
+            d[0] = mode;
+            d
+        };
+        assert_eq!(
+            run(&mut Unstructured::new(&data(1))).unwrap(),
+            Ran::Generated
+        );
+        assert_eq!(run(&mut Unstructured::new(&data(2))).unwrap(), Ran::Splice);
+        assert_eq!(
+            run(&mut Unstructured::new(&data(4))).unwrap(),
+            Ran::Generated
+        );
+        assert_eq!(run(&mut Unstructured::new(&data(5))).unwrap(), Ran::Splice);
+    }
+
+    #[test]
+    fn a_splice_is_the_spliced_text_of_its_input() {
+        let mut some = 0;
+        for seed in 0..200 {
+            let data = bytes(seed, 1500);
+            let (text, spans, insert) = splice_input(&mut Unstructured::new(&data)).unwrap();
+            let want = spliced(&text, &spans, &insert);
+            assert_eq!(splice(&mut Unstructured::new(&data)).unwrap(), want);
+            if want.as_ref().is_some_and(|w| w.len() > 3) {
+                some += 1;
+            }
+        }
+        assert!(some > 20, "{some}");
+    }
+
+    #[test]
+    fn splice_inputs_are_mostly_in_order_and_sometimes_not() {
+        let (mut counts, mut in_order, mut start_past, mut end_past) =
+            ([false; 7], 0, false, false);
+        let total = 6000;
+        for seed in 0..total {
+            let data = bytes(seed + 1000, 300);
+            let (text, spans, _) = splice_input(&mut Unstructured::new(&data)).unwrap();
+            counts[spans.len()] = true;
+            if spliced(&text, &spans, b"").is_some() {
+                in_order += 1;
+            }
+            for &(start, end) in &spans {
+                assert!(start <= text.len() + 2 && end <= text.len() + 2);
+                start_past |= start > text.len();
+                end_past |= end > text.len();
+            }
+        }
+        assert_eq!(counts, [true; 7], "every span count from 0 to 6 is drawn");
+        assert!(start_past && end_past);
+        assert!(in_order > total * 6 / 10, "{in_order}");
+        assert!(in_order < total, "{in_order}");
+    }
+
+    #[test]
+    fn promoted_values_say_what_moves_and_what_stays() {
+        let text = "configurations:\n  a:\n    status: Preview\n";
+        let (values, moves, keeps) =
+            promoted_values(&doc(text), &["Preview".to_owned()], "Production");
+        assert_eq!(values["configurations"]["a"]["status"], "Production");
+        assert_eq!((moves, keeps), (true, false));
+        let text = "configurations:\n  a:\n    status: Production\n";
+        let (_, moves, keeps) =
+            promoted_values(&doc(text), &["Production".to_owned()], "Production");
+        assert_eq!((moves, keeps), (false, true));
+    }
+
+    #[test]
+    fn lines_are_comparable_only_when_equal_in_number_and_no_block_status() {
+        assert!(lines_are_comparable(3, 3, false));
+        assert!(!lines_are_comparable(3, 4, false));
+        assert!(!lines_are_comparable(3, 3, true));
+        assert!(!lines_are_comparable(3, 4, true));
+    }
+
+    #[test]
+    fn a_second_promotion_is_a_no_op_unless_the_target_is_a_status() {
+        let statuses = ["Draft".to_owned(), "Preview".to_owned()];
+        assert!(second_promotion_is_a_no_op(&statuses, "Production"));
+        assert!(!second_promotion_is_a_no_op(&statuses, "Preview"));
+    }
+
+    #[test]
+    fn a_line_continues_a_status_when_it_is_deeper_than_its_key() {
+        assert!(!continues_status(&["a\n", "b\n"], 1));
+        assert!(continues_status(&["status:\n", "  x\n"], 1));
+        assert!(continues_status(&["status:\n", "\n", "  x\n"], 2));
+        // Same indentation: a sibling, not the value.
+        assert!(!continues_status(&["status:\n", "x\n"], 1));
+        assert!(!continues_status(&["  status:\n", "  x\n"], 1));
+        assert!(!continues_status(&["status:\n", "  x\n", "y\n"], 2));
+    }
+
+    #[test]
+    fn a_platform_key_that_is_no_plain_string_is_found() {
+        let no_plain = |keys: &str| {
+            platform_key_is_no_plain_string(&doc(&format!("configurations:\n  {keys}: {{}}\n")))
+        };
+        for key in ["sentinel", "_x", "a-b.c_d", "x1"] {
+            assert!(!no_plain(key), "{key}");
+        }
+        for key in [
+            "\"x y\"", "\"1\"", "\"-a\"", "yes", "No", "'null'", "\"\"", "'true'",
+        ] {
+            assert!(no_plain(key), "{key}");
+        }
+        // Only the platforms of `configurations` count.
+        assert!(!platform_key_is_no_plain_string(&doc(
+            "other:\n  \"x y\": {}\n"
+        )));
+        assert!(!platform_key_is_no_plain_string(&doc("name: R\n")));
+        assert!(!platform_key_is_no_plain_string(&doc(
+            "configurations: 1\n"
+        )));
+    }
+
+    #[test]
+    fn a_generated_rule_takes_each_block_form() {
+        let (mut flow, mut merge, mut note) = (false, false, false);
+        for seed in 0..200 {
+            let data = bytes(seed + 5000, 400);
+            let Ok((_, _, text)) = generated(&mut Unstructured::new(&data)) else {
+                continue;
+            };
+            flow |= text.contains("{status: ");
+            merge |= text.contains("<<: *base");
+            note |= text.contains("# note");
+        }
+        assert!(flow && merge && note, "{flow} {merge} {note}");
     }
 }

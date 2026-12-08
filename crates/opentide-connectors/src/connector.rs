@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
+use vstd::prelude::*;
 
 use crate::error::ConnectorError;
 use crate::{HttpClient, Tenant};
@@ -796,19 +797,17 @@ impl TimeWindow {
         )
     }
 
-    /// The window's length in whole seconds, at least one (`seconds`).
+    /// The window's length in whole seconds, at least one (`seconds`):
+    /// [`window_seconds`] of its ends. jiff's timestamps meet its
+    /// `requires`: seconds within ±[`MAX_EPOCH_SECONDS`] (jiff holds years
+    /// -9999 to 9999), nanoseconds below a second either way.
     pub fn seconds(&self) -> i64 {
-        let span = self.end.as_second() - self.start.as_second();
-        let nanos = self.end.subsec_nanosecond() - self.start.subsec_nanosecond();
-        // Whole seconds, truncated toward zero.
-        let whole = if nanos < 0 && span > 0 {
-            span - 1
-        } else if nanos > 0 && span < 0 {
-            span + 1
-        } else {
-            span
-        };
-        whole.max(1)
+        window_seconds(
+            self.start.as_second(),
+            self.start.subsec_nanosecond(),
+            self.end.as_second(),
+            self.end.subsec_nanosecond(),
+        )
     }
 
     /// The minute before *now* (`check_window`): `validate query --live`'s.
@@ -819,6 +818,82 @@ impl TimeWindow {
         Self { start, end: now }
     }
 }
+
+verus! {
+
+/// The most seconds a timestamp is from the epoch either way (jiff's range,
+/// about 9999 years): far inside what the arithmetic below holds.
+pub const MAX_EPOCH_SECONDS: i64 = 400_000_000_000;
+
+/// A timestamp's whole seconds and its nanoseconds, as jiff gives them: the
+/// nanoseconds take the seconds' sign (`-1.5 s` is `-1` and `-500_000_000`).
+pub open spec fn instant(second: i64, nano: i32) -> int {
+    second * 1_000_000_000 + nano
+}
+
+/// The window from `start` to `end` (each a timestamp's whole seconds and
+/// nanoseconds) in whole seconds: its length truncated toward zero, at least
+/// one (#2947). Proved: `max(1, (end − start) truncated toward zero)`, with
+/// no overflow, for every timestamp jiff holds. The sum of the two
+/// differences it replaced lost a second when the window crossed the epoch
+/// (`-1.5 s` to `1.5 s` is three seconds, not two).
+#[expect(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    reason = "Verus reasons about `as`, not `From`; the whole seconds are proved to fit an `i64`"
+)]
+pub fn window_seconds(start: i64, start_nano: i32, end: i64, end_nano: i32) -> (r: i64)
+    requires
+        -MAX_EPOCH_SECONDS <= start <= MAX_EPOCH_SECONDS,
+        -MAX_EPOCH_SECONDS <= end <= MAX_EPOCH_SECONDS,
+        -1_000_000_000 < start_nano < 1_000_000_000,
+        -1_000_000_000 < end_nano < 1_000_000_000,
+    ensures
+        ({
+            let length = instant(end, end_nano) - instant(start, start_nano);
+            let whole = if length >= 0 {
+                length / 1_000_000_000
+            } else {
+                -((-length) / 1_000_000_000)
+            };
+            r == if whole < 1 { 1 } else { whole }
+        }),
+{
+    let length = (end as i128 * 1_000_000_000 + end_nano as i128) - (start as i128
+        * 1_000_000_000 + start_nano as i128);
+    // Truncated toward zero, as Rust's `/` is; written on the magnitude so
+    // the spec reads it without `/`'s rounding rule.
+    let whole = if length >= 0 {
+        length / 1_000_000_000
+    } else {
+        -((-length) / 1_000_000_000)
+    };
+    proof {
+        let bound = 2 * MAX_EPOCH_SECONDS + 2;
+        assert(-bound * 1_000_000_000 <= length <= bound * 1_000_000_000) by (nonlinear_arith)
+            requires
+                length == (end * 1_000_000_000 + end_nano) - (start * 1_000_000_000 + start_nano),
+                -MAX_EPOCH_SECONDS <= start <= MAX_EPOCH_SECONDS,
+                -MAX_EPOCH_SECONDS <= end <= MAX_EPOCH_SECONDS,
+                -1_000_000_000 < start_nano < 1_000_000_000,
+                -1_000_000_000 < end_nano < 1_000_000_000,
+                bound == 2 * MAX_EPOCH_SECONDS + 2,
+        ;
+        if length >= 0 {
+            assert(length / 1_000_000_000 <= bound) by (nonlinear_arith)
+                requires
+                    0 <= length <= bound * 1_000_000_000,
+            ;
+        }
+    }
+    if whole < 1 {
+        1
+    } else {
+        whole as i64
+    }
+}
+
+} // verus!
 
 /// *at* as [`TimeWindow::utc_z`] writes it.
 pub fn utc_z(at: jiff::Timestamp) -> String {
@@ -1287,6 +1362,40 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
+    /// #2947: whole seconds, truncated toward zero, at least one; a window
+    /// across the epoch keeps every second (the old sum of differences
+    /// gave 2 for `-1.5 s` to `1.5 s`).
+    #[test]
+    fn a_window_is_its_whole_seconds_and_at_least_one() {
+        use super::TimeWindow;
+        let at = |text: &str| text.parse::<jiff::Timestamp>().unwrap();
+        let window = |start: &str, end: &str| TimeWindow {
+            start: at(start),
+            end: at(end),
+        };
+        let cases = [
+            ("2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z", 3600),
+            ("2026-01-01T00:00:00.5Z", "2026-01-01T00:00:02.2Z", 1),
+            ("2026-01-01T00:00:00.2Z", "2026-01-01T00:00:02.5Z", 2),
+            ("1969-12-31T23:59:58.5Z", "1970-01-01T00:00:01.5Z", 3),
+            ("1969-12-31T23:59:59.5Z", "1970-01-01T00:00:00.5Z", 1),
+            ("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", 1),
+            ("2026-01-01T01:00:00Z", "2026-01-01T00:00:00Z", 1),
+        ];
+        for (start, end, seconds) in cases {
+            assert_eq!(window(start, end).seconds(), seconds, "{start} to {end}");
+        }
+        // jiff's whole range, within `window_seconds`' bound.
+        let (min, max) = (jiff::Timestamp::MIN, jiff::Timestamp::MAX);
+        assert!(min.as_second() >= -super::MAX_EPOCH_SECONDS);
+        assert!(max.as_second() <= super::MAX_EPOCH_SECONDS);
+        let widest = TimeWindow {
+            start: min,
+            end: max,
+        };
+        assert_eq!(widest.seconds(), max.as_second() - min.as_second());
+    }
+
     /// A request that crosses a `catch_unwind` (the facade's callers) must
     /// keep doing so with a tenant's state on it (#1954).
     #[test]
