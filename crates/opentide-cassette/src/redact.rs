@@ -86,6 +86,8 @@ pub fn is_secret_name(name: &str) -> bool {
         || lowered.ends_with("_key")
         || lowered == "code"
         || lowered == "sig"
+        || lowered == "otp"
+        || lowered == "pin"
 }
 
 /// The secrets of a run, replaced wherever they appear.
@@ -202,6 +204,16 @@ impl Redaction {
     pub fn body(&self, bytes: &[u8]) -> Vec<u8> {
         let Ok(text) = std::str::from_utf8(bytes) else {
             return bytes.to_vec();
+        };
+        // A number or boolean under a secret key is written `"REDACTED"`
+        // first, the shape a masked string has (#3213): read off the tokens,
+        // so a body that does not parse is masked the same way.
+        let scalars_masked;
+        let text = if text.trim_start().starts_with(['{', '[']) {
+            scalars_masked = mask_secret_scalars(text);
+            scalars_masked.as_str()
+        } else {
+            text
         };
         let mut values: Vec<String> = Vec::new();
         // `Value`'s parse is the gate: it refuses a body nested past 128
@@ -401,8 +413,10 @@ fn kernel(text: &str, secrets: &[&str]) -> String {
 /// between its quotes, decoded too when it decodes, and as serde_json
 /// escapes that decoded text. A string is a key when a `:` follows it.
 ///
-/// shortcut: only a value written as a string is read (a secret written as
-/// a number in such a body stays in clear); an echo in a fourth spelling
+/// A number or boolean under a secret key is not read here:
+/// [`mask_secret_scalars`] has already written it `"REDACTED"`.
+///
+/// shortcut: an echo in a fourth spelling
 /// (neither as written, decoded nor serde_json's escaping: `k\u002f1-sec`
 /// for a value written `k\/1-sec`) is not found; the body is not JSON, so
 /// its masked text is not either.
@@ -463,6 +477,161 @@ fn unparsed_secret_values(text: &str, out: &mut Vec<String>) {
         }
         at += 1;
     }
+}
+
+/// What an open `{` or `[` is, to [`mask_secret_scalars`].
+#[derive(Clone, Copy)]
+struct Open {
+    /// Under a secret key: every scalar inside is masked.
+    secret: bool,
+    /// An object that is an error envelope (its `code` number is kept).
+    envelope: bool,
+    /// An array under an `errors` key (its objects are envelopes).
+    errors: bool,
+}
+
+/// The names the error-envelope rule of [`mask_secret_scalars`] reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Name {
+    Code,
+    Error,
+    Errors,
+    Other,
+}
+
+/// The key whose value comes next, to [`mask_secret_scalars`].
+#[derive(Clone, Copy)]
+struct Key {
+    /// A secret name, or inside a secret container.
+    secret: bool,
+    name: Name,
+}
+
+impl Key {
+    /// The key written as the string *literal* (quotes included), read
+    /// decoded when it decodes and as written otherwise; *inside* when its
+    /// object is under a secret key.
+    fn read(literal: &str, inside: bool) -> Self {
+        let decoded = serde_json::from_str::<String>(literal).ok();
+        let raw = literal
+            .strip_prefix('"')
+            .map(|rest| rest.strip_suffix('"').unwrap_or(rest))
+            .unwrap_or(literal);
+        let name = decoded.as_deref().unwrap_or(raw);
+        Self {
+            secret: inside || is_secret_name(name),
+            name: if name.eq_ignore_ascii_case("code") {
+                Name::Code
+            } else if name.eq_ignore_ascii_case("error") {
+                Name::Error
+            } else if name.eq_ignore_ascii_case("errors") {
+                Name::Errors
+            } else {
+                Name::Other
+            },
+        }
+    }
+}
+
+/// *text*, a body that looks like JSON (it may not parse), with each number,
+/// `true` and `false` under a secret key written as the string
+/// `"REDACTED"`, the shape a masked string value has, so a JSON body stays
+/// JSON (#3213): the key's own value, and every such value inside the
+/// object or array the key holds (`{"pin":1234}`, `{"token":[1,2]}`). `null`
+/// names nothing and is kept, and so is every other byte.
+///
+/// `code` fails closed: a number under it is masked, except in an error
+/// envelope, an object that is the value of an `error` key or an element
+/// of an `errors` array (CrowdStrike's and SentinelOne's
+/// `errors[].code`, Bitdefender's JSON-RPC `error.code`), whose number is
+/// the API's error code, which the connectors read. An OAuth authorization
+/// code is a string (RFC 6749, 4.1.2) and is masked as before; `true` and
+/// `false` under `code` are masked everywhere, and so is everything inside
+/// a container under a secret key, an envelope there too.
+///
+/// The tokens are read as [`unparsed_secret_values`] reads them: no
+/// recursion (a stack, one entry per open `{` or `[`), a string is a key
+/// when a `:` follows it, and a `\` inside a string escapes the next byte.
+fn mask_secret_scalars(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut open: Vec<Open> = Vec::new();
+    let mut pending: Option<Key> = None;
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        let top = open.last().copied();
+        let inside = top.is_some_and(|open| open.secret);
+        match byte {
+            b'"' => {
+                let start = at;
+                at += 1;
+                while at < bytes.len() && bytes.get(at) != Some(&b'"') {
+                    at += if bytes.get(at) == Some(&b'\\') { 2 } else { 1 };
+                }
+                at = (at + 1).min(bytes.len());
+                let rest = text.get(at..).unwrap_or("");
+                if rest.trim_start().starts_with(':') {
+                    pending = Some(Key::read(text.get(start..at).unwrap_or(""), inside));
+                } else {
+                    pending = None;
+                }
+                continue;
+            }
+            b'{' | b'[' => {
+                let key = pending.take();
+                let object = byte == b'{';
+                open.push(Open {
+                    secret: key.map_or(inside, |key| key.secret),
+                    // The value of `error`, or an element of `errors`'s
+                    // array (no key: the `{` sits in that array).
+                    envelope: object
+                        && match key {
+                            Some(key) => key.name == Name::Error,
+                            None => top.is_some_and(|open| open.errors),
+                        },
+                    errors: !object && key.is_some_and(|key| key.name == Name::Errors),
+                });
+            }
+            b'}' | b']' => {
+                open.pop();
+                pending = None;
+            }
+            b',' => pending = None,
+            b':' => {}
+            byte if byte.is_ascii_whitespace() => {}
+            _ => {
+                let start = at;
+                while let Some(&byte) = bytes.get(at)
+                    && !matches!(byte, b'"' | b'{' | b'}' | b'[' | b']' | b',' | b':')
+                    && !byte.is_ascii_whitespace()
+                {
+                    at += 1;
+                }
+                let token = text.get(start..at).unwrap_or("");
+                let key = pending.take();
+                let secret = key.map_or(inside, |key| key.secret);
+                let boolean = token == "true" || token == "false";
+                // An error envelope's own `code` number, not inside a secret
+                // container.
+                let error_code = !inside
+                    && !boolean
+                    && key.is_some_and(|key| key.name == Name::Code)
+                    && top.is_some_and(|open| open.envelope);
+                if secret && token != "null" && !error_code {
+                    out.push_str(text.get(copied..start).unwrap_or(""));
+                    out.push('"');
+                    out.push_str(REDACTED);
+                    out.push('"');
+                    copied = at;
+                }
+                continue;
+            }
+        }
+        at += 1;
+    }
+    out.push_str(text.get(copied..).unwrap_or(""));
+    out
 }
 
 /// The string values under secret keys of the JSON text *json*, decoded:
@@ -725,6 +894,96 @@ mod tests {
         )
         .unwrap();
         assert!(!masked.contains(r"a\nb-sec"), "{masked}");
+    }
+
+    /// #3213: a number or boolean under a secret key (its own value, or
+    /// inside the object or array it holds) is written `"REDACTED"`, the
+    /// shape a masked string has, so the body stays JSON; `null` and the
+    /// values of other keys are kept (`code`: the next test).
+    #[test]
+    fn a_number_under_a_secret_key_is_masked() {
+        let none = Redaction::default();
+        let cases: [(&[u8], &str); 6] = [
+            (br#"{"pin":123456}"#, r#"{"pin":"REDACTED"}"#),
+            (
+                br#"{"auth":{"otp":42,"n":7}}"#,
+                r#"{"auth":{"otp":"REDACTED","n":7}}"#,
+            ),
+            (
+                br#"{"token":[1, 2.5e3, -3]}"#,
+                r#"{"token":["REDACTED", "REDACTED", "REDACTED"]}"#,
+            ),
+            (
+                br#"{"api_key": true, "session":null, "x": 1}"#,
+                r#"{"api_key": "REDACTED", "session":null, "x": 1}"#,
+            ),
+            (
+                br#"{"secret":{"a":{"b":[9]}},"c":[9]}"#,
+                r#"{"secret":{"a":{"b":["REDACTED"]}},"c":[9]}"#,
+            ),
+            (
+                br#"{"errors":[{"code":404,"message":"m"}],"code":true}"#,
+                r#"{"errors":[{"code":404,"message":"m"}],"code":"REDACTED"}"#,
+            ),
+        ];
+        for (body, expected) in cases {
+            let masked = String::from_utf8(none.body(body)).unwrap();
+            assert_eq!(masked, expected);
+            assert!(
+                serde_json::from_str::<serde_json::Value>(&masked).is_ok(),
+                "{masked}"
+            );
+        }
+        // A body that does not parse (a lone surrogate): masked the same way.
+        let body = br#"{"pin":987654,"auth":{"otp":[42]},"note":"\ud800"}"#;
+        assert!(serde_json::from_slice::<serde_json::Value>(body).is_err());
+        let masked = String::from_utf8(none.body(body)).unwrap();
+        assert_eq!(
+            masked,
+            r#"{"pin":"REDACTED","auth":{"otp":["REDACTED"]},"note":"\ud800"}"#
+        );
+    }
+
+    /// #3213, `code` fails closed: a number under `code` is masked, except
+    /// in an error envelope (the value of `error`, an element of `errors`),
+    /// where it is the API's error code; not in one under a secret key
+    /// either. The same rule for a body that does not parse.
+    #[test]
+    fn a_code_number_is_masked_outside_an_error_envelope() {
+        let none = Redaction::default();
+        let cases: [(&str, &str); 7] = [
+            (r#"{"code":123456}"#, r#"{"code":"REDACTED"}"#),
+            (r#"{"data":{"code":42}}"#, r#"{"data":{"code":"REDACTED"}}"#),
+            (
+                r#"{"errors":[{"code":403}]}"#,
+                r#"{"errors":[{"code":403}]}"#,
+            ),
+            (
+                r#"{"error":{"code":-32602,"message":"m"}}"#,
+                r#"{"error":{"code":-32602,"message":"m"}}"#,
+            ),
+            (
+                r#"{"errors":[{"code":true},[{"code":1}]]}"#,
+                r#"{"errors":[{"code":"REDACTED"},[{"code":"REDACTED"}]]}"#,
+            ),
+            (
+                r#"{"error":{"details":{"code":7}},"errors":{"code":8}}"#,
+                r#"{"error":{"details":{"code":"REDACTED"}},"errors":{"code":"REDACTED"}}"#,
+            ),
+            (
+                r#"{"token":{"error":{"code":5}}}"#,
+                r#"{"token":{"error":{"code":"REDACTED"}}}"#,
+            ),
+        ];
+        for (body, expected) in cases {
+            let masked = String::from_utf8(none.body(body.as_bytes())).unwrap();
+            assert_eq!(masked, expected, "{body}");
+            // A lone surrogate after it: the body no longer parses.
+            let unparsed = format!(r#"[{body},"\ud800"]"#);
+            assert!(serde_json::from_str::<serde_json::Value>(&unparsed).is_err());
+            let masked = String::from_utf8(none.body(unparsed.as_bytes())).unwrap();
+            assert_eq!(masked, format!(r#"[{expected},"\ud800"]"#), "{unparsed}");
+        }
     }
 
     /// #3116: a secret value is masked as the body spells it, whatever escapes
