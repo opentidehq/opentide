@@ -5,4 +5,4 @@ expression: "tide(\"  sysdig:\\n    append_to_rule: Terminal shell in containr\\
   sysdig:
     append_to_rule: Terminal shell in containr
     condition: proc.name = bash
-  warning falco_unknown_rule `append_to_rule` => Terminal shell in container
+  warning falco_unknown_rule `Terminal shell in containr` => Terminal shell in container

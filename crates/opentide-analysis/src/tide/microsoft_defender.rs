@@ -881,7 +881,7 @@ mod tests {
     }
 
     #[test]
-    fn no_project_is_offered_after_a_render_or_where_quoting_would_need_escapes() {
+    fn no_project_is_offered_after_a_render_and_quotes_are_doubled_in_single_quotes() {
         let yaml = rule(
             "DeviceEvents | where ActionType == 'x' | render table",
             "    entities:\n      hosts:\n        - device_id: DeviceId\n",
@@ -892,7 +892,8 @@ mod tests {
             [codes::MICROSOFT_DEFENDER_UNPROJECTED_OUTPUT]
         );
         assert_eq!(found[0].suggestion, None);
-        // A bracketed name in a single-quoted YAML scalar.
+        // A bracketed name in a single-quoted YAML scalar: its `'` doubled
+        // (#3125), where the fix used to be dropped.
         let yaml = "name: Rule\nconfigurations:\n  microsoft_defender:\n    \
                     query: 'DeviceEvents | where ActionType == \"x\"'\n    entities:\n      \
                     hosts:\n        - name: Analyst Tag\n";
@@ -901,7 +902,14 @@ mod tests {
             codes_of(&found),
             [codes::MICROSOFT_DEFENDER_UNPROJECTED_OUTPUT]
         );
-        assert_eq!(found[0].suggestion, None, "{found:?}");
+        let written = found[0].suggestion.as_deref().unwrap_or_default();
+        assert!(written.ends_with("[''Analyst Tag'']"), "{found:?}");
+        let at = LineIndex::new(yaml).offset(found[0].range.end);
+        let edited = applied(yaml, (at, at), &format!(" {written}"));
+        assert!(
+            loaded_query(&edited).is_some_and(|q| q.ends_with(" ['Analyst Tag']")),
+            "{edited}"
+        );
     }
 
     #[test]
@@ -1023,6 +1031,14 @@ mod tests {
         assert_eq!(found[0].label, "alert.title's placeholder {{Compté😀}}");
     }
 
+    /// `yaml` with `text` written over bytes `start..end`, as the editor
+    /// applies a fix.
+    fn applied(yaml: &str, (start, end): (usize, usize), text: &str) -> String {
+        let mut edited = yaml.to_owned();
+        edited.replace_range(start..end, text);
+        edited
+    }
+
     /// The query of `yaml` as deploy's loader reads it.
     fn loaded_query(yaml: &str) -> Option<String> {
         let root = crate::tide::yaml::parse(yaml)?;
@@ -1077,7 +1093,7 @@ mod tests {
             let written = d.suggestion.as_deref().unwrap_or_else(|| panic!("{name}"));
             // As the editor applies it (opentide-lsp's `suggestion_edit`).
             let at = LineIndex::new(&yaml).offset(d.range.end);
-            let edited = format!("{} {written}{}", &yaml[..at], &yaml[at..]);
+            let edited = applied(&yaml, (at, at), &format!(" {written}"));
             assert_eq!(loaded_query(&edited), Some(fixed), "{name}: {edited}");
         }
     }
@@ -1104,7 +1120,7 @@ mod tests {
             let written = d.suggestion.as_deref().unwrap_or_default();
             let lines = LineIndex::new(&yaml);
             let (start, end) = (lines.offset(d.range.start), lines.offset(d.range.end));
-            let edited = format!("{}{written}{}", &yaml[..start], &yaml[end..]);
+            let edited = applied(&yaml, (start, end), written);
             let root = crate::tide::yaml::parse(&edited).unwrap_or_else(|| panic!("{edited}"));
             let read = root
                 .node()
