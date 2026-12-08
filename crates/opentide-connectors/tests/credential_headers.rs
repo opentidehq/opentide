@@ -55,7 +55,8 @@ fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
 
 /// The text of a source without its test module (the tests are last).
 fn production(path: &Path) -> String {
-    let text = std::fs::read_to_string(path).unwrap();
+    // A Windows checkout may hold CRLF: the marker below is matched on LF.
+    let text = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
     // The test module, not a `#[cfg(test)] mod previous;` declared earlier.
     let production = text
         .split_once("#[cfg(test)]\nmod tests {")
@@ -98,7 +99,8 @@ fn a_header_is_benign_or_goes_through_secret_header() {
             .unwrap()
             .to_str()
             .unwrap()
-            .to_owned();
+            // The names below use `/`; a Windows path joins with `\`.
+            .replace('\\', "/");
         // The transport defines the builder; test files are not connectors.
         if relative == "transport.rs"
             || relative.ends_with("tests.rs")

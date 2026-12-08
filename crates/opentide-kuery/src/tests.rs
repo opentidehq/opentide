@@ -404,17 +404,40 @@ fn an_unclosed_quote_after_the_first_error_is_named() {
 }
 
 #[test]
-fn an_escaped_line_break_leaves_the_quote_open() {
-    // The lexer takes no `\` before a line break inside quotes, so the
-    // string never closes; the message says so, from its quote.
-    let d = find("a:\"x\\\ny\"", codes::KUERY_PARSE_ERROR).expect("an error");
+fn an_escaped_line_break_stays_in_the_quoted_value() {
+    // #3204: inside quotes Kibana reads a `\` before anything but `\` or `"`
+    // as itself (`QuotedCharacter`'s `[^"]`), so a line break after it is
+    // text too and the string closes, in each line-break spelling. The value
+    // keeps the `\` and the break.
+    for brk in ["\n", "\r\n", "\r"] {
+        let src = format!("a:\"x\\{brk}y\"");
+        assert!(
+            find(&src, codes::KUERY_PARSE_ERROR).is_none(),
+            "{src:?}: {:?}",
+            analyze(&src).diagnostics
+        );
+        assert_eq!(quoted_values(&src), [format!("x\\{brk}y")], "{src:?}");
+    }
+    assert!(find("a:\"x\\ny\"", codes::KUERY_PARSE_ERROR).is_none());
+    // Still never closed: a `\` that takes the closing quote.
+    let d = find("a:\"x\\\ny\\\"", codes::KUERY_PARSE_ERROR).expect("an error");
     assert!(
         d.message.ends_with("a quoted string is never closed"),
         "{}",
         d.message
     );
     assert_eq!(d.range.start.character, 2);
-    assert!(find("a:\"x\\ny\"", codes::KUERY_PARSE_ERROR).is_none());
+}
+
+/// The values of `src`'s quoted strings, as `ecs::literal` reads them.
+fn quoted_values(src: &str) -> Vec<String> {
+    use crate::syntax::SyntaxKind as K;
+    let parsed = crate::parser::parse_memo(src);
+    let (root, _) = &*parsed;
+    root.descendants_with_tokens()
+        .filter(|e| e.kind() == K::QuotedString)
+        .map(|e| crate::ecs::literal(&e, src).0)
+        .collect()
 }
 
 #[test]

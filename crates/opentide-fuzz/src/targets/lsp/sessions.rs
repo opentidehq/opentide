@@ -897,8 +897,12 @@ fn lsp_range(range: Range) -> Value {
     json!({ "start": lsp_position(range.start), "end": lsp_position(range.end) })
 }
 
+/// A path's `file:` URI as an editor writes it (`file:///C:/ws/a.yaml` on
+/// Windows, where `file://C:\ws\a.yaml` names a host `c`, not a file), by the
+/// server's own conversion so both read one spelling. On Linux an absolute
+/// path with no byte needing an escape is `file://` and the path.
 fn file_uri(path: &Path) -> String {
-    format!("file://{}", path.display())
+    opentide_lsp::uri::path_to_uri(&path.display().to_string())
 }
 
 /// Every request the server advertises for a client like `init`, as the
@@ -1573,7 +1577,7 @@ fn codes_missing(
 
 /// What differs between two clients' views, for a failure message.
 fn difference(kept: &Views, fresh: &Views, base: &Path) -> Option<Difference> {
-    let prefix = format!("file://{}/", base.display());
+    let prefix = format!("{}/", file_uri(base));
     let codes = |found: Option<&Vec<Value>>| -> String {
         found
             .map(|found| {
@@ -2578,6 +2582,15 @@ mod tests {
 
     /// The supplied documents are `{ uri, text }` in number order, under the
     /// objects folder of the workspace.
+    #[test]
+    fn a_windows_path_is_a_file_uri_with_a_drive_and_forward_slashes() {
+        // As `Path::join` spells a path on Windows: mixed separators.
+        assert_eq!(
+            file_uri(Path::new(r"C:\Users\r\ws\objects/rules/a.yaml")),
+            "file:///C:/Users/r/ws/objects/rules/a.yaml"
+        );
+    }
+
     #[test]
     fn the_supplied_documents_are_listed_by_number_under_the_workspace() {
         let supplied = BTreeMap::from([(2, "two".to_string()), (0, "zero".to_string())]);

@@ -77,6 +77,15 @@ pub fn all() -> &'static [Target] {
     })
 }
 
+/// `text` with `/` for every `\`: a path as text, spelt one way on every
+/// platform. A path an in-memory filesystem lists, or one the code under test
+/// puts in a message, has the platform's separator; the expectation of a test
+/// and the pages' places (`/ws/docs/rules/a.md`) are written with `/`.
+#[must_use]
+pub(crate) fn slashes(text: &str) -> String {
+    text.replace('\\', "/")
+}
+
 /// The target called `name`.
 pub fn find(name: &str) -> Option<&'static Target> {
     all().iter().find(|target| target.name == name)
@@ -85,6 +94,15 @@ pub fn find(name: &str) -> Option<&'static Target> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_is_spelt_with_forward_slashes() {
+        assert_eq!(
+            slashes(r"\ws\objects/rules\a.yaml"),
+            "/ws/objects/rules/a.yaml"
+        );
+        assert_eq!(slashes("/ws/objects"), "/ws/objects");
+    }
 
     #[test]
     fn the_names_are_unique_and_plain() {

@@ -1,0 +1,1 @@
+- **A Kibana KQL quoted value with a backslash before a line break is no longer reported as never closed** ([#3204](https://github.com/opentidehq/opentide/issues/3204)). Kibana reads `message:"x\` + line feed + `y"` as one quoted value, `x\`, a line feed and `y`; OpenTide reported a syntax error, though it already accepted the same text with a CR LF.

@@ -2061,10 +2061,15 @@ mod tests {
             &Builders::CARGO,
         )
         .unwrap();
-        assert_eq!(built.opentide, Some(PathBuf::from("/given/opentide")));
-        assert_eq!(built.oracle.as_deref(), Some("/given/opentide"));
-        assert_eq!(built.lsp, Some(PathBuf::from("/given/lsp")));
-        assert_eq!(built.launcher, Some(PathBuf::from("/given/launcher")));
+        // Given paths are made absolute: `/given` gains a drive on Windows.
+        let given = |path: &str| std::path::absolute(path).unwrap();
+        assert_eq!(built.opentide, Some(given("/given/opentide")));
+        assert_eq!(
+            built.oracle,
+            Some(given("/given/opentide").display().to_string())
+        );
+        assert_eq!(built.lsp, Some(given("/given/lsp")));
+        assert_eq!(built.launcher, Some(given("/given/launcher")));
         assert_eq!(built.load, None);
     }
 
@@ -2085,7 +2090,10 @@ mod tests {
             &Builders::CARGO,
         )
         .unwrap();
-        assert_eq!(built.opentide, Some(PathBuf::from("/given/opentide")));
+        assert_eq!(
+            built.opentide,
+            Some(std::path::absolute("/given/opentide").unwrap())
+        );
         assert_eq!((built.lsp, built.launcher, built.load), (None, None, None));
     }
 
