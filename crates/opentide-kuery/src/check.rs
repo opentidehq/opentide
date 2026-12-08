@@ -482,7 +482,7 @@ fn quoted_string(token: &SyntaxToken, lines: &LineIndex<'_>) -> Vec<Diagnostic> 
             .with_suggestion(format!("\\\\{next}")),
         );
     }
-    let inner = t.get(1..t.len().saturating_sub(1)).unwrap_or("");
+    let inner = crate::ecs::quote_body(t);
     if inner.contains('*') && inner != "*" {
         let mut d = Diagnostic::warning(
             codes::KUERY_QUOTED_WILDCARD,
@@ -937,14 +937,46 @@ pub(crate) fn newline_escapes(value: &str) -> (r: Vec<usize>)
 }
 
 /// The two Unicode escapes the `not` fixes write read back as the letters
-/// they stand for: `006E` is `n` and `004E` is `N` under `ecs`'s proved
-/// `\uXXXX` decoding (`quad_value`, which `hex_quad` is), so `\u006Eot` is
-/// `not` and `\u004EOT` is `NOT` (#2926).
+/// they stand for: `\u006E` is `n` and `\u004E` is `N` under `ecs`'s proved
+/// unquoted decoder (`unq_value`), so `\u006Eot` is `not` and `\u004EOT` is
+/// `NOT`, and neither reads a wildcard (#2926). The `\\t`, `\\r` and `\\n`
+/// fix `quoted_string` writes reads back inside quotes (`quoted_value_from`)
+/// as a backslash and the letter: what the author wrote.
 pub(crate) proof fn lemma_letter_escapes()
     ensures
-        crate::ecs::quad_value(seq![0x30u8, 0x30u8, 0x36u8, 0x45u8]) == Some(0x6Enat),
-        crate::ecs::quad_value(seq![0x30u8, 0x30u8, 0x34u8, 0x45u8]) == Some(0x4Enat),
+        crate::ecs::unq_value(seq![92u8, 117u8, 48u8, 48u8, 54u8, 69u8], 0, 0) == seq![110u8],
+        crate::ecs::unq_value(seq![92u8, 117u8, 48u8, 48u8, 52u8, 69u8], 0, 0) == seq![78u8],
+        !crate::ecs::unq_wild(seq![92u8, 117u8, 48u8, 48u8, 54u8, 69u8], 0, 0),
+        !crate::ecs::unq_wild(seq![92u8, 117u8, 48u8, 48u8, 52u8, 69u8], 0, 0),
+        forall|letter: u8|
+            (letter == 116u8 || letter == 114u8 || letter == 110u8)
+                ==> crate::ecs::quoted_value_from(seq![92u8, 92u8, letter], 0) == seq![
+                92u8,
+                letter,
+            ],
 {
+    let n = seq![92u8, 117u8, 48u8, 48u8, 54u8, 69u8];
+    assert(n.subrange(2, 6) =~= seq![48u8, 48u8, 54u8, 69u8]);
+    opentide_spec::lemma_encode_scalar('n');
+    assert(vstd::utf8::encode_scalar(110u32) =~= seq![110u8]);
+    assert(crate::ecs::unq_value(n, 6, 0) =~= Seq::<u8>::empty());
+    assert(crate::ecs::unq_wild(n, 6, 0) == false);
+    let upper = seq![92u8, 117u8, 48u8, 48u8, 52u8, 69u8];
+    assert(upper.subrange(2, 6) =~= seq![48u8, 48u8, 52u8, 69u8]);
+    opentide_spec::lemma_encode_scalar('N');
+    assert(vstd::utf8::encode_scalar(78u32) =~= seq![78u8]);
+    assert(crate::ecs::unq_value(upper, 6, 0) =~= Seq::<u8>::empty());
+    assert(crate::ecs::unq_wild(upper, 6, 0) == false);
+    assert forall|letter: u8|
+        (letter == 116u8 || letter == 114u8 || letter == 110u8)
+            implies crate::ecs::quoted_value_from(seq![92u8, 92u8, letter], 0) == seq![
+        92u8,
+        letter,
+    ] by {
+        let q = seq![92u8, 92u8, letter];
+        assert(crate::ecs::quoted_value_from(q, 3) =~= Seq::<u8>::empty());
+        assert(crate::ecs::quoted_value_from(q, 2) =~= seq![letter]);
+    }
 }
 
 } // verus!

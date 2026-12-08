@@ -401,7 +401,7 @@ fn the_escape_warnings_land_on_the_escapes_they_name() {
 }
 
 /// #2926: the `not` fixes' escapes read back, through kuery's decoding of
-/// `\uXXXX` (`hex_quad`, proved), as the letters they replace.
+/// `\uXXXX` (`unescape`, proved), as the letters they replace.
 #[test]
 fn the_not_fixes_escapes_read_as_their_letters() {
     for (word, letter) in [("not", "n"), ("NOT", "N")] {
@@ -422,6 +422,41 @@ fn the_not_fixes_escapes_read_as_their_letters() {
             )],
             "{fixed}"
         );
+    }
+}
+
+/// #2926: the quoting fix of a control escape (`"C:\temp"` → `"C:\\temp"`)
+/// reads back, through the proved quoted decoder (`unescape_quoted`), as a
+/// backslash and the letter, which is what the author wrote; the rest of the
+/// value is as it read before. A fix is applied until none is left.
+#[test]
+fn the_control_escape_fix_reads_as_a_backslash_and_the_letter() {
+    use crate::syntax::SyntaxKind as K;
+    let quoted_values = |src: &str| -> Vec<String> {
+        let parsed = crate::parser::parse_memo(src);
+        let (root, _) = &*parsed;
+        root.descendants_with_tokens()
+            .filter(|e| e.kind() == K::QuotedString)
+            .map(|e| crate::ecs::literal(&e, src).0)
+            .collect()
+    };
+    for (src, expected) in [
+        (r#"file.path: "C:\temp""#, r"C:\temp"),
+        (r#"file.path: "C:\temp\new\run1""#, r"C:\temp\new\run1"),
+        (r#"file.path: "é\tA\\tB😀\r2""#, "é\\tA\\tB😀\\r2"),
+    ] {
+        let mut fixed = src.to_owned();
+        for _ in 0..8 {
+            let found = analyze(&fixed)
+                .diagnostics
+                .into_iter()
+                .find(|d| d.code == codes::KUERY_ESCAPE);
+            let Some(d) = found else { break };
+            let start = opentide_core::position_to_offset(&fixed, d.range.start);
+            let end = opentide_core::position_to_offset(&fixed, d.range.end);
+            fixed.replace_range(start..end, d.suggestion.as_deref().unwrap());
+        }
+        assert_eq!(quoted_values(&fixed), [expected], "{src} -> {fixed}");
     }
 }
 
