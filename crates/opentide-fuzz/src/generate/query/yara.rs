@@ -1454,6 +1454,157 @@ mod tests {
         assert!(lengths[1] > 0 && lengths[3] > 0, "{lengths:?}");
     }
 
+    /// What `f` writes over 600 files that hold one string, `s0`, and `dialect`.
+    fn written_with_string(
+        dialect: Option<Dialect>,
+        f: impl Fn(&mut File<'_, '_>) -> String,
+    ) -> Vec<String> {
+        crate::generate::query::tests::buffers(600, 0x3165)
+            .iter()
+            .map(|b| {
+                with_file(b, &[], |file| {
+                    file.dialect = dialect;
+                    file.strings.push(Str {
+                        name: "s0".to_owned(),
+                        hex: false,
+                    });
+                    file.used.push(false);
+                    f(file)
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn yara_a_negation_and_a_string_range_and_a_count_are_written_whole() {
+        for text in written(|file| file.negated_term()) {
+            assert!(text.starts_with("not ") && text.len() > 4, "{text:?}");
+        }
+        for text in written_with_string(None, |file| file.string_in_range("s0")) {
+            assert!(text.starts_with("$s0 in ("), "{text:?}");
+            let (low, high) = text
+                .trim_start_matches("$s0 in (")
+                .trim_end_matches(')')
+                .split_once("..")
+                .expect("a range");
+            let (low, high): (usize, usize) = (low.parse().unwrap(), high.parse().unwrap());
+            assert!(low < 1000 && low <= high && high - low < 5000, "{text}");
+        }
+        let mut forms = [0; 3];
+        for text in written_with_string(None, |file| file.count_term()) {
+            let at = ["#s0 ", "@s0", "!s0"]
+                .iter()
+                .position(|head| text.starts_with(head))
+                .unwrap_or_else(|| panic!("{text:?}"));
+            forms[at] += 1;
+        }
+        assert!(forms.iter().all(|n| *n > 0), "{forms:?}");
+    }
+
+    #[test]
+    fn yara_an_of_takes_at_and_in_only_without_booleans_or_a_percentage() {
+        let file_for = |booleans: bool| {
+            with_file(&[0; 8], &[], |file| {
+                file.booleans = booleans;
+                (file.tail_allowed("any"), file.tail_allowed("50%"))
+            })
+        };
+        assert_eq!(file_for(false), (true, false));
+        assert_eq!(file_for(true), (false, false));
+        for text in written(|file| file.of_in_range()) {
+            let (low, high) = ranges(&text.replace("..", "-"), '(', ')');
+            assert!(text.starts_with(" in ("), "{text:?}");
+            assert!(low < 1000 && low <= high && high - low < 5000, "{text}");
+        }
+    }
+
+    #[test]
+    fn yara_a_count_range_names_a_string_or_falls_back_to_three() {
+        assert!(
+            written(|file| file.string_count_range())
+                .iter()
+                .all(|text| text == "(1..3)")
+        );
+        let texts = written_with_string(None, |file| file.string_count_range());
+        assert!(texts.iter().all(|text| text == "(1..#s0)"), "{texts:?}");
+    }
+
+    #[test]
+    fn yara_readers_name_a_function_and_two_integers() {
+        for (texts, readers) in [
+            (
+                written(|file| file.reader_term("<")),
+                &[
+                    "int8", "int16", "int32", "uint8be", "uint16be", "uint32be", "int16be",
+                ][..],
+            ),
+            (
+                written(|file| file.wide_reader_term(">=")),
+                &["uint64", "int64be", "float32", "float64be"][..],
+            ),
+        ] {
+            for text in &texts {
+                let reader = readers
+                    .iter()
+                    .find(|reader| text.starts_with(&format!("{reader}(")))
+                    .unwrap_or_else(|| panic!("{text:?}"));
+                assert!(
+                    text.contains(") ") && text.len() > reader.len() + 5,
+                    "{text}"
+                );
+            }
+            let names: std::collections::BTreeSet<&str> =
+                texts.iter().filter_map(|t| t.split('(').next()).collect();
+            assert_eq!(names.len(), readers.len(), "{names:?}");
+        }
+    }
+
+    #[test]
+    fn yara_a_size_has_a_unit_or_is_a_number_and_a_separator_is_for_raw_files_only() {
+        let sizes = written(|file| file.size());
+        assert!(sizes.iter().any(|t| t.ends_with("KB")));
+        assert!(sizes.iter().any(|t| t.ends_with("MB")));
+        assert!(sizes.iter().any(|t| t.starts_with("0x")));
+        assert!(sizes.iter().all(|t| !t.is_empty()));
+        let raw = written(|file| file.plain_size());
+        let separated = raw.iter().filter(|t| t.contains('_')).count();
+        assert!(separated > 0 && separated < raw.len(), "{separated}");
+        assert!(
+            raw.iter()
+                .all(|t| t.chars().all(|c| c.is_ascii_digit() || c == '_'))
+        );
+        for dialect in [Dialect::Harfanglab, Dialect::Bitdefender] {
+            for text in written_with_string(Some(dialect), |file| file.plain_size()) {
+                assert!(
+                    !text.is_empty() && text.chars().all(|c| c.is_ascii_digit()),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn yara_calls_are_compared_to_text_or_an_integer_and_arguments_are_integers() {
+        for text in written(|file| file.string_call("f()")) {
+            assert!(text.starts_with("f() == \""), "{text:?}");
+        }
+        let mut compares = std::collections::BTreeSet::new();
+        for text in written(|file| file.integer_call("f()")) {
+            let rest = text
+                .strip_prefix("f() ")
+                .unwrap_or_else(|| panic!("{text:?}"));
+            let (compare, number) = rest.split_once(' ').expect("a number");
+            assert!(!number.is_empty(), "{text:?}");
+            compares.insert(compare.to_owned());
+        }
+        assert_eq!(compares.len(), 6, "{compares:?}");
+        let arguments = written(|file| file.integer_argument());
+        assert!(arguments.iter().all(|t| !t.is_empty()));
+        assert!(arguments.iter().any(|t| t == "0"));
+        assert!(arguments.iter().any(|t| t == "filesize"));
+        assert!(arguments.iter().any(|t| t.len() > 1 && t != "filesize"));
+    }
+
     #[test]
     fn yara_unescaped_len_reads_each_escape_as_one_byte() {
         assert_eq!(unescaped_len("abc"), 3);

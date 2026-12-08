@@ -1040,6 +1040,148 @@ mod tests {
         );
     }
 
+    /// What `f` writes over 600 texts' worth of draws.
+    fn written(f: impl Fn(&mut Gen<'_, '_>) -> String) -> Vec<String> {
+        super::super::tests::buffers(600, 0x3165)
+            .iter()
+            .map(|buffer| {
+                let mut u = Unstructured::new(buffer);
+                let mut generator = Gen {
+                    d: Draw::new(&mut u),
+                    flaws: Flaws::draw(&mut Draw::new(&mut Unstructured::new(&[0; 8])), 0),
+                    depth: Depth::new(2),
+                    udm: Udm::cached(),
+                    events: Vec::new(),
+                    placeholders: Vec::new(),
+                    outcomes: Vec::new(),
+                    windowed: false,
+                    lists: 0,
+                };
+                f(&mut generator)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn yaral_predicates_take_the_arguments_of_their_name_and_nocase_only_for_a_regex() {
+        for text in written(|g| g.predicate_argument("re.regex")) {
+            assert!(text.starts_with('/') || text.starts_with('`'), "{text}");
+        }
+        for text in written(|g| g.predicate_argument("net.ip_in_range_cidr")) {
+            assert_eq!(text, "\"10.0.0.0/8\"");
+        }
+        for text in written(|g| g.predicate_argument("strings.contains")) {
+            assert!(text.starts_with('"') && text != "\"10.0.0.0/8\"", "{text}");
+        }
+        let predicates = written(|g| g.predicate(Some("e")));
+        let regexes: Vec<&String> = predicates
+            .iter()
+            .filter(|t| t.starts_with("re.regex("))
+            .collect();
+        assert!(regexes.iter().any(|t| t.ends_with(" nocase")));
+        assert!(regexes.iter().any(|t| !t.ends_with(" nocase")));
+        assert!(
+            predicates
+                .iter()
+                .filter(|t| !t.starts_with("re.regex("))
+                .all(|t| !t.ends_with(" nocase")),
+            "nocase on a predicate that is not a regex"
+        );
+    }
+
+    #[test]
+    fn yaral_memberships_and_graph_setups_are_written_whole() {
+        let memberships = written(|g| g.membership(Some("e")));
+        for text in &memberships {
+            assert!(text.starts_with("$e.") && text.contains(" in "), "{text}");
+        }
+        for form in [" in regex %", " in cidr %", " in %"] {
+            assert!(memberships.iter().any(|t| t.contains(form)), "{form}");
+        }
+        for text in written(|g| g.graph_rule("HEAD".to_owned())) {
+            assert!(text.starts_with("HEAD  setup:\n    graph_"), "{text}");
+            assert!(
+                text.ends_with("}\n") && text.contains("  condition:\n"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn yaral_outcomes_are_aggregations_counts_negatives_ifs_and_conditions() {
+        for text in written(|g| g.aggregation_outcome("e")) {
+            let (name, rest) = text.split_once("($e.").unwrap_or_else(|| panic!("{text}"));
+            assert!(!name.is_empty() && rest.ends_with(')'), "{text}");
+        }
+        for text in written(|g| g.distinct_outcome("e")) {
+            assert!(text.starts_with("count_distinct($e."), "{text}");
+        }
+        let signed = written(|g| g.negative_or_text());
+        assert!(signed.iter().any(|t| t.starts_with('-') && t.len() > 1));
+        assert!(
+            signed
+                .iter()
+                .any(|t| t.starts_with('"') && t.ends_with('"'))
+        );
+        for text in written(|g| g.if_outcome("e")) {
+            assert!(text.starts_with("if($e.") && text.ends_with(')'), "{text}");
+        }
+        for text in written(|g| g.condition("a", None)) {
+            assert!(
+                text.starts_with("  condition:\n    ") && text.ends_with('\n'),
+                "{text}"
+            );
+            assert!(text.contains('a'), "{text}");
+        }
+        for text in written(|g| g.condition("a", Some("b"))) {
+            assert!(
+                text.starts_with("  condition:\n    ") && text.contains('b'),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn yaral_tail_sections_are_one_clause_or_none() {
+        let tails = written(|g| g.tail_sections("host"));
+        assert!(tails.iter().any(String::is_empty));
+        for head in [
+            "dedup:\n  ",
+            "order:\n  $",
+            "limit:\n  ",
+            "select:\n  ",
+            "unselect:\n  ",
+        ] {
+            assert!(tails.iter().any(|t| t.starts_with(head)), "{head}");
+        }
+        assert!(
+            tails
+                .iter()
+                .any(|t| t.starts_with("order:\n  $host\nlimit:\n  "))
+        );
+        for text in written(|g| g.dedup_section()) {
+            assert!(
+                text.starts_with("dedup:\n  ") && text.contains(", "),
+                "{text}"
+            );
+        }
+        for text in written(|g| g.order_section("host")) {
+            assert_eq!(text, "order:\n  $host desc, $host asc\n");
+        }
+        for text in written(|g| g.select_section()) {
+            assert!(
+                text.starts_with("select:\n  ") && text.contains(", "),
+                "{text}"
+            );
+        }
+        for text in written(|g| g.unselect_section()) {
+            assert!(
+                text.starts_with("unselect:\n  ") && text.len() > 12,
+                "{text}"
+            );
+        }
+    }
+
     #[test]
     fn yaral_transforms_take_exactly_one_string() {
         let transforms = catalog()
