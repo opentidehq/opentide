@@ -658,6 +658,239 @@ fn every_dialect_draws_a_rule() {
 }
 
 #[test]
+fn yara_modules_read_strings_and_walk_into_structures() {
+    let modules = super::yara::modules_for_tests();
+    assert!(
+        modules.values().any(|m| !m.strings.is_empty()),
+        "string members"
+    );
+    assert!(
+        modules
+            .values()
+            .any(|m| m.integers.iter().any(|p| p.contains('.'))),
+        "an integer under a structure"
+    );
+}
+
+#[test]
+fn yara_plain_text_values_include_the_empty_text_and_vary() {
+    let all = texts(6_000, |u| super::yara::rule(u, None));
+    assert!(any_has(&all, "== \"\""), "an empty text compared");
+    assert!(any_has(&all, "== \".text\""), "a .text compared");
+    assert!(!any_has(&all, "xyzzy"), "no fixed text");
+}
+
+#[test]
+fn yara_string_loops_need_strings_and_loop_bodies_read_bytes() {
+    let all = texts(6_000, |u| super::yara::rule(u, None));
+    for text in &all {
+        let has_strings = text
+            .lines()
+            .any(|l| l.trim_start().starts_with('$') && l.contains('='));
+        if text.contains(" of them : (") && !has_strings {
+            // Only a flaw may leave a loop over strings without strings.
+            assert!(text.contains("rule "), "{text}");
+        }
+    }
+    let loops_without = all
+        .iter()
+        .filter(|t| t.contains(" of them : (") || t.contains(" of ($"))
+        .filter(|t| {
+            !t.lines()
+                .any(|l| l.trim_start().starts_with('$') && l.contains('='))
+        })
+        .count();
+    let loops = all.iter().filter(|t| t.contains(" of them : (")).count();
+    assert!(loops > 0, "a loop over strings");
+    assert!(
+        loops_without * 5 < loops.max(1),
+        "loops over no strings: {loops_without}/{loops}"
+    );
+    assert!(any_has(&all, ") != 0 )"), "a loop body on a byte");
+}
+
+#[test]
+fn yaral_numbers_are_never_empty_and_include_decimals() {
+    let all = texts(3_000, super::yaral::query);
+    let empty = lines_where(&all, |l| {
+        let l = l.trim_end();
+        ["= ", "!= ", "< ", "<= ", "> ", ">= "]
+            .iter()
+            .any(|op| l.ends_with(op.trim_end()))
+            && l.contains("$e.")
+    });
+    assert_eq!(empty, 0, "a comparison without a number");
+    assert!(
+        lines_where(&all, |l| l.split_whitespace().last().is_some_and(|v| {
+            v.split_once('.').is_some_and(|(a, b)| {
+                !a.is_empty()
+                    && !b.is_empty()
+                    && a.chars().chain(b.chars()).all(|c| c.is_ascii_digit())
+            })
+        })) > 0,
+        "a decimal number"
+    );
+}
+
+#[test]
+fn yara_modules_hold_every_member_kind_and_no_member_that_cannot_be_written() {
+    let catalog = opentide_yara::catalog::Catalog::cached();
+    let modules = super::yara::modules_for_tests();
+    assert!(
+        modules.values().any(|m| !m.booleans.is_empty()),
+        "boolean members"
+    );
+    assert!(
+        modules.values().any(|m| !m.dicts.is_empty()),
+        "dictionaries"
+    );
+    for (name, module) in modules {
+        let every = module
+            .integers
+            .iter()
+            .chain(&module.floats)
+            .chain(&module.strings)
+            .chain(&module.booleans)
+            .chain(&module.dicts)
+            .chain(module.functions.iter().map(|(p, _)| p))
+            .chain(module.arrays.iter().map(|(p, _)| p));
+        for path in every {
+            assert!(
+                !path.contains("[]") && !path.contains("{}"),
+                "{name}.{path}"
+            );
+        }
+        for path in &module.dicts {
+            let member = catalog
+                .member(name, path)
+                .expect("a dictionary is a member");
+            assert_eq!(
+                member.element,
+                Some(opentide_yara::catalog::Kind::String),
+                "{name}.{path}"
+            );
+        }
+        for (path, _) in &module.arrays {
+            let member = catalog.member(name, path).expect("an array is a member");
+            assert_eq!(
+                member.element,
+                Some(opentide_yara::catalog::Kind::Struct),
+                "{name}.{path}"
+            );
+        }
+    }
+}
+
+#[test]
+fn yara_loops_over_integers_have_every_body() {
+    let all = texts(6_000, |u| super::yara::rule(u, None));
+    assert!(any_has(&all, "[i0] < "), "a string offset at the variable");
+    assert!(any_has(&all, " % 2 == 0 )"), "an even variable");
+    assert!(any_has(&all, " > 0 )"), "a positive variable");
+}
+
+/// The integer expressions written after `uint32(0) <op> `.
+fn uint32_operands(all: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for text in all {
+        for part in text.split("uint32(0) ").skip(1) {
+            let Some((_, rest)) = part.split_once(' ') else {
+                continue;
+            };
+            let end = [" and ", " or ", ","]
+                .iter()
+                .filter_map(|d| rest.find(d))
+                .min();
+            let rest = rest[..end.unwrap_or(rest.lines().next().map_or(0, str::len))].trim();
+            out.push(rest.to_owned());
+        }
+    }
+    out
+}
+
+#[test]
+fn yara_integer_expressions_take_every_form() {
+    let all = texts(6_000, |u| super::yara::rule(u, None));
+    let operands = uint32_operands(&all);
+    let has = |test: &dyn Fn(&str) -> bool| operands.iter().any(|o| test(o));
+    assert!(has(&|o| o.trim_end_matches(')') == "filesize"), "filesize");
+    assert!(has(&|o| o.starts_with("filesize - ")), "filesize minus");
+    assert!(
+        has(&|o| o.starts_with('(') && o.contains(") * ")),
+        "a sum times"
+    );
+    assert!(has(&|o| o.contains(" \\ ")), "a division");
+    assert!(has(&|o| o.contains(" << ")), "a shift");
+    assert!(
+        has(&|o| o.starts_with('~') && o.contains(" & 0xFF")),
+        "a complement"
+    );
+    assert!(has(&|o| o.starts_with('-')), "a negation");
+    assert!(
+        has(&|o| o.contains(" ^ ") && o.contains(" | ")),
+        "xor and or"
+    );
+}
+
+#[test]
+fn yara_plain_text_values_are_catalogue_texts_and_words() {
+    let all = texts(6_000, |u| super::yara::rule(u, None));
+    assert!(any_has(&all, "== \"cmd.exe\""), "a text from the list");
+}
+
+#[test]
+fn yara_module_conditions_write_a_bare_boolean_member() {
+    let modules = super::yara::modules_for_tests();
+    let all = texts(8_000, |u| super::yara::rule(u, None));
+    // A bare boolean member of a module.
+    let mut bare = 0;
+    for (name, module) in modules {
+        for path in &module.booleans {
+            let head = format!("{name}.{path}");
+            for text in &all {
+                for part in text.split(head.as_str()).skip(1) {
+                    let rest = part.trim_start();
+                    if rest.is_empty() || [")", "and ", "or "].iter().any(|s| rest.starts_with(s)) {
+                        bare += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(bare > 0, "a boolean member written bare");
+}
+
+#[test]
+fn yara_catalog_holds_what_collect_assumes() {
+    use opentide_yara::catalog::{Catalog, Kind};
+    fn walk(c: &Catalog, m: &str, p: &str, bad: &mut Vec<String>) {
+        for x in c.children(m, p) {
+            let odd = x.path.contains("[]")
+                || x.path.contains("{}")
+                || (x.kind == Kind::Array
+                    && x.element != Some(Kind::Struct)
+                    && c.children(m, &format!("{}[]", x.path)).count() > 0)
+                || (x.kind == Kind::Dict && x.element != Some(Kind::String));
+            if odd {
+                bad.push(format!("{m}:{}", x.path));
+            }
+            if x.kind == Kind::Struct {
+                walk(c, m, &x.path, bad);
+            }
+        }
+    }
+    let c = Catalog::cached();
+    let mut bad = Vec::new();
+    for m in &c.known_modules {
+        walk(c, m, "", &mut bad);
+    }
+    assert!(
+        bad.is_empty(),
+        "members collect's guards were written for: {bad:?}"
+    );
+}
+
+#[test]
 fn kql_writes_a_range_source_a_project_away_stage_and_a_two_word_string() {
     let all = texts(6_000, super::kql::query);
     // `source` arm 4.
