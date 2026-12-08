@@ -34,6 +34,11 @@ pub(crate) fn literal(element: &SyntaxElement, source: &str) -> (String, bool) {
 /// other character, or before a `u` without four hex digits, is a backslash,
 /// and the character after it is read as itself. Unquoted values read
 /// `\x` as `x` for every `x` (`unescape`); quoted ones keep it (#2927).
+///
+/// Kibana reads each `\uXXXX` as one UTF-16 code unit
+/// (`String.fromCharCode`), so a high surrogate then a low one is one
+/// character (`\uD83D\uDE00` is 😀). A lone surrogate, which a Rust string
+/// cannot hold, is kept as written, its backslash included.
 fn unescape_quoted(inner: &str) -> String {
     let mut out = String::with_capacity(inner.len());
     let mut rest = inner;
@@ -49,11 +54,18 @@ fn unescape_quoted(inner: &str) -> String {
             Some('n') => Some(('\n', 1)),
             Some('\\') => Some(('\\', 1)),
             Some('"') => Some(('"', 1)),
-            Some('u') => rest
-                .get(1..5)
-                .and_then(hex_quad)
-                .and_then(char::from_u32)
-                .map(|ch| (ch, 5)),
+            Some('u') => rest.get(1..5).and_then(hex_quad).and_then(|unit| {
+                char::from_u32(unit).map(|ch| (ch, 5)).or_else(|| {
+                    // A high surrogate, then `\u` and a low one: one
+                    // character (review of #3194).
+                    let low = rest
+                        .get(5..7)
+                        .filter(|escape| *escape == "\\u")
+                        .and_then(|_| rest.get(7..11))
+                        .and_then(hex_quad)?;
+                    surrogate_pair(unit, low).map(|ch| (ch, 11))
+                })
+            }),
             _ => None,
         };
         match decoded {
@@ -68,7 +80,10 @@ fn unescape_quoted(inner: &str) -> String {
 }
 
 /// Kibana's escapes: `\t`, `\r`, `\n`, `\uXXXX`, and a backslash before any
-/// other character keeps that character (`\*`, `\:`, `\and`).
+/// other character keeps that character (`\*`, `\:`, `\and`). A surrogate
+/// pair of `\uXXXX` is one character, as in quotes; a `\u` that decodes to
+/// no character (a lone surrogate among them) reads as the four characters
+/// after it.
 fn unescape(raw: &str) -> (String, bool) {
     let mut out = String::with_capacity(raw.len());
     let mut wildcard = false;
@@ -83,8 +98,21 @@ fn unescape(raw: &str) -> (String, bool) {
                     let hex: String = chars.by_ref().take(4).collect();
                     // Four hex digits, and nothing else (`hex_quad`, #2640):
                     // `from_str_radix` alone takes a sign, and read `\u+041`
-                    // as `A` (#2592).
-                    match hex_quad(&hex).and_then(char::from_u32) {
+                    // as `A` (#2592). A high surrogate joins the low one of
+                    // a `\u` right after it (review of #3194).
+                    let decoded = hex_quad(&hex).and_then(|unit| {
+                        char::from_u32(unit).or_else(|| {
+                            let mut ahead = chars.clone();
+                            if ahead.next() != Some('\\') || ahead.next() != Some('u') {
+                                return None;
+                            }
+                            let low: String = ahead.by_ref().take(4).collect();
+                            let ch = surrogate_pair(unit, hex_quad(&low)?)?;
+                            chars = ahead;
+                            Some(ch)
+                        })
+                    });
+                    match decoded {
                         Some(ch) => out.push(ch),
                         None => out.push_str(&hex),
                     }
@@ -100,6 +128,16 @@ fn unescape(raw: &str) -> (String, bool) {
         }
     }
     (out, wildcard)
+}
+
+/// The character the UTF-16 surrogate pair `high`, `low` stands for, as
+/// JavaScript joins two code units: `high` in `D800..=DBFF` and `low` in
+/// `DC00..=DFFF`; `None` for any other two.
+fn surrogate_pair(high: u32, low: u32) -> Option<char> {
+    if !(0xD800..=0xDBFF).contains(&high) || !(0xDC00..=0xDFFF).contains(&low) {
+        return None;
+    }
+    char::from_u32(0x1_0000 + ((high - 0xD800) << 10) + (low - 0xDC00))
 }
 
 verus! {
@@ -342,9 +380,27 @@ mod tests {
             (r"é\😀", r"é\😀"),
             (r"end\", r"end\"),
             ("", ""),
+            // A UTF-16 surrogate pair is one character, as JavaScript joins
+            // the two code units Kibana reads (review of #3194). A lone
+            // surrogate, which a Rust string cannot hold, stays as written.
+            (r"\uD83D\uDE00", "😀"),
+            (r"a\ud83d\ude00b", "a😀b"),
+            (r"\uD83D", r"\uD83D"),
+            (r"\uD83Dx", r"\uD83Dx"),
+            (r"\uDE00\uD83D", r"\uDE00\uD83D"),
+            (r"\uD83D\uD83D\uDE00", "\\uD83D😀"),
+            (r"\uD83D\u0041", r"\uD83DA"),
+            (r"\uD83D\uDE0", r"\uD83D\uDE0"),
         ] {
             assert_eq!(unescape_quoted(body), value, "{body:?}");
         }
+        // Unquoted, the same pair; a lone surrogate reads as its digits, as
+        // any `\u` that decodes to no character does.
+        assert_eq!(unescape(r"\uD83D\uDE00").0, "😀");
+        assert_eq!(unescape(r"a\ud83d\ude00b").0, "a😀b");
+        assert_eq!(unescape(r"\uD83D").0, "D83D");
+        assert_eq!(unescape(r"\uD83D\u0041").0, "D83DA");
+        assert_eq!(unescape(r"\uDE00\uD83D").0, "DE00D83D");
         assert_eq!(unescape(r"a\:b").0, "a:b");
         assert_eq!(unescape(r"\u0041\u00e9").0, "Aé");
         assert_eq!(unescape(r"\u+041").0, "+041");
