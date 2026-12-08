@@ -79,13 +79,7 @@ pub fn parse(text: &str) -> Result<NodeRef, ParseError> {
         let positions = Positions::new(text);
         let mark = error.span().map(|span| positions.mark(span.start));
         ParseError {
-            message: error
-                .message()
-                .trim()
-                .lines()
-                .next()
-                .unwrap_or("")
-                .to_owned(),
+            message: message(text, &error),
             line: mark.map(|mark| mark.line()),
             column: mark.map(|mark| mark.column()),
             too_deep: false,
@@ -104,6 +98,21 @@ pub fn parse(text: &str) -> Result<NodeRef, ParseError> {
         column: None,
         too_deep: false,
     })
+}
+
+/// The first line of `error`'s message. toml_edit 0.25 names no key in a
+/// duplicate key's message: the key, as its span shows it, is added.
+fn message(text: &str, error: &toml_edit::TomlError) -> String {
+    let message = error.message().trim().lines().next().unwrap_or("");
+    let key = error
+        .span()
+        .and_then(|span| text.get(span))
+        .map(str::trim)
+        .filter(|key| !key.is_empty() && !key.contains(['\n', '`']));
+    match key {
+        Some(key) if message == "duplicate key" => format!("duplicate key `{key}`"),
+        _ => message.to_owned(),
+    }
 }
 
 fn too_deep() -> ParseError {

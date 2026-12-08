@@ -218,7 +218,7 @@ mod tests {
         };
         assert_eq!(
             message(b"[[blocks]]\nsecret: \"hunter2\"\n"),
-            "Could not read sharing.toml: not valid TOML: line 2, column 7"
+            "Could not read sharing.toml: not valid TOML: line 2, column 9"
         );
         assert_eq!(
             message(b"\xff\xfe[x]\n"),

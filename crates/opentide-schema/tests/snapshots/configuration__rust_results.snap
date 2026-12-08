@@ -131,7 +131,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       "context": {},
       "field_path": [],
       "file_path": "/w/.opentide/configurations/paths.toml",
-      "message": "Not valid TOML: recursion limit exceeded.",
+      "message": "Not valid TOML: cannot recurse further; max recursion depth met.",
       "severity": "error"
     }
   ],
@@ -1085,7 +1085,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       "context": {},
       "field_path": [],
       "file_path": "/w/.opentide/configurations/paths.toml",
-      "message": "Not valid TOML: duplicate key `a` in document root.",
+      "message": "Not valid TOML: duplicate key `a`.",
       "severity": "error"
     }
   ],
@@ -1095,7 +1095,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       "context": {},
       "field_path": [],
       "file_path": "/w/.opentide/configurations/paths.toml",
-      "message": "Not valid TOML: invalid string.",
+      "message": "Not valid TOML: extra `=`, expected nothing.",
       "severity": "error"
     }
   ],
@@ -1490,7 +1490,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       "context": {},
       "field_path": [],
       "file_path": "<root>/parent/ws/.opentide/configurations/sharing.toml",
-      "message": "Could not read sharing.toml: invalid table header",
+      "message": "Could not read sharing.toml: unclosed array table, expected `]`",
       "severity": "error"
     }
   ],
@@ -5178,7 +5178,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       "code": "config_parse",
       "column": 5,
       "line": 1,
-      "message": "number too large to fit in target type",
+      "message": "integer number overflowed",
       "path": "<root>/parent/ws/.opentide/configurations/custom.toml"
     }
   },
@@ -5811,7 +5811,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       "code": "config_parse",
       "column": 5,
       "line": 1,
-      "message": "invalid string",
+      "message": "extra `=`, expected nothing",
       "path": "<root>/parent/ws/.opentide/configurations/visibility.toml"
     }
   },
@@ -5820,7 +5820,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       "code": "config_parse",
       "column": 10,
       "line": 1,
-      "message": "expected newline, `#`",
+      "message": "unexpected key or value, expected newline, `#`",
       "path": "<root>/parent/ws/.opentide/configurations/visibility.toml"
     }
   },
@@ -5829,7 +5829,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       "code": "config_parse",
       "column": 9,
       "line": 1,
-      "message": "expected newline, `#`",
+      "message": "unexpected key or value, expected newline, `#`",
       "path": "<root>/parent/ws/.opentide/configurations/visibility.toml"
     }
   },
