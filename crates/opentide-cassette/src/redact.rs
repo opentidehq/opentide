@@ -206,7 +206,8 @@ impl Redaction {
         let mut values: Vec<String> = Vec::new();
         // `Value`'s parse is the gate: it refuses a body nested past 128
         // levels, so the walk below, one level a call, is bounded too.
-        if serde_json::from_str::<serde_json::Value>(text).is_ok() {
+        let json = serde_json::from_str::<serde_json::Value>(text).is_ok();
+        if json {
             secret_json_values(text, false, &mut values);
         } else if !text.contains(char::is_whitespace) && text.contains('=') {
             for pair in text.split('&') {
@@ -224,6 +225,16 @@ impl Redaction {
             .filter(|value| value.len() >= 3 && *value != REDACTED)
             .collect();
         secrets.extend(self.secrets.iter().map(String::as_str));
+        // A JSON body is masked string by string, each decoded (#3163): a
+        // secret matched in the body's raw text could start inside another
+        // string's escape and split it (`"a\\/sec-x"` became `"a\REDACTED"`,
+        // which is no JSON). Decoded, every spelling of a value is one text,
+        // and a string the masking changes is written back as serde_json
+        // escapes it; the others keep their bytes.
+        if json {
+            let known: Vec<&str> = self.secrets.iter().map(String::as_str).collect();
+            return mask_strings(text, &secrets, &known).into_bytes();
+        }
         // One pass of the proved kernel (`opentide_core::mask`, #2632) over
         // the values and the known secrets together (#2932): replacing each
         // in turn left `CDEFGH` of `12345678ABCDEFGH` once `12345678AB` was
@@ -233,11 +244,63 @@ impl Redaction {
     }
 }
 
-/// The string values under secret keys of the JSON text *json*, each in every
-/// spelling the body may hold it in: as this body escapes it (its raw text
-/// between the quotes: `\/` for `/`, `\u00e9` for `é`, #3116) and as
-/// serde_json escapes it. The caller parses *json* as a `Value` first, which
-/// bounds its depth (128), and so this walk's.
+/// The JSON text *json* masked one token at a time: each string literal
+/// that holds one of *secrets* once decoded is written back masked, as
+/// serde_json escapes it, and the text between the strings (numbers, `true`,
+/// punctuation) has the *known* secrets masked; every other byte as it was.
+/// *json* is valid JSON (the caller parsed it), so a `"` outside a string
+/// opens one and a `\` inside escapes the next byte. A masked string is a
+/// string, so the result is JSON.
+///
+/// shortcut: a string serde_json cannot decode (a lone surrogate,
+/// `\ud800`) is kept as it is, so a secret in it stays in clear; a known
+/// secret that runs across a string's quote is not found; and a body nested
+/// deeper than 128 levels (or beside a branch that deep) is not parsed, so a
+/// secret JSON value in it stays in clear, as on trunk before #3116. Read
+/// such strings with a lossy decoder if a recording ever holds one.
+fn mask_strings(json: &str, secrets: &[&str], known: &[&str]) -> String {
+    let mask = |text: &str, with: &[&str]| opentide_core::mask::mask_secrets(text, with, REDACTED);
+    let mut out = String::with_capacity(json.len());
+    let bytes = json.as_bytes();
+    let mut gap = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes.get(at) != Some(&b'"') {
+            at += 1;
+            continue;
+        }
+        out.push_str(&mask(json.get(gap..at).unwrap_or(""), known));
+        let start = at;
+        at += 1;
+        while at < bytes.len() && bytes.get(at) != Some(&b'"') {
+            at += if bytes.get(at) == Some(&b'\\') { 2 } else { 1 };
+        }
+        at = (at + 1).min(bytes.len());
+        let literal = json.get(start..at).unwrap_or("");
+        match serde_json::from_str::<String>(literal) {
+            Ok(decoded) => {
+                let masked = mask(&decoded, secrets);
+                if masked == decoded {
+                    out.push_str(literal);
+                } else {
+                    out.push_str(
+                        &serde_json::to_string(&masked).unwrap_or_else(|_| literal.to_owned()),
+                    );
+                }
+            }
+            Err(_) => out.push_str(literal),
+        }
+        gap = at;
+    }
+    out.push_str(&mask(json.get(gap..).unwrap_or(""), known));
+    out
+}
+
+/// The string values under secret keys of the JSON text *json*, decoded:
+/// [`mask_strings`] masks them in the body's strings as decoded, so every
+/// spelling of a value is found (`\/` for `/`, `\u00e9` for `é`, #3116).
+/// The caller parses *json* as a `Value` first, which bounds its depth
+/// (128), and so this walk's.
 ///
 /// shortcut: a key repeated in one object keeps only its last value (as
 /// `serde_json::Value` did); read the object with a map visitor if a
@@ -246,14 +309,8 @@ fn secret_json_values(json: &str, secret: bool, out: &mut Vec<String>) {
     use serde_json::value::RawValue;
     let trimmed = json.trim();
     if trimmed.starts_with('"') {
-        if secret {
-            if let Some(raw) = trimmed.strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
-                out.push(raw.to_owned());
-            }
-            if let Ok(decoded) = serde_json::from_str::<String>(trimmed) {
-                let encoded = serde_json::to_string(&decoded).unwrap_or_default();
-                out.push(encoded.trim_matches('"').to_owned());
-            }
+        if secret && let Ok(decoded) = serde_json::from_str::<String>(trimmed) {
+            out.push(decoded);
         }
     } else if trimmed.starts_with('[') {
         if let Ok(items) = serde_json::from_str::<Vec<&RawValue>>(trimmed) {
@@ -333,6 +390,40 @@ mod tests {
         // The rest of the body's bytes stay as they were.
         let masked = String::from_utf8(none.body(br#"{ "token" : "abcdef", "n": 1 }"#)).unwrap();
         assert_eq!(masked, format!(r#"{{ "token" : "{REDACTED}", "n": 1 }}"#));
+    }
+
+    /// #3163: a secret's spelling inside another string, right after that
+    /// string's escaped backslash, is not matched across the escape: the
+    /// body stays JSON, and each secret is masked where it decodes.
+    #[test]
+    fn masking_never_splits_another_strings_escape() {
+        let none = Redaction::default();
+        let cases: [(&[u8], &str); 3] = [
+            (
+                br#"{"token":"\/sec-x","x":"a\\/sec-x"}"#,
+                r#"{"token":"REDACTED","x":"a\\REDACTED"}"#,
+            ),
+            (
+                br#"{"token":"\u00e9-sec1","x":"a\\u00e9-sec1"}"#,
+                r#"{"token":"REDACTED","x":"a\\u00e9-sec1"}"#,
+            ),
+            (
+                br#"{"token":"nsec1","x":"a\nsec1","y":"nsec1"}"#,
+                r#"{"token":"REDACTED","x":"a\nsec1","y":"REDACTED"}"#,
+            ),
+        ];
+        for (body, expected) in cases {
+            let masked = String::from_utf8(none.body(body)).unwrap();
+            assert_eq!(masked, expected);
+            assert!(
+                serde_json::from_str::<serde_json::Value>(&masked).is_ok(),
+                "{masked}"
+            );
+        }
+        // A known secret in a number, outside every string, is masked too.
+        let known = Redaction::new(["1234567".to_owned()]);
+        let masked = String::from_utf8(known.body(br#"{"n":91234567,"s":"x1234567"}"#)).unwrap();
+        assert_eq!(masked, r#"{"n":9REDACTED,"s":"xREDACTED"}"#);
     }
 
     /// A body nested 10 000 levels deep (a hostile server's answer through
