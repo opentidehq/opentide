@@ -38,12 +38,4 @@ pub use server::{
 /// candidate's when the build sets `OPENTIDE_BUILD_VERSION`.
 pub const VERSION: &str = opentide_core::VERSION;
 
-/// `text[start..end]`, a range the server computes or the engines give it:
-/// an offset from a position (`position_to_offset` returns char bounds), or
-/// a span's bound. A range that is not fails a debug assertion and reads as
-/// empty.
-pub(crate) fn cut(text: &str, start: usize, end: usize) -> &str {
-    let piece = text.get(start..end);
-    debug_assert!(piece.is_some(), "{start}..{end} in {} bytes", text.len());
-    piece.unwrap_or_default()
-}
+use opentide_core::text::cut;

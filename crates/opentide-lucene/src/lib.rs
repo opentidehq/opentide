@@ -74,14 +74,8 @@ pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::ErrorKind>)
 #[doc(hidden)]
 pub const DEBUG_MAX_DEPTH: u32 = parser::MAX_DEPTH;
 
-/// `text[start..end]`, a range this crate computes: a token's bounds, a
-/// character's, or an ASCII byte's, so its ends are char boundaries. A range
-/// that is not fails a debug assertion and reads as empty.
-pub(crate) fn cut(text: &str, start: usize, end: usize) -> &str {
-    let piece = text.get(start..end);
-    debug_assert!(piece.is_some(), "{start}..{end} in {} bytes", text.len());
-    piece.unwrap_or_default()
-}
+use opentide_core::text::cut;
+
 use tree::Tree;
 
 /// Which product runs the query. One grammar serves both; the diagnostics

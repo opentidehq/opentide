@@ -70,14 +70,7 @@ pub(crate) fn command_word(
     )
 }
 
-/// `source[start..end]`, a span the byte scanners of this crate cut: they
-/// stop at ASCII bytes or at the end, so its ends are char boundaries. A span
-/// that is not fails a debug assertion and reads as empty.
-pub(crate) fn cut(source: &str, start: usize, end: usize) -> &str {
-    let text = source.get(start..end);
-    debug_assert!(text.is_some(), "{start}..{end} in {} bytes", source.len());
-    text.unwrap_or_default()
-}
+use opentide_core::text::cut;
 
 pub(crate) fn skip_ws_and_comments(source: &str, mut i: usize, end: usize) -> usize {
     let bytes = source.as_bytes();
