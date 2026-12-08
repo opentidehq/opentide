@@ -19,40 +19,9 @@ pub(crate) fn string_value(raw: &str) -> Option<String> {
         let (content, extra) = body.split_once("\"\"\"")?;
         return Some(format!("{content}{extra}"));
     }
-    // The check's reading decides (#2670): no value where it reports an escape.
-    if crate::builder::bad_escape(raw.as_bytes()).is_some() {
-        return None;
-    }
-    let body = raw.strip_prefix('"')?.strip_suffix('"')?;
-    let mut out = String::with_capacity(body.len());
-    let mut chars = body.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next()? {
-            'b' => out.push('\u{8}'),
-            't' => out.push('\t'),
-            'n' => out.push('\n'),
-            'f' => out.push('\u{c}'),
-            'r' => out.push('\r'),
-            '"' => out.push('"'),
-            '\'' => out.push('\''),
-            '\\' => out.push('\\'),
-            'u' => {
-                // `\u{` and 2 to 8 hex digits naming a character and `}`, read by the
-                // check's own proved reading (#2670). The `\` is before the `u`, before
-                // what is left of the body, which ends before the closing quote.
-                let at = raw.len().checked_sub(3 + chars.as_str().len())?;
-                let (close, c) = crate::builder::unicode_escape(raw.as_bytes(), at)?;
-                out.push(c);
-                chars = raw.get(close + 1..raw.len() - 1)?.chars();
-            }
-            _ => return None,
-        }
-    }
-    Some(out)
+    // One reading with the check (#2670, #2927): `quoted_value` is proved to
+    // give a value exactly where `bad_escape` finds no invalid escape.
+    crate::builder::quoted_value(raw)
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -199,6 +168,74 @@ mod tests {
             Some("é😀\"😀")
         );
         assert_eq!(string_value("\"\"\"é😀").as_deref(), None);
+        // An escape that takes the closing quote leaves no value (#2927).
+        assert_eq!(string_value(r#""\""#), None);
+        assert_eq!(string_value(r#""a\\""#).as_deref(), Some(r"a\"));
+        assert_eq!(string_value(r#""é\u{1F600}\n""#).as_deref(), Some("é😀\n"));
+        assert_eq!(string_value(r#""\u{D800}""#), None);
+        assert_eq!(string_value("\""), None);
+        assert_eq!(string_value("\"\"").as_deref(), Some(""));
+    }
+
+    /// The decoder before #2927 moved it into `verus!`: `quoted_value`
+    /// reads every token as it did.
+    fn decoded_by_chars(raw: &str) -> Option<String> {
+        if crate::builder::bad_escape(raw.as_bytes()).is_some() {
+            return None;
+        }
+        let body = raw.strip_prefix('"')?.strip_suffix('"')?;
+        let mut out = String::new();
+        let mut chars = body.chars();
+        while let Some(c) = chars.next() {
+            if c != '\\' {
+                out.push(c);
+                continue;
+            }
+            match chars.next()? {
+                'b' => out.push('\u{8}'),
+                't' => out.push('\t'),
+                'n' => out.push('\n'),
+                'f' => out.push('\u{c}'),
+                'r' => out.push('\r'),
+                '"' => out.push('"'),
+                '\'' => out.push('\''),
+                '\\' => out.push('\\'),
+                'u' => {
+                    let at = raw.len().checked_sub(3 + chars.as_str().len())?;
+                    let (close, c) = crate::builder::unicode_escape(raw.as_bytes(), at)?;
+                    out.push(c);
+                    chars = raw.get(close + 1..raw.len() - 1)?.chars();
+                }
+                _ => return None,
+            }
+        }
+        Some(out)
+    }
+
+    #[test]
+    fn the_proved_decoder_reads_every_token_as_before() {
+        let pieces = [
+            "a", "é", "😀", "\\", "\"", "b", "n", "u", "{41}", "{D800}", "{1F600}", "{4", "}",
+        ];
+        let mut bodies = vec![String::new()];
+        for _ in 0..4 {
+            let longer: Vec<String> = bodies
+                .iter()
+                .flat_map(|body| pieces.iter().map(move |p| format!("{body}{p}")))
+                .collect();
+            bodies.extend(longer.iter().filter(|b| !b.is_empty()).cloned());
+            bodies.sort();
+            bodies.dedup();
+        }
+        let mut values = 0;
+        for body in &bodies {
+            for raw in [format!("\"{body}\""), body.clone(), format!("\"{body}")] {
+                let value = crate::builder::quoted_value(&raw);
+                assert_eq!(value, decoded_by_chars(&raw), "{raw:?}");
+                values += usize::from(value.is_some());
+            }
+        }
+        assert!(values > 1_000, "{values}");
     }
 
     /// Operator behaviour checked with Lucene 10.5.2 `RegExp(p, ALL |
