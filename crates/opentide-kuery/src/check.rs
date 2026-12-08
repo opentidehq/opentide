@@ -207,7 +207,8 @@ fn unexpected_message(source: &str, span: ByteSpan, expected: TokenSet) -> Strin
 /// numeric, date, or ip type, are left alone: the list is never closed.
 fn range_type(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Option<Diagnostic> {
     let field = child(node, K::Field)?;
-    let name = text(field.text_range(), source).trim_matches('"');
+    let (name, _) = crate::ecs::field_text(&field, source)?;
+    let name = &*name;
     let ecs = opentide_ecs::field(name)?;
     if ecs.class() != opentide_ecs::TypeClass::Text {
         return None;
