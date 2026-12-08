@@ -398,17 +398,22 @@ fn minimise(args: &CminArgs) -> ExitCode {
                 outcome.edges_kept,
                 outcome.edges_rerun
             );
-            if outcome.edges_kept < outcome.edges_before {
-                eprintln!(
-                    "cmin: {} edge(s) lost: the choice of inputs is wrong",
-                    outcome.edges_before - outcome.edges_kept
-                );
+            if let Err(lost) = verdict(&outcome) {
+                eprintln!("cmin: {lost} edge(s) lost: the choice of inputs is wrong");
                 return ExitCode::from(2);
             }
             ExitCode::SUCCESS
         }
         Err(error) => fail(&error),
     }
+}
+
+/// `Err` with the number of edges the kept inputs lost, when they cover fewer than all the inputs.
+fn verdict(outcome: &cmin::Outcome) -> Result<(), usize> {
+    if outcome.edges_kept < outcome.edges_before {
+        return Err(outcome.edges_before - outcome.edges_kept);
+    }
+    Ok(())
 }
 
 fn triage_dirs(args: &TriageArgs) -> ExitCode {
@@ -520,6 +525,33 @@ fn report_lines(report: &Report, fill: (u64, u64, u64)) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn outcome(edges_before: usize, edges_kept: usize) -> cmin::Outcome {
+        cmin::Outcome {
+            inputs: 4,
+            kept: 2,
+            bytes_before: 40,
+            bytes_after: 20,
+            edges_before,
+            edges_kept,
+            edges_rerun: edges_kept,
+            skipped: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_choice_that_loses_edges_is_reported_with_how_many() {
+        assert_eq!(verdict(&outcome(9, 6)), Err(3));
+        assert_eq!(verdict(&outcome(5, 4)), Err(1));
+    }
+
+    #[test]
+    fn a_choice_that_keeps_every_edge_passes() {
+        assert_eq!(verdict(&outcome(7, 7)), Ok(()));
+        assert_eq!(verdict(&outcome(0, 0)), Ok(()));
+        // Never produced by `cmin`, but more edges kept than read is no loss.
+        assert_eq!(verdict(&outcome(3, 5)), Ok(()));
+    }
 
     fn parse(list: &[&str]) -> Result<Cli, clap::Error> {
         Cli::try_parse_from(std::iter::once("opentide-fuzz-engine").chain(list.iter().copied()))
