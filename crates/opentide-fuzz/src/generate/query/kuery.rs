@@ -95,3 +95,24 @@ fn term(cx: &mut Cx<'_, '_>) -> String {
         _ => cx.phrase(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bare_word_with_no_field_is_generated() {
+        let found = (0..4000u32).any(|seed| {
+            let bytes: Vec<u8> = (0..256u32)
+                .flat_map(|i| {
+                    seed.wrapping_mul(2_654_435_761)
+                        .wrapping_add(i * 977)
+                        .to_le_bytes()
+                })
+                .collect();
+            let q = query(&mut Unstructured::new(&bytes));
+            !q.is_empty() && q.chars().all(|c| c.is_ascii_lowercase())
+        });
+        assert!(found, "no query was a bare word");
+    }
+}
