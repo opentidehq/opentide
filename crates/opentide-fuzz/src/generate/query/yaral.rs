@@ -1016,4 +1016,65 @@ mod tests {
             assert_eq!(f.result.as_deref(), Some("STRING"), "{name}");
         }
     }
+
+    #[test]
+    fn yaral_leaf_never_draws_a_bytes_field() {
+        let udm = Udm::cached();
+        let (mut ints, mut bytes_fields, mut floats, mut fallbacks, mut enums) = (0, 0, 0, 0, 0);
+        for buffer in super::super::tests::buffers(300, 0x3165) {
+            let mut u = Unstructured::new(&buffer);
+            let mut generator = Gen {
+                d: Draw::new(&mut u),
+                flaws: Flaws::draw(&mut Draw::new(&mut Unstructured::new(&[0; 8])), 0),
+                depth: Depth::new(2),
+                udm,
+                events: Vec::new(),
+                placeholders: Vec::new(),
+                outcomes: Vec::new(),
+                windowed: false,
+                lists: 0,
+            };
+            for _ in 0..20 {
+                let leaf = generator.leaf(Gen::is_int);
+                if !matches!(leaf.ty, Ty::Int) {
+                    // The fallback after forty walks that found none.
+                    assert_eq!(leaf.path, "principal.hostname");
+                    fallbacks += 1;
+                    continue;
+                }
+                let any = generator.leaf(Gen::is_any);
+                floats += usize::from(matches!(any.ty, Ty::Float));
+                if let Ty::Enum(values) = &any.ty {
+                    assert!(!values.is_empty(), "an enum without values: {}", any.path);
+                    enums += 1;
+                }
+                let mut message = udm.message(&udm.roots.event);
+                let mut last = None;
+                for segment in leaf.path.split('.') {
+                    let field = message.and_then(|m| m.fields.iter().find(|f| f.name == segment));
+                    assert!(
+                        field.is_some_and(|f| !f.deprecated),
+                        "a deprecated field: {}",
+                        leaf.path
+                    );
+                    last = field;
+                    message = field.and_then(|f| match udm.kind_of(f) {
+                        TypeKind::Message(next) => Some(next),
+                        _ => None,
+                    });
+                }
+                if let Some(field) = last {
+                    ints += 1;
+                    if field.ty == "bytes" {
+                        bytes_fields += 1;
+                    }
+                }
+            }
+        }
+        assert!(ints > 100, "integer leaves drawn: {ints}");
+        assert_eq!(bytes_fields, 0, "a bytes field was drawn as an integer");
+        assert!(fallbacks * 2 < ints, "fallbacks: {fallbacks} of {ints}");
+        assert!(enums > 0, "an enum leaf is drawn");
+        assert!(floats > 0, "a double or float leaf is drawn as a float");
+    }
 }

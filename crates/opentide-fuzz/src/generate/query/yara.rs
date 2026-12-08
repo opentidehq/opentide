@@ -33,21 +33,26 @@ const FLAW_PERCENT: u8 = 10;
 /// What the generator reads of one module of the catalogue: the members with a
 /// type it can write an expression of, and the functions with their overloads.
 #[derive(Debug, Default)]
-struct Module {
+pub(super) struct Module {
     /// Integer members (constants and fields), as written.
-    integers: Vec<String>,
+    pub(super) integers: Vec<String>,
     /// Float members.
-    floats: Vec<String>,
+    pub(super) floats: Vec<String>,
     /// String members.
-    strings: Vec<String>,
+    pub(super) strings: Vec<String>,
     /// Boolean members (plain fields, not calls).
-    booleans: Vec<String>,
+    pub(super) booleans: Vec<String>,
     /// Functions: the path and, per overload, its argument letters and result.
-    functions: Vec<(String, Vec<(String, String)>)>,
+    pub(super) functions: Vec<(String, Vec<(String, String)>)>,
     /// Arrays of structures (`pe.sections`) and the scalar fields of an element.
-    arrays: Vec<(String, Vec<(String, Kind)>)>,
+    pub(super) arrays: Vec<(String, Vec<(String, Kind)>)>,
     /// Dictionaries of strings (`pe.version_info["k"]`).
-    dicts: Vec<String>,
+    pub(super) dicts: Vec<String>,
+}
+
+#[cfg(test)]
+pub(super) fn modules_for_tests() -> &'static BTreeMap<String, Module> {
+    modules()
 }
 
 /// The modules a file may import, from the engine's catalogue.
@@ -1345,5 +1350,114 @@ mod tests {
             }
         }
         assert!(read > 0, "a string member of an array read as a string");
+    }
+
+    /// A file over `imports`, as `rule` starts one, to call one of its terms.
+    fn with_file<T>(buffer: &[u8], imports: &[&str], f: impl FnOnce(&mut File<'_, '_>) -> T) -> T {
+        let mut u = Unstructured::new(buffer);
+        let mut file = File {
+            d: Draw::new(&mut u),
+            flaws: Flaws::draw(&mut Draw::new(&mut Unstructured::new(&[0; 8])), 0),
+            dialect: None,
+            ascii_only: false,
+            imports: imports.iter().map(|m| (*m).to_owned()).collect(),
+            rules: Vec::new(),
+            strings: Vec::new(),
+            used: Vec::new(),
+            loops: Vec::new(),
+            depth: Depth::new(3),
+            booleans: false,
+        };
+        f(&mut file)
+    }
+
+    const OPERATORS: [&str; 8] = [
+        " contains \"",
+        " icontains \"",
+        " startswith \"",
+        " istartswith \"",
+        " endswith \"",
+        " iendswith \"",
+        " iequals \"",
+        " matches /",
+    ];
+
+    fn module_terms(module: &str) -> Vec<String> {
+        crate::generate::query::tests::buffers(400, 0x3165)
+            .iter()
+            .map(|b| with_file(b, &[module], |file| file.module_term()))
+            .collect()
+    }
+
+    #[test]
+    fn yara_module_terms_write_string_operators_only_for_modules_with_strings_or_arrays() {
+        let mut checked = (0, 0, 0);
+        for (name, module) in modules() {
+            let terms = module_terms(name);
+            let operators = terms
+                .iter()
+                .filter(|t| OPERATORS.iter().any(|o| t.contains(o)))
+                .count();
+            match (module.strings.is_empty(), module.arrays.is_empty()) {
+                (true, true) => {
+                    assert_eq!(operators, 0, "{name}: {terms:?}");
+                    checked.0 += 1;
+                }
+                (false, true) => {
+                    assert!(operators > 0, "{name}: strings only");
+                    checked.1 += 1;
+                }
+                (true, false) => {
+                    assert!(operators > 0, "{name}: arrays only");
+                    checked.2 += 1;
+                }
+                (false, false) => assert!(operators > 0, "{name}"),
+            }
+        }
+        assert!(checked.0 > 0 && checked.2 > 0, "{checked:?}");
+    }
+
+    #[test]
+    fn yara_module_terms_compare_an_integer_and_write_a_boolean_bare() {
+        let (mut integers, mut booleans) = (0, 0);
+        for (name, module) in modules() {
+            let terms = module_terms(name);
+            for path in &module.integers {
+                let head = format!("{name}.{path} ");
+                integers += terms.iter().filter(|t| t.starts_with(&head)).count();
+            }
+            for path in &module.booleans {
+                let bare = format!("{name}.{path}");
+                booleans += terms.iter().filter(|t| **t == bare).count();
+            }
+        }
+        assert!(integers > 0 && booleans > 0, "{integers} {booleans}");
+    }
+
+    #[test]
+    fn yara_for_terms_over_strings_need_a_string() {
+        let buffers = crate::generate::query::tests::buffers(600, 0x3165);
+        let mut of_terms = 0;
+        for b in &buffers {
+            let term = with_file(b, &[], |file| file.for_term());
+            assert!(
+                !(term.contains(" of ") && term.starts_with("for ")),
+                "{term}"
+            );
+        }
+        for b in &buffers {
+            let term = with_file(b, &[], |file| {
+                file.strings.push(Str {
+                    name: "s0".to_owned(),
+                    hex: false,
+                });
+                file.used.push(false);
+                file.for_term()
+            });
+            if term.contains(" of ") {
+                of_terms += 1;
+            }
+        }
+        assert!(of_terms > 0, "a loop over strings");
     }
 }
