@@ -1307,8 +1307,15 @@ fn engine_findings(
     // the platform (the block's key, the hunt's `system`) names the
     // dialect.
     let rule = inj.field_path.first().map(String::as_str) == Some("configurations");
-    // Hunts have no tenants; only the rule block's ES|QL is targeted.
-    let stack = (rule && inj.language == LanguageId::Esql)
+    // Hunts have no tenants; only the rule block's ES|QL is targeted, and
+    // the Elastic block's Kibana KQL (its embedded `not` is text from 9.6,
+    // #3124; OpenSearch's dashboards run no Kibana).
+    let targeted = match inj.language {
+        LanguageId::Esql => true,
+        LanguageId::Kuery => inj.platform == "elastic",
+        _ => false,
+    };
+    let stack = (rule && targeted)
         .then(|| {
             elastic::stack_target(
                 configurations.and_then(|c| c.get("elastic")),
