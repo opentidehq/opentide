@@ -1110,3 +1110,126 @@ impl Esql<'_, '_> {
         format!("{name} {}", args.join(" "))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use arbitrary::Unstructured;
+    use opentide_esql::StackTarget;
+
+    use super::{Depth, Esql, Flaws, Style, catalog};
+    use crate::generate::Draw;
+    use crate::generate::query::tests::buffers;
+
+    const SEED: u64 = 0x3167_0000_0001;
+
+    /// What `write` makes of each of `n` buffers, from a generator on `stack` with
+    /// `depth` levels, upper case, no flaw.
+    fn draws(
+        n: usize,
+        stack: Option<&str>,
+        depth: u8,
+        mut write: impl FnMut(&mut Esql<'_, '_>) -> String,
+    ) -> Vec<String> {
+        buffers(n, SEED)
+            .iter()
+            .map(|bytes| {
+                let mut u = Unstructured::new(bytes);
+                let mut esql = Esql {
+                    d: Draw::new(&mut u),
+                    depth: Depth::new(depth),
+                    flaws: Flaws::none(),
+                    stack: stack.and_then(StackTarget::parse),
+                    style: Style::Lower,
+                    cat: catalog::esql(),
+                };
+                write(&mut esql)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_index_pattern_is_never_empty() {
+        for text in draws(500, None, 3, |e| e.index_pattern()) {
+            assert!(!text.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_source_command_names_ts_and_promql_exactly_on_the_stacks_that_have_them() {
+        for stack in [
+            "8.19",
+            "9.0",
+            "9.1",
+            "9.2",
+            "9.3",
+            "9.4",
+            "9.5",
+            "serverless",
+        ] {
+            let texts = draws(3_000, Some(stack), 3, |e| e.source_command());
+            for name in ["ts", "promql"] {
+                let has = texts.iter().any(|t| t.starts_with(&format!("{name} ")));
+                let expected = catalog::esql()
+                    .commands
+                    .iter()
+                    .find(|c| c.function.name == name)
+                    .is_none_or(|c| c.on(StackTarget::parse(stack)));
+                assert_eq!(has, expected, "{name} on {stack}");
+            }
+        }
+    }
+
+    #[test]
+    fn explain_is_written_only_where_a_level_is_left() {
+        let none_left = draws(3_000, None, 0, |e| e.source_command());
+        assert!(
+            !none_left.iter().any(|t| t.starts_with("explain")),
+            "an explain with no level left"
+        );
+        let some_left = draws(3_000, None, 3, |e| e.source_command());
+        assert!(
+            some_left.iter().any(|t| t.starts_with("explain (")),
+            "an explain with levels left"
+        );
+    }
+
+    #[test]
+    fn explain_gives_back_the_level_it_takes() {
+        for bytes in buffers(500, SEED) {
+            let mut u = Unstructured::new(&bytes);
+            let mut esql = Esql {
+                d: Draw::new(&mut u),
+                depth: Depth::new(3),
+                flaws: Flaws::none(),
+                stack: None,
+                style: Style::Lower,
+                cat: catalog::esql(),
+            };
+            let _ = esql.source_command();
+            assert_eq!(esql.depth.left(), 3);
+        }
+    }
+
+    #[test]
+    fn promql_takes_a_step_a_string_and_a_word() {
+        let texts = draws(6_000, None, 3, |e| e.source_command());
+        let promql: Vec<&String> = texts.iter().filter(|t| t.starts_with("promql ")).collect();
+        assert!(
+            promql
+                .iter()
+                .any(|t| t.contains(" step=") || t.starts_with("promql step=")),
+            "a step"
+        );
+        assert!(promql.iter().any(|t| t.contains('"')), "a string");
+        assert!(
+            promql.iter().any(|t| {
+                t.split(' ').skip(1).any(|w| {
+                    !w.is_empty()
+                        && w.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+                })
+            }),
+            "a bare word"
+        );
+    }
+}

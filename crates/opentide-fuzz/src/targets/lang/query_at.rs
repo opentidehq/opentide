@@ -244,6 +244,21 @@ fn in_block(
 mod tests {
     use super::*;
 
+    /// The target reads a request from its bytes and checks it: it is not a
+    /// no-op (a KQL query is parsed by it).
+    #[test]
+    fn the_target_checks_the_request_its_bytes_name() {
+        let mut bytes = vec![0u8; 5];
+        bytes.extend_from_slice(b"T | take 1");
+        let before = opentide_kql::inspect::parse_count();
+        let mut u = Unstructured::new(&bytes);
+        run(&mut u).expect("run");
+        assert!(
+            opentide_kql::inspect::parse_count() > before,
+            "the target parsed no query"
+        );
+    }
+
     /// #3017: `+\n` on Elastic is no syntax error (Lucene reads `+` and the line
     /// break after it as a term), and the same text in a `|-` block is `+`,
     /// which is one. The comparison is not made for a text that ends in white

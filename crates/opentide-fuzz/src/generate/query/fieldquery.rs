@@ -231,3 +231,27 @@ impl<'u, 'a> Cx<'u, 'a> {
         out
     }
 }
+
+#[cfg(test)]
+mod ip_tests {
+    use super::*;
+    use arbitrary::Unstructured;
+
+    #[test]
+    fn ip_is_four_octets_and_they_vary() {
+        let mut seen = std::collections::HashSet::new();
+        for seed in 0..50u32 {
+            let bytes: Vec<u8> = (0..64u32)
+                .flat_map(|i| seed.wrapping_mul(40_503).wrapping_add(i * 31).to_le_bytes())
+                .collect();
+            let mut u = Unstructured::new(&bytes);
+            let mut cx = Cx::new(Draw::new(&mut u), 3);
+            let ip = cx.ip();
+            let parts: Vec<&str> = ip.split('.').collect();
+            assert_eq!(parts.len(), 4, "{ip}");
+            assert!(parts.iter().all(|p| p.parse::<u8>().is_ok()), "{ip}");
+            seen.insert(ip);
+        }
+        assert!(seen.len() > 10);
+    }
+}
