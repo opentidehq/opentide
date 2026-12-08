@@ -462,6 +462,8 @@ proof fn lemma_walked_shift(
 /// of the walk (`log`, a ghost record of each `Folders::list`), which has
 /// no duplicates: each folder is listed at most once.
 #[expect(clippy::too_many_lines, reason = "the proof's steps are most of its lines")]
+// The routing proofs in this module (#2937) give the solver more to read:
+// at the default rlimit this walk's proof runs out (seen on #3119).
 #[verifier::rlimit(20)]
 pub fn walk_folders_logged<F: Folders>(
     folders: &F,
