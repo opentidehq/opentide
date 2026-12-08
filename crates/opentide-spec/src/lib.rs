@@ -518,6 +518,60 @@ pub proof fn lemma_chars_within_unique(t: Seq<char>, o: nat, k: int)
     }
 }
 
+/// `a` is at or before `b`: an earlier line, or the same line and a column
+/// no later.
+pub open spec fn pos_le(a: (nat, nat), b: (nat, nat)) -> bool {
+    a.0 < b.0 || (a.0 == b.0 && a.1 <= b.1)
+}
+
+/// A longer prefix ends no earlier: [`pos_after`] never moves back.
+pub proof fn lemma_pos_after_monotone(t: Seq<char>, i: int, j: int)
+    requires
+        0 <= i <= j <= t.len(),
+    ensures
+        pos_le(pos_after(t, i), pos_after(t, j)),
+    decreases j - i,
+{
+    if i < j {
+        lemma_pos_after_monotone(t, i, j - 1);
+        assert(t.take(j).drop_last() =~= t.take(j - 1));
+    }
+}
+
+/// A larger byte offset covers no fewer chars.
+pub proof fn lemma_chars_within_monotone(t: Seq<char>, a: nat, b: nat)
+    requires
+        a <= b,
+    ensures
+        chars_within(t, a) <= chars_within(t, b),
+    decreases t.len(),
+{
+    if t.len() > 0 && utf8_len(t) > a {
+        let d = t.drop_last();
+        lemma_chars_within_monotone(d, a, b);
+        lemma_chars_within(d, b);
+    }
+}
+
+/// The position of a byte offset (`offset_to_position`'s: [`pos_after`] the
+/// chars it covers) never moves back as the offset grows. So tokens sorted by
+/// their byte start are sorted by their position, which the semantic-token
+/// encoding needs (#2949).
+pub proof fn lemma_position_monotone(t: Seq<char>, a: nat, b: nat)
+    requires
+        a <= b,
+    ensures
+        pos_le(
+            pos_after(t, chars_within(t, a) as int),
+            pos_after(t, chars_within(t, b) as int),
+        ),
+{
+    lemma_chars_within_monotone(t, a, b);
+    lemma_chars_within(t, a);
+    lemma_chars_within(t, b);
+    lemma_pos_after_monotone(t, chars_within(t, a) as int, chars_within(t, b) as int);
+}
+
 /// On a text without `\n` after `a`, the line stays and the column grows by
 /// the UTF-16 length of what follows.
 pub proof fn lemma_pos_of_line(t: Seq<char>, a: int, b: int)
