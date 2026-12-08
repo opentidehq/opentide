@@ -785,6 +785,45 @@ fn code_actions_follow_the_context() {
     assert!(found.iter().all(|a| a["kind"] == "quickfix"), "{found:#?}");
 }
 
+/// #2925: the embedded `not` quick fix writes `not`'s `n` as `\u006E`, on
+/// `not` alone, so the value reads as the same text. It wrote the whole value
+/// quoted over `not` (`message: can"cannot run" run`).
+#[test]
+fn the_embedded_not_quick_fix_replaces_the_value() {
+    let (mut lsp, _) = start(json!({ "capabilities": {} }));
+    let uri = "file:///tmp/embedded-not.kuery";
+    let text = r"message: a\:b cannot run and x:1";
+    open(&mut lsp, uri, "plaintext", text);
+    let diagnostics = published_for(&mut lsp, uri);
+    let finding = diagnostics
+        .iter()
+        .find(|d| d["code"] == "kuery_parse_error")
+        .unwrap_or_else(|| panic!("{diagnostics:#?}"))
+        .clone();
+    let found = lsp.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": { "uri": uri },
+            "range": finding["range"],
+            "context": { "diagnostics": [finding] },
+        }),
+    )["result"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let edit = &found[0]["edit"]["changes"][uri][0];
+    let at =
+        |key: &str| usize::try_from(edit["range"][key]["character"].as_u64().unwrap()).unwrap();
+    let fixed = format!(
+        "{}{}{}",
+        &text[..at("start")],
+        edit["newText"].as_str().unwrap(),
+        &text[at("end")..]
+    );
+    assert_eq!(fixed, r"message: a\:b can\u006Eot run and x:1", "{edit}");
+}
+
 /// A Microsoft Defender rule whose block names a column its query does not
 /// return, and whose query ends without a `project` (#1885).
 const DEFENDER_RULE: &str = "name: Defender rule

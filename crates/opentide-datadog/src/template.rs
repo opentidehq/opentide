@@ -21,6 +21,9 @@
 
 use crate::catalog::template_variables;
 #[cfg(verus_keep_ghost)]
+use opentide_parse::lemma_quoted;
+use opentide_parse::{ByteSet, Escape, QuoteRule, quoted_body};
+#[cfg(verus_keep_ghost)]
 use opentide_spec::{
     lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within,
     lemma_sorted_disjoint_from_neighbours, sorted_disjoint,
@@ -526,13 +529,17 @@ fn word_end(text: &str, from: usize, to: usize, reads: &mut Ghost<int>) -> (r: u
 }
 
 /// The end of the string quoted with `quote` (`"` or `'`) at `at`, inside `at..to`, quotes
-/// included; an unclosed one runs to `to`. A backslash escapes the next character.
+/// included; an unclosed one runs to `to`. A backslash escapes the next character. The scan is
+/// the toolkit's (`opentide_parse::quoted_body`, #2919) over the slice up to `to`, with no memo:
+/// an unclosed string takes the rest of the tag, so it is read once. A backslash's byte at a
+/// time reads what its character at a time did: a longer character's other bytes are never a
+/// quote or `\`.
 fn string_end(bytes: &[u8], at: usize, to: usize, quote: u8, reads: &mut Ghost<int>) -> (r: usize)
     requires
         valid_utf8(bytes@),
         at < to <= bytes@.len(),
         bytes@[at as int] < 0x80u8,
-        quote < 0x80u8,
+        quote == 0x22u8 || quote == 0x27u8,
         is_char_boundary(bytes@, at as int),
         is_char_boundary(bytes@, to as int),
     ensures
@@ -540,40 +547,27 @@ fn string_end(bytes: &[u8], at: usize, to: usize, quote: u8, reads: &mut Ghost<i
         is_char_boundary(bytes@, r as int),
         final(reads)@ <= old(reads)@ + 2 * (r - at),
 {
+    let body = vstd::slice::slice_subrange(bytes, 0, to);
+    let rule = QuoteRule {
+        delim: quote,
+        escape: Escape::Backslash,
+        stops: ByteSet::none(),
+        unescaped: ByteSet::none(),
+    };
     proof {
-        lemma_ascii_char(bytes@, at as int);
+        assert(!rule.stops@.contains(rule.delim));
+        lemma_quoted(body@, rule, at as int + 1);
     }
-    let mut j = at + 1;
-    while j < to
-        invariant
-            valid_utf8(bytes@),
-            quote < 0x80u8,
-            at < j <= to <= bytes@.len(),
-            is_char_boundary(bytes@, j as int),
-            is_char_boundary(bytes@, to as int),
-            reads@ <= old(reads)@ + 2 * (j - at),
-        decreases to - j,
-    {
-        let b = bytes[j];
-        *reads = Ghost(reads@ + 1);
-        if b == b'\\' {
+    match quoted_body(body, at + 1, rule, reads) {
+        Ok(end) => {
             proof {
-                lemma_ascii_char(bytes@, j as int);
+                assert(bytes@[end - 1] == body@[end - 1]);
+                lemma_ascii_char(bytes@, end as int - 1);
             }
-            j += 1;
-            if j < to {
-                j = char_end(bytes, j, Ghost(to as int), reads);
-            }
-        } else if b == quote {
-            proof {
-                lemma_ascii_char(bytes@, j as int);
-            }
-            return j + 1;
-        } else {
-            j = char_end(bytes, j, Ghost(to as int), reads);
-        }
+            end
+        },
+        Err(_) => to,
     }
-    to
 }
 
 /// Whether a `"` follows `from` in `from..to`, past white space. Reads the white space and one

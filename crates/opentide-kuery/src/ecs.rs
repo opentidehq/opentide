@@ -20,7 +20,7 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 /// A literal as Kibana reads it: its text, and whether it holds an
 /// unescaped `*` (a wildcard; quoted strings never do).
-fn literal(element: &SyntaxElement, source: &str) -> (String, bool) {
+pub(crate) fn literal(element: &SyntaxElement, source: &str) -> (String, bool) {
     let raw = text(element.text_range(), source);
     if element.kind() == K::QuotedString {
         let inner = raw.get(1..raw.len().saturating_sub(1)).unwrap_or("");

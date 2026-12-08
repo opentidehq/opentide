@@ -453,15 +453,29 @@ pub fn own_peak_rss() -> Option<u64> {
     Some(kb * 1024)
 }
 
-/// Refuses a measured peak RSS that does not exceed xtask's own: it could be
-/// the floor [`own_peak_rss`] describes, and the command's own peak unknown.
+/// How far a measured peak RSS must exceed xtask's own to count as the
+/// command's: 2 MiB, the budgets' RSS noise floor (`tests/bench/budgets.toml`).
+///
+/// The two are readings of one counter taken a moment apart: a command that
+/// touches little reports the floor it inherited at exec, read again. Since
+/// Linux 6.2 the kernel keeps a process's RSS in per-CPU counters and reads
+/// them approximately (up to `nr_cpus × max(32, 2 × nr_cpus)` pages per
+/// counter, 512 KiB on CI's 4 vCPUs), so the second reading can land a few
+/// hundred KiB either side of the first: a strict comparison let xtask's own
+/// floor pass for the command's peak about once in a few hundred runs.
+pub const OWN_RSS_MARGIN: u64 = 2 << 20;
+
+/// Refuses a measured peak RSS that does not exceed xtask's own by more than
+/// [`OWN_RSS_MARGIN`]: it could be the floor [`own_peak_rss`] describes, and
+/// the command's own peak unknown.
 pub fn distinct_from_own(measured: u64, own: Option<u64>) -> Result<()> {
     match own {
-        Some(own) if measured <= own => bail!(
-            "the measured peak RSS ({} KiB) does not exceed xtask's own ({} KiB), so it may \
-             be xtask's, not the command's",
+        Some(own) if measured <= own.saturating_add(OWN_RSS_MARGIN) => bail!(
+            "the measured peak RSS ({} KiB) does not exceed xtask's own ({} KiB) by more than \
+             {} KiB, so it may be xtask's, not the command's",
             measured / 1024,
-            own / 1024
+            own / 1024,
+            OWN_RSS_MARGIN / 1024
         ),
         _ => Ok(()),
     }
@@ -657,8 +671,13 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("does not exceed xtask's own"), "{error}");
-        assert!(distinct_from_own(10, Some(5)).is_ok());
-        assert!(distinct_from_own(5, Some(5)).is_err());
+        let own = 40 << 20;
+        assert!(distinct_from_own(own + OWN_RSS_MARGIN + 1, Some(own)).is_ok());
+        // Within the counters' error of the floor is the floor read again.
+        assert!(distinct_from_own(own + OWN_RSS_MARGIN, Some(own)).is_err());
+        assert!(distinct_from_own(own + 1, Some(own)).is_err());
+        assert!(distinct_from_own(own, Some(own)).is_err());
+        assert!(distinct_from_own(u64::MAX, Some(u64::MAX)).is_err());
         assert!(distinct_from_own(5, None).is_ok());
     }
 

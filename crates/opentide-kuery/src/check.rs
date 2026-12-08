@@ -247,14 +247,29 @@ fn embedded_not(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Optio
         .find_iter(window)
         .find(|m| m.start() == 0 || window.as_bytes()[m.start() - 1] != b'\\')?;
     let at = start + m.start();
+    // `not` is ASCII (the regex's three letters), so `at..at + 3` is on char
+    // boundaries.
+    let word = source.get(at..at + 3)?;
     Some(
         Diagnostic::error(
             codes::KUERY_PARSE_ERROR,
-            "Kibana ends an unquoted value at `not ` and rejects the query; quote the value",
+            "Kibana ends an unquoted value at `not ` and rejects the query; write its `n` as `\\u006E`, which reads as the same value",
             range(lines, ByteSpan::new(at, at + 3)),
         )
-        .with_suggestion(format!("\"{}\"", text(node.text_range(), source))),
+        .with_suggestion(escaped_not(word)),
     )
+}
+
+/// `not` (any case) with its first letter as a Unicode escape: `\u006Eot`,
+/// `\u004EOT`. Kibana decodes the escape before it looks for a keyword
+/// (`UnquotedCharacter`'s `EscapedUnicodeSequence` comes before `!Keyword`),
+/// so the value is the same text, unquoted: still a `match`, a wildcard
+/// still a wildcard. Quoting it would make the search a `match_phrase` and
+/// a `*` literal (#2925).
+fn escaped_not(word: &str) -> String {
+    let mut chars = word.chars();
+    let first = chars.next().map_or(0x6E, u32::from);
+    format!("\\u{first:04X}{}", chars.as_str())
 }
 
 /// A kind of Lucene syntax KQL reads as text: what `looks_like_lucene` counts.
@@ -601,23 +616,10 @@ fn missing_after(before: &str) -> String {
     }
 }
 
-/// Byte offset of an opening `"` with no closing quote.
+/// Byte offset of the first opening `"` the lexer leaves unclosed: read from
+/// its lexemes (`lexer::unclosed_quote`), so it cannot disagree with them.
 fn unclosed_quote(source: &str) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let mut open: Option<usize> = None;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            // In a quoted string a backslash escapes any character but a
-            // line break, as the lexer reads it: `"x\<LF>` never closes.
-            b'\\' if open.is_some() && bytes.get(i + 1) == Some(&b'\n') => return open,
-            b'\\' => i += 1,
-            b'"' => open = if open.is_some() { None } else { Some(i) },
-            _ => {}
-        }
-        i += 1;
-    }
-    open
+    crate::lexer::unclosed_quote(source)
 }
 
 /// `/…/` with a regex metacharacter. A plain path such as

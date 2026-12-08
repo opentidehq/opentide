@@ -164,6 +164,10 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
   `src/generated/ast.rs` from `cargo xtask codegen`, as [`parser`](../parser/SKILL.md) lays them
   out: no second parser and no highlight-only tree. A plain `parses(text)` that builds the tree
   and nothing else (the bench's parse mode).
+- [ ] A quoted string is scanned by the toolkit's kernel, `opentide_parse::quote_end` under the
+  language's `QuoteRule` and a `Skip` memo in the lexer's `extras` (#2910; Kibana KQL's
+  `scan::quote_scan` is the shortest user): never a scanner of its own, and no second scan of
+  the text (a diagnostic reads the lexemes, as Kibana KQL's `first_unclosed` does).
 - [ ] The hidden hooks the corpus gate reads: `debug_kinds`, `debug_node_kinds` and
   `debug_error_kinds` (`opentide-kuery` has the shortest set).
 

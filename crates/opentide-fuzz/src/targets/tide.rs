@@ -236,20 +236,26 @@ fn configuration_file(pick: u8) -> &'static str {
 /// samples, and the object models of UC-1.3: both rule revisions with their
 /// platform blocks (UC-1.4), the threat vector and the detection objective), and check what comes out. An error's span lies in the document; a value that
 /// converts is written back ([`opentide_schema::node::to_yaml`]) and reads
-/// back equal.
-pub fn from_node(data: &[u8]) {
+/// back equal. Returns how many of the six models the document converted into (`0` for bytes
+/// that are no document).
+pub fn from_node(data: &[u8]) -> usize {
     use opentide_schema::node;
     use opentide_schema::objects::{ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
     use opentide_schema::sample::{SampleV1_0, SampleV1_1};
     let Ok(document) = node::load_bytes(data) else {
-        return;
+        return 0;
     };
-    convert::<SampleV1_0>(&document);
-    convert::<SampleV1_1>(&document);
-    convert::<RuleV1_0>(&document);
-    convert::<RuleV1_1>(&document);
-    convert::<ThreatVectorV1_0>(&document);
-    convert::<ObjectiveV1_0>(&document);
+    [
+        convert::<SampleV1_0>(&document),
+        convert::<SampleV1_1>(&document),
+        convert::<RuleV1_0>(&document),
+        convert::<RuleV1_1>(&document),
+        convert::<ThreatVectorV1_0>(&document),
+        convert::<ObjectiveV1_0>(&document),
+    ]
+    .into_iter()
+    .filter(|converted| *converted)
+    .count()
 }
 
 /// Converts `document` into a `T` and checks the answer; whether it converted.
@@ -959,5 +965,94 @@ mod tests {
         // of an `é`, so each moves back to the start of it.
         assert_eq!(probe_offsets("aéééa"), [0, 1, 3, 8]);
         assert_eq!(probe_offsets("日日日"), [0, 3, 3, 9]);
+    }
+
+    #[test]
+    fn a_document_is_converted_into_the_models_it_fits() {
+        // Seed 11's rule converts into both rule revisions and nothing else.
+        let rule = valid_rule(ObjectKind::RuleV1_1, 11);
+        assert_eq!(from_node(rule.as_bytes()), 2);
+        assert_eq!(from_node(b"\xff\xfe"), 0);
+        assert_eq!(from_node(b"- a\n- b\n"), 0);
+    }
+
+    /// The Splunk rule with a `lookback`.
+    const LOOKBACK: &[u8] =
+        b"configurations:\n  splunk:\n    scheduling:\n      timerange:\n        lookback: 5m\n";
+
+    /// The checks of `LOOKBACK` against a dry run whose Splunk payload holds `time`: whether
+    /// they hold, with `exact` and with the validation clean.
+    fn lookback_holds(time: &str, exact: bool) -> bool {
+        let run = semantic_run(LOOKBACK).expect("runs");
+        let mut validation = run.validation.clone();
+        validation.report.issues.clear();
+        let mut outcome = run.dry_run.clone();
+        let payload = opentide_core::json::Json::parse(&format!(
+            r#"{{"payloads":{{"splunk":{{"dispatch.earliest_time":"{time}"}}}}}}"#
+        ))
+        .expect("JSON");
+        let opentide_core::json::Json::Object(payload) = payload else {
+            panic!("an object");
+        };
+        outcome.payload = payload;
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            semantic_values(LOOKBACK, &validation, &outcome, exact);
+        }))
+        .is_ok()
+    }
+
+    #[test]
+    fn a_splunk_lookback_must_become_the_minutes_it_names() {
+        assert!(lookback_holds("-5m@m", true));
+        // Wrong minutes and a doubled minus are refused when the settings are the template's...
+        assert!(!lookback_holds("-6m@m", true));
+        assert!(!lookback_holds("--5m@m", true));
+        assert!(!lookback_holds("-9223372036854775808m@m", true));
+        // ...and with settings of their own only the sign and the width are held.
+        assert!(lookback_holds("-6m@m", false));
+        assert!(!lookback_holds("--5m@m", false));
+        assert!(!lookback_holds("-9223372036854775808m@m", false));
+        // A time that is not a lookback's (`-24h@h` is Splunk's own syntax) is left alone.
+        assert!(lookback_holds("-24h@h", false));
+    }
+
+    #[test]
+    fn a_lookback_is_digits_and_one_unit_of_minutes_hours_or_days() {
+        assert_eq!(lookback_minutes("5m"), Some(5));
+        assert_eq!(lookback_minutes("2h"), Some(120));
+        assert_eq!(lookback_minutes("3d"), Some(4320));
+        assert_eq!(lookback_minutes("0m"), Some(0));
+        assert_eq!(lookback_minutes("  7m \n"), Some(7));
+        // Up to 30 digits, in `u128`: a 30-digit number of days still fits.
+        let thirty = "9".repeat(30);
+        assert_eq!(
+            lookback_minutes(&format!("{thirty}d")),
+            Some(999_999_999_999_999_999_999_999_999_999 * 1440)
+        );
+        assert_eq!(lookback_minutes(&format!("{}m", "1".repeat(31))), None);
+        // No digits, no unit, another unit, a sign, a space or a letter among the digits.
+        for bad in [
+            "", "m", "5", "5x", "5s", "-5m", "+5m", "5 m", "1a2m", "1.5h", "٣m",
+        ] {
+            assert_eq!(lookback_minutes(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_earliest_times_are_found_at_any_depth_in_objects_and_lists() {
+        use opentide_core::json::Json;
+        let json = Json::parse(
+            r#"{"dispatch.earliest_time":"-1m@m","a":{"b":[{"dispatch.earliest_time":"-2m@m"},
+            [{"c":{"dispatch.earliest_time":"-3m@m"}}],"-9m@m",7],
+            "dispatch.earliest_time":{"dispatch.earliest_time":"-4m@m"}}}"#,
+        )
+        .expect("JSON");
+        let mut found = Vec::new();
+        earliest_times(&json, &mut found);
+        found.sort();
+        assert_eq!(found, ["-1m@m", "-2m@m", "-3m@m", "-4m@m"]);
+        let mut none = Vec::new();
+        earliest_times(&Json::parse("5").expect("JSON"), &mut none);
+        assert!(none.is_empty());
     }
 }
