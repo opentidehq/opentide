@@ -3838,6 +3838,10 @@ mod tests {
                 "{name:?}"
             );
         }
+        assert_eq!(
+            LetNameError("a b".to_owned()).to_string(),
+            "\"a b\" is not a KQL identifier for a `let`"
+        );
         // Another tenant's exclusion is not written, so its name is not read.
         let other = Exclusion {
             tenant: Some("other".to_owned()),
