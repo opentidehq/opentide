@@ -1201,6 +1201,20 @@ mod tests {
         );
     }
 
+    /// A call's arguments are booleans, a map only after them: a call with no
+    /// argument (one of no arity, or `MissingArgument`'s) never takes a map
+    /// alone, so no call opens on `({`.
+    #[test]
+    fn a_call_without_arguments_takes_no_map() {
+        let cat = catalog::esql();
+        let mut empty = 0;
+        for text in draws(3_000, None, 3, |e| e.call(&cat.scalars)) {
+            assert!(!text.contains("({"), "{text}");
+            empty += usize::from(text.ends_with("()"));
+        }
+        assert!(empty > 0, "no call without arguments was drawn");
+    }
+
     #[test]
     fn an_index_pattern_is_never_empty() {
         for text in draws(500, None, 3, |e| e.index_pattern()) {

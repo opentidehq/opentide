@@ -35,14 +35,15 @@ pub fn index(draw: &mut Draw<'_, '_>, weights: &[u32]) -> usize {
         return 0;
     }
     let mut at = draw.below(total);
-    for (slot, weight) in weights.iter().enumerate() {
-        let weight = *weight as usize;
-        if at < weight {
-            return slot;
-        }
-        at -= weight;
-    }
-    weights.len() - 1
+    // `at` is below the sum of the weights, so a slot always takes it: the
+    // fallback is never reached.
+    weights
+        .iter()
+        .position(|weight| {
+            let weight = *weight as usize;
+            at.checked_sub(weight).map(|rest| at = rest).is_none()
+        })
+        .unwrap_or_default()
 }
 
 /// One choice between alternatives, from the bytes of `draw`.
@@ -266,7 +267,7 @@ pub mod census {
 
     /// `source` with each comment, string and character literal blanked to
     /// spaces, line breaks kept. Raw strings are read as plain ones.
-    fn code(source: &str) -> String {
+    pub fn code(source: &str) -> String {
         #[derive(Clone, Copy, PartialEq)]
         enum In {
             Code,
@@ -579,7 +580,8 @@ mod tests {
                 continue;
             }
             with += 1;
-            if !source.contains("census::assert_every_alternative(") {
+            // Called from code, not named in a comment or a string.
+            if !census::code(&source).contains("census::assert_every_alternative(") {
                 without.push(path.display().to_string());
             }
         }
