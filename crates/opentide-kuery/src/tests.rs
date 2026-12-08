@@ -205,6 +205,28 @@ fn lucene_constructs_are_flagged() {
     }
 }
 
+/// #2927: a quoted value reads as Kibana's `QuotedCharacter` reads it: a
+/// backslash before a character it does not escape is kept (`"a\:b"` is
+/// `a\:b`), where unquoted it is dropped (`a\:b` is `a:b`). The ECS value
+/// checks read this value.
+#[test]
+fn a_quoted_value_keeps_a_backslash_kibana_keeps() {
+    use crate::syntax::SyntaxKind as K;
+    let quoted = |src: &str| {
+        let parsed = crate::parser::parse_memo(src);
+        let (root, _) = &*parsed;
+        let token = root
+            .descendants_with_tokens()
+            .find(|e| e.kind() == K::QuotedString)
+            .unwrap();
+        crate::ecs::literal(&token, src).0
+    };
+    assert_eq!(quoted(r#"message:"a\:b""#), r"a\:b");
+    assert_eq!(quoted(r#"message:"a\\:b""#), r"a\:b");
+    assert_eq!(quoted(r#"message:"a\"b\tc""#), "a\"b\tc");
+    assert_eq!(quoted(r#"message:"\u0041\*""#), r"A\*");
+}
+
 /// #3179: Kibana reads `\n` as a newline whatever the case of what
 /// follows, so `\nOT`, `\nOt` and `\noT` are a newline too; `\NOT` is the
 /// escaped keyword, and `\\nOT` an escaped backslash then text. Each warning's

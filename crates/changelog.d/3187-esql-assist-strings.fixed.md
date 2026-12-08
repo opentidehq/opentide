@@ -1,0 +1,2 @@
+#### `opentide-esql`
+- **`assist`'s `last_pipe` and `innermost_call` walk the lexer's tokens** ([#3187](https://github.com/opentidehq/opentide/issues/3187)). Their byte scans were unproved second quote scanners. They now read `lexer::lex`'s tokens (`code_tokens`: white space and comments left out, stopping at a `"` the lexer leaves unclosed on the cursor's line), so their strings end where the parser's do, on the shared quote kernel.

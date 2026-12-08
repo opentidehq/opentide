@@ -534,30 +534,24 @@ fn outcome_of(
     tenant: &str,
 ) -> Result<DeployOutcome, DeployError> {
     let recorded = match &outcome.state {
-        deploy::StateChange::Record(id) => Some(id.clone()),
-        deploy::StateChange::Keep | deploy::StateChange::Forget => None,
+        deploy::IdChange::Record(id) => Some(id.clone()),
+        deploy::IdChange::Keep | deploy::IdChange::Forget => None,
     };
-    let mut done = DeployOutcome::new(
-        match &outcome.state {
-            deploy::StateChange::Record(id) => Some(id.clone()),
-            deploy::StateChange::Keep => Some(request.rule_id.clone()),
-            deploy::StateChange::Forget => None,
-        },
-        request.operation,
-    )
-    .with_warnings(
-        outcome
-            .warnings
-            .into_iter()
-            .map(|warning| DeployWarning::new(warning.code, warning.detail))
-            .collect(),
-    )
-    .with_events(
-        recorded
-            .iter()
-            .map(|id| DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str()))
-            .collect(),
-    );
+    let mut done =
+        DeployOutcome::with_id_change(outcome.state.clone(), &request.rule_id, request.operation)
+            .with_warnings(
+                outcome
+                    .warnings
+                    .into_iter()
+                    .map(|warning| DeployWarning::new(warning.code, warning.detail))
+                    .collect(),
+            )
+            .with_events(
+                recorded
+                    .iter()
+                    .map(|id| DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str()))
+                    .collect(),
+            );
     let mut failures = outcome.failures.into_iter().map(|failure| {
         DeployFailure::new(failure.code, failure.message)
             .with_field("platform", PLATFORM)

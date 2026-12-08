@@ -19,7 +19,7 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::datadog::{
-    self, Action, Datadog, RuleDeploy, RuleOutcome, Session, StateChange, check_rule, deploy_rule,
+    self, Action, Datadog, IdChange, RuleDeploy, RuleOutcome, Session, check_rule, deploy_rule,
 };
 use opentide_connectors::pace::Clock;
 use opentide_connectors::transport::Method;
@@ -267,7 +267,7 @@ async fn a_create_is_validated_then_sent_with_the_rfc_body_and_records_the_id() 
         .await
         .unwrap();
     assert_eq!(outcome.failure, None);
-    assert_eq!(outcome.state, StateChange::Record(ID.to_owned()));
+    assert_eq!(outcome.state, IdChange::Record(ID.to_owned()));
     assert_eq!(outcome.done, Some(("datadog_rule_created", ID.to_owned())));
     assert_eq!(outcome.calls, ["POST validation", "POST"]);
     // The body is sent as compiled: the RFC's key order.
@@ -285,7 +285,7 @@ async fn an_unchanged_rule_sends_no_put() {
     stand.no_writes().await;
     let outcome = deploy_rule(&stand.session(), &update()).await.unwrap();
     assert_eq!(outcome.failure, None);
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(outcome.done, Some(("rule_unchanged", ID.to_owned())));
     assert_eq!(outcome.calls, ["GET"]);
     assert!(
@@ -324,7 +324,7 @@ async fn a_changed_rule_is_validated_and_put_with_the_version_read() {
     assert_eq!(outcome.done, Some(("datadog_rule_updated", ID.to_owned())));
     assert_eq!(outcome.changed, ["cases", "tags"]);
     assert_eq!(outcome.calls, ["GET", "POST validation", "PUT"]);
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[tokio::test]
@@ -357,7 +357,7 @@ async fn a_disable_puts_is_enabled_false_and_keeps_the_binding() {
     let outcome = deploy_rule(&stand.session(), &disable).await.unwrap();
     assert_eq!(outcome.done, Some(("datadog_rule_disabled", ID.to_owned())));
     assert_eq!(outcome.changed, ["isEnabled"]);
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[tokio::test]
@@ -468,7 +468,7 @@ async fn a_stale_version_is_a_concurrent_modification_not_a_refused_key() {
         failure_code(&outcome),
         Some("datadog_concurrent_modification")
     );
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[tokio::test]
@@ -500,7 +500,7 @@ async fn an_invalid_body_fails_with_datadog_s_errors_before_any_write() {
             r#"["Invalid query: unbalanced parenthesis","keepAlive is too long"]"#.to_owned()
         )]
     );
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[tokio::test]
@@ -521,7 +521,7 @@ async fn a_default_rule_is_never_changed_nor_deleted() {
             Some("datadog_rule_default"),
             "{action:?}"
         );
-        assert_eq!(outcome.state, StateChange::Keep);
+        assert_eq!(outcome.state, IdChange::Keep);
     }
 }
 
@@ -551,7 +551,7 @@ async fn a_rule_gone_is_created_again_and_its_new_id_recorded() {
             .await;
         let outcome = deploy_rule(&stand.session(), &update()).await.unwrap();
         assert_eq!(warnings(&outcome), ["datadog_rule_recreated"], "{gone:?}");
-        assert_eq!(outcome.state, StateChange::Record("new-id0-abc".to_owned()));
+        assert_eq!(outcome.state, IdChange::Record("new-id0-abc".to_owned()));
     }
 }
 
@@ -599,7 +599,7 @@ async fn disabling_or_deleting_a_rule_gone_forgets_it() {
         .await
         .unwrap();
         assert_eq!(warnings(&outcome), ["datadog_rule_missing"]);
-        assert_eq!(outcome.state, StateChange::Forget);
+        assert_eq!(outcome.state, IdChange::Forget);
         assert_eq!(outcome.failure, None);
     }
 }
@@ -618,7 +618,7 @@ async fn a_deletion_reads_the_rule_then_deletes_it() {
         .await
         .unwrap();
     assert_eq!(outcome.done, Some(("datadog_rule_deleted", ID.to_owned())));
-    assert_eq!(outcome.state, StateChange::Forget);
+    assert_eq!(outcome.state, IdChange::Forget);
     assert_eq!(outcome.calls, ["GET", "DELETE"]);
 }
 
@@ -636,7 +636,7 @@ async fn a_create_that_gets_a_5xx_is_unconfirmed_and_not_sent_again() {
         .await
         .unwrap();
     assert_eq!(failure_code(&outcome), Some("datadog_create_unconfirmed"));
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
     assert!(stand.slept().is_empty());
 }
 
@@ -666,7 +666,7 @@ async fn a_429_waits_out_the_reset_and_sends_the_same_request_again() {
         .await
         .unwrap();
     assert_eq!(outcome.failure, None);
-    assert_eq!(outcome.state, StateChange::Record(ID.to_owned()));
+    assert_eq!(outcome.state, IdChange::Record(ID.to_owned()));
     assert_eq!(
         stand.slept(),
         [
