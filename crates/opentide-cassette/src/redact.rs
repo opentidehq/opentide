@@ -502,11 +502,12 @@ mod tests {
             "\"s3cret\"".to_owned() + &"}".repeat(10_000)
         );
         let masked = Redaction::default().body(body.as_bytes());
-        assert_eq!(
-            masked,
-            body.replace("s3cret", REDACTED).as_bytes(),
-            "only the value is masked"
+        let expected = format!(
+            "{}\"{REDACTED}\"{}",
+            "{\"token\":".repeat(10_000),
+            "}".repeat(10_000)
         );
+        assert_eq!(masked, expected.as_bytes(), "only the value is masked");
         let body = format!("{}1{}", "[".repeat(10_000), "]".repeat(10_000));
         assert_eq!(Redaction::default().body(body.as_bytes()), body.as_bytes());
     }
