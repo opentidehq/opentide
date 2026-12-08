@@ -743,6 +743,33 @@ pub proof fn lemma_ascii_char(bytes: Seq<u8>, at: int)
     lemma_char_end(bytes, at);
 }
 
+/// The run of backslashes just before byte `i` of `b`: none before the start
+/// or past the end.
+pub open spec fn backslashes_before(b: Seq<u8>, i: int) -> nat
+    decreases i,
+{
+    if i <= 0 || i > b.len() {
+        0
+    } else if b[i - 1] == 0x5c {
+        backslashes_before(b, i - 1) + 1
+    } else {
+        0
+    }
+}
+
+/// Byte `i` of `b` starts a backslash escape: a `\` that no escape before it
+/// takes, the escapes read as pairs from the start (an even run of
+/// backslashes ends just before it). Kibana KQL, CrowdStrike CQL and Lucene
+/// read their escapes so.
+pub open spec fn starts_escape(b: Seq<u8>, i: int) -> bool {
+    0 <= i < b.len() && b[i] == 0x5cu8 && backslashes_before(b, i) % 2 == 0
+}
+
+/// An ASCII letter or digit (`u8::is_ascii_alphanumeric`).
+pub open spec fn ascii_alnum(c: u8) -> bool {
+    (0x30u8 <= c <= 0x39u8) || (0x41u8 <= c <= 0x5au8) || (0x61u8 <= c <= 0x7au8)
+}
+
 /// Whether a white-space character starts at `i` of `b`: Unicode's
 /// `White_Space` (`char::is_whitespace`), as UTF-8 bytes. U+0009 to U+000D,
 /// U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F,
