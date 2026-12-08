@@ -1074,6 +1074,14 @@ mod tests {
             assert!(text.starts_with('"') && text != "\"10.0.0.0/8\"", "{text}");
         }
         let predicates = written(|g| g.predicate(Some("e")));
+        // The field comes first, and no other argument is a field.
+        for text in &predicates {
+            let (_, arguments) = text.split_once('(').unwrap_or_else(|| panic!("{text}"));
+            assert!(arguments.starts_with("$e."), "{text}");
+            for later in arguments.split(", ").skip(1) {
+                assert!(later.starts_with(['"', '/', '`']), "{text}");
+            }
+        }
         let regexes: Vec<&String> = predicates
             .iter()
             .filter(|t| t.starts_with("re.regex("))
