@@ -125,10 +125,10 @@ verus! {
 
 // The memo of the string scan and the scan it saves are proved with Verus
 // (#2639, `.agents/skills/verus/SKILL.md`), over the source's bytes:
-// `string_at` is the reference scan `string_ref` for every memo `memo_ok`
-// holds of, and leaves one; every end it returns is after an ASCII quote,
-// inside the source and on a char boundary. The driver holds one memo per
-// quote kind, starts it at `Skip::new()` and writes it through `string_at`
+// `string_at` is the reference scan `string_ref` for every memo the kernel's
+// `Skip::wf` holds of, and leaves one; every end it returns is after an ASCII
+// quote, inside the source and on a char boundary. The driver holds one memo
+// per quote kind, starts it at `Skip::new()` and writes it through `string_at`
 // alone, so it lexes as it would without the memo.
 
 /// An end the scans return, as an `int`.
@@ -225,7 +225,7 @@ pub open spec fn rule_of(q: u8) -> QuoteRule {
 
 /// SPL's rules are ones the kernel scans by: no byte stops a string, and a
 /// backslash cannot take a line feed.
-proof fn lemma_rule(q: u8)
+pub(crate) proof fn lemma_rule(q: u8)
     requires
         q == 0x22u8 || q == 0x27u8,
     ensures
@@ -4929,6 +4929,36 @@ proof fn lemma_part_stop(b: Seq<u8>, j: int)
             }
         } else {
             lemma_part_stop(b, j + 1);
+        }
+    }
+}
+
+/// `part_stop` is the toolkit's quote kernel under [`DOUBLE`] (#2916): the
+/// closing quote where the kernel closes the part (the byte before its end),
+/// where it leaves the part unclosed otherwise. So `compound_scan`'s and
+/// `term_text_end`'s quoted parts are read as the lexer's strings are.
+proof fn lemma_part_kernel(b: Seq<u8>, j: int)
+    requires
+        0 <= j <= b.len(),
+    ensures
+        part_stop(b, j) == match kernel_quoted_ref(b, DOUBLE, j) {
+            Ok(e) => e - 1,
+            Err(f) => f,
+        },
+    decreases b.len() - j,
+{
+    lemma_rule(0x22u8);
+    if j < b.len() {
+        assert(!DOUBLE.stops@.contains(b[j]));
+        if b[j] == 0x5Cu8 {
+            if j + 1 < b.len() {
+                assert(DOUBLE.unescaped@.contains(b[j + 1]) == (b[j + 1] == 0x0Au8));
+                if b[j + 1] != 0x0Au8 {
+                    lemma_part_kernel(b, j + 2);
+                }
+            }
+        } else if b[j] != 0x22u8 {
+            lemma_part_kernel(b, j + 1);
         }
     }
 }
