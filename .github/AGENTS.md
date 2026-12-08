@@ -40,7 +40,7 @@ so a failure on a base branch names the pull request that brought it.
 | **PR gate** | `pull_request` into `development`, `train/*`, or the branch below a stacked pull request; `merge_group` (the merge queue, once enabled: below) | Linux only; only the jobs the change needs (below). Target: 5 min warm, 8 cold |
 | **Full** | `push` to `main`, `development`, `train/*`; Run workflow `scope: full` | The gate's jobs with every path filter on, Linux only. Target: 10 min |
 | **Release** | A pull request into `development` from `release/*`, or labelled `release`; Run workflow `scope: release` | Everything, plus every package on every target, an install smoke test of each on its OS, the publish dry run and the docs. The only pull requests that run macOS and Windows |
-| **Nightly** | `schedule` (on `development`'s copy); Run workflow `scope: nightly` | Everything, plus the nightly set (below). Never gates; a failure opens or updates one issue labelled `nightly-failure` |
+| **Nightly** | `schedule` (on `development`'s copy); Run workflow `scope: nightly` | Everything, plus the nightly set (below). Never gates; a failure opens or updates one issue labelled `nightly-failure`, and a pass on `development` closes it |
 
 **What a pull request's change affects.** The files it changes (`git diff base...head`) map to
 areas, first match wins; a file in a workspace crate marks that crate, and the **affected crates**
@@ -179,7 +179,9 @@ compiles) and `engine-release-consumers` (the engine assets in vscode-extension)
 every artifact is smoke-tested nightly (`release`'s `smoke` runs the npm local-registry test on
 the real tarballs). `nightly-report` waits for all of them and opens or comments on the one open
 issue labelled `nightly-failure` with the run's failing jobs, nested ones included (`Nightly /
-...`). nightly.yml, coverage.yml, bench.yml, oracle.yml and engine-fuzz.yml
+...`). A nightly on `development` with no failed, timed-out or cancelled job closes that issue,
+with a comment linking the run, when its title is still "Nightly CI failure" (an issue a person
+retitled to track something else stays open); a Run workflow on another branch never closes it. nightly.yml, coverage.yml, bench.yml, oracle.yml and engine-fuzz.yml
 have `workflow_call` and `workflow_dispatch` only: ci.yml runs them (ci.yml → nightly.yml →
 coverage.yml is three levels, within GitHub's limit; the `nightly` job's permissions, `contents`
 and `actions: read`, and `issues: write` for `mutants-report`, cap every job below it). The schedule runs `development`'s copy of the

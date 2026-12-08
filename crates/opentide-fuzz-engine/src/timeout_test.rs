@@ -8,10 +8,15 @@
 //! harness (`harness = false`, so `main` is the process's main thread), runs the engine's loop
 //! in a child of itself, and looks at what the child saved. It answers nextest's `--list`.
 
-#![cfg(target_os = "linux")]
-#![expect(clippy::expect_used, reason = "a test: a panic is a failed test")]
+// Linux only (ADR 0020): elsewhere the test is a `main` that lists and runs nothing, as a
+// harness-less target needs one on every platform (a crate-level `cfg` leaves none, E0601).
+#![cfg_attr(
+    target_os = "linux",
+    expect(clippy::expect_used, reason = "a test: a panic is a failed test")
+)]
 
 // The engine is a binary: its modules are compiled in here, as `main.rs` declares them.
+#[cfg(target_os = "linux")]
 #[expect(
     dead_code,
     unused_imports,
@@ -20,6 +25,7 @@
 #[path = "hooks.rs"]
 mod hooks;
 
+#[cfg(target_os = "linux")]
 #[expect(
     dead_code,
     unused_imports,
@@ -28,23 +34,30 @@ mod hooks;
 #[path = "guard.rs"]
 mod guard;
 
+#[cfg(target_os = "linux")]
 #[expect(dead_code, reason = "the test runs the loop only")]
 #[path = "engine.rs"]
 mod engine;
 
+#[cfg(target_os = "linux")]
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
 use arbitrary::Unstructured;
 
+#[cfg(target_os = "linux")]
 const CHILD: &str = "OPENTIDE_ENGINE_TIMEOUT_CHILD";
 
 /// Sleeps three times the timeout.
+#[cfg(target_os = "linux")]
 fn sleeper(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     std::thread::sleep(guard::EXEC_TIMEOUT * 3);
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 fn child(out: PathBuf) -> ! {
     let mut options = engine::Options::new(sleeper, Duration::from_secs(60), out);
     options.seed = Some(1);
@@ -54,8 +67,10 @@ fn child(out: PathBuf) -> ! {
 }
 
 /// What LibAFL's in-process handler exits with after it saved the input.
+#[cfg(target_os = "linux")]
 const SAVED_AND_ENDED: i32 = 55;
 
+#[cfg(target_os = "linux")]
 fn parent() {
     let out = tempfile::tempdir().expect("a temporary directory");
     let status = std::process::Command::new(std::env::current_exe().expect("this binary"))
@@ -111,6 +126,7 @@ fn parent() {
     );
 }
 
+#[cfg(target_os = "linux")]
 fn main() {
     if let Some(out) = std::env::var_os(CHILD) {
         child(PathBuf::from(out));
@@ -124,3 +140,7 @@ fn main() {
     }
     parent();
 }
+
+/// Off Linux: nothing to list or run.
+#[cfg(not(target_os = "linux"))]
+fn main() {}
