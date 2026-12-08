@@ -172,10 +172,9 @@ pub fn compile(
     use crate::compiler::{Compiler, Crowdstrike};
     let status = rule
         .block(PLATFORM)
-        .and_then(|block| block.get("status"))
-        .and_then(Json::as_str)
+        .and_then(deploy::status)
         .unwrap_or_default();
-    let Some(action) = deploy::action(cx, DISPLAY, status, known)? else {
+    let Some(action) = deploy::action(cx, DISPLAY, &status, known)? else {
         return Ok(Vec::new());
     };
     // The client, which names the cloud, is built before the body. A dry

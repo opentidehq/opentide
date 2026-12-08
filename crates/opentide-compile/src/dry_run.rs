@@ -1015,10 +1015,8 @@ fn planned_changes(
                 .as_ref()
                 .and_then(|data| data.get("configurations"))
                 .and_then(|configurations| configurations.get(platform))
-                .and_then(|block| block.get("status"))
-                .and_then(Json::as_str)
-                .unwrap_or_default()
-                .to_owned();
+                .and_then(crate::deploy::status)
+                .unwrap_or_default();
             let known = || match &tenant {
                 Some(tenant) => plan::state_id(fs, &workspace_root, &uuid, platform, tenant),
                 None => None,

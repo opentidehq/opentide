@@ -163,11 +163,8 @@ pub fn apply(modifiers: &[Json], platform: &PlatformKey, block: &Json, tenant: &
     let Json::Object(original) = block else {
         return block.clone();
     };
-    let status = match original.get("status") {
-        Some(Json::Str(text)) => text.clone(),
-        Some(other) if !other.is_null() => other.to_compact(),
-        _ => String::new(),
-    };
+    // The status as the routing reads it (#3149).
+    let status = deploy::status(block).unwrap_or_default();
     let flags = deploy::strings(original.get("flags"));
     // A plugin's platform (not built in): no model, so no root is skipped.
     let roots = platform.builtin().map_or_else(Vec::new, typed_roots);
