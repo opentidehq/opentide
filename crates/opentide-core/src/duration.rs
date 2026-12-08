@@ -444,6 +444,11 @@ const HOUR: u64 = 3600;
 const DAY: u64 = 86_400;
 const WEEK: u64 = 7 * DAY;
 
+/// The shorthand's units, in order, as numbers (`SHORTHAND_UNITS`).
+pub open spec fn shorthand_units() -> Seq<(char, u64)> {
+    seq![('d', 86_400u64), ('h', 3600u64), ('m', 60u64), ('s', 1u64)]
+}
+
 /// The shorthand's units, in order.
 const SHORTHAND_UNITS: [(char, u64); 4] = [('d', DAY), ('h', HOUR), ('m', MINUTE), ('s', 1)];
 
@@ -460,9 +465,113 @@ struct Parts {
     any: bool,
 }
 
+/// Whether `c` is the unit `unit` (in any ASCII case when `any_case`).
+pub open spec fn unit_is(c: char, unit: char, any_case: bool) -> bool {
+    if any_case {
+        c.to_ascii_uppercase() == unit
+    } else {
+        c == unit
+    }
+}
+
+/// What a run of `<digits><unit>` parts has added up to so far, as the
+/// numbers they write: the specification of [`Reader`].
+pub ghost struct Run {
+    /// The seconds of the parts completed (`<digits><unit>`), exact.
+    pub total: nat,
+    /// The number the digits of the part being read write.
+    pub amount: nat,
+    /// Whether the part being read has digits yet.
+    pub digits: bool,
+    /// The first unit the next part may use.
+    pub next: nat,
+    /// Whether any part is complete.
+    pub any: bool,
+}
+
+/// No part read.
+pub open spec fn run_init() -> Run {
+    Run { total: 0, amount: 0, digits: false, next: 0, any: false }
+}
+
+/// The first position at or after `from` of the unit `c` names in `units`.
+pub open spec fn unit_index(units: Seq<(char, u64)>, c: char, any_case: bool, from: nat) -> Option<
+    nat,
+>
+    decreases units.len() - from,
+{
+    if from >= units.len() {
+        None
+    } else if unit_is(c, units[from as int].0, any_case) {
+        Some(from)
+    } else {
+        unit_index(units, c, any_case, from + 1)
+    }
+}
+
+/// `run` after the character `c`: a digit adds to the part being read; a
+/// unit (not before one already used, and not with no digits before it)
+/// completes it, adding its amount times the unit's seconds; anything else
+/// is not a run.
+pub open spec fn run_step(run: Run, c: char, units: Seq<(char, u64)>, any_case: bool) -> Option<Run> {
+    if '0' <= c && c <= '9' {
+        Some(Run {
+            amount: run.amount * 10 + (c as nat - '0' as nat) as nat,
+            digits: true,
+            ..run
+        })
+    } else if !run.digits {
+        None
+    } else {
+        match unit_index(units, c, any_case, run.next) {
+            None => None,
+            Some(at) => Some(Run {
+                total: (run.total + run.amount * units[at as int].1) as nat,
+                amount: 0,
+                digits: false,
+                next: at + 1,
+                any: true,
+            }),
+        }
+    }
+}
+
+/// `run` after every character of `text`, `None` once one cannot come next.
+pub open spec fn run_from(run: Run, text: Seq<char>, units: Seq<(char, u64)>, any_case: bool) -> Option<
+    Run,
+>
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        Some(run)
+    } else {
+        match run_step(run, text[0], units, any_case) {
+            Some(next) => run_from(next, text.drop_first(), units, any_case),
+            None => None,
+        }
+    }
+}
+
+/// `total` as a `u64`, `None` past it: what the reader holds for a sum.
+pub open spec fn fits(total: nat) -> Option<u64> {
+    if total <= u64::MAX {
+        Some(total as u64)
+    } else {
+        None
+    }
+}
+
+/// Every unit is worth at least a second.
+pub open spec fn units_positive(units: Seq<(char, u64)>) -> bool {
+    forall|i: int| 0 <= i < units.len() ==> #[trigger] units[i].1 >= 1
+}
+
 /// Whether `c` is the unit `unit` (an upper-case one, in any case: `c` in
 /// ASCII upper case).
-fn is_unit(c: char, unit: char, any_case: bool) -> bool {
+fn is_unit(c: char, unit: char, any_case: bool) -> (r: bool)
+    ensures
+        r == unit_is(c, unit, any_case),
+{
     if any_case {
         c.to_ascii_uppercase() == unit
     } else {
@@ -480,31 +589,67 @@ struct Reader {
     amount: Option<u64>,
     /// Whether the part being read has digits yet.
     digits: bool,
+    /// What the parts read so far are, as numbers (the specification).
+    #[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: only the proof reads it"))]
+    run: Ghost<Run>,
 }
 
 impl Reader {
+    /// The reader holds what `run` says, a number past a `u64` as `None`.
+    spec fn holds(&self) -> bool {
+        let run = self.run@;
+        &&& self.next == run.next
+        &&& self.digits == run.digits
+        &&& self.read.any == run.any
+        &&& (match self.amount {
+            Some(amount) => amount == run.amount,
+            None => run.amount > u64::MAX,
+        })
+        &&& (match self.read.seconds {
+            Some(seconds) => seconds == run.total,
+            None => run.total > u64::MAX,
+        })
+    }
+
     /// No part read.
     fn new() -> (r: Self)
         ensures
             r.next == 0,
             !r.digits,
+            r.holds(),
+            r.run@ == run_init(),
     {
         Self {
             read: Parts { seconds: Some(0), any: false },
             next: 0,
             amount: Some(0),
             digits: false,
+            run: Ghost(run_init()),
         }
     }
 
     /// Reads `c` against `units`; `false` when it cannot come next: a unit
     /// with no digits before it, or one not later in `units` than the last.
+    ///
+    /// Proved, for a reader that holds a run and units worth a second or
+    /// more: it reads `c` exactly as `run_step` does, and holds the run that
+    /// gives.
     fn step(&mut self, c: char, units: &[(char, u64)], any_case: bool) -> (ok: bool)
         requires
             old(self).next <= units.len(),
         ensures
             final(self).next <= units.len(),
+            old(self).holds() && units_positive(units@) ==> {
+                &&& ok == (run_step(old(self).run@, c, units@, any_case) is Some)
+                &&& ok ==> final(self).holds() && Some(final(self).run@) == run_step(
+                    old(self).run@,
+                    c,
+                    units@,
+                    any_case,
+                )
+            },
     {
+        let ghost run = self.run@;
         #[expect(clippy::manual_range_contains, reason = "Verus has no specification of `RangeInclusive::contains`")]
         if '0' <= c && c <= '9' {
             let digit = u64::from(c as u32 - '0' as u32);
@@ -516,6 +661,14 @@ impl Reader {
                 None => None,
             };
             self.digits = true;
+            proof {
+                assert(digit == c as u32 - '0' as u32);
+                self.run = Ghost(Run {
+                    amount: run.amount * 10 + (c as nat - '0' as nat) as nat,
+                    digits: true,
+                    ..run
+                });
+            }
             return true;
         }
         if !self.digits {
@@ -525,15 +678,32 @@ impl Reader {
         while at < units.len()
             invariant
                 self.next <= at <= units.len(),
+                unit_index(units@, c, any_case, self.next as nat) == unit_index(
+                    units@,
+                    c,
+                    any_case,
+                    at as nat,
+                ),
+        ensures
+            at < units.len() ==> unit_is(c, units@[at as int].0, any_case),
             decreases units.len() - at,
         {
+            proof {
+                reveal_with_fuel(unit_index, 2);
+            }
             if is_unit(c, units[at].0, any_case) {
                 break;
             }
             at += 1;
         }
+        proof {
+            reveal_with_fuel(unit_index, 2);
+        }
         if at == units.len() {
             return false;
+        }
+        proof {
+            assert(unit_index(units@, c, any_case, at as nat) == Some(at as nat));
         }
         let size = units[at].1;
         self.next = at + 1;
@@ -547,6 +717,29 @@ impl Reader {
         self.read.any = true;
         self.amount = Some(0);
         self.digits = false;
+        proof {
+            let more = Run {
+                total: (run.total + run.amount * units[at as int].1) as nat,
+                amount: 0,
+                digits: false,
+                next: (at + 1) as nat,
+                any: true,
+            };
+            if units_positive(units@) {
+                assert(units[at as int].1 >= 1);
+                assert(run.amount * size >= run.amount) by (nonlinear_arith)
+                    requires
+                        size >= 1,
+                        run.amount >= 0,
+                ;
+                assert(run.amount * size >= 0) by (nonlinear_arith)
+                    requires
+                        size >= 1,
+                        run.amount >= 0,
+                ;
+            }
+            self.run = Ghost(more);
+        }
         true
     }
 }
@@ -555,30 +748,84 @@ impl Reader {
 /// `units` order, each at most once; `None` when it is not one. The whole
 /// text is read before an overflow counts, so a malformed text is a format
 /// error however long its digits.
+///
+/// Proved, for `units` worth a second or more: a run, exactly when
+/// `run_from` reads `text` and ends between parts; then the seconds its
+/// parts add up to, `amount * unit` each, as exact as a `u64` holds (`None`
+/// past it), and whether any part is written.
 #[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
-fn parts(text: &str, units: &[(char, u64)]) -> Option<Parts> {
+fn parts(text: &str, units: &[(char, u64)]) -> (r: Option<Parts>)
+    requires
+        units_positive(units@),
+    ensures
+        r is Some == (run_from(run_init(), text@, units@, false) matches Some(run) && !run.digits),
+        r matches Some(p) ==> {
+            let run = run_from(run_init(), text@, units@, false)->0;
+            &&& p.any == run.any
+            &&& p.seconds == fits(run.total)
+        },
+{
     let ghost t = text@;
     let mut reader = Reader::new();
     let mut chars = text.chars();
     let ghost mut i: int = 0;
+    proof {
+        assert(t.skip(0) =~= t);
+    }
     loop
         invariant
             0 <= i <= t.len(),
+            t == text@,
             chars.remaining() == t.skip(i),
             reader.next <= units.len(),
+            reader.holds(),
+            units_positive(units@),
+            run_from(reader.run@, t.skip(i), units@, false) == run_from(
+                run_init(),
+                t,
+                units@,
+                false,
+            ),
+        ensures
+            i == t.len(),
         decreases t.len() - i,
     {
         let Some(c) = chars.next() else {
             break;
         };
+        proof {
+            assert(c == t[i]);
+            assert(t.skip(i).len() > 0);
+            assert(t.skip(i)[0] == c);
+            assert(t.skip(i).drop_first() =~= t.skip(i + 1));
+        }
+        let ghost before = reader.run@;
+        proof {
+            assert(run_from(before, t.skip(i), units@, false) == run_from(run_init(), t, units@, false));
+        }
         if !reader.step(c, units, false) {
+            proof {
+                reveal_with_fuel(run_from, 2);
+                assert(run_from(before, t.skip(i), units@, false) is None);
+                assert(run_from(run_init(), t, units@, false) is None);
+            }
             return None;
         }
         proof {
+            reveal_with_fuel(run_from, 2);
             i = i + 1;
         };
     }
+    proof {
+        assert(t.skip(i) =~= Seq::<char>::empty());
+        reveal_with_fuel(run_from, 2);
+        assert(run_from(reader.run@, t.skip(i), units@, false) == Some(reader.run@));
+    }
     if reader.digits {
+        proof {
+            assert(run_from(run_init(), t, units@, false) == Some(reader.run@));
+            assert(reader.run@.digits);
+        }
         return None;
     }
     Some(reader.read)
@@ -589,6 +836,10 @@ fn parts(text: &str, units: &[(char, u64)]) -> Option<Parts> {
 fn bounded(seconds: Option<u64>, max: u64) -> (r: Result<u64, Iso8601Error>)
     ensures
         r matches Ok(value) ==> value <= max,
+        r == (match seconds {
+            Some(seconds) if seconds <= max => Ok(seconds),
+            _ => Err(Iso8601Error::TooLong),
+        }),
 {
     match seconds {
         Some(seconds) if seconds <= max => Ok(seconds),
@@ -601,7 +852,10 @@ impl Iso8601 {
     /// callers trim it where blanks are allowed.
     ///
     /// Proved: never more than `max_seconds`, and never an overflow or a
-    /// panic, whatever the text.
+    /// panic, whatever the text. A text the shorthand reads (`30m`, `1h10m`:
+    /// a run of `<digits><unit>` parts, `run_from`) is the sum of its parts,
+    /// `amount * unit` each, when that is at most `max_seconds`, else
+    /// [`Iso8601Error::TooLong`].
     ///
     /// # Errors
     ///
@@ -610,8 +864,20 @@ impl Iso8601 {
     pub fn seconds(&self, text: &str) -> (r: Result<u64, Iso8601Error>)
         ensures
             r matches Ok(seconds) ==> seconds <= self.max_seconds,
+            self.shorthand ==> (match run_from(run_init(), text@, shorthand_units(), false) {
+                Some(run) => (!run.digits && run.any) ==> r == (if run.total <= self.max_seconds {
+                    Ok(run.total as u64)
+                } else {
+                    Err(Iso8601Error::TooLong)
+                }),
+                None => true,
+            }),
     {
         let shorthand = if self.shorthand {
+            proof {
+                assert(SHORTHAND_UNITS@ =~= shorthand_units());
+                assert(units_positive(SHORTHAND_UNITS@));
+            }
             parts(text, &SHORTHAND_UNITS)
         } else {
             None
@@ -1557,6 +1823,43 @@ mod tests {
         };
         assert_eq!(short.seconds("PT60S"), Ok(60));
         assert_eq!(short.seconds("PT61S"), Err(Iso8601Error::TooLong));
+    }
+
+    /// The shorthand adds `<digits><unit>` parts up to a `u64` exactly
+    /// (`Reader`, proved): the largest sum fits, one second more or a part
+    /// that fits alone but not with another does not.
+    #[test]
+    fn shorthand_adds_up_exactly() {
+        let wide = Iso8601 {
+            weeks: false,
+            any_case: false,
+            shorthand: true,
+            max_seconds: u64::MAX,
+        };
+        assert_eq!(wide.seconds("1d2h3m4s"), Ok(93_784));
+        assert_eq!(wide.seconds("0d0h0m0s"), Ok(0));
+        assert_eq!(wide.seconds("18446744073709551615s"), Ok(u64::MAX));
+        assert_eq!(
+            wide.seconds("18446744073709551616s"),
+            Err(Iso8601Error::TooLong)
+        );
+        assert_eq!(
+            wide.seconds("213503982334601d"),
+            Ok(213_503_982_334_601 * 86_400)
+        );
+        assert_eq!(wide.seconds("213503982334601d25215s"), Ok(u64::MAX));
+        assert_eq!(
+            wide.seconds("213503982334601d25216s"),
+            Err(Iso8601Error::TooLong)
+        );
+        assert_eq!(
+            wide.seconds("18446744073709551615s1s"),
+            Err(Iso8601Error::Format)
+        );
+        assert_eq!(
+            wide.seconds("1d18446744073709551615s"),
+            Err(Iso8601Error::TooLong)
+        );
     }
 
     /// The unit after the digits, and the time part after a `T`, are read
