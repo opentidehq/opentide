@@ -15,9 +15,11 @@
 
 use crate::syntax::SyntaxKind as K;
 use logos::Logos;
-use opentide_parse::{Lexeme, push_lexeme};
+use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, push_lexeme, quoted_body};
 #[cfg(verus_keep_ghost)]
-use opentide_parse::{lemma_tiles_push, lexeme_span, tiled, tiles};
+use opentide_parse::{
+    closed, lemma_quoted, lemma_tiles_push, lexeme_span, quoted_ref, tiled, tiles,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{Work, lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within};
 use vstd::prelude::*;
@@ -544,8 +546,58 @@ fn count_reads(n: usize) {
     let _ = n;
 }
 
-/// The end of a string's body from `from`: `string_body`. It reads each byte
-/// up to where it stops once.
+/// CQL's string for the toolkit's quote scanner (#2917): `"`, a backslash
+/// taking the byte after it whatever it is, and no byte that stops it.
+pub const RULE: QuoteRule = QuoteRule {
+    delim: 0x22,
+    escape: Escape::Backslash,
+    stops: ByteSet(0),
+    unescaped: ByteSet(0),
+};
+
+/// [`RULE`] is one the kernel scans by, and its sets are empty.
+proof fn lemma_rule()
+    ensures
+        RULE.wf(),
+        forall|c: u8| !#[trigger] RULE.stops@.contains(c),
+        forall|c: u8| !#[trigger] RULE.unescaped@.contains(c),
+{
+    assert forall|c: u8| !#[trigger] RULE.stops@.contains(c) by {
+        let i = c as u128;
+        assert((0u128 >> i) & 1u128 != 1u128) by (bit_vector);
+    }
+    assert forall|c: u8| !#[trigger] RULE.unescaped@.contains(c) by {
+        let i = c as u128;
+        assert((0u128 >> i) & 1u128 != 1u128) by (bit_vector);
+    }
+}
+
+/// The kernel's scan under [`RULE`] is `string_body`.
+proof fn lemma_string_body_kernel(b: Seq<u8>, j: int)
+    requires
+        0 <= j,
+    ensures
+        string_body(b, j) == closed(quoted_ref(b, RULE, j)),
+    decreases b.len() - j,
+{
+    lemma_rule();
+    if j < b.len() {
+        assert(!RULE.stops@.contains(b[j]));
+        if b[j] == 0x5Cu8 {
+            if j + 1 < b.len() {
+                assert(!RULE.unescaped@.contains(b[j + 1]));
+                lemma_string_body_kernel(b, j + 2);
+            }
+        } else if b[j] != 0x22u8 {
+            lemma_string_body_kernel(b, j + 1);
+        }
+    }
+}
+
+/// The end of a string's body from `from`: `string_body`, scanned by the
+/// toolkit's quote scanner (`opentide_parse::quoted_body` under [`RULE`]),
+/// which counts in its loop each byte it reads, at most each byte up to where
+/// it stops once. The runtime count (`READS`) adds the same bytes.
 fn string_body_end(b: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: Option<usize>)
     requires
         from <= b@.len(),
@@ -554,30 +606,21 @@ fn string_body_end(b: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: Option<
         r matches Some(e) ==> from < e <= b@.len() && b@[e - 1] == 0x22u8,
         old(reads)@ <= final(reads)@ <= old(reads)@ + ends_or(r, b@.len() as int) - from,
 {
-    let len = b.len();
-    let mut j = from;
-    while j < len
-        invariant
-            len == b@.len(),
-            from <= j <= len,
-            string_body(b@, j as int) == string_body(b@, from as int),
-            old(reads)@ <= reads@ <= old(reads)@ + j - from,
-        decreases len - j,
-    {
-        add_reads(reads, 1);
-        if b[j] == b'"' {
-            return Some(j + 1);
-        }
-        if b[j] == b'\\' {
-            if j + 1 >= len {
-                return None;
-            }
-            j += 2;
-        } else {
-            j += 1;
-        }
+    proof {
+        lemma_rule();
+        lemma_string_body_kernel(b@, from as int);
+        lemma_quoted(b@, RULE, from as int);
     }
-    None
+    match quoted_body(b, from, RULE, reads) {
+        Ok(end) => {
+            count_reads(end - from);
+            Some(end)
+        },
+        Err(_) => {
+            count_reads(b.len() - from);
+            None
+        },
+    }
 }
 
 /// The end of a string at `i`: `"([^"\\]|\\.)*"`; unterminated is no token.
@@ -3688,6 +3731,8 @@ impl Driver {
     // regex, number, tag, pattern, word, the longest of four in an operand),
     // each with the opaque `Driver::fronts` revealed and a memo front that may
     // move, and the solver needs that many case splits in one query.
+    // Its own solver: a proof this long is near its limit in a shared one.
+    #[verifier::spinoff_prover]
     #[verifier::rlimit(30)]
     #[expect(clippy::too_many_lines, reason = "the token's scans, and the proof of their reads")]
     fn atom(&mut self, s: &str, was_field: bool) -> (r: bool)

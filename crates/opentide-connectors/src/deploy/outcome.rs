@@ -27,6 +27,14 @@
 
 use opentide_schema::platforms::PlatformId;
 
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{decimal, digit_value, is_digit};
+#[cfg(verus_keep_ghost)]
+use opentide_workspace::state::shard::trimmed;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+
 use crate::connector::{DeployError, DeployFailure, DeployOutcome, DeployScope, Operation};
 
 /// The id a platform gives a rule, in the type deployment state keeps it in.
@@ -37,6 +45,8 @@ pub enum RemoteId {
     /// A number (a SentinelOne rule id, a Sysdig rule id).
     Int(i64),
 }
+
+verus! {
 
 /// The type of the id a platform's deployment state keeps for a rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +75,296 @@ pub struct Keeps {
     /// leaves the state as it is (CrowdStrike, SentinelOne, platform plugins).
     pub gone_without_id: bool,
 }
+
+/// Whether every byte of `s` is an ASCII digit.
+pub open spec fn all_digits(s: Seq<u8>) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> is_digit(#[trigger] s[i])
+}
+
+/// Whether `s` is a decimal id an `i64` holds: one or more ASCII digits and
+/// nothing else (no sign, no blank), at most `i64::MAX`.
+pub open spec fn decimal_id(s: Seq<u8>) -> bool {
+    s.len() > 0 && all_digits(s) && decimal(s) <= i64::MAX
+}
+
+/// Digits only: a longer prefix reads at least as much.
+proof fn lemma_decimal_grows(s: Seq<u8>, i: int, j: int)
+    requires
+        all_digits(s),
+        0 <= i <= j <= s.len(),
+    ensures
+        0 <= decimal(s.take(i)) <= decimal(s.take(j)),
+    decreases j - i,
+{
+    if i < j {
+        assert(s.take(j).drop_last() =~= s.take(j - 1));
+        lemma_decimal_grows(s, i, j - 1);
+        assert(is_digit(s[j - 1]));
+    }
+}
+
+/// `text` read as a decimal id (`decimal_id`): `None` for a sign (`+42`,
+/// `-5`, which `str::parse::<i64>` takes), a blank, any other byte, an empty
+/// text or a value past `i64::MAX` (#2940, the trap of #2592).
+#[expect(
+    clippy::len_zero,
+    clippy::manual_range_contains,
+    clippy::cast_lossless,
+    reason = "Verus reasons about `len`, comparisons and `as`, not `is_empty`, `RangeInclusive::contains` or `From`"
+)]
+pub fn parse_decimal(text: &[u8]) -> (r: Option<i64>)
+    ensures
+        r is Some <==> decimal_id(text@),
+        r is Some ==> r->Some_0 == decimal(text@),
+{
+    if text.len() == 0 {
+        return None;
+    }
+    let mut acc: i64 = 0;
+    let mut i = 0;
+    while i < text.len()
+        invariant
+            0 <= i <= text@.len(),
+            all_digits(text@.take(i as int)),
+            acc as int == decimal(text@.take(i as int)),
+            0 <= acc,
+        decreases text@.len() - i,
+    {
+        let b = text[i];
+        if b < 48 || b > 57 {
+            proof {
+                assert(!is_digit(text@[i as int]));
+            }
+            return None;
+        }
+        let d = (b - 48) as i64;
+        proof {
+            assert(text@.take(i as int + 1).drop_last() =~= text@.take(i as int));
+            assert(all_digits(text@.take(i as int + 1))) by {
+                assert forall|k: int| 0 <= k < i as int + 1 implies is_digit(
+                    #[trigger] text@.take(i as int + 1)[k],
+                ) by {
+                    if k < i {
+                        assert(text@.take(i as int + 1)[k] == text@.take(i as int)[k]);
+                    }
+                }
+            }
+        }
+        if acc > (i64::MAX - d) / 10 {
+            proof {
+                assert(acc * 10 + d > i64::MAX) by (nonlinear_arith)
+                    requires
+                        acc > (i64::MAX - d) / 10,
+                        0 <= d <= 9,
+                ;
+                if all_digits(text@) {
+                    lemma_decimal_grows(text@, i as int + 1, text@.len() as int);
+                    assert(text@.take(text@.len() as int) =~= text@);
+                }
+            }
+            return None;
+        }
+        proof {
+            assert(acc * 10 + d <= i64::MAX) by (nonlinear_arith)
+                requires
+                    acc <= (i64::MAX - d) / 10,
+                    0 <= d <= 9,
+            ;
+        }
+        acc = acc * 10 + d;
+        i += 1;
+    }
+    proof {
+        assert(text@.take(text@.len() as int) =~= text@);
+    }
+    Some(acc)
+}
+
+/// What a settled deploy does to the id deployment state holds, before the
+/// id's text is attached ([`StateChange`]).
+// Verus generates an undocumented accessor for `RecordInt`'s field; a
+// normal build has none, so this cannot be an `expect`.
+#[allow(missing_docs, reason = "Verus's accessor of `RecordInt`, in verification builds only")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    /// No write.
+    Nothing,
+    /// Forget the id.
+    Forget,
+    /// The id the state holds still names the rule.
+    Keep,
+    /// Record the id as text.
+    RecordText,
+    /// Record the id as this number.
+    RecordInt(i64),
+    /// A create answered without a usable id.
+    NoId,
+    /// The id is not a number, for a platform that keeps numbers.
+    NotANumber,
+}
+
+/// What a deploy reported, as the decision reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Did {
+    /// A create.
+    Create,
+    /// A delete.
+    Delete,
+    /// An update or a disable.
+    Other,
+}
+
+/// Whether `text` is blank: nothing but white space (`str::trim` leaves
+/// nothing).
+pub open spec fn blank(text: Seq<char>) -> bool {
+    trimmed(text).len() == 0
+}
+
+/// Whether a deploy answered an id: some text that is not blank.
+pub open spec fn answered(remote: Option<&str>) -> bool {
+    remote is Some && !blank(remote->Some_0@)
+}
+
+/// Whether the id answered is the one the state holds.
+pub open spec fn same_id(remote: Option<&str>, stored: Option<&str>) -> bool {
+    remote is Some && stored is Some && remote->Some_0@ == stored->Some_0@
+}
+
+/// Whether `text` is blank (`str::trim` leaves nothing). Trusted: `str::trim`
+/// and `str::is_empty`, as the trusted base's row for `trim_text` says.
+#[verifier::external_body]
+fn is_blank(text: &str) -> (r: bool)
+    ensures
+        r == blank(text@),
+{
+    text.trim().is_empty()
+}
+
+/// Whether `a` and `b` are the same text (`str`'s `==`). Trusted, as the
+/// trusted base's row for `same_text` says.
+#[verifier::external_body]
+fn same_text(a: &str, b: &str) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    a == b
+}
+
+/// The decision table (#2940), for a deploy that succeeded or, with
+/// `partial`, one that failed after doing `remote`: `remote` the id it
+/// answered, `stored` the id the state holds, `rule_missing` whether a
+/// partial says the tenant lost the rule.
+///
+/// Proved:
+/// - a platform that keeps no id is never written to;
+/// - an id is recorded only when the deploy answered one (not blank) other
+///   than the stored id; as a number only on a platform that keeps numbers,
+///   and then exactly its decimal value; as text never on a platform that
+///   keeps only numbers;
+/// - an id is forgotten only on a delete, on a non-create answered without
+///   an id where the platform reads that as gone, or on a partial that says
+///   the rule is missing;
+/// - `NoId` only for a create answered without an id; `NotANumber` only on a
+///   platform that keeps numbers, for an id that is not a decimal id;
+/// - and nothing it should write is dropped: a delete always forgets, a
+///   partial that says the rule is missing always forgets, and a new id on
+///   anything but a delete is always recorded (or refused as `NotANumber`).
+pub fn decide(
+    keeps: Keeps,
+    did: Did,
+    remote: Option<&str>,
+    stored: Option<&str>,
+    partial: bool,
+    rule_missing: bool,
+) -> (r: Decision)
+    ensures
+        keeps.id == IdKind::Nothing ==> r == Decision::Nothing,
+        r matches Decision::RecordInt(n) ==> answered(remote) && !same_id(remote, stored) && (
+        keeps.id == IdKind::Number || keeps.id == IdKind::NumberOrText) && decimal_id(
+            remote->Some_0.spec_bytes(),
+        ) && n == decimal(remote->Some_0.spec_bytes()),
+        r == Decision::RecordText ==> answered(remote) && !same_id(remote, stored) && (keeps.id
+            == IdKind::Text || (keeps.id == IdKind::NumberOrText && !decimal_id(
+            remote->Some_0.spec_bytes(),
+        ))),
+        r == Decision::Forget ==> (!partial && did == Did::Delete) || (!partial && !answered(
+            remote,
+        ) && did != Did::Create && keeps.gone_without_id) || (partial && rule_missing),
+        r == Decision::NoId ==> !partial && did == Did::Create && !answered(remote),
+        r == Decision::NotANumber ==> keeps.id == IdKind::Number && answered(remote) && !same_id(
+            remote,
+            stored,
+        ) && !decimal_id(remote->Some_0.spec_bytes()),
+        r == Decision::Keep ==> !partial,
+        keeps.id != IdKind::Nothing && !partial && did == Did::Delete ==> r == Decision::Forget,
+        keeps.id != IdKind::Nothing && partial && rule_missing ==> r == Decision::Forget,
+        keeps.id != IdKind::Nothing && did != Did::Delete && !(partial && rule_missing) && answered(
+            remote,
+        ) && !same_id(remote, stored) ==> (r is RecordInt || r == Decision::RecordText || r
+            == Decision::NotANumber),
+{
+    if let IdKind::Nothing = keeps.id {
+        return Decision::Nothing;
+    }
+    // The id answered, when it is one: not blank. (Not `Option::filter`:
+    // the proof would need the closure's spec.)
+    let blank = match remote {
+        Some(text) => is_blank(text),
+        None => false,
+    };
+    let id = if blank {
+        None
+    } else {
+        remote
+    };
+    let same = match (id, stored) {
+        (Some(a), Some(b)) => same_text(a, b),
+        _ => false,
+    };
+    if partial {
+        if rule_missing {
+            return Decision::Forget;
+        }
+        return match id {
+            Some(text) if !same => recorded(keeps.id, text.as_bytes()),
+            _ => Decision::Nothing,
+        };
+    }
+    match (did, id) {
+        (Did::Delete, _) => Decision::Forget,
+        (Did::Create, None) => Decision::NoId,
+        (Did::Other, None) => {
+            if keeps.gone_without_id {
+                Decision::Forget
+            } else {
+                Decision::Keep
+            }
+        },
+        (_, Some(_)) if same => Decision::Keep,
+        (_, Some(text)) => recorded(keeps.id, text.as_bytes()),
+    }
+}
+
+/// An id other than the stored one, in the type `kind` keeps.
+fn recorded(kind: IdKind, id: &[u8]) -> (r: Decision)
+    requires
+        kind != IdKind::Nothing,
+    ensures
+        r matches Decision::RecordInt(n) ==> (kind == IdKind::Number || kind
+            == IdKind::NumberOrText) && decimal_id(id@) && n == decimal(id@),
+        r == Decision::RecordText ==> kind == IdKind::Text || (kind == IdKind::NumberOrText
+            && !decimal_id(id@)),
+        r == Decision::NotANumber ==> kind == IdKind::Number && !decimal_id(id@),
+        r == Decision::RecordText || r == Decision::NotANumber || r is RecordInt,
+{
+    match (kind, parse_decimal(id)) {
+        (IdKind::Number, None) => Decision::NotANumber,
+        (IdKind::Number | IdKind::NumberOrText, Some(number)) => Decision::RecordInt(number),
+        _ => Decision::RecordText,
+    }
+}
+
+} // verus!
 
 /// What the deployment state of *platform* keeps: the one table, so a sender
 /// cannot record an id for a platform that keeps none, or in another type.
@@ -187,23 +487,34 @@ impl StateChange {
     /// other deploy without one leaves the state as it is.
     #[must_use]
     pub fn of(done: &DeployOutcome, plan: &Plan<'_>) -> Self {
-        if plan.keeps.id == IdKind::Nothing {
-            return Self::None;
-        }
-        if done.operation == Operation::Delete {
-            return Self::Forget;
-        }
-        let Some(id) = done.remote_id.as_deref().filter(|id| !id.trim().is_empty()) else {
-            return match done.operation {
-                Operation::Create => Self::NoId,
-                _ if plan.keeps.gone_without_id => Self::Forget,
-                _ => Self::Keep,
-            };
+        let did = match done.operation {
+            Operation::Create => Did::Create,
+            Operation::Delete => Did::Delete,
+            Operation::Update | Operation::Disable => Did::Other,
         };
-        if Some(id) == plan.stored {
-            return Self::Keep;
+        Self::decided(done, plan, did, false, false)
+    }
+
+    /// The change [`decide`] makes of *done*'s id under *plan*.
+    fn decided(
+        done: &DeployOutcome,
+        plan: &Plan<'_>,
+        did: Did,
+        partial: bool,
+        rule_missing: bool,
+    ) -> Self {
+        let id = done.remote_id.as_deref();
+        let decision = decide(plan.keeps, did, id, plan.stored, partial, rule_missing);
+        let text = || id.unwrap_or_default().to_owned();
+        match decision {
+            Decision::Nothing => Self::None,
+            Decision::Forget => Self::Forget,
+            Decision::Keep => Self::Keep,
+            Decision::RecordText => Self::Record(RemoteId::Text(text())),
+            Decision::RecordInt(number) => Self::Record(RemoteId::Int(number)),
+            Decision::NoId => Self::NoId,
+            Decision::NotANumber => Self::NotANumber(text()),
         }
-        Self::recorded(id, plan)
     }
 
     /// The change a deploy that *failed* leaves, from what it did before
@@ -215,34 +526,11 @@ impl StateChange {
     /// as it is.
     #[must_use]
     pub fn of_partial(partial: &DeployOutcome, plan: &Plan<'_>) -> Self {
-        if plan.keeps.id != IdKind::Nothing
-            && partial
-                .warnings
-                .iter()
-                .any(|warning| warning.code == crate::google_secops::deploy::RULE_MISSING)
-        {
-            return Self::Forget;
-        }
-        match partial
-            .remote_id
-            .as_deref()
-            .filter(|id| !id.trim().is_empty())
-        {
-            Some(id) if plan.keeps.id != IdKind::Nothing && Some(id) != plan.stored => {
-                Self::recorded(id, plan)
-            }
-            _ => Self::None,
-        }
-    }
-
-    fn recorded(id: &str, plan: &Plan<'_>) -> Self {
-        match (plan.keeps.id, id.parse::<i64>()) {
-            (IdKind::Number, Err(_)) => Self::NotANumber(id.to_owned()),
-            (IdKind::Number | IdKind::NumberOrText, Ok(number)) => {
-                Self::Record(RemoteId::Int(number))
-            }
-            _ => Self::Record(RemoteId::Text(id.to_owned())),
-        }
+        let rule_missing = partial
+            .warnings
+            .iter()
+            .any(|warning| warning.code == crate::google_secops::deploy::RULE_MISSING);
+        Self::decided(partial, plan, Did::Other, true, rule_missing)
     }
 }
 
@@ -649,5 +937,295 @@ mod tests {
             .with_more(vec![DeployFailure::new("b", "2")]);
         let codes: Vec<&str> = failures(&error).map(|failure| failure.code).collect();
         assert_eq!(codes, ["a", "b"]);
+    }
+
+    /// #2940: the id is read by the proved decimal parser, which takes
+    /// digits only: `str::parse::<i64>` took a sign (`+42` recorded as `42`,
+    /// the trap of #2592).
+    #[test]
+    fn a_numeric_id_is_digits_only_and_fits_an_i64() {
+        let read = |text: &str| parse_decimal(text.as_bytes());
+        assert_eq!(read("0"), Some(0));
+        assert_eq!(read("007"), Some(7));
+        assert_eq!(read("42"), Some(42));
+        assert_eq!(read("9223372036854775807"), Some(i64::MAX));
+        for refused in [
+            "",
+            "+42",
+            "-5",
+            " 42",
+            "42 ",
+            "4_2",
+            "9223372036854775808",
+            "99999999999999999999",
+            "x",
+            "٣",
+        ] {
+            assert_eq!(read(refused), None, "{refused:?}");
+        }
+        let number = |id: &str, kind: IdKind| {
+            StateChange::of(&done(Some(id), Operation::Create), &plan(None, kept(kind)))
+        };
+        assert_eq!(
+            number("+42", IdKind::Number),
+            StateChange::NotANumber("+42".into())
+        );
+        assert_eq!(
+            number("+42", IdKind::NumberOrText),
+            StateChange::Record(RemoteId::Text("+42".into()))
+        );
+        assert_eq!(
+            number("42", IdKind::NumberOrText),
+            StateChange::Record(RemoteId::Int(42))
+        );
+        assert_eq!(
+            number("42", IdKind::Text),
+            StateChange::Record(RemoteId::Text("42".into()))
+        );
+    }
+
+    /// The decision table row by row, a failed deploy's partial included.
+    #[test]
+    fn decide_writes_only_what_the_table_says() {
+        let text = Keeps {
+            id: IdKind::Text,
+            gone_without_id: true,
+        };
+        let nothing = Keeps {
+            id: IdKind::Nothing,
+            gone_without_id: true,
+        };
+        let id = Some("a1");
+        for did in [Did::Create, Did::Delete, Did::Other] {
+            for partial in [false, true] {
+                assert_eq!(
+                    decide(nothing, did, id, None, partial, true),
+                    Decision::Nothing
+                );
+            }
+        }
+        assert_eq!(
+            decide(text, Did::Delete, id, None, false, false),
+            Decision::Forget
+        );
+        assert_eq!(
+            decide(text, Did::Create, None, None, false, false),
+            Decision::NoId
+        );
+        assert_eq!(
+            decide(text, Did::Other, None, None, false, false),
+            Decision::Forget
+        );
+        let kept = Keeps {
+            gone_without_id: false,
+            ..text
+        };
+        assert_eq!(
+            decide(kept, Did::Other, None, None, false, false),
+            Decision::Keep
+        );
+        assert_eq!(
+            decide(text, Did::Other, id, Some("a1"), false, false),
+            Decision::Keep
+        );
+        assert_eq!(
+            decide(text, Did::Other, id, None, false, false),
+            Decision::RecordText
+        );
+        // A partial: what it says the rule is missing forgets, a new id is
+        // recorded, and nothing else writes.
+        assert_eq!(
+            decide(text, Did::Other, None, None, true, true),
+            Decision::Forget
+        );
+        assert_eq!(
+            decide(text, Did::Other, id, None, true, false),
+            Decision::RecordText
+        );
+        assert_eq!(
+            decide(text, Did::Other, id, Some("a1"), true, false),
+            Decision::Nothing
+        );
+        assert_eq!(
+            decide(text, Did::Other, None, None, true, false),
+            Decision::Nothing
+        );
+        // A blank answer is no id: a create's is `NoId`, a gone rule's a
+        // forget; a new id on an update is recorded, never dropped.
+        assert_eq!(
+            decide(text, Did::Create, Some("  "), None, false, false),
+            Decision::NoId
+        );
+        assert_eq!(
+            decide(text, Did::Other, Some(""), Some("a1"), false, false),
+            Decision::Forget
+        );
+        assert_eq!(
+            decide(text, Did::Other, Some("b2"), Some("a1"), false, false),
+            Decision::RecordText
+        );
+    }
+
+    /// #2938: the six by-id connectors (Datadog, Bitdefender, Exabeam,
+    /// Graylog, Sysdig, Google SecOps) say what a deploy did to the rule's
+    /// id with a local `Keep` / `Record(id)` / `Forget`, written into
+    /// `remote_id` as `Some(request.rule_id)` / `Some(id)` / `None`, and
+    /// `StateChange::of` reads it back under `keeps`. On a create
+    /// `request.rule_id` is `""` (the rule's uuid on Graylog). Each row:
+    /// what the connector meant, the operation, the stored id, and what the
+    /// state does. The rows a run reaches decode as meant; the last three
+    /// are the decoding's losses, which no connector path reaches today (a
+    /// `Forget` is only set for a rule with a stored id, and every create
+    /// either records the tenant's id or fails): kept here so that #2939,
+    /// which drops the string, changes them knowingly.
+    #[test]
+    #[expect(
+        clippy::type_complexity,
+        clippy::too_many_lines,
+        reason = "a table test: its rows, each of six columns"
+    )]
+    fn what_each_connector_meant_is_what_the_state_does() {
+        #[derive(Clone, Copy)]
+        enum Meant {
+            Keep,
+            Record(&'static str),
+            Forget,
+        }
+        let encoded = |meant: Meant, rule_id: &str| match meant {
+            Meant::Keep => Some(rule_id.to_owned()),
+            Meant::Record(id) => Some(id.to_owned()),
+            Meant::Forget => None,
+        };
+        let gone = Keeps {
+            id: IdKind::Text,
+            gone_without_id: true,
+        };
+        let sysdig = keeps(PlatformId::Sysdig);
+        let uuid = "8f3c4a7e-0000-4000-8000-000000000001";
+        let text = |id: &str| StateChange::Record(RemoteId::Text(id.into()));
+        let rows: [(Keeps, Meant, Operation, Option<&str>, &str, StateChange); 13] = [
+            // Reached: a create records the tenant's id.
+            (
+                gone,
+                Meant::Record("r1"),
+                Operation::Create,
+                None,
+                "",
+                text("r1"),
+            ),
+            (
+                sysdig,
+                Meant::Record("17"),
+                Operation::Create,
+                None,
+                "",
+                StateChange::Record(RemoteId::Int(17)),
+            ),
+            // An update keeps the stored id, or records the id of a rule
+            // created again.
+            (
+                gone,
+                Meant::Keep,
+                Operation::Update,
+                Some("r1"),
+                "r1",
+                StateChange::Keep,
+            ),
+            (
+                gone,
+                Meant::Record("r2"),
+                Operation::Update,
+                Some("r1"),
+                "r1",
+                text("r2"),
+            ),
+            (
+                sysdig,
+                Meant::Keep,
+                Operation::Update,
+                Some("17"),
+                "17",
+                StateChange::Keep,
+            ),
+            // A disable keeps, or forgets a rule the tenant lost.
+            (
+                gone,
+                Meant::Keep,
+                Operation::Disable,
+                Some("r1"),
+                "r1",
+                StateChange::Keep,
+            ),
+            (
+                gone,
+                Meant::Forget,
+                Operation::Disable,
+                Some("r1"),
+                "r1",
+                StateChange::Forget,
+            ),
+            (
+                sysdig,
+                Meant::Forget,
+                Operation::Disable,
+                Some("17"),
+                "17",
+                StateChange::Forget,
+            ),
+            // A delete forgets, whatever was said.
+            (
+                gone,
+                Meant::Forget,
+                Operation::Delete,
+                Some("r1"),
+                "r1",
+                StateChange::Forget,
+            ),
+            (
+                gone,
+                Meant::Keep,
+                Operation::Delete,
+                Some("r1"),
+                "r1",
+                StateChange::Forget,
+            ),
+            // Not reached: a `Forget` or `Keep` on a create reads as `NoId`,
+            // and on Graylog a `Keep` on a create records the uuid as the
+            // definition id.
+            (
+                gone,
+                Meant::Forget,
+                Operation::Create,
+                None,
+                "",
+                StateChange::NoId,
+            ),
+            (
+                gone,
+                Meant::Keep,
+                Operation::Create,
+                None,
+                "",
+                StateChange::NoId,
+            ),
+            (
+                keeps(PlatformId::Graylog),
+                Meant::Keep,
+                Operation::Create,
+                None,
+                uuid,
+                text(uuid),
+            ),
+        ];
+        for (at, (keeps, meant, operation, stored, rule_id, expected)) in
+            rows.into_iter().enumerate()
+        {
+            let outcome = DeployOutcome::new(encoded(meant, rule_id), operation);
+            assert_eq!(
+                StateChange::of(&outcome, &plan(stored, keeps)),
+                expected,
+                "row {at}"
+            );
+        }
     }
 }

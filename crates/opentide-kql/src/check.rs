@@ -57,14 +57,18 @@ pub(crate) fn analyze(source: &str, catalog: &Catalog) -> Analysis {
     let mut spans = Vec::new();
     let at = parsed.errors.first().map(|error| error.gap.end());
     let mut error_tokens = ErrorTokens::default();
+    let mut scope_tokens = perf::ScopeTokens::default();
     // Each node's depth, beside it: the tables' scopes are rebuilt from it,
     // and `walk_nodes` proves the depths a `preorder`.
     let walked = walk_nodes(&root, &mut |element: &SyntaxElement, _depth| {
         #[cfg(test)]
         tests::VISITS.set(tests::VISITS.get() + 1);
         highlight_span(element, &mut spans);
-        if let (NodeOrToken::Token(token), Some(at)) = (element, at) {
-            error_tokens.see(token, at);
+        if let NodeOrToken::Token(token) = element {
+            scope_tokens.see(token);
+            if let Some(at) = at {
+                error_tokens.see(token, at);
+            }
         }
     });
     let nodes = walked.nodes();
@@ -97,10 +101,11 @@ pub(crate) fn analyze(source: &str, catalog: &Catalog) -> Analysis {
         let boundary = lines.position(usize::from(quiet_from(&root, error)));
         quiet_after_the_error(&mut diagnostics, boundary, &whole);
     }
-    // The scope checks scan tokens, not the tree: the old engine gave them on
-    // broken input too, and `union *` and `search *`, which both engines
-    // reject, are the shapes they exist for.
-    perf::check_scope(source, &lines, &mut diagnostics);
+    // The scope checks scan tokens, not the tree's shape: the old engine gave
+    // them on broken input too, and `union *` and `search *`, which both
+    // engines reject, are the shapes they exist for. The tokens are the
+    // walk's: the lexer's, read once (#2915).
+    perf::check_scope(&scope_tokens, &lines, &mut diagnostics);
     let spec = HighlightSpec::shared().expect("highlight spec");
     overlay_catalog_captures(source, &mut spans, catalog);
     let tokens = tokens_in(spec, &lines, &spans).unwrap_or_default();
