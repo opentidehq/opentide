@@ -104,20 +104,71 @@ pub(crate) fn tuning_diagnostics(source: &str, block: Node<'_>) -> Vec<Diagnosti
         return Vec::new();
     }
     let path = ["configurations", "sysdig", "append_to_rule"];
+    let field_path: Vec<String> = path.iter().map(|p| p.to_string()).collect();
+    // The finding is on the value, which its fix replaces: on the key, the
+    // fix wrote the rule's name over `append_to_rule` (#3125).
+    let value = value_span(source, &path, name);
+    let range = value.map_or_else(
+        || crate::tide::elastic::path_range(source, &path),
+        |(span, _, _)| opentide_core::span_to_range(source, span),
+    );
     let mut d = Diagnostic::warning(
         codes::FALCO_UNKNOWN_RULE,
         format!(
             "`{name}` is not a rule of the Falco default rules: Falco refuses to append to it, and on Sysdig it must be a rule the tenant has"
         ),
-        crate::tide::elastic::path_range(source, &path),
+        range,
     )
-    .with_field_path(path.iter().map(|p| p.to_string()).collect());
+    .with_field_path(field_path.clone());
     if let Some(near) =
         opentide_falco::near_miss(name, Catalog::cached().rules.keys().map(String::as_str))
+        && let Some((span, style, place)) = value
+        && let Some(written) = crate::tide::yaml_fix(
+            source,
+            (style, Some(place)),
+            span,
+            (&near, &near),
+            span.start == place.start,
+            &mut crate::tide::ReadBack::of(place),
+        )
     {
-        d = d.with_suggestion(near);
+        d = d.with_suggestion(written);
     }
     vec![d]
+}
+
+/// Where the scalar at `path` holds `value` in `source`, all of it: its
+/// span (inside any quotes), its style and where the scalar is. `None`
+/// when the scalar is not that text.
+fn value_span(
+    source: &str,
+    path: &[&str],
+    value: &str,
+) -> Option<(
+    opentide_core::ByteSpan,
+    crate::tide::ScalarStyle,
+    crate::tide::ScalarPlace,
+)> {
+    let key = crate::tide::yaml_scalar::mapping_keys(source)
+        .into_iter()
+        .find(|k| k.path_is(path))?;
+    let at = key.scalar?;
+    let scalar = crate::tide::yaml_scalar::scalar_at(source, at, key.column)?;
+    if scalar.text() != value || value.is_empty() {
+        return None;
+    }
+    let first = *scalar.map().first()?;
+    let after = scalar.host_end(value.len() - 1)?;
+    let style = crate::tide::ScalarStyle::of(source.get(at..)?.chars().next()?);
+    Some((
+        opentide_core::ByteSpan::new(first, after),
+        style,
+        crate::tide::ScalarPlace {
+            start: at,
+            end: scalar.end(),
+            indent: key.column,
+        },
+    ))
 }
 
 fn strs(v: Option<Node<'_>>) -> Option<Strs> {

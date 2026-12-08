@@ -2438,6 +2438,14 @@ fn handle_code_action(
             .collect()
     };
     if wanted(only, &lsp::CodeActionKind::QUICKFIX) {
+        // The styles of the document's scalars and its line table, built
+        // once for every title (#3125, review of #3178).
+        let shown_by = session.docs.get(uri.as_str()).map(|doc| {
+            (
+                opentide_analysis::tide::ShownStyles::new(&doc.text),
+                opentide_core::LineIndex::new(&doc.text),
+            )
+        });
         for finding in &findings {
             let Some(suggestion) = &finding.suggestion else {
                 continue;
@@ -2453,10 +2461,22 @@ fn handle_code_action(
             let end = Position::new(range.end.line, range.end.character);
             let (replaced, new_text) =
                 suggestion_edit(&finding.code, Range::new(start, end), suggestion, text);
+            // The title shows the engine's text; the edit writes it for the
+            // YAML scalar that holds the query, with its escapes (#3125).
+            let shown = match &shown_by {
+                Some((styles, index)) => {
+                    let at = index.offset(opentide_core::Position::new(
+                        range.start.line,
+                        range.start.character,
+                    ));
+                    styles.shown(at, suggestion)
+                }
+                None => suggestion.clone(),
+            };
             let title = if finding.code == codes::MICROSOFT_DEFENDER_UNPROJECTED_OUTPUT {
-                format!("Append {suggestion}")
+                format!("Append {shown}")
             } else {
-                format!("Apply suggestion: {suggestion}")
+                format!("Apply suggestion: {shown}")
             };
             actions.push(lsp::CodeActionOrCommand::CodeAction(lsp::CodeAction {
                 title,

@@ -44,8 +44,8 @@ use opentide_schema::objects::platform::microsoft_defender::{
     DEVICE_GROUPS, ISOLATION_TYPE, action, entity_kind,
 };
 
-use crate::tide::InjectedQuery;
 use crate::tide::yaml_scalar::{mapping_keys, scalar_at};
+use crate::tide::{InjectedQuery, ScalarPlace, ScalarStyle};
 
 /// The block's key.
 pub(crate) const PLATFORM: &str = "microsoft_defender";
@@ -77,6 +77,39 @@ struct Named {
     /// An entity field or an action column, which holds text: a custom
     /// detail or a placeholder shows any type.
     textual: bool,
+    /// The scalar's text, and the name's bytes in it: what a fix's edit
+    /// must read back as (#3125).
+    value: String,
+    local: (usize, usize),
+    /// The style of the scalar that names it.
+    style: ScalarStyle,
+    /// Whether the name starts the scalar.
+    at_start: bool,
+    /// Where its scalar is, which a fix re-reads.
+    place: Option<ScalarPlace>,
+}
+
+impl Named {
+    /// `meant` as the quick fix writes it over the name: for the name's
+    /// scalar, and only when the edited file reads back with `meant` in
+    /// the name's place ([`crate::tide::yaml_fix`]).
+    fn fix(&self, source: &str, meant: &str) -> Option<String> {
+        let (start, end) = self.local;
+        let expected = format!(
+            "{}{meant}{}",
+            self.value.get(..start)?,
+            self.value.get(end..)?
+        );
+        let place = self.place?;
+        crate::tide::yaml_fix(
+            source,
+            (self.style, Some(place)),
+            self.span,
+            (meant, &expected),
+            self.at_start,
+            &mut crate::tide::ReadBack::of(place),
+        )
+    }
 }
 
 /// The findings of the Defender block of `configurations` against its query.
@@ -140,8 +173,11 @@ pub(crate) fn output_findings(
             lines.range(name.span),
         )
         .with_field_path(name.field_path.clone());
-        if let Some(meant) = meant.filter(|_| name.replaceable) {
-            diagnostic = diagnostic.with_suggestion(meant);
+        if let Some(written) = meant
+            .filter(|_| name.replaceable)
+            .and_then(|meant| name.fix(source, meant))
+        {
+            diagnostic = diagnostic.with_suggestion(written);
         }
         out.push(diagnostic);
     }
@@ -165,16 +201,12 @@ pub(crate) fn output_findings(
             .with_field_path(QUERY.iter().map(ToString::to_string).collect()),
         );
     }
-    let quoted = source
-        .get(..query.host_span.start)
-        .is_some_and(|before| before.ends_with('\''));
     let found = Found {
         named: &named,
         missing: &missing,
         family_known,
-        single_quoted: quoted,
     };
-    if let Some(diagnostic) = unprojected(query, &output, &found, at) {
+    if let Some(diagnostic) = unprojected(source, query, &output, &found, at) {
         out.push(diagnostic);
     }
     out
@@ -188,15 +220,38 @@ struct Found<'f> {
     /// Whether the query names a Defender XDR table, so its required
     /// columns are known.
     family_known: bool,
-    /// The query is a single-quoted YAML scalar, where a `'` the suggestion
-    /// writes would need doubling.
-    single_quoted: bool,
+}
+
+/// The `| project` clause as the quick fix appends it after the query's
+/// last operator `last` (opentide-lsp's `suggestion_edit` inserts
+/// ` {written}` at the end of the finding, which is `last` placed in the
+/// file): written for the query's scalar, and kept only when the edited
+/// file reads back as the query with ` {project}` in that place (#3125).
+fn appended(source: &str, query: &InjectedQuery, last: ByteSpan, project: &str) -> Option<String> {
+    let written = crate::tide::host_suggestion(query.style, project, false)?;
+    let at = crate::tide::remap_span(query, last).end;
+    let end = last.end;
+    let expected = format!(
+        "{} {project}{}",
+        query.inner.get(..end)?,
+        query.inner.get(end..)?
+    );
+    let place = query.place?;
+    crate::tide::reads_back(
+        source,
+        (place, ByteSpan::new(at, at)),
+        &format!(" {written}"),
+        &expected,
+        &mut crate::tide::ReadBack::of(place),
+    )
+    .then_some(written)
 }
 
 /// `microsoft_defender_unprojected_output` when the output has columns no
 /// field of the block and no required column uses, with the `| project` of
 /// the ones that are.
 fn unprojected(
+    source: &str,
     query: &InjectedQuery,
     output: &Output,
     found: &Found<'_>,
@@ -260,9 +315,9 @@ fn unprojected(
         .is_some_and(|op| op.trim_start().starts_with("render"));
     if !ends_in_render
         && let Some(project) = project_clause(output, found, &groups)
-        && !(found.single_quoted && project.contains('\''))
+        && let Some(written) = appended(source, query, output.last_operator, &project)
     {
-        diagnostic = diagnostic.with_suggestion(project);
+        diagnostic = diagnostic.with_suggestion(written);
     }
     Some(diagnostic)
 }
@@ -359,6 +414,7 @@ fn named_columns(source: &str, block: Node<'_>) -> Vec<Named> {
             continue;
         }
         let field_path = key.path.clone();
+        let before = out.len();
         match rest {
             ["entities", kind, index, field]
                 if is_index(index)
@@ -383,6 +439,19 @@ fn named_columns(source: &str, block: Node<'_>) -> Vec<Named> {
                 out.extend(placeholders(&scalar, &field_path, field));
             }
             _ => {}
+        }
+        let style = source
+            .get(at..)
+            .and_then(|tail| tail.chars().next())
+            .map_or(ScalarStyle::Plain, ScalarStyle::of);
+        for name in out.get_mut(before..).unwrap_or_default() {
+            name.style = style;
+            name.at_start = name.span.start == at;
+            name.place = Some(ScalarPlace {
+                start: at,
+                end: scalar.end(),
+                indent: key.column,
+            });
         }
     }
     out
@@ -474,6 +543,12 @@ fn named(
         label,
         replaceable,
         textual,
+        value: scalar.text().to_owned(),
+        local: (start, end),
+        // `named_columns` sets where the scalar is.
+        style: ScalarStyle::Plain,
+        at_start: false,
+        place: None,
     })
 }
 
@@ -816,7 +891,7 @@ mod tests {
     }
 
     #[test]
-    fn no_project_is_offered_after_a_render_or_where_quoting_would_need_escapes() {
+    fn no_project_is_offered_after_a_render_and_quotes_are_doubled_in_single_quotes() {
         let yaml = rule(
             "DeviceEvents | where ActionType == 'x' | render table",
             "    entities:\n      hosts:\n        - device_id: DeviceId\n",
@@ -827,7 +902,8 @@ mod tests {
             [codes::MICROSOFT_DEFENDER_UNPROJECTED_OUTPUT]
         );
         assert_eq!(found[0].suggestion, None);
-        // A bracketed name in a single-quoted YAML scalar.
+        // A bracketed name in a single-quoted YAML scalar: its `'` doubled
+        // (#3125), where the fix used to be dropped.
         let yaml = "name: Rule\nconfigurations:\n  microsoft_defender:\n    \
                     query: 'DeviceEvents | where ActionType == \"x\"'\n    entities:\n      \
                     hosts:\n        - name: Analyst Tag\n";
@@ -836,7 +912,14 @@ mod tests {
             codes_of(&found),
             [codes::MICROSOFT_DEFENDER_UNPROJECTED_OUTPUT]
         );
-        assert_eq!(found[0].suggestion, None, "{found:?}");
+        let written = found[0].suggestion.as_deref().unwrap_or_default();
+        assert!(written.ends_with("[''Analyst Tag'']"), "{found:?}");
+        let at = LineIndex::new(yaml).offset(found[0].range.end);
+        let edited = applied(yaml, (at, at), &format!(" {written}"));
+        assert!(
+            loaded_query(&edited).is_some_and(|q| q.ends_with(" ['Analyst Tag']")),
+            "{edited}"
+        );
     }
 
     #[test]
@@ -956,5 +1039,122 @@ mod tests {
             Some("Compté😀")
         );
         assert_eq!(found[0].label, "alert.title's placeholder {{Compté😀}}");
+    }
+
+    /// `yaml` with `text` written over bytes `start..end`, as the editor
+    /// applies a fix.
+    fn applied(yaml: &str, (start, end): (usize, usize), text: &str) -> String {
+        let mut edited = yaml.to_owned();
+        edited.replace_range(start..end, text);
+        edited
+    }
+
+    /// The query of `yaml` as deploy's loader reads it.
+    fn loaded_query(yaml: &str) -> Option<String> {
+        let root = crate::tide::yaml::parse(yaml)?;
+        let query = root
+            .node()
+            .get("configurations")?
+            .get(PLATFORM)?
+            .get("query")?;
+        query.as_str().map(str::to_owned)
+    }
+
+    /// #3125 (review of #3178): the `| project` quick fix is written for the
+    /// query's scalar and kept only when the edited file loads back as the
+    /// query with the clause appended. A `"` in a mapped column's name broke a
+    /// double-quoted query; in a plain one, ` #` cut the query and `: ` made
+    /// the file fail to load.
+    #[test]
+    fn the_project_fix_reads_back_in_each_style() {
+        let project = r#" | project Timestamp, DeviceId, ReportId, ['Analyst "Tag"']"#;
+        for (name, query, entity, fixed) in [
+            (
+                "double-quoted, a quote in the name",
+                "\"DeviceEvents | where ActionType == 'x'\"",
+                "'Analyst \"Tag\"'",
+                Some(format!("DeviceEvents | where ActionType == 'x'{project}")),
+            ),
+            (
+                "plain, a hash in the name",
+                "DeviceEvents | where ActionType == 'x'",
+                "'Analyst #Tag'",
+                None,
+            ),
+            (
+                "plain, a colon in the name",
+                "DeviceEvents | where ActionType == 'x'",
+                "'Analyst: Tag'",
+                None,
+            ),
+            // Review of #3178, nit 2: the query's last byte is a `''`; the
+            // finding ended between its two quotes, so the clause was
+            // inserted mid-escape and the fix dropped.
+            (
+                "single-quoted, ending in an escaped quote",
+                "'DeviceEvents | where ActionType == ''x'''",
+                "Analyst Tag",
+                Some(
+                    "DeviceEvents | where ActionType == 'x' | project Timestamp, DeviceId, ReportId, ['Analyst Tag']"
+                        .to_owned(),
+                ),
+            ),
+        ] {
+            let yaml = format!(
+                "name: Rule\nconfigurations:\n  microsoft_defender:\n    query: {query}\n    entities:\n      hosts:\n        - name: {entity}\n"
+            );
+            let found = findings(&yaml);
+            let d = found
+                .iter()
+                .find(|d| d.code == codes::MICROSOFT_DEFENDER_UNPROJECTED_OUTPUT)
+                .unwrap_or_else(|| panic!("{name}: {found:?}"));
+            let Some(fixed) = fixed else {
+                assert_eq!(d.suggestion, None, "{name}");
+                continue;
+            };
+            let written = d.suggestion.as_deref().unwrap_or_else(|| panic!("{name}"));
+            // As the editor applies it (opentide-lsp's `suggestion_edit`).
+            let at = LineIndex::new(&yaml).offset(d.range.end);
+            let edited = applied(&yaml, (at, at), &format!(" {written}"));
+            assert_eq!(loaded_query(&edited), Some(fixed), "{name}: {edited}");
+        }
+    }
+
+    /// #3125: a near-miss column fix over an entity mapping is written for
+    /// that value's scalar and read back with deploy's loader.
+    #[test]
+    fn a_column_fix_reads_back_in_its_scalar() {
+        let query = "DeviceEvents | project DeviceId, ReportId, Timestamp, DeviceName";
+        for (entity, kept) in [
+            ("DeviceNme", true),
+            ("\"DeviceNme\"", true),
+            ("'DeviceNme'", true),
+        ] {
+            let yaml = format!(
+                "name: Rule\nconfigurations:\n  microsoft_defender:\n    query: {query}\n    entities:\n      hosts:\n        - name: {entity}\n"
+            );
+            let found = findings(&yaml);
+            let d = found
+                .iter()
+                .find(|d| d.code == codes::MICROSOFT_DEFENDER_COLUMN_NOT_IN_OUTPUT)
+                .unwrap_or_else(|| panic!("{entity}: {found:?}"));
+            assert_eq!(d.suggestion.is_some(), kept, "{entity}");
+            let written = d.suggestion.as_deref().unwrap_or_default();
+            let lines = LineIndex::new(&yaml);
+            let (start, end) = (lines.offset(d.range.start), lines.offset(d.range.end));
+            let edited = applied(&yaml, (start, end), written);
+            let root = crate::tide::yaml::parse(&edited).unwrap_or_else(|| panic!("{edited}"));
+            let read = root
+                .node()
+                .get("configurations")
+                .and_then(|c| c.get(PLATFORM))
+                .and_then(|b| b.get("entities"))
+                .and_then(|e| e.get("hosts"))
+                .and_then(|h| h.items())
+                .and_then(|items| items.get(0))
+                .and_then(|i| i.get("name"))
+                .and_then(|n| n.as_str().map(str::to_owned));
+            assert_eq!(read.as_deref(), Some("DeviceName"), "{edited}");
+        }
     }
 }

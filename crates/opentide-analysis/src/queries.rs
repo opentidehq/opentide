@@ -188,6 +188,10 @@ pub struct Finding {
     pub field_path: Vec<String>,
     /// A replacement or the next step.
     pub suggestion: Option<String>,
+    /// The suggestion as the engine wrote it, for a help line: in a quoted
+    /// YAML query, [`Self::suggestion`] is the text written into the
+    /// scalar, with its escapes (`crate::tide::shown_suggestion`, #3125).
+    pub shown_suggestion: Option<String>,
 }
 
 /// One query of one object file and what the engine found in it.
@@ -309,6 +313,7 @@ impl Profiles {
     pub fn check_object(&self, text: &str) -> Vec<CheckedQuery> {
         let text = universal_newlines(text);
         let lines = LineStarts::new(&text);
+        let styles = crate::tide::ShownStyles::new(&text);
         let reports = self
             .datasets
             .scope(|| crate::analyze_queries(&self.host, &text));
@@ -326,7 +331,7 @@ impl Profiles {
                     findings: report
                         .diagnostics
                         .into_iter()
-                        .map(|diagnostic| finding(&text, &lines, diagnostic))
+                        .map(|diagnostic| finding_in(&text, &lines, &styles, diagnostic))
                         .collect(),
                 }
             })
@@ -399,6 +404,7 @@ impl Profiles {
     pub fn check_file(&self, path: &Path, text: &str) -> Vec<Finding> {
         let text = universal_newlines(text);
         let lines = LineStarts::new(&text);
+        let styles = crate::tide::ShownStyles::new(&text);
         let (response, blocks) = self.datasets.scope(|| {
             (
                 crate::analyze(
@@ -416,7 +422,7 @@ impl Profiles {
             .diagnostics
             .into_iter()
             .chain(blocks)
-            .map(|diagnostic| finding(&text, &lines, diagnostic))
+            .map(|diagnostic| finding_in(&text, &lines, &styles, diagnostic))
             .collect()
     }
 
@@ -430,6 +436,7 @@ impl Profiles {
         document: &opentide_core::node::Document,
     ) -> Vec<Finding> {
         let lines = LineStarts::new(text);
+        let styles = crate::tide::ShownStyles::new(text);
         // The workspace's datasets, on the thread of lint's job (#1142).
         let (response, blocks) = self.datasets.scope(|| {
             (
@@ -441,7 +448,7 @@ impl Profiles {
             .diagnostics
             .into_iter()
             .chain(blocks)
-            .map(|diagnostic| finding(text, &lines, diagnostic))
+            .map(|diagnostic| finding_in(text, &lines, &styles, diagnostic))
             .collect()
     }
 }
@@ -488,6 +495,7 @@ pub fn check_query_at(
 ) -> Vec<Finding> {
     let text = universal_newlines(text);
     let lines = LineStarts::new(&text);
+    let styles = crate::tide::ShownStyles::new(&text);
     crate::analyze_query_at(
         &crate::QueryRequest::new(language, text.clone().into_owned())
             .with_platform(platform)
@@ -495,7 +503,7 @@ pub fn check_query_at(
         position,
     )
     .into_iter()
-    .map(|diagnostic| finding(&text, &lines, diagnostic))
+    .map(|diagnostic| finding_in(&text, &lines, &styles, diagnostic))
     .collect()
 }
 
@@ -887,8 +895,30 @@ pub use opentide_core::text::universal_newlines;
 /// An engine finding in the CLI's coordinates: lines and columns from 1,
 /// columns in code points (`opentide tui` places the language server's so).
 pub fn finding(text: &str, lines: &LineStarts, diagnostic: crate::Diagnostic) -> Finding {
+    finding_in(
+        text,
+        lines,
+        &crate::tide::ShownStyles::new(text),
+        diagnostic,
+    )
+}
+
+/// [`finding`], with the styles of `text`'s scalars read once for all its
+/// findings (`ShownStyles`), which their shown suggestions read.
+pub fn finding_in(
+    text: &str,
+    lines: &LineStarts,
+    styles: &crate::tide::ShownStyles,
+    diagnostic: crate::Diagnostic,
+) -> Finding {
     let (line, column, end_line, end_column) = lines.convert(text, diagnostic.range);
     let (end_line, end_column) = span_end(line, column, end_line, end_column, text);
+    let shown_suggestion = diagnostic.suggestion.as_deref().map(|written| {
+        // The start's byte offset through the line table (review of #3178):
+        // `position_to_offset` scanned the file from its start per fix.
+        let at = lines.offset(text, line, column);
+        styles.shown(at, written)
+    });
     Finding {
         message: diagnostic.message,
         code: diagnostic.code,
@@ -899,6 +929,7 @@ pub fn finding(text: &str, lines: &LineStarts, diagnostic: crate::Diagnostic) ->
         end_column,
         field_path: diagnostic.field_path.unwrap_or_default(),
         suggestion: diagnostic.suggestion,
+        shown_suggestion,
     }
 }
 
@@ -974,7 +1005,13 @@ pub fn engine_diagnostic(
     diagnostic.column = Some(finding.column);
     diagnostic.end_line = Some(finding.end_line);
     diagnostic.end_column = Some(finding.end_column);
-    diagnostic.help = Some(engine_help(&finding.code, finding.suggestion.as_deref()));
+    diagnostic.help = Some(engine_help(
+        &finding.code,
+        finding
+            .shown_suggestion
+            .as_deref()
+            .or(finding.suggestion.as_deref()),
+    ));
     diagnostic
 }
 
@@ -1114,6 +1151,29 @@ impl QueryCheck for EngineQueries {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #3125 (review of #3178): each shown fix finds its offset through the
+    /// file's line table; `position_to_offset` scanned the file from its
+    /// start once per fix, so many fixes cost time quadratic in the file.
+    #[test]
+    fn shown_fixes_do_not_scan_the_file_per_fix() {
+        let scans = |n: u32| {
+            let text: String = (0..n).map(|_| "q: \"x\"\n").collect();
+            let lines = LineStarts::new(&text);
+            let styles = crate::tide::ShownStyles::new(&text);
+            let before = opentide_core::scans_from_the_start();
+            for line in 0..n {
+                let at = crate::Position::new(line, 4);
+                let d = crate::Diagnostic::warning("c", "m", crate::Range::new(at, at))
+                    .with_suggestion(r"\\x".to_owned());
+                let found = finding_in(&text, &lines, &styles, d);
+                assert_eq!(found.shown_suggestion.as_deref(), Some(r"\x"));
+            }
+            opentide_core::scans_from_the_start() - before
+        };
+        assert_eq!(scans(1_000), scans(10));
+        assert_eq!(scans(10), 0);
+    }
 
     #[test]
     fn a_google_secops_block_is_one_query_at_the_block() {
@@ -1445,6 +1505,7 @@ mod tests {
             end_column: 4,
             field_path: Vec::new(),
             suggestion: None,
+            shown_suggestion: None,
         }
     }
 
