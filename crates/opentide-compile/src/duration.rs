@@ -67,31 +67,11 @@ pub fn sentinel_seconds(duration: &str) -> Result<u64, DurationError> {
 
 /// A duration as the Sentinel API takes it: whole
 /// units keep their zero-padded time fields (`PT01H00M00S`, `PT30M00S`), whole
-/// days stay bare (`P1D`).
+/// days stay bare (`P1D`). Written by `opentide_core::duration`, proved to read
+/// back through [`opentide_core::duration::SENTINEL`] as the same seconds, up
+/// to its longest (#2947).
 pub fn sentinel_isoformat(seconds: u64) -> String {
-    let days = seconds / DAY;
-    let mut rest = seconds % DAY;
-    let hours = rest / HOUR;
-    rest %= HOUR;
-    let minutes = rest / MINUTE;
-    let seconds = rest % MINUTE;
-    let mut text = String::from("P");
-    if days > 0 {
-        text.push_str(&format!("{days}D"));
-    }
-    if hours > 0 || minutes > 0 || seconds > 0 {
-        text.push('T');
-        let mut bigger = days > 0 || hours > 0;
-        if bigger {
-            text.push_str(&format!("{hours:02}H"));
-        }
-        bigger = bigger || minutes > 0;
-        if bigger {
-            text.push_str(&format!("{minutes:02}M"));
-        }
-        text.push_str(&format!("{seconds:02}S"));
-    }
-    if text == "P" { "PT0S".to_owned() } else { text }
+    opentide_core::duration::sentinel_isoformat(seconds)
 }
 
 /// A Sentinel duration rewritten as the API takes it.
