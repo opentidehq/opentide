@@ -220,7 +220,15 @@ impl Client {
                     Ok(_) => "stdout closed",
                     Err(_) => "no line within the patience",
                 };
-                let status = self.child.try_wait().ok().flatten();
+                // The exit may trail the closed pipe: poll for it, bounded.
+                let started = Instant::now();
+                let status = loop {
+                    let status = self.child.try_wait().ok().flatten();
+                    if status.is_some() || started.elapsed() >= Duration::from_secs(1) {
+                        break status;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                };
                 // The pipe's reader may not have drained yet.
                 std::thread::sleep(Duration::from_millis(100));
                 panic!(
