@@ -24,7 +24,7 @@ use opentide_parse::{
 };
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{
-    lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within, white_space_at,
+    lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within, no_work, paid, white_space_at,
 };
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -283,6 +283,8 @@ impl QuoteMemo {
             forall|b: Seq<u8>| #[trigger] r.single.wf(b, SINGLE),
             r.double.last() == 0,
             r.single.last() == 0,
+            r.double.work() == no_work(),
+            r.single.work() == no_work(),
     {
         QuoteMemo { double: Skip::new(), single: Skip::new() }
     }
@@ -296,10 +298,12 @@ impl QuoteMemo {
 /// the scan declines it (`Skip::decline`): the token is the quote alone, and
 /// the scans from the escaped quotes inside the string, which the next tokens
 /// start at, answer its end without reading. So it is `string_ref` whatever
-/// the memo says of the source, and the memo stays true. The driver calls it
-/// at starts at or past `last` (the token's end, or the next byte when the
-/// token is not the string), which it requires and `scans_ok` proves. The end
-/// is after a quote, which is ASCII, so a char boundary.
+/// the memo says of the source, and the memo stays true. Its reads are the
+/// kernel's: at most two bytes for the token's first byte, and what the
+/// memo's front moved (`paid`; a declined string reads nothing more). The
+/// driver calls it at starts at or past `last` (the token's end, or the next
+/// byte when the token is not the string), which it requires and `scans_ok`
+/// proves. The end is after a quote, which is ASCII, so a char boundary.
 fn quote_end(s: &str, start: usize, quote: u8, in_search: bool, memo: &mut Skip) -> (r: (
     Option<usize>,
     usize,
@@ -321,6 +325,7 @@ fn quote_end(s: &str, start: usize, quote: u8, in_search: bool, memo: &mut Skip)
             Some(e) => e as int,
             None => start as int + 1,
         },
+        paid(2, old(memo).work(), final(memo).work(), start as int, start as int + 1),
 {
     proof {
         lemma_rule(quote);
@@ -379,6 +384,20 @@ fn string_at(s: &str, start: usize, in_search: bool, memo: &mut QuoteMemo) -> (r
             None => start as int + 1,
         },
         s.spec_bytes()[start as int] == 0x27u8 ==> final(memo).double == old(memo).double,
+        s.spec_bytes()[start as int] == 0x22u8 ==> paid(
+            2,
+            old(memo).double.work(),
+            final(memo).double.work(),
+            start as int,
+            start as int + 1,
+        ),
+        s.spec_bytes()[start as int] == 0x27u8 ==> paid(
+            2,
+            old(memo).single.work(),
+            final(memo).single.work(),
+            start as int,
+            start as int + 1,
+        ),
 {
     let b = s.as_bytes();
     if b[start] == b'\'' {
@@ -4219,12 +4238,16 @@ spec fn tick_slack(m: Scans, n: int) -> int {
 }
 
 /// The scans' memos are true of the source, and the next string scan of each
-/// kind starts at or past its memo's `last` (`pos`).
+/// kind starts at or past its memo's `last` (`pos`). The bytes each string
+/// memo's scans have read are at most two for each byte lexed, and what its
+/// front has moved (`Skip::work`: the kernel's `paid`, per token).
 spec fn scans_ok(m: Scans, b: Seq<u8>, pos: int) -> bool {
     &&& m.quote_miss.double.wf(b, DOUBLE)
     &&& m.quote_miss.single.wf(b, SINGLE)
     &&& m.quote_miss.double.last() <= pos
     &&& m.quote_miss.single.last() <= pos
+    &&& m.quote_miss.double.work().reads <= 2 * pos + m.quote_miss.double.work().front
+    &&& m.quote_miss.single.work().reads <= 2 * pos + m.quote_miss.single.work().front
     &&& compound_ok(m.no_compound, b)
     &&& compound_pos(m.no_compound, pos)
     &&& run_ok(m.words, b)
@@ -4758,10 +4781,12 @@ fn next_token(
 /// three bytes at each position it looks at), and one for the macro gap's end. The compound
 /// scans' are at most fourteen: the four furthest ends the memo and the scans have reached
 /// (`front`, `hi`, `hit` and `fail_end`) and ten for each scan, which are at most `n`
-/// (`compound_ok`, `lemma_compound_cost`).
+/// (`compound_ok`, `lemma_compound_cost`). The string scans' are at most six: each kind's at most
+/// two for each byte lexed and its front, which is inside the text (`scans_ok`, `Skip::lemma_wf`).
 proof fn lemma_reads_total(m: Scans, nm: Names, b: Seq<u8>, n: int)
     requires
         n == b.len(),
+        scans_ok(m, b, n),
         names_ok(nm, b, n),
         runs_ok(m, b, n),
         m.runs@ <= 8 * n + hisum(m),
@@ -4774,17 +4799,21 @@ proof fn lemma_reads_total(m: Scans, nm: Names, b: Seq<u8>, n: int)
         compound_ok(m.no_compound, b),
     ensures
         m.runs@ + m.ticks@ + m.wdone@ + run_reads(m.words) + m.raw@ + m.logos@ + nm.dynr@
-            + nm.tnr@ + m.no_compound.reads@ <= 89 * n,
+            + nm.tnr@ + m.no_compound.reads@ + m.quote_miss.double.work().reads
+            + m.quote_miss.single.work().reads <= 95 * n,
 {
     reveal(dyn_memo_ok);
     reveal(name_memo_ok);
     lemma_run_reads(m.words, b);
+    m.quote_miss.double.lemma_wf(b, DOUBLE);
+    m.quote_miss.single.lemma_wf(b, SINGLE);
 }
 
-/// The lexemes of `source`: they tile it, trivia included. The bytes its run
-/// scans read are counted in `reads`, at most eighty-nine for each byte of the
-/// source (`lemma_reads_total`), the compound scan's included (`compound_scan`, failed parts and
-/// all, `compound_ok`). The dynamic names' and token names' scans are in it (`Names`).
+/// The lexemes of `source`: they tile it, trivia included. The bytes its scans read are counted
+/// in `reads`, at most ninety-five for each byte of the source (`lemma_reads_total`), the
+/// compound scan's included (`compound_scan`, failed parts and all, `compound_ok`), and the
+/// string scans' (the quote kernel's count, `Skip::work`). The dynamic names' and token names'
+/// scans are in it (`Names`).
 #[cfg_attr(
     not(verus_keep_ghost),
     expect(unused_variables, reason = "ghost: only the proof reads the count")
@@ -4792,7 +4821,7 @@ proof fn lemma_reads_total(m: Scans, nm: Names, b: Seq<u8>, n: int)
 fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
     ensures
         tiled(r@, source.spec_bytes()),
-        final(reads)@ <= old(reads)@ + 89 * source.spec_bytes().len(),
+        final(reads)@ <= old(reads)@ + 95 * source.spec_bytes().len(),
 {
     let n = text_len(source);
     let mut modes = new_modes(source);
@@ -4843,7 +4872,8 @@ fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
         lemma_reads_total(scans, names, source.spec_bytes(), n as int);
         *reads = Ghost(
             reads@ + scans.runs@ + scans.ticks@ + scans.wdone@ + run_reads(scans.words) + scans.raw@ + scans.logos@
-                + names.dynr@ + names.tnr@ + scans.no_compound.reads@,
+                + names.dynr@ + names.tnr@ + scans.no_compound.reads@
+                + scans.quote_miss.double.work().reads + scans.quote_miss.single.work().reads,
         );
     }
     out
