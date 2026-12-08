@@ -37,23 +37,15 @@ pub fn prepare(source: &str) -> Prepared {
     // The lexer's scanner and its budget: a run of nested openers costs the source's length
     // times a constant, not its square (#2667).
     let mut fuel = crate::lexer::comment_fuel(bytes.len());
+    // The lexer's own string scans, memo and all (#2914).
+    let mut strings = crate::lexer::StringScans::new();
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
-            b'"' if bytes[i..].starts_with(b"\"\"\"") => match raw_string_end(source, i) {
-                Some(end) => i = end,
-                None => break,
-            },
-            b'"' | b'\'' => match quoted_end(bytes, i + 1, bytes[i]) {
-                Some(end) => i = end,
-                None => break,
-            },
-            b'?' if matches!(bytes.get(i + 1), Some(b'"' | b'\'')) => {
-                match quoted_end(bytes, i + 2, bytes[i + 1]) {
-                    Some(end) => i = end,
-                    None => break,
-                }
-            }
+            // A string, a `"""` one too, and a `?` raw string. Unclosed, the
+            // quote is an error token (a `?`, a token) and the lexer reads on
+            // after it.
+            b'"' | b'\'' | b'?' => i = strings.end(source, i).unwrap_or(i + 1),
             b'`' => {
                 let mut j = i + 1;
                 loop {
@@ -103,38 +95,6 @@ pub fn prepare(source: &str) -> Prepared {
     Prepared { comments }
 }
 
-/// End of a `"""` string: content runs to the first `"""` on the same line,
-/// and up to two more `"` belong to the value.
-fn raw_string_end(source: &str, start: usize) -> Option<usize> {
-    // Past the opening `"""`.
-    let rest = crate::cut(source, start + 3, source.len());
-    let (content, _) = rest.split_once("\"\"\"")?;
-    let close = content.len();
-    if content.contains(['\r', '\n']) {
-        return None;
-    }
-    let mut end = start + 3 + close + 3;
-    for _ in 0..2 {
-        if source.as_bytes().get(end) == Some(&b'"') {
-            end += 1;
-        }
-    }
-    Some(end)
-}
-
-/// End of a single-line quoted string whose body starts at `from`.
-fn quoted_end(bytes: &[u8], from: usize, quote: u8) -> Option<usize> {
-    let mut j = from;
-    loop {
-        match *bytes.get(j)? {
-            b'\\' => j += 2,
-            b'\r' | b'\n' => return None,
-            b if b == quote => return Some(j + 1),
-            _ => j += 1,
-        }
-    }
-}
-
 /// [`crate::lexer::es_comment_end`] with a whole source's fuel: the tests' reading of one
 /// comment.
 #[cfg(test)]
@@ -149,6 +109,64 @@ mod tests {
     fn end(src: &str) -> Option<&str> {
         let start = src.find("/*")?;
         es_comment_end(src.as_bytes(), start).map(|e| src.get(start..e).unwrap())
+    }
+
+    /// The comment scan reads strings as the lexer does (#2914): a backslash
+    /// takes no line feed, so `"a\<LF>` is no string and the comment after it
+    /// is one; and an unclosed string is an error the lexer reads on after, so
+    /// a comment past it is read too.
+    #[test]
+    fn strings_end_where_the_lexer_ends_them() {
+        let nested = |src: &str| {
+            prepare(src)
+                .comments
+                .iter()
+                .filter(|c| matches!(c, CommentFinding::Nested(_)))
+                .count()
+        };
+        assert_eq!(nested("\"a\\\n/* x /* y */ z */\""), 1);
+        assert_eq!(nested("'a\\\n/* x /* y */ z */'"), 1);
+        assert_eq!(nested("\"a /* x /* y */ z */"), 1);
+        // A `?` string is raw, as the lexer reads it (`scans::question_end`):
+        // a backslash escapes nothing, a quote right after one does not close,
+        // and with no close the string ends at its line's last quote.
+        assert_eq!(nested("?\"a\\\\\"/* x /* y */ z */\""), 0);
+        assert_eq!(nested("?\"a\\\" /* x /* y */ z */"), 1);
+        assert_eq!(nested("?'a\\' /* x /* y */ z */"), 1);
+        // No quote on the line: the `?` alone, then a `"` string.
+        assert_eq!(nested("?\"a\n/* x /* y */ z */"), 1);
+        // A string the lexer closes still hides what it holds.
+        assert_eq!(nested("\"a\\\"/* x /* y */ z */\""), 0);
+        assert_eq!(nested("\"a\\\r/* x /* y */ z */\""), 0);
+    }
+
+    /// `prepare` reads strings with the lexer's memoised scans, so a source
+    /// of quotes that each start an unclosed string is read once, not once per
+    /// quote (#2914): `"` and then `\"` on one line made every later `"` scan
+    /// to the end. The count is the lexer's own (`scans::READS`): at least the
+    /// line after the first opener (`"`, `'`, `?"`), which its scan reads
+    /// once, and at most the lexer's proved bound.
+    #[test]
+    fn hostile_strings_are_read_once() {
+        let n = 50_000;
+        let sources = [
+            format!("\"{}", "\\\"".repeat(n)),
+            format!("'{}", "\\'".repeat(n)),
+            format!("\"\"\"{}", "\\\"".repeat(n)),
+            format!("?\"{}", "\\\"".repeat(n)),
+            "\"\"\"\n".repeat(n),
+        ];
+        for source in sources {
+            crate::lexer::scans::READS.with(|reads| reads.set(0));
+            let _ = prepare(&source);
+            let reads = crate::lexer::scans::READS.with(std::cell::Cell::get);
+            assert!(
+                (source.len() - 2..=21 * source.len() + 4096).contains(&reads),
+                "{:?}: {reads} reads, {} bytes",
+                source.get(..12),
+                source.len()
+            );
+        }
     }
 
     /// Cases checked against the generated `EqlBaseLexer` (ANTLR 4.13).
