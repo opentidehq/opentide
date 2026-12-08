@@ -235,15 +235,17 @@ pub fn status(block: &Json) -> Option<String> {
 /// A `status` value as [`status`] reads it: its text when filled. A boolean
 /// is none (`status: true` names no status a writer means; the routing
 /// reports the status missing, and the compiles refuse it at the field).
+/// The rule is `opentide_workspace::fields::status_text`, which the
+/// workspace's catalogue reads too.
 pub fn status_text(status: &Json) -> Option<String> {
-    (status.is_filled() && !matches!(status, Json::Bool(_))).then(|| status.to_text())
+    opentide_workspace::fields::status_text(status)
 }
 
 /// A rule's `status` read from its YAML tree (a listing's node, not the
 /// rule's JSON), as [`status_text`] reads it: the MCP and TUI listings read
 /// it as the routing does (#3149).
 pub fn node_status(status: Option<Node<'_>>) -> Option<String> {
-    status_text(&Json::from_node(status?))
+    opentide_workspace::fields::status(status)
 }
 
 /// The strings of a list; nothing for anything else, and the items that are

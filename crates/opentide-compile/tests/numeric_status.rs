@@ -36,8 +36,8 @@ fn fixture(path: &str) -> String {
 const ELASTIC_TENANT: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n\
     [tenants.setup]\nurl = \"https://kibana.example\"\nelasticsearch_url = \"https://es.example\"\n";
 
-/// A workspace holding `rule`, whose `deployment.toml` maps the status `1`
-/// to `strategy`, and Elastic's tenant `prod`.
+/// A workspace holding `rule`, whose `deployment.toml` maps the statuses `1`
+/// and `true` to `strategy`, and Elastic's tenant `prod`.
 fn workspace(rule: &str, strategy: &str) -> Workspace {
     let fs = Arc::new(MemoryFs::new());
     fs.create_dir("/ws/.opentide/configurations/platforms");
@@ -48,7 +48,10 @@ fn workspace(rule: &str, strategy: &str) -> Workspace {
     );
     fs.write(
         "/ws/.opentide/configurations/deployment.toml",
-        format!("[[statuses]]\nname = \"1\"\ndescription = \"d\"\nstrategy = \"{strategy}\"\n"),
+        format!(
+            "[[statuses]]\nname = \"1\"\ndescription = \"d\"\nstrategy = \"{strategy}\"\n\n\
+             [[statuses]]\nname = \"true\"\ndescription = \"d\"\nstrategy = \"{strategy}\"\n"
+        ),
     );
     fs.write("/ws/objects/rules/r.yaml", rule.to_owned());
     Workspace::open(
@@ -162,6 +165,22 @@ fn elastic_reads_a_numeric_status_as_its_text_in_the_block_it_sends() {
             );
         }
     }
+}
+
+/// Datadog's strategy reads the status with the shared reader: `status:
+/// true` names no status (as the routing reads it), though `deployment.toml`
+/// has a status named `"true"`; the quoted `"true"` is that status.
+#[test]
+fn datadog_reads_a_boolean_status_as_none() {
+    let rule = fixture("datadog/rule-datadog-anomaly-1.0.yaml");
+    assert!(rule.contains("    status: STAGING\n"));
+    let quoted = entry("datadog", &rule, "\"true\"", "RELEASE").to_compact();
+    assert!(!quoted.contains("compile_failed"), "{quoted}");
+    let boolean = entry("datadog", &rule, "true", "RELEASE").to_compact();
+    assert!(
+        boolean.contains("compile_failed") && boolean.contains(r#"Status \"\" is not defined"#),
+        "`status: true` is routed as the status \"true\": {boolean}"
+    );
 }
 
 /// The one status reading: a filled scalar is its text; a boolean, an empty
