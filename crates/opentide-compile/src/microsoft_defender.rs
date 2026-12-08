@@ -510,9 +510,7 @@ verus! {
 /// ([`rule_id_of`]); `None` when `bare` is no uuid. Proved, on
 /// [`opentide_core::ids::canonical`]'s contract (#2941): the tail is
 /// `canonical_of(bare)`, and it is its own canonical form, so
-/// [`uuid_after_prefix`] reads it back as it is: `uuid_of_rule_id(rule_id_of(u))`
-/// is `u`'s canonical form for every uuid `u` the id's prefix does not hide,
-/// and `rule_id_of` of that id is the id again.
+/// [`uuid_after_prefix`] reads it back as it is ([`uuid_read_back`]).
 pub fn uuid_tail(bare: &str) -> (r: Option<String>)
     ensures
         r is Some == canonical_of(bare@) is Some,
@@ -538,21 +536,28 @@ pub fn uuid_after_prefix(rest: &str) -> (r: Option<String>)
         r is Some ==> r->Some_0@ == rest@,
 {
     if opentide_core::ids::is_canonical(rest) {
-        opentide_core::ids::canonical(rest)
+        Some(rest.to_owned())
     } else {
         None
     }
 }
 
-/// The round trip, as one statement: the tail of a uuid's rule id is read
-/// back by [`uuid_after_prefix`] as that tail, the uuid's canonical form.
-pub proof fn lemma_rule_id_round_trip(bare: Seq<char>)
-    requires
-        canonical_of(bare) is Some,
+/// The round trip (#2941): what [`uuid_of_rule_id`] reads back after the
+/// prefix of the id [`rule_id_of`] writes for `bare`, the tail
+/// [`uuid_tail`] then [`uuid_after_prefix`]. Proved: the canonical form of
+/// the uuid `bare` spells, exactly, and `None` exactly when `bare` is no
+/// uuid. With [`uuid_tail`]'s own contract (its tail is its own canonical
+/// form), the id of an id has the same tail: `rule_id_of` is idempotent
+/// once `bare_part` (not proved, tested) strips the prefix back off.
+pub fn uuid_read_back(bare: &str) -> (r: Option<String>)
     ensures
-        canonical_of(canonical_of(bare)->Some_0) == Some(canonical_of(bare)->Some_0),
+        r is Some == canonical_of(bare@) is Some,
+        r is Some ==> r->Some_0@ == canonical_of(bare@)->Some_0,
 {
-    lemma_canonical_idempotent(bare);
+    match uuid_tail(bare) {
+        Some(tail) => uuid_after_prefix(&tail),
+        None => None,
+    }
 }
 
 } // verus!
@@ -764,6 +769,20 @@ mod tests {
             assert_eq!(rule_id_of(&id), id, "{uuid}");
             assert_eq!(uuid_of_rule_id(&id).as_deref(), Some(canonical), "{uuid}");
         }
+        // The proved composition, on the bare spellings `canonical` reads.
+        assert_eq!(
+            uuid_read_back("2594BF5E-0000-4000-8000-000000000001").as_deref(),
+            Some(canonical)
+        );
+        assert_eq!(
+            uuid_read_back("{2594bf5e000040008000000000000001}").as_deref(),
+            Some(canonical)
+        );
+        assert_eq!(
+            uuid_read_back("opentide-2594bf5e-0000-4000-8000-000000000001"),
+            None
+        );
+        assert_eq!(uuid_read_back("7506"), None);
         for text in [
             "",
             "7506",
