@@ -46,6 +46,47 @@ fn detection_query_is_clean() {
     assert!(r.tokens.iter().any(|t| t.capture == "keyword"));
 }
 
+/// Kibana 9.6 reads a `not` inside an unquoted value as text
+/// (elastic/kibana#297585): through the engine, with the stack a workspace
+/// targets, the finding is for an older or unknown Kibana only (#3124).
+#[test]
+fn an_embedded_not_is_text_from_kibana_9_6() {
+    use opentide_highlight::{QueryEngine, Setting};
+    let engine = Engine {
+        lucene_parses: |_| false,
+    };
+    let found = |stack: Option<&str>| -> Vec<String> {
+        engine
+            .analyze_for(
+                "message: cannot run",
+                &Setting {
+                    stack,
+                    ..Setting::default()
+                },
+            )
+            .diagnostics
+            .into_iter()
+            .map(|d| d.code)
+            .collect()
+    };
+    let parse_error = vec![codes::KUERY_PARSE_ERROR.to_string()];
+    for stack in [None, Some("8.19"), Some("9.5"), Some("nine"), Some("9.6.1")] {
+        assert_eq!(found(stack), parse_error, "{stack:?}");
+    }
+    for stack in [
+        Some("9.6"),
+        Some("9.7"),
+        Some("10.0"),
+        Some("serverless"),
+        Some(" Serverless "),
+    ] {
+        assert!(found(stack).is_empty(), "{stack:?}: {:?}", found(stack));
+    }
+    assert_eq!(Kibana::from_stack(Some("9.12")), Kibana::Line(9, 12));
+    assert_eq!(Kibana::from_stack(Some("+9.6")), Kibana::Unknown);
+    assert_eq!(Kibana::from_stack(None), Kibana::Unknown);
+}
+
 #[test]
 fn not_inside_an_unquoted_value_fails_in_kibana() {
     assert!(codes_of("message: cannot run").contains(&codes::KUERY_PARSE_ERROR.to_string()));
