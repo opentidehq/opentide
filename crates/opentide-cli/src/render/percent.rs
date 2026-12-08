@@ -138,6 +138,23 @@ pub open spec fn safe(t: Percent, r: Seq<char>) -> bool {
     forall|i: int| 0 <= i < r.len() ==> #[trigger] r[i] == '%' || !must(t, r[i])
 }
 
+/// The issue's first Prove line, as a theorem (#2924): a character the table
+/// escapes (not `%`, which starts every code) is nowhere in a `safe` text. A
+/// message's table escapes CR and LF, a GitHub property's `:` and `,`, an
+/// Azure property's `;` and `]`, so none is in what `write` returns.
+pub proof fn lemma_safe_excludes(t: Percent, r: Seq<char>, c: char)
+    requires
+        safe(t, r),
+        must(t, c),
+        c != '%',
+    ensures
+        forall|i: int| 0 <= i < r.len() ==> r[i] != c,
+{
+    assert forall|i: int| 0 <= i < r.len() implies r[i] != c by {
+        assert(r[i] == '%' || !must(t, r[i]));
+    }
+}
+
 /// `code_of` finds an entry with `c` at an index, its first.
 proof fn lemma_code_of_index(named: Seq<(char, &'static str)>, c: char)
     ensures
