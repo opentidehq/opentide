@@ -1511,6 +1511,13 @@ fn an_undeclared_table_has_a_code_action_that_declares_it() {
     );
     assert_eq!(edits[0]["range"]["start"]["line"], 4);
     assert_eq!(edits[0]["range"]["start"]["character"], 0);
+    // The action names the diagnostic it answers.
+    let answered = action["diagnostics"].as_array().unwrap();
+    assert_eq!(answered.len(), 1, "{action}");
+    assert!(
+        answered[0]["message"].as_str().unwrap().contains("'NTAIpDetails'"),
+        "{action}"
+    );
 }
 
 /// The declare quick fix for a `visibility.toml` it cannot edit safely (#2795):
@@ -1565,6 +1572,14 @@ fn the_declare_quick_fix_is_disabled_or_absent_where_the_file_cannot_take_it() {
     assert!(actions[0]["edit"].is_null(), "{}", actions[0]);
     let reason = actions[0]["disabled"]["reason"].as_str().unwrap();
     assert!(reason.contains("logsources"), "{reason}");
+    // The disabled action names the diagnostic it answers.
+    let answered = actions[0]["diagnostics"].as_array().unwrap();
+    assert_eq!(answered.len(), 1, "{}", actions[0]);
+    assert!(
+        answered[0]["message"].as_str().unwrap().contains("'NTAIpDetails'"),
+        "{}",
+        actions[0]
+    );
 
     // Refused, and the client does not: no action.
     assert!(declare_actions(false, "NTAIpDetails | take 1", visibility).is_empty());

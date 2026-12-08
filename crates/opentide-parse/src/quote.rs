@@ -905,6 +905,24 @@ mod tests {
         }
     }
 
+    /// What a failing assertion prints of a lexer's memo: its spans and the
+    /// scan's bounds, not an empty string.
+    #[test]
+    fn the_memo_prints_what_it_holds() {
+        assert_eq!(
+            format!("{:?}", Skip::new()),
+            "Skip { lo: 0, hi: 0, clo: 0, chi: 0, cend: 0, spans: 0, .. }"
+        );
+        let rule = rules().into_iter().next().unwrap();
+        let text = format!("{0}ab{0}", rule.delim as char);
+        let mut memo = Skip::new();
+        assert!(quote_end(&text, 0, rule, &mut memo).is_some());
+        let shown = format!("{memo:?}");
+        assert!(shown.starts_with("Skip { lo: "), "{shown}");
+        assert!(shown.ends_with(", .. }"), "{shown}");
+        assert_ne!(shown, format!("{:?}", Skip::new()));
+    }
+
     #[test]
     fn the_memo_answers_as_the_scan_without_it_does() {
         let alphabet = ["\"", "'", "\\", "\n", "\0", "a", "é"];
