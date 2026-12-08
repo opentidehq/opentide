@@ -1889,4 +1889,160 @@ mod tests {
             "{once} define each signal once, {other} do not"
         );
     }
+
+    /// The message `known::fail` panics with, when `f` fails a check.
+    fn failure_of(f: impl FnOnce() + std::panic::UnwindSafe) -> Option<String> {
+        let _scope = known::Scope::enter("lint", true);
+        std::panic::catch_unwind(f).err().map(|payload| {
+            payload
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+                .unwrap_or_default()
+        })
+    }
+
+    /// A report with findings, and the filesystem it was made over.
+    fn report_with_findings() -> (Arc<MemoryFs>, opentide_workspace::lint::LintReport) {
+        for (_, fs, workspace) in spread_workspaces(0..200) {
+            let report = run_lint(&workspace);
+            if report.findings.iter().any(|f| f.entry.yaml_line.is_some()) {
+                return (fs, report);
+            }
+        }
+        panic!("no workspace of the spread has a finding on a line");
+    }
+
+    #[test]
+    fn the_findings_of_a_real_run_pass_and_a_report_that_is_wrong_is_refused() {
+        let (fs, report) = report_with_findings();
+        assert_eq!(failure_of(|| findings_check(&fs, &report)), None);
+        let mut bad_exit = report.clone();
+        bad_exit.exit_code = 2;
+        let failed = failure_of(|| findings_check(&fs, &bad_exit)).expect("refused");
+        assert!(failed.contains("lint_exit"), "{failed}");
+        let mut no_message = report.clone();
+        no_message.findings[0].entry.message.clear();
+        let failed = failure_of(|| findings_check(&fs, &no_message)).expect("refused");
+        assert!(failed.contains("lint_finding:"), "{failed}");
+        for path in ["/etc/x.yaml", "objects/../x.yaml"] {
+            let mut leaves = report.clone();
+            leaves.findings[0].entry.path = path.to_owned();
+            let failed = failure_of(|| findings_check(&fs, &leaves)).expect("refused");
+            assert!(failed.contains("lint_finding_path"), "{path}: {failed}");
+        }
+    }
+
+    #[test]
+    fn a_finding_is_on_a_line_the_file_has_and_not_past_its_end() {
+        let (_, report) = report_with_findings();
+        let fs = MemoryFs::new();
+        fs.create_dir("/ws/objects/rules");
+        // Two breaks split the bytes in three; `lines` is that and one more.
+        fs.write("/ws/objects/rules/a.yaml", "a: 1\nb: 2\n");
+        let at = |line: usize| {
+            let mut one = report.clone();
+            one.findings.truncate(1);
+            one.findings[0].entry.path = "objects/rules/a.yaml".to_owned();
+            one.findings[0].entry.yaml_line = Some(line);
+            one.exit_code = 0;
+            failure_of(|| findings_check(&fs, &one))
+        };
+        assert_eq!(at(0), None);
+        assert_eq!(at(1), None);
+        assert_eq!(at(2), None);
+        assert_eq!(at(3), None);
+        let failed = at(4).expect("a line past the end is refused");
+        assert!(failed.contains("lint_finding_line"), "{failed}");
+        assert!(failed.contains("line 4 of 4"), "{failed}");
+    }
+
+    #[test]
+    fn a_planned_file_made_from_other_text_than_the_file_holds_is_refused() {
+        let fs = MemoryFs::new();
+        fs.create_dir("/ws/objects/rules");
+        fs.write("/ws/objects/rules/a.yaml", "a: 1\n");
+        let plan = fix::FixPlan::default();
+        let path = Path::new("/ws/objects/rules/a.yaml");
+        let file = |before: &str, after: &str| opentide_workspace::fix::PlannedFile {
+            path: "objects/rules/a.yaml".to_owned(),
+            before: before.to_owned(),
+            after: after.to_owned(),
+        };
+        // The file it was made from, and a result that parses: accepted.
+        assert_eq!(
+            failure_of(|| planned_file_check(&fs, &plan, path, &file("a: 1\n", "a: 1\n"))),
+            None
+        );
+        let failed = failure_of(|| planned_file_check(&fs, &plan, path, &file("a: 2\n", "a: 2\n")))
+            .expect("other text");
+        assert!(failed.contains("fix_plan_text"), "{failed}");
+        let failed = failure_of(|| {
+            planned_file_check(&fs, &plan, Path::new("/ws/missing.yaml"), &file("", ""));
+        })
+        .expect("unreadable");
+        assert!(failed.contains("planned and unreadable"), "{failed}");
+        let failed =
+            failure_of(|| planned_file_check(&fs, &plan, path, &file("a: 1\n", "\u{feff}a: 1\n")))
+                .expect("a byte-order mark added");
+        assert!(failed.contains("fix_bom"), "{failed}");
+        let failed =
+            failure_of(|| planned_file_check(&fs, &plan, path, &file("a: 1\n", "a: [1\n")))
+                .expect("does not parse");
+        assert!(failed.contains("fix_parses"), "{failed}");
+    }
+
+    /// The arm `garbage` takes on `bytes`: the draws before it, replayed.
+    fn garbage_arm(bytes: &[u8]) -> usize {
+        let mut u = Unstructured::new(bytes);
+        let mut draw = Draw::new(&mut u);
+        let _ = draw.pick(&FAMILIES);
+        let _ = draw.slug();
+        draw.below(4)
+    }
+
+    #[test]
+    fn garbage_in_an_object_folder_is_the_kind_its_draw_names() {
+        let mut arms = [0usize; 4];
+        for seed in 0..300 {
+            let bytes = spread(seed);
+            let arm = garbage_arm(&bytes);
+            arms[arm] += 1;
+            let mut u = Unstructured::new(&bytes);
+            let fs = MemoryFs::new();
+            let mut tracked = Tracked::default();
+            garbage(&mut Draw::new(&mut u), &fs, &mut tracked);
+            let (path, _) = tracked.files.last().expect("the file is tracked");
+            let written = fs.read(&absolute(path)).expect("the file is written");
+            match arm {
+                0 => assert_eq!(written, b"metadata: [unclosed\n", "seed {seed}"),
+                1 => assert_eq!(written, b"\xff\xfe", "seed {seed}"),
+                2 => assert_eq!(written, b"", "seed {seed}"),
+                _ => assert!(
+                    written != b"metadata: [unclosed\n" && written != b"\xff\xfe",
+                    "seed {seed}"
+                ),
+            }
+        }
+        assert!(arms.iter().all(|n| *n > 0), "{arms:?}");
+    }
+
+    #[test]
+    fn a_file_written_twice_over_one_path_is_tracked_once() {
+        let bytes = spread(5);
+        let fs = MemoryFs::new();
+        let mut tracked = Tracked::default();
+        for _ in 0..2 {
+            let mut u = Unstructured::new(&bytes);
+            garbage(&mut Draw::new(&mut u), &fs, &mut tracked);
+        }
+        assert_eq!(tracked.files.len(), 1, "{:?}", tracked.files);
+        // Another path is kept beside it.
+        tracked
+            .files
+            .push(("objects/rules/other.yaml".to_owned(), None));
+        let mut u = Unstructured::new(&bytes);
+        garbage(&mut Draw::new(&mut u), &fs, &mut tracked);
+        assert_eq!(tracked.files.len(), 2);
+    }
 }

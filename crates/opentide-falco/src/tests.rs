@@ -1052,3 +1052,77 @@ fn a_default_macro_of_another_source_is_unknown() {
     own.macros.insert("kall".into(), "evt.type=open".into());
     assert!(!unknown("kall", &own));
 }
+
+fn macro_suggestion(text: &str, ctx: &Context) -> Option<String> {
+    analyze_with(text, ctx)
+        .diagnostics
+        .into_iter()
+        .find(|d| d.code == codes::FALCO_UNKNOWN_MACRO)
+        .and_then(|d| d.suggestion)
+}
+
+/// A typo of a macro the block defines is suggested that macro, whatever the
+/// default rules hold: the default names alone are not the candidates then.
+#[test]
+fn an_unknown_macro_is_suggested_the_blocks_own_macro() {
+    let ctx = Context {
+        macro_condition: true,
+        macros: BTreeMap::from([(
+            "zebra_crossing_check".to_owned(),
+            "proc.name = x".to_owned(),
+        )]),
+        ..Context::default()
+    };
+    assert_eq!(
+        macro_suggestion("zebra_crosing_check", &ctx).as_deref(),
+        Some("zebra_crossing_check")
+    );
+}
+
+/// With no macros of its own, a block's unknown macros are judged against the
+/// default names prepared once, not prepared again for each one.
+#[test]
+fn unknown_macros_prepare_the_default_macro_names_once() {
+    let ctx = Context {
+        macro_condition: true,
+        ..Context::default()
+    };
+    assert_eq!(
+        macro_suggestion("spawned_proces", &ctx).as_deref(),
+        Some("spawned_process")
+    );
+    let prepared = FIELD_SETS_PREPARED.get();
+    assert_eq!(
+        macro_suggestion("spawned_proces", &ctx).as_deref(),
+        Some("spawned_process")
+    );
+    assert_eq!(
+        macro_suggestion("shell_proces", &ctx).as_deref(),
+        Some("shell_procs")
+    );
+    assert_eq!(FIELD_SETS_PREPARED.get() - prepared, 0);
+}
+
+/// A tuning's condition that does not parse is refused where it stops in the
+/// tuning's own text: libsinsp reads it after the tuned rule's name, and the
+/// offset it gives is moved back over that prefix.
+#[test]
+fn a_tuning_that_does_not_parse_is_refused_at_its_own_text() {
+    let ctx = Context {
+        append: Some(true),
+        ..Context::default()
+    };
+    let text = "and proc.name = bash and = x";
+    let refusal = analyze_with(text, &ctx)
+        .diagnostics
+        .into_iter()
+        .find(|d| d.code == codes::FALCO_PARSE_ERROR)
+        .unwrap();
+    // The stray `=`: one character, at its place in the tuning's text.
+    let at = u32::try_from(text.rfind("= x").unwrap()).unwrap();
+    assert_eq!(
+        (refusal.range.start.character, refusal.range.end.character),
+        (at, at + 1)
+    );
+    assert_eq!(refusal.range.start.line, 0);
+}

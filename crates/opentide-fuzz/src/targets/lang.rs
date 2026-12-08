@@ -859,6 +859,36 @@ language! {
 mod tests {
     use super::*;
 
+    /// The platforms of a language are the ones its dialect or checks differ on.
+    #[test]
+    fn a_language_is_asked_on_its_platforms() {
+        assert_eq!(platforms(LanguageId::Datadog), ["", "datadog"]);
+        assert_eq!(
+            platforms(LanguageId::Yara),
+            ["", "harfanglab", "bitdefender"]
+        );
+        assert_eq!(platforms(LanguageId::Spl), ["", "splunk"]);
+        for language in [LanguageId::Esql, LanguageId::Eql, LanguageId::Kuery] {
+            assert_eq!(platforms(language), ["", "elastic"], "{language:?}");
+        }
+        assert_eq!(
+            platforms(LanguageId::Lucene),
+            ["", "elastic", "carbon_black_cloud", "graylog"]
+        );
+        assert_eq!(
+            platforms(LanguageId::Kql),
+            ["", "sentinel", "microsoft_defender"]
+        );
+        assert_eq!(platforms(LanguageId::Exabeam), ["", "exabeam"]);
+        assert_eq!(platforms(LanguageId::Yaral), ["", "google_secops"]);
+        assert_eq!(platforms(LanguageId::Falco), ["", "sysdig"]);
+        assert_eq!(platforms(LanguageId::Cql), ["", "crowdstrike"]);
+        assert_eq!(platforms(LanguageId::TideYaml), [""]);
+        for language in LanguageId::QUERY_LANGUAGES {
+            assert_eq!(platforms(*language).first(), Some(&""), "{language:?}");
+        }
+    }
+
     /// A saved input of a text target renders as the text the target runs, with
     /// the setting its first bytes draw; a generating target's mode byte makes
     /// the query the generator draws, the same for the same bytes.

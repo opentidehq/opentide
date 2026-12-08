@@ -192,6 +192,97 @@ fn cql_writes_a_platform_tag_a_call_stage_and_a_number_expression() {
         }) > 0,
         "an assignment of a number"
     );
+    // `expression` arm 1: a quoted string on the right of an assignment.
+    assert!(
+        lines_where(&all, |l| {
+            l.split_once(" := ")
+                .is_some_and(|(_, v)| v.starts_with('"') && v.trim_end().ends_with('"'))
+        }) > 0,
+        "an assignment of a string"
+    );
+}
+
+#[test]
+fn cql_writes_every_argument_and_expression_form() {
+    let all = texts(6_000, super::cql::query);
+    // `argument`: what follows a named argument's `=`, for the names that no
+    // field has (`field`, `by`, `key` and `values` are field names too).
+    let values: Vec<String> = all
+        .iter()
+        .flat_map(|t| {
+            super::cql::ARGUMENTS
+                .iter()
+                .filter(|name| !matches!(**name, "field" | "by" | "key" | "values"))
+                .flat_map(|name| {
+                    ["(", ", "]
+                        .iter()
+                        .flat_map(|lead| {
+                            let needle = format!("{lead}{name}=");
+                            t.match_indices(&needle)
+                                .map(|(at, m)| {
+                                    t[at + m.len()..]
+                                        .chars()
+                                        .take_while(|c| !matches!(c, ',' | ')' | ' '))
+                                        .collect::<String>()
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let some = |test: &dyn Fn(&str) -> bool| values.iter().any(|v| test(v));
+    let plain = |v: &str| {
+        v.chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '#' | '@' | '-'))
+    };
+    assert!(
+        some(&|v| v.starts_with('"') && v.ends_with('"')),
+        "arm 1: a string"
+    );
+    assert!(
+        some(&|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit())),
+        "arm 2: a number"
+    );
+    assert!(some(&|v| v.starts_with('[')), "arm 3: an array");
+    assert!(
+        some(&|v| v.starts_with('!') && plain(&v[1..])),
+        "arm 5: a negated field"
+    );
+    assert!(
+        some(&|v| !v.is_empty() && !v.starts_with(|c: char| c.is_ascii_digit()) && plain(v)),
+        "arm 0: a field"
+    );
+    assert!(
+        some(&|v| v
+            .split_once('(')
+            .is_some_and(|(f, _)| !f.is_empty() && plain(f))),
+        "arm 4: a call"
+    );
+    // `expression` arms 0, 3 and 5: a field, `a op b`, `(a + b) * 2`.
+    let rhs: Vec<&str> = all
+        .iter()
+        .flat_map(|t| t.lines())
+        .filter_map(|l| l.split_once(" := "))
+        .map(|(_, v)| v.split(" //").next().unwrap_or(v).trim())
+        .collect();
+    assert!(
+        rhs.iter()
+            .any(|v| !v.is_empty() && !v.starts_with(|c: char| c.is_ascii_digit()) && plain(v)),
+        "expression arm 0: a field"
+    );
+    assert!(
+        rhs.iter().any(|v| {
+            let t: Vec<&str> = v.split(' ').collect();
+            t.len() == 3
+                && matches!(t[1], "+" | "-" | "*" | "/" | "%")
+                && !t[0].starts_with('-')
+                && !t[0].starts_with('(')
+        }),
+        "expression arm 3: a, an operator, b"
+    );
+    assert!(rhs.iter().any(|v| v.ends_with(") * 2")), "expression arm 5");
 }
 
 #[test]
@@ -273,6 +364,52 @@ fn exabeam_writes_a_star_column_and_a_null_boolean_value() {
     let all = texts(6_000, super::exabeam::query);
     assert!(any_has(&all, "select *") || any_has(&all, "SELECT *") || any_has(&all, ", *"));
     assert!(any_has(&all, "null"), "a null value");
+    // `free_text` arm 1: a bare word as a term of its own, between connectors (a
+    // field is followed by an operator; a few words are field names).
+    let words = draw_words();
+    assert!(
+        all.iter().any(|t| {
+            let tokens: Vec<&str> = t.split_whitespace().collect();
+            tokens.iter().enumerate().any(|(i, token)| {
+                let bare = token.trim_start_matches('(').trim_end_matches(')');
+                words.contains(bare)
+                    && (i == 0 || matches!(tokens.get(i - 1), Some(&("AND" | "OR" | "NOT"))))
+                    && matches!(
+                        tokens.get(i + 1),
+                        None | Some(&("AND" | "OR" | "NOT" | "LIMIT" | "|"))
+                    )
+            })
+        }),
+        "a bare word term"
+    );
+    // `free_text` arm 0: two words in quotes as a term of their own.
+    assert!(
+        all.iter().any(|t| {
+            let tokens: Vec<&str> = t.split_whitespace().collect();
+            tokens.windows(2).enumerate().any(|(i, pair)| {
+                let (a, b) = (
+                    pair[0].trim_start_matches('('),
+                    pair[1].trim_end_matches(')'),
+                );
+                a.strip_prefix('"').is_some_and(|a| words.contains(a))
+                    && b.strip_suffix('"').is_some_and(|b| words.contains(b))
+                    && (i == 0 || matches!(tokens.get(i - 1), Some(&("AND" | "OR" | "NOT"))))
+            })
+        }),
+        "a quoted pair of words"
+    );
+}
+
+/// The words the generators draw from.
+fn draw_words() -> std::collections::BTreeSet<&'static str> {
+    buffers(200, SEED)
+        .iter()
+        .flat_map(|b| {
+            let mut u = Unstructured::new(b);
+            let mut draw = Draw::new(&mut u);
+            (0..40).map(|_| draw.word()).collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 #[test]
@@ -282,6 +419,30 @@ fn falco_writes_each_transformer_and_a_bare_word() {
     assert!(any_has(&all, "concat("), "concat");
     assert!(any_has(&all, "getopt("), "getopt");
     assert!(any_has(&all, "len(())"), "len");
+    // `value` arm Kind::Bool: a boolean literal (no word of the list is one).
+    assert!(
+        any_has(&all, " = true") || any_has(&all, " = false"),
+        "a boolean value"
+    );
+    // `value` arm Kind::Number: a number among the items of a list.
+    assert!(
+        all.iter().any(|t| {
+            t.match_indices(" in (").any(|(at, _)| {
+                let list = t[at + 5..].split(')').next().unwrap_or_default();
+                list.split(", ")
+                    .any(|item| !item.is_empty() && item.parse::<u32>().is_ok_and(|n| n > 1))
+            })
+        }),
+        "a number in a list"
+    );
+    // `value` arm Kind::Ip: a dotted quad of four octets.
+    assert!(
+        all.iter().any(|t| t.split([' ', ',', '(', ')']).any(|tok| {
+            let parts: Vec<&str> = tok.split('.').collect();
+            parts.len() == 4 && parts.iter().all(|p| p.parse::<u8>().is_ok())
+        })),
+        "an IP address value"
+    );
     // A bare word of the generator's word list on the right of a comparison
     // (`string` arm 0; an event type is a bare word too, but not of that list).
     let words: std::collections::BTreeSet<&str> = buffers(200, SEED)
@@ -726,5 +887,224 @@ fn yara_catalog_holds_what_collect_assumes() {
     assert!(
         bad.is_empty(),
         "members collect's guards were written for: {bad:?}"
+    );
+}
+
+#[test]
+fn kql_writes_a_range_source_a_project_away_stage_and_a_two_word_string() {
+    let all = texts(6_000, super::kql::query);
+    // `source` arm 4.
+    assert!(
+        lines_where(&all, |l| l.starts_with("range ")
+            && l.contains(" from 1 to ")
+            && l.contains(" step 1"))
+            > 0,
+        "a `range` source"
+    );
+    // `stage` arm 11.
+    assert!(any_has(&all, "| project-away "), "a project-away stage");
+    // `string` arm 2: a quoted text of one word twice.
+    let two_words = all.iter().any(|t| {
+        t.split('"').skip(1).step_by(2).any(|quoted| {
+            quoted
+                .split_once(' ')
+                .is_some_and(|(a, b)| !a.is_empty() && a == b)
+        })
+    });
+    assert!(two_words, "a string of a word written twice");
+}
+
+#[test]
+fn kql_a_source_may_be_a_table_a_let_statement_bound() {
+    let all = texts(6_000, super::kql::query);
+    let mut seen = 0;
+    for text in &all {
+        let names: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("let "))
+            .filter_map(|l| l.split(" = ").next())
+            .collect();
+        for line in text.lines().filter(|l| !l.starts_with("let ")) {
+            let first = line.split([' ', '|']).next().unwrap_or("");
+            if names.contains(&first) {
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 0, "a source that is a name a `let` bound");
+}
+
+#[test]
+fn spl_writes_each_construct_of_its_tables() {
+    let all = texts(6_000, super::spl::query);
+    // `condition` arm 1: a field equal to a quoted word, in a `where`.
+    let equals = all
+        .iter()
+        .flat_map(|t| t.split('|'))
+        .filter(|stage| {
+            stage.trim().strip_prefix("where ").is_some_and(|rest| {
+                rest.split_once("=\"").is_some_and(|(field, _)| {
+                    !field.is_empty() && !field.contains([' ', '!', '(', '<', '>'])
+                })
+            })
+        })
+        .count();
+    assert!(equals > 0, "a `where field=\"word\"`");
+    // `term` arm 6.
+    assert!(
+        any_has(&all, "earliest=-"),
+        "a relative `earliest` time of a search"
+    );
+    // `command_a` arm 8: both spellings of the keyword.
+    assert!(any_has(&all, " as "), "a rename with as");
+    assert!(any_has(&all, "| rename "), "a rename");
+    // `command_b` arm 18.
+    assert!(any_has(&all, "| spath input="), "a spath");
+}
+
+#[test]
+fn spl_writes_a_command_of_the_catalog_by_its_name_alone() {
+    let all = texts(6_000, super::spl::query);
+    let catalog = super::catalog::spl();
+    let bare: std::collections::BTreeSet<&str> = all
+        .iter()
+        .flat_map(|t| t.split('|'))
+        .map(str::trim)
+        .filter(|stage| catalog.commands.iter().any(|c| c.name == *stage))
+        .collect();
+    let gen_kind: Vec<&str> = catalog
+        .commands
+        .iter()
+        .filter(|c| c.kind == "generating")
+        .map(|c| c.name.as_str())
+        .collect();
+    // A command that is not generating is written by its name, across the
+    // catalog; a generating one never is (`reverse` stands in for it).
+    assert!(bare.len() > 40, "{} bare commands: {bare:?}", bare.len());
+    assert!(
+        bare.iter().all(|name| !gen_kind.contains(name)),
+        "a generating command written bare: {bare:?}"
+    );
+}
+
+/// Whether `text` has a whole number token that `is_form` accepts: a run of
+/// letters, digits and dots, cut at any other character.
+fn has_number_token(texts: &[String], is_form: impl Fn(&str) -> bool) -> bool {
+    texts.iter().any(|t| {
+        t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_'))
+            .any(&is_form)
+    })
+}
+
+/// `digits<sep>digits`, nothing else.
+fn is_pair(token: &str, sep: char) -> bool {
+    token.split_once(sep).is_some_and(|(a, b)| {
+        !a.is_empty()
+            && !b.is_empty()
+            && a.bytes().all(|c| c.is_ascii_digit())
+            && b.bytes().all(|c| c.is_ascii_digit())
+    })
+}
+
+#[test]
+fn eql_writes_a_number_with_an_exponent() {
+    let all = texts(6_000, super::eql::query);
+    assert!(
+        has_number_token(&all, |t| is_pair(t, 'e')),
+        "an exponent number such as 3e2"
+    );
+    assert!(
+        has_number_token(&all, |t| is_pair(t, '.')),
+        "a decimal number such as 3.14"
+    );
+}
+
+#[test]
+fn esql_writes_a_decimal_and_an_exponent_number() {
+    let all = texts(6_000, |u| super::esql::query(u, None));
+    assert!(
+        // `sample 0.5` writes decimals too, always from `0.`: a number draws any integer part.
+        has_number_token(&all, |t| is_pair(t, '.') && !t.starts_with("0.")),
+        "a decimal number such as 3.14"
+    );
+    assert!(
+        has_number_token(&all, |t| t.strip_prefix("0x").is_some_and(|h| !h
+            .is_empty()
+            && h.bytes().all(|c| c.is_ascii_hexdigit()))),
+        "a hexadecimal number"
+    );
+    assert!(
+        has_number_token(&all, |t| is_pair(t, 'e')),
+        "an exponent number such as 3e2"
+    );
+}
+
+#[test]
+fn esql_keeps_a_bare_star_and_writes_a_row_and_a_string_array_and_a_bare_grouping_key() {
+    let lower: Vec<String> = texts(6_000, |u| super::esql::query(u, None))
+        .into_iter()
+        .map(|t| t.to_lowercase())
+        .collect();
+    // A pattern of `*` alone: `keep *` or `drop *`, not `*word`.
+    assert!(
+        lower.iter().any(|t| ["keep *", "drop *"].iter().any(|p| {
+            t.match_indices(p).any(|(at, _)| {
+                t[at + p.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '*')))
+            })
+        })),
+        "a bare * pattern"
+    );
+    // A wildcard pattern before and after a word.
+    let tokens: Vec<&str> = lower
+        .iter()
+        .flat_map(|t| t.split([' ', ',', '|', '\n', '(', ')']))
+        .collect();
+    assert!(
+        tokens
+            .iter()
+            .any(|t| t.ends_with(".*") && t.starts_with(|c: char| c.is_ascii_alphabetic())),
+        "a word.* pattern"
+    );
+    assert!(
+        tokens
+            .iter()
+            .any(|t| t.starts_with('*') && t[1..].starts_with(|c: char| c.is_ascii_alphabetic())),
+        "a *word pattern"
+    );
+    assert!(any_has(&lower, "show info"), "show info");
+    assert!(
+        any_has(&lower, "(explain ") || any_has(&lower, "explain ("),
+        "explain"
+    );
+    assert!(
+        lower
+            .iter()
+            .any(|t| t.contains("[-") || t.contains("[+") || t.contains("[0")),
+        "an array of numbers"
+    );
+    // The `row` source command.
+    assert!(lower.iter().any(|t| t.starts_with("row ")), "a row command");
+    // An array of strings.
+    assert!(any_has(&lower, "[\""), "an array of strings");
+    // A grouping key that is a call with no `name =` before it.
+    let names: Vec<String> = super::catalog::esql()
+        .groupings
+        .iter()
+        .map(|g| g.function.name.to_lowercase())
+        .collect();
+    assert!(
+        lower
+            .iter()
+            .any(|t| names.iter().any(|n| t.contains(&format!("by {n}(")))),
+        "a grouping call as a key"
+    );
+    assert!(
+        lower
+            .iter()
+            .any(|t| names.iter().any(|n| t.contains(&format!(" = {n}(")))),
+        "a named grouping call"
     );
 }

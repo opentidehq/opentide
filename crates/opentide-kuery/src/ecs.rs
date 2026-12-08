@@ -24,9 +24,47 @@ pub(crate) fn literal(element: &SyntaxElement, source: &str) -> (String, bool) {
     let raw = text(element.text_range(), source);
     if element.kind() == K::QuotedString {
         let inner = raw.get(1..raw.len().saturating_sub(1)).unwrap_or("");
-        return (unescape(inner).0, false);
+        return (unescape_quoted(inner), false);
     }
     unescape(raw)
+}
+
+/// Kibana's reading of a quoted string's body (`QuotedCharacter`): `\t`,
+/// `\r`, `\n`, `\uXXXX`, `\\` and `\"` are escapes; a backslash before any
+/// other character, or before a `u` without four hex digits, is a backslash,
+/// and the character after it is read as itself. Unquoted values read
+/// `\x` as `x` for every `x` (`unescape`); quoted ones keep it (#2927).
+fn unescape_quoted(inner: &str) -> String {
+    let mut out = String::with_capacity(inner.len());
+    let mut rest = inner;
+    while let Some(c) = rest.chars().next() {
+        rest = rest.get(c.len_utf8()..).unwrap_or_default();
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let decoded = match rest.chars().next() {
+            Some('t') => Some(('\t', 1)),
+            Some('r') => Some(('\r', 1)),
+            Some('n') => Some(('\n', 1)),
+            Some('\\') => Some(('\\', 1)),
+            Some('"') => Some(('"', 1)),
+            Some('u') => rest
+                .get(1..5)
+                .and_then(hex_quad)
+                .and_then(char::from_u32)
+                .map(|ch| (ch, 5)),
+            _ => None,
+        };
+        match decoded {
+            Some((ch, used)) => {
+                out.push(ch);
+                rest = rest.get(used..).unwrap_or_default();
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 /// Kibana's escapes: `\t`, `\r`, `\n`, `\uXXXX`, and a backslash before any
@@ -287,6 +325,27 @@ mod tests {
     /// takes a sign (#2592).
     #[test]
     fn a_unicode_escape_takes_four_hex_digits() {
+        // Inside quotes Kibana keeps a backslash it reads no escape in
+        // (#2927): `"a\:b"` is `a\:b`, where `a\:b` unquoted is `a:b`.
+        for (body, value) in [
+            (r"a\:b", r"a\:b"),
+            (r"a\*b", r"a\*b"),
+            (r"a\tb", "a\tb"),
+            (r"\r\n", "\r\n"),
+            (r#"a\"b"#, "a\"b"),
+            (r"a\\b", r"a\b"),
+            (r"a\\:b", r"a\:b"),
+            (r"a\\\:b", r"a\\:b"),
+            (r"\u0041\u00e9", "Aé"),
+            (r"\u+041", r"\u+041"),
+            (r"\u41", r"\u41"),
+            (r"é\😀", r"é\😀"),
+            (r"end\", r"end\"),
+            ("", ""),
+        ] {
+            assert_eq!(unescape_quoted(body), value, "{body:?}");
+        }
+        assert_eq!(unescape(r"a\:b").0, "a:b");
         assert_eq!(unescape(r"\u0041\u00e9").0, "Aé");
         assert_eq!(unescape(r"\u+041").0, "+041");
         assert_eq!(unescape(r"x\u-041").0, "x-041");
