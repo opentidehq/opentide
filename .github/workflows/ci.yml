@@ -2475,6 +2475,32 @@ jobs:
           node scripts/engine/check-vscode-extension.mjs
           vscode-extension release-assets "$(python3 scripts/engine/release.py tag)"
 
+  # A pull request that changes the Rust mutation testing mutates gives, in its
+  # description, the counts of the run its author made on its own diff (the
+  # mutants skill, section 6; scripts/ci/pr_mutants.py has the forms the line
+  # takes). Nothing is mutated here: the nightly files what the tests miss a
+  # day later, and this asks for the run before review. The description is
+  # the event's: after editing it, push again.
+  mutants-line:
+    name: Mutants counts in the description
+    needs: changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The description has the counts, or says why none are needed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 scripts/ci/pr_mutants.py
+
   # ---------------------------------------------------------------------------
   # The one required check.
   # ---------------------------------------------------------------------------
@@ -2516,6 +2542,7 @@ jobs:
       - deny
       - release
       - python-matrix
+      - mutants-line
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

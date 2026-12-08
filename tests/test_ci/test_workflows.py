@@ -516,6 +516,23 @@ def test_the_oracles_run_without_a_feed_as_they_always_did() -> None:
         assert len(uploads) == 1 and "inputs.feed != ''" in uploads[0]["if"], job_id
 
 
+def test_a_pull_request_gives_its_mutants_counts_and_the_gate_needs_them() -> None:
+    """scripts/ci/pr_mutants.py reads the description and the diff: a read-only job, on a
+    pull request only (the merge queue's run skips it, as the description is not its event's),
+    required by the gate. It runs no mutants itself."""
+    jobs = load(WORKFLOWS / "ci.yml")["jobs"]
+    job = jobs["mutants-line"]
+    assert job["if"] == "github.event_name == 'pull_request'"
+    assert job["permissions"] == {"contents": "read"}
+    assert job["needs"] == "changes"
+    (step,) = [s for s in job["steps"] if "run" in s]
+    assert step["run"] == "python3 scripts/ci/pr_mutants.py"
+    # The description reaches the script through the environment, never the shell's text.
+    assert step["env"]["PR_BODY"] == "${{ github.event.pull_request.body }}"
+    assert "pull_request.body" not in step["run"]
+    assert "mutants-line" in jobs["gate"]["needs"]
+
+
 def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
     """Mutants cost runner-hours: never on a pull request or a push, sharded and time-boxed,
     and survivors never fail the nightly (only a shard's own error does)."""

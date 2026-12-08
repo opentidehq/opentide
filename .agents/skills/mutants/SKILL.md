@@ -266,7 +266,21 @@ cargo mutants --in-place --cap-lints false --in-diff /tmp/change.diff -p <crate>
 ```
 
 Every `missed` either gets a test or a written verdict (section 5's table), and the PR body has
-the run's counts: `cargo mutants --in-diff: N caught, 0 missed, M unviable`. A run that is too slow
+the run's counts: `cargo mutants --in-diff: N caught, 0 missed, M unviable`. **`PR gate` checks the
+line** (`mutants-line`, `scripts/ci/pr_mutants.py`) on any pull request that changes Rust under
+`crates/`, `xtask/` or `bindings/` outside test files. The forms it takes:
+
+```text
+cargo mutants --in-diff: 41 caught, 0 missed, 3 unviable
+cargo mutants --in-diff (-F 'assist'): 12 caught, 0 missed
+cargo mutants --in-diff: 40 caught, 2 missed (equivalent: both arms write the same text)
+cargo mutants --in-diff: not needed: a move, proven with scripts/ast_equivalence.py
+```
+
+A miss with `equivalent:` that the nightly would file again also gets its `exclude_re` in the same
+pull request. The job reads the description of the run's event: after editing it, push again. It
+is not a substitute for the run: a line written without one is found the next night, with the
+pull request's number on the issue. A run that is too slow
 for the whole diff (`opentide-cli`, the connectors) is narrowed with `-F` to the functions the
 change adds or changes, and the body says so. If even that runs past about an hour, stop, give the
 functions you covered, and leave the rest to the nightly.
@@ -298,8 +312,25 @@ So, while writing the code, for each function you add or change:
 5. **An oracle or a checker must be seen to fail.** Fuzz targets, oracles, validators and
    lints: a test with a known-bad input that asserts it is **reported**, beside the known-good
    one. An oracle whose `check` can become `Ok(())` unnoticed finds nothing.
-6. **Generators.** With a fixed seed, assert properties over a range of seeds (each variant
-   appears, the output parses, escaping holds), not one golden output.
+6. **Generators make their choices with `choose!` and `dispatch!`, and a census holds them.**
+   A choice written as `match d.below(4) { 0 => …, _ => … }` gives one mutant per arm that no
+   test of the output notices: without the arm, the draw falls to the wildcard, which still
+   writes valid text. By 2026-12-08 the nightly had filed 771 survivors: 433 in `opentide-fuzz`,
+   258 of those in the generators, 136 of those a deleted arm or a guard (#3239: 43 of 65). `crates/opentide-fuzz/src/generate/choose.rs` has the two macros: the same
+   draw from the same bytes, recorded in test builds. Each generator file has one census test,
+   `every_alternative_of_every_choice_is_written` (`generate/query/esql.rs` is the model), which
+   draws a range of seeds and fails on any alternative never taken or any site never reached,
+   naming its line. So:
+   - A choice between alternatives is `choose!(self.d; 12 => …, 2 if guard => …, else 1 => …)`,
+     its weights the `weighted` table's or one slot each of `below(n)`, and a dispatch on a drawn
+     name is `dispatch!(name; "eval" => …, else => …)`.
+   - **An arm is a `format!` or a call.** cargo-mutants does not mutate inside a macro's
+     arguments, so a condition, a loop or arithmetic in an arm would go untested: it moves to
+     a named function (`fn and(&mut self)`), which is mutated and tested as any other.
+   - Beyond the census, assert what the census cannot: that the output parses, that escaping
+     holds, that a flaw is the flaw named. Not one golden output.
+   - Converting an existing `match` keeps the bytes: compare a digest of a few thousand outputs
+     per generator (and per stack or dialect) before and after, and say so in the PR.
 7. **Test in the package that holds the code.** A test in another crate never runs against its
    mutants (section 2).
 
@@ -315,3 +346,7 @@ So, while writing the code, for each function you add or change:
 - Committing after an interrupted `--in-place` run without checking `git status`, or while a run is
   in progress because a hook reported uncommitted changes.
 - Reading `Found 0 mutants` (a filter that matched nothing) as a clean run.
+- A `cargo mutants --in-diff` line in a PR description with no run behind it.
+- A generator choice written as `match d.below(n)` or `match *weighted(…)`, or logic inside a
+  `choose!` arm where no mutant can reach it.
+- A shape test per arm of a generator: the census holds every arm; a test asserts a property.

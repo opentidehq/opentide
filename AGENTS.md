@@ -227,7 +227,9 @@ fails when this table, its counts or those pages disagree with the registry.
    rendering set** ([`tests/golden/README.md`](tests/golden/README.md)). A new snapshot case runs
    in json mode; it is not a place to pin wording. New or changed Rust logic also passes
    `cargo mutants --in-diff` before review, with its counts in the PR body
-   ([`mutants`](.agents/skills/mutants/SKILL.md) section 6).
+   ([`mutants`](.agents/skills/mutants/SKILL.md) section 6); `PR gate`'s `mutants-line` job
+   fails a pull request that changes Rust without them. A fuzz generator's choices are
+   `choose!` and `dispatch!`, held by a census test (section 6, habit 6).
 2. `scripts/ci-local.sh --full` passes.
 3. User-visible change → a changelog fragment, `changelog.d/<issue>-<slug>.<category>.md` (the
    engine's in `crates/changelog.d/`), written to
