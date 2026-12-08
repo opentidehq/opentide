@@ -1743,10 +1743,14 @@ struct ItemData {
     field_path: Option<String>,
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
-)]
+/// The range a dotted completion replaces: from `word_start` to the caret,
+/// both read from the text. The client's own column is not used: past the end
+/// of its line it names no character, while `offset` is clamped to the line
+/// (#2930). `offset` is the clamped caret, `word_start` at or before it.
+fn completion_edit_range(text: &str, word_start: usize, offset: usize) -> lsp::Range {
+    span_range(text, ByteSpan::new(word_start, offset))
+}
+
 fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Option<Value> {
     let (uri, doc, offset) = at(session, &params.text_document_position)?;
     let typed_space = params.context.as_ref().is_some_and(|c| {
@@ -1761,7 +1765,6 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
     {
         return None;
     }
-    let position = params.text_document_position.position;
     // A dotted field label (`process.parent.name`) replaces the whole dotted
     // prefix already typed. Editors split words at `.`, so plain insertText
     // would append after `process.`.
@@ -1770,12 +1773,7 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
         c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@' | '-')
     });
     let dotted = crate::cut(before, word_start, before.len());
-    let start = lsp::Position::new(
-        position.line,
-        position
-            .character
-            .saturating_sub(dotted.encode_utf16().count() as u32),
-    );
+    let edit_range = completion_edit_range(&doc.text, word_start, offset);
     let found = if doc.language == LanguageId::Config {
         configuration_completions(
             crate::models::configuration_schemas(),
@@ -1852,12 +1850,10 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
                     .filter_text
                     .clone()
                     .or_else(|| dotted_edit.then(|| c.label.clone())),
-                text_edit: dotted_edit.then(|| {
-                    lsp::CompletionTextEdit::Edit(lsp::TextEdit {
-                        range: lsp::Range::new(start, position),
-                        new_text,
-                    })
-                }),
+                text_edit: dotted_edit.then_some(lsp::CompletionTextEdit::Edit(lsp::TextEdit {
+                    range: edit_range,
+                    new_text,
+                })),
                 data: serde_json::to_value(data).ok(),
                 label: c.label,
                 ..Default::default()
@@ -3066,10 +3062,9 @@ fn selection_range_at(text: &str, position: lsp::Position) -> lsp::SelectionRang
     }
     let line = (position.line as usize).min(lines.len() - 1);
     let range = span_range(text, spans[line]);
+    // The block ends at `line` or after it, even when `line` is blank.
     let (block_start, block_end) = enclosing_block(&lines, line);
-    // `enclosing_block` ends at its last non-blank line, which can precede a
-    // blank `line`: the parent still has to reach it.
-    let block_end = (block_end as usize).max(line);
+    let block_end = block_end as usize;
     let block = span_range(
         text,
         ByteSpan::new(spans[block_start as usize].start, spans[block_end].end),
@@ -3092,57 +3087,34 @@ fn selection_range_at(text: &str, position: lsp::Position) -> lsp::SelectionRang
 pub(crate) fn folding_ranges(text: &str) -> Vec<(u32, u32)> {
     let lines: Vec<&str> = text.lines().collect();
     let last = lines.len().saturating_sub(1);
-    let mut out = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        let Some(indent) = content_indent(line) else {
-            continue;
-        };
-        let mut end = None;
-        for (j, child) in lines.iter().enumerate().skip(i + 1) {
-            let Some(child_indent) = content_indent(child) else {
-                continue;
-            };
-            if child_indent > indent {
-                end = Some(j);
-            } else {
-                break;
-            }
-        }
-        if let Some(end) = end
-            && !(i == 0 && end == last)
-        {
-            out.push((i as u32, end as u32));
-        }
-    }
-    out
+    // The blocks are `crate::blocks`' (proved): each line is read once.
+    crate::blocks::fold_ends(&indents(&lines))
+        .into_iter()
+        .enumerate()
+        .filter_map(|(start, end)| {
+            let end = end?;
+            (!(start == 0 && end == last)).then_some((start as u32, end as u32))
+        })
+        .collect()
 }
 
+fn indents(lines: &[&str]) -> Vec<Option<usize>> {
+    lines.iter().map(|line| content_indent(line)).collect()
+}
+
+/// The block that encloses `line` (the last line, past the end): from the
+/// nearest line above it that is indented less (itself, if none) to the last
+/// line indented deeper than that one, or `line` if that comes first
+/// (`crate::blocks::enclosing`, proved: `parent <= line <= end < lines.len()`).
 #[expect(
     clippy::cast_possible_truncation,
     reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
 )]
 pub(crate) fn enclosing_block(lines: &[&str], line: usize) -> (u32, u32) {
-    let line = line.min(lines.len().saturating_sub(1));
-    let indent = content_indent(lines.get(line).copied().unwrap_or("")).unwrap_or(0);
-    let mut parent = line;
-    for i in (0..line).rev() {
-        if let Some(parent_indent) = content_indent(lines[i])
-            && parent_indent < indent
-        {
-            parent = i;
-            break;
-        }
+    if lines.is_empty() {
+        return (0, 0);
     }
-    let parent_indent = content_indent(lines.get(parent).copied().unwrap_or("")).unwrap_or(0);
-    let mut end = parent;
-    for (j, child) in lines.iter().enumerate().skip(parent + 1) {
-        if let Some(child_indent) = content_indent(child) {
-            if child_indent <= parent_indent {
-                break;
-            }
-            end = j;
-        }
-    }
+    let (parent, end) = crate::blocks::enclosing(&indents(lines), line);
     (parent as u32, end as u32)
 }
 
@@ -3316,6 +3288,24 @@ mod tests {
             child = up.range;
             parent = up.parent.as_deref();
         }
+    }
+
+    /// #2930: the edit starts at the UTF-16 column of the word's start, on the
+    /// word's line, and ends at the caret.
+    #[test]
+    fn completion_edit_range_is_the_word_to_the_caret() {
+        let text = "a\u{1F600}b process.pa\nx";
+        let caret = text.find('\n').unwrap();
+        let word = text.find("process").unwrap();
+        assert_eq!(
+            completion_edit_range(text, word, caret),
+            lsp::Range::new(lsp::Position::new(0, 5), lsp::Position::new(0, 15))
+        );
+        let end = text.len();
+        assert_eq!(
+            completion_edit_range(text, end, end),
+            lsp::Range::new(lsp::Position::new(1, 1), lsp::Position::new(1, 1))
+        );
     }
 
     #[test]
@@ -3607,6 +3597,32 @@ mod tests {
         let nested = "outer:\n  inner:\n    leaf\nname: x\n";
         assert_eq!(folding_ranges(nested), vec![(0, 2), (1, 2)]);
         assert!(folding_ranges("meta:\n\tuuid: a\n").is_empty());
+    }
+
+    /// #2929: every line deeper than the last, the worst case for scanning
+    /// each fold to its end again: 4000 lines took the scan about 8M steps of
+    /// a line's width each (it did not finish in five minutes); one pass reads
+    /// each line once. The bound is generous for a loaded host.
+    #[test]
+    fn a_deepening_indent_folds_in_linear_time() {
+        const LINES: usize = 4000;
+        let mut text = String::new();
+        for i in 0..LINES {
+            text.push_str(&" ".repeat(i));
+            text.push_str("x\n");
+        }
+        let started = std::time::Instant::now();
+        let folds = folding_ranges(&text);
+        let took = started.elapsed();
+        let last = u32::try_from(LINES - 1).unwrap();
+        // Every line but the last starts a fold to the last; the first is the whole text.
+        assert_eq!(folds.len(), LINES - 2);
+        assert_eq!(folds.first(), Some(&(1, last)));
+        assert!(folds.iter().all(|(start, end)| start < end && *end == last));
+        assert!(
+            took < std::time::Duration::from_secs(5),
+            "{LINES} lines took {took:?}"
+        );
     }
 
     #[test]

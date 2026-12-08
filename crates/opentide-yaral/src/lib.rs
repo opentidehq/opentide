@@ -361,6 +361,22 @@ mod tests {
     use super::*;
     use opentide_core::codes;
 
+    /// The engine's signature help is the assist's: the call around the cursor.
+    #[test]
+    fn the_engine_answers_signature_help_with_the_call_around_the_cursor() {
+        use opentide_highlight::QueryEngine;
+        let source = "rule r {\n  events:\n    re.regex($e.x, ";
+        let help = Engine
+            .signature_help(
+                source,
+                source.len(),
+                &opentide_highlight::Setting::default(),
+            )
+            .expect("help");
+        assert!(help.signatures[0].label.starts_with("re.regex("));
+        assert_eq!(help.active_parameter, 1);
+    }
+
     fn codes_of(source: &str) -> Vec<String> {
         analyze(source)
             .diagnostics

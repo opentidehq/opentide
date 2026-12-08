@@ -384,6 +384,21 @@ fn enum_values(line: &str) -> Option<Vec<CompletionItem>> {
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The lexemes `signature_help`'s walks looked at on this thread (`walked`).
+    static WALK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one lexeme a walk of `signature_help` looks at, for the test that holds a request to
+/// work linear in the text: counted, not timed. The lex itself is proved linear (the lexer's
+/// read bounds), and the cursor's line start is one `rfind`.
+#[inline]
+fn walked() {
+    #[cfg(test)]
+    WALK_STEPS.with(|n| n.set(n.get() + 1));
+}
+
 /// Whether a lexeme of `kind` is trivia.
 fn is_trivia(kind: rowan::SyntaxKind) -> bool {
     use crate::syntax::SyntaxKind as K;
@@ -453,10 +468,16 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
     let from = lexemes.partition_point(|l| bounds(l).0 < line).min(before);
     let mut operand = from
         .checked_sub(1)
-        .and_then(|k| lexemes[..=k].iter().rev().find(|l| !is_trivia(l.kind)))
+        .and_then(|k| {
+            lexemes[..=k].iter().rev().find(|l| {
+                walked();
+                !is_trivia(l.kind)
+            })
+        })
         .is_some_and(|l| ends_operand(l.kind));
     let mut cut = before;
     for (k, l) in lexemes[from..before].iter().enumerate() {
+        walked();
         let kind = K::from_raw(l.kind);
         let unclosed = match kind {
             K::ERROR_TOKEN => source.as_bytes().get(bounds(l).0) == Some(&b'"'),
@@ -476,6 +497,7 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
     // cursor is in it whatever line it opened on: a raw string's text is cut
     // off, and inside a comment there is no call to show.
     if let Some(k) = lexemes[..cut].iter().position(|l| {
+        walked();
         let at = bounds(l).0;
         K::from_raw(l.kind) == K::ERROR_TOKEN
             && (source.as_bytes().get(at) == Some(&b'`')
@@ -491,6 +513,7 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
     let mut commas = 0u32;
     let mut open = None;
     for l in lexemes[..before].iter().rev() {
+        walked();
         match K::from_raw(l.kind) {
             K::R_PAREN | K::R_BRACK => depth += 1,
             K::L_BRACK | K::INDEX_L_BRACK | K::L_PAREN if depth > 0 => depth -= 1,
@@ -702,23 +725,116 @@ mod tests {
         assert!(signature_help(&source, source.len()).is_none());
     }
 
-    /// One request costs a lex of the text and one step per lexeme before the
-    /// cursor (#3129): a call followed by many blank lines rescanned the rest
-    /// at every line break, 9.4 s for 80 000 of them in a debug build.
+    /// The call around the cursor is the one whose parentheses are still open:
+    /// a closed group before the cursor (parentheses or an index) is skipped
+    /// whole, with the commas and calls inside it (#3240's survivors).
+    #[test]
+    fn signature_help_skips_the_groups_closed_before_the_cursor() {
+        let head = "rule r {\n  events:\n    ";
+        for (tail, call, parameter) in [
+            ("re.replace(re.regex($e.x), ", "re.replace(", 1),
+            ("re.replace($e.x, re.regex($e.y, \"a\"), ", "re.replace(", 2),
+            ("re.replace(re.regex($e.x, \"a\"), ", "re.replace(", 1),
+            ("re.replace($e.x[0], ", "re.replace(", 1),
+            ("re.replace($e.x[1, 2], ", "re.replace(", 1),
+            ("re.replace($e.x[(1)], ", "re.replace(", 1),
+        ] {
+            let source = format!("{head}{tail}");
+            let help = signature_help(&source, source.len())
+                .unwrap_or_else(|| panic!("no help after {tail:?}"));
+            assert!(help.signatures[0].label.starts_with(call), "{tail:?}");
+            assert_eq!(help.active_parameter, parameter, "{tail:?}");
+        }
+    }
+
+    /// The cursor is inside a string, a regular expression or a comment only
+    /// when it is past its first byte: right before one, the call is shown.
+    #[test]
+    fn signature_help_right_before_a_literal_shows_the_call() {
+        let head = "rule r {\n  events:\n    ";
+        for literal in ["\"abc\"", "`abc`", "/abc/", "/* abc */", "// abc"] {
+            let source = format!("{head}re.regex($e.x, {literal}");
+            let at = source.find(literal).unwrap();
+            let help = signature_help(&source, at).unwrap_or_else(|| panic!("{literal}"));
+            assert!(
+                help.signatures[0].label.starts_with("re.regex("),
+                "{literal}"
+            );
+            assert_eq!(help.active_parameter, 1, "{literal}");
+            // One byte in, the cursor is inside it.
+            if literal != "/* abc */" && literal != "// abc" {
+                assert!(signature_help(&source, at + 1).is_none(), "{literal}");
+            }
+        }
+        for comment in ["/* abc */", "// abc"] {
+            let source = format!("{head}re.regex($e.x, {comment}");
+            let at = source.find(comment).unwrap();
+            assert!(signature_help(&source, at + 1).is_none(), "{comment}");
+        }
+    }
+
+    /// A block comment that ends at the cursor is closed: it is no line
+    /// comment, and the call shows.
+    #[test]
+    fn signature_help_after_a_closed_block_comment_shows_the_call() {
+        let source = "rule r {\n  events:\n    re.regex($e.x, /* c */";
+        let help = signature_help(source, source.len()).expect("help");
+        assert_eq!(help.active_parameter, 1);
+    }
+
+    /// What a line's scan starts from: the line before it ends in an operand
+    /// (so a `/` that starts this line is a division), and a quote that
+    /// opened on the line before is no code on this one.
+    #[test]
+    fn signature_help_scans_from_the_start_of_the_cursors_line() {
+        let head = "rule r {\n  events:\n    ";
+        for (tail, parameter) in [
+            // The last operand of the line before: the `/` divides.
+            ("re.replace($e.x\n/ 2, ", 1),
+            ("re.replace($e.x // c\n/ 2, ", 1),
+            // An unclosed quote ends at its line: the next line is code.
+            ("re.replace($e.x, \"\n  b, ", 2),
+            // The first lexeme of the line is on the line.
+            ("re.replace($e.x,\n\"a,b", 1),
+            ("re.replace($e.x,\n/a,b", 1),
+        ] {
+            let source = format!("{head}{tail}");
+            let help = signature_help(&source, source.len())
+                .unwrap_or_else(|| panic!("no help after {tail:?}"));
+            assert!(
+                help.signatures[0].label.starts_with("re.replace("),
+                "{tail:?}"
+            );
+            assert_eq!(help.active_parameter, parameter, "{tail:?}");
+        }
+        // A line break at the very start of the text.
+        let source = "\nre.regex($e.x, ";
+        let help = signature_help(source, source.len()).expect("help");
+        assert_eq!(help.active_parameter, 1);
+    }
+
+    /// One request costs a lex of the text and a few steps per lexeme before
+    /// the cursor (#3129): a call followed by many blank lines rescanned the
+    /// rest at every line break, 221 s for 80 000 of them in a debug build.
+    /// Counted, not timed, so the check is deterministic (review of #3134).
     #[test]
     fn signature_help_after_many_blank_lines_is_linear() {
-        let source = format!(
-            "rule r {{\n  events:\n    re.regex($e.x,{}",
-            " \n".repeat(80_000)
-        );
-        let started = std::time::Instant::now();
-        let help = signature_help(&source, source.len()).expect("help");
-        assert_eq!(help.active_parameter, 1);
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
-            "{:?}",
-            started.elapsed()
-        );
+        // #3129's blank lines are one whitespace lexeme; a word on each line makes one lexeme a
+        // line, and the walks still take a few steps each.
+        for tail in [" \n".repeat(80_000), " a\n".repeat(40_000)] {
+            let source = format!("rule r {{\n  events:\n    re.regex($e.x,{tail}");
+            let lexemes = crate::lexer::lex(&source).len();
+            WALK_STEPS.with(|n| n.set(0));
+            let help = signature_help(&source, source.len()).expect("help");
+            assert_eq!(help.active_parameter, 1);
+            let steps = WALK_STEPS.with(std::cell::Cell::get);
+            // The walk to the cut, and the walk back to the call's `(`: two steps a lexeme, and
+            // a few more on the cursor's line.
+            assert!(
+                steps <= 2 * lexemes + 16,
+                "{steps} steps for {lexemes} lexemes"
+            );
+        }
     }
 
     #[test]

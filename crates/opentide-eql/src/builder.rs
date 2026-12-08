@@ -440,6 +440,561 @@ pub(crate) fn bad_escape(t: &[u8]) -> (r: Option<BadEscape>)
     None
 }
 
+/// The byte a `\` before `b` stands for in a `"…"` EQL string, for the `b`
+/// that `simple` names: `\b` backspace, `\t` tab, `\n` line feed, `\f` form
+/// feed, `\r` carriage return; `"`, `'` and `\` stand for themselves.
+pub(crate) open spec fn named(b: u8) -> u8 {
+    if b == 98u8 {
+        8u8
+    } else if b == 116u8 {
+        9u8
+    } else if b == 110u8 {
+        10u8
+    } else if b == 102u8 {
+        12u8
+    } else if b == 114u8 {
+        13u8
+    } else {
+        b
+    }
+}
+
+/// `p` before the bytes of `o`, `None` for `None`.
+pub(crate) open spec fn after(p: Seq<u8>, o: Option<Seq<u8>>) -> Option<Seq<u8>> {
+    match o {
+        Some(s) => Some(p + s),
+        None => None,
+    }
+}
+
+/// The UTF-8 bytes of the value of the `"…"` token `t` read from byte `i` to
+/// its last byte (the closing quote), each escape decoded as `first_bad`
+/// reads it: a `simple` escape is its `named` byte, a `\u{h}` is the UTF-8
+/// bytes of the character whose value is `h`, any other byte is itself.
+/// `None` at an escape `first_bad` refuses, or when an escape takes the
+/// closing quote (the read runs past the last byte).
+pub(crate) open spec fn value_from(t: Seq<u8>, i: int) -> Option<Seq<u8>>
+    decreases t.len() - i via value_from_decreases
+{
+    if i < 0 || i + 1 > t.len() {
+        None
+    } else if i + 1 == t.len() {
+        Some(Seq::empty())
+    } else if t[i] == 92u8 {
+        if simple(t[i + 1]) {
+            after(seq![named(t[i + 1])], value_from(t, i + 2))
+        } else if t[i + 1] == 117u8 && digits_ok(t, i) {
+            let c = brace(t, i + 3)->Some_0;
+            let v = hex_value(t.subrange(i + 3, c));
+            if is_char_value(v) {
+                after(vstd::utf8::encode_scalar(v as u32), value_from(t, c + 1))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        after(seq![t[i]], value_from(t, i + 1))
+    }
+}
+
+/// Whether the escapes of `t`, read from byte `i` as `value_from` steps
+/// over them, end on its last byte: no escape takes the closing quote. The
+/// lexer closes a string at the first quote no escape takes, so each of its
+/// `"…"` tokens lands.
+pub(crate) open spec fn lands(t: Seq<u8>, i: int) -> bool
+    decreases t.len() - i via lands_decreases
+{
+    if i < 0 || i + 1 > t.len() {
+        false
+    } else if i + 1 == t.len() {
+        true
+    } else if t[i] == 92u8 && simple(t[i + 1]) {
+        lands(t, i + 2)
+    } else if t[i] == 92u8 && t[i + 1] == 117u8 && digits_ok(t, i) {
+        lands(t, brace(t, i + 3)->Some_0 + 1)
+    } else if t[i] == 92u8 {
+        false
+    } else {
+        lands(t, i + 1)
+    }
+}
+
+/// A `}` that `brace` finds from `j` is a `}` of `t`, at or after `j`.
+proof fn lemma_brace(t: Seq<u8>, j: int)
+    ensures
+        brace(t, j) matches Some(c) ==> j <= c < t.len() && t[c] == 125u8,
+    decreases t.len() - j,
+{
+    if 0 <= j < t.len() && t[j] != 125u8 {
+        lemma_brace(t, j + 1);
+    }
+}
+
+#[via_fn]
+proof fn value_from_decreases(t: Seq<u8>, i: int) {
+    lemma_brace(t, i + 3);
+}
+
+#[via_fn]
+proof fn lands_decreases(t: Seq<u8>, i: int) {
+    lemma_brace(t, i + 3);
+}
+
+/// `raw`'s bytes from `from` to `to`, for a `from` on a char boundary and an
+/// ASCII byte at `to`: `str::split_at` twice, at two char boundaries.
+fn plain_run(raw: &str, from: usize, to: usize) -> (r: &str)
+    requires
+        from <= to < raw.spec_bytes().len(),
+        vstd::utf8::is_char_boundary(raw.spec_bytes(), from as int),
+        raw.spec_bytes()[to as int] < 0x80u8,
+    ensures
+        r.spec_bytes() == raw.spec_bytes().subrange(from as int, to as int),
+{
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(raw@);
+        vstd::utf8::valid_utf8_split(raw.spec_bytes(), from as int);
+    }
+    let tail = raw.split_at(from).1;
+    proof {
+        let ghost b = raw.spec_bytes();
+        assert(tail.spec_bytes()[(to - from) as int] == b[to as int]);
+        vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(
+            tail.spec_bytes(),
+            (to - from) as int,
+        );
+    }
+    let r = tail.split_at(to - from).0;
+    proof {
+        assert(r.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
+    }
+    r
+}
+
+/// No `\` from `a` to `b`: `first_bad` reads on from `b`.
+proof fn lemma_first_bad_skip(t: Seq<u8>, a: int, b: int)
+    requires
+        0 <= a <= b <= t.len(),
+        forall|k: int| a <= k < b ==> t[k] != 92u8,
+    ensures
+        first_bad(t, a) == first_bad(t, b),
+    decreases b - a,
+{
+    if a < b && a + 1 < t.len() {
+        lemma_first_bad_skip(t, a + 1, b);
+    }
+}
+
+/// `value_from` is `Some` exactly when `first_bad` finds no invalid escape
+/// and the escapes land on the closing quote: the decoder and the check read
+/// a token alike.
+pub(crate) proof fn lemma_value_check(t: Seq<u8>, i: int)
+    ensures
+        value_from(t, i) is Some <==> (first_bad(t, i) is None && lands(t, i)),
+    decreases t.len() - i,
+{
+    if 0 <= i && i + 1 < t.len() {
+        if t[i] == 92u8 {
+            if simple(t[i + 1]) {
+                lemma_value_check(t, i + 2);
+            } else if t[i + 1] == 117u8 && digits_ok(t, i) {
+                let c = brace(t, i + 3)->Some_0;
+                lemma_brace(t, i + 3);
+                if is_char_value(hex_value(t.subrange(i + 3, c))) {
+                    lemma_value_check(t, c + 1);
+                    assert forall|k: int| i + 2 <= k < c + 1 implies t[k] != 92u8 by {
+                        if i + 3 <= k < c {
+                            assert(is_hex(t[k]));
+                        }
+                    }
+                    lemma_first_bad_skip(t, i + 2, c + 1);
+                }
+            }
+        } else {
+            lemma_value_check(t, i + 1);
+        }
+    }
+}
+
+/// `after` twice is `after` once with both prefixes.
+proof fn lemma_after_after(a: Seq<u8>, b: Seq<u8>, o: Option<Seq<u8>>)
+    ensures
+        after(a, after(b, o)) == after(a + b, o),
+{
+    if let Some(s) = o {
+        assert(a + (b + s) =~= (a + b) + s);
+    }
+}
+
+/// Whether `t` is a `"…"` token: two bytes at least, a `"` at each end.
+pub(crate) open spec fn quoted(t: Seq<u8>) -> bool {
+    t.len() >= 2 && t[0] == 34u8 && t[t.len() - 1] == 34u8
+}
+
+/// The character a `\` before `b` stands for.
+fn named_char(b: u8) -> (c: char)
+    requires
+        simple(b),
+    ensures
+        c as u32 == named(b) as u32,
+{
+    match b {
+        b'b' => '\u{8}',
+        b't' => '\t',
+        b'n' => '\n',
+        b'f' => '\u{c}',
+        b'r' => '\r',
+        b'"' => '"',
+        b'\'' => '\'',
+        _ => '\\',
+    }
+}
+
+/// The value of a `"…"` EQL token (its quotes included), each escape
+/// decoded as Elasticsearch's lexer reads it; `None` for any other text.
+///
+/// Proved (#2927): no panic; `Some` exactly when the token is quoted and
+/// `value_from` from byte 1 is, with its bytes. By `lemma_value_check` that
+/// is exactly when `first_bad` finds no invalid escape and no escape takes
+/// the closing quote (`lands`; not proved here: the lexer's guarantee that
+/// every token it closes lands): the value and the check's finding come
+/// from one reading. Plain text between escapes
+/// is copied as the token's own bytes, in one `push_str` per run.
+#[expect(clippy::too_many_lines, reason = "the proof blocks between the steps are most of it (#2927)")]
+pub(crate) fn quoted_value(raw: &str) -> (r: Option<String>)
+    ensures
+        r matches Some(s) ==> quoted(raw.spec_bytes()) && value_from(raw.spec_bytes(), 1) == Some(
+            vstd::utf8::encode_utf8(s@),
+        ),
+        r is None ==> !quoted(raw.spec_bytes()) || value_from(raw.spec_bytes(), 1) is None,
+{
+    let t = raw.as_bytes();
+    let len = t.len();
+    if len < 2 || t[0] != b'"' || t[len - 1] != b'"' {
+        return None;
+    }
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(raw@);
+        opentide_spec::lemma_ascii_char(t@, 0);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        assert(t@.subrange(1, 1) =~= Seq::<u8>::empty());
+    }
+    let mut out = opentide_core::std_specs::string_with_capacity(len);
+    let mut i: usize = 1;
+    let mut run: usize = 1;
+    while i < len - 1
+        invariant
+            t@ == raw.spec_bytes(),
+            len == t@.len(),
+            quoted(t@),
+            vstd::utf8::valid_utf8(t@),
+            1 <= run <= i <= len,
+            vstd::utf8::is_char_boundary(t@, run as int),
+            value_from(t@, 1) == after(
+                vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int),
+                value_from(t@, i as int),
+            ),
+        decreases len - i,
+    {
+        let ghost before = out@;
+        if t[i] == b'\\' {
+            let plain = plain_run(raw, run, i);
+            out.push_str(plain);
+            proof {
+                vstd::utf8::encode_utf8_concat(before, plain@);
+                assert(out@ == before + plain@);
+                assert(plain.spec_bytes() == t@.subrange(run as int, i as int));
+            }
+            let ghost flushed = out@;
+            let next = t[i + 1];
+            if is_simple(next) {
+                let c = named_char(next);
+                out.push(c);
+                proof {
+                    vstd::utf8::encode_utf8_push(flushed, c);
+                    opentide_spec::lemma_encode_scalar(c);
+                    assert(vstd::utf8::encode_scalar(c as u32) =~= seq![named(next)]);
+                    opentide_spec::lemma_ascii_char(t@, i + 1);
+                    assert(t@.subrange(i + 2, i + 2) =~= Seq::<u8>::empty());
+                    assert(vstd::utf8::encode_utf8(out@) + Seq::<u8>::empty() =~= vstd::utf8::encode_utf8(out@));
+                    lemma_after_after(
+                        vstd::utf8::encode_utf8(flushed),
+                        seq![named(next)],
+                        value_from(t@, i + 2),
+                    );
+                }
+                i += 2;
+            } else if next == b'u' {
+                match unicode_escape(t, i) {
+                    Some((close, c)) => {
+                        out.push(c);
+                        proof {
+                            lemma_brace(t@, i + 3);
+                            vstd::utf8::encode_utf8_push(flushed, c);
+                            opentide_spec::lemma_ascii_char(t@, close as int);
+                            assert(t@.subrange(close + 1, close + 1) =~= Seq::<u8>::empty());
+                            assert(vstd::utf8::encode_utf8(out@) + Seq::<u8>::empty() =~= vstd::utf8::encode_utf8(out@));
+                            lemma_after_after(
+                                vstd::utf8::encode_utf8(flushed),
+                                vstd::utf8::encode_scalar(c as u32),
+                                value_from(t@, close + 1),
+                            );
+                        }
+                        i = close + 1;
+                    },
+                    None => {
+                        return None;
+                    },
+                }
+            } else {
+                return None;
+            }
+            run = i;
+        } else {
+            proof {
+                lemma_after_after(
+                    vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int),
+                    seq![t@[i as int]],
+                    value_from(t@, i + 1),
+                );
+                assert(vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i + 1) =~= (
+                vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int)) + seq![
+                    t@[i as int],
+                ]);
+            }
+            i += 1;
+        }
+    }
+    if i != len - 1 {
+        return None;
+    }
+    let ghost before = out@;
+    let plain = plain_run(raw, run, len - 1);
+    out.push_str(plain);
+    proof {
+        vstd::utf8::encode_utf8_concat(before, plain@);
+        assert(plain.spec_bytes() == t@.subrange(run as int, len - 1));
+        assert(vstd::utf8::encode_utf8(before) + t@.subrange(run as int, len - 1) + Seq::<u8>::empty()
+            =~= vstd::utf8::encode_utf8(out@));
+    }
+    Some(out)
+}
+
+/// The escapes of a `"…"` EQL string that a backslash and one character
+/// write, as a table of the shared kernel (`opentide_core::escape`): a
+/// backspace, a form feed, a line feed, a carriage return, a tab, `"`, `'`
+/// and `\`. `\u{h}` is EQL's own, outside the table.
+pub(crate) open spec fn eql_named() -> Seq<(char, char)> {
+    seq![
+        ('\u{8}', 'b'),
+        ('\u{c}', 'f'),
+        ('\n', 'n'),
+        ('\r', 'r'),
+        ('\t', 't'),
+        ('"', '"'),
+        ('\'', '\''),
+        ('\\', '\\'),
+    ]
+}
+
+/// EQL's lexer agrees with the table's decoder on every code: the code `k`
+/// and the character it names are ASCII, `\` escapes `k` alone (`simple`),
+/// and the byte it stands for (`named`) is that character's.
+proof fn lemma_eql_named_agrees(k: char)
+    ensures
+        opentide_core::escape::named_by(eql_named(), k) matches Some(c) ==> (k as u32) < 0x80
+            && (c as u32) < 0x80 && simple((k as u32) as u8) && named((k as u32) as u8) == (c as u32)
+            as u8,
+{
+    let n = eql_named();
+    opentide_core::escape::lemma_named_by_index_of(n, k);
+    if opentide_core::escape::named_by(n, k) is Some {
+        let i = choose|i: int|
+            0 <= i < n.len() && (#[trigger] n[i]).1 == k && n[i].0
+                == opentide_core::escape::named_by(n, k)->Some_0;
+        if i == 0 {
+            assert(n[0] == ('\u{8}', 'b'));
+        } else if i == 1 {
+            assert(n[1] == ('\u{c}', 'f'));
+        } else if i == 2 {
+            assert(n[2] == ('\n', 'n'));
+        } else if i == 3 {
+            assert(n[3] == ('\r', 'r'));
+        } else if i == 4 {
+            assert(n[4] == ('\t', 't'));
+        } else if i == 5 {
+            assert(n[5] == ('"', '"'));
+        } else if i == 6 {
+            assert(n[6] == ('\'', '\''));
+        } else {
+            assert(n[7] == ('\\', '\\'));
+        }
+    }
+}
+
+/// `after` of nothing is the bytes as they are.
+proof fn lemma_after_empty(o: Option<Seq<u8>>)
+    ensures
+        after(Seq::empty(), o) == o,
+{
+    if let Some(s) = o {
+        assert(Seq::<u8>::empty() + s =~= s);
+    }
+}
+
+/// Bytes from `a` to `b` with no `\` among them, before the last byte, are
+/// themselves in the value.
+proof fn lemma_value_plain(t: Seq<u8>, a: int, b: int)
+    requires
+        0 <= a <= b < t.len(),
+        forall|k: int| a <= k < b ==> t[k] != 92u8,
+    ensures
+        value_from(t, a) == after(t.subrange(a, b), value_from(t, b)),
+    decreases b - a,
+{
+    if a == b {
+        assert(t.subrange(a, b) =~= Seq::<u8>::empty());
+        lemma_after_empty(value_from(t, b));
+    } else {
+        lemma_value_plain(t, a + 1, b);
+        lemma_after_after(seq![t[a]], t.subrange(a + 1, b), value_from(t, b));
+        assert(seq![t[a]] + t.subrange(a + 1, b) =~= t.subrange(a, b));
+    }
+}
+
+/// The UTF-8 bytes of a character that is no `\` hold no `\`.
+proof fn lemma_no_backslash_byte(c: char)
+    requires
+        c != '\\',
+    ensures
+        forall|k: int|
+            0 <= k < vstd::utf8::encode_scalar(c as u32).len() ==> #[trigger] vstd::utf8::encode_scalar(
+                c as u32,
+            )[k] != 92u8,
+{
+    opentide_spec::lemma_encode_scalar(c);
+    let e = vstd::utf8::encode_scalar(c as u32);
+    assert forall|k: int| 0 <= k < e.len() implies #[trigger] e[k] != 92u8 by {
+        if k >= 1 {
+            assert(vstd::utf8::is_continuation_byte(e[k]));
+        } else if (c as u32) >= 0x80 {
+            assert(e[0] >= 0x80u8);
+        }
+    }
+}
+
+/// The table's decoder agrees with the EQL lexer's: a body `b` with nothing
+/// bare under EQL's table, read by `escape::read` as `v`, is `v`'s bytes in
+/// the value of any token that holds `b`'s bytes from byte `i`, before its
+/// last byte, whatever follows. The agreement a language proves for its
+/// table (`opentide_core::escape`, as `lemma_kql_read_agrees`), by
+/// `lemma_eql_named_agrees` for each escape.
+pub(crate) proof fn lemma_eql_read_agrees(
+    t: opentide_core::escape::Escapes,
+    b: Seq<char>,
+    v: Seq<char>,
+    tok: Seq<u8>,
+    i: int,
+)
+    requires
+        t.escape == '\\',
+        t.named@ == eql_named(),
+        opentide_core::escape::no_bare(t, b),
+        opentide_core::escape::read(t, b) == Some(v),
+        0 <= i,
+        i + vstd::utf8::encode_utf8(b).len() < tok.len(),
+        tok.subrange(i, i + vstd::utf8::encode_utf8(b).len()) == vstd::utf8::encode_utf8(b),
+    ensures
+        value_from(tok, i) == after(
+            vstd::utf8::encode_utf8(v),
+            value_from(tok, i + vstd::utf8::encode_utf8(b).len()),
+        ),
+    decreases b.len(),
+{
+    let e = vstd::utf8::encode_utf8(b);
+    if b.len() == 0 {
+        assert(v =~= Seq::<char>::empty());
+        lemma_after_empty(value_from(tok, i));
+    } else if b[0] == '\\' {
+        let k = b[1];
+        let c = opentide_core::escape::named_by(t.named@, k)->Some_0;
+        let rest = b.skip(2);
+        let w = opentide_core::escape::read(t, rest)->Some_0;
+        lemma_eql_named_agrees(k);
+        opentide_spec::lemma_encode_scalar('\\');
+        opentide_spec::lemma_encode_scalar(k);
+        opentide_spec::lemma_encode_scalar(c);
+        assert(b =~= seq!['\\', k] + rest);
+        vstd::utf8::encode_utf8_concat(seq!['\\', k], rest);
+        assert(seq!['\\', k] =~= seq!['\\'].push(k));
+        vstd::utf8::encode_utf8_push(seq!['\\'], k);
+        assert(seq!['\\'] =~= Seq::<char>::empty().push('\\'));
+        vstd::utf8::encode_utf8_push(Seq::<char>::empty(), '\\');
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        let er = vstd::utf8::encode_utf8(rest);
+        assert(e =~= seq![92u8, (k as u32) as u8] + er);
+        assert(tok[i] == e[0]);
+        assert(tok[i + 1] == e[1]);
+        assert(tok.subrange(i + 2, i + 2 + er.len()) =~= er) by {
+            assert forall|m: int| 0 <= m < er.len() implies tok.subrange(i + 2, i + 2 + er.len())[m]
+                == er[m] by {
+                assert(tok[i + 2 + m] == tok.subrange(i, i + e.len())[2 + m]);
+            }
+        }
+        lemma_eql_read_agrees(t, rest, w, tok, i + 2);
+        assert(v =~= seq![c] + w);
+        assert(v =~= Seq::<char>::empty().push(c) + w);
+        vstd::utf8::encode_utf8_concat(seq![c], w);
+        assert(seq![c] =~= Seq::<char>::empty().push(c));
+        vstd::utf8::encode_utf8_push(Seq::<char>::empty(), c);
+        assert(vstd::utf8::encode_scalar(c as u32) =~= seq![(c as u32) as u8]);
+        assert(vstd::utf8::encode_utf8(v) =~= seq![named((k as u32) as u8)]
+            + vstd::utf8::encode_utf8(w));
+        lemma_after_after(
+            seq![named((k as u32) as u8)],
+            vstd::utf8::encode_utf8(w),
+            value_from(tok, i + 2 + er.len()),
+        );
+    } else {
+        let c = b[0];
+        let rest = b.skip(1);
+        let w = opentide_core::escape::read(t, rest)->Some_0;
+        let ec = vstd::utf8::encode_scalar(c as u32);
+        let er = vstd::utf8::encode_utf8(rest);
+        assert(b =~= seq![c] + rest);
+        vstd::utf8::encode_utf8_concat(seq![c], rest);
+        assert(seq![c] =~= Seq::<char>::empty().push(c));
+        vstd::utf8::encode_utf8_push(Seq::<char>::empty(), c);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        assert(e =~= ec + er);
+        lemma_no_backslash_byte(c);
+        assert forall|m: int| i <= m < i + ec.len() implies tok[m] != 92u8 by {
+            assert(tok[m] == tok.subrange(i, i + e.len())[m - i]);
+            assert(e[m - i] == ec[m - i]);
+        }
+        lemma_value_plain(tok, i, i + ec.len());
+        assert(tok.subrange(i, i + ec.len()) =~= ec) by {
+            assert forall|m: int| 0 <= m < ec.len() implies tok.subrange(i, i + ec.len())[m]
+                == ec[m] by {
+                assert(tok[i + m] == tok.subrange(i, i + e.len())[m]);
+            }
+        }
+        assert(tok.subrange(i + ec.len(), i + ec.len() + er.len()) =~= er) by {
+            assert forall|m: int| 0 <= m < er.len() implies tok.subrange(
+                i + ec.len(),
+                i + ec.len() + er.len(),
+            )[m] == er[m] by {
+                assert(tok[i + ec.len() + m] == tok.subrange(i, i + e.len())[ec.len() + m]);
+            }
+        }
+        lemma_eql_read_agrees(t, rest, w, tok, i + ec.len());
+        assert(v =~= seq![c] + w);
+        vstd::utf8::encode_utf8_concat(seq![c], w);
+        lemma_after_after(ec, vstd::utf8::encode_utf8(w), value_from(tok, i + e.len()));
+    }
+}
+
 } // verus!
 
 /// `x == TRUE` reads a field named `TRUE`: keywords are lower case.

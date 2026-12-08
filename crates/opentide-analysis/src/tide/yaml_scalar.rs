@@ -180,19 +180,25 @@ impl Line<'_> {
     }
 }
 
-/// The lines of `text`, a suffix of the source that starts at byte `from`.
-fn lines_from(text: &str, from: usize) -> Vec<Line<'_>> {
-    let mut out = Vec::new();
-    let mut start = from;
-    for raw in text.split_inclusive('\n') {
-        out.push(Line {
-            start,
+/// The lines of `text`, a suffix of the source that starts at byte `from`,
+/// one at a time: a scalar reads the lines it spans and stops, so its cost
+/// does not grow with the rest of the document (#3220).
+fn lines_iter(text: &str, from: usize) -> impl Iterator<Item = Line<'_>> {
+    text.split_inclusive('\n').scan(from, |start, raw| {
+        let line = Line {
+            start: *start,
             text: raw.trim_end_matches('\n').trim_end_matches('\r'),
-            next: start + raw.len(),
-        });
-        start += raw.len();
-    }
-    out
+            next: *start + raw.len(),
+        };
+        *start += raw.len();
+        Some(line)
+    })
+}
+
+/// All the lines of `text`, a suffix of the source that starts at byte
+/// `from`.
+fn lines_from(text: &str, from: usize) -> Vec<Line<'_>> {
+    lines_iter(text, from).collect()
 }
 
 /// Every mapping key in a block-style YAML document, in source order.
@@ -415,7 +421,7 @@ fn block_rows<'a>(
 ) -> Vec<(Line<'a>, Option<&'a str>)> {
     let mut content_indent = explicit.map(|d| indent + d as usize);
     let mut rows: Vec<(Line<'a>, Option<&'a str>)> = Vec::new();
-    for line in lines_from(body, body_start) {
+    for line in lines_iter(body, body_start) {
         let line_indent = line.indent();
         let only_spaces = line.text.bytes().all(|b| b == b' ');
         match content_indent {
@@ -534,14 +540,14 @@ fn plain_line(text: &str) -> (&str, bool) {
 
 /// The plain scalar `tail` starts with, `tail` being the source from byte `at`.
 fn plain_scalar(tail: &str, at: usize, indent: usize) -> Option<Scalar> {
-    let lines = lines_from(tail, at);
-    let first = lines.first()?;
+    let mut lines = lines_iter(tail, at);
+    let first = lines.next()?;
     let mut scalar = Scalar::new(at, tail);
     let (text, mut done) = plain_line(first.text);
     scalar.push_str(text, at);
     let mut pending = first.break_at();
     let mut empties = Vec::new();
-    for line in &lines[1..] {
+    for line in lines {
         if done {
             break;
         }

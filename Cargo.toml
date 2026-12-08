@@ -92,11 +92,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 # Canonical paths without Windows' `\\?\` prefix (the CLI's E2E tests).
 dunce = "1"
-toml = "0.8"
+toml = "1"
 # Spans of configuration TOML keys (opentide-analysis `config`); `display`
-# writes an edited document back (opentide-cli `setup platforms`). The version
-# `toml` 0.8 already locks.
-toml_edit = { version = "0.22", default-features = false, features = ["parse", "display"] }
+# writes an edited document back (opentide-cli `setup platforms`). On the
+# same `toml_parser`, `toml_writer` and `toml_datetime` as `toml` 1.
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 thiserror = "2"
 anyhow = "1"
 # The LSP host (#90, #185): framing, typed messages, file URIs.
@@ -238,9 +238,9 @@ sha2 = "0.11"
 # Maps in insertion order, looked up by key.
 indexmap = "2"
 # Text diffs (`validate --fix`'s unified diff, xtask's snapshot comparisons).
-# Version 2: `similar` 3 would be a second shipped copy, which cargo-deny's
-# bans refuse.
-similar = "2.7"
+# Version 3, as snapbox: `insta`'s `similar` 2 is the only other copy, and
+# insta is a dev-dependency, never shipped (docs/internal/supply-chain.md).
+similar = "3.2"
 # Temporary files and folders: `validate --fix`'s writes renamed into place,
 # and the tests' scratch workspaces.
 tempfile = "3"

@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use opentide_core::json::Json;
 use opentide_schema::objects::FieldRole;
 use opentide_schema::objects::fields::role_paths;
 use opentide_schema::tree::{Node, Value};
@@ -16,6 +17,20 @@ pub fn text(node: Option<Node<'_>>) -> Option<String> {
         Value::Null | Value::Str("") => None,
         _ => Some(node.to_string()),
     }
+}
+
+/// A rule's platform `status` value as every reader takes it (deploy, dry
+/// run, compiles, listings, the catalogue): its text when filled. A boolean
+/// is none (`status: true` names no status a writer means; the routing
+/// reports the status missing), and so are `null`, an empty string and an
+/// empty list (#3149).
+pub fn status_text(status: &Json) -> Option<String> {
+    (status.is_filled() && !matches!(status, Json::Bool(_))).then(|| status.to_text())
+}
+
+/// [`status_text`] of a `status` read from a YAML tree.
+pub fn status(status: Option<Node<'_>>) -> Option<String> {
+    status_text(&Json::from_node(status?))
 }
 
 /// `_string`: the value when it is a string that is not blank.

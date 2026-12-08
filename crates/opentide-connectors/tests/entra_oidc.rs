@@ -506,10 +506,11 @@ async fn each_auth_takes_its_own_keys_and_says_what_to_change() {
 #[tokio::test]
 async fn an_unset_variable_of_a_token_key_is_a_missing_credential() {
     // `$ACTIONS_ID_TOKEN_REQUEST_URL` is set only in a job with `id-token: write`.
-    let setup: opentide_core::json::Object = toml::from_str(&format!(
-        "azure_tenant_id = \"{TENANT_ID}\"\nazure_client_id = \"app-id\"\nauth = \"oidc\"\n\
-         azure_oidc_request_url = \"$ACTIONS_ID_TOKEN_REQUEST_URL\"\n\
-         azure_oidc_request_token = \"$ACTIONS_ID_TOKEN_REQUEST_TOKEN\"\n"
+    // JSON, read in its own order: toml 1 hands serde a table's keys sorted.
+    let setup: opentide_core::json::Object = serde_json::from_str(&format!(
+        "{{\"azure_tenant_id\": \"{TENANT_ID}\", \"azure_client_id\": \"app-id\", \"auth\": \"oidc\",\
+         \"azure_oidc_request_url\": \"$ACTIONS_ID_TOKEN_REQUEST_URL\",\
+         \"azure_oidc_request_token\": \"$ACTIONS_ID_TOKEN_REQUEST_TOKEN\"}}"
     ))
     .unwrap();
     let error = Tenant::from_setup(
