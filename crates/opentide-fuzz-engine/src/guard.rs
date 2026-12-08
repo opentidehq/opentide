@@ -576,6 +576,18 @@ mod tests {
     }
 
     #[test]
+    fn leaving_a_run_clears_its_mark_and_entering_sets_it() {
+        // Nextest runs each test in a process of its own, so no other test's run is marked here.
+        leave();
+        assert_eq!(STARTED.load(Ordering::Acquire), 0);
+        enter(b"abc");
+        assert_ne!(STARTED.load(Ordering::Acquire), 0, "a run is marked");
+        assert_eq!(*lock(), b"abc");
+        leave();
+        assert_eq!(STARTED.load(Ordering::Acquire), 0, "the mark is cleared");
+    }
+
+    #[test]
     fn a_failure_that_is_not_a_panic_names_what_it_was() {
         let panic = Failure::new(
             Kind::Panic,

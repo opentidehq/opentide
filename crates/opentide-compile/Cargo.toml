@@ -16,6 +16,8 @@ workspace = true
 
 [dependencies]
 opentide-core = { workspace = true, features = ["shell"] }
+# `kql_string`, the one KQL string literal writer (#2920).
+opentide-kql.workspace = true
 opentide-schema.workspace = true
 # generate docs: the catalogue checks each object against its model's constraints.
 garde.workspace = true
@@ -98,8 +100,6 @@ opentide-spec.workspace = true
 # The pages' escapers, held against a Markdown parser (#2800-#2802).
 proptest.workspace = true
 pulldown-cmark.workspace = true
-# The KQL lexer, which reads back what `kql::kql_string` writes (#2658).
-opentide-kql.workspace = true
 # Repositories the git baseline's tests build (the version xtask locks).
 tempfile.workspace = true
 

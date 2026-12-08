@@ -906,6 +906,30 @@ fn file_uri(path: &Path) -> String {
 /// server of its own, once per input: what is advertised depends on the
 /// client's capabilities.
 fn advertised(init: &Init) -> Vec<&'static str> {
+    const PUBLIC: &[&str] = &[
+        "opentide/analyze",
+        "opentide/highlight",
+        "opentide/compiledKql",
+        "opentide/compiledSpl",
+        "opentide/fs/read",
+        "opentide/catalog",
+    ];
+    let mut session = MessageSession::new();
+    let reply = session.handle(&init.initialize(1, None, Path::new("/")).to_string());
+    let capabilities = reply
+        .iter()
+        .filter_map(|text| serde_json::from_str::<Value>(text).ok())
+        .find(|message| message["id"] == json!(1))
+        .map(|message| message["result"]["capabilities"].clone())
+        .unwrap_or_default();
+    let mut methods = offered(&capabilities);
+    methods.extend(PUBLIC);
+    methods
+}
+
+/// The requests of the capabilities `capabilities` switches on, in the
+/// server's order: a provider that is absent, `null` or `false` is off.
+fn offered(capabilities: &Value) -> Vec<&'static str> {
     const BY_CAPABILITY: &[(&str, &str)] = &[
         ("hoverProvider", "textDocument/hover"),
         ("completionProvider", "textDocument/completion"),
@@ -927,23 +951,7 @@ fn advertised(init: &Init) -> Vec<&'static str> {
         ("documentLinkProvider", "textDocument/documentLink"),
         ("codeLensProvider", "textDocument/codeLens"),
     ];
-    const PUBLIC: &[&str] = &[
-        "opentide/analyze",
-        "opentide/highlight",
-        "opentide/compiledKql",
-        "opentide/compiledSpl",
-        "opentide/fs/read",
-        "opentide/catalog",
-    ];
-    let mut session = MessageSession::new();
-    let reply = session.handle(&init.initialize(1, None, Path::new("/")).to_string());
-    let capabilities = reply
-        .iter()
-        .filter_map(|text| serde_json::from_str::<Value>(text).ok())
-        .find(|message| message["id"] == json!(1))
-        .map(|message| message["result"]["capabilities"].clone())
-        .unwrap_or_default();
-    let mut methods: Vec<&'static str> = BY_CAPABILITY
+    BY_CAPABILITY
         .iter()
         .filter(|(key, _)| {
             capabilities
@@ -951,9 +959,7 @@ fn advertised(init: &Init) -> Vec<&'static str> {
                 .is_some_and(|v| !v.is_null() && *v != false)
         })
         .map(|(_, method)| *method)
-        .collect();
-    methods.extend(PUBLIC);
-    methods
+        .collect()
 }
 
 /// The messages of `plan` over `base`, the model left at the end, and the
@@ -2030,16 +2036,20 @@ mod tests {
     }
 
     /// Operations drawn from a long run of bytes, by xorshift: the same every run.
-    fn drawn_ops() -> Vec<Op> {
+    fn drawn_bytes() -> Vec<u8> {
         let mut state = 0x9e37_79b9_7f4a_7c15u64;
-        let bytes: Vec<u8> = (0..400_000)
+        (0..400_000)
             .map(|_| {
                 state ^= state << 13;
                 state ^= state >> 7;
                 state ^= state << 17;
                 u8::try_from((state >> 24) & 0xff).unwrap_or(0)
             })
-            .collect();
+            .collect()
+    }
+
+    fn drawn_ops() -> Vec<Op> {
+        let bytes = drawn_bytes();
         let mut u = Unstructured::new(&bytes);
         let mut ops = Vec::new();
         while u.len() > 64 && ops.len() < 6000 {
@@ -2564,5 +2574,814 @@ mod tests {
         };
         check(&plan, Mode::Stepwise);
         assert_eq!(RERUNS.load(Ordering::Relaxed), 0);
+    }
+
+    /// The supplied documents are `{ uri, text }` in number order, under the
+    /// objects folder of the workspace.
+    #[test]
+    fn the_supplied_documents_are_listed_by_number_under_the_workspace() {
+        let supplied = BTreeMap::from([(2, "two".to_string()), (0, "zero".to_string())]);
+        assert_eq!(
+            supplied_documents(&supplied, Path::new("/ws")),
+            json!([
+                { "uri": "file:///ws/objects/rules/supplied-0.yaml", "text": "zero" },
+                { "uri": "file:///ws/objects/rules/supplied-2.yaml", "text": "two" },
+            ])
+        );
+        assert_eq!(
+            supplied_uri(Path::new("/w"), 7),
+            "file:///w/objects/rules/supplied-7.yaml"
+        );
+        assert_eq!(
+            supplied_documents(&BTreeMap::new(), Path::new("/ws")),
+            json!([])
+        );
+    }
+
+    /// Every byte the same, so the draw does not depend on the order the bytes
+    /// are read in.
+    fn same(byte: u8) -> Vec<u8> {
+        vec![byte; 8]
+    }
+
+    /// A rule is drawn as a Tide rule for 0 to 3, as broken YAML for 4 and as
+    /// nothing for 5.
+    #[test]
+    fn a_rule_is_drawn_as_a_rule_broken_yaml_or_nothing() {
+        for byte in 0..=3 {
+            let text = rule_text(&mut Unstructured::new(&same(byte))).expect("a rule");
+            assert!(text.starts_with("name: Rule "), "{byte}: {text}");
+            assert!(text.contains("sentinel:"), "{byte}: {text}");
+        }
+        assert_eq!(
+            rule_text(&mut Unstructured::new(&same(4))).expect("a rule"),
+            "name: [\n"
+        );
+        assert_eq!(
+            rule_text(&mut Unstructured::new(&same(5))).expect("a rule"),
+            ""
+        );
+    }
+
+    /// A new file's text follows its language; the sixth draw is arbitrary
+    /// text for any of them.
+    #[test]
+    fn a_new_file_has_the_text_of_its_language() {
+        let kql = "SecurityEvent\n| where EventID == 4688\n| take 10\n";
+        let spl = "index=main sourcetype=WinEventLog | stats count by host\n";
+        let yara = "rule r : tag {\n  strings:\n    $a = \"x\"\n  condition:\n    $a\n}\n";
+        for byte in 0..=4 {
+            let text = |file| file_text(&mut Unstructured::new(&same(byte)), file).expect("text");
+            assert_eq!(text(3), kql);
+            assert_eq!(text(4), spl);
+            assert_eq!(text(5), yara);
+            for file in 0..=2 {
+                let rule = text(file);
+                if byte == 4 {
+                    assert_eq!(rule, "name: [\n");
+                } else {
+                    assert!(rule.starts_with("name: Rule "), "{file} {byte}: {rule}");
+                }
+            }
+        }
+        for file in 0..FILES.len() {
+            let text = file_text(&mut Unstructured::new(&same(5)), file).expect("text");
+            assert!(text.len() <= 120);
+            assert!(
+                ![kql, spl, yara].contains(&text.as_str()) && !text.starts_with("name: Rule "),
+                "{file}: {text:?}"
+            );
+        }
+    }
+
+    /// The end of a session asks what the advertised requests answer, for each
+    /// open document, then reads the buffers back and shuts down.
+    #[test]
+    fn a_session_ends_with_its_comparisons_its_reads_and_the_shutdown() {
+        let mut model = model_after(
+            "abc",
+            vec![Op::Open {
+                file: 0,
+                text: String::new(),
+            }],
+        );
+        let before = model.sent.len();
+        finish(&mut model);
+        let sent = &model.sent[before..];
+        let methods: Vec<&str> = sent
+            .iter()
+            .map(|sent| sent.message["method"].as_str().expect("a method"))
+            .collect();
+        assert_eq!(
+            methods,
+            [
+                "textDocument/documentSymbol",
+                "textDocument/semanticTokens/full",
+                "textDocument/formatting",
+                "opentide/fs/read",
+                "shutdown",
+                "exit",
+            ]
+        );
+        let uri = model.uri(0);
+        for (index, expected) in [
+            json!({ "textDocument": { "uri": uri } }),
+            json!({ "textDocument": { "uri": uri } }),
+            json!({ "textDocument": { "uri": uri },
+                "options": { "tabSize": 2, "insertSpaces": true } }),
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(&sent[index].message["params"], expected);
+        }
+        // The shutdown is the last id taken, and the next one is after it.
+        let shutdown = sent[4].id.expect("an id");
+        assert_eq!(shutdown, 5);
+        assert_eq!(model.next_id, shutdown + 1);
+        assert_eq!(
+            sent[5].message,
+            json!({ "jsonrpc": "2.0", "method": "exit" })
+        );
+    }
+
+    /// What the disk holds at the start: the folders, and the files of the plan.
+    #[test]
+    fn the_disk_is_prepared_with_the_folders_and_the_files_of_the_plan() {
+        let scratch = tempfile::tempdir().expect("a directory");
+        let base = scratch.path().join("ws");
+        let mut disk = vec![None; FILES.len()];
+        disk[0] = Some("name: x\n".to_string());
+        disk[3] = Some("T\n".to_string());
+        let plan = Plan {
+            init: Init::default(),
+            workspace: false,
+            disk,
+            ops: Vec::new(),
+        };
+        prepare(&base, &plan);
+        for folder in [
+            "objects/rules/team",
+            "objects/objectives",
+            ".opentide/configurations",
+            ".opentide/states/deployment",
+            "queries",
+            "yara",
+        ] {
+            assert!(base.join(folder).is_dir(), "{folder}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(base.join("objects/rules/a.yaml")).expect("a"),
+            "name: x\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(base.join("queries/q.kql")).expect("q"),
+            "T\n"
+        );
+        assert!(!base.join("objects/rules/b.yaml").exists());
+    }
+
+    fn range_json() -> Value {
+        json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 1 } })
+    }
+
+    /// How many ranges `ranges` finds in an answer.
+    fn found_in(value: &Value) -> usize {
+        let mut found = Vec::new();
+        ranges(value, "file:///d", None, &mut found);
+        found.len()
+    }
+
+    /// A range, and a selection range, hold a range of their own (a selection
+    /// range's parent); the other range keys do not.
+    #[test]
+    fn only_a_range_and_a_selection_range_are_searched_for_ranges_below_them() {
+        let mut nested = range_json();
+        nested["parent"] = json!({ "range": range_json() });
+        assert_eq!(found_in(&json!({ "range": nested.clone() })), 2);
+        assert_eq!(found_in(&json!({ "selectionRange": nested.clone() })), 2);
+        assert_eq!(found_in(&json!({ "targetRange": nested.clone() })), 1);
+        assert_eq!(
+            found_in(&json!({ "targetSelectionRange": nested.clone() })),
+            1
+        );
+        assert_eq!(found_in(&json!({ "originSelectionRange": nested })), 1);
+    }
+
+    /// A pull client's held answer for a document is dropped when the document
+    /// closes.
+    #[test]
+    fn a_closed_document_is_no_longer_held_by_a_stepwise_client() {
+        let _serial = SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let held = |ops: Vec<Op>| {
+            let scratch = tempfile::tempdir().expect("a directory");
+            let base = scratch.path().join("ws");
+            let mut disk = vec![None; FILES.len()];
+            disk[0] = Some("name: x\n".to_string());
+            let plan = Plan {
+                init: Init {
+                    pull: true,
+                    ..Init::default()
+                },
+                workspace: false,
+                disk,
+                ops,
+            };
+            prepare(&base, &plan);
+            let model = build(&plan, &base);
+            let run = run_stepwise(&model);
+            (model.uri(0), run.seen.held)
+        };
+        let open = || Op::Open {
+            file: 0,
+            text: String::new(),
+        };
+        let pull = || Op::Pull { file: Some(0) };
+        let (uri, kept) = held(vec![open(), pull()]);
+        assert!(kept.contains_key(&uri), "an open document is held");
+        let (uri, closed) = held(vec![open(), pull(), Op::Close { file: 0 }]);
+        assert!(!closed.contains_key(&uri), "a closed one is not");
+    }
+
+    fn view_of(entries: &[(&str, Value)]) -> BTreeMap<String, Vec<Value>> {
+        entries
+            .iter()
+            .map(|(uri, item)| ((*uri).to_string(), vec![item.clone()]))
+            .collect()
+    }
+
+    /// A finding with no code against a file the other view lacks is a
+    /// difference of no known class (the empty code); one both views have is not.
+    #[test]
+    fn a_finding_with_no_code_against_a_missing_file_is_the_empty_class() {
+        let coded = json!({ "code": "c" });
+        let plain = json!({ "message": "m" });
+        let none = BTreeMap::new();
+        assert_eq!(
+            surplus(&view_of(&[("a", plain.clone())]), &none),
+            BTreeSet::from([String::new()])
+        );
+        assert_eq!(
+            surplus(&none, &view_of(&[("a", plain.clone())])),
+            BTreeSet::from([String::new()])
+        );
+        assert_eq!(
+            surplus(&view_of(&[("a", coded.clone())]), &none),
+            BTreeSet::from(["c".to_string()])
+        );
+        let same = view_of(&[("a", plain)]);
+        assert_eq!(surplus(&same, &same), BTreeSet::new());
+    }
+
+    /// The codes one view has more of than the other, with their counts.
+    #[test]
+    fn the_codes_a_view_has_more_of_are_named() {
+        let x = || json!({ "code": "x" });
+        let y = || json!({ "code": "y" });
+        let a = BTreeMap::from([("u".to_string(), vec![x(), x(), y()])]);
+        let b = BTreeMap::from([("u".to_string(), vec![x(), y()])]);
+        assert_eq!(more_in(&a, &b), BTreeSet::from(["x".to_string()]));
+        assert_eq!(more_in(&b, &a), BTreeSet::new());
+        assert_eq!(more_in(&a, &a), BTreeSet::new());
+        assert_eq!(
+            more_in(&b, &BTreeMap::new()),
+            BTreeSet::from(["x".to_string(), "y".to_string()])
+        );
+    }
+
+    /// A session that agrees, after one that saw catalog findings, makes the
+    /// process calm: the catalogs have arrived.
+    #[test]
+    fn an_agreeing_session_after_catalog_findings_calms_the_process() {
+        let plan = Plan {
+            init: Init {
+                watch: true,
+                ..Init::default()
+            },
+            workspace: false,
+            disk: vec![None; FILES.len()],
+            ops: Vec::new(),
+        };
+        for mode in [Mode::Batch, Mode::Stepwise] {
+            CALM.store(false, Ordering::Relaxed);
+            SAW_CATALOG.store(false, Ordering::Relaxed);
+            check(&plan, mode);
+            assert!(
+                !CALM.load(Ordering::Relaxed),
+                "{mode:?}: nothing to learn from"
+            );
+            SAW_CATALOG.store(true, Ordering::Relaxed);
+            check(&plan, mode);
+            assert!(CALM.load(Ordering::Relaxed), "{mode:?}");
+            assert!(!SAW_CATALOG.load(Ordering::Relaxed), "{mode:?}");
+        }
+        CALM.store(false, Ordering::Relaxed);
+    }
+
+    /// `session` draws a plan from the input and checks it.
+    #[test]
+    fn a_session_is_checked_after_it_is_drawn() {
+        for mode in [Mode::Batch, Mode::Stepwise] {
+            CALM.store(false, Ordering::Relaxed);
+            SAW_CATALOG.store(true, Ordering::Relaxed);
+            session(&mut Unstructured::new(b""), mode).expect("a session");
+            assert!(CALM.load(Ordering::Relaxed), "{mode:?}");
+            assert!(!SAW_CATALOG.load(Ordering::Relaxed), "{mode:?}");
+        }
+        CALM.store(false, Ordering::Relaxed);
+    }
+
+    /// `initializationOptions` is sent when documents are supplied, and only then.
+    #[test]
+    fn initialization_options_carry_the_supplied_documents_and_only_them() {
+        let base = Path::new("/b");
+        let plain = Init::default().initialize(3, None, base);
+        assert_eq!(plain["id"], 3);
+        assert_eq!(plain["method"], "initialize");
+        assert!(plain["params"].get("initializationOptions").is_none());
+        assert!(plain["params"].get("rootUri").is_none());
+        let init = Init {
+            supplied: BTreeMap::from([(1, "one".to_string())]),
+            ..Init::default()
+        };
+        let sent = init.initialize(0, Some(Path::new("/root")), base);
+        assert_eq!(
+            sent["params"]["initializationOptions"],
+            json!({ "workspace": { "documents": [
+                { "uri": "file:///b/objects/rules/supplied-1.yaml", "text": "one" }
+            ] } })
+        );
+        assert_eq!(sent["params"]["rootUri"], "file:///root");
+    }
+
+    /// The model's texts are its open buffers, by the URI of their file.
+    #[test]
+    fn the_texts_of_a_model_are_its_open_buffers_by_uri() {
+        let open = Op::Open {
+            file: 0,
+            text: String::new(),
+        };
+        let model = model_after("abc", vec![open]);
+        assert_eq!(
+            model.texts(),
+            BTreeMap::from([(
+                "file:///ws/objects/rules/a.yaml".to_string(),
+                "abc".to_string()
+            )])
+        );
+        assert!(model_after("abc", Vec::new()).texts().is_empty());
+    }
+
+    /// About a third of the files of a plan are not on disk at the start.
+    #[test]
+    fn a_plan_leaves_about_a_third_of_its_files_off_disk() {
+        let bytes = drawn_bytes();
+        let mut u = Unstructured::new(&bytes);
+        let (mut absent, mut total) = (0usize, 0usize);
+        while u.len() > 4000 && total < 6000 {
+            let plan = Plan::draw(&mut u).expect("a plan");
+            absent += plan.disk.iter().filter(|d| d.is_none()).count();
+            total += plan.disk.len();
+        }
+        assert!(total > 600, "{total} files");
+        assert!(
+            absent * 5 > total && absent * 5 < total * 2,
+            "{absent} of {total} absent"
+        );
+    }
+
+    /// A model of a client that `watch`es or not, with file 0 on disk.
+    fn model_watching(watch: bool, ops: Vec<Op>) -> Model {
+        let mut disk = vec![None; FILES.len()];
+        disk[0] = Some("abc".to_string());
+        let plan = Plan {
+            init: Init {
+                watch,
+                ..Init::default()
+            },
+            workspace: false,
+            disk,
+            ops,
+        };
+        build(&plan, Path::new("/ws"))
+    }
+
+    /// The messages a model has made after `initialize` and `initialized`.
+    fn made(model: &Model) -> Vec<&Sent> {
+        model.sent.iter().skip(2).collect()
+    }
+
+    /// Each request has the next id, from 1.
+    #[test]
+    fn each_request_has_the_next_id() {
+        let model = model_watching(
+            true,
+            vec![
+                Op::Pull { file: Some(0) },
+                Op::Pull { file: None },
+                Op::Pull { file: Some(0) },
+            ],
+        );
+        let ids: Vec<Option<u64>> = made(&model).iter().map(|sent| sent.id).collect();
+        assert_eq!(ids, [Some(1), Some(2), Some(3)]);
+        assert_eq!(model.ids, [1, 2, 3]);
+        assert_eq!(model.next_id, 4);
+    }
+
+    /// A client that watches is told of a change; one that does not is told
+    /// nothing, and a change to the disk rides on an ignored notification.
+    #[test]
+    fn a_watched_change_is_reported_only_to_a_client_that_watches() {
+        let spurious = || Op::Spurious { file: 0, kind: 2 };
+        let model = model_watching(true, vec![spurious()]);
+        let sent = made(&model);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].message["method"], "workspace/didChangeWatchedFiles");
+        assert_eq!(
+            sent[0].message["params"]["changes"],
+            json!([{ "uri": "file:///ws/objects/rules/a.yaml", "type": 2 }])
+        );
+        // No watching, no effects: nothing is sent.
+        assert!(made(&model_watching(false, vec![spurious()])).is_empty());
+        // No watching, a change on disk: it rides on a message that tells nothing.
+        let model = model_watching(
+            false,
+            vec![Op::Write {
+                file: 0,
+                text: "new".to_string(),
+            }],
+        );
+        let sent = made(&model);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].message["method"], "$/fuzz/ignored");
+        assert_eq!(sent[0].effects.len(), 1);
+        // Watching: the change is reported and carries its effect.
+        let model = model_watching(
+            true,
+            vec![Op::Write {
+                file: 0,
+                text: "new".to_string(),
+            }],
+        );
+        let sent = made(&model);
+        assert_eq!(sent[0].message["method"], "workspace/didChangeWatchedFiles");
+        assert_eq!(sent[0].effects.len(), 1);
+    }
+
+    /// Nothing to report and nothing to apply sends nothing, watching or not.
+    #[test]
+    fn nothing_to_tell_sends_nothing() {
+        for watch in [true, false] {
+            let mut model = model_watching(watch, Vec::new());
+            model.watched(&[], Vec::new());
+            assert!(made(&model).is_empty(), "watch {watch}");
+        }
+        // Changes with no effects, watched or not.
+        let mut model = model_watching(false, Vec::new());
+        model.watched(&[(0, 2)], Vec::new());
+        assert!(made(&model).is_empty());
+        // Effects with no changes, watching: the ignored notification.
+        let mut model = model_watching(true, Vec::new());
+        model.watched(&[], vec![Effect::Remove(PathBuf::from("/x"))]);
+        assert_eq!(made(&model)[0].message["method"], "$/fuzz/ignored");
+    }
+
+    /// A cancellation names the request sent `back` requests ago, else an id
+    /// nothing was sent under.
+    #[test]
+    fn a_cancellation_names_the_request_sent_back_requests_ago() {
+        let pulls = || {
+            vec![
+                Op::Pull { file: None },
+                Op::Pull { file: None },
+                Op::Pull { file: None },
+            ]
+        };
+        let id_for = |back: u8| {
+            let mut ops = pulls();
+            ops.push(Op::Cancel { back });
+            let model = model_watching(true, ops);
+            made(&model).last().expect("a cancel").message["params"]["id"].clone()
+        };
+        assert_eq!(id_for(0), 3);
+        assert_eq!(id_for(1), 2);
+        assert_eq!(id_for(2), 1);
+        assert_eq!(id_for(3), 1_000_003);
+        assert_eq!(id_for(5), 1_000_005);
+    }
+
+    /// A save of an open buffer writes its text to disk and is reported twice:
+    /// `didSave`, then the watcher (a create when the file was not on disk).
+    #[test]
+    fn a_save_writes_the_buffer_and_is_reported_as_a_change_or_a_creation() {
+        let open = |file| Op::Open {
+            file,
+            text: "new".to_string(),
+        };
+        let model = model_watching(
+            true,
+            vec![open(0), edit(0, 3, "XY", 0), Op::Save { file: 0 }],
+        );
+        let sent = made(&model);
+        assert_eq!(sent.len(), 4);
+        assert_eq!(sent[2].message["method"], "textDocument/didSave");
+        assert_eq!(sent[2].effects.len(), 1);
+        assert!(matches!(&sent[2].effects[0], Effect::Write(path, text)
+            if path == Path::new("/ws/objects/rules/a.yaml") && text == "XY"));
+        assert_eq!(model.disk[0].as_deref(), Some("XY"));
+        assert_eq!(sent[3].message["method"], "workspace/didChangeWatchedFiles");
+        assert_eq!(sent[3].message["params"]["changes"][0]["type"], 2);
+        // File 1 is not on disk: the save creates it.
+        let model = model_watching(true, vec![open(1), Op::Save { file: 1 }]);
+        let sent = made(&model);
+        assert_eq!(model.disk[1].as_deref(), Some("new"));
+        assert_eq!(sent[2].message["params"]["changes"][0]["type"], 1);
+        // A save of a buffer that is not open does nothing.
+        assert!(made(&model_watching(true, vec![Op::Save { file: 0 }])).is_empty());
+    }
+
+    /// A model watching, with files 0 and 1 on disk as `disk` says.
+    fn model_with_disk(first: Option<&str>, second: Option<&str>, ops: Vec<Op>) -> Model {
+        let mut disk = vec![None; FILES.len()];
+        disk[0] = first.map(str::to_string);
+        disk[1] = second.map(str::to_string);
+        let plan = Plan {
+            init: Init {
+                watch: true,
+                ..Init::default()
+            },
+            workspace: false,
+            disk,
+            ops,
+        };
+        build(&plan, Path::new("/ws"))
+    }
+
+    /// A delete of a file on disk removes it and is reported; one of a file that
+    /// is not there is not.
+    #[test]
+    fn a_delete_is_reported_only_for_a_file_on_disk() {
+        let model = model_with_disk(Some("abc"), None, vec![Op::Delete { file: 0 }]);
+        let sent = made(&model);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(model.disk[0], None);
+        assert_eq!(sent[0].message["params"]["changes"][0]["type"], 3);
+        assert!(matches!(&sent[0].effects[..], [Effect::Remove(path)]
+            if path == Path::new("/ws/objects/rules/a.yaml")));
+        let model = model_with_disk(None, None, vec![Op::Delete { file: 0 }]);
+        assert!(made(&model).is_empty());
+    }
+
+    /// A rename moves the text, and reports a delete and a create, or a change
+    /// when the target existed; it does nothing to itself or for a source that is
+    /// not on disk.
+    #[test]
+    fn a_rename_moves_a_file_that_exists_to_another() {
+        let rename = |from, to| vec![Op::Rename { from, to }];
+        let model = model_with_disk(Some("abc"), None, rename(0, 1));
+        let sent = made(&model);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            (model.disk[0].as_deref(), model.disk[1].as_deref()),
+            (None, Some("abc"))
+        );
+        let changes = &sent[0].message["params"]["changes"];
+        assert_eq!(changes[0]["type"], 3);
+        assert_eq!(changes[1]["type"], 1);
+        assert!(
+            changes[0]["uri"]
+                .as_str()
+                .is_some_and(|uri| uri.ends_with("a.yaml"))
+        );
+        assert!(
+            changes[1]["uri"]
+                .as_str()
+                .is_some_and(|uri| uri.ends_with("b.yaml"))
+        );
+        assert!(matches!(&sent[0].effects[..], [Effect::Rename(from, to)]
+            if from == Path::new("/ws/objects/rules/a.yaml")
+                && to == Path::new("/ws/objects/rules/b.yaml")));
+        // Over a file that exists: a change.
+        let model = model_with_disk(Some("abc"), Some("old"), rename(0, 1));
+        assert_eq!(made(&model)[0].message["params"]["changes"][1]["type"], 2);
+        assert_eq!(model.disk[1].as_deref(), Some("abc"));
+        // Onto itself: nothing happens, the file stays.
+        let model = model_with_disk(Some("abc"), None, rename(0, 0));
+        assert!(made(&model).is_empty());
+        assert_eq!(model.disk[0].as_deref(), Some("abc"));
+        // A source that is not on disk: nothing.
+        let model = model_with_disk(None, Some("old"), rename(0, 1));
+        assert!(made(&model).is_empty());
+        assert_eq!(model.disk[1].as_deref(), Some("old"));
+    }
+
+    /// A supplied document is set or removed, and told to the server.
+    #[test]
+    fn a_workspace_change_sets_or_removes_a_supplied_document() {
+        let mut model = model_watching(
+            true,
+            vec![Op::Workspace {
+                number: 1,
+                text: Some("t".to_string()),
+            }],
+        );
+        assert_eq!(model.supplied, BTreeMap::from([(1, "t".to_string())]));
+        let sent = made(&model);
+        assert_eq!(sent[0].message["method"], "opentide/didChangeWorkspace");
+        assert_eq!(
+            sent[0].message["params"],
+            json!({ "documents": [
+                { "uri": "file:///ws/objects/rules/supplied-1.yaml", "text": "t" }
+            ] })
+        );
+        model.apply(&Op::Workspace {
+            number: 1,
+            text: None,
+        });
+        assert!(model.supplied.is_empty());
+        assert_eq!(
+            model.sent.last().expect("a message").message["params"],
+            json!({ "removed": ["file:///ws/objects/rules/supplied-1.yaml"] })
+        );
+    }
+
+    /// A position is the byte `at` taken modulo the text's length plus one, as a line and
+    /// column of the document, with the document's URI.
+    #[test]
+    fn a_position_is_at_modulo_the_text_and_has_the_documents_uri() {
+        let model = model_after("abcdef", Vec::new());
+        let at = |at: u32| model.position(0, at);
+        let uri = "file:///ws/objects/rules/a.yaml".to_string();
+        assert_eq!(at(9), (uri.clone(), json!({ "line": 0, "character": 2 })));
+        assert_eq!(at(6), (uri.clone(), json!({ "line": 0, "character": 6 })));
+        assert_eq!(at(7), (uri.clone(), json!({ "line": 0, "character": 0 })));
+        assert_eq!(at(0), (uri, json!({ "line": 0, "character": 0 })));
+    }
+
+    fn finding(code: &str) -> Vec<Value> {
+        vec![json!({ "code": code })]
+    }
+
+    /// A pull client shows the open documents, and the files the last
+    /// workspace pull reported only when it has a workspace; nothing empty.
+    #[test]
+    fn a_pull_client_shows_its_open_documents_and_the_files_it_was_told_of() {
+        let mut seen = Seen::default();
+        for (uri, items) in [
+            ("file:///ws/open", finding("a")),
+            ("file:///ws/reported", finding("b")),
+            ("file:///ws/neither", finding("c")),
+            ("file:///ws/empty", Vec::new()),
+        ] {
+            seen.held.insert(uri.to_string(), ("r".to_string(), items));
+        }
+        seen.published
+            .insert("file:///ws/open".to_string(), finding("pushed"));
+        seen.reported.insert("file:///ws/reported".to_string());
+        seen.reported.insert("file:///ws/empty".to_string());
+        let open = BTreeSet::from([
+            "file:///ws/open".to_string(),
+            "file:///ws/empty".to_string(),
+        ]);
+        assert_eq!(
+            seen.view(true, &open, true),
+            BTreeMap::from([
+                ("file:///ws/open".to_string(), finding("a")),
+                ("file:///ws/reported".to_string(), finding("b")),
+            ])
+        );
+        assert_eq!(
+            seen.view(true, &open, false),
+            BTreeMap::from([("file:///ws/open".to_string(), finding("a"))])
+        );
+    }
+
+    /// A push client shows what was published for its open documents only.
+    #[test]
+    fn a_push_client_shows_what_was_published_for_its_open_documents() {
+        let mut seen = Seen::default();
+        for (uri, items) in [
+            ("file:///ws/open", finding("a")),
+            ("file:///ws/closed", finding("b")),
+            ("file:///ws/clean", Vec::new()),
+        ] {
+            seen.published.insert(uri.to_string(), items);
+        }
+        seen.held.insert(
+            "file:///ws/open".to_string(),
+            ("r".to_string(), finding("held")),
+        );
+        let open = BTreeSet::from([
+            "file:///ws/open".to_string(),
+            "file:///ws/clean".to_string(),
+        ]);
+        for workspace in [true, false] {
+            assert_eq!(
+                seen.view(false, &open, workspace),
+                BTreeMap::from([("file:///ws/open".to_string(), finding("a"))])
+            );
+        }
+    }
+
+    /// Only a full report is held; a report that says nothing changed keeps
+    /// what the client had.
+    #[test]
+    fn only_a_full_report_replaces_what_is_held() {
+        let mut seen = Seen::default();
+        seen.hold(
+            "file:///ws/a",
+            &json!({ "kind": "full", "resultId": "r1", "items": [{ "code": "c" }] }),
+        );
+        seen.hold(
+            "file:///ws/a",
+            &json!({ "kind": "unchanged", "resultId": "r2" }),
+        );
+        assert_eq!(
+            seen.held,
+            BTreeMap::from([("file:///ws/a".to_string(), ("r1".to_string(), finding("c")))])
+        );
+        seen.hold("file:///ws/b", &json!({ "kind": "full" }));
+        assert_eq!(
+            seen.held.get("file:///ws/b"),
+            Some(&(String::new(), Vec::new()))
+        );
+    }
+
+    fn sent_with(id: Option<u64>, method: &str) -> Sent {
+        Sent {
+            message: json!({ "method": method }),
+            id,
+            kind: Kind::Other,
+            effects: Vec::new(),
+            texts: BTreeMap::new(),
+            previous: false,
+        }
+    }
+
+    #[test]
+    fn the_messages_are_found_by_their_ids_and_a_notification_has_none() {
+        let sent = [
+            sent_with(Some(5), "five"),
+            sent_with(None, "note"),
+            sent_with(Some(7), "seven"),
+        ];
+        let found = by_id(&sent);
+        assert_eq!(found.keys().copied().collect::<Vec<_>>(), [5, 7]);
+        assert_eq!(found[&5].message["method"], "five");
+        assert_eq!(found[&7].message["method"], "seven");
+    }
+
+    /// A pull answer is checked against the document it was asked for, even
+    /// when the message names none.
+    #[test]
+    fn a_pull_answer_is_checked_against_the_document_it_pulled() {
+        let uri = "file:///ws/a.kql";
+        let sent = Sent {
+            message: json!({ "id": 3, "method": "textDocument/diagnostic", "params": {} }),
+            id: Some(3),
+            kind: Kind::Pull(uri.to_string()),
+            effects: Vec::new(),
+            texts: BTreeMap::from([(uri.to_string(), "x\n".to_string())]),
+            previous: true,
+        };
+        let answers = BTreeMap::from([(3, &sent)]);
+        let report = json!({ "kind": "full", "resultId": "r", "items": [{ "range": {
+            "start": { "line": 0, "character": 0 }, "end": { "line": 9, "character": 0 } } }] });
+        let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let mut run = Run {
+                seen: Seen::default(),
+            };
+            run.absorb(
+                &[json!({ "id": 3, "result": report })],
+                &answers,
+                &BTreeMap::new(),
+                true,
+                &BTreeMap::new(),
+            );
+        }));
+        assert!(caught.is_err(), "a range past the pulled text is reported");
+    }
+
+    /// A provider that is `false` or `null` is off, as one that is absent.
+    #[test]
+    fn a_provider_that_is_off_is_not_offered() {
+        let capabilities = json!({
+            "hoverProvider": true,
+            "completionProvider": { "resolveProvider": true },
+            "definitionProvider": false,
+            "referencesProvider": null,
+            "codeLensProvider": { "resolveProvider": false },
+        });
+        assert_eq!(
+            offered(&capabilities),
+            [
+                "textDocument/hover",
+                "textDocument/completion",
+                "textDocument/codeLens"
+            ]
+        );
+        assert!(offered(&json!({})).is_empty());
     }
 }

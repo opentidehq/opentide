@@ -317,21 +317,33 @@ fn columns_in(source: &str) -> Vec<String> {
     names.into_iter().collect()
 }
 
-fn last_pipe(before: &str) -> Option<usize> {
-    let mut in_string = false;
-    let mut last = None;
-    let bytes = before.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' if in_string => i += 1,
-            b'"' => in_string = !in_string,
-            b'|' if !in_string => last = Some(i),
-            _ => {}
+/// The tokens of `before` that assistance reads, with their starts: the
+/// lexer's, so strings end where the parser's do (the shared quote kernel,
+/// #2918, #3187), white space and comments left out. A `"` the lexer leaves
+/// unclosed on the cursor's line holds the cursor, and the tokens stop there;
+/// one on an earlier line ends at its line break, as the lexer reads it.
+fn code_tokens(before: &str) -> Vec<(K, usize)> {
+    let line = before.rfind(['\n', '\r']).map_or(0, |i| i + 1);
+    let mut out = Vec::new();
+    for lexeme in crate::lexer::lex(before) {
+        let kind = <crate::syntax::Lang as rowan::Language>::kind_from_raw(lexeme.kind);
+        let start = usize::from(lexeme.range.start());
+        if kind == K::ERROR_TOKEN && before.as_bytes()[start] == b'"' && start >= line {
+            break;
         }
-        i += 1;
+        if !matches!(kind, K::WHITESPACE | K::COMMENT) {
+            out.push((kind, start));
+        }
     }
-    last
+    out
+}
+
+/// The last `|` token before the cursor.
+fn last_pipe(before: &str) -> Option<usize> {
+    code_tokens(before)
+        .into_iter()
+        .rev()
+        .find_map(|(kind, start)| (kind == K::PIPE).then_some(start))
 }
 
 // ---- Signature help -------------------------------------------------------
@@ -367,34 +379,20 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
 
 /// Innermost unclosed `name(` before the cursor and the comma count inside it.
 fn innermost_call(before: &str) -> Option<(String, u32)> {
-    let bytes = before.as_bytes();
     let mut stack: Vec<(usize, u32)> = Vec::new();
-    let mut in_string = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_string {
-            if b == b'\\' {
-                i += 1;
-            } else if b == b'"' {
-                in_string = false;
+    for (kind, start) in code_tokens(before) {
+        match kind {
+            K::L_PAREN => stack.push((start, 0)),
+            K::R_PAREN => {
+                stack.pop();
             }
-        } else {
-            match b {
-                b'"' => in_string = true,
-                b'(' => stack.push((i, 0)),
-                b')' => {
-                    stack.pop();
+            K::COMMA => {
+                if let Some(top) = stack.last_mut() {
+                    top.1 += 1;
                 }
-                b',' => {
-                    if let Some(top) = stack.last_mut() {
-                        top.1 += 1;
-                    }
-                }
-                _ => {}
             }
+            _ => {}
         }
-        i += 1;
     }
     let (open, commas) = *stack.last()?;
     // `open` is a `(` byte, and the word before it starts on a char.
@@ -402,4 +400,51 @@ fn innermost_call(before: &str) -> Option<(String, u32)> {
     let name_start = opentide_core::word_start(head, |c| c.is_ascii_alphanumeric() || c == '_');
     let name = cut(head, name_start, head.len()).to_string();
     (!name.is_empty()).then_some((name, commas))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pipe and call scans read strings as the lexer does (#3187): a
+    /// `"""` string holds `"`, a line break ends a `"` string, and a string
+    /// left open on the cursor's line holds the cursor.
+    #[test]
+    fn the_pipe_and_call_scans_read_strings_as_the_lexer_does() {
+        let call = innermost_call;
+        let f = |n: u32| Some(("STARTS_WITH".to_owned(), n));
+        assert_eq!(call("ROW x = STARTS_WITH(\"\"\"a\"b\"\"\", "), f(1));
+        assert_eq!(call("ROW x = STARTS_WITH(\"a\\\"b\", "), f(1));
+        // Open at the cursor: its commas are text.
+        assert_eq!(call("ROW x = STARTS_WITH(a, \"x, y"), f(1));
+        assert_eq!(call("ROW x = STARTS_WITH(a, \"\"\"x, y"), f(1));
+        assert_eq!(call("ROW x = STARTS_WITH(a, \"x)"), f(1));
+
+        let pipe = last_pipe;
+        let src = "FROM a | WHERE x == \"abc\n| ";
+        assert_eq!(pipe(src), src.rfind('|'));
+        let src = "FROM a | WHERE x == \"\"\"a\"b\"\"\" | ";
+        assert_eq!(pipe(src), src.rfind('|'));
+        // Open at the cursor: the pipe in it is text.
+        assert_eq!(pipe("FROM a | WHERE x == \"a | "), Some(7));
+        assert_eq!(pipe("FROM a | WHERE x == \"\"\"a | "), Some(7));
+    }
+
+    /// The scans walk the lexer's tokens once: a long run of strings, calls
+    /// and pipes is read in one pass (a scan from each quote would not end
+    /// in minutes at this size).
+    #[test]
+    fn the_pipe_and_call_scans_are_linear() {
+        let n: u32 = 100_000;
+        let src = format!(
+            "ROW x = STARTS_WITH({}",
+            "\"\"\"a\"\"\", \"\\\"\", ".repeat(n as usize)
+        );
+        assert_eq!(
+            innermost_call(&src),
+            Some(("STARTS_WITH".to_owned(), 2 * n))
+        );
+        let src = format!("FROM a{}", " | WHERE x == \"\"\"a\"\"\"".repeat(n as usize));
+        assert_eq!(last_pipe(&src), src.rfind('|'));
+    }
 }

@@ -665,3 +665,72 @@ async fn an_echoed_form_body_never_shows_the_secret_in_any_encoding() {
         assert!(!logged.contains(leak.as_str()), "{leak} in {logged}");
     }
 }
+
+/// An answer that echoes the secret in two forms whose occurrences overlap
+/// (percent-encoded with lower-case hex, then as it is) shows no part of it.
+/// A secret of 8 characters or more is among the request's credentials in
+/// every form, masked in one pass; a shorter one is not, and its forms were
+/// masked one after the other: the lower-case form went first and ate the
+/// head of the plain one, which was then never found, leaving `/Q8w`.
+#[tokio::test]
+async fn an_echo_whose_forms_overlap_never_shows_part_of_the_secret() {
+    const HALF: &str = "Q8w";
+    let secret = format!("{HALF}/{HALF}");
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(token_path(TENANT_ID)))
+        .respond_with(
+            ResponseTemplate::new(400)
+                .set_body_raw(format!("cannot parse {HALF}%2f{HALF}/{HALF}"), "text/plain"),
+        )
+        .mount(&server)
+        .await;
+    let stand = Stand::with_settings(
+        "prod",
+        TENANT_ID,
+        &secret,
+        None,
+        &sentinel::http_settings(std::time::Duration::from_secs(10)),
+    );
+    let failed = entra::sign_in_at(stand.cx(), &server.uri(), NAMES, ARM)
+        .await
+        .unwrap_err();
+    let shown = format!("{failed}\n{failed:?}\n{}", failed.text());
+    assert!(shown.contains("cannot parse ***"), "{shown}");
+    assert!(!shown.contains(HALF), "{shown}");
+}
+
+/// An answer that echoes a short secret (under 8 characters: not among the
+/// request's credentials) where the error's 200-character excerpt is cut shows
+/// no part of it: the body is masked before it is cut, as a cut of the masked
+/// excerpt could no longer find a secret it halved.
+#[tokio::test]
+async fn an_echo_the_excerpt_cuts_through_shows_no_part_of_the_secret() {
+    const SHORT: &str = "Q8w/Q8w";
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(token_path(TENANT_ID)))
+        .respond_with(
+            ResponseTemplate::new(500)
+                .set_body_raw(format!("{}{SHORT} end", "x".repeat(198)), "text/plain"),
+        )
+        .mount(&server)
+        .await;
+    let stand = Stand::with_settings(
+        "prod",
+        TENANT_ID,
+        SHORT,
+        None,
+        &sentinel::http_settings(std::time::Duration::from_secs(10)),
+    );
+    let failed = entra::sign_in_at(stand.cx(), &server.uri(), NAMES, ARM)
+        .await
+        .unwrap_err();
+    let shown = format!("{failed}\n{failed:?}\n{}", failed.text());
+    assert!(!shown.contains("Q8"), "{shown}");
+    // The mask is cut with the rest, at 200 characters.
+    assert!(
+        shown.contains(&format!("{}**\"", "x".repeat(198))),
+        "{shown}"
+    );
+}

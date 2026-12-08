@@ -102,7 +102,7 @@ struct Cql<'u, 'a> {
 }
 
 /// Argument names the functions of the catalog take.
-const ARGUMENTS: &[&str] = &[
+pub(super) const ARGUMENTS: &[&str] = &[
     "field", "function", "limit", "as", "order", "span", "values", "include", "key", "by",
 ];
 

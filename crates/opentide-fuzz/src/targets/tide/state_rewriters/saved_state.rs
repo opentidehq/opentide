@@ -47,24 +47,37 @@ const RULE: &str = "/w/objects/rules/fuzz.yaml";
 const MAX_TEXT: usize = 16 * 1024;
 
 pub(super) fn state(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    let mode = u.arbitrary::<u8>()? % 5;
-    match mode {
+    mode(u).map(|_| ())
+}
+
+/// Runs the mode the first byte names and returns its name (what the tests
+/// tell the modes apart by).
+fn mode(u: &mut Unstructured<'_>) -> arbitrary::Result<&'static str> {
+    Ok(match u.arbitrary::<u8>()? % 5 {
         // The bytes as they are: a BOM, CRLF and what is no UTF-8 reach the reader.
         0 => {
             shard(rest(u));
+            "shard"
         }
         1 => {
             let file = shard_file(u)?;
             shard(file.as_bytes());
+            "generated shard"
         }
-        2 => migration(text(u)),
+        2 => {
+            migration(text(u));
+            "migration"
+        }
         3 => {
             let rule = rule_file(u)?;
             migration(&rule);
+            "generated migration"
         }
-        _ => window(text(u)),
-    }
-    Ok(())
+        _ => {
+            window(text(u));
+            "window"
+        }
+    })
 }
 
 // ---- The shard ----
@@ -122,7 +135,7 @@ fn shard(file: &[u8]) -> bool {
 
 /// `shard` rendered, written and read again is `shard`, and its render is
 /// the render of what was read.
-fn renders_to_itself(shard: &Shard) {
+fn renders_to_itself(shard: &Shard) -> String {
     let reads = |rendered: &String| -> Result<Shard, String> {
         let fs = MemoryFs::new();
         fs.write(&shard.path, rendered.as_str());
@@ -146,6 +159,7 @@ fn renders_to_itself(shard: &Shard) {
         },
         &rendered,
     );
+    rendered
 }
 
 /// What a generated shard's pieces are drawn from: a name, a tenant, an id,
@@ -237,10 +251,10 @@ fn without_whole_lines(outer: &str, inner: &str) -> bool {
 }
 
 /// `migrate::plan` on a rule file, then `run::migrate` on a workspace that
-/// holds it.
-fn migration(rule: &str) {
+/// holds it. Returns whether it was read: `false` for a rule over [`MAX_TEXT`].
+fn migration(rule: &str) -> bool {
     if rule.len() > MAX_TEXT {
-        return;
+        return false;
     }
     let (ids, edited) = migrate::plan(Path::new(RULE), rule);
     let mut pairs: Vec<(&str, &str)> = ids
@@ -260,7 +274,7 @@ fn migration(rule: &str) {
                 "ids found, no edit and no error: {ids:?}"
             );
         }
-        return;
+        return true;
     };
     assert!(ids.errors.is_empty(), "an edit and a failure: {ids:?}");
     assert!(!ids.removed.is_empty(), "an edit that removes nothing");
@@ -294,6 +308,7 @@ fn migration(rule: &str) {
         "the plan moves other ids than the rule holds:\n{rule:?}"
     );
     migrates(rule, &ids.bindings, &edited);
+    true
 }
 
 /// The platforms whose ids move into a shard, written out here and not read
@@ -364,14 +379,16 @@ fn expected_bindings(rule: &str) -> Vec<(String, String, String)> {
 }
 
 /// Runs the migration over a workspace of that one rule.
-fn migrates(rule: &str, bindings: &[Binding], edited: &str) {
+fn migrates(rule: &str, bindings: &[Binding], edited: &str) -> usize {
     let fs = MemoryFs::new();
     fs.write(RULE, rule);
-    migrates_in(&fs, rule, bindings, edited);
+    migrates_in(&fs, rule, bindings, edited)
 }
 
-/// [`migrates`] over `fs`, which holds the rule at [`RULE`].
-fn migrates_in<F: WriteFs>(fs: &F, rule: &str, bindings: &[Binding], edited: &str) {
+/// [`migrates`] over `fs`, which holds the rule at [`RULE`]. Returns how many
+/// rules the run migrated.
+fn migrates_in<F: WriteFs>(fs: &F, rule: &str, bindings: &[Binding], edited: &str) -> usize {
+    let mut migrated = 0;
     let migration = run::migrate(fs as &dyn WriteFs, Path::new(WORKSPACE), Path::new(RULES));
     let after = fs.read(Path::new(RULE)).unwrap_or_default();
     for report in &migration.rules {
@@ -381,6 +398,7 @@ fn migrates_in<F: WriteFs>(fs: &F, rule: &str, bindings: &[Binding], edited: &st
                 shard,
                 ..
             } => {
+                migrated += 1;
                 assert_eq!(after, edited.as_bytes(), "the rule is not the planned edit");
                 assert!(
                     moved.is_empty() || shard.is_some(),
@@ -425,6 +443,7 @@ fn migrates_in<F: WriteFs>(fs: &F, rule: &str, bindings: &[Binding], edited: &st
                 .all(|report| !matches!(report.outcome, RuleOutcome::Migrated { .. })),
         "a second migration moved ids: {second:?}"
     );
+    migrated
 }
 
 /// What a generated rule's lines are drawn from.
@@ -504,7 +523,8 @@ fn pick_plain(u: &mut Unstructured<'_>, pool: &[&str]) -> arbitrary::Result<Stri
 
 /// `Window::parse` on a text: a window that parses is positive, in days,
 /// hours or minutes, and parses again from how its parts are written.
-fn window(text: &str) {
+/// Returns whether it parsed.
+fn window(text: &str) -> bool {
     let _ = window_text(text);
     match Window::parse(text) {
         Ok(window) => {
@@ -527,12 +547,14 @@ fn window(text: &str) {
                 "{window:?}"
             );
             assert!(!window.text().is_empty());
+            true
         }
         Err(message) => {
             assert!(
                 message == WINDOW_SHAPE || message == WINDOW_POSITIVE,
                 "{message:?}"
             );
+            false
         }
     }
 }
@@ -693,6 +715,168 @@ mod tests {
         assert!(shard(b"{}"));
         assert!(shard(&vec![b' '; MAX_TEXT]));
         assert!(!shard(&vec![b' '; MAX_TEXT + 1]));
+        // The limit is 16 KiB, not a product of other numbers.
+        assert!(shard(&vec![b' '; 16_384]));
+        assert!(!shard(&vec![b' '; 16_385]));
+    }
+
+    #[test]
+    fn a_rule_over_the_limit_is_not_read() {
+        let padded = |len: usize| format!("{}\n", "#".repeat(len - 1));
+        assert!(migration(&padded(2)));
+        assert!(migration(&padded(16_384)));
+        assert!(!migration(&padded(16_385)));
+        assert!(migration(&migratable_rule()));
+    }
+
+    #[test]
+    fn each_mode_runs_what_its_byte_names() {
+        let names = [
+            (0u8, "shard"),
+            (1, "generated shard"),
+            (2, "migration"),
+            (3, "generated migration"),
+            (4, "window"),
+            (5, "shard"),
+            (7, "migration"),
+            (254, "window"),
+        ];
+        for (byte, name) in names {
+            let data = input(byte, 0x41, 4000);
+            assert_eq!(mode(&mut Unstructured::new(&data)).unwrap(), name, "{byte}");
+        }
+    }
+
+    #[test]
+    fn the_window_check_says_whether_the_text_parsed() {
+        assert!(window("90d"));
+        assert!(window("12h"));
+        assert!(!window("0"));
+        assert!(!window("soon"));
+    }
+
+    #[test]
+    fn lines_keep_their_breaks() {
+        assert_eq!(lines("a\nbb\r\nccc"), ["a\n", "bb\r\n", "ccc"]);
+        assert!(lines("").is_empty());
+    }
+
+    #[test]
+    fn whole_lines_taken_out_are_found_in_order() {
+        assert!(without_whole_lines("a\nb\nc\n", "a\nc\n"));
+        assert!(without_whole_lines("a\nb\nc\n", ""));
+        assert!(!without_whole_lines("a\nb\nc\n", "c\na\n"));
+        assert!(!without_whole_lines("a\nb\n", "x\n"));
+        assert!(!without_whole_lines("a\nb\n", "a\nb"));
+    }
+
+    #[test]
+    fn a_migration_moves_the_ids_of_a_rule_once() {
+        let rule = migratable_rule();
+        let (ids, edited) = migrate::plan(Path::new(RULE), &rule);
+        let edited = edited.expect("the rule has an id to move");
+        assert_eq!(migrates(&rule, &ids.bindings, &edited), 1);
+        // A rule with nothing to move migrates nothing.
+        let bare = rule.replace("    rule_id::prod: 12345\n", "");
+        assert_eq!(migrates(&bare, &[], &bare), 0);
+    }
+
+    #[test]
+    fn a_render_is_returned_with_one_line_break_at_the_end() {
+        let file = json!({
+            "schema": SCHEMA_ID,
+            "object_uuid": UUID,
+            "platforms": {"crowdstrike": {"prod": "42"}},
+        })
+        .to_string();
+        let fs = MemoryFs::new();
+        let path = shard_path();
+        fs.write(&path, file.as_str());
+        let loaded = Shard::from_file(&fs, &path, Some(UUID)).expect("the shard loads");
+        let rendered = renders_to_itself(&loaded);
+        assert!(rendered.ends_with("}\n"), "{rendered:?}");
+        assert!(rendered.contains("\"crowdstrike\""), "{rendered:?}");
+        assert!(rendered.contains("\"42\""), "{rendered:?}");
+    }
+
+    /// Runs `draw` over many byte strings, keeping what each draw gives.
+    fn drawn<T>(draw: impl Fn(&mut Unstructured<'_>) -> arbitrary::Result<T>) -> Vec<T> {
+        (0..400u32)
+            .filter_map(|seed| {
+                let data: Vec<u8> = (0..900u32)
+                    .map(|at| {
+                        u8::try_from((at * 31 + seed * 7919 + (at * at) % 251) % 256).unwrap_or(0)
+                    })
+                    .collect();
+                draw(&mut Unstructured::new(&data)).ok()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_generated_shard_holds_ids_of_every_kind() {
+        let (mut numbers, mut nulls, mut bools, mut arrays) = (false, false, false, false);
+        for file in drawn(shard_file) {
+            let Ok(Value::Object(root)) = serde_json::from_str::<Value>(&file) else {
+                panic!("not an object: {file}");
+            };
+            let Some(Value::Object(platforms)) = root.get("platforms") else {
+                continue;
+            };
+            for tenants in platforms.values() {
+                let Value::Object(tenants) = tenants else {
+                    continue;
+                };
+                for id in tenants.values() {
+                    match id {
+                        Value::Number(_) => numbers = true,
+                        Value::Null => nulls = true,
+                        Value::Bool(_) => bools = true,
+                        Value::Array(_) => arrays = true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert!(
+            numbers && nulls && bools && arrays,
+            "{numbers} {nulls} {bools} {arrays}"
+        );
+    }
+
+    #[test]
+    fn a_generated_rule_takes_every_legacy_form() {
+        let rules = drawn(rule_file);
+        assert!(rules.iter().all(|rule| rule.starts_with("name: Rule")));
+        let any = |needle: &str| rules.iter().any(|rule| rule.contains(needle));
+        for needle in [
+            "  uuid: 12345\n",
+            "  uuid: not-a-uuid\n",
+            &format!("  uuid: {}\n", UUID.to_uppercase()),
+            &format!("  uuid: {UUID}\n"),
+            "    rule_id::",
+            "    rule_id:\n      ",
+            "    rule_id_bundle:\n      ",
+            "      other: 7\n",
+            "    rule_id: {prod: ",
+            "    # kept\n    query: q # trailing\n",
+            "    rule_id: 1",
+        ] {
+            assert!(any(needle), "no generated rule holds {needle:?}");
+        }
+    }
+
+    #[test]
+    fn pick_plain_takes_from_the_pool_and_sometimes_from_the_bytes() {
+        let pool = ["alpha", "beta"];
+        let mut u = Unstructured::new(&[0, 0, 0, 0]);
+        assert_eq!(pick_plain(&mut u, &pool).unwrap(), "alpha");
+        let mut u = Unstructured::new(&[0, 1, 0, 0]);
+        assert_eq!(pick_plain(&mut u, &pool).unwrap(), "beta");
+        let mut data = vec![255u8];
+        data.extend(b"abcdefghij".repeat(6));
+        let drawn = pick_plain(&mut Unstructured::new(&data), &pool).unwrap();
+        assert_eq!(drawn, "abcdefghijab", "cut at 12 characters");
     }
 
     /// A filesystem that reads as the memory one does and refuses every write.
@@ -756,6 +940,23 @@ mod tests {
         let fs = Refusing(MemoryFs::new());
         fs.0.write(RULE, rule.as_str());
         migrates_in(&fs, &rule, &ids.bindings, &edited);
+    }
+
+    #[test]
+    fn a_rule_that_failed_must_be_left_as_it_was() {
+        let broken = "rule_id: [unclosed\n";
+        let fs = MemoryFs::new();
+        fs.write(RULE, broken);
+        // The rule on disk differs from the one the check was given: flagged.
+        let changed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            migrates_in(&fs, "name: other\n", &[], "")
+        }));
+        assert!(
+            changed.is_err(),
+            "a failed rule that changed passed the check"
+        );
+        // The same text on disk and as the rule: nothing changed, nothing to flag.
+        assert_eq!(migrates_in(&fs, broken, &[], ""), 0);
     }
 
     #[test]

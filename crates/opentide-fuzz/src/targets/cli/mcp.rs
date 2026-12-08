@@ -236,9 +236,9 @@ pub fn parse_line(line: &str) -> Option<Operation> {
 
 /// Runs `operations` on a server over a copy of the corpus workspace, and
 /// checks each answer.
-pub fn exercise(operations: &[Operation], credential: &str) {
+pub fn exercise(operations: &[Operation], credential: &str) -> usize {
     let Some((_scratch, server)) = corpus_server(credential) else {
-        return;
+        return 0;
     };
     for operation in operations {
         match operation {
@@ -254,6 +254,7 @@ pub fn exercise(operations: &[Operation], credential: &str) {
             }
         }
     }
+    operations.len()
 }
 
 /// A server over a copy of the corpus workspace (kept by the returned folder),
@@ -355,6 +356,365 @@ fn check_read(uri: &str, answer: &Answer) {
                     "{what}: not JSON: {result}"
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bytes a seed draws from.
+    fn bytes_of(seed: u32) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..400)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[1]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_uri_is_a_fixed_one_a_template_with_a_variable_or_text() {
+        let (mut fixed, mut template, mut schema) = (false, false, false);
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let mut u = Unstructured::new(&bytes);
+            let Ok(text) = uri(&mut u) else { continue };
+            fixed |= text == "opentide://index" || text == "opentide://platforms";
+            template |= text.starts_with("opentide://rules/") && text.len() > 17;
+            schema |= text.starts_with("opentide://schemas/");
+        }
+        assert!(fixed && template && schema, "{fixed} {template} {schema}");
+    }
+
+    #[test]
+    fn a_value_is_a_string_a_number_a_boolean_null_an_array_or_an_object() {
+        let mut kinds = std::collections::BTreeSet::new();
+        let mut numbers = std::collections::BTreeSet::new();
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let mut u = Unstructured::new(&bytes);
+            let Ok(drawn) = value(&mut u, 0) else {
+                continue;
+            };
+            let kind = match &drawn {
+                Value::String(_) => "string",
+                Value::Number(n) => {
+                    numbers.insert(n.to_string());
+                    "number"
+                }
+                Value::Bool(_) => "bool",
+                Value::Null => "null",
+                Value::Array(_) => "array",
+                Value::Object(_) => "object",
+            };
+            kinds.insert(kind);
+        }
+        assert_eq!(
+            kinds.into_iter().collect::<Vec<_>>(),
+            ["array", "bool", "null", "number", "object", "string"]
+        );
+        for number in [
+            "-1",
+            "0",
+            "1",
+            "2",
+            "5",
+            "100",
+            "1099511627776",
+            "9223372036854775807",
+        ] {
+            assert!(
+                numbers.contains(number),
+                "{number} never drawn: {numbers:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_script_line_is_a_call_a_read_or_nothing() {
+        let Some(Operation::Call(name, arguments)) = parse_line("call list_rules {\"limit\": 2}")
+        else {
+            panic!("not a call");
+        };
+        assert_eq!(name, "list_rules");
+        assert_eq!(arguments["limit"], 2);
+        let Some(Operation::Call(name, arguments)) = parse_line("call list_rules") else {
+            panic!("not a call");
+        };
+        assert_eq!((name.as_str(), arguments.len()), ("list_rules", 0));
+        let Some(Operation::Call(_, arguments)) = parse_line("call x [1]") else {
+            panic!("not a call");
+        };
+        assert!(arguments.is_empty());
+        let Some(Operation::Read(uri)) = parse_line("read opentide://index") else {
+            panic!("not a read");
+        };
+        assert_eq!(uri, "opentide://index");
+        assert!(parse_line("write x").is_none());
+        assert!(parse_line("").is_none());
+    }
+
+    fn fails(check: impl FnOnce() + std::panic::UnwindSafe) -> bool {
+        std::panic::catch_unwind(check).is_err()
+    }
+
+    #[test]
+    fn an_answer_is_held_to_what_an_answer_is() {
+        let ok =
+            Answer::Result(json!({"isError": false, "content": [{"type": "text", "text": "x"}]}));
+        check_call("list_rules", &Map::new(), &ok);
+        // An error is data, never a JSON-RPC error; none is internal.
+        let error = Answer::Error(json!({"code": -32602, "message": "bad"}));
+        assert!(fails(|| check_call("x", &Map::new(), &error)));
+        let internal = Answer::Error(json!({"code": -32603, "message": "bad"}));
+        assert!(fails(|| not_internal("x", &internal)));
+        not_internal("x", &error);
+        assert!(fails(|| not_internal(
+            "x",
+            &Answer::Error(json!({"message": "m"}))
+        )));
+        assert!(fails(|| not_internal(
+            "x",
+            &Answer::Error(json!({"code": 1}))
+        )));
+        for bad in [
+            json!({"content": []}),
+            json!({"isError": false}),
+            json!({"isError": false, "content": [{"type": "image", "text": "x"}]}),
+            json!({"isError": false, "content": [{"type": "text"}]}),
+        ] {
+            assert!(fails(|| check_call("x", &Map::new(), &Answer::Result(bad))));
+        }
+        check_call(
+            "x",
+            &Map::new(),
+            &Answer::Result(json!({"isError": false, "content": []})),
+        );
+    }
+
+    #[test]
+    fn a_call_for_a_tenant_without_credentials_must_fail_or_say_why() {
+        let live = json!({"live": true})
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let real = json!({"dry_run": false})
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let reaches = |name: &str, arguments: &Map<String, Value>, result: Value| {
+            let (name, arguments) = (name.to_owned(), arguments.clone());
+            fails(move || reaches_no_tenant("w", &name, &arguments, &result))
+        };
+        // Untyped success: reached a tenant.
+        assert!(reaches("validate_query", &live, json!({"isError": false})));
+        assert!(reaches("run_query", &live, json!({"isError": false})));
+        assert!(reaches("deploy_rule", &real, json!({"isError": false})));
+        // An error, or a typed answer, is the way it ends.
+        assert!(!reaches("validate_query", &live, json!({"isError": true})));
+        assert!(!reaches(
+            "validate_query",
+            &live,
+            json!({"structuredContent": {"supported": false}})
+        ));
+        assert!(!reaches(
+            "deploy_rule",
+            &real,
+            json!({"structuredContent": {"dry_run": true}})
+        ));
+        assert!(!reaches(
+            "run_query",
+            &live,
+            json!({"structuredContent": {"error": "no"}})
+        ));
+        assert!(!reaches(
+            "run_query",
+            &live,
+            json!({"structuredContent": {"error": {"c": 1}}})
+        ));
+        // Deployed, typed or not.
+        assert!(reaches(
+            "deploy_rule",
+            &real,
+            json!({"structuredContent": {"dry_run": true, "deployed": true}})
+        ));
+        // A call that does not ask for a tenant is not held to it.
+        assert!(!reaches("list_rules", &live, json!({"isError": false})));
+        assert!(!reaches(
+            "validate_query",
+            &Map::new(),
+            json!({"isError": false})
+        ));
+        assert!(!reaches("deploy_rule", &live, json!({"isError": false})));
+        assert!(!reaches("run_query", &real, json!({"isError": false})));
+    }
+
+    #[test]
+    fn a_read_answers_one_item_of_its_own_uri_and_json_is_json() {
+        let item = |uri: &str, mime: &str, text: Value| {
+            Answer::Result(json!({"contents": [{"uri": uri, "mimeType": mime, "text": text}]}))
+        };
+        check_read("u", &item("u", "application/json", json!("{\"a\":1}")));
+        check_read("u", &item("u", "text/plain", json!("not json")));
+        check_read(
+            "u",
+            &Answer::Error(json!({"code": -32002, "message": "no"})),
+        );
+        assert!(fails(|| check_read(
+            "u",
+            &item("v", "text/plain", json!("x"))
+        )));
+        assert!(fails(|| check_read(
+            "u",
+            &item("u", "text/plain", json!(1))
+        )));
+        assert!(fails(|| check_read(
+            "u",
+            &item("u", "application/json", json!("{"))
+        )));
+        assert!(fails(|| check_read(
+            "u",
+            &Answer::Result(json!({"contents": []}))
+        )));
+        assert!(fails(|| check_read(
+            "u",
+            &Answer::Result(json!({"contents": [
+                {"uri": "u", "mimeType": "text/plain", "text": "a"},
+                {"uri": "u", "mimeType": "text/plain", "text": "b"}
+            ]}))
+        )));
+        assert!(fails(|| check_read(
+            "u",
+            &Answer::Error(json!({"code": -32603, "message": "m"}))
+        )));
+    }
+
+    #[test]
+    fn a_planted_credential_in_an_answer_is_seen() {
+        no_credential("planted-credential-1", &Answer::Result(json!({"a": "b"})));
+        assert!(fails(|| no_credential(
+            "planted-credential-1",
+            &Answer::Result(json!({"a": "planted-credential-1"}))
+        )));
+        assert!(fails(|| no_credential(
+            "planted-credential-1",
+            &Answer::Error(json!({"message": "planted-credential-1"}))
+        )));
+    }
+
+    #[test]
+    fn a_server_over_the_corpus_answers_a_read_and_a_call() {
+        let (_scratch, server) = corpus_server("planted-credential-2").expect("a server");
+        let Answer::Result(read) = server.read("opentide://index") else {
+            panic!("the index is not read");
+        };
+        assert_eq!(read["contents"][0]["uri"], "opentide://index");
+        let Answer::Result(call) = server.call("search", &Map::new()) else {
+            panic!("a call answers a result");
+        };
+        assert!(call["isError"].is_boolean(), "{call}");
+        let Answer::Result(unknown) = server.call("no_such_tool", &Map::new()) else {
+            panic!("a call answers a result");
+        };
+        assert_eq!(unknown["isError"], true, "{unknown}");
+        // The same operations, run and checked; and the target reads its input.
+        exercise(
+            &[
+                Operation::Read("opentide://index".to_owned()),
+                Operation::Call("search".to_owned(), Map::new()),
+            ],
+            "planted-credential-2",
+        );
+        for first in [0_u8, 1, 2, 3] {
+            let mut bytes = vec![first];
+            bytes.extend_from_slice(b"call search {}\nread opentide://index");
+            bytes.extend_from_slice(&bytes_of(u32::from(first)));
+            let mut u = Unstructured::new(&bytes);
+            assert!(target(&mut u).is_ok());
+            assert!(u.len() < bytes.len() - 1, "{first}: nothing was read");
+        }
+    }
+
+    #[test]
+    fn a_string_is_one_of_the_tables_or_text_of_the_inputs_own() {
+        let (mut table, mut own) = (0, 0);
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let drawn = string(&mut Unstructured::new(&bytes)).expect("a string");
+            if STRINGS.contains(&drawn.as_str()) {
+                table += 1;
+            } else {
+                own += 1;
+                assert!(drawn != "xyzzy", "{drawn}");
+            }
+        }
+        assert!(table > 400 && own > 20, "{table} from the table, {own} own");
+    }
+
+    fn depth_of(value: &Value) -> usize {
+        match value {
+            Value::Array(items) => 1 + items.iter().map(depth_of).max().unwrap_or(0),
+            Value::Object(map) => 1 + map.values().map(depth_of).max().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn a_value_nests_at_most_a_few_levels_and_arguments_name_the_tools_keys() {
+        let mut deepest = 0;
+        let (mut with_keys, mut keys_seen) = (0, std::collections::BTreeSet::new());
+        for seed in 0..800 {
+            let bytes = bytes_of(seed);
+            let drawn = value(&mut Unstructured::new(&bytes), 0).expect("a value");
+            deepest = deepest.max(depth_of(&drawn));
+            // Below the top a value is a scalar: one level of nesting.
+            assert!(depth_of(&drawn) <= 1, "{drawn}");
+            let map = arguments(&mut Unstructured::new(&bytes), 0).expect("arguments");
+            with_keys += usize::from(!map.is_empty());
+            assert!(map.len() <= 4);
+            for key in map.keys() {
+                assert!(KEYS.contains(&key.as_str()), "{key}");
+                keys_seen.insert(key.clone());
+            }
+        }
+        assert_eq!(deepest, 1);
+        assert!(with_keys > 400, "{with_keys} of 800 have arguments");
+        assert!(keys_seen.len() > 15, "{keys_seen:?}");
+    }
+
+    #[test]
+    fn the_operations_of_a_run_are_all_made_and_checked() {
+        let operations = [
+            Operation::Read("opentide://index".to_owned()),
+            Operation::Call("search".to_owned(), Map::new()),
+            Operation::Read("opentide://nowhere".to_owned()),
+        ];
+        assert_eq!(exercise(&operations, "planted-credential-3"), 3);
+        assert_eq!(exercise(&[], "planted-credential-3"), 0);
+    }
+
+    #[test]
+    fn an_odd_first_byte_is_a_script_to_the_end_and_an_even_one_a_draw() {
+        let mut odd = vec![1_u8];
+        odd.extend_from_slice(b"read opentide://index\n");
+        odd.extend_from_slice(&bytes_of(1));
+        let mut u = Unstructured::new(&odd);
+        assert!(target(&mut u).is_ok());
+        assert_eq!(u.len(), 0, "a script was not read to the end");
+        for even in [0_u8, 2, 254] {
+            let mut bytes = vec![even];
+            bytes.extend_from_slice(&bytes_of(u32::from(even)));
+            let mut u = Unstructured::new(&bytes);
+            assert!(target(&mut u).is_ok());
+            assert!(
+                !u.is_empty() || bytes.len() < 3,
+                "{even}: a draw took every byte"
+            );
         }
     }
 }
