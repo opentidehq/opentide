@@ -25,7 +25,7 @@
 //! - A [`DeployError`] of `Rule` scope that carries a cancelled connector
 //!   error is a rule failure, as the scope wins (`settle` checks it first).
 
-use opentide_schema::platforms::PlatformId;
+use opentide_schema::platforms::{ExternalId, PlatformId};
 
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{decimal, digit_value, is_digit};
@@ -57,7 +57,9 @@ pub enum IdKind {
     Text,
     /// The id as a number; one that is not a number is the sender's error.
     Number,
-    /// The id as a number when it is one, otherwise as text (Sysdig).
+    /// The id as a number when it is one, otherwise as text. No built-in
+    /// platform's state schema keeps this since `keeps` reads the schema
+    /// (#3174); the proved table still names it.
     NumberOrText,
 }
 
@@ -366,23 +368,31 @@ fn recorded(kind: IdKind, id: &[u8]) -> (r: Decision)
 
 /// What the deployment state of *platform* keeps: the one table, so a sender
 /// cannot record an id for a platform that keeps none, or in another type.
+/// The id's type is the state schema's (`Platform::external_id`, which
+/// `normalise_external_id` holds a record to), so the two cannot disagree
+/// (#3174).
 #[must_use]
 pub const fn keeps(platform: PlatformId) -> Keeps {
-    let (id, gone_without_id) = match platform {
+    let id = match platform.spec().external_id {
+        ExternalId::None => IdKind::Nothing,
+        ExternalId::Int => IdKind::Number,
+        ExternalId::Text { .. } => IdKind::Text,
+    };
+    let gone_without_id = match platform {
+        PlatformId::Graylog
+        | PlatformId::Bitdefender
+        | PlatformId::GoogleSecops
+        | PlatformId::Exabeam
+        | PlatformId::Datadog
+        | PlatformId::Sysdig => true,
         PlatformId::Sentinel
         | PlatformId::MicrosoftDefender
         | PlatformId::Splunk
         | PlatformId::CarbonBlackCloud
         | PlatformId::Harfanglab
-        | PlatformId::Elastic => (IdKind::Nothing, false),
-        PlatformId::Graylog
-        | PlatformId::Bitdefender
-        | PlatformId::GoogleSecops
-        | PlatformId::Exabeam
-        | PlatformId::Datadog => (IdKind::Text, true),
-        PlatformId::Crowdstrike => (IdKind::Text, false),
-        PlatformId::SentinelOne => (IdKind::Number, false),
-        PlatformId::Sysdig => (IdKind::NumberOrText, true),
+        | PlatformId::Elastic
+        | PlatformId::Crowdstrike
+        | PlatformId::SentinelOne => false,
     };
     Keeps {
         id,
@@ -746,8 +756,44 @@ mod tests {
     fn the_platforms_that_address_a_rule_by_uuid_keep_no_id() {
         assert_eq!(keeps(PlatformId::Sentinel).id, IdKind::Nothing);
         assert_eq!(keeps(PlatformId::SentinelOne).id, IdKind::Number);
-        assert_eq!(keeps(PlatformId::Sysdig).id, IdKind::NumberOrText);
+        assert_eq!(keeps(PlatformId::Sysdig).id, IdKind::Number);
         assert_eq!(keeps(PlatformId::Graylog).id, IdKind::Text);
+    }
+
+    /// #3174: what the decision records for a platform is what its state
+    /// schema keeps. A number only where the state takes it as a number, text
+    /// only where it keeps text, nothing where it keeps none: Sysdig's state
+    /// keeps numbers only, so a signed id there is `NotANumber`, not a text
+    /// record the state write then refuses.
+    #[test]
+    fn what_the_decision_records_is_what_the_state_schema_keeps() {
+        use opentide_schema::platforms::external_id_kind;
+        use opentide_workspace::state::shard::{self, normalise_external_id};
+        for platform in PlatformId::ALL {
+            let name = platform.as_str();
+            let kind = external_id_kind(name);
+            for id in ["0", "42", "007", "+42", "-5", "x"] {
+                let change = StateChange::of(
+                    &done(Some(id), Operation::Create),
+                    &plan(None, keeps(platform)),
+                );
+                match &change {
+                    StateChange::Record(RemoteId::Int(number)) => assert!(
+                        normalise_external_id(name, &shard::ExternalId::Int(*number)).is_ok(),
+                        "{name}: {id} recorded as a number the state refuses"
+                    ),
+                    StateChange::Record(RemoteId::Text(_)) => assert!(
+                        matches!(kind, ExternalId::Text { .. }),
+                        "{name}: {id} recorded as text, the state keeps {kind:?}"
+                    ),
+                    StateChange::None => assert_eq!(kind, ExternalId::None, "{name}: {id}"),
+                    StateChange::NotANumber(_) => {
+                        assert_eq!(kind, ExternalId::Int, "{name}: {id}");
+                    }
+                    other => panic!("{name}: {id} gave {other:?}"),
+                }
+            }
+        }
     }
 
     #[test]
