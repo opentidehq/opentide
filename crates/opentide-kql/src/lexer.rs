@@ -426,6 +426,11 @@ fn quoted_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (r: (usize, boo
     }
     let ghost w0 = memo.work();
     let mut read = Ghost(0int);
+    // shortcut: the kernel counts its reads in ghost code only (`read`, bound
+    // by `quoted_body`'s ensures), so the test count adds the bytes the call
+    // spans, from its result: it catches a caller that scans a byte again,
+    // not a kernel that reads past its answer, which the proof rules out.
+    // Upgrade when the kernel gains a run-time read count.
     let r = match quoted_body(bytes, at, rule, &mut read) {
         Ok(end) => {
             proof {

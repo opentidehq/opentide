@@ -188,97 +188,90 @@ fn word_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | ':' | '#' | '@' | '.')
 }
 
-/// The innermost call left open before the cursor: its name, the text of its
-/// argument list so far, and where that text starts.
-fn open_call(before: &str) -> Option<(String, &str)> {
-    let (code, open_string) = code_chars(before);
-    if open_string {
+/// The innermost call left open before the cursor: its name, and the code
+/// characters of its argument list so far (`code_chars`).
+fn open_call(before: &str) -> Option<(String, Vec<(usize, char)>)> {
+    let (code, open) = code_chars(before);
+    if open {
         return None;
     }
     let mut stack: Vec<usize> = Vec::new();
-    for (i, c) in code {
+    for (k, &(_, c)) in code.iter().enumerate() {
         match c {
-            '(' => stack.push(i),
+            '(' => stack.push(k),
             ')' => {
                 stack.pop();
             }
             _ => {}
         }
     }
-    let open = *stack.last()?;
-    // `open` is a `(` (from `char_indices`), and the word before it starts on
-    // a char.
+    let k = *stack.last()?;
+    let open = code[k].0;
+    // `open` is a `(` (a token's), and the word before it starts on a char.
     let head = crate::cut(before, 0, open);
     let name_start =
         opentide_core::word_start(head, |c| c.is_ascii_alphanumeric() || c == '_' || c == ':');
     let name = crate::cut(head, name_start, head.len());
-    (!name.is_empty()).then(|| (name.to_string(), crate::cut(before, open + 1, before.len())))
+    (!name.is_empty()).then(|| (name.to_string(), code[k + 1..].to_vec()))
 }
 
-/// The characters of `text` outside strings and comments, with their byte
-/// offsets, and whether `text` ends inside a string or a comment. A comment
-/// starts only where a token may, as in CQL: `https://x` is not one.
+/// The characters of `text` outside strings, regexes' patterns and comments,
+/// with their byte offsets, and whether the text ends inside a string, a
+/// regex or a block comment. They are read off the lexer's tokens, so they
+/// end where the parser's do (#3181): the lexer says what is a comment, a
+/// string or a regex (`https://x` is no comment; a `"` in a regex opens no
+/// string).
 fn code_chars(text: &str) -> (Vec<(usize, char)>, bool) {
-    #[derive(PartialEq)]
-    enum In {
-        Code,
-        String { escaped: bool },
-        Line,
-        Block,
-    }
-    let mut state = In::Code;
     let mut out = Vec::new();
-    let mut prev = ' ';
-    let mut chars = text.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        let next = chars.peek().map(|&(_, n)| n);
-        match state {
-            In::String { escaped } => {
-                state = if escaped {
-                    In::String { escaped: false }
-                } else if c == '\\' {
-                    In::String { escaped: true }
-                } else if c == '"' {
-                    In::Code
-                } else {
-                    In::String { escaped: false }
-                };
-            }
-            In::Line => {
-                if c == '\n' {
-                    state = In::Code;
-                }
-            }
-            In::Block => {
-                if c == '*' && next == Some('/') {
-                    chars.next();
-                    state = In::Code;
-                }
-            }
-            In::Code => {
-                let token_start = prev.is_whitespace() || "|([{,;=".contains(prev);
-                if c == '/' && token_start && next == Some('/') {
-                    state = In::Line;
-                } else if c == '/' && token_start && next == Some('*') {
-                    chars.next();
-                    state = In::Block;
-                } else if c == '"' {
-                    state = In::String { escaped: false };
-                } else {
-                    out.push((i, c));
-                }
-            }
+    for lexeme in crate::lexer::lex(text) {
+        let range = std::ops::Range::<usize>::from(lexeme.range);
+        let token = crate::cut(text, range.start, range.end);
+        match kind_of(&lexeme) {
+            K::LINE_COMMENT | K::BLOCK_COMMENT | K::STRING_TOKEN | K::REGEX_PATTERN_TOKEN => {}
+            // No `"` closes after it: the text ends inside a string.
+            K::ERROR_TOKEN if token.starts_with('"') => return (out, true),
+            _ => out.extend(token.char_indices().map(|(i, c)| (range.start + i, c))),
         }
-        prev = c;
     }
-    (out, matches!(state, In::String { .. } | In::Block))
+    (out, ends_open(text))
+}
+
+/// The kind of a lexeme of the CQL lexer.
+fn kind_of(lexeme: &opentide_parse::Lexeme) -> K {
+    <crate::syntax::Lang as rowan::Language>::kind_from_raw(lexeme.kind)
+}
+
+/// Whether `text` ends inside a regex or a block comment the lexer would read
+/// if it were closed: the lexer itself says, on the text with the closer
+/// added (a `/` that ends a regex's pattern, a `*/` that ends a comment
+/// started before it). Unclosed, the lexer reads a block comment's `/*` as
+/// operators, so `code_chars` alone sees code; an unclosed regex is a
+/// pattern token that runs to the end, which `code_chars` skips, so this
+/// matters for a regex only inside an enclosing call (a subquery's regex in a
+/// call's argument, `join(query={x=/a, `).
+fn ends_open(text: &str) -> bool {
+    let closed = |closer: &str| crate::lexer::lex(&format!("{text}{closer}"));
+    let regex = closed("/");
+    let regex_open = matches!(
+        regex.as_slice(),
+        [.., pattern, slash]
+            if kind_of(pattern) == K::REGEX_PATTERN_TOKEN
+                && kind_of(slash) == K::SLASH
+                && usize::from(slash.range.start()) == text.len()
+    );
+    regex_open
+        || crate::lexer::lex(&format!("{text}*/"))
+            .last()
+            .is_some_and(|last| {
+                kind_of(last) == K::BLOCK_COMMENT && usize::from(last.range.start()) < text.len()
+            })
 }
 
 /// Split argument text at top-level commas, comments left out.
-fn top_level_arguments(args: &str) -> Vec<String> {
+fn top_level_arguments(args: &[(usize, char)]) -> Vec<String> {
     let mut parts = vec![String::new()];
     let mut depth = 0i32;
-    for (_, c) in code_chars(args).0 {
+    for &(_, c) in args {
         match c {
             '(' | '[' | '{' => depth += 1,
             ')' | ']' | '}' => depth -= 1,
@@ -328,7 +321,7 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
             documentation: Some(parameter_detail(p)),
         })
         .collect();
-    let current = top_level_arguments(args).pop().unwrap_or_default();
+    let current = top_level_arguments(&args).pop().unwrap_or_default();
     let active = match argument_name(&current) {
         Some(n) => shown.iter().position(|p| p.answers_to(n)),
         None => shown.iter().position(|p| p.unnamed),
@@ -421,7 +414,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
             return event_items(catalog);
         }
         if let Some((call, args)) = open_call(before) {
-            let current = top_level_arguments(args).pop().unwrap_or_default();
+            let current = top_level_arguments(&args).pop().unwrap_or_default();
             if let (Some(f), Some(arg)) = (catalog.function(&call), argument_name(&current))
                 && let Some(p) = f.parameter(arg)
             {
@@ -458,7 +451,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
         && let Some((call, args)) = open_call(before)
         && let Some(f) = catalog.function(&call)
     {
-        let arguments = top_level_arguments(args);
+        let arguments = top_level_arguments(&args);
         let mut given: Vec<&str> = arguments.iter().filter_map(|a| argument_name(a)).collect();
         // A finished argument without a name binds the omittable parameter.
         let finished = &arguments[..arguments.len().saturating_sub(1)];
@@ -487,4 +480,53 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
     let mut items: Vec<CompletionItem> = function_items(catalog).collect();
     items.extend(field_items(catalog));
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(before: &str) -> Option<String> {
+        open_call(before).map(|(name, _)| name)
+    }
+
+    /// The open call is found on the lexer's tokens (#3181): a `"` in a regex
+    /// opens no string, and a string, a regex or a block comment left open at
+    /// the cursor holds it.
+    #[test]
+    fn the_open_call_is_read_as_the_lexer_reads_the_text() {
+        let in_ = Some("in".to_owned());
+        assert_eq!(call("x=/a\"/ | in(field=x, values=["), in_);
+        assert_eq!(call("x=/a/ | in(field=x, values=["), in_);
+        assert_eq!(call("in(field=\"a\\\"(\", values=["), in_);
+        // Open at the cursor: no help.
+        assert_eq!(call("in(field=x, values=[\"a, b"), None);
+        assert_eq!(call("in(field=x, values=[\"a\n(b"), None);
+        assert_eq!(call("x=/a, in(field=x, "), None);
+        assert_eq!(call("in(field=x, /* values=(b"), None);
+        // Inside a call, a subquery's regex and a block comment still open at the cursor: the
+        // tokens alone show the call open there, only `ends_open` sees the cursor is not code.
+        assert_eq!(call("join(query={x=/a, "), None);
+        assert_eq!(call("in(field=x, /* values, "), None);
+        // Closed, a comment hides its commas and parentheses.
+        let (name, args) = open_call("in(field=x, /* ,( */ values=[").unwrap();
+        assert_eq!(name, "in");
+        assert_eq!(top_level_arguments(&args).len(), 2);
+    }
+
+    /// One pass over the lexer's tokens: a long run of regexes, strings and
+    /// calls is read in time linear in its length (a scan from each opener
+    /// would not end in minutes at this size).
+    #[test]
+    fn the_open_call_is_found_in_linear_time() {
+        let n = 50_000;
+        let before = format!(
+            "{}in(field=x, values=[{}",
+            "x=/a\"/ | ".repeat(n),
+            "\"a\\\"(\", f(1), ".repeat(n)
+        );
+        let (name, args) = open_call(&before).unwrap();
+        assert_eq!(name, "in");
+        assert_eq!(top_level_arguments(&args).len(), 2);
+    }
 }
