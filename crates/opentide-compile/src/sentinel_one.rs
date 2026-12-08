@@ -275,10 +275,9 @@ pub fn compile(
     use crate::compiler::{Compiler, SentinelOne};
     let status = rule
         .block(PLATFORM)
-        .and_then(|block| block.get("status"))
-        .and_then(Json::as_str)
+        .and_then(deploy::status)
         .unwrap_or_default();
-    let Some(action) = deploy::action(cx, DISPLAY, status, known)? else {
+    let Some(action) = deploy::action(cx, DISPLAY, &status, known)? else {
         return Ok(Vec::new());
     };
     let body = SentinelOne::body(&SentinelOne::compile(cx, rule, tenant)?);

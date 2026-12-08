@@ -190,8 +190,16 @@ def gh(*args: str) -> str:
 def main(run: Callable[..., str] = gh) -> int:
     """Judge the pull request ``REPO``#``PR_NUMBER``."""
     repo, number = os.environ["REPO"], os.environ["PR_NUMBER"]
-    files = mutated(changed_files(repo, number, run))
-    verdict = judge(description(repo, number, run) if files else "", files)
+    try:
+        files = mutated(changed_files(repo, number, run))
+        verdict = judge(description(repo, number, run) if files else "", files)
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or "").strip().splitlines()
+        print(
+            f"::error::The GitHub API did not answer ({detail[-1] if detail else error}): "
+            "nothing was judged. Re-run failed jobs once it does."
+        )
+        return 1
     if verdict.ok:
         print(verdict.message)
         return 0

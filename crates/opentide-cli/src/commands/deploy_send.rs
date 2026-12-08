@@ -1120,8 +1120,7 @@ impl<'c> Sender<'_, 'c> {
     ) -> Result<StatusStrategy, Raised> {
         let status = rule
             .block(platform)
-            .and_then(|block| block.get("status"))
-            .map(Json::to_text)
+            .and_then(opentide_compile::deploy::status)
             .unwrap_or_default();
         self.compile
             .statuses

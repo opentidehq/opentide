@@ -7,7 +7,6 @@ use opentide_connectors::connector::DeployRequest;
 use opentide_schema::platforms::PlatformId;
 
 use super::{Batch, DeployLog, Outgoing, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE};
-use crate::json::Json;
 
 impl Sender<'_, '_> {
     /// Elastic: each rule deleted, or checked then created or updated; a
@@ -65,7 +64,7 @@ impl Sender<'_, '_> {
             log.finished(result);
             return Ok(Prep::Next);
         };
-        let status = raw.get("status").map(Json::to_text).unwrap_or_default();
+        let status = opentide_compile::deploy::status(raw).unwrap_or_default();
         let strategy = match self.compile.statuses.strategy(&status) {
             Ok(strategy) => strategy,
             Err(error) => {

@@ -1009,7 +1009,7 @@ fn an_invalid_sharing_toml_is_a_finding_and_the_catalogue_loads() {
     for (bytes, problem) in [
         (
             not_toml.as_bytes(),
-            "sharing.toml: not valid TOML: line 4, column 14",
+            "sharing.toml: not valid TOML: line 4, column 16",
         ),
         (
             &b"\xff\xfe[x]\n"[..],

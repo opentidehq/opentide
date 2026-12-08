@@ -1,4 +1,4 @@
-//! [`choose!`]: a generator's choice between alternatives, and the census that
+//! [`choose!`](crate::choose!): a generator's choice between alternatives, and the census that
 //! holds every alternative to being written.
 //!
 //! A generator is mostly choices: "a field, a word, a quoted name or a
@@ -9,9 +9,9 @@
 //! nightly filed 258 survivors in the generators by 2026-12-08, 136 of them a
 //! deleted arm or a guard set to `true` or `false`.
 //!
-//! [`choose!`] makes the same choice from the same bytes, and in a test build
+//! [`choose!`](crate::choose!) makes the same choice from the same bytes, and in a test build
 //! records which arm each site took, and each guard both ways. A census test
-//! ([`census`]) draws a range of seeds and asserts that every arm of every site
+//! (`census`) draws a range of seeds and asserts that every arm of every site
 //! in a file was taken and every guard was seen holding and failing: one test
 //! holds every choice of a generator. An arm that can never be reached (a weight
 //! of `0`, a guard that never holds, a site no draw gets to) fails it, and so
@@ -35,14 +35,15 @@ pub fn index(draw: &mut Draw<'_, '_>, weights: &[u32]) -> usize {
         return 0;
     }
     let mut at = draw.below(total);
-    for (slot, weight) in weights.iter().enumerate() {
-        let weight = *weight as usize;
-        if at < weight {
-            return slot;
-        }
-        at -= weight;
-    }
-    weights.len() - 1
+    // `at` is below the sum of the weights, so a slot always takes it: the
+    // fallback is never reached.
+    weights
+        .iter()
+        .position(|weight| {
+            let weight = *weight as usize;
+            at.checked_sub(weight).map(|rest| at = rest).is_none()
+        })
+        .unwrap_or_default()
 }
 
 /// One choice between alternatives, from the bytes of `draw`.
@@ -60,7 +61,7 @@ pub fn index(draw: &mut Draw<'_, '_>, weights: &[u32]) -> usize {
 /// slot of `n`: the draw reads the same bytes, a guard is evaluated only for the
 /// alternative drawn, and when it does not hold the last alternative is taken.
 /// The last has no guard. In a test build, the site, the alternative taken and
-/// each guard's outcome go to the [`census`].
+/// each guard's outcome go to the `census`.
 ///
 /// A false guard goes to the *last* alternative, where a `match` goes to the
 /// next arm whose pattern takes the value: the two agree only when no later
@@ -94,7 +95,7 @@ macro_rules! choose {
 }
 
 /// A dispatch on a name drawn earlier (a command from a weighted table, say),
-/// recorded as [`choose!`] is.
+/// recorded as [`choose!`](crate::choose!) is.
 ///
 /// ```text
 /// dispatch!(pick;
@@ -266,7 +267,7 @@ pub mod census {
 
     /// `source` with each comment, string and character literal blanked to
     /// spaces, line breaks kept. Raw strings are read as plain ones.
-    fn code(source: &str) -> String {
+    pub fn code(source: &str) -> String {
         #[derive(Clone, Copy, PartialEq)]
         enum In {
             Code,
@@ -579,7 +580,8 @@ mod tests {
                 continue;
             }
             with += 1;
-            if !source.contains("census::assert_every_alternative(") {
+            // Called from code, not named in a comment or a string.
+            if !census::code(&source).contains("census::assert_every_alternative(") {
                 without.push(path.display().to_string());
             }
         }

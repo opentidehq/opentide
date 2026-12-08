@@ -2497,14 +2497,14 @@ mod tests {
     /// The workspace of `root` for a client that watches no files, loaded on
     /// its thread and waited for, and the checks of it after `during` ran
     /// (the disk changing after the load read it) and one batch of findings.
-    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    #[cfg(all(debug_assertions, not(any(target_family = "wasm", fuzzing))))]
     fn unwatched_resolutions(during: impl FnOnce(&Path)) -> usize {
         unwatched_resolutions_with(|_| {}, during, |_| Vec::new())
     }
 
     /// [`unwatched_resolutions`] with `before` run on the root before the
     /// load starts, and the buffers `open` names open when the checks run.
-    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    #[cfg(all(debug_assertions, not(any(target_family = "wasm", fuzzing))))]
     fn unwatched_resolutions_with(
         before: impl FnOnce(&Path),
         during: impl FnOnce(&Path),

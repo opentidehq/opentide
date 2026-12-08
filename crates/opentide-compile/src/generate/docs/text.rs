@@ -391,16 +391,14 @@ pub fn escape_pipes(text: &str) -> (r: String)
 /// `text` with each line ending (`\r\n` is one) replaced by a space.
 fn line_endings_as_spaces(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\r' => {
-                chars.next_if_eq(&'\n');
-                out.push(' ');
-            }
-            '\n' => out.push(' '),
-            _ => out.push(c),
+    let mut at = 0;
+    while at < text.len() {
+        let (end, next) = opentide_core::text::next_line(text, at);
+        out.push_str(text.get(at..end).unwrap_or_default());
+        if next > end {
+            out.push(' ');
         }
+        at = next;
     }
     out
 }
@@ -408,24 +406,10 @@ fn line_endings_as_spaces(text: &str) -> String {
 /// The lines of `text` as Markdown reads them: a line ends at `\n`, `\r\n`
 /// or a lone `\r` (CommonMark), and a line ending at the end of the text
 /// starts no line after it. A writer that must keep text on one line, a
-/// table cell, joins these.
+/// table cell, joins these. They are `opentide_core::text::lines`, the one
+/// line iterator (#2928).
 pub fn markdown_lines(text: &str) -> impl Iterator<Item = &str> {
-    let mut rest = text;
-    std::iter::from_fn(move || {
-        if rest.is_empty() {
-            return None;
-        }
-        let Some(at) = rest.find(['\r', '\n']) else {
-            return Some(std::mem::take(&mut rest));
-        };
-        // `at` is the offset of an ASCII byte, so a char boundary.
-        let (line, ending) = rest.split_at_checked(at)?;
-        rest = ending
-            .strip_prefix("\r\n")
-            .or_else(|| ending.get(1..))
-            .unwrap_or_default();
-        Some(line)
-    })
+    opentide_core::text::lines(text)
 }
 
 /// `text` without ATT&CK's inline `(Citation: …)` markers, and the blanks
@@ -602,8 +586,15 @@ pub fn escape_html(text: &str) -> String {
 
 /// Whether `text` has a `\r` that no `\n` follows.
 fn has_lone_cr(text: &str) -> bool {
-    text.match_indices('\r')
-        .any(|(i, _)| text.as_bytes().get(i + 1) != Some(&b'\n'))
+    let mut at = 0;
+    while at < text.len() {
+        let (end, next) = opentide_core::text::next_line(text, at);
+        if next - end == 1 && text.as_bytes().get(end) == Some(&b'\r') {
+            return true;
+        }
+        at = next;
+    }
+    false
 }
 
 /// The fence character and length when `line` opens a fenced code block:
@@ -1306,6 +1297,63 @@ mod tests {
             "not linear from {n} to {} backticks in any of 3 measurements: {seen:?}",
             4 * n
         );
+    }
+
+    /// #2931: the helpers read the line iterator and give what the hand-written
+    /// scans gave, for every text of up to four pieces (each line break, a
+    /// multi-byte character, text).
+    #[test]
+    fn the_line_helpers_are_the_hand_written_scans_for_every_short_text() {
+        fn old_endings_as_spaces(text: &str) -> String {
+            let mut out = String::new();
+            let mut chars = text.chars().peekable();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\r' => {
+                        chars.next_if_eq(&'\n');
+                        out.push(' ');
+                    }
+                    '\n' => out.push(' '),
+                    _ => out.push(c),
+                }
+            }
+            out
+        }
+        fn old_lone_cr(text: &str) -> bool {
+            text.match_indices('\r')
+                .any(|(i, _)| text.as_bytes().get(i + 1) != Some(&b'\n'))
+        }
+        fn old_lines(text: &str) -> Vec<&str> {
+            let mut rest = text;
+            let mut out = Vec::new();
+            while !rest.is_empty() {
+                let Some(at) = rest.find(['\r', '\n']) else {
+                    out.push(std::mem::take(&mut rest));
+                    break;
+                };
+                let (line, ending) = rest.split_at(at);
+                rest = ending
+                    .strip_prefix("\r\n")
+                    .or_else(|| ending.get(1..))
+                    .unwrap_or_default();
+                out.push(line);
+            }
+            out
+        }
+        let pieces = ["a", "\u{e9}", "\u{1F600}", "\n", "\r\n", "\r"];
+        let mut texts = vec![String::new()];
+        for _ in 0..5 {
+            let more: Vec<String> = texts
+                .iter()
+                .flat_map(|prefix| pieces.iter().map(move |piece| format!("{prefix}{piece}")))
+                .collect();
+            for text in &texts {
+                assert_eq!(line_endings_as_spaces(text), old_endings_as_spaces(text));
+                assert_eq!(has_lone_cr(text), old_lone_cr(text), "{text:?}");
+                assert_eq!(markdown_lines(text).collect::<Vec<_>>(), old_lines(text));
+            }
+            texts = more;
+        }
     }
 
     #[test]

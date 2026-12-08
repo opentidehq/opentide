@@ -110,7 +110,7 @@ jiff.workspace = true
 form_urlencoded.workspace = true
 # `doctor` (UC-3.5c): VS Code's and the MCP hosts' JSON with comments and
 # trailing commas, as VS Code reads them.
-jsonc-parser = { version = "0.26", features = ["cst", "serde"] }
+jsonc-parser = { version = "0.34", features = ["cst", "serde"] }
 # `setup`'s paths: a path shown relative to another (`os.path.relpath`), and
 # a path resolved where it exists and kept where it does not (`Path.resolve()`).
 pathdiff = "0.2"

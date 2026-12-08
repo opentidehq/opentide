@@ -239,8 +239,8 @@ fn yaml(text: &str) -> NodeRef {
 /// `enabled`: the string "false" (or "0") is not on, though it is a
 /// non-empty string. Only `[platform] enabled` counts, the one place
 /// `deploy` reads: a `flat` platform's `enabled: true` outside that table
-/// does not deploy, so the card is off. A tenant's name and a block's status
-/// are read as the strings they are.
+/// does not deploy, so the card is off. A tenant's name is read as the string
+/// it is.
 #[test]
 fn a_platform_is_enabled_only_by_the_boolean_true() {
     let resolved = yaml(concat!(
@@ -283,6 +283,35 @@ fn a_platform_is_enabled_only_by_the_boolean_true() {
         tenants,
         [("lab", &["r".to_owned()][..]), ("tenant 2", &[][..])]
     );
+}
+
+/// A tenant's list of the rules that reach it reads a block's status as the
+/// routing does (#3149): `status: 1` is the status `deployment.toml` names
+/// `"1"`, so the rule is listed; `status: true` names no status (the routing
+/// reports it missing), so it is not.
+#[test]
+fn a_numeric_status_reaches_the_tenant_its_strategy_names() {
+    let resolved = yaml(concat!(
+        "deployment:\n",
+        "  statuses:\n",
+        "    - {name: '1', strategy: RELEASE}\n",
+        "    - {name: 'true', strategy: RELEASE}\n",
+        "platforms:\n",
+        "  on:\n",
+        "    platform: {enabled: true}\n",
+        "    tenants: [{name: lab, strategies: [RELEASE]}]\n",
+    ));
+    let number = yaml("configurations:\n  on: {status: 1}\n");
+    let quoted = yaml("configurations:\n  on: {status: '1'}\n");
+    let boolean = yaml("configurations:\n  on: {status: true}\n");
+    let rules = [
+        ("number".to_owned(), number.node()),
+        ("quoted".to_owned(), quoted.node()),
+        ("boolean".to_owned(), boolean.node()),
+    ];
+    let cards = platform_cards(resolved.node(), &rules, &env(&[]));
+    let on = cards.iter().find(|card| card.platform == "on").unwrap();
+    assert_eq!(on.tenants[0].rules, ["number", "quoted"]);
 }
 
 /// Every way the raw view writes a file, pinned byte for byte: comments and
