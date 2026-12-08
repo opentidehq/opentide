@@ -244,8 +244,11 @@ fn kind_of(lexeme: &opentide_parse::Lexeme) -> K {
 /// Whether `text` ends inside a regex or a block comment the lexer would read
 /// if it were closed: the lexer itself says, on the text with the closer
 /// added (a `/` that ends a regex's pattern, a `*/` that ends a comment
-/// started before it). Unclosed, the lexer reads neither, so `code_chars`
-/// alone sees code.
+/// started before it). Unclosed, the lexer reads a block comment's `/*` as
+/// operators, so `code_chars` alone sees code; an unclosed regex is a
+/// pattern token that runs to the end, which `code_chars` skips, so this
+/// matters for a regex only inside an enclosing call (a subquery's regex in a
+/// call's argument, `join(query={x=/a, `).
 fn ends_open(text: &str) -> bool {
     let closed = |closer: &str| crate::lexer::lex(&format!("{text}{closer}"));
     let regex = closed("/");
@@ -501,6 +504,10 @@ mod tests {
         assert_eq!(call("in(field=x, values=[\"a\n(b"), None);
         assert_eq!(call("x=/a, in(field=x, "), None);
         assert_eq!(call("in(field=x, /* values=(b"), None);
+        // Inside a call, a subquery's regex and a block comment still open at the cursor: the
+        // tokens alone show the call open there, only `ends_open` sees the cursor is not code.
+        assert_eq!(call("join(query={x=/a, "), None);
+        assert_eq!(call("in(field=x, /* values, "), None);
         // Closed, a comment hides its commas and parentheses.
         let (name, args) = open_call("in(field=x, /* ,( */ values=[").unwrap();
         assert_eq!(name, "in");
