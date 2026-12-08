@@ -42,15 +42,26 @@ fn severity(name: &str) -> Result<i64, CompileError> {
     })
 }
 
-/// A timestamp as the API takes it (`fix_datetime`): one without `Z` is
-/// read as `2025-04-15 19:00:00+00:00` and written `2025-04-15T19:00:00Z`.
+/// A timestamp as the API takes it (`fix_datetime`): the instant in UTC,
+/// `2025-04-15T19:00:00Z`. One with a `Z` is kept; one with an offset
+/// (`+02:00`, `-05:00`) is converted, so the instant does not move; one with
+/// neither is read as UTC (`2025-04-15 19:00:00` is `2025-04-15T19:00:00Z`).
+/// Text that is not a date and time is left for the API to refuse, with the
+/// `Z` the API expects.
 pub fn fix_datetime(timestamp: &str) -> String {
     if timestamp.contains('Z') {
         return timestamp.to_owned();
     }
     let joined = timestamp.replace(' ', "T");
-    let head = joined.split('+').next().unwrap_or_default();
-    format!("{head}Z")
+    if let Ok(at) = joined.parse::<jiff::Timestamp>() {
+        return at.to_string();
+    }
+    if let Ok(at) = joined.parse::<jiff::civil::DateTime>()
+        && let Ok(at) = at.to_zoned(jiff::tz::TimeZone::UTC)
+    {
+        return at.timestamp().to_string();
+    }
+    format!("{joined}Z")
 }
 
 /// A string the block sets, as written (empty included), or `null`.
@@ -161,10 +172,9 @@ pub fn compile(
     use crate::compiler::{Compiler, Crowdstrike};
     let status = rule
         .block(PLATFORM)
-        .and_then(|block| block.get("status"))
-        .and_then(Json::as_str)
+        .and_then(deploy::status)
         .unwrap_or_default();
-    let Some(action) = deploy::action(cx, DISPLAY, status, known)? else {
+    let Some(action) = deploy::action(cx, DISPLAY, &status, known)? else {
         return Ok(Vec::new());
     };
     // The client, which names the cloud, is built before the body. A dry
@@ -205,6 +215,27 @@ mod tests {
         assert_eq!(
             fix_datetime("2025-04-15 19:00:00+00:00"),
             "2025-04-15T19:00:00Z"
+        );
+        // Read as UTC without an offset.
+        assert_eq!(fix_datetime("2025-04-15 19:00:00"), "2025-04-15T19:00:00Z");
+    }
+
+    /// #2951: an offset moves the time to UTC; it is neither dropped (the
+    /// instant shifted) nor kept in front of a `Z` (`-05:00Z`).
+    #[test]
+    fn an_offset_keeps_the_instant() {
+        assert_eq!(
+            fix_datetime("2024-01-01T10:00:00+02:00"),
+            "2024-01-01T08:00:00Z"
+        );
+        assert_eq!(
+            fix_datetime("2024-01-01T10:00:00-05:00"),
+            "2024-01-01T15:00:00Z"
+        );
+        // A date rolls over, and a space stands for the `T`.
+        assert_eq!(
+            fix_datetime("2024-12-31 23:30:00-05:00"),
+            "2025-01-01T04:30:00Z"
         );
     }
 

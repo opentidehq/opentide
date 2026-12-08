@@ -238,11 +238,8 @@ fn default_lookback(frequency_hours: u64) -> Option<String> {
 /// The Graph `status` of a deployment status: `enabled`, or `disabled` for
 /// a DISABLEMENT.
 pub fn status(cx: &Context<'_>, block: &Json) -> Result<&'static str, CompileError> {
-    let status = block
-        .get("status")
-        .and_then(Json::as_str)
-        .unwrap_or_default();
-    graph_status(cx, status)
+    let status = deploy::status(block).unwrap_or_default();
+    graph_status(cx, &status)
 }
 
 /// [`status`] of the block's `status` text.
@@ -727,12 +724,9 @@ pub fn rule_url(id: &str) -> String {
 pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<Vec<Write>, CompileError> {
     use crate::compiler::{Compiler, MicrosoftDefender};
     let block = block(rule)?;
-    let status = block
-        .get("status")
-        .and_then(Json::as_str)
-        .unwrap_or_default();
+    let status = deploy::status(block).unwrap_or_default();
     let id = rule_id(rule);
-    Ok(match deploy::strategy(cx, DISPLAY, status)? {
+    Ok(match deploy::strategy(cx, DISPLAY, &status)? {
         StatusStrategy::Inert => Vec::new(),
         StatusStrategy::Deletion => vec![Write::new("DELETE", rule_url(&id), Json::Null)],
         _ => {

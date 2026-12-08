@@ -1203,8 +1203,9 @@ fn reaching_rules(
         if manual {
             continue;
         }
-        let status = block.get("status").and_then(|status| status.as_str());
-        let Some(strategy) = status.and_then(|status| strategies.get(status)) else {
+        // The status as the routing reads it (`status: 1` is `"1"`, #3149).
+        let status = opentide_compile::deploy::node_status(block.get("status"));
+        let Some(strategy) = status.and_then(|status| strategies.get(&status)) else {
             continue;
         };
         let runs = opentide_compile::strategy::deployed_by(*strategy);

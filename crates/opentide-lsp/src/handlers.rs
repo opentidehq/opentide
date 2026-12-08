@@ -1743,10 +1743,14 @@ struct ItemData {
     field_path: Option<String>,
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
-)]
+/// The range a dotted completion replaces: from `word_start` to the caret,
+/// both read from the text. The client's own column is not used: past the end
+/// of its line it names no character, while `offset` is clamped to the line
+/// (#2930). `offset` is the clamped caret, `word_start` at or before it.
+fn completion_edit_range(text: &str, word_start: usize, offset: usize) -> lsp::Range {
+    span_range(text, ByteSpan::new(word_start, offset))
+}
+
 fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Option<Value> {
     let (uri, doc, offset) = at(session, &params.text_document_position)?;
     let typed_space = params.context.as_ref().is_some_and(|c| {
@@ -1761,7 +1765,6 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
     {
         return None;
     }
-    let position = params.text_document_position.position;
     // A dotted field label (`process.parent.name`) replaces the whole dotted
     // prefix already typed. Editors split words at `.`, so plain insertText
     // would append after `process.`.
@@ -1770,12 +1773,7 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
         c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@' | '-')
     });
     let dotted = crate::cut(before, word_start, before.len());
-    let start = lsp::Position::new(
-        position.line,
-        position
-            .character
-            .saturating_sub(dotted.encode_utf16().count() as u32),
-    );
+    let edit_range = completion_edit_range(&doc.text, word_start, offset);
     let found = if doc.language == LanguageId::Config {
         configuration_completions(
             crate::models::configuration_schemas(),
@@ -1852,12 +1850,10 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
                     .filter_text
                     .clone()
                     .or_else(|| dotted_edit.then(|| c.label.clone())),
-                text_edit: dotted_edit.then(|| {
-                    lsp::CompletionTextEdit::Edit(lsp::TextEdit {
-                        range: lsp::Range::new(start, position),
-                        new_text,
-                    })
-                }),
+                text_edit: dotted_edit.then_some(lsp::CompletionTextEdit::Edit(lsp::TextEdit {
+                    range: edit_range,
+                    new_text,
+                })),
                 data: serde_json::to_value(data).ok(),
                 label: c.label,
                 ..Default::default()
@@ -3292,6 +3288,24 @@ mod tests {
             child = up.range;
             parent = up.parent.as_deref();
         }
+    }
+
+    /// #2930: the edit starts at the UTF-16 column of the word's start, on the
+    /// word's line, and ends at the caret.
+    #[test]
+    fn completion_edit_range_is_the_word_to_the_caret() {
+        let text = "a\u{1F600}b process.pa\nx";
+        let caret = text.find('\n').unwrap();
+        let word = text.find("process").unwrap();
+        assert_eq!(
+            completion_edit_range(text, word, caret),
+            lsp::Range::new(lsp::Position::new(0, 5), lsp::Position::new(0, 15))
+        );
+        let end = text.len();
+        assert_eq!(
+            completion_edit_range(text, end, end),
+            lsp::Range::new(lsp::Position::new(1, 1), lsp::Position::new(1, 1))
+        );
     }
 
     #[test]

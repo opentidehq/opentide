@@ -452,7 +452,10 @@ fn platform_blocks(rule: Node<'_>, strategies: &HashMap<String, String>) -> Vec<
         .iter()
         .filter(|entry| matches!(entry.value.value(), Value::Map(_)))
         .map(|entry| {
-            let status = text(get(entry.value, "status"));
+            // Read as the routing reads it (#3149): `status: true` names no
+            // status, so the editor is not told the rule is on a strategy
+            // the deploy refuses.
+            let status = crate::fields::status(get(entry.value, "status"));
             PlatformBlock {
                 id: entry.key.to_string(),
                 enabled: matches!(
