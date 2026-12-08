@@ -41,9 +41,27 @@ pub(crate) fn parse_memo(source: &str) -> Rc<Parsed> {
     LAST.with(|last| last.get(source, |source| parse(source, true)))
 }
 
+/// [`parse_memo`] for a Kibana that reads a trailing `not` as text when
+/// `trailing_not` (9.6's `TrailingNot`, #3253); its own memo, so the two
+/// readings of one text are both kept.
+pub(crate) fn parse_memo_on(source: &str, trailing_not: bool) -> Rc<Parsed> {
+    thread_local! {
+        static LAST: LastParse<Parsed> = const { LastParse::new() };
+    }
+    if !trailing_not {
+        return parse_memo(source);
+    }
+    LAST.with(|last| {
+        last.get(source, |source| {
+            let parse = with_events(source, true, true, built);
+            (SyntaxNode::new_root(parse.green.clone()), parse)
+        })
+    })
+}
+
 /// Parses `source` (with Kibana's trailing-keyword masking when `mask`).
 pub(crate) fn parse(source: &str, mask: bool) -> (SyntaxNode, Parse) {
-    let parse = with_events(source, mask, built);
+    let parse = with_events(source, mask, false, built);
     (SyntaxNode::new_root(parse.green.clone()), parse)
 }
 
@@ -53,7 +71,7 @@ pub(crate) fn parse(source: &str, mask: bool) -> (SyntaxNode, Parse) {
 /// errors only the build finds (a tree too deep, unbalanced events); the
 /// grammar's own depth limit fires before either today.
 pub(crate) fn accepts(source: &str, mask: bool) -> bool {
-    with_events(source, mask, |input, events| {
+    with_events(source, mask, false, |input, events| {
         !events.iter().any(|e| matches!(e, Event::Error { .. }))
             && built(input, events).errors.is_empty()
     })
@@ -78,9 +96,20 @@ fn built(input: &Input<'_>, events: Vec<Event>) -> Parse {
     build(input, events)
 }
 
-/// `f` of the grammar's events over `source`, before the tree is built.
+/// `f` of the grammar's events over `source`, before the tree is built; a
+/// trailing `not` is text when `trailing_not` ([`trailing_not`]).
 #[inline]
-fn with_events<R>(source: &str, mask: bool, f: impl FnOnce(&Input<'_>, Vec<Event>) -> R) -> R {
+fn with_events<R>(
+    source: &str,
+    mask: bool,
+    trailing_not: bool,
+    f: impl FnOnce(&Input<'_>, Vec<Event>) -> R,
+) -> R {
+    let query: fn(&mut Parser<'_>) = if trailing_not {
+        query::<true>
+    } else {
+        query::<false>
+    };
     let grammar = Grammar {
         eof: K::Eof.raw(),
         error: K::Error.raw(),
@@ -112,11 +141,24 @@ fn at(p: &mut Parser<'_>, kind: K) -> bool {
     p.at(kind.raw())
 }
 
-/// `_query`: `or` chains of `and` chains of `not`/sub-queries.
-fn query(p: &mut Parser<'_>) {
+/// `_query`: `or` chains of `and` chains of `not`/sub-queries. With `TN`,
+/// a trailing `not` is text ([`trailing_not`]).
+fn query<const TN: bool>(p: &mut Parser<'_>) {
     chain(p, K::OrKw, K::OrQuery, |p| {
-        chain(p, K::AndKw, K::AndQuery, unary);
+        chain(p, K::AndKw, K::AndQuery, unary::<TN>);
     });
+}
+
+/// Kibana 9.6's `TrailingNot` (elastic/kibana@main `grammar.peggy`): a
+/// `not` that white space follows and no clause does (the end, a `)` or a
+/// `}` next) is text, the value `not`. Before 9.6 the query fails there. The
+/// lexer's mask already makes a `not` with no white space after it a word,
+/// so a `not` keyword before one of the three had white space after it.
+fn trailing_not(p: &Parser<'_>) -> bool {
+    p.current() == K::NotKw.raw()
+        && [K::Eof, K::RParen, K::RBrace]
+            .iter()
+            .any(|k| p.nth(1) == k.raw())
 }
 
 /// `operand (op operand)*` as one node of `kind` when an `op` follows.
@@ -134,26 +176,26 @@ fn chain(p: &mut Parser<'_>, op: K, kind: K, operand: fn(&mut Parser<'_>)) {
     m.complete(p, kind.raw());
 }
 
-fn unary(p: &mut Parser<'_>) {
-    if at(p, K::NotKw) {
+fn unary<const TN: bool>(p: &mut Parser<'_>) {
+    if !(TN && trailing_not(p)) && at(p, K::NotKw) {
         let m = p.start();
         p.bump();
-        sub_query(p);
+        sub_query::<TN>(p);
         m.complete(p, K::NotQuery.raw());
     } else {
-        sub_query(p);
+        sub_query::<TN>(p);
     }
 }
 
 /// `_sub_query`: a group, or a literal that may turn out to be a field.
-fn sub_query(p: &mut Parser<'_>) {
+fn sub_query<const TN: bool>(p: &mut Parser<'_>) {
     if at(p, K::LParen) {
         if !p.enter() {
             return;
         }
         let m = p.start();
         p.bump();
-        query(p);
+        query::<TN>(p);
         close(p, K::RParen, MISSING_PAREN);
         m.complete(p, K::Group.raw());
         p.exit();
@@ -173,13 +215,13 @@ fn sub_query(p: &mut Parser<'_>) {
         if at(p, K::LBrace) {
             if p.enter() {
                 p.bump();
-                query(p);
+                query::<TN>(p);
                 close(p, K::RBrace, MISSING_BRACE);
                 p.exit();
             }
             outer.complete(p, K::NestedQuery.raw());
         } else {
-            value(p);
+            value::<TN>(p);
             outer.complete(p, K::FieldValueExpression.raw());
         }
     } else if p.at_set(RANGE_OPS) {
@@ -246,36 +288,36 @@ fn literal(p: &mut Parser<'_>) -> bool {
 }
 
 /// After `field:`: a `( list )` or a literal.
-fn value(p: &mut Parser<'_>) {
+fn value<const TN: bool>(p: &mut Parser<'_>) {
     if at(p, K::LParen) {
-        value_list(p);
+        value_list::<TN>(p);
     } else if !literal(p) {
         p.error(MISSING_VALUE);
     }
 }
 
-fn value_list(p: &mut Parser<'_>) {
+fn value_list<const TN: bool>(p: &mut Parser<'_>) {
     if !p.enter() {
         return;
     }
     let m = p.start();
     p.bump();
     chain(p, K::OrKw, K::OrList, |p| {
-        chain(p, K::AndKw, K::AndList, list_unary);
+        chain(p, K::AndKw, K::AndList, list_unary::<TN>);
     });
     close(p, K::RParen, MISSING_PAREN);
     m.complete(p, K::ValueList.raw());
     p.exit();
 }
 
-fn list_unary(p: &mut Parser<'_>) {
-    let m = at(p, K::NotKw).then(|| {
+fn list_unary<const TN: bool>(p: &mut Parser<'_>) {
+    let m = (!(TN && trailing_not(p)) && at(p, K::NotKw)).then(|| {
         let m = p.start();
         p.bump();
         m
     });
     if at(p, K::LParen) {
-        value_list(p);
+        value_list::<TN>(p);
     } else if !literal(p) {
         p.error(MISSING_VALUE);
     }
