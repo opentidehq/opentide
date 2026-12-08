@@ -359,7 +359,7 @@ pub open spec fn double_ref(b: Seq<u8>, i: int) -> Option<int> {
 /// EQL's `"` string for the toolkit's quote scanner (#2914): a line break
 /// stops it where it stands, and a backslash takes any byte but a line feed
 /// (bits 0x0A and 0x0D: `0x2400`; 0x0A alone: `0x400`).
-pub const DOUBLE: QuoteRule = QuoteRule {
+pub(crate) const DOUBLE: QuoteRule = QuoteRule {
     delim: 0x22,
     escape: Escape::Backslash,
     stops: ByteSet(0x2400),
@@ -367,7 +367,7 @@ pub const DOUBLE: QuoteRule = QuoteRule {
 };
 
 /// EQL's `'` string: as [`DOUBLE`], under `'`.
-pub const SINGLE: QuoteRule = QuoteRule {
+pub(crate) const SINGLE: QuoteRule = QuoteRule {
     delim: 0x27,
     escape: Escape::Backslash,
     stops: ByteSet(0x2400),
@@ -375,7 +375,7 @@ pub const SINGLE: QuoteRule = QuoteRule {
 };
 
 /// The rule of the quote `q`.
-pub open spec fn rule_of(q: u8) -> QuoteRule {
+pub(crate) open spec fn rule_of(q: u8) -> QuoteRule {
     if q == 0x22u8 {
         DOUBLE
     } else {

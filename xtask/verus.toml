@@ -82,7 +82,10 @@ verified = [
   # nothing out of range and its refinement ends within `n` rounds (#2648);
   # `graylog`: a regex body's scan panics on none, its findings are whole
   # characters at their byte offsets, and the masked copy keeps every
-  # character's byte offset (#2647).
+  # character's byte offset (#2647); `scan`, `lexer`: the phrase and
+  # regular expression scans read each byte a bounded number of times
+  # (#2711), and `lex` ensures `tiled`, so `parser::input` builds its
+  # `Input` at a verified `Input::new` (#2944).
   # `check`: the escape a value is reported on, on char boundaries (#2926).
   "opentide-lucene",
   # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
@@ -153,7 +156,8 @@ verified = [
   "opentide-workspace",
   # `frame`: the bytes of a `Content-Length` frame, and the frames' round trip;
   # `edit`: `didChange`'s buffer is the editor's text; `fixes`: fix all's edits
-  # are a diagnostic's own, sorted and disjoint.
+  # are a diagnostic's own, sorted and disjoint; `blocks`: the folding ranges and
+  # the selection's enclosing block index inside the text.
   "opentide-lsp",
   # `render::fit`: the job-summary cut is at most the limit, whole lines, every
   # `<details>` closed; `commands::result`/`envelope`: exit codes read back,

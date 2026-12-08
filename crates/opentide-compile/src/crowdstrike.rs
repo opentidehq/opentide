@@ -49,10 +49,15 @@ fn severity(name: &str) -> Result<i64, CompileError> {
 /// Text that is not a date and time is left for the API to refuse, with the
 /// `Z` the API expects.
 pub fn fix_datetime(timestamp: &str) -> String {
-    if timestamp.contains('Z') {
+    // `…+02:00Z` is one offset too many: the offset is read, the `Z` is not.
+    let body = timestamp
+        .strip_suffix('Z')
+        .filter(|body| ends_in_offset(body))
+        .unwrap_or(timestamp);
+    if body.contains('Z') {
         return timestamp.to_owned();
     }
-    let joined = timestamp.replace(' ', "T");
+    let joined = body.replace(' ', "T");
     if let Ok(at) = joined.parse::<jiff::Timestamp>() {
         return at.to_string();
     }
@@ -61,7 +66,26 @@ pub fn fix_datetime(timestamp: &str) -> String {
     {
         return at.timestamp().to_string();
     }
+    // An instant `jiff` cannot hold (past year 9999 in UTC) keeps its offset,
+    // which the API reads; `…-05:00Z` is no timestamp.
+    if ends_in_offset(&joined) {
+        return joined;
+    }
     format!("{joined}Z")
+}
+
+/// Whether `text` ends in a `+hh:mm` or `-hh:mm` offset.
+fn ends_in_offset(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() >= 6 && {
+        let tail = &bytes[bytes.len() - 6..];
+        matches!(tail[0], b'+' | b'-')
+            && tail[1].is_ascii_digit()
+            && tail[2].is_ascii_digit()
+            && tail[3] == b':'
+            && tail[4].is_ascii_digit()
+            && tail[5].is_ascii_digit()
+    }
 }
 
 /// A string the block sets, as written (empty included), or `null`.
@@ -231,6 +255,16 @@ mod tests {
         assert_eq!(
             fix_datetime("2024-01-01T10:00:00-05:00"),
             "2024-01-01T15:00:00Z"
+        );
+        // Past what `jiff` holds, the offset stays and no `Z` follows it; an
+        // offset before a `Z` is converted, not kept.
+        assert_eq!(
+            fix_datetime("9999-12-31T23:59:59-05:00"),
+            "9999-12-31T23:59:59-05:00"
+        );
+        assert_eq!(
+            fix_datetime("2024-01-01T10:00:00+02:00Z"),
+            "2024-01-01T08:00:00Z"
         );
         // A date rolls over, and a space stands for the `T`.
         assert_eq!(
