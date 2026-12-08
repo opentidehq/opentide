@@ -214,13 +214,11 @@ fn check_strict(body: &str) -> Result<(), String> {
 pub fn parse(text: &str) -> Result<serde_json::Value, String> {
     let body = text.strip_prefix(BOM).unwrap_or(text);
     check_strict(body)?;
-    // The serde reader refuses a number no double holds, at its position; the
-    // value is read again with each number's digits, which it reads as an
-    // integer where it can (`-0` as 0).
-    match jsonc_parser::parse_to_serde_value::<Option<serde_json::Value>>(body, &options()) {
-        Ok(Some(_)) => {}
-        Ok(None) => return Err("the file is empty".to_owned()),
-        Err(error) => return Err(error.to_string()),
+    // The serde reader refuses a number no double holds, at its position. The
+    // value is read again from the tree, with each number's digits: the serde
+    // reader takes `-0` as the integer 0, and a `null` document as no value.
+    if let Err(error) = jsonc_parser::parse_to_serde_value::<serde_json::Value>(body, &options()) {
+        return Err(error.to_string());
     }
     match jsonc_parser::parse_to_value(body, &options()) {
         Ok(Some(value)) => Ok(to_serde(value)),
@@ -634,6 +632,15 @@ mod tests {
         }
         let error = parse("[0,\n  01]").expect_err("second line");
         assert!(error.contains("line 2 column 3"), "{error}");
+    }
+
+    #[test]
+    fn a_null_document_is_null_and_a_comment_alone_is_empty() {
+        assert_eq!(parse("null"), Ok(serde_json::Value::Null));
+        assert_eq!(parse(" // note\n null "), Ok(serde_json::Value::Null));
+        assert_eq!(parse("// note\n"), Err("the file is empty".to_owned()));
+        assert_eq!(parse(""), Err("the file is empty".to_owned()));
+        assert_eq!(parse("[-0]"), Ok(serde_json::json!([-0.0])));
     }
 
     #[test]
