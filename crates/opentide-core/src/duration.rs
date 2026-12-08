@@ -730,7 +730,7 @@ impl Reader {
         self.next = 0;
         proof {
             self.run = Ghost(Run { next: 0, ..self.run@ });
-        }
+        };
     }
 
     /// Reads `c` against `units`; `false` when it cannot come next: a unit
@@ -1983,7 +1983,7 @@ fn push_pair(out: &mut String, n: u64)
     ensures
         final(out)@ == old(out)@ + pad2(n as nat),
 {
-    out.push(digit_char_exec((n / 10) as u8));
+    out.push(digit_char_exec(((n % 100) / 10) as u8));
     out.push(digit_char_exec((n % 10) as u8));
     assert(out@ =~= old(out)@ + pad2(n as nat));
 }
