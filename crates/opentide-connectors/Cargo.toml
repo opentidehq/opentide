@@ -20,6 +20,8 @@ workspace = true
 tracing.workspace = true
 # `$NAME` and `${NAME}` placeholders: the one parser the workspace's `info` uses.
 opentide-workspace.workspace = true
+# The ghost specs the proofs share (decimal digits).
+opentide-spec.workspace = true
 # Elastic's advisory codes (UC-4.2b) and Python's float `repr` in messages.
 opentide-core = { workspace = true, features = ["digest"] }
 opentide-schema.workspace = true

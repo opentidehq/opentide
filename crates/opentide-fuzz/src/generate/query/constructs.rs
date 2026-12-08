@@ -656,3 +656,125 @@ fn every_dialect_draws_a_rule() {
         assert!(all.iter().any(|t| t.contains("rule ")), "{dialect:?}");
     }
 }
+
+/// Whether `text` has a whole number token that `is_form` accepts: a run of
+/// letters, digits and dots, cut at any other character.
+fn has_number_token(texts: &[String], is_form: impl Fn(&str) -> bool) -> bool {
+    texts.iter().any(|t| {
+        t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_'))
+            .any(&is_form)
+    })
+}
+
+/// `digits<sep>digits`, nothing else.
+fn is_pair(token: &str, sep: char) -> bool {
+    token.split_once(sep).is_some_and(|(a, b)| {
+        !a.is_empty()
+            && !b.is_empty()
+            && a.bytes().all(|c| c.is_ascii_digit())
+            && b.bytes().all(|c| c.is_ascii_digit())
+    })
+}
+
+#[test]
+fn eql_writes_a_number_with_an_exponent() {
+    let all = texts(6_000, super::eql::query);
+    assert!(
+        has_number_token(&all, |t| is_pair(t, 'e')),
+        "an exponent number such as 3e2"
+    );
+    assert!(
+        has_number_token(&all, |t| is_pair(t, '.')),
+        "a decimal number such as 3.14"
+    );
+}
+
+#[test]
+fn esql_writes_a_decimal_and_an_exponent_number() {
+    let all = texts(6_000, |u| super::esql::query(u, None));
+    assert!(
+        // `sample 0.5` writes decimals too, always from `0.`: a number draws any integer part.
+        has_number_token(&all, |t| is_pair(t, '.') && !t.starts_with("0.")),
+        "a decimal number such as 3.14"
+    );
+    assert!(
+        has_number_token(&all, |t| t.strip_prefix("0x").is_some_and(|h| !h
+            .is_empty()
+            && h.bytes().all(|c| c.is_ascii_hexdigit()))),
+        "a hexadecimal number"
+    );
+    assert!(
+        has_number_token(&all, |t| is_pair(t, 'e')),
+        "an exponent number such as 3e2"
+    );
+}
+
+#[test]
+fn esql_keeps_a_bare_star_and_writes_a_row_and_a_string_array_and_a_bare_grouping_key() {
+    let lower: Vec<String> = texts(6_000, |u| super::esql::query(u, None))
+        .into_iter()
+        .map(|t| t.to_lowercase())
+        .collect();
+    // A pattern of `*` alone: `keep *` or `drop *`, not `*word`.
+    assert!(
+        lower.iter().any(|t| ["keep *", "drop *"].iter().any(|p| {
+            t.match_indices(p).any(|(at, _)| {
+                t[at + p.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '*')))
+            })
+        })),
+        "a bare * pattern"
+    );
+    // A wildcard pattern before and after a word.
+    let tokens: Vec<&str> = lower
+        .iter()
+        .flat_map(|t| t.split([' ', ',', '|', '\n', '(', ')']))
+        .collect();
+    assert!(
+        tokens
+            .iter()
+            .any(|t| t.ends_with(".*") && t.starts_with(|c: char| c.is_ascii_alphabetic())),
+        "a word.* pattern"
+    );
+    assert!(
+        tokens
+            .iter()
+            .any(|t| t.starts_with('*') && t[1..].starts_with(|c: char| c.is_ascii_alphabetic())),
+        "a *word pattern"
+    );
+    assert!(any_has(&lower, "show info"), "show info");
+    assert!(
+        any_has(&lower, "(explain ") || any_has(&lower, "explain ("),
+        "explain"
+    );
+    assert!(
+        lower
+            .iter()
+            .any(|t| t.contains("[-") || t.contains("[+") || t.contains("[0")),
+        "an array of numbers"
+    );
+    // The `row` source command.
+    assert!(lower.iter().any(|t| t.starts_with("row ")), "a row command");
+    // An array of strings.
+    assert!(any_has(&lower, "[\""), "an array of strings");
+    // A grouping key that is a call with no `name =` before it.
+    let names: Vec<String> = super::catalog::esql()
+        .groupings
+        .iter()
+        .map(|g| g.function.name.to_lowercase())
+        .collect();
+    assert!(
+        lower
+            .iter()
+            .any(|t| names.iter().any(|n| t.contains(&format!("by {n}(")))),
+        "a grouping call as a key"
+    );
+    assert!(
+        lower
+            .iter()
+            .any(|t| names.iter().any(|n| t.contains(&format!(" = {n}(")))),
+        "a named grouping call"
+    );
+}
