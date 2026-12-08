@@ -205,62 +205,9 @@ fn sigma(
     Ok(crate::sentinel_one::without_nulls(Json::Object(body)))
 }
 
-/// The words YARA reserves (and `if`, which YARA-X does): a rule cannot be
-/// named by one.
-const YARA_KEYWORDS: &[&str] = &[
-    "all",
-    "and",
-    "any",
-    "ascii",
-    "at",
-    "base64",
-    "base64wide",
-    "condition",
-    "contains",
-    "defined",
-    "endswith",
-    "entrypoint",
-    "false",
-    "filesize",
-    "for",
-    "fullword",
-    "global",
-    "icontains",
-    "iendswith",
-    "iequals",
-    "if",
-    "import",
-    "in",
-    "include",
-    "int16",
-    "int16be",
-    "int32",
-    "int32be",
-    "int8",
-    "int8be",
-    "istartswith",
-    "matches",
-    "meta",
-    "nocase",
-    "none",
-    "not",
-    "of",
-    "or",
-    "private",
-    "rule",
-    "startswith",
-    "strings",
-    "them",
-    "true",
-    "uint16",
-    "uint16be",
-    "uint32",
-    "uint32be",
-    "uint8",
-    "uint8be",
-    "wide",
-    "xor",
-];
+// The words YARA reserves (libyara 4.5): a rule cannot be named by one. One list, the schema's,
+// which the analysis tests check against the YARA catalog.
+use opentide_schema::objects::platform::harfanglab::yara::YARA_KEYWORDS;
 
 /// The YARA rule name of a rule name: an identifier YARA accepts
 /// (`[a-z_][a-z0-9_]*`, never empty). ASCII letters are lowercased, every
