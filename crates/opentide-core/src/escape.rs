@@ -250,6 +250,25 @@ pub proof fn lemma_code_of_at(named: Seq<(char, char)>, i: int)
     }
 }
 
+/// `named_by` finds an entry with code `k` at an index: a language reads
+/// its agreement off the table one entry at a time.
+pub proof fn lemma_named_by_index_of(named: Seq<(char, char)>, k: char)
+    ensures
+        named_by(named, k) matches Some(c) ==> exists|i: int|
+            0 <= i < named.len() && (#[trigger] named[i]).1 == k && named[i].0 == c,
+    decreases named.len(),
+{
+    if named.len() > 0 && named[0].1 != k {
+        lemma_named_by_index_of(named.skip(1), k);
+        if named_by(named.skip(1), k) is Some {
+            let i = choose|i: int|
+                0 <= i < named.skip(1).len() && (#[trigger] named.skip(1)[i]).1 == k
+                    && named.skip(1)[i].0 == named_by(named.skip(1), k)->Some_0;
+            assert(named[i + 1] == named.skip(1)[i]);
+        }
+    }
+}
+
 /// `code_of` of a character no entry has is `None`.
 pub proof fn lemma_code_of_none(named: Seq<(char, char)>, c: char)
     requires

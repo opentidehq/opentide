@@ -6,7 +6,8 @@ use crate::std_specs::string_with_capacity;
 use opentide_core::escape::{self, Escapes};
 #[cfg(verus_keep_ghost)]
 use opentide_core::escape::{
-    code_of, lemma_code_of_at, lemma_code_of_none, lemma_code_reads_back, named_by, well_formed,
+    code_of, lemma_code_of_at, lemma_code_of_none, lemma_code_reads_back, lemma_named_by_index_of,
+    named_by, well_formed,
 };
 use serde::Serialize;
 use vstd::prelude::*;
@@ -177,8 +178,8 @@ pub open spec fn yaml_read(text: Seq<char>) -> Option<(Seq<u32>, nat)>
 
 /// What the writer puts for `c`.
 pub open spec fn yaml_escape(c: char) -> Seq<char> {
-    if yaml_code(c) is Some {
-        seq!['\\', yaml_code(c)->Some_0]
+    if code_of(yaml_named(), c) is Some {
+        seq!['\\', code_of(yaml_named(), c)->Some_0]
     } else if c <= '\u{1f}' || ('\u{7f}' <= c <= '\u{9f}') {
         seq![
             '\\',
@@ -213,18 +214,48 @@ pub open spec fn yaml_body(text: Seq<char>) -> Seq<char>
 
 /// YAML's named escapes, the ones the writer uses: a backslash and one
 /// character (YAML 1.2, 5.7). The table `escape::code` reads for
-/// [`double_quoted`] (#2921); the `\\x` and `\\u` escapes are computed from
+/// [`double_quoted`] (#2921); the `\x` and `\u` escapes are computed from
 /// the character, so they are YAML's own and not the table's.
 pub open spec fn yaml_named() -> Seq<(char, char)> {
-    seq![('"', '"'), ('\\', '\\'), ('\0', '0'), ('\u{7}', 'a'), ('\u{8}', 'b'), ('\t', 't'), ('\n', 'n'), ('\u{b}', 'v'), ('\u{c}', 'f'), ('\r', 'r'), ('\u{1b}', 'e'), ('\u{85}', 'N'), ('\u{2028}', 'L'), ('\u{2029}', 'P')]
+    seq![
+        ('"', '"'),
+        ('\\', '\\'),
+        ('\0', '0'),
+        ('\u{7}', 'a'),
+        ('\u{8}', 'b'),
+        ('\t', 't'),
+        ('\n', 'n'),
+        ('\u{b}', 'v'),
+        ('\u{c}', 'f'),
+        ('\r', 'r'),
+        ('\u{1b}', 'e'),
+        ('\u{85}', 'N'),
+        ('\u{2028}', 'L'),
+        ('\u{2029}', 'P'),
+    ]
 }
 
 /// The entries of `yaml_escapes`.
-const YAML_NAMED: [(char, char); 14] = [('"', '"'), ('\\', '\\'), ('\0', '0'), ('\u{7}', 'a'), ('\u{8}', 'b'), ('\t', 't'), ('\n', 'n'), ('\u{b}', 'v'), ('\u{c}', 'f'), ('\r', 'r'), ('\u{1b}', 'e'), ('\u{85}', 'N'), ('\u{2028}', 'L'), ('\u{2029}', 'P')];
+const YAML_NAMED: [(char, char); 14] = [
+    ('"', '"'),
+    ('\\', '\\'),
+    ('\0', '0'),
+    ('\u{7}', 'a'),
+    ('\u{8}', 'b'),
+    ('\t', 't'),
+    ('\n', 'n'),
+    ('\u{b}', 'v'),
+    ('\u{c}', 'f'),
+    ('\r', 'r'),
+    ('\u{1b}', 'e'),
+    ('\u{85}', 'N'),
+    ('\u{2028}', 'L'),
+    ('\u{2029}', 'P'),
+];
 
 /// YAML's escape table: a backslash, then one of [`YAML_NAMED`]'s codes.
 ///
-/// Proved: the table is `yaml_named` after `\\`, and well formed.
+/// Proved: the table is `yaml_named` after `\`, and well formed.
 pub fn yaml_escapes() -> (t: Escapes)
     ensures
         t.escape == '\\',
@@ -286,83 +317,101 @@ proof fn lemma_yaml_code(c: char)
 {
     let n = yaml_named();
     assert(n.len() == 14);
-        if c == '"' {
-            lemma_code_of_at(n, 0);
-        } else if c == '\\' {
-            lemma_code_of_at(n, 1);
-        } else if c == '\0' {
-            lemma_code_of_at(n, 2);
-        } else if c == '\u{7}' {
-            lemma_code_of_at(n, 3);
-        } else if c == '\u{8}' {
-            lemma_code_of_at(n, 4);
-        } else if c == '\t' {
-            lemma_code_of_at(n, 5);
-        } else if c == '\n' {
-            lemma_code_of_at(n, 6);
-        } else if c == '\u{b}' {
-            lemma_code_of_at(n, 7);
-        } else if c == '\u{c}' {
-            lemma_code_of_at(n, 8);
-        } else if c == '\r' {
-            lemma_code_of_at(n, 9);
-        } else if c == '\u{1b}' {
-            lemma_code_of_at(n, 10);
-        } else if c == '\u{85}' {
-            lemma_code_of_at(n, 11);
-        } else if c == '\u{2028}' {
-            lemma_code_of_at(n, 12);
-        } else if c == '\u{2029}' {
-            lemma_code_of_at(n, 13);
-        } else {
-            assert forall|i: int| 0 <= i < n.len() implies (#[trigger] n[i]).0 != c by {
-                if i == 0 {
-                } else if i == 1 {
-                } else if i == 2 {
-                } else if i == 3 {
-                } else if i == 4 {
-                } else if i == 5 {
-                } else if i == 6 {
-                } else if i == 7 {
-                } else if i == 8 {
-                } else if i == 9 {
-                } else if i == 10 {
-                } else if i == 11 {
-                } else if i == 12 {
-                } else if i == 13 {
-                }
+    if c == '"' {
+        lemma_code_of_at(n, 0);
+    } else if c == '\\' {
+        lemma_code_of_at(n, 1);
+    } else if c == '\0' {
+        lemma_code_of_at(n, 2);
+    } else if c == '\u{7}' {
+        lemma_code_of_at(n, 3);
+    } else if c == '\u{8}' {
+        lemma_code_of_at(n, 4);
+    } else if c == '\t' {
+        lemma_code_of_at(n, 5);
+    } else if c == '\n' {
+        lemma_code_of_at(n, 6);
+    } else if c == '\u{b}' {
+        lemma_code_of_at(n, 7);
+    } else if c == '\u{c}' {
+        lemma_code_of_at(n, 8);
+    } else if c == '\r' {
+        lemma_code_of_at(n, 9);
+    } else if c == '\u{1b}' {
+        lemma_code_of_at(n, 10);
+    } else if c == '\u{85}' {
+        lemma_code_of_at(n, 11);
+    } else if c == '\u{2028}' {
+        lemma_code_of_at(n, 12);
+    } else if c == '\u{2029}' {
+        lemma_code_of_at(n, 13);
+    } else {
+        assert forall|i: int| 0 <= i < n.len() implies (#[trigger] n[i]).0 != c by {
+            if i == 0 {
+            } else if i == 1 {
+            } else if i == 2 {
+            } else if i == 3 {
+            } else if i == 4 {
+            } else if i == 5 {
+            } else if i == 6 {
+            } else if i == 7 {
+            } else if i == 8 {
+            } else if i == 9 {
+            } else if i == 10 {
+            } else if i == 11 {
+            } else if i == 12 {
+            } else if i == 13 {
             }
-            lemma_code_of_none(n, c);
         }
+        lemma_code_of_none(n, c);
+    }
 }
 
-/// YAML's reader agrees with the writer's codes: what YAML reads for
-/// `\\k` (`short_escape`) is the character `k` is the code of. This, with
-/// `lemma_yaml_code` (the codes are the table's), is the agreement a language
-/// proves for its table (`opentide_core::escape`); the read proof of every
-/// named escape rests on it.
-pub proof fn lemma_yaml_code_agrees(c: char)
+/// YAML's reader agrees with the table's decoder on every code: the
+/// character the code `k` names (`named_by`, the table run as the kernel's
+/// canonical decoder reads it) is what YAML reads for `\k`
+/// (`short_escape`). This is the agreement a language proves for its table
+/// (`opentide_core::escape`); with the kernel's `lemma_code_reads_back`, the
+/// read proof of every named escape the writer puts rests on it.
+pub proof fn lemma_yaml_named_agrees(k: char)
     ensures
-        yaml_code(c) matches Some(k) ==> short_escape(k) == Some(c as u32),
+        named_by(yaml_named(), k) matches Some(c) ==> short_escape(k) == Some(c as u32),
 {
-}
-
-/// YAML's reader agrees with the table on every code: the character the
-/// table's code `k` names is what YAML reads for `\\k` (`short_escape`).
-/// With `escape::lemma_code_reads_back`, every named escape the writer puts
-/// reads back as its character.
-pub proof fn lemma_yaml_named_agrees(t: Escapes, c: char)
-    requires
-        t.escape == '\\',
-        t.named@ == yaml_named(),
-        well_formed(t),
-        code_of(t.named@, c) is Some,
-    ensures
-        short_escape(code_of(t.named@, c)->Some_0) == Some(c as u32),
-        named_by(t.named@, code_of(t.named@, c)->Some_0) == Some(c),
-{
-    lemma_yaml_code(c);
-    lemma_code_reads_back(t, c);
+    let n = yaml_named();
+    lemma_named_by_index_of(n, k);
+    if named_by(n, k) is Some {
+        let i = choose|i: int|
+            0 <= i < n.len() && (#[trigger] n[i]).1 == k && n[i].0 == named_by(n, k)->Some_0;
+        if i == 0 {
+            assert(n[0] == ('"', '"'));
+        } else if i == 1 {
+            assert(n[1] == ('\\', '\\'));
+        } else if i == 2 {
+            assert(n[2] == ('\0', '0'));
+        } else if i == 3 {
+            assert(n[3] == ('\u{7}', 'a'));
+        } else if i == 4 {
+            assert(n[4] == ('\u{8}', 'b'));
+        } else if i == 5 {
+            assert(n[5] == ('\t', 't'));
+        } else if i == 6 {
+            assert(n[6] == ('\n', 'n'));
+        } else if i == 7 {
+            assert(n[7] == ('\u{b}', 'v'));
+        } else if i == 8 {
+            assert(n[8] == ('\u{c}', 'f'));
+        } else if i == 9 {
+            assert(n[9] == ('\r', 'r'));
+        } else if i == 10 {
+            assert(n[10] == ('\u{1b}', 'e'));
+        } else if i == 11 {
+            assert(n[11] == ('\u{85}', 'N'));
+        } else if i == 12 {
+            assert(n[12] == ('\u{2028}', 'L'));
+        } else if i == 13 {
+            assert(n[13] == ('\u{2029}', 'P'));
+        }
+    }
 }
 
 /// A character YAML 1.2 prints as it is (`c-printable`, 5.1).
@@ -469,49 +518,55 @@ pub open spec fn points(text: Seq<char>) -> Seq<u32> {
 
 /// What one character's escape reads back as, at the front of any text that
 /// goes on as `after`: the character, and the escape's length.
-proof fn lemma_yaml_read_escape(c: char, after: Seq<char>, rest: Seq<u32>, used: nat)
+proof fn lemma_yaml_read_escape(table: Escapes, c: char, after: Seq<char>, rest: Seq<u32>, used: nat)
     requires
+        table.escape == '\\',
+        table.named@ == yaml_named(),
+        well_formed(table),
         yaml_read(after) == Some((rest, used)),
     ensures
         yaml_read(yaml_escape(c) + after) == Some((seq![c as u32] + rest, used + yaml_escape(c).len())),
 {
     reveal_with_fuel(yaml_read, 2);
     let e = yaml_escape(c);
-    let t = e + after;
+    let text = e + after;
     assert(e.len() >= 1);
     if e.len() == 1 {
         assert(e =~= seq![c]);
-        assert(t[0] == c);
-        assert(t.skip(1) =~= after);
+        assert(text[0] == c);
+        assert(text.skip(1) =~= after);
         assert(raw_ok(c));
     } else if e.len() == 2 {
-        assert(t[0] == '\\');
-        assert(t[1] == e[1]);
-        assert(t.skip(2) =~= after);
-        lemma_yaml_code_agrees(c);
-        assert(short_escape(e[1]) == Some(c as u32));
+        // A named escape: the table's code, read back by the kernel's
+        // decoder as `c`, and by YAML's reader as the same character.
+        let k = code_of(table.named@, c)->Some_0;
+        lemma_code_reads_back(table, c);
+        lemma_yaml_named_agrees(k);
+        assert(text[0] == '\\');
+        assert(text[1] == k);
+        assert(text.skip(2) =~= after);
     } else if e.len() == 4 {
-        assert(t[0] == '\\');
-        assert(t[1] == 'x');
+        assert(text[0] == '\\');
+        assert(text[1] == 'x');
         assert(short_escape('x') is None);
         assert(escape_digits('x') == Some(2nat));
-        assert(t.subrange(2, 4) =~= seq![hex_char((c as u32 / 16) as nat), hex_char((c as u32 % 16) as nat)]);
-        assert(t.skip(4) =~= after);
+        assert(text.subrange(2, 4) =~= seq![hex_char((c as u32 / 16) as nat), hex_char((c as u32 % 16) as nat)]);
+        assert(text.skip(4) =~= after);
         lemma_hex2(c as u32);
         assert(scalar(c as u32 as nat));
     } else {
         assert(e.len() == 6);
-        assert(t[0] == '\\');
-        assert(t[1] == 'u');
+        assert(text[0] == '\\');
+        assert(text[1] == 'u');
         assert(short_escape('u') is None);
         assert(escape_digits('u') == Some(4nat));
-        assert(t.subrange(2, 6) =~= seq![
+        assert(text.subrange(2, 6) =~= seq![
             hex_char((c as u32 / 4096) as nat),
             hex_char((c as u32 / 256 % 16) as nat),
             hex_char((c as u32 / 16 % 16) as nat),
             hex_char((c as u32 % 16) as nat),
         ]);
-        assert(t.skip(6) =~= after);
+        assert(text.skip(6) =~= after);
         lemma_hex4(c as u32);
         assert(scalar(c as u32 as nat));
     }
@@ -522,7 +577,11 @@ proof fn lemma_yaml_read_escape(c: char, after: Seq<char>, rest: Seq<u32>, used:
 // Its own solver: the escape table's lemmas in the module took it past the
 // resource limit in a shared one.
 #[verifier::spinoff_prover]
-proof fn lemma_yaml_read_body(text: Seq<char>, rest: Seq<char>)
+proof fn lemma_yaml_read_body(table: Escapes, text: Seq<char>, rest: Seq<char>)
+    requires
+        table.escape == '\\',
+        table.named@ == yaml_named(),
+        well_formed(table),
     ensures
         yaml_read(yaml_body(text) + seq!['"'] + rest) == Some(
             (points(text), yaml_body(text).len() + 1),
@@ -537,9 +596,9 @@ proof fn lemma_yaml_read_body(text: Seq<char>, rest: Seq<char>)
         assert(points(text) =~= Seq::<u32>::empty());
     } else {
         let tail = text.skip(1);
-        lemma_yaml_read_body(tail, rest);
+        lemma_yaml_read_body(table, tail, rest);
         let after = yaml_body(tail) + seq!['"'] + rest;
-        lemma_yaml_read_escape(text[0], after, points(tail), yaml_body(tail).len() + 1);
+        lemma_yaml_read_escape(table, text[0], after, points(tail), yaml_body(tail).len() + 1);
         assert(yaml_body(text) + seq!['"'] + rest =~= yaml_escape(text[0]) + after);
         assert(points(text) =~= seq![text[0] as u32] + points(tail));
         assert(yaml_body(text).len() == yaml_escape(text[0]).len() + yaml_body(tail).len());
@@ -553,6 +612,7 @@ proof fn lemma_yaml_escape_printable(c: char)
 {
     broadcast use vstd::utf8::char_is_scalar;
 
+    lemma_yaml_code(c);
     let e = yaml_escape(c);
     assert forall|i: int| 0 <= i < e.len() implies printable(#[trigger] e[i]) by {
         if e.len() == 4 {
@@ -691,7 +751,7 @@ pub fn double_quoted(text: &str) -> (r: String)
         assert(read =~= text@);
         let body = yaml_body(text@);
         assert(out@ =~= seq!['"'] + body + seq!['"']);
-        lemma_yaml_read_body(text@, Seq::empty());
+        lemma_yaml_read_body(table, text@, Seq::empty());
         assert((body + seq!['"'] + Seq::<char>::empty()) =~= out@.skip(1));
         lemma_yaml_body_printable(text@);
         assert forall|j: int| 0 <= j < out@.len() implies printable(#[trigger] out@[j]) by {
