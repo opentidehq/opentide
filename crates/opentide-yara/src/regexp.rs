@@ -46,7 +46,115 @@ fn hex_escape(src: &[u8], pos: usize) -> (r: Option<u8>)
     }
 }
 
+/// Whether `c` can stand in the body of a `{…}` that either reading of a
+/// brace takes (#2948): a digit, `,` and a space (a repetition's bounds, with
+/// YARA-X's blanks), or a letter or `-` of `start`, `end`, `start-half` and
+/// `end-half` (YARA-X's `\b{…}`). A `{` is none.
+pub open spec fn body_byte(c: u8) -> bool {
+    (0x30u8 <= c && c <= 0x39u8) || c == 0x2Cu8 || c == 0x20u8 || c == 0x2Du8 || c == 0x61u8
+        || c == 0x64u8 || c == 0x65u8 || c == 0x66u8 || c == 0x68u8 || c == 0x6Cu8 || c == 0x6Eu8
+        || c == 0x72u8 || c == 0x73u8 || c == 0x74u8
+}
+
+/// [`body_byte`], at run time.
+fn is_body_byte(c: u8) -> (r: bool)
+    ensures
+        r == body_byte(c),
+{
+    (b'0' <= c && c <= b'9') || matches!(
+        c,
+        b',' | b' ' | b'-' | b'a' | b'd' | b'e' | b'f' | b'h' | b'l' | b'n' | b'r' | b's' | b't'
+    )
+}
+
+/// The `}` that closes a brace body from `i`: the first `}` at or after `i`
+/// when only body bytes come before it; none when a byte that is neither, or
+/// the end, comes first.
+pub open spec fn brace_ref(b: Seq<u8>, i: int) -> Option<int>
+    decreases b.len() - i,
+{
+    if i < 0 || i >= b.len() {
+        None
+    } else if b[i] == 0x7Du8 {
+        Some(i)
+    } else if body_byte(b[i]) {
+        brace_ref(b, i + 1)
+    } else {
+        None
+    }
+}
+
+/// An index the scans return, as an `int`.
+pub open spec fn opt(r: Option<usize>) -> Option<int> {
+    match r {
+        Some(e) => Some(e as int),
+        None => None,
+    }
+}
+
+/// The `}` of the brace body that starts at `from` (just after a `{`), as
+/// `brace_ref`, and the bytes the scan read: the body bytes and the byte it
+/// stopped at. A body byte is never a `{`, so the scans from two `{` read
+/// disjoint runs, and a text's brace scans read each byte a bounded number
+/// of times (#2948). Before, a scan read to the next `}` whatever came
+/// first, so `{{{{…` read the rest of the text from every `{`. A body that
+/// holds another byte is one neither reading takes, so the answers are the
+/// same.
+fn brace_close(b: &[u8], from: usize) -> (r: (Option<usize>, usize))
+    requires
+        from <= b@.len(),
+    ensures
+        opt(r.0) == brace_ref(b@, from as int),
+        r.0 matches Some(c) ==> from <= c < b@.len() && b@[c as int] == 0x7Du8 && r.1 == c - from
+            + 1,
+        r.1 <= b@.len() - from + 1,
+        forall|k: int| from <= k < from + r.1 - 1 ==> #[trigger] body_byte(b@[k]),
+{
+    let mut i = from;
+    while i < b.len()
+        invariant
+            from <= i <= b@.len(),
+            brace_ref(b@, i as int) == brace_ref(b@, from as int),
+            forall|k: int| from <= k < i ==> #[trigger] body_byte(b@[k]),
+        decreases b@.len() - i,
+    {
+        let c = b[i];
+        if c == b'}' {
+            return (Some(i), i - from + 1);
+        }
+        if !is_body_byte(c) {
+            return (None, i - from + 1);
+        }
+        i += 1;
+    }
+    (None, i - from)
+}
+
+/// Two brace scans read disjoint runs (#2948): a scan from `from` reads only
+/// body bytes before the byte it stops at, and the `{` before a later start
+/// `next` is none, so the scan stops at that `{` at the latest. With a fixed
+/// number of scans per `{`, the brace scans of a text read each byte a
+/// fixed number of times.
+pub proof fn lemma_brace_runs_disjoint(b: Seq<u8>, from: int, read: int, next: int)
+    requires
+        0 <= from < next <= b.len(),
+        b[next - 1] == 0x7Bu8,
+        forall|k: int| from <= k < from + read - 1 ==> #[trigger] body_byte(b[k]),
+    ensures
+        from + read - 1 <= next - 1,
+{
+    if from + read - 1 > next - 1 {
+        assert(body_byte(b[next - 1]));
+    }
+}
+
 } // verus!
+
+#[cfg(test)]
+thread_local! {
+    /// The bytes the `{` scans looked at on this thread (the tests' count, #2948).
+    static BRACE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// libyara's `RE_MAX_RANGE` (`INT16_MAX`).
 const RE_MAX_RANGE: u32 = 32767;
@@ -610,11 +718,16 @@ impl Parser<'_> {
     /// literal: a repetition with blanks (`{1, 2}`), or `\b{start}`,
     /// `\b{end}`, `\b{start-half}`, `\b{end-half}`.
     fn yara_x_brace(&self, start: usize) -> bool {
-        let rest = &self.src[start + 1..];
-        let Some(close) = rest.iter().position(|&b| b == b'}') else {
+        let (found, read) = brace_close(self.src, start + 1);
+        #[cfg(test)]
+        BRACE_READS.set(BRACE_READS.get() + read);
+        #[cfg(not(test))]
+        let _ = read;
+        let Some(close) = found else {
             return false;
         };
-        let Ok(body) = std::str::from_utf8(&rest[..close]) else {
+        // Body bytes are ASCII.
+        let Ok(body) = std::str::from_utf8(&self.src[start + 1..close]) else {
             return false;
         };
         if start >= 2
@@ -642,9 +755,14 @@ impl Parser<'_> {
     /// `{n}`, `{n,}`, `{,m}`, `{n,m}` at `self.pos` (just after `{`).
     /// Advances past `}` and returns the bounds when it is one.
     fn repeat_bounds(&mut self) -> Option<(u32, Option<u32>)> {
-        let rest = &self.src[self.pos..];
-        let close = rest.iter().position(|&b| b == b'}')?;
-        let body = std::str::from_utf8(&rest[..close]).ok()?;
+        let (found, read) = brace_close(self.src, self.pos);
+        #[cfg(test)]
+        BRACE_READS.set(BRACE_READS.get() + read);
+        #[cfg(not(test))]
+        let _ = read;
+        let close = found? - self.pos;
+        // Body bytes are ASCII.
+        let body = std::str::from_utf8(&self.src[self.pos..self.pos + close]).ok()?;
         let (lo, hi) = match body.split_once(',') {
             None => {
                 let n = parse_bound(body)?;
@@ -755,6 +873,63 @@ mod tests {
             .into_iter()
             .map(|f| f.message)
             .collect()
+    }
+
+    /// `brace_close` is the old reading wherever a reading could take the
+    /// body: over every text of up to six bytes of an alphabet of braces,
+    /// body bytes and others, it finds the first `}` exactly when only body
+    /// bytes come before it, and otherwise the body holds a byte that no
+    /// repetition and no `\b{…}` word holds (#2948).
+    #[test]
+    fn brace_close_is_the_first_close_of_a_body() {
+        const ALPHABET: &[u8] = b"{}1, sx\t";
+        let mut texts: Vec<Vec<u8>> = vec![Vec::new()];
+        for _ in 0..6 {
+            let mut next = Vec::new();
+            for t in &texts {
+                for &c in ALPHABET {
+                    let mut s = t.clone();
+                    s.push(c);
+                    let old = s.iter().position(|&b| b == b'}');
+                    let body_only =
+                        old.is_some_and(|c| s[..c].iter().all(|&b| body_byte_at_run_time(b)));
+                    assert_eq!(brace_close(&s, 0).0, old.filter(|_| body_only), "{s:?}");
+                    next.push(s);
+                }
+            }
+            texts = next;
+        }
+    }
+
+    fn body_byte_at_run_time(c: u8) -> bool {
+        c.is_ascii_digit() || b", -adefhlnrst".contains(&c)
+    }
+
+    /// The `{` scans read a bounded number of bytes per byte of the
+    /// expression (#2948): a `{` that starts no repetition is scanned for its
+    /// `}` from the repetition's, YARA-X's and the quantifier's reading, and
+    /// each used to read to the next `}`, or the end, from every `{`.
+    #[test]
+    fn brace_scans_are_linear() {
+        let n = 20_000;
+        let sources = [
+            "{".repeat(n),
+            format!("{}}}", "{".repeat(n)),
+            format!("{}}}", "a{".repeat(n)),
+            format!("{}}}", "{1,".repeat(n)),
+            "a{1 ".repeat(n),
+        ];
+        for src in sources {
+            BRACE_READS.set(0);
+            let _ = check(&src);
+            let reads = BRACE_READS.get();
+            assert!(
+                reads <= 4 * src.len() + 16,
+                "{:?}: {reads} reads, {} bytes",
+                src.get(..8),
+                src.len()
+            );
+        }
     }
 
     #[test]

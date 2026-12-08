@@ -1,0 +1,1 @@
+- **The editor and `opentide validate` no longer stall on a YARA regular expression with many `{`** ([#2948](https://github.com/opentidehq/opentide/issues/2948)). A pattern such as `/{{{{…/` read the rest of the expression again for every `{`: 40,000 of them took about 1.9 s to check; they now take a few milliseconds.
