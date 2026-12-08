@@ -12,15 +12,153 @@ use crate::{Profile, range, text};
 use opentide_core::{Diagnostic, codes};
 use opentide_parse::SyntaxError;
 use opentide_parse::ast::AstNode;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{backslashes_before, lead_width, starts_escape};
 use rowan::WalkEvent;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Regex flags CQL accepts (`d` dot-all, `g`, `i`, `m`, `F` regex engine v2).
 pub const REGEX_FLAGS: &str = "dgimF";
 
-/// String escapes CrowdStrike documents: `\"`, `\\`, `\n` (the grammar subset),
-/// `\t` and `\uXXXX` (createEvents()), and `\xHH`, which the stripAnsiCodes()
-/// example relies on (`"\x1b[93;41mColor"` becomes `Color`).
-const STRING_ESCAPES: &[char] = &['"', '\\', 'n', 't', 'u', 'x'];
+verus! {
+
+/// The bytes a `\` takes in a string without a warning: the escapes
+/// CrowdStrike documents, `\"`, `\\`, `\n` (the grammar subset), `\t` and
+/// `\uXXXX` (createEvents()), and `\xHH`, which the stripAnsiCodes() example
+/// relies on (`"\x1b[93;41mColor"` becomes `Color`); and a line break, which
+/// a backslash may end a line of a string that spans lines with.
+pub(crate) open spec fn escape_ok(c: u8) -> bool {
+    c == 0x22u8 || c == 0x5cu8 || c == 0x6eu8 || c == 0x74u8 || c == 0x75u8 || c == 0x78u8
+        || c == 0x0au8 || c == 0x0du8
+}
+
+/// The escape `string` warns about at byte `i` of a string's text: a `\`
+/// that starts an escape (`opentide_spec::starts_escape`, the escapes read
+/// as pairs from the start), with a byte after it that `escape_ok` refuses.
+pub(crate) open spec fn bad_escape_at(b: Seq<u8>, i: int) -> bool {
+    starts_escape(b, i) && i + 1 < b.len() && !escape_ok(b[i + 1])
+}
+
+/// Every escape `string` warns about in a string's text `raw`, in order: the
+/// `\`'s byte and the end of the character after it.
+///
+/// Proved (#2926): each `(i, end)` is an `i` that `bad_escape_at` holds of,
+/// and `end` is past the whole escaped character (`i + 1` and the width its
+/// lead byte gives, `opentide_spec::lead_width`), inside the text; both
+/// ends are char boundaries, so the warning's span never splits a
+/// character; every such `i` is there, each once. One pass; no index is out
+/// of bounds.
+#[expect(
+    clippy::semicolon_if_nothing_returned,
+    reason = "Verus expands a proof block to a statement"
+)]
+pub(crate) fn bad_escapes(raw: &str) -> (r: Vec<(usize, usize)>)
+    ensures
+        forall|k: int|
+            0 <= k < r@.len() ==> {
+                let (i, end) = #[trigger] r@[k];
+                &&& bad_escape_at(raw.spec_bytes(), i as int)
+                &&& end == i + 1 + lead_width(raw.spec_bytes()[i + 1])
+                &&& end <= raw.spec_bytes().len()
+                &&& vstd::utf8::is_char_boundary(raw.spec_bytes(), i as int)
+                &&& vstd::utf8::is_char_boundary(raw.spec_bytes(), end as int)
+            },
+        forall|k: int, l: int|
+            #![trigger r@[k], r@[l]]
+            0 <= k < l < r@.len() ==> r@[k].0 < r@[l].0,
+        forall|j: int|
+            bad_escape_at(raw.spec_bytes(), j) ==> exists|k: int|
+                0 <= k < r@.len() && (#[trigger] r@[k]).0 == j,
+{
+    let b = raw.as_bytes();
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(raw@);
+    }
+    let mut r: Vec<(usize, usize)> = Vec::new();
+    let mut i: usize = 0;
+    // Whether byte `i` is escaped: an odd run of backslashes before it.
+    let mut odd = false;
+    while i < b.len()
+        invariant
+            b@ == raw.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            i <= b@.len(),
+            odd == (backslashes_before(b@, i as int) % 2 == 1),
+            forall|k: int|
+                0 <= k < r@.len() ==> {
+                    let (s, end) = #[trigger] r@[k];
+                    &&& bad_escape_at(b@, s as int)
+                    &&& s < i
+                    &&& end == s + 1 + lead_width(b@[s + 1])
+                    &&& end <= b@.len()
+                    &&& vstd::utf8::is_char_boundary(b@, s as int)
+                    &&& vstd::utf8::is_char_boundary(b@, end as int)
+                },
+            forall|k: int, l: int|
+            #![trigger r@[k], r@[l]]
+            0 <= k < l < r@.len() ==> r@[k].0 < r@[l].0,
+            forall|j: int|
+                0 <= j < i && bad_escape_at(b@, j) ==> exists|k: int|
+                    0 <= k < r@.len() && (#[trigger] r@[k]).0 == j,
+        decreases b@.len() - i,
+    {
+        let slash = b[i] == b'\\';
+        if slash && !odd && b.len() - i >= 2 && !is_escape_ok(b[i + 1]) {
+            proof {
+                opentide_spec::lemma_ascii_char(b@, i as int);
+                opentide_spec::lemma_char_end(b@, i + 1);
+            }
+            let lead = b[i + 1];
+            let width: usize = if lead < 0x80 {
+                1
+            } else if lead < 0xe0 {
+                2
+            } else if lead < 0xf0 {
+                3
+            } else {
+                4
+            };
+            let ghost prev = r@;
+            r.push((i, i + 1 + width));
+            proof {
+                assert(r@[prev.len() as int] == (i, (i + 1 + width) as usize));
+                assert forall|j: int| 0 <= j <= i && bad_escape_at(b@, j) implies exists|k: int|
+                    0 <= k < r@.len() && (#[trigger] r@[k]).0 == j by {
+                    if j < i {
+                        let k = choose|k: int| 0 <= k < prev.len() && (#[trigger] prev[k]).0 == j;
+                        assert(r@[k] == prev[k]);
+                    } else {
+                        assert(r@[prev.len() as int].0 == j);
+                    }
+                }
+            }
+        } else {
+            proof {
+                assert(!bad_escape_at(b@, i as int));
+            }
+        }
+        proof {
+            assert(slash ==> backslashes_before(b@, i + 1) == backslashes_before(b@, i as int) + 1);
+            assert(!slash ==> backslashes_before(b@, i + 1) == 0);
+        }
+        odd = slash && !odd;
+        i += 1;
+    }
+    r
+}
+
+/// `escape_ok`, as code.
+fn is_escape_ok(c: u8) -> (r: bool)
+    ensures
+        r == escape_ok(c),
+{
+    c == b'"' || c == b'\\' || c == b'n' || c == b't' || c == b'u' || c == b'x' || c == b'\n'
+        || c == b'\r'
+}
+
+} // verus!
 
 #[cfg(test)]
 pub(crate) fn diagnostics(
@@ -735,29 +873,19 @@ fn string(node: &SyntaxNode, ancestors: &[SyntaxNode], source: &str, out: &mut V
     if !raw.contains('\\') || regex_argument(ancestors, source) {
         return;
     }
-    let mut chars = raw.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        if c != '\\' {
-            continue;
-        }
-        let Some((_, next)) = chars.next() else {
-            break;
-        };
-        // A backslash may end a line of a string that spans lines.
-        if next == '\n' || next == '\r' {
-            continue;
-        }
-        if !STRING_ESCAPES.contains(&next) {
-            let start = usize::from(node.text_range().start()) + i;
-            let span = opentide_core::ByteSpan::new(start, start + 1 + next.len_utf8());
-            out.push(Diagnostic::warning(
-                codes::CQL_STRING_ESCAPE,
-                format!(
-                    "`\\{next}` is not a string escape CrowdStrike documents (`\\\"`, `\\\\`, `\\n`, `\\t`, `\\u`, `\\x`); write `\\\\` for a literal backslash"
-                ),
-                opentide_core::span_to_range(source, span),
-            ));
-        }
+    let base = usize::from(node.text_range().start());
+    // `bad_escapes` (proved): each span is the `\` and the whole character
+    // after it, on char boundaries of the text.
+    for (i, end) in bad_escapes(raw) {
+        let next = raw.get(i + 1..end).unwrap_or_default();
+        let span = opentide_core::ByteSpan::new(base + i, base + end);
+        out.push(Diagnostic::warning(
+            codes::CQL_STRING_ESCAPE,
+            format!(
+                "`\\{next}` is not a string escape CrowdStrike documents (`\\\"`, `\\\\`, `\\n`, `\\t`, `\\u`, `\\x`); write `\\\\` for a literal backslash"
+            ),
+            opentide_core::span_to_range(source, span),
+        ));
     }
 }
 
@@ -1069,6 +1197,46 @@ pub(crate) fn visits() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2926: `bad_escapes` (proved) against the scan it replaced, which
+    /// read the text's characters in `\`-pairs, on every text of up to five
+    /// characters of `\`, `"`, the escape letters, a letter that is none, a
+    /// line break and characters of two, three and four bytes. Each span is
+    /// whole characters (`str::get` takes it).
+    #[test]
+    fn bad_escapes_is_the_character_scan() {
+        let alphabet = ['\\', '"', 'n', 'x', 'q', '\n', 'é', '✓', '😀'];
+        let mut texts = vec![String::new()];
+        let mut last = texts.clone();
+        for _ in 0..5 {
+            last = last
+                .iter()
+                .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+            texts.extend(last.iter().cloned());
+        }
+        for text in texts {
+            let mut expected = Vec::new();
+            let mut chars = text.char_indices();
+            while let Some((i, c)) = chars.next() {
+                if c != '\\' {
+                    continue;
+                }
+                let Some((_, next)) = chars.next() else {
+                    break;
+                };
+                if next != '\n' && next != '\r' && !['"', '\\', 'n', 't', 'u', 'x'].contains(&next)
+                {
+                    expected.push((i, i + 1 + next.len_utf8()));
+                }
+            }
+            let found = bad_escapes(&text);
+            assert_eq!(found, expected, "{text:?}");
+            for (i, end) in found {
+                assert!(text.get(i..end).is_some(), "{text:?}");
+            }
+        }
+    }
 
     /// Where "the construct was not finished" is read from the error's flag, not from how
     /// its message is worded.
