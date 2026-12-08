@@ -143,3 +143,63 @@ fn cidr(cx: &mut Cx<'_, '_>) -> String {
         .collect();
     format!("CIDR({name}, {})", blocks.join(", "))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(seed: u32) -> String {
+        let bytes: Vec<u8> = (0..256u32)
+            .flat_map(|i| (seed.wrapping_mul(2_654_435_761).wrapping_add(i * 977)).to_le_bytes())
+            .collect();
+        query(&mut Unstructured::new(&bytes))
+    }
+
+    #[test]
+    fn a_bare_word_with_no_attribute_is_generated() {
+        let found = (0..4000)
+            .map(run)
+            .any(|q| !q.is_empty() && q.chars().all(|c| c.is_ascii_lowercase()));
+        assert!(found, "no query was a bare word");
+    }
+
+    #[test]
+    fn cidr_has_one_to_three_blocks_and_all_counts_occur() {
+        let mut seen = [false; 4];
+        let (mut v4, mut fc, mut doc) = (false, false, false);
+        let ip_names: Vec<&str> = fieldcat::datadog()
+            .iter()
+            .filter(|f| f.kind == Kind::Ip)
+            .map(|f| f.name.as_str())
+            .collect();
+        for seed in 0..2000u32 {
+            let bytes: Vec<u8> = (0..64u32)
+                .flat_map(|i| seed.wrapping_mul(40_503).wrapping_add(i * 31).to_le_bytes())
+                .collect();
+            let mut u = Unstructured::new(&bytes);
+            let mut cx = Cx::new(Draw::new(&mut u), 3);
+            let out = cidr(&mut cx);
+            let inner = out
+                .strip_prefix("CIDR(")
+                .and_then(|s| s.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("{out}"));
+            let blocks: Vec<&str> = inner.split(", ").skip(1).collect();
+            assert!((1..=3).contains(&blocks.len()), "{out}");
+            assert!(blocks.iter().all(|b| b.contains('/')), "{out}");
+            seen[blocks.len()] = true;
+            let name = inner.split(", ").next().unwrap_or_default();
+            if ip_names.is_empty() {
+                assert_eq!(name, "@network.client.ip", "{out}");
+            } else {
+                assert!(ip_names.contains(&name), "{out}");
+            }
+            for b in &blocks {
+                v4 |= b.starts_with(|c: char| c.is_ascii_digit()) && b.contains('.');
+                fc |= b.starts_with("fc");
+                doc |= b.starts_with("2001:db8:");
+            }
+        }
+        assert_eq!(seen, [false, true, true, true]);
+        assert!(v4 && fc && doc, "v4={v4} fc={fc} doc={doc}");
+    }
+}
