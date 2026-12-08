@@ -72,6 +72,27 @@ proof fn lemma_set_bit(w: u128, k: u128, i: u128)
     ;
 }
 
+/// Bit `c` of `x` is bit `c % 64` of the 64-bit word that holds it.
+proof fn lemma_word_bit(x: u128, c: u8)
+    requires
+        c < 128,
+    ensures
+        bit(x, c as u128) == (((if c < 64 {
+            x as u64
+        } else {
+            (x >> 64u128) as u64
+        }) >> ((c % 64) as u64)) & 1u64 == 1u64),
+{
+    let i = c as u128;
+    if c < 64 {
+        assert(i < 64 ==> ((((x >> i) & 1u128) == 1u128) <==> ((((x as u64) >> (i as u64)) & 1u64)
+            == 1u64))) by (bit_vector);
+    } else {
+        assert(64 <= i < 128 ==> ((((x >> i) & 1u128) == 1u128) <==> (((((x >> 64u128) as u64) >> ((
+        i - 64) as u64)) & 1u64) == 1u64))) by (bit_vector);
+    }
+}
+
 /// A set of ASCII bytes: byte `c` is bit `c` of the `u128`, so a line feed
 /// alone is `ByteSet(0x400)` ([`ByteSet::none`] and [`ByteSet::with`] build
 /// one a byte at a time).
@@ -86,6 +107,7 @@ impl ByteSet {
 
     /// No byte.
     #[must_use]
+    #[inline]
     pub const fn none() -> (r: Self)
         ensures
             r@ == ISet::<u8>::empty(),
@@ -103,6 +125,7 @@ impl ByteSet {
 
     /// This set and the ASCII byte `c`.
     #[must_use]
+    #[inline]
     pub const fn with(self, c: u8) -> (r: Self)
         requires
             c < 128,
@@ -123,11 +146,30 @@ impl ByteSet {
 
     /// Whether the set holds `c`.
     #[must_use]
+    #[inline]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "each cast keeps one 64-bit half of the set, on purpose"
+    )]
     pub const fn contains(self, c: u8) -> (r: bool)
         ensures
             r == self@.contains(c),
     {
-        c < 128 && (self.0 >> c) & 1 == 1
+        if c >= 128 {
+            return false;
+        }
+        // The word that holds bit `c`, then one 64-bit shift: a 128-bit
+        // shift by a variable costs several instructions a byte.
+        let word = if c < 64 {
+            self.0 as u64
+        } else {
+            (self.0 >> 64u32) as u64
+        };
+        let r = (word >> (c % 64)) & 1 == 1;
+        proof {
+            lemma_word_bit(self.0, c);
+        }
+        r
     }
 }
 
@@ -316,12 +358,14 @@ pub open spec fn reach(len: int, r: Result<int, int>) -> int {
 /// how far it read (`reach`) once, and under [`Escape::Prev`] the byte before
 /// `from`, read once and then carried; so at most two more than where it
 /// answers.
+#[inline]
 pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule, reads: &mut Ghost<int>) -> (r: Result<
     usize,
     usize,
 >)
     requires
         from <= b@.len(),
+        rule.delim < 128,
     ensures
         res(r) == quoted_ref(b@, rule, from as int),
         old(reads)@ <= final(reads)@ <= old(reads)@ + (end_or(res(r)) - from) + 2,
@@ -337,6 +381,9 @@ pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule, reads: &mut Ghost<int
         Escape::Prev => false,
     };
     let len = b.len();
+    // The bytes that are more than a byte of the body: a stop, the delimiter
+    // and a backslash. Every other byte takes one membership test.
+    let special = rule.stops.with(rule.delim).with(0x5C);
     // Under `Prev`, whether the byte before `i` is a `\`.
     let mut after_backslash = false;
     if !backslash && from > 0 {
@@ -349,6 +396,8 @@ pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule, reads: &mut Ghost<int
             len == b@.len(),
             from <= i <= len,
             backslash == (rule.escape is Backslash),
+            rule.delim < 128,
+            special@ == rule.stops@.insert(rule.delim).insert(0x5Cu8),
             quoted_ref(b@, rule, i as int) == quoted_ref(b@, rule, from as int),
             !backslash ==> after_backslash == (i > 0 && b@[i - 1] == 0x5Cu8),
             old(reads)@ <= reads@ <= old(reads)@ + (i - from) + if backslash {
@@ -360,7 +409,14 @@ pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule, reads: &mut Ghost<int
     {
         let c = b[i];
         *reads = Ghost(reads@ + 1);
-        if backslash && c == 0x5C {
+        if !special.contains(c) {
+            // No stop, not the delimiter, no backslash: a byte of the body.
+            proof {
+                assert(!rule.stops@.contains(c) && c != rule.delim && c != 0x5Cu8);
+            }
+            after_backslash = false;
+            i += 1;
+        } else if backslash && c == 0x5C {
             if i + 1 >= len {
                 return Err(i);
             }
