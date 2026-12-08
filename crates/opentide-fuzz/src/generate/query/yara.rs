@@ -26,6 +26,7 @@ use opentide_yara::catalog::{Catalog, Kind, Member};
 
 use super::combine::{Depth, Flaw, Flaws, length, weighted};
 use crate::generate::Draw;
+use crate::{choose, dispatch};
 
 /// How many files in a hundred have a flaw.
 const FLAW_PERCENT: u8 = 10;
@@ -301,11 +302,11 @@ impl File<'_, '_> {
     }
 
     fn comment(&mut self) -> String {
-        match self.d.below(6) {
-            0 => format!("// {}\n", self.d.word()),
+        choose!(self.d;
+            1 => format!("// {}\n", self.d.word()),
             1 => format!("/* {} */ ", self.d.word()),
-            _ => String::new(),
-        }
+            else 4 => String::new(),
+        )
     }
 
     fn file(&mut self) -> String {
@@ -338,11 +339,11 @@ impl File<'_, '_> {
         // The last rule has no modifier, so that a file is never only private
         // or global rules (`yara_empty_signature`).
         if !last {
-            match self.d.below(6) {
-                0 => out.push_str("private "),
-                1 => out.push_str("global "),
-                _ => {}
-            }
+            out.push_str(choose!(self.d;
+                1 => "private ",
+                1 => "global ",
+                else 4 => "",
+            ));
         }
         let name = self.rule_name();
         out.push_str(&format!("rule {name}"));
@@ -385,15 +386,13 @@ impl File<'_, '_> {
                 continue;
             }
             keys.push(key);
-            let value = match self.d.below(6) {
-                0 => self.d.below(1000).to_string(),
+            let value = choose!(self.d;
+                1 => self.d.below(1000).to_string(),
                 1 => (*self.d.pick_ref(&["true", "false"])).to_owned(),
-                2 => "\"\"".to_owned(),
-                3 if self.dialect.is_none() && self.d.flip() => {
-                    format!("{}.{}", self.d.below(10), self.d.below(100))
-                }
-                _ => format!("\"{}\"", self.text_value()),
-            };
+                1 => "\"\"".to_owned(),
+                1 if self.dialect.is_none() && self.d.flip() => format!("{}.{}", self.d.below(10), self.d.below(100)),
+                else 2 => format!("\"{}\"", self.text_value()),
+            );
             out.push_str(&format!("    {key} = {value}\n"));
         }
         if self.dialect == Some(Dialect::Harfanglab) && !keys.contains(&"context") {
@@ -427,12 +426,11 @@ impl File<'_, '_> {
             } else {
                 format!("s{at}")
             };
-            let kind = *weighted(&mut self.d, &[(5, 0), (3, 1), (3, 2)]);
-            let (body, hex) = match kind {
-                0 => (self.text_string(), false),
-                1 => (self.hex_string(), true),
-                _ => (self.regex_string(), false),
-            };
+            let (body, hex) = choose!(self.d;
+                5 => (self.text_string(), false),
+                3 => (self.hex_string(), true),
+                else 3 => (self.regex_string(), false),
+            );
             out.push_str(&format!("    ${name} = {body}\n"));
             self.strings.push(Str { name, hex });
         }
@@ -456,54 +454,70 @@ impl File<'_, '_> {
 
     /// The modifiers of a text string, a set the compiler takes.
     fn text_modifiers(&mut self, base64_ok: bool) -> String {
+        // `base64` only where the string has the three bytes it needs: a false
+        // guard writes no modifier, as the first alternative does.
+        choose!(self.d;
+            5 => String::new(),
+            3 => self.plain_modifiers(),
+            2 => self.xor_modifiers(),
+            4 if base64_ok => self.base64_modifiers(),
+            else 0 => String::new(),
+        )
+    }
+
+    /// `nocase`, `wide`, `ascii`, `fullword`, `private`: each once, or not at all.
+    fn plain_modifiers(&mut self) -> String {
         let mut out = String::new();
-        let mode = *weighted(&mut self.d, &[(5, 0), (3, 1), (2, 2), (4, 3)]);
-        match mode {
-            0 => {}
-            1 => {
-                // nocase, wide, ascii, fullword, private: each once.
-                for word in ["nocase", "wide", "ascii", "fullword", "private"] {
-                    if self.d.chance(1, 3) {
-                        out.push_str(&format!(" {word}"));
-                    }
-                }
+        for word in ["nocase", "wide", "ascii", "fullword", "private"] {
+            if self.d.chance(1, 3) {
+                out.push_str(&format!(" {word}"));
             }
-            2 => {
-                let xor = match self.d.below(4) {
-                    0 => " xor".to_owned(),
-                    1 => format!(" xor({})", self.d.below(256)),
-                    2 => {
-                        let low = self.d.below(100);
-                        format!(" xor({low}-{})", low + self.d.below(100))
-                    }
-                    _ => format!(" xor(0x{:02X}-0xFF)", self.d.below(200)),
-                };
-                out.push_str(&xor);
-                for word in ["wide", "ascii", "fullword", "private"] {
-                    if self.d.chance(1, 4) {
-                        out.push_str(&format!(" {word}"));
-                    }
-                }
+        }
+        out
+    }
+
+    /// `xor`, with a key or a range of keys, and some of `wide`, `ascii`,
+    /// `fullword`, `private`.
+    fn xor_modifiers(&mut self) -> String {
+        let mut out = choose!(self.d;
+            1 => " xor".to_owned(),
+            1 => format!(" xor({})", self.d.below(256)),
+            1 => self.xor_range(),
+            else 1 => format!(" xor(0x{:02X}-0xFF)", self.d.below(200)),
+        );
+        for word in ["wide", "ascii", "fullword", "private"] {
+            if self.d.chance(1, 4) {
+                out.push_str(&format!(" {word}"));
             }
-            _ if base64_ok => {
-                let word = if self.d.flip() {
-                    "base64"
-                } else {
-                    "base64wide"
-                };
-                if self.d.chance(1, 3) {
-                    out.push_str(&format!(" {word}(\"{}\")", self.alphabet()));
-                } else {
-                    out.push_str(&format!(" {word}"));
-                }
-                if self.d.chance(1, 4) {
-                    out.push_str(" private");
-                }
-                if self.d.chance(1, 5) {
-                    out.push_str(" ascii");
-                }
-            }
-            _ => {}
+        }
+        out
+    }
+
+    /// ` xor(low-high)`, the high end not below the low.
+    fn xor_range(&mut self) -> String {
+        let low = self.d.below(100);
+        format!(" xor({low}-{})", low + self.d.below(100))
+    }
+
+    /// `base64` or `base64wide`, now and then with an alphabet, and some of
+    /// `private`, `ascii`.
+    fn base64_modifiers(&mut self) -> String {
+        let mut out = String::new();
+        let word = if self.d.flip() {
+            "base64"
+        } else {
+            "base64wide"
+        };
+        if self.d.chance(1, 3) {
+            out.push_str(&format!(" {word}(\"{}\")", self.alphabet()));
+        } else {
+            out.push_str(&format!(" {word}"));
+        }
+        if self.d.chance(1, 4) {
+            out.push_str(" private");
+        }
+        if self.d.chance(1, 5) {
+            out.push_str(" ascii");
         }
         out
     }
@@ -519,28 +533,31 @@ impl File<'_, '_> {
     }
 
     fn hex_byte(&mut self) -> String {
-        match *weighted(&mut self.d, &[(10, 0), (2, 1), (1, 2), (1, 3), (2, 4)]) {
-            0 => format!("{:02X}", self.d.below(256)),
-            1 => "??".to_owned(),
-            2 => format!("{:X}?", self.d.below(16)),
-            3 => format!("?{:x}", self.d.below(16)),
-            _ => format!("{:02x}", self.d.below(256)),
-        }
+        choose!(self.d;
+            10 => format!("{:02X}", self.d.below(256)),
+            2 => "??".to_owned(),
+            1 => format!("{:X}?", self.d.below(16)),
+            1 => format!("?{:x}", self.d.below(16)),
+            else 2 => format!("{:02x}", self.d.below(256)),
+        )
     }
 
     /// A jump, as written between two bytes.
     fn hex_jump(&mut self) -> String {
-        match self.d.below(6) {
-            0 => format!("[{}]", 1 + self.d.below(8)),
-            1 => {
-                let low = 1 + self.d.below(8);
-                format!("[{low}-{}]", low + self.d.below(8))
-            }
-            2 => "[-]".to_owned(),
-            3 => format!("[{}-]", self.d.below(8)),
-            4 => format!("[-{}]", 1 + self.d.below(8)),
-            _ => format!("[{}-{}]", self.d.below(3), 3 + self.d.below(300)),
-        }
+        choose!(self.d;
+            1 => format!("[{}]", 1 + self.d.below(8)),
+            1 => self.hex_jump_range(),
+            1 => "[-]".to_owned(),
+            1 => format!("[{}-]", self.d.below(8)),
+            1 => format!("[-{}]", 1 + self.d.below(8)),
+            else 1 => format!("[{}-{}]", self.d.below(3), 3 + self.d.below(300)),
+        )
+    }
+
+    /// `[low-high]`, the high end not below the low.
+    fn hex_jump_range(&mut self) -> String {
+        let low = 1 + self.d.below(8);
+        format!("[{low}-{}]", low + self.d.below(8))
     }
 
     /// A hex string: bytes, wildcards, nibbles, `~` bytes, jumps and alternatives,
@@ -555,51 +572,43 @@ impl File<'_, '_> {
             if at > 0 && self.d.chance(1, 5) {
                 parts.push(self.hex_jump());
             }
-            match self.d.below(8) {
-                0 => {
-                    let branches = 2 + self.d.below(2);
-                    let branches: Vec<String> = (0..branches).map(|_| self.hex_branch()).collect();
-                    parts.push(format!("( {} )", branches.join(" | ")));
-                }
-                1 => parts.push(format!("~{:02X}", self.d.below(256))),
-                2 => parts.push(format!("~{:X}?", self.d.below(16))),
-                _ => {
-                    let byte = self.hex_byte();
-                    parts.push(byte);
-                }
-            }
+            let part = choose!(self.d;
+                1 => self.hex_alternative(),
+                1 => format!("~{:02X}", self.d.below(256)),
+                1 => format!("~{:X}?", self.d.below(16)),
+                else 5 => self.hex_byte(),
+            );
+            parts.push(part);
             // A jump needs a byte on both sides, and two jumps do not follow
             // each other: the loop writes one after a part and a part after it.
         }
-        let mut body = parts.join(" ");
-        match self.d.below(8) {
-            0 => body = format!("{} // {}\n    ", body, self.d.word()),
-            1 => body = format!("{} /* {} */", body, self.d.word()),
-            _ => {}
-        }
+        let body = parts.join(" ");
+        let body = choose!(self.d;
+            1 => format!("{} // {}\n    ", body, self.d.word()),
+            1 => format!("{} /* {} */", body, self.d.word()),
+            else 6 => body,
+        );
         let private = if self.d.chance(1, 8) { " private" } else { "" };
         format!("{{ {body} }}{private}")
+    }
+
+    /// `( a | b )` or `( a | b | c )`: two or three branches.
+    fn hex_alternative(&mut self) -> String {
+        let branches = 2 + self.d.below(2);
+        let branches: Vec<String> = (0..branches).map(|_| self.hex_branch()).collect();
+        format!("( {} )", branches.join(" | "))
     }
 
     /// One branch of a hex alternative: a byte, then a jump or a byte, then a byte.
     fn hex_branch(&mut self) -> String {
         let mut out = vec![self.hex_byte()];
-        match self.d.below(5) {
-            0 => {
-                out.push(format!("[{}]", 1 + self.d.below(4)));
-                out.push(self.hex_byte());
-            }
-            1 => {
-                out.push(self.hex_byte());
-                out.push(self.hex_byte());
-            }
-            2 => {
-                let jump = self.hex_jump();
-                out.push(jump);
-                out.push(self.hex_byte());
-            }
-            _ => {}
-        }
+        let rest: Vec<String> = choose!(self.d;
+            1 => vec![format!("[{}]", 1 + self.d.below(4)), self.hex_byte()],
+            1 => vec![self.hex_byte(), self.hex_byte()],
+            1 => vec![self.hex_jump(), self.hex_byte()],
+            else 2 => Vec::new(),
+        );
+        out.extend(rest);
         out.join(" ")
     }
 
@@ -717,41 +726,27 @@ impl File<'_, '_> {
     }
 
     fn term(&mut self) -> String {
-        match *weighted(
-            &mut self.d,
-            &[
-                (6, 0),
-                (3, 1),
-                (4, 2),
-                (5, 3),
-                (3, 4),
-                (4, 5),
-                (4, 6),
-                (3, 7),
-                (2, 8),
-                (3, 9),
-                (2, 10),
-                (1, 11),
-                (1, 12),
-            ],
-        ) {
-            0 => self.string_term(),
-            1 => self.count_term(),
-            2 => self.of_term(),
-            3 => self.module_term(),
-            4 => self.file_term(),
-            5 => self.for_term(),
-            6 => self.string_operator_term(),
-            7 => self.nested(),
-            8 => {
-                let inner = self.term();
-                format!("not {inner}")
-            }
-            9 => self.rule_ref(),
-            10 => self.with_term(),
-            11 => (*self.d.pick_ref(&["true", "false"])).to_owned(),
-            _ => self.defined_term(),
-        }
+        choose!(self.d;
+            6 => self.string_term(),
+            3 => self.count_term(),
+            4 => self.of_term(),
+            5 => self.module_term(),
+            3 => self.file_term(),
+            4 => self.for_term(),
+            4 => self.string_operator_term(),
+            3 => self.nested(),
+            2 => self.negated_term(),
+            3 => self.rule_ref(),
+            2 => self.with_term(),
+            1 => (*self.d.pick_ref(&["true", "false"])).to_owned(),
+            else 1 => self.defined_term(),
+        )
+    }
+
+    /// `not <term>`.
+    fn negated_term(&mut self) -> String {
+        let inner = self.term();
+        format!("not {inner}")
     }
 
     fn rule_ref(&mut self) -> String {
@@ -772,15 +767,18 @@ impl File<'_, '_> {
         if self.flaws.take(Flaw::UnknownName) {
             return format!("$undefined_{}", self.d.below(100));
         }
-        match self.d.below(5) {
-            0 => format!("${name} at {}", self.offset()),
-            1 => {
-                let low = self.d.below(1000);
-                format!("${name} in ({low}..{})", low + self.d.below(5000))
-            }
-            2 => format!("${name} in (filesize - {}..filesize)", self.d.below(4096)),
-            _ => format!("${name}"),
-        }
+        choose!(self.d;
+            1 => format!("${name} at {}", self.offset()),
+            1 => self.string_in_range(&name),
+            1 => format!("${name} in (filesize - {}..filesize)", self.d.below(4096)),
+            else 2 => format!("${name}"),
+        )
+    }
+
+    /// `$s in (low..high)`, the high end not below the low.
+    fn string_in_range(&mut self, name: &str) -> String {
+        let low = self.d.below(1000);
+        format!("${name} in ({low}..{})", low + self.d.below(5000))
     }
 
     /// `#s > N`, `@s[1] < N`, `!s == N`.
@@ -790,13 +788,13 @@ impl File<'_, '_> {
         };
         let name = self.strings[at].name.clone();
         let compare = *self.d.pick_ref(&["==", "!=", "<", "<=", ">", ">="]);
-        let left = match self.d.below(5) {
-            0 => format!("#{name}"),
+        let left = choose!(self.d;
+            1 => format!("#{name}"),
             1 => format!("@{name}"),
-            2 => format!("@{name}[{}]", 1 + self.d.below(3)),
-            3 => format!("!{name}"),
-            _ => format!("!{name}[{}]", 1 + self.d.below(3)),
-        };
+            1 => format!("@{name}[{}]", 1 + self.d.below(3)),
+            1 => format!("!{name}"),
+            else 1 => format!("!{name}[{}]", 1 + self.d.below(3)),
+        );
         format!("{left} {compare} {}", self.small_int())
     }
 
@@ -806,32 +804,42 @@ impl File<'_, '_> {
         if self.strings.is_empty() {
             return self.module_term();
         }
-        let quantifier = match self.d.below(7) {
-            0 => "any".to_owned(),
+        let quantifier = choose!(self.d;
+            1 => "any".to_owned(),
             1 => "all".to_owned(),
-            2 => "none".to_owned(),
-            3 => format!("{}", 1 + self.d.below(3)),
-            4 => format!("{}%", 1 + self.d.below(100)),
-            5 => "1".to_owned(),
-            _ => "any".to_owned(),
-        };
+            1 => "none".to_owned(),
+            1 => format!("{}", 1 + self.d.below(3)),
+            1 => format!("{}%", 1 + self.d.below(100)),
+            1 => "1".to_owned(),
+            else 1 => "any".to_owned(),
+        );
         self.booleans = false;
         let set = self.string_set();
-        let tail = match self.d.below(8) {
-            _ if self.booleans => String::new(),
-            0 if !quantifier.ends_with('%') => format!(" at {}", self.d.below(5000)),
-            1 if !quantifier.ends_with('%') => {
-                let low = self.d.below(1000);
-                format!(" in ({low}..{})", low + self.d.below(5000))
-            }
-            _ => String::new(),
-        };
+        // The draw is made whatever the set is; `at` and `in` take neither a
+        // tuple of booleans nor a percentage.
+        let tail = choose!(self.d;
+            1 if self.tail_allowed(&quantifier) => format!(" at {}", self.d.below(5000)),
+            1 if self.tail_allowed(&quantifier) => self.of_in_range(),
+            else 6 => String::new(),
+        );
         if self.flaws.take(Flaw::EmptyList) {
             return format!("{quantifier} of (){tail}");
         }
         // `at` and `in` take a quantifier of one string at a time: keep the
         // tuple to what the compiler reads without a warning.
         format!("{quantifier} of {set}{tail}")
+    }
+
+    /// Whether an `of` over the set just written takes ` at N` or ` in (a..b)`:
+    /// not a tuple of booleans, and not a percentage of strings.
+    fn tail_allowed(&self, quantifier: &str) -> bool {
+        !self.booleans && !quantifier.ends_with('%')
+    }
+
+    /// ` in (low..high)`, the high end not below the low.
+    fn of_in_range(&mut self) -> String {
+        let low = self.d.below(1000);
+        format!(" in ({low}..{})", low + self.d.below(5000))
     }
 
     /// `them`, a tuple of strings, a tuple with a wildcard, and (outside a profile) a tuple of booleans.
@@ -883,50 +891,55 @@ impl File<'_, '_> {
             return self.file_term();
         }
         self.depth.enter();
-        let text = match self.d.below(4) {
-            0 if !self.strings.is_empty() => {
-                // `for any of them : ( $ at 0 )`: the string is `$`.
-                self.booleans = false;
-                let mut set = self.string_set();
-                if self.booleans {
-                    // A tuple of booleans has no `$` to loop over.
-                    "them".clone_into(&mut set);
-                }
-                let body = *self.d.pick_ref(&[
-                    "$",
-                    "# > 1",
-                    "@ < 1000",
-                    "! > 3",
-                    "$ at 0",
-                    "$ in (0..100)",
-                ]);
-                format!("for {quantifier} of {set} : ( {body} )")
-            }
-            1 => {
-                let var = format!("i{}", self.loops.len());
-                let range = match self.d.below(3) {
-                    0 => format!("(1..{})", 1 + self.d.below(9)),
-                    1 => format!("(0, {}, {})", self.d.below(5), 5 + self.d.below(50)),
-                    _ => match self.string_with(None) {
-                        Some(at) => format!("(1..#{})", self.strings[at].name),
-                        None => "(1..3)".to_owned(),
-                    },
-                };
-                self.loops.push(var.clone());
-                let body = self.loop_body();
-                self.loops.pop();
-                format!("for {quantifier} {var} in {range} : ( {body} )")
-            }
-            _ => match self.array_loop(quantifier) {
-                Some(text) => text,
-                None => {
-                    self.depth.leave();
-                    return self.file_term();
-                }
-            },
+        let text = choose!(self.d;
+            1 if !self.strings.is_empty() => Some(self.for_of_strings(quantifier)),
+            1 => Some(self.for_in_range(quantifier)),
+            else 2 => self.array_loop(quantifier),
+        );
+        let Some(text) = text else {
+            self.depth.leave();
+            return self.file_term();
         };
         self.depth.leave();
         text
+    }
+
+    /// `for any of them : ( $ at 0 )`: the string is `$`.
+    fn for_of_strings(&mut self, quantifier: &str) -> String {
+        self.booleans = false;
+        let mut set = self.string_set();
+        if self.booleans {
+            // A tuple of booleans has no `$` to loop over.
+            "them".clone_into(&mut set);
+        }
+        let body =
+            *self
+                .d
+                .pick_ref(&["$", "# > 1", "@ < 1000", "! > 3", "$ at 0", "$ in (0..100)"]);
+        format!("for {quantifier} of {set} : ( {body} )")
+    }
+
+    /// `for any i0 in (1..3) : ( i0 > 0 )`: a variable over a range, a tuple of
+    /// integers or the count of a string.
+    fn for_in_range(&mut self, quantifier: &str) -> String {
+        let var = format!("i{}", self.loops.len());
+        let range = choose!(self.d;
+            1 => format!("(1..{})", 1 + self.d.below(9)),
+            1 => format!("(0, {}, {})", self.d.below(5), 5 + self.d.below(50)),
+            else 1 => self.string_count_range(),
+        );
+        self.loops.push(var.clone());
+        let body = self.loop_body();
+        self.loops.pop();
+        format!("for {quantifier} {var} in {range} : ( {body} )")
+    }
+
+    /// `(1..#s)` over a string of the rule, `(1..3)` when it has none.
+    fn string_count_range(&mut self) -> String {
+        match self.string_with(None) {
+            Some(at) => format!("(1..#{})", self.strings[at].name),
+            None => "(1..3)".to_owned(),
+        }
     }
 
     /// The body of a loop over integers: a comparison on the variable, or a string
@@ -935,17 +948,22 @@ impl File<'_, '_> {
         let Some(var) = self.loops.last().cloned() else {
             return "true".to_owned();
         };
-        match self.d.below(4) {
-            0 => match self.string_with(None) {
-                Some(at) => {
-                    let name = self.strings[at].name.clone();
-                    format!("@{name}[{var}] < {}", self.offset())
-                }
-                None => format!("{var} > 0"),
-            },
+        choose!(self.d;
+            1 => self.string_offset_body(&var),
             1 => format!("{var} % 2 == 0"),
-            2 => format!("uint8({var}) != 0"),
-            _ => format!("{var} < {}", self.small_int()),
+            1 => format!("uint8({var}) != 0"),
+            else 1 => format!("{var} < {}", self.small_int()),
+        )
+    }
+
+    /// `@s[i0] < N` for a string of the rule, `i0 > 0` when it has none.
+    fn string_offset_body(&mut self, var: &str) -> String {
+        match self.string_with(None) {
+            Some(at) => {
+                let name = self.strings[at].name.clone();
+                format!("@{name}[{var}] < {}", self.offset())
+            }
+            None => format!("{var} > 0"),
         }
     }
 
@@ -984,113 +1002,123 @@ impl File<'_, '_> {
 
     /// A text value with nothing in it that a comparison with a module string would trip on.
     fn text_value_plain(&mut self) -> String {
-        match self.d.below(4) {
-            0 => String::new(),
+        choose!(self.d;
+            1 => String::new(),
             1 => ".text".to_owned(),
-            2 => self.text_value(),
-            _ => self.d.word().to_owned(),
-        }
+            1 => self.text_value(),
+            else 1 => self.d.word().to_owned(),
+        )
     }
 
     /// `uint16(0) == 0x5A4D`, `filesize < 2MB`, `entrypoint`-free forms.
     fn file_term(&mut self) -> String {
         let compare = *self.d.pick_ref(&["==", "!=", "<", "<=", ">", ">="]);
-        match self.d.below(6) {
-            0 => format!(
+        // Index 5 and a false guard both write `filesize`, as the `match` did.
+        choose!(self.d;
+            1 => format!(
                 "uint16(0) == 0x{}",
                 ["5A4D", "4D5A", "5a4d"][self.d.below(3)]
             ),
             1 => format!("uint32(0) {compare} {}", self.int_expr()),
-            2 => format!("filesize {compare} {}", self.size()),
-            3 => {
-                let reader = *self.d.pick_ref(&[
-                    "int8", "int16", "int32", "uint8be", "uint16be", "uint32be", "int16be",
-                ]);
-                format!(
-                    "{reader}({}) {compare} {}",
-                    self.small_int(),
-                    self.small_int()
-                )
-            }
-            4 if self.dialect.is_none() => {
-                let reader = *self
-                    .d
-                    .pick_ref(&["uint64", "int64be", "float32", "float64be"]);
-                format!(
-                    "{reader}({}) {compare} {}",
-                    self.small_int(),
-                    self.small_int()
-                )
-            }
-            _ => format!("filesize {compare} {}", self.size()),
-        }
+            1 => format!("filesize {compare} {}", self.size()),
+            1 => self.reader_term(compare),
+            1 if self.dialect.is_none() => self.wide_reader_term(compare),
+            else 1 => format!("filesize {compare} {}", self.size()),
+        )
+    }
+
+    /// `int16(N) < M`: a reader of the signed and big-endian forms every profile has.
+    fn reader_term(&mut self, compare: &str) -> String {
+        let reader = *self.d.pick_ref(&[
+            "int8", "int16", "int32", "uint8be", "uint16be", "uint32be", "int16be",
+        ]);
+        format!(
+            "{reader}({}) {compare} {}",
+            self.small_int(),
+            self.small_int()
+        )
+    }
+
+    /// `float32(N) < M`: a reader only a raw `.yar` file has.
+    fn wide_reader_term(&mut self, compare: &str) -> String {
+        let reader = *self
+            .d
+            .pick_ref(&["uint64", "int64be", "float32", "float64be"]);
+        format!(
+            "{reader}({}) {compare} {}",
+            self.small_int(),
+            self.small_int()
+        )
     }
 
     /// `1KB`, `2MB`, `4096`, `0x1000`.
     fn size(&mut self) -> String {
-        match self.d.below(4) {
-            0 => format!("{}KB", 1 + self.d.below(900)),
+        choose!(self.d;
+            1 => format!("{}KB", 1 + self.d.below(900)),
             1 => format!("{}MB", 1 + self.d.below(20)),
-            2 => format!("0x{:X}", self.d.below(100_000)),
-            _ => {
-                let value = self.d.below(1_000_000);
-                if self.dialect.is_none() && self.d.chance(1, 4) {
-                    // A digit separator: YARA-X only.
-                    format!("{}_{:03}", value / 1000 + 1, value % 1000)
-                } else {
-                    value.to_string()
-                }
-            }
+            1 => format!("0x{:X}", self.d.below(100_000)),
+            else 1 => self.plain_size(),
+        )
+    }
+
+    /// A decimal size, now and then (outside a profile) with a digit separator.
+    fn plain_size(&mut self) -> String {
+        let value = self.d.below(1_000_000);
+        if self.dialect.is_none() && self.d.chance(1, 4) {
+            // A digit separator: YARA-X only.
+            format!("{}_{:03}", value / 1000 + 1, value % 1000)
+        } else {
+            value.to_string()
         }
     }
 
     /// A place in the file, as `at` and `in` take it: never negative, and a range
     /// in order.
     fn offset(&mut self) -> String {
-        match self.d.below(5) {
-            0 => format!("filesize - {}", self.d.below(4096)),
+        choose!(self.d;
+            1 => format!("filesize - {}", self.d.below(4096)),
             1 => format!(
                 "({} + {}) * {}",
                 self.d.below(50),
                 self.d.below(50),
                 self.d.below(9)
             ),
-            2 => format!("0x{:X}", self.d.below(0x10000)),
-            _ => self.d.below(5000).to_string(),
-        }
+            1 => format!("0x{:X}", self.d.below(0x10000)),
+            else 2 => self.d.below(5000).to_string(),
+        )
     }
 
     fn small_int(&mut self) -> String {
-        match self.d.below(5) {
-            0 => "0".to_owned(),
+        choose!(self.d;
+            1 => "0".to_owned(),
             1 => format!("0x{:X}", self.d.below(4096)),
-            _ => self.d.below(100).to_string(),
-        }
+            else 3 => self.d.below(100).to_string(),
+        )
     }
 
     /// An integer expression: a literal, `filesize`, a count, arithmetic.
     fn int_expr(&mut self) -> String {
-        match self.d.below(9) {
-            0 => "filesize".to_owned(),
+        choose!(self.d;
+            1 => "filesize".to_owned(),
             1 => format!("filesize - {}", self.d.below(100)),
-            2 => format!(
+            1 => format!(
                 "({} + {}) * {}",
                 self.small_int(),
                 self.small_int(),
                 self.d.below(9)
             ),
-            3 => format!("{} \\ {}", self.small_int(), 1 + self.d.below(9)),
-            4 => format!("{} << {}", self.d.below(100), self.d.below(8)),
-            5 => format!("~{} & 0xFF", self.d.below(100)),
-            6 => format!("-{}", self.d.below(100)),
-            7 => format!(
+            1 => format!("{} \\ {}", self.small_int(), 1 + self.d.below(9)),
+            1 => format!("{} << {}", self.d.below(100), self.d.below(8)),
+            1 => format!("~{} & 0xFF", self.d.below(100)),
+            1 => format!("-{}", self.d.below(100)),
+            1 => format!(
                 "{} ^ {} | {}",
                 self.d.below(9),
                 self.d.below(9),
                 self.d.below(9)
             ),
-            _ => self.small_int(),
-        }
+            else 1 => self.small_int(),
+        )
     }
 
     /// A condition on a string a module gives, or a regexp.
@@ -1158,28 +1186,43 @@ impl File<'_, '_> {
             return format!("{name}.is_dll() and {}", self.file_term());
         };
         let compare = *self.d.pick_ref(&["==", "!=", "<", "<=", ">", ">="]);
-        match self.d.below(6) {
-            0 if !module.integers.is_empty() => {
-                let path = self.d.pick_ref(&module.integers).clone();
-                format!("{name}.{path} {compare} {}", self.small_int())
-            }
-            1 if !module.booleans.is_empty() => {
-                let path = self.d.pick_ref(&module.booleans).clone();
-                format!("{name}.{path}")
-            }
-            2 if !module.floats.is_empty() => {
-                let path = self.d.pick_ref(&module.floats).clone();
-                format!(
-                    "{name}.{path} {compare} {}.{}",
-                    self.d.below(10),
-                    self.d.below(10)
-                )
-            }
-            3 if !module.strings.is_empty() || !module.arrays.is_empty() => {
-                self.string_operator_term()
-            }
-            _ if !module.functions.is_empty() => self.call_term(&name, module),
-            _ => self.file_term(),
+        choose!(self.d;
+            1 if !module.integers.is_empty() => self.integer_term(&name, module, compare),
+            1 if !module.booleans.is_empty() => self.boolean_term(&name, module),
+            1 if !module.floats.is_empty() => self.float_term(&name, module, compare),
+            1 if !module.strings.is_empty() || !module.arrays.is_empty() => self.string_operator_term(),
+            else 2 => self.call_or_file_term(&name, module),
+        )
+    }
+
+    /// `pe.number_of_sections > N`: an integer member compared.
+    fn integer_term(&mut self, name: &str, module: &Module, compare: &str) -> String {
+        let path = self.d.pick_ref(&module.integers).clone();
+        format!("{name}.{path} {compare} {}", self.small_int())
+    }
+
+    /// `pe.is_32bit`: a boolean member, bare.
+    fn boolean_term(&mut self, name: &str, module: &Module) -> String {
+        let path = self.d.pick_ref(&module.booleans).clone();
+        format!("{name}.{path}")
+    }
+
+    /// `math.entropy > 1.2`: a float member compared.
+    fn float_term(&mut self, name: &str, module: &Module, compare: &str) -> String {
+        let path = self.d.pick_ref(&module.floats).clone();
+        format!(
+            "{name}.{path} {compare} {}.{}",
+            self.d.below(10),
+            self.d.below(10)
+        )
+    }
+
+    /// A call of one of the module's functions; a file condition for a module with none.
+    fn call_or_file_term(&mut self, name: &str, module: &Module) -> String {
+        if module.functions.is_empty() {
+            self.file_term()
+        } else {
+            self.call_term(name, module)
         }
     }
 
@@ -1193,31 +1236,43 @@ impl File<'_, '_> {
             args.chars().map(|letter| self.argument(letter)).collect()
         };
         let call = format!("{name}.{path}({})", written.join(", "));
-        match ret.as_str() {
+        dispatch!(ret.as_str();
             "boolean" => call,
-            "string" => {
-                let value = self.text_value_plain();
-                format!("{call} == \"{value}\"")
-            }
+            "string" => self.string_call(&call),
             "float" => format!("{call} > {}.{}", self.d.below(8), self.d.below(10)),
-            _ => {
-                let compare = *self.d.pick_ref(&["==", "!=", "<", ">", ">=", "<="]);
-                format!("{call} {compare} {}", self.small_int())
-            }
-        }
+            else => self.integer_call(&call),
+        )
+    }
+
+    /// `call == "text"`.
+    fn string_call(&mut self, call: &str) -> String {
+        let value = self.text_value_plain();
+        format!("{call} == \"{value}\"")
+    }
+
+    /// `call < N`, an integer result compared.
+    fn integer_call(&mut self, call: &str) -> String {
+        let compare = *self.d.pick_ref(&["==", "!=", "<", ">", ">=", "<="]);
+        format!("{call} {compare} {}", self.small_int())
     }
 
     fn argument(&mut self, letter: char) -> String {
-        match letter {
-            's' => format!("\"{}\"", self.text_value_plain()),
-            'r' => format!("/{}{}/", self.d.word(), self.d.pick_ref(REGEX_ATOMS)),
-            'f' => format!("{}.{}", self.d.below(8), self.d.below(10)),
-            _ => match self.d.below(4) {
-                0 => "0".to_owned(),
-                1 => "filesize".to_owned(),
-                _ => self.small_int(),
-            },
-        }
+        let mut buffer = [0; 4];
+        dispatch!(&*letter.encode_utf8(&mut buffer);
+            "s" => format!("\"{}\"", self.text_value_plain()),
+            "r" => format!("/{}{}/", self.d.word(), self.d.pick_ref(REGEX_ATOMS)),
+            "f" => format!("{}.{}", self.d.below(8), self.d.below(10)),
+            else => self.integer_argument(),
+        )
+    }
+
+    /// `0`, `filesize` or a small integer.
+    fn integer_argument(&mut self) -> String {
+        choose!(self.d;
+            1 => "0".to_owned(),
+            1 => "filesize".to_owned(),
+            else 2 => self.small_int(),
+        )
     }
 
     /// `defined pe.number_of_sections`, `defined filesize`.
@@ -1252,6 +1307,23 @@ impl File<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every alternative of every `choose!` and `dispatch!` of this file is
+    /// written, under each profile and with none (`generate::choose`).
+    #[test]
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("yara.rs"),
+            || {
+                for dialect in [None, Some(Dialect::Harfanglab), Some(Dialect::Bitdefender)] {
+                    for bytes in crate::generate::query::tests::buffers(3_000, 0x3165) {
+                        let _ = rule(&mut Unstructured::new(&bytes), dialect);
+                    }
+                }
+            },
+        );
+    }
 
     #[test]
     fn yara_unescaped_len_reads_each_escape_as_one_byte() {
