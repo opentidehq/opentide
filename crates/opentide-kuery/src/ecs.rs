@@ -14,6 +14,7 @@ use opentide_core::LineIndex;
 use opentide_ecs::ValueType;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::hex_digit;
+use rowan::TextRange;
 use std::borrow::Cow;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -22,8 +23,12 @@ use vstd::string::StringSliceAdditionalSpecFns;
 /// A literal as Kibana reads it: its text, and whether it holds an
 /// unescaped `*` (a wildcard; quoted strings never do).
 pub(crate) fn literal(element: &SyntaxElement, source: &str) -> (String, bool) {
-    let raw = text(element.text_range(), source);
-    if element.kind() == K::QuotedString {
+    read_literal(element.kind(), text(element.text_range(), source))
+}
+
+/// [`literal`] of a token of kind `kind` and text `raw`.
+fn read_literal(kind: K, raw: &str) -> (String, bool) {
+    if kind == K::QuotedString {
         let inner = raw.get(1..raw.len().saturating_sub(1)).unwrap_or("");
         return (unescape_quoted(inner), false);
     }
@@ -215,14 +220,24 @@ fn hex_quad(hex: &str) -> (r: Option<u32>)
 /// was taken with its quotes stripped and its escapes left in).
 ///
 /// A name with no `\` has no escape to decode: it is the source's own text,
-/// borrowed, and only a name with an escape allocates (range checks run on
-/// every range node of the corpus; the allocation budget holds them to it).
+/// borrowed, and only a name with an escape allocates. The literal is found
+/// on the green tree, whose children are read in place: a cursor element
+/// (`children_with_tokens`) is an allocation of its own. Range checks read
+/// a name on every range node, and the allocation budget holds them to it.
 pub(crate) fn field_text<'a>(node: &SyntaxNode, source: &'a str) -> Option<(Cow<'a, str>, bool)> {
-    let inner = node
-        .children_with_tokens()
-        .find(|e| e.kind() != K::Whitespace)?;
-    let quoted = inner.kind() == K::QuotedString;
-    let raw = text(inner.text_range(), source);
+    let mut at = node.text_range().start();
+    let mut inner = None;
+    for child in node.green().children() {
+        let kind = K::from_raw(child.kind());
+        if kind != K::Whitespace {
+            inner = Some((kind, TextRange::at(at, child.text_len())));
+            break;
+        }
+        at += child.text_len();
+    }
+    let (kind, span) = inner?;
+    let quoted = kind == K::QuotedString;
+    let raw = text(span, source);
     if !raw.contains('\\') {
         // What `literal` reads with no escape: a quoted body as it is (no
         // wildcard), an unquoted text with `*` its wildcard.
@@ -232,7 +247,7 @@ pub(crate) fn field_text<'a>(node: &SyntaxNode, source: &'a str) -> Option<(Cow<
         }
         return Some((Cow::Borrowed(raw.trim()), raw.contains('*')));
     }
-    let (mut name, wildcard) = literal(&inner, source);
+    let (mut name, wildcard) = read_literal(kind, raw);
     if !quoted {
         // Trimmed in place: no second string.
         name.truncate(name.trim_end().len());
