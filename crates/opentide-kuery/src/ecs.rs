@@ -281,6 +281,10 @@ fn quad_of(a: u8, b: u8, c: u8, d: u8) -> (r: Option<u32>)
 
 /// The code unit of the `\uXXXX` escape whose `\` is at `i`:
 /// `unit_at`.
+#[expect(
+    clippy::semicolon_if_nothing_returned,
+    reason = "Verus expands a proof block to a statement"
+)]
 fn unit_exec(t: &[u8], i: usize) -> (r: Option<u32>)
     ensures
         r matches Some(u) ==> unit_at(t@, i as int) == Some(u as nat) && u <= 0xFFFF && i + 6
@@ -295,7 +299,7 @@ fn unit_exec(t: &[u8], i: usize) -> (r: Option<u32>)
         assert(s =~= seq![t@[i as int + 2], t@[i as int + 3], t@[i as int + 4], t@[i as int + 5]]);
     }
     let r = quad_of(t[i + 2], t[i + 3], t[i + 4], t[i + 5]);
-    if let Some(_) = r {
+    if r.is_some() {
         proof {
             assert(hex_digit(t@[i as int + 5]) is Some);
             assert(t@[i as int + 5] < 0x80u8);
@@ -305,6 +309,12 @@ fn unit_exec(t: &[u8], i: usize) -> (r: Option<u32>)
 }
 
 /// The character `\uXXXX` at `i` stands for: `u_escape`.
+#[expect(
+    clippy::question_mark,
+    clippy::manual_range_contains,
+    clippy::collapsible_if,
+    reason = "Verus reads these forms, not `?`, `Range::contains` or let chains"
+)]
 fn u_escape_at(t: &[u8], i: usize) -> (r: Option<(u32, usize)>)
     ensures
         r matches Some((v, n)) ==> u_escape(t@, i as int) == Some((v as nat, n == 12)) && (n == 6
@@ -399,6 +409,10 @@ fn plain_run<'a>(raw: &'a str, bytes: &[u8], from: usize, to: usize) -> (r: &'a 
 }
 
 /// Appends `raw`'s bytes `from..to` to `out`, as `plain_run` reads them.
+#[expect(
+    clippy::semicolon_if_nothing_returned,
+    reason = "Verus expands a proof block to a statement"
+)]
 fn copy_run(out: &mut String, raw: &str, t: &[u8], from: usize, to: usize)
     requires
         t@ == raw.spec_bytes(),
@@ -422,6 +436,10 @@ fn copy_run(out: &mut String, raw: &str, t: &[u8], from: usize, to: usize)
 }
 
 /// Appends `c` to `out`.
+#[expect(
+    clippy::semicolon_if_nothing_returned,
+    reason = "Verus expands a proof block to a statement"
+)]
 fn push_char(out: &mut String, c: char)
     ensures
         vstd::utf8::encode_utf8(final(out)@) == vstd::utf8::encode_utf8(old(out)@) + vstd::utf8::encode_scalar(
@@ -648,6 +666,11 @@ fn skip_four(t: &[u8], i: usize) -> (q: usize)
 /// Proved (#2927): no panic, and the value's bytes and its wildcard flag are
 /// `unq_value` and `unq_wild` of the text's. Text between escapes is copied
 /// as the value's own bytes, one `push_str` per run.
+#[expect(
+    clippy::too_many_lines,
+    clippy::redundant_pattern_matching,
+    reason = "one loop over the value, a branch for each escape, its proof in line; Verus learns the unit's value from the pattern, not from `is_some`"
+)]
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
 pub(crate) fn unescape(raw: &str) -> (r: (String, bool))
@@ -902,7 +925,7 @@ proof fn lemma_no_backslash_byte(c: char)
 /// agreement a language proves for its table (`opentide_core::escape`, as
 /// KQL's `lemma_kql_value_agrees`).
 #[verifier::spinoff_prover]
-#[verifier::rlimit(60)]
+#[verifier::rlimit(120)]
 pub(crate) proof fn lemma_quoted_value_agrees(
     t: Escapes,
     b: Seq<char>,
@@ -1198,6 +1221,14 @@ mod tests {
             Some((true, "process.name".into(), false))
         );
         assert_eq!(read("event.* : x"), Some((true, "event.*".into(), true)));
+        // The no-escape path trims as JavaScript does (`js_white_space`): a
+        // U+FEFF goes, a U+0085 stays (Rust's `trim` has the two the other
+        // way round).
+        assert_eq!(read("a.b\u{FEFF} : x"), Some((true, "a.b".into(), false)));
+        assert_eq!(
+            read("a.b\u{85} : x"),
+            Some((true, "a.b\u{85}".into(), false))
+        );
         assert_eq!(read(r#"" a.b " : x"#), Some((true, " a.b ".into(), false)));
         assert_eq!(
             read(r#""a\u002Eb" : x"#),

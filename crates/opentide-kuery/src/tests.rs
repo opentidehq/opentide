@@ -426,13 +426,17 @@ fn texts(alphabet: &[char], len: usize) -> Vec<String> {
 
 /// #2926: `control_escape` and `newline_escapes` (proved) against a
 /// reference scan that reads the escapes as pairs from the start, on every
-/// text of up to six characters of an alphabet with `\`, the letters they
-/// look for in both cases, a digit and a two-byte character. The span each
+/// text of up to five characters of an alphabet with `\`, the letters they
+/// look for in both cases, `r` and `u` (a control escape and a Unicode one),
+/// a carriage return, a digit and a two-byte character. The span each
 /// gives is on char boundaries (`str::get` takes it).
 #[test]
 fn the_escape_warnings_land_on_the_escapes_they_name() {
     use crate::check::{control_escape, newline_escapes};
-    for text in texts(&['\\', 'n', 'N', 'o', 'O', 't', 'T', '1', 'é'], 5) {
+    for text in texts(
+        &['\\', 'n', 'N', 'o', 'O', 't', 'T', 'r', 'u', '\r', '1', 'é'],
+        5,
+    ) {
         let b = text.as_bytes();
         // Where each escape starts, reading pairs from the start.
         let mut starts = Vec::new();
