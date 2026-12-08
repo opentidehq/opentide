@@ -818,6 +818,61 @@ mod tests {
         }
     }
 
+    fn entry(path: &str, name: &str) -> Entry {
+        Entry {
+            path: path.to_owned(),
+            kind: Some(ObjectKind::RuleV1_0),
+            uuid: None,
+            bytes: format!("name: {name}\n").into_bytes(),
+            fault: false,
+        }
+    }
+
+    /// The bytes that make `swap_names` act (the chance of one in six) and pick entries `a`, `b`
+    /// out of two.
+    fn swap(entries: &mut [Entry], a: u8, b: u8) {
+        let bytes = [5, a, b];
+        let mut u = Unstructured::new(&bytes);
+        swap_names(&mut Draw::new(&mut u), entries);
+    }
+
+    #[test]
+    fn a_file_moves_onto_the_name_another_objects_file_should_have() {
+        // Two entries are enough, in one folder, and the file moves whichever way they are drawn.
+        for (a, b) in [(0, 1), (1, 0)] {
+            let mut entries = [
+                entry("objects/rules/one.yaml", "First Rule"),
+                entry("objects/rules/two.yaml", "Second Rule"),
+            ];
+            swap(&mut entries, a, b);
+            let wanted = ["first-rule", "second-rule"][usize::from(b)];
+            let moved = &entries[usize::from(a)].path;
+            assert_eq!(moved, &format!("objects/rules/{wanted}.yaml"), "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn a_file_never_moves_onto_its_own_name() {
+        let mut entries = [
+            entry("objects/rules/one.yaml", "First Rule"),
+            entry("objects/rules/two.yaml", "Second Rule"),
+        ];
+        swap(&mut entries, 1, 1);
+        assert_eq!(entries[0].path, "objects/rules/one.yaml");
+        assert_eq!(entries[1].path, "objects/rules/two.yaml");
+    }
+
+    #[test]
+    fn a_file_stays_in_its_folder() {
+        let mut entries = [
+            entry("objects/rules/one.yaml", "First Rule"),
+            entry("objects/threats/two.yaml", "Second Rule"),
+        ];
+        swap(&mut entries, 0, 1);
+        assert_eq!(entries[0].path, "objects/rules/one.yaml");
+        assert_eq!(entries[1].path, "objects/threats/two.yaml");
+    }
+
     #[test]
     fn an_empty_input_is_an_empty_workspace_that_opens() {
         let workspace = drawn(&[]);
