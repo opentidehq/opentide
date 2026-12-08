@@ -107,6 +107,9 @@ url = "2.5"
 # opentide-lsp's `file:` URIs). The version `url` already locks.
 percent-encoding = "2.3"
 regex = "1"
+# Which secrets each string of a recorded body holds, in one scan
+# (opentide-cassette `redact`, #3163): the version `regex` already locks.
+aho-corasick = "1.1"
 # The WASI language server's stdin probe (`opentide-lsp`'s `src/stdin.rs`):
 # already in the graph through `tempfile`.
 rustix = { version = "1.1.6", default-features = false }
