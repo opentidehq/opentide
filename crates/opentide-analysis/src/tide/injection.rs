@@ -30,6 +30,8 @@
 //! Splunk fills with `$token$` values when an analyst opens the notable: its
 //! text is not what runs, and it is not the rule's query.
 
+use std::collections::HashMap;
+
 use crate::tide::elastic::{elastic_query_language, elastic_search_language};
 use crate::tide::span_map::QueryMap;
 use crate::tide::yaml_scalar::{YamlKey, mapping_keys, scalar_at, scalar_text};
@@ -42,10 +44,18 @@ use opentide_schema::platforms::PlatformId;
 /// Every query a Tide object carries, in source order.
 pub(crate) fn extract_injections(source: &str) -> Vec<InjectedQuery> {
     let keys = mapping_keys(source);
+    // The first key of each path, found once: a hunt's `system` and
+    // `language` are looked up for each of its searches (#3220).
+    let mut first: HashMap<Vec<&str>, &YamlKey> = HashMap::with_capacity(keys.len());
+    for key in &keys {
+        first
+            .entry(key.path.iter().map(String::as_str).collect())
+            .or_insert(key);
+    }
     let mut out: Vec<InjectedQuery> = keys
         .iter()
         .filter_map(|key| {
-            let (language, platform) = query_language(source, &keys, key)?;
+            let (language, platform) = query_language(source, &first, key)?;
             injected(source, key, language, platform)
         })
         .collect();
@@ -81,12 +91,12 @@ pub fn hunt_query_language(system: &str, language: Option<&str>) -> Option<Langu
 }
 
 /// The language and platform of the query `key` holds, if it holds one.
-fn query_language(source: &str, keys: &[YamlKey], key: &YamlKey) -> Option<(LanguageId, String)> {
-    let value = |path: &[&str]| {
-        keys.iter()
-            .find(|k| k.path_is(path))
-            .and_then(|k| scalar_text(source, k))
-    };
+fn query_language(
+    source: &str,
+    first: &HashMap<Vec<&str>, &YamlKey>,
+    key: &YamlKey,
+) -> Option<(LanguageId, String)> {
+    let value = |path: &[&str]| first.get(path).and_then(|k| scalar_text(source, k));
     let path: Vec<&str> = key.path.iter().map(String::as_str).collect();
     match path.as_slice() {
         ["configurations", "elastic", "query"] => {
