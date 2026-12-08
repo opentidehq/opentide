@@ -432,10 +432,7 @@ fn client(server: &Server, lines: &Receiver<String>, actions: &[Action], runs: i
             let id = message["id"].as_str().unwrap_or_default().to_owned();
             check_request(&message);
             let number = id.trim_start_matches('h').parse::<u64>().unwrap_or(1);
-            let run = message["params"]["run"]
-                .as_str()
-                .and_then(|run| run.parse::<i64>().ok())
-                .unwrap_or(FIRST_ID + 1);
+            let run = run_of(&message);
             let action = actions.get(seen).cloned();
             seen += 1;
             let ok = "\"result\":{\"status\":200,\"headers\":[],\"body\":\"e30=\"}";
@@ -476,6 +473,14 @@ fn client(server: &Server, lines: &Receiver<String>, actions: &[Action], runs: i
         }
     }
     written
+}
+
+/// The run a fetch request belongs to: its `params.run`, or the first run when it names none.
+fn run_of(message: &Value) -> i64 {
+    message["params"]["run"]
+        .as_str()
+        .and_then(|run| run.parse::<i64>().ok())
+        .unwrap_or(FIRST_ID + 1)
 }
 
 /// What the server asks of a client: a request with a string id and the
@@ -619,5 +624,46 @@ mod tests {
             line,
         ];
         assert!(std::panic::catch_unwind(|| exactly_once(1, &written, true)).is_err());
+    }
+
+    #[test]
+    fn a_request_belongs_to_the_run_it_names_or_else_the_first() {
+        let named = json!({"params": {"run": "1000003"}});
+        assert_eq!(run_of(&named), 1_000_003);
+        assert_eq!(run_of(&json!({"params": {}})), FIRST_ID + 1);
+        assert_eq!(run_of(&json!({"params": {"run": "x"}})), FIRST_ID + 1);
+        assert_eq!(run_of(&json!({"params": {"run": 4}})), FIRST_ID + 1);
+    }
+
+    /// The client's draw: the first byte picks the action, the rest its parts.
+    #[test]
+    fn the_first_byte_picks_the_action() {
+        let drawn = |bytes: &[u8]| action(&mut Unstructured::new(bytes)).expect("an action");
+        for byte in [0u8, 1, 2] {
+            assert!(matches!(drawn(&[byte]), Action::Good(_)), "{byte}");
+        }
+        for byte in [3u8, 4] {
+            let Action::Error(member) = drawn(&[byte]) else {
+                panic!("{byte} is not an error");
+            };
+            assert!(member.contains("\"error\""), "{member}");
+        }
+        assert!(matches!(drawn(&[5]), Action::MalformedThenGood(..)));
+        assert!(matches!(drawn(&[6]), Action::Duplicate(_)));
+        assert!(matches!(drawn(&[7, 1]), Action::Early(_)));
+        assert!(matches!(drawn(&[7, 0]), Action::Stale(_)));
+        assert!(matches!(drawn(&[8, 1]), Action::CancelRun));
+        assert!(matches!(drawn(&[8, 0]), Action::CancelOther(..)));
+        assert!(matches!(drawn(&[9]), Action::Leave));
+    }
+
+    /// Only a run's result is searched for the URL's credentials, not `initialize`'s.
+    #[test]
+    fn the_answer_to_initialize_is_not_searched_for_a_credential() {
+        let one = |id: i64, body: &str| {
+            format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"e\":\"{body}\"}}}}")
+        };
+        let written = vec![one(FIRST_ID, "token=hunter2hunter2"), one(FIRST_ID + 1, "fine")];
+        exactly_once(1, &written, true);
     }
 }

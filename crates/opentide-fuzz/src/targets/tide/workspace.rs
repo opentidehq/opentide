@@ -2050,4 +2050,81 @@ mod tests {
         garbage(&mut Draw::new(&mut u), &fs, &mut tracked);
         assert_eq!(tracked.files.len(), 2);
     }
+
+    #[test]
+    fn a_plan_is_written_once_and_a_plan_that_cannot_be_written_is_reported() {
+        let path = PathBuf::from("/ws/objects/rules/a.yaml");
+        let mut plan = fix::FixPlan::default();
+        plan.files.insert(
+            path.clone(),
+            opentide_workspace::fix::PlannedFile {
+                path: "objects/rules/a.yaml".to_owned(),
+                before: "a: 1\n".to_owned(),
+                after: "a: 2\n".to_owned(),
+            },
+        );
+        let fs = MemoryFs::new();
+        fs.create_dir("/ws/objects/rules");
+        fs.write(&path, "a: 1\n");
+        assert_eq!(failure_of(|| write_check(&fs, &plan)), None);
+        assert_eq!(text_of(&fs, &path).as_deref(), Some("a: 2\n"));
+        // The file changed since the plan was made: the write is refused, and the check says so.
+        let fs = MemoryFs::new();
+        fs.create_dir("/ws/objects/rules");
+        fs.write(&path, "a: 9\n");
+        let failed = failure_of(|| write_check(&fs, &plan)).expect("a refused write");
+        assert!(failed.contains("fix_write"), "{failed}");
+        assert_eq!(text_of(&fs, &path).as_deref(), Some("a: 9\n"));
+    }
+
+    /// The text `paths` writes for each of its four draws.
+    #[test]
+    fn paths_toml_is_pointed_elsewhere_or_broken_as_the_draw_says() {
+        let written = |byte: u8| {
+            let fs = MemoryFs::new();
+            fs.create_dir("/ws/.opentide/configurations");
+            let bytes = [byte];
+            let mut u = Unstructured::new(&bytes);
+            let _ = paths(&mut Draw::new(&mut u), &fs);
+            text_of(&fs, &absolute(".opentide/configurations/paths.toml")).expect("paths.toml")
+        };
+        assert_eq!(written(0), "[paths.objects]\nrule = \"detections/\"\n");
+        assert_eq!(written(1), "[paths.objects]\nrule = \"objects/rules/\"\n");
+        assert_eq!(
+            written(2),
+            "[paths.objects]\nrule = \"objects/rules/team/\"\n"
+        );
+        assert_eq!(written(3), "[paths.objects\n");
+    }
+
+    /// `block-finding` is a workspace whose files have findings, and `fixed` one that `--fix`
+    /// changes: a workspace that is clean in either way does not reach them.
+    #[test]
+    fn a_clean_workspace_reaches_neither_a_block_finding_nor_a_fix() {
+        let (mut clean_blocks, mut finding_blocks, mut unfixed, mut fixed) = (0, 0, 0, 0);
+        for seed in 0..400 {
+            let bytes = spread(seed);
+            let lint = reach_of("lint", &bytes);
+            if lint.has("blocks") {
+                if lint.has("block-finding") {
+                    finding_blocks += 1;
+                } else {
+                    clean_blocks += 1;
+                }
+            }
+            let fix = reach_of("fix", &bytes);
+            if fix.has("opened") {
+                if fix.has("fixed") {
+                    fixed += 1;
+                } else {
+                    unfixed += 1;
+                }
+            }
+            if [finding_blocks, clean_blocks, fixed, unfixed].iter().all(|n| *n > 0) {
+                break;
+            }
+        }
+        assert!(finding_blocks > 0 && clean_blocks > 0, "{finding_blocks} {clean_blocks}");
+        assert!(fixed > 0 && unfixed > 0, "{fixed} {unfixed}");
+    }
 }
