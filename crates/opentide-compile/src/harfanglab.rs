@@ -9,12 +9,13 @@
 use opentide_schema::objects::platform::harfanglab::{
     HarfangLabConfig, HarfangLabSigma, HarfangLabYara, SelectionValue,
 };
+use std::collections::HashMap;
 
 use crate::Context;
 use crate::config::Tenant;
 use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
-use crate::rule::{CompileError, Rule};
+use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
 // A string inside a YARA `meta` value.
@@ -215,8 +216,9 @@ fn sigma(
 /// ends in `_` and the first eight hex digits of the rule's `uuid`, which is
 /// unique to the rule. An empty name is `rule_` and those digits.
 ///
-/// shortcut: two ASCII names that differ only in punctuation (`a b`, `a-b`)
-/// still map to one identifier; claiming a unique name is #2950.
+/// Two ASCII names that differ only in punctuation or case (`a b`, `a-b`)
+/// still map to one identifier: a compile that holds both refuses them
+/// ([`yara_name_clashes`], #3267), and no name is changed to avoid it.
 pub fn yara_name(name: &str, uuid: &str) -> String {
     let mapped: String = name
         .chars()
@@ -252,6 +254,72 @@ pub fn yara_name(name: &str, uuid: &str) -> String {
         }
     }
     identifier
+}
+
+/// The YARA rule name `rule` is deployed under, when it is deployed as a YARA
+/// rule the decomposed form builds: a rule with a signature carries its own
+/// name, a Sigma rule has none, and a deletion sends none.
+fn assembled_yara_name(cx: &Context<'_>, rule: &Rule) -> Option<String> {
+    let block = rule.block(PLATFORM).filter(|block| block.is_filled())?;
+    let status = deploy::status(block).unwrap_or_default();
+    if deploy::strategy(cx, DISPLAY, &status).ok()? == StatusStrategy::Deletion {
+        return None;
+    }
+    // A block that does not read is its own compile's error.
+    let config: HarfangLabConfig = typed::read_block(block, PLATFORM, DISPLAY).ok()?;
+    let yara = config.yara.as_ref().filter(|_| config.sigma.is_none())?;
+    yara.signature
+        .is_none()
+        .then(|| yara_name(&rule.name, &rule.uuid))
+}
+
+/// The rules of `rules` that share a [`yara_name`] with another of them, by
+/// uuid, each with the error its compile gives (#3267): YARA refuses two
+/// rules of one name, so the deploy would fail on the platform or one rule
+/// would replace the other. Nothing is renamed: a suffix would change a
+/// deployed rule's name whenever another rule is added. One pass over `rules`.
+pub fn yara_name_clashes<'a>(
+    cx: &Context<'_>,
+    rules: impl IntoIterator<Item = &'a Rule>,
+) -> HashMap<String, CompileError> {
+    let mut by_name: HashMap<String, Vec<&Rule>> = HashMap::new();
+    for rule in rules {
+        if let Some(name) = assembled_yara_name(cx, rule) {
+            let holders = by_name.entry(name).or_default();
+            if holders.iter().all(|held| held.uuid != rule.uuid) {
+                holders.push(rule);
+            }
+        }
+    }
+    let mut clashes = HashMap::new();
+    for (name, holders) in by_name.iter().filter(|(_, holders)| holders.len() > 1) {
+        for rule in holders {
+            let others: Vec<String> = holders
+                .iter()
+                .filter(|other| other.uuid != rule.uuid)
+                .map(|other| format!("\"{}\" ({})", other.name, other.uuid))
+                .collect();
+            clashes.insert(
+                rule.uuid.clone(),
+                CompileError::new(
+                    CompileCode::Failed,
+                    format!(
+                        "{DISPLAY} cannot compile this rule: \"{}\" ({}) and {} are both the \
+                         YARA rule `{name}`, and YARA refuses two rules of one name",
+                        rule.name,
+                        rule.uuid,
+                        others.join(", "),
+                    ),
+                    Some(
+                        "rename one of them so the names differ in more than case and \
+                         punctuation (`a b` and `a-b` are one YARA name)",
+                    ),
+                )
+                .at(&["name"]),
+            );
+        }
+    }
+    clashes
 }
 
 /// The lines of `text` stripped, each indented eight spaces.

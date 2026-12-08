@@ -36,6 +36,11 @@ fn files(dir: &Path, prefix: &Path, out: &mut Vec<(PathBuf, String)>) {
 /// The tide corpus under `/ws`, with `edits` (a file's
 /// path under `/ws`, the text to find once, its replacement) applied.
 fn corpus(edits: &[(&str, &str, &str)]) -> Workspace {
+    corpus_with(edits, &[])
+}
+
+/// [`corpus`], and each of `extra` (a file's path under `/ws`, its text) added.
+fn corpus_with(edits: &[(&str, &str, &str)], extra: &[(&str, String)]) -> Workspace {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/tide_corpus/current");
     let fs = Arc::new(MemoryFs::new());
@@ -62,6 +67,9 @@ fn corpus(edits: &[(&str, &str, &str)]) -> Workspace {
             }
             fs.write(&path, text);
         }
+    }
+    for (path, text) in extra {
+        fs.write(Path::new(path), text.clone());
     }
     Workspace::open(
         fs as Arc<dyn FileSystem>,
@@ -293,4 +301,54 @@ fn only_what_a_deploy_compiles_is_compiled() {
         ["compile_missing_field"]
     );
     assert!(ws.validate(&ValidateOptions::default()).report.ok);
+}
+
+/// The fixture's HarfangLab YARA rule, named `name` and with the uuid `uuid`.
+fn harfanglab_yara(name: &str, uuid: &str) -> String {
+    let text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/harfanglab/harfanglab-yara.yaml"),
+    )
+    .unwrap();
+    text.replace("HarfangLab YARA platform block", name)
+        .replace("00000000-0000-4000-8003-000000000018", uuid)
+}
+
+/// Two HarfangLab rules of one YARA name (`a b`, `a-b`) each fail validate's
+/// compile check, naming both; a third of another name does not (#3267).
+#[test]
+fn two_harfanglab_rules_of_one_yara_name_fail_validate() {
+    let (a, b, c) = (
+        "00000000-0000-4000-8003-0000000000a1",
+        "00000000-0000-4000-8003-0000000000a2",
+        "00000000-0000-4000-8003-0000000000a3",
+    );
+    let ws = corpus_with(
+        &[],
+        &[
+            ("/ws/objects/rules/a.yaml", harfanglab_yara("a b", a)),
+            ("/ws/objects/rules/b.yaml", harfanglab_yara("a-b", b)),
+            ("/ws/objects/rules/c.yaml", harfanglab_yara("a c", c)),
+        ],
+    );
+    let validation = validate(&ws, None);
+    let clashes: Vec<_> = validation
+        .report
+        .issues
+        .iter()
+        .filter(|issue| issue.code == "compile_failed")
+        .collect();
+    let mut uuids: Vec<&str> = clashes
+        .iter()
+        .map(|issue| issue.object_uuid.as_str())
+        .collect();
+    uuids.sort_unstable();
+    assert_eq!(uuids, [a, b], "{:?}", codes(&validation));
+    for issue in clashes {
+        let message = format!("{issue:?}");
+        for part in [a, b, "\\\"a b\\\"", "\\\"a-b\\\"", "`a_b`"] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+    }
+    assert_eq!(validation.exit_code(), 1);
 }
