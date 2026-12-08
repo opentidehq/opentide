@@ -4853,6 +4853,58 @@ fn a_dry_run_reports_a_rule_no_tenant_takes() {
     );
 }
 
+/// #2936: the dry run routes a rule as the deploy does. A status the
+/// workspace defines under a name YAML reads as a number (`status: 1`) is
+/// the plan's `"1"`, and the deploy's routing reads it so: the rule goes to
+/// `lab` (where Splunk's compile then refuses the number). The dry run read
+/// it as `""`, which names no strategy, and dropped the rule: no change on
+/// any tenant, and not listed as unrouted either.
+#[test]
+fn a_dry_run_routes_a_numeric_status_as_the_deploy_does() {
+    let uuid = "00000000-0000-4000-8047-000000000918";
+    let block = "  splunk:\n    status: 1\n    query: index=main\n";
+    let ws = workspace(
+        "splunk",
+        "lab",
+        "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+        &[("r.yaml", rule("Numbered", uuid, "A rule.", block))],
+    );
+    std::fs::write(
+        ws.path().join(".opentide/configurations/deployment.toml"),
+        "[[statuses]]\nname = \"1\"\ndescription = \"Numbered\"\nstrategy = \"PREVIEW\"\n",
+    )
+    .unwrap();
+    let argv = [
+        "--json",
+        "deploy",
+        "--dry-run",
+        "--all",
+        "--platform",
+        "splunk",
+        "--strategy",
+        "PREVIEW",
+    ];
+    let (_, out, err) = cli(ws.path(), &argv, &[]);
+    let document: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(document.get("unrouted"), None, "{out}{err}");
+    let changes = document["changes"].as_array().unwrap();
+    let previewed: Vec<(&str, &str)> = changes
+        .iter()
+        .map(|change| {
+            (
+                change["uuid"].as_str().unwrap_or_default(),
+                change["tenant"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(previewed, [(uuid, "lab")], "{out}");
+    assert_eq!(
+        document["tenants"]["splunk"]["lab"],
+        serde_json::json!([uuid]),
+        "{out}"
+    );
+}
+
 /// A Splunk stand-in that runs `during` on its first request, then answers
 /// each request in turn with `answers`, then `Ok`.
 struct HookedSplunk {
