@@ -539,3 +539,10 @@ fn describe_names_what_is_missing_and_where_it_goes() {
         assert!(seen.insert(text.clone()), "{artefact:?}: {text:?} repeats");
     }
 }
+
+#[test]
+fn the_report_counts_the_languages_checked() {
+    let report = run(None, &[], &[]);
+    assert_eq!(report.languages, demo().len());
+    assert_eq!(report.languages, 1);
+}
