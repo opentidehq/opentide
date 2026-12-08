@@ -206,14 +206,18 @@ fn sigma(
     Ok(crate::sentinel_one::without_nulls(Json::Object(body)))
 }
 
+// The words YARA reserves (libyara 4.5): a rule cannot be named by one. One list, the schema's,
+// which the analysis tests check against the YARA catalog.
+use opentide_schema::objects::platform::harfanglab::yara::YARA_KEYWORDS;
+
 /// The YARA rule name of a rule name: an identifier YARA accepts
 /// (`[a-z_][a-z0-9_]*`, never empty). ASCII letters are lowercased, every
 /// other character but an ASCII digit or `_` becomes an underscore, and
 /// `rule_` goes before a leading digit.
 ///
 /// A name with a character outside ASCII (it would become an underscore, so
-/// `é` and `è` would be one identifier), or with no letter or digit at all,
-/// ends in `_` and the first eight hex digits of the rule's `uuid`, which is
+/// `é` and `è` would be one identifier), with no letter or digit at all, or
+/// that is a YARA keyword (`rule`, `condition`), ends in `_` and the first eight hex digits of the rule's `uuid`, which is
 /// unique to the rule. An empty name is `rule_` and those digits.
 ///
 /// Two ASCII names that differ only in punctuation or case (`a b`, `a-b`)
@@ -230,7 +234,9 @@ pub fn yara_name(name: &str, uuid: &str) -> String {
             }
         })
         .collect();
-    let plain = name.is_ascii() && mapped.chars().any(|c| c.is_ascii_alphanumeric());
+    let plain = name.is_ascii()
+        && mapped.chars().any(|c| c.is_ascii_alphanumeric())
+        && !YARA_KEYWORDS.contains(&mapped.as_str());
     let mut identifier = if mapped.starts_with(|c: char| c.is_ascii_digit()) {
         format!("rule_{mapped}")
     } else {
@@ -241,6 +247,7 @@ pub fn yara_name(name: &str, uuid: &str) -> String {
             .chars()
             .filter(char::is_ascii_hexdigit)
             .take(8)
+            .map(|digit| digit.to_ascii_lowercase())
             .collect();
         if !identifier.ends_with('_') && !identifier.is_empty() {
             identifier.push('_');
@@ -652,6 +659,11 @@ mod tests {
         assert_eq!(yara_name("Détection", UUID), "d_tection_0a1b2c3d");
         let other = "0f0f0f0f-0000-4000-8000-000000000002";
         assert_ne!(yara_name("é", UUID), yara_name("è", other));
+        // A keyword is no rule name; a malformed UUID gives no capital.
+        assert_eq!(yara_name("rule", UUID), "rule_0a1b2c3d");
+        assert_eq!(yara_name("Condition", UUID), "condition_0a1b2c3d");
+        assert_eq!(yara_name("rules", UUID), "rules");
+        assert_eq!(yara_name("é", "NOT-A-UUID"), "_ad");
         // A rule without a UUID still gets an identifier.
         assert_eq!(yara_name("", ""), "rule");
         assert_eq!(yara_name("é", ""), "_");
