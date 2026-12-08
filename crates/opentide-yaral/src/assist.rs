@@ -384,6 +384,39 @@ fn enum_values(line: &str) -> Option<Vec<CompletionItem>> {
     )
 }
 
+/// Whether a lexeme of `kind` is trivia.
+fn is_trivia(kind: rowan::SyntaxKind) -> bool {
+    use crate::syntax::SyntaxKind as K;
+    matches!(K::from_raw(kind), K::WHITESPACE | K::COMMENT)
+}
+
+/// Whether a lexeme of `kind` ends an operand, as the lexer's context reads
+/// it (`lexer::Context::after`): a `/` after one is a division, after any
+/// other token the start of a regular expression.
+fn ends_operand(kind: rowan::SyntaxKind) -> bool {
+    use crate::syntax::SyntaxKind as K;
+    matches!(
+        K::from_raw(kind),
+        K::IDENT
+            | K::VAR_TOKEN
+            | K::COUNT_TOKEN
+            | K::REF_LIST_TOKEN
+            | K::STRING
+            | K::RAW_STRING
+            | K::REGEX_LIT
+            | K::INTEGER
+            | K::FLOAT
+            | K::DURATION
+            | K::TRUE_KW
+            | K::FALSE_KW
+            | K::WINDOW_START_KW
+            | K::WINDOW_END_KW
+            | K::R_PAREN
+            | K::R_BRACK
+            | K::FIELD_NAME
+    )
+}
+
 /// Signature help at byte `offset`: the call whose parentheses hold it.
 #[expect(
     clippy::cast_possible_truncation,
@@ -414,6 +447,46 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
         // Inside a literal or a comment: no call around the cursor.
         return None;
     }
+    // A line comment that ends at the cursor holds it: the cursor is at the
+    // end of its line, or of the text.
+    if let Some(l) = before.checked_sub(1).and_then(|k| lexemes.get(k))
+        && K::from_raw(l.kind) == K::COMMENT
+        && bounds(l).1 == offset
+        && source.as_bytes().get(bounds(l).0 + 1) == Some(&b'/')
+    {
+        return None;
+    }
+    // A string or a regular expression being typed. The lexer makes an error
+    // token of a `"` whose scan found no close, and a `/` of a regular
+    // expression whose scan found none (a `/` where an operand is due, as the
+    // lexer's context reads it: after no operand), and both stop at a line
+    // break; so the rest of the cursor's line from the first such token is its
+    // text, not code. One pass back over the cursor's line.
+    let line = crate::cut(source, 0, offset)
+        .rfind('\n')
+        .map_or(0, |n| n + 1);
+    let from = lexemes.partition_point(|l| bounds(l).0 < line).min(before);
+    let mut operand = from
+        .checked_sub(1)
+        .and_then(|k| lexemes[..=k].iter().rev().find(|l| !is_trivia(l.kind)))
+        .is_some_and(|l| ends_operand(l.kind));
+    let mut cut = before;
+    for (k, l) in lexemes[from..before].iter().enumerate() {
+        let kind = K::from_raw(l.kind);
+        let unclosed = match kind {
+            K::ERROR_TOKEN => source.as_bytes().get(bounds(l).0) == Some(&b'"'),
+            K::SLASH => !operand,
+            _ => false,
+        };
+        if unclosed {
+            cut = from + k;
+            break;
+        }
+        if !is_trivia(l.kind) {
+            operand = ends_operand(l.kind);
+        }
+    }
+    let before = cut;
     let mut depth = 0usize;
     let mut commas = 0u32;
     let mut open = None;
@@ -590,6 +663,17 @@ mod tests {
             (r#"re.regex("a(b,c", "#, "re.regex(", 1),
             ("re.regex(`a\"b`, ", "re.regex(", 1),
             ("re.regex(/* \" ( , */ ", "re.regex(", 0),
+            // A string or a regular expression being typed at the cursor: its
+            // text is no code (review of #3134).
+            (r#"re.replace($e.x, "a,b"#, "re.replace(", 1),
+            (r#"re.replace("x", "a,b"#, "re.replace(", 1),
+            (r#"re.replace($e.x, "a\",b"#, "re.replace(", 1),
+            (r#"re.regex($e.x, "a(b"#, "re.regex(", 1),
+            (r#"re.regex($e.x, "a)b"#, "re.regex(", 1),
+            ("re.replace($e.x, /a,b", "re.replace(", 1),
+            ("re.replace($e.x, /a(b", "re.replace(", 1),
+            // A division stays code.
+            ("re.regex($e.x / 2, ", "re.regex(", 1),
         ] {
             let source = format!("{head}{tail}");
             let help = signature_help(&source, source.len())
@@ -603,6 +687,9 @@ mod tests {
         assert!(signature_help(&source, source.len() - 3).is_none());
         let source = format!("{head}re.regex(\"ab");
         assert!(signature_help(&source, source.len()).is_some());
+        // A cursor at the end of a line comment is inside it.
+        let source = format!("{head}re.regex($e.x, // c");
+        assert!(signature_help(&source, source.len()).is_none());
     }
 
     /// One request costs a lex of the text and one step per lexeme before the
