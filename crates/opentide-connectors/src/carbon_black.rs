@@ -1089,6 +1089,7 @@ impl Deployer for CarbonBlack {
                 _ => None,
             };
             Ok(DeployOutcome {
+                id_change: None,
                 events: Vec::new(),
                 remote_id: matches!(change, ReportChange::Created | ReportChange::Updated)
                     .then(|| request.rule_id.clone()),

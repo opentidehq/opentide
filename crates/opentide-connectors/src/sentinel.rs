@@ -967,6 +967,7 @@ impl Deployer for Sentinel {
             if request.operation == Operation::Delete {
                 self.delete(cx, &request.rule_id).await?.map_err(refused)?;
                 return Ok(DeployOutcome {
+                    id_change: None,
                     events: Vec::new(),
                     remote_id: None,
                     operation: request.operation,
@@ -993,6 +994,7 @@ impl Deployer for Sentinel {
                     .map_err(refused)?;
             }
             Ok(DeployOutcome {
+                id_change: None,
                 events: vec![
                     DeployEvent::new(event).with_field("rule_id", request.rule_id.clone()),
                 ],
