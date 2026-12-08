@@ -480,11 +480,8 @@ fn content_length_headers_are_skipped_and_the_body_is_answered() {
     stdin.flush().unwrap();
     // No newline ends the body: the end of stdin does.
     drop(client.stdin.take());
-    let line = client
-        .lines
-        .recv_timeout(PATIENCE)
-        .unwrap()
-        .expect("an answer");
+    let line = client.lines.recv_timeout(PATIENCE).ok().flatten();
+    let line = line.unwrap_or_else(|| panic!("no answer: {}", client.stderr()));
     let answer = frame(&client.text(line));
     assert_eq!(answer["id"], 1, "{answer}");
     assert_eq!(answer["result"]["serverInfo"]["name"], "opentide");
