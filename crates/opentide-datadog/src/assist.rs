@@ -78,69 +78,96 @@ fn source_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '.' | '_' | '-')
 }
 
-/// The `source:` value `rest` starts with: one name, quoted or not, or a parenthesised group of
-/// them. A name that ends in a wildcard (`ngi*`) is a pattern, not a source, and is left out.
+/// The `source:` value `rest` starts with (a test's reading of one value).
+#[cfg(test)]
 fn source_values(rest: &str) -> Vec<&str> {
-    fn value(word: &str) -> Option<&str> {
-        let word = word.trim_matches('"');
-        (!word.is_empty()).then_some(word)
-    }
-    match rest.strip_prefix('(') {
-        Some(group) => group
-            .split(')')
-            .next()
-            .unwrap_or("")
-            .split_whitespace()
-            .filter(|w| *w != "OR" && *w != "AND")
-            .filter(|w| !w.ends_with(['*', '?']))
-            .filter_map(value)
-            .collect(),
-        None => {
-            let (quoted, rest) = rest
-                .strip_prefix('"')
-                .map_or((false, rest), |inner| (true, inner));
-            let end = if quoted {
-                // The lexer's phrase scan: a backslash takes the byte after
-                // it, so `\"` closes nothing (#3152).
-                match crate::scan::phrase_end(rest, 0) {
-                    (true, after_close, _) => after_close - 1,
-                    (false, _, _) => rest.len(),
-                }
-            } else {
-                rest.find(|c: char| !source_char(c)).unwrap_or(rest.len())
-            };
-            let (name, after) = rest.split_at(end);
-            if after.starts_with(['*', '?']) && !quoted {
-                return Vec::new();
+    let tokens = tokens(rest);
+    values_at(&tokens, 0)
+}
+
+/// The tokens of `text` as the lexer reads them, with their text.
+fn tokens(text: &str) -> Vec<(K, &str)> {
+    crate::lexer::lex(text)
+        .iter()
+        .map(|l| {
+            let kind = <crate::syntax::Lang as rowan::Language>::kind_from_raw(l.kind);
+            let range = std::ops::Range::<usize>::from(l.range);
+            (kind, text.get(range).unwrap_or_default())
+        })
+        .collect()
+}
+
+/// The `source:` value whose tokens start at `at`: one name, a phrase or a
+/// parenthesised group of them, read from the lexer's tokens (#3152), so a
+/// phrase ends where the lexer ends it. A phrase's value is its source text
+/// between the quotes (an unclosed one, the rest), not the decoded value:
+/// the catalogue's names hold no `\` or `"`. A name that ends in a wildcard
+/// (`ngi*`) is a pattern, not a source, and is left out.
+fn values_at<'a>(tokens: &[(K, &'a str)], at: usize) -> Vec<&'a str> {
+    let wildcard = |k: usize| matches!(tokens.get(k), Some((K::STAR | K::QUESTION, _)));
+    let one = |k: usize| -> Option<&'a str> {
+        let value = match tokens.get(k)? {
+            // The quotes are ASCII: char boundaries.
+            (K::PHRASE_TOKEN, t) => t.get(1..t.len() - 1).unwrap_or_default(),
+            (K::UNCLOSED_PHRASE, t) => t.get(1..).unwrap_or_default(),
+            (K::WORD, t) if !wildcard(k + 1) => {
+                let end = t.find(|c: char| !source_char(c)).unwrap_or(t.len());
+                t.get(..end).unwrap_or_default()
             }
-            value(name).into_iter().collect()
+            _ => return None,
+        };
+        (!value.is_empty()).then_some(value)
+    };
+    if !matches!(tokens.get(at), Some((K::L_PAREN, _))) {
+        return one(at).into_iter().collect();
+    }
+    let mut out = Vec::new();
+    for k in at + 1..tokens.len() {
+        match tokens[k] {
+            // The group's end, or the next term's key (`source:(a b:c`): a
+            // group's walk stops before the next key, so the walks of all
+            // the keys read each token at most twice.
+            (K::R_PAREN | K::COLON, _) => break,
+            (K::WORD, _) if matches!(tokens.get(k + 1), Some((K::COLON, _))) => break,
+            (K::WORD, "OR" | "AND") => {}
+            _ => out.extend(one(k)),
         }
     }
+    out
 }
 
 /// The pipelines of the catalogue that the `source:` terms of `text` name: `source:nginx`,
-/// `source:"nginx"`, `source:(nginx OR apache)`. A query with no `source:` does not read the
+/// `source:"nginx"`, `source:(nginx OR apache)`. The keys are the lexer's tokens, so a
+/// `source:` inside a phrase is text (#3198). A query with no `source:` does not read the
 /// catalogue.
 fn named_sources(text: &str) -> Vec<&'static Source> {
     if !text.contains("source:") {
         return Vec::new();
     }
     let sources = Sources::cached();
+    let tokens = tokens(text);
     let mut found = Vec::new();
-    // `split` on the key keeps each piece's end next to the key: the char before it is the
-    // piece's last.
-    let mut pieces = text.split("source:");
-    let mut before = pieces.next().unwrap_or("");
-    for rest in pieces {
-        let keyed = !before.chars().next_back().is_some_and(path_char);
-        before = rest;
-        if keyed {
+    let mut start = 0;
+    for (k, &(kind, token)) in tokens.iter().enumerate() {
+        // A key right after a path character (`-source:`) is not one, as before.
+        let keyed = !text
+            .get(..start)
+            .unwrap_or_default()
+            .chars()
+            .next_back()
+            .is_some_and(path_char);
+        if keyed
+            && kind == K::WORD
+            && token == "source"
+            && matches!(tokens.get(k + 1), Some((K::COLON, _)))
+        {
             found.extend(
-                source_values(rest)
+                values_at(&tokens, k + 2)
                     .into_iter()
                     .filter_map(|n| sources.source(n)),
             );
         }
+        start += token.len();
     }
     found
 }
@@ -324,6 +351,20 @@ mod tests {
         assert_eq!(source_values(r#""a\"b" x"#), vec![r#"a\"b"#]);
         assert_eq!(source_values(r#""a\\" x"#), vec![r"a\\"]);
         assert_eq!(source_values(r#""nginx""#), vec!["nginx"]);
+        // A value that ends in an escaped quote keeps it: the source text,
+        // not the decoded value.
+        assert_eq!(source_values(r#""a\"" x"#), vec![r#"a\""#]);
+        assert_eq!(source_values(r#""a\"\"" x"#), vec![r#"a\"\""#]);
+        // A group reads its phrases as the lexer does.
+        assert_eq!(
+            source_values(r#"("a\")" OR nginx)"#),
+            vec![r#"a\")"#, "nginx"]
+        );
+        assert_eq!(source_values(r#"("a)b" OR nginx)"#), vec!["a)b", "nginx"]);
+        assert_eq!(
+            source_values(r#"("my app" OR nginx)"#),
+            vec!["my app", "nginx"]
+        );
         // Unclosed: the rest of the text, as before.
         assert_eq!(source_values(r#""nginx"#), vec!["nginx"]);
     }
@@ -345,5 +386,10 @@ mod tests {
         assert!(!nginx("source:ngin* @x"));
         assert!(!nginx("source:(ngin* OR apache) @x"));
         assert!(named_sources("service:web @x").is_empty());
+        // Unclosed groups, each up to the next key: one pass, not one per key.
+        let many = "source:(nginx ".repeat(50_000);
+        assert_eq!(named_sources(&many).len(), 50_000);
+        // A `source:` inside a phrase is text, not a key (#3198).
+        assert!(!nginx("@msg:\"x source:nginx\" @x"));
     }
 }
