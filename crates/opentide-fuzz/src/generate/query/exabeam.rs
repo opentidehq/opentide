@@ -14,6 +14,7 @@ use arbitrary::Unstructured;
 use opentide_exabeam::catalog::Catalog;
 
 use super::combine::{Depth, Flaw, Flaws, length, weighted};
+use crate::choose;
 use crate::generate::Draw;
 
 /// How many queries in a hundred have a flaw.
@@ -146,29 +147,35 @@ impl Exabeam<'_, '_> {
     }
 
     fn column(&mut self) -> String {
-        let body = match *weighted(&mut self.d, &[(5, 0), (2, 1), (1, 2), (1, 3)]) {
-            0 => self.field(),
-            1 => {
-                let aggregate = *self.d.pick_ref(AGGREGATES);
-                if self.flaws.take(Flaw::MissingArgument) {
-                    format!("{aggregate}()")
-                } else if self.d.flip() {
-                    format!("{aggregate}(*)")
-                } else {
-                    format!("{aggregate}({})", self.field())
-                }
-            }
-            2 => "*".to_owned(),
-            _ => {
-                let (field, pattern) = (self.field(), self.word());
-                format!("RGX_EXTRACT({field}, \"(\\\\w+){pattern}\")")
-            }
-        };
+        let body = choose!(self.d;
+            5 => self.field(),
+            2 => self.aggregate_column(),
+            1 => "*".to_owned(),
+            else 1 => self.extract_column(),
+        );
         if body != "*" && self.d.chance(1, 5) {
             format!("{body} AS {}", self.word())
         } else {
             body
         }
+    }
+
+    /// An aggregate over `*`, a field, or nothing (the flaw).
+    fn aggregate_column(&mut self) -> String {
+        let aggregate = *self.d.pick_ref(AGGREGATES);
+        if self.flaws.take(Flaw::MissingArgument) {
+            format!("{aggregate}()")
+        } else if self.d.flip() {
+            format!("{aggregate}(*)")
+        } else {
+            format!("{aggregate}({})", self.field())
+        }
+    }
+
+    /// `RGX_EXTRACT(field, "(\\w+)pattern")`.
+    fn extract_column(&mut self) -> String {
+        let (field, pattern) = (self.field(), self.word());
+        format!("RGX_EXTRACT({field}, \"(\\\\w+){pattern}\")")
     }
 
     fn expression(&mut self) -> String {
@@ -200,87 +207,60 @@ impl Exabeam<'_, '_> {
             }
             return format!("({inner})");
         }
-        match *weighted(
-            &mut self.d,
-            &[
-                (6, 0),
-                (2, 1),
-                (2, 2),
-                (1, 3),
-                (1, 4),
-                (1, 5),
-                (1, 6),
-                (1, 7),
-            ],
-        ) {
-            0 => self.field_term(),
-            1 => self.list_term(),
+        choose!(self.d;
+            6 => self.field_term(),
+            2 => self.list_term(),
             2 => self.range_term(),
-            3 => self.call_term(),
-            4 => self.context_term(),
-            5 => self.activity(),
-            6 => self.free_text(),
-            _ => self.window(),
-        }
+            1 => self.call_term(),
+            1 => self.context_term(),
+            1 => self.activity(),
+            1 => self.free_text(),
+            else 1 => self.window(),
+        )
     }
 
     fn value(&mut self) -> String {
-        match *weighted(
-            &mut self.d,
-            &[
-                (5, 0),
-                (3, 1),
-                (2, 2),
-                (1, 3),
-                (1, 4),
-                (1, 5),
-                (1, 6),
-                (1, 7),
-                (1, 8),
-            ],
-        ) {
-            0 => format!("\"{}\"", self.word()),
-            1 => self.word(),
+        choose!(self.d;
+            5 => format!("\"{}\"", self.word()),
+            3 => self.word(),
             2 => self.d.below(70_000).to_string(),
-            3 => format!(
+            1 => format!(
                 "{}.{}.{}.{}",
                 self.d.below(256),
                 self.d.below(256),
                 self.d.below(256),
                 self.d.below(256)
             ),
-            4 => (*self.d.pick_ref(&["true", "false", "null"])).to_owned(),
-            5 => format!("{}*", self.word()),
-            6 => "\"\u{e9}\u{1F600}\"".to_owned(),
-            7 => format!("\"C:\\\\Users\\\\{}\"", self.word()),
-            8 => format!("\"{} \\\"{}\\\"\"", self.word(), self.word()),
-            _ => "\"\"".to_owned(),
-        }
+            1 => (*self.d.pick_ref(&["true", "false", "null"])).to_owned(),
+            1 => format!("{}*", self.word()),
+            1 => "\"\u{e9}\u{1F600}\"".to_owned(),
+            1 => format!("\"C:\\\\Users\\\\{}\"", self.word()),
+            else 1 => format!("\"{} \\\"{}\\\"\"", self.word(), self.word()),
+        )
     }
 
     fn field_term(&mut self) -> String {
         let field = self.field();
-        match *weighted(
-            &mut self.d,
-            &[
-                (6, ":"),
-                (2, "=="),
-                (2, " != "),
-                (1, " > "),
-                (1, " >= "),
-                (1, " < "),
-                (1, ":>="),
-            ],
-        ) {
-            // An ordering takes a number.
-            operator if operator.contains(['<', '>']) => {
-                format!("{field}{operator}{}", self.d.below(70_000))
-            }
-            operator => {
-                let value = self.value();
-                format!("{field}{operator}{value}")
-            }
-        }
+        choose!(self.d;
+            6 => self.comparison(&field, ":"),
+            2 => self.comparison(&field, "=="),
+            2 => self.comparison(&field, " != "),
+            1 => self.ordering(&field, " > "),
+            1 => self.ordering(&field, " >= "),
+            1 => self.ordering(&field, " < "),
+            else 1 => self.ordering(&field, ":>="),
+        )
+    }
+
+    /// `field<operator>value`.
+    fn comparison(&mut self, field: &str, operator: &str) -> String {
+        let value = self.value();
+        format!("{field}{operator}{value}")
+    }
+
+    /// `field<operator>number`: an ordering takes a number.
+    fn ordering(&mut self, field: &str, operator: &str) -> String {
+        format!("{field}{operator}{}", self.d.below(70_000))
     }
 
     fn list_term(&mut self) -> String {
@@ -363,10 +343,32 @@ impl Exabeam<'_, '_> {
     }
 
     fn free_text(&mut self) -> String {
-        match self.d.below(3) {
-            0 => format!("\"{} {}\"", self.word(), self.word()),
+        choose!(self.d;
+            1 => format!("\"{} {}\"", self.word(), self.word()),
             1 => self.word(),
-            _ => format!("{}*", self.word()),
-        }
+            else 1 => format!("{}*", self.word()),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use arbitrary::Unstructured;
+
+    use crate::generate::query::tests::buffers;
+
+    /// Every alternative of every `choose!` of this file is written
+    /// (`generate::choose`).
+    #[test]
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("exabeam.rs"),
+            || {
+                for bytes in buffers(1_500, 0x3164_0000_0004) {
+                    let _ = super::query(&mut Unstructured::new(&bytes));
+                }
+            },
+        );
     }
 }

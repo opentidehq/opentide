@@ -14,6 +14,7 @@ use arbitrary::Unstructured;
 use opentide_cql::catalog::Catalog;
 
 use super::combine::{Depth, Flaw, Flaws, length, weighted};
+use crate::choose;
 use crate::generate::Draw;
 
 /// How many queries in a hundred have a flaw.
@@ -138,34 +139,22 @@ impl Cql<'_, '_> {
     }
 
     fn stage(&mut self) -> String {
-        let stage = match *weighted(
-            &mut self.d,
-            &[
-                (4, 0),
-                (3, 1),
-                (3, 2),
-                (1, 3),
-                (1, 4),
-                (1, 5),
-                (1, 6),
-                (1, 7),
-            ],
-        ) {
-            0 => self.filter_stage(),
-            1 => self.call_stage(),
-            2 => self.assignment(),
-            3 => self.case(),
-            4 => self.shorthand(),
-            5 => self.saved_query(),
-            6 => self.field_shorthand(),
-            _ => self.matching(),
-        };
+        let stage = choose!(self.d;
+            4 => self.filter_stage(),
+            3 => self.call_stage(),
+            3 => self.assignment(),
+            1 => self.case(),
+            1 => self.shorthand(),
+            1 => self.saved_query(),
+            1 => self.field_shorthand(),
+            else 1 => self.matching(),
+        );
         // A comment after the stage, or a block comment before it.
-        match self.d.below(12) {
-            0 => format!("{stage} // {}", self.word()),
+        choose!(self.d;
+            1 => format!("{stage} // {}", self.word()),
             1 => format!("/* {} */ {stage}", self.word()),
-            _ => stage,
-        }
+            else 10 => stage,
+        )
     }
 
     /// Filters side by side (an implicit `AND`) and with `OR` and `NOT`.
@@ -196,16 +185,19 @@ impl Cql<'_, '_> {
     }
 
     fn atom(&mut self) -> String {
-        match *weighted(&mut self.d, &[(7, 0), (2, 1), (1, 2), (1, 3), (1, 4)]) {
-            0 => self.field_filter(),
-            1 => self.tag_filter(),
-            2 => self.regex(),
-            3 => self.string(),
-            _ => {
-                let word = self.word();
-                format!("{word}*")
-            }
-        }
+        choose!(self.d;
+            7 => self.field_filter(),
+            2 => self.tag_filter(),
+            1 => self.regex(),
+            1 => self.string(),
+            else 1 => self.prefix(),
+        )
+    }
+
+    /// `word*`.
+    fn prefix(&mut self) -> String {
+        let word = self.word();
+        format!("{word}*")
     }
 
     fn field_filter(&mut self) -> String {
@@ -235,68 +227,74 @@ impl Cql<'_, '_> {
     }
 
     fn tag_filter(&mut self) -> String {
-        match *weighted(&mut self.d, &[(4, 0), (2, 1), (1, 2)]) {
-            0 => {
-                let at = self.d.below(self.cat.events.len().max(1));
-                let event = self
-                    .cat
-                    .events
-                    .get(at)
-                    .cloned()
-                    .unwrap_or_else(|| "ProcessRollup2".to_owned());
-                format!("#event_simpleName={event}")
-            }
-            1 => {
-                let at = self.d.below(self.cat.platforms.len().max(1));
-                let platform = self
-                    .cat
-                    .platforms
-                    .get(at)
-                    .cloned()
-                    .unwrap_or_else(|| "Win".to_owned());
-                format!("event_platform={platform}")
-            }
-            _ => {
-                let word = self.word();
-                format!("#repo={word}")
-            }
-        }
+        choose!(self.d;
+            4 => self.event_tag(),
+            2 => self.platform_tag(),
+            else 1 => self.repo_tag(),
+        )
+    }
+
+    /// `#event_simpleName=<an event of the catalog>`.
+    fn event_tag(&mut self) -> String {
+        let at = self.d.below(self.cat.events.len().max(1));
+        let event = self
+            .cat
+            .events
+            .get(at)
+            .cloned()
+            .unwrap_or_else(|| "ProcessRollup2".to_owned());
+        format!("#event_simpleName={event}")
+    }
+
+    /// `event_platform=<a platform of the catalog>`.
+    fn platform_tag(&mut self) -> String {
+        let at = self.d.below(self.cat.platforms.len().max(1));
+        let platform = self
+            .cat
+            .platforms
+            .get(at)
+            .cloned()
+            .unwrap_or_else(|| "Win".to_owned());
+        format!("event_platform={platform}")
+    }
+
+    /// `#repo=word`.
+    fn repo_tag(&mut self) -> String {
+        let word = self.word();
+        format!("#repo={word}")
     }
 
     fn regex(&mut self) -> String {
         let word = self.word();
         let flags = *self.d.pick_ref(&["", "i", "g", "iF"]);
-        match self.d.below(3) {
-            0 => format!("/{word}/{flags}"),
+        choose!(self.d;
+            1 => format!("/{word}/{flags}"),
             1 => format!("/\\\\{word}\\.exe$/{flags}"),
-            _ => format!("/(?<{word}>\\S+)/{flags}"),
-        }
+            else 1 => format!("/(?<{word}>\\S+)/{flags}"),
+        )
     }
 
     fn string(&mut self) -> String {
         let word = self.word();
-        match *weighted(&mut self.d, &[(5, 0), (1, 1), (1, 2), (1, 3), (1, 4)]) {
-            0 => format!("\"{word}\""),
+        choose!(self.d;
+            5 => format!("\"{word}\""),
             1 => format!("\"{word} {word}\""),
-            2 => format!("\"{word}\\\"{word}\""),
-            3 => "\"\u{e9}\u{1F600}\"".to_owned(),
-            _ => "\"\"".to_owned(),
-        }
+            1 => format!("\"{word}\\\"{word}\""),
+            1 => "\"\u{e9}\u{1F600}\"".to_owned(),
+            else 1 => "\"\"".to_owned(),
+        )
     }
 
     fn value(&mut self) -> String {
-        match *weighted(
-            &mut self.d,
-            &[(5, 0), (4, 1), (2, 2), (2, 3), (1, 4), (1, 5), (1, 6)],
-        ) {
-            0 => self.word(),
-            1 => self.string(),
+        choose!(self.d;
+            5 => self.word(),
+            4 => self.string(),
             2 => self.d.below(100_000).to_string(),
-            3 => format!("*{}*", self.word()),
-            4 => self.regex(),
-            5 => format!("?{}", self.word()),
-            _ => format!("?{{{}={}}}", self.word(), self.string()),
-        }
+            2 => format!("*{}*", self.word()),
+            1 => self.regex(),
+            1 => format!("?{}", self.word()),
+            else 1 => format!("?{{{}={}}}", self.word(), self.string()),
+        )
     }
 
     fn array(&mut self) -> String {
@@ -332,18 +330,15 @@ impl Cql<'_, '_> {
     }
 
     fn argument(&mut self) -> String {
-        let value = match *weighted(
-            &mut self.d,
-            &[(4, 0), (3, 1), (2, 2), (2, 3), (1, 4), (1, 5), (1, 6)],
-        ) {
-            0 => self.field(),
-            1 => self.string(),
+        let value = choose!(self.d;
+            4 => self.field(),
+            3 => self.string(),
             2 => self.d.below(1_000).to_string(),
-            3 => self.array(),
-            4 => self.aggregate_call(),
-            5 => format!("!{}", self.field()),
-            _ => self.subquery(),
-        };
+            2 => self.array(),
+            1 => self.aggregate_call(),
+            1 => format!("!{}", self.field()),
+            else 1 => self.subquery(),
+        );
         if self.d.chance(1, 2) {
             let name = *self.d.pick_ref(ARGUMENTS);
             format!("{name}={value}")
@@ -387,25 +382,28 @@ impl Cql<'_, '_> {
     }
 
     fn expression(&mut self) -> String {
-        match *weighted(
-            &mut self.d,
-            &[(4, 0), (2, 1), (2, 2), (1, 3), (1, 4), (1, 5), (1, 6)],
-        ) {
-            0 => self.field(),
-            1 => self.string(),
+        choose!(self.d;
+            4 => self.field(),
+            2 => self.string(),
             2 => self.d.below(1_000).to_string(),
-            3 => {
-                let (a, b) = (self.field(), self.field());
-                let operator = *self.d.pick_ref(&["+", "-", "*", "/", "%"]);
-                format!("{a} {operator} {b}")
-            }
-            4 => format!("-{} + 1", self.field()),
-            5 => {
-                let (a, b) = (self.field(), self.field());
-                format!("({a} + {b}) * 2")
-            }
-            _ => self.call(false),
-        }
+            1 => self.binary(),
+            1 => format!("-{} + 1", self.field()),
+            1 => self.doubled_sum(),
+            else 1 => self.call(false),
+        )
+    }
+
+    /// `a <operator> b`, over two fields.
+    fn binary(&mut self) -> String {
+        let (a, b) = (self.field(), self.field());
+        let operator = *self.d.pick_ref(&["+", "-", "*", "/", "%"]);
+        format!("{a} {operator} {b}")
+    }
+
+    /// `(a + b) * 2`, over two fields.
+    fn doubled_sum(&mut self) -> String {
+        let (a, b) = (self.field(), self.field());
+        format!("({a} + {b}) * 2")
     }
 
     fn assignment(&mut self) -> String {
@@ -493,5 +491,27 @@ impl Cql<'_, '_> {
         format!(
             "correlate(First: {{ {first} }}, Second: {{ {second} | {key} <=> First.{key} }}{include}{aggregation}, sequence={sequence}, within={within})"
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use arbitrary::Unstructured;
+
+    use crate::generate::query::tests::buffers;
+
+    /// Every alternative of every `choose!` of this file is written
+    /// (`generate::choose`).
+    #[test]
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("cql.rs"),
+            || {
+                for bytes in buffers(1_500, 0x3164_0000_0005) {
+                    let _ = super::query(&mut Unstructured::new(&bytes));
+                }
+            },
+        );
     }
 }
