@@ -144,6 +144,27 @@ def test_the_gate_fails_unless_every_needed_job_passed(
     assert (done.returncode == 0) is passes, done.stdout + done.stderr
 
 
+@pytest.mark.parametrize(("verdict", "passes"), [("missing", False), ("ok", True), ("", True)])
+def test_the_gate_fails_on_a_missing_mutants_line(verdict: str, passes: bool) -> None:
+    """`changes` passes whatever pr_mutants.py finds; the gate reads its verdict ("" when the
+    step was skipped: a push or the merge queue)."""
+    script = ci_jobs()["gate"]["steps"][0]["run"]
+    body = script.split("<<'PY'\n", 1)[1].rsplit("PY", 1)[0]
+    needs = {
+        "changes": {"result": "success", "outputs": {"mutants_line": verdict}},
+        "build": {"result": "success"},
+    }
+    done = subprocess.run(
+        ["python3", "-c", body.replace("\n          ", "\n").strip()],
+        env={"NEEDS": json.dumps(needs), "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.returncode == 0) is passes, done.stdout + done.stderr
+    assert ("mutants-line" in done.stdout) is not passes
+
+
 def test_the_changes_jobs_outputs_are_what_changes_py_writes() -> None:
     """Each output is changes.py's own, read under its own name, and every one a job
     reads exists: a typo in `needs.changes.outputs.<x>` or a swapped mapping
@@ -151,7 +172,9 @@ def test_the_changes_jobs_outputs_are_what_changes_py_writes() -> None:
     never runs."""
     from tests.test_ci.test_changes import changes, metadata
 
-    outputs = ci_jobs()["changes"]["outputs"]
+    outputs = dict(ci_jobs()["changes"]["outputs"])
+    # The one output of another step: pr_mutants.py's verdict (the mutants-line contract).
+    assert outputs.pop("mutants_line") == "${{ steps.mutants-line.outputs.verdict }}"
     dirs, _ = changes.workspace_graph(metadata())
     assert set(outputs) == set(changes.Plan(mode="pr").outputs(dirs))
     for name, value in outputs.items():
@@ -517,20 +540,24 @@ def test_the_oracles_run_without_a_feed_as_they_always_did() -> None:
 
 
 def test_a_pull_request_gives_its_mutants_counts_and_the_gate_needs_them() -> None:
-    """scripts/ci/pr_mutants.py reads the description and the diff: a read-only job, on a
-    pull request only (the merge queue's run skips it, as the description is not its event's),
-    required by the gate. It runs no mutants itself."""
+    """scripts/ci/pr_mutants.py reads the description and the diff in a step of `changes`, which
+    has the history already: no job of its own, so a pull request pays no runner for it. On a pull
+    request only (the merge queue's run skips it, as the description is not its event's). It
+    reports and never fails `changes`, which every job needs; `gate` fails on `missing`. It runs
+    no mutants itself."""
     jobs = load(WORKFLOWS / "ci.yml")["jobs"]
-    job = jobs["mutants-line"]
-    assert job["if"] == "github.event_name == 'pull_request'"
-    assert job["permissions"] == {"contents": "read"}
-    assert job["needs"] == "changes"
-    (step,) = [s for s in job["steps"] if "run" in s]
-    assert step["run"] == "python3 scripts/ci/pr_mutants.py"
+    assert "mutants-line" not in jobs
+    changes = jobs["changes"]
+    (step,) = [s for s in changes["steps"] if s.get("id") == "mutants-line"]
+    assert step["if"] == "github.event_name == 'pull_request'"
+    assert step["run"] == "python3 scripts/ci/pr_mutants.py --report"
+    assert "continue-on-error" not in step
     # The description reaches the script through the environment, never the shell's text.
     assert step["env"]["PR_BODY"] == "${{ github.event.pull_request.body }}"
     assert "pull_request.body" not in step["run"]
-    assert "mutants-line" in jobs["gate"]["needs"]
+    assert changes["outputs"]["mutants_line"] == "${{ steps.mutants-line.outputs.verdict }}"
+    (gate,) = [s for s in jobs["gate"]["steps"] if "run" in s]
+    assert '.get("mutants_line") == "missing"' in gate["run"]
 
 
 def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:

@@ -4,7 +4,7 @@ The `mutants` skill (section 6) asks every pull request that adds or changes
 Rust logic to run cargo-mutants on its own diff before review, and to give the
 counts in its description. The nightly then files only what slipped through.
 None of the four pull requests behind the issues the nightly filed on
-2026-12-08 (#3240 to #3243) had run it, so this job checks for the line.
+2026-12-08 (#3240 to #3243) had run it, so CI checks for the line.
 
 The line, anywhere in the description:
 
@@ -23,12 +23,16 @@ Only Rust that cargo-mutants mutates counts: code under `crates/`, `xtask/` and
 `bindings/`, outside test files (`tests/`, `benches/`, `examples/`, a `tests.rs`)
 and the generated code `.cargo/mutants.toml` excludes.
 
-Usage (ci.yml's `mutants-line` job sets the environment)::
+Usage (the `mutants-line` step of ci.yml's `changes` job sets the environment)::
 
-    python scripts/ci/pr_mutants.py
+    python scripts/ci/pr_mutants.py [--report]
 
-Environment: ``BASE_SHA``, ``HEAD_SHA`` and ``PR_BODY``. Exits 1, with the
-reason as a workflow error, when the line is missing or does not hold.
+Environment: ``BASE_SHA``, ``HEAD_SHA`` and ``PR_BODY``. When the line is
+missing or does not hold, prints the reason as a workflow error and exits 1.
+With ``--report`` it exits 0 and appends ``verdict=missing`` (else
+``verdict=ok``) to ``GITHUB_OUTPUT``, for `gate` to fail on: the `changes`
+job, which every other job needs, must not fail on it. A step there costs a
+pull request no job of its own.
 
 The standard library only.
 """
@@ -94,7 +98,7 @@ def judge(body: str, files: Sequence[str]) -> Verdict:
             f"{', ...' if len(files) > 3 else ''}) and the description has no "
             "`cargo mutants --in-diff: N caught, 0 missed` line (the mutants skill, "
             "section 6). Run it on the diff, add the line, then push again: a re-run "
-            "of this job reads the description of the run's event.",
+            "of CI reads the description of the run's event.",
         )
     for match in lines:
         verdict = match.group("verdict").strip().strip("`").strip()
@@ -137,15 +141,19 @@ def git(*args: str) -> str:
     return subprocess.run(list(args), check=True, capture_output=True, text=True).stdout
 
 
-def main(run: Callable[..., str] = git) -> int:
+def main(argv: Sequence[str], run: Callable[..., str] = git) -> int:
+    """Judge the pull request; with ``--report``, write the verdict and exit 0."""
     files = mutated(changed_files(os.environ["BASE_SHA"], os.environ["HEAD_SHA"], run))
     verdict = judge(os.environ.get("PR_BODY") or "", files)
-    if verdict.ok:
-        print(verdict.message)
-        return 0
-    print(f"::error::{verdict.message}")
-    return 1
+    print(verdict.message if verdict.ok else f"::error::{verdict.message}")
+    if "--report" not in argv:
+        return 0 if verdict.ok else 1
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        with open(output, "a", encoding="utf-8") as file:
+            file.write(f"verdict={'ok' if verdict.ok else 'missing'}\n")
+    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

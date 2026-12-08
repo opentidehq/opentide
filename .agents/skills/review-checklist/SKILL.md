@@ -145,7 +145,7 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
       ([`mutants`](../mutants/SKILL.md) section 6 has the seven habits and why: #2872).
 - [ ] **The PR body has its mutation counts, from a run on this diff** for new or changed Rust
       logic: `cargo mutants --in-diff` (narrowed with `-F` where slow), `0 missed` or each miss
-      with `equivalent:` and its reason. `PR gate`'s `mutants-line` job checks that the line is
+      with `equivalent:` and its reason. `PR gate` checks that the line is
       there; the reviewer checks that it is true: **run it on the one function of the diff whose
       breakage would cost most** (`cargo mutants -p <crate> -F '<fn>'`, minutes), and on any test
       that only touches a line. A miss the author did not report is a finding, and the line is

@@ -475,8 +475,9 @@ behind #3240 to #3243 had.
   and regression replays as it did. `generate/query/esql.rs` was first: its 16 sites became
   `choose!` and its command dispatch `dispatch!`, from 201 mutants to 154, none of them an arm or
   a guard.
-- **Pull requests: the counts line, checked.** `PR gate`'s `mutants-line` job
-  (`scripts/ci/pr_mutants.py`) fails a pull request that changes Rust cargo-mutants mutates without
+- **Pull requests: the counts line, checked.** The `mutants-line` step of CI's
+  `changes` job (`scripts/ci/pr_mutants.py`; under a second, no job of its own, so pull requests
+  pay nothing for it) makes `PR gate` fail a pull request that changes Rust cargo-mutants mutates without
   a `cargo mutants --in-diff: N caught, 0 missed` line (or misses each `equivalent:` with a reason,
   or `not needed:` with one). It runs nothing; the review checks the line is true by running the
   mutants of the diff's riskiest function. The nightly stays the backstop.

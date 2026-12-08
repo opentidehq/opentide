@@ -1,8 +1,8 @@
 """scripts/ci/pr_mutants.py: a pull request that changes Rust gives its mutants counts.
 
 The mutants skill (section 6) asks for `cargo mutants --in-diff` on a pull
-request's own diff, with the counts in its description; ci.yml's `mutants-line`
-job holds a pull request to it.
+request's own diff, with the counts in its description; the `mutants-line` step
+of ci.yml's `changes` job reports, and `gate` holds a pull request to it.
 """
 
 from __future__ import annotations
@@ -144,12 +144,12 @@ def test_main_reads_the_diff_and_the_body(
     monkeypatch.setenv("BASE_SHA", "base")
     monkeypatch.setenv("HEAD_SHA", "head")
     monkeypatch.setenv("PR_BODY", "nothing")
-    assert pr_mutants.main(run) == 1
+    assert pr_mutants.main([], run) == 1
     assert calls == [("git", "diff", "--name-only", "--diff-filter=AMR", "base...head")]
     assert "::error::1 Rust file(s)" in capsys.readouterr().out
 
     monkeypatch.setenv("PR_BODY", "cargo mutants --in-diff: 5 caught, 0 missed")
-    assert pr_mutants.main(run) == 0
+    assert pr_mutants.main([], run) == 0
     assert capsys.readouterr().out == "5 caught, 0 missed.\n"
 
 
@@ -157,4 +157,28 @@ def test_main_passes_with_no_body_when_no_rust_changed(monkeypatch: pytest.Monke
     monkeypatch.setenv("BASE_SHA", "base")
     monkeypatch.setenv("HEAD_SHA", "head")
     monkeypatch.delenv("PR_BODY", raising=False)
-    assert pr_mutants.main(lambda *_: "docs/a.md\n") == 0
+    assert pr_mutants.main([], lambda *_: "docs/a.md\n") == 0
+
+
+def test_report_writes_the_verdict_and_never_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("BASE_SHA", "base")
+    monkeypatch.setenv("HEAD_SHA", "head")
+    rust = lambda *_: "crates/opentide-yaral/src/assist.rs\n"  # noqa: E731 -- a one-line stub
+
+    monkeypatch.setenv("PR_BODY", "nothing")
+    assert pr_mutants.main(["--report"], rust) == 0
+    monkeypatch.setenv("PR_BODY", "cargo mutants --in-diff: 5 caught, 0 missed")
+    assert pr_mutants.main(["--report"], rust) == 0
+    assert output.read_text(encoding="utf-8") == "verdict=missing\nverdict=ok\n"
+
+
+def test_report_without_an_output_file_still_passes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    monkeypatch.setenv("BASE_SHA", "base")
+    monkeypatch.setenv("HEAD_SHA", "head")
+    monkeypatch.setenv("PR_BODY", "nothing")
+    assert pr_mutants.main(["--report"], lambda *_: "crates/a/src/lib.rs\n") == 0

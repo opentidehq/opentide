@@ -267,7 +267,8 @@ cargo mutants --in-place --cap-lints false --in-diff /tmp/change.diff -p <crate>
 
 Every `missed` either gets a test or a written verdict (section 5's table), and the PR body has
 the run's counts: `cargo mutants --in-diff: N caught, 0 missed, M unviable`. **`PR gate` checks the
-line** (`mutants-line`, `scripts/ci/pr_mutants.py`) on any pull request that changes Rust under
+line** (the `mutants-line` step of `changes`, `scripts/ci/pr_mutants.py`; it costs a pull
+request no job) on any pull request that changes Rust under
 `crates/`, `xtask/` or `bindings/` outside test files. The forms it takes:
 
 ```text
