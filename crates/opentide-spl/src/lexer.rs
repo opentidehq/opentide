@@ -5956,7 +5956,9 @@ mod tests {
     /// reads it as the lexer does, and the plan's scans, which only skip, keep the old end.)
     #[test]
     fn skip_hidden_ends_a_closed_string_where_the_lexer_does() {
-        let alphabet: Vec<char> = "`\"'a( )-\n_".chars().collect();
+        // A backslash too (#2916): one before a line break takes nothing, and
+        // the string is unclosed there.
+        let alphabet: Vec<char> = "`\"'a( )-\n_\\".chars().collect();
         let mut seed: u32 = 99;
         let mut compared = 0;
         for _ in 0..60_000 {
@@ -5977,6 +5979,13 @@ mod tests {
                             "{text:?} at {at}"
                         );
                         compared += 1;
+                    } else {
+                        // Unclosed for the lexer: the scanners read it to the end.
+                        assert_eq!(
+                            crate::scan::skip_hidden(&text, at, text.len()),
+                            Some(text.len()),
+                            "{text:?} at {at}, unclosed"
+                        );
                     }
                 } else {
                     assert_eq!(

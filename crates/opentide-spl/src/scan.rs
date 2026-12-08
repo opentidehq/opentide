@@ -185,14 +185,17 @@ pub open spec fn comment_ref(b: Seq<u8>, i: int, end: int) -> Option<int> {
 }
 
 /// The end of a quoted string's body from `j`, closed by `quote`, `\`
-/// escaping the byte after it.
+/// escaping the byte after it but a line feed: before one the string is
+/// unclosed, as the lexer reads it (`opentide_parse::quoted_ref` under
+/// `lexer::DOUBLE` and `lexer::SINGLE`, #2916), and an unclosed string runs to
+/// `stop`.
 pub open spec fn quote_close(b: Seq<u8>, j: int, stop: int, quote: u8) -> int
     decreases stop - j,
 {
     if j < 0 || j >= stop || stop > b.len() {
         stop
     } else if b[j] == 0x5Cu8 {
-        if stop - j <= 2 {
+        if stop - j <= 2 || b[j + 1] == 0x0Au8 {
             stop
         } else {
             quote_close(b, j + 2, stop, quote)
@@ -501,7 +504,8 @@ pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> (r: Option<usi
 }
 
 /// The end of the quoted string that starts at `start` (its quote, `\`
-/// escaping the byte after it), or `end` if it is not closed before.
+/// escaping the byte after it but a line feed), or `end` if it is not closed
+/// before.
 pub(crate) fn end_quoted(bytes: &[u8], start: usize, end: usize) -> (r: usize)
     ensures
         r == quoted_ref(bytes@, start as int, end as int),
@@ -533,7 +537,7 @@ pub(crate) fn end_quoted(bytes: &[u8], start: usize, end: usize) -> (r: usize)
         decreases stop - i,
     {
         if bytes[i] == b'\\' {
-            if stop - i <= 2 {
+            if stop - i <= 2 || bytes[i + 1] == b'\n' {
                 return stop;
             }
             i += 2;
