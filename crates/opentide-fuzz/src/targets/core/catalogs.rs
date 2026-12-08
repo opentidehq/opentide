@@ -407,7 +407,7 @@ fn applied(text: &str, range: Range, new_text: &str) -> String {
 /// Whether `declare_dataset` may refuse to edit `base`, as #2846 refuses, and
 /// no more:
 ///
-/// 1. the file is not TOML (`ImDocument::parse` fails; `toml` is the same
+/// 1. the file is not TOML (`Document::parse` fails; `toml` is the same
 ///    parser, so one read stands for it);
 /// 2. `DeclaredDatasets::from_visibility` errs: its one error is the file not
 ///    being TOML, so it is case 1 (an entry with no name, a name that is not a

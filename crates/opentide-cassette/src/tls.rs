@@ -87,7 +87,7 @@ impl TestCa {
             .map_err(|error| error.to_string())?;
         let chain = vec![cert.der().clone(), self.der.clone()];
         let private = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(ring_provider());
         let config = ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .map_err(|error| error.to_string())?
@@ -98,4 +98,13 @@ impl TestCa {
         configs.insert(host.to_owned(), config.clone());
         Ok(config)
     }
+}
+
+/// rustls's crypto on ring, as the connectors use (`opentide_connectors::tls::provider`).
+#[expect(
+    deprecated,
+    reason = "rustls 0.23.48 deprecates ring's provider for its lack of post-quantum key exchange; the workspace stays on ring, without aws-lc-rs (its C build and OpenSSL licence), until a pure-Rust provider has it"
+)]
+pub(crate) fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
