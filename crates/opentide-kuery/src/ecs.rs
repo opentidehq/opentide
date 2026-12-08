@@ -14,6 +14,7 @@ use opentide_core::LineIndex;
 use opentide_ecs::ValueType;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::hex_digit;
+use std::borrow::Cow;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -212,19 +213,37 @@ fn hex_quad(hex: &str) -> (r: Option<u32>)
 /// `trim()`: `" process.name"` names no ECS field). The one reading of a
 /// field name for the checks and completion (review of #3194: a quoted name
 /// was taken with its quotes stripped and its escapes left in).
-pub(crate) fn field_text(node: &SyntaxNode, source: &str) -> Option<(String, bool)> {
+///
+/// A name with no `\` has no escape to decode: it is the source's own text,
+/// borrowed, and only a name with an escape allocates (range checks run on
+/// every range node of the corpus; the allocation budget holds them to it).
+pub(crate) fn field_text<'a>(node: &SyntaxNode, source: &'a str) -> Option<(Cow<'a, str>, bool)> {
     let inner = node
         .children_with_tokens()
         .find(|e| e.kind() != K::Whitespace)?;
-    let (name, wildcard) = literal(&inner, source);
-    if inner.kind() == K::QuotedString {
-        return Some((name, wildcard));
+    let quoted = inner.kind() == K::QuotedString;
+    let raw = text(inner.text_range(), source);
+    if !raw.contains('\\') {
+        // What `literal` reads with no escape: a quoted body as it is (no
+        // wildcard), an unquoted text with `*` its wildcard.
+        if quoted {
+            let body = raw.get(1..raw.len().saturating_sub(1)).unwrap_or("");
+            return Some((Cow::Borrowed(body), false));
+        }
+        return Some((Cow::Borrowed(raw.trim()), raw.contains('*')));
     }
-    Some((name.trim().to_string(), wildcard))
+    let (mut name, wildcard) = literal(&inner, source);
+    if !quoted {
+        // Trimmed in place: no second string.
+        name.truncate(name.trim_end().len());
+        let lead = name.len() - name.trim_start().len();
+        name.drain(..lead);
+    }
+    Some((Cow::Owned(name), wildcard))
 }
 
 /// The field a `field` node names, unless it is a pattern (`file.hash.*`).
-fn field_name(node: &SyntaxNode, source: &str) -> Option<String> {
+fn field_name<'a>(node: &SyntaxNode, source: &'a str) -> Option<Cow<'a, str>> {
     let (name, wildcard) = field_text(node, source)?;
     (!wildcard && !name.is_empty() && !name.contains('*')).then_some(name)
 }
@@ -328,6 +347,37 @@ pub fn ecs_diagnostics(source: &str) -> Vec<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A field name with no escape is the source's text, borrowed: the range
+    /// check reads one for every range node (the allocation budget, #2927).
+    /// One with an escape is decoded, and trimmed only when unquoted.
+    #[test]
+    fn a_field_name_without_escapes_is_borrowed() {
+        let read = |source: &str| {
+            let parsed = parser::parse_memo(source);
+            let (root, _) = &*parsed;
+            let field = root.descendants().find(|n| n.kind() == K::Field).unwrap();
+            field_text(&field, source).map(|(name, wildcard)| {
+                (
+                    matches!(name, Cow::Borrowed(_)),
+                    name.into_owned(),
+                    wildcard,
+                )
+            })
+        };
+        assert_eq!(
+            read("process.name >= 10"),
+            Some((true, "process.name".into(), false))
+        );
+        assert_eq!(read("event.* : x"), Some((true, "event.*".into(), true)));
+        assert_eq!(read(r#"" a.b " : x"#), Some((true, " a.b ".into(), false)));
+        assert_eq!(
+            read(r#""a\u002Eb" : x"#),
+            Some((false, "a.b".into(), false))
+        );
+        assert_eq!(read(r"a\u002Eb\t : x"), Some((false, "a.b".into(), false)));
+        assert_eq!(read(r"a\*b : x"), Some((false, "a*b".into(), false)));
+    }
     use opentide_core::{Severity, codes};
 
     fn found(query: &str) -> Vec<(String, Severity)> {

@@ -204,7 +204,7 @@ fn unexpected_message(source: &str, span: ByteSpan, expected: TokenSet) -> Strin
 fn range_type(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Option<Diagnostic> {
     let field = child(node, K::Field)?;
     let (name, _) = crate::ecs::field_text(&field, source)?;
-    let name = name.as_str();
+    let name = &*name;
     let ecs = opentide_ecs::field(name)?;
     if ecs.class() != opentide_ecs::TypeClass::Text {
         return None;
