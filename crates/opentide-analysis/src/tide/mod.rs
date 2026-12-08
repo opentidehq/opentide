@@ -1494,15 +1494,19 @@ fn remap_token(
 /// `skip`, sorted, with the spans that overlap joined: what [`overlaps`]
 /// reads. A span that only touches another stays apart.
 fn merged(skip: &[ByteSpan]) -> Vec<ByteSpan> {
-    let mut sorted = skip.to_vec();
-    sorted.sort_by_key(|span| (span.start, span.end));
-    let mut out: Vec<ByteSpan> = Vec::with_capacity(sorted.len());
-    for span in sorted {
-        match out.last_mut() {
-            Some(last) if span.start < last.end => last.end = last.end.max(span.end),
-            _ => out.push(span),
+    let mut out = skip.to_vec();
+    out.sort_by_key(|span| (span.start, span.end));
+    let mut kept = 0;
+    for read in 0..out.len() {
+        let span = out[read];
+        if kept > 0 && span.start < out[kept - 1].end {
+            out[kept - 1].end = out[kept - 1].end.max(span.end);
+        } else {
+            out[kept] = span;
+            kept += 1;
         }
     }
+    out.truncate(kept);
     out
 }
 
