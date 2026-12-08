@@ -130,6 +130,15 @@ impl Kibana {
             Self::Serverless => true,
         }
     }
+
+    /// Whether Kibana reads a `not` that white space and no clause follow
+    /// (`response:200 and not `) as text, the value `not`: from 9.6
+    /// (`grammar.peggy`'s `TrailingNot`, on the 9.6 branch and not on 9.5),
+    /// and on Serverless; the same releases as [`Kibana::reads_embedded_not`]
+    /// (#3253). Before, the query fails there.
+    pub(crate) fn reads_trailing_not(self) -> bool {
+        self.reads_embedded_not()
+    }
 }
 
 /// The Kibana KQL [`QueryEngine`](opentide_highlight::QueryEngine) (#1953).
@@ -153,11 +162,15 @@ impl opentide_highlight::QueryEngine for Engine {
         source: &str,
         setting: &opentide_highlight::Setting<'_>,
     ) -> AnalyzeResult {
-        analyze_on(
-            source,
-            self.lucene_parses,
-            Kibana::from_stack(setting.stack),
-        )
+        // Only Kibana reads the stack: OpenSearch Dashboards (or any other
+        // platform) runs its own fork of the grammar, checked as the oldest
+        // tracked Kibana (#3253).
+        let kibana = if matches!(setting.platform, "" | "elastic") {
+            Kibana::from_stack(setting.stack)
+        } else {
+            Kibana::Unknown
+        };
+        analyze_on(source, self.lucene_parses, kibana)
     }
 
     fn hover(
