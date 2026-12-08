@@ -367,8 +367,10 @@ fn strip_comments(text: &str, lenient: Lenient) -> Option<String> {
                 stripped.push('"');
                 at += 1;
             }
+            // A line comment ends at a line break: `\n`, `\r\n` or a lone `\r`,
+            // as jsonc-parser reads it since 0.34 (#3236) and VS Code does.
             ('/', Some('/')) => {
-                while at < chars.len() && chars[at] != '\n' {
+                while at < chars.len() && !matches!(chars[at], '\n' | '\r') {
                     at += 1;
                 }
             }
@@ -1041,6 +1043,17 @@ mod tests {
         assert!(!held("{\"x\": 1}", "{\"x\":1}"));
     }
 
+    /// A lone `\r` ends a line comment for both readers (`jsonc_random` found
+    /// them apart once jsonc-parser 0.34 read it so).
+    #[test]
+    fn a_lone_carriage_return_ends_a_line_comment_for_both_readers() {
+        let _ = reference(" [\"text\" // \rc8\r\n] ");
+        assert_eq!(
+            reference("[\"text\" // c\r]"),
+            Ok(serde_json::json!(["text"]))
+        );
+    }
+
     #[test]
     fn comments_go_and_a_string_that_looks_like_one_stays() {
         let plain = Lenient::default();
@@ -1050,6 +1063,11 @@ mod tests {
         };
         assert_eq!(strip_comments("1 // c", plain).as_deref(), Some("1 "));
         assert_eq!(strip_comments("1 // c\n2", plain).as_deref(), Some("1 \n2"));
+        assert_eq!(strip_comments("1 // c\r2", plain).as_deref(), Some("1 \r2"));
+        assert_eq!(
+            strip_comments("1 // c\r\n2", plain).as_deref(),
+            Some("1 \r\n2")
+        );
         assert_eq!(strip_comments("1/* c */2", plain).as_deref(), Some("1 2"));
         assert_eq!(strip_comments("/* c *", plain), None);
         assert_eq!(strip_comments("/* c", plain), None);
