@@ -513,3 +513,29 @@ fn a_relocation_names_a_role_of_the_layout() {
         assert!(path.starts_with("src/"), "{language}: {path}");
     }
 }
+
+#[test]
+fn describe_names_what_is_missing_and_where_it_goes() {
+    assert_eq!(
+        Artefact::Crate.describe(),
+        "its crate (crates/opentide-<id>/Cargo.toml)"
+    );
+    assert_eq!(
+        Artefact::Layout("lexer").describe(),
+        "its lexer, the lexer (a file or a directory with its mod.rs), \
+         crates/opentide-<id>/src/lexer.rs (ADR 0017)"
+    );
+    assert_eq!(
+        Artefact::Layout("nope").describe(),
+        "the role `nope`, which ADR 0017's LAYOUT does not name"
+    );
+    let mut seen = std::collections::HashSet::new();
+    for artefact in Artefact::ALL {
+        let text = artefact.describe();
+        assert!(
+            text.contains('(') || text.contains('/'),
+            "{artefact:?}: {text:?} names no place"
+        );
+        assert!(seen.insert(text.clone()), "{artefact:?}: {text:?} repeats");
+    }
+}
