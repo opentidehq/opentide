@@ -215,7 +215,12 @@ fn search_base() -> u64 {
         reason = "a hash input: the low 64 bits of the clock are enough"
     )]
     let clock = nanos as u64;
-    seed_at(clock ^ (u64::from(std::process::id()) << 32), 0)
+    base_of(clock, std::process::id())
+}
+
+/// The base of a search from a clock reading and a process id: the id in the high half.
+fn base_of(clock: u64, process: u32) -> u64 {
+    seed_at(clock ^ (u64::from(process) << 32), 0)
 }
 
 /// The input a run has under way, for the watchdog to name.
@@ -314,6 +319,17 @@ fn report_seed(target: &Target, seed: u64, body: impl FnOnce()) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_base_mixes_the_process_id_into_the_high_half_of_the_clock() {
+        assert_eq!(base_of(5, 3), seed_at(5 ^ (3 << 32), 0));
+        assert_ne!(base_of(5, 3), base_of(5, 4));
+        assert_ne!(base_of(5, 3), seed_at(5, 0));
+        // The id's bits and the clock's overlap: XOR clears them, OR keeps them.
+        assert_eq!(base_of(3 << 32 | 1, 3), seed_at(1, 0));
+        assert!(search_base() > 1);
+    }
+
     use arbitrary::Unstructured;
     use std::collections::HashMap;
 

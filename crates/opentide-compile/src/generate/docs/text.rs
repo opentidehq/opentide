@@ -1385,4 +1385,14 @@ mod tests {
             "Été chaud."
         );
     }
+
+    #[test]
+    fn a_fence_after_a_list_marker_needs_digits_before_the_dot() {
+        assert!(looks_like_fence("1. ```"));
+        assert!(looks_like_fence("12) ~~~"));
+        assert!(looks_like_fence("> - ```"));
+        assert!(!looks_like_fence(". ```"));
+        assert!(!looks_like_fence(") ~~~"));
+        assert!(!looks_like_fence("x. ```"));
+    }
 }

@@ -59,16 +59,9 @@ pub struct RuleDeploy {
     pub recreate_refusal: Option<(&'static str, String)>,
 }
 
-/// What deployment state makes of a deploy.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StateChange {
-    /// Nothing changes.
-    Keep,
-    /// Record the id Google gave the rule (`record_created`).
-    Record(String),
-    /// Forget the rule's id (`record_deleted`).
-    Forget,
-}
+/// What deployment state makes of a deploy: the one enum the by-id
+/// connectors share (#2939).
+pub use crate::deploy::outcome::IdChange;
 
 /// A warning a deploy raises, or a log line worth
 /// keeping (`google_secops_compile_warning`).
@@ -94,7 +87,7 @@ pub struct RuleFailure {
 pub struct RuleOutcome {
     /// The deployment-state change, made whether a later request failed or
     /// not (a create is recorded before its run state is set).
-    pub state: StateChange,
+    pub state: IdChange,
     /// Warnings raised, in order.
     pub warnings: Vec<Warning>,
     /// Failures, in order: under DISABLEMENT a failed text update fails the
@@ -223,7 +216,7 @@ pub async fn deploy_rule(
 ) -> Result<RuleOutcome, CodedError> {
     let client = Client::new(cx, auth, endpoint, instance);
     let mut outcome = RuleOutcome {
-        state: StateChange::Keep,
+        state: IdChange::Keep,
         warnings: Vec::new(),
         failures: Vec::new(),
     };
@@ -380,7 +373,7 @@ async fn create(
         create_no_id(outcome, &rule.assembled, &shown);
         return Ok(());
     };
-    outcome.state = StateChange::Record(rule_id.clone());
+    outcome.state = IdChange::Record(rule_id.clone());
     if let Err(failure) = client.update_deployment(&rule_id, &rule.run_state).await {
         outcome.deployment_failed(&rule_id, &api(failure)?);
     }
@@ -498,7 +491,7 @@ async fn update(
 }
 
 /// The warning a rule to retire raises when the tenant lost it: its id is
-/// forgotten (`StateChange::Forget`, and the command line's deployment state
+/// forgotten (`IdChange::Forget`, and the command line's deployment state
 /// follows, [`crate::deploy::outcome::StateChange::of_partial`]).
 pub const RULE_MISSING: &str = "google_secops_rule_missing";
 
@@ -514,7 +507,7 @@ async fn gone(
             RULE_MISSING,
             "the recorded rule no longer exists on the instance; its id is removed",
         );
-        outcome.state = StateChange::Forget;
+        outcome.state = IdChange::Forget;
         return Ok(());
     }
     outcome.warn(
@@ -556,7 +549,7 @@ async fn retire(
             return Ok(());
         }
     }
-    outcome.state = StateChange::Forget;
+    outcome.state = IdChange::Forget;
     Ok(())
 }
 
@@ -584,7 +577,7 @@ async fn archive(
                 RULE_MISSING,
                 "the recorded rule no longer exists on the instance; its id is removed",
             );
-            outcome.state = StateChange::Forget;
+            outcome.state = IdChange::Forget;
         } else {
             outcome.request_failed(&error);
         }
