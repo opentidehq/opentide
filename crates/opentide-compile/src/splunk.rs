@@ -974,9 +974,13 @@ pub fn compile(
     let settings = settings(tenant)?;
     // The status as the routing and the change list read it (#3149), and a
     // DELETION decided on it before the model reads the block: a delete
-    // sends nothing, whatever else the block holds.
+    // sends nothing, whatever else the block holds. A status that names no
+    // strategy (or none at all) is the model's to refuse first, at its field.
     let status = deploy::status(written).unwrap_or_default();
-    if deploy::strategy(cx, DISPLAY, &status)? == StatusStrategy::Deletion {
+    if matches!(
+        deploy::strategy(cx, DISPLAY, &status),
+        Ok(StatusStrategy::Deletion)
+    ) {
         return Ok(Vec::new());
     }
     let block: SplunkConfig = typed::read_block(written, PLATFORM, DISPLAY)?;

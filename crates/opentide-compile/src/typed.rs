@@ -48,8 +48,8 @@ pub(crate) fn set(value: Option<&String>) -> Option<&str> {
 /// have changed it), so it is read from the rule's JSON, not its node.
 ///
 /// Its `status` is read first as the routing and the change lists read it
-/// ([`with_status_text`]): every model's `status`, and so every platform's,
-/// is that text (#3149).
+/// ([`with_status_text`]): a number is its text in every model's `status`,
+/// and so in every platform's (#3149).
 pub(crate) fn read_block<T>(block: &Json, platform: &str, display: &str) -> Result<T, CompileError>
 where
     T: FromNode + DeserializeOwned,
@@ -101,18 +101,20 @@ where
 
 /// `block` with its `status` as [`crate::deploy::status`] reads it, the one
 /// status reading of the routing, the change lists and the compiles (#3149):
-/// a number or a boolean (`status: 1`) is its text (`"1"`). The models'
+/// a number (`status: 1`) is its text (`"1"`), as a status `deployment.toml`
+/// names `"1"` is written in YAML. The models'
 /// `status` is a string, as the schema says; this is the one place a
 /// compile's model is handed the status the plan read, so no platform reads
-/// it on its own. Anything else is as written: a string, a list or a
-/// mapping, an empty or missing status (which the model refuses as
-/// `validate` does).
+/// it on its own. Anything else is as written: a string; a boolean, a list
+/// or a mapping, and an empty or missing status, which the model refuses at
+/// the field as `validate` does (a boolean is no status name a YAML writer
+/// means: `status: true` is refused, not read as `"true"`).
 fn with_status_text(block: &Json) -> Cow<'_, Json> {
     let Json::Object(members) = block else {
         return Cow::Borrowed(block);
     };
     match (members.get("status"), crate::deploy::status(block)) {
-        (Some(Json::Bool(_) | Json::Int(_) | Json::UInt(_) | Json::Float(_)), Some(text)) => {
+        (Some(Json::Int(_) | Json::UInt(_) | Json::Float(_)), Some(text)) => {
             let mut members = members.clone();
             members.insert("status".into(), Json::Str(text));
             Cow::Owned(Json::Object(members))
