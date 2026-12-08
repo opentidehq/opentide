@@ -99,9 +99,16 @@ fn source_values(rest: &str) -> Vec<&str> {
             let (quoted, rest) = rest
                 .strip_prefix('"')
                 .map_or((false, rest), |inner| (true, inner));
-            let end = rest
-                .find(|c: char| if quoted { c == '"' } else { !source_char(c) })
-                .unwrap_or(rest.len());
+            let end = if quoted {
+                // The lexer's phrase scan: a backslash takes the byte after
+                // it, so `\"` closes nothing (#3152).
+                match crate::scan::phrase_end(rest, 0) {
+                    (true, after_close, _) => after_close - 1,
+                    (false, _, _) => rest.len(),
+                }
+            } else {
+                rest.find(|c: char| !source_char(c)).unwrap_or(rest.len())
+            };
             let (name, after) = rest.split_at(end);
             if after.starts_with(['*', '?']) && !quoted {
                 return Vec::new();
@@ -308,6 +315,17 @@ mod tests {
         let unique: std::collections::HashSet<_> = labels.iter().collect();
         assert_eq!(labels.len(), unique.len());
         assert!(labels.contains(&"@http.ident"));
+    }
+
+    /// A quoted `source:` value ends where the lexer's phrase ends it: a
+    /// backslash takes the byte after it (#3152).
+    #[test]
+    fn a_quoted_source_value_ends_where_the_lexer_ends_the_phrase() {
+        assert_eq!(source_values(r#""a\"b" x"#), vec![r#"a\"b"#]);
+        assert_eq!(source_values(r#""a\\" x"#), vec![r"a\\"]);
+        assert_eq!(source_values(r#""nginx""#), vec!["nginx"]);
+        // Unclosed: the rest of the text, as before.
+        assert_eq!(source_values(r#""nginx"#), vec!["nginx"]);
     }
 
     #[test]
