@@ -578,6 +578,7 @@ fn a_tenant_without_strategies_takes_both() {
     assert!(solo_reached("", "release"));
 }
 
+<<<<<<< HEAD
 /// #3149: a status YAML reads as a number (`status: 1`, a status
 /// `deployment.toml` names `"1"` and maps to DELETION) is the change list's
 /// `"1"`, as the routing reads it: the change is a delete. It read `""`:
@@ -590,12 +591,29 @@ fn a_numeric_status_is_read_as_its_text_in_the_change_list() {
     let a = "00000000-0000-4000-8000-00000000000a";
     let workspace = workspace(&[
         (".opentide/configurations/deployment.toml", deployment),
+=======
+/// #2937: `plan::targets`, the routing the deploy and the dry run share,
+/// lists a rule the index does not hold and one whose status names no
+/// strategy under `unrouted`, with why, in the rules' order, and two
+/// tenants of one name receive each rule once.
+#[test]
+fn targets_lists_every_rule_it_does_not_send_and_each_rule_once_a_name() {
+    let tenants = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"one\"\n\
+        description = \"d\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nssl = true\n\n\
+        [[tenants]]\nname = \"one\"\ndescription = \"d\"\nstrategies = [\"PREVIEW\"]\n\
+        [tenants.setup]\nssl = true\n";
+    let a = "00000000-0000-4000-8000-00000000000a";
+    let b = "00000000-0000-4000-8000-00000000000b";
+    let missing = "00000000-0000-4000-8000-0000000000ff";
+    let workspace = workspace(&[
+>>>>>>> origin/fix/dry-run-routing
         (
             ".opentide/configurations/platforms/microsoft_defender.toml",
             tenants,
         ),
         (
             "objects/rules/a.yaml",
+<<<<<<< HEAD
             &rule(a, "microsoft_defender", "1", &defender("")),
         ),
     ]);
@@ -608,4 +626,46 @@ fn a_numeric_status_is_read_as_its_text_in_the_change_list() {
     assert!(changes.contains(r#""status":"1""#), "{changes}");
     assert!(changes.contains(r#""action":"delete""#), "{changes}");
     assert!(!changes.contains(r#""fails":true"#), "{changes}");
+=======
+            &rule(a, "microsoft_defender", "STAGING", &defender("")),
+        ),
+        (
+            "objects/rules/b.yaml",
+            &rule(b, "microsoft_defender", "NOPE", &defender("")),
+        ),
+    ]);
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .unwrap();
+    let deployment: indexmap::IndexMap<String, Vec<String>> = [(
+        "microsoft_defender".to_owned(),
+        vec![missing.to_owned(), a.to_owned(), b.to_owned()],
+    )]
+    .into_iter()
+    .collect();
+    let runs = [opentide_compile::strategy::StatusStrategy::Preview];
+    let (targets, unrouted) =
+        opentide_compile::plan::targets(&workspace, &owned, &deployment, &[], &runs, false);
+    let sent: Vec<(&str, &Vec<String>)> = targets["microsoft_defender"]
+        .iter()
+        .map(|(name, rules)| (name.as_str(), rules))
+        .collect();
+    assert_eq!(sent, [("one", &vec![a.to_owned()])]);
+    let listed: Vec<(&str, &str)> = unrouted
+        .iter()
+        .map(|(_, uuid, reason)| (uuid.as_str(), reason.as_str()))
+        .collect();
+    assert_eq!(listed[0], (missing, opentide_compile::plan::UNREAD_REASON));
+    assert_eq!(listed[1].0, b);
+    assert!(
+        listed[1]
+            .1
+            .starts_with("not sent: Status \"NOPE\" is not defined"),
+        "{}",
+        listed[1].1
+    );
+    assert_eq!(listed.len(), 2);
+>>>>>>> origin/fix/dry-run-routing
 }
