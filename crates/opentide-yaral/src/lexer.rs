@@ -197,7 +197,19 @@ impl Context {
                 self.listing = false;
                 self.operand = false;
             }
-            K::IDENT
+            _ => self.operand = ends_operand(kind),
+        }
+        self
+    }
+}
+
+/// Whether a token of `kind` ends an operand: after one a `/` is a division
+/// and `%name` a modulo and a name (`Context::after`). The editor's signature
+/// help reads the same list (`assist::ends_operand`).
+pub(crate) fn ends_operand(kind: K) -> bool {
+    matches!(
+        kind,
+        K::IDENT
             | K::VAR_TOKEN
             | K::COUNT_TOKEN
             | K::REF_LIST_TOKEN
@@ -210,11 +222,8 @@ impl Context {
             | K::TRUE_KW
             | K::FALSE_KW
             | K::WINDOW_START_KW
-            | K::WINDOW_END_KW => self.operand = true,
-            _ => self.operand = false,
-        }
-        self
-    }
+            | K::WINDOW_END_KW
+    )
 }
 
 /// What a `/` starts.

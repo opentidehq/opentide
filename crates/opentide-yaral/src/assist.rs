@@ -391,30 +391,15 @@ fn is_trivia(kind: rowan::SyntaxKind) -> bool {
 }
 
 /// Whether a lexeme of `kind` ends an operand, as the lexer's context reads
-/// it (`lexer::Context::after`): a `/` after one is a division, after any
-/// other token the start of a regular expression.
+/// it (`lexer::ends_operand`, the list `Context::after` keeps): a `/` after
+/// one is a division, after any other token the start of a regular
+/// expression. A closer ends one too (`Context::after` sets it apart), and so
+/// does a path's field name, which the lexer read as the name or keyword it
+/// was before `mark_paths` re-kinded it.
 fn ends_operand(kind: rowan::SyntaxKind) -> bool {
     use crate::syntax::SyntaxKind as K;
-    matches!(
-        K::from_raw(kind),
-        K::IDENT
-            | K::VAR_TOKEN
-            | K::COUNT_TOKEN
-            | K::REF_LIST_TOKEN
-            | K::STRING
-            | K::RAW_STRING
-            | K::REGEX_LIT
-            | K::INTEGER
-            | K::FLOAT
-            | K::DURATION
-            | K::TRUE_KW
-            | K::FALSE_KW
-            | K::WINDOW_START_KW
-            | K::WINDOW_END_KW
-            | K::R_PAREN
-            | K::R_BRACK
-            | K::FIELD_NAME
-    )
+    let kind = K::from_raw(kind);
+    crate::lexer::ends_operand(kind) || matches!(kind, K::R_PAREN | K::R_BRACK | K::FIELD_NAME)
 }
 
 /// Signature help at byte `offset`: the call whose parentheses hold it.
@@ -485,6 +470,21 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
         if !is_trivia(l.kind) {
             operand = ends_operand(l.kind);
         }
+    }
+    // A backquoted string or a block comment never closed runs to the end of
+    // the text (the lexer makes an error token of its opening byte), so the
+    // cursor is in it whatever line it opened on: a raw string's text is cut
+    // off, and inside a comment there is no call to show.
+    if let Some(k) = lexemes[..cut].iter().position(|l| {
+        let at = bounds(l).0;
+        K::from_raw(l.kind) == K::ERROR_TOKEN
+            && (source.as_bytes().get(at) == Some(&b'`')
+                || source.as_bytes().get(at..at + 2) == Some(b"/*"))
+    }) {
+        if source.as_bytes().get(bounds(&lexemes[k]).0) == Some(&b'/') {
+            return None;
+        }
+        cut = k;
     }
     let before = cut;
     let mut depth = 0usize;
@@ -674,6 +674,11 @@ mod tests {
             ("re.replace($e.x, /a(b", "re.replace(", 1),
             // A division stays code.
             ("re.regex($e.x / 2, ", "re.regex(", 1),
+            // A backquoted string never closed runs to the end of the text,
+            // whatever line the cursor is on (review of 3de239eaf).
+            ("re.replace($e.x, `a,b", "re.replace(", 1),
+            ("re.replace($e.x, `a,\nb,c", "re.replace(", 1),
+            ("re.replace($e.x, `a(\nb", "re.replace(", 1),
         ] {
             let source = format!("{head}{tail}");
             let help = signature_help(&source, source.len())
@@ -687,6 +692,11 @@ mod tests {
         assert!(signature_help(&source, source.len() - 3).is_none());
         let source = format!("{head}re.regex(\"ab");
         assert!(signature_help(&source, source.len()).is_some());
+        // A cursor inside a block comment never closed is inside it.
+        for tail in ["re.replace($e.x, /* a, b", "re.replace($e.x, /* a,\n b, c"] {
+            let source = format!("{head}{tail}");
+            assert!(signature_help(&source, source.len()).is_none(), "{tail:?}");
+        }
         // A cursor at the end of a line comment is inside it.
         let source = format!("{head}re.regex($e.x, // c");
         assert!(signature_help(&source, source.len()).is_none());
