@@ -1,6 +1,6 @@
 ---
 name: rust-engine
-description: Change the opentide Rust workspace (edition 2024, rust-version 1.95). Covers I/O-free engine crates, thiserror 2 versus anyhow, serde, toml 0.8, uuid, regex, OnceLock catalogs, clippy -D warnings, and the Cargo.lock CI builds with --locked. Use when editing crates/, Cargo.toml, Cargo.lock, or any Rust test.
+description: Change the opentide Rust workspace (edition 2024, rust-version 1.95). Covers I/O-free engine crates, thiserror 2 versus anyhow, serde, toml 1, uuid, regex, OnceLock catalogs, clippy -D warnings, and the Cargo.lock CI builds with --locked. Use when editing crates/, Cargo.toml, Cargo.lock, or any Rust test.
 license: EUPL-1.2
 metadata:
   author: opentidehq
@@ -53,7 +53,7 @@ Pinned stack (do not bump in passing):
 | Crate | Locked | Where it is allowed |
 | --- | --- | --- |
 | `serde` 1 / `serde_json` 1 | lockfile | derive on engine types; JSON at the host boundary |
-| `toml` 0.8 | 0.8.23 | catalog files and `highlights/spec.toml` |
+| `toml` 1 | 1.2.3 | catalog files and `highlights/spec.toml`; `toml_edit` 0.25 where a document keeps its spans or is edited in place |
 | `saphyr` / `saphyr-parser` 0.3 | lockfile | YAML, through `opentide_core::node` only (#850). No `serde_yaml` or `serde_yml` |
 | `thiserror` 2 | lockfile (2.0.21 or later: `yara-x-fmt` needs it) | library errors |
 | `anyhow` 1 | 1.0.104 | `opentide-lsp` binary only |

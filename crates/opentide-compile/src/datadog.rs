@@ -148,9 +148,7 @@ fn typed_block(rule: &Rule) -> Result<DatadogConfig, CompileError> {
 
 /// The strategy the block's status maps to.
 pub fn strategy(cx: &Context<'_>, rule: &Rule) -> Result<StatusStrategy, CompileError> {
-    let status = block_of(rule)?
-        .get("status")
-        .map_or_else(|| "null".to_owned(), Json::to_text);
+    let status = deploy::status(block_of(rule)?).unwrap_or_default();
     deploy::strategy(cx, DISPLAY, &status)
 }
 

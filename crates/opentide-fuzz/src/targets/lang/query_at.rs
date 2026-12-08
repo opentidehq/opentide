@@ -536,4 +536,32 @@ mod tests {
             "process where a"
         ));
     }
+
+    /// The block's query is the one of the language and the platform asked for, and no other:
+    /// a report of another language or another platform is not "the same query in its block".
+    #[test]
+    fn a_block_holds_the_query_only_of_its_own_language_and_platform() {
+        let text = "SecurityEvent | take 1";
+        let request = QueryRequest::new(LanguageId::Kql, text).with_platform(Some("sentinel"));
+        let found = analyze_query_at(&request, QueryPosition::Rule);
+        let object = rule_object(LanguageId::Kql, "sentinel", text).expect("a rule object");
+        assert!(in_block(LanguageId::Kql, "sentinel", text, &object, &found));
+        // Same platform, other language; same language, other platform.
+        assert!(!in_block(
+            LanguageId::Spl,
+            "sentinel",
+            text,
+            &object,
+            &found
+        ));
+        assert!(!in_block(
+            LanguageId::Kql,
+            "microsoft_defender",
+            text,
+            &object,
+            &found
+        ));
+        // Neither.
+        assert!(!in_block(LanguageId::Spl, "splunk", text, &object, &found));
+    }
 }

@@ -267,15 +267,35 @@ const TEMPLATES: [(&str, &str); 4] = [
     ),
 ];
 
-/// `text` as a YAML scalar in a block at `indent` spaces: a `|` block when it
-/// spans lines, plain when YAML reads it back as the same string, double
-/// quoted otherwise.
+/// `text` as a YAML scalar in a block at `indent` spaces: a literal block
+/// when it spans lines, plain when YAML reads it back as the same string,
+/// double quoted otherwise.
+///
+/// The block's chomping indicator keeps the text's trailing newlines: `|-`
+/// for none, `|` for one, `|+` for more (the extra ones written as blank
+/// lines). Text a block cannot hold is double quoted: one that is nothing but
+/// newlines, whose first line that is not empty starts with a space or a tab (a block
+/// reads its indentation from that line), or that has a control character
+/// but a tab (a carriage return is read as a line break).
 fn scalar(text: String, indent: usize) -> String {
     if text.contains('\n') {
-        let indicator = if text.ends_with('\n') { "|" } else { "|-" };
+        let first = text.split('\n').find(|line| !line.is_empty());
+        if first.is_none_or(|line| line.starts_with([' ', '\t']))
+            || text
+                .chars()
+                .any(|c| c.is_control() && c != '\n' && c != '\t')
+        {
+            return serde_json::to_string(&text).unwrap_or(text);
+        }
+        let content = text.trim_end_matches('\n');
+        let newlines = text.len() - content.len();
+        let indicator = match newlines {
+            0 => "|-",
+            1 => "|",
+            _ => "|+",
+        };
         let pad = " ".repeat(indent);
-        let body: Vec<String> = text
-            .trim_end_matches('\n')
+        let body: Vec<String> = content
             .split('\n')
             .map(|line| {
                 if line.is_empty() {
@@ -285,7 +305,8 @@ fn scalar(text: String, indent: usize) -> String {
                 }
             })
             .collect();
-        return format!("{indicator}\n{}", body.join("\n"));
+        let blank_lines = "\n".repeat(newlines.saturating_sub(1));
+        return format!("{indicator}\n{}{blank_lines}", body.join("\n"));
     }
     let plain = opentide_schema::node::load(&format!("k: {text}\n"))
         .ok()
@@ -1060,6 +1081,77 @@ mod tests {
         assert_eq!(scalar("a: b".into(), 4), "\"a: b\"");
         assert_eq!(scalar("x\ny\n".into(), 4), "|\n    x\n    y");
         assert_eq!(scalar("x\n\ny".into(), 2), "|-\n  x\n\n  y");
+        // A tab-led first line is no block for libyaml (GitLab's reader).
+        assert_eq!(scalar("\ta\nb".into(), 4), "\"\\ta\\nb\"");
+    }
+
+    /// The text a mapping value and a sequence item read back as, in a
+    /// document whose key follows the scalar (so a chomped newline shows).
+    fn read_back(text: &str) -> (Option<String>, Option<String>) {
+        let rendered = scalar(text.to_owned(), 4);
+        let document =
+            format!("env:\n  one: {rendered}\n  two: end\nlist:\n  - {rendered}\n  - end\n");
+        let Ok(loaded) = opentide_schema::node::load(&document) else {
+            return (None, None);
+        };
+        let Some(root) = loaded.root_node() else {
+            return (None, None);
+        };
+        let one = root
+            .get("env")
+            .and_then(|env| env.get("one"))
+            .and_then(|one| one.as_str().map(str::to_owned));
+        let item = root
+            .get("list")
+            .and_then(|list| list.items())
+            .and_then(|items| items.get(0))
+            .and_then(|item| item.as_str().map(str::to_owned));
+        (one, item)
+    }
+
+    /// #2953: the text read back is the text written, for every text of
+    /// spaces, newlines and a letter up to six characters, and for the
+    /// shapes the review named.
+    #[test]
+    fn block_scalars_read_back_as_written() {
+        let mut texts = vec![String::new()];
+        let mut last = texts.clone();
+        for _ in 0..6 {
+            last = last
+                .iter()
+                .flat_map(|text| ["a", " ", "\n"].map(|c| format!("{text}{c}")))
+                .collect();
+            texts.extend(last.iter().cloned());
+        }
+        texts.extend(
+            [
+                "x\ny\n\n",
+                "x\n\n\n\n",
+                "  x\ny",
+                " x\ny\n",
+                "\n  x\ny",
+                "a\r\nb",
+                "a\tb\n\tc\n",
+                "\ta\n",
+                "\n\tx",
+                "\t\n",
+                "a\n\u{7}b",
+            ]
+            .map(str::to_owned),
+        );
+        for text in texts {
+            let (one, item) = read_back(&text);
+            assert_eq!(
+                one.as_deref(),
+                Some(text.as_str()),
+                "mapping value {text:?}"
+            );
+            assert_eq!(
+                item.as_deref(),
+                Some(text.as_str()),
+                "sequence item {text:?}"
+            );
+        }
     }
 
     #[test]

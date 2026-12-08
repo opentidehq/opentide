@@ -136,6 +136,12 @@ impl TokenSet {
 | `cargo verus verify -p <crate> -- --expand-errors` | while writing a proof: which conjunct failed (run with `RUSTUP_TOOLCHAIN` set to the pin's `rust`) |
 | `cargo build`, `cargo nextest run` | unchanged: ghost code is erased, the workspace's `rust-toolchain.toml` builds |
 
+**Re-record the budgets after a wave of proof work lands** (#3224): each crate's budget in
+`tests/bench/verus.toml` is the median of its times in the Proofs (Verus) job of the last ~12
+`development` push runs (every push proves every crate; the job's last log lines list the times), so
+a crate that grew is not failed by drift on a PR that never touched it. The limit stays
+`factor * budget + slack_s`; check that the worst run seen is still well under it.
+
 A crate with proofs depends on `vstd.workspace = true`, has `[package.metadata.verus] verify =
 true`, and is listed in `xtask/verus.toml`: `cargo xtask verify` refuses the three out of step.
 The first proof in a crate does all three.
