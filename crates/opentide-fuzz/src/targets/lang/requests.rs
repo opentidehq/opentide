@@ -117,10 +117,16 @@ fn parses(language: LanguageId, text: &str) -> bool {
 fn semantic_tokens(language: LanguageId, text: &str) {
     let encoded = opentide_analysis::semantic_tokens(language, text);
     let highlight = opentide_analysis::highlight(language, text);
+    check_semantic_tokens(text, &encoded.data, &highlight.tokens);
+}
+
+/// The check of [`semantic_tokens`] on the encoded `data` and the highlight
+/// `tokens` of `text`.
+fn check_semantic_tokens(text: &str, data: &[u32], tokens: &[HighlightToken]) {
     let mut starts: Vec<Position> = Vec::new();
     let mut lengths: Vec<u32> = Vec::new();
     let (mut line, mut character) = (0u32, 0u32);
-    for &[delta_line, delta_start, length, _, _] in encoded.data.as_chunks::<5>().0 {
+    for &[delta_line, delta_start, length, _, _] in data.as_chunks::<5>().0 {
         line = line.saturating_add(delta_line);
         character = if delta_line == 0 {
             character.saturating_add(delta_start)
@@ -145,8 +151,7 @@ fn semantic_tokens(language: LanguageId, text: &str) {
     }
     // The highlight tokens come sorted by start: each start is looked up by
     // bisection (the first token that has it), not by a scan of them all.
-    let by_start: Vec<(u32, u32)> = highlight
-        .tokens
+    let by_start: Vec<(u32, u32)> = tokens
         .iter()
         .map(|t| (t.range.start.line, t.range.start.character))
         .collect();
@@ -159,9 +164,9 @@ fn semantic_tokens(language: LanguageId, text: &str) {
             by_start
                 .get(at)
                 .filter(|k| **k == key)
-                .and_then(|_| highlight.tokens.get(at))
+                .and_then(|_| tokens.get(at))
         } else {
-            highlight.tokens.iter().find(|t| t.range.start == *start)
+            tokens.iter().find(|t| t.range.start == *start)
         }
         .unwrap_or_else(|| panic!("semantic tokens: a token at {start:?} is no highlight token"));
         if token.range.end.line == start.line {
@@ -178,7 +183,7 @@ fn semantic_tokens(language: LanguageId, text: &str) {
         }
     }
     // The highlight tokens the legend keeps tile the text, as the analysis's do.
-    let spans: Vec<ByteSpan> = highlight.tokens.iter().map(|t| t.span).collect();
+    let spans: Vec<ByteSpan> = tokens.iter().map(|t| t.span).collect();
     oracles::tokens_tile(text, &spans, Cover::Sparse);
 }
 
@@ -276,6 +281,75 @@ mod tests {
             capture: "keyword".to_string(),
             token_type: 0,
         }
+    }
+
+    /// A text's own tokens, as the analysis encodes them.
+    fn real(text: &str) -> (Vec<u32>, Vec<HighlightToken>) {
+        let tokens = opentide_analysis::highlight(LanguageId::Kql, text).tokens;
+        let data = opentide_analysis::semantic_tokens(LanguageId::Kql, text).data;
+        (data, tokens)
+    }
+
+    /// The target asks the analysis for the tokens of the text it is given.
+    #[test]
+    fn the_check_reads_the_text_it_is_given() {
+        let before = opentide_kql::inspect::parse_count();
+        semantic_tokens(LanguageId::Kql, "T | take 5");
+        assert!(opentide_kql::inspect::parse_count() > before);
+    }
+
+    #[test]
+    fn the_real_tokens_of_a_text_pass() {
+        let text = "T\n| where a == 1\n| take 5";
+        let (data, tokens) = real(text);
+        assert!(!data.is_empty());
+        check_semantic_tokens(text, &data, &tokens);
+    }
+
+    #[test]
+    #[should_panic(expected = "has length")]
+    fn a_token_on_one_line_with_the_wrong_length_is_refused() {
+        let text = "T | take 5";
+        let (mut data, tokens) = real(text);
+        assert_eq!(tokens[0].range.end.line, tokens[0].range.start.line);
+        data[2] += 1;
+        check_semantic_tokens(text, &data, &tokens);
+    }
+
+    /// Only a token on one line is held to a length: for one over lines the
+    /// range's end column is on another line.
+    #[test]
+    fn a_token_over_lines_is_not_held_to_a_length() {
+        let text = "T | take 5";
+        let (mut data, mut tokens) = real(text);
+        data[2] += 7;
+        tokens[0].range.end.line += 1;
+        check_semantic_tokens(text, &data, &tokens);
+    }
+
+    /// The tokens out of order are searched whole, and the first with a start wins.
+    #[test]
+    fn tokens_out_of_order_are_still_found() {
+        let text = "T | take 5";
+        let (data, mut tokens) = real(text);
+        assert!(tokens.len() > 1);
+        // The ranges in reverse order, the spans left: the starts descend, and
+        // each is looked up by a scan, not by bisection.
+        let mut ranges: Vec<Range> = tokens.iter().map(|t| t.range).collect();
+        ranges.reverse();
+        for (token, range) in tokens.iter_mut().zip(ranges) {
+            token.range = range;
+        }
+        check_semantic_tokens(text, &data, &tokens);
+    }
+
+    #[test]
+    #[should_panic(expected = "is no highlight token")]
+    fn a_start_that_is_no_token_is_refused() {
+        let text = "T | take 5";
+        let (data, mut tokens) = real(text);
+        tokens.remove(0);
+        check_semantic_tokens(text, &data, &tokens);
     }
 
     /// `applied` keeps an edit that ends exactly at the end of the text, and
