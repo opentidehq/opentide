@@ -845,6 +845,7 @@ impl Deployer for MicrosoftDefender {
                 ));
             }
             Ok(DeployOutcome {
+                id_change: None,
                 events: vec![
                     crate::connector::DeployEvent::new(sent.event())
                         .with_field("rule_id", id.clone()),

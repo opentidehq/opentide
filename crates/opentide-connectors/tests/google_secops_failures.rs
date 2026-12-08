@@ -14,7 +14,7 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::google_secops::deploy::{
-    Action, RuleDeploy, RuleOutcome, StateChange, deploy_rule,
+    Action, IdChange, RuleDeploy, RuleOutcome, deploy_rule,
 };
 use opentide_connectors::google_secops::{GoogleSecops, Instance};
 use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, Tenant};
@@ -193,7 +193,7 @@ fn a_create_google_refuses_or_cannot_confirm_records_no_rule() {
         .await;
         serve(&api, on("POST", "/rules"), ok(), 0).await;
         let outcome = deploy(&api, &rule(Action::Create)).await;
-        assert_eq!(outcome.state, StateChange::Keep);
+        assert_eq!(outcome.state, IdChange::Keep);
         assert_eq!(codes(&outcome).0, ["google_secops_request_failed"]);
         assert_eq!(outcome.failures[0].message, "INVALID_ARGUMENT: too long");
         api.verify().await;
@@ -203,7 +203,7 @@ fn a_create_google_refuses_or_cannot_confirm_records_no_rule() {
         serve(&api, on("POST", VERIFY), ok(), ..).await;
         serve(&api, on("POST", "/rules"), ok(), 0).await;
         let outcome = deploy(&api, &rule(Action::Create)).await;
-        assert_eq!(outcome.state, StateChange::Keep);
+        assert_eq!(outcome.state, IdChange::Keep);
         assert_eq!(codes(&outcome).0, ["google_secops_verify_failed"]);
         let expected =
             "Google SecOps does not compile rule r: verifyRuleText did not report success";
@@ -249,7 +249,7 @@ fn a_create_google_refuses_or_cannot_confirm_records_no_rule() {
             serve(&api, on("POST", VERIFY), verified(), ..).await;
             serve(&api, on("POST", "/rules"), reply, 1).await;
             let outcome = deploy(&api, &rule(Action::Create)).await;
-            assert_eq!(outcome.state, StateChange::Keep);
+            assert_eq!(outcome.state, IdChange::Keep);
             assert_eq!(codes(&outcome).0, [code]);
             assert!(
                 outcome.failures[0].message.contains(shown),
@@ -278,7 +278,7 @@ fn a_create_that_times_out_is_never_resent() {
         let outcome = deploy_with(&api, &settings, &rule(Action::Create))
             .await
             .unwrap();
-        assert_eq!(outcome.state, StateChange::Keep);
+        assert_eq!(outcome.state, IdChange::Keep);
         assert_eq!(codes(&outcome).0, ["google_secops_create_unconfirmed"]);
         let message = &outcome.failures[0].message;
         assert!(message.contains("got no answer"), "{message}");
@@ -300,7 +300,7 @@ fn a_created_rule_is_recorded_even_when_its_run_state_fails() {
         let refused = google_error(400, "FAILED_PRECONDITION", "quota");
         serve(&api, on("PATCH", &deployment()), refused, 1).await;
         let outcome = deploy(&api, &rule(Action::Create)).await;
-        assert_eq!(outcome.state, StateChange::Record(ID.to_owned()));
+        assert_eq!(outcome.state, IdChange::Record(ID.to_owned()));
         assert_eq!(codes(&outcome).0, ["google_secops_deployment_failed"]);
         assert!(
             outcome.failures[0]
@@ -383,7 +383,7 @@ fn a_bound_rule_that_is_gone_is_created_again_or_forgotten() {
         let mut disabling = rule(Action::Update(ID.to_owned()));
         disabling.retiring = true;
         let outcome = deploy(&api, &disabling).await;
-        assert_eq!(outcome.state, StateChange::Forget);
+        assert_eq!(outcome.state, IdChange::Forget);
         assert_eq!(codes(&outcome).1, ["google_secops_rule_missing"]);
 
         // Not retiring, but deployment state cannot take a new id: the refusal.
@@ -392,7 +392,7 @@ fn a_bound_rule_that_is_gone_is_created_again_or_forgotten() {
         let outcome = deploy(&api, &refused).await;
         let recreated = (vec!["state_ignored"], vec!["google_secops_rule_recreated"]);
         assert_eq!(codes(&outcome), recreated);
-        assert_eq!(outcome.state, StateChange::Keep);
+        assert_eq!(outcome.state, IdChange::Keep);
         api.verify().await;
 
         // A read that fails otherwise is the rule's failure.
@@ -405,7 +405,7 @@ fn a_bound_rule_that_is_gone_is_created_again_or_forgotten() {
         )
         .await;
         let outcome = deploy(&api, &rule(Action::Update(ID.to_owned()))).await;
-        assert_eq!(outcome.state, StateChange::Keep);
+        assert_eq!(outcome.state, IdChange::Keep);
         assert_eq!(outcome.failures[0].message, "INTERNAL: backend");
     });
 }
@@ -530,7 +530,7 @@ fn a_deletion_archives_when_google_refuses_the_delete() {
         serve(&api, patch(&deployment(), "enabled,alerting"), ok(), 1).await;
         serve(&api, patch(&deployment(), "archived"), ok(), 1).await;
         let outcome = deploy(&api, &deleting).await;
-        assert_eq!(outcome.state, StateChange::Keep);
+        assert_eq!(outcome.state, IdChange::Keep);
         assert_eq!(codes(&outcome).1, ["google_secops_delete_refused"]);
         assert!(
             outcome.warnings[0]
@@ -541,9 +541,9 @@ fn a_deletion_archives_when_google_refuses_the_delete() {
 
         // Deleted or already gone: forgotten. A 5xx: the rule fails, its id kept.
         for (status, state, failures) in [
-            (200, StateChange::Forget, vec![]),
-            (404, StateChange::Forget, vec![]),
-            (500, StateChange::Keep, vec!["google_secops_request_failed"]),
+            (200, IdChange::Forget, vec![]),
+            (404, IdChange::Forget, vec![]),
+            (500, IdChange::Keep, vec!["google_secops_request_failed"]),
         ] {
             let api = server().await;
             serve(
@@ -565,8 +565,8 @@ fn a_deletion_archives_when_google_refuses_the_delete() {
         // left as it is.
         let archiving = rule(Action::Delete(ID.to_owned()));
         for (reply, state) in [
-            (google_error(404, "NOT_FOUND", "gone"), StateChange::Forget),
-            (answer(200, json!({"archived": true})), StateChange::Keep),
+            (google_error(404, "NOT_FOUND", "gone"), IdChange::Forget),
+            (answer(200, json!({"archived": true})), IdChange::Keep),
         ] {
             let api = server().await;
             serve(&api, on("GET", &deployment()), reply, 1).await;

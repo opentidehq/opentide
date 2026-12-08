@@ -14,7 +14,7 @@ use opentide_connectors::connector::{QueryRequest, TenantContext, TimeWindow};
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::google_secops::auth::{Authorizer, Clock, load};
 use opentide_connectors::google_secops::client::Client;
-use opentide_connectors::google_secops::deploy::{Action, RuleDeploy, StateChange, deploy_rule};
+use opentide_connectors::google_secops::deploy::{Action, IdChange, RuleDeploy, deploy_rule};
 use opentide_connectors::google_secops::{GoogleSecops, Instance, check_rule};
 use opentide_connectors::{Environment, HttpClient, HttpSettings, Platform, Tenant, TenantLabel};
 use opentide_schema::objects::platform::google_secops::RunFrequency;
@@ -254,7 +254,7 @@ fn a_create_verifies_then_creates_then_sets_the_run_state() {
         let outcome = deploy_rule(cx, &authorizer, &server.uri(), &instance, &rule)
             .await
             .unwrap();
-        assert_eq!(outcome.state, StateChange::Record(RULE_ID.to_owned()));
+        assert_eq!(outcome.state, IdChange::Record(RULE_ID.to_owned()));
         assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
         server.verify().await;
     });
@@ -307,7 +307,7 @@ fn a_5xx_create_is_never_resent() {
         let outcome = deploy_rule(cx, &authorizer, &server.uri(), &instance, &rule)
             .await
             .unwrap();
-        assert_eq!(outcome.state, StateChange::Keep);
+        assert_eq!(outcome.state, IdChange::Keep);
         assert_eq!(outcome.failures.len(), 1);
         assert_eq!(outcome.failures[0].code, "google_secops_create_unconfirmed");
         server.verify().await;
@@ -364,7 +364,7 @@ fn a_create_that_names_no_rule_id_says_what_it_answered() {
             let outcome = deploy_rule(cx, &authorizer, &server.uri(), &instance, &rule)
                 .await
                 .unwrap();
-            assert_eq!(outcome.state, StateChange::Keep);
+            assert_eq!(outcome.state, IdChange::Keep);
             assert_eq!(outcome.failures[0].code, "google_secops_create_no_id");
             assert!(
                 outcome.failures[0]

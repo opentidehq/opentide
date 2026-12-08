@@ -838,16 +838,9 @@ pub struct RuleDeploy {
     pub recreate_refusal: Option<(&'static str, String)>,
 }
 
-/// What deployment state makes of a deploy.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StateChange {
-    /// Nothing changes.
-    Keep,
-    /// Record the id the tenant gave the rule.
-    Record(String),
-    /// Forget the rule's id.
-    Forget,
-}
+/// What deployment state makes of a deploy: the one enum the by-id
+/// connectors share (#2939).
+pub use crate::deploy::outcome::IdChange;
 
 /// A warning or an error a deploy raises, with its log fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -879,7 +872,7 @@ impl Event {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleOutcome {
     /// The deployment-state change.
-    pub state: StateChange,
+    pub state: IdChange,
     /// What was done (`datadog_rule_created`, `_updated`, `_disabled`,
     /// `_deleted`, or `rule_unchanged`), with the rule id, and the properties an
     /// update changed.
@@ -898,7 +891,7 @@ pub struct RuleOutcome {
 impl RuleOutcome {
     fn new() -> Self {
         Self {
-            state: StateChange::Keep,
+            state: IdChange::Keep,
             done: None,
             changed: Vec::new(),
             calls: Vec::new(),
@@ -1034,7 +1027,7 @@ async fn run(
                 return Ok(());
             }
         }
-        outcome.state = StateChange::Forget;
+        outcome.state = IdChange::Forget;
         return Ok(());
     }
     let version = stored.get("version").cloned().unwrap_or(Json::Null);
@@ -1141,7 +1134,7 @@ async fn gone(
 ) -> Result<(), Failure> {
     if rule.disable || matches!(rule.action, Action::Delete(_)) {
         outcome.warnings.push(missing(rule_id));
-        outcome.state = StateChange::Forget;
+        outcome.state = IdChange::Forget;
         return Ok(());
     }
     outcome.warnings.push(Event::new(
@@ -1214,7 +1207,7 @@ async fn create(
         return Ok(());
     };
     outcome.done = Some(("datadog_rule_created", rule_id.clone()));
-    outcome.state = StateChange::Record(rule_id);
+    outcome.state = IdChange::Record(rule_id);
     Ok(())
 }
 
@@ -1644,12 +1637,9 @@ impl Deployer for Datadog {
                 Err(failure) => return Err(tenant_failed(TenantFailure::of(failure))),
             };
             let outcome = deploy_rule(&session, &rule).await.map_err(tenant_failed)?;
-            let done = DeployOutcome::new(
-                match &outcome.state {
-                    StateChange::Record(id) => Some(id.clone()),
-                    StateChange::Keep => Some(request.rule_id.clone()),
-                    StateChange::Forget => None,
-                },
+            let done = DeployOutcome::with_id_change(
+                outcome.state.clone(),
+                &request.rule_id,
                 request.operation,
             )
             .with_warnings(
