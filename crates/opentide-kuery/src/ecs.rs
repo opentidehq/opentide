@@ -199,12 +199,20 @@ fn hex_quad(hex: &str) -> (r: Option<u32>)
 } // verus!
 
 /// The field a `field` node names, unless it is a pattern (`file.hash.*`).
-fn field_name(node: &SyntaxNode, source: &str) -> Option<String> {
+/// A field's name as Kibana reads it: its literal, escapes decoded
+/// ([`literal`]) and trimmed, a wildcard (`event.*`) kept. The one reading
+/// of a field name for the checks and completion (review of #3194: a quoted
+/// name was taken with its quotes stripped and its escapes left in).
+pub(crate) fn field_text(node: &SyntaxNode, source: &str) -> Option<(String, bool)> {
     let inner = node
         .children_with_tokens()
         .find(|e| e.kind() != K::Whitespace)?;
     let (name, wildcard) = literal(&inner, source);
-    let name = name.trim().to_string();
+    Some((name.trim().to_string(), wildcard))
+}
+
+fn field_name(node: &SyntaxNode, source: &str) -> Option<String> {
+    let (name, wildcard) = field_text(node, source)?;
     (!wildcard && !name.is_empty() && !name.contains('*')).then_some(name)
 }
 

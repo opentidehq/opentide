@@ -27,6 +27,18 @@ fn range_on_an_ecs_text_field_is_a_hint() {
     assert!(hints("source.port >= 1024").is_empty());
     assert!(hints("@timestamp > now-1d").is_empty());
     assert!(hints("my.custom.count > 5").is_empty());
+    // A quoted field name is read as Kibana reads it, escapes decoded
+    // (review of #3194): it named no ECS field.
+    assert_eq!(hints(r#""process\u002Ename" >= 10"#).len(), 1);
+    assert_eq!(hints(r#""process.name" >= 10"#).len(), 1);
+}
+
+#[test]
+fn a_quoted_field_name_is_read_with_its_escapes() {
+    assert_eq!(
+        crate::assist::fields(r#""process\u002Ename": x and "a\"b": y and event.*: z"#),
+        ["a\"b", "event.*", "process.name"]
+    );
 }
 
 fn codes_of(src: &str) -> Vec<String> {

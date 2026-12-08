@@ -15,7 +15,7 @@ pub fn fields(source: &str) -> Vec<String> {
     let names: std::collections::BTreeSet<String> = root
         .descendants()
         .filter(|n| n.kind() == K::Field)
-        .map(|n| text(n.text_range(), source).trim_matches('"').to_string())
+        .filter_map(|n| crate::ecs::field_text(&n, source).map(|(name, _)| name))
         .collect();
     names.into_iter().collect()
 }
