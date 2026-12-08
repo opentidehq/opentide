@@ -393,10 +393,8 @@ fn retire_orphan(search: &Search<'_>, enabled: &[String], orphan: &Orphan, found
             .and_then(|blocks| blocks.get(&platform))
             .filter(|block| !block.is_null());
         let status = block
-            .and_then(|block| block.get("status"))
-            .and_then(CJson::as_str)
-            .unwrap_or_default()
-            .to_owned();
+            .and_then(opentide_compile::deploy::status)
+            .unwrap_or_default();
         let row = |tenant: &str, request: Request| Retirement {
             platform: platform.clone(),
             tenant: tenant.to_owned(),

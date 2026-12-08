@@ -1907,7 +1907,7 @@ fn a_configuration_file_that_does_not_parse_is_framed_in_the_text_modes() {
         let ran = dispatched(&line, &[], false);
         assert_eq!(ran.code, 1, "{command}: {}{}", ran.stdout, ran.stderr);
         let frame = [
-            "error[config_parse]: Could not parse configuration TOML: invalid table header",
+            "error[config_parse]: Could not parse configuration TOML: unclosed table, expected `]`",
             "╭─▶ .opentide/configurations/platforms/sentinel.toml:2:10",
             "2 │ [platform",
             "help: fix the TOML syntax at this position, then run the command again",
@@ -1928,7 +1928,7 @@ fn a_configuration_file_that_does_not_parse_is_framed_in_the_text_modes() {
         );
         assert!(
             ran.stderr
-                .contains("sentinel.toml:2:10: invalid table header"),
+                .contains("sentinel.toml:2:10: unclosed table, expected `]`"),
             "{command}: {}",
             ran.stderr
         );
@@ -2191,7 +2191,7 @@ fn a_configuration_file_that_does_not_parse_is_config_parse_on_every_command() {
     assert_eq!(ran.code, 2, "{}{}", ran.stdout, ran.stderr);
     assert!(
         ran.stdout.contains("\"code\":\"config_parse\"")
-            && ran.stdout.contains("configurations/lint.toml:3:"),
+            && ran.stdout.contains("configurations/lint.toml:2:"),
         "{}",
         ran.stdout
     );

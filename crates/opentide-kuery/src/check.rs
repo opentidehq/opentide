@@ -31,7 +31,7 @@ pub(crate) fn analyze(
     let spec = HighlightSpec::shared().expect("highlight spec");
     // Kibana reads `or`, `and`, and `not` as keywords only with whitespace
     // after them; at the end of the query or before `)` they are value text.
-    let parsed = parser::parse_memo(source);
+    let parsed = parser::parse_memo_on(source, kibana.reads_trailing_not());
     let (root, parse) = &*parsed;
     let lines = LineIndex::new(source);
     // Recovery builds fragments after a syntax error that Kibana never

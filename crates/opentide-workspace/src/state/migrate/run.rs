@@ -8,6 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::{Binding, RuleIds, check_shard, migrated_platform, read_text, unreadable};
+use crate::discover::MAX_DEPTH;
 use crate::fs::{EntryKind, FileSystem, WriteError, WriteFs};
 use crate::state::shard::{ExternalId, Shard, StateError};
 
@@ -103,22 +104,24 @@ pub fn apply(
     Ok(applied)
 }
 
-/// The rule files under `rules_dir`, `*.yaml` and `*.yml` at any depth, in
-/// path order; a linked folder is not entered, a folder that cannot be listed
-/// is skipped.
+/// The rule files under `rules_dir`, `*.yaml` and `*.yml` in folders down to
+/// [`MAX_DEPTH`] deep (as discovery reads them), in path order; a linked
+/// folder is not entered, a folder that cannot be listed is skipped.
 pub fn rule_files(fs: &dyn FileSystem, rules_dir: &Path) -> Vec<PathBuf> {
     #[expect(
         clippy::case_sensitive_file_extension_comparisons,
         reason = "`*.yaml` and `*.yml` exactly: `z.YAML` is no rule file, as it never was"
     )]
-    fn walk(fs: &dyn FileSystem, dir: &Path, found: &mut Vec<PathBuf>) {
+    fn walk(fs: &dyn FileSystem, dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
         let Ok(entries) = fs.read_dir(dir) else {
             return;
         };
         for entry in entries {
             let path = dir.join(&entry.file_name);
             match entry.kind {
-                EntryKind::Dir if !entry.symlink => walk(fs, &path, found),
+                EntryKind::Dir if !entry.symlink && depth < MAX_DEPTH => {
+                    walk(fs, &path, depth + 1, found);
+                }
                 EntryKind::File
                     if entry.name.ends_with(".yaml") || entry.name.ends_with(".yml") =>
                 {
@@ -129,7 +132,7 @@ pub fn rule_files(fs: &dyn FileSystem, rules_dir: &Path) -> Vec<PathBuf> {
         }
     }
     let mut found = Vec::new();
-    walk(fs, rules_dir, &mut found);
+    walk(fs, rules_dir, 0, &mut found);
     found.sort();
     found
 }
@@ -331,6 +334,27 @@ mod tests {
             .collect();
         assert_eq!(found, ["a/b/e.yaml", "a/c.yml", "b.yaml"]);
         assert!(rule_files(&OsFs, &dir.path().join("missing")).is_empty());
+    }
+
+    /// #2954: a folder chain deeper than discovery reads is not walked: the
+    /// rule file in the `MAX_DEPTH`th folder is found, one a level deeper is
+    /// not (and the walk does not recurse for ever).
+    #[test]
+    fn the_walk_stops_at_the_depth_bound() {
+        let fs = crate::fs::MemoryFs::new();
+        let mut folder = PathBuf::from("/w/rules");
+        for level in 1..=MAX_DEPTH + 40 {
+            folder.push(format!("d{level}"));
+            fs.write(folder.join(format!("at{level}.yaml")), "");
+        }
+        let found = rule_files(&fs, Path::new("/w/rules"));
+        assert_eq!(found.len(), MAX_DEPTH);
+        assert!(
+            found
+                .last()
+                .unwrap()
+                .ends_with(format!("at{MAX_DEPTH}.yaml"))
+        );
     }
 
     #[cfg(unix)]
