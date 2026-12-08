@@ -182,6 +182,9 @@ pub struct InjectedQuery {
     /// The YAML scalar style that holds the query: how a quick fix's text is
     /// written into the file ([`host_suggestion`], #3125).
     pub style: ScalarStyle,
+    /// Where that scalar is, which a fix's read-back re-reads; `None` for
+    /// text assembled from several scalars.
+    pub place: Option<ScalarPlace>,
 }
 
 /// The YAML scalar style a query is read from.
@@ -262,61 +265,128 @@ pub fn host_suggestion(style: ScalarStyle, text: &str, at_start: bool) -> Option
     }
 }
 
+/// Where a scalar is in a source: its first byte (after any tag or anchor),
+/// where it ends (`Scalar::end`), and the indentation of the mapping that
+/// holds it (`YamlKey::column`). What a fix's read-back re-reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScalarPlace {
+    /// The scalar's first byte: its quote, its block indicator, or its text.
+    pub start: usize,
+    /// After its last byte.
+    pub end: usize,
+    /// The column of the key that holds it.
+    pub indent: usize,
+}
+
+impl ScalarPlace {
+    /// The place of the scalar that is the value of `key` in `source`.
+    pub(crate) fn of(source: &str, key: &yaml_scalar::YamlKey) -> Option<Self> {
+        let start = key.scalar?;
+        let scalar = yaml_scalar::scalar_at(source, start, key.column)?;
+        Some(Self {
+            start,
+            end: scalar.end(),
+            indent: key.column,
+        })
+    }
+}
+
+/// How many bytes the read-backs of one scalar's fixes may re-read: `FACTOR`
+/// times the scalar's length, and `SLACK` more, so that a query with many
+/// fixable findings costs time linear in its length (#3125, review of
+/// #3178). A fix past the budget is not offered; its finding stays.
+pub(crate) struct ReadBack {
+    left: usize,
+}
+
+impl ReadBack {
+    /// Times the scalar's length.
+    pub(crate) const FACTOR: usize = 32;
+    /// Bytes on top, so that a short scalar's few fixes all fit.
+    pub(crate) const SLACK: usize = 16 * 1024;
+
+    /// The budget of the fixes of the scalar at `place`.
+    pub(crate) fn of(place: ScalarPlace) -> Self {
+        let length = place.end.saturating_sub(place.start);
+        Self {
+            left: length
+                .saturating_mul(Self::FACTOR)
+                .saturating_add(Self::SLACK),
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The bytes every read-back of this thread has parsed: the work count
+    /// `the_read_back_is_linear_in_the_query` holds to its bound.
+    pub(crate) static READ_BACK_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Whether writing `written` over `span` of `source` leaves the scalar at
-/// `path` reading as `expected` (line breaks at either end aside, which the
-/// query reader trims), as deploy's loader reads the edited file
-/// ([`yaml::parse`]). A fix that ends a plain scalar early (`#` after a
-/// blank), writes a character YAML refuses raw (BEL, U+FEFF), drops a blank
-/// at a scalar's edge, or breaks the file does not read back (#3125).
+/// `place` reading as `expected` (line breaks at either end aside, which the
+/// query reader trims), as deploy's loader reads it ([`yaml::parse`]). Only
+/// the edited scalar is re-read: its source, from its first byte to its
+/// end, as the value of a key at its key's column, which is how its lines
+/// are indented in the file. A fix that ends a plain scalar early (`#` after
+/// a blank), writes a character YAML refuses raw (BEL, U+FEFF), drops a
+/// blank at a scalar's edge, or breaks the scalar does not read back
+/// (#3125). The bytes re-read come out of `budget`; past it, `false`.
 pub(crate) fn reads_back(
     source: &str,
-    span: ByteSpan,
+    (place, span): (ScalarPlace, ByteSpan),
     written: &str,
-    path: &[String],
     expected: &str,
+    budget: &mut ReadBack,
 ) -> bool {
-    let (Some(before), Some(after)) = (source.get(..span.start), source.get(span.end..)) else {
+    if span.start < place.start || span.end > place.end {
+        return false;
+    }
+    let (Some(before), Some(after)) = (
+        source.get(place.start..span.start),
+        source.get(span.end..place.end),
+    ) else {
         return false;
     };
-    let edited = format!("{before}{written}{after}");
+    let length = before.len() + written.len() + after.len();
+    let Some(left) = budget.left.checked_sub(length) else {
+        return false;
+    };
+    budget.left = left;
+    #[cfg(test)]
+    READ_BACK_BYTES.with(|bytes| bytes.set(bytes.get() + length));
+    let indent = " ".repeat(place.indent);
+    let edited = format!("{indent}k: {before}{written}{after}\n");
     let Some(root) = yaml::parse(&edited) else {
         return false;
     };
-    let mut node = root.node();
-    for step in path {
-        let next = match node.value() {
-            Value::Seq(items) => step.parse::<usize>().ok().and_then(|i| items.get(i)),
-            _ => node.get(step),
-        };
-        let Some(next) = next else {
-            return false;
-        };
-        node = next;
-    }
     let breaks = ['\n', '\r'];
-    node.as_str()
+    root.node()
+        .get("k")
+        .and_then(|node| node.as_str())
         .is_some_and(|read| read.trim_matches(breaks) == expected.trim_matches(breaks))
 }
 
 /// A quick fix that writes `text` over `span` of `source`, inside the
-/// scalar of style `style` at `path` whose value becomes `expected`: the
-/// text to write ([`host_suggestion`]), or `None` when the edited file does
-/// not read back as `expected` ([`reads_back`]). `at_start`: the fix starts
-/// the scalar. Text assembled from several scalars is not one value to
-/// read back: [`host_suggestion`]'s own refusals hold there.
+/// scalar of style `style` at `place` whose value becomes `expected`: the
+/// text to write ([`host_suggestion`]), or `None` when the edited scalar
+/// does not read back as `expected` ([`reads_back`]). `at_start`: the fix
+/// starts the scalar. Text assembled from several scalars (no `place`) is
+/// not one value to read back: [`host_suggestion`]'s own refusals hold
+/// there.
 pub(crate) fn yaml_fix(
     source: &str,
-    style: ScalarStyle,
+    (style, place): (ScalarStyle, Option<ScalarPlace>),
     span: ByteSpan,
-    text: &str,
+    (text, expected): (&str, &str),
     at_start: bool,
-    (path, expected): (&[String], &str),
+    budget: &mut ReadBack,
 ) -> Option<String> {
     let written = host_suggestion(style, text, at_start)?;
     if style == ScalarStyle::Assembled {
         return Some(written);
     }
-    reads_back(source, span, &written, path, expected).then_some(written)
+    reads_back(source, (place?, span), &written, expected, budget).then_some(written)
 }
 
 /// What the editor's quick fix replaces of a finding at `start..end` of a
@@ -342,23 +412,55 @@ fn edit_span(code: &str, inner: &str, start: usize, end: usize) -> (usize, usize
     }
 }
 
-/// The text a suggestion shows (a code action's title, the CLI's `try:`):
-/// the engine's text, not the text written for its YAML scalar. `written`
-/// is a fix at `offset` of `source`; in a double-quoted query it is read
-/// back through YAML's escapes, in a single-quoted one `''` is `'`.
+/// The style of every scalar value of a source, by place: what a shown
+/// suggestion is read back through. Built once per file (one pass over
+/// its keys), so a file's findings show their fixes in linear time (#3125,
+/// review of #3178).
+pub struct ShownStyles(Vec<(ScalarPlace, ScalarStyle)>);
+
+impl ShownStyles {
+    /// The scalar values of `source`, in order.
+    #[must_use]
+    pub fn new(source: &str) -> Self {
+        let mut places: Vec<(ScalarPlace, ScalarStyle)> = yaml_scalar::mapping_keys(source)
+            .iter()
+            .filter_map(|key| {
+                let place = ScalarPlace::of(source, key)?;
+                let first = source.get(place.start..)?.chars().next()?;
+                Some((place, ScalarStyle::of(first)))
+            })
+            .collect();
+        places.sort_by_key(|(place, _)| place.start);
+        Self(places)
+    }
+
+    /// The text a suggestion shows (a code action's title, the CLI's
+    /// `try:`): the engine's text, not the text written for its YAML
+    /// scalar. `written` is a fix at `offset`; in a double-quoted scalar it
+    /// is read back through YAML's escapes, in a single-quoted one `''` is
+    /// `'`; elsewhere it is shown as it is.
+    #[must_use]
+    pub fn shown(&self, offset: usize, written: &str) -> String {
+        let at = self.0.partition_point(|(place, _)| place.start <= offset);
+        let style = at
+            .checked_sub(1)
+            .and_then(|i| self.0.get(i))
+            .filter(|(place, _)| offset <= place.end)
+            .map(|(_, style)| *style);
+        match style {
+            Some(ScalarStyle::DoubleQuoted) => yaml::parse(&format!("\"{written}\""))
+                .and_then(|root| root.node().as_str().map(str::to_owned))
+                .unwrap_or_else(|| written.to_owned()),
+            Some(ScalarStyle::SingleQuoted) => written.replace("''", "'"),
+            _ => written.to_owned(),
+        }
+    }
+}
+
+/// [`ShownStyles::shown`] for one fix of `source`.
 #[must_use]
 pub fn shown_suggestion(source: &str, offset: usize, written: &str) -> String {
-    let style = injection::extract_injections(source)
-        .into_iter()
-        .find(|q| q.host_span.start <= offset && offset <= q.host_span.end)
-        .map(|q| q.style);
-    match style {
-        Some(ScalarStyle::DoubleQuoted) => yaml::parse(&format!("\"{written}\""))
-            .and_then(|root| root.node().as_str().map(str::to_owned))
-            .unwrap_or_else(|| written.to_owned()),
-        Some(ScalarStyle::SingleQuoted) => written.replace("''", "'"),
-        _ => written.to_owned(),
-    }
+    ShownStyles::new(source).shown(offset, written)
 }
 
 impl InjectedQuery {
@@ -1162,10 +1264,16 @@ fn analyze_injections(
             // One line table for the query: each finding's position is found in it, not by
             // scanning the query from its start (a long `in` list has a finding per element).
             let inner = opentide_core::LineIndex::new(&inj.inner);
+            // The read-backs of the query's fixes share one budget (#3125).
+            let mut budget = ReadBack::of(inj.place.unwrap_or(ScalarPlace {
+                start: 0,
+                end: 0,
+                indent: 0,
+            }));
             diagnostics.extend(
                 found
                     .into_iter()
-                    .map(|d| remap_diagnostic(source, &lines, &inner, &inj, d)),
+                    .map(|d| remap_diagnostic(source, (&lines, &inner), &inj, d, &mut budget)),
             );
             diagnostics.extend(extra);
             diagnostics.extend(folded::folded_comments(source, &inj, &query_tokens));
@@ -1318,10 +1426,10 @@ fn is_secops_section(inj: &InjectedQuery) -> bool {
 
 fn remap_diagnostic(
     source: &str,
-    lines: &opentide_core::LineIndex<'_>,
-    inner: &opentide_core::LineIndex<'_>,
+    (lines, inner): (&opentide_core::LineIndex<'_>, &opentide_core::LineIndex<'_>),
     inj: &InjectedQuery,
     mut d: Diagnostic,
+    budget: &mut ReadBack,
 ) -> Diagnostic {
     let start = inner.offset(d.range.start);
     // An empty finding (an error at the end of a query) stays empty: one
@@ -1346,11 +1454,11 @@ fn remap_diagnostic(
         let expected = format!("{}{text}{}", inj.inner.get(..from)?, inj.inner.get(to..)?);
         yaml_fix(
             source,
-            inj.style,
+            (inj.style, inj.place),
             edit,
-            &text,
+            (&text, &expected),
             edit.start == inj.host_span.start,
-            (&inj.field_path, &expected),
+            budget,
         )
     });
     if d.field_path.is_none() {

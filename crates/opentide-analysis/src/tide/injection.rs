@@ -33,7 +33,9 @@
 use crate::tide::elastic::{elastic_query_language, elastic_search_language};
 use crate::tide::span_map::QueryMap;
 use crate::tide::yaml_scalar::{YamlKey, mapping_keys, scalar_at, scalar_text};
-use crate::tide::{InjectedQuery, ScalarStyle, language_for_field_path, platform_field_language};
+use crate::tide::{
+    InjectedQuery, ScalarPlace, ScalarStyle, language_for_field_path, platform_field_language,
+};
 use opentide_core::LanguageId;
 use opentide_schema::platforms::PlatformId;
 
@@ -165,6 +167,7 @@ fn injected(
         host_span: span,
         parts: Vec::new(),
         style,
+        place: ScalarPlace::of(source, key),
     })
 }
 
@@ -737,19 +740,23 @@ objective:
     /// edge or a block line's start. `@` marks where the fix goes.
     #[test]
     fn a_fix_is_kept_only_when_it_reads_back() {
-        use super::super::{ScalarStyle as S, host_suggestion, yaml_fix};
-        let path = ["q".to_owned()];
+        use super::super::{ReadBack, ScalarPlace, ScalarStyle as S, host_suggestion, yaml_fix};
         let case = |style: S, template: &str, text: &str, value: &str| {
             let at = template.find('@').unwrap();
             let source = template.replacen('@', "", 1);
             let at_start = source.get(..at).is_some_and(|b| b.ends_with("q: "));
+            let key = crate::tide::yaml_scalar::mapping_keys(&source)
+                .into_iter()
+                .find(|k| k.path_is(&["q"]))
+                .unwrap();
+            let place = ScalarPlace::of(&source, &key).unwrap();
             yaml_fix(
                 &source,
-                style,
+                (style, Some(place)),
                 opentide_core::ByteSpan::new(at, at),
-                text,
+                (text, value),
                 at_start,
-                (&path, value),
+                &mut ReadBack::of(place),
             )
         };
         for (style, template, text, value) in [
@@ -860,6 +867,53 @@ objective:
         }
     }
 
+    /// #3125 (review of #3178): a query with many fixable findings reads its
+    /// fixes back in time linear in its length: only the edited scalar is
+    /// re-read, within its budget (`ReadBack`). A read-back of the whole
+    /// file per fix parsed 1,000 times the file here.
+    #[test]
+    fn the_read_back_is_linear_in_the_query() {
+        use super::super::{READ_BACK_BYTES, ReadBack};
+        let stages: String = (0..1_000).map(|_| "      | wher x == 1\n").collect();
+        let source = format!(
+            "{HEAD}configurations:\n  sentinel:\n    query: |\n      DeviceEvents\n{stages}"
+        );
+        READ_BACK_BYTES.with(|bytes| bytes.set(0));
+        let found = diagnostics(&source);
+        let read = READ_BACK_BYTES.with(std::cell::Cell::get);
+        let fixed = found
+            .iter()
+            .filter(|d| d.code == codes::KQL_UNKNOWN_OPERATOR && d.suggestion.is_some())
+            .count();
+        assert!(fixed > 0, "{found:?}");
+        assert!(
+            read <= ReadBack::FACTOR * source.len() + ReadBack::SLACK,
+            "{read} bytes re-read for a {}-byte file",
+            source.len()
+        );
+        // The first fix is kept, and reads back.
+        let d = found
+            .iter()
+            .find(|d| d.code == codes::KQL_UNKNOWN_OPERATOR)
+            .unwrap();
+        assert_eq!(d.suggestion.as_deref(), Some("where"));
+    }
+
+    /// #3125: a fix in a query inside a list item reads back too (the
+    /// re-read scalar keeps its key's column).
+    #[test]
+    fn a_fix_in_a_list_item_reads_back() {
+        let source = format!(
+            "{HEAD}response:\n  procedure:\n    searches:\n      - purpose: x\n        system: sentinel\n        query: |\n          DeviceEvents\n          | wher x == 1\n"
+        );
+        let found = diagnostics(&source);
+        let d = found
+            .iter()
+            .find(|d| d.code == codes::KQL_UNKNOWN_OPERATOR)
+            .unwrap_or_else(|| panic!("{found:?}"));
+        assert_eq!(d.suggestion.as_deref(), Some("where"));
+    }
+
     /// #3125 (review of #3178): a code action's title and the CLI's `try:`
     /// show the engine's text, not the text written for a quoted scalar.
     #[test]
@@ -877,6 +931,10 @@ objective:
         assert_eq!(shown(&plain, at, r"\u006Eot"), r"\u006Eot");
         // Outside every query, the text as it is.
         assert_eq!(shown(&source, 0, r"\\x"), r"\\x");
+        // A double-quoted value that is not a query reads back too.
+        let other = format!("{HEAD}title: \"v\"\n");
+        let at = other.find("\"v").unwrap() + 1;
+        assert_eq!(shown(&other, at, r"\\x"), r"\x");
     }
 
     #[test]

@@ -2438,6 +2438,12 @@ fn handle_code_action(
             .collect()
     };
     if wanted(only, &lsp::CodeActionKind::QUICKFIX) {
+        // The styles of the document's scalars, read once for every title
+        // (#3125).
+        let styles = session
+            .docs
+            .get(uri.as_str())
+            .map(|doc| opentide_analysis::tide::ShownStyles::new(&doc.text));
         for finding in &findings {
             let Some(suggestion) = &finding.suggestion else {
                 continue;
@@ -2455,16 +2461,16 @@ fn handle_code_action(
                 suggestion_edit(&finding.code, Range::new(start, end), suggestion, text);
             // The title shows the engine's text; the edit writes it for the
             // YAML scalar that holds the query, with its escapes (#3125).
-            let shown = text.map_or_else(
-                || suggestion.clone(),
-                |text| {
+            let shown = match (text, &styles) {
+                (Some(text), Some(styles)) => {
                     let at = opentide_core::position_to_offset(
                         text,
                         opentide_core::Position::new(range.start.line, range.start.character),
                     );
-                    opentide_analysis::tide::shown_suggestion(text, at, suggestion)
-                },
-            );
+                    styles.shown(at, suggestion)
+                }
+                _ => suggestion.clone(),
+            };
             let title = if finding.code == codes::MICROSOFT_DEFENDER_UNPROJECTED_OUTPUT {
                 format!("Append {shown}")
             } else {

@@ -45,7 +45,7 @@ use opentide_schema::objects::platform::microsoft_defender::{
 };
 
 use crate::tide::yaml_scalar::{mapping_keys, scalar_at};
-use crate::tide::{InjectedQuery, ScalarStyle};
+use crate::tide::{InjectedQuery, ScalarPlace, ScalarStyle};
 
 /// The block's key.
 pub(crate) const PLATFORM: &str = "microsoft_defender";
@@ -85,6 +85,8 @@ struct Named {
     style: ScalarStyle,
     /// Whether the name starts the scalar.
     at_start: bool,
+    /// Where its scalar is, which a fix re-reads.
+    place: Option<ScalarPlace>,
 }
 
 impl Named {
@@ -98,13 +100,14 @@ impl Named {
             self.value.get(..start)?,
             self.value.get(end..)?
         );
+        let place = self.place?;
         crate::tide::yaml_fix(
             source,
-            self.style,
+            (self.style, Some(place)),
             self.span,
-            meant,
+            (meant, &expected),
             self.at_start,
-            (&self.field_path, &expected),
+            &mut crate::tide::ReadBack::of(place),
         )
     }
 }
@@ -233,12 +236,13 @@ fn appended(source: &str, query: &InjectedQuery, last: ByteSpan, project: &str) 
         query.inner.get(..end)?,
         query.inner.get(end..)?
     );
+    let place = query.place?;
     crate::tide::reads_back(
         source,
-        ByteSpan::new(at, at),
+        (place, ByteSpan::new(at, at)),
         &format!(" {written}"),
-        &query.field_path,
         &expected,
+        &mut crate::tide::ReadBack::of(place),
     )
     .then_some(written)
 }
@@ -443,6 +447,11 @@ fn named_columns(source: &str, block: Node<'_>) -> Vec<Named> {
         for name in out.get_mut(before..).unwrap_or_default() {
             name.style = style;
             name.at_start = name.span.start == at;
+            name.place = Some(ScalarPlace {
+                start: at,
+                end: scalar.end(),
+                indent: key.column,
+            });
         }
     }
     out
@@ -539,6 +548,7 @@ fn named(
         // `named_columns` sets where the scalar is.
         style: ScalarStyle::Plain,
         at_start: false,
+        place: None,
     })
 }
 
@@ -1076,6 +1086,18 @@ mod tests {
                 "DeviceEvents | where ActionType == 'x'",
                 "'Analyst: Tag'",
                 None,
+            ),
+            // Review of #3178, nit 2: the query's last byte is a `''`; the
+            // finding ended between its two quotes, so the clause was
+            // inserted mid-escape and the fix dropped.
+            (
+                "single-quoted, ending in an escaped quote",
+                "'DeviceEvents | where ActionType == ''x'''",
+                "Analyst Tag",
+                Some(
+                    "DeviceEvents | where ActionType == 'x' | project Timestamp, DeviceId, ReportId, ['Analyst Tag']"
+                        .to_owned(),
+                ),
             ),
         ] {
             let yaml = format!(

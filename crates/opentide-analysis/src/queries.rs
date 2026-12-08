@@ -313,6 +313,7 @@ impl Profiles {
     pub fn check_object(&self, text: &str) -> Vec<CheckedQuery> {
         let text = universal_newlines(text);
         let lines = LineStarts::new(&text);
+        let styles = crate::tide::ShownStyles::new(&text);
         let reports = self
             .datasets
             .scope(|| crate::analyze_queries(&self.host, &text));
@@ -330,7 +331,7 @@ impl Profiles {
                     findings: report
                         .diagnostics
                         .into_iter()
-                        .map(|diagnostic| finding(&text, &lines, diagnostic))
+                        .map(|diagnostic| finding_in(&text, &lines, &styles, diagnostic))
                         .collect(),
                 }
             })
@@ -403,6 +404,7 @@ impl Profiles {
     pub fn check_file(&self, path: &Path, text: &str) -> Vec<Finding> {
         let text = universal_newlines(text);
         let lines = LineStarts::new(&text);
+        let styles = crate::tide::ShownStyles::new(&text);
         let (response, blocks) = self.datasets.scope(|| {
             (
                 crate::analyze(
@@ -420,7 +422,7 @@ impl Profiles {
             .diagnostics
             .into_iter()
             .chain(blocks)
-            .map(|diagnostic| finding(&text, &lines, diagnostic))
+            .map(|diagnostic| finding_in(&text, &lines, &styles, diagnostic))
             .collect()
     }
 
@@ -434,6 +436,7 @@ impl Profiles {
         document: &opentide_core::node::Document,
     ) -> Vec<Finding> {
         let lines = LineStarts::new(text);
+        let styles = crate::tide::ShownStyles::new(text);
         // The workspace's datasets, on the thread of lint's job (#1142).
         let (response, blocks) = self.datasets.scope(|| {
             (
@@ -445,7 +448,7 @@ impl Profiles {
             .diagnostics
             .into_iter()
             .chain(blocks)
-            .map(|diagnostic| finding(text, &lines, diagnostic))
+            .map(|diagnostic| finding_in(text, &lines, &styles, diagnostic))
             .collect()
     }
 }
@@ -492,6 +495,7 @@ pub fn check_query_at(
 ) -> Vec<Finding> {
     let text = universal_newlines(text);
     let lines = LineStarts::new(&text);
+    let styles = crate::tide::ShownStyles::new(&text);
     crate::analyze_query_at(
         &crate::QueryRequest::new(language, text.clone().into_owned())
             .with_platform(platform)
@@ -499,7 +503,7 @@ pub fn check_query_at(
         position,
     )
     .into_iter()
-    .map(|diagnostic| finding(&text, &lines, diagnostic))
+    .map(|diagnostic| finding_in(&text, &lines, &styles, diagnostic))
     .collect()
 }
 
@@ -891,11 +895,27 @@ pub use opentide_core::text::universal_newlines;
 /// An engine finding in the CLI's coordinates: lines and columns from 1,
 /// columns in code points (`opentide tui` places the language server's so).
 pub fn finding(text: &str, lines: &LineStarts, diagnostic: crate::Diagnostic) -> Finding {
+    finding_in(
+        text,
+        lines,
+        &crate::tide::ShownStyles::new(text),
+        diagnostic,
+    )
+}
+
+/// [`finding`], with the styles of `text`'s scalars read once for all its
+/// findings (`ShownStyles`), which their shown suggestions read.
+pub fn finding_in(
+    text: &str,
+    lines: &LineStarts,
+    styles: &crate::tide::ShownStyles,
+    diagnostic: crate::Diagnostic,
+) -> Finding {
     let (line, column, end_line, end_column) = lines.convert(text, diagnostic.range);
     let (end_line, end_column) = span_end(line, column, end_line, end_column, text);
     let shown_suggestion = diagnostic.suggestion.as_deref().map(|written| {
         let at = opentide_core::position_to_offset(text, diagnostic.range.start);
-        crate::tide::shown_suggestion(text, at, written)
+        styles.shown(at, written)
     });
     Finding {
         message: diagnostic.message,
