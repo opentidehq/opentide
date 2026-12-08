@@ -24,6 +24,13 @@
 //!   change of its own (#2514).
 //! - A [`DeployError`] of `Rule` scope that carries a cancelled connector
 //!   error is a rule failure, as the scope wins (`settle` checks it first).
+#![cfg_attr(
+    verus_keep_ghost,
+    expect(
+        missing_docs,
+        reason = "Verus adds an undocumented accessor for `Decision::RecordInt`'s field"
+    )
+)]
 
 use opentide_schema::platforms::PlatformId;
 
@@ -182,9 +189,6 @@ pub fn parse_decimal(text: &[u8]) -> (r: Option<i64>)
 
 /// What a settled deploy does to the id deployment state holds, before the
 /// id's text is attached ([`StateChange`]).
-// Verus generates an undocumented accessor for `RecordInt`'s field; a
-// normal build has none, so this cannot be an `expect`.
-#[allow(missing_docs, reason = "Verus's accessor of `RecordInt`, in verification builds only")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
     /// No write.
@@ -288,7 +292,9 @@ pub enum Said {
 ///   (on a create, where nothing is stored, `NoId`), its `Record` is never a
 ///   forget;
 /// - and nothing it should write is dropped: a delete always forgets, a
-///   partial that says the rule is missing always forgets, and a new id
+///   partial that says the rule is missing always forgets, a create answered
+///   without an id is always `NoId`, a non-create answered without an id
+///   where the platform reads that as gone always forgets, and a new id
 ///   answered or recorded on anything but a delete is always recorded (or
 ///   refused as `NotANumber`).
 pub fn decide(
@@ -327,6 +333,10 @@ pub fn decide(
         r == Decision::Keep ==> !partial,
         keeps.id != IdKind::Nothing && !partial && did == Did::Delete ==> r == Decision::Forget,
         keeps.id != IdKind::Nothing && partial && rule_missing ==> r == Decision::Forget,
+        keeps.id != IdKind::Nothing && !partial && did == Did::Create && said == Said::Answer
+            && !answered(remote) ==> r == Decision::NoId,
+        keeps.id != IdKind::Nothing && !partial && did != Did::Create && said == Said::Answer
+            && !answered(remote) && keeps.gone_without_id ==> r == Decision::Forget,
         keeps.id != IdKind::Nothing && did != Did::Delete && !(partial && rule_missing) && (partial
             || said == Said::Answer || said == Said::Record) && answered(remote) && !same_id(
             remote,
@@ -883,6 +893,28 @@ mod tests {
             &text,
         );
         assert!(matches!(tenant, RuleOutcome::TenantFailed(_)));
+    }
+
+    /// #2939: a partial carries no `IdChange`, whatever its connector built
+    /// it with: `with_partial` drops it once for every connector (Sysdig's
+    /// and Google SecOps' partials kept a `Keep` or `Forget` in it).
+    #[test]
+    fn a_partial_carries_no_id_change() {
+        for change in [
+            IdChange::Keep,
+            IdChange::Forget,
+            IdChange::Record("17".to_owned()),
+        ] {
+            let done = DeployOutcome::with_id_change(change, "42", Operation::Update);
+            let error = DeployError::rule(DeployFailure::new("c", "m")).with_partial(done);
+            assert!(
+                error
+                    .partial
+                    .as_deref()
+                    .is_none_or(|partial| partial.id_change.is_none()),
+                "{error:?}"
+            );
+        }
     }
 
     #[test]

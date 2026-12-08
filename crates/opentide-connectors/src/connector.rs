@@ -539,9 +539,12 @@ impl DeployError {
 
     /// The same failure, after the deploy did *partial*
     /// ([`DeployError::partial`]): nothing is kept when it carries no id,
-    /// warning or event.
+    /// warning or event. A partial carries no `IdChange`: its state is read
+    /// from its `remote_id` alone, so the intent the connector built its
+    /// outcome with is dropped here, once for every connector (#2939).
     #[must_use]
-    pub fn with_partial(mut self, partial: DeployOutcome) -> Self {
+    pub fn with_partial(mut self, mut partial: DeployOutcome) -> Self {
+        partial.id_change = None;
         let empty =
             partial.remote_id.is_none() && partial.warnings.is_empty() && partial.events.is_empty();
         self.partial = (!empty).then(|| Box::new(partial));
