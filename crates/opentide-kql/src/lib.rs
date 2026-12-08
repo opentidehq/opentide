@@ -1805,6 +1805,11 @@ impl<K: PartialEq + Clone> Recent<K, Arc<Catalog>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_memo_shows_no_cache_in_debug_output() {
+        assert_eq!(format!("{:?}", Memo::default()), "Memo { .. }");
+    }
+
     use super::*;
 
     /// What a stage may follow (#2981, #2983).
