@@ -210,8 +210,12 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
     let Some(before) = source.get(..offset.min(source.len())) else {
         return Vec::new();
     };
+    // Inside a comment, nothing (#3203).
+    let Some(tokens) = code_tokens(before) else {
+        return Vec::new();
+    };
     let catalog = Catalog::cached();
-    let segment_start = last_pipe(before).map(|i| i + 1);
+    let segment_start = pipe_of(&tokens).map(|i| i + 1);
     // Past a `|` byte.
     let segment = cut(before, segment_start.unwrap_or(0), before.len());
     let trimmed = segment.trim_start();
@@ -321,29 +325,60 @@ fn columns_in(source: &str) -> Vec<String> {
 /// lexer's, so strings end where the parser's do (the shared quote kernel,
 /// #2918, #3187), white space and comments left out. A `"` the lexer leaves
 /// unclosed on the cursor's line holds the cursor, and the tokens stop there;
-/// one on an earlier line ends at its line break, as the lexer reads it.
-fn code_tokens(before: &str) -> Vec<(K, usize)> {
+/// one on an earlier line ends at its line break, as the lexer reads it. A
+/// backtick the lexer leaves unclosed (an error token: no backtick closes a
+/// name after it, on any line) holds the cursor too (#3203). `None` when the
+/// cursor is inside a comment (#3203): a line comment that runs to it, or a
+/// block comment the lexer would read if it were closed (unclosed, the lexer
+/// reads `/*` as operators), so it lexes the text with `*/` added; a `/*`
+/// past where the tokens stopped is the string's or the name's text.
+fn code_tokens(before: &str) -> Option<Vec<(K, usize)>> {
     let line = before.rfind(['\n', '\r']).map_or(0, |i| i + 1);
     let mut out = Vec::new();
-    for lexeme in crate::lexer::lex(before) {
+    let mut cut = before.len();
+    let lexemes = crate::lexer::lex(before);
+    for lexeme in &lexemes {
         let kind = <crate::syntax::Lang as rowan::Language>::kind_from_raw(lexeme.kind);
         let start = usize::from(lexeme.range.start());
-        if kind == K::ERROR_TOKEN && before.as_bytes()[start] == b'"' && start >= line {
+        let byte = before.as_bytes()[start];
+        if kind == K::ERROR_TOKEN && ((byte == b'"' && start >= line) || byte == b'`') {
+            cut = start;
             break;
         }
         if !matches!(kind, K::WHITESPACE | K::COMMENT) {
             out.push((kind, start));
         }
     }
-    out
+    let comment_at_end = |lexemes: &[opentide_parse::Lexeme], len: usize, opener: &str| {
+        lexemes.last().is_some_and(|last| {
+            let start = usize::from(last.range.start());
+            <crate::syntax::Lang as rowan::Language>::kind_from_raw(last.kind) == K::COMMENT
+                && usize::from(last.range.end()) == len
+                && start < cut
+                && before.get(start..).is_some_and(|t| t.starts_with(opener))
+        })
+    };
+    let closed = format!("{before}*/");
+    if comment_at_end(&lexemes, before.len(), "//")
+        || comment_at_end(&crate::lexer::lex(&closed), closed.len(), "/*")
+    {
+        return None;
+    }
+    Some(out)
 }
 
-/// The last `|` token before the cursor.
-fn last_pipe(before: &str) -> Option<usize> {
-    code_tokens(before)
-        .into_iter()
+/// The last `|` of the tokens.
+fn pipe_of(tokens: &[(K, usize)]) -> Option<usize> {
+    tokens
+        .iter()
         .rev()
-        .find_map(|(kind, start)| (kind == K::PIPE).then_some(start))
+        .find_map(|&(kind, start)| (kind == K::PIPE).then_some(start))
+}
+
+/// The last `|` token before the cursor (none inside a comment).
+#[cfg(test)]
+fn last_pipe(before: &str) -> Option<usize> {
+    pipe_of(&code_tokens(before)?)
 }
 
 // ---- Signature help -------------------------------------------------------
@@ -380,7 +415,7 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
 /// Innermost unclosed `name(` before the cursor and the comma count inside it.
 fn innermost_call(before: &str) -> Option<(String, u32)> {
     let mut stack: Vec<(usize, u32)> = Vec::new();
-    for (kind, start) in code_tokens(before) {
+    for (kind, start) in code_tokens(before)? {
         match kind {
             K::L_PAREN => stack.push((start, 0)),
             K::R_PAREN => {
@@ -446,5 +481,52 @@ mod tests {
         );
         let src = format!("FROM a{}", " | WHERE x == \"\"\"a\"\"\"".repeat(n as usize));
         assert_eq!(last_pipe(&src), src.rfind('|'));
+    }
+
+    /// Inside a comment the cursor gets no help (#3203), as YARA-L's
+    /// assistance does (#3134): a block comment the lexer would read if it
+    /// were closed (unclosed, it lexes `/*` as operators), on the cursor's
+    /// line or an earlier one, and a line comment that runs to the cursor. A
+    /// closed comment is still trivia.
+    #[test]
+    fn no_help_inside_a_comment() {
+        let none = |src: &str| {
+            assert!(
+                completions(src, src.len()).is_empty(),
+                "completions: {src:?}"
+            );
+            assert!(
+                signature_help(src, src.len()).is_none(),
+                "signature: {src:?}"
+            );
+        };
+        none("ROW x = STARTS_WITH(a, /* b, c");
+        none("ROW x = STARTS_WITH(a, /* b\n, c");
+        none("FROM a | /* x\n| EVAL ");
+        none("ROW x = STARTS_WITH(a, // b, c");
+        none("FROM a | WHERE x // y");
+        // Closed, or ended by its line break: help as before, the comment's commas not counted.
+        let call = |src: &str| signature_help(src, src.len()).map(|h| h.active_parameter);
+        assert_eq!(call("ROW x = STARTS_WITH(a, /* b, c */ "), Some(1));
+        assert_eq!(call("ROW x = STARTS_WITH(a, // b, c\n"), Some(1));
+        assert!(!completions("FROM a | WHERE x /* y */ ", 25).is_empty());
+        // A `/*` inside a string the cursor is in is the string's text, not a comment.
+        assert_eq!(call("ROW x = STARTS_WITH(a, \"/* b"), Some(1));
+    }
+
+    /// An unclosed backtick-quoted name holds the rest of the text (#3203): the
+    /// lexer finds no closing backtick after it, on any line, so a `|`, `(` or
+    /// `,` after it is the name's.
+    #[test]
+    fn an_unclosed_backtick_name_holds_the_cursor() {
+        assert_eq!(last_pipe("FROM a | EVAL `x | "), Some(7));
+        assert_eq!(last_pipe("FROM a | EVAL `x\n| "), Some(7));
+        // `` `x` `` closes, and the backtick after it opens a name that does not.
+        assert_eq!(last_pipe("FROM a | EVAL `x`` | "), Some(7));
+        let src = "FROM a | EVAL `x` | ";
+        assert_eq!(last_pipe(src), src.rfind('|'));
+        let f = |n: u32| Some(("STARTS_WITH".to_owned(), n));
+        assert_eq!(innermost_call("ROW x = STARTS_WITH(a, `b, c"), f(1));
+        assert_eq!(innermost_call("ROW x = STARTS_WITH(a, `b`, c"), f(2));
     }
 }
