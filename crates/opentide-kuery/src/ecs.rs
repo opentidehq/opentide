@@ -81,9 +81,10 @@ fn unescape_quoted(inner: &str) -> String {
 
 /// Kibana's escapes: `\t`, `\r`, `\n`, `\uXXXX`, and a backslash before any
 /// other character keeps that character (`\*`, `\:`, `\and`). A surrogate
-/// pair of `\uXXXX` is one character, as in quotes; a `\u` that decodes to
-/// no character (a lone surrogate among them) reads as the four characters
-/// after it.
+/// pair of `\uXXXX` is one character, as in quotes, and a lone surrogate,
+/// which a Rust string cannot hold, is kept as written (`\uD83D`), as in
+/// quotes. Any other `\u` that decodes to no character (`\u+041`, `\u41`)
+/// reads as the four characters after it.
 fn unescape(raw: &str) -> (String, bool) {
     let mut out = String::with_capacity(raw.len());
     let mut wildcard = false;
@@ -114,6 +115,12 @@ fn unescape(raw: &str) -> (String, bool) {
                     });
                     match decoded {
                         Some(ch) => out.push(ch),
+                        // Four hex digits and no character: a lone
+                        // surrogate, kept as written, as in quotes.
+                        None if hex_quad(&hex).is_some() => {
+                            out.push_str("\\u");
+                            out.push_str(&hex);
+                        }
                         None => out.push_str(&hex),
                     }
                 }
@@ -198,19 +205,25 @@ fn hex_quad(hex: &str) -> (r: Option<u32>)
 
 } // verus!
 
-/// The field a `field` node names, unless it is a pattern (`file.hash.*`).
 /// A field's name as Kibana reads it: its literal, escapes decoded
-/// ([`literal`]) and trimmed, a wildcard (`event.*`) kept. The one reading
-/// of a field name for the checks and completion (review of #3194: a quoted
-/// name was taken with its quotes stripped and its escapes left in).
+/// ([`literal`]), a wildcard (`event.*`) kept. An unquoted name is trimmed
+/// after decoding (`UnquotedLiteral` ends in `trim()`, so `host.name\t` is
+/// `host.name`); a quoted one keeps its spaces (`QuotedString` has no
+/// `trim()`: `" process.name"` names no ECS field). The one reading of a
+/// field name for the checks and completion (review of #3194: a quoted name
+/// was taken with its quotes stripped and its escapes left in).
 pub(crate) fn field_text(node: &SyntaxNode, source: &str) -> Option<(String, bool)> {
     let inner = node
         .children_with_tokens()
         .find(|e| e.kind() != K::Whitespace)?;
     let (name, wildcard) = literal(&inner, source);
+    if inner.kind() == K::QuotedString {
+        return Some((name, wildcard));
+    }
     Some((name.trim().to_string(), wildcard))
 }
 
+/// The field a `field` node names, unless it is a pattern (`file.hash.*`).
 fn field_name(node: &SyntaxNode, source: &str) -> Option<String> {
     let (name, wildcard) = field_text(node, source)?;
     (!wildcard && !name.is_empty() && !name.contains('*')).then_some(name)
@@ -402,13 +415,14 @@ mod tests {
         ] {
             assert_eq!(unescape_quoted(body), value, "{body:?}");
         }
-        // Unquoted, the same pair; a lone surrogate reads as its digits, as
-        // any `\u` that decodes to no character does.
+        // Unquoted, the same pair; a lone surrogate is kept as written, as in
+        // quotes. Any other `\u` that decodes to no character reads as the
+        // four characters after it.
         assert_eq!(unescape(r"\uD83D\uDE00").0, "😀");
         assert_eq!(unescape(r"a\ud83d\ude00b").0, "a😀b");
-        assert_eq!(unescape(r"\uD83D").0, "D83D");
-        assert_eq!(unescape(r"\uD83D\u0041").0, "D83DA");
-        assert_eq!(unescape(r"\uDE00\uD83D").0, "DE00D83D");
+        assert_eq!(unescape(r"\uD83D").0, r"\uD83D");
+        assert_eq!(unescape(r"\uD83D\u0041").0, r"\uD83DA");
+        assert_eq!(unescape(r"\uDE00\uD83D").0, r"\uDE00\uD83D");
         assert_eq!(unescape(r"a\:b").0, "a:b");
         assert_eq!(unescape(r"\u0041\u00e9").0, "Aé");
         assert_eq!(unescape(r"\u+041").0, "+041");
