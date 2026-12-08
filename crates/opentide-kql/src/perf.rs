@@ -311,7 +311,7 @@ fn warn_scope(tokens: &[Tok], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
                 after_pipe = false;
             }
             Kind::Word(word) if word == "search" && at_source => {
-                match classify_search(&tokens, i) {
+                match classify_search(tokens, i) {
                     SearchShape::Unscoped => push(
                         out,
                         lines,
@@ -342,7 +342,7 @@ fn warn_scope(tokens: &[Tok], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
                 after_pipe = false;
             }
             Kind::Word(word) if word == "union" && (at_source || after_pipe) => {
-                if let Some((start, end)) = union_star(&tokens, i) {
+                if let Some((start, end)) = union_star(tokens, i) {
                     push(
                         out,
                         lines,
