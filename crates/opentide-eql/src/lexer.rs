@@ -1523,3 +1523,27 @@ pub fn lex(source: &str) -> (r: Vec<Lexeme>)
 }
 
 } // verus!
+
+/// The lexer's string scans and their memo, for a reader that walks the source
+/// as the lexer does (`lexical::prepare`): the same proved scans, so its
+/// strings end where the lexer's tokens do, and the same memo, so a source of
+/// unclosed strings is read once. Like logos, the reader calls it at
+/// increasing starts, each at or past the last string's end.
+pub(crate) struct StringScans(Memo);
+
+impl StringScans {
+    pub(crate) fn new() -> Self {
+        Self(Memo::new())
+    }
+
+    /// The end of the string token the lexer cuts at `start`, which holds a
+    /// `"`, a `'` or a `?`; `None` when it cuts none there (an unclosed `"` or
+    /// `'` is an error token of one byte, a `?` with no raw string a token).
+    pub(crate) fn end(&mut self, s: &str, start: usize) -> Option<usize> {
+        match s.as_bytes()[start] {
+            b'"' => scans::double_scan(s, start, &mut self.0),
+            b'\'' => scans::single_scan(s, start, &mut self.0),
+            _ => scans::question_end(s, start, &mut self.0),
+        }
+    }
+}
