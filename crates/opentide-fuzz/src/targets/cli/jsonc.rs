@@ -1048,6 +1048,7 @@ mod tests {
     #[test]
     fn a_lone_carriage_return_ends_a_line_comment_for_both_readers() {
         let _ = reference(" [\"text\" // \rc8\r\n] ");
+        let _ = reference("\u{feff}\"text\" // c9\r,\n");
         assert_eq!(
             reference("[\"text\" // c\r]"),
             Ok(serde_json::json!(["text"]))
