@@ -639,12 +639,17 @@ objective:
                 "{HEAD}configurations:\n  elastic:\n    type: query\n    language: kuery\n    query: {query}\n"
             )
         };
-        let fixed = r"message: can\u006Eot run";
         for (style, query) in [
+            ("plain", "message:cannot run".to_owned()),
             ("double", "\"message: cannot run\"".to_owned()),
             ("single", "'message: cannot run'".to_owned()),
             ("block", "|\n      message: cannot run".to_owned()),
         ] {
+            let fixed = if style == "plain" {
+                r"message:can\u006Eot run"
+            } else {
+                r"message: can\u006Eot run"
+            };
             let source = rule(&query);
             let found = diagnostics(&source);
             let d = found
@@ -655,6 +660,16 @@ objective:
             let end = opentide_core::position_to_offset(&source, d.range.end);
             let mut edited = source.clone();
             edited.replace_range(start..end, d.suggestion.as_deref().unwrap());
+            // As deploy loads the file, and as the editor reads the query.
+            let loaded = crate::tide::yaml::parse(&edited).and_then(|root| {
+                let query = root
+                    .node()
+                    .get("configurations")?
+                    .get("elastic")?
+                    .get("query")?;
+                query.as_str().map(|q| q.trim_end().to_owned())
+            });
+            assert_eq!(loaded.as_deref(), Some(fixed), "{style}: {edited}");
             let read = queries(&edited);
             assert_eq!(read.len(), 1, "{style}: {edited}");
             assert_eq!(read[0].3, fixed, "{style}: {edited}");
@@ -712,6 +727,156 @@ objective:
         assert_eq!(S::of('|'), S::Block);
         assert_eq!(S::of('>'), S::Block);
         assert_eq!(S::of('m'), S::Plain);
+    }
+
+    /// #3125 (review of #3178): a fix [`host_suggestion`] lets through but
+    /// that the scalar it lands in does not hold is dropped, because the
+    /// edited file does not read back with deploy's loader: `#` after a
+    /// blank in a plain scalar (a comment), a character YAML refuses raw
+    /// outside double quotes (BEL, U+FEFF), a blank at a plain scalar's
+    /// edge or a block line's start. `@` marks where the fix goes.
+    #[test]
+    fn a_fix_is_kept_only_when_it_reads_back() {
+        use super::super::{ScalarStyle as S, host_suggestion, yaml_fix};
+        let path = ["q".to_owned()];
+        let case = |style: S, template: &str, text: &str, value: &str| {
+            let at = template.find('@').unwrap();
+            let source = template.replacen('@', "", 1);
+            let at_start = source.get(..at).is_some_and(|b| b.ends_with("q: "));
+            yaml_fix(
+                &source,
+                style,
+                opentide_core::ByteSpan::new(at, at),
+                text,
+                at_start,
+                (&path, value),
+            )
+        };
+        for (style, template, text, value) in [
+            (S::Plain, "q: pre @post\n", "#x ", "pre #x post"),
+            (S::Plain, "q: pre\n  @x post\n", "#y ", "pre #y x post"),
+            (S::Plain, "q: pre @post\n", "a\u{7}b ", "pre a\u{7}b post"),
+            (
+                S::SingleQuoted,
+                "q: 'pre @post'\n",
+                "a\u{7}b ",
+                "pre a\u{7}b post",
+            ),
+            (
+                S::Block,
+                "q: |-\n  pre @post\n",
+                "a\u{7}b ",
+                "pre a\u{7}b post",
+            ),
+            (
+                S::Plain,
+                "q: pre @post\n",
+                "a\u{feff}b ",
+                "pre a\u{feff}b post",
+            ),
+            (
+                S::Block,
+                "q: |-\n  pre @post\n",
+                "a\u{feff}b ",
+                "pre a\u{feff}b post",
+            ),
+            (S::Plain, "q: @post\n", " lead ", " lead post"),
+            (S::Plain, "q: pre @\n", " trail ", "pre  trail "),
+            (S::Block, "q: |-\n  @post\n", " lead ", " lead post"),
+        ] {
+            assert_eq!(
+                case(style, template, text, value),
+                None,
+                "{template:?} {text:?}"
+            );
+        }
+        // The same places with text they hold.
+        for (style, template, text, value) in [
+            (S::Plain, "q: pre @post\n", "x#y ", "pre x#y post"),
+            (S::Plain, "q: pre @post\n", "é😀 ", "pre é😀 post"),
+            (
+                S::SingleQuoted,
+                "q: 'pre @post'\n",
+                "it's ",
+                "pre it's post",
+            ),
+            (
+                S::DoubleQuoted,
+                "q: \"pre @post\"\n",
+                "a\u{7}\"b ",
+                "pre a\u{7}\"b post",
+            ),
+            (S::DoubleQuoted, "q: \"pre @post\"\n", "#x ", "pre #x post"),
+            (S::Block, "q: |-\n  pre @post\n", "#x ", "pre #x post"),
+        ] {
+            assert!(
+                case(style, template, text, value).is_some(),
+                "{template:?} {text:?}"
+            );
+        }
+        // Text from several scalars cannot be read back as one: only text
+        // every style holds as it is.
+        for text in ["#x", "a #x", " lead", "trail ", "a\u{7}b", "a\u{feff}b"] {
+            assert_eq!(host_suggestion(S::Assembled, text, false), None, "{text:?}");
+        }
+    }
+
+    /// #3125: Falco's `append_to_rule` fix is on the value it replaces. It
+    /// was on the key, so applying it wrote the rule's name over
+    /// `append_to_rule`.
+    #[test]
+    fn the_append_to_rule_fix_replaces_the_rule_name() {
+        for value in [
+            "Terminal shell in containr",
+            "'Terminal shell in containr'",
+            "\"Terminal shell in containr\"",
+        ] {
+            let source = format!(
+                "{HEAD}configurations:\n  sysdig:\n    append_to_rule: {value}\n    condition: proc.name = bash\n"
+            );
+            let root = crate::tide::yaml::parse(&source).unwrap();
+            let block = root
+                .node()
+                .get("configurations")
+                .and_then(|c| c.get("sysdig"));
+            let found = super::super::falco::tuning_diagnostics(&source, block.unwrap());
+            let d = found
+                .iter()
+                .find(|d| d.code == codes::FALCO_UNKNOWN_RULE)
+                .unwrap_or_else(|| panic!("{value}: {found:?}"));
+            let start = opentide_core::position_to_offset(&source, d.range.start);
+            let end = opentide_core::position_to_offset(&source, d.range.end);
+            let mut edited = source.clone();
+            edited.replace_range(start..end, d.suggestion.as_deref().unwrap());
+            let read = crate::tide::yaml::parse(&edited).and_then(|root| {
+                let rule = root.node().get("configurations")?.get("sysdig")?;
+                rule.get("append_to_rule")?.as_str().map(str::to_owned)
+            });
+            assert_eq!(
+                read.as_deref(),
+                Some("Terminal shell in container"),
+                "{edited}"
+            );
+        }
+    }
+
+    /// #3125 (review of #3178): a code action's title and the CLI's `try:`
+    /// show the engine's text, not the text written for a quoted scalar.
+    #[test]
+    fn a_suggestion_shows_the_engines_text() {
+        use super::super::shown_suggestion as shown;
+        let source = format!(
+            "{HEAD}configurations:\n  elastic:\n    type: query\n    language: kuery\n    query: \"message: cannot run\"\n"
+        );
+        let at = source.find("cannot").unwrap();
+        assert_eq!(shown(&source, at, r"\\u006Eot"), r"\u006Eot");
+        let single = source.replace('"', "'");
+        assert_eq!(shown(&single, at, "it''s"), "it's");
+        let plain = source.replace("\"message: cannot run\"", "message:cannot run");
+        let at = plain.find("cannot").unwrap();
+        assert_eq!(shown(&plain, at, r"\u006Eot"), r"\u006Eot");
+        // Outside every query, the text as it is.
+        assert_eq!(shown(&source, 0, r"\\x"), r"\\x");
     }
 
     #[test]

@@ -2453,10 +2453,22 @@ fn handle_code_action(
             let end = Position::new(range.end.line, range.end.character);
             let (replaced, new_text) =
                 suggestion_edit(&finding.code, Range::new(start, end), suggestion, text);
+            // The title shows the engine's text; the edit writes it for the
+            // YAML scalar that holds the query, with its escapes (#3125).
+            let shown = text.map_or_else(
+                || suggestion.clone(),
+                |text| {
+                    let at = opentide_core::position_to_offset(
+                        text,
+                        opentide_core::Position::new(range.start.line, range.start.character),
+                    );
+                    opentide_analysis::tide::shown_suggestion(text, at, suggestion)
+                },
+            );
             let title = if finding.code == codes::MICROSOFT_DEFENDER_UNPROJECTED_OUTPUT {
-                format!("Append {suggestion}")
+                format!("Append {shown}")
             } else {
-                format!("Apply suggestion: {suggestion}")
+                format!("Apply suggestion: {shown}")
             };
             actions.push(lsp::CodeActionOrCommand::CodeAction(lsp::CodeAction {
                 title,

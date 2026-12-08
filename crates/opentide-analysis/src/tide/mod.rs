@@ -250,8 +250,114 @@ pub fn host_suggestion(style: ScalarStyle, text: &str, at_start: bool) -> Option
         ScalarStyle::Block => (!line_break).then(|| text.to_owned()),
         ScalarStyle::Plain => plain_ok().then(|| text.to_owned()),
         ScalarStyle::Assembled => {
-            (plain_ok() && !text.contains(['"', '\\', '\''])).then(|| text.to_owned())
+            // Not one scalar to read back: only text every style holds as
+            // it is, with no `#` (a comment after a blank), no blank at its
+            // edges, and no character YAML refuses raw.
+            let raw = text
+                .chars()
+                .all(|c| !c.is_control() && !matches!(c, '\u{feff}' | '\u{fffe}' | '\u{ffff}'));
+            (plain_ok() && !text.contains(['"', '\\', '\'', '#']) && raw && text.trim() == text)
+                .then(|| text.to_owned())
         }
+    }
+}
+
+/// Whether writing `written` over `span` of `source` leaves the scalar at
+/// `path` reading as `expected` (line breaks at either end aside, which the
+/// query reader trims), as deploy's loader reads the edited file
+/// ([`yaml::parse`]). A fix that ends a plain scalar early (`#` after a
+/// blank), writes a character YAML refuses raw (BEL, U+FEFF), drops a blank
+/// at a scalar's edge, or breaks the file does not read back (#3125).
+pub(crate) fn reads_back(
+    source: &str,
+    span: ByteSpan,
+    written: &str,
+    path: &[String],
+    expected: &str,
+) -> bool {
+    let (Some(before), Some(after)) = (source.get(..span.start), source.get(span.end..)) else {
+        return false;
+    };
+    let edited = format!("{before}{written}{after}");
+    let Some(root) = yaml::parse(&edited) else {
+        return false;
+    };
+    let mut node = root.node();
+    for step in path {
+        let next = match node.value() {
+            Value::Seq(items) => step.parse::<usize>().ok().and_then(|i| items.get(i)),
+            _ => node.get(step),
+        };
+        let Some(next) = next else {
+            return false;
+        };
+        node = next;
+    }
+    let breaks = ['\n', '\r'];
+    node.as_str()
+        .is_some_and(|read| read.trim_matches(breaks) == expected.trim_matches(breaks))
+}
+
+/// A quick fix that writes `text` over `span` of `source`, inside the
+/// scalar of style `style` at `path` whose value becomes `expected`: the
+/// text to write ([`host_suggestion`]), or `None` when the edited file does
+/// not read back as `expected` ([`reads_back`]). `at_start`: the fix starts
+/// the scalar. Text assembled from several scalars is not one value to
+/// read back: [`host_suggestion`]'s own refusals hold there.
+pub(crate) fn yaml_fix(
+    source: &str,
+    style: ScalarStyle,
+    span: ByteSpan,
+    text: &str,
+    at_start: bool,
+    (path, expected): (&[String], &str),
+) -> Option<String> {
+    let written = host_suggestion(style, text, at_start)?;
+    if style == ScalarStyle::Assembled {
+        return Some(written);
+    }
+    reads_back(source, span, &written, path, expected).then_some(written)
+}
+
+/// What the editor's quick fix replaces of a finding at `start..end` of a
+/// query's text (opentide-lsp's `suggestion_range`): for an unknown KQL
+/// operator or SPL command, whose finding is the whole stage, the word the
+/// stage starts with; otherwise the finding.
+fn edit_span(code: &str, inner: &str, start: usize, end: usize) -> (usize, usize) {
+    if code != opentide_core::codes::KQL_UNKNOWN_OPERATOR
+        && code != opentide_core::codes::SPL_UNKNOWN_COMMAND
+    {
+        return (start, end);
+    }
+    let word = inner
+        .get(start..)
+        .unwrap_or_default()
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
+        .next()
+        .unwrap_or_default();
+    if word.is_empty() {
+        (start, end)
+    } else {
+        (start, (start + word.len()).min(end))
+    }
+}
+
+/// The text a suggestion shows (a code action's title, the CLI's `try:`):
+/// the engine's text, not the text written for its YAML scalar. `written`
+/// is a fix at `offset` of `source`; in a double-quoted query it is read
+/// back through YAML's escapes, in a single-quoted one `''` is `'`.
+#[must_use]
+pub fn shown_suggestion(source: &str, offset: usize, written: &str) -> String {
+    let style = injection::extract_injections(source)
+        .into_iter()
+        .find(|q| q.host_span.start <= offset && offset <= q.host_span.end)
+        .map(|q| q.style);
+    match style {
+        Some(ScalarStyle::DoubleQuoted) => yaml::parse(&format!("\"{written}\""))
+            .and_then(|root| root.node().as_str().map(str::to_owned))
+            .unwrap_or_else(|| written.to_owned()),
+        Some(ScalarStyle::SingleQuoted) => written.replace("''", "'"),
+        _ => written.to_owned(),
     }
 }
 
@@ -1059,7 +1165,7 @@ fn analyze_injections(
             diagnostics.extend(
                 found
                     .into_iter()
-                    .map(|d| remap_diagnostic(&lines, &inner, &inj, d)),
+                    .map(|d| remap_diagnostic(source, &lines, &inner, &inj, d)),
             );
             diagnostics.extend(extra);
             diagnostics.extend(folded::folded_comments(source, &inj, &query_tokens));
@@ -1211,6 +1317,7 @@ fn is_secops_section(inj: &InjectedQuery) -> bool {
 }
 
 fn remap_diagnostic(
+    source: &str,
     lines: &opentide_core::LineIndex<'_>,
     inner: &opentide_core::LineIndex<'_>,
     inj: &InjectedQuery,
@@ -1230,10 +1337,22 @@ fn remap_diagnostic(
     }
     let span = remap_span(inj, ByteSpan::new(start, end));
     d.range = lines.range(span);
-    // The engine suggests query text; the file holds it in a YAML scalar.
-    d.suggestion = d
-        .suggestion
-        .and_then(|text| host_suggestion(inj.style, &text, span.start == inj.host_span.start));
+    // The engine suggests query text; the file holds it in a YAML scalar:
+    // the fix is written for the scalar and kept only when the edited file
+    // reads back as the engine's fixed query (#3125).
+    d.suggestion = d.suggestion.and_then(|text| {
+        let (from, to) = edit_span(&d.code, &inj.inner, start, end);
+        let edit = remap_span(inj, ByteSpan::new(from, to));
+        let expected = format!("{}{text}{}", inj.inner.get(..from)?, inj.inner.get(to..)?);
+        yaml_fix(
+            source,
+            inj.style,
+            edit,
+            &text,
+            edit.start == inj.host_span.start,
+            (&inj.field_path, &expected),
+        )
+    });
     if d.field_path.is_none() {
         d.field_path = Some(inj.field_path.clone());
     }

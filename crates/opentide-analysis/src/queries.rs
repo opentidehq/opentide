@@ -188,6 +188,10 @@ pub struct Finding {
     pub field_path: Vec<String>,
     /// A replacement or the next step.
     pub suggestion: Option<String>,
+    /// The suggestion as the engine wrote it, for a help line: in a quoted
+    /// YAML query, [`Self::suggestion`] is the text written into the
+    /// scalar, with its escapes (`crate::tide::shown_suggestion`, #3125).
+    pub shown_suggestion: Option<String>,
 }
 
 /// One query of one object file and what the engine found in it.
@@ -889,6 +893,10 @@ pub use opentide_core::text::universal_newlines;
 pub fn finding(text: &str, lines: &LineStarts, diagnostic: crate::Diagnostic) -> Finding {
     let (line, column, end_line, end_column) = lines.convert(text, diagnostic.range);
     let (end_line, end_column) = span_end(line, column, end_line, end_column, text);
+    let shown_suggestion = diagnostic.suggestion.as_deref().map(|written| {
+        let at = opentide_core::position_to_offset(text, diagnostic.range.start);
+        crate::tide::shown_suggestion(text, at, written)
+    });
     Finding {
         message: diagnostic.message,
         code: diagnostic.code,
@@ -899,6 +907,7 @@ pub fn finding(text: &str, lines: &LineStarts, diagnostic: crate::Diagnostic) ->
         end_column,
         field_path: diagnostic.field_path.unwrap_or_default(),
         suggestion: diagnostic.suggestion,
+        shown_suggestion,
     }
 }
 
@@ -974,7 +983,13 @@ pub fn engine_diagnostic(
     diagnostic.column = Some(finding.column);
     diagnostic.end_line = Some(finding.end_line);
     diagnostic.end_column = Some(finding.end_column);
-    diagnostic.help = Some(engine_help(&finding.code, finding.suggestion.as_deref()));
+    diagnostic.help = Some(engine_help(
+        &finding.code,
+        finding
+            .shown_suggestion
+            .as_deref()
+            .or(finding.suggestion.as_deref()),
+    ));
     diagnostic
 }
 
@@ -1445,6 +1460,7 @@ mod tests {
             end_column: 4,
             field_path: Vec::new(),
             suggestion: None,
+            shown_suggestion: None,
         }
     }
 
