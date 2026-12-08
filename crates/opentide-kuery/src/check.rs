@@ -8,6 +8,8 @@ use crate::{AnalyzeResult, cut, parser};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes};
 use opentide_highlight::{HighlightSpec, tokens_in};
 use opentide_parse::TokenSet;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{ascii_alnum, backslashes_before, starts_escape};
 use regex::Regex;
 use rowan::{NodeOrToken, TextRange, TextSize};
 use std::sync::OnceLock;
@@ -408,7 +410,9 @@ fn exclusive_range(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Op
 
 /// Whether the character at byte `at` of `text` is escaped: Kibana reads
 /// escapes as pairs from the start, so it is when an odd run of backslashes
-/// ends just before it (`escaped_at`, proved).
+/// ends just before it (`escaped_at`, proved). The one check that asks
+/// (`embedded_not`) asks at the `n` of each `not`, and the runs before those
+/// offsets do not overlap, so asking stays linear in the text.
 fn escaped(text: &str, at: usize) -> bool {
     escaped_at(text.as_bytes(), at)
 }
@@ -716,26 +720,13 @@ pub(crate) fn text(r: TextRange, source: &str) -> &str {
 
 verus! {
 
-/// The run of backslashes just before byte `i` of `b`: none before the start
-/// or past the end.
-pub open spec fn backslashes_before(b: Seq<u8>, i: int) -> nat
-    decreases i,
-{
-    if i <= 0 || i > b.len() {
-        0
-    } else if b[i - 1] == 0x5c {
-        backslashes_before(b, i - 1) + 1
-    } else {
-        0
-    }
-}
-
 /// Whether byte `at` of `b` is escaped: Kibana reads escapes as pairs from
-/// the start, so it is when an odd run of backslashes ends just before it.
+/// the start, so it is when an odd run of backslashes ends just before it
+/// (`opentide_spec::backslashes_before`).
 ///
 /// Proved: exactly `backslashes_before(b, at)` odd, for every `b` and `at`
 /// (an `at` past the end is never escaped), and no index is out of bounds.
-pub fn escaped_at(b: &[u8], at: usize) -> (r: bool)
+pub(crate) fn escaped_at(b: &[u8], at: usize) -> (r: bool)
     ensures
         r == (at <= b@.len() && backslashes_before(b@, at as int) % 2 == 1),
 {
@@ -757,22 +748,14 @@ pub fn escaped_at(b: &[u8], at: usize) -> (r: bool)
     odd
 }
 
-/// Byte `i` of `b` starts an escape: a `\` that no escape before it takes
-/// (an even run of backslashes ends just before it, Kibana reading them in
-/// pairs from the start).
-pub open spec fn starts_escape(b: Seq<u8>, i: int) -> bool {
-    0 <= i < b.len() && b[i] == 0x5cu8 && backslashes_before(b, i) % 2 == 0
-}
-
-/// An ASCII letter or digit (`u8::is_ascii_alphanumeric`).
-pub open spec fn alnum(c: u8) -> bool {
-    (0x30u8 <= c <= 0x39u8) || (0x41u8 <= c <= 0x5au8) || (0x61u8 <= c <= 0x7au8)
-}
-
 /// `u8::is_ascii_alphanumeric`, which Verus has no specification of.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not Range::contains"
+)]
 fn is_alnum(c: u8) -> (r: bool)
     ensures
-        r == alnum(c),
+        r == ascii_alnum(c),
 {
     (b'0' <= c && c <= b'9') || (b'A' <= c && c <= b'Z') || (b'a' <= c && c <= b'z')
 }
@@ -780,36 +763,22 @@ fn is_alnum(c: u8) -> (r: bool)
 /// What `quoted_string` warns about at byte `i` of a quoted string's body:
 /// an escape `\t`, `\r` or `\n`, which Kibana turns into a control
 /// character, with a letter or digit right after it (`"C:\temp"`).
-pub open spec fn control_escape_at(b: Seq<u8>, i: int) -> bool {
+pub(crate) open spec fn control_escape_at(b: Seq<u8>, i: int) -> bool {
     &&& starts_escape(b, i)
     &&& i + 2 < b.len()
     &&& (b[i + 1] == 0x74u8 || b[i + 1] == 0x72u8 || b[i + 1] == 0x6eu8)
-    &&& alnum(b[i + 2])
+    &&& ascii_alnum(b[i + 2])
 }
 
 /// What the `\n` warning (`unquoted_escapes`) names at byte `i` of an
 /// unquoted value: an escape `\n` with `ot` after it, in any case
 /// (`\nOT`, `\noT`, #3179).
-pub open spec fn newline_ot_at(b: Seq<u8>, i: int) -> bool {
+pub(crate) open spec fn newline_ot_at(b: Seq<u8>, i: int) -> bool {
     &&& starts_escape(b, i)
     &&& i + 4 <= b.len()
     &&& b[i + 1] == 0x6eu8
     &&& (b[i + 2] == 0x6fu8 || b[i + 2] == 0x4fu8)
     &&& (b[i + 3] == 0x74u8 || b[i + 3] == 0x54u8)
-}
-
-/// A byte below 0x80 at `i` is a char boundary of `b`, and so is `i + 1`.
-proof fn lemma_ascii_boundaries(b: Seq<u8>, i: int)
-    requires
-        vstd::utf8::valid_utf8(b),
-        0 <= i < b.len(),
-        b[i] < 0x80u8,
-    ensures
-        vstd::utf8::is_char_boundary(b, i),
-        vstd::utf8::is_char_boundary(b, i + 1),
-{
-    vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(b, i);
-    opentide_spec::lemma_char_end(b, i);
 }
 
 /// The first control escape of a quoted string's body (the text after the
@@ -820,7 +789,7 @@ proof fn lemma_ascii_boundaries(b: Seq<u8>, i: int)
 /// Proved (#2926): the warning's span `i..i + 2` is the `\` and its letter,
 /// inside the body, both ends char boundaries, and the `\` starts an escape
 /// (the second half of `\\` starts none); no index is out of bounds.
-pub fn control_escape(body: &str) -> (r: Option<(usize, u8)>)
+pub(crate) fn control_escape(body: &str) -> (r: Option<(usize, u8)>)
     ensures
         r matches Some((i, c)) ==> {
             &&& control_escape_at(body.spec_bytes(), i as int)
@@ -851,8 +820,8 @@ pub fn control_escape(body: &str) -> (r: Option<(usize, u8)>)
                 b[i + 2],
             ) {
                 proof {
-                    lemma_ascii_boundaries(b@, i as int);
-                    lemma_ascii_boundaries(b@, i + 2);
+                    opentide_spec::lemma_ascii_char(b@, i as int);
+                    opentide_spec::lemma_ascii_char(b@, i + 2);
                 }
                 return Some((i, next));
             }
@@ -881,7 +850,11 @@ pub fn control_escape(body: &str) -> (r: Option<(usize, u8)>)
 /// the `ot` after it, inside the value, both ends char boundaries, and the
 /// `\` starts an escape (`\\nOT` raises none, #3135); every such `i` is
 /// there. One pass, reading each byte once; no index is out of bounds.
-pub fn newline_escapes(value: &str) -> (r: Vec<usize>)
+#[expect(
+    clippy::semicolon_if_nothing_returned,
+    reason = "Verus expands a proof block to a statement"
+)]
+pub(crate) fn newline_escapes(value: &str) -> (r: Vec<usize>)
     ensures
         forall|k: int|
             0 <= k < r@.len() ==> {
@@ -921,8 +894,8 @@ pub fn newline_escapes(value: &str) -> (r: Vec<usize>)
         if slash && !odd && b.len() - i >= 4 && b[i + 1] == b'n' && (b[i + 2] == b'o' || b[i + 2]
             == b'O') && (b[i + 3] == b't' || b[i + 3] == b'T') {
             proof {
-                lemma_ascii_boundaries(b@, i as int);
-                lemma_ascii_boundaries(b@, i + 3);
+                opentide_spec::lemma_ascii_char(b@, i as int);
+                opentide_spec::lemma_ascii_char(b@, i + 3);
             }
             let ghost prev = r@;
             r.push(i);
