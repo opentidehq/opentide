@@ -12,6 +12,8 @@ use regex::Regex;
 use rowan::{NodeOrToken, TextRange, TextSize};
 use std::sync::OnceLock;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// [`crate::analyze`]: one walk, then the checks in its order, then the
 /// highlight from the captures it gathered.
@@ -419,16 +421,13 @@ fn escaped(text: &str, at: usize) -> bool {
 fn unquoted_escapes(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Vec<Diagnostic> {
     let (start, _) = bounds(node.text_range());
     let value = text(node.text_range(), source);
-    value
-        .match_indices("\\n")
-        .filter(|(i, _)| !escaped(value, *i))
-        .filter_map(|(i, _)| {
-            // `\n` is ASCII, so `i + 2` and `i + 4` are char boundaries
-            // when the two bytes after it are ASCII letters.
+    // `newline_escapes` (proved): each `i` starts an escape `\n` that two
+    // ASCII letters `ot` (any case) follow, so `i..i + 4` is inside the value
+    // and on char boundaries.
+    newline_escapes(value)
+        .into_iter()
+        .filter_map(|i| {
             let rest = value.get(i + 2..i + 4)?;
-            if !rest.eq_ignore_ascii_case("ot") {
-                return None;
-            }
             let at = start + i;
             let (_, code) = escaped_letter("n")?;
             Some(
@@ -450,32 +449,24 @@ fn unquoted_escapes(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> V
 fn quoted_string(token: &SyntaxToken, lines: &LineIndex<'_>) -> Vec<Diagnostic> {
     let t = token.text();
     let (start, _) = bounds(token.text_range());
-    let bytes = t.as_bytes();
     let mut out = Vec::new();
-    let mut i = 1;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'\\' {
-            let next = bytes[i + 1];
-            let followed_by_word = bytes.get(i + 2).is_some_and(u8::is_ascii_alphanumeric);
-            if matches!(next, b't' | b'r' | b'n') && followed_by_word {
-                let at = start + i;
-                out.push(
-                    Diagnostic::warning(
-                        codes::KUERY_ESCAPE,
-                        format!(
-                            "Kibana turns `\\{}` inside quotes into a control character; write `\\\\{}` for a backslash",
-                            next as char, next as char
-                        ),
-                        range(lines, ByteSpan::new(at, at + 2)),
-                    )
-                    .with_suggestion(format!("\\\\{}", next as char)),
-                );
-                break;
-            }
-            i += 2;
-            continue;
-        }
-        i += 1;
+    // The body after the opening `"` (ASCII, so byte 1 is a char boundary).
+    // `control_escape` (proved): the first `\` that starts an escape `\t`,
+    // `\r` or `\n` with a letter or digit after it, and that escape's letter;
+    // `i..i + 2` is the escape, inside the body and on char boundaries.
+    if let Some((i, letter)) = control_escape(t.get(1..).unwrap_or("")) {
+        let at = start + 1 + i;
+        let next = char::from(letter);
+        out.push(
+            Diagnostic::warning(
+                codes::KUERY_ESCAPE,
+                format!(
+                    "Kibana turns `\\{next}` inside quotes into a control character; write `\\\\{next}` for a backslash"
+                ),
+                range(lines, ByteSpan::new(at, at + 2)),
+            )
+            .with_suggestion(format!("\\\\{next}")),
+        );
     }
     let inner = t.get(1..t.len().saturating_sub(1)).unwrap_or("");
     if inner.contains('*') && inner != "*" {
@@ -764,6 +755,213 @@ pub fn escaped_at(b: &[u8], at: usize) -> (r: bool)
         odd = !odd;
     }
     odd
+}
+
+/// Byte `i` of `b` starts an escape: a `\` that no escape before it takes
+/// (an even run of backslashes ends just before it, Kibana reading them in
+/// pairs from the start).
+pub open spec fn starts_escape(b: Seq<u8>, i: int) -> bool {
+    0 <= i < b.len() && b[i] == 0x5cu8 && backslashes_before(b, i) % 2 == 0
+}
+
+/// An ASCII letter or digit (`u8::is_ascii_alphanumeric`).
+pub open spec fn alnum(c: u8) -> bool {
+    (0x30u8 <= c <= 0x39u8) || (0x41u8 <= c <= 0x5au8) || (0x61u8 <= c <= 0x7au8)
+}
+
+/// `u8::is_ascii_alphanumeric`, which Verus has no specification of.
+fn is_alnum(c: u8) -> (r: bool)
+    ensures
+        r == alnum(c),
+{
+    (b'0' <= c && c <= b'9') || (b'A' <= c && c <= b'Z') || (b'a' <= c && c <= b'z')
+}
+
+/// What `quoted_string` warns about at byte `i` of a quoted string's body:
+/// an escape `\t`, `\r` or `\n`, which Kibana turns into a control
+/// character, with a letter or digit right after it (`"C:\temp"`).
+pub open spec fn control_escape_at(b: Seq<u8>, i: int) -> bool {
+    &&& starts_escape(b, i)
+    &&& i + 2 < b.len()
+    &&& (b[i + 1] == 0x74u8 || b[i + 1] == 0x72u8 || b[i + 1] == 0x6eu8)
+    &&& alnum(b[i + 2])
+}
+
+/// What the `\n` warning (`unquoted_escapes`) names at byte `i` of an
+/// unquoted value: an escape `\n` with `ot` after it, in any case
+/// (`\nOT`, `\noT`, #3179).
+pub open spec fn newline_ot_at(b: Seq<u8>, i: int) -> bool {
+    &&& starts_escape(b, i)
+    &&& i + 4 <= b.len()
+    &&& b[i + 1] == 0x6eu8
+    &&& (b[i + 2] == 0x6fu8 || b[i + 2] == 0x4fu8)
+    &&& (b[i + 3] == 0x74u8 || b[i + 3] == 0x54u8)
+}
+
+/// A byte below 0x80 at `i` is a char boundary of `b`, and so is `i + 1`.
+proof fn lemma_ascii_boundaries(b: Seq<u8>, i: int)
+    requires
+        vstd::utf8::valid_utf8(b),
+        0 <= i < b.len(),
+        b[i] < 0x80u8,
+    ensures
+        vstd::utf8::is_char_boundary(b, i),
+        vstd::utf8::is_char_boundary(b, i + 1),
+{
+    vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(b, i);
+    opentide_spec::lemma_char_end(b, i);
+}
+
+/// The first control escape of a quoted string's body (the text after the
+/// opening `"`), with its letter: `Some((i, c))` for the first `i` that
+/// `control_escape_at` holds of, `c` the byte after its `\`; `None` when it
+/// holds of none.
+///
+/// Proved (#2926): the warning's span `i..i + 2` is the `\` and its letter,
+/// inside the body, both ends char boundaries, and the `\` starts an escape
+/// (the second half of `\\` starts none); no index is out of bounds.
+pub fn control_escape(body: &str) -> (r: Option<(usize, u8)>)
+    ensures
+        r matches Some((i, c)) ==> {
+            &&& control_escape_at(body.spec_bytes(), i as int)
+            &&& c == body.spec_bytes()[i + 1]
+            &&& vstd::utf8::is_char_boundary(body.spec_bytes(), i as int)
+            &&& vstd::utf8::is_char_boundary(body.spec_bytes(), i + 2)
+            &&& forall|j: int| 0 <= j < i ==> !control_escape_at(body.spec_bytes(), j)
+        },
+        r is None ==> forall|j: int| !control_escape_at(body.spec_bytes(), j),
+{
+    let b = body.as_bytes();
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(body@);
+    }
+    let mut i: usize = 0;
+    while i < b.len() && b.len() - i >= 2
+        invariant
+            b@ == body.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            i <= b@.len(),
+            backslashes_before(b@, i as int) % 2 == 0,
+            forall|j: int| 0 <= j < i ==> !control_escape_at(b@, j),
+        decreases b@.len() - i,
+    {
+        if b[i] == b'\\' {
+            let next = b[i + 1];
+            if (next == b't' || next == b'r' || next == b'n') && b.len() - i > 2 && is_alnum(
+                b[i + 2],
+            ) {
+                proof {
+                    lemma_ascii_boundaries(b@, i as int);
+                    lemma_ascii_boundaries(b@, i + 2);
+                }
+                return Some((i, next));
+            }
+            proof {
+                // The byte after the `\` is escaped; the one after the pair
+                // ends a run of two more backslashes, or none.
+                assert(backslashes_before(b@, i + 1) == backslashes_before(b@, i as int) + 1);
+                assert(!control_escape_at(b@, i + 1));
+                assert(backslashes_before(b@, i + 2) % 2 == 0);
+            }
+            i += 2;
+        } else {
+            proof {
+                assert(backslashes_before(b@, i + 1) == 0);
+            }
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Every `\n` warning of an unquoted value: the bytes `i` that
+/// `newline_ot_at` holds of, in order, each once.
+///
+/// Proved (#2926): each warning's span `i..i + 4` is the escape `\n` and
+/// the `ot` after it, inside the value, both ends char boundaries, and the
+/// `\` starts an escape (`\\nOT` raises none, #3135); every such `i` is
+/// there. One pass, reading each byte once; no index is out of bounds.
+pub fn newline_escapes(value: &str) -> (r: Vec<usize>)
+    ensures
+        forall|k: int|
+            0 <= k < r@.len() ==> {
+                &&& newline_ot_at(value.spec_bytes(), #[trigger] r@[k] as int)
+                &&& vstd::utf8::is_char_boundary(value.spec_bytes(), r@[k] as int)
+                &&& vstd::utf8::is_char_boundary(value.spec_bytes(), r@[k] + 4)
+            },
+        forall|k: int, l: int| 0 <= k < l < r@.len() ==> r@[k] < r@[l],
+        forall|j: int| newline_ot_at(value.spec_bytes(), j) ==> r@.contains(j as usize),
+{
+    let b = value.as_bytes();
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(value@);
+    }
+    let mut r: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    // Whether byte `i` is escaped: an odd run of backslashes before it.
+    let mut odd = false;
+    while i < b.len()
+        invariant
+            b@ == value.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            i <= b@.len(),
+            odd == (backslashes_before(b@, i as int) % 2 == 1),
+            forall|k: int|
+                0 <= k < r@.len() ==> {
+                    &&& newline_ot_at(b@, #[trigger] r@[k] as int)
+                    &&& r@[k] < i
+                    &&& vstd::utf8::is_char_boundary(b@, r@[k] as int)
+                    &&& vstd::utf8::is_char_boundary(b@, r@[k] + 4)
+                },
+            forall|k: int, l: int| 0 <= k < l < r@.len() ==> r@[k] < r@[l],
+            forall|j: int| 0 <= j < i && newline_ot_at(b@, j) ==> r@.contains(j as usize),
+        decreases b@.len() - i,
+    {
+        let slash = b[i] == b'\\';
+        if slash && !odd && b.len() - i >= 4 && b[i + 1] == b'n' && (b[i + 2] == b'o' || b[i + 2]
+            == b'O') && (b[i + 3] == b't' || b[i + 3] == b'T') {
+            proof {
+                lemma_ascii_boundaries(b@, i as int);
+                lemma_ascii_boundaries(b@, i + 3);
+            }
+            let ghost prev = r@;
+            r.push(i);
+            proof {
+                assert forall|j: int| 0 <= j <= i && newline_ot_at(b@, j) implies r@.contains(
+                    j as usize,
+                ) by {
+                    if j < i {
+                        let k = choose|k: int| 0 <= k < prev.len() && prev[k] == j as usize;
+                        assert(r@[k] == prev[k]);
+                    } else {
+                        assert(r@[prev.len() as int] == i);
+                    }
+                }
+            }
+        } else {
+            proof {
+                assert(!newline_ot_at(b@, i as int));
+            }
+        }
+        proof {
+            assert(slash ==> backslashes_before(b@, i + 1) == backslashes_before(b@, i as int) + 1);
+            assert(!slash ==> backslashes_before(b@, i + 1) == 0);
+        }
+        odd = slash && !odd;
+        i += 1;
+    }
+    r
+}
+
+/// The two Unicode escapes the `not` fixes write read back as the letters
+/// they stand for: `006E` is `n` and `004E` is `N` under `ecs`'s proved
+/// `\uXXXX` decoding (`quad_value`, which `hex_quad` is), so `\u006Eot` is
+/// `not` and `\u004EOT` is `NOT` (#2926).
+pub(crate) proof fn lemma_letter_escapes()
+    ensures
+        crate::ecs::quad_value(seq![0x30u8, 0x30u8, 0x36u8, 0x45u8]) == Some(0x6Enat),
+        crate::ecs::quad_value(seq![0x30u8, 0x30u8, 0x34u8, 0x45u8]) == Some(0x4Enat),
+{
 }
 
 } // verus!
