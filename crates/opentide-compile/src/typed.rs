@@ -3,6 +3,8 @@
 //! conversion (`FromNode`), so a refusal reads as `validate`'s `schema`
 //! finding does.
 
+use std::borrow::Cow;
+
 use opentide_schema::from_node::Context;
 use opentide_schema::tree::{BuildError, Builder, Node, NodeRef, Scalar};
 use opentide_schema::{ErrorKind, FromNode, SchemaError};
@@ -44,10 +46,15 @@ pub(crate) fn set(value: Option<&String>) -> Option<&str> {
 ///
 /// The block is the one the deploy sends (`modifiers::rule_for_tenant` may
 /// have changed it), so it is read from the rule's JSON, not its node.
+///
+/// Its `status` is read first as the routing and the change lists read it
+/// ([`with_status_text`]): every model's `status`, and so every platform's,
+/// is that text (#3149).
 pub(crate) fn read_block<T>(block: &Json, platform: &str, display: &str) -> Result<T, CompileError>
 where
     T: FromNode + DeserializeOwned,
 {
+    let block = &*with_status_text(block);
     // A JSON value always makes a tree (its keys are strings); were it not
     // to, the compile fails with the builder's reason, never a panic.
     let node =
@@ -90,6 +97,28 @@ where
     let mut error = CompileError::failed(display, &reasons.join("; "));
     error.hint = Some(REFUSED_HINT.to_owned());
     Err(error.at(&field))
+}
+
+/// `block` with its `status` as [`crate::deploy::status`] reads it, the one
+/// status reading of the routing, the change lists and the compiles (#3149):
+/// a number or a boolean (`status: 1`) is its text (`"1"`). The models'
+/// `status` is a string, as the schema says; this is the one place a
+/// compile's model is handed the status the plan read, so no platform reads
+/// it on its own. Anything else is as written: a string, a list or a
+/// mapping, an empty or missing status (which the model refuses as
+/// `validate` does).
+fn with_status_text(block: &Json) -> Cow<'_, Json> {
+    let Json::Object(members) = block else {
+        return Cow::Borrowed(block);
+    };
+    match (members.get("status"), crate::deploy::status(block)) {
+        (Some(Json::Bool(_) | Json::Int(_) | Json::UInt(_) | Json::Float(_)), Some(text)) => {
+            let mut members = members.clone();
+            members.insert("status".into(), Json::Str(text));
+            Cow::Owned(Json::Object(members))
+        }
+        _ => Cow::Borrowed(block),
+    }
 }
 
 /// `node`, the block at `configurations.<platform>`, converted by the model

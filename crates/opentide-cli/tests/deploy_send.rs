@@ -4905,6 +4905,51 @@ fn a_dry_run_routes_a_numeric_status_as_the_deploy_does() {
     );
 }
 
+/// #3149: the deploy's change list reads a status YAML reads as a number
+/// (`status: 1`, which `deployment.toml` maps to DELETION) as the routing
+/// does, `"1"`: the change is a delete, not failing. It read `""`, which
+/// names no strategy: `"status":"","action":"upsert","fails":true`. A
+/// real deploy (not `--dry-run`): the change list is `deploy_send`'s
+/// planning (`planning.rs`), and Splunk's compile, which reads the status
+/// the same way, sends nothing for the delete.
+#[test]
+fn a_deploy_plans_a_numeric_status_as_the_routing_reads_it() {
+    let uuid = "00000000-0000-4000-8047-000000000919";
+    let block = "  splunk:\n    status: 1\n    query: index=main\n";
+    let ws = workspace(
+        "splunk",
+        "lab",
+        "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+        &[("r.yaml", rule("Numbered", uuid, "A rule.", block))],
+    );
+    std::fs::write(
+        ws.path().join(".opentide/configurations/deployment.toml"),
+        "[[statuses]]\nname = \"1\"\ndescription = \"d\"\nstrategy = \"DELETION\"\n",
+    )
+    .unwrap();
+    let argv = [
+        "--json",
+        "deploy",
+        "--platform",
+        "splunk",
+        "--strategy",
+        "RELEASE",
+        "--keep-deprecated",
+        "--all",
+    ];
+    let (_, out, err) = cli(ws.path(), &argv, &[]);
+    let document: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|_| {
+        panic!("{out}{err}");
+    });
+    let changes = document["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1, "{out}");
+    assert_eq!(changes[0]["uuid"], uuid, "{out}");
+    assert_eq!(changes[0]["status"], "1", "{out}");
+    assert_eq!(changes[0]["action"], "delete", "{out}");
+    assert_ne!(changes[0]["fails"], true, "{out}");
+    assert!(!out.contains("compile_failed"), "{out}");
+}
+
 /// A Splunk stand-in that runs `during` on its first request, then answers
 /// each request in turn with `answers`, then `Ok`.
 struct HookedSplunk {

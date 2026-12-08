@@ -556,18 +556,15 @@ fn ledger_uuids(
 }
 
 /// The statuses a block's `rule_statuses` is matched against:
-/// those of the enabled platform blocks, else the root's.
+/// those of the enabled platform blocks, else the root's; each a filled
+/// value as its text (`status: 1` is `"1"`), as the deploy's routing reads
+/// it (#3149).
 fn rule_statuses(document: &TideDocument) -> Vec<String> {
     let statuses: Vec<String> = match document.body.get("configurations") {
         Some(Json::Object(blocks)) => blocks
             .values()
-            .filter_map(|block| {
-                let block = block.as_object()?;
-                (block.get("enabled") == Some(&Json::Bool(true)))
-                    .then(|| block.get("status").and_then(Json::as_str))
-                    .flatten()
-                    .map(str::to_owned)
-            })
+            .filter(|block| block.get("enabled") == Some(&Json::Bool(true)))
+            .filter_map(opentide_compile::deploy::status)
             .collect(),
         _ => Vec::new(),
     };
@@ -577,8 +574,8 @@ fn rule_statuses(document: &TideDocument) -> Vec<String> {
     document
         .body
         .get("status")
-        .and_then(Json::as_str)
-        .map(|status| vec![status.to_owned()])
+        .and_then(opentide_compile::deploy::status_text)
+        .map(|status| vec![status])
         .unwrap_or_default()
 }
 

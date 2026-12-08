@@ -138,17 +138,15 @@ pub fn get_object<'i>(index: &'i Index, uuid: &str) -> Option<Found<'i>> {
 }
 
 /// The status of each platform block of a rule, sorted and once each
-/// (`block_statuses`).
+/// (`block_statuses`): a filled value as its text (`status: 1` is `"1"`), as
+/// the deploy's routing reads it (#3149).
 pub fn block_statuses(body: Node<'_>) -> Vec<String> {
     let Some(Value::Map(blocks)) = body.get("configurations").map(Node::value) else {
         return Vec::new();
     };
     blocks
         .iter()
-        .filter_map(|entry| match entry.value.get("status").map(Node::value) {
-            Some(Value::Str(status)) if !status.is_empty() => Some(status.to_string()),
-            _ => None,
-        })
+        .filter_map(|entry| fields::text(entry.value.get("status")))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
