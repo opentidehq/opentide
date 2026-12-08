@@ -1855,6 +1855,7 @@ pub open spec fn first_no_later(reached: Seq<Vec<usize>>, x: int, y: int) -> boo
 /// The tenants `reached` names, each once, in the order the rules first
 /// reach them (`first_no_later`), and only those; each below `bound` when
 /// every one `reached` names is.
+#[expect(clippy::too_many_lines, reason = "the proof's invariants and steps are most of its lines")]
 #[verifier::loop_isolation(false)]
 fn first_reached(reached: &[Vec<usize>], Ghost(bound): Ghost<int>) -> (r: Vec<usize>)
     requires
@@ -2326,6 +2327,7 @@ proof fn lemma_rep_names(
 /// tenant of that name, in order, each once; every rule that reaches no
 /// tenant (or cannot be read) listed once, in order, in `unrouted`. No rule
 /// is left out: a rule is under each name it reaches, or unrouted.
+#[expect(clippy::too_many_lines, reason = "the proof's invariants and steps are most of its lines")]
 #[verifier::rlimit(40)]
 pub fn route_by_name(
     tenants: &[Tenant],
