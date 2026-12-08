@@ -4,8 +4,10 @@
 //! they cover the text, and keeps them a tiling up to there whatever it is
 //! given: blanks before a token become a trivia lexeme, and a token that
 //! starts before the covered end becomes an error lexeme from there, never an
-//! overlap. [`input`] gives `Input::new` the lexemes at a verified call, so
-//! its `tiled` precondition is proved, not trusted.
+//! overlap, and is never recorded as itself. The `Tiling` holds the text it
+//! tiles, and that its lexemes tile it is its type invariant, so no caller
+//! has a precondition to keep. [`input`] gives `Input::new` the lexemes at a
+//! verified call, so its `tiled` precondition is proved, not trusted.
 
 use opentide_parse::{Grammar, Input, Lexeme, push_lexeme};
 #[cfg(verus_keep_ghost)]
@@ -23,16 +25,21 @@ verus! {
 pub(crate) enum Recorded {
     /// The token, as given.
     Token,
-    /// An error lexeme from the covered end to the token's end: the token
-    /// started before it, or not on a char boundary.
+    /// An error lexeme from the covered end to the token's end (on the next
+    /// char boundary, inside the text): the token started before the covered
+    /// end, or ended off a char boundary or past the text, or started past
+    /// the covered end at an offset `gap` cannot record (inside a character),
+    /// so the blanks before it are in the error lexeme too. Only a grammar
+    /// bug reaches it.
     Error,
-    /// Nothing: the token ends at or before the covered end.
+    /// Nothing: the token is empty, ends at or before the covered end, or
+    /// starts at or past the end of the text.
     Nothing,
 }
 
 /// The lexemes recorded so far, and the end of the last (`covered`): they
-/// tile the text up to `covered` (`wf`).
-pub(crate) struct Tiling {
+/// tile a text up to `covered` (`wf`). [`Tiling`] pairs them with the text.
+struct Tiles {
     lexemes: Vec<Lexeme>,
     covered: usize,
     blank: rowan::SyntaxKind,
@@ -79,9 +86,9 @@ fn boundary_from(s: &str, at: usize) -> (r: usize)
     r
 }
 
-impl Tiling {
+impl Tiles {
     /// The lexemes tile `b` up to `covered`, which is inside it.
-    pub(crate) closed spec fn wf(self, b: Seq<u8>) -> bool {
+    closed spec fn wf(self, b: Seq<u8>) -> bool {
         &&& self.covered <= b.len()
         &&& self.lexemes@.len() == self.spans@.len()
         &&& forall|k: int|
@@ -91,21 +98,26 @@ impl Tiling {
     }
 
     /// How far the lexemes cover the text.
-    pub(crate) closed spec fn end(self) -> int {
+    closed spec fn end(self) -> int {
         self.covered as int
     }
 
+    /// The span of the last lexeme recorded.
+    closed spec fn last_span(self) -> (int, int) {
+        self.spans@.last()
+    }
+
     /// No lexeme yet; trivia is of kind `blank`, an error lexeme of `error`.
-    pub(crate) fn new(blank: rowan::SyntaxKind, error: rowan::SyntaxKind) -> (r: Self)
+    fn new(blank: rowan::SyntaxKind, error: rowan::SyntaxKind) -> (r: Self)
         ensures
             forall|b: Seq<u8>| r.wf(b),
             r.end() == 0,
     {
-        Tiling { lexemes: Vec::new(), covered: 0, blank, error, spans: Ghost(Seq::empty()) }
+        Tiles { lexemes: Vec::new(), covered: 0, blank, error, spans: Ghost(Seq::empty()) }
     }
 
     /// The end of the last lexeme recorded.
-    pub(crate) fn covered(&self) -> (r: usize)
+    fn covered(&self) -> (r: usize)
         ensures
             r == self.end(),
     {
@@ -126,6 +138,7 @@ impl Tiling {
         ensures
             final(self).wf(text.spec_bytes()),
             final(self).end() == end,
+            final(self).last_span() == (old(self).end(), end as int),
             final(self).blank == old(self).blank,
             final(self).error == old(self).error,
     {
@@ -150,7 +163,7 @@ impl Tiling {
     /// The text from the covered end to `to` as one trivia lexeme (the
     /// blanks between tokens). Nothing when `to` is not past the covered end,
     /// or is past the text or not on a char boundary.
-    pub(crate) fn gap(&mut self, text: &str, to: usize)
+    fn gap(&mut self, text: &str, to: usize)
         requires
             old(self).wf(text.spec_bytes()),
         ensures
@@ -169,32 +182,43 @@ impl Tiling {
     /// inside the text, it is recorded as given. Starting before the covered
     /// end, or off a char boundary, the text from the covered end to its end
     /// (on the next char boundary, inside the text) is one error lexeme:
-    /// never an overlap. Ending at or before the covered end, nothing.
-    pub(crate) fn token(&mut self, text: &str, kind: rowan::SyntaxKind, start: usize, end: usize) -> (r: Recorded)
+    /// never an overlap. Empty, ending at or before the covered end, or
+    /// starting at or past the end of the text, nothing, and the covered end
+    /// stays.
+    fn token(&mut self, text: &str, kind: rowan::SyntaxKind, start: usize, end: usize) -> (r: Recorded)
         requires
             old(self).wf(text.spec_bytes()),
         ensures
             final(self).wf(text.spec_bytes()),
             old(self).end() <= final(self).end(),
             r == Recorded::Token ==> final(self).end() == end,
+            start < old(self).end() ==> r != Recorded::Token,
+            r == Recorded::Token ==> old(self).end() <= start && final(self).last_span() == (
+                start as int,
+                end as int,
+            ),
+            r == Recorded::Nothing ==> final(self).end() == old(self).end(),
     {
         let len = text_len(text);
+        let stop = boundary_from(text, if end < len { end } else { len });
+        // Nothing to record: the covered end stays (no blanks before it either; the caller's
+        // `gap` records those).
+        if end <= start || stop <= self.covered || stop <= start {
+            return Recorded::Nothing;
+        }
         self.gap(text, start);
         if start == self.covered && start < end && end <= len && text.is_char_boundary(end) {
             self.record(text, kind, end);
             return Recorded::Token;
         }
-        let stop = boundary_from(text, if end < len { end } else { len });
-        if stop <= self.covered {
-            return Recorded::Nothing;
-        }
+        // `gap` moved the covered end to `start` or left it, and `start < stop`.
         let error = self.error;
         self.record(text, error, stop);
         Recorded::Error
     }
 
     /// The lexemes, the rest of the text a trivia lexeme: they tile it.
-    pub(crate) fn finish(self, text: &str) -> (r: Vec<Lexeme>)
+    fn finish(self, text: &str) -> (r: Vec<Lexeme>)
         requires
             self.wf(text.spec_bytes()),
         ensures
@@ -217,13 +241,124 @@ impl Tiling {
     }
 }
 
-/// The parser's input: `text` and the lexemes `tiling` recorded, the rest of
-/// the text a trivia lexeme. `Input::new`'s `tiled` is proved here.
-pub(crate) fn input(text: &str, tiling: Tiling, grammar: Grammar) -> Input<'_>
-    requires
-        tiling.wf(text.spec_bytes()),
-{
-    let lexemes = tiling.finish(text);
+/// The lexemes recorded over a text, with the text: they tile it up to the
+/// covered end, the type invariant, so every method keeps it and none has a
+/// precondition.
+pub(crate) struct Tiling<'a> {
+    text: &'a str,
+    tiles: Tiles,
+}
+
+impl<'a> Tiling<'a> {
+    #[verifier::type_invariant]
+    spec fn inv(self) -> bool {
+        self.tiles.wf(self.text.spec_bytes())
+    }
+
+    /// How far the lexemes cover the text.
+    pub(crate) closed spec fn end(self) -> int {
+        self.tiles.end()
+    }
+
+    /// The span of the last lexeme recorded.
+    pub(crate) closed spec fn last_span(self) -> (int, int) {
+        self.tiles.last_span()
+    }
+
+    /// The bytes of the text.
+    pub(crate) closed spec fn bytes(self) -> Seq<u8> {
+        self.text.spec_bytes()
+    }
+
+    /// No lexeme of `text` yet; trivia is of kind `blank`, an error lexeme of
+    /// `error`.
+    pub(crate) fn new(text: &'a str, blank: rowan::SyntaxKind, error: rowan::SyntaxKind) -> (r:
+        Self)
+        ensures
+            r.end() == 0,
+    {
+        Tiling { text, tiles: Tiles::new(blank, error) }
+    }
+
+    /// The end of the last lexeme recorded.
+    pub(crate) fn covered(&self) -> (r: usize)
+        ensures
+            r == self.end(),
+    {
+        self.tiles.covered()
+    }
+
+    /// The text and the tiles, `self` left an empty tiling of the text: a
+    /// method changes the tiles of its own and puts the tiling back whole,
+    /// so the type invariant is checked there (Verus takes no `&mut` of a
+    /// field of a type with an invariant from a function that may unwind,
+    /// and pushing to a `Vec` may).
+    fn take(&mut self) -> (r: (&'a str, Tiles))
+        ensures
+            r.1.wf(r.0.spec_bytes()),
+            r.0.spec_bytes() == old(self).bytes(),
+            r.1.end() == old(self).end(),
+    {
+        let mut t = Tiling { text: self.text, tiles: Tiles::new(self.tiles.blank, self.tiles.error) };
+        core::mem::swap(self, &mut t);
+        proof {
+            use_type_invariant(&t);
+        }
+        (t.text, t.tiles)
+    }
+
+    /// The text from the covered end to `to` as one trivia lexeme (the
+    /// blanks between tokens). Nothing when `to` is not past the covered end,
+    /// or is past the text or not on a char boundary.
+    pub(crate) fn gap(&mut self, to: usize)
+        ensures
+            old(self).end() <= final(self).end(),
+            final(self).end() == to || final(self).end() == old(self).end(),
+    {
+        let (text, mut tiles) = self.take();
+        tiles.gap(text, to);
+        *self = Tiling { text, tiles };
+    }
+
+    /// A token of `kind` over `start..end`, after the blanks before it
+    /// (`Tiles::token`): recorded as given only from the covered end or past
+    /// it; one that starts before it is never recorded as itself.
+    pub(crate) fn token(&mut self, kind: rowan::SyntaxKind, start: usize, end: usize) -> (r:
+        Recorded)
+        ensures
+            old(self).end() <= final(self).end(),
+            r == Recorded::Token ==> final(self).end() == end,
+            start < old(self).end() ==> r != Recorded::Token,
+            r == Recorded::Token ==> old(self).end() <= start && final(self).last_span() == (
+                start as int,
+                end as int,
+            ),
+            r == Recorded::Nothing ==> final(self).end() == old(self).end(),
+    {
+        let (text, mut tiles) = self.take();
+        let r = tiles.token(text, kind, start, end);
+        *self = Tiling { text, tiles };
+        r
+    }
+
+    /// The lexemes, the rest of the text a trivia lexeme: they tile it.
+    pub(crate) fn finish(self) -> (r: Vec<Lexeme>)
+        ensures
+            tiled(r@, self.bytes()),
+    {
+        proof {
+            use_type_invariant(&self);
+        }
+        self.tiles.finish(self.text)
+    }
+}
+
+/// The parser's input: the text and the lexemes `tiling` recorded over it,
+/// the rest of the text a trivia lexeme. `Input::new`'s `tiled` is proved
+/// here, from the tiling's type invariant alone.
+pub(crate) fn input(tiling: Tiling<'_>, grammar: Grammar) -> Input<'_> {
+    let text = tiling.text;
+    let lexemes = tiling.finish();
     Input::new(text, lexemes, grammar)
 }
 
@@ -236,9 +371,9 @@ mod tests {
     use crate::syntax::SyntaxKind as K;
 
     /// The spans `text`'s tiling ends with, and their kinds.
-    fn finished(text: &str, tiling: Tiling) -> Vec<(K, usize, usize)> {
+    fn finished(tiling: Tiling<'_>) -> Vec<(K, usize, usize)> {
         tiling
-            .finish(text)
+            .finish()
             .iter()
             .map(|l| {
                 (
@@ -250,19 +385,19 @@ mod tests {
             .collect()
     }
 
-    fn tiling() -> Tiling {
-        Tiling::new(K::Whitespace.raw(), K::Error.raw())
+    fn tiling(text: &str) -> Tiling<'_> {
+        Tiling::new(text, K::Whitespace.raw(), K::Error.raw())
     }
 
     #[test]
     fn tokens_and_the_blanks_between_them_tile_the_text() {
         let text = "a  bc d";
-        let mut t = tiling();
-        assert_eq!(t.token(text, K::Word.raw(), 0, 1), Recorded::Token);
-        assert_eq!(t.token(text, K::Word.raw(), 3, 5), Recorded::Token);
+        let mut t = tiling(text);
+        assert_eq!(t.token(K::Word.raw(), 0, 1), Recorded::Token);
+        assert_eq!(t.token(K::Word.raw(), 3, 5), Recorded::Token);
         assert_eq!(t.covered(), 5);
         assert_eq!(
-            finished(text, t),
+            finished(t),
             vec![
                 (K::Word, 0, 1),
                 (K::Whitespace, 1, 3),
@@ -277,13 +412,13 @@ mod tests {
     #[test]
     fn a_token_before_the_covered_end_is_no_overlap() {
         let text = "abcdef";
-        let mut t = tiling();
-        assert_eq!(t.token(text, K::Word.raw(), 0, 3), Recorded::Token);
-        assert_eq!(t.token(text, K::Word.raw(), 1, 5), Recorded::Error);
-        assert_eq!(t.token(text, K::Word.raw(), 2, 4), Recorded::Nothing);
-        assert_eq!(t.token(text, K::Word.raw(), 5, 9), Recorded::Error);
+        let mut t = tiling(text);
+        assert_eq!(t.token(K::Word.raw(), 0, 3), Recorded::Token);
+        assert_eq!(t.token(K::Word.raw(), 1, 5), Recorded::Error);
+        assert_eq!(t.token(K::Word.raw(), 2, 4), Recorded::Nothing);
+        assert_eq!(t.token(K::Word.raw(), 5, 9), Recorded::Error);
         assert_eq!(
-            finished(text, t),
+            finished(t),
             vec![(K::Word, 0, 3), (K::Error, 3, 5), (K::Error, 5, 6)]
         );
     }
@@ -293,16 +428,30 @@ mod tests {
     #[test]
     fn ends_stay_on_char_boundaries() {
         let text = "é ü";
-        let mut t = tiling();
-        assert_eq!(t.token(text, K::Word.raw(), 0, 1), Recorded::Error);
+        let mut t = tiling(text);
+        assert_eq!(t.token(K::Word.raw(), 0, 1), Recorded::Error);
         assert_eq!(t.covered(), 2);
-        assert_eq!(t.token(text, K::Word.raw(), 4, 5), Recorded::Error);
-        assert_eq!(finished(text, t), vec![(K::Error, 0, 2), (K::Error, 2, 5)]);
+        assert_eq!(t.token(K::Word.raw(), 4, 5), Recorded::Error);
+        assert_eq!(finished(t), vec![(K::Error, 0, 2), (K::Error, 2, 5)]);
+    }
+
+    /// Nothing is recorded, and the covered end stays, for an empty token
+    /// and one that starts at or past the end of the text: the blanks before
+    /// it are the caller's `gap` (review of #3225).
+    #[test]
+    fn nothing_leaves_the_covered_end() {
+        let text = "ab  ";
+        let mut t = tiling(text);
+        assert_eq!(t.token(K::Word.raw(), 0, 2), Recorded::Token);
+        assert_eq!(t.token(K::Word.raw(), 3, 3), Recorded::Nothing);
+        assert_eq!(t.token(K::Word.raw(), 4, 6), Recorded::Nothing);
+        assert_eq!(t.covered(), 2);
+        assert_eq!(finished(t), vec![(K::Word, 0, 2), (K::Whitespace, 2, 4)]);
     }
 
     #[test]
     fn an_empty_text_has_no_lexeme() {
-        assert!(finished("", tiling()).is_empty());
-        let _ = input("", tiling(), GRAMMAR);
+        assert!(finished(tiling("")).is_empty());
+        let _ = input(tiling(""), GRAMMAR);
     }
 }

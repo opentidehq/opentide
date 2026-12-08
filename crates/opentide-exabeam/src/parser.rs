@@ -136,7 +136,7 @@ pub(crate) fn parse(source: &str) -> Parsed {
             None => r.abandon(),
         }
     }
-    let input = crate::tiling::input(source, r.tiles, GRAMMAR);
+    let input = crate::tiling::input(r.tiles, GRAMMAR);
     let parse = build(&input, r.events);
     Parsed {
         root: SyntaxNode::new_root(parse.green.clone()),
@@ -210,7 +210,7 @@ struct Reader<'a> {
     events: Vec<Event>,
     /// The lexemes recorded, and how far they cover the text: a tiling
     /// (`crate::tiling`, proved).
-    tiles: Tiling,
+    tiles: Tiling<'a>,
     /// Each open node's start event, and its kind; `None` for a node that
     /// is one only if it gets a second operand (an `OR` or `AND` chain).
     open: Vec<(usize, Option<K>)>,
@@ -223,7 +223,7 @@ impl<'a> Reader<'a> {
             pos: 0,
             depth: 0,
             events: Vec::new(),
-            tiles: Tiling::new(K::Whitespace.raw(), K::Error.raw()),
+            tiles: Tiling::new(text, K::Whitespace.raw(), K::Error.raw()),
             open: Vec::new(),
         }
     }
@@ -277,7 +277,7 @@ impl<'a> Reader<'a> {
                 span(self.text, covered, to)
             );
         }
-        self.tiles.gap(self.text, to);
+        self.tiles.gap(to);
     }
 
     /// A token of `kind` over `start..end`. One that starts before the end
@@ -285,7 +285,7 @@ impl<'a> Reader<'a> {
     /// already read is none (`Tiling::token`): the lexemes never overlap.
     fn token(&mut self, kind: K, start: usize, end: usize) {
         self.gap(start);
-        let recorded = match self.tiles.token(self.text, kind.raw(), start, end) {
+        let recorded = match self.tiles.token(kind.raw(), start, end) {
             Recorded::Token => kind,
             Recorded::Error => K::Error,
             Recorded::Nothing => return,
@@ -308,7 +308,7 @@ impl<'a> Reader<'a> {
             );
             if kind == K::Whitespace {
                 // The lexer's blanks, a byte-order mark first among them.
-                self.tiles.gap(self.text, end);
+                self.tiles.gap(end);
             } else {
                 self.token(kind, start, end);
             }
