@@ -1188,13 +1188,31 @@ mod tests {
                     Some("9.5"),
                     Some("serverless"),
                 ];
+                // A buffer of one byte draws the same alternative again and again:
+                // `explain` nests until the depth guard fails.
+                let repeated = (0..=255u8).map(|byte| vec![byte; 512]);
+                let all: Vec<Vec<u8>> = buffers(1_500, SEED).into_iter().chain(repeated).collect();
                 for stack in stacks {
-                    for bytes in buffers(1_500, SEED) {
-                        let _ = super::query(&mut Unstructured::new(&bytes), stack);
+                    for bytes in &all {
+                        let _ = super::query(&mut Unstructured::new(bytes), stack);
                     }
                 }
             },
         );
+    }
+
+    /// A call's arguments are booleans, a map only after them: a call with no
+    /// argument (one of no arity, or `MissingArgument`'s) never takes a map
+    /// alone, so no call opens on `({`.
+    #[test]
+    fn a_call_without_arguments_takes_no_map() {
+        let cat = catalog::esql();
+        let mut empty = 0;
+        for text in draws(3_000, None, 3, |e| e.call(&cat.scalars)) {
+            assert!(!text.contains("({"), "{text}");
+            empty += usize::from(text.ends_with("()"));
+        }
+        assert!(empty > 0, "no call without arguments was drawn");
     }
 
     #[test]

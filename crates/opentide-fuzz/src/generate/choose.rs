@@ -10,11 +10,15 @@
 //! deleted arm or a guard set to `true` or `false`.
 //!
 //! [`choose!`] makes the same choice from the same bytes, and in a test build
-//! records which arm each site took. A census test ([`census`]) draws a range
-//! of seeds and asserts that every arm of every site in a file was taken: one
-//! test holds every choice of a generator, an arm that can never be reached
-//! (a weight of `0`, a guard that never holds, a site no draw gets to) fails
-//! it, and no test has to be written per arm.
+//! records which arm each site took, and each guard both ways. A census test
+//! ([`census`]) draws a range of seeds and asserts that every arm of every site
+//! in a file was taken and every guard was seen holding and failing: one test
+//! holds every choice of a generator. An arm that can never be reached (a weight
+//! of `0`, a guard that never holds, a site no draw gets to) fails it, and so
+//! does a guard that always holds (one mutated to `true`, or a condition that
+//! no longer depends on anything); no test has to be written per arm. Every
+//! file of `generate/` that makes a choice has its census test
+//! (`every_file_that_chooses_has_a_census`).
 //!
 //! cargo-mutants does not mutate inside a macro's arguments, so an arm is kept
 //! to an expression that makes its text (a `format!`, a call); a condition or
@@ -31,14 +35,15 @@ pub fn index(draw: &mut Draw<'_, '_>, weights: &[u32]) -> usize {
         return 0;
     }
     let mut at = draw.below(total);
-    for (slot, weight) in weights.iter().enumerate() {
-        let weight = *weight as usize;
-        if at < weight {
-            return slot;
-        }
-        at -= weight;
-    }
-    weights.len() - 1
+    // `at` is below the sum of the weights, so a slot always takes it: the
+    // fallback is never reached.
+    weights
+        .iter()
+        .position(|weight| {
+            let weight = *weight as usize;
+            at.checked_sub(weight).map(|rest| at = rest).is_none()
+        })
+        .unwrap_or_default()
 }
 
 /// One choice between alternatives, from the bytes of `draw`.
@@ -55,8 +60,15 @@ pub fn index(draw: &mut Draw<'_, '_>, weights: &[u32]) -> usize {
 /// 1 if … => …, _ => … }`, and so as `match d.below(n)` when each weight is one
 /// slot of `n`: the draw reads the same bytes, a guard is evaluated only for the
 /// alternative drawn, and when it does not hold the last alternative is taken.
-/// The last has no guard. In a test build, the site and the alternative taken
-/// go to the [`census`].
+/// The last has no guard. In a test build, the site, the alternative taken and
+/// each guard's outcome go to the [`census`].
+///
+/// A false guard goes to the *last* alternative, where a `match` goes to the
+/// next arm whose pattern takes the value: the two agree only when no later
+/// arm but the last takes the guarded arm's draw. Converting a `match` whose
+/// later arms overlap a guarded one (`1 if a => …, 1 | 2 => …, _ => …`) needs
+/// those arms reordered, or the bytes it writes change: check each guarded
+/// site, and digest the generator's output before and after.
 #[macro_export]
 macro_rules! choose {
     ($draw:expr; $($weight:literal $(if $guard:expr)? => $arm:expr,)* else $last_weight:literal => $last:expr $(,)?) => {{
@@ -67,7 +79,7 @@ macro_rules! choose {
         'chosen: {
             $(
                 if at == slot {
-                    if true $(&& $guard)? {
+                    if true $(&& $crate::generate::choose::guard(site, slot, WEIGHTS.len(), $guard))? {
                         $crate::generate::choose::taken(site, slot, WEIGHTS.len());
                         break 'chosen $arm;
                     }
@@ -125,64 +137,112 @@ pub fn taken(site: &'static str, arm: usize, arms: usize) {
     let _ = (site, arm, arms);
 }
 
+/// Records, in a test build, whether the guard of alternative `arm` of `site`
+/// held; returns `held`.
+#[inline]
+#[must_use]
+pub fn guard(site: &'static str, arm: usize, arms: usize, held: bool) -> bool {
+    #[cfg(test)]
+    census::record_guard(site, arm, arms, held);
+    #[cfg(not(test))]
+    let _ = (site, arm, arms);
+    held
+}
+
 /// What the choice sites took while a closure ran (test builds only).
 #[cfg(test)]
 pub mod census {
     use std::cell::RefCell;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// Each site (`file:line:column`), with how many alternatives it has and
-    /// those taken.
-    pub type Taken = BTreeMap<&'static str, (usize, BTreeSet<usize>)>;
+    /// What one site did: how many alternatives it has, those taken, and for
+    /// each guarded alternative whether its guard was seen holding and failing.
+    #[derive(Debug, Default)]
+    pub struct Site {
+        /// How many alternatives the site has.
+        pub arms: usize,
+        /// The alternatives taken.
+        pub seen: BTreeSet<usize>,
+        /// Each guarded alternative: `[held, failed]`.
+        pub guards: BTreeMap<usize, [bool; 2]>,
+    }
+
+    /// Each site (`file:line:column`) and what it did.
+    pub type Taken = BTreeMap<&'static str, Site>;
 
     thread_local! {
         static TAKEN: RefCell<Option<Taken>> = const { RefCell::new(None) };
     }
 
-    pub(super) fn record(site: &'static str, arm: usize, arms: usize) {
+    fn with_site(site: &'static str, arms: usize, then: impl FnOnce(&mut Site)) {
         TAKEN.with(|taken| {
             if let Some(taken) = taken.borrow_mut().as_mut() {
-                taken
-                    .entry(site)
-                    .or_insert_with(|| (arms, BTreeSet::new()))
-                    .1
-                    .insert(arm);
+                let entry = taken.entry(site).or_default();
+                entry.arms = arms;
+                then(entry);
             }
         });
     }
 
-    /// Runs `draws` and returns what every site it reached took.
+    pub(super) fn record(site: &'static str, arm: usize, arms: usize) {
+        with_site(site, arms, |entry| {
+            entry.seen.insert(arm);
+        });
+    }
+
+    pub(super) fn record_guard(site: &'static str, arm: usize, arms: usize, held: bool) {
+        with_site(site, arms, |entry| {
+            entry.guards.entry(arm).or_default()[usize::from(!held)] = true;
+        });
+    }
+
+    /// Runs `draws` and returns what every site it reached did.
     pub fn take(draws: impl FnOnce()) -> Taken {
         TAKEN.with(|taken| *taken.borrow_mut() = Some(Taken::new()));
         draws();
         TAKEN.with(|taken| taken.borrow_mut().take().unwrap_or_default())
     }
 
-    /// Asserts that `draws` reached every `choose!` of `source` (the text of
-    /// the file `file`, as `include_str!` reads it) and took each of its
-    /// alternatives. The panic names each alternative never taken and each
-    /// site never reached, by line.
+    /// Asserts that `draws` reached every `choose!` and `dispatch!` of `source`
+    /// (the text of the file `file`, as `include_str!` reads it), took each of
+    /// their alternatives and saw each guard both hold and fail. The panic names
+    /// each alternative never taken, each guard seen one way only and each site
+    /// never reached, by line.
     pub fn assert_every_alternative(file: &str, source: &str, draws: impl FnOnce()) {
         let taken = take(draws);
-        let here: Vec<(&str, &(usize, BTreeSet<usize>))> = taken
+        let here: Vec<(&str, &Site)> = taken
             .iter()
-            .filter_map(|(site, arms)| Some((site.strip_prefix(file)?.strip_prefix(':')?, arms)))
+            .filter_map(|(site, what)| Some((site.strip_prefix(file)?.strip_prefix(':')?, what)))
             .collect();
         let mut missing = Vec::new();
-        for (site, (arms, seen)) in &here {
-            for arm in 0..*arms {
-                if !seen.contains(&arm) {
-                    missing.push(format!("{file}:{site}: alternative {arm} of {arms}"));
+        let mut reached: BTreeMap<usize, usize> = BTreeMap::new();
+        for (site, what) in &here {
+            for arm in 0..what.arms {
+                if !what.seen.contains(&arm) {
+                    missing.push(format!("{file}:{site}: alternative {arm} of {}", what.arms));
                 }
             }
+            for (arm, [held, failed]) in &what.guards {
+                for (seen, how) in [(held, "held"), (failed, "failed")] {
+                    if !seen {
+                        missing.push(format!(
+                            "{file}:{site}: the guard of alternative {arm} never {how}"
+                        ));
+                    }
+                }
+            }
+            if let Some(line) = site.split(':').next().and_then(|line| line.parse().ok()) {
+                *reached.entry(line).or_default() += 1;
+            }
         }
-        let written = sites(source);
-        let reached: BTreeSet<usize> = here
-            .iter()
-            .filter_map(|(site, _)| site.split(':').next()?.parse().ok())
-            .collect();
-        for line in written.difference(&reached) {
-            missing.push(format!("{file}:{line}: a choose! no draw reached"));
+        for (line, written) in sites(source) {
+            let got = reached.get(&line).copied().unwrap_or_default();
+            if got < written {
+                missing.push(format!(
+                    "{file}:{line}: {} of {written} choose!/dispatch! no draw reached",
+                    written - got
+                ));
+            }
         }
         assert!(
             missing.is_empty(),
@@ -191,17 +251,65 @@ pub mod census {
         );
     }
 
-    /// The lines (from 1) on which `source` invokes `choose!`, outside comments.
-    pub fn sites(source: &str) -> BTreeSet<usize> {
-        source
-            .lines()
-            .enumerate()
-            .filter(|(_, line)| {
-                let code = line.split("//").next().unwrap_or_default();
-                code.contains("choose!(") || code.contains("dispatch!(")
-            })
-            .map(|(at, _)| at + 1)
-            .collect()
+    /// The lines (from 1) on which `source` invokes `choose!` or `dispatch!`,
+    /// each with how many times; comments, strings and character literals are
+    /// not code.
+    pub fn sites(source: &str) -> BTreeMap<usize, usize> {
+        let mut sites = BTreeMap::new();
+        for (at, line) in code(source).lines().enumerate() {
+            let count = line.matches("choose!(").count() + line.matches("dispatch!(").count();
+            if count > 0 {
+                sites.insert(at + 1, count);
+            }
+        }
+        sites
+    }
+
+    /// `source` with each comment, string and character literal blanked to
+    /// spaces, line breaks kept. Raw strings are read as plain ones.
+    pub fn code(source: &str) -> String {
+        #[derive(Clone, Copy, PartialEq)]
+        enum In {
+            Code,
+            Line,
+            Block,
+            Str,
+        }
+        let chars: Vec<char> = source.chars().collect();
+        let mut out = String::with_capacity(source.len());
+        let mut state = In::Code;
+        let mut at = 0;
+        while let Some(&c) = chars.get(at) {
+            let next = chars.get(at + 1).copied();
+            let (keep, step, then) = match (state, c, next) {
+                (_, '\n', _) if state == In::Line => (false, 1, In::Code),
+                (In::Code, '/', Some('/')) => (false, 2, In::Line),
+                (In::Code, '/', Some('*')) => (false, 2, In::Block),
+                (In::Code, '"', _) => (false, 1, In::Str),
+                // A character literal: `'x'` or `'\x'`; any other `'` is a lifetime.
+                (In::Code, '\'', Some('\\')) if chars.get(at + 3) == Some(&'\'') => {
+                    (false, 4, In::Code)
+                }
+                (In::Code, '\'', Some(_)) if chars.get(at + 2) == Some(&'\'') => {
+                    (false, 3, In::Code)
+                }
+                (In::Code, _, _) => (true, 1, In::Code),
+                (In::Block, '*', Some('/')) => (false, 2, In::Code),
+                (In::Str, '\\', Some(_)) => (false, 2, In::Str),
+                (In::Str, '"', _) => (false, 1, In::Code),
+                _ => (false, 1, state),
+            };
+            for skipped in chars.iter().skip(at).take(step) {
+                out.push(if keep || *skipped == '\n' {
+                    *skipped
+                } else {
+                    ' '
+                });
+            }
+            at += step;
+            state = then;
+        }
+        out
     }
 }
 
@@ -333,10 +441,15 @@ mod tests {
                 three(&mut Draw::new(&mut Unstructured::new(&bytes)), false);
             }
         });
-        let (arms, seen) = taken.values().next().expect("one site");
+        let site = taken.values().next().expect("one site");
         assert_eq!(taken.len(), 1);
-        assert_eq!(*arms, 3);
-        assert_eq!(seen.iter().copied().collect::<Vec<_>>(), [0, 2]);
+        assert_eq!(site.arms, 3);
+        assert_eq!(site.seen.iter().copied().collect::<Vec<_>>(), [0, 2]);
+        // The guard of alternative 1 was drawn, and never held.
+        assert_eq!(
+            site.guards.iter().collect::<Vec<_>>(),
+            [(&1, &[false, true])]
+        );
 
         // Nothing is recorded outside `take`.
         three(&mut Draw::new(&mut Unstructured::new(&[1])), true);
@@ -362,7 +475,121 @@ mod tests {
             .cloned()
             .unwrap_or_default();
         assert!(message.contains("alternative 1 of 2"), "{message}");
-        assert!(message.contains("a choose! no draw reached"), "{message}");
+        assert!(
+            message.contains("choose!/dispatch! no draw reached"),
+            "{message}"
+        );
+    }
+
+    /// The census asserts each guard both ways: one that always holds (a
+    /// condition mutated to `true`) fails it as one that never does.
+    #[test]
+    fn the_census_assertion_fails_on_a_guard_seen_one_way_only() {
+        fn guarded(draw: &mut Draw<'_, '_>, allow: bool) -> u8 {
+            crate::choose!(*draw; 1 => 0, 1 if allow => 1, else 1 => 2)
+        }
+        let line = line!() - 2;
+        let source = "\n".repeat(line as usize - 1) + "crate::choose!(";
+        let run = |allows: &'static [bool]| {
+            let source = source.clone();
+            std::panic::catch_unwind(move || {
+                census::assert_every_alternative(file!(), &source, || {
+                    for allow in allows {
+                        for bytes in every_byte() {
+                            guarded(&mut Draw::new(&mut Unstructured::new(&bytes)), *allow);
+                        }
+                    }
+                });
+            })
+        };
+        run(&[true, false]).expect("every alternative, the guard both ways");
+        let message = |allows| {
+            run(allows)
+                .expect_err("the guard is seen one way only")
+                .downcast_ref::<String>()
+                .cloned()
+                .unwrap_or_default()
+        };
+        let always = message(&[true]);
+        assert!(
+            always.contains("the guard of alternative 1 never failed"),
+            "{always}"
+        );
+        let never = message(&[false]);
+        assert!(
+            never.contains("the guard of alternative 1 never held"),
+            "{never}"
+        );
+        assert!(never.contains("alternative 1 of 3"), "{never}");
+    }
+
+    /// Two choices on one line are two sites: the census sees one never reached.
+    #[test]
+    fn the_census_counts_each_choice_of_a_line() {
+        fn first(draw: &mut Draw<'_, '_>) -> u8 {
+            crate::choose!(*draw; 1 => 0, else 1 => 1)
+        }
+        let line = line!() - 2;
+        let one = "\n".repeat(line as usize - 1) + "crate::choose!(";
+        let draws = || {
+            for bytes in every_byte() {
+                first(&mut Draw::new(&mut Unstructured::new(&bytes)));
+            }
+        };
+        census::assert_every_alternative(file!(), &one, draws);
+        let two = one.clone() + " choose!(";
+        let failure = std::panic::catch_unwind(|| {
+            census::assert_every_alternative(file!(), &two, draws);
+        })
+        .expect_err("the second choice of the line is never reached");
+        let message = failure
+            .downcast_ref::<String>()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            message.contains(&format!(":{line}: 1 of 2 choose!/dispatch!")),
+            "{message}"
+        );
+    }
+
+    /// Every file of `generate/` that makes a choice runs a census over it.
+    #[test]
+    fn every_file_that_chooses_has_a_census() {
+        fn files(dir: &std::path::Path, into: &mut Vec<std::path::PathBuf>) {
+            let entries = std::fs::read_dir(dir).expect("generate/ is readable");
+            for entry in entries {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    files(&path, into);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    into.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/generate");
+        let mut all = Vec::new();
+        files(&root, &mut all);
+        let mut without = Vec::new();
+        let mut with = 0;
+        for path in all {
+            if path.ends_with("choose.rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).expect("a source file");
+            if census::sites(&source).is_empty() {
+                continue;
+            }
+            with += 1;
+            // Called from code, not named in a comment or a string.
+            if !census::code(&source).contains("census::assert_every_alternative(") {
+                without.push(path.display().to_string());
+            }
+        }
+        assert!(with > 0, "no file of {} chooses", root.display());
+        assert!(
+            without.is_empty(),
+            "choices with no census test: {without:?}"
+        );
     }
 
     fn by_name(name: &str) -> u8 {
@@ -378,24 +605,36 @@ mod tests {
         let taken = census::take(|| {
             assert_eq!(["a", "b", "c", "d", ""].map(by_name), [1, 2, 2, 3, 3]);
         });
-        let (arms, seen) = taken.values().next().expect("one site");
+        let site = taken.values().next().expect("one site");
         assert_eq!(taken.len(), 1);
-        assert_eq!(*arms, 3);
-        assert_eq!(seen.iter().copied().collect::<Vec<_>>(), [0, 1, 2]);
+        assert_eq!(site.arms, 3);
+        assert_eq!(site.seen.iter().copied().collect::<Vec<_>>(), [0, 1, 2]);
+        assert!(site.guards.is_empty());
 
         let taken = census::take(|| {
             by_name("c");
         });
-        let (_, seen) = taken.values().next().expect("one site");
-        assert_eq!(seen.iter().copied().collect::<Vec<_>>(), [1]);
+        let site = taken.values().next().expect("one site");
+        assert_eq!(site.seen.iter().copied().collect::<Vec<_>>(), [1]);
     }
 
     #[test]
-    fn sites_are_the_lines_that_invoke_the_macro_outside_comments() {
-        let source = "a\n  choose!(d; 1 => x, else 1 => y)\n// choose!(no)\nb // choose!(no)\nlet v = choose!(\ndispatch!(n;\n";
+    fn sites_are_the_lines_that_invoke_the_macro_outside_comments_and_strings() {
+        let source = concat!(
+            "a\n",
+            "  choose!(d; 1 => x, else 1 => y)\n",
+            "// choose!(no)\n",
+            "b // choose!(no)\n",
+            "let v = choose!(\n",
+            "dispatch!(n;\n",
+            "/* choose!(no)\n",
+            "choose!(no) */ x = choose!(d; 1 => a, else 1 => choose!(d; 1 => b, else 1 => c))\n",
+            "let s = \"// choose!(no)\"; let c = '\"'; let l: &'a str = dispatch!(n; else => \"\");\n",
+            "let e = \"\\\" choose!(no)\"; let q = '\\''; choose!(\n",
+        );
         assert_eq!(
             census::sites(source).into_iter().collect::<Vec<_>>(),
-            [2, 5, 6]
+            [(2, 1), (5, 1), (6, 1), (8, 2), (9, 1), (10, 1)]
         );
     }
 }
