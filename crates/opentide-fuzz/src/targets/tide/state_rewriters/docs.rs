@@ -730,7 +730,7 @@ pub(super) fn render_all(names: &Names, flavor: &str) -> Result<Rendered, String
         .into_iter()
         .map(|output| {
             (
-                output.path.display().to_string(),
+                crate::slashes(&output.path.display().to_string()),
                 String::from_utf8_lossy(&output.bytes).into_owned(),
             )
         })
