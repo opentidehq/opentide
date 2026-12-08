@@ -657,8 +657,9 @@ fn named_char(b: u8) -> (c: char)
 /// Proved (#2927): no panic; `Some` exactly when the token is quoted and
 /// `value_from` from byte 1 is, with its bytes. By `lemma_value_check` that
 /// is exactly when `first_bad` finds no invalid escape and no escape takes
-/// the closing quote (true of every token the lexer closes): the value and
-/// the check's finding come from one reading. Plain text between escapes
+/// the closing quote (`lands`; not proved here: the lexer's guarantee that
+/// every token it closes lands): the value and the check's finding come
+/// from one reading. Plain text between escapes
 /// is copied as the token's own bytes, in one `push_str` per run.
 #[expect(clippy::too_many_lines, reason = "the proof blocks between the steps are most of it (#2927)")]
 pub(crate) fn quoted_value(raw: &str) -> (r: Option<String>)
