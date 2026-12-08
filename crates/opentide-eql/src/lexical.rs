@@ -46,22 +46,15 @@ pub fn prepare(source: &str) -> Prepared {
             // quote is an error token (a `?`, a token) and the lexer reads on
             // after it.
             b'"' | b'\'' | b'?' => i = strings.end(source, i).unwrap_or(i + 1),
-            b'`' => {
-                let mut j = i + 1;
-                loop {
-                    match bytes.get(j) {
-                        None => return Prepared { comments },
-                        Some(b'`') if bytes.get(j + 1) == Some(&b'`') => j += 2,
-                        Some(b'`') => break,
-                        Some(_) => j += 1,
-                    }
-                }
-                i = j + 1;
-            }
+            // A backtick-quoted name, the lexer's scan (#3202). Unclosed, the
+            // backtick is an error token and the lexer reads on after it.
+            b'`' => i = strings.name_end(source, i).unwrap_or(i + 1),
+            // A line comment, to the line break: a LF or a CR, as the lexer's
+            // `line_end` (#3209's review).
             b'/' if bytes.get(i + 1) == Some(&b'/') => {
                 i = bytes[i..]
                     .iter()
-                    .position(|&b| b == b'\n')
+                    .position(|&b| b == b'\n' || b == b'\r')
                     .map_or(bytes.len(), |n| i + n + 1);
             }
             b'/' if bytes.get(i + 1) == Some(&b'*') => {
@@ -210,5 +203,128 @@ mod tests {
         // Strings and backticks are not comments.
         let p = prepare("process where a == \"/* /* */\" and `/*` == 1");
         assert!(p.comments.is_empty());
+    }
+
+    /// The nested comments of `src` as the lexer reads them: its block comments that end past the
+    /// first `*/` after their opener (what `prepare` reports as `Nested`).
+    fn lexer_nested(src: &str) -> Vec<(usize, usize)> {
+        crate::lexer::lex(src)
+            .iter()
+            .filter_map(|l| {
+                let kind = <crate::syntax::Lang as rowan::Language>::kind_from_raw(l.kind);
+                let r = std::ops::Range::<usize>::from(l.range);
+                if kind != crate::syntax::SyntaxKind::BLOCK_COMMENT {
+                    return None;
+                }
+                let first = src
+                    .get(r.start + 2..)?
+                    .find("*/")
+                    .map(|n| r.start + 2 + n + 2);
+                (first != Some(r.end)).then_some((r.start, r.end))
+            })
+            .collect()
+    }
+
+    /// `prepare`'s nested comments of `src`.
+    fn prepared_nested(src: &str) -> Vec<(usize, usize)> {
+        prepare(src)
+            .comments
+            .iter()
+            .filter_map(|c| match c {
+                CommentFinding::Nested(span) => Some((span.start, span.end)),
+                CommentFinding::NotAComment(_) => None,
+            })
+            .collect()
+    }
+
+    /// `prepare` ends a backtick-quoted name where the lexer does (#3202): an
+    /// unclosed backtick is an error token the lexer reads on after, and a
+    /// run of two backticks that nothing closes later ends the name one
+    /// backtick before the run's end; before, `prepare` stopped reading at
+    /// both, so a nested comment after them went unreported.
+    #[test]
+    fn backticks_end_where_the_lexer_ends_them() {
+        for (src, nested) in [
+            ("process where `a /* x /* y */ z */", 1),
+            ("`a`` /* x /* y */ z */", 1),
+            ("`a``` /* x /* y */ z */", 1),
+            ("`` /* x /* y */ z */", 1),
+            // Closed names still hide what they hold, doubled backticks and line breaks too.
+            ("`a``b` /* x /* y */ z */", 1),
+            ("`/* x /* y */ z */`", 0),
+            ("`a\n/* x /* y */ z */`", 0),
+            ("`a\r/* x /* y */ z */`", 0),
+            ("`a`` /* x /* y */ z */`", 0),
+        ] {
+            assert_eq!(prepared_nested(src).len(), nested, "{src:?}");
+            assert_eq!(prepared_nested(src), lexer_nested(src), "{src:?}");
+        }
+    }
+
+    /// A line comment ends at a CR as at a LF, as the lexer ends it: the text
+    /// after the CR is code (`prepare` read on to the next LF, so it missed
+    /// the nested comment there; #3209's review).
+    #[test]
+    fn a_line_comment_ends_at_a_carriage_return() {
+        for (src, nested) in [
+            ("// x\r/* a /* b */ c */", 1),
+            ("// x\r\n/* a /* b */ c */", 1),
+            ("// x\n/* a /* b */ c */", 1),
+            ("// x /* a /* b */ c */", 0),
+        ] {
+            assert_eq!(prepared_nested(src).len(), nested, "{src:?}");
+            assert_eq!(prepared_nested(src), lexer_nested(src), "{src:?}");
+        }
+    }
+
+    /// Every text of up to six pieces of backticks, quotes, comment openers
+    /// and closers, line breaks (LF and CR) and words: `prepare` finds the
+    /// nested comments the lexer reads (#3202, #2914).
+    #[test]
+    fn prepare_finds_the_nested_comments_the_lexer_reads() {
+        const PIECES: [&str; 9] = ["`", "``", "a", "/*", "*/", "\n", "\r", "\"", "//"];
+        let mut texts = vec![String::new()];
+        let mut checked = 0;
+        for _ in 0..6 {
+            let mut next = Vec::with_capacity(texts.len() * PIECES.len());
+            for text in &texts {
+                for piece in PIECES {
+                    let src = format!("{text}{piece}");
+                    assert_eq!(prepared_nested(&src), lexer_nested(&src), "{src:?}");
+                    checked += 1;
+                    next.push(src);
+                }
+            }
+            texts = next;
+        }
+        assert_eq!(checked, 597_870);
+    }
+
+    /// The backtick names are read through the lexer's scan, within its
+    /// proved bound (#3202): the reads are at least half the source (a
+    /// private loop, as before, reads none of the lexer's) and at most the
+    /// bound. That the memo is reused is not what this shows: a name scan
+    /// fails only when no backtick follows, so at most once per source, and a
+    /// fresh memo per backtick would read the same.
+    #[test]
+    fn hostile_backticks_are_read_through_the_lexers_scan() {
+        let n = 50_000;
+        for source in [
+            "`a".repeat(n),
+            format!("`{}", "``".repeat(n)),
+            "``a".repeat(n),
+        ] {
+            crate::lexer::scans::READS.with(|reads| reads.set(0));
+            let _ = prepare(&source);
+            let reads = crate::lexer::scans::READS.with(std::cell::Cell::get);
+            // At least half the source: the names are read (75,000 to 100,000 here), and at most
+            // the lexer's proved bound.
+            assert!(
+                (source.len() / 2..=21 * source.len() + 4096).contains(&reads),
+                "{:?}: {reads} reads, {} bytes",
+                source.get(..12),
+                source.len()
+            );
+        }
     }
 }

@@ -435,8 +435,10 @@ pub proof fn lemma_same_uuid(x: Seq<char>, y: Seq<char>)
     }
 }
 
-/// A text is canonical exactly when it is its own canonical form.
-proof fn lemma_canonical_iff(t: Seq<char>)
+/// A text is canonical exactly when it is its own canonical form. Public:
+/// a caller reads off `shaped(t, true)` that a canonical form holds no
+/// upper-case letter (opentide-compile's Defender rule id, #2941).
+pub proof fn lemma_canonical_iff(t: Seq<char>)
     ensures
         shaped(t, true) == (canonical_of(t) == Some(t)),
 {

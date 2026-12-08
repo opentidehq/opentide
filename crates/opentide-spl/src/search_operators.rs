@@ -434,6 +434,10 @@ pub(crate) fn skip_hidden_own(source: &str, i: usize, end: usize) -> Option<usiz
             let mut j = i + 1;
             while j < end {
                 if bytes[j] == b'\\' {
+                    // A backslash takes no line feed: unclosed (#2916).
+                    if bytes.get(j + 1) == Some(&b'\n') {
+                        return Some(end);
+                    }
                     j += 2;
                     continue;
                 }

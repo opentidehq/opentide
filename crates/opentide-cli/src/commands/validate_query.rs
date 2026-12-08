@@ -1646,6 +1646,7 @@ mod tests {
             end_column: 5,
             field_path: vec!["configurations".into()],
             suggestion: None,
+            shown_suggestion: None,
         };
         let error = engine_diagnostic(
             &finding,

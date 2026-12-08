@@ -594,7 +594,9 @@ fn quoted_scalar(tail: &str, at: usize, quote: char) -> Option<Scalar> {
             c if c == quote => {
                 if quote == '\'' && chars.peek().map(|(_, n)| *n) == Some('\'') {
                     chars.next();
-                    scalar.push('\'', i);
+                    // `''` is an escape of two bytes: a span that ends on
+                    // its `'` ends after both (review of #3178, nit 2).
+                    scalar.push_escape('\'', i, 2);
                     blanks = 0;
                     continue;
                 }

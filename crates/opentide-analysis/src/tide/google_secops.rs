@@ -259,6 +259,10 @@ pub(crate) fn assembled(source: &str, configurations: Option<Node<'_>>) -> Optio
         }
         let line = finding.range.start.line as usize + 1;
         let at = rule.locate(Some(line), None);
+        // The engine's suggestion is text for the rendered rule, not for the
+        // YAML the finding moves onto (a key, a `match` item): no edit is
+        // offered there (#3125; YARA-L suggests none today).
+        finding.suggestion = None;
         let target = match at.key {
             // A rendered `match` or `options` line: the value it came from.
             Some(key @ ("match" | "options")) => {
