@@ -199,7 +199,7 @@ fn word_continues(s: &str, end: usize) -> (r: bool)
 
 /// SPL's `"` string for the toolkit's quote scanner (#2916): a backslash
 /// takes any byte but a line feed (bit 0x0A: `0x400`), and no byte stops it.
-pub const DOUBLE: QuoteRule = QuoteRule {
+pub(crate) const DOUBLE: QuoteRule = QuoteRule {
     delim: 0x22,
     escape: Escape::Backslash,
     stops: ByteSet(0),
@@ -207,7 +207,7 @@ pub const DOUBLE: QuoteRule = QuoteRule {
 };
 
 /// SPL's `'` string: as [`DOUBLE`], under `'`.
-pub const SINGLE: QuoteRule = QuoteRule {
+pub(crate) const SINGLE: QuoteRule = QuoteRule {
     delim: 0x27,
     escape: Escape::Backslash,
     stops: ByteSet(0),
@@ -215,7 +215,7 @@ pub const SINGLE: QuoteRule = QuoteRule {
 };
 
 /// The rule of the quote `q`.
-pub open spec fn rule_of(q: u8) -> QuoteRule {
+pub(crate) open spec fn rule_of(q: u8) -> QuoteRule {
     if q == 0x22u8 {
         DOUBLE
     } else {

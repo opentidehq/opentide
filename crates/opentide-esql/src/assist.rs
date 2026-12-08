@@ -521,7 +521,8 @@ mod tests {
     fn an_unclosed_backtick_name_holds_the_cursor() {
         assert_eq!(last_pipe("FROM a | EVAL `x | "), Some(7));
         assert_eq!(last_pipe("FROM a | EVAL `x\n| "), Some(7));
-        // `` `x` `` closes, and the backtick after it opens a name that does not.
+        // A doubled backtick inside a name is an escaped backtick, so `` `x`` | `` is one
+        // name that does not close.
         assert_eq!(last_pipe("FROM a | EVAL `x`` | "), Some(7));
         let src = "FROM a | EVAL `x` | ";
         assert_eq!(last_pipe(src), src.rfind('|'));
