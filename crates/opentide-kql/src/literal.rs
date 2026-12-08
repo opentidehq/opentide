@@ -93,21 +93,14 @@ pub fn kql_escapes() -> (t: Escapes)
     t
 }
 
-/// The characters the writer puts for `c`: `\\`, `\"`, `\n`, `\r`, `\t`, or
-/// `c` itself.
+/// The characters the writer puts for `c`: a backslash and its code in
+/// `kql_named` (`\\`, `\"`, `\n`, `\r`, `\t`), or `c` itself. Stated over the
+/// table's entries, so the five pairs are written once in spec (and once in
+/// the `KQL_NAMED` the code reads); `kql_unescape`, the reader, stays apart.
 pub open spec fn kql_escape(c: char) -> Seq<char> {
-    if c == '\\' {
-        seq!['\\', '\\']
-    } else if c == '"' {
-        seq!['\\', '"']
-    } else if c == '\n' {
-        seq!['\\', 'n']
-    } else if c == '\r' {
-        seq!['\\', 'r']
-    } else if c == '\t' {
-        seq!['\\', 't']
-    } else {
-        seq![c]
+    match code_of(kql_named(), c) {
+        Some(k) => seq!['\\', k],
+        None => seq![c],
     }
 }
 
@@ -131,13 +124,6 @@ proof fn lemma_kql_escaped(t: Escapes, c: char)
     ensures
         escaped(t, c) == kql_escape(c),
 {
-    reveal_with_fuel(code_of, 6);
-    let n = kql_named();
-    assert(n.skip(1) =~= seq![('"', '"'), ('\n', 'n'), ('\r', 'r'), ('\t', 't')]);
-    assert(n.skip(1).skip(1) =~= seq![('\n', 'n'), ('\r', 'r'), ('\t', 't')]);
-    assert(n.skip(1).skip(1).skip(1) =~= seq![('\r', 'r'), ('\t', 't')]);
-    assert(n.skip(1).skip(1).skip(1).skip(1) =~= seq![('\t', 't')]);
-    assert(n.skip(1).skip(1).skip(1).skip(1).skip(1) =~= Seq::<(char, char)>::empty());
 }
 
 /// What the table writes for `value` is KQL's body of it.
