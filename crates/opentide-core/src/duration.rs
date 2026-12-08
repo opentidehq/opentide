@@ -2247,6 +2247,10 @@ pub fn sentinel_isoformat(seconds: u64) -> (r: String)
 /// the same number of seconds for every duration from one second to
 /// [`ELASTIC_MAX_SECONDS`] (`lemma_elastic_round_trip`).
 #[must_use]
+#[expect(
+    clippy::manual_is_multiple_of,
+    reason = "Verus has no specification of `is_multiple_of`"
+)]
 pub fn elastic_format(total: u64) -> (r: String)
     ensures
         r@ == elastic_text(total as nat),
@@ -2292,6 +2296,7 @@ pub fn elastic_date_math(value: &str) -> (r: Result<String, DurationError>)
         r matches Ok(text) ==> elastic_spec(text@, false) == elastic_spec(value@, false),
 {
     let seconds = elastic_seconds(value, false)?;
+    #[expect(clippy::cast_possible_truncation, reason = "at most ELASTIC_MAX_SECONDS, proved")]
     let total = seconds as u64;
     proof {
         assert(seconds > 0);
@@ -2787,7 +2792,7 @@ mod tests {
             (86_400, "1d"),
             (86_460, "1441m"),
             (90_000, "25h"),
-            (i64::MAX as u64, "9223372036854775807s"),
+            (i64::MAX.unsigned_abs(), "9223372036854775807s"),
         ] {
             assert_eq!(elastic_format(seconds), text);
             if seconds > 0 {
@@ -2799,7 +2804,7 @@ mod tests {
             }
         }
         let mut seconds = 1;
-        while seconds <= i64::MAX as u64 {
+        while seconds <= i64::MAX.unsigned_abs() {
             let text = elastic_format(seconds);
             assert_eq!(
                 elastic_seconds(&text, false),
@@ -2808,7 +2813,9 @@ mod tests {
             );
             seconds += 92_233_720_368_547;
         }
-        for value in ["5m", "300s", "PT1H", "P14D", "1d2h", "1h10m", "0090s", "P1DT1S"] {
+        for value in [
+            "5m", "300s", "PT1H", "P14D", "1d2h", "1h10m", "0090s", "P1DT1S",
+        ] {
             let text = elastic_date_math(value).unwrap();
             assert_eq!(
                 elastic_seconds(&text, false),
