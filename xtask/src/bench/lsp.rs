@@ -149,7 +149,8 @@ struct SessionInfo {
 /// (it must end the session with `shutdown` and `exit`), reaps the server
 /// and returns what `drive` returned with the server's peak RSS. A server
 /// that does not exit within [`EXIT_TIMEOUT`], exits with a status other
-/// than 0, or whose peak RSS does not exceed xtask's own fails the run.
+/// than 0, or whose peak RSS does not exceed xtask's own by more than
+/// [`measure::OWN_RSS_MARGIN`] fails the run.
 fn run_server<T>(
     program: &Path,
     args: &[OsString],
