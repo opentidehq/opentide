@@ -496,3 +496,138 @@ impl Kql<'_, '_> {
         text
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generate::query::tests::buffers;
+
+    /// What `f` writes over a range of draws, with no flaw and one bound table.
+    fn draws(f: impl Fn(&mut Kql<'_, '_>) -> String) -> Vec<String> {
+        buffers(400, 0x3164_0000_0002)
+            .iter()
+            .map(|bytes| {
+                let mut u = Unstructured::new(bytes);
+                let mut d = Draw::new(&mut u);
+                let flaws = Flaws::draw(&mut d, 0);
+                f(&mut Kql {
+                    d,
+                    depth: Depth::new(3),
+                    flaws,
+                    scalars: Vec::new(),
+                    tabulars: vec!["bound_0".to_owned()],
+                    cat: catalog::kql(),
+                })
+            })
+            .collect()
+    }
+
+    /// A named shape a draw may have.
+    type Shape<'a> = (&'a str, &'a dyn Fn(&str) -> bool);
+
+    /// Every draw is one of the `shapes`, and each shape is seen.
+    fn each_shape(texts: &[String], shapes: &[Shape<'_>]) {
+        for text in texts {
+            assert!(
+                shapes.iter().any(|(_, is)| is(text)),
+                "{text} is none of the shapes"
+            );
+        }
+        for (name, is) in shapes {
+            assert!(texts.iter().any(|t| is(t)), "no draw is a {name}");
+        }
+    }
+
+    #[test]
+    fn a_string_is_one_of_the_seven_forms() {
+        let texts = draws(|k| k.string());
+        let word = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase());
+        each_shape(
+            &texts,
+            &[
+                ("double-quoted word", &|t| {
+                    t.strip_prefix('"')
+                        .and_then(|r| r.strip_suffix('"'))
+                        .is_some_and(word)
+                }),
+                ("single-quoted word", &|t| {
+                    t.strip_prefix('\'')
+                        .and_then(|r| r.strip_suffix('\''))
+                        .is_some_and(word)
+                }),
+                ("two words", &|t| {
+                    t.strip_prefix('"')
+                        .and_then(|r| r.strip_suffix('"'))
+                        .and_then(|r| r.split_once(' '))
+                        .is_some_and(|(a, b)| a == b)
+                }),
+                ("verbatim path", &|t| t.starts_with("@\"C:\\Users\\")),
+                ("unicode", &|t| t == "\"\u{e9}\u{1F600}\""),
+                ("escaped quote", &|t| t.contains("\\\"")),
+                ("hex string", &|t| t.starts_with("h\"")),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_source_is_one_of_its_seven_forms() {
+        let texts = draws(|k| k.source());
+        let tables = &catalog::kql().tables;
+        each_shape(
+            &texts,
+            &[
+                ("table", &|t| tables.iter().any(|n| n == t)),
+                ("bound table", &|t| t == "bound_0"),
+                ("datatable", &|t| t.starts_with("datatable(")),
+                ("print", &|t| t.starts_with("print ")),
+                ("range", &|t| t.starts_with("range ")),
+                ("union", &|t| t.starts_with("union ")),
+                ("custom table", &|t| {
+                    t.ends_with("_CL") && !tables.iter().any(|n| n == t)
+                }),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_stage_is_the_operator_its_arm_names() {
+        let texts = draws(|k| k.stage());
+        let starts = |p: &'static str| move |t: &str| t.starts_with(p);
+        let (wh, ex, pr, su, jo, di, to) = (
+            starts("where "),
+            starts("extend "),
+            starts("project"),
+            starts("summarize"),
+            starts("join kind="),
+            starts("distinct "),
+            starts("top "),
+        );
+        each_shape(
+            &texts,
+            &[
+                ("where", &wh),
+                ("extend", &ex),
+                ("project", &|t| pr(t) && !t.starts_with("project-")),
+                ("summarize", &su),
+                ("join", &jo),
+                ("mv-expand", &|t| {
+                    t.starts_with("mv-expand ") || t.starts_with("mvexpand ")
+                }),
+                ("take", &|t| {
+                    t.starts_with("take ") || t.starts_with("limit ")
+                }),
+                ("sort", &|t| {
+                    t.starts_with("sort by ") || t.starts_with("order by ")
+                }),
+                ("distinct", &di),
+                ("top", &to),
+                ("count", &|t| t == "count"),
+                ("project-away", &starts("project-away ")),
+                ("project-rename", &starts("project-rename ")),
+                ("parse", &starts("parse ")),
+                ("lookup", &starts("lookup kind=leftouter (")),
+                ("union", &starts("union ")),
+            ],
+        );
+    }
+}

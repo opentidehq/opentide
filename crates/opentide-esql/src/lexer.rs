@@ -1118,8 +1118,8 @@ spec fn tq_read(t: Triple, b: Seq<u8>, start: int) -> int {
 /// triple-quoted scans' reads never pass their `front`; the double-quoted
 /// readings are paid with two bytes a scan and what they move their memo's
 /// front (`calls`: the readings made, never more than where the last one's
-/// token ended). The driver calls it at increasing starts (`last`), which it
-/// cannot state: trusted (docs/internal/proofs.md). The end is after a `"`,
+/// token ended). The driver calls it at increasing starts (`last() <= start`,
+/// which `token` proves, as it does the reads' bound). The end is after a `"`,
 /// which is ASCII, so a char boundary.
 fn string_at(
     s: &str,
@@ -2529,7 +2529,9 @@ mod tests {
     /// the end of the line, and so would the reading from each `\"` after it. The lexer reads
     /// the line once (it read it once per quote, quadratically, before #2639): at this size the
     /// quadratic reading would not end in minutes. The work is bounded by the proof of `lex`
-    /// (`lemma_reads_total`); this holds the input to a lex that ends and tiles the source.
+    /// (`lemma_reads_total`); this holds the input to a lex that ends and tiles the source, and
+    /// counts the reading's bytes at run time: `string_at` at every quote in turn, one memo
+    /// kept as the driver keeps it, spans (`Skip::spans`) no more than the source's length.
     #[test]
     fn a_string_cut_by_a_line_break_is_read_once() {
         for pairs in [1_000_usize, 10_000, 200_000] {
@@ -2537,6 +2539,23 @@ mod tests {
             let lexemes = lex(&source);
             let end = lexemes.last().map_or(0, |l| usize::from(l.range.end()));
             assert_eq!(end, source.len(), "{pairs}");
+            let (mut memo, mut triple) = (Skip::new(), Triple::new());
+            for (at, _) in source.match_indices('"') {
+                let end = string_at(
+                    &source,
+                    at,
+                    &mut memo,
+                    &mut triple,
+                    &mut Ghost::assume_new(),
+                );
+                assert_eq!(end, None, "{pairs} at {at}");
+            }
+            assert!(
+                memo.spans() <= source.len(),
+                "{pairs}: {} bytes spanned of {}",
+                memo.spans(),
+                source.len()
+            );
         }
     }
 

@@ -18,7 +18,7 @@ use opentide_compile::bitdefender::{GravityZoneRule, compile_rule};
 use opentide_compile::strategy::StatusStrategy;
 use opentide_compile::{Owned, Rule};
 use opentide_connectors::bitdefender::{
-    self, Action, Failure, PACE_WINDOW, PACED_CALLS, RuleDeploy, RuleOutcome, StateChange,
+    self, Action, Failure, IdChange, PACE_WINDOW, PACED_CALLS, RuleDeploy, RuleOutcome,
     deploy_rule_with,
 };
 use opentide_connectors::connector::{
@@ -368,7 +368,7 @@ fn create_sends_the_golden_and_records_the_id() {
         without_id(&run.state().calls[0]),
         golden("rule-bitdefender-detection-1.0.create.api.json")
     );
-    assert_eq!(outcome.state, StateChange::Record(FIRST_ID.to_owned()));
+    assert_eq!(outcome.state, IdChange::Record(FIRST_ID.to_owned()));
     assert_eq!(outcome.failure, None);
 }
 
@@ -384,7 +384,7 @@ fn update_sends_the_whole_payload_and_keeps_the_binding() {
         without_id(&run.state().calls[0]),
         golden("rule-bitdefender-detection-1.0.update.api.json")
     );
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(outcome.failure, None);
 }
 
@@ -403,7 +403,7 @@ fn disablement_is_an_update_with_status_zero() {
         without_id(&run.state().calls[0]),
         golden("rule-bitdefender-detection-1.0.disable.api.json")
     );
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[test]
@@ -422,9 +422,9 @@ fn deletion_deletes_and_forgets_even_a_rule_already_gone() {
         run.state().calls[0]["params"],
         json!({"ruleId": FIRST_ID, "type": 1})
     );
-    assert_eq!(outcome.state, StateChange::Forget);
+    assert_eq!(outcome.state, IdChange::Forget);
     let gone = run.deploy(&delete).unwrap();
-    assert_eq!(gone.state, StateChange::Forget);
+    assert_eq!(gone.state, IdChange::Forget);
     assert_eq!(gone.failure, None);
 }
 
@@ -437,7 +437,7 @@ fn a_delete_refused_otherwise_fails_the_rule_and_keeps_its_id() {
         StatusStrategy::Deletion,
     );
     let outcome = run.deploy(&delete).unwrap();
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(code(&outcome), Some("bitdefender_request_failed"));
 }
 
@@ -478,7 +478,7 @@ fn an_update_of_a_rule_gone_creates_it_again() {
     let run = Run::new();
     let outcome = run.deploy(&update(GONE)).unwrap();
     assert_eq!(run.methods(), ["updateCustomRule", "createCustomRule"]);
-    assert_eq!(outcome.state, StateChange::Record(FIRST_ID.to_owned()));
+    assert_eq!(outcome.state, IdChange::Record(FIRST_ID.to_owned()));
     assert_eq!(events(&outcome), [("bitdefender_rule_recreated", true)]);
     assert_eq!(outcome.failure, None);
 }
@@ -489,7 +489,7 @@ fn disabling_a_rule_gone_forgets_it() {
     let disable = rule(Action::Update(GONE.to_owned()), StatusStrategy::Disablement);
     let outcome = run.deploy(&disable).unwrap();
     assert_eq!(run.methods(), ["updateCustomRule"]);
-    assert_eq!(outcome.state, StateChange::Forget);
+    assert_eq!(outcome.state, IdChange::Forget);
     assert_eq!(events(&outcome), [("bitdefender_rule_missing", true)]);
     assert_eq!(outcome.failure, None);
 }
@@ -505,7 +505,7 @@ fn a_rule_gone_is_not_created_again_when_state_cannot_take_it() {
         outcome.failure,
         Some(Failure::Refused("deployment state is ignored".to_owned()))
     );
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 // --- create answers ------------------------------------------------------------------
@@ -528,7 +528,7 @@ fn a_create_answering_no_id_fails_the_rule() {
         error.contains("answered true, not a 24-hex rule id"),
         "{error}"
     );
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[test]
@@ -541,7 +541,7 @@ fn a_name_conflict_is_not_adopted() {
     let outcome = run.deploy(&create()).unwrap();
     assert_eq!(run.methods(), ["createCustomRule"]);
     assert_eq!(code(&outcome), Some("bitdefender_name_conflict"));
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[test]
@@ -559,7 +559,7 @@ fn a_create_with_no_answer_is_retried_once() {
         .deploy_on(&create(), "", Duration::from_millis(300))
         .unwrap();
     assert_eq!(run.methods(), ["createCustomRule", "createCustomRule"]);
-    assert_eq!(outcome.state, StateChange::Record(NEXT_ID.to_owned()));
+    assert_eq!(outcome.state, IdChange::Record(NEXT_ID.to_owned()));
     assert_eq!(events(&outcome), [("bitdefender_create_retried", false)]);
     assert_eq!(outcome.failure, None);
 }
@@ -586,7 +586,7 @@ fn a_name_conflict_on_the_retry_is_unconfirmed() {
         panic!("a failure");
     };
     assert!(error.ends_with("the retry found the name taken"), "{error}");
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 /// A create's answer is lost and its retry is refused: the first create may
@@ -626,7 +626,7 @@ fn a_refused_retry_is_unconfirmed_and_keeps_the_retried_warning() {
         assert!(error.ends_with(said), "{error}");
         assert!(detail.is_some(), "the refusal is kept as detail");
         assert_eq!(events(&outcome), [("bitdefender_create_retried", false)]);
-        assert_eq!(outcome.state, StateChange::Keep);
+        assert_eq!(outcome.state, IdChange::Keep);
     }
 }
 
@@ -647,7 +647,7 @@ fn two_creates_without_an_answer_fail_that_rule_only() {
         ..create()
     };
     let next = run.deploy(&yara).unwrap();
-    assert_eq!(next.state, StateChange::Record(FIRST_ID.to_owned()));
+    assert_eq!(next.state, IdChange::Record(FIRST_ID.to_owned()));
 }
 
 // --- errors, rate limits, auth -------------------------------------------------------
@@ -667,7 +667,7 @@ fn an_error_in_http_200_fails_the_rule() {
         panic!("a failure");
     };
     assert_eq!(error, "createCustomRule: error -32000: Server error (boom)");
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[test]
@@ -706,7 +706,7 @@ fn a_kind_change_fails_the_update() {
     });
     let outcome = run.deploy(&update(FIRST_ID)).unwrap();
     assert_eq!(code(&outcome), Some("bitdefender_kind_changed"));
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[test]
@@ -928,7 +928,7 @@ fn a_rate_limit_waits_and_resends_the_same_request() {
         let calls = run.state().calls.clone();
         assert_eq!(calls[0], calls[1], "the same request, id included");
         assert!(run.slept().contains(&Duration::from_secs(7)));
-        assert_eq!(outcome.state, StateChange::Record(FIRST_ID.to_owned()));
+        assert_eq!(outcome.state, IdChange::Record(FIRST_ID.to_owned()));
     }
 }
 
@@ -945,7 +945,7 @@ fn a_long_retry_after_is_waited_for_at_most_120_seconds() {
     let outcome = run.deploy(&create()).unwrap();
     assert_eq!(run.methods().len(), 3);
     assert_eq!(run.slept(), [Duration::from_secs(120); 2]);
-    assert_eq!(outcome.state, StateChange::Record(FIRST_ID.to_owned()));
+    assert_eq!(outcome.state, IdChange::Record(FIRST_ID.to_owned()));
 }
 
 #[test]
@@ -968,7 +968,7 @@ fn a_retry_after_date_is_honoured() {
         (Duration::from_secs(80)..=Duration::from_secs(90)).contains(&slept[0]),
         "{slept:?}"
     );
-    assert_eq!(outcome.state, StateChange::Record(FIRST_ID.to_owned()));
+    assert_eq!(outcome.state, IdChange::Record(FIRST_ID.to_owned()));
 }
 
 #[test]
@@ -1002,7 +1002,7 @@ fn creates_and_deletes_are_paced_five_per_minute_per_key() {
             Action::Delete(format!("{index:024x}")),
             StatusStrategy::Deletion,
         );
-        assert_eq!(run.deploy(&delete).unwrap().state, StateChange::Forget);
+        assert_eq!(run.deploy(&delete).unwrap().state, IdChange::Forget);
     }
     assert_eq!(run.slept(), [Duration::from_secs(60)]);
     run.clock.slept.lock().unwrap().clear();

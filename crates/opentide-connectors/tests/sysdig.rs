@@ -19,7 +19,7 @@ use opentide_compile::{Owned, Rule, sysdig as compile};
 use opentide_connectors::connector::{Deployer as _, TenantContext};
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::sysdig::{
-    self, Action, RuleDeploy, RuleOutcome, StateChange, Warning, deploy_rule,
+    self, Action, IdChange, RuleDeploy, RuleOutcome, Warning, deploy_rule,
 };
 use opentide_connectors::{ConnectorError, Platform};
 use opentide_schema::vocab::Vocabularies;
@@ -111,7 +111,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
         cancel: &cancel,
     };
     let deploy = |rule: RuleDeploy| block_on(async { deploy_rule(cx, &rule).await }).unwrap();
-    let ok = |state: StateChange| RuleOutcome {
+    let ok = |state: IdChange| RuleOutcome {
         state,
         warnings: Vec::new(),
         failure: None,
@@ -121,22 +121,22 @@ fn sysdig_deploy_sends_the_documented_requests() {
     // Created, recorded, then added to the tenant's policy.
     assert_eq!(
         deploy(step(Action::Create, "STAGING", None, &[POLICY])).unwrap(),
-        ok(StateChange::Record("42".to_owned()))
+        ok(IdChange::Record("42".to_owned()))
     );
     // Updated with the version the tenant holds; already in the policy.
     assert_eq!(
         deploy(step(update("42"), "STAGING", None, &[POLICY])).unwrap(),
-        ok(StateChange::Keep)
+        ok(IdChange::Keep)
     );
     // Renamed: the policy names it anew.
     assert_eq!(
         deploy(step(update("42"), "STAGING", renamed, &[POLICY])).unwrap(),
-        ok(StateChange::Keep)
+        ok(IdChange::Keep)
     );
     // Disabled: out of the policy.
     assert_eq!(
         deploy(step(update("42"), "DISABLED", renamed, &[POLICY])).unwrap(),
-        ok(StateChange::Keep)
+        ok(IdChange::Keep)
     );
     // Deleted: forgotten.
     assert_eq!(
@@ -147,11 +147,11 @@ fn sysdig_deploy_sends_the_documented_requests() {
             &[POLICY]
         ))
         .unwrap(),
-        ok(StateChange::Forget)
+        ok(IdChange::Forget)
     );
     // The recorded rule is gone: created again, with a warning.
     let recreated = deploy(step(update("42"), "STAGING", None, &[POLICY])).unwrap();
-    assert_eq!(recreated.state, StateChange::Record("43".to_owned()));
+    assert_eq!(recreated.state, IdChange::Record("43".to_owned()));
     assert_eq!(
         recreated.warnings,
         [Warning {
@@ -162,7 +162,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
     assert_eq!(recreated.failure, None);
     // Gone, and to be disabled: forgotten, with a warning.
     let forgotten = deploy(step(update("99"), "DISABLED", None, &[POLICY])).unwrap();
-    assert_eq!(forgotten.state, StateChange::Forget);
+    assert_eq!(forgotten.state, IdChange::Forget);
     assert_eq!(forgotten.warnings[0].event, "sysdig_rule_missing");
     // A policy the tenant lacks: the rule is created and recorded, and fails.
     let missing = deploy(step(
@@ -172,7 +172,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
         &[POLICY, "No such policy"],
     ))
     .unwrap();
-    assert_eq!(missing.state, StateChange::Record("44".to_owned()));
+    assert_eq!(missing.state, IdChange::Record("44".to_owned()));
     assert_eq!(
         missing.failure.unwrap().message,
         "sysdig_policy_missing: no runtime policy named 'No such policy' on tenant staging; \
@@ -186,7 +186,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
         &[POLICY],
     ))
     .unwrap();
-    assert_eq!(rejected.state, StateChange::Keep);
+    assert_eq!(rejected.state, IdChange::Keep);
     let failure = rejected.failure.unwrap();
     assert_eq!(failure.status, Some(422));
     assert_eq!(
@@ -362,6 +362,71 @@ fn sysdig_the_generic_deployer_refuses_to_create_again_with_the_requests_refusal
     rt.block_on(server.verify());
 }
 
+/// #2939: a create Sysdig answers with a blank id fails the rule, as the
+/// other by-id connectors' do; recording it would leave a rule no later
+/// deploy can update or delete. Here the create of a rule the tenant lost.
+#[test]
+fn sysdig_a_create_answered_with_a_blank_id_fails_the_rule() {
+    use opentide_connectors::connector::{DeployRequest, DeployScope, Operation};
+    use wiremock::matchers::{method, path};
+    for answer in [r#"{"id": ""}"#, r#"{"id": "  "}"#] {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(wiremock::MockServer::start());
+        rt.block_on(async {
+            wiremock::Mock::given(method("GET"))
+                .and(path("/api/secure/rules/42"))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(404)
+                        .set_body_string(r#"{"message": "not found"}"#),
+                )
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("POST"))
+                .and(path("/api/secure/rules"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(answer))
+                .expect(1)
+                .mount(&server)
+                .await;
+        });
+        let (tenant, http) = local(&server);
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let (_, body, _) = compiled("STAGING", None);
+        let request = DeployRequest::new("42".to_owned(), Operation::Update, body)
+            .with_policies(Some(Vec::new()));
+        let error = block_on(async {
+            sysdig::Sysdig
+                .deployer()
+                .unwrap()
+                .deploy(cx, &request)
+                .await
+        })
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(error.scope, DeployScope::Rule, "{answer}");
+        assert!(
+            error
+                .failure
+                .message
+                .contains("create rule: the response carries no rule id"),
+            "{answer}: {}",
+            error.failure.message
+        );
+        assert_eq!(
+            error
+                .partial
+                .as_deref()
+                .and_then(|p| p.remote_id.as_deref()),
+            None
+        );
+        rt.block_on(server.verify());
+    }
+}
+
 /// A create Sysdig takes, then the policies it cannot list: the rule fails
 /// with Sysdig's status, and keeps the new id to record (its
 /// `sysdig_rule_created` event); refused credentials fail the tenant.
@@ -517,7 +582,7 @@ fn sysdig_does_not_create_again_a_rule_deployment_state_cannot_record() {
     let outcome = block_on(async { deploy_rule(cx, &rule).await })
         .unwrap()
         .unwrap();
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(outcome.warnings[0].event, "sysdig_rule_recreated");
     assert_eq!(
         outcome.failure.unwrap().message,
