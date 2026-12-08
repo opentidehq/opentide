@@ -906,6 +906,30 @@ fn file_uri(path: &Path) -> String {
 /// server of its own, once per input: what is advertised depends on the
 /// client's capabilities.
 fn advertised(init: &Init) -> Vec<&'static str> {
+    const PUBLIC: &[&str] = &[
+        "opentide/analyze",
+        "opentide/highlight",
+        "opentide/compiledKql",
+        "opentide/compiledSpl",
+        "opentide/fs/read",
+        "opentide/catalog",
+    ];
+    let mut session = MessageSession::new();
+    let reply = session.handle(&init.initialize(1, None, Path::new("/")).to_string());
+    let capabilities = reply
+        .iter()
+        .filter_map(|text| serde_json::from_str::<Value>(text).ok())
+        .find(|message| message["id"] == json!(1))
+        .map(|message| message["result"]["capabilities"].clone())
+        .unwrap_or_default();
+    let mut methods = offered(&capabilities);
+    methods.extend(PUBLIC);
+    methods
+}
+
+/// The requests of the capabilities `capabilities` switches on, in the
+/// server's order: a provider that is absent, `null` or `false` is off.
+fn offered(capabilities: &Value) -> Vec<&'static str> {
     const BY_CAPABILITY: &[(&str, &str)] = &[
         ("hoverProvider", "textDocument/hover"),
         ("completionProvider", "textDocument/completion"),
@@ -927,23 +951,7 @@ fn advertised(init: &Init) -> Vec<&'static str> {
         ("documentLinkProvider", "textDocument/documentLink"),
         ("codeLensProvider", "textDocument/codeLens"),
     ];
-    const PUBLIC: &[&str] = &[
-        "opentide/analyze",
-        "opentide/highlight",
-        "opentide/compiledKql",
-        "opentide/compiledSpl",
-        "opentide/fs/read",
-        "opentide/catalog",
-    ];
-    let mut session = MessageSession::new();
-    let reply = session.handle(&init.initialize(1, None, Path::new("/")).to_string());
-    let capabilities = reply
-        .iter()
-        .filter_map(|text| serde_json::from_str::<Value>(text).ok())
-        .find(|message| message["id"] == json!(1))
-        .map(|message| message["result"]["capabilities"].clone())
-        .unwrap_or_default();
-    let mut methods: Vec<&'static str> = BY_CAPABILITY
+    BY_CAPABILITY
         .iter()
         .filter(|(key, _)| {
             capabilities
@@ -951,9 +959,7 @@ fn advertised(init: &Init) -> Vec<&'static str> {
                 .is_some_and(|v| !v.is_null() && *v != false)
         })
         .map(|(_, method)| *method)
-        .collect();
-    methods.extend(PUBLIC);
-    methods
+        .collect()
 }
 
 /// The messages of `plan` over `base`, the model left at the end, and the
@@ -3212,5 +3218,170 @@ mod tests {
         assert_eq!(at(6), (uri.clone(), json!({ "line": 0, "character": 6 })));
         assert_eq!(at(7), (uri.clone(), json!({ "line": 0, "character": 0 })));
         assert_eq!(at(0), (uri, json!({ "line": 0, "character": 0 })));
+    }
+
+    fn finding(code: &str) -> Vec<Value> {
+        vec![json!({ "code": code })]
+    }
+
+    /// A pull client shows the open documents, and the files the last
+    /// workspace pull reported only when it has a workspace; nothing empty.
+    #[test]
+    fn a_pull_client_shows_its_open_documents_and_the_files_it_was_told_of() {
+        let mut seen = Seen::default();
+        for (uri, items) in [
+            ("file:///ws/open", finding("a")),
+            ("file:///ws/reported", finding("b")),
+            ("file:///ws/neither", finding("c")),
+            ("file:///ws/empty", Vec::new()),
+        ] {
+            seen.held.insert(uri.to_string(), ("r".to_string(), items));
+        }
+        seen.published
+            .insert("file:///ws/open".to_string(), finding("pushed"));
+        seen.reported.insert("file:///ws/reported".to_string());
+        seen.reported.insert("file:///ws/empty".to_string());
+        let open = BTreeSet::from([
+            "file:///ws/open".to_string(),
+            "file:///ws/empty".to_string(),
+        ]);
+        assert_eq!(
+            seen.view(true, &open, true),
+            BTreeMap::from([
+                ("file:///ws/open".to_string(), finding("a")),
+                ("file:///ws/reported".to_string(), finding("b")),
+            ])
+        );
+        assert_eq!(
+            seen.view(true, &open, false),
+            BTreeMap::from([("file:///ws/open".to_string(), finding("a"))])
+        );
+    }
+
+    /// A push client shows what was published for its open documents only.
+    #[test]
+    fn a_push_client_shows_what_was_published_for_its_open_documents() {
+        let mut seen = Seen::default();
+        for (uri, items) in [
+            ("file:///ws/open", finding("a")),
+            ("file:///ws/closed", finding("b")),
+            ("file:///ws/clean", Vec::new()),
+        ] {
+            seen.published.insert(uri.to_string(), items);
+        }
+        seen.held.insert(
+            "file:///ws/open".to_string(),
+            ("r".to_string(), finding("held")),
+        );
+        let open = BTreeSet::from([
+            "file:///ws/open".to_string(),
+            "file:///ws/clean".to_string(),
+        ]);
+        for workspace in [true, false] {
+            assert_eq!(
+                seen.view(false, &open, workspace),
+                BTreeMap::from([("file:///ws/open".to_string(), finding("a"))])
+            );
+        }
+    }
+
+    /// Only a full report is held; a report that says nothing changed keeps
+    /// what the client had.
+    #[test]
+    fn only_a_full_report_replaces_what_is_held() {
+        let mut seen = Seen::default();
+        seen.hold(
+            "file:///ws/a",
+            &json!({ "kind": "full", "resultId": "r1", "items": [{ "code": "c" }] }),
+        );
+        seen.hold(
+            "file:///ws/a",
+            &json!({ "kind": "unchanged", "resultId": "r2" }),
+        );
+        assert_eq!(
+            seen.held,
+            BTreeMap::from([("file:///ws/a".to_string(), ("r1".to_string(), finding("c")))])
+        );
+        seen.hold("file:///ws/b", &json!({ "kind": "full" }));
+        assert_eq!(
+            seen.held.get("file:///ws/b"),
+            Some(&(String::new(), Vec::new()))
+        );
+    }
+
+    fn sent_with(id: Option<u64>, method: &str) -> Sent {
+        Sent {
+            message: json!({ "method": method }),
+            id,
+            kind: Kind::Other,
+            effects: Vec::new(),
+            texts: BTreeMap::new(),
+            previous: false,
+        }
+    }
+
+    #[test]
+    fn the_messages_are_found_by_their_ids_and_a_notification_has_none() {
+        let sent = [
+            sent_with(Some(5), "five"),
+            sent_with(None, "note"),
+            sent_with(Some(7), "seven"),
+        ];
+        let found = by_id(&sent);
+        assert_eq!(found.keys().copied().collect::<Vec<_>>(), [5, 7]);
+        assert_eq!(found[&5].message["method"], "five");
+        assert_eq!(found[&7].message["method"], "seven");
+    }
+
+    /// A pull answer is checked against the document it was asked for, even
+    /// when the message names none.
+    #[test]
+    fn a_pull_answer_is_checked_against_the_document_it_pulled() {
+        let uri = "file:///ws/a.kql";
+        let sent = Sent {
+            message: json!({ "id": 3, "method": "textDocument/diagnostic", "params": {} }),
+            id: Some(3),
+            kind: Kind::Pull(uri.to_string()),
+            effects: Vec::new(),
+            texts: BTreeMap::from([(uri.to_string(), "x\n".to_string())]),
+            previous: true,
+        };
+        let answers = BTreeMap::from([(3, &sent)]);
+        let report = json!({ "kind": "full", "resultId": "r", "items": [{ "range": {
+            "start": { "line": 0, "character": 0 }, "end": { "line": 9, "character": 0 } } }] });
+        let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let mut run = Run {
+                seen: Seen::default(),
+            };
+            run.absorb(
+                &[json!({ "id": 3, "result": report })],
+                &answers,
+                &BTreeMap::new(),
+                true,
+                &BTreeMap::new(),
+            );
+        }));
+        assert!(caught.is_err(), "a range past the pulled text is reported");
+    }
+
+    /// A provider that is `false` or `null` is off, as one that is absent.
+    #[test]
+    fn a_provider_that_is_off_is_not_offered() {
+        let capabilities = json!({
+            "hoverProvider": true,
+            "completionProvider": { "resolveProvider": true },
+            "definitionProvider": false,
+            "referencesProvider": null,
+            "codeLensProvider": { "resolveProvider": false },
+        });
+        assert_eq!(
+            offered(&capabilities),
+            [
+                "textDocument/hover",
+                "textDocument/completion",
+                "textDocument/codeLens"
+            ]
+        );
+        assert!(offered(&json!({})).is_empty());
     }
 }
