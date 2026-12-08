@@ -324,17 +324,32 @@ fn quote_closes(bytes: &[u8], start: usize, end: usize, no_close: &mut [Option<u
     if no_close[kind].is_some_and(|stop| start < stop) {
         return false;
     }
-    let mut i = start + 1;
-    while i < end {
-        match bytes[i] {
-            b'\\' if bytes.get(i + 1) == Some(&b'\n') => break,
-            b'\\' => i += 2,
-            c if c == quote => return true,
-            _ => i += 1,
+    // The lexer's scan: the toolkit's quote kernel under the quote's rule,
+    // over the text up to `end` (#2916). The memo is this function's own:
+    // shortcut: unproved glue around the proved kernel; prove it with the
+    // kernel's `Skip` once the windows share one end.
+    let rule = if quote == b'"' {
+        crate::lexer::DOUBLE
+    } else {
+        crate::lexer::SINGLE
+    };
+    let window = bytes.get(..end).unwrap_or(bytes);
+    if start + 1 > window.len() {
+        no_close[kind] = Some(end);
+        return false;
+    }
+    match opentide_parse::quoted_body(
+        window,
+        start + 1,
+        rule,
+        &mut vstd::prelude::Ghost::assume_new(),
+    ) {
+        Ok(_) => true,
+        Err(stop) => {
+            no_close[kind] = Some(stop.min(end));
+            false
         }
     }
-    no_close[kind] = Some(i.min(end));
-    false
 }
 
 /// Fields Splunk indexes for every event, so a value narrows the read.
