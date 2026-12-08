@@ -54,10 +54,7 @@ pub fn prepare(source: &str) -> Prepared {
                 i = quoted_end(bytes, i + 1, bytes[i]).unwrap_or(i + 1);
             }
             b'?' if matches!(bytes.get(i + 1), Some(b'"' | b'\'')) => {
-                match quoted_end(bytes, i + 2, bytes[i + 1]) {
-                    Some(end) => i = end,
-                    None => break,
-                }
+                i = raw_string_at(bytes, i);
             }
             b'`' => {
                 let mut j = i + 1;
@@ -140,6 +137,29 @@ fn quoted_end(bytes: &[u8], from: usize, quote: u8) -> Option<usize> {
     opentide_parse::quoted_body(bytes, from, rule, &mut Ghost::assume_new()).ok()
 }
 
+/// Where the lexer goes on after the `?` at `at` that a quote follows
+/// (`lexer::scans::question_end`): a raw string ends at the first quote of its
+/// kind that no backslash comes right before, a line break or the end stops
+/// it, and then it ends at the last quote of its kind before the stop; with
+/// none, the `?` is a token of its own (#2914).
+fn raw_string_at(bytes: &[u8], at: usize) -> usize {
+    let quote = bytes[at + 1];
+    let rule = opentide_parse::QuoteRule {
+        delim: quote,
+        escape: opentide_parse::Escape::Prev,
+        // A line feed and a carriage return: bits 0x0A and 0x0D.
+        stops: opentide_parse::ByteSet(0x2400),
+        unescaped: opentide_parse::ByteSet(0),
+    };
+    match opentide_parse::quoted_body(bytes, at + 2, rule, &mut Ghost::assume_new()) {
+        Ok(end) => end,
+        Err(stop) => bytes
+            .get(at + 2..stop)
+            .and_then(|body| body.iter().rposition(|&b| b == quote))
+            .map_or(at + 1, |k| at + 2 + k + 1),
+    }
+}
+
 /// [`crate::lexer::es_comment_end`] with a whole source's fuel: the tests' reading of one
 /// comment.
 #[cfg(test)]
@@ -172,6 +192,14 @@ mod tests {
         assert_eq!(nested("\"a\\\n/* x /* y */ z */\""), 1);
         assert_eq!(nested("'a\\\n/* x /* y */ z */'"), 1);
         assert_eq!(nested("\"a /* x /* y */ z */"), 1);
+        // A `?` string is raw, as the lexer reads it (`scans::question_end`):
+        // a backslash escapes nothing, a quote right after one does not close,
+        // and with no close the string ends at its line's last quote.
+        assert_eq!(nested("?\"a\\\\\"/* x /* y */ z */\""), 0);
+        assert_eq!(nested("?\"a\\\" /* x /* y */ z */"), 1);
+        assert_eq!(nested("?'a\\' /* x /* y */ z */"), 1);
+        // No quote on the line: the `?` alone, then a `"` string.
+        assert_eq!(nested("?\"a\n/* x /* y */ z */"), 1);
         // A string the lexer closes still hides what it holds.
         assert_eq!(nested("\"a\\\"/* x /* y */ z */\""), 0);
         assert_eq!(nested("\"a\\\r/* x /* y */ z */\""), 0);
