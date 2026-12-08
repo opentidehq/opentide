@@ -133,8 +133,7 @@ impl Client {
         let id = self.next_id;
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
         loop {
-            let line = self.lines.recv_timeout(PATIENCE).ok().flatten();
-            let line = line.unwrap_or_else(|| panic!("no answer to {method}: {}", self.stderr()));
+            let line = self.next_line(&format!("no answer to {method}"));
             let line = self.text(line);
             if line.trim().is_empty() {
                 continue;
@@ -210,14 +209,42 @@ impl Client {
         self.stderr.lock().unwrap().clone()
     }
 
+    /// The next line of stdout. A closed stdout or a silent server fails with
+    /// what it printed on stderr and how it exited: that is what a lost answer
+    /// leaves to read (#2584).
+    fn next_line(&mut self, what: &str) -> Result<String, String> {
+        match self.lines.recv_timeout(PATIENCE) {
+            Ok(Some(line)) => line,
+            gone => {
+                let ended = match gone {
+                    Ok(_) => "stdout closed",
+                    Err(_) => "no line within the patience",
+                };
+                let status = self.child.try_wait().ok().flatten();
+                // The pipe's reader may not have drained yet.
+                std::thread::sleep(Duration::from_millis(100));
+                panic!(
+                    "{what}: {ended}; exit status {status:?}; stderr:\n{}",
+                    self.stderr()
+                )
+            }
+        }
+    }
+
     /// Closes stdin: the server exits, and everything it still wrote to
     /// stdout must be JSON-RPC.
     fn close(mut self) {
         drop(self.stdin.take());
-        while let Some(line) = self.lines.recv_timeout(PATIENCE).expect("stdout to close") {
-            let line = self.text(line);
-            if !line.trim().is_empty() {
-                frame(&line);
+        loop {
+            match self.lines.recv_timeout(PATIENCE) {
+                Ok(Some(line)) => {
+                    let line = self.text(line);
+                    if !line.trim().is_empty() {
+                        frame(&line);
+                    }
+                }
+                Ok(None) => break,
+                Err(error) => panic!("stdout did not close ({error}); stderr:\n{}", self.stderr()),
             }
         }
         // Stdout is closed, so the server has exited or is about to: a
@@ -480,8 +507,7 @@ fn content_length_headers_are_skipped_and_the_body_is_answered() {
     stdin.flush().unwrap();
     // No newline ends the body: the end of stdin does.
     drop(client.stdin.take());
-    let line = client.lines.recv_timeout(PATIENCE).ok().flatten();
-    let line = line.unwrap_or_else(|| panic!("no answer: {}", client.stderr()));
+    let line = client.next_line("no answer");
     let answer = frame(&client.text(line));
     assert_eq!(answer["id"], 1, "{answer}");
     assert_eq!(answer["result"]["serverInfo"]["name"], "opentide");
@@ -498,11 +524,7 @@ fn a_known_method_without_its_params_is_invalid_params() {
     for (id, method) in [(41, "tools/call"), (42, "resources/read")] {
         client.send(&json!({"jsonrpc": "2.0", "id": id, "method": method}));
         let answer = loop {
-            let line = client
-                .lines
-                .recv_timeout(PATIENCE)
-                .unwrap()
-                .expect("an answer");
+            let line = client.next_line(&format!("no answer to {method}"));
             let answer = frame(&client.text(line));
             if answer["id"] == id {
                 break answer;
@@ -620,8 +642,7 @@ fn a_native_server_ignores_opentide_fetch() {
         "arguments": {"query": "FROM x", "platform": "elastic", "live": true}}}),
     );
     let answer = loop {
-        let line = client.lines.recv_timeout(PATIENCE).ok().flatten();
-        let line = line.unwrap_or_else(|| panic!("no answer: {}", client.stderr()));
+        let line = client.next_line("no answer");
         let line = client.text(line);
         let frame = frame(&line);
         assert_ne!(
@@ -792,8 +813,8 @@ fn a_batch_is_refused_as_a_message_that_is_not_one() {
         {"jsonrpc": "2.0", "id": 6, "method": "ping"}
     ]));
     // Refused as JSON that is not a message: `-32600`, no id, and no ping answered.
-    let line = client.lines.recv_timeout(PATIENCE).ok().flatten();
-    let line = client.text(line.unwrap_or_else(|| panic!("no answer: {}", client.stderr())));
+    let line = client.next_line("no answer");
+    let line = client.text(line);
     let refused = frame(&line);
     assert_eq!(refused["error"]["code"], -32600, "{line}");
     assert!(refused.get("id").is_none_or(Value::is_null), "{line}");
