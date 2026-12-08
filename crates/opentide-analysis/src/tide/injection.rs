@@ -30,6 +30,9 @@
 //! Splunk fills with `$token$` values when an analyst opens the notable: its
 //! text is not what runs, and it is not the rule's query.
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
+
 use crate::tide::elastic::{elastic_query_language, elastic_search_language};
 use crate::tide::span_map::QueryMap;
 use crate::tide::yaml_scalar::{YamlKey, mapping_keys, scalar_at, scalar_text};
@@ -42,10 +45,11 @@ use opentide_schema::platforms::PlatformId;
 /// Every query a Tide object carries, in source order.
 pub(crate) fn extract_injections(source: &str) -> Vec<InjectedQuery> {
     let keys = mapping_keys(source);
+    let first = FirstKeys::new(&keys);
     let mut out: Vec<InjectedQuery> = keys
         .iter()
         .filter_map(|key| {
-            let (language, platform) = query_language(source, &keys, key)?;
+            let (language, platform) = query_language(source, &first, key)?;
             injected(source, key, language, platform)
         })
         .collect();
@@ -80,13 +84,43 @@ pub fn hunt_query_language(system: &str, language: Option<&str>) -> Option<Langu
     }
 }
 
+/// The first key of each path, found once, and only when a query asks for a sibling's value (a
+/// hunt's `system` and `language` are read for each of its searches, #3220): a document with no
+/// such query builds nothing.
+struct FirstKeys<'a> {
+    keys: &'a [YamlKey],
+    by_path: OnceCell<HashMap<Vec<&'a str>, &'a YamlKey>>,
+}
+
+impl<'a> FirstKeys<'a> {
+    fn new(keys: &'a [YamlKey]) -> Self {
+        Self {
+            keys,
+            by_path: OnceCell::new(),
+        }
+    }
+
+    fn get(&self, path: &[&str]) -> Option<&'a YamlKey> {
+        let by_path = self.by_path.get_or_init(|| {
+            let mut first = HashMap::with_capacity(self.keys.len());
+            for key in self.keys {
+                first
+                    .entry(key.path.iter().map(String::as_str).collect())
+                    .or_insert(key);
+            }
+            first
+        });
+        by_path.get(path).copied()
+    }
+}
+
 /// The language and platform of the query `key` holds, if it holds one.
-fn query_language(source: &str, keys: &[YamlKey], key: &YamlKey) -> Option<(LanguageId, String)> {
-    let value = |path: &[&str]| {
-        keys.iter()
-            .find(|k| k.path_is(path))
-            .and_then(|k| scalar_text(source, k))
-    };
+fn query_language(
+    source: &str,
+    first: &FirstKeys<'_>,
+    key: &YamlKey,
+) -> Option<(LanguageId, String)> {
+    let value = |path: &[&str]| first.get(path).and_then(|k| scalar_text(source, k));
     let path: Vec<&str> = key.path.iter().map(String::as_str).collect();
     match path.as_slice() {
         ["configurations", "elastic", "query"] => {
