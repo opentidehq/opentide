@@ -1015,7 +1015,8 @@ pub(crate) proof fn lemma_quoted_value_agrees(
 /// A field's name as Kibana reads it: its literal, escapes decoded
 /// ([`literal`]), a wildcard (`event.*`) kept. An unquoted name is trimmed
 /// after decoding (`UnquotedLiteral` ends in `trim()`, so `host.name\t` is
-/// `host.name`); a quoted one keeps its spaces (`QuotedString` has no
+/// `host.name`, with JavaScript's white space: [`js_white_space`]); a
+/// quoted one keeps its spaces (`QuotedString` has no
 /// `trim()`: `" process.name"` names no ECS field). The one reading of a
 /// field name for the checks and completion (review of #3194: a quoted name
 /// was taken with its quotes stripped and its escapes left in).
@@ -1045,16 +1046,27 @@ pub(crate) fn field_text<'a>(node: &SyntaxNode, source: &'a str) -> Option<(Cow<
         if quoted {
             return Some((Cow::Borrowed(quote_body(raw)), false));
         }
-        return Some((Cow::Borrowed(raw.trim()), raw.contains('*')));
+        return Some((
+            Cow::Borrowed(raw.trim_matches(js_white_space)),
+            raw.contains('*'),
+        ));
     }
     let (mut name, wildcard) = read_literal(kind, raw);
     if !quoted {
         // Trimmed in place: no second string.
-        name.truncate(name.trim_end().len());
-        let lead = name.len() - name.trim_start().len();
+        name.truncate(name.trim_end_matches(js_white_space).len());
+        let lead = name.len() - name.trim_start_matches(js_white_space).len();
         name.drain(..lead);
     }
     Some((Cow::Owned(name), wildcard))
+}
+
+/// Whether JavaScript's `String.prototype.trim` strips `c` (its
+/// `WhiteSpace` and `LineTerminator`): Unicode's `White_Space`, which Rust's
+/// `trim` strips, but for U+0085 (NEXT LINE), and with U+FEFF (the byte
+/// order mark). Kibana trims an unquoted literal with it (review of #3218).
+fn js_white_space(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
 }
 
 /// The field a `field` node names, unless it is a pattern (`file.hash.*`).
@@ -1162,6 +1174,7 @@ pub fn ecs_diagnostics(source: &str) -> Vec<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opentide_core::{Severity, codes};
 
     /// A field name with no escape is the source's text, borrowed: the range
     /// check reads one for every range node (the allocation budget, #2927).
@@ -1192,8 +1205,13 @@ mod tests {
         );
         assert_eq!(read(r"a\u002Eb\t : x"), Some((false, "a.b".into(), false)));
         assert_eq!(read(r"a\*b : x"), Some((false, "a*b".into(), false)));
+        // JavaScript's `trim`, not Rust's: U+0085 is kept, U+FEFF stripped.
+        assert_eq!(
+            read(r"a.b\u0085 : x"),
+            Some((false, "a.b\u{85}".into(), false))
+        );
+        assert_eq!(read(r"a.b\uFEFF : x"), Some((false, "a.b".into(), false)));
     }
-    use opentide_core::{Severity, codes};
 
     fn found(query: &str) -> Vec<(String, Severity)> {
         ecs_diagnostics(query)
