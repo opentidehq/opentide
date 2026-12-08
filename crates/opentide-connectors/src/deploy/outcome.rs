@@ -295,8 +295,9 @@ pub enum Said {
 ///   forget;
 /// - and nothing it should write is dropped: a delete always forgets, a
 ///   partial that says the rule is missing always forgets, a create answered
-///   without an id is always `NoId`, a non-create answered without an id
-///   where the platform reads that as gone always forgets, and a new id
+///   without an id is always `NoId`, and so are a connector's `Record` of a
+///   blank id and its `Keep` on a create, a non-create answered without an
+///   id where the platform reads that as gone always forgets, and a new id
 ///   answered or recorded on anything but a delete is always recorded (or
 ///   refused as `NotANumber`).
 pub fn decide(
@@ -339,6 +340,10 @@ pub fn decide(
             && !answered(remote) ==> r == Decision::NoId,
         keeps.id != IdKind::Nothing && !partial && did != Did::Create && said == Said::Answer
             && !answered(remote) && keeps.gone_without_id ==> r == Decision::Forget,
+        keeps.id != IdKind::Nothing && !partial && did != Did::Delete && said == Said::Record
+            && !answered(remote) ==> r == Decision::NoId,
+        keeps.id != IdKind::Nothing && !partial && did == Did::Create && said == Said::Keep ==> r
+            == Decision::NoId,
         keeps.id != IdKind::Nothing && did != Did::Delete && !(partial && rule_missing) && (partial
             || said == Said::Answer || said == Said::Record) && answered(remote) && !same_id(
             remote,

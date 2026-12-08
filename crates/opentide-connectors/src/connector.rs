@@ -287,12 +287,22 @@ pub struct DeployOutcome {
     pub(crate) id_change: Option<crate::deploy::outcome::IdChange>,
 }
 
+/// Equal when what the SDK sees is equal: `id_change`, the crate's own
+/// note to deployment state, is left out. Destructured, so a field added
+/// later is a compile error here until it is compared or left out by name.
 impl PartialEq for DeployOutcome {
     fn eq(&self, other: &Self) -> bool {
-        self.remote_id == other.remote_id
-            && self.operation == other.operation
-            && self.warnings == other.warnings
-            && self.events == other.events
+        let Self {
+            remote_id,
+            operation,
+            warnings,
+            events,
+            id_change: _,
+        } = self;
+        *remote_id == other.remote_id
+            && *operation == other.operation
+            && *warnings == other.warnings
+            && *events == other.events
     }
 }
 
