@@ -267,6 +267,12 @@ impl<'a> Reader<'a> {
 
     /// The blanks up to `to` as trivia.
     fn gap(&mut self, to: usize) {
+        self.only_blanks_before(to);
+        self.tiles.gap(to);
+    }
+
+    /// Only blanks lie between the covered end and `to` (debug builds).
+    fn only_blanks_before(&self, to: usize) {
         let covered = self.tiles.covered();
         if to > covered {
             debug_assert!(
@@ -277,18 +283,23 @@ impl<'a> Reader<'a> {
                 span(self.text, covered, to)
             );
         }
-        self.tiles.gap(to);
     }
 
-    /// A token of `kind` over `start..end`. One that starts before the end
-    /// of the last is an error token from there, and one inside what is
-    /// already read is none (`Tiling::token`): the lexemes never overlap.
+    /// A token of `kind` over `start..end`, after the blanks before it. One
+    /// that starts before the end of the last is an error token from there,
+    /// and one inside what is already read is none (`Tiling::token`): the
+    /// lexemes never overlap. `Tiling::token` records the blanks itself
+    /// unless it records nothing, so they are recorded here only then: one
+    /// call per token on the common path (#3225's throughput).
     fn token(&mut self, kind: K, start: usize, end: usize) {
-        self.gap(start);
+        self.only_blanks_before(start);
         let recorded = match self.tiles.token(kind.raw(), start, end) {
             Recorded::Token => kind,
             Recorded::Error => K::Error,
-            Recorded::Nothing => return,
+            Recorded::Nothing => {
+                self.tiles.gap(start);
+                return;
+            }
         };
         self.events.push(Event::Token {
             kind: recorded.raw(),

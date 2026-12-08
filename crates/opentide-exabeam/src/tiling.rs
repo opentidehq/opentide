@@ -200,6 +200,19 @@ impl Tiles {
             r == Recorded::Nothing ==> final(self).end() == old(self).end(),
     {
         let len = text_len(text);
+        // The grammar's own tokens: from the covered end or past it, ending on a char boundary
+        // inside the text. Their end is its own boundary, so no scan for one (#3225's cost).
+        if self.covered <= start && start < end && end <= len && text.is_char_boundary(end) {
+            self.gap(text, start);
+            if start == self.covered {
+                self.record(text, kind, end);
+                return Recorded::Token;
+            }
+            // `start` is inside a character: `gap` left the covered end, before `start`.
+            let error = self.error;
+            self.record(text, error, end);
+            return Recorded::Error;
+        }
         let stop = boundary_from(text, if end < len { end } else { len });
         // Nothing to record: the covered end stays (no blanks before it either; the caller's
         // `gap` records those).
@@ -293,6 +306,7 @@ impl<'a> Tiling<'a> {
     /// so the type invariant is checked there (Verus takes no `&mut` of a
     /// field of a type with an invariant from a function that may unwind,
     /// and pushing to a `Vec` may).
+    #[inline]
     fn take(&mut self) -> (r: (&'a str, Tiles))
         ensures
             r.1.wf(r.0.spec_bytes()),
@@ -310,6 +324,7 @@ impl<'a> Tiling<'a> {
     /// The text from the covered end to `to` as one trivia lexeme (the
     /// blanks between tokens). Nothing when `to` is not past the covered end,
     /// or is past the text or not on a char boundary.
+    #[inline]
     pub(crate) fn gap(&mut self, to: usize)
         ensures
             old(self).end() <= final(self).end(),
@@ -323,6 +338,7 @@ impl<'a> Tiling<'a> {
     /// A token of `kind` over `start..end`, after the blanks before it
     /// (`Tiles::token`): recorded as given only from the covered end or past
     /// it; one that starts before it is never recorded as itself.
+    #[inline]
     pub(crate) fn token(&mut self, kind: rowan::SyntaxKind, start: usize, end: usize) -> (r:
         Recorded)
         ensures
