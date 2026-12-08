@@ -495,3 +495,100 @@ fn every_dialect_draws_a_rule() {
         assert!(all.iter().any(|t| t.contains("rule ")), "{dialect:?}");
     }
 }
+
+#[test]
+fn kql_writes_a_range_source_a_project_away_stage_and_a_two_word_string() {
+    let all = texts(6_000, super::kql::query);
+    // `source` arm 4.
+    assert!(
+        lines_where(&all, |l| l.starts_with("range ")
+            && l.contains(" from 1 to ")
+            && l.contains(" step 1"))
+            > 0,
+        "a `range` source"
+    );
+    // `stage` arm 11.
+    assert!(any_has(&all, "| project-away "), "a project-away stage");
+    // `string` arm 2: a quoted text of one word twice.
+    let two_words = all.iter().any(|t| {
+        t.split('"').skip(1).step_by(2).any(|quoted| {
+            quoted
+                .split_once(' ')
+                .is_some_and(|(a, b)| !a.is_empty() && a == b)
+        })
+    });
+    assert!(two_words, "a string of a word written twice");
+}
+
+#[test]
+fn kql_a_source_may_be_a_table_a_let_statement_bound() {
+    let all = texts(6_000, super::kql::query);
+    let mut seen = 0;
+    for text in &all {
+        let names: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("let "))
+            .filter_map(|l| l.split(" = ").next())
+            .collect();
+        for line in text.lines().filter(|l| !l.starts_with("let ")) {
+            let first = line.split([' ', '|']).next().unwrap_or("");
+            if names.contains(&first) {
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 0, "a source that is a name a `let` bound");
+}
+
+#[test]
+fn spl_writes_each_construct_of_its_tables() {
+    let all = texts(6_000, super::spl::query);
+    // `condition` arm 1: a field equal to a quoted word, in a `where`.
+    let equals = all
+        .iter()
+        .flat_map(|t| t.split('|'))
+        .filter(|stage| {
+            stage.trim().strip_prefix("where ").is_some_and(|rest| {
+                rest.split_once("=\"").is_some_and(|(field, _)| {
+                    !field.is_empty() && !field.contains([' ', '!', '(', '<', '>'])
+                })
+            })
+        })
+        .count();
+    assert!(equals > 0, "a `where field=\"word\"`");
+    // `term` arm 6.
+    assert!(
+        any_has(&all, "earliest=-"),
+        "a relative `earliest` time of a search"
+    );
+    // `command_a` arm 8: both spellings of the keyword.
+    assert!(any_has(&all, " as "), "a rename with as");
+    assert!(any_has(&all, "| rename "), "a rename");
+    // `command_b` arm 18.
+    assert!(any_has(&all, "| spath input="), "a spath");
+}
+
+#[test]
+fn spl_writes_a_command_of_the_catalog_by_its_name_alone() {
+    let all = texts(6_000, super::spl::query);
+    let catalog = super::catalog::spl();
+    let bare: std::collections::BTreeSet<&str> = all
+        .iter()
+        .flat_map(|t| t.split('|'))
+        .map(str::trim)
+        .filter(|stage| catalog.commands.iter().any(|c| c.name == *stage))
+        .collect();
+    let gen_kind: Vec<&str> = catalog
+        .commands
+        .iter()
+        .filter(|c| c.kind == "generating")
+        .map(|c| c.name.as_str())
+        .collect();
+    // A command that is not generating is written by its name, across the
+    // catalog; a generating one never is (`reverse` stands in for it).
+    assert!(bare.len() > 40, "{} bare commands: {bare:?}", bare.len());
+    assert!(
+        bare.iter().all(|name| !gen_kind.contains(name)),
+        "a generating command written bare: {bare:?}"
+    );
+}

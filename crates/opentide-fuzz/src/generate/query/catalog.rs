@@ -364,6 +364,18 @@ mod tests {
     }
 
     #[test]
+    fn a_callable_name_starts_with_a_letter_and_holds_only_word_characters() {
+        assert!(callable("arg_max"));
+        assert!(callable("_x9"));
+        // The start alone is wrong.
+        assert!(!callable("9lives"));
+        assert!(!callable(""));
+        // The rest alone is wrong.
+        assert!(!callable("a-b"));
+        assert!(!callable("a b"));
+    }
+
+    #[test]
     fn a_signature_gives_its_parameters() {
         assert_eq!(parameters("if(X,Y,Z)"), (3, 3));
         assert_eq!(parameters("count()"), (0, 0));
