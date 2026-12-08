@@ -301,7 +301,7 @@ pub(crate) struct ReadBack {
 
 impl ReadBack {
     /// Times the scalar's length.
-    pub(crate) const FACTOR: usize = 32;
+    pub(crate) const FACTOR: usize = 8;
     /// Bytes on top, so that a short scalar's few fixes all fit.
     pub(crate) const SLACK: usize = 16 * 1024;
 

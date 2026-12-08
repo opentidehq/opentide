@@ -914,7 +914,9 @@ pub fn finding_in(
     let (line, column, end_line, end_column) = lines.convert(text, diagnostic.range);
     let (end_line, end_column) = span_end(line, column, end_line, end_column, text);
     let shown_suggestion = diagnostic.suggestion.as_deref().map(|written| {
-        let at = opentide_core::position_to_offset(text, diagnostic.range.start);
+        // The start's byte offset through the line table (review of #3178):
+        // `position_to_offset` scanned the file from its start per fix.
+        let at = lines.offset(text, line, column);
         styles.shown(at, written)
     });
     Finding {
@@ -1149,6 +1151,29 @@ impl QueryCheck for EngineQueries {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #3125 (review of #3178): each shown fix finds its offset through the
+    /// file's line table; `position_to_offset` scanned the file from its
+    /// start once per fix, so many fixes cost time quadratic in the file.
+    #[test]
+    fn shown_fixes_do_not_scan_the_file_per_fix() {
+        let scans = |n: u32| {
+            let text: String = (0..n).map(|_| "q: \"x\"\n").collect();
+            let lines = LineStarts::new(&text);
+            let styles = crate::tide::ShownStyles::new(&text);
+            let before = opentide_core::scans_from_the_start();
+            for line in 0..n {
+                let at = crate::Position::new(line, 4);
+                let d = crate::Diagnostic::warning("c", "m", crate::Range::new(at, at))
+                    .with_suggestion(r"\\x".to_owned());
+                let found = finding_in(&text, &lines, &styles, d);
+                assert_eq!(found.shown_suggestion.as_deref(), Some(r"\x"));
+            }
+            opentide_core::scans_from_the_start() - before
+        };
+        assert_eq!(scans(1_000), scans(10));
+        assert_eq!(scans(10), 0);
+    }
 
     #[test]
     fn a_google_secops_block_is_one_query_at_the_block() {
