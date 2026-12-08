@@ -32,12 +32,20 @@ fn fixture(path: &str) -> String {
     std::fs::read_to_string(full).unwrap()
 }
 
+/// One Elastic tenant, its setup the fewest keys a body needs.
+const ELASTIC_TENANT: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n\
+    [tenants.setup]\nurl = \"https://kibana.example\"\nelasticsearch_url = \"https://es.example\"\n";
+
 /// A workspace holding `rule`, whose `deployment.toml` maps the status `1`
-/// to `strategy`.
+/// to `strategy`, and Elastic's tenant `prod`.
 fn workspace(rule: &str, strategy: &str) -> Workspace {
     let fs = Arc::new(MemoryFs::new());
     fs.create_dir("/ws/.opentide/configurations/platforms");
     fs.create_dir("/ws/objects/rules");
+    fs.write(
+        "/ws/.opentide/configurations/platforms/elastic.toml",
+        ELASTIC_TENANT.to_owned(),
+    );
     fs.write(
         "/ws/.opentide/configurations/deployment.toml",
         format!("[[statuses]]\nname = \"1\"\ndescription = \"d\"\nstrategy = \"{strategy}\"\n"),
@@ -59,6 +67,18 @@ fn workspace(rule: &str, strategy: &str) -> Workspace {
 /// The dry run's entry for `rule` on `platform` with the block's status
 /// written `status`, mapped to `strategy`.
 fn entry(platform: &str, rule: &str, status: &str, strategy: &str) -> Json {
+    entry_on(platform, rule, status, strategy, None)
+}
+
+/// [`entry`], sent to `tenant` (its name, and the id the deployment state
+/// records for the rule there) when one is given.
+fn entry_on(
+    platform: &str,
+    rule: &str,
+    status: &str,
+    strategy: &str,
+    tenant: Option<(&str, &str)>,
+) -> Json {
     let rule = rule.replacen(
         "    status: STAGING\n",
         &format!("    status: {status}\n"),
@@ -79,7 +99,13 @@ fn entry(platform: &str, rule: &str, status: &str, strategy: &str) -> Json {
     let cx = owned.context(&index);
     let object = index.get("rule", &uuid).unwrap();
     let rule = Rule::new(object.root().unwrap(), None);
-    preview::preview_on(&cx, &PlatformKey::new(platform), &rule, &[])
+    let tenants: Vec<String> = tenant.iter().map(|(name, _)| (*name).to_owned()).collect();
+    let known = |name: &str| {
+        tenant
+            .filter(|(tenant, _)| *tenant == name)
+            .map(|(_, id)| id.to_owned())
+    };
+    preview::preview_planned(&cx, &PlatformKey::new(platform), &rule, &tenants, &known)
 }
 
 #[test]
@@ -113,5 +139,47 @@ fn every_typed_compile_reads_a_numeric_status_as_its_text() {
                 "{platform} {strategy}: `status: 1` is compiled as `status: \"1\"`"
             );
         }
+    }
+}
+
+/// Elastic's deploy body carries the rule's block, read by its model, and
+/// the deploy's checks read it key by key: `status: 1` is read as `"1"`
+/// there too, so the block (and the defaults the model fills in) does not
+/// depend on the status being quoted, whether the rule is created (no
+/// tenant, no id) or updated (a tenant whose state records its id).
+#[test]
+fn elastic_reads_a_numeric_status_as_its_text_in_the_block_it_sends() {
+    let rule = fixture("elastic/rule-query.yaml");
+    assert!(rule.contains("    status: STAGING\n"));
+    for tenant in [None, Some(("prod", "known-id"))] {
+        for strategy in ["RELEASE", "DISABLEMENT", "DELETION"] {
+            let quoted = entry_on("elastic", &rule, "\"1\"", strategy, tenant).to_compact();
+            let number = entry_on("elastic", &rule, "1", strategy, tenant).to_compact();
+            assert!(!quoted.contains("compile_failed"), "{strategy}: {quoted}");
+            assert_eq!(
+                number, quoted,
+                "elastic {strategy} {tenant:?}: `status: 1` is sent as `status: \"1\"`"
+            );
+        }
+    }
+}
+
+/// The one status reading: a filled scalar is its text; a boolean, an empty
+/// string or list and no value name no status, so the routing reports the
+/// status missing rather than routing `status: true` as `"true"`.
+#[test]
+fn a_status_is_a_filled_scalar_and_never_a_boolean() {
+    use opentide_compile::deploy::status_text;
+    assert_eq!(status_text(&Json::Int(1)).as_deref(), Some("1"));
+    assert_eq!(status_text(&Json::Float(1.0)).as_deref(), Some("1.0"));
+    assert_eq!(status_text(&Json::Str("1".into())).as_deref(), Some("1"));
+    for none in [
+        Json::Bool(true),
+        Json::Bool(false),
+        Json::Null,
+        Json::Str(String::new()),
+        Json::Array(Vec::new()),
+    ] {
+        assert_eq!(status_text(&none), None, "{none:?}");
     }
 }

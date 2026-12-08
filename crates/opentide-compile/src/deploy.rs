@@ -3,6 +3,7 @@
 //! of it (create, update or delete) and a tenant's settings.
 
 use opentide_schema::platforms::PlatformKey;
+use opentide_schema::tree::Node;
 
 use crate::Context;
 use crate::config::Tenant;
@@ -225,15 +226,24 @@ pub fn inherited_techniques(
 
 /// The status a rule's platform `block` names, as the plan selects it: a
 /// filled value as its text (`status: 1` is `"1"`), `None` when the block has
-/// none or it is empty. The one reader of a rule's `status` the routing, the
+/// none, it is empty or a boolean ([`status_text`]). The one reader of a rule's `status` the routing, the
 /// change lists and the platform compiles share (#3149, after #2936).
 pub fn status(block: &Json) -> Option<String> {
     block.get("status").and_then(status_text)
 }
 
-/// A `status` value as [`status`] reads it: its text when filled.
+/// A `status` value as [`status`] reads it: its text when filled. A boolean
+/// is none (`status: true` names no status a writer means; the routing
+/// reports the status missing, and the compiles refuse it at the field).
 pub fn status_text(status: &Json) -> Option<String> {
-    status.is_filled().then(|| status.to_text())
+    (status.is_filled() && !matches!(status, Json::Bool(_))).then(|| status.to_text())
+}
+
+/// A rule's `status` read from its YAML tree (a listing's node, not the
+/// rule's JSON), as [`status_text`] reads it: the MCP and TUI listings read
+/// it as the routing does (#3149).
+pub fn node_status(status: Option<Node<'_>>) -> Option<String> {
+    status_text(&Json::from_node(status?))
 }
 
 /// The strings of a list; nothing for anything else, and the items that are

@@ -108,8 +108,9 @@ where
 /// it on its own. Anything else is as written: a string; a boolean, a list
 /// or a mapping, and an empty or missing status, which the model refuses at
 /// the field as `validate` does (a boolean is no status name a YAML writer
-/// means: `status: true` is refused, not read as `"true"`).
-fn with_status_text(block: &Json) -> Cow<'_, Json> {
+/// means: `status: true` is refused, and `deploy::status` reads it as none).
+/// Also the status `preview::config_dump` hands the model.
+pub(crate) fn with_status_text(block: &Json) -> Cow<'_, Json> {
     let Json::Object(members) = block else {
         return Cow::Borrowed(block);
     };

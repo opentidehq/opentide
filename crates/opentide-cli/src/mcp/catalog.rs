@@ -146,7 +146,7 @@ pub fn block_statuses(body: Node<'_>) -> Vec<String> {
     };
     blocks
         .iter()
-        .filter_map(|entry| fields::text(entry.value.get("status")))
+        .filter_map(|entry| opentide_compile::deploy::node_status(entry.value.get("status")))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
@@ -787,10 +787,9 @@ fn run_strategies(workspace: &Workspace, body: Node<'_>, platform: &str) -> Vec<
     let block_status = body
         .get("configurations")
         .and_then(|blocks| blocks.get(platform))
-        .and_then(|block| block.get("status"))
-        .and_then(|status| fields::text(Some(status)));
+        .and_then(|block| opentide_compile::deploy::node_status(block.get("status")));
     let status = block_status
-        .or_else(|| fields::text(body.get("status")))
+        .or_else(|| opentide_compile::deploy::node_status(body.get("status")))
         .unwrap_or_default();
     let statuses = Statuses::from_resolved(&workspace.configuration().resolved);
     match statuses.strategy(&status) {
@@ -966,10 +965,11 @@ mod tests {
     }
 
     /// #3149: a block's status is listed as the deploy's routing reads it:
-    /// `status: 1` is `"1"`, where only a string was listed.
+    /// `status: 1` is `"1"`, where only a string was listed; a boolean and an
+    /// empty list name no status, as the routing reads them.
     #[test]
     fn a_numeric_block_status_is_listed_as_its_text() {
-        let rule = "name: N\nmetadata: {uuid: 44444444-4444-4444-8444-444444444444, schema: rule::1.0}\nconfigurations:\n  sentinel: {status: 1}\n  splunk: {status: DESIGN}\n  elastic: {status: ''}\n";
+        let rule = "name: N\nmetadata: {uuid: 44444444-4444-4444-8444-444444444444, schema: rule::1.0}\nconfigurations:\n  sentinel: {status: 1}\n  splunk: {status: DESIGN}\n  elastic: {status: ''}\n  crowdstrike: {status: true}\n  datadog: {status: []}\n";
         let ws = index(&[("objects/rules/n.yaml", rule)]);
         let object = ws
             .index()
