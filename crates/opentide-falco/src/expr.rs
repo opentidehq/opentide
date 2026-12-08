@@ -4,6 +4,12 @@
 //! `as_string`, its refusal, and the operators, modifiers and transformers
 //! its parser knows.
 
+use opentide_core::escape::{self, Escapes};
+#[cfg(verus_keep_ghost)]
+use opentide_core::escape::{
+    code_of, lemma_code_of_at, lemma_code_of_none, lemma_named_by_index_of, lemma_read_written,
+    named_by, no_bare, read, well_formed, written,
+};
 use std::fmt::Write as _;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -259,26 +265,142 @@ fn hex_value(b: u8) -> (r: Option<u8>)
     }
 }
 
-/// What `escape_str` writes for `c`: a backslash escape for a backspace, a
-/// form feed, a line end, a tab, a backslash and a `"`; `c` itself otherwise.
-pub open spec fn escaped_char(c: char) -> Seq<char> {
+/// libsinsp's escapes (`filter/escaping.cpp`): a backslash and one
+/// character for a backspace, a form feed, a line end, a tab, a backslash and
+/// a `"`. The table `escape_str` writes by (#2921).
+pub open spec fn falco_named() -> Seq<(char, char)> {
+    seq![
+        ('\u{8}', 'b'),
+        ('\u{c}', 'f'),
+        ('\n', 'n'),
+        ('\r', 'r'),
+        ('\t', 't'),
+        ('\\', '\\'),
+        ('"', '"'),
+    ]
+}
+
+/// The entries of `falco_escapes`.
+const FALCO_NAMED: [(char, char); 7] = [
+    ('\u{8}', 'b'),
+    ('\u{c}', 'f'),
+    ('\n', 'n'),
+    ('\r', 'r'),
+    ('\t', 't'),
+    ('\\', '\\'),
+    ('"', '"'),
+];
+
+/// Falco's escape table.
+///
+/// Proved: the table is `falco_named` after `\`, and well formed.
+pub fn falco_escapes() -> (t: Escapes)
+    ensures
+        t.escape == '\\',
+        t.named@ == falco_named(),
+        well_formed(t),
+{
+    let t = Escapes { escape: '\\', named: &FALCO_NAMED };
+    proof {
+        assert(t.named@ =~= falco_named());
+        lemma_falco_code('\\');
+    }
+    t
+}
+
+/// The code of `c`'s escape, as libsinsp writes it.
+pub open spec fn falco_code(c: char) -> Option<char> {
     if c == '\u{8}' {
-        seq!['\\', 'b']
+        Some('b')
     } else if c == '\u{c}' {
-        seq!['\\', 'f']
+        Some('f')
     } else if c == '\n' {
-        seq!['\\', 'n']
+        Some('n')
     } else if c == '\r' {
-        seq!['\\', 'r']
+        Some('r')
     } else if c == '\t' {
-        seq!['\\', 't']
+        Some('t')
     } else if c == '\\' {
-        seq!['\\', '\\']
+        Some('\\')
     } else if c == '"' {
-        seq!['\\', '"']
+        Some('"')
+    } else {
+        None
+    }
+}
+
+/// The table's code of `c` is libsinsp's, and the table's characters and
+/// codes differ.
+proof fn lemma_falco_code(c: char)
+    ensures
+        code_of(falco_named(), c) == falco_code(c),
+        forall|a: int, b: int|
+            #![trigger falco_named()[a], falco_named()[b]]
+            0 <= a < b < falco_named().len() ==> falco_named()[a].0 != falco_named()[b].0
+                && falco_named()[a].1 != falco_named()[b].1,
+{
+    let n = falco_named();
+    assert(n.len() == 7);
+    if c == '\u{8}' {
+        lemma_code_of_at(n, 0);
+    } else if c == '\u{c}' {
+        lemma_code_of_at(n, 1);
+    } else if c == '\n' {
+        lemma_code_of_at(n, 2);
+    } else if c == '\r' {
+        lemma_code_of_at(n, 3);
+    } else if c == '\t' {
+        lemma_code_of_at(n, 4);
+    } else if c == '\\' {
+        lemma_code_of_at(n, 5);
+    } else if c == '"' {
+        lemma_code_of_at(n, 6);
+    } else {
+        assert forall|i: int| 0 <= i < n.len() implies (#[trigger] n[i]).0 != c by {
+            if i == 0 {
+            } else if i == 1 {
+            } else if i == 2 {
+            } else if i == 3 {
+            } else if i == 4 {
+            } else if i == 5 {
+            } else if i == 6 {
+            }
+        }
+        lemma_code_of_none(n, c);
+    }
+}
+
+/// What `escape_str` writes for `c`: the table's escape, or `c` itself.
+pub open spec fn escaped_char(c: char) -> Seq<char> {
+    if falco_code(c) is Some {
+        seq!['\\', falco_code(c)->Some_0]
     } else {
         seq![c]
     }
+}
+
+/// `escape_str`'s escaped text is the table's: what `escape::write` writes
+/// for `s` under `falco_escapes`. So the kernel's theorems hold of it: the
+/// table's canonical decoder reads it back as `s`, and nothing it escapes is
+/// left bare.
+pub proof fn lemma_falco_written(t: Escapes, s: Seq<char>)
+    requires
+        t.escape == '\\',
+        t.named@ == falco_named(),
+        well_formed(t),
+    ensures
+        escaped_text(s) == written(t, s),
+        read(t, escaped_text(s)) == Some(s),
+        no_bare(t, escaped_text(s)),
+    decreases s.len(),
+{
+    reveal_with_fuel(written, 2);
+    if s.len() > 0 {
+        lemma_falco_code(s[0]);
+        assert(s.drop_first() =~= s.skip(1));
+        lemma_falco_written(t, s.drop_first());
+    }
+    lemma_read_written(t, s);
 }
 
 /// Whether `escape_str` quotes a string that holds `c`.
@@ -348,6 +470,7 @@ pub fn escape_str(s: &str) -> (r: String)
     ensures
         r@ == escape_spec(s@),
 {
+    let table = falco_escapes();
     let mut res = String::new();
     let mut escape = false;
     let mut it = s.chars();
@@ -360,6 +483,8 @@ pub fn escape_str(s: &str) -> (r: String)
             it.remaining() == all.subrange(k, all.len() as int),
             res@ == escaped_text(all.take(k)),
             escape == quoted(all.take(k)),
+            table.escape == '\\',
+            table.named@ == falco_named(),
         ensures
             res@ == escaped_text(all),
             escape == quoted(all),
@@ -388,25 +513,18 @@ pub fn escape_str(s: &str) -> (r: String)
                 assert(all.take(k)[i] == all.take(k + 1)[i]);
             }
         }
-        let two = match c {
-            '\u{8}' => 'b',
-            '\u{c}' => 'f',
-            '\n' => 'n',
-            '\r' => 'r',
-            '\t' => 't',
-            '\\' => '\\',
-            '"' => '"',
-            ' ' | '=' | '\'' | '\0' => {
-                res.push(c);
+        proof {
+            lemma_falco_code(c);
+        }
+        let Some(two) = escape::code(&table, c) else {
+            res.push(c);
+            if c == ' ' || c == '=' || c == '\'' || c == '\0' {
                 escape = true;
-                proof { k = k + 1; }
-                continue;
-            },
-            _ => {
-                res.push(c);
-                proof { k = k + 1; }
-                continue;
-            },
+            }
+            proof {
+                k = k + 1;
+            }
+            continue;
         };
         res.push('\\');
         res.push(two);
@@ -694,84 +812,128 @@ proof fn lemma_plain_bytes(p: Seq<u8>, u: Seq<u8>, delim: u8)
     }
 }
 
-/// One character escaped reads back as its UTF-8, whatever follows.
-proof fn lemma_char(c: char, u: Seq<u8>)
+/// libsinsp's reader agrees with the table's decoder on every code: the
+/// character the code `k` names (`named_by`) is ASCII, and so is `k`, which
+/// is no `x`; and libsinsp reads `\k` in a `"`-quoted string
+/// (`simple_escape`) as that character's byte. The agreement a language
+/// proves for its table (`opentide_core::escape`).
+proof fn lemma_falco_named_agrees(k: char)
     ensures
-        unescaped(encode_utf8(escaped_char(c)) + u, 0x22) == then(encode_utf8(seq![c]), unescaped(u, 0x22)),
+        named_by(falco_named(), k) matches Some(c) ==> (k as u32) < 0x80 && (c as u32) < 0x80
+            && k != 'x' && simple_escape((k as u32) as u8, 0x22) == Some((c as u32) as u8),
 {
-    let v = c as u32;
-    lemma_encode_one(c);
-    if escaped_char(c).len() == 2 {
-        let x = escaped_char(c)[1];
-        let e = escaped_char(c);
-        assert(e =~= seq!['\\'] + seq![x]);
-        lemma_encode_ascii('\\');
-        lemma_encode_ascii(x);
-        vstd::utf8::encode_utf8_concat(seq!['\\'], seq![x]);
-        assert(encode_utf8(e) =~= seq![0x5cu8, x as u8]);
-        if (c as u32) < 0x80 {
-            lemma_encode_ascii(c);
+    let n = falco_named();
+    lemma_named_by_index_of(n, k);
+    if named_by(n, k) is Some {
+        let i = choose|i: int|
+            0 <= i < n.len() && (#[trigger] n[i]).1 == k && n[i].0 == named_by(n, k)->Some_0;
+        if i == 0 {
+            assert(n[0] == ('\u{8}', 'b'));
+        } else if i == 1 {
+            assert(n[1] == ('\u{c}', 'f'));
+        } else if i == 2 {
+            assert(n[2] == ('\n', 'n'));
+        } else if i == 3 {
+            assert(n[3] == ('\r', 'r'));
+        } else if i == 4 {
+            assert(n[4] == ('\t', 't'));
+        } else if i == 5 {
+            assert(n[5] == ('\\', '\\'));
+        } else if i == 6 {
+            assert(n[6] == ('"', '"'));
         }
-        let b = seq![0x5cu8, x as u8] + u;
-        assert(b.subrange(2, b.len() as int) =~= u);
-        assert(b[0] == 0x5c && b[1] == x as u8);
+    }
+}
+
+/// libsinsp reads a body with nothing bare under Falco's table as the
+/// table's decoder reads it, as UTF-8 bytes, whatever follows: the
+/// agreement on text, by `lemma_falco_named_agrees` for each escape.
+pub proof fn lemma_falco_read_agrees(t: Escapes, b: Seq<char>, v: Seq<char>, u: Seq<u8>)
+    requires
+        t.escape == '\\',
+        t.named@ == falco_named(),
+        well_formed(t),
+        no_bare(t, b),
+        read(t, b) == Some(v),
+    ensures
+        unescaped(encode_utf8(b) + u, 0x22) == then(encode_utf8(v), unescaped(u, 0x22)),
+    decreases b.len(),
+{
+    broadcast use encode_utf8_concat;
+
+    if b.len() == 0 {
+        assert(encode_utf8(b) + u =~= u);
+        assert(v =~= Seq::<char>::empty());
         match unescaped(u, 0x22) {
-            Some(t) => assert(seq![v as u8] + t =~= encode_scalar(v) + t),
+            Some(r) => assert(encode_utf8(v) + r =~= r),
+            None => {},
+        }
+    } else if b[0] == '\\' {
+        let k = b[1];
+        let c = named_by(t.named@, k)->Some_0;
+        let rest = b.skip(2);
+        let w = read(t, rest)->Some_0;
+        lemma_falco_named_agrees(k);
+        lemma_falco_read_agrees(t, rest, w, u);
+        assert(b =~= seq!['\\'] + seq![k] + rest);
+        lemma_encode_ascii('\\');
+        lemma_encode_ascii(k);
+        lemma_encode_ascii(c);
+        assert(v =~= seq![c] + w);
+        let e = encode_utf8(rest) + u;
+        let bytes = encode_utf8(b) + u;
+        assert(bytes =~= seq![0x5cu8, (k as u32) as u8] + e);
+        assert(bytes.subrange(2, bytes.len() as int) =~= e);
+        assert(bytes[0] == 0x5c && bytes[1] == (k as u32) as u8);
+        match unescaped(u, 0x22) {
+            Some(r) => assert(seq![(c as u32) as u8] + (encode_utf8(w) + r) =~= encode_utf8(v) + r),
             None => {},
         }
     } else {
-        assert(escaped_char(c) == seq![c]);
-        if v < 0x80 {
+        let c = b[0];
+        let rest = b.skip(1);
+        let w = read(t, rest)->Some_0;
+        lemma_falco_read_agrees(t, rest, w, u);
+        assert(b =~= seq![c] + rest);
+        assert(v =~= seq![c] + w);
+        lemma_encode_one(c);
+        let v32 = c as u32;
+        if v32 < 0x80 {
             lemma_encode_ascii(c);
         } else {
             lemma_high_bytes(c);
         }
-        lemma_plain_bytes(encode_scalar(v), u, 0x22);
-    }
-}
-
-/// An escaped text reads back as its UTF-8, whatever follows.
-proof fn lemma_text(s: Seq<char>, u: Seq<u8>)
-    ensures
-        unescaped(encode_utf8(escaped_text(s)) + u, 0x22) == then(encode_utf8(s), unescaped(u, 0x22)),
-    decreases s.len(),
-{
-    broadcast use encode_utf8_concat;
-    if s.len() == 0 {
-        assert(encode_utf8(escaped_text(s)) + u =~= u);
+        lemma_plain_bytes(encode_scalar(v32), encode_utf8(rest) + u, 0x22);
+        assert(encode_utf8(b) + u =~= encode_scalar(v32) + (encode_utf8(rest) + u));
         match unescaped(u, 0x22) {
-            Some(t) => assert(encode_utf8(s) + t =~= t),
-            None => {},
-        }
-    } else {
-        let c = s[0];
-        let t = s.drop_first();
-        assert(s =~= seq![c] + t);
-        lemma_text(t, u);
-        lemma_char(c, encode_utf8(escaped_text(t)) + u);
-        assert(encode_utf8(escaped_text(s)) + u =~= encode_utf8(escaped_char(c)) + (encode_utf8(escaped_text(t)) + u));
-        match unescaped(u, 0x22) {
-            Some(r) => assert(encode_utf8(seq![c]) + (encode_utf8(t) + r) =~= encode_utf8(s) + r),
+            Some(r) => assert(encode_scalar(v32) + (encode_utf8(w) + r) =~= encode_utf8(v) + r),
             None => {},
         }
     }
 }
 
 /// `unescape_str(escape_str(s)) == s`, as bytes, whenever `escape_str`
-/// quotes `s`.
-pub proof fn lemma_round_trip(s: Seq<char>)
+/// quotes `s`: the kernel's round trip (`lemma_falco_written`, the escaped
+/// text read back by the table's decoder with nothing bare), carried to
+/// libsinsp's reader by `lemma_falco_read_agrees`.
+pub proof fn lemma_round_trip(t: Escapes, s: Seq<char>)
     requires
+        t.escape == '\\',
+        t.named@ == falco_named(),
+        well_formed(t),
         quoted(s),
     ensures
         unescape_spec(encode_utf8(escape_spec(s))) == Some(encode_utf8(s)),
 {
     broadcast use encode_utf8_concat;
+
+    lemma_falco_written(t, s);
     let e = encode_utf8(escaped_text(s));
     lemma_encode_ascii('"');
     let q = encode_utf8(escape_spec(s));
     assert(q =~= seq![0x22u8] + e + seq![0x22u8]);
     assert(q.subrange(1, q.len() - 1) =~= e + Seq::<u8>::empty());
-    lemma_text(s, Seq::empty());
+    lemma_falco_read_agrees(t, escaped_text(s), s, Seq::empty());
     assert(encode_utf8(s) + Seq::<u8>::empty() =~= encode_utf8(s));
 }
 

@@ -939,4 +939,68 @@ mod tests {
         }
         assert_eq!(seen.len(), 6);
     }
+
+    #[test]
+    fn a_workspace_opens_at_its_root_with_that_root_as_the_working_directory() {
+        let roots = options().roots;
+        assert_eq!(roots.repo, Some(PathBuf::from(ROOT)));
+        assert_eq!(roots.cwd, PathBuf::from(ROOT));
+    }
+
+    #[test]
+    fn a_colliding_stem_is_the_slug_the_slug_with_a_prefix_or_a_stem_of_its_own() {
+        let value = Json::object([
+            ("name", Json::str("My Rule")),
+            (
+                "metadata",
+                Json::object([("uuid", Json::str("12345678-aaaa-bbbb-cccc-000000000000"))]),
+            ),
+        ]);
+        let with = |arm: u8| {
+            // The second byte is what `stem` would draw from, were it called.
+            let data = [arm, 2, 0, 0, 0, 0, 0, 0];
+            let mut u = Unstructured::new(&data);
+            collision_stem(&mut Draw::new(&mut u), &value)
+        };
+        assert_eq!(with(0), "my-rule");
+        // `stem`'s own draw, from the byte after the arm's, is a slug of words.
+        assert_ne!(with(3), "my-rule");
+        assert_eq!(with(1), "my-rule-12345678");
+        assert_eq!(with(2), "my-rule-12345678-1");
+    }
+
+    #[test]
+    fn the_spread_draws_each_of_the_three_paths_files() {
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..600 {
+            seen.extend(drawn(&spread(seed)).paths);
+        }
+        for want in [
+            "[paths.objects]\nrule = \"detections/\"\n",
+            "[paths.objects]\nrule = \"objects/rules/\"\n",
+            "[paths.objects]\nrule = \"objects/rules/team/\"\n",
+        ] {
+            assert!(seen.contains(want), "never drawn: {want:?}");
+        }
+        assert_eq!(seen.len(), 3);
+    }
+
+    /// The draw of a workspace of one object reads no byte to choose a second
+    /// object to give its UUID: the bytes it reads are counted, for two inputs
+    /// of the spread. A change to what the generators draw moves these numbers.
+    #[test]
+    fn a_single_object_draws_no_choice_of_a_second_to_share_its_uuid() {
+        for (seed, consumed) in [(52, 362), (65, 243)] {
+            let bytes = spread(seed);
+            let mut u = Unstructured::new(&bytes);
+            let workspace = workspace(&mut Draw::new(&mut u));
+            let objects = workspace
+                .entries
+                .iter()
+                .filter(|e| e.kind.is_some())
+                .count();
+            assert_eq!(objects, 1, "seed {seed}");
+            assert_eq!(bytes.len() - u.len(), consumed, "seed {seed}");
+        }
+    }
 }

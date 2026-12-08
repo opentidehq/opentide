@@ -86,6 +86,46 @@ fn the_embedded_not_fix_escapes_its_n() {
     assert_eq!(mixed, ("NoT".into(), Some(r"\u004EoT".into())));
 }
 
+/// Kibana reads escapes as pairs from the start (#3135): in `a\\not run`
+/// the `\\` is one backslash and `not ` then ends the value, so the query
+/// fails and no `\n` is read; in `a\\\not run` the third `\` starts `\n`;
+/// in `a\not run` the `\` starts `\n`. Each case through both checks: the
+/// embedded `not` error and the `\not` warning, with their ranges.
+#[test]
+fn an_escaped_backslash_before_not_escapes_nothing() {
+    let spans = |src: &str, code: &str| -> Vec<(u32, u32)> {
+        analyze(src)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == code)
+            .map(|d| (d.range.start.character, d.range.end.character))
+            .collect()
+    };
+    let not = codes::KUERY_PARSE_ERROR;
+    let newline = codes::KUERY_ESCAPE;
+    assert_eq!(spans(r"message: a\\not run", not), [(12, 15)]);
+    assert_eq!(spans(r"message: a\\not run", newline), []);
+    assert_eq!(spans(r"message: a\\\not run", not), []);
+    assert_eq!(spans(r"message: a\\\not run", newline), [(12, 16)]);
+    assert_eq!(spans(r"message: a\not run", not), []);
+    assert_eq!(spans(r"message: a\not run", newline), [(10, 14)]);
+    assert_eq!(spans(r"message: \\\\not run", not), [(13, 16)]);
+}
+
+/// The message names the letter the fix escapes, `n` or `N` (#3113's review).
+#[test]
+fn the_embedded_not_message_names_its_letter() {
+    let message = |src: &str| find(src, codes::KUERY_PARSE_ERROR).unwrap().message;
+    assert!(
+        message("message: cannot run")
+            .ends_with(r"write its `n` as `\u006E`, which reads as the same value")
+    );
+    assert!(
+        message("message: CANNOT run")
+            .ends_with(r"write its `N` as `\u004E`, which reads as the same value")
+    );
+}
+
 /// Every embedded `not` fixed, by one edit each as `source.fixAll` applies
 /// them: the query parses with no error and no new finding, and each value
 /// reads as it did before (its text, and whether it is a wildcard), with

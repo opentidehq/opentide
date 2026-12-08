@@ -43,6 +43,19 @@ fn profile(u: &mut Unstructured<'_>) -> Result<Iso8601> {
     })
 }
 
+/// One part of a duration: absent, tiny, small, or any size.
+fn duration_part(u: &mut Unstructured<'_>) -> Result<Option<u32>> {
+    Ok(if u.arbitrary::<bool>()? {
+        Some(match u.int_in_range(0..=3)? {
+            0 => u.int_in_range(0..=3)?,
+            1 => u.int_in_range(0..=100)?,
+            _ => u.arbitrary()?,
+        })
+    } else {
+        None
+    })
+}
+
 /// What any text says to the readers.
 fn readers(text: &str, profile: Iso8601) {
     // Elastic's: zero only where it is allowed; the Elastic bound is the one
@@ -126,18 +139,12 @@ fn schedule_of(text: &str) {
 /// A duration from the bytes in each grammar: the number it stands for is
 /// the number read back.
 fn written(u: &mut Unstructured<'_>) -> Result<()> {
-    let part = |u: &mut Unstructured<'_>| -> Result<Option<u32>> {
-        Ok(if u.arbitrary::<bool>()? {
-            Some(match u.int_in_range(0..=3)? {
-                0 => u.int_in_range(0..=3)?,
-                1 => u.int_in_range(0..=100)?,
-                _ => u.arbitrary()?,
-            })
-        } else {
-            None
-        })
-    };
-    let [days, hours, minutes, seconds] = [part(u)?, part(u)?, part(u)?, part(u)?];
+    let [days, hours, minutes, seconds] = [
+        duration_part(u)?,
+        duration_part(u)?,
+        duration_part(u)?,
+        duration_part(u)?,
+    ];
     let total = (u128::from(days.unwrap_or(0)) * 24 + u128::from(hours.unwrap_or(0))) * 60;
     let total = (total + u128::from(minutes.unwrap_or(0))) * 60 + u128::from(seconds.unwrap_or(0));
     let unit = |n: Option<u32>, letter: char| n.map(|n| format!("{n}{letter}")).unwrap_or_default();
@@ -223,30 +230,27 @@ fn written(u: &mut Unstructured<'_>) -> Result<()> {
     Ok(())
 }
 
-/// A schedule from the bytes is written and read back as it was.
-fn schedules(u: &mut Unstructured<'_>) -> Result<()> {
+/// A schedule: near real time, or hours or days, a few or any number.
+fn drawn_schedule(u: &mut Unstructured<'_>) -> Result<Schedule> {
     let number = match u.int_in_range(0..=2)? {
         0 => u.int_in_range(1..=24)?,
         _ => u.arbitrary::<u64>()?.max(1),
     };
-    let schedule = match u.int_in_range(0..=2)? {
+    Ok(match u.int_in_range(0..=2)? {
         0 => Schedule::NearRealTime,
         1 => Schedule::Hours(number),
         _ => Schedule::Days(number),
-    };
+    })
+}
+
+/// A schedule from the bytes is written and read back as it was.
+fn schedules(u: &mut Unstructured<'_>) -> Result<()> {
+    let schedule = drawn_schedule(u)?;
     let written = write_schedule(schedule);
     assert_eq!(read_schedule(&written), Some(schedule), "{written:?}");
 
     // Graph's own spellings of it.
-    let iso = match schedule {
-        Schedule::NearRealTime => "PT0S".to_owned(),
-        Schedule::Hours(n) => match u.int_in_range(0..=1)? {
-            0 => format!("PT{n}H"),
-            _ if n.checked_mul(60).is_none() => format!("PT{n}H"),
-            _ => format!("PT{}M", u128::from(n) * 60),
-        },
-        Schedule::Days(n) => format!("P{n}D"),
-    };
+    let iso = graph_spelling(u, schedule)?;
     assert_eq!(import_schedule(&iso), Some(schedule), "{iso:?}");
     assert_eq!(
         short_duration(&iso).as_deref(),
@@ -258,10 +262,33 @@ fn schedules(u: &mut Unstructured<'_>) -> Result<()> {
     Ok(())
 }
 
-/// `maxspan`'s value and unit: the milliseconds are the value times the
-/// unit's, saturated.
-fn maxspan(u: &mut Unstructured<'_>) -> Result<()> {
-    let unit = match u.int_in_range(0..=7)? {
+/// One of Graph's spellings of a schedule: hours as hours, or as minutes
+/// where the minutes fit.
+fn graph_spelling(u: &mut Unstructured<'_>, schedule: Schedule) -> Result<String> {
+    Ok(match schedule {
+        Schedule::NearRealTime => "PT0S".to_owned(),
+        Schedule::Hours(n) => match u.int_in_range(0..=1)? {
+            0 => format!("PT{n}H"),
+            _ if n.checked_mul(60).is_none() => format!("PT{n}H"),
+            _ => format!("PT{}M", u128::from(n) * 60),
+        },
+        Schedule::Days(n) => format!("P{n}D"),
+    })
+}
+
+/// `maxspan`'s value: absent, a number of any size, a small one, or text.
+fn maxspan_value(u: &mut Unstructured<'_>) -> Result<Option<String>> {
+    Ok(match u.int_in_range(0..=3)? {
+        0 => None,
+        1 => Some(u.arbitrary::<u64>()?.to_string()),
+        2 => Some(u.int_in_range(0..=99u8)?.to_string()),
+        _ => Some(u.arbitrary::<String>()?),
+    })
+}
+
+/// `maxspan`'s unit: each of the five, absent, or text.
+fn maxspan_unit(u: &mut Unstructured<'_>) -> Result<Option<String>> {
+    Ok(match u.int_in_range(0..=7)? {
         0 => Some("ms".to_owned()),
         1 => Some("s".to_owned()),
         2 => Some("m".to_owned()),
@@ -269,13 +296,14 @@ fn maxspan(u: &mut Unstructured<'_>) -> Result<()> {
         4 => Some("d".to_owned()),
         5 => None,
         _ => Some(u.arbitrary::<String>()?),
-    };
-    let value = match u.int_in_range(0..=3)? {
-        0 => None,
-        1 => Some(u.arbitrary::<u64>()?.to_string()),
-        2 => Some(u.int_in_range(0..=99u8)?.to_string()),
-        _ => Some(u.arbitrary::<String>()?),
-    };
+    })
+}
+
+/// `maxspan`'s value and unit: the milliseconds are the value times the
+/// unit's, saturated.
+fn maxspan(u: &mut Unstructured<'_>) -> Result<()> {
+    let unit = maxspan_unit(u)?;
+    let value = maxspan_value(u)?;
     let factor = unit.as_deref().and_then(maxspan_factor);
     assert_eq!(
         factor,
@@ -404,5 +432,148 @@ mod tests {
                 },
             );
         }
+    }
+
+    #[test]
+    fn a_written_duration_draws_its_parts_from_the_bytes() {
+        for seed in 0..20 {
+            let tail = bytes_of(seed, 200);
+            let (ok, left) = left_by(written, &tail);
+            assert!(ok, "seed {seed}");
+            assert!(left < tail.len(), "seed {seed}: nothing was drawn");
+        }
+    }
+
+    #[test]
+    fn a_profile_bound_is_the_largest_the_sentinels_a_byte_or_anything() {
+        let (mut largest, mut sentinel_bound, mut byte, mut wide) = (0, 0, 0, 0);
+        for seed in 0..800 {
+            let bytes = bytes_of(seed, 40);
+            let profile = profile(&mut Unstructured::new(&bytes)).expect("a profile");
+            match profile.max_seconds {
+                u64::MAX => largest += 1,
+                SENTINEL_MAX_SECONDS if profile != SENTINEL => sentinel_bound += 1,
+                0..=255 => byte += 1,
+                _ => wide += 1,
+            }
+        }
+        for count in [largest, sentinel_bound, byte, wide] {
+            assert!(count >= 20, "{largest} {sentinel_bound} {byte} {wide}");
+        }
+    }
+
+    #[test]
+    fn a_duration_part_is_absent_tiny_small_or_any_size() {
+        let (mut absent, mut tiny, mut small, mut wide) = (0, 0, 0, 0);
+        for seed in 0..800 {
+            let bytes = bytes_of(seed, 40);
+            match duration_part(&mut Unstructured::new(&bytes)).expect("a part") {
+                None => absent += 1,
+                Some(0..=3) => tiny += 1,
+                Some(4..=100) => small += 1,
+                Some(_) => wide += 1,
+            }
+        }
+        for count in [absent, tiny, small, wide] {
+            assert!(count >= 20, "{absent} {tiny} {small} {wide}");
+        }
+    }
+
+    #[test]
+    fn a_drawn_schedule_is_each_kind_with_a_few_or_any_number() {
+        let (mut near, mut few_hours, mut many_hours, mut few_days, mut many_days) =
+            (0, 0, 0, 0, 0);
+        for seed in 0..800 {
+            let bytes = bytes_of(seed, 40);
+            match drawn_schedule(&mut Unstructured::new(&bytes)).expect("a schedule") {
+                Schedule::NearRealTime => near += 1,
+                Schedule::Hours(n) if n <= 24 => few_hours += 1,
+                Schedule::Hours(_) => many_hours += 1,
+                Schedule::Days(n) if n <= 24 => few_days += 1,
+                Schedule::Days(_) => many_days += 1,
+            }
+        }
+        for count in [near, few_hours, many_hours, few_days, many_days] {
+            assert!(
+                count >= 20,
+                "{near} {few_hours} {many_hours} {few_days} {many_days}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_maxspan_unit_is_each_of_five_absent_or_text() {
+        let mut counts = std::collections::BTreeMap::new();
+        for seed in 0..800 {
+            let bytes = bytes_of(seed, 40);
+            let unit = maxspan_unit(&mut Unstructured::new(&bytes)).expect("a unit");
+            let key = match unit.as_deref() {
+                None => "absent".to_owned(),
+                Some(known @ ("ms" | "s" | "m" | "h" | "d")) => known.to_owned(),
+                Some(_) => "text".to_owned(),
+            };
+            *counts.entry(key).or_insert(0) += 1;
+        }
+        assert_eq!(counts.len(), 7, "{counts:?}");
+        assert!(counts.values().all(|n| *n >= 20), "{counts:?}");
+    }
+
+    #[test]
+    fn a_maxspan_value_is_absent_large_small_or_text() {
+        let (mut absent, mut large, mut small, mut other) = (0, 0, 0, 0);
+        for seed in 0..800 {
+            let bytes = bytes_of(seed, 40);
+            let value = maxspan_value(&mut Unstructured::new(&bytes)).expect("a value");
+            match value.as_deref().map(str::parse::<u64>) {
+                None => absent += 1,
+                Some(Ok(n)) if n >= 1_000_000 => large += 1,
+                Some(Ok(n)) if n < 100 => small += 1,
+                _ => other += 1,
+            }
+        }
+        for count in [absent, large, small, other] {
+            assert!(count >= 20, "{absent} {large} {small} {other}");
+        }
+    }
+
+    #[test]
+    fn the_schedule_and_maxspan_facets_draw_from_the_bytes() {
+        for (name, facet) in [("schedules", schedules as Facet), ("maxspan", maxspan)] {
+            for seed in 0..20 {
+                let tail = bytes_of(seed, 200);
+                let (ok, left) = left_by(facet, &tail);
+                assert!(ok, "{name} seed {seed}");
+                assert!(left < tail.len(), "{name} seed {seed}: nothing was drawn");
+            }
+        }
+    }
+
+    #[test]
+    fn hours_are_spelled_as_minutes_only_where_the_minutes_fit() {
+        let (mut hours, mut minutes) = (false, false);
+        for seed in 0..200 {
+            let bytes = bytes_of(seed, 8);
+            let iso = graph_spelling(&mut Unstructured::new(&bytes), Schedule::Hours(24))
+                .expect("a spelling");
+            match iso.as_str() {
+                "PT24H" => hours = true,
+                "PT1440M" => minutes = true,
+                other => panic!("{other}"),
+            }
+            let bytes = bytes_of(seed, 8);
+            let iso = graph_spelling(&mut Unstructured::new(&bytes), Schedule::Hours(u64::MAX))
+                .expect("a spelling");
+            assert_eq!(iso, format!("PT{}H", u64::MAX));
+        }
+        assert!(hours && minutes, "{hours} {minutes}");
+        let mut u = Unstructured::new(&[]);
+        assert_eq!(
+            graph_spelling(&mut u, Schedule::Days(3)).as_deref(),
+            Ok("P3D")
+        );
+        assert_eq!(
+            graph_spelling(&mut u, Schedule::NearRealTime).as_deref(),
+            Ok("PT0S")
+        );
     }
 }

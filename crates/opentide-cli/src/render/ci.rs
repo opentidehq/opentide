@@ -101,16 +101,12 @@ pub fn annotation_text(diagnostic: &Diagnostic) -> String {
 
 /// Escapes a workflow command's message, as `@actions/core` does.
 pub fn github_escape_data(text: &str) -> String {
-    text.replace('%', "%25")
-        .replace('\r', "%0D")
-        .replace('\n', "%0A")
+    super::percent::write(&super::percent::github_data(), text)
 }
 
 /// Escapes a workflow command property: the message escapes, plus `:` and `,`.
 pub fn github_escape_property(text: &str) -> String {
-    github_escape_data(text)
-        .replace(':', "%3A")
-        .replace(',', "%2C")
+    super::percent::write(&super::percent::github_property(), text)
 }
 
 /// `::<level> k=v,…::<message>`, properties without a value left out.
@@ -176,16 +172,12 @@ pub fn github_annotation(diagnostic: &Diagnostic, root: Option<&Path>) -> String
 
 /// Escapes a logging command's message, as `azure-pipelines-task-lib` does.
 pub fn azure_escape_data(text: &str) -> String {
-    text.replace('%', "%AZP25")
-        .replace('\r', "%0D")
-        .replace('\n', "%0A")
+    super::percent::write(&super::percent::azure_data(), text)
 }
 
 /// Escapes a logging command property: the message escapes, plus `;` and `]`.
 pub fn azure_escape_property(text: &str) -> String {
-    azure_escape_data(text)
-        .replace(';', "%3B")
-        .replace(']', "%5D")
+    super::percent::write(&super::percent::azure_property(), text)
 }
 
 /// `##vso[<area> k=v;…]<message>`, properties without a value left out.

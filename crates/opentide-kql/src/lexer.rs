@@ -14,9 +14,9 @@
 use crate::syntax::{SyntaxKind as K, word_kind};
 use crate::syntax_util::slice;
 use logos::Logos;
-use opentide_parse::{Lexeme, push_lexeme};
+use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, push_lexeme, quoted_body};
 #[cfg(verus_keep_ghost)]
-use opentide_parse::{lexeme_span, tiled};
+use opentide_parse::{lemma_quoted, lexeme_span, quoted_ref as kernel_quoted_ref, tiled};
 use opentide_spec::Work;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{
@@ -395,6 +395,7 @@ pub open spec fn quoted_ref(b: Seq<u8>, quote: u8, i: int) -> (int, bool)
 fn quoted_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (r: (usize, bool))
     requires
         quote < 0x80u8,
+        quote != 0x5Cu8,
         0 < at <= s.spec_bytes().len(),
         memo_ok(*old(memo), s.spec_bytes()),
     ensures
@@ -407,79 +408,75 @@ fn quoted_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (r: (usize, boo
 {
     let bytes = s.as_bytes();
     let len = bytes.len();
+    // KQL's string for the toolkit's quote scanner (#2915): a backslash takes
+    // any byte but a line feed, and no byte stops it; unclosed, it takes the
+    // rest.
+    let rule = QuoteRule {
+        delim: quote,
+        escape: Escape::Backslash,
+        stops: ByteSet::none(),
+        unescaped: ByteSet::none().with(b'\n'),
+    };
     proof {
         encode_utf8_valid_utf8(s@);
         is_char_boundary_start_end_of_seq(s.spec_bytes());
+        assert(!rule.stops@.contains(quote));
+        lemma_quoted(bytes@, rule, at as int);
+        lemma_kql_kernel(bytes@, quote, rule, at as int);
     }
     let ghost w0 = memo.work();
-    let ghost mut read: int = 0;
-    let mut i = at;
-    while i < len
-        invariant
-            quote < 0x80u8,
-            len == bytes@.len(),
-            bytes@ == s.spec_bytes(),
-            vstd::utf8::valid_utf8(bytes@),
-            at <= i <= len,
-            quoted_ref(bytes@, quote, i as int) == quoted_ref(bytes@, quote, at as int),
-            0 <= read <= i - at,
-            is_char_boundary(bytes@, len as int),
-            *memo == *old(memo),
-            memo_ok(*old(memo), s.spec_bytes()),
-            w0 == old(memo).work(),
-        decreases len - i,
-    {
-        let byte = bytes[i];
-        count_scan_reads(1);
-        proof {
-            read = read + 1;
-        }
-        if byte == quote {
+    let mut read = Ghost(0int);
+    let r = match quoted_body(bytes, at, rule, &mut read) {
+        Ok(end) => {
             proof {
-                lemma_ascii_char(bytes@, i as int);
-                lemma_paid_by_token(w0, Work { reads: w0.reads + read, front: w0.front }, at - 1, at as int, i + 1);
+                lemma_ascii_char(bytes@, end as int - 1);
             }
-            memo.work = Ghost(Work { reads: w0.reads + read, front: w0.front });
-            proof {
-                lemma_reads_more(*old(memo), *memo, s.spec_bytes());
-            }
-            return (i + 1, true);
-        }
-        if byte == b'\\' {
-            if i + 1 < len && bytes[i + 1] != b'\n' {
-                count_scan_reads(1);
-                proof {
-                    read = read + 1;
-                }
-                i += 2;
-            } else {
-                if i + 1 < len {
-                    count_scan_reads(1);
-                }
-                proof {
-                    if i + 1 < len {
-                        read = read + 1;
-                    }
-                    lemma_paid_by_token(w0, Work { reads: w0.reads + read, front: w0.front }, at - 1, at as int, len as int);
-                }
-                memo.work = Ghost(Work { reads: w0.reads + read, front: w0.front });
-                proof {
-                    lemma_reads_more(*old(memo), *memo, s.spec_bytes());
-                }
-                return (len, false);
-            }
-        } else {
-            i += 1;
-        }
-    }
+            count_scan_reads(end - at);
+            (end, true)
+        },
+        Err(_) => {
+            count_scan_reads(len - at);
+            (len, false)
+        },
+    };
     proof {
-        lemma_paid_by_token(w0, Work { reads: w0.reads + read, front: w0.front }, at - 1, at as int, len as int);
+        lemma_paid_by_token(w0, Work { reads: w0.reads + read@, front: w0.front }, at - 1, at as int, r.0 as int);
     }
-    memo.work = Ghost(Work { reads: w0.reads + read, front: w0.front });
+    memo.work = Ghost(Work { reads: w0.reads + read@, front: w0.front });
     proof {
         lemma_reads_more(*old(memo), *memo, s.spec_bytes());
     }
-    (len, false)
+    r
+}
+
+/// The kernel's scan under KQL's rule for `quote` is `quoted_ref`: it closes
+/// after the same quote, and a string it leaves unclosed takes the rest.
+proof fn lemma_kql_kernel(b: Seq<u8>, quote: u8, rule: QuoteRule, i: int)
+    requires
+        0 <= i,
+        quote != 0x5Cu8,
+        rule.delim == quote,
+        rule.escape is Backslash,
+        rule.stops@ == ISet::<u8>::empty(),
+        rule.unescaped@ == ISet::<u8>::empty().insert(0x0Au8),
+    ensures
+        kernel_quoted_ref(b, rule, i) matches Ok(e) ==> quoted_ref(b, quote, i) == (e, true),
+        kernel_quoted_ref(b, rule, i) is Err ==> quoted_ref(b, quote, i) == (b.len() as int, false),
+    decreases b.len() - i,
+{
+    if i < b.len() {
+        assert(!rule.stops@.contains(b[i]));
+        if b[i] == 0x5Cu8 {
+            if i + 1 < b.len() && b[i + 1] != 0x0Au8 {
+                assert(!rule.unescaped@.contains(b[i + 1]));
+                lemma_kql_kernel(b, quote, rule, i + 2);
+            } else if i + 1 < b.len() {
+                assert(rule.unescaped@.contains(b[i + 1]));
+            }
+        } else if b[i] != quote {
+            lemma_kql_kernel(b, quote, rule, i + 1);
+        }
+    }
 }
 
 /// Where `verbatim` ends the token of `s` whose `@"` or `@'` ends at `at`,

@@ -243,20 +243,25 @@ fn embedded_not(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Optio
         end += rest.chars().next().map_or(0, char::len_utf8);
     }
     let window = source.get(start..end)?;
-    let m = re
-        .find_iter(window)
-        .find(|m| m.start() == 0 || window.as_bytes()[m.start() - 1] != b'\\')?;
+    // A `not` a backslash escapes is text; one after an escaped backslash
+    // (`a\\not`) is not escaped (#3135).
+    let m = re.find_iter(window).find(|m| !escaped(window, m.start()))?;
     let at = start + m.start();
     // `not` is ASCII (the regex's three letters), so `at..at + 3` is on char
     // boundaries.
     let word = source.get(at..at + 3)?;
+    let fix = escaped_not(word);
+    let letter = word.get(..1).unwrap_or("n");
+    let code = fix.get(..6).unwrap_or("\\u006E");
     Some(
         Diagnostic::error(
             codes::KUERY_PARSE_ERROR,
-            "Kibana ends an unquoted value at `not ` and rejects the query; write its `n` as `\\u006E`, which reads as the same value",
+            format!(
+                "Kibana ends an unquoted value at `not ` and rejects the query; write its `{letter}` as `{code}`, which reads as the same value"
+            ),
             range(lines, ByteSpan::new(at, at + 3)),
         )
-        .with_suggestion(escaped_not(word)),
+        .with_suggestion(fix),
     )
 }
 
@@ -396,11 +401,24 @@ fn exclusive_range(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Op
     })
 }
 
+/// Whether the character at byte `at` of `text` is escaped: Kibana reads
+/// escapes as pairs from the start, so it is when an odd run of backslashes
+/// ends just before it. The runs before the offsets the checks ask about do
+/// not overlap, so asking stays linear in the text.
+fn escaped(text: &str, at: usize) -> bool {
+    let before = text.as_bytes().get(..at).unwrap_or_default();
+    before.iter().rev().take_while(|b| **b == b'\\').count() % 2 == 1
+}
+
 /// `\not` outside quotes: Kibana reads `\n` first, a newline plus `ot`.
 fn unquoted_escapes(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Vec<Diagnostic> {
     let (start, _) = bounds(node.text_range());
-    text(node.text_range(), source)
+    let value = text(node.text_range(), source);
+    value
         .match_indices("\\not")
+        // The `\` must start an escape: after an escaped backslash
+        // (`\\not`) it is the second half of that escape (#3135).
+        .filter(|(i, _)| !escaped(value, *i))
         .map(|(i, _)| {
             let at = start + i;
             Diagnostic::warning(
