@@ -4,7 +4,7 @@
 
 use crate::highlight::capture;
 use crate::syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode, SyntaxToken};
-use crate::{AnalyzeResult, cut, parser};
+use crate::{AnalyzeResult, Kibana, cut, parser};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes};
 use opentide_highlight::{HighlightSpec, tokens_in};
 use opentide_parse::TokenSet;
@@ -23,7 +23,11 @@ use vstd::string::StringSliceAdditionalSpecFns;
     clippy::expect_used,
     reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
 )]
-pub(crate) fn analyze(source: &str, lucene_parses: fn(&str) -> bool) -> AnalyzeResult {
+pub(crate) fn analyze(
+    source: &str,
+    lucene_parses: fn(&str) -> bool,
+    kibana: Kibana,
+) -> AnalyzeResult {
     let spec = HighlightSpec::shared().expect("highlight spec");
     // Kibana reads `or`, `and`, and `not` as keywords only with whitespace
     // after them; at the end of the query or before `)` they are value text.
@@ -61,7 +65,9 @@ pub(crate) fn analyze(source: &str, lucene_parses: fn(&str) -> bool) -> AnalyzeR
         match element {
             NodeOrToken::Node(node) => match node.kind() {
                 K::UnquotedLiteral => {
-                    diagnostics.extend(embedded_not(&node, source, &lines));
+                    if !kibana.reads_embedded_not() {
+                        diagnostics.extend(embedded_not(&node, source, &lines));
+                    }
                     if !glued(&node)
                         && let Some((d, sign)) = lucene_syntax(&node, source, &lines)
                     {
@@ -228,7 +234,10 @@ fn range_type(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Option<
 
 /// Kibana's `UnquotedCharacter` stops at `!Keyword`, and `Keyword` includes
 /// `'not'i Space` with no space required before it. `cannot run` therefore
-/// ends the value at `can`, and the query fails.
+/// ends the value at `can`, and the query fails. Kibana 9.6 reads the `not`
+/// as text there (elastic/kibana#297585), so the check runs only for an
+/// older or unknown Kibana ([`Kibana`], #3124); the grammar it follows is
+/// `grammar.peggy` at elastic/kibana@1623175defbc.
 #[expect(
     clippy::expect_used,
     reason = "a regex literal: an invalid pattern fails every test that reaches it"
@@ -261,7 +270,7 @@ fn embedded_not(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Optio
         Diagnostic::error(
             codes::KUERY_PARSE_ERROR,
             format!(
-                "Kibana ends an unquoted value at `not ` and rejects the query; write its `{letter}` as `{code}`, which reads as the same value"
+                "Kibana before 9.6 ends an unquoted value at `not ` and rejects the query; write its `{letter}` as `{code}`, which reads as the same value"
             ),
             range(lines, ByteSpan::new(at, at + 3)),
         )
