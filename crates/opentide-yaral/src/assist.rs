@@ -702,6 +702,94 @@ mod tests {
         assert!(signature_help(&source, source.len()).is_none());
     }
 
+    /// The call around the cursor is the one whose parentheses are still open:
+    /// a closed group before the cursor (parentheses or an index) is skipped
+    /// whole, with the commas and calls inside it (#3240's survivors).
+    #[test]
+    fn signature_help_skips_the_groups_closed_before_the_cursor() {
+        let head = "rule r {\n  events:\n    ";
+        for (tail, call, parameter) in [
+            ("re.replace(re.regex($e.x), ", "re.replace(", 1),
+            ("re.replace($e.x, re.regex($e.y, \"a\"), ", "re.replace(", 2),
+            ("re.replace(re.regex($e.x, \"a\"), ", "re.replace(", 1),
+            ("re.replace($e.x[0], ", "re.replace(", 1),
+            ("re.replace($e.x[1, 2], ", "re.replace(", 1),
+            ("re.replace($e.x[(1)], ", "re.replace(", 1),
+        ] {
+            let source = format!("{head}{tail}");
+            let help = signature_help(&source, source.len())
+                .unwrap_or_else(|| panic!("no help after {tail:?}"));
+            assert!(help.signatures[0].label.starts_with(call), "{tail:?}");
+            assert_eq!(help.active_parameter, parameter, "{tail:?}");
+        }
+    }
+
+    /// The cursor is inside a string, a regular expression or a comment only
+    /// when it is past its first byte: right before one, the call is shown.
+    #[test]
+    fn signature_help_right_before_a_literal_shows_the_call() {
+        let head = "rule r {\n  events:\n    ";
+        for literal in ["\"abc\"", "`abc`", "/abc/", "/* abc */", "// abc"] {
+            let source = format!("{head}re.regex($e.x, {literal}");
+            let at = source.find(literal).unwrap();
+            let help = signature_help(&source, at).unwrap_or_else(|| panic!("{literal}"));
+            assert!(
+                help.signatures[0].label.starts_with("re.regex("),
+                "{literal}"
+            );
+            assert_eq!(help.active_parameter, 1, "{literal}");
+            // One byte in, the cursor is inside it.
+            if literal != "/* abc */" && literal != "// abc" {
+                assert!(signature_help(&source, at + 1).is_none(), "{literal}");
+            }
+        }
+        for comment in ["/* abc */", "// abc"] {
+            let source = format!("{head}re.regex($e.x, {comment}");
+            let at = source.find(comment).unwrap();
+            assert!(signature_help(&source, at + 1).is_none(), "{comment}");
+        }
+    }
+
+    /// A block comment that ends at the cursor is closed: it is no line
+    /// comment, and the call shows.
+    #[test]
+    fn signature_help_after_a_closed_block_comment_shows_the_call() {
+        let source = "rule r {\n  events:\n    re.regex($e.x, /* c */";
+        let help = signature_help(source, source.len()).expect("help");
+        assert_eq!(help.active_parameter, 1);
+    }
+
+    /// What a line's scan starts from: the line before it ends in an operand
+    /// (so a `/` that starts this line is a division), and a quote that
+    /// opened on the line before is no code on this one.
+    #[test]
+    fn signature_help_scans_from_the_start_of_the_cursors_line() {
+        let head = "rule r {\n  events:\n    ";
+        for (tail, parameter) in [
+            // The last operand of the line before: the `/` divides.
+            ("re.replace($e.x\n/ 2, ", 1),
+            ("re.replace($e.x // c\n/ 2, ", 1),
+            // An unclosed quote ends at its line: the next line is code.
+            ("re.replace($e.x, \"\n  b, ", 2),
+            // The first lexeme of the line is on the line.
+            ("re.replace($e.x,\n\"a,b", 1),
+            ("re.replace($e.x,\n/a,b", 1),
+        ] {
+            let source = format!("{head}{tail}");
+            let help = signature_help(&source, source.len())
+                .unwrap_or_else(|| panic!("no help after {tail:?}"));
+            assert!(
+                help.signatures[0].label.starts_with("re.replace("),
+                "{tail:?}"
+            );
+            assert_eq!(help.active_parameter, parameter, "{tail:?}");
+        }
+        // A line break at the very start of the text.
+        let source = "\nre.regex($e.x, ";
+        let help = signature_help(source, source.len()).expect("help");
+        assert_eq!(help.active_parameter, 1);
+    }
+
     /// One request costs a lex of the text and one step per lexeme before the
     /// cursor (#3129): a call followed by many blank lines rescanned the rest
     /// at every line break, 9.4 s for 80 000 of them in a debug build.

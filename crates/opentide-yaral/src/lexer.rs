@@ -2003,6 +2003,37 @@ mod tests {
         assert_eq!(kinds("/*/ x */")[0], (K::COMMENT, "/*/ x */"));
     }
 
+    /// A section keyword ends a list section: after `select $a`, a `match`
+    /// (or any other section) starts statements again, so a `%name` after an
+    /// operand is a reference list, not a modulo (#3239's survivor).
+    #[test]
+    fn a_section_keyword_ends_a_listing_section() {
+        for section in [
+            "meta",
+            "setup",
+            "events",
+            "match",
+            "outcome",
+            "condition",
+            "options",
+            "export",
+            "limit",
+        ] {
+            let source = format!("select $a\n{section} $b %c");
+            let k = kinds(&source);
+            assert_eq!(k[2].1, section, "{source}");
+            assert_eq!(
+                k.iter().map(|k| k.0).last(),
+                Some(K::REF_LIST_TOKEN),
+                "{source}: {k:?}"
+            );
+        }
+        // Inside the list the same `%c` is a modulo.
+        let k = kinds("select $a %c");
+        assert_eq!(k.iter().map(|k| k.0).last(), Some(K::IDENT), "{k:?}");
+        assert!(k.iter().any(|k| k.0 == K::PERCENT), "{k:?}");
+    }
+
     /// B1 of the review of #1375: tree-sitter lexed `/`, `%name` and the
     /// segment after a dot by what the parser took next.
     #[test]
