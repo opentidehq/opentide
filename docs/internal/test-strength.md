@@ -466,17 +466,21 @@ behind #3240 to #3243 had.
 
 - **Generators: `choose!`, `dispatch!` and a census.** `crates/opentide-fuzz/src/generate/choose.rs`
   makes a choice from the same bytes as the `match` it replaces and records, in test builds, which
-  alternative each site took. One census test per generator file draws a range of seeds and fails
-  on an alternative never taken or a site never reached, naming the line: every choice of the file
-  is held by one deterministic test, where a shape test per arm held one. cargo-mutants does not
+  alternative each site took and how each guard went. One census test per generator file draws a
+  range of seeds and fails on an alternative never taken, a guard never seen both holding and
+  failing, or a site never reached, naming the line: every choice of the file is held by one
+  deterministic test, where a shape test per arm held one. A test of the crate fails a file of
+  `generate/` that chooses without a census. cargo-mutants does not
   mutate a macro's arguments, so an arm stays a `format!` or a call and any logic moves to a named
   function, which is mutated as before. A conversion keeps the generator's output byte for byte
   (a digest of a few thousand outputs per stack or dialect, before and after), so every saved seed
   and regression replays as it did. `generate/query/esql.rs` was first: its 16 sites became
   `choose!` and its command dispatch `dispatch!`, from 201 mutants to 154, none of them an arm or
-  a guard.
-- **Pull requests: the counts line, checked.** `PR gate`'s `mutants-line` job
-  (`scripts/ci/pr_mutants.py`) fails a pull request that changes Rust cargo-mutants mutates without
+  a guard: 110 from the code as it was, and 44 new ones, a body replaced in each of the 22
+  functions its arms moved to, all 44 caught.
+- **Pull requests: the counts line, checked.** A step of `PR gate` itself
+  (`scripts/ci/pr_mutants.py`; a second or two, no job of its own, so pull requests pay no runner
+  for it) fails a pull request that changes Rust cargo-mutants mutates without
   a `cargo mutants --in-diff: N caught, 0 missed` line (or misses each `equivalent:` with a reason,
   or `not needed:` with one). It runs nothing; the review checks the line is true by running the
   mutants of the diff's riskiest function. The nightly stays the backstop.

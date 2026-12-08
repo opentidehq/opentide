@@ -516,21 +516,29 @@ def test_the_oracles_run_without_a_feed_as_they_always_did() -> None:
         assert len(uploads) == 1 and "inputs.feed != ''" in uploads[0]["if"], job_id
 
 
-def test_a_pull_request_gives_its_mutants_counts_and_the_gate_needs_them() -> None:
-    """scripts/ci/pr_mutants.py reads the description and the diff: a read-only job, on a
-    pull request only (the merge queue's run skips it, as the description is not its event's),
-    required by the gate. It runs no mutants itself."""
+def test_a_pull_request_gives_its_mutants_counts_and_the_gate_checks_them() -> None:
+    """scripts/ci/pr_mutants.py is a step of `gate`, not a job: a pull request pays no runner
+    for it. It reads the description and the files through the API, not the event, so after an
+    edit "Re-run failed jobs" re-runs the gate alone and reads the new text (no empty commit, no
+    close and reopen: the steward skill forbids both). On a pull request only: the merge queue's
+    run skips it, as the description is not its event's. It runs no mutants itself."""
     jobs = load(WORKFLOWS / "ci.yml")["jobs"]
-    job = jobs["mutants-line"]
-    assert job["if"] == "github.event_name == 'pull_request'"
-    assert job["permissions"] == {"contents": "read"}
-    assert job["needs"] == "changes"
-    (step,) = [s for s in job["steps"] if "run" in s]
-    assert step["run"] == "python3 scripts/ci/pr_mutants.py"
-    # The description reaches the script through the environment, never the shell's text.
-    assert step["env"]["PR_BODY"] == "${{ github.event.pull_request.body }}"
-    assert "pull_request.body" not in step["run"]
-    assert "mutants-line" in jobs["gate"]["needs"]
+    assert "mutants-line" not in jobs
+    gate = jobs["gate"]
+    assert gate["permissions"] == {"contents": "read", "pull-requests": "read"}
+    # The verdict on the needed jobs stays the first step, whatever follows.
+    assert gate["steps"][0]["name"] == "Every needed job passed"
+    fetch, check = gate["steps"][1:]
+    when = "${{ !cancelled() && github.event_name == 'pull_request' }}"
+    assert fetch["if"] == check["if"] == when
+    assert fetch["with"]["sparse-checkout"] == "scripts/ci/pr_mutants.py"
+    assert check["run"] == "python3 scripts/ci/pr_mutants.py"
+    assert check["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "REPO": "${{ github.repository }}",
+        "PR_NUMBER": "${{ github.event.pull_request.number }}",
+    }
+    assert "pull_request.body" not in str(gate)
 
 
 def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
