@@ -801,9 +801,9 @@ impl TimeWindow {
     }
 
     /// The window's length in whole seconds, at least one (`seconds`):
-    /// [`window_seconds`] of its ends. jiff's timestamps meet its
-    /// `requires`: seconds within ±[`MAX_EPOCH_SECONDS`] (jiff holds years
-    /// -9999 to 9999), nanoseconds below a second either way.
+    /// the crate's verified `window_seconds` of its ends. jiff's timestamps
+    /// meet its `requires`: seconds within ±`MAX_EPOCH_SECONDS` (jiff holds
+    /// years -9999 to 9999), nanoseconds below a second either way.
     pub fn seconds(&self) -> i64 {
         window_seconds(
             self.start.as_second(),
@@ -826,11 +826,15 @@ verus! {
 
 /// The most seconds a timestamp is from the epoch either way (jiff's range,
 /// about 9999 years): far inside what the arithmetic below holds.
-pub const MAX_EPOCH_SECONDS: i64 = 400_000_000_000;
+#[cfg_attr(
+    not(any(verus_keep_ghost, test)),
+    expect(dead_code, reason = "read by `window_seconds`' `requires`, which a normal build erases")
+)]
+pub(crate) const MAX_EPOCH_SECONDS: i64 = 400_000_000_000;
 
 /// A timestamp's whole seconds and its nanoseconds, as jiff gives them: the
 /// nanoseconds take the seconds' sign (`-1.5 s` is `-1` and `-500_000_000`).
-pub open spec fn instant(second: i64, nano: i32) -> int {
+pub(crate) open spec fn instant(second: i64, nano: i32) -> int {
     second * 1_000_000_000 + nano
 }
 
@@ -845,7 +849,7 @@ pub open spec fn instant(second: i64, nano: i32) -> int {
     clippy::cast_possible_truncation,
     reason = "Verus reasons about `as`, not `From`; the whole seconds are proved to fit an `i64`"
 )]
-pub fn window_seconds(start: i64, start_nano: i32, end: i64, end_nano: i32) -> (r: i64)
+pub(crate) fn window_seconds(start: i64, start_nano: i32, end: i64, end_nano: i32) -> (r: i64)
     requires
         -MAX_EPOCH_SECONDS <= start <= MAX_EPOCH_SECONDS,
         -MAX_EPOCH_SECONDS <= end <= MAX_EPOCH_SECONDS,

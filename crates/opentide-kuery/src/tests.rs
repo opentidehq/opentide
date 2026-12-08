@@ -27,6 +27,28 @@ fn range_on_an_ecs_text_field_is_a_hint() {
     assert!(hints("source.port >= 1024").is_empty());
     assert!(hints("@timestamp > now-1d").is_empty());
     assert!(hints("my.custom.count > 5").is_empty());
+    // A quoted field name is read as Kibana reads it, escapes decoded
+    // (review of #3194): it named no ECS field.
+    assert_eq!(hints(r#""process\u002Ename" >= 10"#).len(), 1);
+    assert_eq!(hints(r#""process.name" >= 10"#).len(), 1);
+    // Kibana trims an unquoted field name and keeps a quoted one's spaces
+    // (`QuotedString` has no `trim()`): ` process.name` is no ECS field.
+    assert!(hints(r#"" process.name" >= 10"#).is_empty());
+    assert!(hints(r#""process.name " >= 10"#).is_empty());
+}
+
+#[test]
+fn a_quoted_field_name_is_read_with_its_escapes() {
+    assert_eq!(
+        crate::assist::fields(r#""process\u002Ename": x and "a\"b": y and event.*: z"#),
+        ["a\"b", "event.*", "process.name"]
+    );
+    // A quoted name keeps its spaces; an unquoted one is trimmed, escaped
+    // whitespace included, as Kibana trims after it decodes.
+    assert_eq!(
+        crate::assist::fields(r#"" process.name": x and "user.name ": y and host.name\t: z"#),
+        [" process.name", "host.name", "user.name "]
+    );
 }
 
 fn codes_of(src: &str) -> Vec<String> {
@@ -248,6 +270,8 @@ fn a_newline_escape_before_ot_in_any_case_is_named() {
         assert_eq!(warned(&src), [(10, 14, Some(fix))], "{src}");
         let fixed = src.replace(r"\n", r"\u006E");
         assert!(analyze(&fixed).diagnostics.is_empty(), "{fixed}");
+        // The fixed value reads as the author's text: the `n` kept.
+        assert_eq!(unquoted_values(&fixed), [(format!("an{rest} run"), false)]);
     }
     assert_eq!(warned(r"message: a\NOT run"), []);
     assert_eq!(warned(r"message: a\\nOT run"), []);
@@ -257,6 +281,107 @@ fn a_newline_escape_before_ot_in_any_case_is_named() {
         warned(r"message: a\\\nOT run"),
         [(12, 16, Some(r"\u006EOT".into()))]
     );
+}
+
+/// The values of `src`'s unquoted literals, as `ecs::literal` reads them
+/// (text, and whether a wildcard is in it).
+fn unquoted_values(src: &str) -> Vec<(String, bool)> {
+    use crate::syntax::SyntaxKind as K;
+    let parsed = crate::parser::parse_memo(src);
+    let (root, _) = &*parsed;
+    root.descendants()
+        .filter(|n| n.kind() == K::UnquotedLiteral)
+        .filter(|n| n.parent().is_some_and(|p| p.kind() != K::Field))
+        .map(|n| crate::ecs::literal(&rowan::NodeOrToken::Node(n), src))
+        .collect()
+}
+
+/// Every text of up to `len` characters of `alphabet`.
+fn texts(alphabet: &[char], len: usize) -> Vec<String> {
+    let mut all = vec![String::new()];
+    let mut last = all.clone();
+    for _ in 0..len {
+        last = last
+            .iter()
+            .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+            .collect();
+        all.extend(last.iter().cloned());
+    }
+    all
+}
+
+/// #2926: `control_escape` and `newline_escapes` (proved) against a
+/// reference scan that reads the escapes as pairs from the start, on every
+/// text of up to six characters of an alphabet with `\`, the letters they
+/// look for in both cases, a digit and a two-byte character. The span each
+/// gives is on char boundaries (`str::get` takes it).
+#[test]
+fn the_escape_warnings_land_on_the_escapes_they_name() {
+    use crate::check::{control_escape, newline_escapes};
+    for text in texts(&['\\', 'n', 'N', 'o', 'O', 't', 'T', '1', 'é'], 5) {
+        let b = text.as_bytes();
+        // Where each escape starts, reading pairs from the start.
+        let mut starts = Vec::new();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'\\' && i + 1 < b.len() {
+                starts.push(i);
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        let control = starts.iter().copied().find(|&i| {
+            matches!(b[i + 1], b't' | b'r' | b'n')
+                && b.get(i + 2).is_some_and(u8::is_ascii_alphanumeric)
+        });
+        assert_eq!(
+            control_escape(&text),
+            control.map(|i| (i, b[i + 1])),
+            "{text:?}"
+        );
+        if let Some(i) = control {
+            assert!(text.get(i..i + 2).is_some(), "{text:?}");
+        }
+        let newline: Vec<usize> = starts
+            .iter()
+            .copied()
+            .filter(|&i| {
+                b[i + 1] == b'n'
+                    && b.get(i + 2..i + 4)
+                        .is_some_and(|r| r.eq_ignore_ascii_case(b"ot"))
+            })
+            .collect();
+        assert_eq!(newline_escapes(&text), newline, "{text:?}");
+        for i in newline {
+            assert!(text.get(i..i + 4).is_some(), "{text:?}");
+        }
+    }
+}
+
+/// #2926: the `not` fixes' escapes read back, through kuery's decoding of
+/// `\uXXXX` (`hex_quad`, proved), as the letters they replace.
+#[test]
+fn the_not_fixes_escapes_read_as_their_letters() {
+    for (word, letter) in [("not", "n"), ("NOT", "N")] {
+        let src = format!("message: a{word} run");
+        let found = analyze(&src);
+        let d = found
+            .diagnostics
+            .iter()
+            .find(|d| d.code == codes::KUERY_PARSE_ERROR)
+            .unwrap_or_else(|| panic!("{src}"));
+        let fix = d.suggestion.as_deref().unwrap_or_default();
+        let fixed = src.replacen(word, fix, 1);
+        assert_eq!(
+            unquoted_values(&fixed),
+            [(
+                format!("a{letter}{} run", word.get(1..).unwrap_or_default()),
+                false
+            )],
+            "{fixed}"
+        );
+    }
 }
 
 /// `escaped_at` against a scan from the start that pairs backslashes, on
