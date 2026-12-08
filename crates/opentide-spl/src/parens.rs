@@ -8,6 +8,8 @@
 
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes};
 
+use crate::scan::{NoClose, quote_scan};
+
 /// Rewrite the syntax error that a stray `)` or an unclosed `(` caused.
 pub(crate) fn refine(source: &str, lines: &LineIndex<'_>, diagnostics: &mut [Diagnostic]) {
     let Some((span, message)) = unbalanced(source) else {
@@ -44,6 +46,8 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
     // Each open `(` with the subsearch depth it was opened at.
     let mut open: Vec<(usize, usize)> = Vec::new();
     let mut depth = 0usize;
+    // The string scans' memo, over the whole text.
+    let mut memo = NoClose::new(bytes, bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
@@ -66,11 +70,11 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
             // A comment or a macro, by the lexer's rule (the shared scan); a backtick that is
             // neither is a stray character and hides nothing (#2840).
             b'`' => i = crate::hidden::skip_hidden_at(source, i, bytes.len()).unwrap_or(i + 1),
-            b'"' => i = string_end(bytes, i),
-            b'\'' if at_token_start(bytes, i) => i = string_end(bytes, i),
+            b'"' => i = string_end(bytes, i, &mut memo),
+            b'\'' if at_token_start(bytes, i) => i = string_end(bytes, i, &mut memo),
             b'(' => {
                 if directive_before(source, i) {
-                    i = end_of_directive(bytes, i + 1);
+                    i = end_of_directive(bytes, i + 1, &mut memo);
                 } else {
                     open.push((i, depth));
                     i += 1;
@@ -100,22 +104,15 @@ fn unclosed(at: usize) -> (ByteSpan, &'static str) {
 
 /// Where the walk goes on after the quote at `start`: the lexer's string
 /// scan (the toolkit's quote kernel under `lexer::DOUBLE` or
-/// `lexer::SINGLE`, #2916). Closed, after its closing quote. A backslash
-/// before a line feed leaves it unclosed, and the lexer reads on after the
-/// quote, so the walk does too. With no close before the end of the text, the
-/// rest is the string, as before.
-fn string_end(bytes: &[u8], start: usize) -> usize {
-    let rule = if bytes[start] == b'"' {
-        crate::lexer::DOUBLE
-    } else {
-        crate::lexer::SINGLE
-    };
-    match opentide_parse::quoted_body(
-        bytes,
-        start + 1,
-        rule,
-        &mut vstd::prelude::Ghost::assume_new(),
-    ) {
+/// `lexer::SINGLE`, #2916), through the walk's memo (`scan::quote_scan`,
+/// proved). Closed, after its closing quote. A backslash before a line feed
+/// leaves it unclosed, and the lexer reads on after the quote, so the walk
+/// does too; the memo then answers every quote of its kind the scan stepped
+/// over without reading, so a run of escaped quotes before the line feed is
+/// read once, not once per quote. With no close before the end of the text,
+/// the rest is the string, as before.
+fn string_end(bytes: &[u8], start: usize, memo: &mut NoClose) -> usize {
+    match quote_scan(bytes, start, memo) {
         Ok(end) => end,
         Err(stop) if stop < bytes.len() => start + 1,
         Err(_) => bytes.len(),
@@ -149,11 +146,11 @@ fn is_word_byte(b: u8) -> bool {
 
 /// The raw contents of a directive, as the grammar's `term_text`: up to the
 /// closing `)` (consumed), or to whitespace or a `|` when it is left open.
-fn end_of_directive(bytes: &[u8], mut i: usize) -> usize {
+fn end_of_directive(bytes: &[u8], mut i: usize, memo: &mut NoClose) -> usize {
     while i < bytes.len() {
         match bytes[i] {
             b')' => return i + 1,
-            b'"' => i = string_end(bytes, i),
+            b'"' => i = string_end(bytes, i, memo),
             b'|' => return i,
             b if b.is_ascii_whitespace() => return i,
             _ => i += 1,
@@ -166,6 +163,7 @@ fn end_of_directive(bytes: &[u8], mut i: usize) -> usize {
 mod tests {
     use super::unbalanced;
     use crate::analyze;
+    use crate::scan::NoClose;
     use opentide_core::codes;
 
     fn found(src: &str) -> Option<(usize, &'static str)> {
@@ -275,6 +273,31 @@ mod tests {
         assert_eq!(at("x ( ``` ) y"), None);
         // A `(` after a stray backtick is open all the same.
         assert_eq!(at("x ` ( y"), Some((4, 5)));
+    }
+
+    /// Where the walk goes on after a quote: after the closing quote, after the quote alone
+    /// when a `\` before a line feed leaves it unclosed, the end when nothing closes it. A
+    /// start inside a miss the memo holds is answered from it, without reading: a memo that
+    /// lies shows it (the walk read each escaped quote's string again, #3180's review).
+    #[test]
+    fn string_end_reads_as_the_lexer_through_the_memo() {
+        let end = |text: &[u8], start: usize| {
+            super::string_end(text, start, &mut NoClose::new(text, text.len()))
+        };
+        assert_eq!(end(b"\"a\\\"b\" x", 0), 6);
+        assert_eq!(end(b"'a' x", 0), 3);
+        assert_eq!(end(b"\"a\\\nb\" x", 0), 1);
+        assert_eq!(end(b"\"ab x", 0), 5);
+        let text = b"\"a\" x";
+        let mut lying = NoClose::with_misses(text, text.len(), (0, 2), (0, 0));
+        assert_eq!(super::string_end(text, 0, &mut lying), 1);
+        // One scan of `"` + `\"`... + `\`LF records every escaped quote as a miss.
+        let text = b"\"\\\"\\\"\\\n)";
+        let mut memo = NoClose::new(text, text.len());
+        assert_eq!(super::string_end(text, 0, &mut memo), 1);
+        assert_eq!(memo.misses()[0], (0, 5));
+        assert_eq!(super::string_end(text, 2, &mut memo), 3);
+        assert_eq!(super::string_end(text, 4, &mut memo), 5);
     }
 
     #[test]
