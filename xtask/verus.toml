@@ -153,7 +153,8 @@ verified = [
   "opentide-workspace",
   # `frame`: the bytes of a `Content-Length` frame, and the frames' round trip;
   # `edit`: `didChange`'s buffer is the editor's text; `fixes`: fix all's edits
-  # are a diagnostic's own, sorted and disjoint.
+  # are a diagnostic's own, sorted and disjoint; `blocks`: the folding ranges and
+  # the selection's enclosing block index inside the text.
   "opentide-lsp",
   # `render::fit`: the job-summary cut is at most the limit, whole lines, every
   # `<details>` closed; `commands::result`/`envelope`: exit codes read back,
