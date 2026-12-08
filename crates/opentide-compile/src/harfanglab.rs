@@ -434,11 +434,8 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Wri
     } else {
         format!("{base}/api/data/threat_intelligence/YaraFile/")
     };
-    let status = block
-        .get("status")
-        .and_then(Json::as_str)
-        .unwrap_or_default();
-    if deploy::strategy(cx, DISPLAY, status)? == StatusStrategy::Deletion {
+    let status = deploy::status(block).unwrap_or_default();
+    if deploy::strategy(cx, DISPLAY, &status)? == StatusStrategy::Deletion {
         return Ok(vec![Write::new(
             "DELETE",
             format!("{endpoint}{}/", rule.uuid),

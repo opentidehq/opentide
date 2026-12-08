@@ -223,6 +223,19 @@ pub fn inherited_techniques(
         .map_err(|missing| CompileError::failed(display, &format!("{:?}", missing.0)))
 }
 
+/// The status a rule's platform `block` names, as the plan selects it: a
+/// filled value as its text (`status: 1` is `"1"`), `None` when the block has
+/// none or it is empty. The one reader of a rule's `status` the routing, the
+/// change lists and the platform compiles share (#3149, after #2936).
+pub fn status(block: &Json) -> Option<String> {
+    block.get("status").and_then(status_text)
+}
+
+/// A `status` value as [`status`] reads it: its text when filled.
+pub fn status_text(status: &Json) -> Option<String> {
+    status.is_filled().then(|| status.to_text())
+}
+
 /// The strings of a list; nothing for anything else, and the items that are
 /// not strings left out.
 pub fn strings(value: Option<&Json>) -> Vec<String> {

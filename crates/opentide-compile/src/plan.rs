@@ -1205,30 +1205,26 @@ fn chosen_platforms(
     let mut chosen: Vec<String> = Vec::new();
     if let Some(Json::Object(configurations)) = data.get("configurations") {
         for (platform, block) in configurations {
-            let status = block
-                .get("status")
-                .filter(|status| status.is_filled())
-                .map(Json::to_text)
-                .ok_or_else(|| {
-                    // Logged with its fix (`platform_status_missing`),
-                    // then the plan fails.
-                    let detail = format!(
-                        "Rule {name:?} ({uuid}) has no 'status' in its {platform} \
+            let status = crate::deploy::status(block).ok_or_else(|| {
+                // Logged with its fix (`platform_status_missing`),
+                // then the plan fails.
+                let detail = format!(
+                    "Rule {name:?} ({uuid}) has no 'status' in its {platform} \
                          configuration block. Add a status, e.g. 'status: STAGING', then \
                          re-run 'opentide validate'."
-                    );
-                    tracing::error!(
-                        detail = detail.as_str(),
-                        system = platform.as_str(),
-                        rule = name,
-                        uuid = uuid,
-                        "platform_status_missing"
-                    );
-                    PlanError::Failed(format!(
-                        "{name:?} ({uuid}): configurations.{platform}.status is required for \
+                );
+                tracing::error!(
+                    detail = detail.as_str(),
+                    system = platform.as_str(),
+                    rule = name,
+                    uuid = uuid,
+                    "platform_status_missing"
+                );
+                PlanError::Failed(format!(
+                    "{name:?} ({uuid}): configurations.{platform}.status is required for \
                          deployment"
-                    ))
-                })?;
+                ))
+            })?;
             if !options.enabled.iter().any(|known| known == platform) {
                 // Logged whatever `log` says: every caller of the plan,
                 // a deploy too, gets the warning.
@@ -2325,11 +2321,7 @@ pub fn targets(
                 return unread(UNREAD_REASON.to_owned());
             };
             // The status as the plan read it (`select`): a number is its text.
-            let status = block
-                .get("status")
-                .filter(|status| status.is_filled())
-                .map(Json::to_text)
-                .unwrap_or_default();
+            let status = crate::deploy::status(&block).unwrap_or_default();
             match owned.statuses.strategy(&status) {
                 Ok(strategy) => {
                     let read = RuleRead {

@@ -619,10 +619,9 @@ fn no_body(cx: &Context<'_>, platform: PlatformId, rule: &Rule, known: Option<&s
 fn strategy_of(cx: &Context<'_>, platform: PlatformId, rule: &Rule) -> Option<StatusStrategy> {
     let status = rule
         .block(platform.as_str())
-        .and_then(|block| block.get("status"))
-        .and_then(Json::as_str)
+        .and_then(crate::deploy::status)
         .unwrap_or_default();
-    cx.statuses.strategy(status).ok()
+    cx.statuses.strategy(&status).ok()
 }
 
 /// What `platform`'s deploy sends a tenant for `rule` (as it is sent there),
