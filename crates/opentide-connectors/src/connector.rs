@@ -260,7 +260,9 @@ impl DeployRequest {
 ///
 /// `#[non_exhaustive]`: a [`Deployer`] outside this crate builds one with
 /// [`DeployOutcome::new`] (and [`DeployOutcome::with_warnings`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Two outcomes are equal when what a caller reads of them is: the
+/// crate's own `id_change` is not compared.
+#[derive(Clone, Debug, Eq)]
 #[non_exhaustive]
 pub struct DeployOutcome {
     /// The platform's identifier of the rule, kept in deployment state.
@@ -282,6 +284,15 @@ pub struct DeployOutcome {
     /// deployment state follows it rather than decoding `remote_id`. `None`
     /// for the other platforms and for a plugin, whose `remote_id` is read.
     pub(crate) id_change: Option<crate::deploy::outcome::IdChange>,
+}
+
+impl PartialEq for DeployOutcome {
+    fn eq(&self, other: &Self) -> bool {
+        self.remote_id == other.remote_id
+            && self.operation == other.operation
+            && self.warnings == other.warnings
+            && self.events == other.events
+    }
 }
 
 impl DeployOutcome {

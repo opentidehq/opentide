@@ -362,6 +362,71 @@ fn sysdig_the_generic_deployer_refuses_to_create_again_with_the_requests_refusal
     rt.block_on(server.verify());
 }
 
+/// #2939: a create Sysdig answers with a blank id fails the rule, as the
+/// other by-id connectors' do; recording it would leave a rule no later
+/// deploy can update or delete. Here the create of a rule the tenant lost.
+#[test]
+fn sysdig_a_create_answered_with_a_blank_id_fails_the_rule() {
+    use opentide_connectors::connector::{DeployRequest, DeployScope, Operation};
+    use wiremock::matchers::{method, path};
+    for answer in [r#"{"id": ""}"#, r#"{"id": "  "}"#] {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(wiremock::MockServer::start());
+        rt.block_on(async {
+            wiremock::Mock::given(method("GET"))
+                .and(path("/api/secure/rules/42"))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(404)
+                        .set_body_string(r#"{"message": "not found"}"#),
+                )
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("POST"))
+                .and(path("/api/secure/rules"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(answer))
+                .expect(1)
+                .mount(&server)
+                .await;
+        });
+        let (tenant, http) = local(&server);
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let (_, body, _) = compiled("STAGING", None);
+        let request = DeployRequest::new("42".to_owned(), Operation::Update, body)
+            .with_policies(Some(Vec::new()));
+        let error = block_on(async {
+            sysdig::Sysdig
+                .deployer()
+                .unwrap()
+                .deploy(cx, &request)
+                .await
+        })
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(error.scope, DeployScope::Rule, "{answer}");
+        assert!(
+            error
+                .failure
+                .message
+                .contains("create rule: the response carries no rule id"),
+            "{answer}: {}",
+            error.failure.message
+        );
+        assert_eq!(
+            error
+                .partial
+                .as_deref()
+                .and_then(|p| p.remote_id.as_deref()),
+            None
+        );
+        rt.block_on(server.verify());
+    }
+}
+
 /// A create Sysdig takes, then the policies it cannot list: the rule fails
 /// with Sysdig's status, and keeps the new id to record (its
 /// `sysdig_rule_created` event); refused credentials fail the tenant.

@@ -546,13 +546,20 @@ async fn create(
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     let created = client.create_rule(&rule.body).await??;
-    let Some(id) = created.get("id").filter(|id| !id.is_null()) else {
+    // An id that is blank names no rule, as for the other by-id connectors
+    // (#2939).
+    let Some(id) = created
+        .get("id")
+        .filter(|id| !id.is_null())
+        .map(Json::to_text)
+        .filter(|id| !id.trim().is_empty())
+    else {
         return Err(Failure::Rule(ApiError {
             status: None,
             message: "create rule: the response carries no rule id".to_owned(),
         }));
     };
-    outcome.state = IdChange::Record(Json::to_text(id));
+    outcome.state = IdChange::Record(id);
     join_policies(client, &rule.name, policies(rule)).await
 }
 

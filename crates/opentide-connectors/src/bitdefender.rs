@@ -1016,6 +1016,7 @@ impl Deployer for Bitdefender {
             };
             // A failure leaves no id to record: only the warnings before it.
             done.remote_id = None;
+            done.id_change = None;
             done.events.clear();
             Err(DeployError::rule(failed).with_partial(done))
         })

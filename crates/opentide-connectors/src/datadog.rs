@@ -1677,6 +1677,7 @@ impl Deployer for Datadog {
             }
             let mut partial = done;
             partial.remote_id = None;
+            partial.id_change = None;
             Err(DeployError::rule(failed).with_partial(partial))
         })
     }

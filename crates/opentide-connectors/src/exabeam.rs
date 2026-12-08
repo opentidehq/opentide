@@ -1659,6 +1659,7 @@ impl Deployer for Exabeam {
             // A failure leaves no id to record: only the warnings before it.
             let mut partial = done;
             partial.remote_id = None;
+            partial.id_change = None;
             Err(DeployError::rule(failed).with_partial(partial))
         })
     }

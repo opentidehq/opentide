@@ -32,6 +32,8 @@ use opentide_spec::{decimal, digit_value, is_digit};
 #[cfg(verus_keep_ghost)]
 use opentide_workspace::state::shard::trimmed;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 use crate::connector::{DeployError, DeployFailure, DeployOutcome, DeployScope, Operation};
 
@@ -335,16 +337,16 @@ pub fn decide(
     if let IdKind::Nothing = keeps.id {
         return Decision::Nothing;
     }
-    // The id answered, when it is one: not blank.
-    let id = match remote {
-        Some(text) => {
-            if is_blank(text) {
-                None
-            } else {
-                Some(text)
-            }
-        },
-        None => None,
+    // The id answered, when it is one: not blank. (Not `Option::filter`:
+    // the proof would need the closure's spec.)
+    let blank = match remote {
+        Some(text) => is_blank(text),
+        None => false,
+    };
+    let id = if blank {
+        None
+    } else {
+        remote
     };
     let same = match (id, stored) {
         (Some(a), Some(b)) => same_text(a, b),
@@ -577,7 +579,15 @@ impl StateChange {
             Some(IdChange::Forget) => (Said::Forget, None),
             None => (Said::Answer, done.remote_id.as_deref()),
         };
-        let decision = decide(plan.keeps, did, said, id, plan.stored, partial, rule_missing);
+        let decision = decide(
+            plan.keeps,
+            did,
+            said,
+            id,
+            plan.stored,
+            partial,
+            rule_missing,
+        );
         let text = || id.unwrap_or_default().to_owned();
         match decision {
             Decision::Nothing => Self::None,
@@ -1126,15 +1136,39 @@ mod tests {
         // A blank answer is no id: a create's is `NoId`, a gone rule's a
         // forget; a new id on an update is recorded, never dropped.
         assert_eq!(
-            decide(text, Did::Create, Said::Answer, Some("  "), None, false, false),
+            decide(
+                text,
+                Did::Create,
+                Said::Answer,
+                Some("  "),
+                None,
+                false,
+                false
+            ),
             Decision::NoId
         );
         assert_eq!(
-            decide(text, Did::Other, Said::Answer, Some(""), Some("a1"), false, false),
+            decide(
+                text,
+                Did::Other,
+                Said::Answer,
+                Some(""),
+                Some("a1"),
+                false,
+                false
+            ),
             Decision::Forget
         );
         assert_eq!(
-            decide(text, Did::Other, Said::Answer, Some("b2"), Some("a1"), false, false),
+            decide(
+                text,
+                Did::Other,
+                Said::Answer,
+                Some("b2"),
+                Some("a1"),
+                false,
+                false
+            ),
             Decision::RecordText
         );
     }
