@@ -1325,6 +1325,135 @@ mod tests {
         );
     }
 
+    /// What `f` writes over 600 files drawn with no imports.
+    fn written(f: impl Fn(&mut File<'_, '_>) -> String) -> Vec<String> {
+        crate::generate::query::tests::buffers(600, 0x3165)
+            .iter()
+            .map(|b| with_file(b, &[], |file| f(file)))
+            .collect()
+    }
+
+    /// The integers of `text` written as `<low>-<high>` after `open`.
+    fn ranges(text: &str, open: char, close: char) -> (usize, usize) {
+        let inner = text
+            .trim_start_matches(|c| c != open)
+            .trim_start_matches(open)
+            .split(close)
+            .next()
+            .unwrap_or_default();
+        let (low, high) = inner.split_once('-').unwrap_or_default();
+        (low.parse().unwrap_or(usize::MAX), high.parse().unwrap_or(0))
+    }
+
+    #[test]
+    fn yara_the_last_rule_has_no_modifier_and_an_earlier_one_may() {
+        let mut earlier = 0;
+        for b in crate::generate::query::tests::buffers(600, 0x3165) {
+            let text = rule(&mut Unstructured::new(&b), None);
+            let headers: Vec<&str> = text
+                .lines()
+                .filter(|l| l.contains("rule ") && l.trim_end().ends_with('{'))
+                .collect();
+            let (last, rest) = headers.split_last().expect("a rule");
+            assert!(
+                !last.contains("private rule") && !last.contains("global rule"),
+                "{text}"
+            );
+            earlier += rest
+                .iter()
+                .filter(|l| l.contains("private rule") || l.contains("global rule"))
+                .count();
+        }
+        assert!(earlier > 0, "a modifier on an earlier rule");
+    }
+
+    #[test]
+    fn yara_xor_modifiers_write_a_key_or_a_range_of_keys() {
+        let (mut bare, mut key, mut range, mut high) = (0, 0, 0, 0);
+        for text in written(|file| file.xor_modifiers()) {
+            assert!(text.starts_with(" xor"), "{text:?}");
+            if text.starts_with(" xor(0x") {
+                high += 1;
+            } else if text.starts_with(" xor(") && text.contains('-') {
+                let (low, top) = ranges(&text, '(', ')');
+                assert!(low <= top && top < 200, "{text:?}");
+                range += 1;
+            } else if text.starts_with(" xor(") {
+                key += 1;
+            } else {
+                bare += 1;
+            }
+        }
+        assert!(bare > 0 && key > 0 && range > 0 && high > 0);
+    }
+
+    #[test]
+    fn yara_an_xor_range_runs_up_from_its_low_end_by_less_than_a_hundred() {
+        for text in written(|file| file.xor_range()) {
+            let (low, high) = ranges(&text, '(', ')');
+            assert!(text.starts_with(" xor("), "{text}");
+            assert!(low < 100 && low <= high && high - low < 100, "{text}");
+        }
+    }
+
+    #[test]
+    fn yara_a_hex_byte_is_two_digits_or_wildcards() {
+        let (mut full, mut any, mut nibble) = (0, 0, 0);
+        for text in written(|file| file.hex_byte()) {
+            assert!(
+                text.len() == 2 && text.chars().all(|c| c.is_ascii_hexdigit() || c == '?'),
+                "{text:?}"
+            );
+            match text.matches('?').count() {
+                0 => full += 1,
+                1 => nibble += 1,
+                _ => any += 1,
+            }
+        }
+        assert!(full > 0 && any > 0 && nibble > 0);
+    }
+
+    #[test]
+    fn yara_a_hex_jump_is_bracketed_and_a_range_of_one_runs_up() {
+        for text in written(|file| file.hex_jump()) {
+            assert!(text.starts_with('[') && text.ends_with(']'), "{text:?}");
+        }
+        for text in written(|file| file.hex_jump_range()) {
+            let (low, high) = ranges(&text, '[', ']');
+            assert!(
+                (1..=8).contains(&low) && low <= high && high - low < 8,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn yara_a_hex_alternative_has_two_or_three_branches_of_bytes() {
+        let mut counts = [0; 2];
+        for text in written(|file| file.hex_alternative()) {
+            let inner = text
+                .strip_prefix("( ")
+                .and_then(|t| t.strip_suffix(" )"))
+                .unwrap_or_else(|| panic!("{text:?}"));
+            let branches: Vec<&str> = inner.split(" | ").collect();
+            assert!((2..=3).contains(&branches.len()), "{text:?}");
+            assert!(branches.iter().all(|b| !b.is_empty()), "{text:?}");
+            counts[branches.len() - 2] += 1;
+        }
+        assert!(counts.iter().all(|n| *n > 0), "{counts:?}");
+    }
+
+    #[test]
+    fn yara_a_hex_branch_starts_with_a_byte_and_has_up_to_two_more_parts() {
+        let mut lengths = [0; 4];
+        for text in written(|file| file.hex_branch()) {
+            let parts = text.split(' ').count();
+            assert!(!text.is_empty() && parts <= 3, "{text:?}");
+            lengths[parts] += 1;
+        }
+        assert!(lengths[1] > 0 && lengths[3] > 0, "{lengths:?}");
+    }
+
     #[test]
     fn yara_unescaped_len_reads_each_escape_as_one_byte() {
         assert_eq!(unescaped_len("abc"), 3);
