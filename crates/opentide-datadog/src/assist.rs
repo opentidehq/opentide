@@ -85,16 +85,43 @@ fn source_values(rest: &str) -> Vec<&str> {
     values_at(&tokens, 0)
 }
 
-/// The tokens of `text` as the lexer reads them, with their text.
-fn tokens(text: &str) -> Vec<(K, &str)> {
+/// A token of the lexer: its kind, its text and where it starts.
+type Tok<'a> = (K, &'a str, usize);
+
+/// The tokens of `text` as the lexer reads them, with their text and start.
+fn tokens(text: &str) -> Vec<Tok<'_>> {
     crate::lexer::lex(text)
         .iter()
         .map(|l| {
             let kind = <crate::syntax::Lang as rowan::Language>::kind_from_raw(l.kind);
             let range = std::ops::Range::<usize>::from(l.range);
-            (kind, text.get(range).unwrap_or_default())
+            let start = range.start;
+            (kind, text.get(range).unwrap_or_default(), start)
         })
         .collect()
+}
+
+/// Whether the token `k` of `text` is a `source:` key: the word `source`, then a `:`, and no
+/// path character right before it (`-source:`, `@source:` are not one, as before).
+fn source_key(text: &str, tokens: &[Tok<'_>], k: usize) -> bool {
+    matches!(tokens.get(k), Some((K::WORD, "source", _)))
+        && matches!(tokens.get(k + 1), Some((K::COLON, _, _)))
+        && !text
+            .get(..tokens[k].2)
+            .unwrap_or_default()
+            .chars()
+            .next_back()
+            .is_some_and(path_char)
+}
+
+/// Whether the token `k` ends a `source:` group's walk: its `)`, or the next term's key
+/// (`source:(a b:c`).
+fn ends_group(tokens: &[Tok<'_>], k: usize) -> bool {
+    match tokens.get(k) {
+        Some((K::R_PAREN | K::COLON, _, _)) => true,
+        Some((K::WORD, _, _)) => matches!(tokens.get(k + 1), Some((K::COLON, _, _))),
+        _ => false,
+    }
 }
 
 /// The `source:` value whose tokens start at `at`: one name, a phrase or a
@@ -103,14 +130,14 @@ fn tokens(text: &str) -> Vec<(K, &str)> {
 /// between the quotes (an unclosed one, the rest), not the decoded value:
 /// the catalogue's names hold no `\` or `"`. A name that ends in a wildcard
 /// (`ngi*`) is a pattern, not a source, and is left out.
-fn values_at<'a>(tokens: &[(K, &'a str)], at: usize) -> Vec<&'a str> {
-    let wildcard = |k: usize| matches!(tokens.get(k), Some((K::STAR | K::QUESTION, _)));
+fn values_at<'a>(tokens: &[Tok<'a>], at: usize) -> Vec<&'a str> {
+    let wildcard = |k: usize| matches!(tokens.get(k), Some((K::STAR | K::QUESTION, _, _)));
     let one = |k: usize| -> Option<&'a str> {
         let value = match tokens.get(k)? {
             // The quotes are ASCII: char boundaries.
-            (K::PHRASE_TOKEN, t) => t.get(1..t.len() - 1).unwrap_or_default(),
-            (K::UNCLOSED_PHRASE, t) => t.get(1..).unwrap_or_default(),
-            (K::WORD, t) if !wildcard(k + 1) => {
+            (K::PHRASE_TOKEN, t, _) => t.get(1..t.len() - 1).unwrap_or_default(),
+            (K::UNCLOSED_PHRASE, t, _) => t.get(1..).unwrap_or_default(),
+            (K::WORD, t, _) if !wildcard(k + 1) => {
                 let end = t.find(|c: char| !source_char(c)).unwrap_or(t.len());
                 t.get(..end).unwrap_or_default()
             }
@@ -118,19 +145,18 @@ fn values_at<'a>(tokens: &[(K, &'a str)], at: usize) -> Vec<&'a str> {
         };
         (!value.is_empty()).then_some(value)
     };
-    if !matches!(tokens.get(at), Some((K::L_PAREN, _))) {
+    if !matches!(tokens.get(at), Some((K::L_PAREN, _, _))) {
         return one(at).into_iter().collect();
     }
     let mut out = Vec::new();
     for k in at + 1..tokens.len() {
-        match tokens[k] {
-            // The group's end, or the next term's key (`source:(a b:c`): a
-            // group's walk stops before the next key, so the walks of all
-            // the keys read each token at most twice.
-            (K::R_PAREN | K::COLON, _) => break,
-            (K::WORD, _) if matches!(tokens.get(k + 1), Some((K::COLON, _))) => break,
-            (K::WORD, "OR" | "AND") => {}
-            _ => out.extend(one(k)),
+        // A group's walk stops before the next key, so the walks of all the keys read each token
+        // at most twice.
+        if ends_group(tokens, k) {
+            break;
+        }
+        if !matches!(tokens[k], (K::WORD, "OR" | "AND", _)) {
+            out.extend(one(k));
         }
     }
     out
@@ -146,51 +172,53 @@ fn named_sources(text: &str) -> Vec<&'static Source> {
     }
     let sources = Sources::cached();
     let tokens = tokens(text);
-    let mut found = Vec::new();
-    let mut start = 0;
-    for (k, &(kind, token)) in tokens.iter().enumerate() {
-        // A key right after a path character (`-source:`) is not one, as before.
-        let keyed = !text
-            .get(..start)
-            .unwrap_or_default()
-            .chars()
-            .next_back()
-            .is_some_and(path_char);
-        if keyed
-            && kind == K::WORD
-            && token == "source"
-            && matches!(tokens.get(k + 1), Some((K::COLON, _)))
-        {
-            found.extend(
-                values_at(&tokens, k + 2)
-                    .into_iter()
-                    .filter_map(|n| sources.source(n)),
-            );
-        }
-        start += token.len();
-    }
-    found
+    (0..tokens.len())
+        .filter(|&k| source_key(text, &tokens, k))
+        .flat_map(|k| values_at(&tokens, k + 2))
+        .filter_map(|n| sources.source(n))
+        .collect()
 }
 
-/// Whether the word that starts at the end of `head` is a `source:` value: right after the key,
-/// or in a group, after `(` or an `OR`/`AND` (`source:(nginx OR `).
+/// Whether the word that starts at the end of `head` is a `source:` value, read from the lexer's
+/// tokens of `head` (#3198): right after the key (`source:`, or `source:"`, a phrase opened at the
+/// cursor), or in the key's group that its walk has not ended, right after its `(` or after an
+/// `OR`/`AND` and white space (`source:(nginx OR `). A `source:` inside a phrase is text, and a
+/// `)` inside a phrase does not end a group (#3152).
 fn in_source_value(head: &str) -> bool {
-    if let Some(key) = head
-        .strip_suffix("source:")
-        .or_else(|| head.strip_suffix("source:\""))
-    {
-        return !key.chars().next_back().is_some_and(path_char);
+    if !head.contains("source:") {
+        return false;
     }
-    let Some((before, group)) = head.rsplit_once("source:(") else {
+    let tokens = tokens(head);
+    let Some(last) = tokens.len().checked_sub(1) else {
         return false;
     };
-    let keyed = !before.chars().next_back().is_some_and(path_char);
-    keyed
-        && !group.contains(')')
-        && group
-            .split_whitespace()
-            .next_back()
-            .is_none_or(|last| group.ends_with(char::is_whitespace) && matches!(last, "OR" | "AND"))
+    let keyed = |colon: usize| colon >= 1 && source_key(head, &tokens, colon - 1);
+    match tokens[last] {
+        (K::COLON, _, _) if keyed(last) => return true,
+        (K::UNCLOSED_PHRASE, "\"", _) if last >= 1 && keyed(last - 1) => return true,
+        _ => {}
+    }
+    // The group a key opened that no token after it ends, and its `(`.
+    let mut group = None;
+    for k in 0..tokens.len() {
+        if ends_group(&tokens, k) {
+            group = None;
+        }
+        if matches!(tokens[k], (K::L_PAREN, _, _)) {
+            // A `(` inside the group is not its own: no value is offered there, as before.
+            group = (k >= 2 && keyed(k - 1)).then_some(k);
+        }
+    }
+    let Some(open) = group else {
+        return false;
+    };
+    let Some(word) = (0..=last)
+        .rev()
+        .find(|&k| !matches!(tokens[k], (K::WHITESPACE, _, _)))
+    else {
+        return false;
+    };
+    word == open || (word < last && matches!(tokens[word], (K::WORD, "OR" | "AND", _)))
 }
 
 /// The completions at byte `offset` of `source`: after `@`, the standard attributes and those
@@ -391,5 +419,36 @@ mod tests {
         assert_eq!(named_sources(&many).len(), 50_000);
         // A `source:` inside a phrase is text, not a key (#3198).
         assert!(!nginx("@msg:\"x source:nginx\" @x"));
+        // An escaped quote before it keeps the phrase open, and so does an unclosed phrase at the
+        // cursor (#3198).
+        assert!(!nginx(r#"@msg:"a\" source:nginx" @"#));
+        assert!(!nginx("@msg:\"x source:nginx @"));
+        // Datadog has no single-quoted phrase: the lexer reads `'` as a word's text, so this
+        // `source:` is a key.
+        assert!(nginx("@msg:'x source:nginx' @"));
+        // A key after a `:` is a key (`:` is no path character), as before.
+        assert!(nginx("x:source:nginx @"));
+    }
+
+    /// Completion offers the sources only where the lexer reads a `source:` key and its value
+    /// or an open group of them: never inside a phrase (#3198), and a group's `)` inside a phrase
+    /// does not close it (#3152).
+    #[test]
+    fn completion_offers_sources_where_the_lexer_reads_a_source_key() {
+        let names = |q: &str| completions(q, q.len()).iter().any(|i| i.label == "nginx");
+        assert!(!names("@msg:\"x source:"));
+        assert!(!names("@msg:\"x source:(nginx OR "));
+        assert!(!names(r#"source:"a\" source:"#));
+        assert!(names(r#"source:("a)b" OR "#));
+        assert!(names("source:( "));
+        assert!(names("x:source:"));
+        assert!(!names("-source:"));
+        assert!(!names("@source:"));
+        assert!(!names("source:(a b:"), "the group stops at the next key");
+        assert!(
+            !names("source:(a (b OR "),
+            "a nested parenthesis is not the group's"
+        );
+        assert!(!names("source:(\"a b "), "inside a phrase of the group");
     }
 }
