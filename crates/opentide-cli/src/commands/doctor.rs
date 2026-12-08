@@ -2080,7 +2080,21 @@ fn redact_url(url: &str) -> String {
 fn read_jsonc(path: &Path) -> Option<JsonValue> {
     let text = std::fs::read_to_string(path).ok()?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    jsonc_parser::parse_to_serde_value(text, &jsonc_parser::ParseOptions::default())
+    // Comments, trailing commas and unquoted keys; none of JSON5's
+    // extensions, which jsonc-parser allows by default.
+    let options = jsonc_parser::ParseOptions {
+        allow_comments: true,
+        allow_loose_object_property_names: true,
+        allow_trailing_commas: true,
+        allow_missing_commas: false,
+        allow_single_quoted_strings: false,
+        allow_hexadecimal_numbers: false,
+        allow_unary_plus_numbers: false,
+        allow_bare_decimal_point_numbers: false,
+        allow_non_finite_numbers: false,
+        allow_extended_string_escapes: false,
+    };
+    jsonc_parser::parse_to_serde_value(text, &options)
         .ok()
         .flatten()
 }

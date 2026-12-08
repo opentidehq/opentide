@@ -32,7 +32,7 @@
     )
 )]
 
-use opentide_schema::platforms::PlatformId;
+use opentide_schema::platforms::{ExternalId, PlatformId};
 
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{decimal, digit_value, is_digit};
@@ -66,7 +66,9 @@ pub enum IdKind {
     Text,
     /// The id as a number; one that is not a number is the sender's error.
     Number,
-    /// The id as a number when it is one, otherwise as text (Sysdig).
+    /// The id as a number when it is one, otherwise as text. No built-in
+    /// platform's state schema keeps this since `keeps` reads the schema
+    /// (#3174); the proved table still names it.
     NumberOrText,
 }
 
@@ -293,8 +295,9 @@ pub enum Said {
 ///   forget;
 /// - and nothing it should write is dropped: a delete always forgets, a
 ///   partial that says the rule is missing always forgets, a create answered
-///   without an id is always `NoId`, a non-create answered without an id
-///   where the platform reads that as gone always forgets, and a new id
+///   without an id is always `NoId`, and so are a connector's `Record` of a
+///   blank id and its `Keep` on a create, a non-create answered without an
+///   id where the platform reads that as gone always forgets, and a new id
 ///   answered or recorded on anything but a delete is always recorded (or
 ///   refused as `NotANumber`).
 pub fn decide(
@@ -337,6 +340,10 @@ pub fn decide(
             && !answered(remote) ==> r == Decision::NoId,
         keeps.id != IdKind::Nothing && !partial && did != Did::Create && said == Said::Answer
             && !answered(remote) && keeps.gone_without_id ==> r == Decision::Forget,
+        keeps.id != IdKind::Nothing && !partial && did != Did::Delete && said == Said::Record
+            && !answered(remote) ==> r == Decision::NoId,
+        keeps.id != IdKind::Nothing && !partial && did == Did::Create && said == Said::Keep ==> r
+            == Decision::NoId,
         keeps.id != IdKind::Nothing && did != Did::Delete && !(partial && rule_missing) && (partial
             || said == Said::Answer || said == Said::Record) && answered(remote) && !same_id(
             remote,
@@ -419,23 +426,31 @@ fn recorded(kind: IdKind, id: &[u8]) -> (r: Decision)
 
 /// What the deployment state of *platform* keeps: the one table, so a sender
 /// cannot record an id for a platform that keeps none, or in another type.
+/// The id's type is the state schema's (`Platform::external_id`, which
+/// `normalise_external_id` holds a record to), so the two cannot disagree
+/// (#3174).
 #[must_use]
 pub const fn keeps(platform: PlatformId) -> Keeps {
-    let (id, gone_without_id) = match platform {
+    let id = match platform.spec().external_id {
+        ExternalId::None => IdKind::Nothing,
+        ExternalId::Int => IdKind::Number,
+        ExternalId::Text { .. } => IdKind::Text,
+    };
+    let gone_without_id = match platform {
+        PlatformId::Graylog
+        | PlatformId::Bitdefender
+        | PlatformId::GoogleSecops
+        | PlatformId::Exabeam
+        | PlatformId::Datadog
+        | PlatformId::Sysdig => true,
         PlatformId::Sentinel
         | PlatformId::MicrosoftDefender
         | PlatformId::Splunk
         | PlatformId::CarbonBlackCloud
         | PlatformId::Harfanglab
-        | PlatformId::Elastic => (IdKind::Nothing, false),
-        PlatformId::Graylog
-        | PlatformId::Bitdefender
-        | PlatformId::GoogleSecops
-        | PlatformId::Exabeam
-        | PlatformId::Datadog => (IdKind::Text, true),
-        PlatformId::Crowdstrike => (IdKind::Text, false),
-        PlatformId::SentinelOne => (IdKind::Number, false),
-        PlatformId::Sysdig => (IdKind::NumberOrText, true),
+        | PlatformId::Elastic
+        | PlatformId::Crowdstrike
+        | PlatformId::SentinelOne => false,
     };
     Keeps {
         id,
@@ -841,8 +856,78 @@ mod tests {
     fn the_platforms_that_address_a_rule_by_uuid_keep_no_id() {
         assert_eq!(keeps(PlatformId::Sentinel).id, IdKind::Nothing);
         assert_eq!(keeps(PlatformId::SentinelOne).id, IdKind::Number);
-        assert_eq!(keeps(PlatformId::Sysdig).id, IdKind::NumberOrText);
+        assert_eq!(keeps(PlatformId::Sysdig).id, IdKind::Number);
         assert_eq!(keeps(PlatformId::Graylog).id, IdKind::Text);
+    }
+
+    /// #3174: what the decision records for a platform is what its state
+    /// schema keeps. A number only where the state takes it as a number, text
+    /// only where it keeps text, nothing where it keeps none: Sysdig's state
+    /// keeps numbers only, so a signed id there is `NotANumber`, not a text
+    /// record the state write then refuses. Every record is handed to the
+    /// state's own write check (`normalise_external_id`): it is accepted, or,
+    /// for a platform whose ids have a pattern, refused for that pattern
+    /// only; one id of each pattern's shape is among the ids, so each
+    /// patterned platform has a record the state accepts.
+    #[test]
+    fn what_the_decision_records_is_what_the_state_schema_keeps() {
+        use opentide_schema::platforms::external_id_kind;
+        use opentide_workspace::state::shard::{self, normalise_external_id};
+        let shaped = [
+            "0123456789abcdef01234567",
+            "cfc80c6b-f918-42ed-8d5c-9518c13586c1",
+            "ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1",
+        ];
+        for platform in PlatformId::ALL {
+            let name = platform.as_str();
+            let kind = external_id_kind(name);
+            let mut accepted = false;
+            for id in ["0", "42", "007", "+42", "-5", "x"].iter().chain(&shaped) {
+                let change = StateChange::of(
+                    &done(Some(id), Operation::Create),
+                    &plan(None, keeps(platform)),
+                );
+                match &change {
+                    StateChange::Record(RemoteId::Int(number)) => {
+                        assert!(
+                            normalise_external_id(name, &shard::ExternalId::Int(*number)).is_ok(),
+                            "{name}: {id} recorded as a number the state refuses"
+                        );
+                        accepted = true;
+                    }
+                    StateChange::Record(RemoteId::Text(text)) => {
+                        let ExternalId::Text { pattern } = &kind else {
+                            panic!("{name}: {id} recorded as text, the state keeps {kind:?}");
+                        };
+                        match normalise_external_id(name, &shard::ExternalId::Text(text.clone())) {
+                            Ok(_) => accepted = true,
+                            Err(error) => {
+                                let shape = pattern.as_ref().map(|pattern| pattern.shape);
+                                assert!(
+                                    error.code == "external_id_shape"
+                                        && shape.is_some_and(|shape| {
+                                            error.message.ends_with(&format!("is not {shape}"))
+                                        }),
+                                    "{name}: {id} recorded as text the state refuses: {error:?}"
+                                );
+                            }
+                        }
+                    }
+                    StateChange::None => {
+                        assert_eq!(kind, ExternalId::None, "{name}: {id}");
+                        accepted = true;
+                    }
+                    StateChange::NotANumber(_) => {
+                        assert_eq!(kind, ExternalId::Int, "{name}: {id}");
+                    }
+                    other => panic!("{name}: {id} gave {other:?}"),
+                }
+            }
+            assert!(
+                accepted,
+                "{name}: no id it records is one the state accepts"
+            );
+        }
     }
 
     #[test]

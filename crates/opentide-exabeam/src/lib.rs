@@ -26,6 +26,7 @@ mod highlight;
 mod lexer;
 mod parser;
 mod syntax;
+mod tiling;
 
 /// The typed AST `cargo xtask codegen` writes from `exabeam.ungram`: what the
 /// analysis reads the tree through. Public but hidden, for the crate's

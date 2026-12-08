@@ -18,6 +18,7 @@ accepted = [
   "CC0-1.0",
   "MIT-0",
   "CDLA-Permissive-2.0",
+  "BSL-1.0",
 ]
 # The targets the release builds for. The native ones, and both WebAssembly
 # targets the `wasm` job builds (release-pipeline.yml): a crate only a

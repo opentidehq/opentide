@@ -5,7 +5,7 @@
 
 use opentide_compile::strategy::{StatusStrategy, Statuses, deployed_by};
 use opentide_schema::tree::{Node, Value};
-use opentide_workspace::{Workspace, fields};
+use opentide_workspace::Workspace;
 
 use super::catalog::{known_platform, require};
 use super::tools::Context;
@@ -251,8 +251,7 @@ fn resolve(
         .root()
         .and_then(|root| root.get("configurations"))
         .and_then(|blocks| blocks.get(platform))
-        .and_then(|block| block.get("status"))
-        .and_then(|status| fields::text(Some(status)));
+        .and_then(|block| opentide_compile::deploy::node_status(block.get("status")));
     // Checked before the dry run returns: the preview says what the real
     // call would, and a rule with no block for `platform` deploys nothing.
     let Some(status) = block_status else {
