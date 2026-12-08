@@ -69,8 +69,8 @@ pub fn lex_spans(source: &str) -> Vec<(usize, usize, bool)> {
 
 /// The value of `source` when the lexer reads all of it as exactly one
 /// string token (its quotes and prefixes removed, its escapes read, as the
-/// analysis reads a literal); `None` for any other text. opentide-compile's
-/// test of `kql_string` (#2658) cross-checks its writer against it.
+/// analysis reads a literal); `None` for any other text. The test of
+/// [`crate::kql_string`] (`tests/kql_string.rs`, #2658) cross-checks the writer against it.
 #[must_use]
 pub fn string_value(source: &str) -> Option<String> {
     let lexemes = lex_kql(source);

@@ -1037,4 +1037,55 @@ mod tests {
             "{multibyte} multi-byte, {aliased} aliased"
         );
     }
+
+    #[test]
+    fn a_files_json_is_laid_over_the_bundled_file_of_the_same_name() {
+        let bundled = Folder::bundled();
+        let (name, _) = bundled.files.first().expect("the bundled folder has files");
+        let tree = config_toml::parse("an_own_key = 1\n").expect("TOML");
+        let Json::Object(alone) = json_of(&tree) else {
+            panic!("a file is an object");
+        };
+        let Json::Object(layered) = layered_json(name, &tree) else {
+            panic!("a layered file is an object");
+        };
+        assert!(
+            layered.contains_key("an_own_key"),
+            "the file's own key is kept"
+        );
+        assert!(
+            layered.len() > alone.len(),
+            "the bundled keys of {name} are in: {} against {}",
+            layered.len(),
+            alone.len()
+        );
+        // A file the bundle has no copy of is only itself.
+        let Json::Object(unknown) = layered_json("no_such_file.toml", &tree) else {
+            panic!("an object");
+        };
+        assert_eq!(unknown.len(), alone.len());
+    }
+
+    #[test]
+    fn a_folder_checks_each_finding_against_the_file_it_names() {
+        // One finding (the unknown key), none, and two (an unknown key of a second file whose
+        // parent table is in that file and not in the first).
+        for (given, want) in [
+            (files(&[("deployment.toml", "no_such_key = 1\n")]), 1),
+            (files(&[("deployment.toml", "[deployment]\n")]), 0),
+            (
+                files(&[
+                    ("deployment.toml", "x = 1\n"),
+                    (
+                        "platforms/splunk.toml",
+                        "[platform]\nenabled = true\nbogus = 1\n",
+                    ),
+                ]),
+                2,
+            ),
+        ] {
+            let parsed = check_files(&given);
+            assert_eq!(check_folder(&given, &parsed), Some(want), "{given:?}");
+        }
+    }
 }

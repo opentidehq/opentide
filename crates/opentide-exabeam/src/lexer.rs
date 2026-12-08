@@ -16,8 +16,9 @@
 use logos::Logos;
 use opentide_parse::Lexeme;
 use opentide_parse::push_lexeme;
+use opentide_parse::{ByteSet, Escape, QuoteRule, Skip, quote_end, quoted_body};
 #[cfg(verus_keep_ghost)]
-use opentide_parse::{lemma_tiles_push, lexeme_span, tiled, tiles};
+use opentide_parse::{lemma_tiles_push, lexeme_span, quoted_ref, tiled, tiles};
 use opentide_spec::Work;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{chain_paid, lemma_ascii_char, lemma_chain_bound, no_work, paid};
@@ -98,8 +99,8 @@ pub(crate) const KEYWORDS: [&str; 16] = [
 
 // The quote scan and its memo are proved with Verus (#2639,
 // `.agents/skills/verus/SKILL.md`), over the lexer's text as bytes: the scan
-// with the memo answers as the scan without it (`ex_step`), for every memo
-// `memo_ok` holds of, and leaves a memo it holds of. logos is modelled at the
+// is the toolkit's (`opentide_parse::quote_end`, #2912) under Exabeam's rule,
+// and answers as the scan without a memo (`ex_step`) whatever its memo holds. logos is modelled at the
 // edge: the callback hands the kernel the text, the offset after the opening
 // quote and the memo, and bumps by what it returns. The delimiters, the NUL
 // and the backslash are ASCII, which never occurs inside a longer character,
@@ -112,9 +113,9 @@ pub(crate) const KEYWORDS: [&str; 16] = [
 // reads per byte.
 
 /// The bytes a quote scan reads per byte of its token, past what its memo's
-/// front pays for.
+/// front pays for: the kernel's two (`opentide_parse::quote_end`).
 pub open spec fn quote_k() -> int {
-    1
+    2
 }
 
 /// The quote scans' fronts: one memo per delimiter, each within the text.
@@ -157,253 +158,114 @@ pub open spec fn ex_step(b: Seq<u8>, d: u8, i: int) -> (bool, int)
     }
 }
 
-/// What the memo `(from, stop)` says of the text `b`: `from` and `stop` are
-/// counts of bytes left to the end, and every scan that starts after a `d`
-/// within the last `from` bytes and before the stop (`stop` bytes from the
-/// end) stops there without a close: a quote byte the failed scan passed was
-/// an escaped one, after which it was in the state a fresh scan starts in.
-/// Lengths to the end: they mean the same whichever text the lexer was started on
-/// (`opentide_parse::lex` now resumes over the same source after an error).
-pub open spec fn memo_ok(b: Seq<u8>, d: u8, from: usize, stop: usize) -> bool {
-    forall|k: int|
-        1 <= k <= b.len() && b.len() - k <= from && b.len() - k > stop && #[trigger] b[k - 1] == d
-            ==> ex_step(b, d, k) == (false, b.len() - stop)
-}
+/// Exabeam's `"` string for the toolkit's quote scanner (#2912): a NUL stops
+/// it where it stands, and a backslash takes any byte but a NUL (bit 0).
+pub const DOUBLE: QuoteRule = QuoteRule {
+    delim: 0x22,
+    escape: Escape::Backslash,
+    stops: ByteSet(1),
+    unescaped: ByteSet(1),
+};
 
-/// A scan that stops at `s` from `m` and passes a quote byte before `s` stops
-/// there from the byte after it: the byte was skipped by an escape (a visited
-/// one would have closed it), which lands on the next.
-proof fn lemma_stop_from(b: Seq<u8>, d: u8, m: int, k: int)
-    requires
-        0 <= m <= k,
-        1 <= k,
-        k <= b.len(),
-        b[k - 1] == d,
-        ex_step(b, d, m).0 == false,
-        k < ex_step(b, d, m).1,
-        d != 0u8,
-        d != 0x5Cu8,
-    ensures
-        ex_step(b, d, k) == ex_step(b, d, m),
-    decreases k - m,
-{
-    if m < k {
-        // `m < k <= len`: so `m` is inside the text, and it did not close.
-        assert(m < b.len());
-        if b[m] == 0x5Cu8 && !(m + 1 < b.len() && b[m + 1] == 0u8) {
-            // Two bytes on; `m + 1` is `k - 1` only if `b[m + 1] == d`.
-            if m + 1 == k {
-                // `b[k - 1]` is the delimiter and the backslash is at `m == k - 2`... no:
-                // here `m + 1 == k`, so `b[k - 1] == b[m]` is a backslash, not `d`.
-                assert(false);
-            }
-            lemma_stop_from(b, d, m + 2, k);
-        } else {
-            lemma_stop_from(b, d, m + 1, k);
-        }
+/// Exabeam's `'` string: as [`DOUBLE`], under `'`.
+pub const SINGLE: QuoteRule = QuoteRule {
+    delim: 0x27,
+    escape: Escape::Backslash,
+    stops: ByteSet(1),
+    unescaped: ByteSet(1),
+};
+
+/// The rule of the delimiter `d`.
+pub open spec fn rule_of(d: u8) -> QuoteRule {
+    if d == 0x22u8 {
+        DOUBLE
+    } else {
+        SINGLE
     }
 }
 
-/// What a scan answers: where the string ends (after its closing delimiter),
-/// how many bytes it read, and the memo after it.
-pub struct Scan {
-    /// The index after the closing delimiter, or none.
-    pub end: Option<usize>,
-    /// The bytes the scan read.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(dead_code, reason = "the proof reads it, a build does not")
-    )]
-    pub reads: Ghost<int>,
-    /// The memo's `from` after the scan.
-    pub from: usize,
-    /// The memo's `stop` after the scan.
-    pub stop: usize,
-}
-
-/// Whether the memo covers a scan from `m`.
-pub open spec fn covered(len: int, m: int, from: usize, stop: usize) -> bool {
-    len - m <= from && len - m > stop
-}
-
-/// The scan of the string whose body starts at `m`, after its opening `d` (a
-/// quote), in the lexer's text, through the memo `(from, stop)`. Unclosed, it
-/// reads to where it stopped once and remembers where from and to; a scan
-/// from a quote inside that range reaches the same stop, and fails. So
-/// `\"\"\"…` without a closing quote, an error at each quote, is read once
-/// rather than once per quote. It reads each byte up to where it stopped
-/// once: up to the closing quote, or up to and with the NUL that stopped it.
-pub fn quote_end(text: &str, m: usize, d: u8, from: usize, stop: usize) -> (r: Scan)
+/// Exabeam's rules are ones the kernel scans by, and their sets hold a NUL
+/// alone.
+proof fn lemma_rule(d: u8)
     requires
-        1 <= m <= text.spec_bytes().len(),
-        text.spec_bytes()[m as int - 1] == d,
         d == 0x22u8 || d == 0x27u8,
-        memo_ok(text.spec_bytes(), d, from, stop),
     ensures
-        memo_ok(text.spec_bytes(), d, r.from, r.stop),
-        r.end matches Some(e) ==> ex_step(text.spec_bytes(), d, m as int) == (true, e as int - 1)
-            && m < e <= text.spec_bytes().len() && is_char_boundary(text.spec_bytes(), e as int)
-            && 0 <= r.reads@ <= e - m && r.from == from && r.stop == stop,
-        r.end is None ==> ex_step(text.spec_bytes(), d, m as int).0 == false,
-        // The memo covers no scan that closes a string.
-        r.end is Some ==> !covered(text.spec_bytes().len() as int, m as int, from, stop),
-        r.end is None && !covered(text.spec_bytes().len() as int, m as int, from, stop) ==> m
-            <= ex_step(text.spec_bytes(), d, m as int).1 <= text.spec_bytes().len(),
-        r.end is None ==> if covered(text.spec_bytes().len() as int, m as int, from, stop) {
-            r.reads@ == 0 && r.from == from && r.stop == stop
-        } else {
-            &&& 0 <= r.reads@
-            &&& r.reads@ <= ex_step(text.spec_bytes(), d, m as int).1 + 1 - m
-            &&& r.reads@ <= text.spec_bytes().len() - m
-            &&& r.from == text.spec_bytes().len() - m
-            &&& r.stop == text.spec_bytes().len() - ex_step(text.spec_bytes(), d, m as int).1
-        },
+        rule_of(d).wf(),
+        rule_of(d).delim == d,
+        rule_of(d).escape is Backslash,
+        forall|c: u8| #[trigger] rule_of(d).stops@.contains(c) == (c == 0u8),
+        forall|c: u8| #[trigger] rule_of(d).unescaped@.contains(c) == (c == 0u8),
 {
-    let b = text.as_bytes();
-    let len = b.len();
-    if len - m <= from && len - m > stop {
-        proof {
-            assert(b@[m as int - 1] == d);
-        }
-        return Scan { end: None, reads: Ghost(0), from, stop };
+    assert forall|c: u8| #[trigger] rule_of(d).stops@.contains(c) == (c == 0u8) by {
+        let i = c as u128;
+        assert(i < 128 ==> (((1u128 >> i) & 1u128 == 1u128) <==> i == 0)) by (bit_vector);
     }
-    let mut i = m;
-    let mut at = len;
-    let ghost mut reads: int = 0;
-    while i < len
-        invariant_except_break
-            at == len,
-            reads <= i - m,
-        invariant
-            m <= i <= len,
-            0 <= reads,
-            len == b@.len(),
-            b@ == text.spec_bytes(),
-            d == 0x22u8 || d == 0x27u8,
-            memo_ok(b@, d, from, stop),
-            ex_step(b@, d, i as int) == ex_step(b@, d, m as int),
-            1 <= m,
-            b@[m as int - 1] == d,
-        ensures
-            m <= at <= len,
-            ex_step(b@, d, m as int) == (false, at as int),
-            0 <= reads,
-            reads <= at + 1 - m,
-            reads <= len - m,
-        decreases len - i,
-    {
-        let byte = b[i];
-        count_reads(1);
-        proof {
-            reads = reads + 1;
-        }
-        if byte == d {
-            proof {
-                encode_utf8_valid_utf8(text@);
-                assert(b@[i as int] == d);
-                assert(b@[i as int] < 0x80u8);
-                lemma_ascii_char(b@, i as int);
-            }
-            return Scan { end: Some(i + 1), reads: Ghost(reads), from, stop };
-        }
-        if byte == 0 {
-            at = i;
-            break;
-        }
-        if byte == b'\\' {
-            if i + 1 < len {
-                let next = b[i + 1];
-                count_reads(1);
-                proof {
-                    reads = reads + 1;
-                }
-                if next == 0 {
-                    // A backslash takes no NUL: the scan stops at it.
-                    proof {
-                        assert(ex_step(b@, d, i as int) == ex_step(b@, d, i as int + 1));
-                    }
-                    at = i + 1;
-                    break;
-                }
-                proof {
-                    assert(ex_step(b@, d, i as int) == ex_step(b@, d, i as int + 2));
-                }
-                i += 2;
+    assert forall|c: u8| #[trigger] rule_of(d).unescaped@.contains(c) == (c == 0u8) by {
+        let i = c as u128;
+        assert(i < 128 ==> (((1u128 >> i) & 1u128 == 1u128) <==> i == 0)) by (bit_vector);
+    }
+}
+
+/// The kernel's scan under `d`'s rule closes exactly where `ex_step` does,
+/// after the same delimiter, and fails exactly when it fails (at a `\`
+/// before a NUL the kernel stops at the `\`, `ex_step` at the NUL).
+proof fn lemma_ex_kernel(b: Seq<u8>, d: u8, i: int)
+    requires
+        d == 0x22u8 || d == 0x27u8,
+        0 <= i,
+    ensures
+        ex_step(b, d, i).0 ==> quoted_ref(b, rule_of(d), i) == Ok::<int, int>(ex_step(b, d, i).1 + 1),
+        !ex_step(b, d, i).0 ==> quoted_ref(b, rule_of(d), i) is Err,
+    decreases b.len() - i,
+{
+    lemma_rule(d);
+    if i < b.len() && b[i] != d && b[i] != 0u8 {
+        if b[i] == 0x5Cu8 {
+            if i + 1 < b.len() && b[i + 1] != 0u8 {
+                lemma_ex_kernel(b, d, i + 2);
+            } else if i + 1 < b.len() {
+                assert(ex_step(b, d, i + 1) == (false, i + 1));
             } else {
-                // Past the end, the scan stops at the end: where `i + 2` would.
-                proof {
-                    assert(ex_step(b@, d, i as int) == ex_step(b@, d, i as int + 2));
-                    assert(ex_step(b@, d, i as int + 2) == (false, len as int));
-                    assert(ex_step(b@, d, len as int) == (false, len as int));
-                }
-                i = len;
+                assert(ex_step(b, d, i + 2) == (false, b.len() as int));
             }
         } else {
-            proof {
-                assert(ex_step(b@, d, i as int) == ex_step(b@, d, i as int + 1));
-            }
-            i += 1;
+            lemma_ex_kernel(b, d, i + 1);
         }
     }
-    proof {
-        // The scan stopped at `at`.
-        assert forall|k: int|
-            1 <= k <= b@.len() && b@.len() - k <= (len - m) as usize && b@.len() - k > (len
-                - at) as usize && #[trigger] b@[k - 1] == d implies ex_step(b@, d, k) == (
-            false,
-            b@.len() - (len - at) as usize,
-        ) by {
-            lemma_stop_from(b@, d, m as int, k);
-        }
-    }
-    Scan { end: None, reads: Ghost(reads), from: len - m, stop: len - at }
 }
 
-/// One delimiter's memo `(from, stop)` and its front, the byte after the
-/// furthest one its scans read, against the text `b` and `last`, where the
-/// last scan of either delimiter started: the front is at most one past
-/// `last`, or the memo's last failed scan started at or before `last` and
-/// the front is at most one past where it stopped. Either way a scan from
-/// `last` or later that the memo does not cover starts at most a byte before
-/// the front, so what it reads moves the front.
-pub open spec fn slot_ok(b: Seq<u8>, d: u8, memo: (usize, usize), front: int, last: int) -> bool {
-    &&& memo_ok(b, d, memo.0, memo.1)
-    &&& 0 <= front <= b.len()
-    &&& front <= last + 1 || (b.len() - memo.0 <= last && front <= b.len() - memo.1 + 1)
-}
-
-/// The quote scans' memos, one per delimiter (`"`, `'`), as `(from, stop)`:
-/// the last scan that found no closing quote (`quote_end`, `memo_ok`), the
-/// bytes left after its opening quote, and where it stopped (bytes left; `0`
-/// at the end of the text). They are the lexer's `extras`, which
-/// `opentide_parse::lex` keeps over an error, and the work their scans did.
+/// The quote scans' memos, one per delimiter (`"`, `'`): the toolkit's
+/// [`Skip`] under [`DOUBLE`] and [`SINGLE`]. They are the lexer's `extras`,
+/// which `opentide_parse::lex` keeps over an error, and count the work their
+/// scans did.
 pub struct Quotes {
-    double: (usize, usize),
-    single: (usize, usize),
-    work: Ghost<Work>,
-    fronts: Ghost<(int, int)>,
-    last: Ghost<int>,
+    double: Skip,
+    single: Skip,
 }
 
 impl Quotes {
     /// The work the quote scans did: the bytes they read, and the sum of
     /// the two memos' fronts.
     pub closed spec fn work(self) -> Work {
-        self.work@
+        Work {
+            reads: self.double.work().reads + self.single.work().reads,
+            front: self.double.work().front + self.single.work().front,
+        }
     }
 
-    /// Where the last scan started (after its quote).
+    /// Where the last scan's token ended, of either delimiter.
     pub closed spec fn last(self) -> int {
-        self.last@
+        if self.double.last() >= self.single.last() {
+            self.double.last()
+        } else {
+            self.single.last()
+        }
     }
 
-    /// The memos hold of the text `b`, and the work is theirs.
+    /// The memos hold of the text `b`.
     pub closed spec fn inv(self, b: Seq<u8>) -> bool {
-        &&& slot_ok(b, 0x22u8, self.double, self.fronts@.0, self.last@)
-        &&& slot_ok(b, 0x27u8, self.single, self.fronts@.1, self.last@)
-        &&& self.work@.front == self.fronts@.0 + self.fronts@.1
-        &&& 0 <= self.work@.reads
-        &&& 0 <= self.last@
+        &&& self.double.wf(b, DOUBLE)
+        &&& self.single.wf(b, SINGLE)
     }
 
     /// No scan made: it holds of every text.
@@ -413,31 +275,36 @@ impl Quotes {
             r.last() == 0,
             forall|b: Seq<u8>| #[trigger] r.inv(b),
     {
-        Quotes {
-            double: (0, 0),
-            single: (0, 0),
-            work: Ghost(no_work()),
-            fronts: Ghost((0, 0)),
-            last: Ghost(0),
+        let r = Quotes { double: Skip::new(), single: Skip::new() };
+        proof {
+            assert forall|b: Seq<u8>| #[trigger] r.inv(b) by {
+                assert(r.double.wf(b, DOUBLE));
+                assert(r.single.wf(b, SINGLE));
+            }
         }
+        r
     }
 
     /// The scan of the string whose body starts at `m`, after its opening
-    /// `d`, through the delimiter's memo (`quote_end`), and the memo after it.
-    /// It is paid for (`quote_k`): the string it closes, or the quote alone
-    /// when it closes none (logos cuts the quote, one byte, as an error), and
-    /// what the memo's front moved. The scans come in order (`last`), as logos
-    /// runs them over a lex (`opentide_parse::lemma_tiles_ordered`).
+    /// `d`, through the delimiter's memo: the kernel's `quote_end` under
+    /// `d`'s rule, which answers as `ex_step` (`lemma_ex_kernel`). It is paid
+    /// for (`quote_k`): the string it closes, or the quote alone when it
+    /// closes none (logos cuts the quote, one byte, as an error), and what the
+    /// memo's front moved. The scans come in order (`last`), as logos runs
+    /// them over a lex (`opentide_parse::lemma_tiles_ordered`).
     pub fn scan(&mut self, text: &str, m: usize, d: u8) -> (end: Option<usize>)
         requires
             1 <= m <= text.spec_bytes().len(),
             text.spec_bytes()[m as int - 1] == d,
             d == 0x22u8 || d == 0x27u8,
             old(self).inv(text.spec_bytes()),
-            old(self).last() <= m,
+            old(self).last() <= m - 1,
         ensures
             final(self).inv(text.spec_bytes()),
-            final(self).last() == m,
+            final(self).last() == match end {
+                Some(e) => e as int,
+                None => m as int,
+            },
             paid(
                 quote_k(),
                 old(self).work(),
@@ -456,48 +323,26 @@ impl Quotes {
             ),
             end is None ==> ex_step(text.spec_bytes(), d, m as int).0 == false,
     {
-        let ghost b = text.spec_bytes();
-        let ghost len = b.len() as int;
-        let double = d == b'"';
-        let (from, stop) = if double {
-            self.double
+        proof {
+            lemma_rule(d);
+            lemma_ex_kernel(text.spec_bytes(), d, m as int);
+        }
+        let end = if d == b'"' {
+            let before = self.double.spans();
+            let end = quote_end(text, m - 1, DOUBLE, &mut self.double);
+            count_reads(self.double.spans() - before);
+            end
         } else {
-            self.single
-        };
-        let scan = quote_end(text, m, d, from, stop);
-        let ghost f_old: int = if double {
-            self.fronts@.0
-        } else {
-            self.fronts@.1
-        };
-        let ghost fresh = scan.end is None && !covered(len, m as int, from, stop);
-        let ghost f_new: int = if fresh {
-            if ex_step(b, d, m as int).1 + 1 <= len {
-                ex_step(b, d, m as int).1 + 1
-            } else {
-                len
-            }
-        } else {
-            f_old
+            let before = self.single.spans();
+            let end = quote_end(text, m - 1, SINGLE, &mut self.single);
+            count_reads(self.single.spans() - before);
+            end
         };
         proof {
-            // A scan the memo does not cover starts past where its last
-            // failed scan stopped, or the front is no further than `last`.
-            if !covered(len, m as int, from, stop) {
-                assert(f_old <= m + 1);
-            }
+            self.double.lemma_wf(text.spec_bytes(), DOUBLE);
+            self.single.lemma_wf(text.spec_bytes(), SINGLE);
         }
-        let ghost w = self.work@;
-        self.work = Ghost(Work { reads: w.reads + scan.reads@, front: w.front - f_old + f_new });
-        if double {
-            self.double = (scan.from, scan.stop);
-            self.fronts = Ghost((f_new, self.fronts@.1));
-        } else {
-            self.single = (scan.from, scan.stop);
-            self.fronts = Ghost((self.fronts@.0, f_new));
-        }
-        self.last = Ghost(m as int);
-        scan.end
+        end
     }
 }
 
@@ -795,9 +640,9 @@ impl Keywords {
 /// The work bound of a lex (#2711), the logos half with the proved half:
 /// the quote scans over the text logos lexes (`n` bytes; `lex_bom` lexes the
 /// whole text, a byte-order mark as the first token), each paid for as
-/// `Quotes::scan` ensures, read at most `quote_k + quote_f` = 3 bytes per
+/// `Quotes::scan` ensures, read at most `quote_k + quote_f` = 4 bytes per
 /// byte; with the keyword cuts' `cut_reads`, which `lex_reading` ensures are
-/// at most `keyword_k` = 8 per byte, a lex reads at most `work_c` = 11 per
+/// at most `keyword_k` = 8 per byte, a lex reads at most `work_c` = 12 per
 /// byte of its text. The premise `chain_paid` is the driver model, trusted:
 /// logos runs a callback once, at its token's start, the tokens in order and
 /// tiling the text. A scan that fails is paid by its one-byte token, the
@@ -1129,20 +974,17 @@ fn range(start: usize, end: usize) -> TextRange {
 
 /// The end of the quoted string at `at` (its quote, `"` or `'`, is the
 /// character there): past its closing quote, a backslash escaping the
-/// character after it. `None` when it never closes.
+/// character after it. `None` when it never closes, or a NUL comes first: the
+/// lexer's own scan and rule (`quoted_body` under [`DOUBLE`] or [`SINGLE`]),
+/// so the parser and the lexer read a string alike.
 pub(crate) fn string_end(text: &str, at: usize) -> Option<usize> {
-    let mut chars = tail(text, at).char_indices();
-    let (_, quote) = chars.next()?;
-    while let Some((i, c)) = chars.next() {
-        if c == '\\' {
-            chars.next();
-            continue;
-        }
-        if c == quote {
-            return Some(at + i + 1);
-        }
-    }
-    None
+    let b = text.as_bytes();
+    let rule = match b.get(at) {
+        Some(b'"') => DOUBLE,
+        Some(b'\'') => SINGLE,
+        _ => return None,
+    };
+    quoted_body(b, at + 1, rule, &mut Ghost::assume_new()).ok()
 }
 
 pub(crate) fn is_word_char(c: char) -> bool {
@@ -1504,8 +1346,9 @@ mod tests {
     }
 
     /// The bytes the scans read, counted at run time where the proof counts
-    /// them (`count_reads`), over hostile texts: at most `work_c` = 11 per
-    /// byte, and the quote scans alone at most `quote_k + quote_f` = 3. A memo
+    /// them (`count_reads`, the quote scans' bytes spanned), over hostile
+    /// texts: within 11 per byte (the proof: `work_c` = 12), and the quote
+    /// scans alone within 3 (the proof: `quote_k + quote_f` = 4). A memo
     /// that no longer holds, or a glue offset gone wrong, reads a text once
     /// per quote and fails here.
     #[test]
@@ -1647,6 +1490,35 @@ mod tests {
         let after = pieces("\"\0 'b'");
         assert_eq!(after.last(), Some(&(K::String, "'b'")));
         assert_eq!(pieces("'\0' \"x\"")[4], (K::String, "\"x\""));
+    }
+
+    /// The parser's string scan (`string_end`, behind `Reader::string`) ends
+    /// a string where the lexer does, and refuses one the lexer leaves
+    /// unclosed: a NUL ends no string for either (#2912).
+    #[test]
+    fn the_parser_reads_a_string_as_the_lexer_does() {
+        assert_eq!(string_end("\"a\0b\"", 0), None);
+        assert_eq!(string_end("\"a\\\0\"", 0), None);
+        let alphabet = ["\"", "'", "\\", "\0", "a", "\n", "é"];
+        let mut texts = vec![String::new()];
+        for _ in 0..5 {
+            let mut longer = Vec::new();
+            for text in &texts {
+                for piece in alphabet {
+                    longer.push(format!("{text}{piece}"));
+                }
+            }
+            texts.extend(longer.iter().cloned());
+            texts = longer;
+            for text in &texts {
+                if !text.starts_with(['"', '\'']) {
+                    continue;
+                }
+                let lexed = pieces(text)[0];
+                let want = (lexed.0 == K::String).then_some(lexed.1.len());
+                assert_eq!(string_end(text, 0), want, "{text:?}");
+            }
+        }
     }
 
     /// An unclosed quote is an error and lexing restarts after it: without

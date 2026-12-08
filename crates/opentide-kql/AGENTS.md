@@ -7,7 +7,7 @@ Kibana's KQL is `opentide-kuery`.
 
 ## Place
 
-foundation, tier 2: depends on opentide-core, -syntax, -highlight. Used by opentide-analysis and -lsp.
+foundation, tier 2: depends on opentide-core, -syntax, -highlight. Used by opentide-analysis, -lsp and -compile (`kql_string`).
 
 ## Layout
 
@@ -25,6 +25,7 @@ Domain modules:
 - `src/shape.rs`: what a query reads and which constructs it uses.
 - `src/perf.rs`: the slow-shape warnings.
 - `src/rows_model.rs`: the hand-written catalog files' rows.
+- `src/literal.rs`: `kql_string`, the one KQL string literal writer (the tenant `let` compile and the exclusions both call it), on KQL's escape table (`kql_escapes`, `opentide_core::escape`), proved with the agreement of `kql_read` and the table's decoder (#2920).
 - `src/syntax_util.rs`: helpers on the tree; `src/inspect.rs`: the tokens and the tree as plain
   data for the tests and the corpus gate (hidden, not an API).
 

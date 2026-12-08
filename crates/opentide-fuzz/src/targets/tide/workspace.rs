@@ -194,13 +194,15 @@ pub fn lint_check(generated: &Generated, reach: &mut Reach) {
 
 /// `opentide lint` on the workspace, as the command line runs it.
 fn run_lint(workspace: &Workspace) -> opentide_workspace::lint::LintReport {
-    workspace.lint(
-        None,
-        &LintOptions {
-            cwd: PathBuf::from(ROOT),
-            ..LintOptions::default()
-        },
-    )
+    workspace.lint(None, &lint_options())
+}
+
+/// The options of a lint run: paths are the workspace's own.
+fn lint_options() -> LintOptions<'static> {
+    LintOptions {
+        cwd: PathBuf::from(ROOT),
+        ..LintOptions::default()
+    }
 }
 
 /// A `lint.toml` opentide cannot use refuses the run, and the editor says
@@ -822,6 +824,14 @@ fn shares_a_stem(generated: &Generated) -> bool {
 
 /// `lint --fix` renames files to their names and writes nothing else; run
 /// again it fixes nothing.
+/// The lint options of `--fix`: it fixes, and paths are the workspace's own.
+fn fix_options() -> LintOptions<'static> {
+    LintOptions {
+        fix: true,
+        ..lint_options()
+    }
+}
+
 fn lint_fix_check(generated: &Generated, reach: &mut Reach) {
     let fs = generated.fs();
     let Some(workspace) = generated::open(&fs) else {
@@ -830,11 +840,7 @@ fn lint_fix_check(generated: &Generated, reach: &mut Reach) {
     if parse_lint_config(workspace.configuration().resolved.get("lint")).is_err() {
         return;
     }
-    let options = LintOptions {
-        fix: true,
-        cwd: PathBuf::from(ROOT),
-        ..LintOptions::default()
-    };
+    let options = fix_options();
     let contents = |fs: &MemoryFs| -> Vec<Vec<u8>> {
         let mut all: Vec<Vec<u8>> = FAMILIES
             .iter()
@@ -1304,6 +1310,38 @@ fn issues(workspace: &Workspace) -> Vec<IssueKey> {
     keys
 }
 
+/// The kind of object an overlay writes into the family: a rule is a rule of the newest revision.
+fn overlay_kind(family: &str) -> ObjectKind {
+    match family {
+        "rule" => ObjectKind::RuleV1_1,
+        "threat" => ObjectKind::ThreatV1_0,
+        _ => ObjectKind::ObjectiveV1_0,
+    }
+}
+
+/// Whether a file written at `path` is where a full load reads it: it is a file already, or its
+/// folder is there.
+fn has_a_place(fs: &MemoryFs, path: &Path) -> bool {
+    fs.is_file(path) || path.parent().is_some_and(|dir| fs.is_dir(dir))
+}
+
+/// Whether every signal the objectives define is in the index once: the count of the signals the
+/// objective files list is the index's.
+fn signals_are_defined_once(index: &opentide_workspace::Index) -> bool {
+    let defined: usize = index
+        .objects
+        .get("objective")
+        .into_iter()
+        .flat_map(|members| members.values())
+        .filter_map(|object| {
+            let root = object.document.root_node()?;
+            let signals = root.get("objective")?.get("signals")?;
+            Some(signals.items().map_or(0, |items| items.len()))
+        })
+        .sum();
+    defined == index.signals.len()
+}
+
 /// Puts new documents in an index the way the in-flight preview does
 /// (`Index::overlay`, `reindex_signals`, `refresh_references`): the index is
 /// then the one a full load of the written files makes.
@@ -1324,11 +1362,7 @@ fn overlay_check(
     let mut names = Names::default();
     for (family, members) in &index.objects {
         for object in members.values() {
-            let kind = match family.as_str() {
-                "rule" => ObjectKind::RuleV1_1,
-                "threat" => ObjectKind::ThreatV1_0,
-                _ => ObjectKind::ObjectiveV1_0,
-            };
+            let kind = overlay_kind(family);
             if let Some(root) = object.document.root_node() {
                 names.add(kind, &opentide_core::json::Json::from_node(root));
             }
@@ -1369,11 +1403,7 @@ fn overlay_check(
         } else {
             draw.pick_ref(&existing).clone()
         };
-        let kind = match family.as_str() {
-            "rule" => ObjectKind::RuleV1_1,
-            "threat" => ObjectKind::ThreatV1_0,
-            _ => ObjectKind::ObjectiveV1_0,
-        };
+        let kind = overlay_kind(&family);
         let mut value = linked(draw, kind, &names);
         set_uuid(&mut value, &uuid);
         let bytes = valid_file_text(draw, kind, value);
@@ -1384,7 +1414,7 @@ fn overlay_check(
             continue;
         };
         // A new file takes the place a full load finds it at.
-        if !fs.is_file(&path) && path.parent().is_none_or(|dir| !fs.is_dir(dir)) {
+        if !has_a_place(fs, &path) {
             continue;
         }
         fs.write(&path, bytes);
@@ -1401,19 +1431,7 @@ fn overlay_check(
     };
     // A signal two objectives define belongs to one of them, by the order the
     // files are read in: an overlay has no such order to follow.
-    let defined: usize = fresh
-        .index()
-        .objects
-        .get("objective")
-        .into_iter()
-        .flat_map(|members| members.values())
-        .filter_map(|object| {
-            let root = object.document.root_node()?;
-            let signals = root.get("objective")?.get("signals")?;
-            Some(signals.items().map_or(0, |items| items.len()))
-        })
-        .sum();
-    if defined != fresh.index().signals.len() {
+    if !signals_are_defined_once(fresh.index()) {
         return;
     }
     let (overlaid, loaded) = (projection(&index), projection(fresh.index()));
@@ -1687,7 +1705,18 @@ mod tests {
             assert_eq!(got.len(), report.findings.len());
             assert!(got.windows(2).all(|pair| pair[0] <= pair[1]), "{got:?}");
             for finding in &report.findings {
-                assert!(got.contains(&key(finding)), "{:?}", key(finding));
+                // What a finding is keyed by: its code, file, line and severity, as it says them.
+                let wanted = (
+                    finding.code().to_owned(),
+                    finding.path().to_owned(),
+                    finding.entry.yaml_line,
+                    finding.entry.severity.clone(),
+                );
+                assert_eq!(key(finding), wanted);
+                assert!(got.contains(&wanted), "{wanted:?}");
+                assert!(!wanted.0.is_empty() && !wanted.1.is_empty(), "{wanted:?}");
+                // Paths are shown from the working directory, which is the workspace root.
+                assert!(wanted.1.starts_with("objects/"), "{wanted:?}");
             }
             if got.len() >= 2 {
                 checked += 1;
@@ -1795,5 +1824,69 @@ mod tests {
             }
         }
         assert!(overlaid > 0, "no input of the spread overlays an object");
+    }
+
+    #[test]
+    fn the_lint_options_name_the_workspace_as_the_working_directory() {
+        let fix = fix_options();
+        assert!(fix.fix);
+        assert_eq!(fix.cwd, PathBuf::from(ROOT));
+        // A plain run does not fix and is rooted in the same place.
+        let plain = lint_options();
+        assert!(!plain.fix);
+        assert_eq!(plain.cwd, fix.cwd);
+    }
+
+    #[test]
+    fn an_overlay_writes_each_family_its_own_kind() {
+        assert_eq!(overlay_kind("rule"), ObjectKind::RuleV1_1);
+        assert_eq!(overlay_kind("threat"), ObjectKind::ThreatV1_0);
+        assert_eq!(overlay_kind("objective"), ObjectKind::ObjectiveV1_0);
+        assert_eq!(overlay_kind("anything else"), ObjectKind::ObjectiveV1_0);
+    }
+
+    #[test]
+    fn a_new_file_has_a_place_where_it_is_or_its_folder_is() {
+        let fs = MemoryFs::new();
+        fs.create_dir("/w/objects/rules");
+        fs.write("/w/objects/rules/a.yaml", "x");
+        assert!(
+            has_a_place(&fs, Path::new("/w/objects/rules/a.yaml")),
+            "a file that is there"
+        );
+        assert!(
+            has_a_place(&fs, Path::new("/w/objects/rules/new.yaml")),
+            "a new file in a folder"
+        );
+        assert!(
+            !has_a_place(&fs, Path::new("/w/objects/missing/new.yaml")),
+            "its folder is not there"
+        );
+        assert!(!has_a_place(&fs, Path::new("")), "no folder at all");
+    }
+
+    #[test]
+    fn the_signals_of_the_objectives_are_counted_against_the_index() {
+        let (mut once, mut other) = (0, 0);
+        for (_, _, workspace) in spread_workspaces(0..200) {
+            if signals_are_defined_once(workspace.index()) {
+                once += 1;
+            } else {
+                other += 1;
+            }
+        }
+        assert!(
+            once > 0,
+            "no workspace of the spread defines each signal once"
+        );
+        assert!(
+            other > 0,
+            "no workspace of the spread defines a signal twice"
+        );
+        // A signal is defined twice only by an input made to (4 of 200 workspaces of the spread).
+        assert!(
+            once > other * 10,
+            "{once} define each signal once, {other} do not"
+        );
     }
 }
