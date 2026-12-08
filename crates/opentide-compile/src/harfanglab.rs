@@ -205,25 +205,53 @@ fn sigma(
     Ok(crate::sentinel_one::without_nulls(Json::Object(body)))
 }
 
-/// The YARA rule name of a rule name: lowercase, every character but a
-/// letter, a digit or `_` an underscore, and `rule_` before a leading digit.
-pub fn yara_name(name: &str) -> String {
-    let lowered: String = name
-        .to_lowercase()
+/// The YARA rule name of a rule name: an identifier YARA accepts
+/// (`[a-z_][a-z0-9_]*`, never empty). ASCII letters are lowercased, every
+/// other character but an ASCII digit or `_` becomes an underscore, and
+/// `rule_` goes before a leading digit.
+///
+/// A name with a character outside ASCII (it would become an underscore, so
+/// `é` and `è` would be one identifier), or with no letter or digit at all,
+/// ends in `_` and the first eight hex digits of the rule's `uuid`, which is
+/// unique to the rule. An empty name is `rule_` and those digits.
+///
+/// shortcut: two ASCII names that differ only in punctuation (`a b`, `a-b`)
+/// still map to one identifier; claiming a unique name is #2950.
+pub fn yara_name(name: &str, uuid: &str) -> String {
+    let mapped: String = name
         .chars()
         .map(|c| {
-            if c.is_alphanumeric() || c == '_' {
-                c
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c.to_ascii_lowercase()
             } else {
                 '_'
             }
         })
         .collect();
-    if lowered.chars().next().is_some_and(char::is_numeric) {
-        format!("rule_{lowered}")
+    let plain = name.is_ascii() && mapped.chars().any(|c| c.is_ascii_alphanumeric());
+    let mut identifier = if mapped.starts_with(|c: char| c.is_ascii_digit()) {
+        format!("rule_{mapped}")
     } else {
-        lowered
+        mapped
+    };
+    if !plain {
+        let digits: String = uuid
+            .chars()
+            .filter(char::is_ascii_hexdigit)
+            .take(8)
+            .collect();
+        if !identifier.ends_with('_') && !identifier.is_empty() {
+            identifier.push('_');
+        }
+        identifier.push_str(&digits);
+        if identifier.starts_with(|c: char| c.is_ascii_digit()) {
+            identifier.insert_str(0, "rule_");
+        }
+        if identifier.is_empty() {
+            identifier.push_str("rule");
+        }
     }
+    identifier
 }
 
 /// The lines of `text` stripped, each indented eight spaces.
@@ -280,7 +308,7 @@ fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> St
         }
         lines.push(String::new());
     }
-    lines.push(format!("rule {} {{", yara_name(&rule.name)));
+    lines.push(format!("rule {} {{", yara_name(&rule.name, &rule.uuid)));
     let author = deploy::rule_text(rule, &["metadata", "author"])
         .or_else(|| deploy::rule_text(rule, &["metadata", "organisation", "name"]))
         .unwrap_or_default();
@@ -529,10 +557,39 @@ mod tests {
     #[test]
     fn yara_names_are_identifiers() {
         assert_eq!(
-            yara_name("HarfangLab YARA-Loader"),
+            yara_name("HarfangLab YARA-Loader", UUID),
             "harfanglab_yara_loader"
         );
-        assert_eq!(yara_name("3 Rule: x"), "rule_3_rule__x");
+        assert_eq!(yara_name("3 Rule: x", UUID), "rule_3_rule__x");
+    }
+
+    const UUID: &str = "0a1b2c3d-0000-4000-8000-000000000001";
+
+    /// An identifier YARA accepts: `[a-z_][a-z0-9_]*`.
+    fn is_identifier(text: &str) -> bool {
+        text.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+            && text
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    }
+
+    /// #2952: a name with a character outside ASCII, an empty name, and a
+    /// name of punctuation alone give an identifier YARA accepts, and two
+    /// rules whose names differ in such a character do not share one.
+    #[test]
+    fn yara_names_are_ascii_never_empty_and_apart() {
+        for name in ["é", "", "!!!", "日本語", "Détection été", "_", "123", "1é"] {
+            let identifier = yara_name(name, UUID);
+            assert!(is_identifier(&identifier), "{name:?} gave {identifier:?}");
+        }
+        assert_eq!(yara_name("", UUID), "rule_0a1b2c3d");
+        assert_eq!(yara_name("é", UUID), "_0a1b2c3d");
+        assert_eq!(yara_name("Détection", UUID), "d_tection_0a1b2c3d");
+        let other = "0f0f0f0f-0000-4000-8000-000000000002";
+        assert_ne!(yara_name("é", UUID), yara_name("è", other));
+        // A rule without a UUID still gets an identifier.
+        assert_eq!(yara_name("", ""), "rule");
+        assert_eq!(yara_name("é", ""), "_");
     }
 
     #[test]
