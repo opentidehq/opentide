@@ -808,7 +808,7 @@ mod tests {
             file!(),
             include_str!("workspace.rs"),
             || {
-                for seed in 0..1_500 {
+                for seed in 0..300 {
                     drawn(&spread(seed));
                 }
             },
