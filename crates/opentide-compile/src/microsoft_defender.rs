@@ -555,13 +555,16 @@ pub fn uuid_after_prefix(rest: &str) -> (r: Option<String>)
 
 /// The round trip (#2941): what [`uuid_of_rule_id`] reads back after the
 /// prefix of the id [`rule_id_of`] writes for `bare`, the tail
-/// [`rule_id_tail`] then [`uuid_after_prefix`]. Proved: the canonical form
-/// of the uuid `bare` spells in any case (`URN:UUID:` too), exactly, and
-/// `None` exactly when it spells none.
+/// [`rule_id_tail`] then [`uuid_after_prefix`]. Proved: for a `bare` that
+/// spells a uuid, exactly its canonical form, `canonical_of(bare)` (the
+/// issue's `Some(canonical(u))`); for one that spells a uuid only once
+/// lowercased (`URN:UUID:<u>`), that lower case's canonical form; `None`
+/// exactly when neither spells one.
 pub fn uuid_read_back(bare: &str) -> (r: Option<String>)
     ensures
-        r is Some == canonical_of(lower(bare@)) is Some,
-        r is Some ==> r->Some_0@ == canonical_of(lower(bare@))->Some_0,
+        r is Some == (canonical_of(bare@) is Some || canonical_of(lower(bare@)) is Some),
+        canonical_of(bare@) is Some ==> r is Some && r->Some_0@ == canonical_of(bare@)->Some_0,
+        r is Some ==> r->Some_0@ == canonical_of(lower(bare@))->Some_0 || r->Some_0@ == canonical_of(bare@)->Some_0,
 {
     let tail = rule_id_tail(bare);
     uuid_after_prefix(&tail)
@@ -572,12 +575,16 @@ pub open spec fn lower(t: Seq<char>) -> Seq<char> {
     t.map_values(|c: char| to_ascii_lowercase(c))
 }
 
-/// The tail of the rule id of `bare` ([`rule_id_tail`]): its lower case
-/// read as a uuid, in canonical form; the lower case itself when it is none.
+/// The tail of the rule id of `bare` ([`rule_id_tail`]): `bare` read as a
+/// uuid, in canonical form; else its lower case read so (`URN:UUID:<u>`);
+/// else the lower case itself.
 pub open spec fn tail_of(bare: Seq<char>) -> Seq<char> {
-    match canonical_of(lower(bare)) {
+    match canonical_of(bare) {
         Some(c) => c,
-        None => lower(bare),
+        None => match canonical_of(lower(bare)) {
+            Some(c) => c,
+            None => lower(bare),
+        },
     }
 }
 
@@ -652,22 +659,27 @@ proof fn lemma_canonical_is_lower(t: Seq<char>)
 }
 
 /// The tail of the Defender rule id of `bare` ([`rule_id_of`], after
-/// `bare_part`): `bare` in lower case, read as a uuid ([`uuid_tail`]) in
-/// its canonical form, or the lower case itself when it spells none.
+/// `bare_part`): `bare` read as a uuid ([`uuid_tail`]) in its canonical
+/// form; else its lower case read so; else that lower case.
 ///
-/// Proved (#2941): it is `tail_of`; a uuid in any spelling `canonical`
-/// reads, in any case, is its canonical form; and the tail of a tail is
-/// itself, so `rule_id_of` of a rule id is that id (with `bare_part`, which
-/// gives a rule id's tail back: tested, not proved). Lowercasing first is
-/// what makes it so: `canonical` reads `urn:` and `uuid:` in lower case
-/// only, so `URN:UUID:<u>` read before lowercasing is no uuid, and its
-/// lower case is.
+/// Proved (#2941): it is `tail_of`; a uuid `canonical` reads is its
+/// canonical form, and so is one it reads once lowercased; and the tail of
+/// a tail is itself, so `rule_id_of` of a rule id is that id (with
+/// `bare_part`, which gives a rule id's tail back: tested, not proved). The
+/// lower-case read is what makes the second hold: `canonical` reads `urn:`
+/// and `uuid:` in lower case only, so `URN:UUID:<u>` is no uuid as written,
+/// and its lower case is. That branch's tail is its own lower case because
+/// a canonical form holds no upper-case letter (`lemma_canonical_is_lower`);
+/// the last branch's because lowercasing is idempotent.
 pub fn rule_id_tail(bare: &str) -> (r: String)
     ensures
         r@ == tail_of(bare@),
-        canonical_of(lower(bare@)) is Some ==> canonical_of(r@) == Some(r@),
+        canonical_of(bare@) is Some || canonical_of(lower(bare@)) is Some ==> canonical_of(r@) == Some(r@),
         tail_of(r@) == r@,
 {
+    if let Some(tail) = uuid_tail(bare) {
+        return tail;
+    }
     let lowered = ascii_lowercase(bare);
     match uuid_tail(&lowered) {
         Some(tail) => {
@@ -679,6 +691,7 @@ pub fn rule_id_tail(bare: &str) -> (r: String)
         None => {
             proof {
                 lemma_lower_idempotent(bare@);
+                assert(lower(lowered@) == lowered@);
             }
             lowered
         },
