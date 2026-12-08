@@ -965,6 +965,19 @@ mod tests {
         ])
     }
 
+    /// #3149: a block's status is listed as the deploy's routing reads it:
+    /// `status: 1` is `"1"`, where only a string was listed.
+    #[test]
+    fn a_numeric_block_status_is_listed_as_its_text() {
+        let rule = "name: N\nmetadata: {uuid: 44444444-4444-4444-8444-444444444444, schema: rule::1.0}\nconfigurations:\n  sentinel: {status: 1}\n  splunk: {status: DESIGN}\n  elastic: {status: ''}\n";
+        let ws = index(&[("objects/rules/n.yaml", rule)]);
+        let object = ws
+            .index()
+            .get("rule", "44444444-4444-4444-8444-444444444444")
+            .unwrap();
+        assert_eq!(block_statuses(object.root().unwrap()), ["1", "DESIGN"]);
+    }
+
     fn none() -> Filters {
         Filters {
             family: String::new(),

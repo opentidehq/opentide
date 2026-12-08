@@ -1503,6 +1503,20 @@ mod tests {
 
     use super::*;
 
+    /// #3149: a block's status is read as the deploy's routing reads it, so
+    /// `status: 1` is `"1"`, not left out; an empty one names no status.
+    #[test]
+    fn a_numeric_status_is_matched_as_its_text() {
+        let document = crate::share::document::load(
+            b"name: R\nconfigurations:\n  splunk: {enabled: true, status: 1}\n  \
+              sentinel: {enabled: true, status: ''}\n  elastic: {enabled: false, status: X}\n",
+            None,
+        );
+        assert_eq!(rule_statuses(&document), ["1"]);
+        let root = crate::share::document::load(b"name: R\nstatus: 2\n", None);
+        assert_eq!(rule_statuses(&root), ["2"]);
+    }
+
     /// #1950: a ledger that cannot be written is a typed error whose text is
     /// the reason a record carries, and a retraction tells it from a failed
     /// MISP call by its variant.
