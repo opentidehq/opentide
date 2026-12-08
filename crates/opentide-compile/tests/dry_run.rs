@@ -577,3 +577,35 @@ fn a_tenant_without_strategies_takes_both() {
     assert!(solo_reached("", "preview"));
     assert!(solo_reached("", "release"));
 }
+
+/// #3149: a status YAML reads as a number (`status: 1`, a status
+/// `deployment.toml` names `"1"` and maps to DELETION) is the change list's
+/// `"1"`, as the routing reads it: the change is a delete. It read `""`:
+/// `"status":"","action":"upsert"`, and the compile failed on `Status ""`.
+#[test]
+fn a_numeric_status_is_read_as_its_text_in_the_change_list() {
+    let deployment = "[[statuses]]\nname = \"1\"\ndescription = \"d\"\nstrategy = \"DELETION\"\n";
+    let tenants = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"one\"\n\
+        description = \"d\"\nstrategies = [\"RELEASE\"]\n[tenants.setup]\nssl = true\n";
+    let a = "00000000-0000-4000-8000-00000000000a";
+    let workspace = workspace(&[
+        (".opentide/configurations/deployment.toml", deployment),
+        (
+            ".opentide/configurations/platforms/microsoft_defender.toml",
+            tenants,
+        ),
+        (
+            "objects/rules/a.yaml",
+            &rule(a, "microsoft_defender", "1", &defender("")),
+        ),
+    ]);
+    let request = Request {
+        keep_deprecated: Some(true),
+        ..all(&["RELEASE"])
+    };
+    let outcome = run(&workspace, request, &[]);
+    let changes = text(&outcome, "changes");
+    assert!(changes.contains(r#""status":"1""#), "{changes}");
+    assert!(changes.contains(r#""action":"delete""#), "{changes}");
+    assert!(!changes.contains(r#""fails":true"#), "{changes}");
+}
