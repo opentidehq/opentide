@@ -204,8 +204,10 @@ impl Redaction {
             return bytes.to_vec();
         };
         let mut values: Vec<String> = Vec::new();
-        if let Ok(json) = serde_json::from_str::<serde_json::Value>(text) {
-            secret_json_values(&json, false, &mut values);
+        // `Value`'s parse is the gate: it refuses a body nested past 128
+        // levels, so the walk below, one level a call, is bounded too.
+        if serde_json::from_str::<serde_json::Value>(text).is_ok() {
+            secret_json_values(text, false, &mut values);
         } else if !text.contains(char::is_whitespace) && text.contains('=') {
             for pair in text.split('&') {
                 if let Some((name, value)) = pair.split_once('=')
@@ -231,25 +233,41 @@ impl Redaction {
     }
 }
 
-/// The string values under secret keys of *value*, as they appear in its
-/// JSON text (escaped).
-fn secret_json_values(value: &serde_json::Value, secret: bool, out: &mut Vec<String>) {
-    match value {
-        serde_json::Value::String(text) if secret => {
-            let encoded = serde_json::to_string(text).unwrap_or_default();
-            out.push(encoded.trim_matches('"').to_owned());
+/// The string values under secret keys of the JSON text *json*, each in every
+/// spelling the body may hold it in: as this body escapes it (its raw text
+/// between the quotes: `\/` for `/`, `\u00e9` for `é`, #3116) and as
+/// serde_json escapes it. The caller parses *json* as a `Value` first, which
+/// bounds its depth (128), and so this walk's.
+///
+/// shortcut: a key repeated in one object keeps only its last value (as
+/// `serde_json::Value` did); read the object with a map visitor if a
+/// recording ever repeats a secret key with another value.
+fn secret_json_values(json: &str, secret: bool, out: &mut Vec<String>) {
+    use serde_json::value::RawValue;
+    let trimmed = json.trim();
+    if trimmed.starts_with('"') {
+        if secret {
+            if let Some(raw) = trimmed.strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
+                out.push(raw.to_owned());
+            }
+            if let Ok(decoded) = serde_json::from_str::<String>(trimmed) {
+                let encoded = serde_json::to_string(&decoded).unwrap_or_default();
+                out.push(encoded.trim_matches('"').to_owned());
+            }
         }
-        serde_json::Value::Array(items) => {
+    } else if trimmed.starts_with('[') {
+        if let Ok(items) = serde_json::from_str::<Vec<&RawValue>>(trimmed) {
             for item in items {
-                secret_json_values(item, secret, out);
+                secret_json_values(item.get(), secret, out);
             }
         }
-        serde_json::Value::Object(map) => {
-            for (key, item) in map {
-                secret_json_values(item, secret || is_secret_name(key), out);
-            }
+    } else if trimmed.starts_with('{')
+        && let Ok(map) =
+            serde_json::from_str::<std::collections::BTreeMap<String, &RawValue>>(trimmed)
+    {
+        for (key, item) in map {
+            secret_json_values(item.get(), secret || is_secret_name(&key), out);
         }
-        _ => {}
     }
 }
 
@@ -315,5 +333,43 @@ mod tests {
         // The rest of the body's bytes stay as they were.
         let masked = String::from_utf8(none.body(br#"{ "token" : "abcdef", "n": 1 }"#)).unwrap();
         assert_eq!(masked, format!(r#"{{ "token" : "{REDACTED}", "n": 1 }}"#));
+    }
+
+    /// A body nested 10 000 levels deep (a hostile server's answer through
+    /// the recording proxy) is left as it is, with no stack overflow: the
+    /// walk runs only on a body `Value` parses, at most 128 levels deep.
+    #[test]
+    fn a_body_nested_too_deep_is_kept_as_it_is() {
+        let body = format!(
+            "{}{}",
+            "{\"token\":".repeat(10_000),
+            "\"s3cret\"".to_owned() + &"}".repeat(10_000)
+        );
+        let kept = Redaction::default().body(body.as_bytes());
+        assert_eq!(kept, body.as_bytes());
+        let body = format!("{}1{}", "[".repeat(10_000), "]".repeat(10_000));
+        assert_eq!(Redaction::default().body(body.as_bytes()), body.as_bytes());
+    }
+
+    /// #3116: a secret value is masked as the body spells it, whatever escapes
+    /// its writer chose (`\/` for a `/`, `\u00e9` for an ASCII-only writer's
+    /// `é`, any `\uXXXX` of an ASCII character).
+    #[test]
+    fn body_values_are_masked_as_the_body_escapes_them() {
+        let none = Redaction::default();
+        let cases: [(&[u8], &str); 4] = [
+            (br#"{"token":"ab\/cd\/ef"}"#, "cd"),
+            (br#"{"token":"caf\u00e9-secret-1"}"#, "secret"),
+            (br#"{"token":"\u0041BCDEFGH"}"#, "BCDEFGH"),
+            (
+                br#"{"auth":{"password":"p\u00e4ss\/w0rd"},"echo":"p\u00e4ss\/w0rd"}"#,
+                "w0rd",
+            ),
+        ];
+        for (body, part) in cases {
+            let masked = String::from_utf8(none.body(body)).unwrap();
+            assert!(!masked.contains(part), "{part} in {masked}");
+            assert!(masked.contains(REDACTED), "{masked}");
+        }
     }
 }

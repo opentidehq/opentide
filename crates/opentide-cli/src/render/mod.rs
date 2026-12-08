@@ -26,6 +26,7 @@ pub mod diagnostic;
 mod fit;
 pub mod glyphs;
 pub mod outcome;
+pub mod percent;
 pub mod progress;
 pub mod report;
 pub mod summary;
