@@ -2198,22 +2198,243 @@ fn unescaped_len(literal: &str) -> usize {
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
         .unwrap_or(literal);
-    let bytes = inner.as_bytes();
-    let (mut i, mut n) = (0, 0);
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            i += if bytes.get(i + 1) == Some(&b'x') {
-                4
-            } else {
-                2
-            };
+    escaped_len(inner.as_bytes())
+}
+
+verus! {
+
+/// YARA's named escapes in a text string: `\"`, `\\`, `\t`, `\n`, `\r`
+/// (`\xHH` is YARA's own, outside the table).
+pub(crate) open spec fn yara_named() -> Seq<(char, char)> {
+    seq![('"', '"'), ('\\', '\\'), ('\t', 't'), ('\n', 'n'), ('\r', 'r')]
+}
+
+/// The entries of [`yara_escapes`].
+const YARA_NAMED: [(char, char); 5] = [
+    ('"', '"'),
+    ('\\', '\\'),
+    ('\t', 't'),
+    ('\n', 'n'),
+    ('\r', 'r'),
+];
+
+/// YARA's escape table for a text string (`opentide_core::escape`).
+///
+/// Proved: the table is `yara_named` after `\`, and well formed. No writer
+/// uses it yet; `lemma_yara_len_agrees` holds `escaped_len` to it.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the table escaped_len is proved against (#2927); no YARA writer yet")
+)]
+pub(crate) fn yara_escapes() -> (t: opentide_core::escape::Escapes)
+    ensures
+        t.escape == '\\',
+        t.named@ == yara_named(),
+        opentide_core::escape::well_formed(t),
+{
+    let t = opentide_core::escape::Escapes { escape: '\\', named: &YARA_NAMED };
+    proof {
+        assert(t.named@ =~= yara_named());
+        reveal_with_fuel(opentide_core::escape::code_of, 3);
+    }
+    t
+}
+
+/// How many bytes the text string body `t` holds from byte `i` once its
+/// escapes are read: a backslash and an `x` start a `\xHH` of four bytes, a
+/// backslash and any other byte an escape of two, and any other byte is
+/// one. An escape cut short by the end still counts one.
+pub(crate) open spec fn len_from(t: Seq<u8>, i: int) -> nat
+    decreases t.len() + 4 - i,
+{
+    if i < 0 || i >= t.len() {
+        0
+    } else if t[i] == 92u8 && i + 1 < t.len() && t[i + 1] == 120u8 {
+        1 + len_from(t, i + 4)
+    } else if t[i] == 92u8 {
+        1 + len_from(t, i + 2)
+    } else {
+        1 + len_from(t, i + 1)
+    }
+}
+
+/// [`unescaped_len`] of a literal's body: its byte length once its escapes
+/// are read.
+///
+/// Proved (#2927): no panic or overflow, and the count is `len_from` of the
+/// body from its start; on a body with nothing bare under YARA's table it is
+/// the byte length of the table's reading (`lemma_yara_len_agrees`).
+fn escaped_len(bytes: &[u8]) -> (r: usize)
+    ensures
+        r as nat == len_from(bytes@, 0),
+{
+    let len = bytes.len();
+    let mut i: usize = 0;
+    let mut n: usize = 0;
+    while i < len
+        invariant
+            len == bytes@.len(),
+            n <= i,
+            len_from(bytes@, 0) == n + len_from(bytes@, i as int),
+        decreases len - i,
+    {
+        let step: usize = if bytes[i] == b'\\' && i + 1 < len && bytes[i + 1] == b'x' {
+            4
+        } else if bytes[i] == b'\\' {
+            2
         } else {
-            i += 1;
+            1
+        };
+        if step >= len - i {
+            proof {
+                assert(len_from(bytes@, i + step as int) == 0);
+            }
+            n += 1;
+            i = len;
+        } else {
+            n += 1;
+            i += step;
         }
-        n += 1;
+    }
+    proof {
+        assert(len_from(bytes@, i as int) == 0);
     }
     n
 }
+
+/// Bytes from `a` to `b` with no backslash among them count one each.
+proof fn lemma_len_plain(t: Seq<u8>, a: int, b: int)
+    requires
+        0 <= a <= b <= t.len(),
+        forall|k: int| a <= k < b ==> t[k] != 92u8,
+    ensures
+        len_from(t, a) == (b - a) + len_from(t, b),
+    decreases b - a,
+{
+    if a < b {
+        lemma_len_plain(t, a + 1, b);
+    }
+}
+
+/// The code `k` names in YARA's table is ASCII, no `x`, and the character
+/// it names is ASCII: one byte, written with two.
+proof fn lemma_yara_named_by(k: char)
+    ensures
+        opentide_core::escape::named_by(yara_named(), k) matches Some(c) ==> (k as u32) < 0x80
+            && k != 'x' && (c as u32) < 0x80,
+{
+    reveal_with_fuel(opentide_core::escape::named_by, 6);
+    let n = yara_named();
+    assert(n.skip(1) =~= seq![('\\', '\\'), ('\t', 't'), ('\n', 'n'), ('\r', 'r')]);
+    assert(n.skip(1).skip(1) =~= seq![('\t', 't'), ('\n', 'n'), ('\r', 'r')]);
+    assert(n.skip(1).skip(1).skip(1) =~= seq![('\n', 'n'), ('\r', 'r')]);
+    assert(n.skip(1).skip(1).skip(1).skip(1) =~= seq![('\r', 'r')]);
+    assert(n.skip(1).skip(1).skip(1).skip(1).skip(1) =~= Seq::<(char, char)>::empty());
+}
+
+/// The count agrees with the table's canonical decoder (`escape::read`): a
+/// body `b` with nothing bare under YARA's table, read by `escape::read` as
+/// `v`, counts as many bytes as `v`'s UTF-8 has, in any body that holds
+/// `b`'s bytes from byte `i`, whatever follows. A standalone theorem: the
+/// agreement a language proves for its table (`opentide_core::escape`).
+pub(crate) proof fn lemma_yara_len_agrees(
+    t: opentide_core::escape::Escapes,
+    b: Seq<char>,
+    v: Seq<char>,
+    body: Seq<u8>,
+    i: int,
+)
+    requires
+        t.escape == '\\',
+        t.named@ == yara_named(),
+        opentide_core::escape::no_bare(t, b),
+        opentide_core::escape::read(t, b) == Some(v),
+        0 <= i,
+        i + vstd::utf8::encode_utf8(b).len() <= body.len(),
+        body.subrange(i, i + vstd::utf8::encode_utf8(b).len()) == vstd::utf8::encode_utf8(b),
+    ensures
+        len_from(body, i) == vstd::utf8::encode_utf8(v).len() + len_from(
+            body,
+            i + vstd::utf8::encode_utf8(b).len(),
+        ),
+    decreases b.len(),
+{
+    let e = vstd::utf8::encode_utf8(b);
+    if b.len() == 0 {
+        assert(v =~= Seq::<char>::empty());
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+    } else if b[0] == '\\' {
+        let k = b[1];
+        let c = opentide_core::escape::named_by(t.named@, k)->Some_0;
+        let rest = b.skip(2);
+        let w = opentide_core::escape::read(t, rest)->Some_0;
+        lemma_yara_named_by(k);
+        opentide_spec::lemma_encode_scalar('\\');
+        opentide_spec::lemma_encode_scalar(k);
+        opentide_spec::lemma_encode_scalar(c);
+        assert(b =~= seq!['\\', k] + rest);
+        vstd::utf8::encode_utf8_concat(seq!['\\', k], rest);
+        assert(seq!['\\', k] =~= seq!['\\'].push(k));
+        vstd::utf8::encode_utf8_push(seq!['\\'], k);
+        assert(seq!['\\'] =~= Seq::<char>::empty().push('\\'));
+        vstd::utf8::encode_utf8_push(Seq::<char>::empty(), '\\');
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        let er = vstd::utf8::encode_utf8(rest);
+        assert(e =~= seq![92u8, (k as u32) as u8] + er);
+        assert(body[i] == e[0]);
+        assert(body[i + 1] == e[1]);
+        assert((k as u32) as u8 != 120u8);
+        assert(body.subrange(i + 2, i + 2 + er.len()) =~= er) by {
+            assert forall|m: int| 0 <= m < er.len() implies body.subrange(
+                i + 2,
+                i + 2 + er.len(),
+            )[m] == er[m] by {
+                assert(body[i + 2 + m] == body.subrange(i, i + e.len())[2 + m]);
+            }
+        }
+        lemma_yara_len_agrees(t, rest, w, body, i + 2);
+        assert(v =~= seq![c] + w);
+        vstd::utf8::encode_utf8_concat(seq![c], w);
+        assert(seq![c] =~= Seq::<char>::empty().push(c));
+        vstd::utf8::encode_utf8_push(Seq::<char>::empty(), c);
+    } else {
+        let c = b[0];
+        let rest = b.skip(1);
+        let w = opentide_core::escape::read(t, rest)->Some_0;
+        let ec = vstd::utf8::encode_scalar(c as u32);
+        let er = vstd::utf8::encode_utf8(rest);
+        assert(b =~= seq![c] + rest);
+        vstd::utf8::encode_utf8_concat(seq![c], rest);
+        assert(seq![c] =~= Seq::<char>::empty().push(c));
+        vstd::utf8::encode_utf8_push(Seq::<char>::empty(), c);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        assert(e =~= ec + er);
+        opentide_spec::lemma_encode_scalar(c);
+        assert forall|m: int| i <= m < i + ec.len() implies body[m] != 92u8 by {
+            assert(body[m] == body.subrange(i, i + e.len())[m - i]);
+            assert(e[m - i] == ec[m - i]);
+            if m - i >= 1 {
+                assert(vstd::utf8::is_continuation_byte(ec[m - i]));
+            } else if (c as u32) >= 0x80 {
+                assert(ec[0] >= 0x80u8);
+            }
+        }
+        lemma_len_plain(body, i, i + ec.len());
+        assert(body.subrange(i + ec.len(), i + ec.len() + er.len()) =~= er) by {
+            assert forall|m: int| 0 <= m < er.len() implies body.subrange(
+                i + ec.len(),
+                i + ec.len() + er.len(),
+            )[m] == er[m] by {
+                assert(body[i + ec.len() + m] == body.subrange(i, i + e.len())[ec.len() + m]);
+            }
+        }
+        lemma_yara_len_agrees(t, rest, w, body, i + ec.len());
+        assert(v =~= seq![c] + w);
+        vstd::utf8::encode_utf8_concat(seq![c], w);
+    }
+}
+
+} // verus!
 
 // Constant folding and the comparisons it decides, proved with Verus
 // (#2641): each operator over `i128`, exact or refused, and what a
@@ -2901,5 +3122,60 @@ mod tests {
         assert_eq!(unescaped_len("\"abc\""), 3);
         assert_eq!(unescaped_len("\"a\\x09b\""), 3);
         assert_eq!(unescaped_len("\"a\\\"b\""), 3);
+    }
+
+    /// The byte loop `escaped_len` replaced (#2927).
+    fn old_escaped_len(bytes: &[u8]) -> usize {
+        let (mut i, mut n) = (0, 0);
+        while i < bytes.len() {
+            if bytes[i] == b'\\' {
+                i += if bytes.get(i + 1) == Some(&b'x') {
+                    4
+                } else {
+                    2
+                };
+            } else {
+                i += 1;
+            }
+            n += 1;
+        }
+        n
+    }
+
+    /// Every body of up to six bytes from an alphabet of a backslash, `x`,
+    /// hex digits, a quote and the bytes of `é` counts as it did.
+    #[test]
+    fn the_proved_count_is_the_old_one() {
+        let alphabet = [b'\\', b'x', b'0', b'f', b'"', b'n', 0xC3, 0xA9];
+        let mut bodies = vec![Vec::new()];
+        let mut level = bodies.clone();
+        for _ in 0..6 {
+            level = level
+                .iter()
+                .flat_map(|b: &Vec<u8>| {
+                    alphabet.iter().map(move |c| {
+                        let mut longer = b.clone();
+                        longer.push(*c);
+                        longer
+                    })
+                })
+                .collect();
+            bodies.extend(level.iter().cloned());
+        }
+        assert_eq!(bodies.len(), (0..=6).map(|n| 8_usize.pow(n)).sum::<usize>());
+        for body in &bodies {
+            assert_eq!(escaped_len(body), old_escaped_len(body), "{body:?}");
+        }
+    }
+
+    /// What YARA's table writes counts as many bytes as the text it wrote
+    /// (`lemma_yara_len_agrees` with the kernel's round trip).
+    #[test]
+    fn a_text_written_with_the_table_counts_its_bytes() {
+        let table = yara_escapes();
+        for text in ["", "abc", "a\"b\\c", "tab\tnew\nline\r", "é😀"] {
+            let written = opentide_core::escape::write(&table, text);
+            assert_eq!(escaped_len(written.as_bytes()), text.len(), "{written:?}");
+        }
     }
 }

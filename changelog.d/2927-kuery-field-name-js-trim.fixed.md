@@ -1,0 +1,1 @@
+- **A Kibana KQL field name is trimmed as Kibana trims it** ([#2927](https://github.com/opentidehq/opentide/issues/2927)). An unquoted field name drops JavaScript's white space at its ends, as Kibana's `trim()` does: a byte order mark (U+FEFF) is dropped and a NEXT LINE (U+0085) is kept, where the ECS checks and completion did the reverse.

@@ -522,10 +522,16 @@ pub fn marked_rule(description: &str) -> Option<&str> {
 /// The saved search's settings from the block, as the model reads it and as
 /// the rule wrote it (`written`: a `schedule` of nothing but `null`s still
 /// schedules the search, which the model cannot tell from an absent one).
+/// `status` is the rule's, as [`deploy::status`] reads it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the status the routing read travels beside the model's block (#3149)"
+)]
 fn saved_search_settings(
     cx: &Context<'_>,
     rule: &Rule,
     block: &SplunkConfig,
+    status: &str,
     written: &Json,
     settings: &Settings,
     clock: Option<Clock>,
@@ -549,7 +555,7 @@ fn saved_search_settings(
         };
         config.insert("alert.severity".into(), Json::Int(severity));
     }
-    if deploy::strategy(cx, DISPLAY, &block.status)? == StatusStrategy::Disablement {
+    if deploy::strategy(cx, DISPLAY, status)? == StatusStrategy::Disablement {
         config.insert("disabled".into(), "true".into());
     }
     if correlation {
@@ -966,14 +972,32 @@ pub fn compile(
         return Ok(Vec::new());
     };
     let settings = settings(tenant)?;
+    // The status as the routing and the change list read it (#3149), and a
+    // DELETION decided on it before the model reads the block: a delete
+    // sends nothing, whatever else the block holds. A status that names no
+    // strategy (or none at all) is the model's to refuse first, at its field.
+    let status = deploy::status(written).unwrap_or_default();
+    if matches!(
+        deploy::strategy(cx, DISPLAY, &status),
+        Ok(StatusStrategy::Deletion)
+    ) {
+        return Ok(Vec::new());
+    }
     let block: SplunkConfig = typed::read_block(written, PLATFORM, DISPLAY)?;
     let correlation = block
         .correlation_search
         .unwrap_or(settings.enterprise_security);
-    let mut config =
-        saved_search_settings(cx, rule, &block, written, &settings, clock, correlation)?;
+    let mut config = saved_search_settings(
+        cx,
+        rule,
+        &block,
+        &status,
+        written,
+        &settings,
+        clock,
+        correlation,
+    )?;
     let mut name = rule.name.trim().to_owned();
-    let status = block.status.clone();
     let query = block.query.trim().to_owned();
     if correlation {
         name.push_str(" - Rule");
@@ -989,9 +1013,6 @@ pub fn compile(
         &settings.actions,
     );
     let actions = actions_config(&mut config, &settings, &name, rule, &allowed);
-    if deploy::strategy(cx, DISPLAY, &status)? == StatusStrategy::Deletion {
-        return Ok(Vec::new());
-    }
     let mut first = config;
     for (key, value) in actions {
         first.insert(key, value);

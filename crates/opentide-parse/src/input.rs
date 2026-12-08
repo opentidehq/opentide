@@ -727,10 +727,10 @@ impl<'s> Input<'s> {
     /// The input of `source`'s `lexemes`, which must tile it (`tiled`): in
     /// source order, contiguous, from 0 to `source.len()`, each non-empty and
     /// on a char boundary. A precondition Verus proves at every verified
-    /// caller: the parsers whose lexers are proved (docs/internal/proofs.md).
-    /// Lucene's and Exabeam's parsers, and tests, call it outside the proofs:
-    /// debug builds check the tiling, and a release build given lexemes that
-    /// do not tile the source builds a tree that misses bytes.
+    /// caller: every parser's `input` (docs/internal/proofs.md). Tests call
+    /// it outside the proofs: debug builds check the tiling, and a release
+    /// build given lexemes that do not tile the source builds a tree that
+    /// misses bytes.
     #[verifier::external_body]
     pub fn new(source: &'s str, lexemes: Vec<Lexeme>, grammar: Grammar) -> Self
         requires

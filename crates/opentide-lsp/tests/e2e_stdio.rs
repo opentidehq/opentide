@@ -666,6 +666,37 @@ configurations:
     assert_eq!(item["textEdit"]["newText"], "process.parent.name");
 }
 
+/// #2930: a caret column past the end of its line is clamped to the line, and
+/// so is the dotted edit: its range stays on the line and starts at the word.
+#[test]
+fn dotted_completion_past_the_end_of_the_line_edits_the_word() {
+    let mut lsp = Lsp::spawn();
+    lsp.request("initialize", json!({ "capabilities": {} }));
+    lsp.notify("initialized", json!({}));
+    let text = "host.name:x and process.pa\nother";
+    published_codes(&mut lsp, "file:///tmp/c2930.kuery", "plaintext", text);
+    let items = lsp.request(
+        "textDocument/completion",
+        json!({
+            "textDocument": { "uri": "file:///tmp/c2930.kuery" },
+            "position": { "line": 0, "character": 400 }
+        }),
+    );
+    let item = items["result"]
+        .as_array()
+        .and_then(|a| a.iter().find(|i| i["label"] == "process.parent.name"))
+        .cloned()
+        .unwrap_or_else(|| panic!("ECS field completion: {items}"));
+    assert_eq!(
+        item["textEdit"]["range"],
+        json!({
+            "start": { "line": 0, "character": 16 },
+            "end": { "line": 0, "character": 26 }
+        }),
+        "{item}"
+    );
+}
+
 #[test]
 fn falco_over_stdio() {
     let mut lsp = Lsp::spawn();
