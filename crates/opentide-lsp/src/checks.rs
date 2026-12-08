@@ -2388,9 +2388,12 @@ mod tests {
             files: [(nested.clone(), rule)].into(),
             stubs: Vec::new(),
         };
+        // The workspace lists resolved paths: macOS's temporary directory is a
+        // link (`/var` to `/private/var`).
+        let listed = kept.resolve(&nested);
         let kept_has = kept
             .workspace(&root, buffers)
-            .is_some_and(|workspace| workspace.index().nested.iter().any(|n| n.path == nested));
+            .is_some_and(|workspace| workspace.index().nested.iter().any(|n| n.path == listed));
         assert!(kept_has, "the kept workspace lists the nested file");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2427,12 +2430,14 @@ mod tests {
             files: [(path.clone(), newer.clone())].into(),
             stubs: Vec::new(),
         };
+        // The workspace holds resolved paths (macOS: `/var` is `/private/var`).
+        let listed = kept.resolve(&path);
         let holds_newer = kept.workspace(&root, buffers).is_some_and(|workspace| {
             workspace
                 .index()
                 .sources
                 .iter()
-                .any(|source| source.path == path && source.document.source() == newer)
+                .any(|source| source.path == listed && source.document.source() == newer)
         });
         assert!(holds_newer, "the kept workspace parsed the newer text");
         let _ = std::fs::remove_dir_all(&root);
