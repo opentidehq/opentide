@@ -1067,7 +1067,10 @@ fn macro_suggestion(text: &str, ctx: &Context) -> Option<String> {
 fn an_unknown_macro_is_suggested_the_blocks_own_macro() {
     let ctx = Context {
         macro_condition: true,
-        macros: BTreeMap::from([("zebra_crossing_check".to_owned(), "proc.name = x".to_owned())]),
+        macros: BTreeMap::from([(
+            "zebra_crossing_check".to_owned(),
+            "proc.name = x".to_owned(),
+        )]),
         ..Context::default()
     };
     assert_eq!(

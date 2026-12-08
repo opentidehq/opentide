@@ -729,5 +729,8 @@ async fn an_echo_the_excerpt_cuts_through_shows_no_part_of_the_secret() {
     let shown = format!("{failed}\n{failed:?}\n{}", failed.text());
     assert!(!shown.contains("Q8"), "{shown}");
     // The mask is cut with the rest, at 200 characters.
-    assert!(shown.contains(&format!("{}**\"", "x".repeat(198))), "{shown}");
+    assert!(
+        shown.contains(&format!("{}**\"", "x".repeat(198))),
+        "{shown}"
+    );
 }
