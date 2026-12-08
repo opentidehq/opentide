@@ -750,8 +750,6 @@ impl Parser<'_> {
         }
     }
 
-    /// `{n}`, `{n,}`, `{,m}`, `{n,m}` at `self.pos` (just after `{`).
-    /// Advances past `}` and returns the bounds when it is one.
     /// The `}` that closes a brace body starting at `from` (`brace_close`),
     /// its reads counted in the tests.
     fn brace_end(&self, from: usize) -> Option<usize> {
@@ -770,6 +768,8 @@ impl Parser<'_> {
         found
     }
 
+    /// `{n}`, `{n,}`, `{,m}`, `{n,m}` at `self.pos` (just after `{`).
+    /// Advances past `}` and returns the bounds when it is one.
     fn repeat_bounds(&mut self) -> Option<(u32, Option<u32>)> {
         let close = self.brace_end(self.pos)? - self.pos;
         // Body bytes are ASCII.
