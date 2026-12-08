@@ -94,10 +94,10 @@ fn deploys(cx: &Context<'_>, block: Option<&Json>) -> bool {
     let Some(Json::Object(block)) = block else {
         return false;
     };
-    let Some(status) = block.get("status").and_then(Json::as_str) else {
+    let Some(status) = block.get("status").and_then(crate::deploy::status_text) else {
         return false;
     };
     cx.statuses
-        .strategy(status)
+        .strategy(&status)
         .is_ok_and(|strategy| COMPILED.contains(&strategy))
 }

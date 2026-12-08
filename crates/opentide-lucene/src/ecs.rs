@@ -8,24 +8,408 @@
 use crate::check::Cx;
 use crate::syntax::SyntaxKind as K;
 use crate::tree::{Node, Tree, walk_with_ancestors};
+use opentide_core::escape::Escapes;
+#[cfg(verus_keep_ghost)]
+use opentide_core::escape::{code_of, named_by, no_bare, read, well_formed};
+use opentide_core::std_specs::string_with_capacity;
 use opentide_core::{Diagnostic, LineIndex};
 use opentide_ecs::ValueType;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
-/// A term with Lucene's backslash escapes removed.
-fn unescape(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            if let Some(next) = chars.next() {
-                out.push(next);
+verus! {
+
+/// The characters Lucene's query parser escapes with a backslash
+/// (`QueryParserBase.escape`): `\ + - ! ( ) : ^ [ ] " { } ~ * ? | & /`.
+pub(crate) open spec fn lucene_specials() -> Seq<char> {
+    seq![
+        '\\', '+', '-', '!', '(', ')', ':', '^', '[', ']', '"', '{', '}', '~', '*', '?', '|',
+        '&', '/',
+    ]
+}
+
+/// Lucene's named escapes: each special is its own code (`\*` is `*`).
+pub(crate) open spec fn lucene_named() -> Seq<(char, char)> {
+    lucene_specials().map_values(|c: char| (c, c))
+}
+
+/// The entries of [`lucene_escapes`].
+const LUCENE_NAMED: [(char, char); 19] = [
+    ('\\', '\\'),
+    ('+', '+'),
+    ('-', '-'),
+    ('!', '!'),
+    ('(', '('),
+    (')', ')'),
+    (':', ':'),
+    ('^', '^'),
+    ('[', '['),
+    (']', ']'),
+    ('"', '"'),
+    ('{', '{'),
+    ('}', '}'),
+    ('~', '~'),
+    ('*', '*'),
+    ('?', '?'),
+    ('|', '|'),
+    ('&', '&'),
+    ('/', '/'),
+];
+
+/// Lucene's escape table (`opentide_core::escape`): a backslash, then the
+/// special it escapes.
+///
+/// Proved: the table is `lucene_named` after `\`, and well formed. No
+/// writer uses it yet; `lemma_lucene_value_agrees` holds `unescape` to it,
+/// and a test writes with it and reads back.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the table unescape is proved against (#2927); no Lucene writer yet")
+)]
+pub(crate) fn lucene_escapes() -> (t: Escapes)
+    ensures
+        t.escape == '\\',
+        t.named@ == lucene_named(),
+        well_formed(t),
+{
+    let t = Escapes { escape: '\\', named: &LUCENE_NAMED };
+    proof {
+        assert(t.named@ =~= lucene_named());
+        reveal_with_fuel(code_of, 2);
+    }
+    t
+}
+
+/// The UTF-8 bytes of a term's text `t` read from byte `i` as Lucene reads
+/// its escapes: a backslash and the byte after it are that byte, a
+/// backslash at the end is nothing, and any other byte is itself. A
+/// backslash before a character of several bytes keeps the character: its
+/// lead byte is itself, and its other bytes are no backslash.
+pub(crate) open spec fn lucene_value_from(t: Seq<u8>, i: int) -> Seq<u8>
+    decreases t.len() - i,
+{
+    if i < 0 || i >= t.len() {
+        Seq::empty()
+    } else if t[i] == 92u8 {
+        if i + 1 < t.len() {
+            seq![t[i + 1]] + lucene_value_from(t, i + 2)
+        } else {
+            Seq::empty()
+        }
+    } else {
+        seq![t[i]] + lucene_value_from(t, i + 1)
+    }
+}
+
+/// `raw`'s bytes (`bytes`) from `from` to `to`, for a `from` on a char
+/// boundary and a `to` that is the end or an ASCII byte: `str::split_at`, at
+/// char boundaries.
+fn plain_run<'a>(raw: &'a str, bytes: &[u8], from: usize, to: usize) -> (r: &'a str)
+    requires
+        bytes@ == raw.spec_bytes(),
+        from <= to <= raw.spec_bytes().len(),
+        vstd::utf8::is_char_boundary(raw.spec_bytes(), from as int),
+        to < raw.spec_bytes().len() ==> raw.spec_bytes()[to as int] < 0x80u8,
+    ensures
+        r.spec_bytes() == raw.spec_bytes().subrange(from as int, to as int),
+{
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(raw@);
+        vstd::utf8::valid_utf8_split(raw.spec_bytes(), from as int);
+    }
+    let tail = raw.split_at(from).1;
+    if to == bytes.len() {
+        proof {
+            assert(tail.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
+        }
+        return tail;
+    }
+    proof {
+        let ghost b = raw.spec_bytes();
+        assert(tail.spec_bytes()[(to - from) as int] == b[to as int]);
+        vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(
+            tail.spec_bytes(),
+            (to - from) as int,
+        );
+    }
+    let r = tail.split_at(to - from).0;
+    proof {
+        assert(r.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
+    }
+    r
+}
+
+/// A term with Lucene's backslash escapes removed: a backslash before any
+/// character is that character, and a backslash at the end is dropped.
+///
+/// Proved (#2927): no panic, and the value's bytes are `lucene_value_from`
+/// of the text's; on text with nothing bare under Lucene's table it is the
+/// table's own reading (`lemma_lucene_value_agrees`). Text between escapes
+/// is copied as the term's own bytes, one `push_str` per run.
+fn unescape(raw: &str) -> (r: String)
+    ensures
+        vstd::utf8::encode_utf8(r@) == lucene_value_from(raw.spec_bytes(), 0),
+{
+    let t = raw.as_bytes();
+    let len = t.len();
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(raw@);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
+        assert(vstd::utf8::is_char_boundary(t@, 0));
+    }
+    let mut out = string_with_capacity(len);
+    let mut i: usize = 0;
+    let mut run: usize = 0;
+    while i < len
+        invariant
+            t@ == raw.spec_bytes(),
+            len == t@.len(),
+            vstd::utf8::valid_utf8(t@),
+            run <= i <= len,
+            vstd::utf8::is_char_boundary(t@, run as int),
+            lucene_value_from(t@, 0) == vstd::utf8::encode_utf8(out@) + t@.subrange(
+                run as int,
+                i as int,
+            ) + lucene_value_from(t@, i as int),
+        decreases len - i,
+    {
+        if t[i] == b'\\' {
+            let ghost before = out@;
+            let plain = plain_run(raw, t, run, i);
+            out.push_str(plain);
+            proof {
+                vstd::utf8::encode_utf8_concat(before, plain@);
+                assert(out@ == before + plain@);
+                assert(plain.spec_bytes() == t@.subrange(run as int, i as int));
+                opentide_spec::lemma_ascii_char(t@, i as int);
+            }
+            // The byte after the backslash is itself: it starts the next
+            // run, and the scan goes on after it.
+            run = i + 1;
+            if i + 1 < len {
+                proof {
+                    assert(t@.subrange(i + 1, i + 2) =~= seq![t@[i + 1]]);
+                    assert(lucene_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@)
+                        + t@.subrange(i + 1, i + 2) + lucene_value_from(t@, i + 2));
+                }
+                i += 2;
+            } else {
+                proof {
+                    assert(t@.subrange(i + 1, i + 1) =~= Seq::<u8>::empty());
+                    assert(lucene_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@)
+                        + t@.subrange(i + 1, i + 1) + lucene_value_from(t@, i + 1));
+                }
+                i += 1;
             }
         } else {
-            out.push(c);
+            proof {
+                assert(vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i + 1)
+                    =~= vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int)
+                    + seq![t@[i as int]]);
+                assert(lucene_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
+                    run as int,
+                    i + 1,
+                ) + lucene_value_from(t@, i + 1));
+            }
+            i += 1;
         }
+    }
+    let ghost before = out@;
+    let plain = plain_run(raw, t, run, len);
+    out.push_str(plain);
+    proof {
+        vstd::utf8::encode_utf8_concat(before, plain@);
+        assert(out@ == before + plain@);
+        assert(plain.spec_bytes() == t@.subrange(run as int, len as int));
+        assert(lucene_value_from(t@, len as int) =~= Seq::<u8>::empty());
+        assert(vstd::utf8::encode_utf8(out@) =~= vstd::utf8::encode_utf8(before) + t@.subrange(
+            run as int,
+            len as int,
+        ) + Seq::<u8>::empty());
     }
     out
 }
+
+/// Bytes from `a` to `b` with no backslash among them are themselves in the
+/// value.
+proof fn lemma_lucene_value_plain(t: Seq<u8>, a: int, b: int)
+    requires
+        0 <= a <= b <= t.len(),
+        forall|k: int| a <= k < b ==> t[k] != 92u8,
+    ensures
+        lucene_value_from(t, a) == t.subrange(a, b) + lucene_value_from(t, b),
+    decreases b - a,
+{
+    if a == b {
+        assert(t.subrange(a, b) =~= Seq::<u8>::empty());
+        assert(Seq::<u8>::empty() + lucene_value_from(t, b) =~= lucene_value_from(t, b));
+    } else {
+        lemma_lucene_value_plain(t, a + 1, b);
+        assert(seq![t[a]] + (t.subrange(a + 1, b) + lucene_value_from(t, b)) =~= t.subrange(a, b)
+            + lucene_value_from(t, b));
+    }
+}
+
+/// The UTF-8 bytes of a character that is no backslash hold no backslash.
+proof fn lemma_no_backslash_byte(c: char)
+    requires
+        c != '\\',
+    ensures
+        forall|k: int|
+            0 <= k < vstd::utf8::encode_scalar(c as u32).len() ==> #[trigger] vstd::utf8::encode_scalar(
+                c as u32,
+            )[k] != 92u8,
+{
+    opentide_spec::lemma_encode_scalar(c);
+    let e = vstd::utf8::encode_scalar(c as u32);
+    assert forall|k: int| 0 <= k < e.len() implies #[trigger] e[k] != 92u8 by {
+        if k >= 1 {
+            assert(vstd::utf8::is_continuation_byte(e[k]));
+        } else if (c as u32) >= 0x80 {
+            assert(e[0] >= 0x80u8);
+        }
+    }
+}
+
+/// The code `k` names in Lucene's table is the character it names, and
+/// ASCII.
+proof fn lemma_lucene_named_by(k: char)
+    ensures
+        named_by(lucene_named(), k) matches Some(c) ==> c == k && (k as u32) < 0x80,
+{
+    let n = lucene_named();
+    opentide_core::escape::lemma_named_by_index_of(n, k);
+    if named_by(n, k) is Some {
+        let i = choose|i: int|
+            0 <= i < n.len() && (#[trigger] n[i]).1 == k && n[i].0 == named_by(n, k)->Some_0;
+        assert(n[i] == (lucene_specials()[i], lucene_specials()[i]));
+        let s = lucene_specials();
+        assert(forall|j: int| 0 <= j < s.len() ==> (#[trigger] s[j] as u32) < 0x80) by {
+            assert forall|j: int| 0 <= j < s.len() implies (#[trigger] s[j] as u32) < 0x80 by {
+                assert(s[j] == '\\' || s[j] == '+' || s[j] == '-' || s[j] == '!' || s[j] == '('
+                    || s[j] == ')' || s[j] == ':' || s[j] == '^' || s[j] == '[' || s[j] == ']'
+                    || s[j] == '"' || s[j] == '{' || s[j] == '}' || s[j] == '~' || s[j] == '*'
+                    || s[j] == '?' || s[j] == '|' || s[j] == '&' || s[j] == '/');
+            }
+        }
+    }
+}
+
+/// Lucene's reading agrees with the table's canonical decoder
+/// (`escape::read`): a text `b` with nothing bare under Lucene's table,
+/// read by `escape::read` as `v`, is `v`'s bytes in the value of any text
+/// that holds `b`'s bytes from byte `i`, whatever follows. The agreement a
+/// language proves for its table (`opentide_core::escape`, as KQL's
+/// `lemma_kql_read_agrees`).
+pub(crate) proof fn lemma_lucene_value_agrees(
+    t: Escapes,
+    b: Seq<char>,
+    v: Seq<char>,
+    text: Seq<u8>,
+    i: int,
+)
+    requires
+        t.escape == '\\',
+        t.named@ == lucene_named(),
+        no_bare(t, b),
+        read(t, b) == Some(v),
+        0 <= i,
+        i + vstd::utf8::encode_utf8(b).len() <= text.len(),
+        text.subrange(i, i + vstd::utf8::encode_utf8(b).len()) == vstd::utf8::encode_utf8(b),
+    ensures
+        lucene_value_from(text, i) == vstd::utf8::encode_utf8(v) + lucene_value_from(
+            text,
+            i + vstd::utf8::encode_utf8(b).len(),
+        ),
+    decreases b.len(),
+{
+    let e = vstd::utf8::encode_utf8(b);
+    if b.len() == 0 {
+        assert(v =~= Seq::<char>::empty());
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        assert(Seq::<u8>::empty() + lucene_value_from(text, i) =~= lucene_value_from(text, i));
+    } else if b[0] == '\\' {
+        let k = b[1];
+        let c = named_by(t.named@, k)->Some_0;
+        let rest = b.skip(2);
+        let w = read(t, rest)->Some_0;
+        lemma_lucene_named_by(k);
+        opentide_spec::lemma_encode_scalar('\\');
+        opentide_spec::lemma_encode_scalar(k);
+        assert(b =~= seq!['\\', k] + rest);
+        vstd::utf8::encode_utf8_concat(seq!['\\', k], rest);
+        assert(seq!['\\', k] =~= seq!['\\'].push(k));
+        vstd::utf8::encode_utf8_push(seq!['\\'], k);
+        assert(seq!['\\'] =~= Seq::<char>::empty().push('\\'));
+        vstd::utf8::encode_utf8_push(Seq::<char>::empty(), '\\');
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        let er = vstd::utf8::encode_utf8(rest);
+        assert(e =~= seq![92u8, (k as u32) as u8] + er);
+        assert(text[i] == e[0]);
+        assert(text[i + 1] == e[1]);
+        assert(text.subrange(i + 2, i + 2 + er.len()) =~= er) by {
+            assert forall|m: int| 0 <= m < er.len() implies text.subrange(
+                i + 2,
+                i + 2 + er.len(),
+            )[m] == er[m] by {
+                assert(text[i + 2 + m] == text.subrange(i, i + e.len())[2 + m]);
+            }
+        }
+        lemma_lucene_value_agrees(t, rest, w, text, i + 2);
+        assert(v =~= seq![c] + w);
+        vstd::utf8::encode_utf8_concat(seq![c], w);
+        assert(seq![c] =~= Seq::<char>::empty().push(c));
+        vstd::utf8::encode_utf8_push(Seq::<char>::empty(), c);
+        assert(vstd::utf8::encode_scalar(c as u32) =~= seq![(c as u32) as u8]);
+        assert(lucene_value_from(text, i) =~= vstd::utf8::encode_utf8(v) + lucene_value_from(
+            text,
+            i + e.len(),
+        ));
+    } else {
+        let c = b[0];
+        let rest = b.skip(1);
+        let w = read(t, rest)->Some_0;
+        let ec = vstd::utf8::encode_scalar(c as u32);
+        let er = vstd::utf8::encode_utf8(rest);
+        assert(b =~= seq![c] + rest);
+        vstd::utf8::encode_utf8_concat(seq![c], rest);
+        assert(seq![c] =~= Seq::<char>::empty().push(c));
+        vstd::utf8::encode_utf8_push(Seq::<char>::empty(), c);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        assert(e =~= ec + er);
+        lemma_no_backslash_byte(c);
+        assert forall|m: int| i <= m < i + ec.len() implies text[m] != 92u8 by {
+            assert(text[m] == text.subrange(i, i + e.len())[m - i]);
+            assert(e[m - i] == ec[m - i]);
+        }
+        lemma_lucene_value_plain(text, i, i + ec.len());
+        assert(text.subrange(i, i + ec.len()) =~= ec) by {
+            assert forall|m: int| 0 <= m < ec.len() implies text.subrange(i, i + ec.len())[m]
+                == ec[m] by {
+                assert(text[i + m] == text.subrange(i, i + e.len())[m]);
+            }
+        }
+        assert(text.subrange(i + ec.len(), i + ec.len() + er.len()) =~= er) by {
+            assert forall|m: int| 0 <= m < er.len() implies text.subrange(
+                i + ec.len(),
+                i + ec.len() + er.len(),
+            )[m] == er[m] by {
+                assert(text[i + ec.len() + m] == text.subrange(i, i + e.len())[ec.len() + m]);
+            }
+        }
+        lemma_lucene_value_agrees(t, rest, w, text, i + ec.len());
+        assert(v =~= seq![c] + w);
+        vstd::utf8::encode_utf8_concat(seq![c], w);
+        assert(lucene_value_from(text, i) =~= vstd::utf8::encode_utf8(v) + lucene_value_from(
+            text,
+            i + e.len(),
+        ));
+    }
+}
+
+} // verus!
 
 fn phrase_text(node: &Node, source: &str) -> String {
     let raw = node.text(source);
@@ -156,6 +540,65 @@ fn check_field_query(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
 mod tests {
     use super::*;
     use opentide_core::{Severity, codes};
+
+    /// The character decoder `unescape` replaced (#2927).
+    fn old_unescape(raw: &str) -> String {
+        let mut out = String::with_capacity(raw.len());
+        let mut chars = raw.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// Every text of up to five characters from an alphabet of backslashes,
+    /// specials, a plain letter and characters of two and four bytes (a
+    /// backslash before one keeps it) reads as it did.
+    #[test]
+    fn the_proved_unescape_reads_every_text_as_the_old_one() {
+        let alphabet = ['\\', '*', '"', ':', 'a', ' ', 'é', '😀'];
+        let mut texts = vec![String::new()];
+        let mut level = texts.clone();
+        for _ in 0..5 {
+            level = level
+                .iter()
+                .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+            texts.extend(level.iter().cloned());
+        }
+        assert_eq!(texts.len(), (0..=5).map(|n| 8_usize.pow(n)).sum::<usize>());
+        for text in &texts {
+            assert_eq!(unescape(text), old_unescape(text), "{text:?}");
+        }
+    }
+
+    /// What Lucene's table writes reads back through `unescape`: every
+    /// special escaped, every other character as it is
+    /// (`lemma_lucene_value_agrees` with the kernel's round trip).
+    #[test]
+    fn a_text_written_with_the_table_reads_back() {
+        let table = lucene_escapes();
+        for text in [
+            "",
+            "C:\\Windows\\*",
+            "a+b-c!(d):e^[f]\"g\"{h}~i*j?k|l&m/n",
+            "é😀 \\",
+        ] {
+            let written = opentide_core::escape::write(&table, text);
+            assert_eq!(unescape(&written), text, "{written:?}");
+        }
+        assert_eq!(
+            opentide_core::escape::write(&table, "a*b"),
+            "a\\*b",
+            "a special is escaped"
+        );
+    }
 
     fn mismatch(query: &str) -> bool {
         ecs_diagnostics(query)

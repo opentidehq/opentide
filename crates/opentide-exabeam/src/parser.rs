@@ -33,11 +33,10 @@ use crate::lexer::{
     trailing_limit,
 };
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
+use crate::tiling::{Recorded, Tiling};
 use opentide_parse::{
-    ErrorKind, Event, Grammar, Input, LastParse, Lexeme, Parse, TokenSet, build, debug_errors,
-    debug_tree,
+    ErrorKind, Event, Grammar, LastParse, Parse, TokenSet, build, debug_errors, debug_tree,
 };
-use rowan::{TextRange, TextSize};
 use std::rc::Rc;
 
 /// Groups, `NOT`s and `FOREACH`s nested deeper than this are a parse error,
@@ -137,7 +136,7 @@ pub(crate) fn parse(source: &str) -> Parsed {
             None => r.abandon(),
         }
     }
-    let input = Input::new(source, r.lexemes, GRAMMAR);
+    let input = crate::tiling::input(r.tiles, GRAMMAR);
     let parse = build(&input, r.events);
     Parsed {
         root: SyntaxNode::new_root(parse.green.clone()),
@@ -167,11 +166,6 @@ pub fn debug_parse(source: &str) -> String {
 #[must_use]
 pub fn tree_has_error(source: &str) -> bool {
     !parse_memo(source).parse.errors.is_empty()
-}
-
-fn range(start: usize, end: usize) -> TextRange {
-    let size = |n: usize| TextSize::from(u32::try_from(n).unwrap_or(u32::MAX));
-    TextRange::new(size(start), size(end))
 }
 
 /// The kind of a punctuation character's token.
@@ -214,9 +208,9 @@ struct Reader<'a> {
     pos: usize,
     depth: usize,
     events: Vec<Event>,
-    lexemes: Vec<Lexeme>,
-    /// The end of the last lexeme recorded.
-    covered: usize,
+    /// The lexemes recorded, and how far they cover the text: a tiling
+    /// (`crate::tiling`, proved).
+    tiles: Tiling<'a>,
     /// Each open node's start event, and its kind; `None` for a node that
     /// is one only if it gets a second operand (an `OR` or `AND` chain).
     open: Vec<(usize, Option<K>)>,
@@ -229,8 +223,7 @@ impl<'a> Reader<'a> {
             pos: 0,
             depth: 0,
             events: Vec::new(),
-            lexemes: Vec::new(),
-            covered: 0,
+            tiles: Tiling::new(text, K::Whitespace.raw(), K::Error.raw()),
             open: Vec::new(),
         }
     }
@@ -274,38 +267,50 @@ impl<'a> Reader<'a> {
 
     /// The blanks up to `to` as trivia.
     fn gap(&mut self, to: usize) {
-        if to > self.covered {
+        self.only_blanks_before(to);
+        self.tiles.gap(to);
+    }
+
+    /// Only blanks lie between the covered end and `to` (debug builds).
+    fn only_blanks_before(&self, to: usize) {
+        let covered = self.tiles.covered();
+        if to > covered {
             debug_assert!(
-                span(self.text, self.covered, to)
+                span(self.text, covered, to)
                     .chars()
                     .all(char::is_whitespace),
                 "only blanks between tokens: {:?}",
-                span(self.text, self.covered, to)
+                span(self.text, covered, to)
             );
-            self.lexemes.push(Lexeme {
-                kind: K::Whitespace.raw(),
-                range: range(self.covered, to),
-            });
-            self.covered = to;
         }
     }
 
-    /// A token of `kind` over `start..end`.
+    /// A token of `kind` over `start..end`, after the blanks before it. One
+    /// that starts before the end of the last is an error token from there,
+    /// and one inside what is already read is none (`Tiling::token`): the
+    /// lexemes never overlap. `Tiling::token` records the blanks itself
+    /// unless it records nothing, so they are recorded here only then: one
+    /// call per token on the common path (#3225's throughput).
     fn token(&mut self, kind: K, start: usize, end: usize) {
-        self.gap(start);
-        self.lexemes.push(Lexeme {
-            kind: kind.raw(),
-            range: range(start, end),
+        self.only_blanks_before(start);
+        let recorded = match self.tiles.token(kind.raw(), start, end) {
+            Recorded::Token => kind,
+            Recorded::Error => K::Error,
+            Recorded::Nothing => {
+                self.tiles.gap(start);
+                return;
+            }
+        };
+        self.events.push(Event::Token {
+            kind: recorded.raw(),
         });
-        self.events.push(Event::Token { kind: kind.raw() });
-        self.covered = end;
     }
 
     /// The text from the last token on, in an error node, cut into the
     /// context-free lexer's pieces.
     fn unread(&mut self) {
         self.start(Some(K::Error));
-        let from = self.covered;
+        let from = self.tiles.covered();
         for piece in lex(tail(self.text, from)) {
             let kind = K::from_raw(piece.kind);
             let (start, end) = (
@@ -314,11 +319,7 @@ impl<'a> Reader<'a> {
             );
             if kind == K::Whitespace {
                 // The lexer's blanks, a byte-order mark first among them.
-                self.lexemes.push(Lexeme {
-                    kind: K::Whitespace.raw(),
-                    range: range(start, end),
-                });
-                self.covered = end;
+                self.tiles.gap(end);
             } else {
                 self.token(kind, start, end);
             }

@@ -149,14 +149,18 @@ fn values_at<'a>(tokens: &[Tok<'a>], at: usize) -> Vec<&'a str> {
         return one(at).into_iter().collect();
     }
     let mut out = Vec::new();
+    // How deep in nested parentheses the walk is: a nested group's values are the key's too, as
+    // `in_source_value` reads them, and only the group's own `)` ends it.
+    let mut depth = 0usize;
     for k in at + 1..tokens.len() {
-        // A group's walk stops before the next key, so the walks of all the keys read each token
-        // at most twice.
-        if ends_group(tokens, k) {
-            break;
-        }
-        if !matches!(tokens[k], (K::WORD, "OR" | "AND", _)) {
-            out.extend(one(k));
+        match tokens[k] {
+            (K::L_PAREN, _, _) => depth += 1,
+            (K::R_PAREN, _, _) if depth > 0 => depth -= 1,
+            // A group's walk stops before the next key, so the walks of all the keys read each
+            // token at most twice.
+            _ if ends_group(tokens, k) => break,
+            (K::WORD, "OR" | "AND", _) => {}
+            _ => out.extend(one(k)),
         }
     }
     out
@@ -181,9 +185,9 @@ fn named_sources(text: &str) -> Vec<&'static Source> {
 
 /// Whether the word that starts at the end of `head` is a `source:` value, read from the lexer's
 /// tokens of `head` (#3198): right after the key (`source:`, or `source:"`, a phrase opened at the
-/// cursor), or in the key's group that its walk has not ended, right after its `(` or after an
-/// `OR`/`AND` and white space (`source:(nginx OR `). A `source:` inside a phrase is text, and a
-/// `)` inside a phrase does not end a group (#3152).
+/// cursor), or in the key's group that its walk has not ended, right after its `(` (or a nested
+/// one) or after an `OR`/`AND` and white space (`source:(nginx OR `). A `source:` inside a phrase
+/// is text, and a `)` inside a phrase does not end a group (#3152).
 fn in_source_value(head: &str) -> bool {
     if !head.contains("source:") {
         return false;
@@ -198,27 +202,31 @@ fn in_source_value(head: &str) -> bool {
         (K::UNCLOSED_PHRASE, "\"", _) if last >= 1 && keyed(last - 1) => return true,
         _ => {}
     }
-    // The group a key opened that no token after it ends, and its `(`.
-    let mut group = None;
+    // How deep the walk is in the group a key opened that no token after it ends: a nested `(`
+    // is the group's too, as `values_at` reads it, and only the group's own `)` ends it.
+    let mut group: Option<usize> = None;
     for k in 0..tokens.len() {
-        if ends_group(&tokens, k) {
-            group = None;
-        }
-        if matches!(tokens[k], (K::L_PAREN, _, _)) {
-            // A `(` inside the group is not its own: no value is offered there, as before.
-            group = (k >= 2 && keyed(k - 1)).then_some(k);
-        }
+        group = match (tokens[k], group) {
+            ((K::L_PAREN, _, _), Some(depth)) => Some(depth + 1),
+            ((K::L_PAREN, _, _), None) => (k >= 2 && keyed(k - 1)).then_some(0),
+            ((K::R_PAREN, _, _), Some(depth)) if depth > 0 => Some(depth - 1),
+            _ if ends_group(&tokens, k) => None,
+            _ => group,
+        };
     }
-    let Some(open) = group else {
+    if group.is_none() {
         return false;
-    };
+    }
     let Some(word) = (0..=last)
         .rev()
         .find(|&k| !matches!(tokens[k], (K::WHITESPACE, _, _)))
     else {
         return false;
     };
-    word == open || (word < last && matches!(tokens[word], (K::WORD, "OR" | "AND", _)))
+    // Right after a `(` of the open group (its own or a nested one), or after an operator and
+    // white space.
+    matches!(tokens[word], (K::L_PAREN, _, _))
+        || (word < last && matches!(tokens[word], (K::WORD, "OR" | "AND", _)))
 }
 
 /// The completions at byte `offset` of `source`: after `@`, the standard attributes and those
@@ -446,9 +454,82 @@ mod tests {
         assert!(!names("@source:"));
         assert!(!names("source:(a b:"), "the group stops at the next key");
         assert!(
-            !names("source:(a (b OR "),
-            "a nested parenthesis is not the group's"
+            !names("source:(nginx OR x:y OR "),
+            "a key inside the group ends it"
+        );
+        // A nested group is the key's too, for completion and for the named sources alike
+        // (review of #3182).
+        assert!(names("source:(a (b OR "));
+        assert!(names("source:(a ("));
+        assert!(names("source:(a (b) OR "));
+        assert!(!names("source:(a (b)) OR "), "the group is closed");
+        let integrations = |q: &str| -> Vec<&str> {
+            named_sources(q)
+                .iter()
+                .map(|s| s.integration.as_str())
+                .collect()
+        };
+        let nested = integrations("source:(nginx (apache OR datadog-agent)) @");
+        assert_eq!(nested.len(), 3, "{nested:?}");
+        let nested = integrations("source:(nginx (apache) OR datadog-agent) @");
+        assert_eq!(
+            nested.len(),
+            3,
+            "the inner `)` does not end the group: {nested:?}"
+        );
+        assert_eq!(
+            integrations("source:(nginx (apache OR x:y) OR datadog-agent) @").len(),
+            2,
+            "the walk stops at the key `x:`"
         );
         assert!(!names("source:(\"a b "), "inside a phrase of the group");
+    }
+
+    /// A name that ends in a wildcard is a pattern, not a source: it is left out of a
+    /// single value and of a group, whatever stands before it.
+    #[test]
+    fn a_source_name_followed_by_a_wildcard_is_left_out() {
+        assert_eq!(source_values("ngi*"), Vec::<&str>::new());
+        assert_eq!(source_values("ngi?"), Vec::<&str>::new());
+        assert_eq!(source_values("nginx"), vec!["nginx"]);
+        assert_eq!(source_values("(ngi* OR nginx)"), vec!["nginx"]);
+        assert_eq!(source_values("(nginx OR ngi?)"), vec!["nginx"]);
+        // A wildcard before the name does not take the name with it.
+        assert_eq!(source_values("(?nginx)"), vec!["nginx"]);
+        assert_eq!(source_values("(*nginx)"), vec!["nginx"]);
+    }
+
+    /// A group's walk ends at its `)`, at a lone `:` and before the next term's key.
+    #[test]
+    fn a_source_group_ends_at_its_paren_a_colon_or_the_next_key() {
+        assert_eq!(source_values("(a) b"), vec!["a"]);
+        assert_eq!(source_values("(a OR b) c"), vec!["a", "b"]);
+        assert_eq!(source_values("(a : b)"), vec!["a"]);
+        assert_eq!(source_values("(a b:c)"), vec!["a"]);
+        assert_eq!(source_values("(a b OR c:d)"), vec!["a", "b"]);
+        // A word that no colon follows is a value of the group.
+        assert_eq!(source_values("(a b c)"), vec!["a", "b", "c"]);
+    }
+
+    /// A `"` that the lexer leaves open is a source value only right after the key.
+    #[test]
+    fn an_open_quote_is_a_source_value_only_right_after_the_key() {
+        assert!(in_source_value("source:\""));
+        assert!(in_source_value("a source:\""));
+        assert!(!in_source_value("source:nginx \""));
+        assert!(!in_source_value("source:nginx @msg:\""));
+        assert!(!in_source_value("source:(a) \""));
+        assert!(in_source_value("source:"));
+        assert!(!in_source_value("source:nginx "));
+    }
+
+    /// After an `OR`/`AND` a value is offered once white space follows it, not right on it.
+    #[test]
+    fn a_source_group_offers_a_value_after_an_operator_and_white_space_only() {
+        assert!(in_source_value("source:(a OR "));
+        assert!(in_source_value("source:(a AND "));
+        assert!(!in_source_value("source:(a OR"));
+        assert!(!in_source_value("source:(a AND"));
+        assert!(in_source_value("source:("));
     }
 }

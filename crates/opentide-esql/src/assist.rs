@@ -521,12 +521,38 @@ mod tests {
     fn an_unclosed_backtick_name_holds_the_cursor() {
         assert_eq!(last_pipe("FROM a | EVAL `x | "), Some(7));
         assert_eq!(last_pipe("FROM a | EVAL `x\n| "), Some(7));
-        // `` `x` `` closes, and the backtick after it opens a name that does not.
+        // A doubled backtick inside a name is an escaped backtick, so `` `x`` | `` is one
+        // name that does not close.
         assert_eq!(last_pipe("FROM a | EVAL `x`` | "), Some(7));
         let src = "FROM a | EVAL `x` | ";
         assert_eq!(last_pipe(src), src.rfind('|'));
         let f = |n: u32| Some(("STARTS_WITH".to_owned(), n));
         assert_eq!(innermost_call("ROW x = STARTS_WITH(a, `b, c"), f(1));
         assert_eq!(innermost_call("ROW x = STARTS_WITH(a, `b`, c"), f(2));
+    }
+
+    /// A `)` closes the call it ends: the commas after it belong to the call around it, and
+    /// none is left open when it was the only one.
+    #[test]
+    fn a_closed_call_does_not_hold_the_commas_after_it() {
+        let f = |n: u32| Some(("STARTS_WITH".to_owned(), n));
+        assert_eq!(innermost_call("ROW x = STARTS_WITH(ABS(a), "), f(1));
+        assert_eq!(innermost_call("ROW x = STARTS_WITH(ABS(a), b, "), f(2));
+        assert_eq!(innermost_call("ROW x = ABS(a) "), None);
+        assert_eq!(innermost_call("ROW x = ABS(a), "), None);
+    }
+
+    /// A `"` the lexer leaves unclosed ends at its line break: a quote right before the break
+    /// does not hold the cursor on the next line, whose pipe is the last one.
+    #[test]
+    fn a_quote_just_before_a_line_break_does_not_hold_the_next_line() {
+        let src = "FROM a | WHERE x == \"\n| ";
+        assert_eq!(last_pipe(src), src.rfind('|'));
+        let src = "FROM a | WHERE x == \"\r| ";
+        assert_eq!(last_pipe(src), src.rfind('|'));
+        let src = "FROM a | WHERE x == \"\r\n| ";
+        assert_eq!(last_pipe(src), src.rfind('|'));
+        // On the cursor's own line it still holds the cursor.
+        assert_eq!(last_pipe("FROM a | WHERE x == \"| "), Some(7));
     }
 }

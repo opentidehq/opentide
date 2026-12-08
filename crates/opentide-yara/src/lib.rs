@@ -668,8 +668,12 @@ rule Loader_Stage1 : loader {
             "rule broken { condition: ( }",
             "",
         ] {
+            // The count is debug-only (`ASTS`), so a release test run checks the answers alone
+            // (#3227).
+            #[cfg(debug_assertions)]
             let before = ASTS.get();
             let (result, symbols) = analyze_document(source);
+            #[cfg(debug_assertions)]
             assert_eq!(ASTS.get() - before, 1, "{source}");
             assert_eq!(result.diagnostics, analyze(source).diagnostics);
             assert_eq!(result.tokens, analyze(source).tokens);

@@ -388,8 +388,9 @@ pub struct QueryRequest {
     /// profile: the position does ([`analyze_query_at`]).
     pub platform: Option<String>,
     /// Elastic stack the query must run on (`"9.5"`, `"serverless"`), for
-    /// ES|QL. `None`, or a value that does not parse, checks every supported
-    /// stack.
+    /// ES|QL and Kibana KQL. `None`, or a value that does not parse, checks
+    /// ES|QL against every supported stack and Kibana KQL against the oldest
+    /// tracked Kibana (#3124).
     pub stack: Option<String>,
     pub text: String,
 }
@@ -413,7 +414,7 @@ impl QueryRequest {
         self
     }
 
-    /// The request for an Elastic `stack` (ES|QL), or for every one.
+    /// The request for an Elastic `stack` (ES|QL, Kibana KQL), or for every one.
     #[must_use]
     pub fn with_stack(mut self, stack: Option<&str>) -> Self {
         self.stack = stack.map(str::to_owned);

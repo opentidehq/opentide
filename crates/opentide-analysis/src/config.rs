@@ -13,7 +13,7 @@
 use opentide_core::{ByteSpan, CompletionItem, Diagnostic, Range, Severity, span_to_range};
 use serde_json::Value;
 use std::collections::HashMap;
-use toml_edit::{ImDocument, Item, Table};
+use toml_edit::{Document, Item, Table};
 
 /// The directory configuration files live in, relative to the workspace.
 pub const CONFIGURATIONS_DIRECTORY: &str = ".opentide/configurations/";
@@ -54,7 +54,7 @@ pub fn place_configuration_issues(text: &str, issues: Vec<ConfigIssue>) -> Vec<D
 }
 
 fn place_all(text: &str, issues: Vec<ConfigIssue>) -> Vec<Diagnostic> {
-    let parsed = ImDocument::parse(text);
+    let parsed = Document::parse(text);
     issues
         .into_iter()
         .map(|issue| place(text, parsed.as_ref(), issue))
@@ -63,7 +63,7 @@ fn place_all(text: &str, issues: Vec<ConfigIssue>) -> Vec<Diagnostic> {
 
 fn place(
     text: &str,
-    parsed: Result<&ImDocument<&str>, &toml_edit::TomlError>,
+    parsed: Result<&Document<&str>, &toml_edit::TomlError>,
     issue: ConfigIssue,
 ) -> Diagnostic {
     let (span, resolved) = match parsed {
@@ -1122,7 +1122,7 @@ mod tests {
     #[test]
     fn locate_finds_keys_headers_and_prefixes() {
         let text = "[promotion]\nenabeld = true\n\n[[misp]]\nname = \"a\"\n\n[[misp]]\nname = \"b\"\nmax_tlp = \"white\"\ninline = { x = 1 }\nlist = [1, 2]\n";
-        let document = ImDocument::parse(text).unwrap();
+        let document = Document::parse(text).unwrap();
         let span = |path: &[&str]| {
             let path: Vec<String> = path.iter().map(|s| s.to_string()).collect();
             let (span, resolved) = locate(document.as_table(), &path);

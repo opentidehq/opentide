@@ -328,6 +328,41 @@ mod catalogue {
         assert_eq!(object(&catalogue, "r-1").tactics, ["credential-access"]);
     }
 
+    /// #3149: a block's status is read as the routing reads it, so the editor
+    /// is not told a rule is on a strategy the deploy refuses. A number is
+    /// its text; `true` and an empty list name no status (the deploy says the
+    /// status is required), even where `deployment.toml` has a status of
+    /// that text.
+    #[test]
+    fn a_block_status_is_read_as_the_routing_reads_it() {
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        fs.write(
+            "/ws/.opentide/configurations/deployment.toml",
+            "[[statuses]]\nname = \"1\"\nstrategy = \"release\"\n\n[[statuses]]\nname = \"true\"\nstrategy = \"release\"\n\n[[statuses]]\nname = \"[]\"\nstrategy = \"release\"\n",
+        );
+        fs.write(
+            "/ws/objects/rules/r.yaml",
+            "metadata:\n  uuid: r-1\nname: Rule\nconfigurations:\n  sentinel: {status: 1}\n  splunk: {status: true}\n  elastic: {status: []}\n  crowdstrike: {status: '1'}\n",
+        );
+        let workspace = Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, options()).unwrap();
+        let catalogue = build(&workspace);
+        let blocks: Vec<_> = object(&catalogue, "r-1")
+            .platforms
+            .iter()
+            .map(|b| (b.id.as_str(), b.status.as_deref(), b.strategy.as_deref()))
+            .collect();
+        assert_eq!(
+            blocks,
+            [
+                ("sentinel", Some("1"), Some("RELEASE")),
+                ("splunk", None, None),
+                ("elastic", None, None),
+                ("crowdstrike", Some("1"), Some("RELEASE")),
+            ]
+        );
+    }
+
     #[test]
     fn a_threat_lists_its_own_actors() {
         // #1614: a threat is its own parent threat.

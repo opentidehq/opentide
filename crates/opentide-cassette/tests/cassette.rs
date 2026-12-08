@@ -9,6 +9,15 @@ use opentide_cassette::cassette::{Request, Response};
 use opentide_cassette::replay::{compare, optional, same_body, same_form, same_url, verify};
 use opentide_cassette::{Body, Cassette, Interaction, Redaction, Replay};
 
+/// rustls's crypto on ring, installed as the process default by the tests that need one.
+#[expect(
+    deprecated,
+    reason = "rustls 0.23.48 deprecates ring's provider for its lack of post-quantum key exchange; the workspace stays on ring, without aws-lc-rs (its C build and OpenSSL licence), until a pure-Rust provider has it"
+)]
+fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 #[test]
 fn headers_keep_their_scheme_and_lose_their_value() {
     let redaction = Redaction::new(["known-value-1".to_owned()]);
@@ -134,7 +143,7 @@ fn replay_serves_in_order_checks_bodies_and_repeats_whole_passes() {
         ],
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = ring_provider().install_default();
     let origin = Some("https://t.invalid".to_owned());
     let start = |cassette: Cassette| {
         runtime.block_on(Replay::start(
@@ -654,7 +663,7 @@ fn only_a_repeated_token_request_may_be_left_out() {
         Redaction::default(),
         Some("https://api.t.invalid".to_owned()),
     ));
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = ring_provider().install_default();
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let post = |path: &str, body: &str| {
         runtime.block_on(async {
@@ -722,7 +731,7 @@ fn an_optional_interaction_may_be_left_out_where_the_request_also_matches_it() {
         Redaction::default(),
         Some("https://api.t.invalid".to_owned()),
     ));
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = ring_provider().install_default();
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let post = |path: &str, body: &str| {
         runtime.block_on(async {

@@ -690,6 +690,30 @@ ssl = true
         assert!(elastic_tenants("not toml [").is_empty());
     }
 
+    /// The Elastic block's Kibana KQL runs on its tenants' Kibana: a `not`
+    /// inside an unquoted value is text from 9.6 (#3124), and a block with
+    /// no known version keeps the finding (the oldest tracked Kibana).
+    #[test]
+    fn the_tenants_kibana_decides_the_embedded_not() {
+        let rule = "name: r\nconfigurations:\n  elastic:\n    type: query\n    language: kuery\n    query: \"message: cannot run\"\n    status: STAGING\n";
+        let tenant = |version: &str| {
+            elastic_tenants(&format!(
+                "[platform]\nidentifier = \"elastic\"\n\n[[tenants]]\nname = \"prod\"\n[tenants.setup]\nversion = \"{version}\"\n"
+            ))
+        };
+        let parse_errors = |tenants: &[ElasticTenant]| {
+            crate::tide::analyze_queries(rule, tenants)
+                .into_iter()
+                .flat_map(|q| q.diagnostics)
+                .filter(|d| d.code == codes::KUERY_PARSE_ERROR)
+                .count()
+        };
+        assert_eq!(parse_errors(&[]), 1);
+        assert_eq!(parse_errors(&tenant("9.5")), 1);
+        assert_eq!(parse_errors(&tenant("9.6")), 0);
+        assert_eq!(parse_errors(&tenant("serverless")), 0);
+    }
+
     #[test]
     fn lookback_advisories() {
         assert_eq!(advisory_codes(&block(""), &[]), Vec::<String>::new());
