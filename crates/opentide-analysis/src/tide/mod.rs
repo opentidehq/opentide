@@ -179,6 +179,80 @@ pub struct InjectedQuery {
     /// rule): which field each region of `inner` comes from, and which
     /// regions deploy generates. Empty for a query read from one scalar.
     pub parts: Vec<InjectionPart>,
+    /// The YAML scalar style that holds the query: how a quick fix's text is
+    /// written into the file ([`host_suggestion`], #3125).
+    pub style: ScalarStyle,
+}
+
+/// The YAML scalar style a query is read from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScalarStyle {
+    /// A plain scalar (`query: a and b`).
+    Plain,
+    /// A single-quoted scalar, where `'` is written `''`.
+    SingleQuoted,
+    /// A double-quoted scalar, with YAML's backslash escapes.
+    DoubleQuoted,
+    /// A literal or folded block scalar (`|`, `>`).
+    Block,
+    /// Text assembled from several scalars (HarfangLab's decomposed YARA
+    /// rule), each of its own style.
+    Assembled,
+}
+
+impl ScalarStyle {
+    /// The style of the scalar that starts with `first`, as `scalar_at`
+    /// reads it.
+    #[must_use]
+    pub fn of(first: char) -> Self {
+        match first {
+            '"' => Self::DoubleQuoted,
+            '\'' => Self::SingleQuoted,
+            '|' | '>' => Self::Block,
+            _ => Self::Plain,
+        }
+    }
+}
+
+/// A query engine's suggestion as text to write into the scalar that holds
+/// the query, so that the file loads back with the suggestion in place
+/// (#3125): escaped for a double-quoted scalar (`double_quoted`, the YAML
+/// writer), `'` doubled for a single-quoted one, as it is in a block or plain
+/// scalar. `None` when no text of that style holds it: a line break outside
+/// a double-quoted scalar (a block's would need its indentation, a plain or
+/// single-quoted one folds), and in a plain scalar a `: ` or ` #` (they end
+/// the value), or an indicator at the scalar's start (`at_start`). Text from
+/// several scalars takes only what every style holds as it is.
+#[must_use]
+pub fn host_suggestion(style: ScalarStyle, text: &str, at_start: bool) -> Option<String> {
+    let line_break = text.contains(['\n', '\r']);
+    let plain_ok = || {
+        let ends_value = line_break
+            || text.contains(": ")
+            || text.contains(" #")
+            || text.contains("\t#")
+            || text.ends_with(':');
+        let indicator = at_start
+            && text.starts_with([
+                '"', '\'', '|', '>', '!', '&', '*', '#', '%', '@', '`', '{', '[', ',', '?', '-',
+            ]);
+        !(ends_value || indicator)
+    };
+    match style {
+        ScalarStyle::DoubleQuoted => {
+            let quoted = opentide_schema::node::double_quoted(text);
+            quoted
+                .strip_prefix('"')
+                .and_then(|body| body.strip_suffix('"'))
+                .map(str::to_owned)
+        }
+        ScalarStyle::SingleQuoted => (!line_break).then(|| text.replace('\'', "''")),
+        ScalarStyle::Block => (!line_break).then(|| text.to_owned()),
+        ScalarStyle::Plain => plain_ok().then(|| text.to_owned()),
+        ScalarStyle::Assembled => {
+            (plain_ok() && !text.contains(['"', '\\', '\''])).then(|| text.to_owned())
+        }
+    }
 }
 
 impl InjectedQuery {
@@ -1156,6 +1230,10 @@ fn remap_diagnostic(
     }
     let span = remap_span(inj, ByteSpan::new(start, end));
     d.range = lines.range(span);
+    // The engine suggests query text; the file holds it in a YAML scalar.
+    d.suggestion = d
+        .suggestion
+        .and_then(|text| host_suggestion(inj.style, &text, span.start == inj.host_span.start));
     if d.field_path.is_none() {
         d.field_path = Some(inj.field_path.clone());
     }

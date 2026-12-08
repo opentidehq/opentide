@@ -23,11 +23,11 @@
 //! What a YAML loader gives deploy is read with the workspace's one YAML
 //! reader ([`crate::tide::yaml`]).
 
-use crate::tide::InjectedQuery;
 use crate::tide::parts;
 use crate::tide::repair::note_repair;
 use crate::tide::yaml::{YamlNode, number_text};
 use crate::tide::yaml_scalar::{Scalar, YamlKey, scalar_at};
+use crate::tide::{InjectedQuery, ScalarStyle};
 use opentide_core::tree::{Node, NodeRef, Value};
 // A string inside a YARA `meta` value, as the compiler writes it.
 use opentide_core::yara::escape_string as escape;
@@ -648,6 +648,7 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
         escapes: decoded,
         host_span: ByteSpan::new(start, end),
         parts,
+        style: ScalarStyle::Assembled,
     })
 }
 

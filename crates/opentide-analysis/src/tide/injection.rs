@@ -33,7 +33,7 @@
 use crate::tide::elastic::{elastic_query_language, elastic_search_language};
 use crate::tide::span_map::QueryMap;
 use crate::tide::yaml_scalar::{YamlKey, mapping_keys, scalar_at, scalar_text};
-use crate::tide::{InjectedQuery, language_for_field_path, platform_field_language};
+use crate::tide::{InjectedQuery, ScalarStyle, language_for_field_path, platform_field_language};
 use opentide_core::LanguageId;
 use opentide_schema::platforms::PlatformId;
 
@@ -137,6 +137,7 @@ fn injected(
     language: LanguageId,
     platform: String,
 ) -> Option<InjectedQuery> {
+    let style = ScalarStyle::of(source.get(key.scalar?..)?.chars().next()?);
     let scalar = scalar_at(source, key.scalar?, key.column)?;
     let text = scalar.text();
     let lead = text.len() - text.trim_start_matches(['\n', '\r']).len();
@@ -163,6 +164,7 @@ fn injected(
         escapes,
         host_span: span,
         parts: Vec::new(),
+        style,
     })
 }
 
@@ -623,6 +625,93 @@ objective:
                 "SecurityEvent | take 1"
             )]
         );
+    }
+
+    /// #3125: a quick fix is written into the YAML scalar that holds the
+    /// query so that the file loads back with the engine's text in place.
+    /// The Kibana KQL `not` fix (`\u006Eot`) in a double-quoted scalar was
+    /// inserted as it is, and YAML decoded `\u006E` to `n`: the file read
+    /// back as the query the fix was for.
+    #[test]
+    fn a_quick_fix_reads_back_through_its_scalar_style() {
+        let rule = |query: &str| {
+            format!(
+                "{HEAD}configurations:\n  elastic:\n    type: query\n    language: kuery\n    query: {query}\n"
+            )
+        };
+        let fixed = r"message: can\u006Eot run";
+        for (style, query) in [
+            ("double", "\"message: cannot run\"".to_owned()),
+            ("single", "'message: cannot run'".to_owned()),
+            ("block", "|\n      message: cannot run".to_owned()),
+        ] {
+            let source = rule(&query);
+            let found = diagnostics(&source);
+            let d = found
+                .iter()
+                .find(|d| d.code == codes::KUERY_PARSE_ERROR)
+                .unwrap_or_else(|| panic!("{style}: {found:?}"));
+            let start = opentide_core::position_to_offset(&source, d.range.start);
+            let end = opentide_core::position_to_offset(&source, d.range.end);
+            let mut edited = source.clone();
+            edited.replace_range(start..end, d.suggestion.as_deref().unwrap());
+            let read = queries(&edited);
+            assert_eq!(read.len(), 1, "{style}: {edited}");
+            assert_eq!(read[0].3, fixed, "{style}: {edited}");
+            assert!(
+                !diagnostics(&edited)
+                    .iter()
+                    .any(|d| d.code == codes::KUERY_PARSE_ERROR),
+                "{style}: {edited}"
+            );
+        }
+    }
+
+    /// The text a suggestion becomes in each style, and the styles that
+    /// cannot hold it.
+    #[test]
+    fn a_suggestion_is_written_for_its_scalar() {
+        use super::super::{ScalarStyle as S, host_suggestion as host};
+        let text = r#"a\"b'c"#;
+        assert_eq!(
+            host(S::DoubleQuoted, text, false).as_deref(),
+            Some(r#"a\\\"b'c"#)
+        );
+        assert_eq!(
+            host(S::SingleQuoted, text, false).as_deref(),
+            Some(r#"a\"b''c"#)
+        );
+        assert_eq!(host(S::Block, text, false).as_deref(), Some(text));
+        assert_eq!(host(S::Plain, text, false).as_deref(), Some(text));
+        assert_eq!(host(S::Assembled, text, false), None);
+        assert_eq!(host(S::Assembled, "ab", false).as_deref(), Some("ab"));
+        // A line break: only a double-quoted scalar holds it, as `\n`.
+        assert_eq!(
+            host(S::DoubleQuoted, "a\nb", false).as_deref(),
+            Some(r"a\nb")
+        );
+        for style in [S::SingleQuoted, S::Block, S::Plain, S::Assembled] {
+            assert_eq!(host(style, "a\nb", false), None, "{style:?}");
+            assert_eq!(host(style, "a\rb", false), None, "{style:?}");
+        }
+        // What ends or changes a plain scalar.
+        for text in ["a: b", "a #b", "a\t#b", "a:"] {
+            assert_eq!(host(S::Plain, text, false), None, "{text:?}");
+            assert_eq!(host(S::Block, text, false).as_deref(), Some(text));
+        }
+        assert_eq!(host(S::Plain, "\"a", true), None);
+        assert_eq!(host(S::Plain, "\"a", false).as_deref(), Some("\"a"));
+        assert_eq!(host(S::Plain, "a:b", true).as_deref(), Some("a:b"));
+    }
+
+    #[test]
+    fn the_style_is_the_scalars_first_character() {
+        use super::super::ScalarStyle as S;
+        assert_eq!(S::of('"'), S::DoubleQuoted);
+        assert_eq!(S::of('\''), S::SingleQuoted);
+        assert_eq!(S::of('|'), S::Block);
+        assert_eq!(S::of('>'), S::Block);
+        assert_eq!(S::of('m'), S::Plain);
     }
 
     #[test]
