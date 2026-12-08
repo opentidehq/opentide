@@ -2034,6 +2034,30 @@ mod tests {
         assert!(k.iter().any(|k| k.0 == K::PERCENT), "{k:?}");
     }
 
+    /// A brace starts a new scope: the groups and the list section open
+    /// before it are over, so after an operand a `%name` is a reference list
+    /// again, not a modulo (`Context::after`'s brace arm).
+    #[test]
+    fn a_brace_ends_the_groups_and_the_list_section_before_it() {
+        for source in [
+            "($a { $b %c",
+            "($a } $b %c",
+            "[$a { $b %c",
+            "select $a { $b %c",
+            "select $a } $b %c",
+        ] {
+            let k = kinds(source);
+            assert_eq!(
+                k.iter().map(|k| k.0).last(),
+                Some(K::REF_LIST_TOKEN),
+                "{source}: {k:?}"
+            );
+        }
+        // Without the brace the group still holds the `%c` as a modulo.
+        let k = kinds("($a $b %c");
+        assert_eq!(k.iter().map(|k| k.0).last(), Some(K::IDENT), "{k:?}");
+    }
+
     /// B1 of the review of #1375: tree-sitter lexed `/`, `%name` and the
     /// segment after a dot by what the parser took next.
     #[test]

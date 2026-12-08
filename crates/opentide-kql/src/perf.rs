@@ -603,6 +603,17 @@ mod tests {
         use crate::syntax::SyntaxKind as K;
         let kind =
             |k: K, text: &str| format!("{:?}", scope_token(k, 0, text.len(), text).unwrap().kind);
+        assert!(scope_token(K::WHITESPACE, 0, 1, " ").is_none());
+        assert!(scope_token(K::COMMENT, 0, 4, "// x").is_none());
+        assert_eq!(kind(K::STRING, "\"a\""), "String");
+        assert_eq!(kind(K::QUOTED_IDENT, "['a b']"), "String");
+        assert_eq!(kind(K::NUMBER, "2"), "Number");
+        assert_eq!(kind(K::TIMESPAN, "10m"), "Number");
+        assert_eq!(kind(K::STAR, "*"), "Star");
+        assert_eq!(kind(K::PIPE, "|"), "Pipe");
+        assert_eq!(kind(K::L_PAREN, "("), "LParen");
+        assert_eq!(kind(K::R_PAREN, ")"), "RParen");
+        assert_eq!(kind(K::SEMICOLON, ";"), "Semi");
         assert_eq!(kind(K::PLUS, "+"), "Other");
         assert_eq!(kind(K::DOT, "."), "Other");
         assert_eq!(kind(K::COMMA, ","), "Other");
