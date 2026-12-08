@@ -57,6 +57,10 @@ change that is not about dependencies, restore it with `git checkout -- Cargo.lo
 For one-shot runs (a check, a review, CI-like verification), set `CARGO_INCREMENTAL=0`: there is
 then no incremental cache to grow in the target directory.
 
+- Under heavy host load, `cargo clippy -p <crate> --all-targets -- -D warnings` on each crate the
+  change touches is the practical pre-push step; CI's Engine lint runs the whole workspace.
+- The definition of done includes `cargo mutants` on the touched code: install the pinned version as
+  the [`mutants`](../mutants/SKILL.md) skill's section 3 says.
 - Off Linux (macOS), `cargo clippy --workspace --all-targets` fails in `opentide-fuzz-engine`, whose
   `timeout` test is Linux-only: add `--exclude opentide-fuzz-engine` and let CI run that crate.
 - A build longer than the tool's timeout started in the background dies with the tool: start it with
@@ -187,7 +191,8 @@ worktrees and target pools", has the recipe and the reasons. The rules:
   judges a workspace crate fresh by modification times, so it can run the other worktree's code
   without a word.
 - When a pool passes to another worktree, touch the tracked files first:
-  `git ls-files -z | xargs -0 touch -c`. `touch -c` does not recreate a file you deleted.
+  `git ls-files -z | xargs -0 touch -c`. Without it a crate can build against the other worktree's
+  stale rlib, and the error is a misleading `unresolved import`. `touch -c` does not recreate a file you deleted.
 - `CARGO_INCREMENTAL=0` for one-shot runs.
 - Keep a pool's environment the same (`RUSTFLAGS`, `CARGO_PROFILE_*`): a change rebuilds the
   workspace crates. CI's `engine` job sets `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.

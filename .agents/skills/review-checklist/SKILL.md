@@ -171,7 +171,7 @@ Some code earns a proof rather than more tests: [`verus`](../verus/SKILL.md) say
       [`verus`](../verus/SKILL.md) section 1's table (or a comparison against a literal the kernel
       already decides) is replaced by the kernel, or the kernel is extended so every user gains.
       A writer moved onto a kernel uses its theorem through an agreement lemma; it does not
-      re-prove it. Search for the pattern (`rg 'fn cut\('`, `rg 'fn quote_end'`) before you
+      re-prove it. Search for the pattern (`rg 'fn cut\('` — the CLI's `tui/text.rs` `cut` is a display helper, not a copy — and `rg 'fn quote_end'`) before you
       approve a new scanner.
 - [ ] **A trusted edge supports a proved claim.** Delete each new `external_body`, re-verify, and
       see what fails; an edge that nothing rests on is removed. A one-way `ensures` ("only when

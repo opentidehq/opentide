@@ -52,13 +52,13 @@ user gains it; never write a copy beside it.
 
 | Kernel | Where | What it gives a caller |
 |--------|-------|------------------------|
-| Quoted-string scan | `opentide_parse::quote` (`quote_end`, `QuoteRule`, `Skip`, `quoted_body`) | the scan equals the plain reference scan whatever the memo holds, the end is after the closing delimiter, and the reads are paid (two per token byte) |
+| Quoted-string scan | `opentide_parse::{quote_end, quoted_body, QuoteRule, Skip}` (re-exported; the `quote` module itself is private) | the scan equals the plain reference scan whatever the memo holds, the end is after the closing delimiter, and the reads are paid (two per token byte) |
 | Escape table | `opentide_core::escape` (`Escapes`, `write`, `read`) | `read(write(s)) == s` and no escaped character left bare, for a writer that puts user text inside quotes; a language proves its table well formed and its reader equal to `read` on text with nothing bare |
 | Secret masker | `opentide_core::mask` (`mask_secrets`, `mask_identifiers`, `scrub`) | every byte of every occurrence of a secret is masked, in one pass; a caller never writes its own redaction |
 | Char-boundary cut | `opentide_core::text::cut` | exactly `text[start..end]` when both ends are boundaries; a caller states the precondition and a verified caller discharges it |
 | Small text helpers | `opentide_core::text` (`hex`, `universal_newlines`, `with_newlines_of`, `fill`) | one proved copy each |
-| YAML line splitter | `opentide_core::node::locate::split_lines` | the lines exactly as YAML breaks them, on char boundaries |
-| Content-Length framer | `opentide_lsp::frame` (`read_raw`) | the bytes of one frame, the stream left at the next |
+| YAML line splitter | `opentide_core::node::locate::split_lines` (crate-internal: export it in the PR that first needs it outside `opentide-core`) | the lines exactly as YAML breaks them, on char boundaries |
+| Content-Length framer | `opentide_lsp`'s private `frame` module (`read_raw`; export it in the PR that first needs it outside the crate) | the bytes of one frame, the stream left at the next |
 | Text bound | `opentide_core::text_bound` (`fits`, `check_text`) | the 4 GiB bound decided once where text enters |
 | Ids, paths, paging | `opentide_core::ids`, `opentide_compile::path::seg`, `opentide_connectors::paging` | thin wrappers over one proved reading: the precedent for a kernel every caller uses |
 
@@ -209,6 +209,10 @@ changes, under `PR gate`, and on every push and the nightly.
 - **`u8::is_ascii_digit` is unsupported** inside `verus!`: compare a range.
 - **A new module can tip an unrelated loop past its rlimit.** `#[verifier::spinoff_prover]` on the
   loop fixes it.
+- **A `Vec` used as a stack** (the open folds in `opentide-lsp`'s `blocks.rs` `fold_ends`): vstd's
+  `push` and `pop` specs are enough. State the invariant over every entry through a helper
+  `spec fn` (`blocks.rs`'s `end_ok(i, end, n)` under a `forall`) rather than an inline `match` in
+  the trigger; the solver then carries it across `pop` without a lemma.
 - **`Set::new`** builds a finite set and returns an `Option`; a predicate over a whole type is an
   `ISet`.
 
