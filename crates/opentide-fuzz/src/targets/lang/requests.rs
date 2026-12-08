@@ -278,6 +278,49 @@ mod tests {
         }
     }
 
+    /// `applied` keeps an edit that ends exactly at the end of the text, and
+    /// leaves out the ones that overlap, run backwards or reach past it.
+    #[test]
+    fn an_edit_ending_at_the_end_of_the_text_is_applied() {
+        assert_eq!(applied("abc", &[(ByteSpan::new(2, 3), "X")]), "abX");
+        assert_eq!(applied("abc", &[(ByteSpan::new(0, 3), "X")]), "X");
+        assert_eq!(applied("abc", &[(ByteSpan::new(1, 4), "X")]), "abc");
+        // An insertion (an empty span) is applied; a span that runs backwards is not.
+        assert_eq!(
+            applied("abc", &[(ByteSpan { start: 1, end: 1 }, "X")]),
+            "aXbc"
+        );
+        assert_eq!(
+            applied("abc", &[(ByteSpan { start: 2, end: 1 }, "X")]),
+            "abc"
+        );
+        assert_eq!(
+            applied(
+                "abc",
+                &[(ByteSpan::new(1, 2), "X"), (ByteSpan::new(0, 1), "Y")]
+            ),
+            "aXc"
+        );
+    }
+
+    /// A token that spans lines is not held to a length on its first line: the
+    /// check is for tokens on one line only.
+    #[test]
+    fn a_token_over_several_lines_is_not_held_to_a_length() {
+        let text = "T\n/* a\nb */\n| take 1";
+        let found = opentide_analysis::highlight(LanguageId::Kql, text)
+            .tokens
+            .iter()
+            .any(|t| t.range.end.line != t.range.start.line);
+        let text = if found { text } else { "print \"a\nb\"" };
+        let found = opentide_analysis::highlight(LanguageId::Kql, text)
+            .tokens
+            .iter()
+            .any(|t| t.range.end.line != t.range.start.line);
+        assert!(found, "a text with a token over several lines");
+        semantic_tokens(LanguageId::Kql, text);
+    }
+
     /// The four offsets the targets asked before the others were drawn come
     /// first and stay: the ends and the third and the half of the text.
     #[test]
