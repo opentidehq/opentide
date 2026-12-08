@@ -18,7 +18,7 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::graylog::{
-    Action, Graylog, RuleDeploy, RuleOutcome, StateChange, deploy_rule, http_defaults,
+    Action, Graylog, IdChange, RuleDeploy, RuleOutcome, deploy_rule, http_defaults,
 };
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Tenant};
 use opentide_schema::vocab::Vocabularies;
@@ -178,7 +178,7 @@ fn a_create_checks_the_query_then_records_the_id() {
         &step(Action::Create, false, Version(7, 2, 0)),
     )
     .unwrap();
-    assert_eq!(outcome.state, StateChange::Record(DEFINITION_ID.to_owned()));
+    assert_eq!(outcome.state, IdChange::Record(DEFINITION_ID.to_owned()));
     assert_eq!(
         outcome.event,
         Some(("graylog_definition_created", DEFINITION_ID.to_owned()))
@@ -225,7 +225,7 @@ fn a_create_that_answers_no_id_is_unconfirmed() {
         failure.reason.contains("answered no 24-hex id"),
         "{failure:?}"
     );
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[test]
@@ -257,7 +257,7 @@ fn a_create_that_gets_no_answer_is_unconfirmed_and_not_sent_again() {
     assert_eq!(failure.code, "graylog_create_unconfirmed");
     assert!(failure.reason.contains("got no answer"), "{failure:?}");
     assert!(failure.detail.is_some());
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
     let creates = runtime
         .block_on(server.received_requests())
         .unwrap()
@@ -405,7 +405,7 @@ fn an_update_of_a_definition_graylog_lost_creates_it_again() {
     )
     .unwrap();
     assert_eq!(outcome.warnings[0].event, "graylog_definition_recreated");
-    assert_eq!(outcome.state, StateChange::Record(DEFINITION_ID.to_owned()));
+    assert_eq!(outcome.state, IdChange::Record(DEFINITION_ID.to_owned()));
 }
 
 #[test]
@@ -428,7 +428,7 @@ fn a_definition_graylog_lost_under_a_disablement_is_forgotten() {
     )
     .unwrap();
     assert_eq!(outcome.warnings[0].event, "graylog_definition_missing");
-    assert_eq!(outcome.state, StateChange::Forget);
+    assert_eq!(outcome.state, IdChange::Forget);
 }
 
 #[test]
@@ -452,7 +452,7 @@ fn a_recreate_deployment_state_refuses_is_not_created() {
         outcome.failure.unwrap().reason,
         "deployment_state_ignored: the shard is ignored"
     );
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
     let requests = runtime.block_on(server.received_requests()).unwrap();
     assert!(
         requests
@@ -483,7 +483,7 @@ fn a_delete_forgets_the_id_and_asks_no_verdict() {
         ),
     )
     .unwrap();
-    assert_eq!(outcome.state, StateChange::Forget);
+    assert_eq!(outcome.state, IdChange::Forget);
     assert_eq!(
         outcome.event,
         Some(("graylog_definition_deleted", DEFINITION_ID.to_owned()))
@@ -568,7 +568,7 @@ fn a_delete_another_definition_depends_on_is_in_use() {
             .reason
             .starts_with("another definition depends on this one")
     );
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[test]

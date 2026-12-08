@@ -804,16 +804,9 @@ pub struct RuleDeploy {
     pub recreate_refusal: Option<(&'static str, String)>,
 }
 
-/// What deployment state makes of a deploy.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StateChange {
-    /// Nothing changes.
-    Keep,
-    /// Record the id the tenant gave the rule (`record_created`).
-    Record(String),
-    /// Forget the rule's id (`record_deleted`).
-    Forget,
-}
+/// What deployment state makes of a deploy: the one enum the by-id
+/// connectors share (#2939).
+pub use crate::deploy::outcome::IdChange;
 
 /// A warning or an error a deploy raises, with its log fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -846,7 +839,7 @@ impl Event {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleOutcome {
     /// The deployment-state change.
-    pub state: StateChange,
+    pub state: IdChange,
     /// What was done (`exabeam_rule_created`, `_updated`, `_disabled`,
     /// `_deleted`), with the rule id, when it was.
     pub done: Option<(&'static str, String)>,
@@ -859,7 +852,7 @@ pub struct RuleOutcome {
 impl RuleOutcome {
     fn new() -> Self {
         Self {
-            state: StateChange::Keep,
+            state: IdChange::Keep,
             done: None,
             warnings: Vec::new(),
             failure: None,
@@ -1014,7 +1007,7 @@ async fn run(
                 Err(other) => return Err(other),
             }
             outcome.done = Some(("exabeam_rule_deleted", rule_id.clone()));
-            outcome.state = StateChange::Forget;
+            outcome.state = IdChange::Forget;
             return Ok(());
         }
         Action::Create | Action::Update(_) if rule.name.chars().count() > NAME_LIMIT => {
@@ -1188,7 +1181,7 @@ async fn create_unnamed(
         return Ok(());
     };
     outcome.done = Some(("exabeam_rule_created", rule_id.clone()));
-    outcome.state = StateChange::Record(rule_id);
+    outcome.state = IdChange::Record(rule_id);
     Ok(())
 }
 
@@ -1204,7 +1197,7 @@ async fn recreate(
             "exabeam_rule_missing",
             "the recorded rule no longer exists on the tenant; its id is removed",
         ));
-        outcome.state = StateChange::Forget;
+        outcome.state = IdChange::Forget;
         return Ok(());
     }
     outcome.warnings.push(Event::new(
@@ -1631,12 +1624,9 @@ impl Deployer for Exabeam {
                 failed.connector = failure.error;
                 failed
             })?;
-            let done = DeployOutcome::new(
-                match &outcome.state {
-                    StateChange::Record(id) => Some(id.clone()),
-                    StateChange::Keep => Some(request.rule_id.clone()),
-                    StateChange::Forget => None,
-                },
+            let done = DeployOutcome::with_id_change(
+                outcome.state.clone(),
+                &request.rule_id,
                 request.operation,
             )
             .with_warnings(

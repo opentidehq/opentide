@@ -22,7 +22,7 @@
 //!   happened, so it is sent again once, never more, and a name conflict on
 //!   that retry is `bitdefender_create_unconfirmed`.
 //! - The GravityZone rule id is what deployment state records
-//!   ([`StateChange`]): deploy never lists rules nor finds one by name. An
+//!   ([`IdChange`]): deploy never lists rules nor finds one by name. An
 //!   update sends the whole payload; a rule the tenant lost (`-32002`) is
 //!   created again, or forgotten when it was to be disabled. Exclusion rules
 //!   (`type: 2`) are never created, updated or deleted: every call carries
@@ -577,16 +577,9 @@ pub struct RuleDeploy {
     pub recreate_refusal: Option<String>,
 }
 
-/// What deployment state makes of a deploy.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StateChange {
-    /// Nothing changes.
-    Keep,
-    /// Record the id the tenant gave the rule (`record_created`).
-    Record(String),
-    /// Forget the rule's id (`record_deleted`).
-    Forget,
-}
+/// What deployment state makes of a deploy: the one enum the by-id
+/// connectors share (#2939).
+pub use crate::deploy::outcome::IdChange;
 
 /// A warning a deploy raises, or a log event.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -623,7 +616,7 @@ pub enum Failure {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleOutcome {
     /// The deployment-state change.
-    pub state: StateChange,
+    pub state: IdChange,
     /// Warnings raised and events logged, in order.
     pub warnings: Vec<Warning>,
     /// The rule's failure.
@@ -687,7 +680,7 @@ pub async fn deploy_rule_with(
 ) -> Result<RuleOutcome, CodedError> {
     let client = Client::new(cx, pacer);
     let mut outcome = RuleOutcome {
-        state: StateChange::Keep,
+        state: IdChange::Keep,
         warnings: Vec::new(),
         failure: None,
     };
@@ -714,7 +707,7 @@ async fn run(
                 }
                 Err(other) => return Err(other),
             }
-            outcome.state = StateChange::Forget;
+            outcome.state = IdChange::Forget;
             return Ok(());
         }
         Action::Create => None,
@@ -852,7 +845,7 @@ async fn create(
         Err(other) => return Err(other),
     };
     match returned_rule_id(&result) {
-        Some(id) => outcome.state = StateChange::Record(id),
+        Some(id) => outcome.state = IdChange::Record(id),
         None => outcome.fail(
             CREATE_NO_ID,
             format!(
@@ -878,7 +871,7 @@ async fn recreate(
             RULE_MISSING,
             "the recorded rule no longer exists on the tenant; its id is removed",
         );
-        outcome.state = StateChange::Forget;
+        outcome.state = IdChange::Forget;
         return Ok(());
     }
     outcome.warn(
@@ -977,12 +970,9 @@ impl Deployer for Bitdefender {
                 recreate_refusal: refusal.map(|refusal| refusal.message.clone()),
             };
             let outcome = deploy_rule(cx, &rule).await.map_err(tenant_failure)?;
-            let mut done = DeployOutcome::new(
-                match &outcome.state {
-                    StateChange::Record(id) => Some(id.clone()),
-                    StateChange::Keep => Some(request.rule_id.clone()),
-                    StateChange::Forget => None,
-                },
+            let mut done = DeployOutcome::with_id_change(
+                outcome.state.clone(),
+                &request.rule_id,
                 request.operation,
             )
             .with_warnings(
@@ -1000,11 +990,11 @@ impl Deployer for Bitdefender {
                     .collect(),
             );
             done.events = match &outcome.state {
-                StateChange::Record(id) => {
+                IdChange::Record(id) => {
                     vec![DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str())]
                 }
-                StateChange::Forget => vec![DeployEvent::new(RULE_DELETED)],
-                StateChange::Keep => Vec::new(),
+                IdChange::Forget => vec![DeployEvent::new(RULE_DELETED)],
+                IdChange::Keep => Vec::new(),
             };
             let failed = match outcome.failure {
                 None => return Ok(done),

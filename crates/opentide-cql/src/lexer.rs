@@ -548,7 +548,7 @@ fn count_reads(n: usize) {
 
 /// CQL's string for the toolkit's quote scanner (#2917): `"`, a backslash
 /// taking the byte after it whatever it is, and no byte that stops it.
-pub const RULE: QuoteRule = QuoteRule {
+pub(crate) const RULE: QuoteRule = QuoteRule {
     delim: 0x22,
     escape: Escape::Backslash,
     stops: ByteSet(0),

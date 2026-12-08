@@ -444,3 +444,104 @@ impl Spl<'_, '_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generate::query::tests::buffers;
+
+    /// What `f` writes over a range of draws, with no flaw.
+    fn draws(f: impl Fn(&mut Spl<'_, '_>) -> String) -> Vec<String> {
+        buffers(300, 0x3164_0000_0001)
+            .iter()
+            .map(|bytes| {
+                let mut u = Unstructured::new(bytes);
+                let mut d = Draw::new(&mut u);
+                let flaws = Flaws::draw(&mut d, 0);
+                f(&mut Spl {
+                    d,
+                    depth: Depth::new(2),
+                    flaws,
+                    cat: catalog::spl(),
+                })
+            })
+            .collect()
+    }
+
+    /// Every draw of `f` starts with one of `prefixes`, and each prefix is seen.
+    fn each_prefix(f: impl Fn(&mut Spl<'_, '_>) -> String, prefixes: &[&str]) {
+        let texts = draws(f);
+        for text in &texts {
+            assert!(
+                prefixes.iter().any(|p| text.starts_with(p)),
+                "{text} starts with none of {prefixes:?}"
+            );
+        }
+        for prefix in prefixes {
+            assert!(
+                texts.iter().any(|t| t.starts_with(prefix)),
+                "no draw starts with {prefix}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_command_of_the_first_table_is_the_one_its_number_names() {
+        let table: [(u8, &[&str]); 10] = [
+            (0, &["stats ", "eventstats ", "streamstats "]),
+            (1, &["eval "]),
+            (2, &["where "]),
+            (3, &["table "]),
+            (4, &["fields "]),
+            (5, &["sort "]),
+            (6, &["head ", "tail "]),
+            (7, &["dedup "]),
+            (8, &["rename "]),
+            (9, &["rex field="]),
+        ];
+        for (choice, prefixes) in table {
+            each_prefix(|s: &mut Spl<'_, '_>| s.command_a(choice), prefixes);
+        }
+    }
+
+    #[test]
+    fn a_command_of_the_second_table_is_the_one_its_number_names() {
+        let table: [(u8, &[&str]); 9] = [
+            (10, &["top ", "rare "]),
+            (11, &["timechart span="]),
+            (12, &["lookup "]),
+            (13, &["join type=inner "]),
+            (14, &["append ", "appendcols "]),
+            (15, &["fillnull value="]),
+            (16, &["mvexpand "]),
+            (17, &["bin "]),
+            (18, &["spath input="]),
+        ];
+        for (choice, prefixes) in table {
+            each_prefix(|s: &mut Spl<'_, '_>| s.command_b(choice), prefixes);
+        }
+    }
+
+    #[test]
+    fn a_term_is_the_form_its_arm_writes() {
+        let texts = draws(|s: &mut Spl<'_, '_>| s.term());
+        let has = |f: &dyn Fn(&str) -> bool| texts.iter().any(|t| f(t));
+        assert!(has(&|t| t.starts_with("NOT ")), "NOT");
+        assert!(has(&|t| t.contains("!=") && !t.starts_with("NOT ")), "!=");
+        assert!(has(&|t| t.starts_with('(') && t.contains(" OR ")), "OR");
+        assert!(has(&|t| t.starts_with("earliest=-")), "earliest");
+        assert!(has(&|t| t.contains(" IN (")), "IN");
+        assert!(has(&|t| t.starts_with('"') && t.contains(' ')), "phrase");
+    }
+
+    #[test]
+    fn a_condition_is_the_form_its_arm_writes() {
+        let texts = draws(|s: &mut Spl<'_, '_>| s.condition());
+        let has = |f: &dyn Fn(&str) -> bool| texts.iter().any(|t| f(t));
+        assert!(has(&|t| t.contains(" > ")), ">");
+        assert!(has(&|t| t.contains("=\"") && !t.contains("!=")), "=");
+        assert!(has(&|t| t.starts_with("like(")), "like");
+        assert!(has(&|t| t.starts_with("isnotnull(")), "isnotnull");
+        assert!(has(&|t| t.contains("!=") && t.contains(" AND ")), "AND");
+    }
+}
