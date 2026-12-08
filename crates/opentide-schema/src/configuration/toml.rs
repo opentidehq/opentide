@@ -12,7 +12,7 @@
 //! [`Value::Seq`]: crate::tree::Value::Seq
 //! [`Value::Datetime`]: crate::tree::Value::Datetime
 
-use toml_edit::{ImDocument, Item, Table};
+use toml_edit::{Document, Item, Table};
 
 use crate::node::{MAX_DEPTH, Mark};
 use crate::tree::{Builder, NodeRef, Scalar};
@@ -75,7 +75,7 @@ impl<'t> Positions<'t> {
 /// A [`ParseError`] when `toml_edit` refuses the text, or when it nests
 /// deeper than [`MAX_DEPTH`].
 pub fn parse(text: &str) -> Result<NodeRef, ParseError> {
-    let document = ImDocument::parse(text).map_err(|error| {
+    let document = Document::parse(text).map_err(|error| {
         let positions = Positions::new(text);
         let mark = error.span().map(|span| positions.mark(span.start));
         ParseError {
