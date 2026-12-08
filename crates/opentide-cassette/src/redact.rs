@@ -265,8 +265,14 @@ impl Redaction {
 /// surrogate `\ud800` under any key, or nesting past 128 levels) never
 /// reaches this function: [`Redaction::body`] masks its secret values as
 /// written, in its raw text ([`unparsed_secret_values`]).
+///
+/// Each string and each gap is masked against the secrets found in it
+/// ([`Present`]), not against all of them: a secret key holding N strings
+/// makes N secrets, and handing every one to each of the N strings cost N²
+/// (2,000 strings took 2.7 s, #3163 review).
 fn mask_strings(json: &str, secrets: &[&str]) -> String {
-    let mask = |text: &str| opentide_core::mask::mask_secrets(text, secrets, REDACTED);
+    let present = Present::new(secrets);
+    let mask = |text: &str| present.mask(text);
     let mut out = String::with_capacity(json.len());
     let bytes = json.as_bytes();
     let mut gap = 0;
@@ -304,16 +310,97 @@ fn mask_strings(json: &str, secrets: &[&str]) -> String {
     out
 }
 
+/// The secrets of a body, found in one scan of a text ([`aho_corasick`],
+/// every occurrence, overlapping ones too), so that a text is masked by the
+/// proved kernel (`opentide_core::mask::mask_secrets`) against the secrets
+/// it holds rather than against all of them.
+///
+/// Why this masks what the kernel over every secret masks:
+/// - A text that holds no secret is the kernel's output as it is (its
+///   `!has_occurrence(text) ==> out == text`), so it is kept without a call.
+/// - Otherwise the kernel is handed the secrets that occur in the text, and
+///   its output is scanned again for every secret: a mask can join its
+///   neighbours into a secret the text did not hold (`ok-key-` and a masked
+///   `zzz` make `ok-key-RED`). Any secret found there is added and the text
+///   masked again from the start, until the output holds no secret that was
+///   not handed to the kernel. The kernel leaves no occurrence of one it was
+///   handed (unless a secret is made of the mask's bytes alone, as over
+///   every secret), so the output holds none of the body's secrets. Each
+///   round adds a secret, so it ends.
+struct Present<'a> {
+    secrets: &'a [&'a str],
+    finder: Option<aho_corasick::AhoCorasick>,
+}
+
+impl<'a> Present<'a> {
+    fn new(secrets: &'a [&'a str]) -> Self {
+        let finder = if secrets.is_empty() {
+            None
+        } else {
+            // A build error (a pattern set past the automaton's size limit)
+            // falls back to the kernel over every secret.
+            aho_corasick::AhoCorasick::new(secrets).ok()
+        };
+        Self { secrets, finder }
+    }
+
+    /// The indices of the secrets that occur in `text`, each once, ascending.
+    fn found(finder: &aho_corasick::AhoCorasick, text: &str) -> Vec<usize> {
+        let mut found: Vec<usize> = finder
+            .find_overlapping_iter(text)
+            .map(|hit| hit.pattern().as_usize())
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
+    /// `text` masked: what the kernel over every secret leaves no secret in.
+    fn mask(&self, text: &str) -> String {
+        let Some(finder) = &self.finder else {
+            return kernel(text, self.secrets);
+        };
+        let mut handed = Self::found(finder, text);
+        if handed.is_empty() {
+            return text.to_owned();
+        }
+        loop {
+            let secrets: Vec<&str> = handed
+                .iter()
+                .filter_map(|&index| self.secrets.get(index).copied())
+                .collect();
+            let out = kernel(text, &secrets);
+            let before = handed.len();
+            handed.extend(Self::found(finder, &out));
+            handed.sort_unstable();
+            handed.dedup();
+            if handed.len() == before {
+                return out;
+            }
+        }
+    }
+}
+
+/// The proved kernel (`opentide_core::mask::mask_secrets`) with
+/// [`REDACTED`]; under test, it counts the secrets it is handed.
+fn kernel(text: &str, secrets: &[&str]) -> String {
+    #[cfg(test)]
+    tests::HANDED.with(|handed| handed.set(handed.get() + secrets.len()));
+    opentide_core::mask::mask_secrets(text, secrets, REDACTED)
+}
+
 /// The values under secret keys of a body that looks like JSON but does not
 /// parse, read off its tokens with no recursion (a stack of flags, one per
 /// open `{` or `[`, so any depth): each string after a secret key, or
 /// anywhere inside the object or array a secret key holds, as written
-/// between its quotes, and decoded too when it decodes. A string is a key
-/// when a `:` follows it.
+/// between its quotes, decoded too when it decodes, and as serde_json
+/// escapes that decoded text. A string is a key when a `:` follows it.
 ///
 /// shortcut: only a value written as a string is read (a secret written as
-/// a number in such a body stays in clear); the body is not JSON, so its
-/// masked text is not either.
+/// a number in such a body stays in clear); an echo in a fourth spelling
+/// (neither as written, decoded nor serde_json's escaping: `k\u002f1-sec`
+/// for a value written `k\/1-sec`) is not found; the body is not JSON, so
+/// its masked text is not either.
 fn unparsed_secret_values(text: &str, out: &mut Vec<String>) {
     let bytes = text.as_bytes();
     // Whether each open container is under a secret key.
@@ -343,7 +430,21 @@ fn unparsed_secret_values(text: &str, out: &mut Vec<String>) {
                     pending = Some(inside || is_secret_name(name));
                 } else if pending.take().unwrap_or(inside) {
                     out.push(raw.to_owned());
-                    out.extend(decoded.filter(|value| value != raw));
+                    if let Some(decoded) = decoded {
+                        // serde_json's own escaping of it too, the spelling
+                        // trunk's masking collected (`\"q` for `\u0022q`).
+                        if let Ok(encoded) = serde_json::to_string(&decoded)
+                            && let Some(inner) =
+                                encoded.strip_prefix('"').and_then(|e| e.strip_suffix('"'))
+                            && inner != raw
+                            && inner != decoded
+                        {
+                            out.push(inner.to_owned());
+                        }
+                        if decoded != raw {
+                            out.push(decoded);
+                        }
+                    }
                 }
                 continue;
             }
@@ -402,6 +503,61 @@ fn decode(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{REDACTED, Redaction};
+    use std::cell::Cell;
+
+    thread_local! {
+        /// How many secrets the kernel was handed, over its calls on this
+        /// thread ([`super::kernel`]).
+        pub(super) static HANDED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The secrets the kernel is handed to mask `body`, and the masked body.
+    fn handed_for(body: &str) -> (usize, String) {
+        HANDED.with(|handed| handed.set(0));
+        let masked = String::from_utf8(Redaction::default().body(body.as_bytes())).unwrap();
+        (HANDED.with(Cell::get), masked)
+    }
+
+    /// #3163 review: a secret key holding N strings makes N secrets; each
+    /// string was masked against all of them, N² work (2,000 strings took
+    /// 2.7 s, 20,000 over five minutes, where trunk took 25 ms). Each string
+    /// is now handed the secrets it holds: the work grows as N, and every
+    /// string is still masked.
+    #[test]
+    fn a_secret_key_holding_many_strings_is_masked_in_linear_work() {
+        let body = |n: usize| {
+            let items: Vec<String> = (0..n).map(|i| format!("\"v{i:06}-sec\"")).collect();
+            format!(
+                "{{\"tokens\":[{}],\"echo\":\"v000001-sec\"}}",
+                items.join(",")
+            )
+        };
+        let (small, masked) = handed_for(&body(1_000));
+        assert!(!masked.contains("-sec"), "{masked}");
+        let (large, masked) = handed_for(&body(2_000));
+        assert!(!masked.contains("-sec"), "a value stays in clear");
+        assert!(
+            small <= 4 * 1_000,
+            "{small} secrets handed for 1,000 strings"
+        );
+        assert!(
+            large <= 2 * small + 8,
+            "{small} for 1,000 strings, {large} for 2,000"
+        );
+    }
+
+    /// A mask that joins its neighbours into a secret the text did not hold
+    /// (`ok-key-` and a masked `zzz` make `ok-key-RED`) is masked too, inside
+    /// a JSON string, where each string is handed only the secrets it holds.
+    #[test]
+    fn a_secret_a_mask_forms_inside_a_string_is_masked() {
+        let redaction = Redaction::new(["ok-key-RED".to_owned(), "zzz".to_owned()]);
+        let masked =
+            String::from_utf8(redaction.body(br#"{"note":"ok-key-zzz","n":"ok-key-"}"#)).unwrap();
+        assert!(!masked.contains("ok-key-RED"), "{masked}");
+        assert!(!masked.contains("zzz"), "{masked}");
+        assert!(masked.contains(r#""n":"ok-key-""#), "{masked}");
+    }
 
     #[test]
     fn a_mask_never_re_forms_a_secret() {
@@ -557,6 +713,13 @@ mod tests {
         // A non-secret key's value is kept.
         let masked = String::from_utf8(none.body(br#"{"note":"keep-me","x":"\ud800"}"#)).unwrap();
         assert!(masked.contains("keep-me"), "{masked}");
+        // #3163 review: an echo in serde_json's escaping of the value
+        // (`\n` for a value written `\u000a`), as trunk collected it.
+        let masked = String::from_utf8(
+            none.body(br#"{"token":"a\u000ab-sec","e":"a\nb-sec","x":"\ud800"}"#),
+        )
+        .unwrap();
+        assert!(!masked.contains(r"a\nb-sec"), "{masked}");
     }
 
     /// #3116: a secret value is masked as the body spells it, whatever escapes

@@ -3635,6 +3635,7 @@ dependencies = [
 name = "opentide-cassette"
 version = "1.2.0"
 dependencies = [
+ "aho-corasick",
  "base64 0.23.1",
  "http-body-util",
  "hyper",
