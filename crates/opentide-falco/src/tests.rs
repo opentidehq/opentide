@@ -1102,3 +1102,27 @@ fn unknown_macros_prepare_the_default_macro_names_once() {
     );
     assert_eq!(FIELD_SETS_PREPARED.get() - prepared, 0);
 }
+
+/// A tuning's condition that does not parse is refused where it stops in the
+/// tuning's own text: libsinsp reads it after the tuned rule's name, and the
+/// offset it gives is moved back over that prefix.
+#[test]
+fn a_tuning_that_does_not_parse_is_refused_at_its_own_text() {
+    let ctx = Context {
+        append: Some(true),
+        ..Context::default()
+    };
+    let text = "and proc.name = bash and = x";
+    let refusal = analyze_with(text, &ctx)
+        .diagnostics
+        .into_iter()
+        .find(|d| d.code == codes::FALCO_PARSE_ERROR)
+        .unwrap();
+    // The stray `=`: one character, at its place in the tuning's text.
+    let at = u32::try_from(text.rfind("= x").unwrap()).unwrap();
+    assert_eq!(
+        (refusal.range.start.character, refusal.range.end.character),
+        (at, at + 1)
+    );
+    assert_eq!(refusal.range.start.line, 0);
+}
