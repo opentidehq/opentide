@@ -9,9 +9,9 @@
 
 use arbitrary::Unstructured;
 
-use super::combine::weighted;
 use super::fieldcat::{self, Kind};
 use super::fieldquery::{Cx, Slip, Spelling};
+use crate::choose;
 use crate::generate::Draw;
 
 const SPELLING: Spelling = Spelling {
@@ -37,82 +37,89 @@ fn field(cx: &mut Cx<'_, '_>) -> (String, Kind) {
 
 /// What follows `field:` for a field of `kind`.
 fn value(cx: &mut Cx<'_, '_>, kind: Kind) -> String {
-    match *weighted(&mut cx.d, &[(8, 0), (3, 1), (2, 2), (1, 3)]) {
-        0 => cx.plain_value(kind),
-        1 => cx.phrase(),
+    choose!(cx.d;
+        8 => cx.plain_value(kind),
+        3 => cx.phrase(),
         2 => cx.wildcard(),
-        _ => "*".to_owned(),
-    }
+        else 1 => "*".to_owned(),
+    )
 }
 
 fn term(cx: &mut Cx<'_, '_>) -> String {
     let (name, kind) = field(cx);
-    match *weighted(
-        &mut cx.d,
-        &[(10, 0), (3, 1), (3, 2), (2, 3), (1, 4), (1, 5), (1, 6)],
-    ) {
-        0 => {
-            if cx.slips.take(Slip::NoValue) {
-                return format!("{name}:");
-            }
-            let v = value(cx, kind);
-            format!("{name}: {v}")
-        }
-        // A list of values.
-        1 => {
-            let count = 2 + cx.d.below(2);
-            let values: Vec<String> = (0..count)
-                .map(|_| {
-                    let negated = cx.d.chance(1, 4);
-                    let v = cx.plain_value(kind);
-                    if negated { format!("not {v}") } else { v }
-                })
-                .collect();
-            let join = *cx.d.pick_ref(&[" or ", " and ", " OR "]);
-            format!("{name}: ({})", values.join(join))
-        }
-        // A range, for the fields that have an order.
-        2 => {
-            if !matches!(kind, Kind::Number | Kind::Date) {
-                let v = cx.plain_value(kind);
-                return format!("{name}: {v}");
-            }
-            let op = *cx.d.pick_ref(&[">", ">=", "<", "<="]);
-            let v = cx.plain_value(kind);
-            let v = if kind == Kind::Date { cx.quoted(&v) } else { v };
-            format!("{name} {op} {v}")
-        }
+    choose!(cx.d;
+        10 => match_value(cx, &name, kind),
+        3 => list(cx, &name, kind),
+        3 => range(cx, &name, kind),
         // Whether the field exists.
-        3 => format!("{name}: *"),
-        // A nested query.
-        4 => {
-            let (inner, inner_kind) = field(cx);
-            let v = cx.plain_value(inner_kind);
-            format!("{name}: {{ {inner}: {v} }}")
-        }
+        2 => format!("{name}: *"),
+        1 => nested(cx, &name),
         // A value with no field, searched in the default fields.
-        5 => cx.word().to_owned(),
-        _ => cx.phrase(),
+        1 => cx.word().to_owned(),
+        else 1 => cx.phrase(),
+    )
+}
+
+/// `field: value`, or `field:` for the slip that drops the value.
+fn match_value(cx: &mut Cx<'_, '_>, name: &str, kind: Kind) -> String {
+    if cx.slips.take(Slip::NoValue) {
+        return format!("{name}:");
     }
+    let v = value(cx, kind);
+    format!("{name}: {v}")
+}
+
+/// A list of values: `field: (a or not b)`.
+fn list(cx: &mut Cx<'_, '_>, name: &str, kind: Kind) -> String {
+    let count = 2 + cx.d.below(2);
+    let values: Vec<String> = (0..count)
+        .map(|_| {
+            let negated = cx.d.chance(1, 4);
+            let v = cx.plain_value(kind);
+            if negated { format!("not {v}") } else { v }
+        })
+        .collect();
+    let join = *cx.d.pick_ref(&[" or ", " and ", " OR "]);
+    format!("{name}: ({})", values.join(join))
+}
+
+/// A range, for the fields that have an order; a plain value for the others.
+fn range(cx: &mut Cx<'_, '_>, name: &str, kind: Kind) -> String {
+    if !matches!(kind, Kind::Number | Kind::Date) {
+        let v = cx.plain_value(kind);
+        return format!("{name}: {v}");
+    }
+    let op = *cx.d.pick_ref(&[">", ">=", "<", "<="]);
+    let v = cx.plain_value(kind);
+    let v = if kind == Kind::Date { cx.quoted(&v) } else { v };
+    format!("{name} {op} {v}")
+}
+
+/// A nested query: `field: { sub: x }`.
+fn nested(cx: &mut Cx<'_, '_>, name: &str) -> String {
+    let (inner, inner_kind) = field(cx);
+    let v = cx.plain_value(inner_kind);
+    format!("{name}: {{ {inner}: {v} }}")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use arbitrary::Unstructured;
 
+    use super::super::tests::buffers;
+
+    /// Every alternative of every `choose!` of this file, and of the field
+    /// queries' shared `fieldquery.rs`, is written (`generate::choose`).
     #[test]
-    fn a_bare_word_with_no_field_is_generated() {
-        let found = (0..4000u32).any(|seed| {
-            let bytes: Vec<u8> = (0..256u32)
-                .flat_map(|i| {
-                    seed.wrapping_mul(2_654_435_761)
-                        .wrapping_add(i * 977)
-                        .to_le_bytes()
-                })
-                .collect();
-            let q = query(&mut Unstructured::new(&bytes));
-            !q.is_empty() && q.chars().all(|c| c.is_ascii_lowercase())
-        });
-        assert!(found, "no query was a bare word");
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("kuery.rs"),
+            || {
+                for bytes in buffers(3_000, 0x2771_0000_0002) {
+                    let _ = super::query(&mut Unstructured::new(&bytes));
+                }
+            },
+        );
     }
 }

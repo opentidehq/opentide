@@ -9,6 +9,7 @@
 
 use super::combine::{Depth, weighted};
 use super::fieldcat::{Field, Kind};
+use crate::choose;
 use crate::generate::Draw;
 
 /// How many queries in a hundred have a slip.
@@ -127,14 +128,17 @@ impl<'u, 'a> Cx<'u, 'a> {
         if !self.d.chance(1, 10) {
             return word.to_owned();
         }
-        match self.d.below(3) {
-            0 => "caf\u{e9}".to_owned(),
-            1 => {
-                let escape = *self.d.pick_ref(self.escapes);
-                format!("{word}{escape}{word}")
-            }
-            _ => "\u{1F600}x".to_owned(),
-        }
+        choose!(self.d;
+            1 => "caf\u{e9}".to_owned(),
+            1 => self.escaped(word),
+            else 1 => "\u{1F600}x".to_owned(),
+        )
+    }
+
+    /// `word` twice, with one of the language's escapes between.
+    fn escaped(&mut self, word: &str) -> String {
+        let escape = *self.d.pick_ref(self.escapes);
+        format!("{word}{escape}{word}")
     }
 
     /// A number, whole most of the time.
@@ -163,11 +167,11 @@ impl<'u, 'a> Cx<'u, 'a> {
         let word = self.word();
         let at = self.d.below(word.len().max(1)).max(1).min(word.len());
         let (head, tail) = word.split_at(at);
-        match self.d.below(3) {
-            0 => format!("{head}*"),
+        choose!(self.d;
+            1 => format!("{head}*"),
             1 => format!("{head}*{tail}"),
-            _ => format!("{head}?{tail}"),
-        }
+            else 1 => format!("{head}?{tail}"),
+        )
     }
 
     /// `text` quoted with `"`; its closing quote is the one a slip drops.
@@ -183,11 +187,11 @@ impl<'u, 'a> Cx<'u, 'a> {
     /// with a quote inside it, or with non-ASCII letters.
     pub fn phrase(&mut self) -> String {
         let text = if self.d.chance(1, 10) {
-            match self.d.below(3) {
-                0 => String::new(),
+            choose!(self.d;
+                1 => String::new(),
                 1 => format!("{} \\\"{}\\\" {}", self.word(), self.word(), self.word()),
-                _ => "caf\u{e9} \u{1F600}".to_owned(),
-            }
+                else 1 => "caf\u{e9} \u{1F600}".to_owned(),
+            )
         } else {
             self.d.name()
         };
@@ -253,5 +257,22 @@ mod ip_tests {
             seen.insert(ip);
         }
         assert!(seen.len() > 10);
+    }
+
+    /// Every alternative of every `choose!` of this file is written, through
+    /// the three languages that share it (`generate::choose`).
+    #[test]
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("fieldquery.rs"),
+            || {
+                for bytes in super::super::tests::buffers(3_000, 0x2771_0000_0001) {
+                    let _ = super::super::kuery::query(&mut Unstructured::new(&bytes));
+                    let _ = super::super::lucene::query(&mut Unstructured::new(&bytes), "");
+                    let _ = super::super::datadog::query(&mut Unstructured::new(&bytes));
+                }
+            },
+        );
     }
 }
