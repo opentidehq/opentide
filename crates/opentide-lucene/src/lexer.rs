@@ -14,6 +14,9 @@ use crate::scan::{boost_end, phrase_end, range_end, regexp_end, sp_end, term_end
 use crate::syntax::SyntaxKind;
 use SyntaxKind as K;
 use opentide_parse::Lexeme;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Lucene's whitespace: NBSP is a term character, U+3000 is whitespace.
 fn is_ws(c: char) -> bool {
@@ -232,10 +235,23 @@ impl<'s> Lexer<'s> {
     }
 }
 
-/// Lexes `source`; the lexemes tile it: the loop is `opentide_parse::lex_tokens`,
-/// proved (#2711), with this lexer as its token stream.
-pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
-    let mut lexer = Lexer {
+verus! {
+
+// The lexer, opaque to the proofs: its steps are read through `TokenStream`.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExLexer<'s>(Lexer<'s>);
+
+/// The lexer of `source`, at its start. Trusted, with `Lexer`'s `TokenStream`
+/// (docs/internal/proofs.md): its text is the source and it starts at 0.
+#[verifier::external_body]
+fn lexer(source: &str) -> (r: Lexer<'_>)
+    ensures
+        opentide_parse::stream_text(r) == source.spec_bytes(),
+        opentide_parse::stream_at(r) == 0,
+{
+    Lexer {
         source,
         pos: 0,
         pending: None,
@@ -244,7 +260,17 @@ pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
         stop: 0,
         phrase_reads: 0,
         regexp_reads: 0,
-    };
+    }
+}
+
+/// Lexes `source`; the lexemes tile it (`tiled`, #2944): the loop is
+/// `opentide_parse::lex_tokens`, proved (#2711), with this lexer as its token
+/// stream.
+pub(crate) fn lex(source: &str) -> (r: Vec<Lexeme>)
+    ensures
+        opentide_parse::tiled(r@, source.spec_bytes()),
+{
+    let mut lexer = lexer(source);
     opentide_parse::lex_tokens(source, &mut lexer)
 }
 
@@ -254,7 +280,8 @@ pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
 /// the promise says holds by this check, whatever the steps do; it is an error
 /// token, which `lex_tokens` makes one character and resumes after.
 impl opentide_parse::TokenStream for Lexer<'_> {
-    fn next_token(&mut self) -> Option<(bool, usize)> {
+    #[verifier::external_body]
+    fn next_token(&mut self) -> (r: Option<(bool, usize)>) {
         if self.pos >= self.source.len() {
             return None;
         }
@@ -276,18 +303,22 @@ impl opentide_parse::TokenStream for Lexer<'_> {
         }
     }
 
+    #[verifier::external_body]
     fn resume(&mut self, at: usize) {
         self.pos = at;
         self.mode = Mode::Normal;
     }
 
-    fn kind(&mut self, _start: usize, _end: usize) -> rowan::SyntaxKind {
+    #[verifier::external_body]
+    fn kind(&mut self, _start: usize, _end: usize) -> (r: rowan::SyntaxKind) {
         self.pending
             .take()
             .map_or(K::ErrorToken, |(kind, _)| kind)
             .raw()
     }
 }
+
+} // verus!
 
 #[cfg(test)]
 #[path = "lexer_as_before.rs"]

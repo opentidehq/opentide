@@ -233,35 +233,35 @@ pub fn word_end(text: &str, m: usize) -> (r: (usize, Ghost<int>))
 }
 
 /// Kibana KQL's quoted string (`grammar.peggy`'s `QuotedString`): `"`, a
-/// backslash taking any byte but a line feed (`"x\<LF>` never closes), and
-/// no byte that stops it.
+/// backslash taking any byte, and no byte that stops it. Kibana reads `\"`
+/// and `\\` as escapes and a `\` before anything else as itself
+/// (`QuotedCharacter`'s `[^"]`); for where the string ends the two are one
+/// reading, a line break included: `"x\<LF>y"` closes (#3204).
 pub const RULE: QuoteRule = QuoteRule {
     delim: 0x22,
     escape: Escape::Backslash,
     stops: ByteSet(0),
-    // A line feed: bit 0x0A.
-    unescaped: ByteSet(0x400),
+    unescaped: ByteSet(0),
 };
 
 /// [`RULE`] is one the kernel scans by: its delimiter is ASCII, no `\`, and
-/// nothing stops it; a backslash cannot take a line feed and takes any other
-/// byte.
+/// nothing stops it; a backslash takes any byte.
 pub proof fn lemma_rule()
     ensures
         RULE.wf(),
         RULE.stops@ == ISet::<u8>::empty(),
-        RULE.unescaped@ == ISet::<u8>::empty().insert(0x0Au8),
+        RULE.unescaped@ == ISet::<u8>::empty(),
 {
     assert forall|c: u8| !RULE.stops@.contains(c) by {
         let i = c as u128;
         assert((0u128 >> i) & 1u128 != 1u128) by (bit_vector);
     }
     assert(RULE.stops@ =~= ISet::<u8>::empty());
-    assert forall|c: u8| RULE.unescaped@.contains(c) == (c == 0x0Au8) by {
+    assert forall|c: u8| !RULE.unescaped@.contains(c) by {
         let i = c as u128;
-        assert(i < 128 ==> (((0x400u128 >> i) & 1u128 == 1u128) <==> i == 10)) by (bit_vector);
+        assert((0u128 >> i) & 1u128 != 1u128) by (bit_vector);
     }
-    assert(RULE.unescaped@ =~= ISet::<u8>::empty().insert(0x0Au8));
+    assert(RULE.unescaped@ =~= ISet::<u8>::empty());
 }
 
 /// The bytes a lex reads per byte of its token, at most: the word scan's two

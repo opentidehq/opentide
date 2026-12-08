@@ -193,7 +193,10 @@ jobs:
           python3 scripts/ci/weekly_fuzz.py mutants-args --plan replay-plan --shard "${SHARD}" \
             > "${RUNNER_TEMP}/replay-scope.txt"
           mapfile -t scope < "${RUNNER_TEMP}/replay-scope.txt"
-          timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m" \
+          # Without the step's output and summary files, as the nightly's shards
+          # (a line a test appends there fails the step; #2584).
+          env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY \
+            timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m" \
             cargo mutants --in-place "${scope[@]}" --baseline skip --shuffle --timeout 900 \
               --caught --unviable --cargo-test-arg=--profile=mutants \
               --output replay-shard -- --test replay -E "${REPLAY_FILTER}" || status=$?

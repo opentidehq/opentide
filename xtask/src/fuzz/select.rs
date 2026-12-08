@@ -221,7 +221,8 @@ impl Graph {
             .get("workspace_root")
             .and_then(Value::as_str)
             .context("cargo metadata names no workspace_root")?;
-        let prefix = format!("{}/", root.trim_end_matches('/'));
+        // Windows' cargo metadata spells paths with `\`: the table is in `/`.
+        let prefix = format!("{}/", root.replace('\\', "/").trim_end_matches('/'));
         let members: BTreeSet<&str> = metadata
             .get("workspace_members")
             .and_then(Value::as_array)
@@ -250,7 +251,9 @@ impl Graph {
             let manifest = package
                 .get("manifest_path")
                 .and_then(Value::as_str)
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .replace('\\', "/");
+            let manifest = manifest.as_str();
             let dir = manifest
                 .strip_prefix(&prefix)
                 .unwrap_or(manifest)
@@ -892,11 +895,32 @@ pub fn outputs(shards: &[Shard]) -> Result<Vec<(&'static str, String)>> {
     ])
 }
 
-/// Runs `fuzz select`: the exit code.
+/// Runs `fuzz select`: the exit code. The step's outputs and summary go to the files
+/// `GITHUB_OUTPUT` and `GITHUB_STEP_SUMMARY` name, when set.
 ///
 /// # Errors
 /// When the config, the metadata or the output cannot be read or written.
 pub fn run(args: &SelectArgs) -> Result<u8> {
+    let github_output = std::env::var_os("GITHUB_OUTPUT");
+    let github_summary = std::env::var_os("GITHUB_STEP_SUMMARY");
+    run_in(
+        args,
+        github_output.as_deref().map(Path::new),
+        github_summary.as_deref().map(Path::new),
+    )
+}
+
+/// Runs `fuzz select` with the step's output and summary files given, not read from the
+/// environment: a test that runs it inside a CI step (the gate's, a mutants shard's) must not
+/// append to that step's files, where a stray line fails the step (#2584).
+///
+/// # Errors
+/// When the config, the metadata or the output cannot be read or written.
+pub fn run_in(
+    args: &SelectArgs,
+    github_output: Option<&Path>,
+    github_summary: Option<&Path>,
+) -> Result<u8> {
     let root = workspace()?.root;
     let config = args
         .config
@@ -949,18 +973,8 @@ pub fn run(args: &SelectArgs) -> Result<u8> {
     }
     let values = outputs(&shards)?;
     let mut stdout = std::io::stdout();
-    let github_output = std::env::var_os("GITHUB_OUTPUT");
-    write_outputs(
-        github_output.as_deref().map(Path::new),
-        &values,
-        &mut stdout,
-    )?;
-    let github_summary = std::env::var_os("GITHUB_STEP_SUMMARY");
-    summarise(
-        github_summary.as_deref().map(Path::new),
-        &summary(&selection),
-        &mut stdout,
-    )?;
+    write_outputs(github_output, &values, &mut stdout)?;
+    summarise(github_summary, &summary(&selection), &mut stdout)?;
     Ok(0)
 }
 
@@ -1105,6 +1119,24 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
 
     fn graph() -> Graph {
         Graph::from_metadata(&metadata()).unwrap()
+    }
+
+    #[test]
+    fn windows_metadata_with_backslashes_gives_the_same_directories() {
+        // `cargo metadata` on Windows: `D:\repo` and `D:\repo\crates\...\Cargo.toml`.
+        let mut meta = metadata();
+        meta["workspace_root"] = json!("D:\\repo");
+        for package in meta["packages"].as_array_mut().unwrap() {
+            let dir = package["manifest_path"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("/repo/")
+                .unwrap()
+                .replace('/', "\\");
+            package["manifest_path"] = json!(format!("D:\\repo\\{dir}"));
+        }
+        let windows = Graph::from_metadata(&meta).unwrap();
+        assert_eq!(windows.dirs, graph().dirs);
     }
 
     fn config() -> BTreeMap<String, Target> {
@@ -2014,7 +2046,7 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
             Some(out.clone()),
         );
         selecting.reach = Some(dir.path().join("fuzz-reach"));
-        assert_eq!(run(&selecting).unwrap(), 0);
+        assert_eq!(run_in(&selecting, None, None).unwrap(), 0);
         let selection: Value =
             serde_json::from_str(&std::fs::read_to_string(out.join("selection.json")).unwrap())
                 .unwrap();
@@ -2039,7 +2071,7 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
             Some(out.clone()),
         );
         selecting.reach = Some(reach);
-        assert_eq!(run(&selecting).unwrap(), 0);
+        assert_eq!(run_in(&selecting, None, None).unwrap(), 0);
         let selection: Value =
             serde_json::from_str(&std::fs::read_to_string(out.join("selection.json")).unwrap())
                 .unwrap();
@@ -2069,7 +2101,7 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
             );
             selecting.head = head.to_string();
             selecting.seed = seed.map(ToString::to_string);
-            run(&selecting).unwrap();
+            run_in(&selecting, None, None).unwrap();
             std::fs::read_to_string(out.join("shards.json")).unwrap()
         };
         assert_eq!(plan("h1", None), plan("h1", None));
@@ -2292,7 +2324,7 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
             true,
             Some(out.clone()),
         );
-        assert_eq!(run(&selecting).unwrap(), 0);
+        assert_eq!(run_in(&selecting, None, None).unwrap(), 0);
         assert!(!out.exists());
     }
 
@@ -2306,7 +2338,7 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
             false,
             Some(out.clone()),
         );
-        assert_eq!(run(&selecting).unwrap(), 0);
+        assert_eq!(run_in(&selecting, None, None).unwrap(), 0);
         let shards: Value =
             serde_json::from_str(&std::fs::read_to_string(out.join("shards.json")).unwrap())
                 .unwrap();
@@ -2320,14 +2352,37 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
     }
 
     #[test]
+    fn a_run_writes_its_outputs_and_summary_to_the_files_it_is_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let (output, summary) = (dir.path().join("output"), dir.path().join("summary"));
+        std::fs::write(&output, "earlier=1\n").unwrap();
+        let selecting = args(dir.path(), &["crates/opentide-kql/src/a.rs:7"], false, None);
+        assert_eq!(
+            run_in(&selecting, Some(&output), Some(&summary)).unwrap(),
+            0
+        );
+        let written = std::fs::read_to_string(&output).unwrap();
+        assert!(written.starts_with("earlier=1\n"), "{written}");
+        let lines: Vec<&str> = written.lines().skip(1).collect();
+        assert!(!lines.is_empty(), "{written}");
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.split_once('=').is_some_and(|(key, _)| !key.is_empty())),
+            "every output line is key=value: {written}"
+        );
+        assert!(!std::fs::read_to_string(&summary).unwrap().is_empty());
+    }
+
+    #[test]
     fn a_config_or_metadata_that_cannot_be_read_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let mut selecting = args(dir.path(), &["docs/a.md"], true, None);
         selecting.config = Some(dir.path().join("missing.toml"));
-        assert!(run(&selecting).is_err());
+        assert!(run_in(&selecting, None, None).is_err());
         let mut selecting = args(dir.path(), &["docs/a.md"], true, None);
         selecting.metadata = Some(dir.path().join("missing.json"));
-        assert!(run(&selecting).is_err());
+        assert!(run_in(&selecting, None, None).is_err());
     }
 
     #[test]

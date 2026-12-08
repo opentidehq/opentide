@@ -261,7 +261,9 @@ impl DeployRequest {
 ///
 /// `#[non_exhaustive]`: a [`Deployer`] outside this crate builds one with
 /// [`DeployOutcome::new`] (and [`DeployOutcome::with_warnings`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Two outcomes are equal when what a caller reads of them is: the
+/// crate's own `id_change` is not compared.
+#[derive(Clone, Debug, Eq)]
 #[non_exhaustive]
 pub struct DeployOutcome {
     /// The platform's identifier of the rule, kept in deployment state.
@@ -279,6 +281,19 @@ pub struct DeployOutcome {
     /// level (`sysdig_rule_created` with the rule's id): not warnings, and
     /// nothing to act on.
     pub events: Vec<DeployEvent>,
+    /// What a by-id connector said the deploy did to the stored id (#2939):
+    /// deployment state follows it rather than decoding `remote_id`. `None`
+    /// for the other platforms and for a plugin, whose `remote_id` is read.
+    pub(crate) id_change: Option<crate::deploy::outcome::IdChange>,
+}
+
+impl PartialEq for DeployOutcome {
+    fn eq(&self, other: &Self) -> bool {
+        self.remote_id == other.remote_id
+            && self.operation == other.operation
+            && self.warnings == other.warnings
+            && self.events == other.events
+    }
 }
 
 impl DeployOutcome {
@@ -290,6 +305,21 @@ impl DeployOutcome {
             operation,
             warnings: Vec::new(),
             events: Vec::new(),
+            id_change: None,
+        }
+    }
+
+    /// `operation` done by a by-id connector that says what it did to the
+    /// stored id (`change`, #2939); `remote_id` is what that change means
+    /// for a request naming `rule_id`.
+    pub(crate) fn with_id_change(
+        change: crate::deploy::outcome::IdChange,
+        rule_id: &str,
+        operation: Operation,
+    ) -> Self {
+        Self {
+            id_change: Some(change.clone()),
+            ..Self::new(change.remote_id(rule_id), operation)
         }
     }
 
@@ -509,9 +539,12 @@ impl DeployError {
 
     /// The same failure, after the deploy did *partial*
     /// ([`DeployError::partial`]): nothing is kept when it carries no id,
-    /// warning or event.
+    /// warning or event. A partial carries no `IdChange`: its state is read
+    /// from its `remote_id` alone, so the intent the connector built its
+    /// outcome with is dropped here, once for every connector (#2939).
     #[must_use]
-    pub fn with_partial(mut self, partial: DeployOutcome) -> Self {
+    pub fn with_partial(mut self, mut partial: DeployOutcome) -> Self {
+        partial.id_change = None;
         let empty =
             partial.remote_id.is_none() && partial.warnings.is_empty() && partial.events.is_empty();
         self.partial = (!empty).then(|| Box::new(partial));

@@ -1115,7 +1115,9 @@ mod tests {
     }
 
     /// A sparse file of `len` bytes: the length is in its metadata, nothing
-    /// is allocated, and the refusal comes before a byte is read.
+    /// is allocated, and the refusal comes before a byte is read. Unix only, as
+    /// its one test.
+    #[cfg(unix)]
     fn sparse(dir: &Path, len: u64) -> PathBuf {
         let path = dir.join("big.kql");
         std::fs::File::create(&path)

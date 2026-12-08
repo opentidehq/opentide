@@ -941,7 +941,9 @@ mod tests {
                 .dry_run
                 .payload
                 .get("message")
-                .and_then(|m| m.as_str()),
+                .and_then(|m| m.as_str())
+                .map(crate::slashes)
+                .as_deref(),
             Some("/ws/objects/rules/fuzz.yaml: rule has no uuid")
         );
         // The files the dry run could not read are named from the working directory too.
