@@ -748,6 +748,8 @@ pub fn encode_lsp_semantic_tokens(tokens: &[HighlightToken]) -> Vec<u32> {
 /// Encodes the kept tokens, five `u32` each ([`Encoder::push`], proved).
 /// For tokens sorted by start, as every producer here sorts them
 /// ([`tokens_with`]), a client decoding the deltas gets back every start.
+/// Sorted by byte start is sorted by position: the position of an offset
+/// never moves back as the offset grows (`opentide_spec::lemma_position_monotone`).
 fn encode_semantic_tokens_with(
     tokens: &[HighlightToken],
     keep: impl Fn(&HighlightToken) -> bool,
@@ -1820,6 +1822,65 @@ mod tests {
         let all = super::encode_semantic_tokens_with(&tokens, |_| true, |t| t.token_type);
         assert_eq!(all.len(), 7 * 5);
         assert_eq!(&all[..10], [0, 0, 1, 3, 0, 0, 1, 1, 3, 0]);
+    }
+
+    /// #2949: tokens sorted by byte start are sorted by position
+    /// (`opentide_spec::lemma_position_monotone`, proved for `offset_to_position`'s
+    /// scan), so the proved encoder's input is in the order it requires and a
+    /// client reads back every start. Held here for the producer's own sort
+    /// and its line table: every span of every short text over one-, two-,
+    /// three- and four-byte characters and each line break, given in reverse.
+    #[test]
+    fn tokens_are_encoded_in_position_order() {
+        use opentide_core::ByteSpan;
+        let spec = super::HighlightSpec::load().unwrap();
+        let pieces = [
+            "a",
+            "\u{e9}",
+            "\u{20ac}",
+            "\u{1F600}",
+            "\n",
+            "\r\n",
+            "\r",
+            " ",
+        ];
+        let mut texts = vec![String::new()];
+        for _ in 0..4 {
+            texts = texts
+                .iter()
+                .flat_map(|prefix| pieces.iter().map(move |piece| format!("{prefix}{piece}")))
+                .collect();
+        }
+        for text in texts {
+            let bounds: Vec<usize> = (0..=text.len())
+                .filter(|at| text.is_char_boundary(*at))
+                .collect();
+            let mut spans = Vec::new();
+            for &start in &bounds {
+                for &end in bounds.iter().filter(|end| **end > start) {
+                    spans.push((ByteSpan::new(start, end), "keyword"));
+                }
+            }
+            spans.reverse();
+            let tokens = super::tokens_from_spans(&spec, &text, &spans).unwrap();
+            let starts: Vec<(u32, u32)> = tokens
+                .iter()
+                .map(|t| (t.range.start.line, t.range.start.character))
+                .collect();
+            assert!(starts.is_sorted(), "{text:?}: {starts:?}");
+            // The client's reading of the deltas.
+            let data = super::encode_semantic_tokens(&tokens);
+            let (mut line, mut character) = (0, 0);
+            let read: Vec<(u32, u32)> = data
+                .chunks(5)
+                .map(|t| {
+                    line += t[0];
+                    character = if t[0] == 0 { character + t[1] } else { t[1] };
+                    (line, character)
+                })
+                .collect();
+            assert_eq!(read, starts, "{text:?}");
+        }
     }
 
     /// A place past the bundled table is no list, not a panic.

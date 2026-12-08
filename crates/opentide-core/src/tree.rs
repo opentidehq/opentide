@@ -17,7 +17,6 @@
 //! anchor. Trees are immutable: a changed tree is a new tree, made with [`Builder::graft`] for
 //! what it keeps.
 
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -177,13 +176,19 @@ impl Writer {
         }
     }
 
-    /// Copies `node`, of another tree, as a new node of this one, without recursion. A shared
-    /// node (an anchor) is copied once per `memo`, so a DAG stays a DAG and the copy is as small
-    /// as the original; a node no alias shares is copied without a lookup.
+    /// Copies the node `root` of the tree `src`, as a new node of this one, without recursion. A
+    /// shared node (an anchor) is copied once per `memo`, so a DAG stays a DAG and the copy is as
+    /// small as the original; a node no alias shares is copied without a lookup.
+    ///
+    /// `memo[id]` is the copy of the shared node `id` of `src`, if one was made. It is empty
+    /// until `src` has a shared node to copy, and then `src.len()` long (every id is below
+    /// that), so a tree with no alias never pays for the table. It belongs to `src` alone:
+    /// another tree's copies are another table's.
     fn copy(
         &mut self,
-        node: Node<'_>,
-        memo: &mut HashMap<(usize, NodeId), NodeId>,
+        src: &Nodes,
+        root: NodeId,
+        memo: &mut Vec<Option<NodeId>>,
     ) -> Result<NodeId, Overflow> {
         /// A collection being copied: its node, its next child, and its base on the stack.
         struct Open {
@@ -191,15 +196,27 @@ impl Writer {
             next: usize,
             base: usize,
         }
-        let tree: &Tree = node.tree;
-        let key = |id: NodeId| (std::ptr::from_ref(tree) as usize, id);
+        /// Records that `copied` is the copy of the shared node `id`.
+        fn remember(memo: &mut Vec<Option<NodeId>>, len: usize, id: NodeId, copied: NodeId) {
+            if memo.is_empty() {
+                memo.resize(len, None);
+            }
+            if let Some(slot) = memo.get_mut(id as usize) {
+                *slot = Some(copied);
+            }
+        }
         let mut open: Vec<Open> = Vec::new();
-        let mut current = node.id;
+        let mut current = root;
         loop {
-            let rec = *tree.rec(current);
+            let rec = *src.rec(current);
             let shared = rec.meta & SHARED != 0;
-            let mut finished = match shared.then(|| memo.get(&key(current))).flatten() {
-                Some(&copied) => Some(copied),
+            let known = if shared {
+                memo.get(current as usize).copied().flatten()
+            } else {
+                None
+            };
+            let mut finished = match known {
+                Some(copied) => Some(copied),
                 _ if matches!(rec.meta & KIND_MASK, SEQ | MAP) => {
                     open.push(Open {
                         id: current,
@@ -209,9 +226,9 @@ impl Writer {
                     None
                 }
                 _ => {
-                    let copied = self.copy_scalar(tree, current)?;
+                    let copied = self.copy_scalar(src, current)?;
                     if shared {
-                        memo.insert(key(current), copied);
+                        remember(memo, src.len(), current, copied);
                     }
                     Some(copied)
                 }
@@ -227,33 +244,33 @@ impl Writer {
                 let Some(top) = open.last_mut() else {
                     return Err(Overflow);
                 };
-                if let Some(&child) = tree.children(top.id).get(top.next) {
+                if let Some(&child) = src.children(top.id).get(top.next) {
                     top.next += 1;
                     current = child;
                     break;
                 }
                 let (id, base) = (top.id, top.base);
                 open.pop();
-                let rec = *tree.rec(id);
+                let rec = *src.rec(id);
                 let copied = self.close(rec.meta & KIND_MASK == MAP, base, rec.start, rec.end)?;
                 if rec.meta & SHARED != 0 {
                     self.share(copied);
-                    memo.insert(key(id), copied);
+                    remember(memo, src.len(), id, copied);
                 }
                 finished = Some(copied);
             }
         }
     }
 
-    /// Copies the scalar `id` of `tree`, its text and its written text included.
-    fn copy_scalar(&mut self, tree: &Tree, id: NodeId) -> Result<NodeId, Overflow> {
-        let rec = tree.rec(id);
+    /// Copies the scalar `id` of `src`, its text and its written text included.
+    fn copy_scalar(&mut self, src: &Nodes, id: NodeId) -> Result<NodeId, Overflow> {
+        let rec = src.rec(id);
         let kind = rec.meta & KIND_MASK;
         let text = match kind {
-            STR | DATETIME => Some(self.push_text(tree.nodes.str_of(id))?),
+            STR | DATETIME => Some(self.push_text(src.str_of(id))?),
             _ => None,
         };
-        let written = match tree.nodes.written_of(id) {
+        let written = match src.written_of(id) {
             None => None,
             Some(written) => Some(self.push_text(written)?),
         };
@@ -953,11 +970,13 @@ pub struct Builder {
     root: Option<NodeId>,
     error: Option<BuildError>,
     mark: Mark,
-    /// The shared nodes grafted so far, by their tree's address and id, so a DAG stays a DAG.
-    copies: HashMap<(usize, NodeId), NodeId>,
-    /// Every tree `copies` holds a node of: kept alive so that no other tree takes its address
-    /// while the builder lives, which would make `copies` answer for the wrong node.
-    sources: Vec<Arc<Tree>>,
+    /// The shared nodes grafted so far, a table for each source tree that had one (`Writer::copy`),
+    /// so a DAG stays a DAG. The tree is kept alive and found by `Arc::ptr_eq`: no other tree can
+    /// take its address while the builder lives, which would make its table answer for the wrong
+    /// node.
+    /// shortcut: found by a linear scan of the trees with aliases; index by address if a builder
+    /// grafts from thousands of such trees.
+    copies: Vec<(Arc<Tree>, Vec<Option<NodeId>>)>,
     /// The expansion bounds of the subtrees grafted so far, each counted per graft: added to
     /// the records written for the tree's [`Node::expansion_bound`].
     grafted: u64,
@@ -1002,19 +1021,23 @@ impl Builder {
     /// included. A node an alias shares is copied once however often it is grafted, so a tree
     /// of aliases stays as small as it was written.
     pub fn graft(&mut self, node: Node<'_>) -> &mut Self {
-        let memoised = self.copies.len();
-        let made = self.writer.copy(node, &mut self.copies);
+        let known = self
+            .copies
+            .iter()
+            .position(|(tree, _)| Arc::ptr_eq(tree, node.tree));
+        let mut fresh = Vec::new();
+        let table = match known {
+            Some(at) => &mut self.copies[at].1,
+            None => &mut fresh,
+        };
+        let made = self.writer.copy(&node.tree.nodes, node.id, table);
+        // A tree that had shared nodes to copy is kept, with its table.
+        if known.is_none() && !fresh.is_empty() {
+            self.copies.push((Arc::clone(node.tree), fresh));
+        }
         // The copy expands to what the subtree did, at most its tree's bound, whether its nodes
         // are new or memoised.
         self.grafted = self.grafted.saturating_add(node.tree.expansion);
-        if self.copies.len() > memoised
-            && !self
-                .sources
-                .iter()
-                .any(|source| Arc::ptr_eq(source, node.tree))
-        {
-            self.sources.push(Arc::clone(node.tree));
-        }
         self.made(made)
     }
 
@@ -1588,6 +1611,33 @@ l3: [*l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2]
         second.graft(first.node());
         let second = second.finish().unwrap();
         assert_eq!(second.tree().node_count(), 7);
+    }
+
+    /// #2945: a source tree with no shared node gets no table (a graft of a leaf out of a large
+    /// document does not cost the document), and one with shared nodes gets one, found again by
+    /// the next graft out of it.
+    #[test]
+    fn only_a_tree_with_shared_nodes_gets_a_memo_table() {
+        let plain = load("a: 1\nb: [2, 3]\n").unwrap();
+        let aliased = load("a: &x [1, 2]\nb: *x\nc: 3\n").unwrap();
+        let mut b = Builder::new();
+        b.seq();
+        b.graft(plain.root_node().unwrap().get("b").unwrap());
+        assert!(b.copies.is_empty());
+        let a = aliased.root_node().unwrap().get("a").unwrap();
+        b.graft(a);
+        assert_eq!(b.copies.len(), 1);
+        assert_eq!(
+            b.copies[0].1.len(),
+            aliased.root_node().unwrap().tree.nodes.len()
+        );
+        // The anchor again, from the same table: one copy, not two.
+        b.graft(aliased.root_node().unwrap().get("b").unwrap());
+        assert_eq!(b.copies.len(), 1);
+        b.end();
+        let built = b.finish().unwrap();
+        // The sequence, `[2, 3]` (three), and `[1, 2]` (three) once.
+        assert_eq!(built.tree().node_count(), 7);
     }
 
     #[test]

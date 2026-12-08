@@ -7,6 +7,8 @@
 //! - line endings: [`universal_newlines`] reads `\r\n` and a lone `\r` as
 //!   `\n`; [`newline_of`] is the line ending a file writes (CRLF when it has
 //!   one) and [`with_newlines_of`] writes a text in it;
+//! - [`lines`]: a text's lines, ended by `\n`, `\r\n` or a lone `\r` (LSP 3.17's end-of-line
+//!   sequences, #2849), one iterator for every caller;
 //! - [`fill`]: `{name}` placeholders of a template filled in, in one pass;
 //! - [`unique`]: each item once, in the order it first came (names, ids),
 //!   in linear time;
@@ -27,7 +29,8 @@
 //! the original has a CRLF (`has_crlf`, what [`newline_of`] reads) and the
 //! text as it is otherwise; [`fill`] is `fill_spec`, one pass from the left
 //! in which a value is never read again; [`cut`] is exactly the bytes
-//! `text[start..end]` when both ends are char boundaries (`cargo xtask
+//! `text[start..end]` when both ends are char boundaries; [`next_line`] reads
+//! the line from a byte on, and the lines it gives tile the text (`cargo xtask
 //! verify`). A normal build erases the specs and proofs.
 
 use std::borrow::Cow;
@@ -996,6 +999,57 @@ pub fn cut(text: &str, start: usize, end: usize) -> (r: &str)
     }
 }
 
+/// The length of the line break that starts at byte `i` of `s`: 2 for
+/// `\r\n`, 1 for a lone `\r` or a `\n`, 0 where none starts (`\r` and `\n`
+/// are ASCII, so no UTF-8 character holds one of their bytes).
+pub open spec fn line_break_len(s: Seq<u8>, i: int) -> int {
+    if i < 0 || i >= s.len() {
+        0
+    } else if s[i] == 13u8 && i + 1 < s.len() && s[i + 1] == 10u8 {
+        2
+    } else if s[i] == 13u8 || s[i] == 10u8 {
+        1
+    } else {
+        0
+    }
+}
+
+/// The first line of `bytes` from byte `from`: its content is `from..end`,
+/// its line break `end..next`, and the next line starts at `next`. The
+/// content holds no `\r` or `\n`; the break is the one that starts at `end`
+/// (`line_break_len`), none only at the end of the text; and unless `from` is
+/// the end, `next` is past `from`, so reading line after line tiles the text:
+/// each line's content and break, in order, are the text.
+pub fn next_line_in(bytes: &[u8], from: usize) -> (r: (usize, usize))
+    requires
+        from <= bytes.len(),
+    ensures
+        from <= r.0 <= r.1 <= bytes.len(),
+        forall|k: int| from <= k < r.0 ==> #[trigger] bytes@[k] != 10u8 && bytes@[k] != 13u8,
+        r.1 - r.0 == line_break_len(bytes@, r.0 as int),
+        r.0 == bytes.len() <==> r.1 == r.0,
+        from < bytes.len() ==> r.1 > from,
+{
+    let n = bytes.len();
+    let mut end = from;
+    while end < n && bytes[end] != 10 && bytes[end] != 13
+        invariant
+            from <= end <= n,
+            n == bytes.len(),
+            forall|k: int| from <= k < end ==> #[trigger] bytes@[k] != 10u8 && bytes@[k] != 13u8,
+        decreases n - end,
+    {
+        end += 1;
+    }
+    if end == n {
+        (end, end)
+    } else if bytes[end] == 13 && end + 1 < n && bytes[end + 1] == 10 {
+        (end, end + 2)
+    } else {
+        (end, end + 1)
+    }
+}
+
 } // verus!
 
 /// The SHA-256 of `bytes`: 64 lowercase hex digits.
@@ -1003,6 +1057,45 @@ pub fn cut(text: &str, start: usize, end: usize) -> (r: &str)
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
+}
+
+/// The line of `text` from byte `from` (a char boundary): its content's end
+/// and the next line's start ([`next_line_in`], proved).
+#[must_use]
+pub fn next_line(text: &str, from: usize) -> (usize, usize) {
+    next_line_in(text.as_bytes(), from)
+}
+
+/// The lines of a text, without their line breaks, ended by `\n`, `\r\n` or
+/// a lone `\r` (LSP 3.17's end-of-line sequences). Like [`str::lines`], a
+/// text that ends in a line break has no empty line after it; a position
+/// model that wants that last line adds it itself.
+#[must_use]
+pub fn lines(text: &str) -> Lines<'_> {
+    Lines { text, next: 0 }
+}
+
+/// The iterator [`lines`] gives.
+#[derive(Clone, Debug)]
+pub struct Lines<'a> {
+    text: &'a str,
+    next: usize,
+}
+
+impl<'a> Iterator for Lines<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<&'a str> {
+        if self.next >= self.text.len() {
+            return None;
+        }
+        let (end, next) = next_line(self.text, self.next);
+        // `end` is at a `\r` or `\n` or the end, and `self.next` after a
+        // break or 0: char boundaries, so `get` never gives `None`.
+        let line = self.text.get(self.next..end)?;
+        self.next = next;
+        Some(line)
+    }
 }
 
 /// `text` with `\r\n` and a lone `\r` read as `\n`, as a text-mode read
@@ -1054,7 +1147,7 @@ pub fn shell_line<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
 mod tests {
     use std::borrow::Cow;
 
-    use super::{cut, fill, hex, newline_of, unique, universal_newlines, with_newlines_of};
+    use super::{cut, fill, hex, lines, newline_of, unique, universal_newlines, with_newlines_of};
 
     #[test]
     fn cut_reads_the_range_between_char_boundaries() {
@@ -1102,6 +1195,48 @@ mod tests {
         assert_eq!(cut("é!", 1, 2), "");
         assert_eq!(cut("é!", 3, 1), "");
         assert_eq!(cut("é!", 0, 9), "");
+    }
+
+    /// #2928: a line ends at `\n`, `\r\n` (one break) or a lone `\r`, and the
+    /// lines with their breaks tile the text.
+    #[test]
+    fn lines_end_at_each_line_break_and_tile_the_text() {
+        let cases: [(&str, &[&str]); 12] = [
+            ("", &[]),
+            ("\n", &[""]),
+            ("\r", &[""]),
+            ("\r\n", &[""]),
+            ("a", &["a"]),
+            ("a\nb", &["a", "b"]),
+            ("a\r\nb\r\n", &["a", "b"]),
+            ("a\rb", &["a", "b"]),
+            ("a\n\nb", &["a", "", "b"]),
+            ("a\r\r\nb\n\r", &["a", "", "b", ""]),
+            (
+                "\u{1F600}\r\u{e9}\n\u{20ac}",
+                &["\u{1F600}", "\u{e9}", "\u{20ac}"],
+            ),
+            ("a\n\r\nb\r\r", &["a", "", "b", ""]),
+        ];
+        for (text, want) in cases {
+            assert_eq!(lines(text).collect::<Vec<_>>(), want, "{text:?}");
+        }
+        // Each line's content and break, in order, are the text.
+        for text in ["a\r\nb\rc\n\r\n\u{1F600}\r", "\r\r\n\n"] {
+            let mut at = 0;
+            while at < text.len() {
+                let (end, next) = super::next_line(text, at);
+                assert!(at <= end && end < next && next <= text.len(), "{text:?}");
+                assert!(
+                    text.get(at..end)
+                        .unwrap()
+                        .bytes()
+                        .all(|b| b != b'\n' && b != b'\r')
+                );
+                assert!(matches!(text.get(end..next).unwrap(), "\n" | "\r" | "\r\n"));
+                at = next;
+            }
+        }
     }
 
     #[test]

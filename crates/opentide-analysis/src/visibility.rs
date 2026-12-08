@@ -59,7 +59,7 @@ pub fn declare_dataset(toml: Option<&str>, platform: &str, name: &str) -> Datase
     let text = toml.unwrap_or("");
     // Editors do not count a byte-order mark as a character of the first line.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let document = match toml_edit::ImDocument::parse(text) {
+    let document = match toml_edit::Document::parse(text) {
         Ok(document) => document,
         Err(error) => {
             return DatasetDeclaration::Refused(format!(

@@ -92,11 +92,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 # Canonical paths without Windows' `\\?\` prefix (the CLI's E2E tests).
 dunce = "1"
-toml = "0.8"
+toml = "1"
 # Spans of configuration TOML keys (opentide-analysis `config`); `display`
-# writes an edited document back (opentide-cli `setup platforms`). The version
-# `toml` 0.8 already locks.
-toml_edit = { version = "0.22", default-features = false, features = ["parse", "display"] }
+# writes an edited document back (opentide-cli `setup platforms`). On the
+# same `toml_parser`, `toml_writer` and `toml_datetime` as `toml` 1.
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 thiserror = "2"
 anyhow = "1"
 # The LSP host (#90, #185): framing, typed messages, file URIs.

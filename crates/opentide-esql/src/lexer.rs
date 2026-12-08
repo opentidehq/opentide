@@ -954,7 +954,7 @@ pub open spec fn triple_read(b: Seq<u8>, start: int) -> int {
 /// ES|QL's `"` string for the toolkit's quote scanner (#2918): a line break
 /// stops it where it stands, and a backslash takes any byte but a line feed
 /// (bits 0x0A and 0x0D: `0x2400`; 0x0A alone: `0x400`).
-pub const RULE: QuoteRule = QuoteRule {
+pub(crate) const RULE: QuoteRule = QuoteRule {
     delim: 0x22,
     escape: Escape::Backslash,
     stops: ByteSet(0x2400),

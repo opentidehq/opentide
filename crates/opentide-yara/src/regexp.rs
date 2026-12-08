@@ -154,6 +154,9 @@ pub proof fn lemma_brace_runs_disjoint(b: Seq<u8>, from: int, read: int, next: i
 thread_local! {
     /// The bytes the `{` scans looked at on this thread (the tests' count, #2948).
     static BRACE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Whether the `{` scans read as they did before #2948 (the first `}`
+    /// after the `{`), for the differential test.
+    static BRACE_AS_BEFORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// libyara's `RE_MAX_RANGE` (`INT16_MAX`).
@@ -718,12 +721,7 @@ impl Parser<'_> {
     /// literal: a repetition with blanks (`{1, 2}`), or `\b{start}`,
     /// `\b{end}`, `\b{start-half}`, `\b{end-half}`.
     fn yara_x_brace(&self, start: usize) -> bool {
-        let (found, read) = brace_close(self.src, start + 1);
-        #[cfg(test)]
-        BRACE_READS.set(BRACE_READS.get() + read);
-        #[cfg(not(test))]
-        let _ = read;
-        let Some(close) = found else {
+        let Some(close) = self.brace_end(start + 1) else {
             return false;
         };
         // Body bytes are ASCII.
@@ -752,15 +750,28 @@ impl Parser<'_> {
         }
     }
 
-    /// `{n}`, `{n,}`, `{,m}`, `{n,m}` at `self.pos` (just after `{`).
-    /// Advances past `}` and returns the bounds when it is one.
-    fn repeat_bounds(&mut self) -> Option<(u32, Option<u32>)> {
-        let (found, read) = brace_close(self.src, self.pos);
+    /// The `}` that closes a brace body starting at `from` (`brace_close`),
+    /// its reads counted in the tests.
+    fn brace_end(&self, from: usize) -> Option<usize> {
+        #[cfg(test)]
+        if BRACE_AS_BEFORE.get() {
+            return self.src[from..]
+                .iter()
+                .position(|&b| b == b'}')
+                .map(|c| from + c);
+        }
+        let (found, read) = brace_close(self.src, from);
         #[cfg(test)]
         BRACE_READS.set(BRACE_READS.get() + read);
         #[cfg(not(test))]
         let _ = read;
-        let close = found? - self.pos;
+        found
+    }
+
+    /// `{n}`, `{n,}`, `{,m}`, `{n,m}` at `self.pos` (just after `{`).
+    /// Advances past `}` and returns the bounds when it is one.
+    fn repeat_bounds(&mut self) -> Option<(u32, Option<u32>)> {
+        let close = self.brace_end(self.pos)? - self.pos;
         // Body bytes are ASCII.
         let body = std::str::from_utf8(&self.src[self.pos..self.pos + close]).ok()?;
         let (lo, hi) = match body.split_once(',') {
@@ -903,6 +914,52 @@ mod tests {
 
     fn body_byte_at_run_time(c: u8) -> bool {
         c.is_ascii_digit() || b", -adefhlnrst".contains(&c)
+    }
+
+    /// `check` answers as it did before #2948, when each `{` scan read to the
+    /// first `}` after it: everything it reports, over every expression of up
+    /// to six bytes of an alphabet of braces, repetition bytes, a blank, a
+    /// letter and `\b`, and over the `\b{…}` words (review of #3219).
+    #[test]
+    fn brace_scans_answer_as_before() {
+        let both = |s: &str| {
+            BRACE_AS_BEFORE.set(true);
+            let before = format!("{:?}", check(s));
+            BRACE_AS_BEFORE.set(false);
+            (before, format!("{:?}", check(s)))
+        };
+        const ALPHABET: &[&str] = &["{", "}", "1", ",", " ", "a", "\\b", "x"];
+        let mut texts = vec![String::new()];
+        for _ in 0..5 {
+            let mut next = Vec::new();
+            for t in &texts {
+                for piece in ALPHABET {
+                    let s = format!("{t}{piece}");
+                    let (before, now) = both(&s);
+                    assert_eq!(before, now, "{s:?}");
+                    next.push(s);
+                }
+            }
+            texts = next;
+        }
+        for word in [
+            "start",
+            "end",
+            "start-half",
+            "end-half",
+            "stat",
+            "1,a",
+            "1, 2",
+        ] {
+            for s in [
+                format!("\\b{{{word}}}"),
+                format!("a{{{word}}}"),
+                format!("\\b{{{word}"),
+            ] {
+                let (before, now) = both(&s);
+                assert_eq!(before, now, "{s:?}");
+            }
+        }
     }
 
     /// The `{` scans read a bounded number of bytes per byte of the
