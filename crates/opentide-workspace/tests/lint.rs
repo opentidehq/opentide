@@ -1156,6 +1156,35 @@ mod lint {
         assert_eq!(second.fixed, 0);
     }
 
+    /// A file is on its collision name only when what follows `{stem}-{uuid[:8]}-` is a counter:
+    /// an empty or a non-numeric rest is another name, and the file is renamed.
+    #[test]
+    fn a_file_is_on_its_collision_name_only_with_a_counter_after_it() {
+        for (file, in_place) in [
+            ("a-11111111", true),
+            ("a-11111111-2", true),
+            ("a-11111111-", false),
+            ("a-11111111-x", false),
+            ("a-11111111-2x", false),
+        ] {
+            let fs = workspace();
+            // The first object holds `a`; the second wants `a-11111111`.
+            fs.write("/ws/objects/rules/a.yaml", rule(U2, "A"));
+            fs.write(format!("/ws/objects/rules/{file}.yaml"), rule(U1, "A"));
+            let report = run(&fs, &LintConfig::default(), &options());
+            let found: Vec<String> = report
+                .findings
+                .iter()
+                .map(|finding| entry(finding)["expected"].as_str().unwrap().to_owned())
+                .collect();
+            if in_place {
+                assert!(found.is_empty(), "{file}: {found:?}");
+            } else {
+                assert_eq!(found, ["objects/rules/a-11111111.yaml"], "{file}");
+            }
+        }
+    }
+
     #[test]
     fn file_narrows_every_check_but_stems_still_collide() {
         let fs = workspace();
