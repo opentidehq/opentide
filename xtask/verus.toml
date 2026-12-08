@@ -45,6 +45,8 @@ verified = [
   "opentide-kql",
   # `lexer`: the memo's scans answer as the scans without it do, and end
   # after their start on a char boundary (#2639).
+  # `check`: each string escape warning is the `\` and the whole character
+  # after it, on char boundaries (#2926).
   "opentide-cql",
   # `template`: a message's tokens are sorted, disjoint, non-empty and on
   # char boundaries; an escaped `\{{` opens no tag (#2645).
@@ -63,6 +65,7 @@ verified = [
   "opentide-ecs",
   # `ecs`: `\uXXXX` decodes only four hex digits (#2640); `check`: the
   # error spans are sorted and disjoint, found by start and by end (#2638).
+  # `check`: the escape warnings land on the escape they name (#2926).
   "opentide-kuery",
   # `check::support`: windows and counts saturate at u64::MAX, never a
   # fallback; `format_minutes` reads back through `duration` (#2642); the
@@ -83,6 +86,7 @@ verified = [
   # regular expression scans read each byte a bounded number of times
   # (#2711), and `lex` ensures `tiled`, so `parser::input` builds its
   # `Input` at a verified `Input::new` (#2944).
+  # `check`: the escape a value is reported on, on char boundaries (#2926).
   "opentide-lucene",
   # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
   # sorted disjoint spans, characters of UTF-8 bytes) the other proofs use.

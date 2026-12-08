@@ -471,8 +471,8 @@ skips the fuzz engine smoke.
 also run dynamic Python on push. Local Python: `scripts/codeql-local.sh`. Skill:
 [codeql](../.agents/skills/codeql/SKILL.md).
 
-**Dependabot:** weekly PRs for `uv` (test toolchain grouped), `github-actions` (SHA pins) and
-`pre-commit`. Merge procedure: [uv skill](../.agents/skills/uv/SKILL.md#dependency-upgrades-and-dependabot).
+**Dependabot:** weekly PRs for `uv` (test toolchain grouped), `github-actions` (SHA pins),
+`pre-commit` and `cargo` (minor and patch grouped; `opentide*` and `vstd` ignored). Merge procedure: [uv skill](../.agents/skills/uv/SKILL.md#dependency-upgrades-and-dependabot).
 
 ## Rules for workflow changes
 
