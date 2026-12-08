@@ -142,9 +142,59 @@ fn list(cx: &mut Cx<'_, '_>, name: &str, kind: Kind) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use arbitrary::Unstructured;
 
+    use super::super::fieldquery::Cx;
     use super::super::tests::buffers;
+    use super::{Draw, Kind, boosted, list, proximity};
+
+    /// The numbers a term ends in, over many draws: its text after `last`.
+    fn endings(write: impl Fn(&mut Cx<'_, '_>) -> String, last: char) -> BTreeSet<usize> {
+        buffers(400, 0x2771_0000_0007)
+            .iter()
+            .map(|bytes| {
+                let mut u = Unstructured::new(bytes);
+                let text = write(&mut Cx::new(Draw::new(&mut u), 3));
+                let number = text.rsplit(last).next().unwrap_or_default().to_owned();
+                number.parse().unwrap_or_else(|_| panic!("{text}"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_proximity_is_one_to_five_words() {
+        let slops = endings(|cx| proximity(cx, "f"), '~');
+        assert_eq!(slops, BTreeSet::from([1, 2, 3, 4, 5]));
+    }
+
+    #[test]
+    fn a_boost_is_one_to_nine() {
+        let boosts = endings(|cx| boosted(cx, "f", Kind::Number), '^');
+        assert_eq!(boosts, (1..=9).collect::<BTreeSet<usize>>());
+    }
+
+    /// A list holds two or three values, and both counts are written.
+    #[test]
+    fn a_list_holds_two_or_three_values() {
+        let mut counts = BTreeSet::new();
+        for bytes in buffers(300, 0x2771_0000_0008) {
+            let mut u = Unstructured::new(&bytes);
+            let mut cx = Cx::new(Draw::new(&mut u), 3);
+            let text = list(&mut cx, "f", Kind::Number);
+            let inner = text.strip_prefix("f:(").and_then(|t| t.strip_suffix(')'));
+            let inner = inner.unwrap_or_else(|| panic!("{text}"));
+            // The values are numbers: a space only ever joins, with or without a word.
+            counts.insert(
+                inner
+                    .split(' ')
+                    .filter(|part| !matches!(*part, "OR" | "AND"))
+                    .count(),
+            );
+        }
+        assert_eq!(counts, BTreeSet::from([2, 3]));
+    }
 
     /// Every alternative of every `choose!` of this file is written, for every
     /// dialect (`generate::choose`).

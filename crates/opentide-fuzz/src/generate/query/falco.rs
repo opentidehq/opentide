@@ -346,6 +346,45 @@ mod tests {
     use arbitrary::Unstructured;
 
     use super::super::tests::buffers;
+    use super::{Depth, Draw, FLAW_PERCENT, Falco, Flaws, names};
+
+    /// An event type condition: `evt.type = open` or, with one type or
+    /// several, `evt.type in (open, ...)`; both of the one-type forms are
+    /// written.
+    #[test]
+    fn one_event_type_is_written_with_an_equals_sign_and_with_in() {
+        let texts: Vec<String> = buffers(500, 0x2772_0000_0002)
+            .iter()
+            .map(|bytes| {
+                let mut u = Unstructured::new(bytes);
+                let mut draw = Draw::new(&mut u);
+                let flaws = Flaws::draw(&mut draw, FLAW_PERCENT);
+                Falco {
+                    d: draw,
+                    depth: Depth::new(3),
+                    flaws,
+                    cat: names(),
+                }
+                .event_type()
+            })
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .all(|text| text.starts_with("evt.type = ") || text.starts_with("evt.type in (")),
+            "{texts:?}"
+        );
+        let equals = texts
+            .iter()
+            .filter(|text| text.starts_with("evt.type = "))
+            .count();
+        assert!(equals > 50, "{equals} of {}", texts.len());
+        let single_in = texts
+            .iter()
+            .filter(|text| text.starts_with("evt.type in (") && !text.contains(','))
+            .count();
+        assert!(single_in > 50, "{single_in} of {}", texts.len());
+    }
 
     /// Every alternative of every `choose!` of this file is written
     /// (`generate::choose`).

@@ -259,6 +259,34 @@ mod ip_tests {
         assert!(seen.len() > 10);
     }
 
+    /// A value with an escape holds two copies of the word, the language's
+    /// escape between them.
+    #[test]
+    fn an_escaped_value_has_its_escape_between_two_copies_of_the_word() {
+        let mut u = Unstructured::new(&[0; 8]);
+        let mut cx = Cx::new(Draw::new(&mut u), 3);
+        cx.escapes = &["\\:"];
+        assert_eq!(cx.escaped("ab"), "ab\\:ab");
+    }
+
+    /// A wildcard is a word's head, a `*` or a `?`, and maybe its tail.
+    #[test]
+    fn a_wildcard_is_made_of_letters_and_one_star_or_question_mark() {
+        for bytes in super::super::tests::buffers(300, 0x2771_0000_0005) {
+            let mut u = Unstructured::new(&bytes);
+            let mut cx = Cx::new(Draw::new(&mut u), 3);
+            let text = cx.wildcard();
+            let marks = text.chars().filter(|c| matches!(c, '*' | '?')).count();
+            assert_eq!(marks, 1, "{text}");
+            assert!(
+                text.chars()
+                    .all(|c| c.is_ascii_lowercase() || matches!(c, '*' | '?')),
+                "{text}"
+            );
+            assert!(!text.starts_with(['*', '?']), "{text}");
+        }
+    }
+
     /// Every alternative of every `choose!` of this file is written, through
     /// the three languages that share it (`generate::choose`).
     #[test]

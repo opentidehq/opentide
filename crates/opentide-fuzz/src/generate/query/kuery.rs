@@ -106,7 +106,45 @@ fn nested(cx: &mut Cx<'_, '_>, name: &str) -> String {
 mod tests {
     use arbitrary::Unstructured;
 
+    use super::super::fieldquery::Cx;
     use super::super::tests::buffers;
+    use super::{Draw, Kind, list, range};
+
+    /// A list holds two or three values, and both counts are written.
+    #[test]
+    fn a_list_holds_two_or_three_values() {
+        let mut separators = std::collections::BTreeSet::new();
+        for bytes in buffers(300, 0x2771_0000_0006) {
+            let mut u = Unstructured::new(&bytes);
+            let mut cx = Cx::new(Draw::new(&mut u), 3);
+            let text = list(&mut cx, "f", Kind::Number);
+            let inner = text.strip_prefix("f: (").and_then(|t| t.strip_suffix(')'));
+            let inner = inner.unwrap_or_else(|| panic!("{text}"));
+            // The values are numbers and `not` numbers: they hold none of the joins.
+            let joins = [" or ", " and ", " OR "]
+                .iter()
+                .map(|join| inner.matches(join).count())
+                .max()
+                .unwrap_or_default();
+            separators.insert(joins);
+        }
+        assert_eq!(separators, std::collections::BTreeSet::from([1, 2]));
+    }
+
+    /// A range of dates quotes its bound; a range of numbers does not.
+    #[test]
+    fn a_date_bound_is_quoted_and_a_number_bound_is_not() {
+        let mut u = Unstructured::new(&[0; 64]);
+        let mut cx = Cx::new(Draw::new(&mut u), 3);
+        let date = range(&mut cx, "f", Kind::Date);
+        assert!(date.starts_with("f > \""), "{date}");
+        assert!(date.ends_with('"'), "{date}");
+        let number = range(&mut cx, "f", Kind::Number);
+        assert!(
+            number.starts_with("f > ") && !number.contains('"'),
+            "{number}"
+        );
+    }
 
     /// Every alternative of every `choose!` of this file, and of the field
     /// queries' shared `fieldquery.rs`, is written (`generate::choose`).
