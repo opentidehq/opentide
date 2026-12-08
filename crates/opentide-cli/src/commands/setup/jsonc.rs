@@ -13,12 +13,20 @@ use crate::json::{Json, Object};
 const BOM: &str = "\u{feff}";
 
 /// How setup reads these files: comments and trailing commas, as VS Code
-/// does, but no unquoted keys.
+/// does, but no unquoted keys and none of JSON5's extensions, which
+/// jsonc-parser allows by default.
 fn options() -> ParseOptions {
     ParseOptions {
         allow_comments: true,
         allow_loose_object_property_names: false,
         allow_trailing_commas: true,
+        allow_missing_commas: false,
+        allow_single_quoted_strings: false,
+        allow_hexadecimal_numbers: false,
+        allow_unary_plus_numbers: false,
+        allow_bare_decimal_point_numbers: false,
+        allow_non_finite_numbers: false,
+        allow_extended_string_escapes: false,
     }
 }
 
@@ -206,10 +214,41 @@ fn check_strict(body: &str) -> Result<(), String> {
 pub fn parse(text: &str) -> Result<serde_json::Value, String> {
     let body = text.strip_prefix(BOM).unwrap_or(text);
     check_strict(body)?;
-    match jsonc_parser::parse_to_serde_value(body, &options()) {
-        Ok(Some(value)) => Ok(value),
+    // The serde reader refuses a number no double holds, at its position; the
+    // value is read again with each number's digits, which it reads as an
+    // integer where it can (`-0` as 0).
+    match jsonc_parser::parse_to_serde_value::<Option<serde_json::Value>>(body, &options()) {
+        Ok(Some(_)) => {}
+        Ok(None) => return Err("the file is empty".to_owned()),
+        Err(error) => return Err(error.to_string()),
+    }
+    match jsonc_parser::parse_to_value(body, &options()) {
+        Ok(Some(value)) => Ok(to_serde(value)),
         Ok(None) => Err("the file is empty".to_owned()),
         Err(error) => Err(error.to_string()),
+    }
+}
+
+/// `value` with each number as JSON reads it (serde_json): `-0` is -0.0.
+fn to_serde(value: jsonc_parser::JsonValue<'_>) -> serde_json::Value {
+    use jsonc_parser::JsonValue;
+    match value {
+        JsonValue::Null => serde_json::Value::Null,
+        JsonValue::Boolean(value) => serde_json::Value::Bool(value),
+        JsonValue::String(value) => serde_json::Value::String(value.into_owned()),
+        // The serde reader above took every number as finite.
+        JsonValue::Number(digits) => {
+            serde_json::from_str(digits).unwrap_or(serde_json::Value::Null)
+        }
+        JsonValue::Array(items) => {
+            serde_json::Value::Array(items.into_iter().map(to_serde).collect())
+        }
+        JsonValue::Object(members) => serde_json::Value::Object(
+            members
+                .into_iter()
+                .map(|(key, value)| (key.into_owned(), to_serde(value)))
+                .collect(),
+        ),
     }
 }
 
@@ -595,6 +634,23 @@ mod tests {
         }
         let error = parse("[0,\n  01]").expect_err("second line");
         assert!(error.contains("line 2 column 3"), "{error}");
+    }
+
+    #[test]
+    fn json5_extensions_are_refused() {
+        // jsonc-parser reads each of these by default; VS Code's JSON does not.
+        for text in [
+            "{'a': 1}",
+            "[0x1F]",
+            "[+1]",
+            "[Infinity]",
+            "[NaN]",
+            "[\"\\x41\"]",
+            "[1 2]",
+            "{\"a\": 1 \"b\": 2}",
+        ] {
+            assert!(parse(text).is_err(), "{text:?} was accepted");
+        }
     }
 
     #[test]
