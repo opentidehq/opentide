@@ -2023,14 +2023,14 @@ mod tests {
             let k = kinds(&source);
             assert_eq!(k[2].1, section, "{source}");
             assert_eq!(
-                k.iter().map(|k| k.0).last(),
+                k.iter().map(|k| k.0).next_back(),
                 Some(K::REF_LIST_TOKEN),
                 "{source}: {k:?}"
             );
         }
         // Inside the list the same `%c` is a modulo.
         let k = kinds("select $a %c");
-        assert_eq!(k.iter().map(|k| k.0).last(), Some(K::IDENT), "{k:?}");
+        assert_eq!(k.iter().map(|k| k.0).next_back(), Some(K::IDENT), "{k:?}");
         assert!(k.iter().any(|k| k.0 == K::PERCENT), "{k:?}");
     }
 
@@ -2048,14 +2048,14 @@ mod tests {
         ] {
             let k = kinds(source);
             assert_eq!(
-                k.iter().map(|k| k.0).last(),
+                k.iter().map(|k| k.0).next_back(),
                 Some(K::REF_LIST_TOKEN),
                 "{source}: {k:?}"
             );
         }
         // Without the brace the group still holds the `%c` as a modulo.
         let k = kinds("($a $b %c");
-        assert_eq!(k.iter().map(|k| k.0).last(), Some(K::IDENT), "{k:?}");
+        assert_eq!(k.iter().map(|k| k.0).next_back(), Some(K::IDENT), "{k:?}");
     }
 
     /// B1 of the review of #1375: tree-sitter lexed `/`, `%name` and the
