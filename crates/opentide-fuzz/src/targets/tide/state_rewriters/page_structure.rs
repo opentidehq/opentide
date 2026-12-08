@@ -278,6 +278,46 @@ mod tests {
     }
 
     #[test]
+    fn table_widths_lists_each_row_against_the_first_and_a_text_line_starts_a_new_table() {
+        let page = "| a | b |\n| - | - |\n| 1 | 2 | 3 |\ntext\n| x |\n| y | z |\n";
+        assert_eq!(table_widths(page), [(0, 0), (1, 0), (2, 1), (4, 0), (5, 1)]);
+    }
+
+    #[test]
+    fn table_rows_inside_a_fence_or_container_are_not_counted() {
+        let fenced = "```\n| a |\n```\n| b | c |\n";
+        assert_eq!(table_widths(fenced), [(3, 0)]);
+        let container = ":::\n| a |\n:::\n| b | c |\n";
+        assert_eq!(table_widths(container), [(3, 0)]);
+    }
+
+    #[test]
+    fn the_shape_counts_mermaid_containers() {
+        let page = "::: mermaid\r\ngraph\n:::\n\n::: mermaid\ngraph\n:::\n:::  mermaid\n";
+        assert_eq!(shape(page).containers, 2);
+    }
+
+    #[test]
+    fn the_shape_counts_blocks_and_only_links_that_leave_the_site() {
+        let page =
+            "# h\n\n- a\n\n> q\n\n[x](https://e.com) [y](/slug) [z](rel.md) [w](https://e.com)\n";
+        let shape = shape(page);
+        assert_eq!(shape.blocks.get("heading"), Some(&1));
+        assert_eq!(shape.blocks.get("list"), Some(&1));
+        assert_eq!(shape.blocks.get("block quote"), Some(&1));
+        let two = super::shape("a\n\n---\n\nb\n\n---\n");
+        assert_eq!(two.blocks.get("rule"), Some(&2));
+        assert_eq!(
+            shape
+                .absolute
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["https://e.com"]
+        );
+    }
+
+    #[test]
     fn the_places_of_pages_are_folders_and_indexes() {
         assert_eq!(place("/ws/docs/rules/a.md").as_deref(), Some("rules/*.md"));
         assert_eq!(
