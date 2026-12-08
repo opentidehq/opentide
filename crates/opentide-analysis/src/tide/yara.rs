@@ -23,11 +23,11 @@
 //! What a YAML loader gives deploy is read with the workspace's one YAML
 //! reader ([`crate::tide::yaml`]).
 
-use crate::tide::InjectedQuery;
 use crate::tide::parts;
 use crate::tide::repair::note_repair;
 use crate::tide::yaml::{YamlNode, number_text};
 use crate::tide::yaml_scalar::{Scalar, YamlKey, scalar_at};
+use crate::tide::{InjectedQuery, ScalarStyle};
 use opentide_core::tree::{Node, NodeRef, Value};
 // A string inside a YARA `meta` value, as the compiler writes it.
 use opentide_core::yara::escape_string as escape;
@@ -450,12 +450,13 @@ fn block_items(source: &str, from: usize, end: usize) -> Vec<(String, Vec<usize>
     out
 }
 
-/// The source text of the escapes decoded by the double-quoted scalars that
-/// start at `starts` (a scalar of another style decodes none), sorted by
-/// start: what a span's end needs to cover a whole escape.
+/// The source text of the escapes decoded by the quoted scalars that start
+/// at `starts` (`\…` in double quotes, `''` in single quotes; a block or
+/// plain scalar decodes none), sorted by start: what a span's end needs to
+/// cover a whole escape.
 fn escapes_of(source: &str, starts: impl Iterator<Item = usize>) -> Vec<ByteSpan> {
     let mut escapes: Vec<ByteSpan> = starts
-        .filter(|&at| source.as_bytes().get(at) == Some(&b'"'))
+        .filter(|&at| matches!(source.as_bytes().get(at), Some(b'"' | b'\'')))
         .filter_map(|at| scalar_at(source, at, 0))
         .flat_map(|scalar| scalar.into_parts().2)
         .collect();
@@ -648,6 +649,8 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
         escapes: decoded,
         host_span: ByteSpan::new(start, end),
         parts,
+        style: ScalarStyle::Assembled,
+        place: None,
     })
 }
 

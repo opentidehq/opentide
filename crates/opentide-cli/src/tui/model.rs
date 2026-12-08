@@ -874,11 +874,17 @@ fn check_files(
             .diagnostics,
         );
         let lines = LineStarts::new(text);
+        let styles = opentide_analysis::tide::ShownStyles::new(text);
         let placed = found
             .into_iter()
             .map(|diagnostic| {
-                let item = crate::queries::finding(text, &lines, diagnostic);
-                let help = crate::queries::engine_help(&item.code, item.suggestion.as_deref());
+                let item = crate::queries::finding_in(text, &lines, &styles, diagnostic);
+                let help = crate::queries::engine_help(
+                    &item.code,
+                    item.shown_suggestion
+                        .as_deref()
+                        .or(item.suggestion.as_deref()),
+                );
                 Finding {
                     severity: match item.severity {
                         opentide_core::Severity::Error => "error",

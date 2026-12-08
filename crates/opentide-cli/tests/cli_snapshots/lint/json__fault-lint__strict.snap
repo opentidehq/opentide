@@ -36,7 +36,7 @@ findings: 206
   microsoft_defender_unprojected_output | info | objects/rules/elevated-downgrade-rule-0340.yaml | 59 | 9
   kql_where_not_first | warning | objects/rules/elevated-dropper-rule-0225.yaml | 53 | 9
   falco_deprecated_field | warning | objects/rules/elevated-exfiltration-rule-0434.yaml | 48 | 27
-  falco_unknown_rule | warning | objects/rules/elevated-exfiltration-rule-0555.yaml | 64 | 5
+  falco_unknown_rule | warning | objects/rules/elevated-exfiltration-rule-0555.yaml | 64 | 21
   microsoft_defender_unprojected_output | info | objects/rules/elevated-harvest-rule-0592.yaml | 70 | 9
   microsoft_defender_unprojected_output | info | objects/rules/elevated-implant-rule-0088.yaml | 69 | 9
   microsoft_defender_unprojected_output | info | objects/rules/elevated-implant-rule-0578.yaml | 63 | 9
