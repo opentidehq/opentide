@@ -864,35 +864,69 @@ mod tests {
     /// schema keeps. A number only where the state takes it as a number, text
     /// only where it keeps text, nothing where it keeps none: Sysdig's state
     /// keeps numbers only, so a signed id there is `NotANumber`, not a text
-    /// record the state write then refuses.
+    /// record the state write then refuses. Every record is handed to the
+    /// state's own write check (`normalise_external_id`): it is accepted, or,
+    /// for a platform whose ids have a pattern, refused for that pattern
+    /// only; one id of each pattern's shape is among the ids, so each
+    /// patterned platform has a record the state accepts.
     #[test]
     fn what_the_decision_records_is_what_the_state_schema_keeps() {
         use opentide_schema::platforms::external_id_kind;
         use opentide_workspace::state::shard::{self, normalise_external_id};
+        let shaped = [
+            "0123456789abcdef01234567",
+            "cfc80c6b-f918-42ed-8d5c-9518c13586c1",
+            "ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1",
+        ];
         for platform in PlatformId::ALL {
             let name = platform.as_str();
             let kind = external_id_kind(name);
-            for id in ["0", "42", "007", "+42", "-5", "x"] {
+            let mut accepted = false;
+            for id in ["0", "42", "007", "+42", "-5", "x"].iter().chain(&shaped) {
                 let change = StateChange::of(
                     &done(Some(id), Operation::Create),
                     &plan(None, keeps(platform)),
                 );
                 match &change {
-                    StateChange::Record(RemoteId::Int(number)) => assert!(
-                        normalise_external_id(name, &shard::ExternalId::Int(*number)).is_ok(),
-                        "{name}: {id} recorded as a number the state refuses"
-                    ),
-                    StateChange::Record(RemoteId::Text(_)) => assert!(
-                        matches!(kind, ExternalId::Text { .. }),
-                        "{name}: {id} recorded as text, the state keeps {kind:?}"
-                    ),
-                    StateChange::None => assert_eq!(kind, ExternalId::None, "{name}: {id}"),
+                    StateChange::Record(RemoteId::Int(number)) => {
+                        assert!(
+                            normalise_external_id(name, &shard::ExternalId::Int(*number)).is_ok(),
+                            "{name}: {id} recorded as a number the state refuses"
+                        );
+                        accepted = true;
+                    }
+                    StateChange::Record(RemoteId::Text(text)) => {
+                        let ExternalId::Text { pattern } = &kind else {
+                            panic!("{name}: {id} recorded as text, the state keeps {kind:?}");
+                        };
+                        match normalise_external_id(name, &shard::ExternalId::Text(text.clone())) {
+                            Ok(_) => accepted = true,
+                            Err(error) => {
+                                let shape = pattern.as_ref().map(|pattern| pattern.shape);
+                                assert!(
+                                    error.code == "external_id_shape"
+                                        && shape.is_some_and(|shape| {
+                                            error.message.ends_with(&format!("is not {shape}"))
+                                        }),
+                                    "{name}: {id} recorded as text the state refuses: {error:?}"
+                                );
+                            }
+                        }
+                    }
+                    StateChange::None => {
+                        assert_eq!(kind, ExternalId::None, "{name}: {id}");
+                        accepted = true;
+                    }
                     StateChange::NotANumber(_) => {
                         assert_eq!(kind, ExternalId::Int, "{name}: {id}");
                     }
                     other => panic!("{name}: {id} gave {other:?}"),
                 }
             }
+            assert!(
+                accepted,
+                "{name}: no id it records is one the state accepts"
+            );
         }
     }
 
