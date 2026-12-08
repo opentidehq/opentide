@@ -49,10 +49,12 @@ pub fn prepare(source: &str) -> Prepared {
             // A backtick-quoted name, the lexer's scan (#3202). Unclosed, the
             // backtick is an error token and the lexer reads on after it.
             b'`' => i = strings.name_end(source, i).unwrap_or(i + 1),
+            // A line comment, to the line break: a LF or a CR, as the lexer's
+            // `line_end` (#3209's review).
             b'/' if bytes.get(i + 1) == Some(&b'/') => {
                 i = bytes[i..]
                     .iter()
-                    .position(|&b| b == b'\n')
+                    .position(|&b| b == b'\n' || b == b'\r')
                     .map_or(bytes.len(), |n| i + n + 1);
             }
             b'/' if bytes.get(i + 1) == Some(&b'*') => {
@@ -251,6 +253,7 @@ mod tests {
             ("`a``b` /* x /* y */ z */", 1),
             ("`/* x /* y */ z */`", 0),
             ("`a\n/* x /* y */ z */`", 0),
+            ("`a\r/* x /* y */ z */`", 0),
             ("`a`` /* x /* y */ z */`", 0),
         ] {
             assert_eq!(prepared_nested(src).len(), nested, "{src:?}");
@@ -258,12 +261,28 @@ mod tests {
         }
     }
 
+    /// A line comment ends at a CR as at a LF, as the lexer ends it: the text
+    /// after the CR is code (`prepare` read on to the next LF, so it missed
+    /// the nested comment there; #3209's review).
+    #[test]
+    fn a_line_comment_ends_at_a_carriage_return() {
+        for (src, nested) in [
+            ("// x\r/* a /* b */ c */", 1),
+            ("// x\r\n/* a /* b */ c */", 1),
+            ("// x\n/* a /* b */ c */", 1),
+            ("// x /* a /* b */ c */", 0),
+        ] {
+            assert_eq!(prepared_nested(src).len(), nested, "{src:?}");
+            assert_eq!(prepared_nested(src), lexer_nested(src), "{src:?}");
+        }
+    }
+
     /// Every text of up to six pieces of backticks, quotes, comment openers
-    /// and closers, line breaks and words: `prepare` finds the nested comments
-    /// the lexer reads (#3202, #2914).
+    /// and closers, line breaks (LF and CR) and words: `prepare` finds the
+    /// nested comments the lexer reads (#3202, #2914).
     #[test]
     fn prepare_finds_the_nested_comments_the_lexer_reads() {
-        const PIECES: [&str; 8] = ["`", "``", "a", "/*", "*/", "\n", "\"", "//"];
+        const PIECES: [&str; 9] = ["`", "``", "a", "/*", "*/", "\n", "\r", "\"", "//"];
         let mut texts = vec![String::new()];
         let mut checked = 0;
         for _ in 0..6 {
@@ -278,13 +297,17 @@ mod tests {
             }
             texts = next;
         }
-        assert_eq!(checked, 299_592);
+        assert_eq!(checked, 597_870);
     }
 
-    /// The backtick scans are the lexer's, memo and all: a source of names
-    /// that never close is read once, not once per backtick (#3202).
+    /// The backtick names are read through the lexer's scan, within its
+    /// proved bound (#3202): the reads are at least half the source (a
+    /// private loop, as before, reads none of the lexer's) and at most the
+    /// bound. That the memo is reused is not what this shows: a name scan
+    /// fails only when no backtick follows, so at most once per source, and a
+    /// fresh memo per backtick would read the same.
     #[test]
-    fn hostile_backticks_are_read_once() {
+    fn hostile_backticks_are_read_through_the_lexers_scan() {
         let n = 50_000;
         for source in [
             "`a".repeat(n),
