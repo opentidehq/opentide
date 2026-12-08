@@ -163,7 +163,6 @@ jobs:
       verify: ${{ steps.plan.outputs.verify }}
       verify_packages: ${{ steps.plan.outputs.verify_packages }}
       fuzz: ${{ steps.plan.outputs.fuzz }}
-      mutants_line: ${{ steps.mutants-line.outputs.verdict }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -183,22 +182,6 @@ jobs:
           # The runner's stable cargo reads the manifests: no toolchain install.
           RUSTUP_TOOLCHAIN: stable
         run: python3 scripts/ci/changes.py
-      # A pull request that changes the Rust mutation testing mutates gives, in
-      # its description, the counts of the run its author made on its own diff
-      # (the mutants skill, section 6; scripts/ci/pr_mutants.py has the forms
-      # the line takes). A step of this job, under a second on the history it
-      # already has, so pull requests pay no job for it. It never fails this job,
-      # which every other job needs: `gate` fails on its `missing`. Nothing is
-      # mutated: the nightly files what the tests miss. The description is the
-      # event's: after editing it, push again.
-      - name: The description has the mutants counts, or says why none are needed
-        id: mutants-line
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: python3 scripts/ci/pr_mutants.py --report
 
   # Each step when its inputs change: ruff, ty (on the checked-in stubs of
   # `_native`: no Rust build) when a Python file does (twine checks the sdist
@@ -2536,7 +2519,9 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: Every needed job passed
         env:
@@ -2549,17 +2534,33 @@ jobs:
                  if need["result"] not in ("success", "skipped")}
           if needs["changes"]["result"] != "success":
               bad["changes"] = needs["changes"]["result"]
-          # The mutants-line step of `changes` (scripts/ci/pr_mutants.py) reports, never fails.
-          if needs["changes"].get("outputs", {}).get("mutants_line") == "missing":
-              print("::error::the description has no valid `--in-diff` counts line: "
-                    "see the mutants-line step of `changes`")
-              bad["changes (mutants-line)"] = "missing"
           for job, need in sorted(needs.items()):
               print(f"{need['result']:>9}  {job}")
           if bad:
               print(f"::error::failed or cancelled: {', '.join(sorted(bad))}")
               sys.exit(1)
           PY
+      # A pull request that changes the Rust the mutation testing mutates gives, in
+      # its description, the counts of the run its author made on its own diff (the
+      # mutants skill, section 6; scripts/ci/pr_mutants.py has the forms the line
+      # takes). A step here, not a job of its own, so that pull requests pay no
+      # runner for it. It reads the description and the files through the API, so
+      # after an edit "Re-run failed jobs" runs this job alone and reads the new
+      # text. Nothing is mutated: the nightly files what the tests miss.
+      - name: Fetch the mutants check
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci/pr_mutants.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: The description has the mutants counts, or says why none are needed
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 scripts/ci/pr_mutants.py
 
   # The nightly's one issue: on a failure, open (or comment on) the issue
   # labelled `nightly-failure`, with the failing jobs. A nightly that passed on
