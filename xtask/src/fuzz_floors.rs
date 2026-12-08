@@ -479,7 +479,13 @@ mod tests {
             base: "HEAD".into(),
         })
         .unwrap_err();
-        assert!(format!("{err:#}").contains("No such file"), "{err:#}");
+        // The io error's kind, not its text: the message is the OS's, in its language.
+        assert!(
+            err.chain().any(|cause| cause
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)),
+            "{err:#}"
+        );
     }
 
     #[test]
