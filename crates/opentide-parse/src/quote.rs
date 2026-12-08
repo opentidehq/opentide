@@ -147,6 +147,10 @@ impl ByteSet {
     /// Whether the set holds `c`.
     #[must_use]
     #[inline]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "each cast keeps one 64-bit half of the set, on purpose"
+    )]
     pub const fn contains(self, c: u8) -> (r: bool)
         ensures
             r == self@.contains(c),
