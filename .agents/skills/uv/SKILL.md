@@ -54,10 +54,12 @@ Add runtime deps with `uv add <package>`. Add dev tools with `uv add --group dev
 
 ## Dependency upgrades and Dependabot
 
-Dependabot (`.github/dependabot.yml`) opens weekly PRs for three ecosystems: `uv` (the
+Dependabot (`.github/dependabot.yml`) opens weekly PRs for four ecosystems: `uv` (the
 test toolchain grouped; ruff and ty on their own), `github-actions` (one grouped PR; actions
 are pinned by commit SHA with a `# vX.Y.Z` comment) and `pre-commit` (remote hooks only —
-ruff and ty run as local hooks from `uv.lock`).
+ruff and ty run as local hooks from `uv.lock`) and `cargo` (the Rust workspace: minor and
+patch bumps grouped, majors on their own; the workspace's own `opentide*` crates and `vstd`,
+which moves with `xtask/verus.toml`, are ignored).
 
 To merge one:
 

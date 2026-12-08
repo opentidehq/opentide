@@ -46,3 +46,25 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps-dev)"
+
+  # The Rust workspace (Cargo.toml / Cargo.lock at the root): the crates,
+  # bindings/ and xtask/. Minor and patch bumps come as one PR; a major bump
+  # gets its own. The toolchain (rust-toolchain.toml) is moved by hand: a new
+  # stable brings lints CI denies.
+  - package-ecosystem: "cargo"
+    directory: "/"
+    target-branch: "development"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+    ignore:
+      # The workspace's own crates, pinned to the lockstep version.
+      - dependency-name: "opentide*"
+      # Must match the Verus release xtask/verus.toml pins; moved together
+      # with it (.agents/skills/verus/SKILL.md).
+      - dependency-name: "vstd"
+    groups:
+      cargo:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
