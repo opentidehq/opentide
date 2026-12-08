@@ -44,6 +44,32 @@ Typical shapes that do not: a grammar production, a vendor's validation rule, a 
 I/O orchestration, a serde derive. They stay held by unit tests, corpora, vendor oracles, fuzzing and
 snapshots.
 
+**Before you prove a scanner, escaper, line splitter, masker or framer, use its shared kernel or
+extend it** (epic #2902). A second proof of the same loop is a second thing to keep true, and the
+copies drifted apart before they were removed. Find the kernel here; if the language needs a
+different rule, add a parameter or a variant to the kernel's rule type and prove it once, so every
+user gains it; never write a copy beside it.
+
+| Kernel | Where | What it gives a caller |
+|--------|-------|------------------------|
+| Quoted-string scan | `opentide_parse::quote` (`quote_end`, `QuoteRule`, `Skip`, `quoted_body`) | the scan equals the plain reference scan whatever the memo holds, the end is after the closing delimiter, and the reads are paid (two per token byte) |
+| Escape table | `opentide_core::escape` (`Escapes`, `write`, `read`) | `read(write(s)) == s` and no escaped character left bare, for a writer that puts user text inside quotes; a language proves its table well formed and its reader equal to `read` on text with nothing bare |
+| Secret masker | `opentide_core::mask` (`mask_secrets`, `mask_identifiers`, `scrub`) | every byte of every occurrence of a secret is masked, in one pass; a caller never writes its own redaction |
+| Char-boundary cut | `opentide_core::text::cut` | exactly `text[start..end]` when both ends are boundaries; a caller states the precondition and a verified caller discharges it |
+| Small text helpers | `opentide_core::text` (`hex`, `universal_newlines`, `with_newlines_of`, `fill`) | one proved copy each |
+| YAML line splitter | `opentide_core::node::locate::split_lines` | the lines exactly as YAML breaks them, on char boundaries |
+| Content-Length framer | `opentide_lsp::frame` (`read_raw`) | the bytes of one frame, the stream left at the next |
+| Text bound | `opentide_core::text_bound` (`fits`, `check_text`) | the 4 GiB bound decided once where text enters |
+| Ids, paths, paging | `opentide_core::ids`, `opentide_compile::path::seg`, `opentide_connectors::paging` | thin wrappers over one proved reading: the precedent for a kernel every caller uses |
+
+A new kernel goes in the table in the pull request that lands it, with its theorem, and in
+[`docs/internal/proofs.md`](../../../docs/internal/proofs.md)'s *What is proved*.
+
+**Out of scope, with the rule it fails.** Falco's `EventCodes` (libsinsp's `ppm_event_codes` with
+macro resolution) is not proved: a wrong set only changes a hint (rule 2) and the table is
+libsinsp's, which moves with the vendor (rule 5). Its `CodeSet`, the bit set it computes on, is
+proved. A mirror of a vendor's table belongs to the vendor's oracle and the corpus.
+
 **When a change touches an in-scope function**, the pull request does one of:
 
 1. **It is in a verified module:** the proof still passes (`cargo xtask verify`), and a spec it
@@ -108,6 +134,11 @@ impl TokenSet {
   lemmas of `opentide_spec` (#2588, a crate of ghost code below every other, so a parser's proof
   uses it without depending on `opentide-core`) rather than one module's own; a lemma two crates
   need goes there.
+- **Cutting a `&str`:** `opentide_core::text::cut(text, start, end)`, with its char-boundary
+  `requires`; a verified caller discharges it from the lexer's own bounds. vstd gives `&text[a..b]`
+  no `ensures` for `str`; a proof that needs the slice's bytes uses `str::split_at` (as `cut` does),
+  with `encode_utf8_valid_utf8` and `is_char_boundary_iff_not_is_continuation_byte`. `reveal_strlit`
+  comes from the prelude, not `vstd::string`, and `StringExecFns::append` is the spec of `push_str`.
 - **Quoted strings:** a lexer's string scan is `opentide_parse::quote_end` under a `QuoteRule`
   (delimiter, backslash or libsinsp escape, stop bytes, bytes a backslash cannot take) through a
   `Skip` memo (#2910): equal to `quoted_ref`, the memo sound whatever it holds, its reads
@@ -121,6 +152,15 @@ impl TokenSet {
   trusted wrapper.
 - **No `admit()`, no `assume(...)`, no `#[verifier::external_body]`** in a merged proof, except
   where `docs/internal/proofs.md` lists it with its reason (the trusted base).
+- **State the converse when the issue is about losing data.** A one-way `ensures` ("only when ...")
+  lets a function that drops every result verify (#3132's review): say what is kept, not only what
+  is dropped.
+- **A trusted edge must support a claim.** A reviewer deletes each `external_body` and re-verifies;
+  one that no proved claim rests on goes (#3119's re-review).
+- **A writer moved onto a shared kernel uses the kernel's theorem** through a per-language agreement
+  lemma; it does not re-prove the round trip (#3117, #3154).
+- **A test oracle that re-lexes a cut text** must not carry a memo of absolute offsets (the kernel's
+  `Skip`) across the cut (#3118's review).
 - **Keep the tests.** The unit and property tests stay: they cross-check the spec, which a proof
   cannot do for itself.
 - **Fix the bug before the proof.** A contract that fails on today's code is a bug: file it, fix it
@@ -134,6 +174,7 @@ impl TokenSet {
 | `export PATH="$(scripts/verus-install.sh):$PATH"` | install the pinned release, as Verus's `INSTALL.md` says: its prebuilt zip (checked against the pinned SHA-256) and the Rust release it runs on, cached under `~/.cache/opentide-verus/` |
 | `cargo xtask verify` | every crate `xtask/verus.toml` lists, in one `cargo verus focus` run, with each crate's proving time; `-p <crate>` for one or more (their verified dependencies are compiled, not proved again: name a changed dependency too), `--budget tests/bench/verus.toml` to hold the times to their budgets, `--check` for the pin alone |
 | `cargo verus verify -p <crate> -- --expand-errors` | while writing a proof: which conjunct failed (run with `RUSTUP_TOOLCHAIN` set to the pin's `rust`) |
+| `cargo verus focus --locked -p <crate> --target-dir <dir> -- --verify-only-module <m> --verify-function <f>` | a proof loop of about a minute instead of the crate's three (run with `RUSTUP_TOOLCHAIN` set; use `--verify-only-module` with `--verify-function`) |
 | `cargo build`, `cargo nextest run` | unchanged: ghost code is erased, the workspace's `rust-toolchain.toml` builds |
 
 A crate with proofs depends on `vstd.workspace = true`, has `[package.metadata.verus] verify =
@@ -162,6 +203,12 @@ changes, under `PR gate`, and on every push and the nightly.
   under `#[cfg(verus_keep_ghost)]` (a normal build would warn on the unused proxy), and list it in
   the trusted base.
 - **An item outside `verus!`.** A constant or helper a contract names moves inside the block.
+- **`rustfmt` skips `verus!` bodies.** Format them by hand; keep a table's entries one per line.
+- **A doc link to a `spec` or `proof` item** (erased in a normal build) breaks the Engine lint
+  (`RUSTDOCFLAGS=-D warnings`): write it as a code span (#3117, #3126).
+- **`u8::is_ascii_digit` is unsupported** inside `verus!`: compare a range.
+- **A new module can tip an unrelated loop past its rlimit.** `#[verifier::spinoff_prover]` on the
+  loop fixes it.
 - **`Set::new`** builds a finite set and returns an `Option`; a predicate over a whole type is an
   `ISet`.
 
