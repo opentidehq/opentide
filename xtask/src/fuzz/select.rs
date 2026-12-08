@@ -221,7 +221,8 @@ impl Graph {
             .get("workspace_root")
             .and_then(Value::as_str)
             .context("cargo metadata names no workspace_root")?;
-        let prefix = format!("{}/", root.trim_end_matches('/'));
+        // Windows' cargo metadata spells paths with `\`: the table is in `/`.
+        let prefix = format!("{}/", root.replace('\\', "/").trim_end_matches('/'));
         let members: BTreeSet<&str> = metadata
             .get("workspace_members")
             .and_then(Value::as_array)
@@ -250,7 +251,9 @@ impl Graph {
             let manifest = package
                 .get("manifest_path")
                 .and_then(Value::as_str)
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .replace('\\', "/");
+            let manifest = manifest.as_str();
             let dir = manifest
                 .strip_prefix(&prefix)
                 .unwrap_or(manifest)
@@ -1116,6 +1119,24 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
 
     fn graph() -> Graph {
         Graph::from_metadata(&metadata()).unwrap()
+    }
+
+    #[test]
+    fn windows_metadata_with_backslashes_gives_the_same_directories() {
+        // `cargo metadata` on Windows: `D:\repo` and `D:\repo\crates\...\Cargo.toml`.
+        let mut meta = metadata();
+        meta["workspace_root"] = json!("D:\\repo");
+        for package in meta["packages"].as_array_mut().unwrap() {
+            let dir = package["manifest_path"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("/repo/")
+                .unwrap()
+                .replace('/', "\\");
+            package["manifest_path"] = json!(format!("D:\\repo\\{dir}"));
+        }
+        let windows = Graph::from_metadata(&meta).unwrap();
+        assert_eq!(windows.dirs, graph().dirs);
     }
 
     fn config() -> BTreeMap<String, Target> {
