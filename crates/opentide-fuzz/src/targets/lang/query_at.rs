@@ -547,7 +547,13 @@ mod tests {
         let object = rule_object(LanguageId::Kql, "sentinel", text).expect("a rule object");
         assert!(in_block(LanguageId::Kql, "sentinel", text, &object, &found));
         // Same platform, other language; same language, other platform.
-        assert!(!in_block(LanguageId::Spl, "sentinel", text, &object, &found));
+        assert!(!in_block(
+            LanguageId::Spl,
+            "sentinel",
+            text,
+            &object,
+            &found
+        ));
         assert!(!in_block(
             LanguageId::Kql,
             "microsoft_defender",

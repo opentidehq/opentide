@@ -2120,11 +2120,17 @@ mod tests {
                     unfixed += 1;
                 }
             }
-            if [finding_blocks, clean_blocks, fixed, unfixed].iter().all(|n| *n > 0) {
+            if [finding_blocks, clean_blocks, fixed, unfixed]
+                .iter()
+                .all(|n| *n > 0)
+            {
                 break;
             }
         }
-        assert!(finding_blocks > 0 && clean_blocks > 0, "{finding_blocks} {clean_blocks}");
+        assert!(
+            finding_blocks > 0 && clean_blocks > 0,
+            "{finding_blocks} {clean_blocks}"
+        );
         assert!(fixed > 0 && unfixed > 0, "{fixed} {unfixed}");
     }
 }

@@ -663,7 +663,10 @@ mod tests {
         let one = |id: i64, body: &str| {
             format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"e\":\"{body}\"}}}}")
         };
-        let written = vec![one(FIRST_ID, "token=hunter2hunter2"), one(FIRST_ID + 1, "fine")];
+        let written = vec![
+            one(FIRST_ID, "token=hunter2hunter2"),
+            one(FIRST_ID + 1, "fine"),
+        ];
         exactly_once(1, &written, true);
     }
 }
