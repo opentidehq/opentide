@@ -66,8 +66,8 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
             // A comment or a macro, by the lexer's rule (the shared scan); a backtick that is
             // neither is a stray character and hides nothing (#2840).
             b'`' => i = crate::hidden::skip_hidden_at(source, i, bytes.len()).unwrap_or(i + 1),
-            b'"' => i = end_of_string(bytes, i, b'"'),
-            b'\'' if at_token_start(bytes, i) => i = end_of_string(bytes, i, b'\''),
+            b'"' => i = string_end(bytes, i),
+            b'\'' if at_token_start(bytes, i) => i = string_end(bytes, i),
             b'(' => {
                 if directive_before(source, i) {
                     i = end_of_directive(bytes, i + 1);
@@ -98,16 +98,28 @@ fn unclosed(at: usize) -> (ByteSpan, &'static str) {
     )
 }
 
-fn end_of_string(bytes: &[u8], start: usize, quote: u8) -> usize {
-    let mut i = start + 1;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i += 2,
-            b if b == quote => return i + 1,
-            _ => i += 1,
-        }
+/// Where the walk goes on after the quote at `start`: the lexer's string
+/// scan (the toolkit's quote kernel under `lexer::DOUBLE` or
+/// `lexer::SINGLE`, #2916). Closed, after its closing quote. A backslash
+/// before a line feed leaves it unclosed, and the lexer reads on after the
+/// quote, so the walk does too. With no close before the end of the text, the
+/// rest is the string, as before.
+fn string_end(bytes: &[u8], start: usize) -> usize {
+    let rule = if bytes[start] == b'"' {
+        crate::lexer::DOUBLE
+    } else {
+        crate::lexer::SINGLE
+    };
+    match opentide_parse::quoted_body(
+        bytes,
+        start + 1,
+        rule,
+        &mut vstd::prelude::Ghost::assume_new(),
+    ) {
+        Ok(end) => end,
+        Err(stop) if stop < bytes.len() => start + 1,
+        Err(_) => bytes.len(),
     }
-    bytes.len()
 }
 
 /// A `'` opens a string only where a token starts (`'a b'`), not inside a
@@ -141,7 +153,7 @@ fn end_of_directive(bytes: &[u8], mut i: usize) -> usize {
     while i < bytes.len() {
         match bytes[i] {
             b')' => return i + 1,
-            b'"' => i = end_of_string(bytes, i, b'"'),
+            b'"' => i = string_end(bytes, i),
             b'|' => return i,
             b if b.is_ascii_whitespace() => return i,
             _ => i += 1,
@@ -194,6 +206,9 @@ mod tests {
             "index=a CASE(x | stats count",
             "index=a msg=don't (a)",
             "| eval x='(a' ",
+            // A backslash takes no line feed, as in the lexer: the string
+            // ends at the line, and the `)` after it closes the `(`.
+            "index=a (x=\"a\\\n)\" c",
         ] {
             assert_eq!(found(src), None, "{src}");
         }

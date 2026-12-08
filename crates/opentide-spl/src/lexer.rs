@@ -298,9 +298,8 @@ impl QuoteMemo {
 /// start at, answer its end without reading. So it is `string_ref` whatever
 /// the memo says of the source, and the memo stays true. The driver calls it
 /// at starts at or past `last` (the token's end, or the next byte when the
-/// token is not the string), which it cannot state: trusted
-/// (docs/internal/proofs.md). The end is after a quote, which is ASCII, so a
-/// char boundary.
+/// token is not the string), which it requires and `scans_ok` proves. The end
+/// is after a quote, which is ASCII, so a char boundary.
 fn quote_end(s: &str, start: usize, quote: u8, in_search: bool, memo: &mut Skip) -> (r: (
     Option<usize>,
     usize,
