@@ -462,6 +462,7 @@ proof fn lemma_walked_shift(
 /// of the walk (`log`, a ghost record of each `Folders::list`), which has
 /// no duplicates: each folder is listed at most once.
 #[expect(clippy::too_many_lines, reason = "the proof's steps are most of its lines")]
+#[verifier::rlimit(20)]
 pub fn walk_folders_logged<F: Folders>(
     folders: &F,
     parts: &mut Vec<String>,
@@ -1748,7 +1749,8 @@ pub open spec fn reaches_none(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ByTenant {
     /// The tenants some rule reaches, as indices, each once, in the order
-    /// the rules first reach them.
+    /// the rules first reach them (names one rule reaches first come in
+    /// that rule's tenant order, which the proof leaves open).
     pub tenants: Vec<usize>,
     /// For each of `tenants`, the rules that reach it, as indices, in order,
     /// each once.
@@ -1873,9 +1875,9 @@ fn first_reached(reached: &[Vec<usize>], Ghost(bound): Ghost<int>) -> (r: Vec<us
             0 <= a < b < r@.len() ==> first_no_later(reached@, r@[a] as int, r@[b] as int),
 {
     let mut order: Vec<usize> = Vec::new();
-    // The rule at which each of `order` was first named (kept for the proof).
-    let mut from: Vec<usize> = Vec::new();
-    let mut at: Vec<usize> = Vec::new();
+    // The rule at which each of `order` was first named, for the proof.
+    let ghost mut from: Seq<usize> = Seq::empty();
+    let ghost mut at: Seq<usize> = Seq::empty();
     let mut k = 0;
     while k < reached.len()
         invariant
@@ -1888,28 +1890,28 @@ fn first_reached(reached: &[Vec<usize>], Ghost(bound): Ghost<int>) -> (r: Vec<us
                 #![trigger reached@[m]@[i]]
                 0 <= m < k && 0 <= i < reached@[m]@.len() ==> contains_index(order@, reached@[m]@[i] as int),
             forall|a: int| 0 <= a < order@.len() ==> #[trigger] order@[a] < bound,
-            from@.len() == order@.len(),
-            at@.len() == order@.len(),
+            from.len() == order@.len(),
+            at.len() == order@.len(),
             forall|a: int|
                 #![trigger order@[a]]
-                #![trigger from@[a]]
-                #![trigger at@[a]]
-                0 <= a < order@.len() ==> 0 <= (from@[a] as int) < k && (at@[a] as int) < reached@[(
-                    from@[a] as int)]@.len() && reached@[(from@[a] as int)]@[(at@[a] as int)] == order@[a],
+                #![trigger from[a]]
+                #![trigger at[a]]
+                0 <= a < order@.len() ==> 0 <= (from[a] as int) < k && (at[a] as int) < reached@[(
+                    from[a] as int)]@.len() && reached@[(from[a] as int)]@[(at[a] as int)] == order@[a],
             forall|a: int, b: int|
                 #![trigger order@[a], order@[b]]
-                #![trigger from@[a], order@[b]]
-                0 <= a < b < order@.len() ==> !named_before(reached@, order@[b] as int, (from@[a] as int)),
+                #![trigger from[a], order@[b]]
+                0 <= a < b < order@.len() ==> !named_before(reached@, order@[b] as int, (from[a] as int)),
         decreases reached@.len() - k,
     {
         let these = reached[k].as_slice();
         proof {
             assert forall|a: int|
                 #![trigger order@[a]]
-                0 <= a < order@.len() implies 0 <= (from@[a] as int) <= k && (at@[a] as int)
-                < reached@[(from@[a] as int)]@.len() && reached@[(from@[a] as int)]@[(at@[a] as int)]
+                0 <= a < order@.len() implies 0 <= (from[a] as int) <= k && (at[a] as int)
+                < reached@[(from[a] as int)]@.len() && reached@[(from[a] as int)]@[(at[a] as int)]
                 == order@[a] by {
-                assert(0 <= (from@[a] as int) < k);
+                assert(0 <= (from[a] as int) < k);
             }
         }
         let mut i = 0;
@@ -1930,28 +1932,30 @@ fn first_reached(reached: &[Vec<usize>], Ghost(bound): Ghost<int>) -> (r: Vec<us
                     ),
                 forall|i2: int| 0 <= i2 < i ==> contains_index(order@, #[trigger] these@[i2] as int),
                 forall|a: int| 0 <= a < order@.len() ==> #[trigger] order@[a] < bound,
-                from@.len() == order@.len(),
-            at@.len() == order@.len(),
+                from.len() == order@.len(),
+                at.len() == order@.len(),
                 forall|a: int|
                     #![trigger order@[a]]
-                    #![trigger from@[a]]
-                    #![trigger at@[a]]
-                    0 <= a < order@.len() ==> 0 <= (from@[a] as int) <= k && (at@[a] as int) < reached@[(
-                    from@[a] as int)]@.len() && reached@[(from@[a] as int)]@[(at@[a] as int)] == order@[a],
+                    #![trigger from[a]]
+                    #![trigger at[a]]
+                    0 <= a < order@.len() ==> 0 <= (from[a] as int) <= k && (at[a] as int) < reached@[(
+                    from[a] as int)]@.len() && reached@[(from[a] as int)]@[(at[a] as int)] == order@[a],
                 forall|a: int, b: int|
                     #![trigger order@[a], order@[b]]
-                    #![trigger from@[a], order@[b]]
-                    0 <= a < b < order@.len() ==> !named_before(reached@, order@[b] as int, (from@[a] as int)),
+                    #![trigger from[a], order@[b]]
+                    0 <= a < b < order@.len() ==> !named_before(reached@, order@[b] as int, (from[a] as int)),
             decreases these@.len() - i,
         {
             let t = these[i];
             let ghost before = order@;
             if !holds_index(order.as_slice(), t) {
                 order.push(t);
-                let ghost old_from = from@;
-                let ghost old_at = at@;
-                from.push(k);
-                at.push(i);
+                let ghost old_from = from;
+                let ghost old_at = at;
+                proof {
+                    from = from.push(k);
+                    at = at.push(i);
+                }
                 proof {
                     assert(t < bound) by {
                         assert(reached@[k as int]@[i as int] == t);
@@ -1981,14 +1985,14 @@ fn first_reached(reached: &[Vec<usize>], Ghost(bound): Ghost<int>) -> (r: Vec<us
                     }
                     assert forall|a: int|
                         #![trigger order@[a]]
-                        0 <= a < order@.len() implies 0 <= (from@[a] as int) <= k && contains_index(
-                        reached@[(from@[a] as int)]@,
+                        0 <= a < order@.len() implies 0 <= (from[a] as int) <= k && contains_index(
+                        reached@[(from[a] as int)]@,
                         order@[a] as int,
                     ) by {
                         if a < before.len() {
                             assert(order@[a] == before[a]);
-                            assert(from@[a] == old_from[a]);
-                            assert(at@[a] == old_at[a]);
+                            assert(from[a] == old_from[a]);
+                            assert(at[a] == old_at[a]);
                         }
                     }
                     assert forall|a: int, b: int|
@@ -1996,14 +2000,14 @@ fn first_reached(reached: &[Vec<usize>], Ghost(bound): Ghost<int>) -> (r: Vec<us
                         0 <= a < b < order@.len() implies !named_before(
                         reached@,
                         order@[b] as int,
-                        (from@[a] as int),
+                        (from[a] as int),
                     ) by {
                         assert(order@[a] == before[a]);
-                        assert(from@[a] == old_from[a]);
+                        assert(from[a] == old_from[a]);
                         if b == before.len() {
-                            if named_before(reached@, t as int, (from@[a] as int)) {
+                            if named_before(reached@, t as int, (from[a] as int)) {
                                 let m2 = choose|m2: int|
-                                    0 <= m2 < (from@[a] as int) && #[trigger] contains_index(
+                                    0 <= m2 < (from[a] as int) && #[trigger] contains_index(
                                         reached@[m2]@,
                                         t as int,
                                     );
@@ -2036,8 +2040,8 @@ fn first_reached(reached: &[Vec<usize>], Ghost(bound): Ghost<int>) -> (r: Vec<us
             reached@,
             order@[a] as int,
         ) by {
-            let m = from@[a] as int;
-            assert(reached@[m]@[(at@[a] as int)] == order@[a]);
+            let m = from[a] as int;
+            assert(reached@[m]@[(at[a] as int)] == order@[a]);
             assert(contains_index(reached@[m]@, order@[a] as int));
         }
         assert forall|a: int, b: int|
@@ -2047,10 +2051,10 @@ fn first_reached(reached: &[Vec<usize>], Ghost(bound): Ghost<int>) -> (r: Vec<us
             order@[a] as int,
             order@[b] as int,
         ) by {
-            let m = from@[a] as int;
-            assert(reached@[m]@[(at@[a] as int)] == order@[a]);
+            let m = from[a] as int;
+            assert(reached@[m]@[(at[a] as int)] == order@[a]);
             assert(contains_index(reached@[m]@, order@[a] as int));
-            assert(!named_before(reached@, order@[b] as int, (from@[a] as int)));
+            assert(!named_before(reached@, order@[b] as int, (from[a] as int)));
         }
     }
     order
@@ -2319,7 +2323,8 @@ proof fn lemma_rep_names(
 
 /// Where the planned rules `reads` go, by tenant name ([`route`] grouped,
 /// #2937): each name some rule reaches, once (its first tenant's index), in
-/// the order the rules first reach them, with exactly the rules that reach a
+/// the order the rules first reach them (ties, names one rule reaches first,
+/// in that rule's tenant order: not proved), with exactly the rules that reach a
 /// tenant of that name, in order, each once; every rule that reaches no
 /// tenant (or cannot be read) listed once, in order, in `unrouted`. No rule
 /// is left out: a rule is under each name it reaches, or unrouted.
@@ -2517,40 +2522,6 @@ pub fn route_by_name(
     ByTenant { tenants: order, rules, unrouted: routes.unrouted }
 }
 
-/// The rules a planned deploy routes, by position: `0` to below the count
-/// [`route_reads`] is given (#2937, as `attack::Objects`).
-pub trait Reads {
-    /// How rule `k` reads for the routing: a function of `k`.
-    spec fn read_of(&self, k: usize) -> RuleRead;
-
-    /// How rule `k` reads for the routing.
-    fn read(&self, k: usize) -> (r: RuleRead)
-        ensures
-            r == self.read_of(k),
-    ;
-}
-
-/// The reads of rules `0` to below `count`, in order.
-pub fn route_reads<R: Reads>(rules: &R, count: usize) -> (r: Vec<RuleRead>)
-    ensures
-        r@.len() == count,
-        forall|k: int| 0 <= k < count ==> #[trigger] r@[k] == rules.read_of(k as usize),
-{
-    let mut out: Vec<RuleRead> = Vec::new();
-    let mut k = 0;
-    while k < count
-        invariant
-            0 <= k <= count,
-            out@.len() == k,
-            forall|m: int| 0 <= m < k ==> #[trigger] out@[m] == rules.read_of(m as usize),
-        decreases count - k,
-    {
-        out.push(rules.read(k));
-        k += 1;
-    }
-    out
-}
-
 } // verus!
 
 impl Tenant {
@@ -2662,33 +2633,6 @@ enum Unread {
     Reason(String),
 }
 
-verus! {
-
-/// The planned rules' reads, as `targets` took them from the workspace
-/// index: the edge [`route_reads`] reads through.
-struct IndexReads(Vec<RuleRead>);
-
-/// What [`IndexReads`] holds for rule `k`: not modelled.
-uninterp spec fn index_read(reads: &IndexReads, k: usize) -> RuleRead;
-
-impl Reads for IndexReads {
-    closed spec fn read_of(&self, k: usize) -> RuleRead {
-        index_read(self, k)
-    }
-
-    /// Trusted: a function of `k` (the reads are taken once, before the
-    /// routing, and nothing changes them).
-    #[verifier::external_body]
-    fn read(&self, k: usize) -> (r: RuleRead) {
-        self.0.get(k).cloned().unwrap_or(RuleRead {
-            listed: Vec::new(),
-            strategy: None,
-        })
-    }
-}
-
-} // verus!
-
 /// Where the rules of `deployment` go, per platform but those of `skip`
 /// (the dry run reports tenantless platforms on their own): each rule to
 /// the tenants it reaches, or in the unrouted rules with why. The deploy
@@ -2754,7 +2698,6 @@ pub fn targets(
             }
         };
         let (reads, why): (Vec<RuleRead>, Vec<Unread>) = uuids.iter().map(read).unzip();
-        let reads = route_reads(&IndexReads(reads), uuids.len());
         // Proved (`route_by_name`): one entry a tenant name some rule
         // reaches, in the order the rules first reach them, with exactly the
         // rules that reach a tenant of that name, in order, each once; every
