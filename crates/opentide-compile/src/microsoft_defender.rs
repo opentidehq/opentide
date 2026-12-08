@@ -486,9 +486,9 @@ pub fn rule_id(rule: &Rule) -> String {
 /// request that names a rule (deploy, disable, delete, `--prune`, the dry
 /// run's `api_request`) takes its id from here. An id that already starts
 /// with the prefix names the same rule, so it is returned as the same id:
-/// the text is lowercased before it is read as a uuid ([`rule_id_tail`],
-/// proved idempotent), so `URN:UUID:<u>` names `<u>` the first time as it
-/// does the second (#2941).
+/// the text is read as a uuid as written, and when it is none, read again
+/// once lowercased ([`rule_id_tail`], proved idempotent), so `URN:UUID:<u>`
+/// names `<u>` the first time as it does the second (#2941).
 pub fn rule_id_of(uuid: &str) -> String {
     format!("{RULE_ID_PREFIX}{}", rule_id_tail(bare_part(uuid)))
 }
@@ -902,9 +902,10 @@ mod tests {
             " 2594bf5e-0000-4000-8000-000000000001\n",
             "opentide-2594bf5e-0000-4000-8000-000000000001",
             "OpenTide-{2594BF5E-0000-4000-8000-000000000001}",
-            // `canonical` reads `urn:` and `uuid:` in lower case only: the
-            // text is lowercased before it is read, so each names its uuid
-            // the first time, not only once lowercased (#2941).
+            // `canonical` reads `urn:` and `uuid:` in lower case only: a
+            // text that is no uuid as written is read again once lowercased,
+            // so each names its uuid the first time, not only once
+            // lowercased (#2941).
             "URN:UUID:2594bf5e-0000-4000-8000-000000000001",
             "UUID:2594bf5e-0000-4000-8000-000000000001",
             "Urn:2594bf5e-0000-4000-8000-000000000001",
