@@ -315,7 +315,9 @@ fn mask_strings(json: &str, secrets: &[&str]) -> String {
 /// proved kernel (`opentide_core::mask::mask_secrets`) against the secrets
 /// it holds rather than against all of them.
 ///
-/// Why this masks what the kernel over every secret masks:
+/// Why the output, like the kernel's over every secret, holds none of the
+/// body's secrets (it is not always the same text: the masks can fall
+/// elsewhere, in 2 of 600,000 random bodies the #3183 review tried):
 /// - A text that holds no secret is the kernel's output as it is (its
 ///   `!has_occurrence(text) ==> out == text`), so it is kept without a call.
 /// - Otherwise the kernel is handed the secrets that occur in the text, and
@@ -339,6 +341,9 @@ impl<'a> Present<'a> {
         } else {
             // A build error (a pattern set past the automaton's size limit)
             // falls back to the kernel over every secret.
+            // shortcut: that fallback hands every text every secret, the
+            // N² work of #3163's review; build with a larger limit
+            // (`AhoCorasickBuilder`) if a recording ever reaches it.
             aho_corasick::AhoCorasick::new(secrets).ok()
         };
         Self { secrets, finder }
