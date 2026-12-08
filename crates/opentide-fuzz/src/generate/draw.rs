@@ -275,4 +275,117 @@ mod tests {
             assert_eq!(day.len(), 10, "{day}");
         }
     }
+
+    fn seeded(seed: u32) -> Vec<u8> {
+        let mut x = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..96)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                x.to_be_bytes()[0]
+            })
+            .collect()
+    }
+
+    fn over_seeds<T>(mut f: impl FnMut(&mut Draw<'_, '_>) -> T) -> Vec<T> {
+        let mut all: Vec<T> = (0..300)
+            .map(|seed| {
+                let data = seeded(seed);
+                let mut u = Unstructured::new(&data);
+                f(&mut Draw::new(&mut u))
+            })
+            .collect();
+        for data in [&[][..], &[0xff; 96][..]] {
+            let mut u = Unstructured::new(data);
+            all.push(f(&mut Draw::new(&mut u)));
+        }
+        all
+    }
+
+    #[test]
+    fn remaining_counts_the_bytes_not_read_yet() {
+        let mut u = Unstructured::new(&[0xff; 10]);
+        let mut draw = Draw::new(&mut u);
+        assert_eq!(draw.remaining(), 10);
+        let _ = draw.flip();
+        assert_eq!(draw.remaining(), 9);
+        let _ = draw.uuid();
+        assert_eq!(draw.remaining(), 0);
+    }
+
+    #[test]
+    fn a_range_reaches_both_ends_and_a_flat_one_is_its_low_end() {
+        let mut u = Unstructured::new(&[6; 8]);
+        assert_eq!(Draw::new(&mut u).range(3, 9), 9);
+        let mut u = Unstructured::new(&[0; 8]);
+        assert_eq!(Draw::new(&mut u).range(3, 9), 3);
+        let mut u = Unstructured::new(&[0xff; 8]);
+        assert_eq!(Draw::new(&mut u).range(5, 5), 5);
+        let mut u = Unstructured::new(&[0xff; 8]);
+        assert_eq!(Draw::new(&mut u).range(9, 3), 9);
+    }
+
+    #[test]
+    fn a_flip_reads_a_byte_and_with_none_left_is_false() {
+        let mut u = Unstructured::new(&[1, 0]);
+        let mut draw = Draw::new(&mut u);
+        assert!(draw.flip());
+        assert!(!draw.flip());
+        let mut u = Unstructured::new(&[]);
+        assert!(!Draw::new(&mut u).flip());
+    }
+
+    #[test]
+    fn a_count_reaches_its_maximum_and_a_zero_maximum_is_zero() {
+        let mut u = Unstructured::new(&[0xff; 8]);
+        assert_eq!(Draw::new(&mut u).count(3), 3);
+        let mut u = Unstructured::new(&[0xff; 8]);
+        assert_eq!(Draw::new(&mut u).count(0), 0);
+        let mut u = Unstructured::new(&[]);
+        assert_eq!(Draw::new(&mut u).count(3), 0);
+        let seen: std::collections::BTreeSet<usize> =
+            over_seeds(|d| d.count(3)).into_iter().collect();
+        assert_eq!(seen, [0, 1, 2, 3].into());
+    }
+
+    #[test]
+    fn words_names_and_slugs_are_made_of_the_plain_words() {
+        for word in over_seeds(|d| d.word()) {
+            assert!(WORDS.contains(&word), "{word}");
+        }
+        let names = over_seeds(|d| d.name());
+        for name in &names {
+            assert!(name.split(' ').all(|w| WORDS.contains(&w)), "{name}");
+        }
+        let lengths: std::collections::BTreeSet<usize> =
+            names.iter().map(|n| n.split(' ').count()).collect();
+        assert_eq!(lengths, [1, 2, 3].into());
+        let slugs = over_seeds(|d| d.slug());
+        for slug in &slugs {
+            assert!(slug.split('-').all(|w| WORDS.contains(&w)), "{slug}");
+        }
+        let lengths: std::collections::BTreeSet<usize> =
+            slugs.iter().map(|s| s.split('-').count()).collect();
+        assert_eq!(lengths, [1, 2, 3].into());
+    }
+
+    #[test]
+    fn a_paragraph_is_one_to_three_lines_of_text_and_sometimes_ends_in_a_line_feed() {
+        let paragraphs = over_seeds(|d| d.paragraph());
+        let mut line_counts = std::collections::BTreeSet::new();
+        let mut ends = (false, false);
+        for paragraph in &paragraphs {
+            let body = paragraph.strip_suffix('\n').unwrap_or(paragraph);
+            assert!(!body.is_empty(), "{paragraph:?}");
+            let lines: Vec<&str> = body.split('\n').collect();
+            assert!(lines.iter().all(|line| !line.is_empty()), "{paragraph:?}");
+            line_counts.insert(lines.len());
+            if paragraph.ends_with('\n') {
+                ends.0 = true;
+            } else {
+                ends.1 = true;
+            }
+        }
+        assert_eq!(line_counts, [1, 2, 3].into());
+        assert_eq!(ends, (true, true));
+    }
 }

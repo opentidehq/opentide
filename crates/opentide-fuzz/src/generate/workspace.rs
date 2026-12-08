@@ -895,4 +895,112 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_vocabulary_word_is_respelled_in_each_of_five_ways() {
+        let respell_with = |arm: u8| {
+            let data = [arm, 0, 0];
+            let mut u = Unstructured::new(&data);
+            respell(&mut Draw::new(&mut u), "Foo Bar_baz")
+        };
+        assert_eq!(respell_with(0), "foo bar_baz");
+        assert_eq!(respell_with(1), "FOO BAR_BAZ");
+        assert_eq!(respell_with(2), "Foo_Bar_baz");
+        assert_eq!(respell_with(3), "foo-bar-baz");
+        assert_eq!(respell_with(4), "FooBar_baz ");
+    }
+
+    #[test]
+    fn the_files_that_are_not_objects_come_in_all_six_kinds() {
+        let mut seen: std::collections::BTreeMap<String, Vec<u8>> =
+            std::collections::BTreeMap::new();
+        for seed in 0..600 {
+            for entry in drawn(&spread(seed))
+                .entries
+                .into_iter()
+                .filter(|e| e.kind.is_none())
+            {
+                seen.insert(entry.path, entry.bytes);
+            }
+        }
+        let want: [(&str, &[u8]); 6] = [
+            ("objects/rules/broken.yaml", b"metadata: [unclosed\n"),
+            ("objects/threats/binary.yaml", b"\xff\xfe not text"),
+            ("objects/objectives/empty.yaml", b""),
+            (
+                "objects/rules/no-uuid.yaml",
+                b"name: no uuid\nmetadata:\n  name: x\n",
+            ),
+            ("notes/readme.yaml", b"metadata:\n  uuid: elsewhere\n"),
+            ("objects/rules/list.yaml", b"- not\n- a mapping\n"),
+        ];
+        for (path, bytes) in want {
+            assert_eq!(seen.get(path).map(Vec::as_slice), Some(bytes), "{path}");
+        }
+        assert_eq!(seen.len(), 6);
+    }
+
+    #[test]
+    fn a_workspace_opens_at_its_root_with_that_root_as_the_working_directory() {
+        let roots = options().roots;
+        assert_eq!(roots.repo, Some(PathBuf::from(ROOT)));
+        assert_eq!(roots.cwd, PathBuf::from(ROOT));
+    }
+
+    #[test]
+    fn a_colliding_stem_is_the_slug_the_slug_with_a_prefix_or_a_stem_of_its_own() {
+        let value = Json::object([
+            ("name", Json::str("My Rule")),
+            (
+                "metadata",
+                Json::object([("uuid", Json::str("12345678-aaaa-bbbb-cccc-000000000000"))]),
+            ),
+        ]);
+        let with = |arm: u8| {
+            // The second byte is what `stem` would draw from, were it called.
+            let data = [arm, 2, 0, 0, 0, 0, 0, 0];
+            let mut u = Unstructured::new(&data);
+            collision_stem(&mut Draw::new(&mut u), &value)
+        };
+        assert_eq!(with(0), "my-rule");
+        // `stem`'s own draw, from the byte after the arm's, is a slug of words.
+        assert_ne!(with(3), "my-rule");
+        assert_eq!(with(1), "my-rule-12345678");
+        assert_eq!(with(2), "my-rule-12345678-1");
+    }
+
+    #[test]
+    fn the_spread_draws_each_of_the_three_paths_files() {
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..600 {
+            seen.extend(drawn(&spread(seed)).paths);
+        }
+        for want in [
+            "[paths.objects]\nrule = \"detections/\"\n",
+            "[paths.objects]\nrule = \"objects/rules/\"\n",
+            "[paths.objects]\nrule = \"objects/rules/team/\"\n",
+        ] {
+            assert!(seen.contains(want), "never drawn: {want:?}");
+        }
+        assert_eq!(seen.len(), 3);
+    }
+
+    /// The draw of a workspace of one object reads no byte to choose a second
+    /// object to give its UUID: the bytes it reads are counted, for two inputs
+    /// of the spread. A change to what the generators draw moves these numbers.
+    #[test]
+    fn a_single_object_draws_no_choice_of_a_second_to_share_its_uuid() {
+        for (seed, consumed) in [(52, 362), (65, 243)] {
+            let bytes = spread(seed);
+            let mut u = Unstructured::new(&bytes);
+            let workspace = workspace(&mut Draw::new(&mut u));
+            let objects = workspace
+                .entries
+                .iter()
+                .filter(|e| e.kind.is_some())
+                .count();
+            assert_eq!(objects, 1, "seed {seed}");
+            assert_eq!(bytes.len() - u.len(), consumed, "seed {seed}");
+        }
+    }
 }

@@ -117,10 +117,16 @@ fn parses(language: LanguageId, text: &str) -> bool {
 fn semantic_tokens(language: LanguageId, text: &str) {
     let encoded = opentide_analysis::semantic_tokens(language, text);
     let highlight = opentide_analysis::highlight(language, text);
+    check_semantic_tokens(text, &encoded.data, &highlight.tokens);
+}
+
+/// The check of [`semantic_tokens`] on the encoded `data` and the highlight
+/// `tokens` of `text`.
+fn check_semantic_tokens(text: &str, data: &[u32], tokens: &[HighlightToken]) {
     let mut starts: Vec<Position> = Vec::new();
     let mut lengths: Vec<u32> = Vec::new();
     let (mut line, mut character) = (0u32, 0u32);
-    for &[delta_line, delta_start, length, _, _] in encoded.data.as_chunks::<5>().0 {
+    for &[delta_line, delta_start, length, _, _] in data.as_chunks::<5>().0 {
         line = line.saturating_add(delta_line);
         character = if delta_line == 0 {
             character.saturating_add(delta_start)
@@ -145,8 +151,7 @@ fn semantic_tokens(language: LanguageId, text: &str) {
     }
     // The highlight tokens come sorted by start: each start is looked up by
     // bisection (the first token that has it), not by a scan of them all.
-    let by_start: Vec<(u32, u32)> = highlight
-        .tokens
+    let by_start: Vec<(u32, u32)> = tokens
         .iter()
         .map(|t| (t.range.start.line, t.range.start.character))
         .collect();
@@ -159,9 +164,9 @@ fn semantic_tokens(language: LanguageId, text: &str) {
             by_start
                 .get(at)
                 .filter(|k| **k == key)
-                .and_then(|_| highlight.tokens.get(at))
+                .and_then(|_| tokens.get(at))
         } else {
-            highlight.tokens.iter().find(|t| t.range.start == *start)
+            tokens.iter().find(|t| t.range.start == *start)
         }
         .unwrap_or_else(|| panic!("semantic tokens: a token at {start:?} is no highlight token"));
         if token.range.end.line == start.line {
@@ -178,7 +183,7 @@ fn semantic_tokens(language: LanguageId, text: &str) {
         }
     }
     // The highlight tokens the legend keeps tile the text, as the analysis's do.
-    let spans: Vec<ByteSpan> = highlight.tokens.iter().map(|t| t.span).collect();
+    let spans: Vec<ByteSpan> = tokens.iter().map(|t| t.span).collect();
     oracles::tokens_tile(text, &spans, Cover::Sparse);
 }
 
@@ -252,4 +257,216 @@ fn applied(text: &str, edits: &[(ByteSpan, &str)]) -> String {
     }
     out.push_str(text.get(at..).unwrap_or_default());
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use opentide_core::{Position, Range};
+
+    use super::*;
+
+    fn token(start: usize, end: usize) -> HighlightToken {
+        let at = |offset: usize| Position {
+            line: 0,
+            character: u32::try_from(offset).unwrap_or(0),
+        };
+        HighlightToken {
+            span: ByteSpan::new(start, end),
+            range: Range {
+                start: at(start),
+                end: at(end),
+            },
+            capture: "keyword".to_string(),
+            token_type: 0,
+        }
+    }
+
+    /// A text's own tokens, as the analysis encodes them.
+    fn real(text: &str) -> (Vec<u32>, Vec<HighlightToken>) {
+        let tokens = opentide_analysis::highlight(LanguageId::Kql, text).tokens;
+        let data = opentide_analysis::semantic_tokens(LanguageId::Kql, text).data;
+        (data, tokens)
+    }
+
+    /// The target asks the analysis for the tokens of the text it is given.
+    #[test]
+    fn the_check_reads_the_text_it_is_given() {
+        let before = opentide_kql::inspect::parse_count();
+        semantic_tokens(LanguageId::Kql, "T | take 5");
+        assert!(opentide_kql::inspect::parse_count() > before);
+    }
+
+    #[test]
+    fn the_real_tokens_of_a_text_pass() {
+        let text = "T\n| where a == 1\n| take 5";
+        let (data, tokens) = real(text);
+        assert!(!data.is_empty());
+        check_semantic_tokens(text, &data, &tokens);
+    }
+
+    #[test]
+    #[should_panic(expected = "has length")]
+    fn a_token_on_one_line_with_the_wrong_length_is_refused() {
+        let text = "T | take 5";
+        let (mut data, tokens) = real(text);
+        assert_eq!(tokens[0].range.end.line, tokens[0].range.start.line);
+        data[2] += 1;
+        check_semantic_tokens(text, &data, &tokens);
+    }
+
+    /// Only a token on one line is held to a length: for one over lines the
+    /// range's end column is on another line.
+    #[test]
+    fn a_token_over_lines_is_not_held_to_a_length() {
+        let text = "T | take 5";
+        let (mut data, mut tokens) = real(text);
+        data[2] += 7;
+        tokens[0].range.end.line += 1;
+        check_semantic_tokens(text, &data, &tokens);
+    }
+
+    /// The tokens out of order are searched whole, and the first with a start wins.
+    #[test]
+    fn tokens_out_of_order_are_still_found() {
+        let text = "T | take 5";
+        let (data, mut tokens) = real(text);
+        assert!(tokens.len() > 1);
+        // The ranges in reverse order, the spans left: the starts descend, and
+        // each is looked up by a scan, not by bisection.
+        let mut ranges: Vec<Range> = tokens.iter().map(|t| t.range).collect();
+        ranges.reverse();
+        for (token, range) in tokens.iter_mut().zip(ranges) {
+            token.range = range;
+        }
+        check_semantic_tokens(text, &data, &tokens);
+    }
+
+    #[test]
+    #[should_panic(expected = "is no highlight token")]
+    fn a_start_that_is_no_token_is_refused() {
+        let text = "T | take 5";
+        let (data, mut tokens) = real(text);
+        tokens.remove(0);
+        check_semantic_tokens(text, &data, &tokens);
+    }
+
+    /// `applied` keeps an edit that ends exactly at the end of the text, and
+    /// leaves out the ones that overlap, run backwards or reach past it.
+    #[test]
+    fn an_edit_ending_at_the_end_of_the_text_is_applied() {
+        assert_eq!(applied("abc", &[(ByteSpan::new(2, 3), "X")]), "abX");
+        assert_eq!(applied("abc", &[(ByteSpan::new(0, 3), "X")]), "X");
+        assert_eq!(applied("abc", &[(ByteSpan::new(1, 4), "X")]), "abc");
+        // An insertion (an empty span) is applied; a span that runs backwards is not.
+        assert_eq!(
+            applied("abc", &[(ByteSpan { start: 1, end: 1 }, "X")]),
+            "aXbc"
+        );
+        assert_eq!(
+            applied("abc", &[(ByteSpan { start: 2, end: 1 }, "X")]),
+            "abc"
+        );
+        assert_eq!(
+            applied(
+                "abc",
+                &[(ByteSpan::new(1, 2), "X"), (ByteSpan::new(0, 1), "Y")]
+            ),
+            "aXc"
+        );
+    }
+
+    /// A token that spans lines is not held to a length on its first line: the
+    /// check is for tokens on one line only.
+    #[test]
+    fn a_token_over_several_lines_is_not_held_to_a_length() {
+        let text = "T\n/* a\nb */\n| take 1";
+        let found = opentide_analysis::highlight(LanguageId::Kql, text)
+            .tokens
+            .iter()
+            .any(|t| t.range.end.line != t.range.start.line);
+        let text = if found { text } else { "print \"a\nb\"" };
+        let found = opentide_analysis::highlight(LanguageId::Kql, text)
+            .tokens
+            .iter()
+            .any(|t| t.range.end.line != t.range.start.line);
+        assert!(found, "a text with a token over several lines");
+        semantic_tokens(LanguageId::Kql, text);
+    }
+
+    /// The four offsets the targets asked before the others were drawn come
+    /// first and stay: the ends and the third and the half of the text.
+    #[test]
+    fn the_first_four_offsets_are_the_ends_the_third_and_the_half() {
+        let text = "x".repeat(30);
+        assert_eq!(offsets(&text, &[], 4), [0, 30, 10, 15]);
+        assert_eq!(offsets(&text, &[], 2), [0, 30]);
+        assert_eq!(offsets(&text, &[], 0), [] as [usize; 0]);
+    }
+
+    /// Just before and after a character of four bytes, and either side of the
+    /// `\r` of a CRLF pair, are asked, each: the places a column is miscounted.
+    #[test]
+    fn the_edges_of_a_wide_character_and_of_a_crlf_are_asked() {
+        // a(0) 😀(1..5) b(5) \r(6) \n(7) c(8)
+        let text = "a😀b\r\nc";
+        let found = offsets(text, &[], 8);
+        assert_eq!(found.len(), 8);
+        let found: BTreeSet<usize> = found.into_iter().collect();
+        // The ends, the third and the half (0, 9, 3 and 4: inside the wide character,
+        // so both are its start, 1), and its two edges and the two of the CRLF.
+        assert_eq!(found, BTreeSet::from([0, 1, 5, 6, 7, 9]));
+        // The same text, the same offsets.
+        assert_eq!(offsets(text, &[], 12), offsets(text, &[], 12));
+    }
+
+    /// Offsets are drawn from the edges of the tokens, and from the whole text:
+    /// in a long run each edge and a place that is none are asked.
+    #[test]
+    fn offsets_are_drawn_from_the_edges_of_the_tokens_and_the_text() {
+        let text = "a".repeat(1000);
+        let tokens = [token(10, 20), token(500, 510), token(700, 703)];
+        let found: BTreeSet<usize> = offsets(&text, &tokens, 400).into_iter().collect();
+        for edge in [10, 20, 500, 510, 700, 703] {
+            assert!(found.contains(&edge), "the edge {edge} is never asked");
+        }
+        let known: BTreeSet<usize> = [0, 1000, 333, 500, 10, 20, 510, 700, 703].into();
+        assert!(
+            found.difference(&known).count() > 5,
+            "a text with tokens is asked at places that are no edge: {found:?}"
+        );
+        // With no token there is no edge: the places are all drawn from the text.
+        let bare: BTreeSet<usize> = offsets(&text, &[], 400).into_iter().collect();
+        assert!(bare.len() > 100, "{}", bare.len());
+        assert!(bare.iter().all(|&at| at <= 1000));
+    }
+
+    /// An offset is on a character boundary, however the text is cut.
+    #[test]
+    fn an_offset_is_on_a_character_boundary() {
+        let text = "é😀é\r\n😀".repeat(40);
+        for at in offsets(&text, &[], 64) {
+            assert!(text.is_char_boundary(at), "{at}");
+        }
+    }
+    /// The offsets a saved input asks are fixed: pinned for a text with tokens
+    /// and for one with wide characters, a CRLF and none of either's tokens.
+    #[test]
+    fn the_offsets_of_a_text_are_pinned() {
+        let text = "a".repeat(1000);
+        let tokens = [token(10, 20), token(500, 510), token(700, 703)];
+        assert_eq!(
+            offsets(&text, &tokens, 12),
+            [0, 1000, 333, 500, 700, 10, 20, 892, 213, 703, 589, 700]
+        );
+        assert_eq!(
+            offsets("a\nb\nc\n", &[], 12),
+            [0, 6, 2, 3, 3, 5, 1, 4, 0, 0, 6, 4]
+        );
+        assert_eq!(
+            offsets("a😀b\r\nc é\r\n😀", &[], 12),
+            [0, 18, 6, 9, 13, 18, 7, 6, 13, 10, 10, 13]
+        );
+    }
 }

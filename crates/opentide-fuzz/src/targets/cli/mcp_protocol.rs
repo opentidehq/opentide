@@ -61,13 +61,7 @@ pub fn protocol(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let version = (*u.choose(VERSIONS)?).to_owned();
     let mut lines: Vec<Vec<u8>> = Vec::new();
     if mode & 1 == 1 {
-        for body in rest(u).split(|b| *b == 0).take(MAX_MESSAGES) {
-            lines.push(
-                body.iter()
-                    .map(|b| if *b == b'\n' { b' ' } else { *b })
-                    .collect(),
-            );
-        }
+        lines = script_lines(rest(u));
     } else {
         let mut ids = Ids::default();
         for _ in 0..u.int_in_range(1..=MAX_MESSAGES)? {
@@ -76,6 +70,19 @@ pub fn protocol(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     }
     session(&version, &lines);
     Ok(())
+}
+
+/// The rest of the input as lines: `\0`-separated bodies, at most
+/// [`MAX_MESSAGES`], each on one line (a line break in one is a space).
+fn script_lines(data: &[u8]) -> Vec<Vec<u8>> {
+    data.split(|b| *b == 0)
+        .take(MAX_MESSAGES)
+        .map(|body| {
+            body.iter()
+                .map(|b| if *b == b'\n' { b' ' } else { *b })
+                .collect()
+        })
+        .collect()
 }
 
 /// The bytes as the client's raw stream, to the end of input.
@@ -379,9 +386,9 @@ fn readable_id(id: &Value) -> bool {
 
 /// Runs a session: `initialize` with `version`, `initialized`, then each of
 /// `lines`, taking turns, then closes the input; checks what was written.
-fn session(version: &str, lines: &[Vec<u8>]) {
+fn session(version: &str, lines: &[Vec<u8>]) -> usize {
     let Some((_scratch, server)) = corpus_server(CREDENTIAL) else {
-        return;
+        return 0;
     };
     let initialize = json!({
         "jsonrpc": "2.0",
@@ -402,10 +409,7 @@ fn session(version: &str, lines: &[Vec<u8>]) {
     // that names nothing.
     // Only an unreadable line may be answered with a response that names no request:
     // not a request, and not a notification as the protocol defines one.
-    let others = lines
-        .iter()
-        .filter(|l| request_id(l).is_none() && !notification(l))
-        .count();
+    let others = unreadable_lines(&lines);
     let outcome = opentide_connectors::runtime::block_on(async move {
         let written = turns;
         let (mut client_write, server_read) = tokio::io::duplex(1 << 16);
@@ -487,6 +491,16 @@ fn session(version: &str, lines: &[Vec<u8>]) {
     assert!(ended, "the server did not stop at the end of input");
     exactly_once(&sent, &lines, others, &forgiven);
     oracles::no_secret(&[CREDENTIAL], &lines.join("\n"));
+    lines.len()
+}
+
+/// How many of `lines` are no request and no notification: the lines that
+/// may each be answered by one error that names no request.
+fn unreadable_lines(lines: &[Vec<u8>]) -> usize {
+    lines
+        .iter()
+        .filter(|l| request_id(l).is_none() && !notification(l))
+        .count()
 }
 
 /// What the server wrote answers what was sent, and nothing else: each id got
@@ -815,5 +829,242 @@ not json
         ] {
             session("2025-06-18", &[line.to_vec()]);
         }
+    }
+
+    /// Bytes a seed draws from.
+    fn bytes_of(seed: u32) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..400)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[1]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_kind_of_message_is_drawn() {
+        let mut methods = std::collections::BTreeSet::new();
+        let mut text = 0;
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let mut u = Unstructured::new(&bytes);
+            let mut ids = Ids::default();
+            let Ok(line) = message(&mut u, &mut ids) else {
+                continue;
+            };
+            assert!(!line.contains('\n'), "{line:?}");
+            match serde_json::from_str::<Value>(&line) {
+                Ok(message) => {
+                    if let Some(method) = message["method"].as_str() {
+                        methods.insert(method.to_owned());
+                    }
+                }
+                Err(_) => text += 1,
+            }
+        }
+        for method in [
+            "tools/list",
+            "resources/list",
+            "resources/templates/list",
+            "resources/read",
+            "tools/call",
+            "ping",
+            "prompts/list",
+            "logging/setLevel",
+            "notifications/cancelled",
+            "notifications/initialized",
+        ] {
+            assert!(
+                methods.contains(method),
+                "{method} never drawn: {methods:?}"
+            );
+        }
+        assert!(text > 0, "no line of plain text was drawn");
+        // A request with a method of its own: one that is no method of the
+        // protocol (arm 9 of the draw).
+        assert!(
+            methods.iter().any(|m| !m.starts_with("notifications/")
+                && ![
+                    "tools/list",
+                    "resources/list",
+                    "resources/templates/list",
+                    "resources/read",
+                    "tools/call",
+                    "ping",
+                    "prompts/list",
+                    "logging/setLevel",
+                ]
+                .contains(&m.as_str())),
+            "no request with a method of its own: {methods:?}"
+        );
+    }
+
+    #[test]
+    fn a_request_has_a_fresh_id_or_one_that_was_used() {
+        let mut ids = Ids::default();
+        let bytes = bytes_of(7);
+        let mut u = Unstructured::new(&bytes);
+        let mut drawn = Vec::new();
+        for _ in 0..40 {
+            let Ok(id) = ids.draw(&mut u) else { break };
+            drawn.push(id);
+        }
+        assert!(drawn.len() >= 20);
+        assert_eq!(ids.used, drawn);
+        let fresh: std::collections::BTreeSet<String> =
+            drawn.iter().map(ToString::to_string).collect();
+        assert!(
+            fresh.len() < drawn.len(),
+            "an old id never came back: {drawn:?}"
+        );
+        assert!(ids.next >= 1);
+        // An id that comes back is one that was drawn: never an id past the
+        // end of the list, which would be none (`null`).
+        for seed in 0..60 {
+            let mut ids = Ids::default();
+            let bytes = bytes_of(seed);
+            let mut u = Unstructured::new(&bytes);
+            for _ in 0..60 {
+                let Ok(id) = ids.draw(&mut u) else { break };
+                assert!(id.is_string() || id.is_i64(), "{id:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_script_is_nul_separated_bodies_of_one_line_each() {
+        assert_eq!(script_lines(b""), [Vec::<u8>::new()]);
+        assert_eq!(
+            script_lines(b"a\nb\0c\0\0d"),
+            [&b"a b"[..], b"c", b"", b"d"]
+        );
+        let many = vec![b'x'; 40]
+            .into_iter()
+            .flat_map(|b| [b, 0])
+            .collect::<Vec<u8>>();
+        assert_eq!(script_lines(&many).len(), MAX_MESSAGES);
+        assert_eq!(script_lines(b"\r\t\n")[0], b"\r\t ");
+    }
+
+    #[test]
+    fn the_protocol_target_reads_a_script_to_the_end_and_a_draw_only_as_far_as_it_needs() {
+        // Odd: the rest of the input is the script.
+        let mut bytes = vec![1_u8, 0];
+        bytes.extend_from_slice(br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#);
+        let mut u = Unstructured::new(&bytes);
+        assert!(protocol(&mut u).is_ok());
+        assert_eq!(u.len(), 0, "a script was not read to the end");
+        // Even: the messages are drawn, and the tail of the input stays.
+        let mut bytes = vec![0_u8];
+        bytes.extend_from_slice(&bytes_of(5));
+        let mut u = Unstructured::new(&bytes);
+        assert!(protocol(&mut u).is_ok());
+        assert!(!u.is_empty(), "drawn messages took the whole input");
+        assert!(u.len() < bytes.len() - 1, "nothing was drawn");
+    }
+
+    #[test]
+    fn the_framing_target_takes_the_whole_input_as_the_clients_stream() {
+        let mut u = Unstructured::new(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n");
+        assert!(framing(&mut u).is_ok());
+        assert_eq!(u.len(), 0);
+    }
+
+    fn written_of(lines: &[&str]) -> Written {
+        let written = Written::default();
+        if let Ok(mut held) = written.lines.lock() {
+            held.extend(lines.iter().map(|l| (*l).to_owned()));
+        }
+        written
+    }
+
+    #[test]
+    fn an_error_that_names_no_request_is_headless_and_nothing_else_is() {
+        let written = written_of(&[
+            HEADLESS,
+            r#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"x"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"x"}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"x"}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"method":"x","error":{"code":-32600}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"result":{}}"#,
+            "not json",
+        ]);
+        assert_eq!(written.headless(), 2);
+        assert_eq!(written_of(&[]).headless(), 0);
+    }
+
+    #[test]
+    fn a_wait_ends_on_the_responses_it_expects_or_on_an_error_it_may_forgive() {
+        let run = |lines: &[&str], id: Value, expected, base, forgivable| {
+            let written = std::sync::Arc::new(written_of(lines));
+            opentide_connectors::runtime::block_on(async move {
+                tokio::time::timeout(
+                    std::time::Duration::from_millis(300),
+                    wait_for(&written, &id, expected, base, forgivable),
+                )
+                .await
+            })
+            .ok()
+            .and_then(Result::ok)
+        };
+        let answer = r#"{"jsonrpc":"2.0","id":1,"result":{}}"#;
+        // The answers are there: no forgiveness used.
+        assert_eq!(run(&[answer], json!(1), 1, 0, false), Some(false));
+        assert_eq!(run(&[answer], json!(1), 1, 0, true), Some(false));
+        // An error naming nothing, after the base, is forgiven when it may be.
+        assert_eq!(run(&[HEADLESS], json!(1), 1, 0, true), Some(true));
+        // Not past the base: it is no news, and the wait goes on (and times out).
+        assert_eq!(run(&[HEADLESS], json!(1), 1, 1, true), None);
+        // When it may not be forgiven the wait goes on too.
+        assert_eq!(run(&[HEADLESS], json!(1), 1, 0, false), None);
+        // Two answers are waited for when two are expected.
+        assert_eq!(run(&[answer], json!(1), 2, 0, false), None);
+        assert_eq!(run(&[answer, answer], json!(1), 2, 0, false), Some(false));
+        // Another id's answer is none of ours.
+        assert_eq!(run(&[answer], json!(2), 1, 0, false), None);
+    }
+
+    #[test]
+    fn a_line_that_is_no_request_and_no_notification_is_unreadable() {
+        let all: Vec<Vec<u8>> = vec![
+            br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_vec(),
+            br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_vec(),
+            b"not json".to_vec(),
+            br#"{"jsonrpc":"2.0","id":null}"#.to_vec(),
+            br#"[1]"#.to_vec(),
+        ];
+        assert_eq!(unreadable_lines(&all), 3);
+        assert_eq!(unreadable_lines(&all[..2]), 0);
+        assert_eq!(unreadable_lines(&[]), 0);
+    }
+
+    #[test]
+    fn a_session_returns_the_lines_the_server_wrote() {
+        let written = session(
+            "2025-06-18",
+            &lines(&[json!({"jsonrpc":"2.0","id":1,"method":"ping"})]),
+        );
+        // The answer to `initialize` and the answer to the ping.
+        assert_eq!(written, 2);
+        assert_eq!(session("2025-06-18", &[]), 1);
+    }
+
+    #[test]
+    fn a_request_whose_id_cannot_be_read_is_answered_by_an_error_that_names_nothing() {
+        // An object is no id the server echoes: it answers `-32600` with a
+        // null id, which the client takes as the answer and goes on.
+        let written = session(
+            "2025-06-18",
+            &lines(&[
+                json!({"jsonrpc":"2.0","id":{"a":1},"method":"ping"}),
+                json!({"jsonrpc":"2.0","id":[1],"method":"ping"}),
+                json!({"jsonrpc":"2.0","id":2,"method":"ping"}),
+            ]),
+        );
+        // `initialize`, two nameless errors and the ping's answer.
+        assert_eq!(written, 4);
     }
 }

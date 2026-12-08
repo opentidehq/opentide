@@ -844,3 +844,22 @@ pub(crate) fn check_predicate_fields(
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forget_types_empties_both_caches() {
+        let root =
+            SyntaxNode::new_root(crate::parser::parse("process where (1 + 2) * 3 > 4").green);
+        for node in root.descendants() {
+            let _ = ty(&node, "process where (1 + 2) * 3 > 4");
+        }
+        assert!(TYPES.with(|t| !t.borrow().is_empty()));
+        assert!(CHAINS.with(|c| !c.borrow().is_empty()));
+        forget_types();
+        assert!(TYPES.with(|t| t.borrow().is_empty()));
+        assert!(CHAINS.with(|c| c.borrow().is_empty()));
+    }
+}

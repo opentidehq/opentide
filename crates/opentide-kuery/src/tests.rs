@@ -61,6 +61,133 @@ fn not_inside_an_unquoted_value_fails_in_kibana() {
     assert!(codes_of("file.name:PROGRA~1").is_empty());
 }
 
+/// The embedded `not` fix writes `not`'s `n` as `\u006E`, on `not`'s three
+/// bytes: Kibana decodes the escape before it looks for the keyword, so the
+/// value is the same unquoted text, a `match` and not a `match_phrase`, and a
+/// wildcard stays one. Quoting the value changed the search; quoting it over
+/// `not` alone wrote `can"cannot run" run` (#2925).
+#[test]
+fn the_embedded_not_fix_escapes_its_n() {
+    let fix = |src: &str| {
+        let d = find(src, codes::KUERY_PARSE_ERROR).unwrap_or_else(|| panic!("{src}"));
+        let span = (
+            d.range.start.character as usize,
+            d.range.end.character as usize,
+        );
+        (src.get(span.0..span.1).unwrap().to_owned(), d.suggestion)
+    };
+    let escaped = |s: &str| ("not".to_owned(), Some(s.to_owned()));
+    assert_eq!(fix("message: cannot run"), escaped(r"\u006Eot"));
+    assert_eq!(fix("message:cannot "), escaped(r"\u006Eot"));
+    assert_eq!(fix("message: can*not run"), escaped(r"\u006Eot"));
+    let upper = fix("message: CANNOT run");
+    assert_eq!(upper, ("NOT".into(), Some(r"\u004EOT".into())));
+    let mixed = fix("message: canNoT run");
+    assert_eq!(mixed, ("NoT".into(), Some(r"\u004EoT".into())));
+}
+
+/// Kibana reads escapes as pairs from the start (#3135): in `a\\not run`
+/// the `\\` is one backslash and `not ` then ends the value, so the query
+/// fails and no `\n` is read; in `a\\\not run` the third `\` starts `\n`;
+/// in `a\not run` the `\` starts `\n`. Each case through both checks: the
+/// embedded `not` error and the `\not` warning, with their ranges.
+#[test]
+fn an_escaped_backslash_before_not_escapes_nothing() {
+    let spans = |src: &str, code: &str| -> Vec<(u32, u32)> {
+        analyze(src)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == code)
+            .map(|d| (d.range.start.character, d.range.end.character))
+            .collect()
+    };
+    let not = codes::KUERY_PARSE_ERROR;
+    let newline = codes::KUERY_ESCAPE;
+    assert_eq!(spans(r"message: a\\not run", not), [(12, 15)]);
+    assert_eq!(spans(r"message: a\\not run", newline), []);
+    assert_eq!(spans(r"message: a\\\not run", not), []);
+    assert_eq!(spans(r"message: a\\\not run", newline), [(12, 16)]);
+    assert_eq!(spans(r"message: a\not run", not), []);
+    assert_eq!(spans(r"message: a\not run", newline), [(10, 14)]);
+    assert_eq!(spans(r"message: \\\\not run", not), [(13, 16)]);
+}
+
+/// The message names the letter the fix escapes, `n` or `N` (#3113's review).
+#[test]
+fn the_embedded_not_message_names_its_letter() {
+    let message = |src: &str| find(src, codes::KUERY_PARSE_ERROR).unwrap().message;
+    assert!(
+        message("message: cannot run")
+            .ends_with(r"write its `n` as `\u006E`, which reads as the same value")
+    );
+    assert!(
+        message("message: CANNOT run")
+            .ends_with(r"write its `N` as `\u004E`, which reads as the same value")
+    );
+}
+
+/// Every embedded `not` fixed, by one edit each as `source.fixAll` applies
+/// them: the query parses with no error and no new finding, and each value
+/// reads as it did before (its text, and whether it is a wildcard), with
+/// tabs, line breaks, escapes, wildcards and multi-byte text around it.
+#[test]
+fn the_fixed_query_reads_as_the_same_value() {
+    use crate::syntax::SyntaxKind as K;
+    let values = |src: &str| -> Vec<(String, bool)> {
+        let parsed = crate::parser::parse_memo(src);
+        let (root, _) = &*parsed;
+        root.descendants()
+            .filter(|n| n.kind() == K::UnquotedLiteral)
+            .filter(|n| n.parent().is_some_and(|p| p.kind() != K::Field))
+            .map(|n| crate::ecs::literal(&rowan::NodeOrToken::Node(n), src))
+            .collect()
+    };
+    // Applies every embedded `not` fix of `text`, from the last so earlier
+    // offsets stay right, and returns the fixes applied.
+    let fix_once = |text: &mut String| -> Vec<Diagnostic> {
+        let mut found: Vec<Diagnostic> = analyze(text)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::KUERY_PARSE_ERROR)
+            .collect();
+        found.sort_by_key(|d| std::cmp::Reverse((d.range.start.line, d.range.start.character)));
+        let source = text.clone();
+        for d in &found {
+            let start = opentide_core::position_to_offset(&source, d.range.start);
+            let end = opentide_core::position_to_offset(&source, d.range.end);
+            text.replace_range(start..end, d.suggestion.as_deref().unwrap());
+        }
+        found
+    };
+    for src in [
+        "message: cannot run",
+        "message: CANNOT run and x:1",
+        "message: can*not run",
+        "message: a\\tb cannot run\\n",
+        "message: a\\:b cannot run",
+        "message: café 😀 cannot run",
+        "message: cannot knot run",
+        "message: cannot\trun",
+        "message: cannot\nrun",
+        "message: x\\*cannot run*",
+        // #3135: an escaped backslash, then `not ` that ends the value.
+        "message: a\\\\not run",
+    ] {
+        // A value with two embedded `not`s has one finding at a time, the
+        // first: applied until none is left, as a second `source.fixAll` would.
+        let mut fixed = src.to_owned();
+        assert!(!fix_once(&mut fixed).is_empty(), "{src:?}");
+        for _ in 0..4 {
+            if fix_once(&mut fixed).is_empty() {
+                break;
+            }
+        }
+        let after = analyze(&fixed).diagnostics;
+        assert!(after.is_empty(), "{src:?} -> {fixed:?}: {after:?}");
+        assert_eq!(values(&fixed), values(src), "{src:?} -> {fixed:?}");
+    }
+}
+
 #[test]
 fn lucene_constructs_are_flagged() {
     for src in [
@@ -75,6 +202,67 @@ fn lucene_constructs_are_flagged() {
             codes_of(src).contains(&codes::KUERY_LUCENE_SYNTAX.to_string()),
             "{src}"
         );
+    }
+}
+
+/// #3179: Kibana reads `\n` as a newline whatever the case of what
+/// follows, so `\nOT`, `\nOt` and `\noT` are a newline too; `\NOT` is the
+/// escaped keyword, and `\\nOT` an escaped backslash then text. Each warning's
+/// fix writes the `n` as `\u006E`: the fixed value is the author's text and
+/// raises nothing.
+#[test]
+fn a_newline_escape_before_ot_in_any_case_is_named() {
+    let warned = |src: &str| -> Vec<(u32, u32, Option<String>)> {
+        analyze(src)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::KUERY_ESCAPE)
+            .map(|d| (d.range.start.character, d.range.end.character, d.suggestion))
+            .collect()
+    };
+    for rest in ["ot", "OT", "Ot", "oT"] {
+        let src = format!(r"message: a\n{rest} run");
+        let fix = format!(r"\u006E{rest}");
+        assert_eq!(warned(&src), [(10, 14, Some(fix))], "{src}");
+        let fixed = src.replace(r"\n", r"\u006E");
+        assert!(analyze(&fixed).diagnostics.is_empty(), "{fixed}");
+    }
+    assert_eq!(warned(r"message: a\NOT run"), []);
+    assert_eq!(warned(r"message: a\\nOT run"), []);
+    assert_eq!(warned(r"message: a\nox run"), []);
+    assert_eq!(warned(r"message: a\no"), []);
+    assert_eq!(
+        warned(r"message: a\\\nOT run"),
+        [(12, 16, Some(r"\u006EOT".into()))]
+    );
+}
+
+/// `escaped_at` against a scan from the start that pairs backslashes, on
+/// every text of up to six bytes of `\`, `a` and the first byte of `é`, at
+/// every offset and one past the end.
+#[test]
+fn escaped_at_pairs_backslashes_from_the_start() {
+    let alphabet = [b'\\', b'a', 0xC3];
+    let mut texts: Vec<Vec<u8>> = vec![Vec::new()];
+    let mut last = texts.clone();
+    for _ in 0..6 {
+        last = last
+            .iter()
+            .flat_map(|t| alphabet.iter().map(move |b| [t.as_slice(), &[*b]].concat()))
+            .collect();
+        texts.extend(last.iter().cloned());
+    }
+    for text in texts {
+        let mut pending = false;
+        for at in 0..=text.len() + 1 {
+            let expected = at <= text.len() && pending;
+            assert_eq!(
+                crate::check::escaped_at(&text, at),
+                expected,
+                "{text:?} at {at}"
+            );
+            pending = at < text.len() && !pending && text[at] == b'\\';
+        }
     }
 }
 

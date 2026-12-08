@@ -12,8 +12,12 @@ use opentide_core::ByteSpan;
 use super::Setting;
 use crate::oracles;
 
-/// Holds each rewrite of `text` to the codes of `text`.
-pub fn exercise(language: LanguageId, text: &str, setting: &Setting) {
+/// The rewrites of a text that apply, each named ([`rewrites`] is the fuzz
+/// target's; a test feeds a broken one to see the check fail).
+pub type Rewriter = fn(LanguageId, &str, &[ByteSpan]) -> Vec<(&'static str, String)>;
+
+/// Holds each rewrite of `text` (as `rewrite` gives them) to the codes of `text`.
+pub fn exercise(language: LanguageId, text: &str, setting: &Setting, rewrite: Rewriter) {
     if !matches!(
         language,
         LanguageId::Kql | LanguageId::Spl | LanguageId::Esql | LanguageId::Eql
@@ -32,7 +36,7 @@ pub fn exercise(language: LanguageId, text: &str, setting: &Setting) {
         return;
     }
     let spans: Vec<ByteSpan> = found.tokens.iter().map(|t| t.span).collect();
-    for (name, rewritten) in rewrites(language, text, &spans) {
+    for (name, rewritten) in rewrite(language, text, &spans) {
         let after = engine
             .analyze_for(&rewritten, &setting.engine())
             .diagnostics;
@@ -64,7 +68,11 @@ fn comment(language: LanguageId, body: &str) -> (String, bool) {
 }
 
 /// The rewrites of `text` that apply, each named.
-fn rewrites(language: LanguageId, text: &str, tokens: &[ByteSpan]) -> Vec<(&'static str, String)> {
+pub(super) fn rewrites(
+    language: LanguageId,
+    text: &str,
+    tokens: &[ByteSpan],
+) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     // A comment before and one after.
     let (note, line) = comment(language, "note");
@@ -322,5 +330,243 @@ mod tests {
         // open parenthesis before the `where` keeps it from wrapping.
         let query = "from (from a | where x == \"(\"), logs";
         assert_eq!(parenthesised(LanguageId::Esql, query), None);
+    }
+    /// The `let` of a KQL query is renamed everywhere as a whole word, and only
+    /// then: names with an underscore, a digit and a leading underscore too.
+    #[test]
+    fn the_one_let_of_a_query_is_renamed_as_a_whole_word() {
+        let cases = [
+            ("let x = 1; print x", "let renamed_x = 1; print renamed_x"),
+            (
+                "let abc = 1; print abc + abcd",
+                "let renamed_abc = 1; print renamed_abc + abcd",
+            ),
+            (
+                "let _y = 2; print _y",
+                "let renamed__y = 2; print renamed__y",
+            ),
+            (
+                "let a1_b = 3; print a1_b",
+                "let renamed_a1_b = 3; print renamed_a1_b",
+            ),
+            ("LET z = 1; print z\nlet", "LET z = 1; print z\nlet"),
+        ];
+        for (text, want) in &cases[..4] {
+            assert_eq!(renamed_let(text).as_deref(), Some(*want), "{text}");
+        }
+        // `LET` is not `let`, and a trailing `let` has no name: nothing to rename.
+        assert_eq!(renamed_let(cases[4].0), None);
+        // A name that starts with a digit is no name.
+        assert_eq!(renamed_let("let 1x = 1; print 1x"), None);
+        // Two lets, or none, are left alone.
+        assert_eq!(renamed_let("let a = 1; let b = 2; print a"), None);
+        assert_eq!(renamed_let("print 1"), None);
+    }
+
+    /// A quote, a comment, an at sign or an earlier rename in the text keeps the
+    /// rewrite from applying: a use of the name could hide there.
+    #[test]
+    fn a_text_that_could_hide_a_use_of_the_name_is_not_renamed() {
+        for hiding in ["'", "\"", "`", "/", "@"] {
+            let text = format!("let x = 1; print x {hiding}");
+            assert_eq!(renamed_let(&text), None, "{hiding}");
+        }
+        assert_eq!(renamed_let("let x = 1; print x, renamed_"), None);
+        // Neither alone is enough to rename: each of the two guards holds on its own.
+        assert_eq!(renamed_let("let x = 1; print x // c"), None);
+        assert!(renamed_let("let x = 1; print x").is_some());
+    }
+
+    /// `rewrites` offers the rename for KQL and for no other language.
+    #[test]
+    fn a_let_is_renamed_for_kql_only() {
+        let text = "let x = 1; print x";
+        let names = |language| -> Vec<&'static str> {
+            rewrites(language, text, &[])
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect()
+        };
+        assert!(names(LanguageId::Kql).contains(&"a let renamed"));
+        for language in [LanguageId::Spl, LanguageId::Esql, LanguageId::Eql] {
+            assert!(!names(language).contains(&"a let renamed"), "{language:?}");
+        }
+    }
+
+    #[test]
+    fn a_comment_is_a_line_comment_except_in_spl() {
+        assert_eq!(comment(LanguageId::Kql, "b"), ("// b".to_string(), true));
+        assert_eq!(
+            comment(LanguageId::Spl, "b"),
+            ("```b```".to_string(), false)
+        );
+    }
+
+    #[test]
+    fn the_comments_are_put_first_and_last() {
+        let out = rewrites(LanguageId::Kql, "T", &[]);
+        assert_eq!(out[0], ("a comment first", "// note\nT".to_string()));
+        assert_eq!(out[1], ("a comment last", "T\n// note".to_string()));
+        let out = rewrites(LanguageId::Spl, "a=1", &[]);
+        assert_eq!(out[0], ("a comment first", "```note``` a=1".to_string()));
+        assert_eq!(out[1], ("a comment last", "a=1\n```note```".to_string()));
+    }
+
+    #[test]
+    fn whitespace_is_doubled_only_outside_tokens() {
+        let text = "a b\nc d";
+        let spans = |v: &[(usize, usize)]| -> Vec<ByteSpan> {
+            v.iter().map(|&(a, b)| ByteSpan::new(a, b)).collect()
+        };
+        assert_eq!(
+            doubled_gaps(text, &spans(&[(0, 1), (2, 3), (4, 5), (6, 7)])),
+            "a  b\n\nc  d"
+        );
+        // A token that covers the first space, and one that starts on the second.
+        assert_eq!(
+            doubled_gaps(text, &spans(&[(0, 3), (4, 5), (6, 7)])),
+            "a b\n\nc  d"
+        );
+        assert_eq!(doubled_gaps(text, &spans(&[(1, 2)])), "a b\n\nc  d");
+        assert_eq!(doubled_gaps("ab", &[]), "ab");
+    }
+
+    #[test]
+    fn only_a_kql_text_that_is_one_query_is_one_query() {
+        assert!(is_one_query("print 1"));
+        assert!(!is_one_query("let x = 1; print x"));
+    }
+
+    #[test]
+    fn a_kql_query_is_wrapped_whole() {
+        assert_eq!(
+            parenthesised(LanguageId::Kql, "print 1").as_deref(),
+            Some("(print 1\n)")
+        );
+        assert_eq!(parenthesised(LanguageId::Kql, "print 1; print 2"), None);
+        assert_eq!(parenthesised(LanguageId::Kql, ".show tables"), None);
+        for text in [
+            "",
+            "  ",
+            "print '1'",
+            "print \"1\"",
+            "print 1 // c",
+            "print `1`",
+        ] {
+            assert_eq!(parenthesised(LanguageId::Kql, text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn an_implicit_spl_search_is_wrapped_whole() {
+        assert_eq!(
+            parenthesised(LanguageId::Spl, "a=1 b=2").as_deref(),
+            Some("(a=1 b=2\n)")
+        );
+        for text in ["a=1 | stats count", "a=1 (b=2)", "tstats count", "a=1 [x]"] {
+            assert_eq!(parenthesised(LanguageId::Spl, text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_eql_condition_is_wrapped() {
+        assert_eq!(
+            parenthesised(LanguageId::Eql, "process where x == 1").as_deref(),
+            Some("process where (x == 1\n)")
+        );
+        for text in [
+            "process where x == 1 | head 1",
+            "sequence by x [process where a]",
+            "sample by x [process where a]",
+            "process where ",
+            "process",
+            "any where [x]",
+        ] {
+            assert_eq!(parenthesised(LanguageId::Eql, text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_esql_condition_with_a_pipe_or_unbalanced_is_not_wrapped() {
+        assert_eq!(
+            parenthesised(LanguageId::Esql, "FROM a | WHERE x > 1").as_deref(),
+            Some("FROM a | WHERE (x > 1\n)")
+        );
+        assert_eq!(
+            parenthesised(LanguageId::Esql, "from a | where x || y"),
+            None
+        );
+        assert_eq!(parenthesised(LanguageId::Esql, "from a | where f(x"), None);
+        assert_eq!(parenthesised(LanguageId::Esql, "from a"), None);
+        assert_eq!(parenthesised(LanguageId::Cql, "x"), None);
+    }
+
+    fn setting() -> Setting {
+        Setting {
+            platform: "",
+            profile: opentide_highlight::Profile::File,
+            stack: None,
+        }
+    }
+
+    /// A rewrite that breaks the query: it adds a dangling pipe.
+    fn breaking(_: LanguageId, text: &str, _: &[ByteSpan]) -> Vec<(&'static str, String)> {
+        vec![("broken", format!("{text} |"))]
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "metamorphic (broken) on Kql: [same_codes] same_codes: the two answers differ"
+    )]
+    fn a_rewrite_that_changes_the_codes_fails_the_target() {
+        exercise(LanguageId::Kql, "print 1", &setting(), breaking);
+    }
+
+    #[test]
+    fn the_failure_names_the_query_and_the_rewrite() {
+        let failure = catch_unwind(AssertUnwindSafe(|| {
+            exercise(LanguageId::Kql, "print 1", &setting(), breaking);
+        }))
+        .expect_err("the broken rewrite fails");
+        let message = failure.downcast_ref::<String>().expect("a String payload");
+        assert!(
+            message.contains("\n  query: print 1\n  rewritten: print 1 |"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn only_the_four_languages_are_rewritten() {
+        exercise(LanguageId::Cql, "x", &setting(), breaking);
+        exercise(LanguageId::Lucene, "x", &setting(), breaking);
+    }
+
+    #[test]
+    fn a_query_that_does_not_parse_is_not_rewritten() {
+        // What an engine recovers to is its own: a parse error skips the rewrites.
+        exercise(LanguageId::Kql, "print 1 |", &setting(), breaking);
+    }
+
+    #[test]
+    fn whitespace_is_doubled_only_where_the_text_has_some() {
+        let names = |text| -> Vec<&'static str> {
+            rewrites(LanguageId::Kql, text, &[])
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect()
+        };
+        assert_eq!(
+            names("T"),
+            ["a comment first", "a comment last", "parentheses added"]
+        );
+        assert_eq!(
+            names("T | take 1"),
+            [
+                "a comment first",
+                "a comment last",
+                "whitespace doubled between tokens",
+                "parentheses added"
+            ]
+        );
     }
 }

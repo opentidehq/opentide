@@ -391,13 +391,12 @@ fn token_refusal(
     // masked in the whole body before any of it is read, so an excerpt can
     // never hold part of it either. The assertion is masked the same way.
     let forms = crate::answer::secret_forms(proof.expose());
-    let mask = |text: String| {
-        forms
-            .iter()
-            .fold(text, |text, form| text.replace(form.as_str(), "***"))
-    };
+    let forms: Vec<&str> = forms.iter().map(String::as_str).collect();
+    let mask = |text: String| opentide_core::mask::mask_secrets(&text, &forms, "***");
+    // One pass with the request's own credentials: a form masked after them
+    // could no longer be found where one of them had eaten part of it.
     let answer = Answer {
-        body: mask(answer.text()).into_bytes(),
+        body: answer.text_masking(&forms).into_bytes(),
         ..answer
     };
     let body = answer.json();

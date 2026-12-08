@@ -19,8 +19,19 @@ use super::{STACKS, platforms};
 use crate::input::{rest, valid_prefix};
 use crate::oracles;
 
-/// The target: see the module.
-pub fn run(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+/// What [`draw`] reads from the front of the input: the request [`check`] is
+/// asked, and the query's text.
+type Drawn<'a> = (
+    LanguageId,
+    Option<&'a str>,
+    QueryPosition,
+    Option<&'a str>,
+    &'a str,
+);
+
+/// Reads the language, the platform, the position and the stack from the first
+/// four bytes, each modulo its choices, and the text from the rest.
+fn draw<'a>(u: &mut Unstructured<'a>) -> Drawn<'a> {
     let mut byte = || {
         u.bytes(1)
             .ok()
@@ -49,18 +60,38 @@ pub fn run(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     };
     // An empty platform is no platform: a rule on it is refused.
     let platform = (!platform.is_empty() || stack_byte % 2 == 0).then_some(platform);
+    (language, platform, position, stack, text)
+}
+
+/// The target: see the module.
+pub fn run(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let (language, platform, position, stack, text) = draw(u);
     check(language, platform, position, stack, text);
     Ok(())
 }
 
-/// What `analyze_query_at` must answer for one request.
+/// The comparisons [`check`] made besides the request's own answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Compared {
+    /// An ES|QL query with a stack that does not read was checked against the same
+    /// query with none: a stack that is no stack checks every one.
+    pub stackless: bool,
+    /// The findings were compared with the same query in its platform's rule
+    /// block: only a query read as a rule, on a platform whose block carries it,
+    /// for no particular stack.
+    pub block: bool,
+}
+
+/// What `analyze_query_at` must answer for one request. Returns the comparisons
+/// it made.
 pub fn check(
     language: LanguageId,
     platform: Option<&str>,
     position: QueryPosition,
     stack: Option<&str>,
     text: &str,
-) {
+) -> Compared {
+    let mut compared = Compared::default();
     let request = QueryRequest::new(language, text)
         .with_platform(platform)
         .with_stack(stack);
@@ -80,7 +111,7 @@ pub fn check(
             "query_at: a rule with no platform is one error and no check: {:?}",
             found.iter().map(|d| &d.code).collect::<Vec<_>>()
         );
-        return;
+        return compared;
     }
     assert!(needs == 0, "query_at: a request that is valid was refused");
     let ranges: Vec<Range> = found.iter().map(|d| d.range).collect();
@@ -105,6 +136,7 @@ pub fn check(
             None if language == LanguageId::Esql => {
                 let none = QueryRequest::new(language, text).with_platform(platform);
                 oracles::same_codes(&found, &analyze_query_at(&none, position));
+                compared.stackless = true;
             }
             None => {}
         }
@@ -115,8 +147,9 @@ pub fn check(
         && let Some(platform) = platform
         && let Some(object) = rule_object(language, platform, text)
     {
-        in_block(language, platform, text, &object, &found);
+        compared.block = in_block(language, platform, text, &object, &found);
     }
+    compared
 }
 
 /// The Tide object whose `platform` block carries `text` as its query, when
@@ -228,6 +261,86 @@ fn in_block(
 mod tests {
     use super::*;
 
+    fn drawn(bytes: &[u8]) -> Drawn<'_> {
+        draw(&mut Unstructured::new(bytes))
+    }
+
+    #[test]
+    fn the_first_byte_picks_the_language() {
+        assert_eq!(drawn(&[0, 0, 0, 0]).0, LanguageId::Kql);
+        for byte in [1u8, 13, 25] {
+            assert_eq!(drawn(&[byte, 0, 0, 0]).0, LanguageId::Spl, "{byte}");
+        }
+    }
+
+    #[test]
+    fn the_second_byte_picks_the_platform_of_the_language() {
+        // KQL's platforms: none, sentinel, microsoft_defender; with an even stack byte.
+        assert_eq!(drawn(&[0, 0, 0, 0]).1, Some(""));
+        assert_eq!(drawn(&[0, 3, 0, 0]).1, Some(""));
+        for byte in [1u8, 4] {
+            assert_eq!(drawn(&[0, byte, 0, 0]).1, Some("sentinel"), "{byte}");
+        }
+        for byte in [2u8, 5] {
+            assert_eq!(
+                drawn(&[0, byte, 0, 0]).1,
+                Some("microsoft_defender"),
+                "{byte}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_third_byte_picks_the_position() {
+        for byte in [0u8, 2, 4] {
+            assert!(drawn(&[0, 0, byte, 0]).2 == QueryPosition::Search, "{byte}");
+        }
+        for byte in [1u8, 3] {
+            assert!(drawn(&[0, 0, byte, 0]).2 == QueryPosition::Rule, "{byte}");
+        }
+    }
+
+    #[test]
+    fn the_fourth_byte_picks_the_stack_and_6_and_7_read_the_first_line() {
+        assert_eq!(drawn(&[0, 0, 0, 0]).3, None);
+        assert_eq!(drawn(&[0, 0, 0, 2]).3, Some("9.1"));
+        assert_eq!(drawn(&[0, 0, 0, 3]).3, Some("9.5"));
+        assert_eq!(drawn(&[0, 0, 0, 11]).3, Some("9.5"));
+        for byte in [6u8, 7, 14] {
+            let mut bytes = vec![0, 0, 0, byte];
+            bytes.extend_from_slice(b"9.1\nsecond");
+            assert_eq!(drawn(&bytes).3, Some("9.1"), "{byte}");
+            assert_eq!(drawn(&bytes).4, "9.1\nsecond");
+        }
+    }
+
+    /// An empty platform is no platform for an odd stack byte, and is the empty
+    /// platform, which a rule refuses, for an even one; a named platform is kept.
+    #[test]
+    fn an_empty_platform_is_none_for_an_odd_stack_byte() {
+        assert_eq!(drawn(&[0, 0, 0, 1]).1, None);
+        assert_eq!(drawn(&[0, 0, 0, 3]).1, None);
+        assert_eq!(drawn(&[0, 0, 0, 2]).1, Some(""));
+        assert_eq!(drawn(&[0, 0, 0, 4]).1, Some(""));
+        assert_eq!(drawn(&[0, 1, 0, 1]).1, Some("sentinel"));
+        assert_eq!(drawn(&[0, 1, 0, 2]).1, Some("sentinel"));
+    }
+
+    /// The target reads a request from its bytes and checks it: it is not a
+    /// no-op (a KQL query is parsed by it).
+    #[test]
+    fn the_target_checks_the_request_its_bytes_name() {
+        let mut bytes = vec![0u8; 5];
+        bytes.extend_from_slice(b"T | take 1");
+        let before = opentide_kql::inspect::parse_count();
+        let mut u = Unstructured::new(&bytes);
+        run(&mut u).expect("run");
+        assert!(
+            opentide_kql::inspect::parse_count() > before,
+            "the target parsed no query"
+        );
+    }
+
     /// #3017: `+\n` on Elastic is no syntax error (Lucene reads `+` and the line
     /// break after it as a term), and the same text in a `|-` block is `+`,
     /// which is one. The comparison is not made for a text that ends in white
@@ -321,5 +434,106 @@ mod tests {
         assert!(rule_object(LanguageId::Yara, "harfanglab", "rule a {}").is_none());
         assert!(rule_object(LanguageId::Kql, "sentinel", " T").is_none());
         assert!(rule_object(LanguageId::Kql, "sentinel", "T\t| take 1").is_none());
+    }
+    /// The comparison with the rule block is made for a rule on a platform
+    /// whose block carries the query, and for nothing else.
+    #[test]
+    fn only_a_rule_on_a_platform_with_a_block_is_compared_with_it() {
+        let block = |language, platform, position, stack, text| {
+            check(language, platform, position, stack, text).block
+        };
+        let query = "SecurityEvent | take 1";
+        let sentinel = Some("sentinel");
+        assert!(block(
+            LanguageId::Kql,
+            sentinel,
+            QueryPosition::Rule,
+            None,
+            query
+        ));
+        // A search is no rule.
+        assert!(!block(
+            LanguageId::Kql,
+            sentinel,
+            QueryPosition::Search,
+            None,
+            query
+        ));
+        // A stack is a request for one engine: no block says it.
+        let esql = Some("elastic");
+        let from = "FROM a | LIMIT 1";
+        assert!(block(
+            LanguageId::Esql,
+            esql,
+            QueryPosition::Rule,
+            None,
+            from
+        ));
+        assert!(!block(
+            LanguageId::Esql,
+            esql,
+            QueryPosition::Rule,
+            Some("9.1"),
+            from
+        ));
+        // No platform: a search is not compared, a rule is refused.
+        assert!(!block(
+            LanguageId::Kql,
+            None,
+            QueryPosition::Search,
+            None,
+            query
+        ));
+        assert!(!block(
+            LanguageId::Kql,
+            None,
+            QueryPosition::Rule,
+            None,
+            query
+        ));
+        // A platform whose blocks the target does not build.
+        let yara = "rule a { condition: true }";
+        assert!(!block(
+            LanguageId::Yara,
+            Some("harfanglab"),
+            QueryPosition::Rule,
+            None,
+            yara
+        ));
+    }
+
+    /// An ES|QL query with a stack that is no stack is checked against the same
+    /// query with none; one with a stack that reads, with none, or in another
+    /// language, is not.
+    #[test]
+    fn a_stack_that_does_not_read_is_checked_against_none() {
+        let stackless = |language, platform, stack, text| {
+            check(language, platform, QueryPosition::Search, stack, text).stackless
+        };
+        let from = "FROM a | LIMIT 1";
+        let esql = Some("elastic");
+        assert!(stackless(
+            LanguageId::Esql,
+            esql,
+            Some("no such stack"),
+            from
+        ));
+        assert!(stackless(LanguageId::Esql, esql, Some(""), from));
+        assert!(!stackless(LanguageId::Esql, esql, Some("9.1"), from));
+        assert!(!stackless(LanguageId::Esql, esql, Some("serverless"), from));
+        assert!(!stackless(LanguageId::Esql, esql, None, from));
+        let kql = "SecurityEvent | take 1";
+        assert!(!stackless(
+            LanguageId::Kql,
+            Some("sentinel"),
+            Some("no such stack"),
+            kql
+        ));
+        assert!(!stackless(
+            LanguageId::Eql,
+            esql,
+            Some("no such stack"),
+            "process where a"
+        ));
     }
 }

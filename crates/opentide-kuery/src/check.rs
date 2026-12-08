@@ -243,18 +243,41 @@ fn embedded_not(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Optio
         end += rest.chars().next().map_or(0, char::len_utf8);
     }
     let window = source.get(start..end)?;
-    let m = re
-        .find_iter(window)
-        .find(|m| m.start() == 0 || window.as_bytes()[m.start() - 1] != b'\\')?;
+    // A `not` a backslash escapes is text; one after an escaped backslash
+    // (`a\\not`) is not escaped (#3135).
+    let m = re.find_iter(window).find(|m| !escaped(window, m.start()))?;
     let at = start + m.start();
+    // `not` is ASCII (the regex's three letters), so `at..at + 3` is on char
+    // boundaries.
+    let word = source.get(at..at + 3)?;
+    let (letter, code) = escaped_letter(word)?;
+    let fix = format!("{code}{}", word.get(1..)?);
     Some(
         Diagnostic::error(
             codes::KUERY_PARSE_ERROR,
-            "Kibana ends an unquoted value at `not ` and rejects the query; quote the value",
+            format!(
+                "Kibana ends an unquoted value at `not ` and rejects the query; write its `{letter}` as `{code}`, which reads as the same value"
+            ),
             range(lines, ByteSpan::new(at, at + 3)),
         )
-        .with_suggestion(format!("\"{}\"", text(node.text_range(), source))),
+        .with_suggestion(fix),
     )
+}
+
+/// The first letter of `word` (`not`, `nOT`, any case) and that letter as a
+/// Unicode escape: `n` and `\u006E`, or `N` and `\u004E`. Kibana decodes
+/// the escape before it looks for a keyword or a `\n`
+/// (`UnquotedCharacter`'s `EscapedUnicodeSequence` comes before `!Keyword`),
+/// so `\u006Eot` is the same text, unquoted: still a `match`, a wildcard
+/// still a wildcard. Quoting it would make the search a `match_phrase` and
+/// a `*` literal (#2925). One function, so a message and its fix name the
+/// same escape (#3179).
+fn escaped_letter(word: &str) -> Option<(char, &'static str)> {
+    match word.chars().next()? {
+        'n' => Some(('n', "\\u006E")),
+        'N' => Some(('N', "\\u004E")),
+        _ => None,
+    }
 }
 
 /// A kind of Lucene syntax KQL reads as text: what `looks_like_lucene` counts.
@@ -381,19 +404,43 @@ fn exclusive_range(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Op
     })
 }
 
-/// `\not` outside quotes: Kibana reads `\n` first, a newline plus `ot`.
+/// Whether the character at byte `at` of `text` is escaped: Kibana reads
+/// escapes as pairs from the start, so it is when an odd run of backslashes
+/// ends just before it (`escaped_at`, proved).
+fn escaped(text: &str, at: usize) -> bool {
+    escaped_at(text.as_bytes(), at)
+}
+
+/// `\not` outside quotes, in any case after the `n` (`\nOT`, `\nOt`,
+/// `\noT`, #3179): Kibana reads `\n` first, a newline, then the rest. The
+/// fix writes the `n` as `\u006E`, which reads as `n`, so the value is the
+/// text the author wrote (`\u006Eot` is `not`); a `\` that is the second
+/// half of an escaped backslash (`\\not`) starts nothing (#3135).
 fn unquoted_escapes(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Vec<Diagnostic> {
     let (start, _) = bounds(node.text_range());
-    text(node.text_range(), source)
-        .match_indices("\\not")
-        .map(|(i, _)| {
+    let value = text(node.text_range(), source);
+    value
+        .match_indices("\\n")
+        .filter(|(i, _)| !escaped(value, *i))
+        .filter_map(|(i, _)| {
+            // `\n` is ASCII, so `i + 2` and `i + 4` are char boundaries
+            // when the two bytes after it are ASCII letters.
+            let rest = value.get(i + 2..i + 4)?;
+            if !rest.eq_ignore_ascii_case("ot") {
+                return None;
+            }
             let at = start + i;
-            Diagnostic::warning(
-                codes::KUERY_ESCAPE,
-                "Kibana reads `\\not` as a newline followed by `ot`; write `\\NOT` or quote the value",
-                range(lines, ByteSpan::new(at, at + 4)),
+            let (_, code) = escaped_letter("n")?;
+            Some(
+                Diagnostic::warning(
+                    codes::KUERY_ESCAPE,
+                    format!(
+                        "Kibana reads `\\n{rest}` as a newline followed by `{rest}`; write `{code}{rest}`, which reads as `n{rest}`"
+                    ),
+                    range(lines, ByteSpan::new(at, at + 4)),
+                )
+                .with_suggestion(format!("{code}{rest}")),
             )
-            .with_suggestion("\\NOT")
         })
         .collect()
 }
@@ -601,23 +648,10 @@ fn missing_after(before: &str) -> String {
     }
 }
 
-/// Byte offset of an opening `"` with no closing quote.
+/// Byte offset of the first opening `"` the lexer leaves unclosed: read from
+/// its lexemes (`lexer::unclosed_quote`), so it cannot disagree with them.
 fn unclosed_quote(source: &str) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let mut open: Option<usize> = None;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            // In a quoted string a backslash escapes any character but a
-            // line break, as the lexer reads it: `"x\<LF>` never closes.
-            b'\\' if open.is_some() && bytes.get(i + 1) == Some(&b'\n') => return open,
-            b'\\' => i += 1,
-            b'"' => open = if open.is_some() { None } else { Some(i) },
-            _ => {}
-        }
-        i += 1;
-    }
-    open
+    crate::lexer::unclosed_quote(source)
 }
 
 /// `/…/` with a regex metacharacter. A plain path such as
@@ -688,6 +722,51 @@ pub(crate) fn range(lines: &LineIndex<'_>, span: ByteSpan) -> Range {
 pub(crate) fn text(r: TextRange, source: &str) -> &str {
     source.get(std::ops::Range::<usize>::from(r)).unwrap_or("")
 }
+
+verus! {
+
+/// The run of backslashes just before byte `i` of `b`: none before the start
+/// or past the end.
+pub open spec fn backslashes_before(b: Seq<u8>, i: int) -> nat
+    decreases i,
+{
+    if i <= 0 || i > b.len() {
+        0
+    } else if b[i - 1] == 0x5c {
+        backslashes_before(b, i - 1) + 1
+    } else {
+        0
+    }
+}
+
+/// Whether byte `at` of `b` is escaped: Kibana reads escapes as pairs from
+/// the start, so it is when an odd run of backslashes ends just before it.
+///
+/// Proved: exactly `backslashes_before(b, at)` odd, for every `b` and `at`
+/// (an `at` past the end is never escaped), and no index is out of bounds.
+pub fn escaped_at(b: &[u8], at: usize) -> (r: bool)
+    ensures
+        r == (at <= b@.len() && backslashes_before(b@, at as int) % 2 == 1),
+{
+    if at > b.len() {
+        return false;
+    }
+    let mut i = at;
+    let mut odd = false;
+    while i > 0 && b[i - 1] == b'\\'
+        invariant
+            i <= at <= b@.len(),
+            backslashes_before(b@, at as int) == backslashes_before(b@, i as int) + (at - i),
+            odd == ((at - i) % 2 == 1),
+        decreases i,
+    {
+        i -= 1;
+        odd = !odd;
+    }
+    odd
+}
+
+} // verus!
 
 verus! {
 

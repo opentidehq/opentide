@@ -38,10 +38,12 @@ pub mod ast;
 mod check;
 mod highlight;
 mod lexer;
+pub mod literal;
 mod parser;
 #[doc(hidden)]
 pub mod syntax;
 mod syntax_util;
+pub use literal::kql_string;
 // The typed AST names the kinds from the crate root.
 #[doc(hidden)]
 pub use syntax::{Lang, SyntaxKind, SyntaxNode, SyntaxToken};
@@ -1644,37 +1646,6 @@ pub enum LetValue {
     String(String),
 }
 
-/// *value* as a double-quoted KQL string literal: `\`, `"`, line feed,
-/// carriage return and tab escaped, so that the lexer reads one string token
-/// whose value is *value*, and the literal holds no line break (#2799).
-/// Written as opentide-compile's `kql_string` writes it; that crate depends on
-/// this one, so it cannot be shared.
-fn kql_string(value: &str) -> String {
-    quoted(value, '"', '"')
-}
-
-/// *value* between *open* and *close*, with `\`, the closing quote and the
-/// line breaks escaped.
-fn quoted(value: &str, open: char, close: char) -> String {
-    let mut out = String::with_capacity(value.len().saturating_add(2));
-    out.push(open);
-    for c in value.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            c if c == close => {
-                out.push('\\');
-                out.push(c);
-            }
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out.push(close);
-    out
-}
-
 /// A `let` name that is no plain identifier (`[A-Za-z_][A-Za-z0-9_]*`), or is
 /// a keyword (`where`, `and`, `by`, `null`...): written as it came a name could
 /// end the statement and carry another (#2799), and a keyword is no name.
@@ -1834,6 +1805,11 @@ impl<K: PartialEq + Clone> Recent<K, Arc<Catalog>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_memo_shows_no_cache_in_debug_output() {
+        assert_eq!(format!("{:?}", Memo::default()), "Memo { .. }");
+    }
+
     use super::*;
 
     /// What a stage may follow (#2981, #2983).
@@ -3867,6 +3843,10 @@ mod tests {
                 "{name:?}"
             );
         }
+        assert_eq!(
+            LetNameError("a b".to_owned()).to_string(),
+            "\"a b\" is not a KQL identifier for a `let`"
+        );
         // Another tenant's exclusion is not written, so its name is not read.
         let other = Exclusion {
             tenant: Some("other".to_owned()),
