@@ -267,19 +267,22 @@ cargo mutants --in-place --cap-lints false --in-diff /tmp/change.diff -p <crate>
 
 Every `missed` either gets a test or a written verdict (section 5's table), and the PR body has
 the run's counts: `cargo mutants --in-diff: N caught, 0 missed, M unviable`. **`PR gate` checks the
-line** (`mutants-line`, `scripts/ci/pr_mutants.py`) on any pull request that changes Rust under
-`crates/`, `xtask/` or `bindings/` outside test files. The forms it takes:
+line** (a step of the gate, `scripts/ci/pr_mutants.py`; it costs a pull request no job) on any
+pull request that changes Rust under `crates/`, `xtask/` or `bindings/` outside test files. The
+counts are cargo-mutants' summary as it prints it, in any order (`missed` is 0 when absent,
+timeouts count with the caught), and at least one mutant was tested. The forms it takes:
 
 ```text
 cargo mutants --in-diff: 41 caught, 0 missed, 3 unviable
-cargo mutants --in-diff (-F 'assist'): 12 caught, 0 missed
-cargo mutants --in-diff: 40 caught, 2 missed (equivalent: both arms write the same text)
+cargo mutants --in-diff (-F 'assist::values_at'): 12 caught, 0 missed
+`cargo mutants --in-place --in-diff x.diff`: 1 missed, 22 caught, 1 timeouts (equivalent: both arms write the same text)
+cargo mutants --in-diff: 20 mutants tested in 3m: 20 caught
 cargo mutants --in-diff: not needed: a move, proven with scripts/ast_equivalence.py
 ```
 
 A miss with `equivalent:` that the nightly would file again also gets its `exclude_re` in the same
-pull request. The job reads the description of the run's event: after editing it, push again. It
-is not a substitute for the run: a line written without one is found the next night, with the
+pull request. The check reads the description through the API: after editing it, **Re-run failed
+jobs** (never an empty commit, nor a close and reopen). It is not a substitute for the run: a line written without one is found the next night, with the
 pull request's number on the issue. A run that is too slow
 for the whole diff (`opentide-cli`, the connectors) is narrowed with `-F` to the functions the
 change adds or changes, and the body says so. If even that runs past about an hour, stop, give the
@@ -319,8 +322,13 @@ So, while writing the code, for each function you add or change:
    258 of those in the generators, 136 of those a deleted arm or a guard (#3239: 43 of 65). `crates/opentide-fuzz/src/generate/choose.rs` has the two macros: the same
    draw from the same bytes, recorded in test builds. Each generator file has one census test,
    `every_alternative_of_every_choice_is_written` (`generate/query/esql.rs` is the model), which
-   draws a range of seeds and fails on any alternative never taken or any site never reached,
-   naming its line. So:
+   draws a range of seeds and fails on any alternative never taken, any guard not seen both
+   holding and failing (a guard mutated to `true` still takes its arm; only its never failing
+   shows it), or any site never reached, naming its line. A test of the crate
+   (`every_file_that_chooses_has_a_census`) fails a file of `generate/` that chooses without a
+   census. A guard the seeds never make fail (a depth limit) needs draws that drive it: buffers
+   of one repeated byte take the same alternative again and again. Keep the census near a third
+   of a second: a few thousand buffers, never a slow test. So:
    - A choice between alternatives is `choose!(self.d; 12 => …, 2 if guard => …, else 1 => …)`,
      its weights the `weighted` table's or one slot each of `below(n)`, and a dispatch on a drawn
      name is `dispatch!(name; "eval" => …, else => …)`.
@@ -329,6 +337,10 @@ So, while writing the code, for each function you add or change:
      a named function (`fn and(&mut self)`), which is mutated and tested as any other.
    - Beyond the census, assert what the census cannot: that the output parses, that escaping
      holds, that a flaw is the flaw named. Not one golden output.
+   - **A false guard falls to the last alternative**, where a `match` falls to the next arm whose
+     pattern takes the value. They agree only when no arm between the guarded one and the last
+     takes its draw (`1 if a => …, 1 | 2 => …, _ => …` does not convert as written): check each
+     guarded site.
    - Converting an existing `match` keeps the bytes: compare a digest of a few thousand outputs
      per generator (and per stack or dialect) before and after, and say so in the PR.
 7. **Test in the package that holds the code.** A test in another crate never runs against its

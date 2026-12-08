@@ -1188,9 +1188,13 @@ mod tests {
                     Some("9.5"),
                     Some("serverless"),
                 ];
+                // A buffer of one byte draws the same alternative again and again:
+                // `explain` nests until the depth guard fails.
+                let repeated = (0..=255u8).map(|byte| vec![byte; 512]);
+                let all: Vec<Vec<u8>> = buffers(1_500, SEED).into_iter().chain(repeated).collect();
                 for stack in stacks {
-                    for bytes in buffers(1_500, SEED) {
-                        let _ = super::query(&mut Unstructured::new(&bytes), stack);
+                    for bytes in &all {
+                        let _ = super::query(&mut Unstructured::new(bytes), stack);
                     }
                 }
             },

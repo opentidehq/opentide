@@ -1,7 +1,7 @@
 """scripts/ci/pr_mutants.py: a pull request that changes Rust gives its mutants counts.
 
 The mutants skill (section 6) asks for `cargo mutants --in-diff` on a pull
-request's own diff, with the counts in its description; ci.yml's `mutants-line`
+request's own diff, with the counts in its description; a step of ci.yml's `gate`
 job holds a pull request to it.
 """
 
@@ -76,6 +76,11 @@ def test_more_than_three_files_are_shortened() -> None:
         "- `cargo mutants --in-diff: 41 caught, 0 missed`",
         "Cargo Mutants --in-diff (-F 'assist'): 12 caught, 0 missed",
         "cargo mutants --in-diff: 7 caught,0 missed",
+        # cargo-mutants' own summaries, pasted as printed.
+        "cargo mutants --in-diff: 20 mutants tested in 3m: 20 caught",
+        "cargo mutants --in-diff: 10 caught, 1 timeout, 0 missed",
+        "`cargo mutants --in-place --in-diff x.diff`: 22 caught, 3 unviable, 1 timeouts",
+        "cargo mutants -p opentide-datadog --in-diff d (-F 'assist::values_at'): 4 caught",
     ],
 )
 def test_zero_missed_passes(line: str) -> None:
@@ -93,6 +98,30 @@ def test_a_miss_fails_without_an_equivalence_reason() -> None:
     verdict = pr_mutants.judge("cargo mutants --in-diff: 40 caught, 2 missed", RUST)
     assert not verdict.ok
     assert "2 mutant(s) missed" in verdict.message
+
+
+def test_a_miss_counts_in_any_order() -> None:
+    verdict = pr_mutants.judge("cargo mutants --in-diff: 1 missed, 22 caught, 3 unviable", RUST)
+    assert not verdict.ok
+    assert "1 mutant(s) missed" in verdict.message
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["cargo mutants --in-diff: 0 caught, 0 missed", "cargo mutants --in-diff: 0 caught"],
+)
+def test_a_run_that_tested_nothing_fails(line: str) -> None:
+    verdict = pr_mutants.judge(line, RUST)
+    assert not verdict.ok
+    assert "tested no mutant" in verdict.message
+
+
+def test_a_timeout_alone_is_a_mutant_tested() -> None:
+    assert pr_mutants.judge("cargo mutants --in-diff: 0 caught, 1 timeout", RUST).ok
+
+
+def test_a_line_without_in_diff_is_not_the_line() -> None:
+    assert not pr_mutants.judge("cargo mutants -p x: 4 caught, 0 missed", RUST).ok
 
 
 def test_a_miss_with_an_equivalence_reason_passes() -> None:
@@ -132,29 +161,64 @@ def test_a_later_line_with_counts_answers_after_one_without() -> None:
     assert pr_mutants.judge(body, RUST).ok
 
 
-def test_main_reads_the_diff_and_the_body(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+class Api:
+    """`gh api` as the pull request's pages answer it."""
+
+    def __init__(self, files: list[tuple[str, str]], body: str | None) -> None:
+        self.files, self.body = files, body
+        self.calls: list[tuple[str, ...]] = []
+
+    def __call__(self, *args: str) -> str:
+        self.calls.append(args)
+        assert args[:2] == ("gh", "api")
+        path = args[2]
+        if "/files?" in path:
+            page = int(path.rsplit("page=", 1)[1])
+            rows = self.files[(page - 1) * 100 : page * 100]
+            return "".join(f"{status}\t{name}\n" for status, name in rows)
+        assert path == "repos/o/r/pulls/7"
+        return f"{self.body or ''}\n"
+
+
+@pytest.fixture
+def pull(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("REPO", "o/r")
+    monkeypatch.setenv("PR_NUMBER", "7")
+
+
+@pytest.mark.usefixtures("pull")
+def test_main_reads_the_files_and_the_description_through_the_api(
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    calls: list[tuple[str, ...]] = []
-
-    def run(*args: str) -> str:
-        calls.append(args)
-        return "crates/opentide-yaral/src/assist.rs\ndocs/usage/x.md\n\n"
-
-    monkeypatch.setenv("BASE_SHA", "base")
-    monkeypatch.setenv("HEAD_SHA", "head")
-    monkeypatch.setenv("PR_BODY", "nothing")
-    assert pr_mutants.main(run) == 1
-    assert calls == [("git", "diff", "--name-only", "--diff-filter=AMR", "base...head")]
+    files = [("modified", "crates/opentide-yaral/src/assist.rs"), ("added", "docs/usage/x.md")]
+    api = Api(files, "nothing")
+    assert pr_mutants.main(api) == 1
+    assert api.calls[0][2] == "repos/o/r/pulls/7/files?per_page=100&page=1"
+    assert api.calls[1][2:] == ("repos/o/r/pulls/7", "--jq", '.body // ""')
     assert "::error::1 Rust file(s)" in capsys.readouterr().out
 
-    monkeypatch.setenv("PR_BODY", "cargo mutants --in-diff: 5 caught, 0 missed")
-    assert pr_mutants.main(run) == 0
+    assert pr_mutants.main(Api(files, "cargo mutants --in-diff: 5 caught, 0 missed")) == 0
     assert capsys.readouterr().out == "5 caught, 0 missed.\n"
 
 
-def test_main_passes_with_no_body_when_no_rust_changed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("BASE_SHA", "base")
-    monkeypatch.setenv("HEAD_SHA", "head")
-    monkeypatch.delenv("PR_BODY", raising=False)
-    assert pr_mutants.main(lambda *_: "docs/a.md\n") == 0
+@pytest.mark.usefixtures("pull")
+def test_a_removed_file_needs_no_line_and_no_description_is_read() -> None:
+    api = Api([("removed", "crates/a/src/lib.rs"), ("modified", "docs/a.md")], None)
+    assert pr_mutants.main(api) == 0
+    assert len(api.calls) == 1
+
+
+@pytest.mark.usefixtures("pull")
+def test_every_page_of_files_is_read() -> None:
+    files = [("modified", f"docs/{n}.md") for n in range(200)] + [
+        ("renamed", "crates/a/src/lib.rs")
+    ]
+    api = Api(files, None)
+    assert pr_mutants.main(api) == 1
+    pages = [call[2] for call in api.calls if "/files?" in call[2]]
+    assert pages == [f"repos/o/r/pulls/7/files?per_page=100&page={n}" for n in (1, 2, 3)]
+
+
+@pytest.mark.usefixtures("pull")
+def test_an_empty_description_is_no_line() -> None:
+    assert pr_mutants.main(Api([("added", "crates/a/src/lib.rs")], None)) == 1
