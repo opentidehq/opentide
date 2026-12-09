@@ -129,6 +129,25 @@ def test_zero_missed_passes(line: str) -> None:
     assert verdict.ok, verdict.message
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cargo mutants --in-diff -- --lib: 12 caught, 0 missed",
+        "`cargo mutants --in-place --in-diff x.diff -- --lib`: 12 caught",
+        "cargo mutants --in-diff (-F 'reads_back') -- --lib --bins: 12 caught",
+    ],
+)
+def test_a_run_of_the_unit_tests_only_fails(line: str) -> None:
+    verdict = pr_mutants.judge(f"Intro\n{line}", RUST)
+    assert not verdict.ok
+    assert "--lib" in verdict.message
+
+
+def test_lib_in_the_verdict_text_is_not_a_flag() -> None:
+    verdict = pr_mutants.judge("cargo mutants --in-diff: 3 caught (the --library helper)", RUST)
+    assert verdict.ok, verdict.message
+
+
 def test_the_count_caught_is_reported() -> None:
     assert pr_mutants.judge("cargo mutants --in-diff: 41 caught, 0 missed", RUST).message == (
         "41 caught, 0 missed."

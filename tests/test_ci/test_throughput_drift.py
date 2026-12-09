@@ -1,8 +1,9 @@
 """scripts/ci/throughput_drift.py: slow drift in the throughput counts (#2507).
 
-The gate lets a count rise 3% over its budget; the drift check asks for a
-count that stayed more than 1% off, on one side, in each of the last three
-counted pushes to the base branch. gh is a fake that answers from a table of
+The gate holds a count within 1% of its budget, over and under, on the image
+the budgets are recorded on; the drift check asks for a count that stayed more
+than 1% off, on one side, in each of the last three counted pushes to the base
+branch: the backstop for what the gate cannot see. gh is a fake that answers from a table of
 artifacts.
 """
 
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -232,3 +234,31 @@ def test_the_workflows_wire_the_check_to_what_ci_uploads() -> None:
     xtask = (ROOT / "xtask" / "src" / "throughput.rs").read_text(encoding="utf-8")
     assert f'COUNTS_FILE: &str = "{throughput_drift.COUNTS_FILE}"' in xtask
     assert f"COUNTS_SCHEMA: u64 = {throughput_drift.SCHEMA}" in xtask
+
+
+def _rust_constant(name: str) -> float:
+    source = (ROOT / "xtask" / "src" / "throughput.rs").read_text(encoding="utf-8")
+    match = re.search(rf"pub const {name}: f64 = ([0-9.]+);", source)
+    assert match, f"{name} is not in xtask/src/throughput.rs"
+    return float(match.group(1))
+
+
+def test_the_drift_threshold_is_the_gates_own_band() -> None:
+    """The class of the nightly failures of 2026-12-06 to 09.
+
+    The gate once let a fall through with a warning and a rise up to 3%, while
+    this check flagged anything past 1%, so every gain turned the nightly red
+    three pushes later. A band the gate holds that is wider than the one read
+    here brings that back.
+    """
+    gate = _rust_constant("DRIFT_TOLERANCE") * 100
+    assert pytest.approx(gate) == throughput_drift.THRESHOLD_PERCENT
+    assert _rust_constant("TOLERANCE") * 100 >= gate
+
+
+def test_the_gate_fails_a_fall_as_it_fails_a_rise() -> None:
+    """`--check` must fail on an under-budget count, not warn (the 50% gains of 2026-12-08)."""
+    source = (ROOT / "xtask" / "src" / "throughput.rs").read_text(encoding="utf-8")
+    assert "Verdict::Under => println!" not in source
+    assert "::warning::throughput: {} {} is {change} under its budget" not in source
+    assert "verdict.fails()" in source
