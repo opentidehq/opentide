@@ -24,10 +24,9 @@ pub use tide_grammar::{
 };
 mod tm_extras;
 
+use opentide_core::text::cut;
 use opentide_core::{ByteSpan, LanguageId, LineIndex, Range};
 use vstd::prelude::*;
-
-use opentide_core::text::cut;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
