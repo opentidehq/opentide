@@ -327,6 +327,17 @@ mod tests {
         declared("logsources = []\n", "sentinel", name);
     }
 
+    /// A name with trailing space is the already-declared name: the declared
+    /// set holds it trimmed (the property test found `"C "` against `"C"`).
+    #[test]
+    fn a_name_with_trailing_space_is_already_declared_trimmed() {
+        let text = "logsources = [{ name = \"C\", system = \"sentinel\" }]";
+        assert_eq!(
+            declare_dataset(Some(text), "sentinel", "C "),
+            DatasetDeclaration::AlreadyDeclared
+        );
+    }
+
     const VISIBILITY: &str = r#"[[logsources]]
 name = "WinEventLog:Security"
 description = "Security events."
@@ -704,7 +715,7 @@ FlowType_s = { type = "string" }
                     }
                     DatasetDeclaration::AlreadyDeclared => {
                         let d = DeclaredDatasets::from_visibility(&text).unwrap();
-                        prop_assert!(d.names("sentinel").contains(&name));
+                        prop_assert!(d.names("sentinel").iter().any(|n| n == name.trim()));
                     }
                     DatasetDeclaration::Refused(reason) => {
                         prop_assert!(false, "{reason}: {:?}", text);
