@@ -132,6 +132,26 @@ mod tests {
         assert!(is_placeholder_query(&cr, &queries[1]));
     }
 
+    /// A comment line above that is not a value's trailing marker (it has no
+    /// blank before its `#`: the break before it is not one) marks nothing.
+    #[test]
+    fn a_marker_at_the_start_of_the_line_above_is_not_a_marker() {
+        let lf = "configurations:\n  sentinel:\n#opentide:placeholder\n    query: ...\n";
+        let queries = crate::tide::extract_injections(lf);
+        assert_eq!(queries.len(), 1);
+        for break_ in ["\n", "\r"] {
+            let source = lf.replace('\n', break_);
+            assert!(!is_placeholder_query(&source, &queries[0]), "{break_:?}");
+        }
+        let marked = lf.replace("#opentide", "  # opentide");
+        let queries = crate::tide::extract_injections(&marked);
+        assert!(is_placeholder_query(&marked, &queries[0]));
+        assert!(is_placeholder_query(
+            &marked.replace('\n', "\r"),
+            &queries[0]
+        ));
+    }
+
     /// #1946: the stand-in and its marker among multi-byte text.
     #[test]
     fn the_stand_in_among_multi_byte_text() {

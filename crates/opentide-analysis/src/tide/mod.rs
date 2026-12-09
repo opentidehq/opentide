@@ -3134,7 +3134,9 @@ configurations:
             typed_at("        $cmd and\n        ").as_deref(),
             Some("\r        ")
         );
-        // Less indented than the block: the next key's line, not the rule.
+        // Less indented than the block (by one column, and by two): the next
+        // key's line, not the rule.
+        assert_eq!(typed_at("        $cmd and\n       "), None);
         assert_eq!(typed_at("        $cmd and\n      "), None);
     }
 
