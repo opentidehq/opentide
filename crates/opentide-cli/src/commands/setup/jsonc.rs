@@ -555,6 +555,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_slash_that_starts_no_comment_is_a_token_and_what_follows_is_still_checked() {
+        // A lone `/` opens no block comment: the single quote after it is read, and refused.
+        assert_eq!(
+            check_strict("[ / 'x' ]"),
+            Err("Single-quoted strings are not allowed on line 1 column 5".to_owned())
+        );
+        // A `/*` does open one, and the quote inside it is not read.
+        assert_eq!(check_strict("[ /* 'x' */ 1 ]"), Ok(()));
+        // A comment ends at `*/`, not at a `*` or a `/` of its own: the quote stays inside it.
+        assert_eq!(check_strict("[ /* a/b 'x' */ 1 ]"), Ok(()));
+        assert_eq!(check_strict("[ /* a*b 'x' */ 1 ]"), Ok(()));
+    }
+
+    #[test]
     fn a_number_no_double_holds_is_refused_not_read_as_a_string() {
         // jsonc-parser keeps the digits as a string when they overflow an f64.
         for text in [
