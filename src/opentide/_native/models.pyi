@@ -9877,6 +9877,13 @@ class SplunkActions:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
+    def allowed(self, /) -> list[str] | None:
+        """
+        The actions this rule may trigger, of the tenant's `actions_enabled`: its
+        `default_actions` included. Unset: every one; `[]`: none. A `[[modifiers]]` entry
+        sets it to narrow a rule's actions by status, flag or tenant.
+        """
+    @property
     def email(self, /) -> SplunkEmail | None:
         """
         Email action.
