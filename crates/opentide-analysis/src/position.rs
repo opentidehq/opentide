@@ -141,6 +141,10 @@ mod tests {
     fn starts_read_from_another_text_answer_with_that_text_s_end() {
         let lines = LineStarts::new("abc\ndef");
         assert_eq!(lines.offset("ab", 2, 1), 2);
+        // A column past the start would read a byte the shorter text does not
+        // have: the guard on the last line's end keeps `line_offset` off it.
+        assert_eq!(lines.offset("ab", 2, 3), 2);
+        assert_eq!(lines.offset("ab", 1, 9), 2);
         assert_eq!(lines.offset("abc\ndef", 2, 1), 4);
     }
 
