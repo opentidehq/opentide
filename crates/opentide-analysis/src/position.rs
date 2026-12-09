@@ -6,17 +6,18 @@
 
 use crate::Range;
 
-/// Byte offsets where each line starts. Lines end at `\n`, as the engine counts
-/// them (a `\r` before it belongs to the line).
+/// Where each line starts and where its content ends, in bytes. Lines end at
+/// `\n`, `\r\n` or a lone `\r`, as LSP 3.17 reads them and every converter
+/// of the engine does (`opentide_core::text::line_bounds`, proved to be the
+/// lines of `next_line_in`, #2849); a line's content holds neither break, so
+/// a CRLF line ends before its `\r`.
 #[derive(Debug, Clone)]
-pub struct LineStarts(Vec<usize>);
+pub struct LineStarts(Vec<(usize, usize)>);
 
 impl LineStarts {
-    /// The line starts of `text`.
+    /// The lines of `text`.
     pub fn new(text: &str) -> Self {
-        let mut starts = vec![0];
-        starts.extend(text.match_indices('\n').map(|(at, _)| at + 1));
-        Self(starts)
+        Self(opentide_core::text::line_bounds(text))
     }
 
     /// An LSP range as 1-based `(line, column, end_line, end_column)` in code
@@ -30,22 +31,32 @@ impl LineStarts {
     }
 
     /// The byte offset of 1-based `line` and code-point `column`, clamped to
-    /// the line's end and to the text.
+    /// the line's end (where its line break starts) and to the text: a char
+    /// boundary at most the text's length (`opentide_core::text::line_offset`,
+    /// proved, for the text the starts were read from).
     pub fn offset(&self, text: &str, line: usize, column: usize) -> usize {
-        let (start, content) = self.line(text, line.saturating_sub(1));
-        start + opentide_core::char_offset(content, column.saturating_sub(1))
+        match self.0.last() {
+            // A line past the last is the end of the text.
+            _ if line > self.0.len() => text.len(),
+            // Starts read from another text: the end of this one, not a panic.
+            Some(&(_, end)) if end <= text.len() => opentide_core::text::line_offset(
+                text,
+                &self.0,
+                line.saturating_sub(1),
+                column.saturating_sub(1),
+            )
+            .min(text.len()),
+            _ => text.len(),
+        }
     }
 
     /// Where 0-based line `index` (clamped to the last line) starts, and its
-    /// text without the `\n`. A `text` other than the one the starts were
-    /// read from can cut a line off a char boundary: that line reads as
+    /// text without its line break. A `text` other than the one the starts
+    /// were read from can cut a line off a char boundary: that line reads as
     /// empty, at the text's end.
     fn line<'t>(&self, text: &'t str, index: usize) -> (usize, &'t str) {
-        let index = index.min(self.0.len() - 1);
-        let start = self.0[index];
-        let end = self.0.get(index + 1).map_or(text.len(), |next| next - 1);
-        // Each start follows a `\n` of the text the starts were read from,
-        // and each end is one: char boundaries of that text.
+        let (start, end) = self.0[index.min(self.0.len() - 1)];
+        // Each bound is a char boundary of the text the starts were read from.
         let content = text.get(start..end);
         debug_assert!(content.is_some(), "line {index} of another text");
         match content {
@@ -103,8 +114,60 @@ mod tests {
         let text = "only\r\n";
         let lines = LineStarts::new(text);
         assert_eq!(lines.convert(text, range(0, 2, 0, 2)), (1, 3, 1, 4));
-        // The \r belongs to the line, as the engine counts it.
-        assert_eq!(lines.convert(text, range(0, 0, 0, 99)), (1, 1, 1, 6));
+        // The line ends before its `\r\n`, as a client reads it (#2849).
+        assert_eq!(lines.convert(text, range(0, 0, 0, 99)), (1, 1, 1, 5));
         assert_eq!(lines.convert(text, range(9, 0, 9, 1)), (2, 1, 2, 2));
+    }
+
+    #[test]
+    fn a_lone_cr_ends_a_line_and_crlf_is_one_break() {
+        // Three lines for a client that follows LSP 3.17: "a", "b" and "c".
+        let text = "a\rb\r\nc";
+        let lines = LineStarts::new(text);
+        assert_eq!(lines.convert(text, range(1, 0, 1, 1)), (2, 1, 2, 2));
+        assert_eq!(lines.convert(text, range(2, 0, 2, 1)), (3, 1, 3, 2));
+        // A column past a line is the line's end, before its break.
+        assert_eq!(lines.offset(text, 1, 99), 1);
+        assert_eq!(lines.offset(text, 2, 99), 3);
+        assert_eq!(lines.offset(text, 3, 2), 6);
+        assert_eq!(lines.offset(text, 99, 1), text.len());
+        // The last line is a line: its start is no more than the text's end.
+        assert_eq!(lines.offset(text, 3, 1), 5);
+        assert_eq!(lines.line(text, 99), (5, "c"));
+        assert_eq!(lines.line(text, 1), (2, "b"));
+    }
+
+    #[test]
+    fn starts_read_from_another_text_answer_with_that_text_s_end() {
+        let lines = LineStarts::new("abc\ndef");
+        assert_eq!(lines.offset("ab", 2, 1), 2);
+        // A column past the start would read a byte the shorter text does not
+        // have: the guard on the last line's end keeps `line_offset` off it.
+        assert_eq!(lines.offset("ab", 2, 3), 2);
+        assert_eq!(lines.offset("ab", 1, 9), 2);
+        assert_eq!(lines.offset("abc\ndef", 2, 1), 4);
+    }
+
+    #[test]
+    fn every_offset_is_a_char_boundary_at_most_the_length() {
+        for text in [
+            "",
+            "\r",
+            "\n",
+            "\r\n",
+            "é\r\n🔥\r\r\n\nz\r",
+            "a\u{2028}b\rc",
+        ] {
+            let lines = LineStarts::new(text);
+            for line in 0..6 {
+                for column in 0..6 {
+                    let at = lines.offset(text, line, column);
+                    assert!(
+                        at <= text.len() && text.is_char_boundary(at),
+                        "{text:?} {line} {column}"
+                    );
+                }
+            }
+        }
     }
 }

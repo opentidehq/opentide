@@ -802,3 +802,15 @@ def test_any_rust_change_runs_the_whole_tree_source_checks(path: str) -> None:
 @pytest.mark.parametrize("path", ["docs/usage/configuration.md", "crates/opentide-kql/README.md"])
 def test_a_change_with_no_rust_in_it_does_not(path: str) -> None:
     assert plan(path)["wiring"] == "false"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "scripts/engine/oracles/datadog/Cargo.lock",
+        "scripts/engine/oracles/datadog/Cargo.toml",
+        "publishing/placeholders/crates/opentide/Cargo.lock",
+    ],
+)
+def test_a_lock_outside_the_workspace_that_deny_reads_runs_deny(path: str) -> None:
+    assert plan(path)["deny"] == "true"

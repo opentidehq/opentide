@@ -85,10 +85,9 @@ E2E does not contribute to coverage metrics.
 
 ### `cli_smoke` must stay out-of-process
 
-`cli_smoke` tests run the installed console script and carry
-`@pytest.mark.script_launch_mode("subprocess")` — `pytest-console-scripts` defaults to
-`inprocess`, which only loads the entry point as a function and cannot catch import-time
-failures.
+`cli_smoke` tests run the installed console script (beside `sys.executable`) as a real child
+process with `subprocess.run`: only a child process makes it `__main__`, which is what catches
+import-time failures. Never call the entry point as a function there.
 
 `test_console_script_smoke.py` takes `tide_corpus_repo` so the console script indexes a
 real corpus. Running those smokes against the default empty workspace makes them pass

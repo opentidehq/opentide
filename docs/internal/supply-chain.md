@@ -11,6 +11,8 @@ Each gate below runs in CI; the required ones are in `.github/AGENTS.md` ("Requi
 | Gate | Where | When | Fails on |
 |------|-------|------|----------|
 | `cargo deny check` | ci.yml `deny` (Supply chain (cargo deny)) | every pull request and push | a licence not on the list, a RustSec advisory, a second version of a shipped crate, OpenSSL, a source other than crates.io |
+| `cargo deny check advisories` (Datadog oracle's lock) | ci.yml `deny`, a step of the same job | a pull request that changes `scripts/engine/oracles/datadog/Cargo.*`, and every push | a RustSec advisory or a yanked crate in the tool's own lock (#3161) |
+| Dependabot (every lock file) | `.github/dependabot.yml` | weekly, security updates at once | nothing fails; it opens the update PR. `tests/test_ci/test_dependabot.py` fails a tracked `Cargo.lock`, `uv.lock` or `package-lock.json` whose directory has no entry |
 | `cargo audit` (every `Cargo.lock`) | `rust-audit.yml` | daily | an advisory published since the last change; opens or comments on one issue |
 | Nightly fuzz | `engine-fuzz.yml` (ci.yml's nightly calls it through `nightly.yml`) | the nightly set (nightly and Run workflow) | a panic or a timeout in 10 minutes of any target; the input is uploaded |
 | Unsafe policy | clippy, `xtask/tests/lint_policy.rs`, `xtask/tests/unsafe_listing.rs` | every pull request | `unsafe` outside two crates, a block without `// SAFETY:` or with two operations, a site missing from [Unsafe code](./unsafe.md) |
