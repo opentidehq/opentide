@@ -88,17 +88,18 @@ pub fn sentinel(duration: &str) -> Result<String, DurationError> {
 /// error quotes the value.
 pub fn elastic_seconds(value: &str, allow_zero: bool) -> Result<u128, DurationError> {
     // Proved never past `ELASTIC_MAX_SECONDS` (opentide-core, #2607).
-    opentide_core::duration::elastic_seconds(value, allow_zero).map_err(|error| match error {
-        opentide_core::duration::DurationError::Format => {
-            DurationError::ElasticFormat(value.to_owned())
-        }
-        opentide_core::duration::DurationError::NotPositive => {
-            DurationError::ElasticNotPositive(value.to_owned())
-        }
-        opentide_core::duration::DurationError::TooLong => {
-            DurationError::ElasticTooLong(value.to_owned())
-        }
-    })
+    opentide_core::duration::elastic_seconds(value, allow_zero)
+        .map_err(|error| elastic_error(error, value))
+}
+
+/// The refusal of the duration `value`, quoting it.
+fn elastic_error(error: opentide_core::duration::DurationError, value: &str) -> DurationError {
+    use opentide_core::duration::DurationError as Core;
+    match error {
+        Core::Format => DurationError::ElasticFormat(value.to_owned()),
+        Core::NotPositive => DurationError::ElasticNotPositive(value.to_owned()),
+        Core::TooLong => DurationError::ElasticTooLong(value.to_owned()),
+    }
 }
 
 /// The units Elastic writes, largest first.
@@ -109,17 +110,17 @@ const ELASTIC_UNITS: [(char, u128); 4] = [
     ('s', 1),
 ];
 
-/// Total seconds in the largest exact unit: `0s` for zero.
+/// Total seconds in the largest exact unit: `0s` for zero. Written by
+/// `opentide_core::duration`, proved to read back through
+/// [`opentide_core::duration::elastic_seconds`] as the same seconds, up to its
+/// longest (#2947).
 pub fn elastic_format(total: u128) -> String {
-    if total == 0 {
-        return "0s".to_owned();
-    }
-    for (unit, size) in ELASTIC_UNITS {
-        if total.is_multiple_of(size) {
-            return format!("{}{unit}", total / size);
-        }
-    }
-    format!("{total}s")
+    // shortcut: a window past a `u64` is written in seconds; every caller
+    // passes at most twice `ELASTIC_MAX_SECONDS`, which fits, so none reaches it.
+    u64::try_from(total).map_or_else(
+        |_| format!("{total}s"),
+        opentide_core::duration::elastic_format,
+    )
 }
 
 /// A duration as `(amount, unit)` in the largest exact unit of `units`.
@@ -138,10 +139,11 @@ pub fn elastic_amount(value: &str, units: &str) -> Result<(u128, char), Duration
     })
 }
 
-/// A duration as Elastic date math: `5m`, `1h`.
+/// A duration as Elastic date math: `5m`, `1h`. Written by
+/// `opentide_core::duration`, proved to read back as the same seconds
+/// (`elastic_seconds(elastic_date_math(v)) == elastic_seconds(v)`, #2947).
 pub fn elastic_date_math(value: &str) -> Result<String, DurationError> {
-    let (amount, unit) = elastic_amount(value, "dhms")?;
-    Ok(format!("{amount}{unit}"))
+    opentide_core::duration::elastic_date_math(value).map_err(|error| elastic_error(error, value))
 }
 
 #[cfg(test)]
@@ -276,6 +278,10 @@ mod tests {
         assert_eq!(elastic_format(360), "6m");
         assert_eq!(elastic_format(3660), "61m");
         assert_eq!(elastic_format(0), "0s");
+        // Past a `u64` (no caller gets there) the seconds are written as they are.
+        let past = u128::from(u64::MAX) + 1;
+        assert_eq!(elastic_format(past), "18446744073709551616s");
+        assert_eq!(elastic_format(past - 1), "18446744073709551615s");
         assert_eq!(elastic_date_math("60m").unwrap(), "1h");
         assert_eq!(elastic_amount("90m", "hms"), Ok((90, 'm')));
     }
