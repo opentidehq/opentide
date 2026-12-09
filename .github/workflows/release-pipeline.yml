@@ -379,7 +379,7 @@ jobs:
       # The prebuilt release; its version must match the wasm-bindgen crate in Cargo.lock.
       - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
         with:
-          tool: wasm-bindgen@0.2.128
+          tool: wasm-bindgen@0.2.130
       - run: bash scripts/engine/build-wasm.sh
       - name: build the opentide command line (wasm32-wasip1)
         run: bash scripts/engine/build-wasm.sh cli
