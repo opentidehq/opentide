@@ -1109,7 +1109,11 @@ pub(crate) fn batches(
         let (block, strategy) = block_strategy(&rule, platform, cx)?;
         for tenant in opentide_compile::plan::rule_tenants(&tenants, &block, strategy, runs, wide) {
             let sent =
-                opentide_compile::modifiers::rule_for_tenant(modifiers, &key, &rule, &tenant.name);
+                opentide_compile::modifiers::rule_for_tenant(modifiers, &key, &rule, &tenant.name)
+                    .map_err(|error| {
+                        format!("rule {uuid} on tenant '{}': {}", tenant.name, error.reason)
+                    })?
+                    .into_owned();
             let entry = out.entry(tenant.name.clone()).or_insert_with(|| {
                 let position = tenants
                     .iter()

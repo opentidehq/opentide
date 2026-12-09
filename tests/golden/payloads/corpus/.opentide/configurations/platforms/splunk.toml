@@ -6,34 +6,41 @@ name = "defaults"
 description = "Fills gaps only"
 [modifiers.conditions]
 default = true
-[modifiers.modifications]
-"dispatch.latest_time" = "now"
-"alert.track" = "1"
+[modifiers.fill]
+advanced."alert.track" = "1"
+
+[[modifiers]]
+name = "scheduled window"
+description = "Scheduled rules without a window end search up to now; a real-time rule keeps its own"
+[modifiers.conditions]
+status = ["STAGING", "PRODUCTION"]
+[modifiers.fill]
+scheduling.timerange.latest = "now"
 
 [[modifiers]]
 name = "staging"
 description = "Staging rules raise notables only"
 [modifiers.conditions]
 status = ["STAGING"]
-[modifiers.modifications]
-allowed_actions = ["notable"]
-"alert.digest_mode" = "false"
+[modifiers.set]
+actions.allowed = ["notable"]
+advanced."alert.digest_mode" = "false"
 
 [[modifiers]]
 name = "noisy"
 description = "Flagged rules run no action"
 [modifiers.conditions]
 flags = ["noisy"]
-[modifiers.modifications]
-allowed_actions = false
+[modifiers.set]
+actions.allowed = []
 
 [[modifiers]]
 name = "core only"
 description = "Applies to one tenant"
 [modifiers.conditions]
 tenants = ["core"]
-[modifiers.modifications]
-"alert.expires" = "7d"
+[modifiers.set]
+advanced."alert.expires" = "7d"
 
 [[tenants]]
 name = "es"

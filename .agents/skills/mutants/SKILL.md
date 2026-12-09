@@ -175,6 +175,22 @@ gets its own wrapper in that profile (opentide-lucene's million-field test has 4
 log names every outcome (`--caught --unviable`) and prints memory and disk every five minutes, so a
 lost shard still shows how far it got. The report recovers either way, because the base stays put.
 
+**A shard is red only for its own error, and the step is a script.** The step is
+`scripts/ci/mutants-shard.sh`, whose every exit `tests/test_ci/test_mutants_shard.py` runs against a
+stand-in for cargo-mutants: 0, 2, 3, 124 and 137 are green and leave `status`; 1, 4 or any other is
+red, with the failing baseline tests named as annotations. The tests run without `GITHUB_OUTPUT` and
+the other step files (a test that wrote a malformed line there failed run 47961310901's shard 14
+after the box). A failing baseline (4) is run once more when more than ten minutes of the box are
+left, the build being warm: a pass the second time is a `::warning::` naming the test, twice is red
+(run 47728115977's one-off stdio test). A new rule about a shard's exit goes in the script and its
+test, never back into the workflow's YAML.
+
+**A test that cannot run under the cap is found on the pull request.** nextest's `ci` profile wraps
+the tests in the same three wrappers as `mutants` (held equal by `tests/test_ci/test_nextest_cap.py`),
+and ci.yml's `cargo nextest (profile ci)` step sets the same `MUTANTS_TEST_AS_MB`: no added time (the
+wrapper only sets a limit), so a test that maps more than the cap (a 4 GiB zeroed `Vec`, a million
+fields) fails the PR that adds it. Give such a test its own `--as-mb` wrapper in **both** profiles.
+
 A shard that **does** reach the box is a cost problem: its mutants were slower than the plan
 estimated. `--shuffle` makes what it reached a sample, and the rest are carried. The report's
 summary sets each shard's estimate against the time it took, and folds the night's seconds per

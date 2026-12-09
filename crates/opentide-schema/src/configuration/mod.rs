@@ -29,6 +29,7 @@ pub mod errors;
 pub mod lint;
 pub mod merge;
 pub mod models;
+pub mod modifiers;
 pub mod repr;
 pub mod resolve;
 pub mod sharing;

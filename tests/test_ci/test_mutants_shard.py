@@ -1,0 +1,166 @@
+"""scripts/ci/mutants-shard.sh: every exit of a nightly mutants shard, with a stand-in for
+cargo-mutants. A survivor is never a red job, the step's output file is never given to the
+tests, and `status` is written whatever happened (run 47961310901, shard 14: a test appended a
+malformed line to the step's GITHUB_OUTPUT after the time box; run 47728115977, shard 12: a
+baseline failure)."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "ci" / "mutants-shard.sh"
+
+FAKE_CARGO = """#!/bin/sh
+# Stand-in for `cargo mutants`: records what it saw, then does what the case says.
+{
+  echo "GITHUB_OUTPUT=${GITHUB_OUTPUT-unset}"
+  echo "GITHUB_STEP_SUMMARY=${GITHUB_STEP_SUMMARY-unset}"
+  echo "ARGS=$*"
+} > "$FAKE_SEEN"
+# What a test that writes the step's outputs would do, were the variable set.
+if [ -n "${GITHUB_OUTPUT-}" ]; then printf 'not a name=value line' >> "$GITHUB_OUTPUT"; fi
+mkdir -p mutants-shard/mutants.out/log
+if [ -n "${FAKE_BASELINE_LOG-}" ]; then
+  printf '%s\\n' "$FAKE_BASELINE_LOG" > mutants-shard/mutants.out/log/baseline.log
+fi
+# A second run may behave differently: FAKE_STATUS_LATER, once a first run has happened.
+if [ -n "${FAKE_STATUS_LATER-}" ] && [ -f "$FAKE_SEEN.ran" ]; then exit "$FAKE_STATUS_LATER"; fi
+touch "$FAKE_SEEN.ran"
+exit "${FAKE_STATUS:-0}"
+"""
+
+
+@pytest.fixture
+def sandbox(tmp_path: Path) -> dict[str, Path]:
+    work = tmp_path / "work"
+    (work / "scripts" / "ci").mkdir(parents=True)
+    shutil.copy(ROOT / "scripts" / "ci" / "nightly_mutants.py", work / "scripts" / "ci")
+    plan = work / "mutants-plan"
+    plan.mkdir()
+    (plan / "shards.json").write_text(
+        json.dumps(
+            [{"packages": ["opentide-core"], "part": 0, "parts": 1, "mutants": 3, "seconds": 9.0}]
+        ),
+        encoding="utf-8",
+    )
+    (plan / "mutants.diff").write_text("", encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    cargo = bin_dir / "cargo"
+    cargo.write_text(FAKE_CARGO, encoding="utf-8")
+    cargo.chmod(cargo.stat().st_mode | stat.S_IXUSR)
+    return {"work": work, "bin": bin_dir, "tmp": tmp_path}
+
+
+def run_shard(
+    sandbox: dict[str, Path], status: int, **extra: str
+) -> tuple[subprocess.CompletedProcess[str], dict[str, Path]]:
+    work, tmp = sandbox["work"], sandbox["tmp"]
+    outputs = tmp / "github_output"
+    outputs.write_text("", encoding="utf-8")
+    seen = tmp / "seen"
+    env = {
+        "PATH": f"{sandbox['bin']}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(tmp),
+        "RUNNER_TEMP": str(tmp),
+        "MUTANTS_MINUTES": "1",
+        "SHARD": "0",
+        "GITHUB_OUTPUT": str(outputs),
+        "GITHUB_STEP_SUMMARY": str(tmp / "summary"),
+        "FAKE_SEEN": str(seen),
+        "FAKE_STATUS": str(status),
+        **extra,
+    }
+    done = subprocess.run(
+        ["bash", str(SCRIPT)],
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    return done, {"outputs": outputs, "seen": seen, "status": work / "mutants-shard" / "status"}
+
+
+@pytest.mark.parametrize("status", [0, 2, 3, 124, 137])
+def test_a_shard_that_reported_is_green_and_leaves_its_status(
+    sandbox: dict[str, Path], status: int
+) -> None:
+    done, files = run_shard(sandbox, status)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert files["status"].read_text(encoding="utf-8").strip() == str(status)
+
+
+def test_the_time_box_is_a_notice_not_an_error(sandbox: dict[str, Path]) -> None:
+    done, _ = run_shard(sandbox, 124)
+    assert "::notice::The 1-minute time box ended the shard" in done.stdout
+    assert "::error" not in done.stdout
+
+
+@pytest.mark.parametrize("status", [1, 4, 70])
+def test_a_build_or_baseline_failure_fails_the_shard_and_still_leaves_its_status(
+    sandbox: dict[str, Path], status: int
+) -> None:
+    log = "\x1b[31;1m        FAIL\x1b[0m [   0.030s] opentide-cli::mcp_stdio a_test\nnoise"
+    done, files = run_shard(sandbox, status, FAKE_BASELINE_LOG=log)
+    assert done.returncode == 1
+    assert f"::error::cargo mutants exited {status}" in done.stdout
+    assert "::error::baseline: " in done.stdout and "a_test" in done.stdout
+    assert files["status"].read_text(encoding="utf-8").strip() == str(status)
+
+
+@pytest.mark.parametrize("status", [0, 2, 3, 4, 124, 137])
+def test_the_tests_never_see_the_steps_output_files(sandbox: dict[str, Path], status: int) -> None:
+    """Whatever the exit, nothing a mutated test does reaches the step's GITHUB_OUTPUT."""
+    done, files = run_shard(sandbox, status)
+    seen = files["seen"].read_text(encoding="utf-8")
+    assert "GITHUB_OUTPUT=unset" in seen and "GITHUB_STEP_SUMMARY=unset" in seen
+    assert files["outputs"].read_text(encoding="utf-8") == "", done.stdout
+
+
+def test_the_shard_runs_cargo_mutants_on_the_plans_scope(sandbox: dict[str, Path]) -> None:
+    _, files = run_shard(sandbox, 0)
+    seen = files["seen"].read_text(encoding="utf-8")
+    assert "--package opentide-core" in seen and "--profile=mutants" in seen
+    assert "--in-diff mutants-plan/mutants.diff" in seen
+
+
+def test_a_baseline_that_fails_once_and_passes_is_a_warning_naming_the_test(
+    sandbox: dict[str, Path],
+) -> None:
+    log = "        FAIL [   0.030s] opentide-cli::mcp_stdio flaky_one"
+    done, files = run_shard(
+        sandbox, 4, FAKE_BASELINE_LOG=log, FAKE_STATUS_LATER="2", MUTANTS_MINUTES="100"
+    )
+    assert done.returncode == 0, done.stdout
+    assert "::warning::baseline failed once: " in done.stdout and "flaky_one" in done.stdout
+    assert "::error" not in done.stdout
+    assert files["status"].read_text(encoding="utf-8").strip() == "2"
+    # The flake reaches the report (nightly_mutants.py lists and files it): `<binary> <test>`.
+    flaky = sandbox["work"] / "mutants-shard" / "flaky"
+    assert flaky.read_text(encoding="utf-8") == "opentide-cli::mcp_stdio flaky_one\n"
+
+
+def test_a_baseline_that_fails_twice_is_red(sandbox: dict[str, Path]) -> None:
+    log = "        FAIL [   0.030s] opentide-cli::mcp_stdio broken_one"
+    done, files = run_shard(
+        sandbox, 4, FAKE_BASELINE_LOG=log, FAKE_STATUS_LATER="4", MUTANTS_MINUTES="100"
+    )
+    assert done.returncode == 1
+    assert "::error::cargo mutants exited 4" in done.stdout and "broken_one" in done.stdout
+    assert files["status"].read_text(encoding="utf-8").strip() == "4"
+    assert not (sandbox["work"] / "mutants-shard" / "flaky").exists()
+
+
+def test_no_second_baseline_when_the_box_is_spent(sandbox: dict[str, Path]) -> None:
+    done, files = run_shard(sandbox, 4, MUTANTS_MINUTES="5", FAKE_STATUS_LATER="0")
+    assert done.returncode == 1 and files["status"].read_text(encoding="utf-8").strip() == "4"

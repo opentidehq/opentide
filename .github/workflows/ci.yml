@@ -882,6 +882,9 @@ jobs:
           # servers they start (#1141, a one-line opentide-yara change: 85 s at
           # eight threads; 90-120 s at four, by the runner's CPU).
           NEXTEST_TEST_THREADS: "8"
+          # The nightly's mutants shards cap each test's address space at this
+          # (nightly.yml, `mutants`): a test that cannot run under it fails here.
+          MUTANTS_TEST_AS_MB: "2048"
         run: |
           read -ra pkg_args <<< "${PACKAGES}"
           read -ra feature_args <<< "${FEATURES}"

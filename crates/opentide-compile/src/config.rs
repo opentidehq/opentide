@@ -29,12 +29,19 @@ use indexmap::IndexMap;
 use serde::Deserialize;
 
 use crate::json::{Json, Object};
+use crate::modifiers::Modifiers;
+use opentide_schema::configuration::codes::SCHEMA_VALIDATION;
+use opentide_schema::configuration::modifiers as spec;
+use opentide_schema::platforms::PlatformId;
 
 /// A configuration that does not load: the file and the key that are wrong
 /// and what is wrong with the value.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{file}: {key}: {message}")]
 pub struct ConfigError {
+    /// The diagnostic code: the one `opentide validate` reports the same
+    /// fault under (`schema_validation`, or a modifier's code).
+    pub code: &'static str,
     /// The file, as `opentide validate` names it (`deployment.toml`,
     /// `platforms/splunk.toml`).
     pub file: String,
@@ -46,9 +53,9 @@ pub struct ConfigError {
 
 impl ConfigError {
     /// The diagnostic code every command reports it under: the one of
-    /// `opentide validate`'s `schema` check for the same fault.
+    /// `opentide validate`'s check for the same fault.
     pub fn code(&self) -> &'static str {
-        opentide_schema::configuration::codes::SCHEMA_VALIDATION
+        self.code
     }
 }
 
@@ -148,9 +155,9 @@ pub struct Platform {
     pub name: Option<String>,
     /// The `[[tenants]]`, in the file's order.
     pub tenants: Vec<Tenant>,
-    /// The `[[modifiers]]`: documents applied to a rule's block
-    /// ([`crate::modifiers`]).
-    pub modifiers: Vec<Json>,
+    /// The `[[modifiers]]`, read and checked against the platform's block
+    /// model ([`crate::modifiers`]).
+    pub modifiers: Modifiers,
 }
 
 /// The resolved configuration, typed.
@@ -178,8 +185,14 @@ impl Config {
             config.deployment = deployment(file)?;
         }
         if let Some(Json::Object(platforms)) = tree.get("platforms") {
+            let statuses: Vec<String> = config
+                .deployment
+                .statuses
+                .iter()
+                .map(|status| status.name.clone())
+                .collect();
             for (id, file) in platforms {
-                match platform(id, file) {
+                match platform(id, file, &statuses) {
                     Ok(read) => {
                         config.platforms.insert(id.clone(), read);
                     }
@@ -238,9 +251,10 @@ impl Config {
     }
 
     /// The platform's `[[modifiers]]`.
-    pub fn modifiers(&self, id: &str) -> &[Json] {
+    pub fn modifiers(&self, id: &str) -> &Modifiers {
+        static NONE: Modifiers = Modifiers::empty();
         self.platform(id)
-            .map_or(&[][..], |platform| platform.modifiers.as_slice())
+            .map_or(&NONE, |platform| &platform.modifiers)
     }
 }
 
@@ -259,6 +273,7 @@ fn read<'de, T: Deserialize<'de>>(
     value: &'de Json,
 ) -> Result<T, ConfigError> {
     T::deserialize(value).map_err(|error| ConfigError {
+        code: SCHEMA_VALIDATION,
         file: file.to_owned(),
         key: key.to_owned(),
         message: error.to_string(),
@@ -274,6 +289,7 @@ fn member<'j>(table: &'j Object, name: &str) -> Option<&'j Json> {
 /// `table` as an object, or the error naming `key`.
 fn object<'j>(file: &str, key: &str, table: &'j Json) -> Result<&'j Object, ConfigError> {
     table.as_object().ok_or_else(|| ConfigError {
+        code: SCHEMA_VALIDATION,
         file: file.to_owned(),
         key: key.to_owned(),
         message: format!("expected a table, found {}", describe(table)),
@@ -343,7 +359,9 @@ fn deployment(file: &Json) -> Result<Deployment, ConfigError> {
     Ok(out)
 }
 
-fn platform(id: &str, file: &Json) -> Result<Platform, ConfigError> {
+/// The platform file `file` of platform `id`; its modifiers' `status`
+/// conditions must name one of `statuses` (none known: not checked).
+fn platform(id: &str, file: &Json, statuses: &[String]) -> Result<Platform, ConfigError> {
     let name = format!("platforms/{id}.toml");
     let table = object(&name, "", file)?;
     let mut out = Platform::default();
@@ -364,11 +382,35 @@ fn platform(id: &str, file: &Json) -> Result<Platform, ConfigError> {
         }
     }
     if let Some(value) = member(table, "modifiers") {
-        let items: Vec<Json> = read(&name, "modifiers", value)?;
-        for (position, item) in items.iter().enumerate() {
-            object(&name, &format!("modifiers.{position}"), item)?;
+        let tenants: Vec<String> = out
+            .tenants
+            .iter()
+            .map(|tenant| tenant.name.clone())
+            .collect();
+        let (modifiers, findings) = spec::read(
+            value,
+            spec::Scope {
+                platform: PlatformId::parse(id),
+                statuses: (!statuses.is_empty()).then_some(statuses),
+                tenants: Some(&tenants),
+            },
+        );
+        if let Some(finding) = findings
+            .into_iter()
+            .find(|finding| finding.severity == opentide_schema::configuration::Severity::Error)
+        {
+            return Err(ConfigError {
+                code: if finding.code == spec::codes::MODIFIER_LEGACY_SYNTAX {
+                    spec::codes::MODIFIER_LEGACY_SYNTAX
+                } else {
+                    spec::codes::MODIFIER_INVALID
+                },
+                file: name,
+                key: finding.field_path.join("."),
+                message: finding.message,
+            });
         }
-        out.modifiers = items;
+        out.modifiers = Modifiers::new(modifiers);
     }
     Ok(out)
 }
@@ -391,6 +433,7 @@ fn strategy(file: &str, key: &str, text: &str) -> Result<(), ConfigError> {
         return Ok(());
     }
     Err(ConfigError {
+        code: SCHEMA_VALIDATION,
         file: file.to_owned(),
         key: key.to_owned(),
         message: "a tenant strategy must be PREVIEW or RELEASE".to_owned(),
@@ -405,6 +448,7 @@ fn tenant(file: &str, key: &str, item: &Json, named: bool) -> Result<Tenant, Con
         None if !named => {}
         None => {
             return Err(ConfigError {
+                code: SCHEMA_VALIDATION,
                 file: file.to_owned(),
                 key: path(key, "name"),
                 message: "missing field".to_owned(),
@@ -425,6 +469,7 @@ fn tenant(file: &str, key: &str, item: &Json, named: bool) -> Result<Tenant, Con
                 let items: Vec<String> = read(file, &at, other)?;
                 if items.is_empty() {
                     return Err(ConfigError {
+                        code: SCHEMA_VALIDATION,
                         file: file.to_owned(),
                         key: at,
                         message: "a tenant lists at least one strategy".to_owned(),
