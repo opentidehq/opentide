@@ -107,13 +107,10 @@ deny = [
 # fails the check until it is removed, or skipped here with its reason.
 skip = [
   # gix 0.29-era crates (the release that dropped faster-hex 0.10 and with it
-  # heapless 0.8, #1675) read dates with jiff 1 and lock with parking_lot 0.13.
-  # We stay on jiff 0.2: the `opentide` facade re-exports `jiff::Timestamp`, so
-  # jiff 1 is a facade major (cargo-semver-checks), and crossterm, prodash and
-  # jsonschema are still on parking_lot 0.12. Drop these when the facade moves
-  # to jiff 1 and those crates to parking_lot 0.13.
-  { crate = "jiff@1.0.2", reason = "gix-date uses jiff 1; the facade re-exports jiff 0.2's Timestamp, so moving is a facade major; #1675" },
-  { crate = "jiff-core@1.0.1", reason = "jiff 1 (gix-date) uses jiff-core 1; jiff 0.2 uses 0.1; #1675" },
+  # heapless 0.8, #1675) lock with parking_lot 0.13; crossterm, prodash and
+  # jsonschema are still on parking_lot 0.12. Drop these when those crates
+  # move to parking_lot 0.13. (jiff is one version since the workspace moved
+  # to jiff 1, #3356.)
   { crate = "parking_lot@0.13.0", reason = "gix-hashtable, gix-odb and gix-tempfile use parking_lot 0.13; crossterm, prodash and jsonschema still use 0.12; #1675" },
   { crate = "parking_lot_core@0.10.0", reason = "parking_lot 0.13 (gix) uses parking_lot_core 0.10; parking_lot 0.12 uses 0.9; #1675" },
   { crate = "lock_api@0.5.0", reason = "parking_lot 0.13 (gix) uses lock_api 0.5; parking_lot 0.12 uses 0.4; #1675" },

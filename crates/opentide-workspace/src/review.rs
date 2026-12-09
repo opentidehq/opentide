@@ -166,7 +166,7 @@ pub fn review_instant(text: &str) -> Result<Timestamp, ReviewError> {
     })?;
     if text.len() == 10 {
         let date: jiff::civil::Date = text.parse().map_err(|_| ReviewError::Shape)?;
-        return Ok(date.to_zoned(jiff::tz::TimeZone::UTC)?.timestamp());
+        return Ok(date.to_zoned_datetime(jiff::tz::TimeZone::UTC)?.timestamp());
     }
     Ok(text.replacen(' ', "T", 1).parse::<Timestamp>()?)
 }

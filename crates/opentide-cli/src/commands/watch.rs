@@ -190,7 +190,7 @@ fn pass_text(
             .map_or((terminal.width.unwrap_or(80), 24), |(w, h)| {
                 (usize::from(w.0), usize::from(h.0))
             });
-        let clock = jiff::Zoned::now().strftime("%H:%M:%S").to_string();
+        let clock = jiff::ZonedDateTime::now().strftime("%H:%M:%S").to_string();
         let footer = Text::styled(&footer(watching, pass, &clock), &Style::new().dimmed());
         let lines = live_lines(&lines, outcome, footer, width, height);
         let mut text = String::new();

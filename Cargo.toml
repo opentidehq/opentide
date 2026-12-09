@@ -119,7 +119,7 @@ rustix = { version = "1.1.6", default-features = false }
 fancy-regex = "0.21"
 # Dates and times (opentide-schema `metadata.reviewed`): the calendar, the
 # clock and UTC offsets, without the time zone database.
-jiff = { version = "0.2", default-features = false, features = ["std"] }
+jiff = { version = "1.1", default-features = false, features = ["std"] }
 # Title case for an all-lower-case vocabulary name in an editor dropdown
 # (opentide-schema `generate::schema`): Gruber's English title-case rules.
 titlecase = { version = "3.6", default-features = false }
