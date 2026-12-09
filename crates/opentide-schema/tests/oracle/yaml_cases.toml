@@ -72,12 +72,6 @@ changelog = "**Tide objects are read as YAML 1.2**"
 workspace = true
 
 [[difference]]
-id = "tab-after-colon"
-reason = "saphyr refuses a tab right after a mapping's `:` (`a:<TAB>1`), which libyaml accepts and the YAML 1.2 grammar allows as separating white space. A space before the tab (`a: <TAB>1`) is read by both."
-changelog = "**Tide objects are read as YAML 1.2**"
-workspace = true
-
-[[difference]]
 id = "tags"
 reason = "Tags follow the YAML 1.2 core schema: the non-specific `!` makes a string (`! 12` is the string 12), an explicit `!!int`, `!!float`, `!!bool` or `!!null` must fit its text, and other tags (`!!binary`, `!!set`, `!!omap`, `!!pairs`, `!!timestamp`, local tags) refuse the file, where the Pydantic models constructed Python objects. A plain `=` or `<<` is a string (PyYAML had no constructor for them)."
 changelog = "**Tide objects are read as YAML 1.2**"
@@ -697,7 +691,6 @@ yaml = "a:\n\tb: 1\n"
 [[case]]
 group = "tabs"
 id = "tab-after-colon"
-difference = "tab-after-colon"
 yaml = "a:\t1\nb: \tx\n"
 
 [[case]]
