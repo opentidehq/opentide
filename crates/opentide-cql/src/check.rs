@@ -199,8 +199,10 @@ pub(crate) fn diagnostics_with(
             K::OR_FILTER,
         ];
         // Inside a syntax error the tree is a guess: its first error is the
-        // finding, not what the guess looks like.
-        if CHECKED.contains(&node.kind()) && (above.error || broken.contains(node)) {
+        // finding, not what the guess looks like. An `ERROR` node's checked
+        // descendants are inside a broken node, so `Broken` finds them too
+        // (`a_checked_node_under_an_error_node_is_broken`).
+        if CHECKED.contains(&node.kind()) && broken.contains(node) {
             return;
         }
         match node.kind() {
@@ -275,8 +277,6 @@ impl Broken {
 /// 3000 times). Indexes are into the `ancestors` slice.
 #[derive(Debug, Clone, Copy, Default)]
 struct Above {
-    /// An ancestor is a syntax error.
-    error: bool,
     /// The nearest enclosing `function_call`.
     call: Option<usize>,
     /// The nearest enclosing `correlate()` call.
@@ -315,7 +315,6 @@ fn walk_with_above(
                         .is_some_and(|f| f.aggregate)
                 });
                 summary.push(Above {
-                    error: prev.error || node.kind() == K::ERROR,
                     call: if call.is_some() { Some(i) } else { prev.call },
                     correlate: if correlate { Some(i) } else { prev.correlate },
                     correlate_or_aggregate: prev.correlate_or_aggregate || correlate || aggregate,
@@ -847,24 +846,19 @@ fn regex(node: &ast::Regex, source: &str, out: &mut Vec<Diagnostic>) {
 /// engine, where `\d` is meant; only other strings get the escape warning.
 fn regex_argument(ancestors: &[SyntaxNode], source: &str) -> bool {
     // string <- argument <- argument_list <- function_call
-    let [.., call, _list, arg] = ancestors else {
+    let [.., call, _list, _arg] = ancestors else {
         return false;
     };
     let Some(call) = ast::FunctionCall::cast(call.clone()) else {
         return false;
     };
-    let Some(function) = Catalog::cached().function(call_name(&call, source)) else {
-        return true;
-    };
-    let parameter = match ast::CallArgument::cast(arg.clone()) {
-        Some(ast::CallArgument::Argument(_)) => function.unnamed_parameter(),
-        Some(ast::CallArgument::NamedArgument(arg)) => arg
-            .name()
-            .and_then(|n| function.parameter(name_text(n.syntax(), source))),
-        None => None,
-    };
-    parameter.is_some_and(|p| p.ty == "regex")
-        || function.category.iter().any(|c| c == "regular-expression")
+    // A function of the regular-expression category reads every string it is
+    // given as a pattern (`replace`'s `with`, `regex`'s `field`); so does an
+    // unknown one, which may be. Every parameter typed `regex` belongs to such a
+    // function (`every_regex_parameter_is_in_the_regular_expression_category`).
+    Catalog::cached()
+        .function(call_name(&call, source))
+        .is_none_or(|function| function.category.iter().any(|c| c == "regular-expression"))
 }
 
 fn string(node: &SyntaxNode, ancestors: &[SyntaxNode], source: &str, out: &mut Vec<Diagnostic>) {
@@ -1256,6 +1250,28 @@ mod tests {
         assert_eq!((flagged.any.len(), flagged.unfinished.len()), (1, 1));
     }
 
+    /// A parse error strictly inside a node breaks it; one at its end breaks it
+    /// only when it says what was expected; one at its start does neither.
+    #[test]
+    fn a_parse_error_breaks_the_nodes_it_is_inside() {
+        let (root, _) = crate::parser::parse("abc def ghi");
+        let node = root.clone();
+        let error = |at: u32, says_expected: bool| SyntaxError {
+            kind: opentide_parse::ErrorKind::Syntax,
+            message: String::new(),
+            expected: opentide_parse::TokenSet::EMPTY,
+            says_expected,
+            gap: rowan::TextRange::new(at.into(), at.into()),
+            within: Vec::new(),
+        };
+        let end = u32::from(node.text_range().end());
+        assert!(Broken::new(&[error(4, false)]).contains(&node));
+        assert!(!Broken::new(&[error(0, false)]).contains(&node));
+        assert!(!Broken::new(&[error(end, false)]).contains(&node));
+        assert!(Broken::new(&[error(end, true)]).contains(&node));
+        assert!(!Broken::new(&[]).contains(&node));
+    }
+
     fn param(
         ty: &str,
         values: &[&str],
@@ -1323,6 +1339,37 @@ mod tests {
         let bounded = param("integer", &[], false, Some(1), Some(1500));
         assert!(value_problem(&bounded, "0").is_some());
         assert_eq!(value_problem(&bounded, "12"), None);
+    }
+
+    #[test]
+    fn value_problem_bounds_and_closed_sets() {
+        // A bound is allowed, one past it is not.
+        let bounded = param("integer", &[], false, Some(1), Some(1500));
+        assert_eq!(value_problem(&bounded, "1"), None);
+        assert_eq!(value_problem(&bounded, "1500"), None);
+        assert_eq!(
+            value_problem(&bounded, "0").as_deref(),
+            Some("is at least 1, not 0")
+        );
+        assert_eq!(
+            value_problem(&bounded, "1501").as_deref(),
+            Some("is at most 1500, not 1501")
+        );
+        // A number is a value of an integer parameter that also has keywords...
+        let counted = param("integer", &["max"], false, None, None);
+        assert_eq!(value_problem(&counted, "5"), None);
+        assert!(value_problem(&counted, "all").is_some());
+        // ...and of an open one of any type.
+        let open = param("string", &["max"], true, None, None);
+        assert_eq!(value_problem(&open, "5"), None);
+        assert!(value_problem(&open, "all").unwrap().contains("or a number"));
+        // A closed set judges an enum, an integer and an open parameter, not a string.
+        let order = param("enum", &["asc", "desc"], false, None, None);
+        assert!(value_problem(&order, "down").is_some());
+        // A wildcard or an empty value is not judged.
+        assert_eq!(value_problem(&order, ""), None);
+        assert_eq!(value_problem(&order, "de*"), None);
+        assert_eq!(value_problem(&order, "*"), None);
     }
 }
 
@@ -1449,5 +1496,57 @@ mod walk_tests {
             crate::analyze_with(source, &Profile::CORRELATION_RULE);
             assert_eq!(visits() - before, 2 * elements, "{source:?}");
         }
+    }
+
+    /// Where the grammar recovers with an `ERROR` node, the checked nodes it holds
+    /// are broken by an error of their own (`Broken`), so `diagnostics` need not
+    /// remember that an ancestor is an `ERROR` node: no sequence of up to four of
+    /// these tokens has a checked node under an `ERROR` node that `Broken` misses.
+    #[test]
+    fn a_checked_node_under_an_error_node_is_broken() {
+        let tokens = [
+            "lower(", "x", ")", "|", "=", "\"s\"", "/r/", ",", "{", "}", ":=", "[", "case {",
+            "groupBy(",
+        ];
+        let checked = [
+            K::FUNCTION_CALL,
+            K::REGEX,
+            K::STRING,
+            K::LINK_CONSTRAINT,
+            K::FIELD_FILTER,
+            K::OR_FILTER,
+        ];
+        let mut error_nodes = 0;
+        let mut sequences = vec![Vec::<usize>::new()];
+        for _ in 0..4 {
+            sequences = sequences
+                .iter()
+                .flat_map(|s| {
+                    (0..tokens.len()).map(move |t| {
+                        let mut s = s.clone();
+                        s.push(t);
+                        s
+                    })
+                })
+                .collect();
+            for sequence in &sequences {
+                let source = sequence
+                    .iter()
+                    .map(|&t| tokens[t])
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let (root, parse) = parser::parse(&source);
+                let broken = Broken::new(&parse.errors);
+                for node in root.descendants() {
+                    if node.kind() == K::ERROR {
+                        error_nodes += 1;
+                        for inner in node.descendants().filter(|n| checked.contains(&n.kind())) {
+                            assert!(broken.contains(&inner), "{source:?}: {inner:?}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(error_nodes > 1000, "{error_nodes} ERROR nodes");
     }
 }
