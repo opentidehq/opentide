@@ -74,6 +74,10 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
             b'\'' if at_token_start(bytes, i) => i = string_end(bytes, i, &mut memo),
             b'(' => {
                 if directive_before(source, i) {
+                    // `i + 1` skips the `(`. `i - 1` or `i * 1` change nothing: the
+                    // byte before the `(` is the last letter of `TERM`, `CASE` or
+                    // `PREFIX`, and the `(` itself, which `end_of_directive` steps
+                    // over like any other byte, so it reads on to the same place.
                     i = end_of_directive(bytes, i + 1, &mut memo);
                 } else {
                     open.push((i, depth));
@@ -210,6 +214,118 @@ mod tests {
         ] {
             assert_eq!(found(src), None, "{src}");
         }
+    }
+
+    /// A `'` inside a word opens no string: the `)` after `don't` has no
+    /// `(`, and a string read from that quote would hide it. At a token start
+    /// the quote does open one, which hides the `)` the same way.
+    #[test]
+    fn a_quote_inside_a_word_opens_no_string() {
+        assert_eq!(
+            found("index=a msg=don't )"),
+            Some((18, "unbalanced parentheses: this ')' has no matching '('"))
+        );
+        assert_eq!(
+            found("index=a (don't"),
+            Some((8, "unbalanced parentheses: this '(' is never closed"))
+        );
+        assert_eq!(found("index=a x='a )' b"), None);
+        assert_eq!(found("index=a 'a )' b"), None);
+    }
+
+    /// A `]` closes the subsearch: the `|` after it is in the stage of the
+    /// `(` before the subsearch, so it ends that stage with the `(` open. With
+    /// the `]` ignored the walk would think it still inside the subsearch.
+    #[test]
+    fn a_closing_bracket_ends_the_subsearch_for_the_pipe_after_it() {
+        let at = |query: &str| unbalanced(query).map(|(span, message)| (span.start, message));
+        assert_eq!(
+            at("index=a (x [search y] | stats count) z"),
+            Some((8, "unbalanced parentheses: this '(' is never closed"))
+        );
+        // A `|` still inside the subsearch leaves the `(` before it alone.
+        assert_eq!(at("index=a (x [search y | fields z] w) z"), None);
+        // A `]` with no `[` does not take the depth below zero.
+        assert_eq!(at("index=a ] (x | stats count) z").map(|f| f.0), Some(10));
+    }
+
+    /// The error a rewrite lands on is the one at the parenthesis, else the
+    /// first parse error that covers it (starts at or before its start and
+    /// ends at or after its end); one that stops short, starts after it or has
+    /// another code is left as it is.
+    #[test]
+    fn the_rewrite_lands_on_the_error_that_covers_the_parenthesis() {
+        use opentide_core::{Diagnostic, LineIndex, Position, Range};
+        let source = "index=a (a OR b";
+        let lines = LineIndex::new(source);
+        let range = |from: u32, to: u32| Range {
+            start: Position::new(0, from),
+            end: Position::new(0, to),
+        };
+        let never_closed = "unbalanced parentheses: this '(' is never closed";
+        let case = |code: &str, error: Range| {
+            let mut found = [Diagnostic::error(code, "original", error)];
+            super::refine(source, &lines, &mut found);
+            let [d] = found;
+            (d.message, d.range)
+        };
+        let parse = codes::SPL_PARSE_ERROR;
+        // The parenthesis is bytes 8..9.
+        for covering in [range(0, 15), range(8, 15), range(2, 9), range(8, 9)] {
+            assert_eq!(
+                case(parse, covering),
+                (never_closed.to_owned(), range(8, 9)),
+                "{covering:?}"
+            );
+        }
+        for apart in [range(0, 5), range(2, 8), range(9, 15), range(10, 12)] {
+            assert_eq!(
+                case(parse, apart),
+                ("original".to_owned(), apart),
+                "{apart:?}"
+            );
+        }
+        assert_eq!(
+            case("other_code", range(0, 15)),
+            ("original".to_owned(), range(0, 15))
+        );
+    }
+
+    /// `TERM(`, `CASE(` and `PREFIX(` are directives only as a word of their
+    /// own: after a letter, a digit, `_` or `.` they are the tail of another
+    /// word, and the `(` opens a group. At the very start of the text they
+    /// are a word of their own.
+    #[test]
+    fn a_directive_name_is_a_word_of_its_own() {
+        let at = |query: &str| unbalanced(query).map(|(span, _)| span.start);
+        assert_eq!(at("TERM(x"), None);
+        assert_eq!(at("CASE(a b"), None);
+        assert_eq!(at("PREFIX(a b"), None);
+        assert_eq!(at("index=a TERM(x"), None);
+        assert_eq!(at("index=a (TERM(x"), Some(8));
+        for before in ["a", "Z", "7", "_", ".", "é"] {
+            let query = format!("index=a {before}TERM(x");
+            // `é` is not a word byte: it is two bytes, each past ASCII.
+            let want = if before == "é" {
+                None
+            } else {
+                Some(8 + before.len() + 4)
+            };
+            assert_eq!(at(&query), want, "{query}");
+        }
+        assert_eq!(at("index=a foo.CASE(x"), Some(16));
+    }
+
+    /// A directive left open ends at white space: what comes after is read as
+    /// ordinary text, so a `)` there has no `(`.
+    #[test]
+    fn a_directive_left_open_ends_at_white_space() {
+        let at = |query: &str| unbalanced(query).map(|(span, _)| span.start);
+        assert_eq!(at("index=a TERM(x )"), Some(15));
+        assert_eq!(at("index=a TERM(x\t)"), Some(15));
+        assert_eq!(at("index=a TERM(x\n)"), Some(15));
+        assert_eq!(at("index=a TERM(x)"), None);
+        assert_eq!(at("index=a TERM(x | y)"), Some(18));
     }
 
     #[test]

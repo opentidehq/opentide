@@ -4042,6 +4042,7 @@ dependencies = [
  "insta",
  "opentide-core",
  "opentide-dataset",
+ "opentide-spec",
  "regex",
  "serde",
  "serde_json",

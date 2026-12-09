@@ -58,8 +58,10 @@ user gains it; never write a copy beside it.
 | Char-boundary cut | `opentide_core::text::cut` | exactly `text[start..end]` when both ends are boundaries; a caller states the precondition and a verified caller discharges it |
 | Small text helpers | `opentide_core::text` (`hex`, `universal_newlines`, `with_newlines_of`, `fill`) | one proved copy each |
 | YAML line splitter | `opentide_core::node::locate::split_lines` (crate-internal: export it in the PR that first needs it outside `opentide-core`) | the lines exactly as YAML breaks them, on char boundaries |
+| Line iterator | `opentide_core::text::{lines, Lines}`, with the spec `line_break_len` (#2928) | the lines of a text, each ended by `\n`, `\r\n` or a lone `\r`, tile the text exactly; a splitter, a position table or a line-starts scan reads this one, never its own `split('\n')`. Its users (`LineTable`, `LineStarts`, YAML marks) move onto it in #2928's later PRs (in progress, e.g. #3310): until each lands, a new line splitter is a finding, not a copy to match |
 | Content-Length framer | `opentide_lsp`'s private `frame` module (`read_raw`; export it in the PR that first needs it outside the crate) | the bytes of one frame, the stream left at the next |
 | Text bound | `opentide_core::text_bound` (`fits`, `check_text`) | the 4 GiB bound decided once where text enters |
+| Durations | `opentide_core::duration` (`duration_seconds`, `elastic_seconds`, `Iso8601::seconds`), with `opentide_connectors::deadline`'s nanosecond kernels (#2947) | a saturating fold of the parts, equal to the exact sum whenever it fits, refusing a value past the vendor's maximum rather than returning a saturated one; a vendor's duration text is read here and `Duration` is crossed only at the edge, in nanoseconds |
 | Ids, paths, paging | `opentide_core::ids`, `opentide_compile::path::seg`, `opentide_connectors::paging` | thin wrappers over one proved reading: the precedent for a kernel every caller uses |
 
 A new kernel goes in the table in the pull request that lands it, with its theorem, and in

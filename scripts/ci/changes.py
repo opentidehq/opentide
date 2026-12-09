@@ -132,6 +132,8 @@ RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("scripts/engine/wasm-smoke.mjs", ("wasm",), ()),
     ("scripts/engine/wasi-run.mjs", ("wasm",), ()),
     ("scripts/engine/check-npm-packs.mjs", ("wasm",), ()),
+    # The locks outside the workspace that `cargo deny` also reads (ci.yml, `deny`).
+    ("scripts/engine/oracles/datadog/Cargo.*", ("deny",), ALL),
     ("scripts/engine/*.py", ("pylint",), ALL),
     ("scripts/engine/*", (), ALL),
     ("scripts/build/*", ("python", "pylint"), ()),

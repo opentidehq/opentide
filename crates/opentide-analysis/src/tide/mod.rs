@@ -339,6 +339,10 @@ pub(crate) fn reads_back(
     expected: &str,
     budget: &mut ReadBack,
 ) -> bool {
+    // A fix outside the scalar. The two `get`s below refuse the same spans
+    // (`place.start..span.start` and `span.end..place.end` are reversed ranges
+    // there, which `get` answers with `None`), so `||` and `&&` read back alike:
+    // this guard only says so first.
     if span.start < place.start || span.end > place.end {
         return false;
     }
@@ -1445,6 +1449,12 @@ fn remap_diagnostic(
     let mut end = inner.offset(d.range.end).max(start + width);
     // A finding stays inside the part it starts in.
     if let Some(part) = inj.part_at(start) {
+        // The `max` only matters where the part ends at `start` (`start` is the
+        // text's end, the one offset `part_at` answers with a part that does not
+        // hold it): `remap_span` reads an end at or past the text's end as the end
+        // of the last byte's source, so `start + width`, `start - width` and
+        // `start * width` all map to the same span there. Elsewhere the part
+        // ends past `start`, and `end` is already at least `start + width`.
         end = end.min(part.end).max(start + width);
         if d.field_path.is_none() {
             d.field_path = Some(part.field_path.clone());

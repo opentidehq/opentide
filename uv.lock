@@ -261,9 +261,7 @@ dev = [
     { name = "pre-commit" },
     { name = "pydantic" },
     { name = "pytest" },
-    { name = "pytest-console-scripts" },
     { name = "pytest-cov" },
-    { name = "pytest-split" },
     { name = "pytest-xdist" },
     { name = "pyyaml" },
     { name = "ruff" },
@@ -280,9 +278,7 @@ dev = [
     { name = "pre-commit", specifier = ">=4.0" },
     { name = "pydantic", specifier = ">=2.0" },
     { name = "pytest", specifier = ">=8.0" },
-    { name = "pytest-console-scripts", specifier = ">=1.4" },
     { name = "pytest-cov", specifier = ">=5.0" },
-    { name = "pytest-split", specifier = ">=0.9" },
     { name = "pytest-xdist", specifier = ">=3.6" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruff", specifier = ">=0.17.2" },
@@ -536,18 +532,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pytest-console-scripts"
-version = "1.4.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pytest" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/a1/85/2fbafaea1fa948497ef7f52574448e7ff99236c71a1519e312b8a2f01008/pytest-console-scripts-1.4.1.tar.gz", hash = "sha256:5a826ed84cc0afa202eb9e44381d7d762f7bdda8e0c23f9f79a7f1f44cf4a895", size = 20994, upload-time = "2023-05-31T08:44:36.954Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/32/12/149a568c244b58912350c7fd3b997ed6b57889a22098564cc43c3e511b76/pytest_console_scripts-1.4.1-py3-none-any.whl", hash = "sha256:ad860a951a90eca4bd3bd1159b8f5428633ba4ea01abd5c9526b67a95f65437a", size = 10881, upload-time = "2023-05-31T08:44:34.516Z" },
-]
-
-[[package]]
 name = "pytest-cov"
 version = "7.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -574,18 +558,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/c3/b6/6cf89ad14813dd318d8a415e4d01809f89a6bf4649bf12df9934977329e7/pytest_lsp-1.0.1.tar.gz", hash = "sha256:cd9950fec2991e65364430dd419daeedf546928788f457e1106d5b751aea0be8", size = 29443, upload-time = "2026-06-17T22:36:04.952Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/cb/0e/e7dfc7fc80921004ea5989ef8d8d44762323f46dfd9e1440184483387242/pytest_lsp-1.0.1-py3-none-any.whl", hash = "sha256:1a44390556253e384a1921cfc2eb9aad1c315e08576629e52942c71d35b95596", size = 26730, upload-time = "2026-06-17T22:36:03.562Z" },
-]
-
-[[package]]
-name = "pytest-split"
-version = "0.11.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pytest" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/2f/16/8af4c5f2ceb3640bb1f78dfdf5c184556b10dfe9369feaaad7ff1c13f329/pytest_split-0.11.0.tar.gz", hash = "sha256:8ebdb29cc72cc962e8eb1ec07db1eeb98ab25e215ed8e3216f6b9fc7ce0ec2b5", size = 13421, upload-time = "2026-02-03T09:14:31.469Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ae/a1/d4423657caaa8be9b31e491592b49cebdcfd434d3e74512ce71f6ec39905/pytest_split-0.11.0-py3-none-any.whl", hash = "sha256:899d7c0f5730da91e2daf283860eb73b503259cb416851a65599368849c7f382", size = 11911, upload-time = "2026-02-03T09:14:33.708Z" },
 ]
 
 [[package]]
