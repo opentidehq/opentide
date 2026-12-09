@@ -2023,7 +2023,7 @@ fn handle_signature_help(
 /// The UUID under the cursor, the cursor touching either end. A column past
 /// the end of its line is on no UUID.
 pub(crate) fn uuid_at(text: &str, position: lsp::Position) -> Option<String> {
-    let line = text.lines().nth(position.line as usize)?;
+    let line = opentide_core::text::lines(text).nth(position.line as usize)?;
     if position.character as usize > line.encode_utf16().count() {
         return None;
     }
@@ -3040,14 +3040,17 @@ fn handle_selection_range(
 /// The selection chains at `positions`: the text's lines and indents are
 /// read once for the request, not once per position (#2929's follow-up).
 fn selection_ranges(text: &str, positions: &[lsp::Position]) -> Vec<lsp::SelectionRange> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    // The byte span of each line, `\n` excluded.
-    let mut spans = Vec::with_capacity(lines.len());
-    let mut start = 0;
-    for line in &lines {
-        spans.push(ByteSpan::new(start, start + line.len()));
-        start += line.len() + 1;
-    }
+    // The byte span of each line, its break excluded: LSP 3.17's lines (`\n`,
+    // `\r\n` as one break, a lone `\r`), with the empty last line of a text
+    // that ends in a break (#3313).
+    let spans: Vec<ByteSpan> = opentide_core::text::line_bounds(text)
+        .into_iter()
+        .map(|(start, end)| ByteSpan::new(start, end))
+        .collect();
+    let lines: Vec<&str> = spans
+        .iter()
+        .map(|span| text.get(span.start..span.end).unwrap_or(""))
+        .collect();
     let indents = indents(&lines);
     positions
         .iter()
@@ -3058,8 +3061,8 @@ fn selection_ranges(text: &str, positions: &[lsp::Position]) -> Vec<lsp::Selecti
 /// The selection chain at `position`: the line, then the indented block that
 /// encloses it. Every parent contains its child (LSP 3.17, `SelectionRange`),
 /// at every position. Lines are the server's own (`opentide_core`'s proved
-/// position model, which every other answer uses): they end at `\n`, and a
-/// `\r` is a column of its line, so a text that ends in a line break has a
+/// position model, which every other answer uses): they end at `\n`, `\r\n`
+/// or a lone `\r`, so a text that ends in a line break has a
 /// last, empty line, and a caret there is answered by that empty range alone
 /// (nothing on earlier lines contains it). A position past the end of the
 /// text is clamped to its last line. A parent equal to its child is left out.
@@ -3097,7 +3100,7 @@ fn selection_range_at(
     reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
 )]
 pub(crate) fn folding_ranges(text: &str) -> Vec<(u32, u32)> {
-    let lines: Vec<&str> = text.lines().collect();
+    let lines: Vec<&str> = opentide_core::text::lines(text).collect();
     let last = lines.len().saturating_sub(1);
     // The blocks are `crate::blocks`' (proved): each line is read once.
     crate::blocks::fold_ends(&indents(&lines))
@@ -3681,6 +3684,21 @@ mod tests {
         );
         assert_eq!(uuid_at(&text, pos(start + uuid.len() as u32 + 1)), None);
         assert_eq!(uuid_at(&text, lsp::Position::new(1, 0)), None);
+    }
+
+    /// #3313: a lone `\r` ends a line, so a caret on the second line of a
+    /// `\r` text finds the UUID there, and a caret past the first line's end
+    /// does not borrow the next line.
+    #[test]
+    fn uuid_at_reads_lines_that_end_in_a_lone_cr() {
+        let uuid = "00000000-0000-4000-8000-000000000001";
+        let text = format!("name: x\rid: {uuid}\r\nend: 1\r");
+        assert_eq!(
+            uuid_at(&text, lsp::Position::new(1, 6)).as_deref(),
+            Some(uuid)
+        );
+        assert_eq!(uuid_at(&text, lsp::Position::new(0, 6)), None);
+        assert_eq!(uuid_at(&text, lsp::Position::new(2, 0)), None);
     }
 
     #[test]

@@ -1,3 +1,12 @@
+# Every text file is checked out with LF on every OS, whatever `core.autocrlf` says
+# (`eol` overrides it): a Windows checkout used to turn each file nothing listed below
+# to CRLF, and the tests that read a fixture by bytes, or compare a generated file
+# with its committed text, failed on Windows only, a night after the merge (numeric
+# status fixtures, YAML.md). The `-text` blocks below stay for the files that must be
+# bytes (a file holding a CR; binary data); tests/test_ci/test_gitattributes.py holds
+# both rules.
+* text=auto eol=lf
+
 # The snapshot cases' fixtures are bytes the snapshots hold: no end-of-line conversion.
 tests/golden/fixtures/** -text
 # The fixture sources outside tests/golden/fixtures/ (cases.toml's `source`):
@@ -113,3 +122,10 @@ tests/fixtures/sysdig/** -text
 # The schema oracle's cases and tables are compiled in with include_str! and their
 # YAML is rendered into YAML.md, compared byte for byte (tests/yaml_table.rs): LF.
 crates/opentide-schema/tests/oracle/** -text
+
+# Files that hold a carriage return on purpose are bytes, never normalised: the fuzzer's
+# seeds and recorded regressions (a CR is the input), the licences as published.
+crates/opentide-fuzz/seeds/** -text
+crates/opentide-fuzz/regressions/** -text
+LICENSE -text
+**/LICENSE -text

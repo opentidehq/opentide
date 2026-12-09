@@ -5342,3 +5342,43 @@ fn a_lone_cr_and_crlf_end_lines_for_every_answer() {
         "{diagnostics:#?}"
     );
 }
+
+/// #3313: the selection chain and the folding ranges read lines as LSP 3.17
+/// does. Over a text whose lines end in a lone `\r`, a request at (1,3) used to
+/// get the whole document as its one line.
+#[test]
+fn a_lone_cr_ends_lines_for_selection_and_folding_ranges() {
+    let (mut lsp, _) = start(json!({ "capabilities": {} }));
+    let uri = "file:///tmp/cr-ranges.kql";
+    open(&mut lsp, uri, "kql", "SecurityEvent\r| wher x\r| take 1\r");
+    let _ = published_for(&mut lsp, uri);
+    let chain = lsp.request(
+        "textDocument/selectionRange",
+        json!({ "textDocument": { "uri": uri }, "positions": [{ "line": 1, "character": 3 }] }),
+    );
+    assert_eq!(
+        chain["result"][0]["range"],
+        json!({ "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 8 } }),
+        "{chain}"
+    );
+
+    let yaml = "file:///tmp/cr-fold.yaml";
+    open(&mut lsp, yaml, "opentide-yaml", "a:\r  b\r  c\rd:\r  e\r");
+    let folds = lsp.request(
+        "textDocument/foldingRange",
+        json!({ "textDocument": { "uri": yaml } }),
+    );
+    assert!(folds["result"].is_array(), "{folds}");
+    let lines: Vec<(u64, u64)> = folds["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["startLine"].as_u64().unwrap(),
+                f["endLine"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(lines, [(0, 2), (3, 4)], "{folds}");
+}

@@ -401,17 +401,17 @@ fn files_of(fs: &MemoryFs, generated: &Generated) -> Files {
 }
 
 /// The byte offset of 1-based `line`, `column` (code points) in `text`, lines
-/// broken at `\n`: where a fix change starts.
+/// broken as LSP 3.17 breaks them (`\n`, `\r\n`, a lone `\r`): where a fix
+/// change starts. A column is on its line: past its content is no place.
 fn byte_at(text: &str, line: usize, column: usize) -> Option<usize> {
-    let mut start = 0usize;
-    for _ in 1..line {
-        start += text.get(start..)?.find('\n')? + 1;
-    }
-    let rest = text.get(start..)?;
-    rest.char_indices()
-        .nth(column.checked_sub(1)?)
+    let (start, end) = *opentide_core::text::line_bounds(text).get(line.checked_sub(1)?)?;
+    let content = text.get(start..end)?;
+    let column = column.checked_sub(1)?;
+    content
+        .char_indices()
+        .nth(column)
         .map(|(at, _)| start + at)
-        .or_else(|| (rest.chars().count() == column - 1).then_some(text.len()))
+        .or_else(|| (content.chars().count() == column).then_some(end))
 }
 
 /// `text` in lines, each with its break (`\r\n`, `\n` or a lone `\r`): the
@@ -1663,6 +1663,19 @@ mod tests {
         assert_eq!(byte_at(text, 1, 0), None);
         // The end of the text is a place a replacement can end at.
         assert_eq!(byte_at("ab", 1, 3), Some(2));
+    }
+
+    /// #3313: a lone `\r` and a `\r\n` end a line for the position of a fix change.
+    #[test]
+    fn a_byte_is_found_on_lines_ending_in_cr() {
+        let text = "a: é\rbé: x\r\nc: 1\r";
+        assert_eq!(byte_at(text, 2, 3), Some("a: é\rbé".len()));
+        assert_eq!(byte_at(text, 3, 1), Some("a: é\rbé: x\r\n".len()));
+        assert_eq!(byte_at(text, 3, 5), Some("a: é\rbé: x\r\nc: 1".len()));
+        assert_eq!(byte_at(text, 4, 1), Some(text.len()));
+        assert_eq!(byte_at(text, 5, 1), None);
+        // Past a line's content is no place, the break included.
+        assert_eq!(byte_at(text, 1, 6), None);
     }
 
     #[test]

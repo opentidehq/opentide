@@ -61,8 +61,20 @@ then no incremental cache to grow in the target directory.
   change touches is the practical pre-push step; CI's Engine lint runs the whole workspace.
 - The definition of done includes `cargo mutants` on the touched code: install the pinned version as
   the [`mutants`](../mutants/SKILL.md) skill's section 3 says.
-- Off Linux (macOS), `cargo clippy --workspace --all-targets` fails in `opentide-fuzz-engine`, whose
-  `timeout` test is Linux-only: add `--exclude opentide-fuzz-engine` and let CI run that crate.
+- **Other OSes, from Linux.** The pull request's jobs run on Linux, the nightly's Engine tests on
+  macOS and Windows, so code gated on `cfg(unix)`, `target_os` or `target_arch` is compiled for
+  the other OSes a day late. `scripts/ci/cross-check.sh` (CI's `engine-lint-cross`, about 2 to
+  4 minutes, beside `build`) runs `clippy --workspace --all-targets -D warnings` for
+  `x86_64-pc-windows-msvc` and `aarch64-apple-darwin`; run it before pushing a change that adds or
+  moves a `cfg`. It links and runs nothing (the C build scripts get stand-in tools), so it finds
+  compile errors and lints, not behaviour that differs by OS (line endings, paths, case).
+- **Gating rules.** Gate an item and every user of it by the same `cfg` (a helper behind
+  `cfg(unix)` for a `cfg(unix)` test, never a bare helper: `dead_code` under `-D warnings` fails
+  the other OS); a harness-less test target (`harness = false`) needs a `fn main` on every
+  platform (a crate-level `cfg` that gates the whole file leaves none, E0601: give the other
+  platforms an empty `main`, as `timeout_test.rs` does); a fixture a test reads or compares by
+  bytes is LF everywhere (`.gitattributes` makes every text file `eol=lf`; a file that must hold a
+  CR is `-text`, which `tests/test_ci/test_gitattributes.py` requires).
 - A build longer than the tool's timeout started in the background dies with the tool: start it with
   `nohup ... > log &` and poll the log.
 

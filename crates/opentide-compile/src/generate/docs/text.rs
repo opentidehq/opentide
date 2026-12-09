@@ -9,6 +9,7 @@
 //! that writes Markdown, the command line's job summaries included (#1957).
 
 mod blocks;
+mod containers;
 mod html;
 mod markdown;
 
@@ -585,6 +586,19 @@ where
 /// an email) stays: it is the author's content and every renderer reads it
 /// the same. An angle autolink (`<https://…>`) is escaped, as it looks like
 /// a tag.
+///
+/// The text is read as a block inside a page, and as Markdown without
+/// metadata blocks. A `---` or `+++` block is front matter only at the start
+/// of a document, in every reader the pages are for (GitHub, GitLab, the site's
+/// front matter plugin); the writer's fence rules do not model it, so
+/// `---\n```\n---\n<script>` read with metadata blocks leaves its `<script>`
+/// raw. `pulldown-cmark`'s metadata option is not that reading: it takes such a
+/// block after any block, not only at the start. The text cannot start a page
+/// (its one caller, `prose`, sits in a section or a lead, after the page's own
+/// front matter or title: `page::Page::render`), and `text::tests` holds the
+/// limit, the claim and the reader's difference.
+/// A new caller must not use it for a whole file or document: its text would start
+/// the document, and a leading `---` or `+++` block is front matter.
 pub(crate) fn escape_html(text: &str) -> String {
     // Renderers disagree on a lone CR (CommonMark ends a line with it, others
     // do not), so no fence or span in such text is certain: escape them all.
@@ -749,6 +763,16 @@ mod tests {
     /// Whether `line` could open a fence in a renderer: three backticks or tildes
     /// after white space, quote marks and list markers of any depth.
     fn looks_like_fence(line: &str) -> bool {
+        // A footnote label (#3347) may open on an earlier line, so any `]:` that
+        // a fence-looking rest follows counts.
+        plain_looks_like_fence(line)
+            || line
+                .match_indices("]:")
+                .any(|(at, _)| line.get(at + 2..).is_some_and(plain_looks_like_fence))
+    }
+
+    /// [`looks_like_fence`] with no footnote label.
+    fn plain_looks_like_fence(line: &str) -> bool {
         let mut rest = line.trim_start_matches([' ', '\t']);
         loop {
             let body = if let Some(tail) = rest.strip_prefix(['>', '-', '*', '+']) {
@@ -922,6 +946,97 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+
+    /// A fence after a footnote label is a fence to a renderer (`[^a]: ```` opens
+    /// one in remark-gfm and pulldown-cmark, #3347): the writer trusts no fence
+    /// after it, so a fence at column 0 does not hide the `<b>` after it.
+    #[test]
+    fn a_fence_after_a_footnote_label_puts_later_fences_in_doubt() {
+        let doc = "[^a]: ```\n<b>\n```\n<b>\n";
+        assert_eq!(escape_html(doc), "[^a]: ```\n&lt;b>\n```\n&lt;b>\n");
+        let out = escape_html(doc);
+        assert!(!has_raw_html(&out, page_options()), "{out:?}");
+        assert_eq!(escape_html("- [^a]: ~~~\n<b>\n"), "- [^a]: ~~~\n&lt;b>\n");
+        // A backslash may or may not escape the `]` that ends the label, and a
+        // `[` may end it: a fence after any `]:` is a fence in doubt.
+        for label in ["[^a\\]]:", "[^a\\]b]:", "[^a\\]:", "[^a[b]]:", "[^a\\\\]:"] {
+            let doc = format!("{label} ```\n<b>\n```\n<b>\n");
+            let out = escape_html(&doc);
+            assert_eq!(
+                out,
+                format!("{label} ```\n&lt;b>\n```\n&lt;b>\n"),
+                "{doc:?}"
+            );
+            assert!(!has_raw_html(&out, page_options()), "{out:?}");
+        }
+        assert_eq!(escape_html("[^a ~~~\n~~~\n<b>\n"), "[^a ~~~\n~~~\n<b>\n");
+    }
+
+    /// The readers the pages are for: every extension, but not
+    /// `pulldown-cmark`'s metadata blocks, which are not front matter (they
+    /// are read after any block, not only at the start of a document).
+    fn page_options() -> Options {
+        Options::all()
+            - Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+            - Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
+    }
+
+    /// The script of the test documents is read as HTML (a page's own
+    /// generated-by comment is HTML too, and is not looked for).
+    fn has_raw_html(markdown: &str, options: Options) -> bool {
+        Parser::new_ext(markdown, options).any(|event| match event {
+            Event::Html(html) | Event::InlineHtml(html) => html.contains("<script"),
+            _ => false,
+        })
+    }
+
+    const METADATA_FENCES: [&str; 2] = ["---", "+++"];
+
+    fn metadata_doc(fence: &str) -> String {
+        format!("{fence}\n```\n{fence}\n<script>x</script>\n```\n")
+    }
+
+    /// The limit of `escape_html`: text that starts a whole document is read
+    /// with front matter at its start, which the fence rules do not model.
+    #[test]
+    fn escape_html_is_for_text_inside_a_page() {
+        for fence in METADATA_FENCES {
+            let doc = metadata_doc(fence);
+            assert!(has_raw_html(&escape_html(&doc), Options::all()), "{doc:?}");
+        }
+    }
+
+    /// The claim that makes the limit harmless: a page's prose follows its
+    /// front matter or its title, so a `---` or `+++` block in prose is not the
+    /// document's front matter.
+    #[test]
+    fn prose_never_starts_a_page() {
+        use super::super::flavor::Flavor;
+        use super::super::page::{Page, Section};
+        for fence in METADATA_FENCES {
+            let prose = escape_html(&metadata_doc(fence));
+            for frontmatter in [false, true] {
+                let mut page = Page::new(Flavor::Generic, "T", frontmatter, "crumb\n".to_owned());
+                page.add_lead([prose.clone()]);
+                page.add(Section::new("S", [prose.clone()]));
+                let rendered = page.render();
+                assert!(
+                    rendered.starts_with(if frontmatter { "---\ntitle: " } else { "crumb" }),
+                    "{rendered:?}"
+                );
+                assert!(!has_raw_html(&rendered, page_options()), "{rendered:?}");
+            }
+        }
+    }
+
+    /// `pulldown-cmark`'s metadata option reads the block after a title, which
+    /// no page reader does: why `page_options` leaves it out.
+    #[test]
+    fn pulldown_reads_metadata_blocks_after_the_start() {
+        let doc = format!("# T\n\n{}", escape_html(&metadata_doc("---")));
+        assert!(has_raw_html(&doc, Options::all()), "{doc:?}");
+        assert!(!has_raw_html(&doc, page_options()), "{doc:?}");
     }
 
     #[test]
@@ -1375,6 +1490,68 @@ mod tests {
                 )
             })
             .count()
+    }
+
+    const CONTAINER_PARTS: &[&str] = &[
+        "> ",
+        ">",
+        "- ",
+        "* ",
+        "+ ",
+        "1. ",
+        "2) ",
+        " ",
+        "  ",
+        "    ",
+        "\t",
+        "```",
+        "~~~",
+        "``",
+        "x",
+        "|",
+        "`",
+        "\n",
+        "\n",
+        "\n",
+        "[^a]: ",
+        "[^a\\]]: ",
+        "[^a\\]b]: ",
+        "[^a\\",
+        "[^a[b]]: ",
+        "]: ",
+        "<",
+        "# ",
+    ];
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(8192))]
+
+        /// A renderer opens a fenced code block, inside a block quote or a list
+        /// item or at the start of a line, only on a line `lf` flags
+        /// (`containers.rs`, `lemma_ropen`): the container markers it strips
+        /// before a fence are the ones `lf` skips.
+        #[test]
+        fn a_renderer_opens_a_fence_only_where_lf_flags(
+            parts in proptest::collection::vec(proptest::sample::select(CONTAINER_PARTS), 0..24)
+        ) {
+            let doc = parts.concat();
+            // Definition lists are pulldown-cmark's own extension; remark-gfm,
+            // the site's reader, has footnotes and no definition lists.
+            let options = page_options() - Options::ENABLE_DEFINITION_LIST;
+            for (event, range) in Parser::new_ext(&doc, options).into_offset_iter() {
+                if let Event::Start(Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(_))) = event {
+                    let bytes = doc.as_bytes();
+                    let start = bytes[..range.start].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+                    let end = bytes[start..].iter().position(|&b| b == b'\n').map_or(bytes.len(), |i| start + i + 1);
+                    prop_assert!(
+                        blocks::looks_like_fence(bytes, start, end),
+                        "{:?}: fence on {:?}",
+                        doc,
+                        String::from_utf8_lossy(&bytes[start..end])
+                    );
+                }
+            }
+        }
     }
 
     proptest! {
