@@ -99,3 +99,25 @@ def test_bindings_node_ignores_its_own_release_packages() -> None:
     assert "@opentide/*" in ignored
     # The ignore is scoped: no other directory shares this entry.
     assert (entries[0].get("directories") or [entries[0]["directory"]]) == ["/bindings/node"]
+
+
+def test_the_saphyr_crates_move_together() -> None:
+    """``saphyr``, ``saphyr-parser`` and ``serde-saphyr`` are bumped in one PR (#3343).
+
+    ``saphyr`` depends on one ``saphyr-parser`` line; bumping the parser alone leaves two
+    versions in the graph and the workspace does not compile. The group takes every update
+    type and comes before the catch-all group, which would otherwise claim the crates first.
+    """
+    config: dict[str, Any] = yaml.safe_load(
+        (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    )
+    root = next(
+        update
+        for update in config["updates"]
+        if update["package-ecosystem"] == "cargo" and update.get("directory") == "/"
+    )
+    names = list(root["groups"])
+    group = root["groups"]["saphyr"]
+    assert set(group["patterns"]) == {"saphyr*", "serde-saphyr"}
+    assert "update-types" not in group
+    assert names.index("saphyr") < names.index("cargo")

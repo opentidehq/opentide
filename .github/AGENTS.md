@@ -247,8 +247,9 @@ break); without the label a break fails `PR gate`. `tests/test_ci/test_workflows
 Branch protection on `development` requires **one** check, the
 `gate` job: it passes when `changes` succeeded and every job it needs succeeded or was skipped
 (a job is skipped exactly when the change does not need it), and fails on any failure or
-cancellation (`if: always()`: a failed job must not skip it, since a skipped required check
-passes). `tests/test_ci/test_workflows.py` fails when this list and the workflows differ. CodeQL is
+cancellation of a need (`if: ${{ !cancelled() }}`: a failed job must not skip it, since a skipped
+required check passes; a run that concurrency cancelled cancels the gate too, rather than reporting
+`failure` beside the live run's result). `tests/test_ci/test_workflows.py` fails when this list and the workflows differ. CodeQL is
 path-scoped on pull requests, so it is not a required check: a path-filtered workflow does not
 report when it does not run, and a required check that never starts blocks the merge.
 

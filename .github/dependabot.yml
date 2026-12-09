@@ -65,6 +65,12 @@ updates:
       # with it (.agents/skills/verus/SKILL.md).
       - dependency-name: "vstd"
     groups:
+      # saphyr, saphyr-parser and serde-saphyr share one parser: a bump of one
+      # alone leaves two saphyr-parser versions in the graph and does not
+      # compile (#3343, #3357). Listed first so it claims them before `cargo`,
+      # and with every update type, a major bump included.
+      saphyr:
+        patterns: ["saphyr*", "serde-saphyr"]
       cargo:
         patterns: ["*"]
         update-types: ["minor", "patch"]
