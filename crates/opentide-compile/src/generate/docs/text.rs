@@ -597,6 +597,8 @@ where
 /// (its one caller, `prose`, sits in a section or a lead, after the page's own
 /// front matter or title: `page::Page::render`), and `text::tests` holds the
 /// limit, the claim and the reader's difference.
+/// A new caller must not use it for a whole file or document: its text would start
+/// the document, and a leading `---` or `+++` block is front matter.
 pub(crate) fn escape_html(text: &str) -> String {
     // Renderers disagree on a lone CR (CommonMark ends a line with it, others
     // do not), so no fence or span in such text is certain: escape them all.
@@ -759,22 +761,22 @@ mod tests {
     }
 
     /// Whether `line` could open a fence in a renderer: three backticks or tildes
-    /// after white space, quote marks, list markers and footnote labels of any
-    /// depth.
+    /// after white space, quote marks and list markers of any depth.
     fn looks_like_fence(line: &str) -> bool {
+        // A footnote label (#3347) may open on an earlier line, so any `]:` that
+        // a fence-looking rest follows counts.
+        plain_looks_like_fence(line)
+            || line
+                .match_indices("]:")
+                .any(|(at, _)| line.get(at + 2..).is_some_and(plain_looks_like_fence))
+    }
+
+    /// [`looks_like_fence`] with no footnote label.
+    fn plain_looks_like_fence(line: &str) -> bool {
         let mut rest = line.trim_start_matches([' ', '\t']);
         loop {
             let body = if let Some(tail) = rest.strip_prefix(['>', '-', '*', '+']) {
                 tail
-            } else if let Some(label) = rest.strip_prefix("[^") {
-                // A footnote definition (#3347): `[^label]:`, then the fence.
-                match label
-                    .split_once(']')
-                    .and_then(|(_, tail)| tail.strip_prefix(':'))
-                {
-                    Some(tail) => tail,
-                    None => break,
-                }
             } else {
                 let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
                 match digits.strip_prefix(['.', ')']) {
@@ -956,6 +958,18 @@ mod tests {
         let out = escape_html(doc);
         assert!(!has_raw_html(&out, page_options()), "{out:?}");
         assert_eq!(escape_html("- [^a]: ~~~\n<b>\n"), "- [^a]: ~~~\n&lt;b>\n");
+        // A backslash may or may not escape the `]` that ends the label, and a
+        // `[` may end it: a fence after any `]:` is a fence in doubt.
+        for label in ["[^a\\]]:", "[^a\\]b]:", "[^a\\]:", "[^a[b]]:", "[^a\\\\]:"] {
+            let doc = format!("{label} ```\n<b>\n```\n<b>\n");
+            let out = escape_html(&doc);
+            assert_eq!(
+                out,
+                format!("{label} ```\n&lt;b>\n```\n&lt;b>\n"),
+                "{doc:?}"
+            );
+            assert!(!has_raw_html(&out, page_options()), "{out:?}");
+        }
         assert_eq!(escape_html("[^a ~~~\n~~~\n<b>\n"), "[^a ~~~\n~~~\n<b>\n");
     }
 
@@ -1479,8 +1493,34 @@ mod tests {
     }
 
     const CONTAINER_PARTS: &[&str] = &[
-        "> ", ">", "- ", "* ", "+ ", "1. ", "2) ", " ", "  ", "    ", "\t", "```", "~~~", "``",
-        "x", "|", "`", "\n", "\n", "\n", "[^a]: ", "<", "# ",
+        "> ",
+        ">",
+        "- ",
+        "* ",
+        "+ ",
+        "1. ",
+        "2) ",
+        " ",
+        "  ",
+        "    ",
+        "\t",
+        "```",
+        "~~~",
+        "``",
+        "x",
+        "|",
+        "`",
+        "\n",
+        "\n",
+        "\n",
+        "[^a]: ",
+        "[^a\\]]: ",
+        "[^a\\]b]: ",
+        "[^a\\",
+        "[^a[b]]: ",
+        "]: ",
+        "<",
+        "# ",
     ];
 
     proptest! {

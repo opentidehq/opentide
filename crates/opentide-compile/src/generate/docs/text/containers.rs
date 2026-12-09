@@ -16,7 +16,7 @@
 //!   character at least as long, and only spaces and tabs.
 //! - *Footnote definitions* (GFM, remark-gfm, pulldown-cmark's footnotes): a line
 //!   that starts `[^label]:` holds the blocks that follow the label, a fence
-//!   among them (`fn_def`: the label is any bytes up to the first `]`).
+//!   among them (`fn_item`: label bytes up to a `]` that no backslash escapes).
 //! - *Block quotes* (5.1) and *list items* (5.2, 5.3): a block quote marker is a
 //!   `>`; a list marker is a bullet (`-`, `+`, `*`) or one to nine digits and a
 //!   `.` or `)`; the marker is followed by spaces, which with the indentation of a
@@ -68,8 +68,8 @@
 
 #[cfg(verus_keep_ghost)]
 use super::blocks::{
-    doubtful, eh, esc_open, esc_out, fence_close, fence_open, fn_def, fn_end, lab_end, ldig,
-    lemma_lab_end, lemma_ldig, lemma_line_end, lemma_lrun, lf, line_end, lrun, starts3,
+    cand, doubtful, eh, esc_open, esc_out, fence_close, fence_open, fscan, ldig, lemma_cand_fscan,
+    lemma_ldig, lemma_lf_cand, lemma_line_end, lemma_lrun, lf, lf_in, lf0, line_end, lrun, starts3,
 };
 #[cfg(verus_keep_ghost)]
 use super::html::{et, lemma_et_free, lt_free};
@@ -78,6 +78,62 @@ use vstd::prelude::*;
 verus! {
 
 // ---- the container markers of a line ----
+
+/// The first `]` of `s[i..e]` that no backslash escapes (a backslash and the byte
+/// after it are one step), or `e`.
+pub(crate) open spec fn lab_esc(s: Seq<u8>, i: int, e: int) -> int
+    decreases e - i,
+{
+    if i >= e {
+        e
+    } else if s[i] == 93u8 {
+        i
+    } else if s[i] == 92u8 {
+        if i + 1 >= e {
+            e
+        } else {
+            lab_esc(s, i + 2, e)
+        }
+    } else {
+        lab_esc(s, i + 1, e)
+    }
+}
+
+/// A footnote definition's label starts at `s[j]` (GFM, remark-gfm,
+/// pulldown-cmark): `[^`, label bytes up to a `]` that nothing escapes, and a
+/// `:`. (The renderers refuse a label with white space or a `[`; taking any
+/// bytes lets the reading take more.)
+pub(crate) open spec fn fn_item(s: Seq<u8>, j: int, e: int) -> bool {
+    s[j] == 91u8 && j + 1 < e && s[j + 1] == 94u8 && lab_esc(s, j + 2, e) + 1 < e && s[lab_esc(
+        s,
+        j + 2,
+        e,
+    ) + 1] == 58u8
+}
+
+/// The index after the label's `:`.
+pub(crate) open spec fn fn_item_end(s: Seq<u8>, j: int, e: int) -> int {
+    lab_esc(s, j + 2, e) + 2
+}
+
+proof fn lemma_lab_esc(s: Seq<u8>, i: int, e: int)
+    requires
+        i <= e,
+    ensures
+        i <= lab_esc(s, i, e) <= e,
+        lab_esc(s, i, e) < e ==> s[lab_esc(s, i, e)] == 93u8,
+    decreases e - i,
+{
+    if i < e && s[i] != 93u8 {
+        if s[i] == 92u8 {
+            if i + 1 < e {
+                lemma_lab_esc(s, i + 2, e);
+            }
+        } else {
+            lemma_lab_esc(s, i + 1, e);
+        }
+    }
+}
 
 /// The end of the container marker or the white space that starts at `j` in the
 /// line `s[..e]`, or `j` when none does (CommonMark 5.1, 5.2, 5.3): a space or a
@@ -89,8 +145,8 @@ pub(crate) open spec fn item_end(s: Seq<u8>, j: int, e: int) -> int {
     } else if s[j] == 32u8 || s[j] == 9u8 || s[j] == 62u8 || s[j] == 45u8 || s[j] == 42u8
         || s[j] == 43u8 {
         j + 1
-    } else if fn_def(s, j, e) {
-        fn_end(s, j, e)
+    } else if fn_item(s, j, e) {
+        fn_item_end(s, j, e)
     } else if 1 <= ldig(s, j, e) && ldig(s, j, e) <= 9 && j + ldig(s, j, e) < e && (s[j + ldig(
         s,
         j,
@@ -144,7 +200,7 @@ proof fn lemma_item_end(s: Seq<u8>, j: int, e: int)
 {
     lemma_ldig(s, j, e);
     if j + 1 < e {
-        lemma_lab_end(s, j + 2, e);
+        lemma_lab_esc(s, j + 2, e);
     }
 }
 
@@ -171,7 +227,7 @@ proof fn lemma_cstart_lf(s: Seq<u8>, j: int, e: int)
         0 <= j <= e <= s.len(),
         starts3(s, cstart(s, j, e), e),
     ensures
-        lf(s, j, e),
+        lf_in(s, j, e),
     decreases e - j,
 {
     lemma_item_end(s, j, e);
@@ -182,8 +238,20 @@ proof fn lemma_cstart_lf(s: Seq<u8>, j: int, e: int)
         if s[j] == 32u8 || s[j] == 9u8 || s[j] == 62u8 || s[j] == 45u8 || s[j] == 42u8 || s[j]
             == 43u8 {
             assert(m == j + 1);
-        } else if fn_def(s, j, e) {
-            assert(m == fn_end(s, j, e));
+        } else if fn_item(s, j, e) {
+            // The label ends at `k`; `lf` from after the `:` holds by the
+            // induction, so it holds from `[^`: a place `cand` at or after `k`.
+            let k = lab_esc(s, j + 2, e);
+            lemma_lab_esc(s, j + 2, e);
+            assert(m == k + 2);
+            lemma_lf_cand(s, m, e);
+            if lf0(s, m, e) {
+                assert(cand(s, k, e));
+                lemma_cand_fscan(s, j + 2, k, e);
+            } else {
+                let k2 = choose|k2: int| m <= k2 < e && #[trigger] cand(s, k2, e);
+                lemma_cand_fscan(s, j + 2, k2, e);
+            }
         } else {
             assert(ldig(s, j, e) > 0);
             assert(m == j + ldig(s, j, e) + 1);
