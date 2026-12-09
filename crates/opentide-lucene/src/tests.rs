@@ -2674,4 +2674,6 @@ fn a_quoted_run_inside_a_regexp_hides_its_pcre_habits_and_shows_its_capitals() {
     assert!(cb("[]A]")[0].starts_with("lucene_regexp Hint 0:19-0:20 "));
     assert!(cb("[^]A]")[0].starts_with("lucene_regexp Hint 0:20-0:21 "));
     assert!(cb("[a\\]A]")[0].starts_with("lucene_regexp Hint 0:21-0:22 "));
+    // An escaped capital in a class is a class escape, not a letter.
+    assert_eq!(cb("[a\\D]"), Vec::<String>::new());
 }
