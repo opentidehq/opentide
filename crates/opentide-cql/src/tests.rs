@@ -859,6 +859,8 @@ fn a_parameter_is_judged_for_each_element_only_when_it_takes_several() {
 #[test]
 fn a_correlate_named_subquery_may_carry_attributes() {
     clean("correlate(a: { y=1 } include: [x], b: { z=2 })");
+    // Each one binds `query`, the one with attributes after the one without too.
+    clean("correlate(a: { y=1 }, b: { z=2 } include: [x])");
 }
 
 #[test]
