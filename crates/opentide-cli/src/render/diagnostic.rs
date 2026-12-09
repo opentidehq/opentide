@@ -235,25 +235,10 @@ pub trait Sources {
     }
 }
 
-/// `text` split at the line breaks YAML counts (`\r\n`, `\r`, `\n`), a last empty line dropped.
+/// `text` split at the line breaks YAML counts (`\r\n`, `\r`, `\n`), a last empty line dropped:
+/// the line iterator's lines.
 pub fn split_yaml_lines(text: &str) -> Vec<&str> {
-    let mut lines = Vec::new();
-    let mut rest = text;
-    while let Some((line, after)) = rest.split_once(['\r', '\n']) {
-        lines.push(line);
-        // `\r\n` is one break; the byte after `line` is the one it split at.
-        let carriage_return = rest.as_bytes().get(line.len()) == Some(&b'\r');
-        rest = if carriage_return {
-            after.strip_prefix('\n').unwrap_or(after)
-        } else {
-            after
-        };
-    }
-    lines.push(rest);
-    if lines.last() == Some(&"") {
-        lines.pop();
-    }
-    lines
+    opentide_core::text::lines(text).collect()
 }
 
 /// The files on disk, each read once.
