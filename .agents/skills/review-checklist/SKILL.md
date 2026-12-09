@@ -175,6 +175,17 @@ Some code earns a proof rather than more tests: [`verus`](../verus/SKILL.md) say
       `ensures` is reviewed as an API change and called out in the PR body; no new `admit`,
       `assume`, `external_body` or `assume_specification` outside the trusted list in
       `docs/internal/proofs.md`.
+- [ ] **A hand-rolled copy of a shared kernel is a finding.** A quote scan, an escape table, a
+      masker, a char-boundary cut, a line splitter or a framer written beside the kernel in
+      [`verus`](../verus/SKILL.md) section 1's table (or a comparison against a literal the kernel
+      already decides) is replaced by the kernel, or the kernel is extended so every user gains.
+      A writer moved onto a kernel uses its theorem through an agreement lemma; it does not
+      re-prove it. Search for the pattern (`rg 'fn cut\('` — the CLI's `tui/text.rs` `cut` is a display helper, not a copy — and `rg 'fn quote_end'`) before you
+      approve a new scanner.
+- [ ] **A trusted edge supports a proved claim.** Delete each new `external_body`, re-verify, and
+      see what fails; an edge that nothing rests on is removed. A one-way `ensures` ("only when
+      ...") on a function about losing data lets one that drops every result verify: ask for the
+      converse.
 - [ ] **Write the contract before you trust the code.** Stating the property for every input is
       how fifteen bugs were found in code the tests passed (#2587): saturating arithmetic that
       stops saturating (#2594), a depth cap that bounds depth but not work (#2593), a memo or cap

@@ -81,6 +81,14 @@ no canonical role lives in one of them, and none walks the tree a second time.
 
 - **One tree.** One parser, one rowan tree per query, read by the checks, the highlight and the
   assists. No second parser for the verdicts, and no tree that only highlights.
+- **Strings are the lexer's.** A quoted string is scanned once, by `opentide_parse::quote_end` under
+  the language's `QuoteRule` (the [`verus`](../verus/SKILL.md) skill's kernel table). Editor
+  assistance, the checks and the quick fixes read the lexer's tokens: none rescans the text for a
+  quote (YARA-L #3129, Datadog #3152, CQL #3181 and ES|QL #3187 each had a scan of its own). A
+  literal being typed is an opener whose scan found no close, which the lexer makes an error token:
+  the assist ignores everything from the first such opener, as YARA-L's `signature_help` does
+  (#3134: an unclosed string or regular expression on the cursor's line, an unclosed backquoted
+  string on any earlier line, and no help inside an unclosed `/*`).
 - **Lossless.** The tree's text is the source, on every input. A corpus test asserts it per file.
 - **Depth.** Every recursive rule calls `enter` (and stops when it returns `false`); chains are
   flat n-ary nodes (`a or b or c` is one node). `max_depth` is at or above the language's floor

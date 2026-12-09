@@ -168,6 +168,13 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
   language's `QuoteRule` and a `Skip` memo in the lexer's `extras` (#2910; Kibana KQL's
   `scan::quote_scan` is the shortest user): never a scanner of its own, and no second scan of
   the text (a diagnostic reads the lexemes, as Kibana KQL's `first_unclosed` does).
+- [ ] A writer that puts user text inside quotes is an `opentide_core::escape::Escapes` table: the
+  language proves it well formed and that its real reader agrees with `read` on text with nothing
+  bare (`opentide-kql`'s `lemma_kql_read_agrees`), and the round trip follows from core's theorem.
+  A reader or writer not of that shape (Falco's quoting only when needed, the CI annotations'
+  `%0A`) says why in its module docs. Secrets in any output go through `opentide_core::mask`, and a
+  `&str` cut from a range the lexer computed through `opentide_core::text::cut`: never a copy of
+  either in the language crate (`verus` section 1's kernel table lists the rest).
 - [ ] The hidden hooks the corpus gate reads: `debug_kinds`, `debug_node_kinds` and
   `debug_error_kinds` (`opentide-kuery` has the shortest set).
 
