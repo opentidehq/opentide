@@ -793,6 +793,31 @@ mod tests {
         }
     }
 
+    /// #3313: an item on the text's last line, with no break after it, is its
+    /// own item; the empty line after a final break is no line of its own.
+    #[test]
+    fn the_last_item_is_found_with_or_without_a_final_break() {
+        for tail in ["", "\r", "\r\n", "\n"] {
+            let source = format!(
+                "configurations:\r  bitdefender:\r    detection:\r      criteria:\r      \
+                 - field: Registry.Key\r      - field: Registry.Value{tail}"
+            );
+            for field in ["Registry.Key", "Registry.Value"] {
+                let at = source.rfind(field).unwrap() + 1;
+                assert_eq!(
+                    item_field(&source, at).as_deref(),
+                    Some(field),
+                    "{tail:?} {field}"
+                );
+            }
+            assert_eq!(
+                item_field(&source, source.len()).as_deref(),
+                Some("Registry.Value"),
+                "{tail:?}"
+            );
+        }
+    }
+
     #[test]
     fn completion_offers_keys_and_filters_actions() {
         let labels = |source: &str, at: &str| complete(source, at);

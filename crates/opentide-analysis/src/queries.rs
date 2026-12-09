@@ -1387,6 +1387,10 @@ mod tests {
         assert_eq!(span_end(2, 9, 3, 1, "a\r\n| where (\r\nnext"), (2, 10));
         assert_eq!(span_end(1, 1, 3, 1, "a\r\n"), span_end(1, 1, 3, 1, "a\n"));
         assert_eq!(span_end(2, 1, 3, 1, "a\r\r"), span_end(2, 1, 3, 1, "a\n\n"));
+        // An empty text has the one empty line the span ends on.
+        assert_eq!(span_end(1, 1, 2, 1, ""), (1, 2));
+        // Lines are 1-based: an end on line 1 has no line before it.
+        assert_eq!(span_end(0, 1, 1, 1, "x"), (0, 2));
     }
 
     #[test]
