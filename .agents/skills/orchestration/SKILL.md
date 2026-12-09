@@ -133,6 +133,13 @@ green.
   correct the rest is. CI checks a document's form, not its depth. The comparison is part of
   whichever review section 4 assigns; for work in another repository, part of that repository's
   review.
+- **A brief for Rust code states the tests' bar.** "Run `cargo mutants --in-diff` on your diff
+  before asking for review; kill or answer every miss; put the counts line in the PR body"
+  ([`mutants`](../mutants/SKILL.md) section 6), with the seven habits named, and for a fuzz
+  generator `choose!` and its census (habit 6). Workers given only "fix X with a regression test"
+  wrote tests that ran the code without checking it: the four pull requests behind #3240 to #3243
+  (2026-12-08) had no mutants run, and the nightly filed 23 survivors in them the next day. The
+  reviewer runs the mutants of the riskiest function themselves (review-checklist).
 - **Use the repository's own guide.** For opentidehq/specifications that is
   `.agents/skills/publish-rfc/SKILL.md` and `rfcs/0000-template.md`; the brief points to them. A
   gap found in review goes back into that guide through an issue or PR on that repository, which
@@ -149,3 +156,5 @@ green.
 - A worker blocked on an interactive question in a session nobody is watching.
 - A brief that lists the decisions but no precedent, and a review that checks only that CI is green:
   the result is correct and thinner than everything before it.
+- A brief for Rust code that does not ask for the mutants run, and a review that takes the counts
+  line on trust.

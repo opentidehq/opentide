@@ -20,10 +20,11 @@
 //! checked.
 
 use super::scan::{
-    HiddenRule, Order, command_word, cut, end_of_brackets, skip_ws_and_comments, split_segments,
+    HiddenRule, Order, command_word, end_of_brackets, skip_ws_and_comments, split_segments,
     walk_pipelines,
 };
 use super::{Catalog, DatamodelRow};
+use opentide_core::text::cut;
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;

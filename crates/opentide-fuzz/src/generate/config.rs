@@ -14,6 +14,7 @@ use opentide_schema::configuration::resolve::Folder;
 
 use super::fault::{self, Fault};
 use super::{Draw, render};
+use crate::choose;
 
 /// One file of the folder.
 #[derive(Debug, Clone)]
@@ -268,12 +269,12 @@ fn tenant(draw: &mut Draw<'_, '_>, platform: &str) -> Json {
             map.insert("description".to_owned(), Json::Str(draw.text()));
         }
         if draw.flip() {
-            let strategies: &[&str] = match draw.below(3) {
-                0 => &["PREVIEW"],
-                1 => &["RELEASE"],
-                _ => &["PREVIEW", "RELEASE"],
-            };
-            map.insert("strategies".to_owned(), list(strategies));
+            let strategies = choose!(*draw;
+                1 => list(&["PREVIEW"]),
+                1 => list(&["RELEASE"]),
+                else 1 => list(&["PREVIEW", "RELEASE"]),
+            );
+            map.insert("strategies".to_owned(), strategies);
         }
         if draw.chance(1, 4) {
             map.insert("manual".to_owned(), Json::Bool(true));
@@ -285,14 +286,14 @@ fn tenant(draw: &mut Draw<'_, '_>, platform: &str) -> Json {
 
 /// A modifier: conditions, and the keys it sets.
 fn modifier(draw: &mut Draw<'_, '_>) -> Json {
-    let conditions = match draw.below(3) {
-        0 => Json::object([("default", Json::Bool(true))]),
+    let conditions = choose!(*draw;
+        1 => Json::object([("default", Json::Bool(true))]),
         1 => Json::object([("status", list(&["STAGING"]))]),
-        _ => Json::object([
+        else 1 => Json::object([
             ("status", list(&["DEVELOPMENT", "STAGING"])),
             ("flags", list(&["noisy"])),
         ]),
-    };
+    );
     let mut modifier = Json::object([
         ("conditions", conditions),
         (
@@ -573,6 +574,22 @@ mod tests {
                 x.to_be_bytes()[0]
             })
             .collect()
+    }
+
+    /// Every alternative of every `choose!` of this file is written
+    /// (`generate::choose`).
+    #[test]
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("config.rs"),
+            || {
+                for seed in 0..3_000 {
+                    let data = seeded(seed);
+                    let _ = configuration(&mut Draw::new(&mut Unstructured::new(&data)));
+                }
+            },
+        );
     }
 
     /// `f` over 300 seeds, then over no bytes and over all ones.

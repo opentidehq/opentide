@@ -1,0 +1,211 @@
+"""A pull request that changes Rust code says how strong its tests are.
+
+The `mutants` skill (section 6) asks every pull request that adds or changes
+Rust logic to run cargo-mutants on its own diff before review, and to give the
+counts in its description. The nightly then files only what slipped through.
+None of the four pull requests behind the issues the nightly filed on
+2026-12-08 (#3240 to #3243) had run it, so CI checks for the line.
+
+The line, anywhere in the description:
+
+    cargo mutants --in-diff: 41 caught, 0 missed, 3 unviable
+    cargo mutants --in-diff (-F 'assist::values_at'): 12 caught, 0 missed
+    `cargo mutants --in-place --in-diff x.diff`: 1 missed, 22 caught, 1 timeouts (equivalent: …)
+    cargo mutants --in-diff: 20 mutants tested in 3m: 20 caught
+    cargo mutants --in-diff: not needed: a move, proven with scripts/ast_equivalence.py
+
+The counts are cargo-mutants' own summary, pasted as it prints them: in any
+order, `missed` 0 when absent, timeouts counted with the caught. At least one
+mutant was tested. A missed mutant gets a test, or the word `equivalent` with
+the reason on the line (and, for one the nightly would file again, an
+`exclude_re` in `.cargo/mutants.toml`). `not needed` takes a reason of 10
+characters or more: a change to tests only, a move or rename proven with
+`ast_equivalence.py`, or comments and docs.
+
+Only Rust that cargo-mutants mutates counts: code under `crates/`, `xtask/` and
+`bindings/`, outside test files (`tests/`, `benches/`, `examples/`, a `tests.rs`)
+and the generated code `.cargo/mutants.toml` excludes.
+
+Usage (a step of ci.yml's `gate` job sets the environment)::
+
+    python scripts/ci/pr_mutants.py
+
+Environment: ``REPO`` (``owner/name``), ``PR_NUMBER`` and ``GH_TOKEN``, for
+``gh api``: the description and the files are read through the API, not the
+event, so that after an edit a re-run of the job reads the new text. Exits 1,
+with the reason as a workflow error, when the line is missing or does not hold.
+
+The standard library only (and the runner's `gh`).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+
+#: The folders whose Rust cargo-mutants mutates.
+ROOTS = ("crates/", "xtask/", "bindings/")
+
+#: Rust that is never mutated: tests, benches, examples, and the generated code
+#: `.cargo/mutants.toml` excludes.
+NOT_MUTATED = re.compile(
+    r"(^|/)(tests|benches|examples|generated)/"
+    r"|(^|/)tests\.rs$"
+    r"|^bindings/python/src/models/generated\.rs$"
+)
+
+CAUGHT = re.compile(r"(\d+)\s+caught\b", re.IGNORECASE)
+MISSED = re.compile(r"(\d+)\s+missed\b", re.IGNORECASE)
+TIMEOUTS = re.compile(r"(\d+)\s+timeouts?\b", re.IGNORECASE)
+NOT_NEEDED = re.compile(r"^not needed\s*[:—-]\s*(?P<reason>.*)$", re.IGNORECASE)
+EQUIVALENT = re.compile(r"equivalent\s*[:—-]\s*(?P<reason>.{10,})", re.IGNORECASE)
+
+#: The fewest characters a reason has.
+MIN_REASON = 10
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """Whether the description holds, and why not."""
+
+    ok: bool
+    message: str
+
+
+def mutated(paths: Iterable[str]) -> list[str]:
+    """The paths among `paths` that hold Rust cargo-mutants mutates."""
+    return sorted(
+        path
+        for path in paths
+        if path.endswith(".rs") and path.startswith(ROOTS) and not NOT_MUTATED.search(path)
+    )
+
+
+def verdict_of(line: str) -> str | None:
+    """What follows the command on `line`: `cargo mutants`, any flags with
+    `--in-diff` among them, then the first colon outside parentheses (a `-F` may
+    name a path, `-F 'assist::values_at'`). One pass over the line, so a long
+    description costs linear time."""
+    lower = line.lower()
+    start = lower.find("cargo mutants")
+    if start < 0:
+        return None
+    depth = 0
+    for at in range(start, len(line)):
+        char = line[at]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(0, depth - 1)
+        elif char == ":" and depth == 0:
+            if "--in-diff" not in lower[start:at]:
+                return None
+            return line[at + 1 :].strip().strip("`").strip()
+    return None
+
+
+def judge(body: str, files: Sequence[str]) -> Verdict:
+    """Whether `body` answers for the Rust in `files` (the mutated ones)."""
+    if not files:
+        return Verdict(True, "No Rust that cargo-mutants mutates changed.")
+    lines = [verdict for verdict in map(verdict_of, body.splitlines()) if verdict is not None]
+    if not lines:
+        return Verdict(
+            False,
+            f"{len(files)} Rust file(s) changed ({', '.join(files[:3])}"
+            f"{', ...' if len(files) > 3 else ''}) and the description has no "
+            "`cargo mutants --in-diff: N caught, 0 missed` line (the mutants skill, "
+            "section 6). Run it on the diff, add the line, then re-run this job "
+            "(Re-run failed jobs): it reads the description afresh.",
+        )
+    for verdict in lines:
+        not_needed = NOT_NEEDED.match(verdict)
+        if not_needed:
+            reason = not_needed.group("reason").strip()
+            if len(reason) >= MIN_REASON:
+                return Verdict(True, f"Not needed: {reason}")
+            return Verdict(
+                False, f"`not needed` needs a reason of {MIN_REASON} characters or more."
+            )
+        caught, missed, timeouts = (
+            sum(int(n) for n in pattern.findall(verdict)) for pattern in (CAUGHT, MISSED, TIMEOUTS)
+        )
+        if not (CAUGHT.search(verdict) or MISSED.search(verdict)):
+            continue
+        caught += timeouts
+        if caught + missed == 0:
+            return Verdict(
+                False,
+                "The line tested no mutant: run it on the diff (`--in-diff`), or give "
+                "`not needed: <reason>`.",
+            )
+        if missed == 0:
+            return Verdict(True, f"{caught} caught, 0 missed.")
+        if EQUIVALENT.search(verdict):
+            return Verdict(True, f"{caught} caught, {missed} missed, each equivalent.")
+        return Verdict(
+            False,
+            f"{missed} mutant(s) missed: each needs a test, or `equivalent: <reason>` "
+            "on the line (and an `exclude_re` for one the nightly would file again).",
+        )
+    return Verdict(
+        False,
+        "The `cargo mutants --in-diff` line has neither `N caught`/`M missed` nor "
+        "`not needed: <reason>`.",
+    )
+
+
+def changed_files(repo: str, number: str, run: Callable[..., str]) -> list[str]:
+    """The files the pull request adds, modifies or renames (to), page by page."""
+    files: list[str] = []
+    for page in range(1, 31):  # the API lists 3,000 files at most
+        output = run(
+            "gh",
+            "api",
+            f"repos/{repo}/pulls/{number}/files?per_page=100&page={page}",
+            "--jq",
+            '.[] | "\\(.status)\\t\\(.filename)"',
+        )
+        rows = [line.split("\t", 1) for line in output.splitlines() if "\t" in line]
+        files += [name for status, name in rows if status != "removed"]
+        if len(rows) < 100:
+            break
+    return files
+
+
+def description(repo: str, number: str, run: Callable[..., str]) -> str:
+    """The pull request's description as it is now."""
+    return run("gh", "api", f"repos/{repo}/pulls/{number}", "--jq", '.body // ""')
+
+
+def gh(*args: str) -> str:
+    """Run a command (``gh``) and return its standard output."""
+    return subprocess.run(list(args), check=True, capture_output=True, text=True).stdout
+
+
+def main(run: Callable[..., str] = gh) -> int:
+    """Judge the pull request ``REPO``#``PR_NUMBER``."""
+    repo, number = os.environ["REPO"], os.environ["PR_NUMBER"]
+    try:
+        files = mutated(changed_files(repo, number, run))
+        verdict = judge(description(repo, number, run) if files else "", files)
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or "").strip().splitlines()
+        print(
+            f"::error::The GitHub API did not answer ({detail[-1] if detail else error}): "
+            "nothing was judged. Re-run failed jobs once it does."
+        )
+        return 1
+    if verdict.ok:
+        print(verdict.message)
+        return 0
+    print(f"::error::{verdict.message}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -51,6 +51,16 @@ impl Sender<'_, '_> {
         let Some(connection) = self.open_or_fail(platform, batch, log, deployer)? else {
             return Ok(());
         };
+        // Two HarfangLab rules of one YARA name on this tenant refuse
+        // together (#3267): one pass over the tenant's rules.
+        let clashes = if platform == opentide_compile::harfanglab::PLATFORM {
+            opentide_compile::harfanglab::yara_name_clashes(
+                self.compile,
+                batch.rules.iter().map(|sent| &sent.rule),
+            )
+        } else {
+            std::collections::HashMap::new()
+        };
         self.run_tenant(
             platform,
             &tenant,
@@ -60,7 +70,7 @@ impl Sender<'_, '_> {
             log,
             false,
             &mut |sender, connection, log, rule| {
-                sender.by_uuid_prepare(platform, connection, batch, rule, log)
+                sender.by_uuid_prepare(platform, connection, batch, rule, &clashes, log)
             },
         )
     }
@@ -73,6 +83,7 @@ impl Sender<'_, '_> {
         connection: &Connection,
         batch: &Batch,
         rule: &opentide_compile::Rule,
+        clashes: &std::collections::HashMap<String, opentide_compile::CompileError>,
         log: &mut DeployLog<'_>,
     ) -> Result<Prep, Raised> {
         let tenant = batch.tenant.name.clone();
@@ -105,7 +116,11 @@ impl Sender<'_, '_> {
             }
         }
         let result = RuleResult::new(platform, Some(&tenant), &rule.uuid, &rule.name);
-        match self.by_uuid_request(platform, connection, batch, rule) {
+        let built = match clashes.get(&rule.uuid) {
+            Some(error) => Err(build_failed(rule, BuildError::Compile(error.clone()))),
+            None => self.by_uuid_request(platform, connection, batch, rule),
+        };
+        match built {
             // Nothing is kept in deployment state; a deletion Defender answers
             // `404` to is not "already gone": a rule opentide 1.0.0 deployed
             // under the bare uuid may still run there (#1886).
