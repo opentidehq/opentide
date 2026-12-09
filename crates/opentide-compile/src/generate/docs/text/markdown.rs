@@ -26,8 +26,12 @@
 //! itself (a line that starts with `#`, `>` or a list marker) is not
 //! modelled, as `markdown_text` takes one line of text. The flanking rules of
 //! emphasis (6.2) are not modelled: a `_` is left alone when a word character
-//! stands on each side (`word_before`, `word_after`), and that such a `_`
-//! opens no emphasis is CommonMark's, tested by `a_name_is_never_emphasis`.
+//! stands on each side (`word_before`, `word_after`). That such a `_` opens no
+//! emphasis is CommonMark's for ASCII letters and digits (tested by
+//! `a_name_is_never_emphasis`) but not for every character `is_alphanumeric`
+//! takes: 6.2's flanking is about punctuation and white space, and an
+//! alphabetic symbol (`Ⓐ`) is neither, so `Ⓐ_a_Ⓐ` is emphasis to a renderer
+//! (a known gap, held by `an_alphabetic_symbol_around_an_underscore_still_renders_emphasis`).
 //! A word character is `char::is_alphanumeric` (`is_word`): an ASCII letter
 //! or digit is decided here, any other character by `word_char`, which the
 //! proof knows nothing of (the trusted adapter `char_is_word`). Entity
