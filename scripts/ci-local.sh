@@ -41,12 +41,6 @@ Options:
                 when their tools are installed (each says what it
                 skipped and why) — pre-push
   --coverage    Alias for --full
-  --store-e2e-durations
-                Re-measure the E2E suite serially and rewrite
-                .test_durations_e2e, which pytest-split reads (--splits). CI no
-                longer shards the E2E suite: it serves a local split run.
-                Run it after adding or removing slow E2E tests; commit the
-                result. Takes about as long as a serial E2E run (~9 min).
   -h, --help    Show this help
 
 Environment:
@@ -163,7 +157,6 @@ while [[ $# -gt 0 ]]; do
     --quick) mode="quick" ;;
     --test) mode="test" ;;
     --full|--coverage) mode="full" ;;
-    --store-e2e-durations) mode="store-e2e-durations" ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage; exit 1 ;;
   esac
@@ -172,17 +165,6 @@ done
 
 echo "==> Syncing dev dependencies"
 uv sync --group dev --quiet
-
-if [[ "$mode" == "store-e2e-durations" ]]; then
-  echo "==> Re-measuring E2E durations (serial) -> .test_durations_e2e"
-  # Serial on purpose. Durations recorded under xdist absorb worker startup and
-  # CPU contention, which skews the per-test weights the shard packer reads and
-  # would unbalance CI rather than improve it.
-  uv run pytest tests/ -m "(cli_e2e or cli_smoke) and not full_set" -q --no-cov \
-    --store-durations --durations-path .test_durations_e2e
-  echo "==> Wrote .test_durations_e2e — commit it to keep the CI shards balanced"
-  exit 0
-fi
 
 echo "==> Ruff check"
 uv run ruff check src/opentide tests scripts

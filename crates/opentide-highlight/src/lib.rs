@@ -744,27 +744,23 @@ pub fn encode_lsp_semantic_tokens(tokens: &[HighlightToken]) -> Vec<u32> {
     )
 }
 
-/// Encodes the kept tokens, five `u32` each ([`Encoder::push`], proved).
-/// For tokens sorted by start, as every producer here sorts them
-/// ([`tokens_with`]), a client decoding the deltas gets back every start.
-/// Sorted by byte start is sorted by position: the position of an offset
-/// never moves back as the offset grows (`opentide_spec::lemma_position_monotone`).
-fn encode_semantic_tokens_with(
-    tokens: &[HighlightToken],
-    keep: impl Fn(&HighlightToken) -> bool,
-    token_type: impl Fn(&HighlightToken) -> u32,
-) -> Vec<u32> {
-    let mut encoder = Encoder::new(tokens.len() * 5);
-    for token in tokens.iter().filter(|t| keep(t)) {
-        encoder.push(
-            token.range.start.line,
-            token.range.start.character,
-            token.range.end.character,
-            token_type(token),
-        );
-    }
-    encoder.finish()
-}
+/// The types the order proofs read, declared to Verus: plain structs with public
+/// fields, read through them. Trusted: docs/internal/proofs.md.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExByteSpan(ByteSpan);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExPosition(opentide_core::Position);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExRange(Range);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExHighlightToken(HighlightToken);
 
 verus! {
 
@@ -955,6 +951,236 @@ impl Encoder {
     }
 }
 
+
+/// The starts of `tokens`, in order.
+pub open spec fn tok_starts(tokens: Seq<HighlightToken>) -> Seq<(int, int)> {
+    tokens.map_values(|t: HighlightToken| tok_start(t))
+}
+
+/// The position of a token's start, as the encoder reads it.
+pub open spec fn tok_start(t: HighlightToken) -> (int, int) {
+    (t.range.start.line as int, t.range.start.character as int)
+}
+
+/// Whether `t`'s start is the position of its byte offset in the text `text`:
+/// [`opentide_spec::pos_after`] the chars that end at or before the offset
+/// ([`opentide_spec::chars_within`]), which is what `opentide_core`'s proved
+/// converter computes (`scan_position`, `LineTable::position_of`): UTF-16
+/// columns, `\r\n` one break.
+pub open spec fn placed(text: Seq<char>, t: HighlightToken) -> bool {
+    (t.range.start.line as nat, t.range.start.character as nat) == opentide_spec::pos_after(
+        text,
+        opentide_spec::chars_within(text, t.span.start as nat) as int,
+    )
+}
+
+/// A permutation's element was in the sequence it permutes.
+proof fn lemma_still_there(before: Seq<HighlightToken>, after: Seq<HighlightToken>, i: int)
+    requires
+        before.to_multiset() == after.to_multiset(),
+        0 <= i < after.len(),
+    ensures
+        before.contains(after[i]),
+{
+    assert(after.contains(after[i]));
+    vstd::seq_lib::to_multiset_contains(after, after[i]);
+    vstd::seq_lib::to_multiset_contains(before, after[i]);
+    assert(before.to_multiset().count(after[i]) == after.to_multiset().count(after[i]));
+}
+
+/// The sort key: the byte start, then the token type, as the one integer
+/// `start * 2^32 + token_type` (the pair's order, `token_type` being a `u32`).
+pub open spec fn sort_key(start: usize, token_type: u32) -> u128 {
+    (start as u128 * 4294967296 + token_type as u128) as u128
+}
+
+/// The key's order is the pair's: a key at most another's has a start at most
+/// the other's.
+proof fn lemma_key_order(a: usize, ta: u32, b: usize, tb: u32)
+    requires
+        sort_key(a, ta) <= sort_key(b, tb),
+    ensures
+        a <= b,
+{
+    assert(a <= b) by (nonlinear_arith)
+        requires
+            a as u128 * 4294967296 + ta as u128 <= b as u128 * 4294967296 + tb as u128,
+            ta as u128 <= 4294967295,
+            tb as u128 <= 4294967295,
+    ;
+}
+
+/// Whether every token of `tokens` is `placed` in `text`.
+pub open spec fn all_placed(text: Seq<char>, tokens: Seq<HighlightToken>) -> bool {
+    forall|i: int| 0 <= i < tokens.len() ==> placed(text, #[trigger] tokens[i])
+}
+
+/// Byte offset order is position order: a token that starts no later (in
+/// bytes) than another starts at or before it (in line and UTF-16 column),
+/// because `chars_within` and `pos_after` never move back
+/// (`opentide_spec::lemma_position_monotone`).
+proof fn lemma_offset_order_is_position_order(text: Seq<char>, a: HighlightToken, b: HighlightToken)
+    requires
+        placed(text, a),
+        placed(text, b),
+        a.span.start <= b.span.start,
+    ensures
+        at_or_after(tok_start(b), tok_start(a)),
+{
+    opentide_spec::lemma_position_monotone(text, a.span.start as nat, b.span.start as nat);
+}
+
+/// Sorts `tokens` by byte start, then token type (std's stable `sort_by_key`,
+/// as `tokens_with` always did). The result is sorted by byte start and, in
+/// any text the tokens are `placed` in, by position (`sorted_starts`): what
+/// [`encode_semantic_tokens_with`] requires for a client to read every start
+/// back.
+#[expect(
+    clippy::cast_lossless,
+    clippy::unreadable_literal,
+    clippy::semicolon_if_nothing_returned,
+    reason = "Verus: the key is plain arithmetic its proof reads, and a proof block ends the body"
+)]
+fn order_tokens(tokens: &mut Vec<HighlightToken>)
+    ensures
+        final(tokens)@.to_multiset() == old(tokens)@.to_multiset(),
+        forall|i: int, j: int|
+            0 <= i < j < final(tokens)@.len() ==> (#[trigger] final(tokens)@[i]).span.start
+                <= (#[trigger] final(tokens)@[j]).span.start,
+        forall|text: Seq<char>|
+            #[trigger] all_placed(text, old(tokens)@) ==> sorted_starts(tok_starts(final(tokens)@)),
+{
+    broadcast use vstd::laws_cmp::group_laws_cmp;
+    broadcast use vstd::seq_lib::to_multiset_contains;
+
+    let ghost before = tokens@;
+    let key = |t: &HighlightToken| -> (k: u128)
+        ensures
+            k == sort_key(t.span.start, t.token_type),
+        { (t.span.start as u128) * 4294967296 + t.token_type as u128 };
+    tokens.as_mut_slice().sort_by_key(key);
+    proof {
+        assert forall|i: int, j: int| 0 <= i < j < tokens@.len() implies (#[trigger] tokens@[i]).span.start
+            <= (#[trigger] tokens@[j]).span.start by {
+            let (x, y) = (tokens@[i], tokens@[j]);
+            assert(key.ensures((&x,), sort_key(x.span.start, x.token_type)));
+            assert(key.ensures((&y,), sort_key(y.span.start, y.token_type)));
+            assert(vstd::std_specs::slice::key_le(key, x, y));
+            lemma_key_order(x.span.start, x.token_type, y.span.start, y.token_type);
+        }
+        assert forall|text: Seq<char>| #[trigger] all_placed(text, before) implies sorted_starts(
+            tok_starts(tokens@),
+        ) by {
+            assert forall|i: int| 0 < i < tokens@.len() implies at_or_after(
+                #[trigger] tok_starts(tokens@)[i],
+                tok_starts(tokens@)[i - 1],
+            ) by {
+                lemma_still_there(before, tokens@, i);
+                lemma_still_there(before, tokens@, i - 1);
+                lemma_offset_order_is_position_order(text, tokens@[i - 1], tokens@[i]);
+            }
+        }
+    }
+}
+
+/// `kept` are indices below `n`, strictly increasing: a subsequence's picks.
+pub open spec fn increasing_below(kept: Seq<int>, n: int) -> bool {
+    &&& forall|a: int| 0 <= a < kept.len() ==> 0 <= #[trigger] kept[a] < n
+    &&& forall|a: int, b: int| 0 <= a < b < kept.len() ==> #[trigger] kept[a] < #[trigger] kept[b]
+}
+
+/// Sorted starts are pairwise in order.
+proof fn lemma_sorted_pairwise(starts: Seq<(int, int)>, i: int, j: int)
+    requires
+        sorted_starts(starts),
+        0 <= i <= j < starts.len(),
+    ensures
+        at_or_after(starts[j], starts[i]),
+    decreases j - i,
+{
+    if i < j {
+        lemma_sorted_pairwise(starts, i, j - 1);
+    }
+}
+
+/// Encodes the kept tokens, five `u32` each ([`Encoder::push`], proved). The
+/// tokens must be sorted by position, as [`tokens_with`] leaves them
+/// (`order_tokens`): the result decodes to the starts of the kept tokens
+/// (`decode_starts`), a subsequence of the tokens' in their order.
+#[expect(
+    clippy::semicolon_if_nothing_returned,
+    reason = "Verus: a proof block ends the loop's branch"
+)]
+fn encode_semantic_tokens_with<K, T>(
+    tokens: &[HighlightToken],
+    keep: K,
+    token_type: T,
+) -> (r: Vec<u32>)
+where
+    K: Fn(&HighlightToken) -> bool,
+    T: Fn(&HighlightToken) -> u32,
+    requires
+        sorted_starts(tok_starts(tokens@)),
+        forall|t: &HighlightToken| #[trigger] keep.requires((t,)),
+        forall|t: &HighlightToken| #[trigger] token_type.requires((t,)),
+    ensures
+        exists|kept: Seq<int>|
+            #[trigger] increasing_below(kept, tokens@.len() as int) && decode_starts(r@)
+                == kept.map_values(|j: int| tok_start(tokens@[j])),
+{
+    let capacity = if tokens.len() <= usize::MAX / 5 {
+        tokens.len() * 5
+    } else {
+        usize::MAX
+    };
+    let mut encoder = Encoder::new(capacity);
+    let ghost mut kept: Seq<int> = Seq::empty();
+    let mut i = 0usize;
+    while i < tokens.len()
+        invariant
+            0 <= i <= tokens@.len(),
+            sorted_starts(tok_starts(tokens@)),
+            forall|t: &HighlightToken| #[trigger] keep.requires((t,)),
+            forall|t: &HighlightToken| #[trigger] token_type.requires((t,)),
+            encoder.inv(),
+            forall|a: int| 0 <= a < kept.len() ==> 0 <= #[trigger] kept[a] < i,
+            forall|a: int, b: int| 0 <= a < b < kept.len() ==> kept[a] < kept[b],
+            encoder.starts() == kept.map_values(|j: int| tok_start(tokens@[j])),
+        decreases tokens.len() - i,
+    {
+        let token = &tokens[i];
+        if keep(token) {
+            let kind = token_type(token);
+            encoder.push(
+                token.range.start.line,
+                token.range.start.character,
+                token.range.end.character,
+                kind,
+            );
+            proof {
+                kept = kept.push(i as int);
+                assert(encoder.starts() =~= kept.map_values(|j: int| tok_start(tokens@[j])));
+            }
+        }
+        i += 1;
+    }
+    proof {
+        let starts = encoder.starts();
+        assert(increasing_below(kept, tokens@.len() as int));
+        assert(sorted_starts(starts)) by {
+            assert forall|a: int| 0 < a < starts.len() implies at_or_after(
+                #[trigger] starts[a],
+                starts[a - 1],
+            ) by {
+                lemma_sorted_pairwise(tok_starts(tokens@), kept[a - 1], kept[a]);
+                assert(tok_starts(tokens@)[kept[a]] == tok_start(tokens@[kept[a]]));
+                assert(tok_starts(tokens@)[kept[a - 1]] == tok_start(tokens@[kept[a - 1]]));
+            }
+        }
+    }
+    encoder.finish()
+}
+
 } // verus!
 
 /// High-contrast HTML for `opentide-lsp highlight --html` and tests.
@@ -1049,6 +1275,9 @@ pub fn tokens_in(
     tokens_with(spec, spans, |span| lines.range(span))
 }
 
+/// Orders the tokens by byte start with [`order_tokens`] (proved sorted by
+/// position when `range` places each start as `placed` says), so that
+/// [`encode_semantic_tokens_with`]'s input is in the order it requires.
 fn tokens_with(
     spec: &HighlightSpec,
     spans: &[(ByteSpan, &str)],
@@ -1064,7 +1293,7 @@ fn tokens_with(
             token_type,
         });
     }
-    out.sort_by_key(|t| (t.span.start, t.token_type));
+    order_tokens(&mut out);
     Ok(out)
 }
 
