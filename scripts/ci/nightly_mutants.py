@@ -877,15 +877,19 @@ class Group:
 
 
 def known_keys(
-    run_gh: Run, repo: str, label: str = LABEL, marker: re.Pattern[str] = KEY_MARKER
+    run_gh: Run,
+    repo: str,
+    label: str = LABEL,
+    marker: re.Pattern[str] = KEY_MARKER,
+    state: str = "all",
 ) -> set[str]:
-    """The keys every issue labelled `label` (`mutants`) holds, open or closed."""
+    """The keys every issue labelled `label` (`mutants`) holds: open or closed, or `state`."""
     found: set[str] = set()
     page = 1
     while True:
         text = run_gh(
             "api",
-            f"repos/{repo}/issues?labels={label}&state=all&per_page=100&page={page}",
+            f"repos/{repo}/issues?labels={label}&state={state}&per_page=100&page={page}",
             "--jq",
             '.[] | .body // "" | @json',
         )
@@ -1093,13 +1097,15 @@ def flaky_baselines(
 
     A baseline that failed and passed on its re-run is green, and a warning in a
     green log reaches no one: the test is an issue labelled `mutants` (the survivors'
-    label and `known_keys`' dedupe: the key hashes the test's name).
+    label; the key hashes the test's name, and only an open issue holds it).
     """
     if not names:
         return []
     lines = ["\n### Flaky baseline\n", "These tests failed the unmutated baseline and passed "
              "on its re-run; a flaky test is a bug to fix, not to hide:"]  # fmt: skip
-    held = known_keys(run_gh, repo) if file_issues or known else set()
+    # Open issues only: a flake closed as fixed that returns is filed again (a survivor's
+    # issue closed as equivalent stays closed: that is `known_keys`' default).
+    held = known_keys(run_gh, repo, state="open") if file_issues or known else set()
     labelled = False
     for name in names:
         key = hashlib.sha256(f"flaky-baseline\n{name}".encode()).hexdigest()[:16]
