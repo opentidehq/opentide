@@ -966,6 +966,13 @@ mod tests {
         assert!(gaps(&[], &[(100, 10)]).is_empty());
     }
 
+    /// Pieces that meet leave no gap between them, and no empty one.
+    #[test]
+    fn pieces_that_meet_leave_no_gap() {
+        assert!(gaps(&[(100, 10)], &[(100, 4), (104, 6)]).is_empty());
+        assert_eq!(gaps(&[(100, 10)], &[(100, 4), (106, 4)]), [(104, 2)]);
+    }
+
     #[test]
     fn a_piece_that_does_not_reach_a_region_leaves_all_of_it_a_gap() {
         // After the region (a run that starts past its end must not cut a gap out of it).

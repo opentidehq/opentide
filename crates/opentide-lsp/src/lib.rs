@@ -12,6 +12,7 @@
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead (its
 //! `lsp` feature).
 
+mod blocks;
 mod checks;
 mod edit;
 mod fixes;

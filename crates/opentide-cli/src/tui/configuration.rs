@@ -738,7 +738,7 @@ fn quoted_key_end(text: &str) -> usize {
 /// `text` read by `toml_edit`, with every secret value replaced and every
 /// URL user hidden.
 fn redacted_text(text: &str, env: &Env) -> Result<String, ScanError> {
-    let parsed = toml_edit::ImDocument::parse(text).map_err(|_| ScanError)?;
+    let parsed = toml_edit::Document::parse(text).map_err(|_| ScanError)?;
     let mut redactor = Redactor {
         env,
         replaced: Vec::new(),

@@ -1491,10 +1491,37 @@ fn remap_token(
     })
 }
 
-fn overlaps(skip: &[ByteSpan], start: usize, end: usize) -> bool {
-    skip.iter().any(|s| start < s.end && end > s.start)
+/// `skip`, sorted, with the spans that overlap joined: what [`overlaps`]
+/// reads. A span that only touches another stays apart.
+fn merged(skip: &[ByteSpan]) -> Vec<ByteSpan> {
+    let mut out = skip.to_vec();
+    out.sort_by_key(|span| (span.start, span.end));
+    let mut kept = 0;
+    for read in 0..out.len() {
+        let span = out[read];
+        if kept > 0 && span.start < out[kept - 1].end {
+            out[kept - 1].end = out[kept - 1].end.max(span.end);
+        } else {
+            out[kept] = span;
+            kept += 1;
+        }
+    }
+    out.truncate(kept);
+    out
 }
 
+/// Whether `start..end` overlaps a span of `skip`, which is [`merged`]: the
+/// spans are in order and none overlaps the next, so the first one that ends
+/// after `start` is the only one that can (#3220).
+fn overlaps(skip: &[ByteSpan], start: usize, end: usize) -> bool {
+    let first = skip.partition_point(|span| span.end <= start);
+    skip.get(first).is_some_and(|span| span.start < end)
+}
+
+/// `spans` with `start..end` as `capture`, unless it is empty or overlaps a
+/// span of `skip` ([`merged`]) or one in `spans`. `spans` is kept in order
+/// and without overlaps, so only the spans on each side of `start..end` are
+/// read (#3220).
 fn push_span(
     spans: &mut Vec<(ByteSpan, &'static str)>,
     skip: &[ByteSpan],
@@ -1505,13 +1532,16 @@ fn push_span(
     if start >= end || overlaps(skip, start, end) {
         return;
     }
-    if spans
-        .iter()
-        .any(|(existing, _)| start < existing.end && end > existing.start)
-    {
+    let at = spans.partition_point(|(span, _)| span.start < start);
+    let before = at
+        .checked_sub(1)
+        .and_then(|i| spans.get(i))
+        .is_some_and(|(span, _)| start < span.end);
+    let after = spans.get(at).is_some_and(|(span, _)| end > span.start);
+    if before || after {
         return;
     }
-    spans.push((ByteSpan::new(start, end), capture));
+    spans.insert(at, (ByteSpan::new(start, end), capture));
 }
 
 fn lookup_field(schema: &str, path: &str) -> Option<&'static TideField> {
@@ -1751,6 +1781,7 @@ impl ItemScan<'_> {
 }
 
 fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<HighlightToken> {
+    let skip = &merged(skip);
     let schema = document_schema_id(source);
     let mut spans = Vec::new();
     let mut stack: Vec<(usize, String, bool)> = Vec::new();
@@ -2015,6 +2046,54 @@ pub fn workspace_symbols<'a>(
 
 #[cfg(test)]
 mod tests {
+    use super::{ByteSpan, merged, overlaps, push_span};
+
+    /// #3220: `push_span` reads the neighbours of a span, not all of them;
+    /// it keeps what the scan of every span kept, whatever the order the
+    /// spans come in and whatever `skip` holds (empty, nested, touching).
+    #[test]
+    fn push_span_keeps_what_the_scan_of_every_span_kept() {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % below as u64).unwrap_or(0)
+        };
+        for _ in 0..2_000 {
+            let skip: Vec<ByteSpan> = (0..next(6))
+                .map(|_| {
+                    let start = next(40);
+                    ByteSpan::new(start, start + next(8))
+                })
+                .collect();
+            let joined = merged(&skip);
+            let mut fast: Vec<(ByteSpan, &'static str)> = Vec::new();
+            let mut slow: Vec<(ByteSpan, &'static str)> = Vec::new();
+            for _ in 0..next(30) {
+                let start = next(48);
+                let end = start + next(6);
+                push_span(&mut fast, &joined, start, end, "string");
+                let blocked = skip.iter().any(|s| start < s.end && end > s.start)
+                    || slow.iter().any(|(s, _)| start < s.end && end > s.start);
+                if start < end && !blocked {
+                    slow.push((ByteSpan::new(start, end), "string"));
+                }
+            }
+            slow.sort_by_key(|(span, _)| span.start);
+            assert_eq!(fast, slow, "skip {skip:?}");
+            for start in 0..50 {
+                for end in start..start + 4 {
+                    assert_eq!(
+                        overlaps(&joined, start, end),
+                        skip.iter().any(|s| start < s.end && end > s.start),
+                        "{start}..{end} in {skip:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn same_file_ignores_separators_and_drive_case() {
         assert!(super::same_file(

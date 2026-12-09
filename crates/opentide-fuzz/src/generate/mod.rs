@@ -28,6 +28,7 @@
 //! short input is a small, plain object.
 
 pub mod alias;
+pub mod choose;
 pub mod config;
 pub mod draw;
 pub mod fault;

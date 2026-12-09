@@ -349,7 +349,7 @@ proof fn lemma_quote_close(b: Seq<u8>, j: int, stop: int, quote: u8)
 /// end after the closing quote where the kernel closes the string, `stop`
 /// where it leaves it unclosed (#2916). So `end_quoted`, `skip_hidden` and
 /// `hidden`'s scans read a string as the lexer does, cut at their bound.
-pub proof fn lemma_quote_close_kernel(b: Seq<u8>, j: int, stop: int, quote: u8)
+pub(crate) proof fn lemma_quote_close_kernel(b: Seq<u8>, j: int, stop: int, quote: u8)
     requires
         quote == 0x22u8 || quote == 0x27u8,
         0 <= j,

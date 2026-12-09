@@ -28,6 +28,7 @@ use opentide_esql::StackTarget;
 use super::catalog::{self, Gated};
 use super::combine::{Depth, Flaw, Flaws, length, weighted};
 use crate::generate::Draw;
+use crate::{choose, dispatch};
 
 /// How many queries in a hundred have a flaw.
 const FLAW_PERCENT: u8 = 12;
@@ -161,32 +162,32 @@ impl Esql<'_, '_> {
     // ---- names, constants ---------------------------------------------------
 
     fn field(&mut self) -> String {
-        match *weighted(&mut self.d, &[(12, 0), (2, 1), (1, 2), (1, 3), (1, 4)]) {
-            0 => (*self.d.pick_ref(FIELDS)).to_owned(),
-            1 => self.word().to_owned(),
-            2 => format!("`{} {}`", self.word(), self.word()),
-            3 => format!("`{}``{}`", self.word(), self.word()),
-            _ => self.parameter(),
-        }
+        choose!(self.d;
+            12 => (*self.d.pick_ref(FIELDS)).to_owned(),
+            2 => self.word().to_owned(),
+            1 => format!("`{} {}`", self.word(), self.word()),
+            1 => format!("`{}``{}`", self.word(), self.word()),
+            else 1 => self.parameter(),
+        )
     }
 
     fn parameter(&mut self) -> String {
-        match self.d.below(4) {
-            0 => "?".to_owned(),
+        choose!(self.d;
+            1 => "?".to_owned(),
             1 => format!("?{}", self.d.below(4)),
-            2 => format!("?{}", self.word()),
-            _ => format!("??{}", self.word()),
-        }
+            1 => format!("?{}", self.word()),
+            else 1 => format!("??{}", self.word()),
+        )
     }
 
     /// A pattern a `keep`, `drop` or `rename` takes: a field, or one with a wildcard.
     fn pattern(&mut self) -> String {
-        match self.d.below(6) {
-            0 => "*".to_owned(),
+        choose!(self.d;
+            1 => "*".to_owned(),
             1 => format!("{}.*", self.word()),
-            2 => format!("*{}", self.word()),
-            _ => self.field(),
-        }
+            1 => format!("*{}", self.word()),
+            else 3 => self.field(),
+        )
     }
 
     fn patterns(&mut self, min: usize, max: usize) -> String {
@@ -207,52 +208,37 @@ impl Esql<'_, '_> {
 
     fn string(&mut self) -> String {
         let word = self.word();
-        match *weighted(
-            &mut self.d,
-            &[
-                (8, 0),
-                (2, 1),
-                (1, 2),
-                (1, 3),
-                (1, 4),
-                (1, 5),
-                (1, 6),
-                (1, 7),
-            ],
-        ) {
-            0 => format!("\"{word}\""),
-            1 => "\"\"".to_owned(),
-            2 => format!("\"{word}\\\"{word}\""),
-            3 => "\"\u{e9}\u{1F600}\"".to_owned(),
-            4 => format!("\"\"\"{word} \"quoted\" {word}\"\"\""),
-            5 => format!("\"C:\\\\Users\\\\{word}.exe\""),
-            6 => format!("\"{word}\\n\\t{word}\""),
-            _ => format!("\"{word}*\""),
-        }
+        choose!(self.d;
+            8 => format!("\"{word}\""),
+            2 => "\"\"".to_owned(),
+            1 => format!("\"{word}\\\"{word}\""),
+            1 => "\"\u{e9}\u{1F600}\"".to_owned(),
+            1 => format!("\"\"\"{word} \"quoted\" {word}\"\"\""),
+            1 => format!("\"C:\\\\Users\\\\{word}.exe\""),
+            1 => format!("\"{word}\\n\\t{word}\""),
+            else 1 => format!("\"{word}*\""),
+        )
     }
 
     fn number(&mut self) -> String {
-        match self.d.below(5) {
-            0 => format!("{}.{}", self.d.below(100), self.d.below(100)),
+        choose!(self.d;
+            1 => format!("{}.{}", self.d.below(100), self.d.below(100)),
             1 => format!("{}e{}", self.d.below(10) + 1, self.d.below(5)),
-            2 => format!("0x{:X}", self.d.below(4096)),
-            _ => self.d.below(10_000).to_string(),
-        }
+            1 => format!("0x{:X}", self.d.below(4096)),
+            else 2 => self.d.below(10_000).to_string(),
+        )
     }
 
     fn constant(&mut self) -> String {
-        match *weighted(
-            &mut self.d,
-            &[(8, 0), (8, 1), (1, 2), (1, 3), (2, 4), (1, 5), (1, 6)],
-        ) {
-            0 => self.number(),
-            1 => self.string(),
-            2 => "null".to_owned(),
-            3 => (*self.d.pick_ref(&["true", "false"])).to_owned(),
-            4 => format!("{} {}", self.d.below(90) + 1, self.d.pick_ref(UNITS)),
-            5 => self.parameter(),
-            _ => self.array(),
-        }
+        choose!(self.d;
+            8 => self.number(),
+            8 => self.string(),
+            1 => "null".to_owned(),
+            1 => (*self.d.pick_ref(&["true", "false"])).to_owned(),
+            2 => format!("{} {}", self.d.below(90) + 1, self.d.pick_ref(UNITS)),
+            1 => self.parameter(),
+            else 1 => self.array(),
+        )
     }
 
     /// `[1, 2]`, `["a", "b"]`, `[true]`: one kind, with signs on the numbers.
@@ -279,62 +265,61 @@ impl Esql<'_, '_> {
         if !self.depth.enter() {
             return self.value();
         }
-        let text = match *weighted(
-            &mut self.d,
-            &[
-                (6, 0),
-                (2, 1),
-                (3, 2),
-                (2, 3),
-                (3, 4),
-                (2, 5),
-                (2, 6),
-                (2, 7),
-                (1, 8),
-                (1, 9),
-            ],
-        ) {
-            0 => self.value(),
-            1 => format!("{} {}", self.kw("not"), self.boolean()),
-            2 => {
-                let (a, b) = (self.boolean(), self.boolean());
-                let and = self.kw("and");
-                if self.d.chance(1, 4) {
-                    format!("{a} {and} {b} {and} {}", self.boolean())
-                } else {
-                    format!("{a} {and} {b}")
-                }
-            }
-            3 => {
-                let (a, b) = (self.boolean(), self.boolean());
-                format!("{a} {} {b}", self.kw("or"))
-            }
-            4 => self.in_expression(),
-            5 => {
-                let field = self.field();
-                let negated = if self.d.flip() {
-                    format!("{} ", self.kw("not"))
-                } else {
-                    String::new()
-                };
-                format!("{field} {} {negated}{}", self.kw("is"), self.kw("null"))
-            }
-            6 => self.like(),
-            7 => format!("{} : {}", self.field(), self.string()),
-            8 => {
-                let field = self.field();
-                let in_ = self.kw("in");
-                format!("{field} {in_} ({})", self.subquery_source())
-            }
-            _ => {
-                // A tuple compares only against a subquery.
-                let (a, b) = (self.value(), self.value());
-                let in_ = self.kw("in");
-                format!("({a}, {b}) {in_} ({})", self.subquery_source())
-            }
-        };
+        let text = choose!(self.d;
+            6 => self.value(),
+            2 => format!("{} {}", self.kw("not"), self.boolean()),
+            3 => self.and(),
+            2 => self.or(),
+            3 => self.in_expression(),
+            2 => self.is_null(),
+            2 => self.like(),
+            2 => format!("{} : {}", self.field(), self.string()),
+            1 => self.in_subquery(),
+            else 1 => self.tuple_in_subquery(),
+        );
         self.depth.leave();
         text
+    }
+
+    /// Two or, now and then, three conditions joined by `and`.
+    fn and(&mut self) -> String {
+        let (a, b) = (self.boolean(), self.boolean());
+        let and = self.kw("and");
+        if self.d.chance(1, 4) {
+            format!("{a} {and} {b} {and} {}", self.boolean())
+        } else {
+            format!("{a} {and} {b}")
+        }
+    }
+
+    fn or(&mut self) -> String {
+        let (a, b) = (self.boolean(), self.boolean());
+        format!("{a} {} {b}", self.kw("or"))
+    }
+
+    /// `field is null` or `field is not null`.
+    fn is_null(&mut self) -> String {
+        let field = self.field();
+        let negated = if self.d.flip() {
+            format!("{} ", self.kw("not"))
+        } else {
+            String::new()
+        };
+        format!("{field} {} {negated}{}", self.kw("is"), self.kw("null"))
+    }
+
+    /// `field in (<subquery>)`.
+    fn in_subquery(&mut self) -> String {
+        let field = self.field();
+        let in_ = self.kw("in");
+        format!("{field} {in_} ({})", self.subquery_source())
+    }
+
+    /// `(a, b) in (<subquery>)`: a tuple compares only against a subquery.
+    fn tuple_in_subquery(&mut self) -> String {
+        let (a, b) = (self.value(), self.value());
+        let in_ = self.kw("in");
+        format!("({a}, {b}) {in_} ({})", self.subquery_source())
     }
 
     fn in_expression(&mut self) -> String {
@@ -387,22 +372,25 @@ impl Esql<'_, '_> {
         if !self.depth.enter() {
             return self.primary_leaf();
         }
-        let text = match *weighted(&mut self.d, &[(6, 0), (1, 1), (3, 2), (1, 3)]) {
-            0 => self.primary(),
+        let text = choose!(self.d;
+            6 => self.primary(),
             1 => format!("{}{}", self.d.pick_ref(&["-", "+"]), self.primary()),
-            2 => {
-                let count = length(&mut self.d, 2, 3);
-                let mut out = self.primary();
-                for _ in 1..count {
-                    let operator = *self.d.pick_ref(&["+", "-", "*", "/", "%"]);
-                    out = format!("{out} {operator} {}", self.primary());
-                }
-                out
-            }
-            _ => format!("{} {}", self.primary(), self.interval_term()),
-        };
+            3 => self.arithmetic(),
+            else 1 => format!("{} {}", self.primary(), self.interval_term()),
+        );
         self.depth.leave();
         text
+    }
+
+    /// Two or three primaries joined by arithmetic operators.
+    fn arithmetic(&mut self) -> String {
+        let count = length(&mut self.d, 2, 3);
+        let mut out = self.primary();
+        for _ in 1..count {
+            let operator = *self.d.pick_ref(&["+", "-", "*", "/", "%"]);
+            out = format!("{out} {operator} {}", self.primary());
+        }
+        out
     }
 
     fn interval_term(&mut self) -> String {
@@ -424,23 +412,28 @@ impl Esql<'_, '_> {
 
     /// A constant, a name, a call, a parenthesised expression or a cast.
     fn primary(&mut self) -> String {
-        match *weighted(&mut self.d, &[(5, 0), (5, 1), (6, 2), (1, 3), (2, 4)]) {
-            0 => self.constant(),
-            1 => self.field(),
-            2 => {
-                let cat = self.cat;
-                self.call(&cat.scalars)
-            }
-            3 => format!("({})", self.boolean()),
-            _ => {
-                let casts = &self.cat.casts;
-                let ty = casts
-                    .get(self.d.below(casts.len().max(1)))
-                    .cloned()
-                    .unwrap_or_else(|| "string".to_owned());
-                format!("{}::{ty}", self.primary_leaf())
-            }
-        }
+        choose!(self.d;
+            5 => self.constant(),
+            5 => self.field(),
+            6 => self.scalar_call(),
+            1 => format!("({})", self.boolean()),
+            else 2 => self.cast(),
+        )
+    }
+
+    fn scalar_call(&mut self) -> String {
+        let cat = self.cat;
+        self.call(&cat.scalars)
+    }
+
+    /// `<leaf>::<type>`, a type the catalog casts to.
+    fn cast(&mut self) -> String {
+        let casts = &self.cat.casts;
+        let ty = casts
+            .get(self.d.below(casts.len().max(1)))
+            .cloned()
+            .unwrap_or_else(|| "string".to_owned());
+        format!("{}::{ty}", self.primary_leaf())
     }
 
     /// A call of one of `functions` the stack accepts, with 0 to 3 arguments,
@@ -551,11 +544,11 @@ impl Esql<'_, '_> {
 
     /// A `from`, a `ts` or a `row`, then processing commands: a subquery's text.
     fn subquery_source(&mut self) -> String {
-        let source = match self.d.below(6) {
-            0 if self.command_ok("ts") => format!("{} {}", self.kw("ts"), self.source_list()),
+        let source = choose!(self.d;
+            1 if self.command_ok("ts") => format!("{} {}", self.kw("ts"), self.source_list()),
             1 => format!("{} {}", self.kw("row"), self.assignments(1, 2)),
-            _ => format!("{} {}", self.kw("from"), self.source_list()),
-        };
+            else 4 => format!("{} {}", self.kw("from"), self.source_list()),
+        );
         let mut out = source;
         let count = length(&mut self.d, 0, 2);
         for _ in 0..count {
@@ -567,33 +560,38 @@ impl Esql<'_, '_> {
     }
 
     fn source_command(&mut self) -> String {
-        match *weighted(
-            &mut self.d,
-            &[(14, 0), (2, 1), (3, 2), (1, 3), (1, 4), (1, 5)],
-        ) {
-            1 if self.command_ok("ts") => {
-                format!("{} {}", self.kw("ts"), self.source_list())
-            }
-            2 => format!("{} {}", self.kw("row"), self.assignments(1, 3)),
-            3 => format!("{} {}", self.kw("show"), self.kw("info")),
-            4 if self.depth.enter() => {
-                let inner = self.pipeline(0, 2);
-                self.depth.leave();
-                format!("{} ({inner})", self.kw("explain"))
-            }
-            5 if self.command_ok("promql") => {
-                let words = length(&mut self.d, 1, 3);
-                let list: Vec<String> = (0..words)
-                    .map(|_| match self.d.below(3) {
-                        0 => format!("step={}", self.d.below(9) + 1),
-                        1 => self.string(),
-                        _ => self.word().to_owned(),
-                    })
-                    .collect();
-                format!("{} {}", self.kw("promql"), list.join(" "))
-            }
-            _ => format!("{} {}", self.kw("from"), self.source_list()),
-        }
+        // `from` is both the first alternative and where a false guard falls.
+        choose!(self.d;
+            14 => format!("{} {}", self.kw("from"), self.source_list()),
+            2 if self.command_ok("ts") => format!("{} {}", self.kw("ts"), self.source_list()),
+            3 => format!("{} {}", self.kw("row"), self.assignments(1, 3)),
+            1 => format!("{} {}", self.kw("show"), self.kw("info")),
+            1 if self.depth.enter() => self.explain(),
+            1 if self.command_ok("promql") => self.promql(),
+            else 0 => format!("{} {}", self.kw("from"), self.source_list()),
+        )
+    }
+
+    /// `explain (<pipeline>)`, a level of the depth already entered.
+    fn explain(&mut self) -> String {
+        let inner = self.pipeline(0, 2);
+        self.depth.leave();
+        format!("{} ({inner})", self.kw("explain"))
+    }
+
+    /// `promql` with one to three of a step, a string and a word.
+    fn promql(&mut self) -> String {
+        let words = length(&mut self.d, 1, 3);
+        let list: Vec<String> = (0..words)
+            .map(|_| {
+                choose!(self.d;
+                    1 => format!("step={}", self.d.below(9) + 1),
+                    1 => self.string(),
+                    else 1 => self.word().to_owned(),
+                )
+            })
+            .collect();
+        format!("{} {}", self.kw("promql"), list.join(" "))
     }
 
     /// `SET name = value;`, once or twice: each setting is a statement of its own.
@@ -646,13 +644,13 @@ impl Esql<'_, '_> {
 
     /// A command a subquery or a `fork` branch holds: the simple ones.
     fn simple_command(&mut self) -> String {
-        match self.d.below(5) {
-            0 => format!("{} {}", self.kw("where"), self.boolean()),
+        choose!(self.d;
+            1 => format!("{} {}", self.kw("where"), self.boolean()),
             1 => format!("{} {}", self.kw("eval"), self.assignments(1, 2)),
-            2 => format!("{} {}", self.kw("keep"), self.patterns(1, 3)),
-            3 => format!("{} {}", self.kw("limit"), self.d.below(100) + 1),
-            _ => format!("{} {}", self.kw("sort"), self.order(1, 2)),
-        }
+            1 => format!("{} {}", self.kw("keep"), self.patterns(1, 3)),
+            1 => format!("{} {}", self.kw("limit"), self.d.below(100) + 1),
+            else 1 => format!("{} {}", self.kw("sort"), self.order(1, 2)),
+        )
     }
 
     fn order(&mut self, min: usize, max: usize) -> String {
@@ -713,19 +711,20 @@ impl Esql<'_, '_> {
     fn group_keys(&mut self) -> String {
         let count = length(&mut self.d, 1, 3);
         (0..count)
-            .map(|_| match self.d.below(4) {
-                0 => {
-                    let cat = self.cat;
-                    format!("{} = {}", self.field(), self.call(&cat.groupings))
-                }
-                1 => {
-                    let cat = self.cat;
-                    self.call(&cat.groupings)
-                }
-                _ => self.field(),
+            .map(|_| {
+                choose!(self.d;
+                    1 => format!("{} = {}", self.field(), self.grouping_call()),
+                    1 => self.grouping_call(),
+                    else 2 => self.field(),
+                )
             })
             .collect::<Vec<_>>()
             .join(", ")
+    }
+
+    fn grouping_call(&mut self) -> String {
+        let cat = self.cat;
+        self.call(&cat.groupings)
     }
 
     fn options(&mut self) -> String {
@@ -749,10 +748,6 @@ impl Esql<'_, '_> {
     }
 
     /// A processing command; the stack's accepted ones.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each command of the grammar"
-    )]
     fn processing(&mut self) -> String {
         let pick = *weighted(
             &mut self.d,
@@ -797,64 +792,16 @@ impl Esql<'_, '_> {
         let name = pick.split(' ').next().unwrap_or(pick);
         let gated = pick != "unknown" && !self.command_ok(name);
         let pick = if gated { "where" } else { pick };
-        match pick {
+        dispatch!(pick;
             "eval" => format!("{} {}", self.kw("eval"), self.assignments(1, 3)),
             "keep" => format!("{} {}", self.kw("keep"), self.patterns(1, 3)),
             "drop" => format!("{} {}", self.kw("drop"), self.patterns(1, 3)),
-            "rename" => {
-                let count = length(&mut self.d, 1, 2);
-                let clauses: Vec<String> = (0..count)
-                    .map(|_| {
-                        let (old, new) = (self.pattern(), self.pattern());
-                        if self.d.flip() {
-                            format!("{old} {} {new}", self.kw("as"))
-                        } else {
-                            format!("{new} = {old}")
-                        }
-                    })
-                    .collect();
-                format!("{} {}", self.kw("rename"), clauses.join(", "))
-            }
+            "rename" => self.rename(),
             "sort" => format!("{} {}", self.kw("sort"), self.order(1, 3)),
-            "limit" => {
-                let mut out = format!("{} {}", self.kw("limit"), self.d.below(1000) + 1);
-                if self.d.chance(1, 5) {
-                    out.push_str(&format!(" {} {}", self.kw("by"), self.fields(1, 2)));
-                }
-                out
-            }
-            "stats" => {
-                let mut out = format!("{} {}", self.kw("stats"), self.stats_fields());
-                if self.d.chance(2, 3) {
-                    out.push_str(&format!(" {} {}", self.kw("by"), self.group_keys()));
-                }
-                out
-            }
-            "inline stats" => {
-                let head = match self.d.below(3) {
-                    0 => format!("{} {}", self.kw("inline"), self.kw("stats")),
-                    _ => self.kw("inlinestats"),
-                };
-                let mut out = format!("{head} {}", self.stats_fields_nonempty());
-                if self.d.chance(1, 2) {
-                    out.push_str(&format!(" {} {}", self.kw("by"), self.group_keys()));
-                }
-                out
-            }
-            "dissect" => {
-                let mut out = format!(
-                    "{} {} \"%{{{}}} %{{{}}}\"",
-                    self.kw("dissect"),
-                    self.field(),
-                    self.word(),
-                    self.word()
-                );
-                if self.d.chance(1, 3) {
-                    out.push(' ');
-                    out.push_str(&self.options());
-                }
-                out
-            }
+            "limit" => self.limit(),
+            "stats" => self.stats(),
+            "inline stats" => self.inline_stats(),
+            "dissect" => self.dissect(),
             "grok" => format!(
                 "{} {} \"%{{IP:{}}} %{{WORD:{}}}\"",
                 self.kw("grok"),
@@ -865,61 +812,18 @@ impl Esql<'_, '_> {
             "enrich" => self.enrich(),
             "mv_expand" => format!("{} {}", self.kw("mv_expand"), self.qualified()),
             "join" => self.join(),
-            "change_point" => {
-                let mut out = format!("{} {}", self.kw("change_point"), self.field());
-                if self.d.flip() {
-                    out.push_str(&format!(" {} {}", self.kw("on"), self.field()));
-                }
-                if self.d.flip() {
-                    out.push_str(&format!(
-                        " {} {}, {}",
-                        self.kw("as"),
-                        self.word(),
-                        self.word()
-                    ));
-                }
-                out
-            }
-            "completion" => {
-                let target = if self.d.flip() {
-                    format!("{} = ", self.field())
-                } else {
-                    String::new()
-                };
-                format!(
-                    "{} {target}{} {} {}",
-                    self.kw("completion"),
-                    self.string(),
-                    self.kw("with"),
-                    self.map()
-                )
-            }
+            "change_point" => self.change_point(),
+            "completion" => self.completion(),
             "sample" => format!("{} 0.{}", self.kw("sample"), self.d.below(99) + 1),
             "fork" => self.fork(),
-            "rerank" => {
-                let target = if self.d.flip() {
-                    format!("{} = ", self.qualified())
-                } else {
-                    String::new()
-                };
-                format!(
-                    "{} {target}{} {} {}{}",
-                    self.kw("rerank"),
-                    self.string(),
-                    self.kw("on"),
-                    self.assignments(1, 2),
-                    self.named_parameters()
-                )
-            }
+            "rerank" => self.rerank(),
             "fuse" => self.fuse(),
-            "uri_parts" | "registered_domain" => {
-                format!(
-                    "{} {} = {}",
-                    self.kw(pick),
-                    self.qualified(),
-                    self.primary_leaf()
-                )
-            }
+            "uri_parts" | "registered_domain" => format!(
+                "{} {} = {}",
+                self.kw(pick),
+                self.qualified(),
+                self.primary_leaf()
+            ),
             "user_agent" | "ip_location" => format!(
                 "{} {} = {}{}",
                 self.kw(pick),
@@ -928,40 +832,9 @@ impl Esql<'_, '_> {
                 self.named_parameters()
             ),
             "metrics_info" | "ts_info" | "ts_collapse" | "dedup" => self.kw(pick),
-            "mmr" => {
-                let mut out = self.kw("mmr");
-                if self.d.flip() {
-                    out.push_str(&format!(" {}", self.primary_leaf()));
-                }
-                out.push_str(&format!(
-                    " {} {} {} {}",
-                    self.kw("on"),
-                    self.field(),
-                    self.kw("limit"),
-                    self.d.below(9) + 1
-                ));
-                out.push_str(&self.named_parameters());
-                out
-            }
-            "highlight" => {
-                let mut out = self.kw("highlight");
-                if self.d.flip() {
-                    out.push_str(&format!(" {}", self.boolean()));
-                }
-                if self.d.flip() {
-                    out.push_str(&format!(" {} {}", self.kw("on"), self.patterns(1, 2)));
-                }
-                out.push_str(&self.named_parameters());
-                out
-            }
-            "dense_vector" => {
-                let mut out = self.kw("dense_vector");
-                if self.d.flip() {
-                    out.push_str(&format!(" {}", self.primary_leaf()));
-                }
-                out.push_str(&self.named_parameters());
-                out
-            }
+            "mmr" => self.mmr(),
+            "highlight" => self.highlight(),
+            "dense_vector" => self.dense_vector(),
             "fillnull" => format!(
                 "{} {} {} {}",
                 self.kw("fillnull"),
@@ -970,8 +843,161 @@ impl Esql<'_, '_> {
                 self.patterns(1, 2)
             ),
             "unknown" => self.unknown_command(),
-            _ => format!("{} {}", self.kw("where"), self.boolean()),
+            else => format!("{} {}", self.kw("where"), self.boolean()),
+        )
+    }
+
+    /// `rename` with one or two clauses, `old as new` or `new = old`.
+    fn rename(&mut self) -> String {
+        let count = length(&mut self.d, 1, 2);
+        let clauses: Vec<String> = (0..count)
+            .map(|_| {
+                let (old, new) = (self.pattern(), self.pattern());
+                if self.d.flip() {
+                    format!("{old} {} {new}", self.kw("as"))
+                } else {
+                    format!("{new} = {old}")
+                }
+            })
+            .collect();
+        format!("{} {}", self.kw("rename"), clauses.join(", "))
+    }
+
+    /// `limit n`, now and then `by` fields.
+    fn limit(&mut self) -> String {
+        let mut out = format!("{} {}", self.kw("limit"), self.d.below(1000) + 1);
+        if self.d.chance(1, 5) {
+            out.push_str(&format!(" {} {}", self.kw("by"), self.fields(1, 2)));
         }
+        out
+    }
+
+    /// `stats`, usually with `by` keys.
+    fn stats(&mut self) -> String {
+        let mut out = format!("{} {}", self.kw("stats"), self.stats_fields());
+        if self.d.chance(2, 3) {
+            out.push_str(&format!(" {} {}", self.kw("by"), self.group_keys()));
+        }
+        out
+    }
+
+    /// `inline stats` (or the older `inlinestats`), half the time with `by` keys.
+    fn inline_stats(&mut self) -> String {
+        let head = choose!(self.d;
+            1 => format!("{} {}", self.kw("inline"), self.kw("stats")),
+            else 2 => self.kw("inlinestats"),
+        );
+        let mut out = format!("{head} {}", self.stats_fields_nonempty());
+        if self.d.chance(1, 2) {
+            out.push_str(&format!(" {} {}", self.kw("by"), self.group_keys()));
+        }
+        out
+    }
+
+    /// `dissect field "%{a} %{b}"`, now and then with options.
+    fn dissect(&mut self) -> String {
+        let mut out = format!(
+            "{} {} \"%{{{}}} %{{{}}}\"",
+            self.kw("dissect"),
+            self.field(),
+            self.word(),
+            self.word()
+        );
+        if self.d.chance(1, 3) {
+            out.push(' ');
+            out.push_str(&self.options());
+        }
+        out
+    }
+
+    /// `change_point value`, with `on` a key and `as` two names, each half the time.
+    fn change_point(&mut self) -> String {
+        let mut out = format!("{} {}", self.kw("change_point"), self.field());
+        if self.d.flip() {
+            out.push_str(&format!(" {} {}", self.kw("on"), self.field()));
+        }
+        if self.d.flip() {
+            out.push_str(&format!(
+                " {} {}, {}",
+                self.kw("as"),
+                self.word(),
+                self.word()
+            ));
+        }
+        out
+    }
+
+    /// `completion [target =] "prompt" with {map}`.
+    fn completion(&mut self) -> String {
+        let target = if self.d.flip() {
+            format!("{} = ", self.field())
+        } else {
+            String::new()
+        };
+        format!(
+            "{} {target}{} {} {}",
+            self.kw("completion"),
+            self.string(),
+            self.kw("with"),
+            self.map()
+        )
+    }
+
+    /// `rerank [target =] "query" on fields`, with named parameters.
+    fn rerank(&mut self) -> String {
+        let target = if self.d.flip() {
+            format!("{} = ", self.qualified())
+        } else {
+            String::new()
+        };
+        format!(
+            "{} {target}{} {} {}{}",
+            self.kw("rerank"),
+            self.string(),
+            self.kw("on"),
+            self.assignments(1, 2),
+            self.named_parameters()
+        )
+    }
+
+    /// `mmr [query] on field limit n`, with named parameters.
+    fn mmr(&mut self) -> String {
+        let mut out = self.kw("mmr");
+        if self.d.flip() {
+            out.push_str(&format!(" {}", self.primary_leaf()));
+        }
+        out.push_str(&format!(
+            " {} {} {} {}",
+            self.kw("on"),
+            self.field(),
+            self.kw("limit"),
+            self.d.below(9) + 1
+        ));
+        out.push_str(&self.named_parameters());
+        out
+    }
+
+    /// `highlight [query] [on patterns]`, with named parameters.
+    fn highlight(&mut self) -> String {
+        let mut out = self.kw("highlight");
+        if self.d.flip() {
+            out.push_str(&format!(" {}", self.boolean()));
+        }
+        if self.d.flip() {
+            out.push_str(&format!(" {} {}", self.kw("on"), self.patterns(1, 2)));
+        }
+        out.push_str(&self.named_parameters());
+        out
+    }
+
+    /// `dense_vector [value]`, with named parameters.
+    fn dense_vector(&mut self) -> String {
+        let mut out = self.kw("dense_vector");
+        if self.d.flip() {
+            out.push_str(&format!(" {}", self.primary_leaf()));
+        }
+        out.push_str(&self.named_parameters());
+        out
     }
 
     fn stats_fields_nonempty(&mut self) -> String {
@@ -998,15 +1024,15 @@ impl Esql<'_, '_> {
     }
 
     fn enrich(&mut self) -> String {
-        let policy = match self.d.below(4) {
-            0 => format!("\"{}\"", self.word()),
+        let policy = choose!(self.d;
+            1 => format!("\"{}\"", self.word()),
             1 => format!(
                 "{}:{}",
                 self.d.pick_ref(&["_any", "_coordinator", "_remote"]),
                 self.word()
             ),
-            _ => self.word().to_owned(),
-        };
+            else 2 => self.word().to_owned(),
+        );
         let mut out = format!("{} {policy}", self.kw("enrich"));
         if self.d.flip() {
             out.push_str(&format!(" {} {}", self.kw("on"), self.pattern()));
@@ -1145,6 +1171,48 @@ mod tests {
                 write(&mut esql)
             })
             .collect()
+    }
+
+    /// Every alternative of every `choose!` and `dispatch!` of this file is
+    /// written, over every stack and none (`generate::choose`).
+    #[test]
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("esql.rs"),
+            || {
+                let stacks = [
+                    None,
+                    Some("8.19"),
+                    Some("9.2"),
+                    Some("9.5"),
+                    Some("serverless"),
+                ];
+                // A buffer of one byte draws the same alternative again and again:
+                // `explain` nests until the depth guard fails.
+                let repeated = (0..=255u8).map(|byte| vec![byte; 512]);
+                let all: Vec<Vec<u8>> = buffers(1_500, SEED).into_iter().chain(repeated).collect();
+                for stack in stacks {
+                    for bytes in &all {
+                        let _ = super::query(&mut Unstructured::new(bytes), stack);
+                    }
+                }
+            },
+        );
+    }
+
+    /// A call's arguments are booleans, a map only after them: a call with no
+    /// argument (one of no arity, or `MissingArgument`'s) never takes a map
+    /// alone, so no call opens on `({`.
+    #[test]
+    fn a_call_without_arguments_takes_no_map() {
+        let cat = catalog::esql();
+        let mut empty = 0;
+        for text in draws(3_000, None, 3, |e| e.call(&cat.scalars)) {
+            assert!(!text.contains("({"), "{text}");
+            empty += usize::from(text.ends_with("()"));
+        }
+        assert!(empty > 0, "no call without arguments was drawn");
     }
 
     #[test]
