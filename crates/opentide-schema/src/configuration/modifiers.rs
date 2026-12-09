@@ -437,9 +437,19 @@ impl Reader<'_> {
                 ok = false;
             }
         }
-        let statuses = self.list(conditions, "status", self.scope.statuses, "status");
-        let tenants = self.list(conditions, "tenants", self.scope.tenants, "tenant");
-        let flags = self.list(conditions, "flags", None, "flag");
+        let statuses = self.list(
+            conditions,
+            "status",
+            self.scope.statuses,
+            ("status", "statuses"),
+        );
+        let tenants = self.list(
+            conditions,
+            "tenants",
+            self.scope.tenants,
+            ("tenant", "tenants"),
+        );
+        let flags = self.list(conditions, "flags", None, ("flag", "flags"));
         let mut set = false;
         for list in [&statuses, &tenants, &flags] {
             match list {
@@ -496,13 +506,14 @@ impl Reader<'_> {
         }
     }
 
-    /// The condition `key`: `Ok(None)` when unset, `Err` after a finding.
+    /// The condition `key`, whose items name a `noun` (`nouns`, several) of
+    /// `known`: `Ok(None)` when unset, `Err` after a finding.
     fn list(
         &mut self,
         conditions: &Object,
         key: &str,
         known: Option<&[String]>,
-        noun: &str,
+        (noun, nouns): (&str, &str),
     ) -> Result<Option<Vec<String>>, ()> {
         let Some(value) = conditions.get(key) else {
             return Ok(None);
@@ -535,7 +546,7 @@ impl Reader<'_> {
                         self.path(&["conditions", key, &position.to_string()]),
                         format!(
                             "No {noun} is named `{item}`, so this condition never holds: \
-                             the {noun}s are {}.",
+                             the {nouns} are {}.",
                             quoted(known)
                         ),
                     );

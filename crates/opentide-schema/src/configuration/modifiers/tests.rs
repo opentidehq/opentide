@@ -223,11 +223,19 @@ fn conditions_are_checked() {
     let typo = conditions(r#"{"status": ["STAGNG"], "tenants": ["lba"]}"#);
     assert_eq!(typo.len(), 2);
     assert!(
-        typo[0].contains("No status is named `STAGNG`"),
+        typo[0].starts_with(
+            "No status is named `STAGNG`, so this condition never holds: the statuses are `"
+        ),
         "{}",
         typo[0]
     );
-    assert!(typo[1].contains("No tenant is named `lba`"), "{}", typo[1]);
+    assert!(
+        typo[1].starts_with(
+            "No tenant is named `lba`, so this condition never holds: the tenants are `lab`"
+        ),
+        "{}",
+        typo[1]
+    );
     let (_, missing) = read(
         &json(r#"[{"set": {"query": "q"}}]"#),
         scope(PlatformId::Sentinel),

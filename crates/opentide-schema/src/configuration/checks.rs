@@ -698,6 +698,9 @@ pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
             }
         }
     }
+    let statuses = resolved
+        .get("deployment")
+        .map_or_else(bundled_status_names, status_names);
     let mut issues = Vec::new();
     for (file_key, document) in documents {
         if !matches!(document.value(), Value::Map(_)) {
@@ -718,11 +721,30 @@ pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
         {
             continue;
         }
+        let platform = file_key
+            .strip_prefix("platforms/")
+            .and_then(|name| name.strip_suffix(".toml"));
         issues.extend(
             validate(&file_key, document)
                 .into_iter()
+                // `[[modifiers]]` are read by their own reader, below, as in
+                // `merged_findings`.
+                .filter(|issue| {
+                    platform.is_none()
+                        || issue
+                            .field_path
+                            .first()
+                            .is_none_or(|key| key != "modifiers")
+                })
                 .map(|issue| named(issue, &file_key)),
         );
+        if let Some(platform) = platform {
+            issues.extend(
+                modifier_issues(platform, document, &statuses)
+                    .into_iter()
+                    .map(|issue| named(issue, &file_key)),
+            );
+        }
     }
     issues
 }
