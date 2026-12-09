@@ -10,13 +10,15 @@
 
 use std::collections::HashSet;
 
+mod markdown;
+
 use opentide_schema::std_specs::string_with_capacity;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Whitespace runs collapsed to one space, the ends trimmed.
-pub fn collapse(text: &str) -> String {
+pub(crate) fn collapse(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -37,52 +39,11 @@ pub fn collapse(text: &str) -> String {
 /// inline structure only (a line that starts a block, such as `#` or a list
 /// marker, is not escaped).
 pub fn markdown_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    loop {
-        let mut chars = rest.chars();
-        let Some(c) = chars.next() else {
-            break;
-        };
-        if c == '`' {
-            let after = rest.trim_start_matches('`');
-            let run = rest.len() - after.len();
-            rest = after;
-            match closing_code_span(after, run) {
-                // A span on one line: CommonMark reads it as code.
-                Some((code, tail)) if !code.contains(['\n', '\r']) => {
-                    out.extend(std::iter::repeat_n('`', run));
-                    out.push_str(code);
-                    rest = tail;
-                }
-                // A span across a line break may end at the paragraph's end:
-                // the backticks are escaped, so no later run pairs with them.
-                Some(_) => {
-                    for _ in 0..run {
-                        out.push_str("\\`");
-                    }
-                }
-                // No closing run: the backticks are text, as CommonMark reads them.
-                None => out.extend(std::iter::repeat_n('`', run)),
-            }
-            continue;
-        }
-        // `_` between two letters or digits is no emphasis (CommonMark), so a
-        // snake_case name stays as it is; everywhere else it is escaped.
-        let intraword = c == '_'
-            && out.chars().next_back().is_some_and(char::is_alphanumeric)
-            && chars
-                .as_str()
-                .chars()
-                .next()
-                .is_some_and(char::is_alphanumeric);
-        if matches!(c, '\\' | '[' | ']' | '<' | '>' | '*' | '~') || (c == '_' && !intraword) {
-            out.push('\\');
-        }
-        out.push(c);
-        rest = chars.as_str();
-    }
-    out
+    // The bytes are the text's characters and ASCII, so UTF-8; `markdown`
+    // proves what they say, not their encoding, so the conversion keeps a
+    // fallback that is never taken.
+    String::from_utf8(markdown::markdown_bytes(text))
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
 }
 
 /// `text` cut after the first run of exactly `length` backticks: the code and
@@ -281,7 +242,7 @@ proof fn lemma_run_of_end(s: Seq<char>, d: char, c: char)
 /// longer than one of them (so no longer than it needs to be). `requires`
 /// holds for every Rust string: it has fewer characters than bytes, and at
 /// most `isize::MAX` bytes.
-pub fn fence_len(text: &str) -> (r: usize)
+pub(crate) fn fence_len(text: &str) -> (r: usize)
     requires
         text@.len() < usize::MAX,
     ensures
@@ -385,7 +346,7 @@ pub open spec fn pipes_safe(s: Seq<char>) -> bool {
     clippy::manual_is_multiple_of,
     reason = "Verus has no specification of `is_multiple_of`"
 )]
-pub fn escape_pipes(text: &str) -> (r: String)
+pub(crate) fn escape_pipes(text: &str) -> (r: String)
     requires
         text@.len() < usize::MAX,
     ensures
@@ -492,7 +453,7 @@ pub fn markdown_lines(text: &str) -> impl Iterator<Item = &str> {
 
 /// `text` without ATT&CK's inline `(Citation: …)` markers, and the blanks
 /// before each.
-pub fn strip_citations(text: &str) -> String {
+pub(crate) fn strip_citations(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((before, marker)) = rest.split_once("(Citation:") {
@@ -524,7 +485,7 @@ fn ends_with_abbreviation(candidate: &str) -> bool {
 /// The opening sentence of `text`, citations removed, at most `limit`
 /// characters: it ends at `.`, `!` or `?` followed by a blank and a capital,
 /// a `[` or a `(`.
-pub fn first_sentence(text: &str, limit: usize) -> String {
+pub(crate) fn first_sentence(text: &str, limit: usize) -> String {
     let collapsed = collapse(&strip_citations(text));
     if collapsed.is_empty() {
         return String::new();
@@ -555,7 +516,7 @@ pub fn first_sentence(text: &str, limit: usize) -> String {
 
 /// `text`, whitespace collapsed, cut at `limit` characters on a word
 /// boundary, with an ellipsis.
-pub fn truncate(text: &str, limit: usize) -> String {
+pub(crate) fn truncate(text: &str, limit: usize) -> String {
     let collapsed = collapse(text);
     if collapsed.chars().count() <= limit {
         return collapsed;
@@ -566,17 +527,17 @@ pub fn truncate(text: &str, limit: usize) -> String {
 }
 
 /// `1 rule`, `3 rules`.
-pub fn plural(count: usize, singular: &str) -> String {
+pub(crate) fn plural(count: usize, singular: &str) -> String {
     plural_as(count, singular, &format!("{singular}s"))
 }
 
 /// `1 entry`, `3 entries`.
-pub fn plural_as(count: usize, singular: &str, plural: &str) -> String {
+pub(crate) fn plural_as(count: usize, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })
 }
 
 /// Values one per line inside a table cell.
-pub fn join_lines<I, S>(values: I) -> String
+pub(crate) fn join_lines<I, S>(values: I) -> String
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
@@ -591,7 +552,7 @@ where
 
 /// Markdown blocks separated by exactly one blank line: each without its
 /// leading and trailing newlines, blank ones left out.
-pub fn join<I, S>(parts: I) -> String
+pub(crate) fn join<I, S>(parts: I) -> String
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
@@ -623,7 +584,7 @@ where
 /// an email) stays: it is the author's content and every renderer reads it
 /// the same. An angle autolink (`<https://…>`) is escaped, as it looks like
 /// a tag.
-pub fn escape_html(text: &str) -> String {
+pub(crate) fn escape_html(text: &str) -> String {
     // Renderers disagree on a lone CR (CommonMark ends a line with it, others
     // do not), so no fence or span in such text is certain: escape them all.
     if has_lone_cr(text) {
@@ -798,7 +759,7 @@ fn escape_tags(line: &str, spans: bool, open_runs: &mut HashSet<usize>) -> Strin
 }
 
 /// `str.title()` for the type and direction words tables show.
-pub fn title_case(text: &str) -> String {
+pub(crate) fn title_case(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut start = true;
     for c in text.chars() {
@@ -1071,6 +1032,126 @@ mod tests {
         assert_eq!(heading(1, &markdown_text("a\n\nb\r\nc")), "# a  b c\n");
     }
 
+    /// `markdown_text` as it was before its proof (#2923), with `fixed` for the
+    /// one change the proof made: a single backtick that no later single run
+    /// closes is escaped when a line break follows it. Left as it was, a run
+    /// written escaped after it (a span across a line break) made a single
+    /// backtick for CommonMark to close it with.
+    fn old_markdown_text(text: &str, fixed: bool) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        loop {
+            let mut chars = rest.chars();
+            let Some(c) = chars.next() else {
+                break;
+            };
+            if c == '`' {
+                let after = rest.trim_start_matches('`');
+                let run = rest.len() - after.len();
+                rest = after;
+                match old_closing_code_span(after, run) {
+                    Some((code, tail)) if !code.contains(['\n', '\r']) => {
+                        out.extend(std::iter::repeat_n('`', run));
+                        out.push_str(code);
+                        rest = tail;
+                    }
+                    Some(_) => {
+                        for _ in 0..run {
+                            out.push_str("\\`");
+                        }
+                    }
+                    None if fixed && run == 1 && after.contains(['\n', '\r']) => {
+                        out.push_str("\\`");
+                    }
+                    None => out.extend(std::iter::repeat_n('`', run)),
+                }
+                continue;
+            }
+            let intraword = c == '_'
+                && out.chars().next_back().is_some_and(char::is_alphanumeric)
+                && chars
+                    .as_str()
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_alphanumeric);
+            if matches!(c, '\\' | '[' | ']' | '<' | '>' | '*' | '~') || (c == '_' && !intraword) {
+                out.push('\\');
+            }
+            out.push(c);
+            rest = chars.as_str();
+        }
+        out
+    }
+
+    /// Every text of up to six characters from backticks, `a`, `_`, `[`, a
+    /// backslash, a line break, a carriage return and `é`: the proved writer
+    /// is the old one with its one change, and the old one on every text
+    /// without a line ending, which is what every caller gives it.
+    #[test]
+    fn the_proved_writer_is_the_old_one_with_one_change() {
+        let alphabet = ['`', '`', 'a', '_', '[', '\\', '\n', '\r', 'é'];
+        let mut texts = vec![String::new()];
+        let mut level = texts.clone();
+        for _ in 0..6 {
+            level = level
+                .iter()
+                .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+            texts.extend(level.iter().cloned());
+        }
+        let mut changed = 0;
+        for text in &texts {
+            let new = markdown_text(text);
+            assert_eq!(new, old_markdown_text(text, true), "{text:?}");
+            let old = old_markdown_text(text, false);
+            if !text.contains(['\n', '\r']) {
+                assert_eq!(new, old, "{text:?}");
+            } else if new != old {
+                changed += 1;
+                assert!(text.contains('`'), "{text:?}");
+            }
+        }
+        assert!(changed > 0, "the change is exercised");
+    }
+
+    /// The writer keeps a `_` between two characters `char::is_alphanumeric`
+    /// takes, and the proof knows that rule for ASCII only (a letter or a
+    /// digit): the old writer, which asked `is_alphanumeric` of each, agrees
+    /// on every `char`, either side of the `_`.
+    #[test]
+    fn the_word_rule_is_is_alphanumeric_for_each_character() {
+        for c in (0..=char::MAX as u32).filter_map(char::from_u32) {
+            for text in [format!("é_{c}"), format!("{c}_é"), format!("{c}_{c}")] {
+                assert_eq!(
+                    markdown_text(&text),
+                    old_markdown_text(&text, true),
+                    "{text:?}"
+                );
+            }
+        }
+    }
+
+    /// A single backtick that nothing closes stays one, and a run written
+    /// escaped after it does not close it (#2923): CommonMark does not let a
+    /// backslash hide a backtick from the search for the closing run, so the
+    /// old writer's `` ` \`\`a `` read as a code span holding a backslash.
+    #[test]
+    fn an_escaped_run_does_not_close_an_earlier_backtick() {
+        let has_code = |text: &str| Parser::new(text).any(|event| matches!(event, Event::Code(_)));
+        let text = "` ``a\nb``";
+        let old = old_markdown_text(text, false);
+        assert_eq!(old, "` \\`\\`a\nb``");
+        assert!(has_code(&old), "the old text pairs: {old:?}");
+        let new = markdown_text(text);
+        assert_eq!(new, "\\` \\`\\`a\nb``");
+        assert!(!has_code(&new), "{new:?}");
+        // Nothing changes without a line break after the backtick.
+        assert_eq!(markdown_text("a ` b"), "a ` b");
+        assert_eq!(markdown_text("` `` b"), "` `` b");
+        assert_eq!(markdown_text("a\n` b"), "a\n` b");
+        assert_eq!(markdown_text("` a\n"), "\\` a\n");
+    }
+
     /// The characters Markdown and HTML are made of, and a few others.
     const ALPHABET: &[&str] = &[
         "`",
@@ -1148,6 +1229,24 @@ mod tests {
         }
         assert_eq!(markdown_text("snake_case_name"), "snake_case_name");
         assert_eq!(markdown_text("_x_"), "\\_x\\_");
+    }
+
+    /// A known gap, not a regression: `markdown_text` leaves a `_` between two
+    /// characters `char::is_alphanumeric` takes, and CommonMark's flanking rule
+    /// (6.2) is about punctuation and white space, so a symbol that is
+    /// alphabetic (`Ⓐ`, a circled letter) does not make a `_` intraword: the
+    /// renderer reads emphasis. ASCII, and every letter or digit that is not a
+    /// symbol, is as proved. The fix is to leave a `_` bare only between ASCII
+    /// word characters (a change of `is_word` and its proof, not made here).
+    #[test]
+    fn an_alphabetic_symbol_around_an_underscore_still_renders_emphasis() {
+        let name = "Ⓐ_a_Ⓐ";
+        assert_eq!(markdown_text(name), name);
+        let paragraph = format!("w {} z", markdown_text(name));
+        assert!(
+            Parser::new(&paragraph).any(|event| matches!(event, Event::Start(Tag::Emphasis))),
+            "{paragraph:?}"
+        );
     }
 
     /// Markup `events` must not hold: HTML (block or inline), links, images
