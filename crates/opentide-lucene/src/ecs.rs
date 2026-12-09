@@ -600,6 +600,60 @@ mod tests {
         );
     }
 
+    /// The `escapes` quick fix, applied as the editor does (the diagnostic's
+    /// range replaced by its suggestion; one line of ASCII, so a column is a
+    /// byte), reads back through `unescape` as the backslash the author
+    /// wrote and the letter after it (#2926, `lemma_dropped_fix_reads_back`).
+    #[test]
+    fn the_escapes_fix_reads_back_as_the_literal_backslash() {
+        for (source, meant) in [
+            (r#"path:"C:\Windows""#, r"C:\Windows"),
+            (r#"path:"C:\Windows\Temp""#, r"C:\Windows\Temp"),
+            (r#"path:"\7z\Zip é""#, r"\7z\Zip é"),
+            (r#"path:"a\\b\c""#, r"a\b\c"),
+        ] {
+            let mut fixed = source.to_owned();
+            let mut applied = 0;
+            while let Some(d) = crate::analyze(&fixed).diagnostics.into_iter().find(|d| {
+                d.code == codes::LUCENE_ESCAPE
+                    && d.suggestion.is_some()
+                    && d.severity == Severity::Warning
+            }) {
+                let (start, end) = (
+                    d.range.start.character as usize,
+                    d.range.end.character as usize,
+                );
+                assert_eq!(d.range.start.line, 0);
+                assert_eq!(end - start, 2, "`\\` and its letter: {source:?}");
+                let suggestion = d.suggestion.expect("a fix");
+                assert_eq!(suggestion.len(), 3, "two backslashes and the letter");
+                fixed.replace_range(start..end, &suggestion);
+                applied += 1;
+                assert!(applied < 10, "{source:?} keeps being flagged");
+            }
+            assert!(applied > 0, "{source:?} is flagged");
+            assert!(
+                crate::analyze(&fixed)
+                    .diagnostics
+                    .iter()
+                    .all(|d| d.code != codes::LUCENE_ESCAPE),
+                "{fixed:?} still has an escape finding"
+            );
+            let body = |text: &str| {
+                text.strip_prefix("path:\"")
+                    .and_then(|t| t.strip_suffix('"'))
+                    .expect("a quoted phrase")
+                    .to_owned()
+            };
+            assert_ne!(
+                unescape(&body(source)),
+                meant,
+                "Lucene drops a backslash of {source:?}"
+            );
+            assert_eq!(unescape(&body(&fixed)), meant, "{fixed:?}");
+        }
+    }
+
     fn mismatch(query: &str) -> bool {
         ecs_diagnostics(query)
             .iter()

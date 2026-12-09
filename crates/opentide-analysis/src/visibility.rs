@@ -166,6 +166,11 @@ fn insert_into_array(
         let end = slice(text, from, close)
             .find('\n')
             .map_or(close, |i| from + i);
+        // `end > from` and `end < close` do not change the result where they look
+        // like they could: `end >= from` only adds `end == from`, and `from` is one
+        // past a `,` or an element's last byte, never a `\r`; `end <= close` only adds
+        // `end == close`, which needs a bare `\r` right before the `]`, and TOML has
+        // none (`a_bare_carriage_return_before_the_closing_bracket_is_refused`).
         if end > from && text.as_bytes()[end - 1] == b'\r' && end < close {
             end - 1
         } else {

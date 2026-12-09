@@ -310,6 +310,24 @@ mod tests {
         assert!(texts(None).is_empty());
     }
 
+    /// A listing's `status` node reads as the routing reads the JSON: a filled
+    /// scalar is its text, a number too; no node, null, a boolean or an empty
+    /// value name no status.
+    #[test]
+    fn a_node_status_is_the_text_of_a_filled_scalar() {
+        let read = |yaml: &str| {
+            let doc = opentide_schema::node::load(yaml).unwrap();
+            node_status(doc.root_node().unwrap().get("status"))
+        };
+        assert_eq!(read("status: Testing").as_deref(), Some("Testing"));
+        assert_eq!(read("status: 1").as_deref(), Some("1"));
+        assert_eq!(read("status: \"\"").as_deref(), None);
+        assert_eq!(read("status: true").as_deref(), None);
+        assert_eq!(read("status: ~").as_deref(), None);
+        assert_eq!(read("other: 1").as_deref(), None);
+        assert_eq!(node_status(None), None);
+    }
+
     /// A switch that is not a boolean is a variant naming the key, and reads
     /// as the message deploy has always given.
     #[test]

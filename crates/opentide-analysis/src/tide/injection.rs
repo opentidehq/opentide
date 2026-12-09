@@ -933,6 +933,138 @@ objective:
         assert_eq!(d.suggestion.as_deref(), Some("where"));
     }
 
+    /// The editor's fix replaces the word an unknown KQL operator or SPL
+    /// command starts with: letters, digits, `_` and `-`, up to where the
+    /// finding ends, and the finding itself for any other code.
+    #[test]
+    fn a_fix_replaces_the_word_the_unknown_stage_starts_with() {
+        use super::super::edit_span;
+        let kql = codes::KQL_UNKNOWN_OPERATOR;
+        let spl = codes::SPL_UNKNOWN_COMMAND;
+        let inner = "x | foo-bar_1 y";
+        assert_eq!(edit_span(kql, inner, 4, 15), (4, 13));
+        assert_eq!(edit_span(spl, inner, 4, 15), (4, 13));
+        assert_eq!(edit_span(kql, "x | wher x == 1", 4, 15), (4, 8));
+        assert_eq!(edit_span(kql, "x | é_1-z+", 4, 12), (4, 10));
+        // The word stops at the finding's end, and a stage with no word
+        // keeps the finding.
+        assert_eq!(edit_span(kql, "x | foo-bar", 4, 7), (4, 7));
+        assert_eq!(edit_span(kql, "x | (y)", 4, 7), (4, 7));
+        assert_eq!(edit_span(kql, "x", 9, 12), (9, 12));
+        assert_eq!(edit_span(codes::KQL_PARSE_ERROR, inner, 4, 15), (4, 15));
+    }
+
+    /// A scalar's fixes may re-read `FACTOR` times its length and `SLACK`
+    /// bytes more, and each read-back takes the bytes it parsed
+    /// (`before + written + after`) out of what is left.
+    #[test]
+    fn a_read_back_takes_the_bytes_it_parsed_from_its_budget() {
+        use super::super::{ReadBack, ScalarPlace, reads_back};
+        let source = "q: pre post\n";
+        let key = crate::tide::yaml_scalar::mapping_keys(source)
+            .into_iter()
+            .find(|k| k.path_is(&["q"]))
+            .unwrap();
+        let place = ScalarPlace::of(source, &key).unwrap();
+        assert_eq!((place.start, place.end), (3, 11));
+        let mut budget = ReadBack::of(place);
+        assert_eq!(ReadBack::SLACK, 16_384);
+        assert_eq!(budget.left, 8 * 8 + 16_384);
+        let before = budget.left;
+        // `pre`, `-abc-`, `post`: 3 + 5 + 4 bytes.
+        let span = opentide_core::ByteSpan::new(6, 7);
+        assert!(reads_back(
+            source,
+            (place, span),
+            "-abc-",
+            "pre-abc-post",
+            &mut budget
+        ));
+        assert_eq!(before - budget.left, 12);
+        // Text past the slack is refused, with the budget left alone; text
+        // within it is read.
+        let mut budget = ReadBack::of(place);
+        let big = "a".repeat(10_000);
+        assert!(reads_back(
+            source,
+            (place, span),
+            &big,
+            &format!("pre{big}post"),
+            &mut budget
+        ));
+        let left = budget.left;
+        let too_big = "a".repeat(20_000);
+        assert!(!reads_back(
+            source,
+            (place, span),
+            &too_big,
+            &format!("pre{too_big}post"),
+            &mut budget
+        ));
+        assert_eq!(budget.left, left);
+    }
+
+    /// A fix that starts with a YAML indicator may go in the middle of a
+    /// plain scalar: only at the scalar's first byte would it change what
+    /// the scalar is. ES|QL's quoting of a reserved word starts with a
+    /// backtick.
+    #[test]
+    fn a_fix_with_an_indicator_goes_in_the_middle_of_a_plain_scalar() {
+        let source = format!(
+            "{HEAD}response:\n  procedure:\n    searches:\n      - purpose: x\n        system: elastic\n        language: esql\n        query: FROM logs-* METADATA _id | INLINE STATS BY\n"
+        );
+        let found = diagnostics(&source);
+        let d = found
+            .iter()
+            .find(|d| d.code == codes::ESQL_PARSE_ERROR && d.message.contains("keyword here"))
+            .unwrap_or_else(|| panic!("{found:?}"));
+        assert_eq!(d.suggestion.as_deref(), Some("`BY`"));
+    }
+
+    /// A finding that is not empty keeps one character of width, even where
+    /// the engine's end position is clamped back to its start (a column past
+    /// the end of a line is the line's end): `start + width` is the least end,
+    /// so a finding at byte 2 of `ab` / `cd` takes the line feed after it.
+    #[test]
+    fn a_finding_past_the_end_of_a_line_keeps_one_character() {
+        use super::super::{ReadBack, remap_diagnostic};
+        use opentide_core::{LineIndex, Position, Range};
+        let source =
+            format!("{HEAD}configurations:\n  sentinel:\n    query: |\n      ab\n      cd\n");
+        let found = extract_injections(&source);
+        let [inj] = found.as_slice() else {
+            panic!("{found:?}")
+        };
+        assert_eq!(inj.inner, "ab\ncd");
+        let lines = LineIndex::new(&source);
+        let inner = LineIndex::new(&inj.inner);
+        let remap = |from: (u32, u32), to: (u32, u32)| {
+            let d = Diagnostic::error(
+                codes::KQL_PARSE_ERROR,
+                "x",
+                Range {
+                    start: Position::new(from.0, from.1),
+                    end: Position::new(to.0, to.1),
+                },
+            );
+            let budget = &mut ReadBack::of(inj.place.unwrap());
+            let d = remap_diagnostic(&source, (&lines, &inner), inj, d, budget);
+            let offset = |p: Position| opentide_core::position_to_offset(&source, p);
+            (offset(d.range.start), offset(d.range.end))
+        };
+        let ab = source.find("ab\n").unwrap();
+        let cd = source.find("cd\n").unwrap();
+        // Inside a line: as given.
+        assert_eq!(remap((0, 0), (0, 2)), (ab, ab + 2));
+        // Empty stays empty.
+        assert_eq!(remap((0, 2), (0, 2)), (ab + 2, ab + 2));
+        // Not empty, but its end is clamped to its start: one byte wide, the
+        // line feed. A column well past the line's end is the same.
+        assert_eq!(remap((0, 2), (0, 3)), (ab + 2, ab + 3));
+        assert_eq!(remap((0, 2), (0, 9)), (ab + 2, ab + 3));
+        assert_eq!(remap((1, 0), (1, 2)), (cd, cd + 2));
+    }
+
     /// #3125: a fix in a query inside a list item reads back too (the
     /// re-read scalar keeps its key's column).
     #[test]
