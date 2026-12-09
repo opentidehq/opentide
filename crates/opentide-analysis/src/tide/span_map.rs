@@ -49,7 +49,7 @@ use vstd::utf8::{encode_utf8, encode_utf8_concat, encode_utf8_push};
 verus! {
 
 // opentide-core's `ByteSpan`: two public offsets, read through its fields. Declared once,
-// in opentide-highlight (`ExByteSpan`; Verus refuses a second declaration in a crate
+// in opentide-core (`ExByteSpan`; Verus refuses a second declaration in a crate
 // that depends on it). Trusted: docs/internal/proofs.md.
 
 /// The largest position a map holds.

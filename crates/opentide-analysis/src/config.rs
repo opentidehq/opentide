@@ -596,6 +596,8 @@ fn dotted(text: &str) -> Vec<String> {
     parts
 }
 
+// `\n` alone is right below: TOML's lines end at `\n` or `\r\n` (a lone `\r` makes the file invalid), and no range comes from them.
+
 /// The table the line starting at `line_start` belongs to: the last header
 /// above it, and where that table's body starts. `None` when `line_start` is
 /// not a char boundary of `text`; every caller passes the start of a line.

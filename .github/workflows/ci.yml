@@ -76,10 +76,14 @@ on:
 concurrency:
   # A pull request's new push cancels its stale run; every other run (a push
   # to a base branch, the nightly, Run workflow) has a group of its own, its
-  # run id, so none cancels another and each push to a base branch gets a
-  # complete run (tests/test_ci/test_workflows.py).
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # run id, so none cancel another and each push to a base branch gets a
+  # complete run (tests/test_ci/test_workflows.py). So does a `labeled` event
+  # for a label CI does not read (a bot labelling a pull request it just
+  # opened): that run only skips (see `changes`), and must neither cancel the
+  # run that checks the pull request nor be cancelled by it. The three labels
+  # are the ones ci.yml and its scripts read; the test names where.
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && !(github.event.action == 'labeled' && !contains(fromJSON('["release","semver-breaking","fuzz-floor-lowered"]'), github.event.label.name)) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !(github.event.action == 'labeled' && !contains(fromJSON('["release","semver-breaking","fuzz-floor-lowered"]'), github.event.label.name)) }}
 
 permissions:
   contents: read
@@ -127,6 +131,10 @@ jobs:
   # only, so it takes seconds.
   changes:
     name: Changes
+    # Skipped for a label CI does not read: every job needs this one, so the run
+    # skips whole (a skipped job is no check run named like a required one: the
+    # gate's name changes for that run, below).
+    if: ${{ !(github.event.action == 'labeled' && !contains(fromJSON('["release","semver-breaking","fuzz-floor-lowered"]'), github.event.label.name)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -406,6 +414,41 @@ jobs:
         with:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
+
+  engine-lint-cross:
+    name: Engine lint (Windows and macOS targets)
+    needs: changes
+    # The cfg class: code that compiles and passes on Linux only (a gated item
+    # whose caller another cfg leaves out is dead code, a harness-less test with
+    # no `main` off Linux, E0601) merged green and failed the nightly's Engine
+    # tests on Windows and macOS four nights running. Clippy `-D warnings`
+    # over every target for both OSes, from Linux (scripts/ci/cross-check.sh:
+    # nothing is linked or run, the C build scripts get stand-in tools). Beside
+    # `build`, which it does not wait for: about 2 to 4 minutes against the
+    # build's 26. No compiler cache: sccache cannot wrap the C stand-ins
+    # (scripts/ci/cross-check.sh).
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: "-Dwarnings"
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          targets: x86_64-pc-windows-msvc aarch64-apple-darwin
+
+      - name: clippy for x86_64-pc-windows-msvc and aarch64-apple-darwin
+        run: bash scripts/ci/cross-check.sh
 
   # opentide's wheel, built by maturin as a release's is (#1157), for the
   # Python jobs, which install it without compiling: a job of its own, so they
@@ -1989,9 +2032,11 @@ jobs:
     name: Fuzz selection
     # Every pull request, or Run workflow with `fuzz-base` (#2978). A push, the merge queue and the
     # nightly skip it, and a skipped need passes `gate`.
+    # Not for a label CI does not read: this job needs no other, so it names that itself.
     if: >-
-      github.event_name == 'pull_request'
-      || (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')
+      (github.event_name == 'pull_request'
+      || (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != ''))
+      && !(github.event.action == 'labeled' && !contains(fromJSON('["release","semver-breaking","fuzz-floor-lowered"]'), github.event.label.name))
     runs-on: ubuntu-latest
     # xtask is restored from the cache, or built here on a miss (the compiler cache is restored,
     # never saved).
@@ -2494,7 +2539,10 @@ jobs:
   # required check passes. Branch protection requires this name alone
   # (.github/AGENTS.md, "Required checks").
   gate:
-    name: PR gate
+    # A run that only skips (a label CI does not read) must not report a `PR gate`
+    # beside the real run's, which may still be pending: it is skipped and named
+    # otherwise.
+    name: ${{ (github.event.action == 'labeled' && !contains(fromJSON('["release","semver-breaking","fuzz-floor-lowered"]'), github.event.label.name)) && 'PR gate (label event, nothing to run)' || 'PR gate' }}
     needs:
       - stubs
       - wiring
@@ -2503,6 +2551,7 @@ jobs:
       - lint
       - engine-lint
       - engine-lint-variants
+      - engine-lint-cross
       - native
       - build
       - python
@@ -2524,7 +2573,11 @@ jobs:
       - deny
       - release
       - python-matrix
-    if: always()
+    # Not `always()`: that also runs the gate in a run that concurrency cancelled
+    # (a newer push, or a label event, on the same pull request), where every
+    # need reads `cancelled` and the gate reported `failure` beside the live
+    # run's green one. `!cancelled()` still runs it after a failed need.
+    if: ${{ !cancelled() && !(github.event.action == 'labeled' && !contains(fromJSON('["release","semver-breaking","fuzz-floor-lowered"]'), github.event.label.name)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
