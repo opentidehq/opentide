@@ -24,7 +24,7 @@ use crate::node::Mark;
 
 mod arena;
 
-pub(crate) use arena::{BOOL, FLOAT, INT, KIND_MASK, MAP, NULL, Overflow, SEQ, SHARED, Writer};
+pub(crate) use arena::{BOOL, FLOAT, INT, KIND_MASK, MAP, NULL, Overflow, SEQ, Writer};
 use arena::{Bits, DATETIME, NodeId, Nodes, Rec, STR};
 
 /// One document's nodes, and the text they were read from.
@@ -174,119 +174,6 @@ impl Writer {
             root,
             ..Tree::default()
         }
-    }
-
-    /// Copies the node `root` of the tree `src`, as a new node of this one, without recursion. A
-    /// shared node (an anchor) is copied once per `memo`, so a DAG stays a DAG and the copy is as
-    /// small as the original; a node no alias shares is copied without a lookup.
-    ///
-    /// `memo[id]` is the copy of the shared node `id` of `src`, if one was made. It is empty
-    /// until `src` has a shared node to copy, and then `src.len()` long (every id is below
-    /// that), so a tree with no alias never pays for the table. It belongs to `src` alone:
-    /// another tree's copies are another table's.
-    fn copy(
-        &mut self,
-        src: &Nodes,
-        root: NodeId,
-        memo: &mut Vec<Option<NodeId>>,
-    ) -> Result<NodeId, Overflow> {
-        /// A collection being copied: its node, its next child, and its base on the stack.
-        struct Open {
-            id: NodeId,
-            next: usize,
-            base: usize,
-        }
-        /// Records that `copied` is the copy of the shared node `id`.
-        fn remember(memo: &mut Vec<Option<NodeId>>, len: usize, id: NodeId, copied: NodeId) {
-            if memo.is_empty() {
-                memo.resize(len, None);
-            }
-            if let Some(slot) = memo.get_mut(id as usize) {
-                *slot = Some(copied);
-            }
-        }
-        let mut open: Vec<Open> = Vec::new();
-        let mut current = root;
-        loop {
-            let rec = *src.rec(current);
-            let shared = rec.meta & SHARED != 0;
-            let known = if shared {
-                memo.get(current as usize).copied().flatten()
-            } else {
-                None
-            };
-            let mut finished = match known {
-                Some(copied) => Some(copied),
-                _ if matches!(rec.meta & KIND_MASK, SEQ | MAP) => {
-                    open.push(Open {
-                        id: current,
-                        next: 0,
-                        base: self.begin(),
-                    });
-                    None
-                }
-                _ => {
-                    let copied = self.copy_scalar(src, current)?;
-                    if shared {
-                        remember(memo, src.len(), current, copied);
-                    }
-                    Some(copied)
-                }
-            };
-            // Attach what is finished; close what has no child left; stop at the next child.
-            loop {
-                if let Some(id) = finished {
-                    if open.is_empty() {
-                        return Ok(id);
-                    }
-                    self.push_child(id);
-                }
-                let Some(top) = open.last_mut() else {
-                    return Err(Overflow);
-                };
-                if let Some(&child) = src.children(top.id).get(top.next) {
-                    top.next += 1;
-                    current = child;
-                    break;
-                }
-                let (id, base) = (top.id, top.base);
-                open.pop();
-                let rec = *src.rec(id);
-                let copied = self.close(rec.meta & KIND_MASK == MAP, base, rec.start, rec.end)?;
-                if rec.meta & SHARED != 0 {
-                    self.share(copied);
-                    remember(memo, src.len(), id, copied);
-                }
-                finished = Some(copied);
-            }
-        }
-    }
-
-    /// Copies the scalar `id` of `src`, its text and its written text included.
-    fn copy_scalar(&mut self, src: &Nodes, id: NodeId) -> Result<NodeId, Overflow> {
-        let rec = src.rec(id);
-        let kind = rec.meta & KIND_MASK;
-        let text = match kind {
-            STR | DATETIME => Some(self.push_text(src.str_of(id))?),
-            _ => None,
-        };
-        let written = match src.written_of(id) {
-            None => None,
-            Some(written) => Some(self.push_text(written)?),
-        };
-        let id = match (text, kind) {
-            (Some(range), _) => {
-                self.text_node(kind == DATETIME, range, rec.start, rec.end, written)
-            }
-            (None, BOOL) => self.bits(Bits::Bool(rec.payload != 0), rec.start, rec.end, written),
-            (None, INT) => self.bits(Bits::Int(rec.payload), rec.start, rec.end, written),
-            (None, FLOAT) => self.bits(Bits::Float(rec.payload), rec.start, rec.end, written),
-            (None, _) => self.bits(Bits::Null, rec.start, rec.end, written),
-        }?;
-        if rec.meta & SHARED != 0 {
-            self.share(id);
-        }
-        Ok(id)
     }
 }
 
