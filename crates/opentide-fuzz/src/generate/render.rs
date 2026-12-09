@@ -9,6 +9,7 @@
 use opentide_core::json::{Json, Object};
 
 use super::Draw;
+use crate::choose;
 
 /// A string that is plain-safe in YAML: it reads back as the same string
 /// when written without quotes.
@@ -46,6 +47,13 @@ fn plain_safe(text: &str) -> bool {
             | "nan"
             | "inf"
     )
+}
+
+/// Whether `text` can sit in single quotes as it is: no character that
+/// needs an escape, which a single-quoted scalar has not.
+fn single_quotable(text: &str) -> bool {
+    !text.contains(['\'', '\n', '\r', '\t', '\\'])
+        && !text.chars().any(|c| c.is_control() || c == '\u{feff}')
 }
 
 /// `text` as a double-quoted YAML (and JSON) scalar.
@@ -140,15 +148,11 @@ impl Yaml<'_, '_, '_> {
                 return Self::literal("|-", text, &pad);
             }
         }
-        match self.draw.below(4) {
-            0 if plain_safe(text) => text.to_owned(),
-            1 if !text.contains(['\'', '\n', '\r', '\t', '\\'])
-                && !text.chars().any(|c| c.is_control() || c == '\u{feff}') =>
-            {
-                format!("'{text}'")
-            }
-            _ => double_quoted(text),
-        }
+        choose!(self.draw;
+            1 if plain_safe(text) => text.to_owned(),
+            1 if single_quotable(text) => format!("'{text}'"),
+            else 2 => double_quoted(text),
+        )
     }
 
     fn literal(header: &str, body: &str, pad: &str) -> String {
@@ -552,6 +556,27 @@ mod tests {
 
     fn set(items: &[&str]) -> std::collections::BTreeSet<String> {
         items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    /// Every alternative of every `choose!` of this file is written, over
+    /// texts that are plain-safe, single-quotable or neither
+    /// (`generate::choose`).
+    #[test]
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("render.rs"),
+            || {
+                let texts = Json::Array(vec![
+                    Json::str("plain"),
+                    Json::str("a: b"),
+                    Json::str("it's"),
+                ]);
+                for seed in 0..400 {
+                    with_draw(&seeded(seed), |draw| yaml(draw, &texts));
+                }
+            },
+        );
     }
 
     #[test]
