@@ -9,6 +9,7 @@
 //! that writes Markdown, the command line's job summaries included (#1957).
 
 mod blocks;
+mod containers;
 mod html;
 mod markdown;
 

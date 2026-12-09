@@ -125,7 +125,7 @@ proof fn lemma_nl_from(s: Seq<u8>, i: int)
     }
 }
 
-proof fn lemma_line_end(s: Seq<u8>, a: int)
+pub(crate) proof fn lemma_line_end(s: Seq<u8>, a: int)
     requires
         0 <= a < s.len(),
     ensures
@@ -233,7 +233,7 @@ pub(crate) open spec fn lf(s: Seq<u8>, j: int, e: int) -> bool
     }
 }
 
-proof fn lemma_ldig(s: Seq<u8>, i: int, e: int)
+pub(crate) proof fn lemma_ldig(s: Seq<u8>, i: int, e: int)
     requires
         0 <= i <= e,
     ensures
@@ -262,7 +262,7 @@ pub(crate) open spec fn bruns(s: Seq<u8>, i: int, e: int) -> Seq<int>
     }
 }
 
-proof fn lemma_lrun(s: Seq<u8>, c: u8, i: int, e: int)
+pub(crate) proof fn lemma_lrun(s: Seq<u8>, c: u8, i: int, e: int)
     requires
         0 <= i <= e,
     ensures
