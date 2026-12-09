@@ -144,12 +144,20 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
       oracle or checker seen to fail, in the package that holds the code, test tooling included
       ([`mutants`](../mutants/SKILL.md) section 6 has the seven habits and why: #2872).
 - [ ] **The PR body has its mutation counts, from a run on this diff** for new or changed Rust
-      logic: `cargo mutants --in-diff` (narrowed with `-F` where slow), `0 missed` or each miss
-      with `equivalent:` and its reason. `PR gate` checks that the line is
+      logic: `cargo mutants --in-diff` (narrowed with `-F` where slow, to **every** function the
+      diff changes, never `-- --lib`), `0 missed` or each miss with `equivalent:` and its reason.
+      `PR gate` checks that the line is
       there; the reviewer checks that it is true: **run it on the one function of the diff whose
       breakage would cost most** (`cargo mutants -p <crate> -F '<fn>'`, minutes), and on any test
       that only touches a line. A miss the author did not report is a finding, and the line is
-      re-run before merging.
+      re-run before merging. `not needed` is only for tests, proven moves, comments and docs
+      (callers of a `verus!` kernel are mutated: #3362).
+- [ ] **No equivalent mutant is left where the code can be simpler.** An `equivalent:` miss
+      means the mutated guard, operator or arm does nothing: ask for the code without it (a
+      guard a later `get` repeats, a clamp applied twice, an `i + 1` whose value does not matter)
+      before accepting the verdict. A comment in the code explaining an equivalent mutant is a
+      finding: it holds nothing, and the nightly files the mutant again when the line changes
+      ([`mutants`](../mutants/SKILL.md) section 5, "Equivalent mutants"; #3315 → #3367).
 - [ ] **A fuzz generator's choices are `choose!` or `dispatch!`**, each arm a `format!` or a call
       (a condition or a loop in a named function), and its file's census test still passes and
       sees each guard both ways, with its pinned digest unchanged unless the PR says the

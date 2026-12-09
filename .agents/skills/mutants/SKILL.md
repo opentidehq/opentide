@@ -225,9 +225,9 @@ For **each** survivor, give one verdict:
 |---|---|---|
 | **Killed** | A test can tell the mutant from the code | The test, in the mutated package, that fails with the mutant and passes without it |
 | **Bug fixed** | The mutant shows the code is wrong (the mutant behaves *better*, or both are wrong) | The fix, its regression test, and a changelog fragment if a user sees it |
-| **Equivalent** | No input can tell them apart | The reason: why the two are the same for every input (e.g. "every `LEGACY_KEYS` list is empty") |
+| **Gone (removed here)** | The mutant shows the code is redundant (a `max` that cannot matter, an unreachable branch, a guard a later check repeats, an offset whose value does not matter). **The first answer to a mutant that looks equivalent** | The removal, and why behaviour cannot change. It is a production change: the review checks the argument |
+| **Equivalent** | No input can tell them apart, **and** no simpler code exists without the mutated operator (say why not) | The reason: why the two are the same for every input (e.g. "every `LEGACY_KEYS` list is empty"), and what holds its key (below) |
 | **Gone** | The code no longer exists on `development` | Where it went, or the PR that removed it |
-| **Gone (removed here)** | The mutant shows the code is redundant (a `max` that cannot matter, an unreachable branch) | The removal, and why behaviour cannot change. It is a production change: the review checks the argument |
 | **Platform-only** | Observable only on another platform: `cfg(windows)` or `wasm32` code, or code that compiles everywhere but only Windows can reach (std yields `Component::Prefix` only there) | A `cfg(windows)` test, a `cfg(not(windows))` companion for the Linux behaviour, and a tightly anchored `exclude_re` with its reason, checked with `--list` (`prefix_of`, #2728) |
 
 Write a test that kills the mutant, not one that only runs the line:
@@ -252,11 +252,25 @@ you mark killed must now be `caught`. Put the run's counts in the PR body, as #1
 
 ### Equivalent mutants and skipping
 
+- **An equivalent mutant is redundant code: remove the code, not the report.** If no input can
+  tell the mutant from the code, the mutated operator, guard or arm does nothing, and a simpler
+  form without it exists almost every time: drop a guard that a later `get`/`checked_*` repeats,
+  compute a `max`/`min` once instead of clamping twice, start a scan at the byte instead of
+  `i + 1` when the byte is stepped over anyway, use `split_once`/`strip_suffix` instead of index
+  arithmetic with two bounds. The mutant then no longer exists, on any night, under any key. #3381
+  removed nine "equivalent" mutants this way (#3363, #3367, and the ones #3309 and #3315 had only
+  explained), every test unchanged. Call a mutant equivalent only when you can say why no simpler
+  form exists.
+- **A comment holds nothing.** A comment beside the code explaining why a mutant is equivalent
+  does not stop the nightly: the line is mutated again whenever the code around it changes, and
+  filed again. #3315 commented `parens.rs:81`'s `i + 1`; the next night filed it as #3367.
 - **No `#[mutants::skip]`.** The workspace has no `mutants` crate dependency, so the attribute does
-  not compile (the `cfg_attr(test, ...)` form fails the same way under `cargo test`). A one-off
-  equivalent is answered in the PR body or on the issue. Its key is held because the issue that
-  listed it exists, open or closed, so the report never files it again; close the issue as
-  completed once every row has a verdict. A renamed function gets a new key, and comes back.
+  not compile (the `cfg_attr(test, ...)` form fails the same way under `cargo test`). What holds an
+  equivalent's key: **only a row of an issue the nightly filed** (open or closed), so answer a
+  nightly row on its issue and close the issue as completed once every row has a verdict. An
+  equivalent found anywhere else (a PR's own run, a by-hand run over a whole file) is in no issue,
+  so nothing holds it: remove the code, or give it a tightly anchored `exclude_re` (below). A
+  renamed function gets a new key, and comes back.
 - A mutant that will come back every night under a **new key** (generated-like code, a `Debug` impl
   no one reads) can go in `.cargo/mutants.toml` as an `exclude_re`, with a comment giving the reason.
   The regex matches the name `cargo mutants --list` prints. Anchor it tightly, because an
@@ -309,8 +323,23 @@ cargo mutants --in-diff: 20 mutants tested in 3m: 20 caught
 cargo mutants --in-diff: not needed: a move, proven with scripts/ast_equivalence.py
 ```
 
-A miss with `equivalent:` that the nightly would file again also gets its `exclude_re` in the same
-pull request. The check reads the description through the API: after editing it, **Re-run failed
+A miss with `equivalent:` in a pull request's own run is in no issue, so the nightly files it
+the next time the code changes: remove the code (section 5, "Gone (removed here)"), or, where no
+simpler form exists, give it its `exclude_re` in the same pull request.
+
+What the run must cover, or the nightly finds what it skipped:
+
+- **Every function the diff adds or changes.** A `-F` narrowed to some of them leaves the rest to
+  the nightly. Name the functions covered in the line.
+- **Every test of the package, not `-- --lib`.** The nightly runs the integration tests too; a
+  `--lib` run reports as missed what an integration test catches, and the author then writes a
+  verdict for a mutant that was never alive. `PR gate` fails a line whose command has `--lib`.
+- **`not needed` only for what is not mutated**: tests, a move or rename proven with
+  `ast_equivalence.py`, comments and docs. Code inside `verus!` is not mutated, but its callers
+  and everything else the diff touches outside the macro is (#3208 wrote "not run: the kernels
+  are inside `verus!`"; the nightly filed 6 survivors in its callers as #3362).
+- **The survivors a run finds outside the diff**, in the files it touched, are killed or removed
+  in the same pull request or a follow-up: they are filed the next time anyone edits those lines. The check reads the description through the API: after editing it, **Re-run failed
 jobs** (never an empty commit, nor a close and reopen). It is not a substitute for the run: a line written without one is found the next night, with the
 pull request's number on the issue. A run that is too slow
 for the whole diff (`opentide-cli`, the connectors) is narrowed with `-F` to the functions the
@@ -403,6 +432,9 @@ So, while writing the code, for each function you add or change:
 - `assert!(x.is_some())`, `assert!(!v.is_empty())` or a snapshot of unrelated output written to
   "touch" the line.
 - Calling a mutant equivalent without a reason, or with "the CLI covers it".
+- Calling a mutant equivalent when the code it mutates could be removed, or answering one with a
+  comment in the code (#3315's comment on `parens.rs:81` became #3367 the next night).
+- Proving a fix with `-- --lib`, or with a `-F` that leaves out functions the diff changed.
 - A broad `exclude_re` (`"tree.rs"`, `"replace .* with"`) to make an issue go away.
 - Raising the nightly's time box because a shard's runner died.
 - Committing after an interrupted `--in-place` run without checking `git status`, or while a run is

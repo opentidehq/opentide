@@ -10,8 +10,8 @@ publish = false
 license = "EUPL-1.2"
 
 [dependencies]
-pest = "=2.8.3"
-pest_derive = "=2.8.3"
+pest = "=2.9.7"
+pest_derive = "=2.9.7"
 serde_json = "1"
 
 [workspace]
