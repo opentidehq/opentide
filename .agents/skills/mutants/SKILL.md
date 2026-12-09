@@ -389,6 +389,26 @@ So, while writing the code, for each function you add or change:
      #3291 were these. Give such a rule a name and a test on crafted input (`collect` reads its
      members through a closure for that); a rule that holds for every input (`is_any`, true of
      every type) goes.
+   - **A pure helper is not held by the census either.** The rule above is not only for filters
+     written inline: `cql::plain` and `catalog::callable` were already functions, yet `c == '_'`
+     survived, because the catalogue holds no name that starts with `_` or a digit. A helper that
+     decides over catalogue data, or a condition inside a `get_or_init` closure (`kql`'s row filter,
+     `||` of three reasons), needs its own test on crafted input, one case per side
+     (`left_out(true, false, ..)`, `(false, true, ..)`, `(false, false, "a-b")`). #3361 had
+     both: 3 of its 6 fuzz rows.
+   - **No code after a loop that always returns, no normalisation the next step repeats.** A
+     fallback that no input reaches (`weighted`'s last line: `at` is below the sum of the
+     weights, so an item always takes it) and a trim the callee does anyway (`swap_names` trimmed
+     quotes that `slugify` drops) change nothing the draws write, so they survive as mutants whatever
+     the census does. Write the code without them (`split_last`: the last item is what is left; no
+     trim), and let the digest, unchanged, prove the bytes are the same.
+   - **Harness code that writes nothing is tested directly.** The census sees only what a generator
+     writes. `random.rs`'s `Watchdog` writes nothing and ends the process, so `> deadline` and
+     `disarm` survived. Split the decision from the effect: the deadline test is a pure function of
+     `(running, now, deadline)` and is tested at the deadline and one nanosecond after it
+     (`overdue`), the message is a function (`overdue_message`), and the action is a closure passed in
+     (`Watchdog::start_with`), so a test arms, disarms and waits past the deadline with a channel in
+     place of `abort`. Never read a real clock for a boundary.
    - What a census hands to `written.add` is everything the draws produce (`{:?}` of a
      workspace, of a fault and the value it broke), and the draws only read compiled-in data that
      is the same on every platform: a fixture a generator's pool compiles in is `-text` in
@@ -416,6 +436,8 @@ So, while writing the code, for each function you add or change:
 - A `cargo mutants --in-diff` line in a PR description with no run behind it.
 - A generator choice written as `match d.below(n)` or `match *weighted(…)`, or logic inside a
   `choose!` arm where no mutant can reach it.
+- A comment that says a branch is equivalent, where a simpler form of the code has no such branch
+  (#3367 re-filed what #3315 had only commented): simplify the code.
 - A shape test per arm of a generator: the census holds every arm; a test asserts a property.
 - A census that hands nothing (or a summary, a count) to `written.add`: the digest pins only what
   it is given.
