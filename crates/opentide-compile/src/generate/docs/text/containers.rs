@@ -32,7 +32,12 @@
 //! bullet is a marker whatever follows it (CommonMark wants a space after a bullet);
 //! a list item may begin in the middle of a line, after any other marker (a nested
 //! list). What it leaves out: footnote definitions and definition lists of
-//! extensions, and HTML blocks, which hold no fence of their own.
+//! extensions, and HTML blocks, which hold no fence of their own. A footnote
+//! definition is a gap in the line rules, not only in this model: with
+//! footnotes on, `pulldown-cmark` opens a fence on `[^a]: ```` (a line `lf`
+//! does not flag), so a later fence at column 0 that the writer trusts would
+//! close it for the renderer; the property test of `text::tests` leaves
+//! footnotes out until `lf` reads them.
 //!
 //! **Proved:**
 //!
