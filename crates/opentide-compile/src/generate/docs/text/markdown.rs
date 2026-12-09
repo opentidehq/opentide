@@ -26,15 +26,12 @@
 //! itself (a line that starts with `#`, `>` or a list marker) is not
 //! modelled, as `markdown_text` takes one line of text. The flanking rules of
 //! emphasis (6.2) are not modelled: a `_` is left alone when a word character
-//! stands on each side (`word_before`, `word_after`). That such a `_` opens no
-//! emphasis is CommonMark's for ASCII letters and digits (tested by
-//! `a_name_is_never_emphasis`) but not for every character `is_alphanumeric`
-//! takes: 6.2's flanking is about punctuation and white space, and an
-//! alphabetic symbol (`Ⓐ`) is neither, so `Ⓐ_a_Ⓐ` is emphasis to a renderer
-//! (a known gap, held by `an_alphabetic_symbol_around_an_underscore_still_renders_emphasis`).
-//! A word character is `char::is_alphanumeric` (`is_word`): an ASCII letter
-//! or digit is decided here, any other character by `word_char`, which the
-//! proof knows nothing of (the trusted adapter `char_is_word`). Entity
+//! stands on each side (`word_before`, `word_after`), and a word character is
+//! an ASCII letter or digit (`is_word`), the characters whose `_` neighbours
+//! CommonMark never reads as emphasis (tested by `a_name_is_never_emphasis`
+//! and, for `Ⓐ_a_Ⓐ`, by `an_alphabetic_symbol_around_an_underscore_is_not_emphasis`).
+//! Any other character leaves its `_` escaped, since 6.2's flanking is about
+//! punctuation and white space only. Entity
 //! references, autolinks, raw HTML and the reference definitions of 4.7 are
 //! not read: none of them can start without a marker, which is escaped.
 //!
@@ -536,17 +533,13 @@ proof fn lemma_code_span(s: Seq<u8>, e: int)
 
 // ---- words ----
 
-/// Whether a character, as its UTF-8 bytes, is a word character:
-/// `char::is_alphanumeric`. An ASCII character is decided here (a letter or a
-/// digit); another one by `word_char`, which the proof knows nothing of.
-pub(crate) uninterp spec fn word_char(c: Seq<u8>) -> bool;
-
+/// Whether a character, as its UTF-8 bytes, is a word character: an ASCII
+/// letter or digit, and no other character. CommonMark's flanking rule (6.2)
+/// is about punctuation and white space, so a `_` between two characters it
+/// does not name (`Ⓐ`, an alphabetic symbol) can open emphasis: only an ASCII
+/// letter or digit is known to keep it intraword.
 pub(crate) open spec fn is_word(c: Seq<u8>) -> bool {
-    if c.len() == 1 && c[0] < 0x80u8 {
-        ascii_alnum(c[0])
-    } else {
-        word_char(c)
-    }
+    c.len() == 1 && c[0] < 0x80u8 && ascii_alnum(c[0])
 }
 
 /// A byte that starts a character (not a continuation byte).
@@ -1429,20 +1422,6 @@ pub(crate) proof fn lemma_md(prev: bool, x: Seq<u8>)
 
 // ---- the writer's code ----
 
-/// Whether the character in bytes `a..b` of `text` (two or more) is
-/// alphanumeric: `char::is_alphanumeric`. Trusted (docs/internal/proofs.md):
-/// vstd specifies no `is_alphanumeric`, so the proof knows only that the
-/// answer is a function of the character's bytes (`word_char`).
-#[verifier::external_body]
-fn char_is_word(text: &str, a: usize, b: usize) -> (r: bool)
-    requires
-        a + 2 <= b <= text.spec_bytes().len(),
-    ensures
-        r == word_char(text.spec_bytes().subrange(a as int, b as int)),
-{
-    text.get(a..b).and_then(|c| c.chars().next()).is_some_and(char::is_alphanumeric)
-}
-
 /// The width of the UTF-8 character whose lead byte is `b`.
 fn lead_len(b: u8) -> (r: usize)
     ensures
@@ -1476,7 +1455,7 @@ fn word_at(text: &str, a: usize, b: usize) -> (r: bool)
         assert(text.spec_bytes().subrange(a as int, b as int) =~= seq![c]);
         (0x30 <= c && c <= 0x39) || (0x41 <= c && c <= 0x5a) || (0x61 <= c && c <= 0x7a)
     } else {
-        char_is_word(text, a, b)
+        false
     }
 }
 

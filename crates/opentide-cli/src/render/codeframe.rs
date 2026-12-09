@@ -365,12 +365,13 @@ impl QueryHighlighter {
         };
         // As a text file is read: every line break a `\n`.
         let text = opentide_core::text::universal_newlines(text);
+        let bounds = opentide_core::text::line_bounds(&text);
         for token in opentide_analysis::highlight(language, &text).tokens {
             let Some(style) = query_style(&token.capture) else {
                 continue;
             };
-            let (line, column) = position(&text, token.span.start);
-            let (end_line, mut end_column) = position(&text, token.span.end);
+            let (line, column) = position(&text, &bounds, token.span.start);
+            let (end_line, mut end_column) = position(&text, &bounds, token.span.end);
             if (end_line, end_column) <= (line, column) {
                 end_column = column + 1;
             } else if end_line != line {
@@ -385,17 +386,20 @@ impl QueryHighlighter {
     }
 }
 
-/// The 1-based line and code-point column of byte `offset` in `text`.
-fn position(text: &str, offset: usize) -> (usize, usize) {
+/// The 1-based line and code-point column of byte `offset` in `text`, whose
+/// lines are `bounds` ([`opentide_core::text::line_bounds`]: `\n`, `\r\n` and
+/// a lone `\r` end a line, as LSP 3.17 has it). An offset inside a line break
+/// reads as the end of its line's content.
+fn position(text: &str, bounds: &[(usize, usize)], offset: usize) -> (usize, usize) {
     let offset = text.floor_char_boundary(offset);
-    #[expect(
-        clippy::string_slice,
-        reason = "`floor_char_boundary` returns a char boundary of `text`"
-    )]
-    let before = &text[..offset];
-    let line = before.matches('\n').count() + 1;
-    let head = before.rsplit_once('\n').map_or(before, |(_, head)| head);
-    (line, head.chars().count() + 1)
+    // The last line that starts at or before `offset`; `bounds` is never
+    // empty and starts at 0.
+    let index = bounds
+        .partition_point(|&(start, _)| start <= offset)
+        .saturating_sub(1);
+    let (start, end) = bounds.get(index).copied().unwrap_or((0, 0));
+    let head = opentide_core::text::cut(text, start, offset.min(end).max(start));
+    (index + 1, head.chars().count() + 1)
 }
 
 /// `opentide-yaml` for an object file, a query language for its extension.
@@ -1053,7 +1057,7 @@ mod tests {
                 "https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html"
             ))
         );
-        assert_eq!(position("ab\ncd", 4), (2, 2));
+        assert_eq!(place("ab\ncd", 4), (2, 2));
     }
 
     /// `notes` false leaves the notes out and counts them; `quiet` keeps
@@ -1317,8 +1321,52 @@ mod tests {
                 "line {line}: {styles:?}"
             );
         }
-        assert_eq!(position("é名\nx", "é名".len()), (1, 3));
-        assert_eq!(position("é名", 1), (1, 1));
+        assert_eq!(place("é名\nx", "é名".len()), (1, 3));
+        assert_eq!(place("é名", 1), (1, 1));
+    }
+
+    /// `position` over `text`'s own line bounds.
+    fn place(text: &str, offset: usize) -> (usize, usize) {
+        position(text, &opentide_core::text::line_bounds(text), offset)
+    }
+
+    #[test]
+    fn a_position_is_on_the_line_and_column_the_language_server_reports() {
+        // `\n`, `\r\n` and a lone `\r` each end one line, as in LSP 3.17.
+        let text = "a\rbé\r\nd😀\n\ne";
+        let bounds = opentide_core::text::line_bounds(text);
+        assert_eq!(bounds.len(), 5, "{bounds:?}");
+        for (line, &(start, end)) in bounds.iter().enumerate() {
+            for (column, offset) in (start..=end)
+                .filter(|&at| text.is_char_boundary(at))
+                .enumerate()
+            {
+                assert_eq!(position(text, &bounds, offset), (line + 1, column + 1));
+                // The core's inverse lands on the same byte.
+                assert_eq!(
+                    opentide_core::text::line_offset(text, &bounds, line, column),
+                    offset
+                );
+            }
+        }
+        // Inside `\r\n`, the middle of the break reads as the line's end.
+        assert_eq!(position(text, &bounds, "a\rbé\r".len()), (2, 3));
+        // After the last break, an empty line.
+        assert_eq!(
+            position("a\r", &opentide_core::text::line_bounds("a\r"), 2),
+            (2, 1)
+        );
+    }
+
+    #[test]
+    fn query_colours_follow_lone_carriage_returns() {
+        let text = "T\r| where Name == \"x\"\r\n| take 1\r";
+        let styles = styled_line("cr.kql", text, 2);
+        let string = styles
+            .iter()
+            .find(|(_, _, style)| *style == AnsiColor::Green.on_default())
+            .map(|(column, end, _)| (*column, *end));
+        assert_eq!(string, Some((17, 20)), "{styles:?}");
     }
 
     #[test]
@@ -1329,11 +1377,11 @@ mod tests {
         assert_eq!(shortened("😀", 0), "…");
         assert_eq!(shortened("", 0), "");
         let text = "😀é\né😀x\n";
-        assert_eq!(position(text, text.find('x').unwrap()), (2, 3));
+        assert_eq!(place(text, text.find('x').unwrap()), (2, 3));
         // Inside `😀`: its start.
-        assert_eq!(position(text, "😀é\né".len() + 2), (2, 2));
-        assert_eq!(position(text, text.len()), (3, 1));
-        assert_eq!(position(text, text.len() + 5), (3, 1));
+        assert_eq!(place(text, "😀é\né".len() + 2), (2, 2));
+        assert_eq!(place(text, text.len()), (3, 1));
+        assert_eq!(place(text, text.len() + 5), (3, 1));
     }
 
     #[test]

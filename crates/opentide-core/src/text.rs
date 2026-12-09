@@ -37,6 +37,8 @@ use std::borrow::Cow;
 use std::hash::Hash;
 
 use indexmap::IndexSet;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within};
 #[cfg(feature = "digest")]
 use sha2::{Digest as _, Sha256};
 use vstd::prelude::*;
@@ -47,7 +49,7 @@ use vstd::{
     string::StringSliceAdditionalSpecFns,
     utf8::{
         encode_utf8_valid_utf8, is_char_boundary, is_char_boundary_iff_not_is_continuation_byte,
-        is_char_boundary_start_end_of_seq,
+        is_char_boundary_start_end_of_seq, valid_utf8,
     },
 };
 
@@ -219,6 +221,10 @@ fn universal_newlines_owned(text: &str) -> (r: Option<String>)
     let mut chars = text.chars();
     let mut after_cr = false;
     let ghost mut i: int = 0;
+    proof {
+        assert(t.skip(0) =~= t);
+        assert(out@ + universal(t.skip(0)) =~= universal(t));
+    }
     loop
         invariant
             0 <= i <= t.len(),
@@ -1050,6 +1056,221 @@ pub fn next_line_in(bytes: &[u8], from: usize) -> (r: (usize, usize))
     }
 }
 
+
+/// Whether byte `b` is a line break byte (`\n` or `\r`).
+pub open spec fn is_break_byte(b: u8) -> bool {
+    b == 10u8 || b == 13u8
+}
+
+/// `ls` are the lines of the bytes `b`, as `(start, content end)`: the first
+/// starts at 0, each content holds no break byte and ends where a line break
+/// starts (`line_break_len`) or, for the last line only, at the end of `b`;
+/// the next line starts where the break ends. Every bound is a char boundary.
+/// These are the lines [`next_line_in`] reads, one after the other.
+pub open spec fn bounds_wf(b: Seq<u8>, ls: Seq<(usize, usize)>) -> bool {
+    &&& ls.len() >= 1
+    &&& ls[0].0 == 0
+    &&& forall|j: int| 0 <= j < ls.len() ==> #[trigger] ls[j].0 <= ls[j].1 <= b.len()
+    &&& forall|j: int, k: int|
+        0 <= j < ls.len() && (#[trigger] ls[j]).0 <= k < ls[j].1 ==> !is_break_byte(#[trigger] b[k])
+    &&& forall|j: int|
+        0 <= j < ls.len() ==> (#[trigger] ls[j].1 == b.len() <==> j + 1 == ls.len())
+    &&& forall|j: int|
+        0 <= j < ls.len() ==> is_char_boundary(b, #[trigger] ls[j].0 as int) && is_char_boundary(
+            b,
+            ls[j].1 as int,
+        )
+    &&& forall|j: int|
+        0 <= j && j + 1 < ls.len() ==> #[trigger] ls[j + 1].0 == ls[j].1 + line_break_len(
+            b,
+            ls[j].1 as int,
+        ) && line_break_len(b, ls[j].1 as int) > 0
+}
+
+/// The lines of `text` as `(start, content end)` byte ranges, ended by `\n`,
+/// `\r\n` or a lone `\r`; a text that ends in a break has an empty last line.
+/// Proved (`bounds_wf`): they are what [`next_line_in`] reads, from 0 on, on
+/// char boundaries.
+#[must_use]
+#[expect(clippy::too_many_lines, reason = "the loop carries its proof")]
+pub fn line_bounds(text: &str) -> (r: Vec<(usize, usize)>)
+    ensures
+        bounds_wf(text.spec_bytes(), r@),
+{
+    let bytes = text.as_bytes();
+    #[allow(unused_variables, reason = "named in the loop's invariants, which clippy does not see")]
+    let n = bytes.len();
+    proof {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(text.spec_bytes());
+    }
+    let ghost b = text.spec_bytes();
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut from = 0usize;
+    loop
+        invariant_except_break
+            out@.len() == 0 ==> from == 0,
+            out@.len() > 0 ==> from == out@.last().1 + line_break_len(b, out@.last().1 as int),
+            out@.len() > 0 ==> line_break_len(b, out@.last().1 as int) > 0,
+            forall|j: int| 0 <= j < out@.len() ==> #[trigger] out@[j].0 <= out@[j].1 < b.len(),
+            forall|j: int, k: int|
+                0 <= j < out@.len() && (#[trigger] out@[j]).0 <= k < out@[j].1 ==> !is_break_byte(#[trigger] b[k]),
+            forall|j: int|
+                0 <= j < out@.len() ==> is_char_boundary(b, #[trigger] out@[j].0 as int)
+                    && is_char_boundary(b, out@[j].1 as int),
+            forall|j: int|
+                0 <= j && j + 1 < out@.len() ==> #[trigger] out@[j + 1].0 == out@[j].1
+                    + line_break_len(b, out@[j].1 as int) && line_break_len(b, out@[j].1 as int) > 0,
+            out@.len() > 0 ==> out@[0].0 == 0,
+        invariant
+            bytes@ == b,
+            n == b.len(),
+            valid_utf8(b),
+            from <= n,
+            is_char_boundary(b, from as int),
+        ensures
+            bounds_wf(b, out@),
+        decreases n - from,
+    {
+        let (end, next) = next_line_in(bytes, from);
+        proof {
+            if end == n {
+                is_char_boundary_start_end_of_seq(b);
+            } else {
+                assert(is_break_byte(b[end as int]));
+                assert(b[end as int] < 0x80u8);
+                lemma_ascii_char(b, end as int);
+                if next == end + 2 {
+                    assert(b[end as int + 1] == 10u8);
+                    lemma_ascii_char(b, end as int + 1);
+                }
+            }
+        }
+        let ghost before = out@;
+        out.push((from, end));
+        proof {
+            assert forall|j: int, k: int|
+                0 <= j < out@.len() && (#[trigger] out@[j]).0 <= k < out@[j].1 implies !is_break_byte(
+                #[trigger] b[k],
+            ) by {
+                if j < before.len() {
+                    assert(out@[j] == before[j]);
+                }
+            }
+            assert forall|j: int| 0 <= j < out@.len() implies #[trigger] out@[j].0 <= out@[j].1 <= b.len() by {
+                if j < before.len() {
+                    assert(out@[j] == before[j]);
+                }
+            }
+        }
+        if next == end {
+            proof {
+                assert(end == n);
+                assert(out@[0].0 == 0) by {
+                    if before.len() > 0 {
+                        assert(out@[0] == before[0]);
+                    }
+                }
+                assert forall|j: int| 0 <= j < out@.len() implies is_char_boundary(b, #[trigger] out@[j].0 as int)
+                    && is_char_boundary(b, out@[j].1 as int) by {
+                    if j < before.len() {
+                        assert(out@[j] == before[j]);
+                    }
+                }
+                assert forall|j: int| 0 <= j < out@.len() implies (#[trigger] out@[j].1 == b.len()
+                    <==> j + 1 == out@.len()) by {
+                    if j < before.len() {
+                        assert(out@[j] == before[j]);
+                    }
+                }
+                assert forall|j: int| 0 <= j && j + 1 < out@.len() implies #[trigger] out@[j + 1].0
+                    == out@[j].1 + line_break_len(b, out@[j].1 as int) && line_break_len(
+                    b,
+                    out@[j].1 as int,
+                ) > 0 by {
+                    if j + 1 < before.len() {
+                        assert(out@[j] == before[j] && out@[j + 1] == before[j + 1]);
+                    } else {
+                        assert(out@[j] == before[j]);
+                    }
+                }
+            }
+            break;
+        }
+        from = next;
+    }
+    out
+}
+
+/// The byte offset of 0-based `column` (in chars) of 0-based `line` in `text`,
+/// whose `bounds` are [`line_bounds`]'s: a line past the last reads as the
+/// last, a column past the line's content as its end. Proved: the offset is
+/// on the line, at most its content's end, and a char boundary.
+#[must_use]
+pub fn line_offset(text: &str, bounds: &[(usize, usize)], line: usize, column: usize) -> (r: usize)
+    requires
+        bounds_wf(text.spec_bytes(), bounds@),
+    ensures
+        r <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), r as int),
+        ({
+            let i = if line < bounds@.len() {
+                line as int
+            } else {
+                bounds@.len() - 1
+            };
+            bounds@[i].0 <= r <= bounds@[i].1
+        }),
+{
+    let bytes = text.as_bytes();
+    proof {
+        encode_utf8_valid_utf8(text@);
+    }
+    let ghost b = text.spec_bytes();
+    let i = if line < bounds.len() {
+        line
+    } else {
+        bounds.len() - 1
+    };
+    let (start, end) = bounds[i];
+    let mut p = start;
+    let mut c = 0usize;
+    while c < column && p < end
+        invariant
+            bytes@ == b,
+            valid_utf8(b),
+            start <= p <= end <= b.len(),
+            is_char_boundary(b, p as int),
+            is_char_boundary(b, end as int),
+        decreases end - p,
+    {
+        proof {
+            lemma_char_end(b, p as int);
+            lemma_char_within(b, p as int, end as int);
+        }
+        p += lead_width_exec(bytes[p]);
+        c += 1;
+    }
+    p
+}
+
+/// The bytes the UTF-8 character whose lead byte is `b` takes
+/// (`opentide_spec::lead_width`).
+fn lead_width_exec(b: u8) -> (r: usize)
+    ensures
+        r == lead_width(b),
+{
+    if b < 0x80 {
+        1
+    } else if b < 0xe0 {
+        2
+    } else if b < 0xf0 {
+        3
+    } else {
+        4
+    }
+}
+
 } // verus!
 
 /// The SHA-256 of `bytes`: 64 lowercase hex digits.
@@ -1147,7 +1368,10 @@ pub fn shell_line<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
 mod tests {
     use std::borrow::Cow;
 
-    use super::{cut, fill, hex, lines, newline_of, unique, universal_newlines, with_newlines_of};
+    use super::{
+        cut, fill, hex, line_bounds, line_offset, lines, newline_of, unique, universal_newlines,
+        with_newlines_of,
+    };
 
     #[test]
     fn cut_reads_the_range_between_char_boundaries() {
@@ -1347,5 +1571,69 @@ mod tests {
             "ééé {nom} 😀{"
         );
         assert_eq!(fill("{é}😀}", &[("é", "{😀}")]), "{😀}😀}");
+    }
+
+    const BREAKS: [&str; 8] = [
+        "",
+        "\r",
+        "a\rb",
+        "a\r\nb\n",
+        "a\r\r\nb",
+        "\r\n\r\n",
+        "x\r\n\u{e9}\r\u{1F600}\nz\r",
+        "ab\n\r",
+    ];
+
+    /// The line table is the line iterator's lines, with the empty line a
+    /// final break opens, and each bound is a char boundary.
+    #[test]
+    fn line_bounds_are_the_iterators_lines() {
+        for text in BREAKS {
+            let bounds = line_bounds(text);
+            let mut want: Vec<&str> = lines(text).collect();
+            if text.is_empty() || text.ends_with(['\n', '\r']) {
+                want.push("");
+            }
+            let got: Vec<&str> = bounds
+                .iter()
+                .map(|&(s, e)| text.get(s..e).unwrap())
+                .collect();
+            assert_eq!(got, want, "{text:?}");
+            assert_eq!(bounds[0].0, 0);
+            for pair in bounds.windows(2) {
+                let end = pair[0].1;
+                let break_len = if text.get(end..).unwrap().starts_with("\r\n") {
+                    2
+                } else {
+                    1
+                };
+                assert_eq!(pair[1].0, end + break_len, "{text:?}");
+            }
+            assert_eq!(bounds.last().unwrap().1, text.len());
+        }
+    }
+
+    /// An offset is on its line, before its break, on a char boundary.
+    #[test]
+    fn line_offset_stays_on_the_line_and_on_a_char_boundary() {
+        for text in BREAKS {
+            let bounds = line_bounds(text);
+            for line in 0..bounds.len() + 2 {
+                for column in 0..8 {
+                    let at = line_offset(text, &bounds, line, column);
+                    let (start, end) = bounds[line.min(bounds.len() - 1)];
+                    assert!(
+                        start <= at && at <= end && text.is_char_boundary(at),
+                        "{text:?}"
+                    );
+                    let chars = text.get(start..end).unwrap().chars().count();
+                    if column >= chars {
+                        assert_eq!(at, end, "{text:?} {line} {column}");
+                    } else {
+                        assert_eq!(text.get(start..at).unwrap().chars().count(), column);
+                    }
+                }
+            }
+        }
     }
 }
