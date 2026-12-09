@@ -142,8 +142,8 @@ fn indexed_name_ranges_keep_utf16_columns() {
     }
 }
 
-/// A lone `\r` is no line break for the table or the scan alike: both place
-/// the offset after `a\rb` on line 0 (behaviour kept as is; #2849).
+/// A lone `\r` ends a line for the table and the scan alike: both place the
+/// offset after `a\rb` on line 1 (LSP 3.17; #2849).
 #[test]
 fn a_lone_carriage_return_does_not_end_a_line() {
     let text = "a\rb\nc";
@@ -154,5 +154,5 @@ fn a_lone_carriage_return_does_not_end_a_line() {
             opentide_core::offset_to_position(text, offset)
         );
     }
-    assert_eq!(lines.position(3).line, 0);
+    assert_eq!(lines.position(3).line, 1);
 }

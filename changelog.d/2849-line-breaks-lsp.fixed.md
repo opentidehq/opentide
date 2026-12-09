@@ -1,0 +1,3 @@
+- **The editor reads a lone `\r` and a `\r\n` as LSP 3.17 does** ([#2849](https://github.com/opentidehq/opentide/issues/2849)). A text with a lone `\r` was one line to the language server and several to the editor, so a diagnostic, hover or edit could land on another place than the one the editor showed. A line now ends at `\n`, at `\r\n` (one break) or at a lone `\r`, in every answer and in the edits of `didChange`.
+  - A CRLF line's range ends before its `\r`, as the editor reads it; a column past a line is the end of its content.
+  - The position between a `\r` and its `\n` is none in LSP: it reads as the end of its line.
