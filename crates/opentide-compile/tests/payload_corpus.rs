@@ -702,15 +702,31 @@ impl Ledger {
         let mine = in_workspace(&mine, &self.ws);
         // The writes as opentide sends them since #1657, when approved;
         // an approved difference's recorded is read the same way.
-        let rewrite = |text: &str| match what.strip_prefix("tenant:") {
+        let as_written = |text: &str| match what.strip_prefix("tenant:") {
             Some(_) if rewrites_here("splunk_as_written", platform) => {
                 splunk_as_written(text, uuid).unwrap_or_else(|| text.to_owned())
             }
             _ => text.to_owned(),
         };
+        // A Splunk saved search's settings are form fields: compared with
+        // their keys sorted, when approved.
+        let unordered = rewrites_here("splunk_settings_unordered", platform);
+        let settings = |text: String| {
+            if unordered {
+                sorted_keys(&text).unwrap_or(text)
+            } else {
+                text
+            }
+        };
+        let rewrite = |text: &str| settings(as_written(text));
         let recorded = rewrite(&recorded);
+        let mine = settings(mine);
         if let Some(at) = self.approved.iter().position(|[u, p, w, o, c]| {
-            u == uuid && p == platform && *w == what && rewrite(o) == recorded && *c == mine
+            u == uuid
+                && p == platform
+                && *w == what
+                && rewrite(o) == recorded
+                && settings(c.clone()) == mine
         }) {
             self.used[at] = true;
         } else if recorded != mine
@@ -726,6 +742,29 @@ impl Ledger {
             ));
         }
     }
+}
+
+/// `text`, a JSON document, written again with every object's keys sorted;
+/// `None` when it is not JSON (an error's description).
+fn sorted_keys(text: &str) -> Option<String> {
+    fn sort(value: Value) -> Value {
+        match value {
+            Value::Object(object) => {
+                let mut entries: Vec<_> = object.into_iter().collect();
+                entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+                Value::Object(
+                    entries
+                        .into_iter()
+                        .map(|(key, value)| (key, sort(value)))
+                        .collect(),
+                )
+            }
+            Value::Array(items) => Value::Array(items.into_iter().map(sort).collect()),
+            other => other,
+        }
+    }
+    let value: Value = serde_json::from_str(text).ok()?;
+    serde_json::to_string(&sort(value)).ok()
 }
 
 /// One rule of the record, held against what compiles now: its compile, each

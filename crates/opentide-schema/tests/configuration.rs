@@ -1279,6 +1279,65 @@ fn an_empty_visibility_table_is_skipped_and_no_other() {
     }
 }
 
+#[test]
+fn the_workspace_check_reads_modifiers_with_their_own_reader() {
+    // #2672: `validate --check configuration` reports a modifier's fault
+    // under the modifier codes, as the editor does, and never as the model's
+    // `unknown_key` on `modifiers`; a status condition names a status of the
+    // workspace's `deployment.toml`.
+    let modifier_findings = |text: &str| -> Vec<(String, String)> {
+        let resolved = config_toml::parse(text).unwrap();
+        checks::workspace_issues(resolved.node())
+            .into_iter()
+            .filter(|issue| {
+                issue
+                    .field_path
+                    .first()
+                    .is_some_and(|key| key == "modifiers")
+            })
+            .map(|issue| (issue.code, issue.message))
+            .collect()
+    };
+    let legacy = modifier_findings(
+        "[[platforms.sentinel.modifiers]]\nconditions = { default = true }\n\
+         modifications = { query = \"q\" }\n",
+    );
+    assert_eq!(legacy.len(), 1, "{legacy:?}");
+    assert_eq!(legacy[0].0, "modifier_legacy_syntax");
+    assert!(
+        legacy[0]
+            .1
+            .starts_with("platforms/sentinel.toml.modifiers.0"),
+        "{legacy:?}"
+    );
+    let protected = modifier_findings(
+        "[[platforms.sentinel.modifiers]]\nconditions = { default = true }\n\
+         set = { status = \"x\" }\n",
+    );
+    assert_eq!(protected.len(), 1, "{protected:?}");
+    assert_eq!(protected[0].0, "modifier_invalid");
+    let statuses = "[[platforms.sentinel.modifiers]]\nconditions = { status = [\"LIVE\"] }\n\
+                    set = { query = \"q\" }\n";
+    let bundled = modifier_findings(statuses);
+    assert_eq!(bundled.len(), 1, "{bundled:?}");
+    assert_eq!(bundled[0].0, "modifier_invalid");
+    assert!(
+        bundled[0].1.contains("No status is named `LIVE`"),
+        "{bundled:?}"
+    );
+    let own = modifier_findings(&format!(
+        "[deployment]\nstatuses = [{{ name = \"LIVE\" }}]\n{statuses}"
+    ));
+    assert_eq!(own, [], "the workspace's own status is known");
+    assert_eq!(
+        modifier_findings(
+            "[[platforms.sentinel.modifiers]]\nconditions = { default = true }\n\
+             set = { query = \"q\" }\n"
+        ),
+        []
+    );
+}
+
 /// `merge_sharing` over one `sharing.toml` layer, with the bundled statuses
 /// and tlp names.
 fn sharing_of(text: &str) -> opentide_schema::configuration::sharing::Sharing {

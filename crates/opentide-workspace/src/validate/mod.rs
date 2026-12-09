@@ -6,8 +6,8 @@
 //! | --- | --- |
 //! | `id-uniqueness` | `duplicate_id` |
 //! | `uuid-format` | `invalid_uuid` |
-//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `platform_not_enabled` |
-//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`; warnings `asset_unknown` |
+//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `platform_not_enabled` |
+//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `modifier_legacy_syntax`, `modifier_invalid`; warnings `asset_unknown` |
 //! | `sharing-config` | `sharing.toml`'s codes |
 //! | `queries` | the query engines' codes, from the host's [`QueryCheck`] (UC-2.5, #820) |
 //! | `schema`, once nothing else failed (the codes are the check's own) | `compile_missing_field`, `compile_invalid_value`, `compile_empty_block`, `compile_invalid_rule`, `compile_failed`, from the host's [`CompileCheck`] |
@@ -21,6 +21,7 @@
 //! without them it reports nothing.
 
 pub mod annotate;
+pub mod modified;
 pub(crate) mod names;
 pub mod objects;
 pub mod scope;
@@ -127,6 +128,7 @@ impl Check {
                 "deployment_state_uuid_mismatch",
                 "deployment_state_platform",
                 "deployment_state_shape",
+                modified::CODE,
                 // The compile check's, which the `schema` check runs once
                 // nothing else failed (#1909).
                 "compile_missing_field",
@@ -161,6 +163,8 @@ impl Check {
                 "unknown_key",
                 "schema_validation",
                 "promotion_target_unknown",
+                "modifier_legacy_syntax",
+                "modifier_invalid",
                 "config_parse",
                 "retired_configuration_file",
             ],
@@ -206,6 +210,9 @@ pub const VALIDATION_CODES: &[&str] = &[
     "microsoft_defender_placeholder_limit",
     "missing_field",
     "missing_uuid",
+    "modifier_invalid",
+    "modifier_invalid_block",
+    "modifier_legacy_syntax",
     "name_invalid",
     "nested_object_file",
     "not_a_configuration_file",
@@ -1921,6 +1928,11 @@ impl<'a> Run<'a> {
         let (fs, root) = (self.fs, self.root);
         let (enabled, misspelled) =
             enabled_platforms(self.ws.configuration().resolved.get("platforms"));
+        graph.modifiers = modified::configured(
+            self.ws.configuration().resolved.get("platforms"),
+            &enabled,
+            &graph.statuses,
+        );
         graph.enabled = Some(enabled);
         for platform in misspelled.keys() {
             let file = root
