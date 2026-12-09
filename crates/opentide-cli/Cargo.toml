@@ -191,7 +191,7 @@ tokio = { workspace = true, features = ["io-std", "fs"] }
 rustix = { workspace = true, features = ["std", "stdio"] }
 # `serve` (UC-3.8, #830): SIGTERM and SIGHUP end the session as the end of
 # input does, so the run in progress is cancelled and cleans up.
-signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
+signal-hook = { version = "0.4", default-features = false, features = ["iterator"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 # `tests/tui_terminal.rs`: the pseudo-terminals `tui` runs in at a terminal;
