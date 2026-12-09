@@ -278,6 +278,10 @@ mod tests {
         assert_eq!(elastic_format(360), "6m");
         assert_eq!(elastic_format(3660), "61m");
         assert_eq!(elastic_format(0), "0s");
+        // Past a `u64` (no caller gets there) the seconds are written as they are.
+        let past = u128::from(u64::MAX) + 1;
+        assert_eq!(elastic_format(past), "18446744073709551616s");
+        assert_eq!(elastic_format(past - 1), "18446744073709551615s");
         assert_eq!(elastic_date_math("60m").unwrap(), "1h");
         assert_eq!(elastic_amount("90m", "hms"), Ok((90, 'm')));
     }
