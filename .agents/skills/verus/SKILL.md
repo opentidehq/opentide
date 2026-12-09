@@ -138,7 +138,7 @@ impl TokenSet {
   `requires`; a verified caller discharges it from the lexer's own bounds. vstd gives `&text[a..b]`
   no `ensures` for `str`; a proof that needs the slice's bytes uses `str::split_at` (as `cut` does),
   with `encode_utf8_valid_utf8` and `is_char_boundary_iff_not_is_continuation_byte`. `reveal_strlit`
-  comes from the prelude, not `vstd::string`, and `StringExecFns::append` is the spec of `push_str`.
+  comes from the prelude, not `vstd::string`, and use `StringExecFns::append` for `push_str`.
 - **Quoted strings:** a lexer's string scan is `opentide_parse::quote_end` under a `QuoteRule`
   (delimiter, backslash or libsinsp escape, stop bytes, bytes a backslash cannot take) through a
   `Skip` memo (#2910): equal to `quoted_ref`, the memo sound whatever it holds, its reads
@@ -174,7 +174,7 @@ impl TokenSet {
 | `export PATH="$(scripts/verus-install.sh):$PATH"` | install the pinned release, as Verus's `INSTALL.md` says: its prebuilt zip (checked against the pinned SHA-256) and the Rust release it runs on, cached under `~/.cache/opentide-verus/` |
 | `cargo xtask verify` | every crate `xtask/verus.toml` lists, in one `cargo verus focus` run, with each crate's proving time; `-p <crate>` for one or more (their verified dependencies are compiled, not proved again: name a changed dependency too), `--budget tests/bench/verus.toml` to hold the times to their budgets, `--check` for the pin alone |
 | `cargo verus verify -p <crate> -- --expand-errors` | while writing a proof: which conjunct failed (run with `RUSTUP_TOOLCHAIN` set to the pin's `rust`) |
-| `cargo verus focus --locked -p <crate> --target-dir <dir> -- --verify-only-module <m> --verify-function <f>` | a proof loop of about a minute instead of the crate's three (run with `RUSTUP_TOOLCHAIN` set; use `--verify-only-module` with `--verify-function`) |
+| `cargo verus focus --locked -p <crate> --target-dir <dir> -- --verify-only-module <m> --verify-function <f>` | a proof loop of about a minute instead of the crate's three (run with `RUSTUP_TOOLCHAIN` set) |
 | `cargo build`, `cargo nextest run` | unchanged: ghost code is erased, the workspace's `rust-toolchain.toml` builds |
 
 A crate with proofs depends on `vstd.workspace = true`, has `[package.metadata.verus] verify =
@@ -210,9 +210,11 @@ changes, under `PR gate`, and on every push and the nightly.
 - **A new module can tip an unrelated loop past its rlimit.** `#[verifier::spinoff_prover]` on the
   loop fixes it.
 - **A `Vec` used as a stack** (the open folds in `opentide-lsp`'s `blocks.rs` `fold_ends`): vstd's
-  `push` and `pop` specs are enough. State the invariant over every entry through a helper
-  `spec fn` (`blocks.rs`'s `end_ok(i, end, n)` under a `forall`) rather than an inline `match` in
-  the trigger; the solver then carries it across `pop` without a lemma.
+  `push` and `pop` specs are enough. The stack's own invariant is a plain `forall` over its
+  entries (`open@[k] < j`), and `pop` carries it from vstd's spec. A vector written in place with
+  `set` (`blocks.rs`'s `ends`) is different: state its invariant through a helper `spec fn`
+  (`end_ok(i, end, n)` under a `forall`) rather than an inline `match` in the trigger, and carry it
+  across the `set` with a short frame proof (`assert forall|i| ... by { if i != top { ... } }`).
 - **`Set::new`** builds a finite set and returns an `Option`; a predicate over a whole type is an
   `ISet`.
 
