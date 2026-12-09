@@ -664,3 +664,390 @@ fn a_missing_bracket_after_multi_byte_text_is_named() {
         message("é:{é😀 TO 😀")
     );
 }
+
+fn shown(src: &str, dialect: Dialect) -> Vec<String> {
+    analyze_with(src, dialect)
+        .diagnostics
+        .iter()
+        .map(|d| {
+            format!(
+                "{} {:?} {}:{}-{}:{} {}{}",
+                d.code,
+                d.severity,
+                d.range.start.line,
+                d.range.start.character,
+                d.range.end.line,
+                d.range.end.character,
+                d.message,
+                d.suggestion
+                    .as_ref()
+                    .map_or(String::new(), |s| format!(" => {s}"))
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn parse_errors_say_what_is_missing_and_where() {
+    assert_eq!(
+        shown("ab:(cd", Dialect::Elastic),
+        ["lucene_parse_error Error 0:6-0:6 Lucene syntax error: missing `)`"]
+    );
+    assert_eq!(
+        shown("ab:(cd   ", Dialect::Elastic),
+        ["lucene_parse_error Error 0:6-0:6 Lucene syntax error: missing `)`"]
+    );
+    assert_eq!(
+        shown("ab:[1 2]", Dialect::Elastic),
+        [
+            "lucene_parse_error Error 0:5-0:6 Lucene syntax error: missing `TO`",
+            "lucene_bare_term Hint 0:6-0:7 `2` has no field, so Elasticsearch searches it in every field; to search `ab` for both, write `ab:([1 2)`"
+        ]
+    );
+    assert_eq!(
+        shown("ab:[10 TO 50", Dialect::Elastic),
+        ["lucene_parse_error Error 0:12-0:12 Lucene syntax error: missing `]`"]
+    );
+    assert_eq!(
+        shown("ab:{10 TO 50", Dialect::Elastic),
+        ["lucene_parse_error Error 0:12-0:12 Lucene syntax error: missing `}`"]
+    );
+    assert_eq!(
+        shown("ab:[10 TO] x", Dialect::Elastic),
+        [
+            "lucene_parse_error Error 0:9-0:10 Lucene syntax error: a range bound is missing (`[a TO b]`; `*` for an open end)",
+            "lucene_bare_term Hint 0:11-0:12 `x` has no field, so Elasticsearch searches it in every field; to search `ab` for both, write `ab:([10 TO] x)`"
+        ]
+    );
+    assert_eq!(
+        shown("ab:AND", Dialect::Elastic),
+        [
+            "lucene_parse_error Error 0:3-0:6 Lucene syntax error: `AND` is an operator, so a clause is missing after `ab:`; quote it (`\"AND\"`) to search the word"
+        ]
+    );
+    assert_eq!(
+        shown("ab:(AND) x", Dialect::Elastic),
+        [
+            "lucene_parse_error Error 0:4-0:7 Lucene syntax error near `AND`",
+            "lucene_bare_term Hint 0:9-0:10 `x` has no field, so Elasticsearch searches it in every field; to search `ab` for both, write `ab:((AND) x)`"
+        ]
+    );
+    assert_eq!(
+        shown("xy:  OR zz", Dialect::Elastic),
+        [
+            "lucene_parse_error Error 0:5-0:7 Lucene syntax error: `OR` is an operator, so a clause is missing after `xy:`; quote it (`\"OR\"`) to search the word"
+        ]
+    );
+    assert_eq!(
+        shown("ab AND", Dialect::Elastic),
+        ["lucene_parse_error Error 0:6-0:6 Lucene syntax error: a clause is missing after `AND`"]
+    );
+    assert_eq!(
+        shown("ab AND NOT", Dialect::Elastic),
+        ["lucene_parse_error Error 0:10-0:10 Lucene syntax error: a clause is missing after `NOT`"]
+    );
+    assert_eq!(
+        shown("AND", Dialect::Elastic),
+        ["lucene_parse_error Error 0:0-0:3 Lucene syntax error near `AND`"]
+    );
+    assert_eq!(
+        shown("ab )", Dialect::Elastic),
+        ["lucene_parse_error Error 0:3-0:4 Lucene syntax error near `)`"]
+    );
+    assert_eq!(
+        shown("ab ) cd", Dialect::Elastic),
+        ["lucene_parse_error Error 0:3-0:4 Lucene syntax error near `)`"]
+    );
+    assert_eq!(
+        shown("a:b ^ c", Dialect::Elastic),
+        ["lucene_parse_error Error 0:4-0:5 Lucene syntax error near `^`"]
+    );
+    assert_eq!(
+        shown("ab \"cd", Dialect::Elastic),
+        ["lucene_parse_error Error 0:3-0:6 Lucene syntax error: a quoted phrase is never closed"]
+    );
+    assert_eq!(
+        shown("ab:\"cd ef", Dialect::Elastic),
+        ["lucene_parse_error Error 0:3-0:9 Lucene syntax error: a quoted phrase is never closed"]
+    );
+    assert_eq!(
+        shown("ab /cd ef", Dialect::Elastic),
+        [
+            "lucene_parse_error Error 0:3-0:9 `/` starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value"
+        ]
+    );
+    assert_eq!(
+        shown("ab:/cd ef", Dialect::Elastic),
+        [
+            "lucene_parse_error Error 0:3-0:9 `/` starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value"
+        ]
+    );
+    assert_eq!(
+        shown("ab(/cd ef", Dialect::Elastic),
+        [
+            "lucene_parse_error Error 0:3-0:9 `/` starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value"
+        ]
+    );
+    assert_eq!(
+        shown("ab/cd ef", Dialect::Elastic),
+        [
+            "lucene_parse_error Error 0:2-0:8 `/` inside a value starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value"
+        ]
+    );
+    assert_eq!(
+        shown("é /cd", Dialect::Elastic),
+        [
+            "lucene_parse_error Error 0:2-0:5 `/` starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value"
+        ]
+    );
+    assert_eq!(
+        shown("é:(cd", Dialect::Elastic),
+        ["lucene_parse_error Error 0:5-0:5 Lucene syntax error: missing `)`"]
+    );
+    assert_eq!(
+        shown("ab:(cd\nef:(gh", Dialect::Elastic),
+        ["lucene_parse_error Error 1:6-1:6 Lucene syntax error: missing `)`"]
+    );
+    assert_eq!(
+        shown(
+            "(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a",
+            Dialect::Elastic
+        ),
+        ["lucene_parse_error Error 0:192-0:192 Lucene syntax error: missing `)`"]
+    );
+    assert_eq!(
+        shown("ab\ncd:(ef", Dialect::CarbonBlack),
+        ["lucene_parse_error Error 1:6-1:6 Lucene syntax error: missing `)`"]
+    );
+    assert_eq!(
+        shown("ab\ncd:(ef", Dialect::Graylog),
+        ["lucene_parse_error Error 1:6-1:6 Lucene syntax error: missing `)`"]
+    );
+}
+
+#[test]
+fn a_lowercase_operator_between_two_clauses_is_a_term() {
+    assert_eq!(
+        shown("ab and cd", Dialect::Elastic),
+        [
+            "lucene_lowercase_operator Warning 0:3-0:6 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND"
+        ]
+    );
+    assert_eq!(
+        shown("ab or NOT cd", Dialect::Elastic),
+        [
+            "lucene_lowercase_operator Warning 0:3-0:5 `or` is a search term in Lucene, not an operator; operators are upper case (`OR`) => OR"
+        ]
+    );
+    assert_eq!(shown("ab and", Dialect::Elastic), Vec::<String>::new());
+    assert_eq!(shown("not ab", Dialect::Elastic), Vec::<String>::new());
+    assert_eq!(
+        shown("ab Or cd aNd ef", Dialect::Elastic),
+        [
+            "lucene_lowercase_operator Warning 0:3-0:5 `Or` is a search term in Lucene, not an operator; operators are upper case (`OR`) => OR",
+            "lucene_lowercase_operator Warning 0:9-0:12 `aNd` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND"
+        ]
+    );
+}
+
+#[test]
+fn and_with_or_at_one_level_is_reported_at_the_first_or() {
+    assert_eq!(
+        shown("a OR b AND c", Dialect::Elastic),
+        [
+            "lucene_mixed_operators Warning 0:2-0:4 Lucene has no AND/OR precedence (`a OR b AND c` means `a +b +c`); add parentheses"
+        ]
+    );
+    assert_eq!(
+        shown("a AND b OR c OR d", Dialect::Elastic),
+        [
+            "lucene_mixed_operators Warning 0:8-0:10 Lucene has no AND/OR precedence (`a OR b AND c` means `a +b +c`); add parentheses"
+        ]
+    );
+    assert_eq!(
+        shown("xx yy AND zz OR ww", Dialect::Elastic),
+        [
+            "lucene_mixed_operators Warning 0:13-0:15 Lucene has no AND/OR precedence (`a OR b AND c` means `a +b +c`); add parentheses"
+        ]
+    );
+}
+
+#[test]
+fn a_kql_comparison_is_three_terms() {
+    assert_eq!(
+        shown("size >= 10", Dialect::Elastic),
+        [
+            "lucene_kuery_syntax Warning 0:5-0:7 `size >=` is KQL; Lucene searches `>=` as a term. Write `size:>=value`"
+        ]
+    );
+    assert_eq!(
+        shown("size > 10 AND len < 5 AND k <= 1", Dialect::Elastic),
+        [
+            "lucene_kuery_syntax Warning 0:5-0:6 `size >` is KQL; Lucene searches `>` as a term. Write `size:>value`",
+            "lucene_kuery_syntax Warning 0:18-0:19 `len <` is KQL; Lucene searches `<` as a term. Write `len:<value`",
+            "lucene_kuery_syntax Warning 0:28-0:30 `k <=` is KQL; Lucene searches `<=` as a term. Write `k:<=value`"
+        ]
+    );
+    assert_eq!(shown("size ab 10", Dialect::Elastic), Vec::<String>::new());
+}
+
+#[test]
+fn whitespace_other_than_a_space_in_a_range_is_an_error() {
+    assert_eq!(
+        shown("x:[1 TO\n5]", Dialect::Elastic),
+        [
+            "lucene_parse_error Error 0:7-1:0 Lucene allows only spaces inside a range; a tab or newline joins `TO` to a bound"
+        ]
+    );
+    assert_eq!(
+        shown("x:[1\tTO 5]", Dialect::Elastic),
+        [
+            "lucene_parse_error Error 0:7-0:8 Lucene syntax error: missing `TO`",
+            "lucene_bare_term Hint 0:8-0:9 `5` has no field, so Elasticsearch searches it in every field; to search `x` for both, write `x:([1\tTO 5)`",
+            "lucene_parse_error Error 0:4-0:5 Lucene allows only spaces inside a range; a tab or newline joins `TO` to a bound"
+        ]
+    );
+    assert_eq!(
+        shown("x:[\"a\nb\" TO 5]", Dialect::Elastic),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        shown("x:[\"a b\" TO\r5]", Dialect::Elastic),
+        [
+            "lucene_parse_error Error 0:11-1:0 Lucene allows only spaces inside a range; a tab or newline joins `TO` to a bound"
+        ]
+    );
+    assert_eq!(
+        shown("zz x:[1 TO\n5]", Dialect::Elastic),
+        [
+            "lucene_parse_error Error 0:10-1:0 Lucene allows only spaces inside a range; a tab or newline joins `TO` to a bound"
+        ]
+    );
+}
+
+#[test]
+fn a_term_after_a_field_clause_has_no_field() {
+    assert_eq!(
+        shown("size:>= 10", Dialect::Elastic),
+        [
+            "lucene_bare_term Hint 0:8-0:10 `10` has no field, so Elasticsearch searches it in every field; to search `size` for both, write `size:(>= 10)`",
+            "lucene_range_operator Warning 0:5-0:10 `size:>=` needs its value without a space (`size:>=10`); as written, Elasticsearch searches `size` for the text `>=` and the next word in every field => >=10"
+        ]
+    );
+    assert_eq!(
+        shown("a:b c", Dialect::Elastic),
+        [
+            "lucene_bare_term Hint 0:4-0:5 `c` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(b c)`"
+        ]
+    );
+    assert_eq!(
+        shown("a:b c", Dialect::CarbonBlack),
+        [
+            "lucene_bare_term Warning 0:4-0:5 `c` has no field, so Carbon Black searches its default fields and requires it; to search `a` for both, write `a:(b c)`"
+        ]
+    );
+    assert_eq!(
+        shown("a:b c", Dialect::Graylog),
+        [
+            "lucene_bare_term Hint 0:4-0:5 `c` has no field, so Graylog searches it in every field; to search `a` for both, write `a:(b c)`"
+        ]
+    );
+    assert_eq!(shown("a:b AND c", Dialect::Elastic), Vec::<String>::new());
+    assert_eq!(
+        shown("a:b and c", Dialect::Elastic),
+        [
+            "lucene_lowercase_operator Warning 0:4-0:7 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND"
+        ]
+    );
+    assert_eq!(shown("a:b >= c", Dialect::Elastic), Vec::<String>::new());
+    assert_eq!(
+        shown("a:b \"c d\"", Dialect::Elastic),
+        [
+            "lucene_bare_term Hint 0:4-0:9 `\"c d\"` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(b \"c d\")`"
+        ]
+    );
+    assert_eq!(shown("a:b OR c", Dialect::Elastic), Vec::<String>::new());
+    assert_eq!(shown("a:b NOT c", Dialect::Elastic), Vec::<String>::new());
+    assert_eq!(shown("a:b <= c", Dialect::Elastic), Vec::<String>::new());
+    assert_eq!(shown("a:b < c", Dialect::Elastic), Vec::<String>::new());
+    assert_eq!(shown("a:b > c", Dialect::Elastic), Vec::<String>::new());
+}
+
+#[test]
+fn a_slash_glued_to_a_term_starts_a_regexp() {
+    assert_eq!(
+        shown("a/b/c", Dialect::Elastic),
+        [
+            "lucene_unescaped_slash Warning 0:1-0:4 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
+        ]
+    );
+    assert_eq!(shown("a /b/ c", Dialect::Elastic), Vec::<String>::new());
+    assert_eq!(
+        shown("path:/var/log", Dialect::Elastic),
+        [
+            "lucene_unescaped_slash Warning 0:5-0:10 `/var/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
+        ]
+    );
+    assert_eq!(
+        shown("x /b/c", Dialect::Elastic),
+        [
+            "lucene_unescaped_slash Warning 0:2-0:5 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
+        ]
+    );
+    assert_eq!(shown("/b/ c", Dialect::Elastic), Vec::<String>::new());
+    assert_eq!(
+        shown("/b/c", Dialect::Elastic),
+        [
+            "lucene_unescaped_slash Warning 0:0-0:3 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
+        ]
+    );
+    assert_eq!(
+        shown("a:/b/ c", Dialect::Elastic),
+        [
+            "lucene_bare_term Hint 0:6-0:7 `c` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(/b/ c)`"
+        ]
+    );
+    assert_eq!(
+        shown("a:/b/c", Dialect::Elastic),
+        [
+            "lucene_unescaped_slash Warning 0:2-0:5 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
+        ]
+    );
+    assert_eq!(
+        shown("zz a:/b/c", Dialect::Elastic),
+        [
+            "lucene_unescaped_slash Warning 0:5-0:8 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
+        ]
+    );
+    assert_eq!(
+        shown("zz/b/", Dialect::Elastic),
+        [
+            "lucene_unescaped_slash Warning 0:2-0:5 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
+        ]
+    );
+    assert_eq!(
+        shown("a:b/c/", Dialect::Elastic),
+        [
+            "lucene_unescaped_slash Warning 0:3-0:6 `/c/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
+        ]
+    );
+    assert_eq!(
+        shown("zz a:/b/ x", Dialect::Elastic),
+        [
+            "lucene_bare_term Hint 0:9-0:10 `x` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(/b/ x)`"
+        ]
+    );
+    assert_eq!(
+        shown("a:b c:/d/ e", Dialect::Elastic),
+        [
+            "lucene_bare_term Hint 0:10-0:11 `e` has no field, so Elasticsearch searches it in every field; to search `c` for both, write `c:(/d/ e)`"
+        ]
+    );
+    assert_eq!(shown("a:b c:/d/", Dialect::Elastic), Vec::<String>::new());
+    assert_eq!(
+        shown("a:b c:/d/e", Dialect::Elastic),
+        [
+            "lucene_unescaped_slash Warning 0:6-0:9 `/d/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
+        ]
+    );
+}
