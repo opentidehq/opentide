@@ -952,6 +952,56 @@ fn=(1)
         }
     }
 
+    /// `check` against a budgets file recorded at 1_000 instructions here.
+    fn checked(instructions: u64, check: bool) -> bool {
+        let env = "valgrind-3.22.0, glibc 2.39, x86_64";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("instructions.toml");
+        let mut budgets = Budgets::new();
+        budgets
+            .entry("kql".into())
+            .or_default()
+            .insert("parse_corpus".into(), 1_000);
+        std::fs::write(&file, budgets_toml(&budgets, env)).expect("write");
+        let args = ThroughputArgs {
+            check,
+            record: false,
+            budgets: file,
+            languages: vec!["kql".into()],
+            runs: 1,
+        };
+        let counts = [Count {
+            language: "kql".into(),
+            key: "parse_corpus".into(),
+            instructions,
+            bytes: 1,
+        }];
+        super::check(&args, &counts, env).expect("check")
+    }
+
+    #[test]
+    fn check_fails_a_rise_and_a_fall_only_when_asked_to() {
+        assert!(checked(1_000, true));
+        assert!(checked(1_009, true));
+        assert!(checked(991, true));
+        // Over and under by more than 1%: the gate fails, as a gain recorded
+        // late is what the nightly's drift check reported four nights running.
+        assert!(!checked(1_011, true));
+        assert!(!checked(900, true));
+        assert!(!checked(500, true));
+        // Without --check the table is only printed.
+        assert!(checked(1_011, false));
+        assert!(checked(500, false));
+    }
+
+    #[test]
+    fn a_verdict_names_itself_in_the_table() {
+        assert_eq!(Verdict::Within.mark(), "");
+        assert_eq!(Verdict::Over.mark(), "**over**");
+        assert_eq!(Verdict::Under.mark(), "**under: record again**");
+        assert_eq!(Verdict::Missing.mark(), "**no budget**");
+    }
+
     #[test]
     fn the_counts_file_holds_each_count_beside_its_budget() {
         let count = |language: &str, key: &str, instructions: u64| Count {
