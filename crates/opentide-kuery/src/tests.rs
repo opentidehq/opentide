@@ -169,6 +169,30 @@ fn a_trailing_not_is_text_from_kibana_9_6() {
     );
 }
 
+/// Only the `not` before the end, a `)` or a `}` is text: an earlier `not`
+/// in a query that fails for its trailing one still negates its clause.
+#[test]
+fn a_not_with_a_clause_after_it_negates_beside_a_trailing_one() {
+    for source in ["not b and not ", "(not b and not )", "f:(not b or not )"] {
+        assert!(
+            !parser::parse_memo_on(source, false).1.errors.is_empty(),
+            "{source:?}"
+        );
+        let (root, parse) = parser::parse_memo_on(source, true).as_ref().clone();
+        assert!(parse.errors.is_empty(), "{source:?}: {root:#?}");
+        let negations = root
+            .descendants()
+            .filter(|n| {
+                matches!(
+                    n.kind(),
+                    crate::syntax::SyntaxKind::NotQuery | crate::syntax::SyntaxKind::NotList
+                )
+            })
+            .count();
+        assert_eq!(negations, 1, "{source:?}: {root:#?}");
+    }
+}
+
 /// `parse_memo_on` reads a trailing `not` as text only when asked: the
 /// default reading of a broken query is returned as it is (a mutant that
 /// parsed with the flag whenever the text had an error went unseen).
