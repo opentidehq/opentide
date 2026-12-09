@@ -1041,6 +1041,74 @@ mod tests {
         assert_eq!(found[0].label, "alert.title's placeholder {{Compté😀}}");
     }
 
+    /// A name that is its whole scalar starts it; a placeholder after other
+    /// text does not (`at_start` is what keeps a fix from writing an
+    /// indicator at a scalar's start).
+    #[test]
+    fn a_name_starts_its_scalar_only_when_nothing_comes_before_it() {
+        let source = "configurations:\n  microsoft_defender:\n    alert:\n      \
+                      title: see {{ Col }}\n      custom_details:\n        d: Col\n";
+        let root = crate::tide::yaml::parse(source).unwrap();
+        let block = root
+            .node()
+            .get("configurations")
+            .and_then(|configurations| configurations.get(PLATFORM))
+            .unwrap();
+        let named = named_columns(source, block);
+        let starts: Vec<_> = named
+            .iter()
+            .map(|name| (name.label.as_str(), name.at_start))
+            .collect();
+        assert_eq!(
+            starts,
+            [
+                ("alert.title's placeholder {{Col}}", false),
+                ("custom detail 'd'", true)
+            ]
+        );
+    }
+
+    /// The labels `named_columns` finds in the `entities` of a block.
+    fn entity_labels(entities: &str) -> Vec<String> {
+        let source = format!("configurations:\n  microsoft_defender:\n    entities:\n{entities}");
+        let root = crate::tide::yaml::parse(&source).unwrap();
+        let block = root
+            .node()
+            .get("configurations")
+            .and_then(|configurations| configurations.get(PLATFORM))
+            .unwrap();
+        named_columns(&source, block)
+            .into_iter()
+            .map(|name| name.label)
+            .collect()
+    }
+
+    /// An entity column is named only at `entities.<kind>[<index>].<field>`
+    /// with a kind and a field Graph has: a key where an index goes, an
+    /// unknown kind and an unknown field each name nothing.
+    #[test]
+    fn an_entity_column_is_named_only_on_a_kind_index_and_field_graph_has() {
+        assert_eq!(
+            entity_labels("      hosts:\n        - device_id: Col\n"),
+            ["entities.hosts[0].device_id"]
+        );
+        // A key where the index goes.
+        assert_eq!(
+            entity_labels("      hosts:\n        first:\n          device_id: Col\n"),
+            Vec::<String>::new()
+        );
+        // A kind Graph has none of, at an index.
+        assert_eq!(
+            entity_labels("      gadgets:\n        - device_id: Col\n"),
+            Vec::<String>::new()
+        );
+        // A field the kind has none of, at an index.
+        assert_eq!(
+            entity_labels("      hosts:\n        - no_such_field: Col\n"),
+            Vec::<String>::new()
+        );
+    }
+
     /// `yaml` with `text` written over bytes `start..end`, as the editor
     /// applies a fix.
     fn applied(yaml: &str, (start, end): (usize, usize), text: &str) -> String {

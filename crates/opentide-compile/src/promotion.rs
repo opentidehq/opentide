@@ -1450,6 +1450,26 @@ mod tests {
         assert!(promote(RULE, &["STAGING"], "LIVE}").unwrap().is_some());
     }
 
+    /// The YAML node of a block scalar starts at its header (saphyr 0.4,
+    /// #3357): a stripped block status is replaced whole, header and text; a
+    /// kept one (`|`) holds `STAGING\n`, no status, and is left alone.
+    #[test]
+    fn a_block_scalar_status_is_replaced_whole() {
+        for header in ["|-", ">-"] {
+            let rule = format!(
+                "name: R\nconfigurations:\n  splunk:\n    status: {header}\n      STAGING\n    query: x\n"
+            );
+            assert_eq!(
+                promote(&rule, &["STAGING"], "PRODUCTION").unwrap().unwrap(),
+                "name: R\nconfigurations:\n  splunk:\n    status: PRODUCTION\n    query: x\n",
+                "{header}"
+            );
+        }
+        let kept =
+            "name: R\nconfigurations:\n  splunk:\n    status: |\n      STAGING\n    query: x\n";
+        assert_eq!(promote(kept, &["STAGING"], "PRODUCTION").unwrap(), None);
+    }
+
     #[test]
     fn a_target_yaml_reads_otherwise_is_json_quoted() {
         assert_eq!(replacement("PRODUCTION").unwrap(), "PRODUCTION");
@@ -1487,6 +1507,9 @@ mod tests {
             "|",
             ">",
             "? x",
+            // A lone `?` is an explicit empty key in YAML 1.2 (saphyr 0.4 reads
+            // it so): a mapping, not the text.
+            "?",
             "- ",
             ": x",
             "#x",
@@ -1510,7 +1533,7 @@ mod tests {
         );
         // A target that starts an anchor, tag, alias, directive, block scalar or
         // reserved indicator without being one is no YAML: the loader says so.
-        for target in ["&", "!x", "*x", "%x", "@x", "`x", "|x", ">x", "?"] {
+        for target in ["&", "!x", "*x", "%x", "@x", "`x", "|x", ">x"] {
             assert!(
                 matches!(replacement(target), Err(Error::Unreadable(_))),
                 "{target}"

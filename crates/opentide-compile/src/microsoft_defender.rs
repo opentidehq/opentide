@@ -772,6 +772,21 @@ mod tests {
         }
     }
 
+    /// A create sends only the kinds with items: a kind set to `[]` is as
+    /// good as unset; an update sends it, empty, to clear it (#1891).
+    #[test]
+    fn an_empty_kind_is_left_out_of_a_create_and_cleared_by_an_update() {
+        let kind = &ENTITY_KINDS[0];
+        let mut section = Object::new();
+        section.insert(kind.key.into(), Json::Array(Vec::new()));
+        let mut block = Object::new();
+        block.insert("entities".into(), Json::Object(section));
+        let block = Json::Object(block);
+        assert_eq!(kinds_of(&block, "entities", &ENTITY_KINDS, false), None);
+        let updated = kinds_of(&block, "entities", &ENTITY_KINDS, true).unwrap();
+        assert_eq!(updated.get(kind.graph), Some(&Json::Array(Vec::new())));
+    }
+
     #[test]
     fn critical_is_high() {
         assert_eq!(severity("Critical").unwrap(), "high");
