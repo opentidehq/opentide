@@ -687,1928 +687,2238 @@ fn shown(src: &str, dialect: Dialect) -> Vec<String> {
         .collect()
 }
 
+type Case = (&'static str, Dialect, &'static [&'static str]);
+
+fn check_all(cases: &[Case]) {
+    for (src, dialect, expected) in cases {
+        assert_eq!(shown(src, *dialect), *expected, "{src:?} in {dialect:?}");
+    }
+}
+
+const PARSE_ERRORS_SAY_WHAT_IS_MISSING_AND_WHERE: &[Case] = &[
+    (
+        "ab:(cd",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:6-0:6 Lucene syntax error: missing `)`"],
+    ),
+    (
+        "ab:(cd   ",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:6-0:6 Lucene syntax error: missing `)`"],
+    ),
+    (
+        "ab:[1 2]",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:5-0:6 Lucene syntax error: missing `TO`",
+            "lucene_bare_term Hint 0:6-0:7 `2` has no field, so Elasticsearch searches it in every field; to search `ab` for both, write `ab:([1 2)`",
+        ],
+    ),
+    (
+        "ab:[10 TO 50",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:12-0:12 Lucene syntax error: missing `]`"],
+    ),
+    (
+        "ab:{10 TO 50",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:12-0:12 Lucene syntax error: missing `}`"],
+    ),
+    (
+        "ab:[10 TO] x",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:9-0:10 Lucene syntax error: a range bound is missing (`[a TO b]`; `*` for an open end)",
+            "lucene_bare_term Hint 0:11-0:12 `x` has no field, so Elasticsearch searches it in every field; to search `ab` for both, write `ab:([10 TO] x)`",
+        ],
+    ),
+    (
+        "ab:AND",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:3-0:6 Lucene syntax error: `AND` is an operator, so a clause is missing after `ab:`; quote it (`\"AND\"`) to search the word",
+        ],
+    ),
+    (
+        "ab:(AND) x",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:4-0:7 Lucene syntax error near `AND`",
+            "lucene_bare_term Hint 0:9-0:10 `x` has no field, so Elasticsearch searches it in every field; to search `ab` for both, write `ab:((AND) x)`",
+        ],
+    ),
+    (
+        "xy:  OR zz",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:5-0:7 Lucene syntax error: `OR` is an operator, so a clause is missing after `xy:`; quote it (`\"OR\"`) to search the word",
+        ],
+    ),
+    (
+        "ab AND",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:6-0:6 Lucene syntax error: a clause is missing after `AND`"],
+    ),
+    (
+        "ab AND NOT",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:10-0:10 Lucene syntax error: a clause is missing after `NOT`",
+        ],
+    ),
+    (
+        "AND",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:0-0:3 Lucene syntax error near `AND`"],
+    ),
+    (
+        "ab )",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:3-0:4 Lucene syntax error near `)`"],
+    ),
+    (
+        "ab ) cd",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:3-0:4 Lucene syntax error near `)`"],
+    ),
+    (
+        "a:b ^ c",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:4-0:5 Lucene syntax error near `^`"],
+    ),
+    (
+        "ab \"cd",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:3-0:6 Lucene syntax error: a quoted phrase is never closed"],
+    ),
+    (
+        "ab:\"cd ef",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:3-0:9 Lucene syntax error: a quoted phrase is never closed"],
+    ),
+    (
+        "ab /cd ef",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:3-0:9 `/` starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value",
+        ],
+    ),
+    (
+        "ab:/cd ef",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:3-0:9 `/` starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value",
+        ],
+    ),
+    (
+        "ab(/cd ef",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:3-0:9 `/` starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value",
+        ],
+    ),
+    (
+        "ab/cd ef",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:2-0:8 `/` inside a value starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value",
+        ],
+    ),
+    (
+        "é /cd",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:2-0:5 `/` starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value",
+        ],
+    ),
+    (
+        "é:(cd",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:5-0:5 Lucene syntax error: missing `)`"],
+    ),
+    (
+        "ab:(cd\nef:(gh",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 1:6-1:6 Lucene syntax error: missing `)`"],
+    ),
+    (
+        "(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:192-0:192 Lucene syntax error: missing `)`"],
+    ),
+    (
+        "ab\ncd:(ef",
+        Dialect::CarbonBlack,
+        &["lucene_parse_error Error 1:6-1:6 Lucene syntax error: missing `)`"],
+    ),
+    (
+        "ab\ncd:(ef",
+        Dialect::Graylog,
+        &["lucene_parse_error Error 1:6-1:6 Lucene syntax error: missing `)`"],
+    ),
+];
+
 #[test]
 fn parse_errors_say_what_is_missing_and_where() {
-    assert_eq!(
-        shown("ab:(cd", Dialect::Elastic),
-        ["lucene_parse_error Error 0:6-0:6 Lucene syntax error: missing `)`"]
-    );
-    assert_eq!(
-        shown("ab:(cd   ", Dialect::Elastic),
-        ["lucene_parse_error Error 0:6-0:6 Lucene syntax error: missing `)`"]
-    );
-    assert_eq!(
-        shown("ab:[1 2]", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:5-0:6 Lucene syntax error: missing `TO`",
-            "lucene_bare_term Hint 0:6-0:7 `2` has no field, so Elasticsearch searches it in every field; to search `ab` for both, write `ab:([1 2)`"
-        ]
-    );
-    assert_eq!(
-        shown("ab:[10 TO 50", Dialect::Elastic),
-        ["lucene_parse_error Error 0:12-0:12 Lucene syntax error: missing `]`"]
-    );
-    assert_eq!(
-        shown("ab:{10 TO 50", Dialect::Elastic),
-        ["lucene_parse_error Error 0:12-0:12 Lucene syntax error: missing `}`"]
-    );
-    assert_eq!(
-        shown("ab:[10 TO] x", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:9-0:10 Lucene syntax error: a range bound is missing (`[a TO b]`; `*` for an open end)",
-            "lucene_bare_term Hint 0:11-0:12 `x` has no field, so Elasticsearch searches it in every field; to search `ab` for both, write `ab:([10 TO] x)`"
-        ]
-    );
-    assert_eq!(
-        shown("ab:AND", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:3-0:6 Lucene syntax error: `AND` is an operator, so a clause is missing after `ab:`; quote it (`\"AND\"`) to search the word"
-        ]
-    );
-    assert_eq!(
-        shown("ab:(AND) x", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:4-0:7 Lucene syntax error near `AND`",
-            "lucene_bare_term Hint 0:9-0:10 `x` has no field, so Elasticsearch searches it in every field; to search `ab` for both, write `ab:((AND) x)`"
-        ]
-    );
-    assert_eq!(
-        shown("xy:  OR zz", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:5-0:7 Lucene syntax error: `OR` is an operator, so a clause is missing after `xy:`; quote it (`\"OR\"`) to search the word"
-        ]
-    );
-    assert_eq!(
-        shown("ab AND", Dialect::Elastic),
-        ["lucene_parse_error Error 0:6-0:6 Lucene syntax error: a clause is missing after `AND`"]
-    );
-    assert_eq!(
-        shown("ab AND NOT", Dialect::Elastic),
-        ["lucene_parse_error Error 0:10-0:10 Lucene syntax error: a clause is missing after `NOT`"]
-    );
-    assert_eq!(
-        shown("AND", Dialect::Elastic),
-        ["lucene_parse_error Error 0:0-0:3 Lucene syntax error near `AND`"]
-    );
-    assert_eq!(
-        shown("ab )", Dialect::Elastic),
-        ["lucene_parse_error Error 0:3-0:4 Lucene syntax error near `)`"]
-    );
-    assert_eq!(
-        shown("ab ) cd", Dialect::Elastic),
-        ["lucene_parse_error Error 0:3-0:4 Lucene syntax error near `)`"]
-    );
-    assert_eq!(
-        shown("a:b ^ c", Dialect::Elastic),
-        ["lucene_parse_error Error 0:4-0:5 Lucene syntax error near `^`"]
-    );
-    assert_eq!(
-        shown("ab \"cd", Dialect::Elastic),
-        ["lucene_parse_error Error 0:3-0:6 Lucene syntax error: a quoted phrase is never closed"]
-    );
-    assert_eq!(
-        shown("ab:\"cd ef", Dialect::Elastic),
-        ["lucene_parse_error Error 0:3-0:9 Lucene syntax error: a quoted phrase is never closed"]
-    );
-    assert_eq!(
-        shown("ab /cd ef", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:3-0:9 `/` starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value"
-        ]
-    );
-    assert_eq!(
-        shown("ab:/cd ef", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:3-0:9 `/` starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value"
-        ]
-    );
-    assert_eq!(
-        shown("ab(/cd ef", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:3-0:9 `/` starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value"
-        ]
-    );
-    assert_eq!(
-        shown("ab/cd ef", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:2-0:8 `/` inside a value starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value"
-        ]
-    );
-    assert_eq!(
-        shown("é /cd", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:2-0:5 `/` starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value"
-        ]
-    );
-    assert_eq!(
-        shown("é:(cd", Dialect::Elastic),
-        ["lucene_parse_error Error 0:5-0:5 Lucene syntax error: missing `)`"]
-    );
-    assert_eq!(
-        shown("ab:(cd\nef:(gh", Dialect::Elastic),
-        ["lucene_parse_error Error 1:6-1:6 Lucene syntax error: missing `)`"]
-    );
-    assert_eq!(
-        shown(
-            "(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a",
-            Dialect::Elastic
-        ),
-        ["lucene_parse_error Error 0:192-0:192 Lucene syntax error: missing `)`"]
-    );
-    assert_eq!(
-        shown("ab\ncd:(ef", Dialect::CarbonBlack),
-        ["lucene_parse_error Error 1:6-1:6 Lucene syntax error: missing `)`"]
-    );
-    assert_eq!(
-        shown("ab\ncd:(ef", Dialect::Graylog),
-        ["lucene_parse_error Error 1:6-1:6 Lucene syntax error: missing `)`"]
-    );
+    check_all(PARSE_ERRORS_SAY_WHAT_IS_MISSING_AND_WHERE);
 }
+
+const A_LOWERCASE_OPERATOR_BETWEEN_TWO_CLAUSES_IS_A_TERM: &[Case] = &[
+    (
+        "ab and cd",
+        Dialect::Elastic,
+        &[
+            "lucene_lowercase_operator Warning 0:3-0:6 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
+        ],
+    ),
+    (
+        "ab or NOT cd",
+        Dialect::Elastic,
+        &[
+            "lucene_lowercase_operator Warning 0:3-0:5 `or` is a search term in Lucene, not an operator; operators are upper case (`OR`) => OR",
+        ],
+    ),
+    ("ab and", Dialect::Elastic, &[]),
+    ("not ab", Dialect::Elastic, &[]),
+    (
+        "ab Or cd aNd ef",
+        Dialect::Elastic,
+        &[
+            "lucene_lowercase_operator Warning 0:3-0:5 `Or` is a search term in Lucene, not an operator; operators are upper case (`OR`) => OR",
+            "lucene_lowercase_operator Warning 0:9-0:12 `aNd` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
+        ],
+    ),
+];
 
 #[test]
 fn a_lowercase_operator_between_two_clauses_is_a_term() {
-    assert_eq!(
-        shown("ab and cd", Dialect::Elastic),
-        [
-            "lucene_lowercase_operator Warning 0:3-0:6 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND"
-        ]
-    );
-    assert_eq!(
-        shown("ab or NOT cd", Dialect::Elastic),
-        [
-            "lucene_lowercase_operator Warning 0:3-0:5 `or` is a search term in Lucene, not an operator; operators are upper case (`OR`) => OR"
-        ]
-    );
-    assert_eq!(shown("ab and", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("not ab", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("ab Or cd aNd ef", Dialect::Elastic),
-        [
-            "lucene_lowercase_operator Warning 0:3-0:5 `Or` is a search term in Lucene, not an operator; operators are upper case (`OR`) => OR",
-            "lucene_lowercase_operator Warning 0:9-0:12 `aNd` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND"
-        ]
-    );
+    check_all(A_LOWERCASE_OPERATOR_BETWEEN_TWO_CLAUSES_IS_A_TERM);
 }
+
+const AND_WITH_OR_AT_ONE_LEVEL_IS_REPORTED_AT_THE_FIRST_OR: &[Case] = &[
+    (
+        "a OR b AND c",
+        Dialect::Elastic,
+        &[
+            "lucene_mixed_operators Warning 0:2-0:4 Lucene has no AND/OR precedence (`a OR b AND c` means `a +b +c`); add parentheses",
+        ],
+    ),
+    (
+        "a AND b OR c OR d",
+        Dialect::Elastic,
+        &[
+            "lucene_mixed_operators Warning 0:8-0:10 Lucene has no AND/OR precedence (`a OR b AND c` means `a +b +c`); add parentheses",
+        ],
+    ),
+    (
+        "xx yy AND zz OR ww",
+        Dialect::Elastic,
+        &[
+            "lucene_mixed_operators Warning 0:13-0:15 Lucene has no AND/OR precedence (`a OR b AND c` means `a +b +c`); add parentheses",
+        ],
+    ),
+];
 
 #[test]
 fn and_with_or_at_one_level_is_reported_at_the_first_or() {
-    assert_eq!(
-        shown("a OR b AND c", Dialect::Elastic),
-        [
-            "lucene_mixed_operators Warning 0:2-0:4 Lucene has no AND/OR precedence (`a OR b AND c` means `a +b +c`); add parentheses"
-        ]
-    );
-    assert_eq!(
-        shown("a AND b OR c OR d", Dialect::Elastic),
-        [
-            "lucene_mixed_operators Warning 0:8-0:10 Lucene has no AND/OR precedence (`a OR b AND c` means `a +b +c`); add parentheses"
-        ]
-    );
-    assert_eq!(
-        shown("xx yy AND zz OR ww", Dialect::Elastic),
-        [
-            "lucene_mixed_operators Warning 0:13-0:15 Lucene has no AND/OR precedence (`a OR b AND c` means `a +b +c`); add parentheses"
-        ]
-    );
+    check_all(AND_WITH_OR_AT_ONE_LEVEL_IS_REPORTED_AT_THE_FIRST_OR);
 }
+
+const A_KQL_COMPARISON_IS_THREE_TERMS: &[Case] = &[
+    (
+        "size >= 10",
+        Dialect::Elastic,
+        &[
+            "lucene_kuery_syntax Warning 0:5-0:7 `size >=` is KQL; Lucene searches `>=` as a term. Write `size:>=value`",
+        ],
+    ),
+    (
+        "size > 10 AND len < 5 AND k <= 1",
+        Dialect::Elastic,
+        &[
+            "lucene_kuery_syntax Warning 0:5-0:6 `size >` is KQL; Lucene searches `>` as a term. Write `size:>value`",
+            "lucene_kuery_syntax Warning 0:18-0:19 `len <` is KQL; Lucene searches `<` as a term. Write `len:<value`",
+            "lucene_kuery_syntax Warning 0:28-0:30 `k <=` is KQL; Lucene searches `<=` as a term. Write `k:<=value`",
+        ],
+    ),
+    ("size ab 10", Dialect::Elastic, &[]),
+];
 
 #[test]
 fn a_kql_comparison_is_three_terms() {
-    assert_eq!(
-        shown("size >= 10", Dialect::Elastic),
-        [
-            "lucene_kuery_syntax Warning 0:5-0:7 `size >=` is KQL; Lucene searches `>=` as a term. Write `size:>=value`"
-        ]
-    );
-    assert_eq!(
-        shown("size > 10 AND len < 5 AND k <= 1", Dialect::Elastic),
-        [
-            "lucene_kuery_syntax Warning 0:5-0:6 `size >` is KQL; Lucene searches `>` as a term. Write `size:>value`",
-            "lucene_kuery_syntax Warning 0:18-0:19 `len <` is KQL; Lucene searches `<` as a term. Write `len:<value`",
-            "lucene_kuery_syntax Warning 0:28-0:30 `k <=` is KQL; Lucene searches `<=` as a term. Write `k:<=value`"
-        ]
-    );
-    assert_eq!(shown("size ab 10", Dialect::Elastic), Vec::<String>::new());
+    check_all(A_KQL_COMPARISON_IS_THREE_TERMS);
 }
+
+const WHITESPACE_OTHER_THAN_A_SPACE_IN_A_RANGE_IS_AN_ERROR: &[Case] = &[
+    (
+        "x:[1 TO\n5]",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:7-1:0 Lucene allows only spaces inside a range; a tab or newline joins `TO` to a bound",
+        ],
+    ),
+    (
+        "x:[1\tTO 5]",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:7-0:8 Lucene syntax error: missing `TO`",
+            "lucene_bare_term Hint 0:8-0:9 `5` has no field, so Elasticsearch searches it in every field; to search `x` for both, write `x:([1\tTO 5)`",
+            "lucene_parse_error Error 0:4-0:5 Lucene allows only spaces inside a range; a tab or newline joins `TO` to a bound",
+        ],
+    ),
+    ("x:[\"a\nb\" TO 5]", Dialect::Elastic, &[]),
+    (
+        "x:[\"a b\" TO\r5]",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:11-1:0 Lucene allows only spaces inside a range; a tab or newline joins `TO` to a bound",
+        ],
+    ),
+    (
+        "zz x:[1 TO\n5]",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:10-1:0 Lucene allows only spaces inside a range; a tab or newline joins `TO` to a bound",
+        ],
+    ),
+];
 
 #[test]
 fn whitespace_other_than_a_space_in_a_range_is_an_error() {
-    assert_eq!(
-        shown("x:[1 TO\n5]", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:7-1:0 Lucene allows only spaces inside a range; a tab or newline joins `TO` to a bound"
-        ]
-    );
-    assert_eq!(
-        shown("x:[1\tTO 5]", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:7-0:8 Lucene syntax error: missing `TO`",
-            "lucene_bare_term Hint 0:8-0:9 `5` has no field, so Elasticsearch searches it in every field; to search `x` for both, write `x:([1\tTO 5)`",
-            "lucene_parse_error Error 0:4-0:5 Lucene allows only spaces inside a range; a tab or newline joins `TO` to a bound"
-        ]
-    );
-    assert_eq!(
-        shown("x:[\"a\nb\" TO 5]", Dialect::Elastic),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("x:[\"a b\" TO\r5]", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:11-1:0 Lucene allows only spaces inside a range; a tab or newline joins `TO` to a bound"
-        ]
-    );
-    assert_eq!(
-        shown("zz x:[1 TO\n5]", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:10-1:0 Lucene allows only spaces inside a range; a tab or newline joins `TO` to a bound"
-        ]
-    );
+    check_all(WHITESPACE_OTHER_THAN_A_SPACE_IN_A_RANGE_IS_AN_ERROR);
 }
+
+const A_TERM_AFTER_A_FIELD_CLAUSE_HAS_NO_FIELD: &[Case] = &[
+    (
+        "size:>= 10",
+        Dialect::Elastic,
+        &[
+            "lucene_bare_term Hint 0:8-0:10 `10` has no field, so Elasticsearch searches it in every field; to search `size` for both, write `size:(>= 10)`",
+            "lucene_range_operator Warning 0:5-0:10 `size:>=` needs its value without a space (`size:>=10`); as written, Elasticsearch searches `size` for the text `>=` and the next word in every field => >=10",
+        ],
+    ),
+    (
+        "a:b c",
+        Dialect::Elastic,
+        &[
+            "lucene_bare_term Hint 0:4-0:5 `c` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(b c)`",
+        ],
+    ),
+    (
+        "a:b c",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_bare_term Warning 0:4-0:5 `c` has no field, so Carbon Black searches its default fields and requires it; to search `a` for both, write `a:(b c)`",
+        ],
+    ),
+    (
+        "a:b c",
+        Dialect::Graylog,
+        &[
+            "lucene_bare_term Hint 0:4-0:5 `c` has no field, so Graylog searches it in every field; to search `a` for both, write `a:(b c)`",
+        ],
+    ),
+    ("a:b AND c", Dialect::Elastic, &[]),
+    (
+        "a:b and c",
+        Dialect::Elastic,
+        &[
+            "lucene_lowercase_operator Warning 0:4-0:7 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
+        ],
+    ),
+    ("a:b >= c", Dialect::Elastic, &[]),
+    (
+        "a:b \"c d\"",
+        Dialect::Elastic,
+        &[
+            "lucene_bare_term Hint 0:4-0:9 `\"c d\"` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(b \"c d\")`",
+        ],
+    ),
+    ("a:b OR c", Dialect::Elastic, &[]),
+    ("a:b NOT c", Dialect::Elastic, &[]),
+    ("a:b <= c", Dialect::Elastic, &[]),
+    ("a:b < c", Dialect::Elastic, &[]),
+    ("a:b > c", Dialect::Elastic, &[]),
+];
 
 #[test]
 fn a_term_after_a_field_clause_has_no_field() {
-    assert_eq!(
-        shown("size:>= 10", Dialect::Elastic),
-        [
-            "lucene_bare_term Hint 0:8-0:10 `10` has no field, so Elasticsearch searches it in every field; to search `size` for both, write `size:(>= 10)`",
-            "lucene_range_operator Warning 0:5-0:10 `size:>=` needs its value without a space (`size:>=10`); as written, Elasticsearch searches `size` for the text `>=` and the next word in every field => >=10"
-        ]
-    );
-    assert_eq!(
-        shown("a:b c", Dialect::Elastic),
-        [
-            "lucene_bare_term Hint 0:4-0:5 `c` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(b c)`"
-        ]
-    );
-    assert_eq!(
-        shown("a:b c", Dialect::CarbonBlack),
-        [
-            "lucene_bare_term Warning 0:4-0:5 `c` has no field, so Carbon Black searches its default fields and requires it; to search `a` for both, write `a:(b c)`"
-        ]
-    );
-    assert_eq!(
-        shown("a:b c", Dialect::Graylog),
-        [
-            "lucene_bare_term Hint 0:4-0:5 `c` has no field, so Graylog searches it in every field; to search `a` for both, write `a:(b c)`"
-        ]
-    );
-    assert_eq!(shown("a:b AND c", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("a:b and c", Dialect::Elastic),
-        [
-            "lucene_lowercase_operator Warning 0:4-0:7 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND"
-        ]
-    );
-    assert_eq!(shown("a:b >= c", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("a:b \"c d\"", Dialect::Elastic),
-        [
-            "lucene_bare_term Hint 0:4-0:9 `\"c d\"` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(b \"c d\")`"
-        ]
-    );
-    assert_eq!(shown("a:b OR c", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("a:b NOT c", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("a:b <= c", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("a:b < c", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("a:b > c", Dialect::Elastic), Vec::<String>::new());
+    check_all(A_TERM_AFTER_A_FIELD_CLAUSE_HAS_NO_FIELD);
 }
+
+const A_SLASH_GLUED_TO_A_TERM_STARTS_A_REGEXP: &[Case] = &[
+    (
+        "a/b/c",
+        Dialect::Elastic,
+        &[
+            "lucene_unescaped_slash Warning 0:1-0:4 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value",
+        ],
+    ),
+    ("a /b/ c", Dialect::Elastic, &[]),
+    (
+        "path:/var/log",
+        Dialect::Elastic,
+        &[
+            "lucene_unescaped_slash Warning 0:5-0:10 `/var/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value",
+        ],
+    ),
+    (
+        "x /b/c",
+        Dialect::Elastic,
+        &[
+            "lucene_unescaped_slash Warning 0:2-0:5 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value",
+        ],
+    ),
+    ("/b/ c", Dialect::Elastic, &[]),
+    (
+        "/b/c",
+        Dialect::Elastic,
+        &[
+            "lucene_unescaped_slash Warning 0:0-0:3 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value",
+        ],
+    ),
+    (
+        "a:/b/ c",
+        Dialect::Elastic,
+        &[
+            "lucene_bare_term Hint 0:6-0:7 `c` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(/b/ c)`",
+        ],
+    ),
+    (
+        "a:/b/c",
+        Dialect::Elastic,
+        &[
+            "lucene_unescaped_slash Warning 0:2-0:5 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value",
+        ],
+    ),
+    (
+        "zz a:/b/c",
+        Dialect::Elastic,
+        &[
+            "lucene_unescaped_slash Warning 0:5-0:8 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value",
+        ],
+    ),
+    (
+        "zz/b/",
+        Dialect::Elastic,
+        &[
+            "lucene_unescaped_slash Warning 0:2-0:5 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value",
+        ],
+    ),
+    (
+        "a:b/c/",
+        Dialect::Elastic,
+        &[
+            "lucene_unescaped_slash Warning 0:3-0:6 `/c/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value",
+        ],
+    ),
+    (
+        "zz a:/b/ x",
+        Dialect::Elastic,
+        &[
+            "lucene_bare_term Hint 0:9-0:10 `x` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(/b/ x)`",
+        ],
+    ),
+    (
+        "a:b c:/d/ e",
+        Dialect::Elastic,
+        &[
+            "lucene_bare_term Hint 0:10-0:11 `e` has no field, so Elasticsearch searches it in every field; to search `c` for both, write `c:(/d/ e)`",
+        ],
+    ),
+    ("a:b c:/d/", Dialect::Elastic, &[]),
+    (
+        "a:b c:/d/e",
+        Dialect::Elastic,
+        &[
+            "lucene_unescaped_slash Warning 0:6-0:9 `/d/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value",
+        ],
+    ),
+];
 
 #[test]
 fn a_slash_glued_to_a_term_starts_a_regexp() {
-    assert_eq!(
-        shown("a/b/c", Dialect::Elastic),
-        [
-            "lucene_unescaped_slash Warning 0:1-0:4 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
-        ]
-    );
-    assert_eq!(shown("a /b/ c", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("path:/var/log", Dialect::Elastic),
-        [
-            "lucene_unescaped_slash Warning 0:5-0:10 `/var/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
-        ]
-    );
-    assert_eq!(
-        shown("x /b/c", Dialect::Elastic),
-        [
-            "lucene_unescaped_slash Warning 0:2-0:5 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
-        ]
-    );
-    assert_eq!(shown("/b/ c", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("/b/c", Dialect::Elastic),
-        [
-            "lucene_unescaped_slash Warning 0:0-0:3 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
-        ]
-    );
-    assert_eq!(
-        shown("a:/b/ c", Dialect::Elastic),
-        [
-            "lucene_bare_term Hint 0:6-0:7 `c` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(/b/ c)`"
-        ]
-    );
-    assert_eq!(
-        shown("a:/b/c", Dialect::Elastic),
-        [
-            "lucene_unescaped_slash Warning 0:2-0:5 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
-        ]
-    );
-    assert_eq!(
-        shown("zz a:/b/c", Dialect::Elastic),
-        [
-            "lucene_unescaped_slash Warning 0:5-0:8 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
-        ]
-    );
-    assert_eq!(
-        shown("zz/b/", Dialect::Elastic),
-        [
-            "lucene_unescaped_slash Warning 0:2-0:5 `/b/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
-        ]
-    );
-    assert_eq!(
-        shown("a:b/c/", Dialect::Elastic),
-        [
-            "lucene_unescaped_slash Warning 0:3-0:6 `/c/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
-        ]
-    );
-    assert_eq!(
-        shown("zz a:/b/ x", Dialect::Elastic),
-        [
-            "lucene_bare_term Hint 0:9-0:10 `x` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(/b/ x)`"
-        ]
-    );
-    assert_eq!(
-        shown("a:b c:/d/ e", Dialect::Elastic),
-        [
-            "lucene_bare_term Hint 0:10-0:11 `e` has no field, so Elasticsearch searches it in every field; to search `c` for both, write `c:(/d/ e)`"
-        ]
-    );
-    assert_eq!(shown("a:b c:/d/", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("a:b c:/d/e", Dialect::Elastic),
-        [
-            "lucene_unescaped_slash Warning 0:6-0:9 `/d/` is read as a regular expression because `/` is unescaped, so the value splits into separate clauses; escape the slashes (`\\/`) or quote the value"
-        ]
-    );
+    check_all(A_SLASH_GLUED_TO_A_TERM_STARTS_A_REGEXP);
 }
+
+const A_WILDCARD_IN_A_FIELD_NAME_IS_AN_ERROR_WITH_ITS_ESCAPE_AS_THE_FIX: &[Case] = &[
+    (
+        "book.*:x",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:0-0:6 Lucene rejects `*` or `?` in a field name; escape it (`book.\\*:`) => book.\\*",
+        ],
+    ),
+    (
+        "bo?k:x",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:0-0:4 Lucene rejects `*` or `?` in a field name; escape it (`book.\\*:`) => bo\\?k",
+        ],
+    ),
+    (
+        "a*b?:x",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:0-0:4 Lucene rejects `*` or `?` in a field name; escape it (`book.\\*:`) => a\\*b\\?",
+        ],
+    ),
+    ("book.\\*:x", Dialect::Elastic, &[]),
+    ("ab:cd*", Dialect::Elastic, &[]),
+    ("*:x", Dialect::Elastic, &[]),
+];
+
 #[test]
 fn a_wildcard_in_a_field_name_is_an_error_with_its_escape_as_the_fix() {
-    assert_eq!(
-        shown("book.*:x", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:0-0:6 Lucene rejects `*` or `?` in a field name; escape it (`book.\\*:`) => book.\\*"
-        ]
-    );
-    assert_eq!(
-        shown("bo?k:x", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:0-0:4 Lucene rejects `*` or `?` in a field name; escape it (`book.\\*:`) => bo\\?k"
-        ]
-    );
-    assert_eq!(
-        shown("a*b?:x", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:0-0:4 Lucene rejects `*` or `?` in a field name; escape it (`book.\\*:`) => a\\*b\\?"
-        ]
-    );
-    assert_eq!(shown("book.\\*:x", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("ab:cd*", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("*:x", Dialect::Elastic), Vec::<String>::new());
+    check_all(A_WILDCARD_IN_A_FIELD_NAME_IS_AN_ERROR_WITH_ITS_ESCAPE_AS_THE_FIX);
 }
+
+const A_ONE_SIDED_RANGE_WITH_A_SPACE_IS_SEARCHED_AS_TEXT: &[Case] = &[
+    ("size:>10", Dialect::Elastic, &[]),
+    ("size:>10", Dialect::Graylog, &[]),
+    (
+        "size:> 10",
+        Dialect::Elastic,
+        &[
+            "lucene_bare_term Hint 0:7-0:9 `10` has no field, so Elasticsearch searches it in every field; to search `size` for both, write `size:(> 10)`",
+            "lucene_range_operator Warning 0:5-0:9 `size:>` needs its value without a space (`size:>10`); as written, Elasticsearch searches `size` for the text `>` and the next word in every field => >10",
+        ],
+    ),
+    (
+        "size:> 10",
+        Dialect::Graylog,
+        &[
+            "lucene_bare_term Hint 0:7-0:9 `10` has no field, so Graylog searches it in every field; to search `size` for both, write `size:(> 10)`",
+            "lucene_range_operator Warning 0:5-0:9 `size:>` needs its value without a space (`size:>10`); as written, Elasticsearch searches `size` for the text `>` and the next word in every field => >10",
+        ],
+    ),
+    (
+        "size:>= 10 x",
+        Dialect::Elastic,
+        &[
+            "lucene_bare_term Hint 0:8-0:10 `10` has no field, so Elasticsearch searches it in every field; to search `size` for both, write `size:(>= 10)`",
+            "lucene_range_operator Warning 0:5-0:10 `size:>=` needs its value without a space (`size:>=10`); as written, Elasticsearch searches `size` for the text `>=` and the next word in every field => >=10",
+        ],
+    ),
+    (
+        "size:>= 10 x",
+        Dialect::Graylog,
+        &[
+            "lucene_bare_term Hint 0:8-0:10 `10` has no field, so Graylog searches it in every field; to search `size` for both, write `size:(>= 10)`",
+            "lucene_range_operator Warning 0:5-0:10 `size:>=` needs its value without a space (`size:>=10`); as written, Elasticsearch searches `size` for the text `>=` and the next word in every field => >=10",
+        ],
+    ),
+    (
+        "a:<  10",
+        Dialect::Elastic,
+        &[
+            "lucene_bare_term Hint 0:5-0:7 `10` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(< 10)`",
+            "lucene_range_operator Warning 0:2-0:3 `a:<` needs its value without a space (`a:<10`); as written, Elasticsearch searches `a` for the text `<`",
+        ],
+    ),
+    (
+        "a:<  10",
+        Dialect::Graylog,
+        &[
+            "lucene_bare_term Hint 0:5-0:7 `10` has no field, so Graylog searches it in every field; to search `a` for both, write `a:(< 10)`",
+            "lucene_range_operator Warning 0:2-0:3 `a:<` needs its value without a space (`a:<10`); as written, Elasticsearch searches `a` for the text `<`",
+        ],
+    ),
+    (
+        "a:< 10",
+        Dialect::Elastic,
+        &[
+            "lucene_bare_term Hint 0:4-0:6 `10` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(< 10)`",
+            "lucene_range_operator Warning 0:2-0:6 `a:<` needs its value without a space (`a:<10`); as written, Elasticsearch searches `a` for the text `<` and the next word in every field => <10",
+        ],
+    ),
+    (
+        "a:< 10",
+        Dialect::Graylog,
+        &[
+            "lucene_bare_term Hint 0:4-0:6 `10` has no field, so Graylog searches it in every field; to search `a` for both, write `a:(< 10)`",
+            "lucene_range_operator Warning 0:2-0:6 `a:<` needs its value without a space (`a:<10`); as written, Elasticsearch searches `a` for the text `<` and the next word in every field => <10",
+        ],
+    ),
+    (
+        "a:<=\n10",
+        Dialect::Elastic,
+        &[
+            "lucene_bare_term Hint 1:0-1:2 `10` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(<= 10)`",
+            "lucene_range_operator Warning 0:2-0:4 `a:<=` needs its value without a space (`a:<=10`); as written, Elasticsearch searches `a` for the text `<=`",
+        ],
+    ),
+    (
+        "a:<=\n10",
+        Dialect::Graylog,
+        &[
+            "lucene_bare_term Hint 1:0-1:2 `10` has no field, so Graylog searches it in every field; to search `a` for both, write `a:(<= 10)`",
+            "lucene_range_operator Warning 0:2-0:4 `a:<=` needs its value without a space (`a:<=10`); as written, Elasticsearch searches `a` for the text `<=`",
+        ],
+    ),
+    (
+        "a:> (b)",
+        Dialect::Elastic,
+        &[
+            "lucene_range_operator Warning 0:2-0:3 `a:>` needs its value without a space (`a:>10`); as written, Elasticsearch searches `a` for the text `>`",
+        ],
+    ),
+    (
+        "a:> (b)",
+        Dialect::Graylog,
+        &[
+            "lucene_range_operator Warning 0:2-0:3 `a:>` needs its value without a space (`a:>10`); as written, Elasticsearch searches `a` for the text `>`",
+        ],
+    ),
+    (
+        "a:> b:c",
+        Dialect::Elastic,
+        &[
+            "lucene_range_operator Warning 0:2-0:3 `a:>` needs its value without a space (`a:>10`); as written, Elasticsearch searches `a` for the text `>`",
+        ],
+    ),
+    (
+        "a:> b:c",
+        Dialect::Graylog,
+        &[
+            "lucene_range_operator Warning 0:2-0:3 `a:>` needs its value without a space (`a:>10`); as written, Elasticsearch searches `a` for the text `>`",
+        ],
+    ),
+    ("a:b", Dialect::Elastic, &[]),
+    ("a:b", Dialect::Graylog, &[]),
+    ("a:\"x\"", Dialect::Elastic, &[]),
+    ("a:\"x\"", Dialect::Graylog, &[]),
+    (
+        "a:>",
+        Dialect::Elastic,
+        &[
+            "lucene_range_operator Warning 0:2-0:3 `a:>` needs its value without a space (`a:>10`); as written, Elasticsearch searches `a` for the text `>`",
+        ],
+    ),
+    (
+        "a:>",
+        Dialect::Graylog,
+        &[
+            "lucene_range_operator Warning 0:2-0:3 `a:>` needs its value without a space (`a:>10`); as written, Elasticsearch searches `a` for the text `>`",
+        ],
+    ),
+    (
+        "zz a:>= 10 AND b:1",
+        Dialect::Elastic,
+        &[
+            "lucene_bare_term Hint 0:8-0:10 `10` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(>= 10)`",
+            "lucene_range_operator Warning 0:5-0:10 `a:>=` needs its value without a space (`a:>=10`); as written, Elasticsearch searches `a` for the text `>=` and the next word in every field => >=10",
+        ],
+    ),
+    (
+        "zz a:>= 10 AND b:1",
+        Dialect::Graylog,
+        &[
+            "lucene_bare_term Hint 0:8-0:10 `10` has no field, so Graylog searches it in every field; to search `a` for both, write `a:(>= 10)`",
+            "lucene_range_operator Warning 0:5-0:10 `a:>=` needs its value without a space (`a:>=10`); as written, Elasticsearch searches `a` for the text `>=` and the next word in every field => >=10",
+        ],
+    ),
+    (
+        "a:>10",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_elasticsearch_only Warning 0:2-0:5 `a:>10` is Elasticsearch's one-sided range; Carbon Black searches `>10` as text. Use `[a TO *]`",
+        ],
+    ),
+    ("a:>", Dialect::CarbonBlack, &[]),
+    (
+        "a:<=5",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_elasticsearch_only Warning 0:2-0:5 `a:<=5` is Elasticsearch's one-sided range; Carbon Black searches `<=5` as text. Use `[a TO *]`",
+        ],
+    ),
+    ("a:5", Dialect::CarbonBlack, &[]),
+    ("a:x>y", Dialect::CarbonBlack, &[]),
+    (
+        "a:>= 10",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_bare_term Warning 0:5-0:7 `10` has no field, so Carbon Black searches its default fields and requires it; to search `a` for both, write `a:(>= 10)`",
+            "lucene_elasticsearch_only Warning 0:2-0:4 `a:>=` is Elasticsearch's one-sided range; Carbon Black searches `>=` as text. Use `[a TO *]`",
+        ],
+    ),
+    (
+        "a:<5 b",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_bare_term Warning 0:5-0:6 `b` has no field, so Carbon Black searches its default fields and requires it; to search `a` for both, write `a:(<5 b)`",
+            "lucene_elasticsearch_only Warning 0:2-0:4 `a:<5` is Elasticsearch's one-sided range; Carbon Black searches `<5` as text. Use `[a TO *]`",
+        ],
+    ),
+];
 
 #[test]
 fn a_one_sided_range_with_a_space_is_searched_as_text() {
-    assert_eq!(shown("size:>10", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("size:>10", Dialect::Graylog), Vec::<String>::new());
-    assert_eq!(
-        shown("size:> 10", Dialect::Elastic),
-        [
-            "lucene_bare_term Hint 0:7-0:9 `10` has no field, so Elasticsearch searches it in every field; to search `size` for both, write `size:(> 10)`",
-            "lucene_range_operator Warning 0:5-0:9 `size:>` needs its value without a space (`size:>10`); as written, Elasticsearch searches `size` for the text `>` and the next word in every field => >10"
-        ]
-    );
-    assert_eq!(
-        shown("size:> 10", Dialect::Graylog),
-        [
-            "lucene_bare_term Hint 0:7-0:9 `10` has no field, so Graylog searches it in every field; to search `size` for both, write `size:(> 10)`",
-            "lucene_range_operator Warning 0:5-0:9 `size:>` needs its value without a space (`size:>10`); as written, Elasticsearch searches `size` for the text `>` and the next word in every field => >10"
-        ]
-    );
-    assert_eq!(
-        shown("size:>= 10 x", Dialect::Elastic),
-        [
-            "lucene_bare_term Hint 0:8-0:10 `10` has no field, so Elasticsearch searches it in every field; to search `size` for both, write `size:(>= 10)`",
-            "lucene_range_operator Warning 0:5-0:10 `size:>=` needs its value without a space (`size:>=10`); as written, Elasticsearch searches `size` for the text `>=` and the next word in every field => >=10"
-        ]
-    );
-    assert_eq!(
-        shown("size:>= 10 x", Dialect::Graylog),
-        [
-            "lucene_bare_term Hint 0:8-0:10 `10` has no field, so Graylog searches it in every field; to search `size` for both, write `size:(>= 10)`",
-            "lucene_range_operator Warning 0:5-0:10 `size:>=` needs its value without a space (`size:>=10`); as written, Elasticsearch searches `size` for the text `>=` and the next word in every field => >=10"
-        ]
-    );
-    assert_eq!(
-        shown("a:<  10", Dialect::Elastic),
-        [
-            "lucene_bare_term Hint 0:5-0:7 `10` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(< 10)`",
-            "lucene_range_operator Warning 0:2-0:3 `a:<` needs its value without a space (`a:<10`); as written, Elasticsearch searches `a` for the text `<`"
-        ]
-    );
-    assert_eq!(
-        shown("a:<  10", Dialect::Graylog),
-        [
-            "lucene_bare_term Hint 0:5-0:7 `10` has no field, so Graylog searches it in every field; to search `a` for both, write `a:(< 10)`",
-            "lucene_range_operator Warning 0:2-0:3 `a:<` needs its value without a space (`a:<10`); as written, Elasticsearch searches `a` for the text `<`"
-        ]
-    );
-    assert_eq!(
-        shown("a:< 10", Dialect::Elastic),
-        [
-            "lucene_bare_term Hint 0:4-0:6 `10` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(< 10)`",
-            "lucene_range_operator Warning 0:2-0:6 `a:<` needs its value without a space (`a:<10`); as written, Elasticsearch searches `a` for the text `<` and the next word in every field => <10"
-        ]
-    );
-    assert_eq!(
-        shown("a:< 10", Dialect::Graylog),
-        [
-            "lucene_bare_term Hint 0:4-0:6 `10` has no field, so Graylog searches it in every field; to search `a` for both, write `a:(< 10)`",
-            "lucene_range_operator Warning 0:2-0:6 `a:<` needs its value without a space (`a:<10`); as written, Elasticsearch searches `a` for the text `<` and the next word in every field => <10"
-        ]
-    );
-    assert_eq!(
-        shown("a:<=\n10", Dialect::Elastic),
-        [
-            "lucene_bare_term Hint 1:0-1:2 `10` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(<= 10)`",
-            "lucene_range_operator Warning 0:2-0:4 `a:<=` needs its value without a space (`a:<=10`); as written, Elasticsearch searches `a` for the text `<=`"
-        ]
-    );
-    assert_eq!(
-        shown("a:<=\n10", Dialect::Graylog),
-        [
-            "lucene_bare_term Hint 1:0-1:2 `10` has no field, so Graylog searches it in every field; to search `a` for both, write `a:(<= 10)`",
-            "lucene_range_operator Warning 0:2-0:4 `a:<=` needs its value without a space (`a:<=10`); as written, Elasticsearch searches `a` for the text `<=`"
-        ]
-    );
-    assert_eq!(
-        shown("a:> (b)", Dialect::Elastic),
-        [
-            "lucene_range_operator Warning 0:2-0:3 `a:>` needs its value without a space (`a:>10`); as written, Elasticsearch searches `a` for the text `>`"
-        ]
-    );
-    assert_eq!(
-        shown("a:> (b)", Dialect::Graylog),
-        [
-            "lucene_range_operator Warning 0:2-0:3 `a:>` needs its value without a space (`a:>10`); as written, Elasticsearch searches `a` for the text `>`"
-        ]
-    );
-    assert_eq!(
-        shown("a:> b:c", Dialect::Elastic),
-        [
-            "lucene_range_operator Warning 0:2-0:3 `a:>` needs its value without a space (`a:>10`); as written, Elasticsearch searches `a` for the text `>`"
-        ]
-    );
-    assert_eq!(
-        shown("a:> b:c", Dialect::Graylog),
-        [
-            "lucene_range_operator Warning 0:2-0:3 `a:>` needs its value without a space (`a:>10`); as written, Elasticsearch searches `a` for the text `>`"
-        ]
-    );
-    assert_eq!(shown("a:b", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("a:b", Dialect::Graylog), Vec::<String>::new());
-    assert_eq!(shown("a:\"x\"", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("a:\"x\"", Dialect::Graylog), Vec::<String>::new());
-    assert_eq!(
-        shown("a:>", Dialect::Elastic),
-        [
-            "lucene_range_operator Warning 0:2-0:3 `a:>` needs its value without a space (`a:>10`); as written, Elasticsearch searches `a` for the text `>`"
-        ]
-    );
-    assert_eq!(
-        shown("a:>", Dialect::Graylog),
-        [
-            "lucene_range_operator Warning 0:2-0:3 `a:>` needs its value without a space (`a:>10`); as written, Elasticsearch searches `a` for the text `>`"
-        ]
-    );
-    assert_eq!(
-        shown("zz a:>= 10 AND b:1", Dialect::Elastic),
-        [
-            "lucene_bare_term Hint 0:8-0:10 `10` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(>= 10)`",
-            "lucene_range_operator Warning 0:5-0:10 `a:>=` needs its value without a space (`a:>=10`); as written, Elasticsearch searches `a` for the text `>=` and the next word in every field => >=10"
-        ]
-    );
-    assert_eq!(
-        shown("zz a:>= 10 AND b:1", Dialect::Graylog),
-        [
-            "lucene_bare_term Hint 0:8-0:10 `10` has no field, so Graylog searches it in every field; to search `a` for both, write `a:(>= 10)`",
-            "lucene_range_operator Warning 0:5-0:10 `a:>=` needs its value without a space (`a:>=10`); as written, Elasticsearch searches `a` for the text `>=` and the next word in every field => >=10"
-        ]
-    );
-    assert_eq!(
-        shown("a:>10", Dialect::CarbonBlack),
-        [
-            "lucene_elasticsearch_only Warning 0:2-0:5 `a:>10` is Elasticsearch's one-sided range; Carbon Black searches `>10` as text. Use `[a TO *]`"
-        ]
-    );
-    assert_eq!(shown("a:>", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(
-        shown("a:<=5", Dialect::CarbonBlack),
-        [
-            "lucene_elasticsearch_only Warning 0:2-0:5 `a:<=5` is Elasticsearch's one-sided range; Carbon Black searches `<=5` as text. Use `[a TO *]`"
-        ]
-    );
-    assert_eq!(shown("a:5", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(shown("a:x>y", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(
-        shown("a:>= 10", Dialect::CarbonBlack),
-        [
-            "lucene_bare_term Warning 0:5-0:7 `10` has no field, so Carbon Black searches its default fields and requires it; to search `a` for both, write `a:(>= 10)`",
-            "lucene_elasticsearch_only Warning 0:2-0:4 `a:>=` is Elasticsearch's one-sided range; Carbon Black searches `>=` as text. Use `[a TO *]`"
-        ]
-    );
-    assert_eq!(
-        shown("a:<5 b", Dialect::CarbonBlack),
-        [
-            "lucene_bare_term Warning 0:5-0:6 `b` has no field, so Carbon Black searches its default fields and requires it; to search `a` for both, write `a:(<5 b)`",
-            "lucene_elasticsearch_only Warning 0:2-0:4 `a:<5` is Elasticsearch's one-sided range; Carbon Black searches `<5` as text. Use `[a TO *]`"
-        ]
-    );
+    check_all(A_ONE_SIDED_RANGE_WITH_A_SPACE_IS_SEARCHED_AS_TEXT);
 }
+
+const CARBON_BLACK_READS_ELASTICSEARCH_FIELD_SYNTAX_LITERALLY: &[Case] = &[
+    (
+        "_exists_:x",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_elasticsearch_only Warning 0:0-0:8 `_exists_:field` is Elasticsearch syntax; Carbon Black searches a field named `_exists_`. Use `field:*`",
+        ],
+    ),
+    (
+        "a\\*b:x",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_elasticsearch_only Warning 0:0-0:4 `\\*` in a field name is an Elasticsearch field pattern; Carbon Black reads a literal field name",
+        ],
+    ),
+    (
+        "a\\?b:x",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_elasticsearch_only Warning 0:0-0:4 `\\*` in a field name is an Elasticsearch field pattern; Carbon Black reads a literal field name",
+        ],
+    ),
+    ("ab:x", Dialect::CarbonBlack, &[]),
+    ("_exists_x:y", Dialect::CarbonBlack, &[]),
+    (
+        "a*:x",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_parse_error Error 0:0-0:2 Lucene rejects `*` or `?` in a field name; escape it (`book.\\*:`) => a\\*",
+        ],
+    ),
+    ("_exists_:x", Dialect::Elastic, &[]),
+    ("_exists_:x", Dialect::Graylog, &[]),
+    ("a\\*b:x", Dialect::Elastic, &[]),
+    ("a\\*b:x", Dialect::Graylog, &[]),
+];
 
 #[test]
 fn carbon_black_reads_elasticsearch_field_syntax_literally() {
-    assert_eq!(
-        shown("_exists_:x", Dialect::CarbonBlack),
-        [
-            "lucene_elasticsearch_only Warning 0:0-0:8 `_exists_:field` is Elasticsearch syntax; Carbon Black searches a field named `_exists_`. Use `field:*`"
-        ]
-    );
-    assert_eq!(
-        shown("a\\*b:x", Dialect::CarbonBlack),
-        [
-            "lucene_elasticsearch_only Warning 0:0-0:4 `\\*` in a field name is an Elasticsearch field pattern; Carbon Black reads a literal field name"
-        ]
-    );
-    assert_eq!(
-        shown("a\\?b:x", Dialect::CarbonBlack),
-        [
-            "lucene_elasticsearch_only Warning 0:0-0:4 `\\*` in a field name is an Elasticsearch field pattern; Carbon Black reads a literal field name"
-        ]
-    );
-    assert_eq!(shown("ab:x", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(
-        shown("_exists_x:y", Dialect::CarbonBlack),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("a*:x", Dialect::CarbonBlack),
-        [
-            "lucene_parse_error Error 0:0-0:2 Lucene rejects `*` or `?` in a field name; escape it (`book.\\*:`) => a\\*"
-        ]
-    );
-    assert_eq!(shown("_exists_:x", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("_exists_:x", Dialect::Graylog), Vec::<String>::new());
-    assert_eq!(shown("a\\*b:x", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("a\\*b:x", Dialect::Graylog), Vec::<String>::new());
+    check_all(CARBON_BLACK_READS_ELASTICSEARCH_FIELD_SYNTAX_LITERALLY);
 }
+
+const ELASTICSEARCH_FUZZINESS_IS_ZERO_ONE_TWO_OR_AUTO: &[Case] = &[
+    ("ab~", Dialect::Elastic, &[]),
+    ("ab~0", Dialect::Elastic, &[]),
+    ("ab~1", Dialect::Elastic, &[]),
+    ("ab~2", Dialect::Elastic, &[]),
+    (
+        "ab~3",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:4 Elasticsearch allows an edit distance of 0, 1, or 2, and rejects `~3`; use `~2` or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~-1",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:5 Elasticsearch allows an edit distance of 0, 1, or 2, and rejects `~-1`; use `~2` or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~0.5",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:6 Elasticsearch rejects a fractional fuzziness (`~0.5`); use `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    ("ab~1.0", Dialect::Elastic, &[]),
+    ("ab~2.0", Dialect::Elastic, &[]),
+    (
+        "ab~1.5",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:6 Elasticsearch rejects a fractional fuzziness (`~1.5`); use `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    ("ab~AUTO", Dialect::Elastic, &[]),
+    ("ab~auto", Dialect::Elastic, &[]),
+    (
+        "ab~x",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:4 Elasticsearch rejects the fuzziness `x`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    ("ab~+1", Dialect::Elastic, &[]),
+    ("ab~1f", Dialect::Elastic, &[]),
+    ("ab~1D", Dialect::Elastic, &[]),
+    ("ab~1e0", Dialect::Elastic, &[]),
+    (
+        "ab~1e1",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:6 Elasticsearch allows an edit distance of 0, 1, or 2, and rejects `~1e1`; use `~2` or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~1E-1",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:7 Elasticsearch rejects a fractional fuzziness (`~1E-1`); use `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~.5",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:5 Elasticsearch rejects a fractional fuzziness (`~.5`); use `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~5.",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:5 Elasticsearch allows an edit distance of 0, 1, or 2, and rejects `~5.`; use `~2` or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~.",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:4 Elasticsearch rejects the fuzziness `.`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~1e",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:5 Elasticsearch rejects the fuzziness `1e`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~1e+",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:6 Elasticsearch rejects the fuzziness `1e+`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~e1",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:5 Elasticsearch rejects the fuzziness `e1`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~1.2.3",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:8 Elasticsearch rejects the fuzziness `1.2.3`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~NaN",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:6 Elasticsearch rejects the fuzziness `NaN`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    ("ab~0x1", Dialect::Elastic, &[]),
+    ("ab~-0x1", Dialect::Elastic, &[]),
+    (
+        "ab~-F",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:5 Elasticsearch rejects the fuzziness `-F`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~1ff",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:6 Elasticsearch rejects the fuzziness `1ff`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~1e1x",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:7 Elasticsearch rejects the fuzziness `1e1x`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    ("ab~00001", Dialect::Elastic, &[]),
+    ("ab~-0.5", Dialect::Elastic, &[]),
+    ("ab~1.000", Dialect::Elastic, &[]),
+    (
+        "ab~2.5e0",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:2-0:8 Elasticsearch rejects a fractional fuzziness (`~2.5e0`); use `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    ("\"a b\"~3", Dialect::Elastic, &[]),
+    (
+        "ab~2 cd~9",
+        Dialect::Elastic,
+        &[
+            "lucene_fuzzy Error 0:7-0:9 Elasticsearch allows an edit distance of 0, 1, or 2, and rejects `~9`; use `~2` or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~3",
+        Dialect::Graylog,
+        &[
+            "lucene_fuzzy Error 0:2-0:4 Elasticsearch allows an edit distance of 0, 1, or 2, and rejects `~3`; use `~2` or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~x",
+        Dialect::Graylog,
+        &[
+            "lucene_fuzzy Error 0:2-0:4 Elasticsearch rejects the fuzziness `x`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+    (
+        "ab~0.5",
+        Dialect::Graylog,
+        &[
+            "lucene_fuzzy Error 0:2-0:6 Elasticsearch rejects a fractional fuzziness (`~0.5`); use `~0`, `~1`, `~2`, or `~AUTO`",
+        ],
+    ),
+];
 
 #[test]
 fn elasticsearch_fuzziness_is_zero_one_two_or_auto() {
-    assert_eq!(shown("ab~", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("ab~0", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("ab~1", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("ab~2", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("ab~3", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:4 Elasticsearch allows an edit distance of 0, 1, or 2, and rejects `~3`; use `~2` or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~-1", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:5 Elasticsearch allows an edit distance of 0, 1, or 2, and rejects `~-1`; use `~2` or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~0.5", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:6 Elasticsearch rejects a fractional fuzziness (`~0.5`); use `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(shown("ab~1.0", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("ab~2.0", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("ab~1.5", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:6 Elasticsearch rejects a fractional fuzziness (`~1.5`); use `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(shown("ab~AUTO", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("ab~auto", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("ab~x", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:4 Elasticsearch rejects the fuzziness `x`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(shown("ab~+1", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("ab~1f", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("ab~1D", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("ab~1e0", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("ab~1e1", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:6 Elasticsearch allows an edit distance of 0, 1, or 2, and rejects `~1e1`; use `~2` or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~1E-1", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:7 Elasticsearch rejects a fractional fuzziness (`~1E-1`); use `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~.5", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:5 Elasticsearch rejects a fractional fuzziness (`~.5`); use `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~5.", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:5 Elasticsearch allows an edit distance of 0, 1, or 2, and rejects `~5.`; use `~2` or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~.", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:4 Elasticsearch rejects the fuzziness `.`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~1e", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:5 Elasticsearch rejects the fuzziness `1e`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~1e+", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:6 Elasticsearch rejects the fuzziness `1e+`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~e1", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:5 Elasticsearch rejects the fuzziness `e1`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~1.2.3", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:8 Elasticsearch rejects the fuzziness `1.2.3`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~NaN", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:6 Elasticsearch rejects the fuzziness `NaN`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(shown("ab~0x1", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("ab~-0x1", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("ab~-F", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:5 Elasticsearch rejects the fuzziness `-F`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~1ff", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:6 Elasticsearch rejects the fuzziness `1ff`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~1e1x", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:7 Elasticsearch rejects the fuzziness `1e1x`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(shown("ab~00001", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("ab~-0.5", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("ab~1.000", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("ab~2.5e0", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:2-0:8 Elasticsearch rejects a fractional fuzziness (`~2.5e0`); use `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(shown("\"a b\"~3", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("ab~2 cd~9", Dialect::Elastic),
-        [
-            "lucene_fuzzy Error 0:7-0:9 Elasticsearch allows an edit distance of 0, 1, or 2, and rejects `~9`; use `~2` or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~3", Dialect::Graylog),
-        [
-            "lucene_fuzzy Error 0:2-0:4 Elasticsearch allows an edit distance of 0, 1, or 2, and rejects `~3`; use `~2` or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~x", Dialect::Graylog),
-        [
-            "lucene_fuzzy Error 0:2-0:4 Elasticsearch rejects the fuzziness `x`; use `~`, `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~0.5", Dialect::Graylog),
-        [
-            "lucene_fuzzy Error 0:2-0:6 Elasticsearch rejects a fractional fuzziness (`~0.5`); use `~0`, `~1`, `~2`, or `~AUTO`"
-        ]
-    );
+    check_all(ELASTICSEARCH_FUZZINESS_IS_ZERO_ONE_TWO_OR_AUTO);
 }
+
+const CARBON_BLACK_FUZZINESS_IS_A_LUCENE_EDIT_DISTANCE: &[Case] = &[
+    ("ab~", Dialect::CarbonBlack, &[]),
+    ("ab~0", Dialect::CarbonBlack, &[]),
+    ("ab~1", Dialect::CarbonBlack, &[]),
+    ("ab~2", Dialect::CarbonBlack, &[]),
+    ("ab~2.0", Dialect::CarbonBlack, &[]),
+    (
+        "ab~3",
+        Dialect::CarbonBlack,
+        &["lucene_fuzzy Warning 0:2-0:4 Lucene allows at most 2 edits; `~3` is searched as `~2`"],
+    ),
+    (
+        "ab~2.5",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_fuzzy Warning 0:2-0:6 Lucene rejects a fractional edit distance; use `~1` or `~2`",
+        ],
+    ),
+    (
+        "ab~1.5",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_fuzzy Warning 0:2-0:6 Lucene rejects a fractional edit distance; use `~1` or `~2`",
+        ],
+    ),
+    ("ab~1.0", Dialect::CarbonBlack, &[]),
+    ("ab~0.5", Dialect::CarbonBlack, &[]),
+    ("ab~0.0", Dialect::CarbonBlack, &[]),
+    (
+        "ab~-1",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_fuzzy Warning 0:2-0:5 a fuzzy edit distance cannot be negative; Lucene rejects the query",
+        ],
+    ),
+    ("ab~-0", Dialect::CarbonBlack, &[]),
+    (
+        "ab~-0.5",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_fuzzy Warning 0:2-0:7 a fuzzy edit distance cannot be negative; Lucene rejects the query",
+        ],
+    ),
+    ("ab~x", Dialect::CarbonBlack, &[]),
+    (
+        "ab~100",
+        Dialect::CarbonBlack,
+        &["lucene_fuzzy Warning 0:2-0:6 Lucene allows at most 2 edits; `~100` is searched as `~2`"],
+    ),
+    ("\"a b\"~3", Dialect::CarbonBlack, &[]),
+];
 
 #[test]
 fn carbon_black_fuzziness_is_a_lucene_edit_distance() {
-    assert_eq!(shown("ab~", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(shown("ab~0", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(shown("ab~1", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(shown("ab~2", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(shown("ab~2.0", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(
-        shown("ab~3", Dialect::CarbonBlack),
-        ["lucene_fuzzy Warning 0:2-0:4 Lucene allows at most 2 edits; `~3` is searched as `~2`"]
-    );
-    assert_eq!(
-        shown("ab~2.5", Dialect::CarbonBlack),
-        [
-            "lucene_fuzzy Warning 0:2-0:6 Lucene rejects a fractional edit distance; use `~1` or `~2`"
-        ]
-    );
-    assert_eq!(
-        shown("ab~1.5", Dialect::CarbonBlack),
-        [
-            "lucene_fuzzy Warning 0:2-0:6 Lucene rejects a fractional edit distance; use `~1` or `~2`"
-        ]
-    );
-    assert_eq!(shown("ab~1.0", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(shown("ab~0.5", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(shown("ab~0.0", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(
-        shown("ab~-1", Dialect::CarbonBlack),
-        [
-            "lucene_fuzzy Warning 0:2-0:5 a fuzzy edit distance cannot be negative; Lucene rejects the query"
-        ]
-    );
-    assert_eq!(shown("ab~-0", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(
-        shown("ab~-0.5", Dialect::CarbonBlack),
-        [
-            "lucene_fuzzy Warning 0:2-0:7 a fuzzy edit distance cannot be negative; Lucene rejects the query"
-        ]
-    );
-    assert_eq!(shown("ab~x", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(
-        shown("ab~100", Dialect::CarbonBlack),
-        ["lucene_fuzzy Warning 0:2-0:6 Lucene allows at most 2 edits; `~100` is searched as `~2`"]
-    );
-    assert_eq!(
-        shown("\"a b\"~3", Dialect::CarbonBlack),
-        Vec::<String>::new()
-    );
+    check_all(CARBON_BLACK_FUZZINESS_IS_A_LUCENE_EDIT_DISTANCE);
 }
+
+const A_REGEXP_PROBLEM_IS_A_WARNING_WITHOUT_A_FIELD: &[Case] = &[
+    (
+        "a:/(ab/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Error 0:2-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed",
+        ],
+    ),
+    (
+        "a:/(ab/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Error 0:2-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed",
+        ],
+    ),
+    (
+        "a:/(ab/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:2-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed",
+        ],
+    ),
+    (
+        "/(ab/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Warning 0:0-0:5 invalid Lucene regular expression: the group opened at position 0 is never closed; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing",
+        ],
+    ),
+    (
+        "/(ab/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Error 0:0-0:5 invalid Lucene regular expression: the group opened at position 0 is never closed",
+        ],
+    ),
+    (
+        "/(ab/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:0-0:5 invalid Lucene regular expression: the group opened at position 0 is never closed; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing",
+        ],
+    ),
+    (
+        "a:/ab)/",
+        Dialect::Elastic,
+        &["lucene_regexp Error 0:5-0:6 invalid Lucene regular expression: unexpected `)`"],
+    ),
+    (
+        "a:/ab)/",
+        Dialect::Graylog,
+        &["lucene_regexp Error 0:5-0:6 invalid Lucene regular expression: unexpected `)`"],
+    ),
+    (
+        "a:/ab)/",
+        Dialect::CarbonBlack,
+        &["lucene_regexp Warning 0:5-0:6 invalid Lucene regular expression: unexpected `)`"],
+    ),
+    (
+        "/ab)/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Warning 0:3-0:4 invalid Lucene regular expression: unexpected `)`; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing",
+        ],
+    ),
+    (
+        "/ab)/",
+        Dialect::Graylog,
+        &["lucene_regexp Error 0:3-0:4 invalid Lucene regular expression: unexpected `)`"],
+    ),
+    (
+        "/ab)/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:3-0:4 invalid Lucene regular expression: unexpected `)`; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing",
+        ],
+    ),
+    (
+        "a:/é(/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Error 0:2-0:6 invalid Lucene regular expression: the expression ends too early",
+        ],
+    ),
+    (
+        "a:/é(/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Error 0:2-0:6 invalid Lucene regular expression: the expression ends too early",
+        ],
+    ),
+    (
+        "a:/é(/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:2-0:6 invalid Lucene regular expression: the expression ends too early",
+        ],
+    ),
+    (
+        "éé:/ab{/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Error 0:3-0:8 invalid Lucene regular expression: `{` must be followed by a number (`{n}`, `{n,}`, or `{n,m}`)",
+        ],
+    ),
+    (
+        "éé:/ab{/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Error 0:3-0:8 invalid Lucene regular expression: `{` must be followed by a number (`{n}`, `{n,}`, or `{n,m}`)",
+        ],
+    ),
+    (
+        "éé:/ab{/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:3-0:8 invalid Lucene regular expression: `{` must be followed by a number (`{n}`, `{n,}`, or `{n,m}`)",
+        ],
+    ),
+    (
+        "a:/[ab/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Error 0:2-0:7 invalid Lucene regular expression: expected `]` to close the character class",
+        ],
+    ),
+    (
+        "a:/[ab/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Error 0:2-0:7 invalid Lucene regular expression: expected `]` to close the character class",
+        ],
+    ),
+    (
+        "a:/[ab/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:2-0:7 invalid Lucene regular expression: expected `]` to close the character class",
+        ],
+    ),
+    (
+        "a:/a{2,1}/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Error 0:2-0:10 invalid Lucene regular expression: repetition `{2,1}` is out of order",
+        ],
+    ),
+    (
+        "a:/a{2,1}/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Error 0:2-0:10 invalid Lucene regular expression: repetition `{2,1}` is out of order",
+        ],
+    ),
+    (
+        "a:/a{2,1}/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:2-0:10 invalid Lucene regular expression: repetition `{2,1}` is out of order",
+        ],
+    ),
+    (
+        "a:/<1-/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Error 0:3-0:4 invalid Lucene regular expression: `<` starts a numeric interval `<n-m>` that is never closed; escape it as `\\<`",
+        ],
+    ),
+    (
+        "a:/<1-/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Error 0:3-0:4 invalid Lucene regular expression: `<` starts a numeric interval `<n-m>` that is never closed; escape it as `\\<`",
+        ],
+    ),
+    (
+        "a:/<1-/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:3-0:4 invalid Lucene regular expression: `<` starts a numeric interval `<n-m>` that is never closed; escape it as `\\<`",
+        ],
+    ),
+    (
+        "a:/ab~/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Error 0:2-0:7 invalid Lucene regular expression: the expression ends too early",
+        ],
+    ),
+    (
+        "a:/ab~/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Error 0:2-0:7 invalid Lucene regular expression: the expression ends too early",
+        ],
+    ),
+    (
+        "a:/ab~/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:2-0:7 invalid Lucene regular expression: the expression ends too early",
+        ],
+    ),
+    ("a:/a&b/", Dialect::Elastic, &[]),
+    (
+        "a:/a&b/",
+        Dialect::Graylog,
+        &[
+            "graylog_regex_operator Warning 0:4-0:5 `&` is intersection in a Lucene regular expression, not the character, and Graylog's validator does not say so; escape it as `\\&`",
+        ],
+    ),
+    ("a:/a&b/", Dialect::CarbonBlack, &[]),
+    ("a:/#/", Dialect::Elastic, &[]),
+    (
+        "a:/#/",
+        Dialect::Graylog,
+        &[
+            "graylog_regex_operator Warning 0:3-0:4 `#` is the empty language (it matches nothing) in a Lucene regular expression, not the character, and Graylog's validator does not say so; escape it as `\\#`",
+        ],
+    ),
+    ("a:/#/", Dialect::CarbonBlack, &[]),
+    ("a:/@/", Dialect::Elastic, &[]),
+    (
+        "a:/@/",
+        Dialect::Graylog,
+        &[
+            "graylog_regex_operator Warning 0:3-0:4 `@` is any string in a Lucene regular expression, not the character, and Graylog's validator does not say so; escape it as `\\@`",
+        ],
+    ),
+    ("a:/@/", Dialect::CarbonBlack, &[]),
+    (
+        "a:/a|/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Error 0:2-0:6 invalid Lucene regular expression: the expression ends too early",
+        ],
+    ),
+    (
+        "a:/a|/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Error 0:2-0:6 invalid Lucene regular expression: the expression ends too early",
+        ],
+    ),
+    (
+        "a:/a|/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:2-0:6 invalid Lucene regular expression: the expression ends too early",
+        ],
+    ),
+    ("a:/a**/", Dialect::Elastic, &[]),
+    ("a:/a**/", Dialect::Graylog, &[]),
+    ("a:/a**/", Dialect::CarbonBlack, &[]),
+    (
+        "a:/[z-a]/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Error 0:7-0:8 invalid Lucene regular expression: character range `z-a` is out of order",
+        ],
+    ),
+    (
+        "a:/[z-a]/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Error 0:7-0:8 invalid Lucene regular expression: character range `z-a` is out of order",
+        ],
+    ),
+    (
+        "a:/[z-a]/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:7-0:8 invalid Lucene regular expression: character range `z-a` is out of order",
+        ],
+    ),
+    ("a:/a(b)c/", Dialect::Elastic, &[]),
+    ("a:/a(b)c/", Dialect::Graylog, &[]),
+    ("a:/a(b)c/", Dialect::CarbonBlack, &[]),
+    (
+        "(a:/(b/ OR /(c/)",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Error 0:3-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed",
+            "lucene_regexp Warning 0:11-0:15 invalid Lucene regular expression: the group opened at position 0 is never closed; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing",
+        ],
+    ),
+    (
+        "(a:/(b/ OR /(c/)",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Error 0:3-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed",
+            "lucene_regexp Error 0:11-0:15 invalid Lucene regular expression: the group opened at position 0 is never closed",
+        ],
+    ),
+    (
+        "(a:/(b/ OR /(c/)",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:3-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed",
+            "lucene_regexp Warning 0:11-0:15 invalid Lucene regular expression: the group opened at position 0 is never closed; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing",
+        ],
+    ),
+    (
+        "a:(/(b/)",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Error 0:3-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed",
+        ],
+    ),
+    (
+        "a:(/(b/)",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Error 0:3-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed",
+        ],
+    ),
+    (
+        "a:(/(b/)",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:3-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed",
+        ],
+    ),
+    (
+        "a:b AND c:/(d/ x",
+        Dialect::Elastic,
+        &[
+            "lucene_bare_term Hint 0:15-0:16 `x` has no field, so Elasticsearch searches it in every field; to search `c` for both, write `c:(/(d/ x)`",
+            "lucene_regexp Error 0:10-0:14 invalid Lucene regular expression: the group opened at position 0 is never closed",
+        ],
+    ),
+    (
+        "a:b AND c:/(d/ x",
+        Dialect::Graylog,
+        &[
+            "lucene_bare_term Hint 0:15-0:16 `x` has no field, so Graylog searches it in every field; to search `c` for both, write `c:(/(d/ x)`",
+            "lucene_regexp Error 0:10-0:14 invalid Lucene regular expression: the group opened at position 0 is never closed",
+        ],
+    ),
+    (
+        "a:b AND c:/(d/ x",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_bare_term Warning 0:15-0:16 `x` has no field, so Carbon Black searches its default fields and requires it; to search `c` for both, write `c:(/(d/ x)`",
+            "lucene_regexp Warning 0:10-0:14 invalid Lucene regular expression: the group opened at position 0 is never closed",
+        ],
+    ),
+];
 
 #[test]
 fn a_regexp_problem_is_a_warning_without_a_field() {
-    assert_eq!(
-        shown("a:/(ab/", Dialect::Elastic),
-        [
-            "lucene_regexp Error 0:2-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("a:/(ab/", Dialect::Graylog),
-        [
-            "lucene_regexp Error 0:2-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("a:/(ab/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:2-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("/(ab/", Dialect::Elastic),
-        [
-            "lucene_regexp Warning 0:0-0:5 invalid Lucene regular expression: the group opened at position 0 is never closed; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing"
-        ]
-    );
-    assert_eq!(
-        shown("/(ab/", Dialect::Graylog),
-        [
-            "lucene_regexp Error 0:0-0:5 invalid Lucene regular expression: the group opened at position 0 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("/(ab/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:0-0:5 invalid Lucene regular expression: the group opened at position 0 is never closed; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing"
-        ]
-    );
-    assert_eq!(
-        shown("a:/ab)/", Dialect::Elastic),
-        ["lucene_regexp Error 0:5-0:6 invalid Lucene regular expression: unexpected `)`"]
-    );
-    assert_eq!(
-        shown("a:/ab)/", Dialect::Graylog),
-        ["lucene_regexp Error 0:5-0:6 invalid Lucene regular expression: unexpected `)`"]
-    );
-    assert_eq!(
-        shown("a:/ab)/", Dialect::CarbonBlack),
-        ["lucene_regexp Warning 0:5-0:6 invalid Lucene regular expression: unexpected `)`"]
-    );
-    assert_eq!(
-        shown("/ab)/", Dialect::Elastic),
-        [
-            "lucene_regexp Warning 0:3-0:4 invalid Lucene regular expression: unexpected `)`; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing"
-        ]
-    );
-    assert_eq!(
-        shown("/ab)/", Dialect::Graylog),
-        ["lucene_regexp Error 0:3-0:4 invalid Lucene regular expression: unexpected `)`"]
-    );
-    assert_eq!(
-        shown("/ab)/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:3-0:4 invalid Lucene regular expression: unexpected `)`; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing"
-        ]
-    );
-    assert_eq!(
-        shown("a:/é(/", Dialect::Elastic),
-        [
-            "lucene_regexp Error 0:2-0:6 invalid Lucene regular expression: the expression ends too early"
-        ]
-    );
-    assert_eq!(
-        shown("a:/é(/", Dialect::Graylog),
-        [
-            "lucene_regexp Error 0:2-0:6 invalid Lucene regular expression: the expression ends too early"
-        ]
-    );
-    assert_eq!(
-        shown("a:/é(/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:2-0:6 invalid Lucene regular expression: the expression ends too early"
-        ]
-    );
-    assert_eq!(
-        shown("éé:/ab{/", Dialect::Elastic),
-        [
-            "lucene_regexp Error 0:3-0:8 invalid Lucene regular expression: `{` must be followed by a number (`{n}`, `{n,}`, or `{n,m}`)"
-        ]
-    );
-    assert_eq!(
-        shown("éé:/ab{/", Dialect::Graylog),
-        [
-            "lucene_regexp Error 0:3-0:8 invalid Lucene regular expression: `{` must be followed by a number (`{n}`, `{n,}`, or `{n,m}`)"
-        ]
-    );
-    assert_eq!(
-        shown("éé:/ab{/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:3-0:8 invalid Lucene regular expression: `{` must be followed by a number (`{n}`, `{n,}`, or `{n,m}`)"
-        ]
-    );
-    assert_eq!(
-        shown("a:/[ab/", Dialect::Elastic),
-        [
-            "lucene_regexp Error 0:2-0:7 invalid Lucene regular expression: expected `]` to close the character class"
-        ]
-    );
-    assert_eq!(
-        shown("a:/[ab/", Dialect::Graylog),
-        [
-            "lucene_regexp Error 0:2-0:7 invalid Lucene regular expression: expected `]` to close the character class"
-        ]
-    );
-    assert_eq!(
-        shown("a:/[ab/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:2-0:7 invalid Lucene regular expression: expected `]` to close the character class"
-        ]
-    );
-    assert_eq!(
-        shown("a:/a{2,1}/", Dialect::Elastic),
-        [
-            "lucene_regexp Error 0:2-0:10 invalid Lucene regular expression: repetition `{2,1}` is out of order"
-        ]
-    );
-    assert_eq!(
-        shown("a:/a{2,1}/", Dialect::Graylog),
-        [
-            "lucene_regexp Error 0:2-0:10 invalid Lucene regular expression: repetition `{2,1}` is out of order"
-        ]
-    );
-    assert_eq!(
-        shown("a:/a{2,1}/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:2-0:10 invalid Lucene regular expression: repetition `{2,1}` is out of order"
-        ]
-    );
-    assert_eq!(
-        shown("a:/<1-/", Dialect::Elastic),
-        [
-            "lucene_regexp Error 0:3-0:4 invalid Lucene regular expression: `<` starts a numeric interval `<n-m>` that is never closed; escape it as `\\<`"
-        ]
-    );
-    assert_eq!(
-        shown("a:/<1-/", Dialect::Graylog),
-        [
-            "lucene_regexp Error 0:3-0:4 invalid Lucene regular expression: `<` starts a numeric interval `<n-m>` that is never closed; escape it as `\\<`"
-        ]
-    );
-    assert_eq!(
-        shown("a:/<1-/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:3-0:4 invalid Lucene regular expression: `<` starts a numeric interval `<n-m>` that is never closed; escape it as `\\<`"
-        ]
-    );
-    assert_eq!(
-        shown("a:/ab~/", Dialect::Elastic),
-        [
-            "lucene_regexp Error 0:2-0:7 invalid Lucene regular expression: the expression ends too early"
-        ]
-    );
-    assert_eq!(
-        shown("a:/ab~/", Dialect::Graylog),
-        [
-            "lucene_regexp Error 0:2-0:7 invalid Lucene regular expression: the expression ends too early"
-        ]
-    );
-    assert_eq!(
-        shown("a:/ab~/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:2-0:7 invalid Lucene regular expression: the expression ends too early"
-        ]
-    );
-    assert_eq!(shown("a:/a&b/", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("a:/a&b/", Dialect::Graylog),
-        [
-            "graylog_regex_operator Warning 0:4-0:5 `&` is intersection in a Lucene regular expression, not the character, and Graylog's validator does not say so; escape it as `\\&`"
-        ]
-    );
-    assert_eq!(shown("a:/a&b/", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(shown("a:/#/", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("a:/#/", Dialect::Graylog),
-        [
-            "graylog_regex_operator Warning 0:3-0:4 `#` is the empty language (it matches nothing) in a Lucene regular expression, not the character, and Graylog's validator does not say so; escape it as `\\#`"
-        ]
-    );
-    assert_eq!(shown("a:/#/", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(shown("a:/@/", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("a:/@/", Dialect::Graylog),
-        [
-            "graylog_regex_operator Warning 0:3-0:4 `@` is any string in a Lucene regular expression, not the character, and Graylog's validator does not say so; escape it as `\\@`"
-        ]
-    );
-    assert_eq!(shown("a:/@/", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(
-        shown("a:/a|/", Dialect::Elastic),
-        [
-            "lucene_regexp Error 0:2-0:6 invalid Lucene regular expression: the expression ends too early"
-        ]
-    );
-    assert_eq!(
-        shown("a:/a|/", Dialect::Graylog),
-        [
-            "lucene_regexp Error 0:2-0:6 invalid Lucene regular expression: the expression ends too early"
-        ]
-    );
-    assert_eq!(
-        shown("a:/a|/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:2-0:6 invalid Lucene regular expression: the expression ends too early"
-        ]
-    );
-    assert_eq!(shown("a:/a**/", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("a:/a**/", Dialect::Graylog), Vec::<String>::new());
-    assert_eq!(shown("a:/a**/", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(
-        shown("a:/[z-a]/", Dialect::Elastic),
-        [
-            "lucene_regexp Error 0:7-0:8 invalid Lucene regular expression: character range `z-a` is out of order"
-        ]
-    );
-    assert_eq!(
-        shown("a:/[z-a]/", Dialect::Graylog),
-        [
-            "lucene_regexp Error 0:7-0:8 invalid Lucene regular expression: character range `z-a` is out of order"
-        ]
-    );
-    assert_eq!(
-        shown("a:/[z-a]/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:7-0:8 invalid Lucene regular expression: character range `z-a` is out of order"
-        ]
-    );
-    assert_eq!(shown("a:/a(b)c/", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("a:/a(b)c/", Dialect::Graylog), Vec::<String>::new());
-    assert_eq!(
-        shown("a:/a(b)c/", Dialect::CarbonBlack),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("(a:/(b/ OR /(c/)", Dialect::Elastic),
-        [
-            "lucene_regexp Error 0:3-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed",
-            "lucene_regexp Warning 0:11-0:15 invalid Lucene regular expression: the group opened at position 0 is never closed; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing"
-        ]
-    );
-    assert_eq!(
-        shown("(a:/(b/ OR /(c/)", Dialect::Graylog),
-        [
-            "lucene_regexp Error 0:3-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed",
-            "lucene_regexp Error 0:11-0:15 invalid Lucene regular expression: the group opened at position 0 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("(a:/(b/ OR /(c/)", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:3-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed",
-            "lucene_regexp Warning 0:11-0:15 invalid Lucene regular expression: the group opened at position 0 is never closed; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing"
-        ]
-    );
-    assert_eq!(
-        shown("a:(/(b/)", Dialect::Elastic),
-        [
-            "lucene_regexp Error 0:3-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("a:(/(b/)", Dialect::Graylog),
-        [
-            "lucene_regexp Error 0:3-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("a:(/(b/)", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:3-0:7 invalid Lucene regular expression: the group opened at position 0 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("a:b AND c:/(d/ x", Dialect::Elastic),
-        [
-            "lucene_bare_term Hint 0:15-0:16 `x` has no field, so Elasticsearch searches it in every field; to search `c` for both, write `c:(/(d/ x)`",
-            "lucene_regexp Error 0:10-0:14 invalid Lucene regular expression: the group opened at position 0 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("a:b AND c:/(d/ x", Dialect::Graylog),
-        [
-            "lucene_bare_term Hint 0:15-0:16 `x` has no field, so Graylog searches it in every field; to search `c` for both, write `c:(/(d/ x)`",
-            "lucene_regexp Error 0:10-0:14 invalid Lucene regular expression: the group opened at position 0 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("a:b AND c:/(d/ x", Dialect::CarbonBlack),
-        [
-            "lucene_bare_term Warning 0:15-0:16 `x` has no field, so Carbon Black searches its default fields and requires it; to search `c` for both, write `c:(/(d/ x)`",
-            "lucene_regexp Warning 0:10-0:14 invalid Lucene regular expression: the group opened at position 0 is never closed"
-        ]
-    );
+    check_all(A_REGEXP_PROBLEM_IS_A_WARNING_WITHOUT_A_FIELD);
 }
+
+const REGEXP_HABITS_FROM_OTHER_ENGINES_ARE_LITERAL_TEXT_IN_LUCENE: &[Case] = &[
+    (
+        "a:/(?:ab)/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Warning 0:3-0:5 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part",
+        ],
+    ),
+    (
+        "a:/(?:ab)/",
+        Dialect::Graylog,
+        &[
+            "graylog_regex_unsupported Error 0:3-0:5 `(?:ab…` is a non-capturing group, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; a plain `(…)` group is the same",
+        ],
+    ),
+    (
+        "a:/(?:ab)/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:3-0:5 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part",
+        ],
+    ),
+    (
+        "a:/(?i)ab/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Warning 0:3-0:5 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part",
+        ],
+    ),
+    (
+        "a:/(?i)ab/",
+        Dialect::Graylog,
+        &[
+            "graylog_regex_unsupported Error 0:3-0:5 `(?i…` is an inline flag, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text",
+        ],
+    ),
+    (
+        "a:/(?i)ab/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:3-0:5 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part",
+        ],
+    ),
+    (
+        "/(?:ab)/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Warning 0:1-0:3 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part",
+        ],
+    ),
+    (
+        "/(?:ab)/",
+        Dialect::Graylog,
+        &[
+            "graylog_regex_unsupported Error 0:1-0:3 `(?:ab…` is a non-capturing group, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; a plain `(…)` group is the same",
+        ],
+    ),
+    (
+        "/(?:ab)/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:1-0:3 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part",
+        ],
+    ),
+    (
+        "a:/^ab/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Warning 0:3-0:4 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)",
+        ],
+    ),
+    (
+        "a:/^ab/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Warning 0:3-0:4 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)",
+        ],
+    ),
+    (
+        "a:/^ab/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:3-0:4 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)",
+        ],
+    ),
+    (
+        "a:/ab$/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Warning 0:5-0:6 Lucene regular expressions always match the whole term, so `$` is a literal character, not an anchor; drop it (or escape it as `\\$` to match the character)",
+        ],
+    ),
+    (
+        "a:/ab$/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Warning 0:5-0:6 Lucene regular expressions always match the whole term, so `$` is a literal character, not an anchor; drop it (or escape it as `\\$` to match the character)",
+        ],
+    ),
+    (
+        "a:/ab$/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:5-0:6 Lucene regular expressions always match the whole term, so `$` is a literal character, not an anchor; drop it (or escape it as `\\$` to match the character)",
+        ],
+    ),
+    (
+        "a:/^ab$/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Warning 0:3-0:4 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)",
+        ],
+    ),
+    (
+        "a:/^ab$/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Warning 0:3-0:4 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)",
+        ],
+    ),
+    (
+        "a:/^ab$/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:3-0:4 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)",
+        ],
+    ),
+    ("a:/a\\^b/", Dialect::Elastic, &[]),
+    ("a:/a\\^b/", Dialect::Graylog, &[]),
+    ("a:/a\\^b/", Dialect::CarbonBlack, &[]),
+    (
+        "a:/a(?:b)(?i)/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Warning 0:4-0:6 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part",
+        ],
+    ),
+    (
+        "a:/a(?:b)(?i)/",
+        Dialect::Graylog,
+        &[
+            "graylog_regex_unsupported Error 0:4-0:6 `(?:b…` is a non-capturing group, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; a plain `(…)` group is the same",
+            "graylog_regex_unsupported Error 0:9-0:11 `(?i…` is an inline flag, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text",
+        ],
+    ),
+    (
+        "a:/a(?:b)(?i)/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:4-0:6 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part",
+        ],
+    ),
+    (
+        "a:/ab(?:/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Error 0:2-0:9 invalid Lucene regular expression: the group opened at position 2 is never closed",
+        ],
+    ),
+    (
+        "a:/ab(?:/",
+        Dialect::Graylog,
+        &[
+            "graylog_regex_unsupported Error 0:5-0:7 `(?:…` is a non-capturing group, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; a plain `(…)` group is the same",
+            "lucene_regexp Error 0:2-0:9 invalid Lucene regular expression: the group opened at position 2 is never closed",
+        ],
+    ),
+    (
+        "a:/ab(?:/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:2-0:9 invalid Lucene regular expression: the group opened at position 2 is never closed",
+        ],
+    ),
+    (
+        "a:/é(?:b/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Error 0:2-0:9 invalid Lucene regular expression: the group opened at position 1 is never closed",
+        ],
+    ),
+    (
+        "a:/é(?:b/",
+        Dialect::Graylog,
+        &[
+            "graylog_regex_unsupported Error 0:4-0:6 `(?:b…` is a non-capturing group, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; a plain `(…)` group is the same",
+            "lucene_regexp Error 0:2-0:9 invalid Lucene regular expression: the group opened at position 1 is never closed",
+        ],
+    ),
+    (
+        "a:/é(?:b/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:2-0:9 invalid Lucene regular expression: the group opened at position 1 is never closed",
+        ],
+    ),
+    (
+        "a:/éé^/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Warning 0:5-0:6 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)",
+        ],
+    ),
+    (
+        "a:/éé^/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Warning 0:5-0:6 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)",
+        ],
+    ),
+    (
+        "a:/éé^/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:5-0:6 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)",
+        ],
+    ),
+    (
+        "a:/a\\$ $/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Warning 0:7-0:8 Lucene regular expressions always match the whole term, so `$` is a literal character, not an anchor; drop it (or escape it as `\\$` to match the character)",
+        ],
+    ),
+    (
+        "a:/a\\$ $/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Warning 0:7-0:8 Lucene regular expressions always match the whole term, so `$` is a literal character, not an anchor; drop it (or escape it as `\\$` to match the character)",
+        ],
+    ),
+    (
+        "a:/a\\$ $/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:7-0:8 Lucene regular expressions always match the whole term, so `$` is a literal character, not an anchor; drop it (or escape it as `\\$` to match the character)",
+        ],
+    ),
+];
 
 #[test]
 fn regexp_habits_from_other_engines_are_literal_text_in_lucene() {
-    assert_eq!(
-        shown("a:/(?:ab)/", Dialect::Elastic),
-        [
-            "lucene_regexp Warning 0:3-0:5 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part"
-        ]
-    );
-    assert_eq!(
-        shown("a:/(?:ab)/", Dialect::Graylog),
-        [
-            "graylog_regex_unsupported Error 0:3-0:5 `(?:ab…` is a non-capturing group, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; a plain `(…)` group is the same"
-        ]
-    );
-    assert_eq!(
-        shown("a:/(?:ab)/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:3-0:5 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part"
-        ]
-    );
-    assert_eq!(
-        shown("a:/(?i)ab/", Dialect::Elastic),
-        [
-            "lucene_regexp Warning 0:3-0:5 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part"
-        ]
-    );
-    assert_eq!(
-        shown("a:/(?i)ab/", Dialect::Graylog),
-        [
-            "graylog_regex_unsupported Error 0:3-0:5 `(?i…` is an inline flag, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text"
-        ]
-    );
-    assert_eq!(
-        shown("a:/(?i)ab/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:3-0:5 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part"
-        ]
-    );
-    assert_eq!(
-        shown("/(?:ab)/", Dialect::Elastic),
-        [
-            "lucene_regexp Warning 0:1-0:3 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part"
-        ]
-    );
-    assert_eq!(
-        shown("/(?:ab)/", Dialect::Graylog),
-        [
-            "graylog_regex_unsupported Error 0:1-0:3 `(?:ab…` is a non-capturing group, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; a plain `(…)` group is the same"
-        ]
-    );
-    assert_eq!(
-        shown("/(?:ab)/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:1-0:3 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part"
-        ]
-    );
-    assert_eq!(
-        shown("a:/^ab/", Dialect::Elastic),
-        [
-            "lucene_regexp Warning 0:3-0:4 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)"
-        ]
-    );
-    assert_eq!(
-        shown("a:/^ab/", Dialect::Graylog),
-        [
-            "lucene_regexp Warning 0:3-0:4 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)"
-        ]
-    );
-    assert_eq!(
-        shown("a:/^ab/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:3-0:4 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)"
-        ]
-    );
-    assert_eq!(
-        shown("a:/ab$/", Dialect::Elastic),
-        [
-            "lucene_regexp Warning 0:5-0:6 Lucene regular expressions always match the whole term, so `$` is a literal character, not an anchor; drop it (or escape it as `\\$` to match the character)"
-        ]
-    );
-    assert_eq!(
-        shown("a:/ab$/", Dialect::Graylog),
-        [
-            "lucene_regexp Warning 0:5-0:6 Lucene regular expressions always match the whole term, so `$` is a literal character, not an anchor; drop it (or escape it as `\\$` to match the character)"
-        ]
-    );
-    assert_eq!(
-        shown("a:/ab$/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:5-0:6 Lucene regular expressions always match the whole term, so `$` is a literal character, not an anchor; drop it (or escape it as `\\$` to match the character)"
-        ]
-    );
-    assert_eq!(
-        shown("a:/^ab$/", Dialect::Elastic),
-        [
-            "lucene_regexp Warning 0:3-0:4 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)"
-        ]
-    );
-    assert_eq!(
-        shown("a:/^ab$/", Dialect::Graylog),
-        [
-            "lucene_regexp Warning 0:3-0:4 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)"
-        ]
-    );
-    assert_eq!(
-        shown("a:/^ab$/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:3-0:4 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)"
-        ]
-    );
-    assert_eq!(shown("a:/a\\^b/", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("a:/a\\^b/", Dialect::Graylog), Vec::<String>::new());
-    assert_eq!(
-        shown("a:/a\\^b/", Dialect::CarbonBlack),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("a:/a(?:b)(?i)/", Dialect::Elastic),
-        [
-            "lucene_regexp Warning 0:4-0:6 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part"
-        ]
-    );
-    assert_eq!(
-        shown("a:/a(?:b)(?i)/", Dialect::Graylog),
-        [
-            "graylog_regex_unsupported Error 0:4-0:6 `(?:b…` is a non-capturing group, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; a plain `(…)` group is the same",
-            "graylog_regex_unsupported Error 0:9-0:11 `(?i…` is an inline flag, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text"
-        ]
-    );
-    assert_eq!(
-        shown("a:/a(?:b)(?i)/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:4-0:6 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part"
-        ]
-    );
-    assert_eq!(
-        shown("a:/ab(?:/", Dialect::Elastic),
-        [
-            "lucene_regexp Error 0:2-0:9 invalid Lucene regular expression: the group opened at position 2 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("a:/ab(?:/", Dialect::Graylog),
-        [
-            "graylog_regex_unsupported Error 0:5-0:7 `(?:…` is a non-capturing group, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; a plain `(…)` group is the same",
-            "lucene_regexp Error 0:2-0:9 invalid Lucene regular expression: the group opened at position 2 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("a:/ab(?:/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:2-0:9 invalid Lucene regular expression: the group opened at position 2 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("a:/é(?:b/", Dialect::Elastic),
-        [
-            "lucene_regexp Error 0:2-0:9 invalid Lucene regular expression: the group opened at position 1 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("a:/é(?:b/", Dialect::Graylog),
-        [
-            "graylog_regex_unsupported Error 0:4-0:6 `(?:b…` is a non-capturing group, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; a plain `(…)` group is the same",
-            "lucene_regexp Error 0:2-0:9 invalid Lucene regular expression: the group opened at position 1 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("a:/é(?:b/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:2-0:9 invalid Lucene regular expression: the group opened at position 1 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("a:/éé^/", Dialect::Elastic),
-        [
-            "lucene_regexp Warning 0:5-0:6 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)"
-        ]
-    );
-    assert_eq!(
-        shown("a:/éé^/", Dialect::Graylog),
-        [
-            "lucene_regexp Warning 0:5-0:6 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)"
-        ]
-    );
-    assert_eq!(
-        shown("a:/éé^/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:5-0:6 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)"
-        ]
-    );
-    assert_eq!(
-        shown("a:/a\\$ $/", Dialect::Elastic),
-        [
-            "lucene_regexp Warning 0:7-0:8 Lucene regular expressions always match the whole term, so `$` is a literal character, not an anchor; drop it (or escape it as `\\$` to match the character)"
-        ]
-    );
-    assert_eq!(
-        shown("a:/a\\$ $/", Dialect::Graylog),
-        [
-            "lucene_regexp Warning 0:7-0:8 Lucene regular expressions always match the whole term, so `$` is a literal character, not an anchor; drop it (or escape it as `\\$` to match the character)"
-        ]
-    );
-    assert_eq!(
-        shown("a:/a\\$ $/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:7-0:8 Lucene regular expressions always match the whole term, so `$` is a literal character, not an anchor; drop it (or escape it as `\\$` to match the character)"
-        ]
-    );
+    check_all(REGEXP_HABITS_FROM_OTHER_ENGINES_ARE_LITERAL_TEXT_IN_LUCENE);
 }
+
+const CARBON_BLACK_LOWERCASES_THE_TOKENS_OF_A_COMMAND_LINE_FIELD: &[Case] = &[
+    (
+        "process_cmdline:/Ab/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Hint 0:17-0:18 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there",
+        ],
+    ),
+    ("process_cmdline:/ab/", Dialect::CarbonBlack, &[]),
+    ("process_cmdline:/a\\Db/", Dialect::CarbonBlack, &[]),
+    ("process_cmdline:/a\\Sb/", Dialect::CarbonBlack, &[]),
+    ("process_cmdline:/\\Wb/", Dialect::CarbonBlack, &[]),
+    (
+        "process_cmdline:/a\"B\"c/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Hint 0:19-0:20 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there",
+        ],
+    ),
+    ("process_cmdline:/a\"b\"c/", Dialect::CarbonBlack, &[]),
+    ("process_cmdline:/[A]/", Dialect::CarbonBlack, &[]),
+    ("process_cmdline:/[^A]/", Dialect::CarbonBlack, &[]),
+    (
+        "process_cmdline:/[]A]/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Hint 0:19-0:20 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there",
+        ],
+    ),
+    (
+        "process_cmdline:/[a\\]A]/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Hint 0:21-0:22 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there",
+        ],
+    ),
+    ("process_cmdline:/[a-z]/", Dialect::CarbonBlack, &[]),
+    (
+        "process_cmdline:/[^]A]/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Hint 0:20-0:21 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there",
+        ],
+    ),
+    (
+        "process_cmdline:/aB(?:c/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:16-0:24 invalid Lucene regular expression: the group opened at position 2 is never closed",
+        ],
+    ),
+    (
+        "process_cmdline:/a\\.B/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Hint 0:20-0:21 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there",
+        ],
+    ),
+    ("process_name:/Ab/", Dialect::CarbonBlack, &[]),
+    ("/Ab/", Dialect::CarbonBlack, &[]),
+    (
+        "process_cmdline:(/Ab/)",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Hint 0:18-0:19 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there",
+        ],
+    ),
+    (
+        "process_name:(process_cmdline:/Ab/)",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Hint 0:31-0:32 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there",
+        ],
+    ),
+    (
+        "process_cmdline:(a OR process_name:/Ab/)",
+        Dialect::CarbonBlack,
+        &[],
+    ),
+    (
+        "process_cmdline:/é^Ab/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:18-0:19 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)",
+            "lucene_regexp Hint 0:19-0:20 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there",
+        ],
+    ),
+    (
+        "process_cmdline:/aÉ/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Hint 0:18-0:18 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there",
+        ],
+    ),
+    (
+        "process_cmdline:/\"a/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:17-0:18 invalid Lucene regular expression: `\"` starts a quoted literal that is never closed; escape it as `\\\"`",
+        ],
+    ),
+    (
+        "process_cmdline:/[a/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:16-0:20 invalid Lucene regular expression: expected `]` to close the character class",
+        ],
+    ),
+    ("process_cmdline:/Ab/", Dialect::Elastic, &[]),
+    ("process_cmdline:/Ab/", Dialect::Graylog, &[]),
+    (
+        "process_cmdline:/(?:Ab)/",
+        Dialect::Elastic,
+        &[
+            "lucene_regexp Warning 0:17-0:19 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part",
+        ],
+    ),
+    (
+        "process_cmdline:/(?:Ab)/",
+        Dialect::Graylog,
+        &[
+            "graylog_regex_unsupported Error 0:17-0:19 `(?:Ab…` is a non-capturing group, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; a plain `(…)` group is the same",
+        ],
+    ),
+];
 
 #[test]
 fn carbon_black_lowercases_the_tokens_of_a_command_line_field() {
-    assert_eq!(
-        shown("process_cmdline:/Ab/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Hint 0:17-0:18 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there"
-        ]
-    );
-    assert_eq!(
-        shown("process_cmdline:/ab/", Dialect::CarbonBlack),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("process_cmdline:/a\\Db/", Dialect::CarbonBlack),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("process_cmdline:/a\\Sb/", Dialect::CarbonBlack),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("process_cmdline:/\\Wb/", Dialect::CarbonBlack),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("process_cmdline:/a\"B\"c/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Hint 0:19-0:20 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there"
-        ]
-    );
-    assert_eq!(
-        shown("process_cmdline:/a\"b\"c/", Dialect::CarbonBlack),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("process_cmdline:/[A]/", Dialect::CarbonBlack),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("process_cmdline:/[^A]/", Dialect::CarbonBlack),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("process_cmdline:/[]A]/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Hint 0:19-0:20 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there"
-        ]
-    );
-    assert_eq!(
-        shown("process_cmdline:/[a\\]A]/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Hint 0:21-0:22 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there"
-        ]
-    );
-    assert_eq!(
-        shown("process_cmdline:/[a-z]/", Dialect::CarbonBlack),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("process_cmdline:/[^]A]/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Hint 0:20-0:21 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there"
-        ]
-    );
-    assert_eq!(
-        shown("process_cmdline:/aB(?:c/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:16-0:24 invalid Lucene regular expression: the group opened at position 2 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("process_cmdline:/a\\.B/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Hint 0:20-0:21 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there"
-        ]
-    );
-    assert_eq!(
-        shown("process_name:/Ab/", Dialect::CarbonBlack),
-        Vec::<String>::new()
-    );
-    assert_eq!(shown("/Ab/", Dialect::CarbonBlack), Vec::<String>::new());
-    assert_eq!(
-        shown("process_cmdline:(/Ab/)", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Hint 0:18-0:19 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there"
-        ]
-    );
-    assert_eq!(
-        shown("process_name:(process_cmdline:/Ab/)", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Hint 0:31-0:32 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there"
-        ]
-    );
-    assert_eq!(
-        shown(
-            "process_cmdline:(a OR process_name:/Ab/)",
-            Dialect::CarbonBlack
-        ),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("process_cmdline:/é^Ab/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:18-0:19 Lucene regular expressions always match the whole term, so `^` is a literal character, not an anchor; drop it (or escape it as `\\^` to match the character)",
-            "lucene_regexp Hint 0:19-0:20 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there"
-        ]
-    );
-    assert_eq!(
-        shown("process_cmdline:/aÉ/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Hint 0:18-0:18 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there"
-        ]
-    );
-    assert_eq!(
-        shown("process_cmdline:/\"a/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:17-0:18 invalid Lucene regular expression: `\"` starts a quoted literal that is never closed; escape it as `\\\"`"
-        ]
-    );
-    assert_eq!(
-        shown("process_cmdline:/[a/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:16-0:20 invalid Lucene regular expression: expected `]` to close the character class"
-        ]
-    );
-    assert_eq!(
-        shown("process_cmdline:/Ab/", Dialect::Elastic),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("process_cmdline:/Ab/", Dialect::Graylog),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("process_cmdline:/(?:Ab)/", Dialect::Elastic),
-        [
-            "lucene_regexp Warning 0:17-0:19 Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part"
-        ]
-    );
-    assert_eq!(
-        shown("process_cmdline:/(?:Ab)/", Dialect::Graylog),
-        [
-            "graylog_regex_unsupported Error 0:17-0:19 `(?:Ab…` is a non-capturing group, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; a plain `(…)` group is the same"
-        ]
-    );
+    check_all(CARBON_BLACK_LOWERCASES_THE_TOKENS_OF_A_COMMAND_LINE_FIELD);
 }
+
+const A_REGEXP_IN_GRAYLOG_IS_CHECKED_FOR_PCRE_ONLY_SYNTAX: &[Case] = &[
+    (
+        "a:/(?i)b/",
+        Dialect::Graylog,
+        &[
+            "graylog_regex_unsupported Error 0:3-0:5 `(?i…` is an inline flag, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text",
+        ],
+    ),
+    ("a:/\\d+/", Dialect::Graylog, &[]),
+    ("a:/b+?/", Dialect::Graylog, &[]),
+    (
+        "a:/b\"c/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Error 0:4-0:5 invalid Lucene regular expression: `\"` starts a quoted literal that is never closed; escape it as `\\\"`",
+        ],
+    ),
+    ("a:/b*+/", Dialect::Graylog, &[]),
+    (
+        "/(?i)b/",
+        Dialect::Graylog,
+        &[
+            "graylog_regex_unsupported Error 0:1-0:3 `(?i…` is an inline flag, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text",
+        ],
+    ),
+    (
+        "a:/é(?i)/",
+        Dialect::Graylog,
+        &[
+            "graylog_regex_unsupported Error 0:4-0:6 `(?i…` is an inline flag, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text",
+        ],
+    ),
+    (
+        "a:/(?:b/",
+        Dialect::Graylog,
+        &[
+            "graylog_regex_unsupported Error 0:3-0:5 `(?:b…` is a non-capturing group, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; a plain `(…)` group is the same",
+            "lucene_regexp Error 0:2-0:8 invalid Lucene regular expression: the group opened at position 0 is never closed",
+        ],
+    ),
+    (
+        "a:/b(/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Error 0:2-0:6 invalid Lucene regular expression: the expression ends too early",
+        ],
+    ),
+    (
+        "a:/b\\p{L}/",
+        Dialect::Graylog,
+        &[
+            "lucene_regexp Error 0:5-0:6 invalid Lucene regular expression: `\\p` is not a Lucene regexp escape; only `\\d \\D \\s \\S \\w \\W` and escaped punctuation are",
+        ],
+    ),
+    ("a:/[[:alpha:]]/", Dialect::Graylog, &[]),
+    (
+        "a:/a(?=b)/",
+        Dialect::Graylog,
+        &[
+            "graylog_regex_unsupported Error 0:4-0:6 `(?=b…` is a lookahead, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing",
+        ],
+    ),
+];
 
 #[test]
 fn a_regexp_in_graylog_is_checked_for_pcre_only_syntax() {
-    assert_eq!(
-        shown("a:/(?i)b/", Dialect::Graylog),
-        [
-            "graylog_regex_unsupported Error 0:3-0:5 `(?i…` is an inline flag, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text"
-        ]
-    );
-    assert_eq!(shown("a:/\\d+/", Dialect::Graylog), Vec::<String>::new());
-    assert_eq!(shown("a:/b+?/", Dialect::Graylog), Vec::<String>::new());
-    assert_eq!(
-        shown("a:/b\"c/", Dialect::Graylog),
-        [
-            "lucene_regexp Error 0:4-0:5 invalid Lucene regular expression: `\"` starts a quoted literal that is never closed; escape it as `\\\"`"
-        ]
-    );
-    assert_eq!(shown("a:/b*+/", Dialect::Graylog), Vec::<String>::new());
-    assert_eq!(
-        shown("/(?i)b/", Dialect::Graylog),
-        [
-            "graylog_regex_unsupported Error 0:1-0:3 `(?i…` is an inline flag, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text"
-        ]
-    );
-    assert_eq!(
-        shown("a:/é(?i)/", Dialect::Graylog),
-        [
-            "graylog_regex_unsupported Error 0:4-0:6 `(?i…` is an inline flag, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text"
-        ]
-    );
-    assert_eq!(
-        shown("a:/(?:b/", Dialect::Graylog),
-        [
-            "graylog_regex_unsupported Error 0:3-0:5 `(?:b…` is a non-capturing group, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; a plain `(…)` group is the same",
-            "lucene_regexp Error 0:2-0:8 invalid Lucene regular expression: the group opened at position 0 is never closed"
-        ]
-    );
-    assert_eq!(
-        shown("a:/b(/", Dialect::Graylog),
-        [
-            "lucene_regexp Error 0:2-0:6 invalid Lucene regular expression: the expression ends too early"
-        ]
-    );
-    assert_eq!(
-        shown("a:/b\\p{L}/", Dialect::Graylog),
-        [
-            "lucene_regexp Error 0:5-0:6 invalid Lucene regular expression: `\\p` is not a Lucene regexp escape; only `\\d \\D \\s \\S \\w \\W` and escaped punctuation are"
-        ]
-    );
-    assert_eq!(
-        shown("a:/[[:alpha:]]/", Dialect::Graylog),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("a:/a(?=b)/", Dialect::Graylog),
-        [
-            "graylog_regex_unsupported Error 0:4-0:6 `(?=b…` is a lookahead, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing"
-        ]
-    );
+    check_all(A_REGEXP_IN_GRAYLOG_IS_CHECKED_FOR_PCRE_ONLY_SYNTAX);
 }
 
-#[test]
-fn a_query_that_reads_like_kql_is_flagged_on_two_signs() {
-    assert_eq!(
-        shown("a and b", Dialect::Elastic),
-        [
-            "lucene_lowercase_operator Warning 0:2-0:5 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND"
-        ]
-    );
-    assert_eq!(
-        shown("a and b AND c >= 1", Dialect::Elastic),
-        [
+const A_QUERY_THAT_READS_LIKE_KQL_IS_FLAGGED_ON_TWO_SIGNS: &[Case] = &[
+    (
+        "a and b",
+        Dialect::Elastic,
+        &[
+            "lucene_lowercase_operator Warning 0:2-0:5 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
+        ],
+    ),
+    (
+        "a and b AND c >= 1",
+        Dialect::Elastic,
+        &[
             "lucene_lowercase_operator Warning 0:2-0:5 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
             "lucene_kuery_syntax Warning 0:14-0:16 `c >=` is KQL; Lucene searches `>=` as a term. Write `c:>=value`",
-            "lucene_looks_like_kuery Warning 0:0-0:18 this query reads like Kibana KQL (lower-case `and`/`or`/`not` operators, `field >= value` ranges); if it is an Elastic rule, set `language: kuery`"
-        ]
-    );
-    assert_eq!(
-        shown("size >= 1", Dialect::Elastic),
-        [
-            "lucene_kuery_syntax Warning 0:5-0:7 `size >=` is KQL; Lucene searches `>=` as a term. Write `size:>=value`"
-        ]
-    );
-    assert_eq!(shown("not a b", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("not a", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("NOT a b", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("not a and b", Dialect::Elastic),
-        [
+            "lucene_looks_like_kuery Warning 0:0-0:18 this query reads like Kibana KQL (lower-case `and`/`or`/`not` operators, `field >= value` ranges); if it is an Elastic rule, set `language: kuery`",
+        ],
+    ),
+    (
+        "size >= 1",
+        Dialect::Elastic,
+        &[
+            "lucene_kuery_syntax Warning 0:5-0:7 `size >=` is KQL; Lucene searches `>=` as a term. Write `size:>=value`",
+        ],
+    ),
+    ("not a b", Dialect::Elastic, &[]),
+    ("not a", Dialect::Elastic, &[]),
+    ("NOT a b", Dialect::Elastic, &[]),
+    (
+        "not a and b",
+        Dialect::Elastic,
+        &[
             "lucene_lowercase_operator Warning 0:6-0:9 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
-            "lucene_looks_like_kuery Warning 0:0-0:11 this query reads like Kibana KQL (lower-case `and`/`or`/`not` operators, a leading `not`); if it is an Elastic rule, set `language: kuery`"
-        ]
-    );
-    assert_eq!(
-        shown("a and b >= 1 x", Dialect::Elastic),
-        [
+            "lucene_looks_like_kuery Warning 0:0-0:11 this query reads like Kibana KQL (lower-case `and`/`or`/`not` operators, a leading `not`); if it is an Elastic rule, set `language: kuery`",
+        ],
+    ),
+    (
+        "a and b >= 1 x",
+        Dialect::Elastic,
+        &[
             "lucene_lowercase_operator Warning 0:2-0:5 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
             "lucene_kuery_syntax Warning 0:8-0:10 `b >=` is KQL; Lucene searches `>=` as a term. Write `b:>=value`",
-            "lucene_looks_like_kuery Warning 0:0-0:14 this query reads like Kibana KQL (lower-case `and`/`or`/`not` operators, `field >= value` ranges); if it is an Elastic rule, set `language: kuery`"
-        ]
-    );
-    assert_eq!(
-        shown("(not a) and b", Dialect::Elastic),
-        [
-            "lucene_lowercase_operator Warning 0:8-0:11 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND"
-        ]
-    );
-    assert_eq!(
-        shown("a:(b", Dialect::Elastic),
-        ["lucene_parse_error Error 0:4-0:4 Lucene syntax error: missing `)`"]
-    );
-    assert_eq!(
-        shown("a:b and (c", Dialect::Elastic),
-        [
+            "lucene_looks_like_kuery Warning 0:0-0:14 this query reads like Kibana KQL (lower-case `and`/`or`/`not` operators, `field >= value` ranges); if it is an Elastic rule, set `language: kuery`",
+        ],
+    ),
+    (
+        "(not a) and b",
+        Dialect::Elastic,
+        &[
+            "lucene_lowercase_operator Warning 0:8-0:11 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
+        ],
+    ),
+    (
+        "a:(b",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:4-0:4 Lucene syntax error: missing `)`"],
+    ),
+    (
+        "a:b and (c",
+        Dialect::Elastic,
+        &[
             "lucene_parse_error Error 0:10-0:10 Lucene syntax error: missing `)`",
-            "lucene_lowercase_operator Warning 0:4-0:7 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND"
-        ]
-    );
-    assert_eq!(
-        shown("a and (b", Dialect::Elastic),
-        [
+            "lucene_lowercase_operator Warning 0:4-0:7 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
+        ],
+    ),
+    (
+        "a and (b",
+        Dialect::Elastic,
+        &[
             "lucene_parse_error Error 0:8-0:8 Lucene syntax error: missing `)`",
-            "lucene_lowercase_operator Warning 0:2-0:5 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND"
-        ]
-    );
-    assert_eq!(
-        shown("x >= 1 and (c", Dialect::Elastic),
-        [
+            "lucene_lowercase_operator Warning 0:2-0:5 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
+        ],
+    ),
+    (
+        "x >= 1 and (c",
+        Dialect::Elastic,
+        &[
             "lucene_parse_error Error 0:13-0:13 Lucene syntax error: missing `)`",
             "lucene_lowercase_operator Warning 0:7-0:10 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
             "lucene_kuery_syntax Warning 0:2-0:4 `x >=` is KQL; Lucene searches `>=` as a term. Write `x:>=value`",
-            "lucene_looks_like_kuery Warning 0:0-0:13 this query reads like Kibana KQL (lower-case `and`/`or`/`not` operators, `field >= value` ranges); if it is an Elastic rule, set `language: kuery`"
-        ]
-    );
-    assert_eq!(
-        shown("not a and b >= 1", Dialect::Elastic),
-        [
+            "lucene_looks_like_kuery Warning 0:0-0:13 this query reads like Kibana KQL (lower-case `and`/`or`/`not` operators, `field >= value` ranges); if it is an Elastic rule, set `language: kuery`",
+        ],
+    ),
+    (
+        "not a and b >= 1",
+        Dialect::Elastic,
+        &[
             "lucene_lowercase_operator Warning 0:6-0:9 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
             "lucene_kuery_syntax Warning 0:12-0:14 `b >=` is KQL; Lucene searches `>=` as a term. Write `b:>=value`",
-            "lucene_looks_like_kuery Warning 0:0-0:16 this query reads like Kibana KQL (lower-case `and`/`or`/`not` operators, `field >= value` ranges, a leading `not`); if it is an Elastic rule, set `language: kuery`"
-        ]
-    );
-    assert_eq!(
-        shown("not a and b >= 1 AND (c", Dialect::Elastic),
-        [
+            "lucene_looks_like_kuery Warning 0:0-0:16 this query reads like Kibana KQL (lower-case `and`/`or`/`not` operators, `field >= value` ranges, a leading `not`); if it is an Elastic rule, set `language: kuery`",
+        ],
+    ),
+    (
+        "not a and b >= 1 AND (c",
+        Dialect::Elastic,
+        &[
             "lucene_parse_error Error 0:23-0:23 Lucene syntax error: missing `)`",
             "lucene_lowercase_operator Warning 0:6-0:9 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
             "lucene_kuery_syntax Warning 0:12-0:14 `b >=` is KQL; Lucene searches `>=` as a term. Write `b:>=value`",
-            "lucene_looks_like_kuery Warning 0:0-0:23 this query reads like Kibana KQL (lower-case `and`/`or`/`not` operators, `field >= value` ranges, a leading `not`); if it is an Elastic rule, set `language: kuery`"
-        ]
-    );
-    assert_eq!(shown("f:a or", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("a or (b", Dialect::Elastic),
-        [
+            "lucene_looks_like_kuery Warning 0:0-0:23 this query reads like Kibana KQL (lower-case `and`/`or`/`not` operators, `field >= value` ranges, a leading `not`); if it is an Elastic rule, set `language: kuery`",
+        ],
+    ),
+    ("f:a or", Dialect::Elastic, &[]),
+    (
+        "a or (b",
+        Dialect::Elastic,
+        &[
             "lucene_parse_error Error 0:7-0:7 Lucene syntax error: missing `)`",
-            "lucene_lowercase_operator Warning 0:2-0:4 `or` is a search term in Lucene, not an operator; operators are upper case (`OR`) => OR"
-        ]
-    );
-    assert_eq!(
-        shown("not (a", Dialect::Elastic),
-        ["lucene_parse_error Error 0:6-0:6 Lucene syntax error: missing `)`"]
-    );
-    assert_eq!(
-        shown("a and b >= 1", Dialect::CarbonBlack),
-        [
+            "lucene_lowercase_operator Warning 0:2-0:4 `or` is a search term in Lucene, not an operator; operators are upper case (`OR`) => OR",
+        ],
+    ),
+    (
+        "not (a",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:6-0:6 Lucene syntax error: missing `)`"],
+    ),
+    (
+        "a and b >= 1",
+        Dialect::CarbonBlack,
+        &[
             "lucene_lowercase_operator Warning 0:2-0:5 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
-            "lucene_kuery_syntax Warning 0:8-0:10 `b >=` is KQL; Lucene searches `>=` as a term. Write `b:>=value`"
-        ]
-    );
-    assert_eq!(
-        shown("a and b >= 1", Dialect::Graylog),
-        [
+            "lucene_kuery_syntax Warning 0:8-0:10 `b >=` is KQL; Lucene searches `>=` as a term. Write `b:>=value`",
+        ],
+    ),
+    (
+        "a and b >= 1",
+        Dialect::Graylog,
+        &[
             "lucene_lowercase_operator Warning 0:2-0:5 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
-            "lucene_kuery_syntax Warning 0:8-0:10 `b >=` is KQL; Lucene searches `>=` as a term. Write `b:>=value`"
-        ]
-    );
-    assert_eq!(
-        shown("not a and b", Dialect::CarbonBlack),
-        [
-            "lucene_lowercase_operator Warning 0:6-0:9 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND"
-        ]
-    );
-    assert_eq!(
-        shown("not a and b", Dialect::Graylog),
-        [
-            "lucene_lowercase_operator Warning 0:6-0:9 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND"
-        ]
-    );
+            "lucene_kuery_syntax Warning 0:8-0:10 `b >=` is KQL; Lucene searches `>=` as a term. Write `b:>=value`",
+        ],
+    ),
+    (
+        "not a and b",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_lowercase_operator Warning 0:6-0:9 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
+        ],
+    ),
+    (
+        "not a and b",
+        Dialect::Graylog,
+        &[
+            "lucene_lowercase_operator Warning 0:6-0:9 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
+        ],
+    ),
+];
+
+#[test]
+fn a_query_that_reads_like_kql_is_flagged_on_two_signs() {
+    check_all(A_QUERY_THAT_READS_LIKE_KQL_IS_FLAGGED_ON_TWO_SIGNS);
 }
+
+const A_GRAYLOG_QUERY_IS_CHECKED_FOR_ANALYZED_FIELDS_AND_LEADING_WILDCARDS: &[Case] = &[
+    (
+        "message:/a/",
+        Dialect::Graylog,
+        &[
+            "graylog_analyzed_field Warning 0:8-0:11 `message` is analysed (tokenised and lower-cased), so a regex on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes",
+        ],
+    ),
+    ("message:/a/", Dialect::Elastic, &[]),
+    (
+        "full_message:/a/",
+        Dialect::Graylog,
+        &[
+            "graylog_analyzed_field Warning 0:13-0:16 `full_message` is analysed (tokenised and lower-cased), so a regex on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes",
+        ],
+    ),
+    ("full_message:/a/", Dialect::Elastic, &[]),
+    ("other:/a/", Dialect::Graylog, &[]),
+    ("other:/a/", Dialect::Elastic, &[]),
+    (
+        "message:/a/ AND x:1",
+        Dialect::Graylog,
+        &[
+            "graylog_analyzed_field Warning 0:8-0:11 `message` is analysed (tokenised and lower-cased), so a regex on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes",
+        ],
+    ),
+    ("message:/a/ AND x:1", Dialect::Elastic, &[]),
+    (
+        "message:*a",
+        Dialect::Graylog,
+        &[
+            "graylog_leading_wildcard Error 0:8-0:10 `*a` starts with `*`: Graylog refuses a leading wildcard (\"'*' or '?' not allowed as first character\") unless the server sets `allow_leading_wildcard_searches`; a regex with a leading `.*` is the portable form (`message:/.*a/`)",
+            "graylog_analyzed_field Warning 0:8-0:10 `message` is analysed (tokenised and lower-cased), so a wildcard on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes",
+        ],
+    ),
+    ("message:*a", Dialect::Elastic, &[]),
+    (
+        "message:a*",
+        Dialect::Graylog,
+        &[
+            "graylog_analyzed_field Warning 0:8-0:10 `message` is analysed (tokenised and lower-cased), so a wildcard on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes",
+        ],
+    ),
+    ("message:a*", Dialect::Elastic, &[]),
+    (
+        "message:>5",
+        Dialect::Graylog,
+        &[
+            "graylog_analyzed_field Warning 0:8-0:10 `message` is analysed (tokenised and lower-cased), so a range on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes",
+        ],
+    ),
+    ("message:>5", Dialect::Elastic, &[]),
+    (
+        "message:[1 TO 5]",
+        Dialect::Graylog,
+        &[
+            "graylog_analyzed_field Warning 0:8-0:16 `message` is analysed (tokenised and lower-cased), so a range on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes",
+        ],
+    ),
+    ("message:[1 TO 5]", Dialect::Elastic, &[]),
+    (
+        "other:*a",
+        Dialect::Graylog,
+        &[
+            "graylog_leading_wildcard Error 0:6-0:8 `*a` starts with `*`: Graylog refuses a leading wildcard (\"'*' or '?' not allowed as first character\") unless the server sets `allow_leading_wildcard_searches`; a regex with a leading `.*` is the portable form (`other:/.*a/`)",
+        ],
+    ),
+    ("other:*a", Dialect::Elastic, &[]),
+    (
+        "*a",
+        Dialect::Graylog,
+        &[
+            "graylog_leading_wildcard Error 0:0-0:2 `*a` starts with `*`: Graylog refuses a leading wildcard (\"'*' or '?' not allowed as first character\") unless the server sets `allow_leading_wildcard_searches`; a regex with a leading `.*` on a field is the portable form",
+        ],
+    ),
+    ("*a", Dialect::Elastic, &[]),
+    ("a\\\\b", Dialect::Graylog, &[]),
+    ("a\\\\b", Dialect::Elastic, &[]),
+    (
+        "x:[1 TO *]",
+        Dialect::Graylog,
+        &[
+            "graylog_open_range Error 0:8-0:9 Graylog's query validator refuses `*` as a range bound, so deploy cannot save the definition; write `x:>=1`",
+        ],
+    ),
+    ("x:[1 TO *]", Dialect::Elastic, &[]),
+    ("x:[1 TO 5]", Dialect::Graylog, &[]),
+    ("x:[1 TO 5]", Dialect::Elastic, &[]),
+    ("x:{1 TO 5}", Dialect::Graylog, &[]),
+    ("x:{1 TO 5}", Dialect::Elastic, &[]),
+    ("x:[1 TO 5}", Dialect::Graylog, &[]),
+    ("x:[1 TO 5}", Dialect::Elastic, &[]),
+    (
+        "x:[1 TO 5] OR y:{*",
+        Dialect::Graylog,
+        &["lucene_parse_error Error 0:18-0:18 Lucene syntax error: missing `TO`"],
+    ),
+    (
+        "x:[1 TO 5] OR y:{*",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:18-0:18 Lucene syntax error: missing `TO`"],
+    ),
+    (
+        "x:*",
+        Dialect::Graylog,
+        &[
+            "graylog_leading_wildcard Error 0:2-0:3 `*` starts with `*`: Graylog refuses a leading wildcard (\"'*' or '?' not allowed as first character\") unless the server sets `allow_leading_wildcard_searches`; to match any value, write `_exists_:x`",
+        ],
+    ),
+    ("x:*", Dialect::Elastic, &[]),
+];
 
 #[test]
 fn a_graylog_query_is_checked_for_analyzed_fields_and_leading_wildcards() {
-    assert_eq!(
-        shown("message:/a/", Dialect::Graylog),
-        [
-            "graylog_analyzed_field Warning 0:8-0:11 `message` is analysed (tokenised and lower-cased), so a regex on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes"
-        ]
-    );
-    assert_eq!(shown("message:/a/", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("full_message:/a/", Dialect::Graylog),
-        [
-            "graylog_analyzed_field Warning 0:13-0:16 `full_message` is analysed (tokenised and lower-cased), so a regex on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes"
-        ]
-    );
-    assert_eq!(
-        shown("full_message:/a/", Dialect::Elastic),
-        Vec::<String>::new()
-    );
-    assert_eq!(shown("other:/a/", Dialect::Graylog), Vec::<String>::new());
-    assert_eq!(shown("other:/a/", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("message:/a/ AND x:1", Dialect::Graylog),
-        [
-            "graylog_analyzed_field Warning 0:8-0:11 `message` is analysed (tokenised and lower-cased), so a regex on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes"
-        ]
-    );
-    assert_eq!(
-        shown("message:/a/ AND x:1", Dialect::Elastic),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("message:*a", Dialect::Graylog),
-        [
-            "graylog_leading_wildcard Error 0:8-0:10 `*a` starts with `*`: Graylog refuses a leading wildcard (\"'*' or '?' not allowed as first character\") unless the server sets `allow_leading_wildcard_searches`; a regex with a leading `.*` is the portable form (`message:/.*a/`)",
-            "graylog_analyzed_field Warning 0:8-0:10 `message` is analysed (tokenised and lower-cased), so a wildcard on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes"
-        ]
-    );
-    assert_eq!(shown("message:*a", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("message:a*", Dialect::Graylog),
-        [
-            "graylog_analyzed_field Warning 0:8-0:10 `message` is analysed (tokenised and lower-cased), so a wildcard on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes"
-        ]
-    );
-    assert_eq!(shown("message:a*", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("message:>5", Dialect::Graylog),
-        [
-            "graylog_analyzed_field Warning 0:8-0:10 `message` is analysed (tokenised and lower-cased), so a range on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes"
-        ]
-    );
-    assert_eq!(shown("message:>5", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("message:[1 TO 5]", Dialect::Graylog),
-        [
-            "graylog_analyzed_field Warning 0:8-0:16 `message` is analysed (tokenised and lower-cased), so a range on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes"
-        ]
-    );
-    assert_eq!(
-        shown("message:[1 TO 5]", Dialect::Elastic),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("other:*a", Dialect::Graylog),
-        [
-            "graylog_leading_wildcard Error 0:6-0:8 `*a` starts with `*`: Graylog refuses a leading wildcard (\"'*' or '?' not allowed as first character\") unless the server sets `allow_leading_wildcard_searches`; a regex with a leading `.*` is the portable form (`other:/.*a/`)"
-        ]
-    );
-    assert_eq!(shown("other:*a", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("*a", Dialect::Graylog),
-        [
-            "graylog_leading_wildcard Error 0:0-0:2 `*a` starts with `*`: Graylog refuses a leading wildcard (\"'*' or '?' not allowed as first character\") unless the server sets `allow_leading_wildcard_searches`; a regex with a leading `.*` on a field is the portable form"
-        ]
-    );
-    assert_eq!(shown("*a", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("a\\\\b", Dialect::Graylog), Vec::<String>::new());
-    assert_eq!(shown("a\\\\b", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("x:[1 TO *]", Dialect::Graylog),
-        [
-            "graylog_open_range Error 0:8-0:9 Graylog's query validator refuses `*` as a range bound, so deploy cannot save the definition; write `x:>=1`"
-        ]
-    );
-    assert_eq!(shown("x:[1 TO *]", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("x:[1 TO 5]", Dialect::Graylog), Vec::<String>::new());
-    assert_eq!(shown("x:[1 TO 5]", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("x:{1 TO 5}", Dialect::Graylog), Vec::<String>::new());
-    assert_eq!(shown("x:{1 TO 5}", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(shown("x:[1 TO 5}", Dialect::Graylog), Vec::<String>::new());
-    assert_eq!(shown("x:[1 TO 5}", Dialect::Elastic), Vec::<String>::new());
-    assert_eq!(
-        shown("x:[1 TO 5] OR y:{*", Dialect::Graylog),
-        ["lucene_parse_error Error 0:18-0:18 Lucene syntax error: missing `TO`"]
-    );
-    assert_eq!(
-        shown("x:[1 TO 5] OR y:{*", Dialect::Elastic),
-        ["lucene_parse_error Error 0:18-0:18 Lucene syntax error: missing `TO`"]
-    );
-    assert_eq!(
-        shown("x:*", Dialect::Graylog),
-        [
-            "graylog_leading_wildcard Error 0:2-0:3 `*` starts with `*`: Graylog refuses a leading wildcard (\"'*' or '?' not allowed as first character\") unless the server sets `allow_leading_wildcard_searches`; to match any value, write `_exists_:x`"
-        ]
-    );
-    assert_eq!(shown("x:*", Dialect::Elastic), Vec::<String>::new());
+    check_all(A_GRAYLOG_QUERY_IS_CHECKED_FOR_ANALYZED_FIELDS_AND_LEADING_WILDCARDS);
 }
+
+const A_BLANK_TAIL_AFTER_THE_ERROR_IS_NOT_PART_OF_ITS_SPAN: &[Case] = &[
+    (
+        "a:(b",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:4-0:4 Lucene syntax error: missing `)`"],
+    ),
+    (
+        "a:(b  ",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:4-0:4 Lucene syntax error: missing `)`"],
+    ),
+    (
+        "a:(b \n ",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:4-0:4 Lucene syntax error: missing `)`"],
+    ),
+    (
+        "a ) ",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:2-0:3 Lucene syntax error near `)`"],
+    ),
+    (
+        "a ) b",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:2-0:3 Lucene syntax error near `)`"],
+    ),
+    (
+        "\"abc",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:0-0:4 Lucene syntax error: a quoted phrase is never closed"],
+    ),
+    (
+        "\"abc  ",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:0-0:6 Lucene syntax error: a quoted phrase is never closed"],
+    ),
+    (
+        "a:(b \t",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:4-0:4 Lucene syntax error: missing `)`"],
+    ),
+    (
+        "é:(b  ",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:4-0:4 Lucene syntax error: missing `)`"],
+    ),
+    (
+        "x\ny:(b\nz",
+        Dialect::CarbonBlack,
+        &["lucene_parse_error Error 2:1-2:1 Lucene syntax error: missing `)`"],
+    ),
+    (
+        "x\ny:(b\nz",
+        Dialect::Graylog,
+        &["lucene_parse_error Error 2:1-2:1 Lucene syntax error: missing `)`"],
+    ),
+];
 
 #[test]
 fn a_blank_tail_after_the_error_is_not_part_of_its_span() {
-    assert_eq!(
-        shown("a:(b", Dialect::Elastic),
-        ["lucene_parse_error Error 0:4-0:4 Lucene syntax error: missing `)`"]
-    );
-    assert_eq!(
-        shown("a:(b  ", Dialect::Elastic),
-        ["lucene_parse_error Error 0:4-0:4 Lucene syntax error: missing `)`"]
-    );
-    assert_eq!(
-        shown("a:(b \n ", Dialect::Elastic),
-        ["lucene_parse_error Error 0:4-0:4 Lucene syntax error: missing `)`"]
-    );
-    assert_eq!(
-        shown("a ) ", Dialect::Elastic),
-        ["lucene_parse_error Error 0:2-0:3 Lucene syntax error near `)`"]
-    );
-    assert_eq!(
-        shown("a ) b", Dialect::Elastic),
-        ["lucene_parse_error Error 0:2-0:3 Lucene syntax error near `)`"]
-    );
-    assert_eq!(
-        shown("\"abc", Dialect::Elastic),
-        ["lucene_parse_error Error 0:0-0:4 Lucene syntax error: a quoted phrase is never closed"]
-    );
-    assert_eq!(
-        shown("\"abc  ", Dialect::Elastic),
-        ["lucene_parse_error Error 0:0-0:6 Lucene syntax error: a quoted phrase is never closed"]
-    );
-    assert_eq!(
-        shown("a:(b \t", Dialect::Elastic),
-        ["lucene_parse_error Error 0:4-0:4 Lucene syntax error: missing `)`"]
-    );
-    assert_eq!(
-        shown("é:(b  ", Dialect::Elastic),
-        ["lucene_parse_error Error 0:4-0:4 Lucene syntax error: missing `)`"]
-    );
-    assert_eq!(
-        shown("x\ny:(b\nz", Dialect::CarbonBlack),
-        ["lucene_parse_error Error 2:1-2:1 Lucene syntax error: missing `)`"]
-    );
-    assert_eq!(
-        shown("x\ny:(b\nz", Dialect::Graylog),
-        ["lucene_parse_error Error 2:1-2:1 Lucene syntax error: missing `)`"]
-    );
+    check_all(A_BLANK_TAIL_AFTER_THE_ERROR_IS_NOT_PART_OF_ITS_SPAN);
 }
+
+const THE_CARBON_BLACK_CHECKS_SEE_A_QUERY_WITH_ITS_NEWLINES_AS_SPACES: &[Case] = &[
+    (
+        "a:b\nc",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_bare_term Warning 1:0-1:1 `c` has no field, so Carbon Black searches its default fields and requires it; to search `a` for both, write `a:(b c)`",
+        ],
+    ),
+    (
+        "a:b\n c AND d:e or f",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_lowercase_operator Warning 1:11-1:13 `or` is a search term in Lucene, not an operator; operators are upper case (`OR`) => OR",
+            "lucene_bare_term Warning 1:1-1:2 `c` has no field, so Carbon Black searches its default fields and requires it; to search `a` for both, write `a:(b c)`",
+        ],
+    ),
+    (
+        "a:(b\n  c",
+        Dialect::CarbonBlack,
+        &["lucene_parse_error Error 1:3-1:3 Lucene syntax error: missing `)`"],
+    ),
+    (
+        "x\nand y",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_lowercase_operator Warning 1:0-1:3 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
+        ],
+    ),
+    (
+        "a\n AND b OR c",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_mixed_operators Warning 1:7-1:9 Lucene has no AND/OR precedence (`a OR b AND c` means `a +b +c`); add parentheses",
+        ],
+    ),
+    ("a:[1 TO\n5]", Dialect::CarbonBlack, &[]),
+    (
+        "p:/(\nab/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Warning 0:2-1:3 invalid Lucene regular expression: the group opened at position 0 is never closed",
+        ],
+    ),
+];
 
 #[test]
 fn the_carbon_black_checks_see_a_query_with_its_newlines_as_spaces() {
-    assert_eq!(
-        shown("a:b\nc", Dialect::CarbonBlack),
-        [
-            "lucene_bare_term Warning 1:0-1:1 `c` has no field, so Carbon Black searches its default fields and requires it; to search `a` for both, write `a:(b c)`"
-        ]
-    );
-    assert_eq!(
-        shown("a:b\n c AND d:e or f", Dialect::CarbonBlack),
-        [
-            "lucene_lowercase_operator Warning 1:11-1:13 `or` is a search term in Lucene, not an operator; operators are upper case (`OR`) => OR",
-            "lucene_bare_term Warning 1:1-1:2 `c` has no field, so Carbon Black searches its default fields and requires it; to search `a` for both, write `a:(b c)`"
-        ]
-    );
-    assert_eq!(
-        shown("a:(b\n  c", Dialect::CarbonBlack),
-        ["lucene_parse_error Error 1:3-1:3 Lucene syntax error: missing `)`"]
-    );
-    assert_eq!(
-        shown("x\nand y", Dialect::CarbonBlack),
-        [
-            "lucene_lowercase_operator Warning 1:0-1:3 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND"
-        ]
-    );
-    assert_eq!(
-        shown("a\n AND b OR c", Dialect::CarbonBlack),
-        [
-            "lucene_mixed_operators Warning 1:7-1:9 Lucene has no AND/OR precedence (`a OR b AND c` means `a +b +c`); add parentheses"
-        ]
-    );
-    assert_eq!(
-        shown("a:[1 TO\n5]", Dialect::CarbonBlack),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        shown("p:/(\nab/", Dialect::CarbonBlack),
-        [
-            "lucene_regexp Warning 0:2-1:3 invalid Lucene regular expression: the group opened at position 0 is never closed"
-        ]
-    );
+    check_all(THE_CARBON_BLACK_CHECKS_SEE_A_QUERY_WITH_ITS_NEWLINES_AS_SPACES);
 }
+
+const PARSE_ERRORS_WHERE_A_BLANK_PRECEDES_OR_AN_ERROR_NODE_FOLLOWS: &[Case] = &[
+    (
+        "ab: \"cd",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:4-0:7 Lucene syntax error: a quoted phrase is never closed"],
+    ),
+    (
+        "ab:  /cd",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:5-0:8 `/` starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value",
+        ],
+    ),
+    (
+        "a AND  \"b",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:7-0:9 Lucene syntax error: a quoted phrase is never closed"],
+    ),
+    (
+        "a:\n\"b",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 1:0-1:2 Lucene syntax error: a quoted phrase is never closed"],
+    ),
+    (
+        "AND b",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:0-0:3 Lucene syntax error near `AND`"],
+    ),
+    (
+        ") b",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:0-0:1 Lucene syntax error near `)`"],
+    ),
+    (
+        "a: )",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:2-0:3 Lucene syntax error: a clause is missing after `a:`"],
+    ),
+    (
+        "/",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:0-0:1 `/` starts a Lucene regular expression that is never closed (`/`); escape it as `\\/` or quote the value",
+        ],
+    ),
+    (
+        "a:b/",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:3-0:4 `/` inside a value starts a Lucene regular expression that is never closed (`/`); escape it as `\\/` or quote the value",
+        ],
+    ),
+    (
+        "a:b\"",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:3-0:4 Lucene syntax error: a quoted phrase is never closed"],
+    ),
+    (
+        "a:}",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:2-0:3 Lucene syntax error: a clause is missing after `a:`"],
+    ),
+    (
+        "!",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:1-0:1 Lucene syntax error: a clause is missing after `!`"],
+    ),
+    (
+        "a:(b OR",
+        Dialect::Elastic,
+        &["lucene_parse_error Error 0:7-0:7 Lucene syntax error: a clause is missing after `OR`"],
+    ),
+    (
+        "a:[ TO 5]",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:6-0:7 Lucene syntax error: missing `TO`",
+            "lucene_bare_term Hint 0:7-0:8 `5` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:([ TO 5)`",
+        ],
+    ),
+    (
+        "a:[1 TO ",
+        Dialect::Elastic,
+        &[
+            "lucene_parse_error Error 0:7-0:7 Lucene syntax error: a range bound is missing (`[a TO b]`; `*` for an open end)",
+        ],
+    ),
+];
 
 #[test]
 fn parse_errors_where_a_blank_precedes_or_an_error_node_follows() {
-    assert_eq!(
-        shown("ab: \"cd", Dialect::Elastic),
-        ["lucene_parse_error Error 0:4-0:7 Lucene syntax error: a quoted phrase is never closed"]
-    );
-    assert_eq!(
-        shown("ab:  /cd", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:5-0:8 `/` starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value"
-        ]
-    );
-    assert_eq!(
-        shown("a AND  \"b", Dialect::Elastic),
-        ["lucene_parse_error Error 0:7-0:9 Lucene syntax error: a quoted phrase is never closed"]
-    );
-    assert_eq!(
-        shown("a:\n\"b", Dialect::Elastic),
-        ["lucene_parse_error Error 1:0-1:2 Lucene syntax error: a quoted phrase is never closed"]
-    );
-    assert_eq!(
-        shown("AND b", Dialect::Elastic),
-        ["lucene_parse_error Error 0:0-0:3 Lucene syntax error near `AND`"]
-    );
-    assert_eq!(
-        shown(") b", Dialect::Elastic),
-        ["lucene_parse_error Error 0:0-0:1 Lucene syntax error near `)`"]
-    );
-    assert_eq!(
-        shown("a: )", Dialect::Elastic),
-        ["lucene_parse_error Error 0:2-0:3 Lucene syntax error: a clause is missing after `a:`"]
-    );
-    assert_eq!(
-        shown("/", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:0-0:1 `/` starts a Lucene regular expression that is never closed (`/`); escape it as `\\/` or quote the value"
-        ]
-    );
-    assert_eq!(
-        shown("a:b/", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:3-0:4 `/` inside a value starts a Lucene regular expression that is never closed (`/`); escape it as `\\/` or quote the value"
-        ]
-    );
-    assert_eq!(
-        shown("a:b\"", Dialect::Elastic),
-        ["lucene_parse_error Error 0:3-0:4 Lucene syntax error: a quoted phrase is never closed"]
-    );
-    assert_eq!(
-        shown("a:}", Dialect::Elastic),
-        ["lucene_parse_error Error 0:2-0:3 Lucene syntax error: a clause is missing after `a:`"]
-    );
-    assert_eq!(
-        shown("!", Dialect::Elastic),
-        ["lucene_parse_error Error 0:1-0:1 Lucene syntax error: a clause is missing after `!`"]
-    );
-    assert_eq!(
-        shown("a:(b OR", Dialect::Elastic),
-        ["lucene_parse_error Error 0:7-0:7 Lucene syntax error: a clause is missing after `OR`"]
-    );
-    assert_eq!(
-        shown("a:[ TO 5]", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:6-0:7 Lucene syntax error: missing `TO`",
-            "lucene_bare_term Hint 0:7-0:8 `5` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:([ TO 5)`"
-        ]
-    );
-    assert_eq!(
-        shown("a:[1 TO ", Dialect::Elastic),
-        [
-            "lucene_parse_error Error 0:7-0:7 Lucene syntax error: a range bound is missing (`[a TO b]`; `*` for an open end)"
-        ]
-    );
+    check_all(PARSE_ERRORS_WHERE_A_BLANK_PRECEDES_OR_AN_ERROR_NODE_FOLLOWS);
 }
+
 #[test]
 fn a_carbon_black_query_keeps_its_highlight_on_the_source_lines() {
     let tokens = analyze_with("a:b\nc", Dialect::CarbonBlack).tokens;
