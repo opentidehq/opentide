@@ -759,6 +759,36 @@ mod validate {
         assert!(collapsed.iter().all(|d| d.severity == Severity::Warning));
     }
 
+    /// #3359: the aliased signature is placed on its anchor's line when the
+    /// file's lines end in a lone `\r` or `\r\n`, as when they end in `\n`.
+    #[test]
+    fn a_yara_alias_on_lines_ending_in_cr_is_placed_on_its_anchor() {
+        let text = format!(
+            "{}description: &sig |\n  rule A {{ condition: true }}\nresponse:\n  alert_severity: \
+             Critical\nconfigurations:\n  bitdefender:\n    enabled: true\n    schema: \
+             platform::bitdefender::1.0\n    status: STAGING\n    yara:\n      signature: *sig\n",
+            rule(U2, "B"),
+        );
+        let place = |text: &str| {
+            let fs = workspace();
+            fs.write("/ws/objects/rules/b.yaml", text.to_owned());
+            let validation = run(&fs, &Options::default());
+            let aliased = with_code(&validation, "yara_signature_alias");
+            assert_eq!(aliased.len(), 1, "{aliased:?}");
+            (
+                aliased[0].yaml_line,
+                aliased[0].line,
+                aliased[0].column,
+                aliased[0].end_column,
+            )
+        };
+        let want = place(&text);
+        assert!(want.1.is_some() && want.3.is_some(), "{want:?}");
+        for break_ in ["\r", "\r\n"] {
+            assert_eq!(place(&text.replace('\n', break_)), want, "{break_:?}");
+        }
+    }
+
     #[test]
     fn a_google_secops_section_written_as_an_alias_is_an_error() {
         let fs = workspace();

@@ -359,10 +359,9 @@ impl<'a> Sources<'a> {
             platform,
         )?;
         let start = node.start();
-        let line = document
-            .source()
-            .lines()
-            .nth(start.line().checked_sub(1)?)?;
+        // The node's line is YAML's: `\n`, `\r\n` or a lone `\r`.
+        let line =
+            opentide_core::text::lines(document.source()).nth(start.line().checked_sub(1)?)?;
         let chars: Vec<char> = line.chars().collect();
         let end = if node.end().line() == start.line() {
             node.end().column()
@@ -460,7 +459,7 @@ fn walk<'d>(document: &'d Document, field_path: &[String]) -> Option<Node<'d>> {
 
 /// `(line, column, end_column)` of the first line holding YAML content.
 fn first_content_span(text: &str) -> Option<(usize, usize, usize)> {
-    for (number, raw) in text.lines().enumerate() {
+    for (number, raw) in opentide_core::text::lines(text).enumerate() {
         let content = raw.split(" #").next().unwrap_or("").trim_end();
         let stripped = content.trim_start();
         if stripped.is_empty() || stripped.starts_with(['#', '%']) || stripped == "---" {
@@ -1040,6 +1039,18 @@ mod tests {
     fn the_first_content_line_skips_comments_and_markers() {
         assert_eq!(first_content_span("# c\n---\n  - a # x\n"), Some((3, 3, 6)));
         assert_eq!(first_content_span("\n# only\n"), None);
+    }
+
+    /// #3359: a lone `\r` ends a line, so the first content line is the one
+    /// the editor shows.
+    #[test]
+    fn the_first_content_line_counts_lone_cr_and_crlf_breaks() {
+        assert_eq!(first_content_span("# c\r---\r  - a # x\r"), Some((3, 3, 6)));
+        assert_eq!(
+            first_content_span("# c\r\n---\r\n  - a # x\r\n"),
+            Some((3, 3, 6))
+        );
+        assert_eq!(first_content_span("\r# only\r"), None);
     }
 
     use crate::fs::MemoryFs;

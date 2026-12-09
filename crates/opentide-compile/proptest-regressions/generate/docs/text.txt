@@ -12,3 +12,4 @@ cc a174933c1164c2efa47a73dddc871bb33ad8092e6b9888958132388a1d0645d9 # shrinks to
 cc dc010a00776fc7eb8b4531041ddd88cba6c132a1476cb3709a5bdf1b9ac6d949 # shrinks to text = "````<img onerror=1>\r\\`"
 cc 11d2d8ed708820820f465a5577258f1e2f656e080ad83a42a36de7b0c2179579 # shrinks to text = "\\``\n<a href=\"`\"><a href=\"`\">"
 cc 648ed80a3dce08260b8d98f135b814fea3e8d712fdded21661845ea697406b17 # shrinks to text = " ~~~\n~~~\n<img onerror=1>"
+cc a5581de8ccf9810504312fb7574ee92787991b4044254c099262b51cc90eb1cf # shrinks to parts = ["[^a\\", "\n", "]: ", "```"]

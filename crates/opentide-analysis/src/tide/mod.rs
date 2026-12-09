@@ -339,9 +339,8 @@ pub(crate) fn reads_back(
     expected: &str,
     budget: &mut ReadBack,
 ) -> bool {
-    // A fix outside the scalar is refused here: `place.start..span.start` and
-    // `span.end..place.end` are reversed ranges there, which `get` answers
-    // with `None`.
+    // A fix outside the scalar has a reversed range (`place.start..span.start` or
+    // `span.end..place.end`) below, which `get` answers with `None`.
     let (Some(before), Some(after)) = (
         source.get(place.start..span.start),
         source.get(span.end..place.end),
@@ -550,12 +549,13 @@ fn assembled_line_end<'s>(
     offset: usize,
     new_lines: bool,
 ) -> Option<(usize, &'s str)> {
-    // A line feed is one byte, and no byte of a multi-byte character is one.
+    // A line break (`\n`, `\r\n`, a lone `\r`) ends in one byte, and no byte of a
+    // multi-byte character is one.
     let column = |at: usize| {
         at - source
             .bytes()
             .take(at)
-            .rposition(|byte| byte == b'\n')
+            .rposition(|byte| byte == b'\n' || byte == b'\r')
             .map_or(0, |i| i + 1)
     };
     let written =
@@ -584,7 +584,7 @@ fn assembled_line_end<'s>(
             .filter(|q| q.field_path == p.field_path)
             .filter_map(|q| inj.host_map.get(q.start).map(|&at| column(at)))
             .min()?;
-        let typed = gap.len() - gap.rfind('\n').map_or(0, |i| i + 1);
+        let typed = gap.len() - gap.rfind(['\n', '\r']).map_or(0, |i| i + 1);
         (typed >= indent).then_some((p.end, gap))
     })
 }
@@ -1442,20 +1442,15 @@ fn remap_diagnostic(
     // An empty finding (an error at the end of a query) stays empty: one
     // character wide, it took the blank or comment after the query.
     let width = usize::from(d.range.end != d.range.start);
-    let mut end = inner.offset(d.range.end).max(start + width);
+    let mut end = inner.offset(d.range.end);
     // A finding stays inside the part it starts in.
     if let Some(part) = inj.part_at(start) {
-        // The `max` only matters where the part ends at `start` (`start` is the
-        // text's end, the one offset `part_at` answers with a part that does not
-        // hold it): `remap_span` reads an end at or past the text's end as the end
-        // of the last byte's source, so `start + width`, `start - width` and
-        // `start * width` all map to the same span there. Elsewhere the part
-        // ends past `start`, and `end` is already at least `start + width`.
-        end = end.min(part.end).max(start + width);
+        end = end.min(part.end);
         if d.field_path.is_none() {
             d.field_path = Some(part.field_path.clone());
         }
     }
+    let end = end.max(start + width);
     let span = remap_span(inj, ByteSpan::new(start, end));
     d.range = lines.range(span);
     // The engine suggests query text; the file holds it in a YAML scalar:
@@ -1793,7 +1788,7 @@ fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<
     let mut stack: Vec<(usize, String, bool)> = Vec::new();
     let mut block = BlockScalar::default();
     let mut byte = 0usize;
-    for line in source.split_inclusive('\n') {
+    for line in yaml_path::lines_inclusive(source) {
         let indent = line.bytes().take_while(|b| *b == b' ').count();
         let trimmed = line.trim();
         if block.open && !trimmed.is_empty() && indent <= block.indent {
@@ -2012,7 +2007,9 @@ fn name_range(source: &str, name: &str) -> Range {
     let Some(after) = source.get(key.end..) else {
         return span_to_range(source, key);
     };
-    let line = after.split_once('\n').map_or(after, |(line, _)| line);
+    let line = after
+        .find(['\n', '\r'])
+        .map_or(after, |end| after.split_at(end).0);
     let span = (!name.is_empty())
         .then(|| line.find(name))
         .flatten()
@@ -3109,5 +3106,63 @@ configurations:
         let range = super::name_range(source, "Règle 😀");
         assert_eq!((range.start.line, range.start.character), (1, 7));
         assert_eq!(range.end.character, 7 + 8);
+    }
+
+    /// #3359: what is typed after a decomposed line is read on lines ended by
+    /// a lone `\r`: the column of the block's lines and of the new line. The
+    /// injections come from the `\n` text, whose bytes are the `\r` text's.
+    #[test]
+    fn completion_sees_what_is_typed_on_lines_ending_in_cr() {
+        let head = "name: R\nconfigurations:\n  harfanglab:\n    yara:\n      strings: |\n        $cmd = \"cmd.exe\" ascii\n      condition: |\n";
+        let typed_at = |tail: &str| {
+            let lf = format!("{head}{tail}");
+            let cr = lf.replace('\n', "\r");
+            let inj = extract_injections(&lf).into_iter().next().unwrap();
+            assembled_line_end(&cr, &inj, cr.len(), true).map(|(_, typed)| typed.to_owned())
+        };
+        assert_eq!(
+            typed_at("        $cmd and\n        ").as_deref(),
+            Some("\r        ")
+        );
+        // Less indented than the block (by one column, and by two): the next
+        // key's line, not the rule.
+        assert_eq!(typed_at("        $cmd and\n       "), None);
+        assert_eq!(typed_at("        $cmd and\n      "), None);
+    }
+
+    /// #3359: highlighting numbers the lines of a document as LSP 3.17 does:
+    /// the tokens are the same where the lines end in `\n`, `\r\n` or a
+    /// lone `\r` (a comment's end, a key's value, a block's lines).
+    #[test]
+    fn highlight_reads_lines_ending_in_cr() {
+        let spec = HighlightSpec::shared().expect("spec");
+        let lf = "# c\nname: R\nmetadata:\n  tlp: clear\n  uuid: 00000000-0000-4000-8003-000000000001\nconfigurations:\n  sentinel:\n    query: |\n      T\n";
+        let want = highlight_tide(spec, lf, &[]);
+        assert!(want.len() > 4, "{want:?}");
+        for break_ in ["\r", "\r\n"] {
+            let text = lf.replace('\n', break_);
+            let got = highlight_tide(spec, &text, &[]);
+            assert_eq!(got.len(), want.len(), "{break_:?}: {got:?}");
+            let extra = break_.len() - 1;
+            for (g, w) in got.iter().zip(&want) {
+                let shift =
+                    |at: usize| at + lf.bytes().take(at).filter(|b| *b == b'\n').count() * extra;
+                assert_eq!(
+                    g.span,
+                    ByteSpan::new(shift(w.span.start), shift(w.span.end))
+                );
+                assert_eq!(g.capture, w.capture, "{break_:?}");
+                assert_eq!(g.range.start.line, w.range.start.line, "{break_:?}");
+            }
+        }
+    }
+
+    /// #3359: the `name` value is looked for on the key's own line, which a
+    /// lone `\r` ends.
+    #[test]
+    fn the_name_is_looked_for_on_the_keys_line_ending_in_cr() {
+        let source = "name:\rdescription: Rule\r";
+        let range = super::name_range(source, "Rule");
+        assert_eq!(range, span_to_range(source, ByteSpan::new(0, 4)));
     }
 }
