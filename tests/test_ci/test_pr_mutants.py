@@ -33,6 +33,11 @@ RUST = ["crates/opentide-yaral/src/assist.rs"]
         ("xtask/src/fuzz/select.rs", True),
         ("bindings/python/src/lib.rs", True),
         ("crates/opentide-fuzz/src/generate/query/esql.rs", True),
+        ("crates/opentide-fuzz/src/known.rs", True),
+        ("crates/opentide-fuzz/src/targets/tide/workspace.rs", False),
+        ("crates/opentide-fuzz/src/targets/mod.rs", False),
+        ("crates/opentide-fuzz/src/oracles.rs", False),
+        ("crates/opentide-yaral/src/generated/nodes.rs", False),
         ("crates/opentide-cli/tests/cli_snapshots.rs", False),
         ("crates/opentide-kql/benches/parse.rs", False),
         ("crates/opentide/examples/validate.rs", False),
@@ -46,6 +51,42 @@ RUST = ["crates/opentide-yaral/src/assist.rs"]
 )
 def test_only_rust_that_cargo_mutants_mutates_counts(path: str, counted: bool) -> None:
     assert pr_mutants.mutated([path]) == ([path] if counted else [])
+
+
+@pytest.mark.parametrize(
+    ("glob", "path", "matches"),
+    [
+        ("**/src/generated/**", "crates/a/src/generated/x.rs", True),
+        ("**/src/generated/**", "src/generated/x.rs", True),
+        ("**/src/generated/**", "crates/a/src/syntax/generated/x.rs", False),
+        ("crates/opentide-fuzz/src/targets/**", "crates/opentide-fuzz/src/targets/a/b.rs", True),
+        ("crates/opentide-fuzz/src/targets/**", "crates/opentide-fuzz/src/targets.rs", False),
+        ("crates/*/src/lib.rs", "crates/a/src/lib.rs", True),
+        ("crates/*/src/lib.rs", "crates/a/b/src/lib.rs", False),
+        ("crates/a?c.rs", "crates/abc.rs", True),
+        ("crates/a?c.rs", "crates/a/c.rs", False),
+        ("tests.rs", "crates/a/src/x/tests.rs", True),
+        ("tests.rs", "crates/a/src/x/not_tests.rs", False),
+        ("a.b.rs", "crates/axb.rs", False),
+        ("crates/a.rs", "crates/a.rs.orig", False),
+    ],
+)
+def test_a_glob_matches_as_cargo_mutants_reads_it(glob: str, path: str, matches: bool) -> None:
+    assert bool(pr_mutants.glob_pattern(glob).match(path)) is matches
+
+
+def test_the_globs_are_read_from_the_settings_and_given_ones_replace_them(
+    tmp_path: Path,
+) -> None:
+    assert "crates/opentide-fuzz/src/targets/**" in pr_mutants.exclude_globs()
+    config = tmp_path / "mutants.toml"
+    config.write_text('exclude_globs = ["crates/a/**"]\n', encoding="utf-8")
+    assert pr_mutants.exclude_globs(config) == ("crates/a/**",)
+    config.write_text('test_tool = "nextest"\n', encoding="utf-8")
+    assert pr_mutants.exclude_globs(config) == ()
+    paths = ["crates/a/src/x.rs", "crates/b/src/y.rs"]
+    assert pr_mutants.mutated(paths, ["crates/a/**"]) == ["crates/b/src/y.rs"]
+    assert pr_mutants.mutated(paths, []) == paths
 
 
 def test_no_mutated_rust_needs_no_line() -> None:

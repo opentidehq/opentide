@@ -346,8 +346,27 @@ mod tests {
     use arbitrary::Unstructured;
 
     use super::super::tests::buffers;
-    use super::{Depth, Draw, FLAW_PERCENT, Falco, Flaws, names};
+    use super::{Depth, Draw, FLAW_PERCENT, Falco, Flaws, bare, names};
 
+    /// Every name the catalogue holds today is bare, so no census draw tells the
+    /// filter from `true`: it is held here, on the names it must keep out.
+    #[test]
+    fn a_bare_name_is_letters_digits_and_three_marks_not_led_by_a_digit() {
+        for name in [
+            "spawned_process",
+            "proc.name",
+            "k8s-pod",
+            "a1",
+            "_x",
+            "-x",
+            ".",
+        ] {
+            assert!(bare(name), "{name}");
+        }
+        for name in ["", "1st", "9", "a b", "a(b)", "evt.arg[0]", "é", "a\"b"] {
+            assert!(!bare(name), "{name}");
+        }
+    }
     /// An event type condition: `evt.type = open` or, with one type or
     /// several, `evt.type in (open, ...)`; both of the one-type forms are
     /// written.
@@ -393,9 +412,10 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("falco.rs"),
-            || {
+            0x815e_3b1f_d1a9_a67f,
+            |written| {
                 for bytes in buffers(3_000, 0x2772_0000_0001) {
-                    let _ = super::query(&mut Unstructured::new(&bytes));
+                    written.add(&super::query(&mut Unstructured::new(&bytes)));
                 }
             },
         );

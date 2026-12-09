@@ -355,6 +355,11 @@ impl Nodes {
         self.recs@
     }
 
+    /// The children buffer.
+    pub(crate) closed spec fn kids(&self) -> Seq<NodeId> {
+        self.kids@
+    }
+
     /// No node.
     pub(crate) fn new() -> Self {
         let nodes = Nodes { recs: Vec::new(), kids: Vec::new(), text: String::new() };
@@ -407,6 +412,10 @@ impl Nodes {
         ensures
             r@.len() == child_count(self.recs()[id as int]),
             forall|k: int| 0 <= k < r@.len() ==> #[trigger] r@[k] < id,
+            forall|k: int|
+                0 <= k < r@.len() ==> #[trigger] r@[k] == self.kids()[pair_spec(
+                    self.recs()[id as int].payload,
+                ).0 + k],
     {
         proof {
             use_type_invariant(self);
@@ -462,6 +471,73 @@ impl Nodes {
     }
 }
 
+/// Two records are the same but for the shared bit: the payload, the marks, the written text's
+/// place, and the kind and written length in `meta`.
+pub(crate) open spec fn same_core(a: Rec, b: Rec) -> bool {
+    &&& a.payload == b.payload
+    &&& a.start == b.start
+    &&& a.end == b.end
+    &&& a.written == b.written
+    &&& kind_of(a.meta) == kind_of(b.meta)
+    &&& written_len(a.meta) == written_len(b.meta)
+}
+
+/// The buffers `b` are the buffers `a` with more written after: every record is the same but
+/// for its shared bit, and the children and the text are `a`'s followed by more. What a node
+/// reads, in `a`, it reads the same in `b`.
+pub(crate) open spec fn grows(
+    ar: Seq<Rec>,
+    ak: Seq<NodeId>,
+    ab: Seq<u8>,
+    br: Seq<Rec>,
+    bk: Seq<NodeId>,
+    bb: Seq<u8>,
+) -> bool {
+    &&& ar.len() <= br.len()
+    &&& forall|i: int| 0 <= i < ar.len() ==> same_core(#[trigger] ar[i], br[i])
+    &&& ak.len() <= bk.len()
+    &&& forall|i: int| 0 <= i < ak.len() ==> (#[trigger] ak[i]) == bk[i]
+    &&& ab.len() <= bb.len()
+    &&& forall|i: int| 0 <= i < ab.len() ==> (#[trigger] ab[i]) == bb[i]
+}
+
+/// `grows` is reflexive.
+pub(crate) proof fn lemma_grows_refl(r: Seq<Rec>, k: Seq<NodeId>, b: Seq<u8>)
+    ensures
+        grows(r, k, b, r, k, b),
+{
+}
+
+/// `grows` is transitive.
+pub(crate) proof fn lemma_grows_trans(
+    ar: Seq<Rec>,
+    ak: Seq<NodeId>,
+    ab: Seq<u8>,
+    br: Seq<Rec>,
+    bk: Seq<NodeId>,
+    bb: Seq<u8>,
+    cr: Seq<Rec>,
+    ck: Seq<NodeId>,
+    cb: Seq<u8>,
+)
+    requires
+        grows(ar, ak, ab, br, bk, bb),
+        grows(br, bk, bb, cr, ck, cb),
+    ensures
+        grows(ar, ak, ab, cr, ck, cb),
+{
+    assert forall|i: int| 0 <= i < ar.len() implies same_core(#[trigger] ar[i], cr[i]) by {
+        assert(same_core(ar[i], br[i]));
+        assert(same_core(br[i], cr[i]));
+    }
+    assert forall|i: int| 0 <= i < ak.len() implies (#[trigger] ak[i]) == ck[i] by {
+        assert(ak[i] == bk[i]);
+    }
+    assert forall|i: int| 0 <= i < ab.len() implies (#[trigger] ab[i]) == cb[i] by {
+        assert(ab[i] == bb[i]);
+    }
+}
+
 /// A scalar's value as its record holds it, when it is not text.
 #[derive(Clone, Copy)]
 pub(crate) enum Bits {
@@ -504,6 +580,23 @@ impl Writer {
     /// The records.
     pub(crate) closed spec fn recs(&self) -> Seq<Rec> {
         self.recs@
+    }
+
+    /// The children buffer.
+    pub(crate) closed spec fn kids(&self) -> Seq<NodeId> {
+        self.kids@
+    }
+
+    /// What this writer wrote, `before` had written already, unchanged but for shared bits.
+    pub(crate) closed spec fn grew_from(&self, before: &Writer) -> bool {
+        grows(
+            before.recs@,
+            before.kids@,
+            encode_utf8(before.text@),
+            self.recs@,
+            self.kids@,
+            encode_utf8(self.text@),
+        )
     }
 
     /// The children of the collections open, on the scratch stack.
@@ -551,6 +644,7 @@ impl Writer {
             final(self).wf(),
             final(self).count() == old(self).count(),
             final(self).recs() == old(self).recs(),
+            final(self).grew_from(old(self)),
             forall|range: (u32, u32)| #[trigger] old(self).text_at(range) ==> final(self).text_at(range),
             r is Ok ==> final(self).text_at(r->Ok_0) && final(self).bytes().subrange(
                 r->Ok_0.0 as int,
@@ -574,6 +668,10 @@ impl Writer {
             assert(len == encode_utf8(text@).len());
             assert(bytes == encode_utf8(before) + encode_utf8(text@));
             assert(bytes.subrange(offset as int, offset + len) =~= encode_utf8(text@));
+            assert forall|i: int| 0 <= i < encode_utf8(before).len() implies (
+            #[trigger] encode_utf8(before)[i]) == bytes[i] by {
+                assert(bytes[i] == (encode_utf8(before) + encode_utf8(text@))[i]);
+            }
             assert forall|id: int| 0 <= id < self.recs@.len() implies #[trigger] rec_wf(
                 self.recs@,
                 self.kids@,
@@ -656,6 +754,7 @@ impl Writer {
             final(self).kids@ == old(self).kids@,
             final(self).text@ == old(self).text@,
             final(self).stack@ == old(self).stack@,
+            final(self).grew_from(old(self)),
             r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
             r is Err ==> final(self).recs() == old(self).recs(),
     {
@@ -706,6 +805,7 @@ impl Writer {
             written matches Some(range) ==> old(self).text_at(range),
         ensures
             final(self).wf(),
+            final(self).grew_from(old(self)),
             r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
             r is Err ==> final(self).count() == old(self).count(),
             forall|range: (u32, u32)| #[trigger] old(self).text_at(range) ==> final(self).text_at(range),
@@ -735,6 +835,7 @@ impl Writer {
             written matches Some(range) ==> old(self).text_at(range),
         ensures
             final(self).wf(),
+            final(self).grew_from(old(self)),
             r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
             r is Err ==> final(self).count() == old(self).count(),
             forall|range: (u32, u32)| #[trigger] old(self).text_at(range) ==> final(self).text_at(range),
@@ -758,6 +859,7 @@ impl Writer {
             old(self).text_at(range),
         ensures
             final(self).wf(),
+            final(self).grew_from(old(self)),
             r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
             r is Err ==> final(self).count() == old(self).count(),
     {
@@ -793,6 +895,7 @@ impl Writer {
             final(self).wf(),
             final(self).count() == old(self).count(),
             final(self).stack() == old(self).stack().push(id),
+            final(self).grew_from(old(self)),
     {
         self.stack.push(id);
     }
@@ -803,6 +906,7 @@ impl Writer {
             old(self).wf(),
         ensures
             final(self).wf(),
+            final(self).grew_from(old(self)),
             final(self).count() == old(self).count(),
     {
         self.stack.pop();
@@ -818,6 +922,7 @@ impl Writer {
             old(self).wf(),
         ensures
             final(self).wf(),
+            final(self).grew_from(old(self)),
             r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
             r is Err ==> final(self).count() == old(self).count(),
     {
@@ -873,6 +978,7 @@ impl Writer {
             old(self).wf(),
         ensures
             final(self).wf(),
+            final(self).grew_from(old(self)),
             final(self).count() == old(self).count(),
     {
         if (id as usize) < self.recs.len() {
@@ -927,6 +1033,131 @@ struct Open {
     base: usize,
 }
 
+/// The nodes the unfolded tree under `id` has: 1 for a scalar, and 1 plus its children's (a
+/// shared node counted at each place it is read) for a collection. Total: a child that is not
+/// lower than `bound`, or not in the buffers, counts 0, which a well-formed tree never has
+/// (`nodes_wf`), and which makes the recursion end on the id alone.
+pub(crate) open spec fn tree_size(recs: Seq<Rec>, kids: Seq<NodeId>, id: NodeId) -> nat
+    decreases 2 * (id as int) + 1, 0int,
+{
+    if (id as int) < recs.len() && is_collection(kind_of(recs[id as int].meta)) {
+        1 + kids_size(
+            recs,
+            kids,
+            id,
+            pair_spec(recs[id as int].payload).0 as int,
+            (pair_spec(recs[id as int].payload).0 + child_count(recs[id as int])) as int,
+        )
+    } else {
+        1
+    }
+}
+
+/// The unfolded sizes of the children `from..to` of the collection `bound`.
+pub(crate) open spec fn kids_size(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    bound: NodeId,
+    from: int,
+    to: int,
+) -> nat
+    decreases 2 * (bound as int), if from < to { to - from } else { 0int },
+{
+    if 0 <= from && from < to && from < kids.len() {
+        (if kids[from] < bound {
+            tree_size(recs, kids, kids[from])
+        } else {
+            0
+        }) + kids_size(recs, kids, bound, from + 1, to)
+    } else {
+        0
+    }
+}
+
+/// What a frame of the walk has left to copy: its children from `next` on.
+spec fn frame_left(recs: Seq<Rec>, kids: Seq<NodeId>, f: Open) -> nat {
+    if (f.id as int) < recs.len() {
+        kids_size(
+            recs,
+            kids,
+            f.id,
+            (pair_spec(recs[f.id as int].payload).0 + f.next) as int,
+            (pair_spec(recs[f.id as int].payload).0 + child_count(recs[f.id as int])) as int,
+        )
+    } else {
+        0
+    }
+}
+
+/// What every open frame has left to copy.
+spec fn left_of(recs: Seq<Rec>, kids: Seq<NodeId>, open: Seq<Open>) -> nat
+    decreases open.len(),
+{
+    if open.len() == 0 {
+        0
+    } else {
+        frame_left(recs, kids, open.last()) + left_of(recs, kids, open.drop_last())
+    }
+}
+
+/// A frame reads a collection of the source, `next` children in.
+spec fn frame_wf(recs: Seq<Rec>, f: Open) -> bool {
+    &&& (f.id as int) < recs.len()
+    &&& is_collection(kind_of(recs[f.id as int].meta))
+    &&& f.next <= child_count(recs[f.id as int])
+}
+
+/// A collection's unfolded size is one more than its children's, and every node's is at least
+/// one: where the pending root and an open frame meet.
+proof fn lemma_size_unfold(recs: Seq<Rec>, kids: Seq<NodeId>, bytes: Seq<u8>, id: NodeId)
+    requires
+        nodes_wf(recs, kids, bytes),
+        (id as int) < recs.len(),
+    ensures
+        tree_size(recs, kids, id) >= 1,
+        is_collection(kind_of(recs[id as int].meta)) ==> tree_size(recs, kids, id) == 1 + frame_left(
+            recs,
+            kids,
+            Open { id, next: 0, base: 0 },
+        ),
+{
+}
+
+/// A frame with a child left: the child's size and the frame's left after it make the frame's
+/// left before.
+proof fn lemma_frame_step(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    bytes: Seq<u8>,
+    f: Open,
+    child: NodeId,
+)
+    requires
+        nodes_wf(recs, kids, bytes),
+        frame_wf(recs, f),
+        f.next < child_count(recs[f.id as int]),
+        child == kids[pair_spec(recs[f.id as int].payload).0 + f.next],
+    ensures
+        child < f.id,
+        frame_left(recs, kids, f) == tree_size(recs, kids, child) + frame_left(
+            recs,
+            kids,
+            Open { id: f.id, next: (f.next + 1) as usize, base: f.base },
+        ),
+{
+    assert(rec_wf(recs, kids, bytes, f.id as int));
+}
+
+/// A frame with no child left has nothing left.
+proof fn lemma_frame_done(recs: Seq<Rec>, kids: Seq<NodeId>, f: Open)
+    requires
+        frame_wf(recs, f),
+        f.next >= child_count(recs[f.id as int]),
+    ensures
+        frame_left(recs, kids, f) == 0,
+{
+}
+
 /// Records that `copied` is the copy of the shared node `id` of a source of `len` nodes: the table
 /// is empty until the source has a shared node to copy, and then `len` long.
 #[expect(clippy::len_zero, reason = "Verus reasons about `len`, not `is_empty`")]
@@ -970,6 +1201,7 @@ impl Writer {
         ensures
             final(self).wf(),
             final(self).count() >= old(self).count(),
+            final(self).grew_from(old(self)),
             r is Ok ==> (r->Ok_0 as int) < final(self).count(),
     {
         let rec = *src.rec(id);
@@ -1009,7 +1241,7 @@ impl Writer {
     /// that), so a tree with no alias never pays for the table. It belongs to `src` alone:
     /// another tree's copies are another table's.
     #[expect(clippy::len_zero, reason = "Verus reasons about `len`, not `is_empty`")]
-    #[verifier::exec_allows_no_decreases_clause]
+    #[expect(clippy::too_many_lines, reason = "the termination proof's ghost code is most of the body")]
     pub(crate) fn copy(&mut self, src: &Nodes, root: NodeId, memo: &mut Vec<Option<NodeId>>) -> (r:
         Result<NodeId, Overflow>)
         requires
@@ -1019,20 +1251,34 @@ impl Writer {
             memo_below(old(memo)@, old(self).count()),
         ensures
             final(self).wf(),
+            final(self).grew_from(old(self)),
             r is Ok ==> (r->Ok_0 as int) < final(self).count(),
     {
+        proof {
+            use_type_invariant(src);
+        }
+        let ghost recs = src.recs@;
+        let ghost kids = src.kids@;
+        let ghost bytes = encode_utf8(src.text@);
         let mut open: Vec<Open> = Vec::new();
         let mut current = root;
         loop
             invariant
                 self.wf(),
+                self.grew_from(old(self)),
+                nodes_wf(recs, kids, bytes),
+                recs == src.recs@,
+                kids == src.kids@,
                 (current as int) < src.recs().len(),
                 memo@.len() == 0 || memo@.len() == src.recs().len(),
                 memo_below(memo@, self.count()),
-                forall|k: int|
-                    0 <= k < open@.len() ==> (#[trigger] open@[k].id as int) < src.recs().len()
-                        && is_collection(kind_of(src.recs()[open@[k].id as int].meta)),
+                forall|k: int| 0 <= k < open@.len() ==> frame_wf(recs, #[trigger] open@[k]),
+            decreases tree_size(recs, kids, current) + left_of(recs, kids, open@),
         {
+            let ghost m0 = tree_size(recs, kids, current) + left_of(recs, kids, open@);
+            proof {
+                lemma_size_unfold(recs, kids, bytes, current);
+            }
             let rec = *src.rec(current);
             let shared = rec.meta & SHARED != 0;
             let kind = rec.meta & KIND_MASK;
@@ -1046,6 +1292,11 @@ impl Writer {
                 None => {
                     if kind == SEQ || kind == MAP {
                         let base = self.begin();
+                        proof {
+                            let f = Open { id: current, next: 0, base };
+                            assert(open@.push(f).drop_last() =~= open@);
+                            assert(is_collection(kind_of(recs[current as int].meta)));
+                        }
                         open.push(Open { id: current, next: 0, base });
                         None
                     } else {
@@ -1061,16 +1312,20 @@ impl Writer {
             loop
                 invariant
                     self.wf(),
+                    self.grew_from(old(self)),
+                    nodes_wf(recs, kids, bytes),
+                    recs == src.recs@,
+                    kids == src.kids@,
                     (current as int) < src.recs().len(),
                     memo@.len() == 0 || memo@.len() == src.recs().len(),
                     memo_below(memo@, self.count()),
-                    forall|k: int|
-                        0 <= k < open@.len() ==> (#[trigger] open@[k].id as int)
-                            < src.recs().len() && is_collection(
-                            kind_of(src.recs()[open@[k].id as int].meta),
-                        ),
+                    forall|k: int| 0 <= k < open@.len() ==> frame_wf(recs, #[trigger] open@[k]),
                     finished is Some ==> (finished->Some_0 as int) < self.count(),
                     finished is None ==> open@.len() > 0,
+                    left_of(recs, kids, open@) < m0,
+                ensures
+                    tree_size(recs, kids, current) + left_of(recs, kids, open@) < m0,
+                decreases left_of(recs, kids, open@), open@.len(),
             {
                 if let Some(id) = finished {
                     if open.len() == 0 {
@@ -1080,12 +1335,20 @@ impl Writer {
                 }
                 let at = open.len() - 1;
                 let top = open[at];
-                let kids = src.children(top.id);
-                if top.next < kids.len() {
-                    let child = kids[top.next];
+                let kids_of_top = src.children(top.id);
+                if top.next < kids_of_top.len() {
+                    let child = kids_of_top[top.next];
+                    let ghost next = Open { id: top.id, next: (top.next + 1) as usize, base: top.base };
+                    proof {
+                        lemma_frame_step(recs, kids, bytes, top, child);
+                        assert(open@.update(at as int, next).drop_last() =~= open@.drop_last());
+                    }
                     open.set(at, Open { id: top.id, next: top.next + 1, base: top.base });
                     current = child;
                     break ;
+                }
+                proof {
+                    lemma_frame_done(recs, kids, top);
                 }
                 open.pop();
                 let rec = *src.rec(top.id);
