@@ -1579,7 +1579,7 @@ dependencies = [
  "gix-error",
  "gix-macros",
  "itoa",
- "jiff 1.0.2",
+ "jiff",
 ]
 
 [[package]]
@@ -2488,26 +2488,12 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "jiff"
-version = "0.2.41"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fcefdcefac59ac8f8401852e3427d55610481fc41e6625c39bac62d2d771623a"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
- "jiff-core 0.1.4",
- "jiff-static 0.2.41",
- "log",
- "portable-atomic",
- "portable-atomic-util",
- "serde_core",
-]
-
-[[package]]
-name = "jiff"
-version = "1.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5e77cbfb9fff4798e283c2d69dff39fc2c45e7da017e5ce95b654e46ea41236"
-dependencies = [
- "jiff-core 1.0.1",
- "jiff-static 1.0.2",
+ "jiff-core",
+ "jiff-static",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
@@ -2518,41 +2504,20 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "0.1.4"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77a24020db0ee88d1c681d677681bd31f9f4ea189a455425223d52ce4f1508aa"
-dependencies = [
- "log",
-]
-
-[[package]]
-name = "jiff-core"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6b46a105a9874634dd96231021526bf24ca04955a5998c59a9c7666e634b7b8"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
 dependencies = [
  "log",
 ]
 
 [[package]]
 name = "jiff-static"
-version = "0.2.41"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "203edf9b0ce4083ec8fbf4adc823eac89768ea994b4953fc0dab1b90083234dd"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
 dependencies = [
- "jiff-core 0.1.4",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "jiff-static"
-version = "1.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e9067a0b23e5be3147d56b2dcf652b18e6b1364caca93fb157653b6fbcab23a9"
-dependencies = [
- "jiff-core 1.0.1",
+ "jiff-core",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
@@ -3574,7 +3539,7 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 name = "opentide"
 version = "1.2.0"
 dependencies = [
- "jiff 0.2.41",
+ "jiff",
  "opentide-analysis",
  "opentide-cli",
  "opentide-compile",
@@ -3671,7 +3636,7 @@ dependencies = [
  "indexmap",
  "inquire",
  "insta",
- "jiff 0.2.41",
+ "jiff",
  "jsonc-parser",
  "jsonschema",
  "opentide-analysis",
@@ -3748,7 +3713,7 @@ dependencies = [
  "gix-revwalk",
  "gix-worktree",
  "indexmap",
- "jiff 0.2.41",
+ "jiff",
  "minijinja",
  "opentide-core",
  "opentide-kql",
@@ -3780,7 +3745,7 @@ dependencies = [
  "caseless",
  "http",
  "hyper-util",
- "jiff 0.2.41",
+ "jiff",
  "jsonwebtoken",
  "opentide-cassette",
  "opentide-compile",
@@ -3986,7 +3951,7 @@ dependencies = [
  "arbitrary",
  "arbtest",
  "base64 0.23.1",
- "jiff 0.2.41",
+ "jiff",
  "opentide",
  "opentide-analysis",
  "opentide-cassette",
@@ -4149,7 +4114,7 @@ name = "opentide-native"
 version = "1.2.0"
 dependencies = [
  "indexmap",
- "jiff 0.2.41",
+ "jiff",
  "opentide",
  "opentide-schema",
  "pyo3",
@@ -4196,7 +4161,7 @@ dependencies = [
  "garde",
  "indexmap",
  "insta",
- "jiff 0.2.41",
+ "jiff",
  "opentide-core",
  "opentide-datadog",
  "opentide-dataset",
@@ -4268,7 +4233,7 @@ version = "1.2.0"
 dependencies = [
  "dunce",
  "indexmap",
- "jiff 0.2.41",
+ "jiff",
  "notify",
  "opentide-core",
  "opentide-schema",
@@ -5144,7 +5109,7 @@ checksum = "cd5a841e76c67fd1268613d8117baaf6b021019b07bc152b2dca77865865fc2d"
 dependencies = [
  "futures",
  "indexmap",
- "jiff 1.0.2",
+ "jiff",
  "libc",
  "pastey",
  "percent-encoding",
@@ -5344,9 +5309,9 @@ dependencies = [
 
 [[package]]
 name = "saphyr"
-version = "0.3.3"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3aa37a62b2a28868277e83b6f651dc9581751db73d1cb51132c73c0b4ec7f70a"
+checksum = "0f11167c67bce89a26f450f8621bcc6faff72d463a717db7c4f30d9c94a23b55"
 dependencies = [
  "hashlink",
  "ordered-float 5.5.1",
@@ -5356,9 +5321,9 @@ dependencies = [
 
 [[package]]
 name = "saphyr-parser"
-version = "0.3.3"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48cf5a82d41247a625f040af08e91008fec945bce3b0bffba992c44af092caa2"
+checksum = "8af5472a0fd13242ab1e30a2ae6290d5b875a095dd17b21c26d01d556cf766bd"
 dependencies = [
  "arraydeque",
  "thiserror 2.0.21",
@@ -7238,7 +7203,7 @@ dependencies = [
  "dunce",
  "glob",
  "indexmap",
- "jiff 0.2.41",
+ "jiff",
  "jsonschema",
  "opentide-analysis",
  "opentide-cassette",

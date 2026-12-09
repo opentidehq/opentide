@@ -18,7 +18,7 @@ const COMMAND: &str = "rules unreviewed";
 /// `evaluated_at`, a machine-read value of the JSON document whose format
 /// is its contract: RFC 3339 in UTC (`Z`), with microseconds when there are any.
 fn evaluated_at(now: Timestamp) -> String {
-    let utc = now.to_zoned(jiff::tz::TimeZone::UTC);
+    let utc = now.to_zoned_datetime(jiff::tz::TimeZone::UTC);
     let micros = utc.subsec_nanosecond() / 1000;
     let base = utc.strftime("%Y-%m-%dT%H:%M:%S").to_string();
     if micros == 0 {

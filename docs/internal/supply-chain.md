@@ -77,15 +77,15 @@ with `rmcp` 3.12, which no longer enables `schemars/chrono04`.
 
 Nine more, RUSTSEC-2026-0574 to RUSTSEC-2026-0582 (`heapless` 0.8, unsound), went with the move to
 the gix 0.29 generation, whose `gix-hash` uses `faster-hex` 2.0, where `heapless` is optional
-([#1675](https://github.com/opentidehq/opentide/issues/1675)). That generation reads dates with
-`jiff` 1 and locks with `parking_lot` 0.13, so `[bans] skip` names the second versions (see Bans).
+([#1675](https://github.com/opentidehq/opentide/issues/1675)). That generation locks with
+`parking_lot` 0.13, so `[bans] skip` names the second versions (see Bans).
 
 An earlier one, RUSTSEC-2024-0449
 (`unsafe-libyaml`, unmaintained, through `serde_yaml` 0.9), went when the engine moved its Tide
 YAML onto the node tree every crate reads YAML with, `opentide_core::node` (saphyr, YAML 1.2)
 ([#850](https://github.com/opentidehq/opentide/issues/850)).
 
-**Bans.** A second version of a crate we ship fails, unless `[bans] skip` lists it with its reason. There is `syn` 2, which `garde_derive` 0.23 needs (`opentide-schema`'s validation derive, plan D-2; no garde release uses `syn` 3 yet), beside the `syn` 3 of every other proc macro. The gix 0.29 generation (#1675) also brings `jiff` 1 (with `jiff-core` 1), `parking_lot` 0.13 (with `parking_lot_core` 0.10, `lock_api` 0.5 and `redox_syscall` 0.9) beside `jiff` 0.2 and `parking_lot` 0.12: `skip` names each. We stay on `jiff` 0.2 because the `opentide` facade re-exports `jiff::Timestamp`, so `jiff` 1 is a facade major; `crossterm`, `prodash` and `jsonschema` are still on `parking_lot` 0.12. Dev-dependencies are
+**Bans.** A second version of a crate we ship fails, unless `[bans] skip` lists it with its reason. There is `syn` 2, which `garde_derive` 0.23 needs (`opentide-schema`'s validation derive, plan D-2; no garde release uses `syn` 3 yet), beside the `syn` 3 of every other proc macro. The gix 0.29 generation (#1675) also brings `parking_lot` 0.13 (with `parking_lot_core` 0.10, `lock_api` 0.5 and `redox_syscall` 0.9) beside `parking_lot` 0.12: `skip` names each; `crossterm`, `prodash` and `jsonschema` are still on `parking_lot` 0.12. Its `jiff` 1 is the workspace's own since the workspace moved to it (#3356), so one `jiff` ships. Dev-dependencies are
 left out, as cargo-deny leaves them out by default. These test tools duplicate a shipped crate,
 reviewed and harmless because none of them ships: `insta`'s `similar` 2 beside the `similar` 3
 of `snapbox`, the shipped `opentide-workspace` (`validate --fix --dry-run`'s diff) and xtask,

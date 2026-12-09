@@ -178,8 +178,6 @@ fn punctuation(ch: char) -> K {
         '}' => K::RBrace,
         ',' => K::Comma,
         '|' => K::Pipe,
-        '.' => K::Dot,
-        '*' => K::Star,
         _ => K::Other,
     }
 }
@@ -190,7 +188,6 @@ fn operator(op: &str) -> K {
         "==" => K::EqEq,
         "<=" => K::LtEq,
         ">=" => K::GtEq,
-        "!=" => K::NotEqual,
         ":" => K::Colon,
         "=" => K::Eq,
         "<" => K::Lt,

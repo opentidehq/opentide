@@ -282,16 +282,16 @@ fn parse_instant(value: &str, flag: &str) -> Result<jiff::Timestamp, String> {
     if let Ok(moment) = text.parse::<jiff::Timestamp>() {
         return Ok(moment);
     }
-    if let Ok(zoned) = text.parse::<jiff::Zoned>() {
+    if let Ok(zoned) = text.parse::<jiff::ZonedDateTime>() {
         return Ok(zoned.timestamp());
     }
     if let Ok(civil) = text.parse::<jiff::civil::DateTime>()
-        && let Ok(moment) = civil.to_zoned(jiff::tz::TimeZone::UTC)
+        && let Ok(moment) = civil.to_zoned_datetime(jiff::tz::TimeZone::UTC)
     {
         return Ok(moment.timestamp());
     }
     if let Ok(date) = text.parse::<jiff::civil::Date>()
-        && let Ok(moment) = date.to_zoned(jiff::tz::TimeZone::UTC)
+        && let Ok(moment) = date.to_zoned_datetime(jiff::tz::TimeZone::UTC)
     {
         return Ok(moment.timestamp());
     }

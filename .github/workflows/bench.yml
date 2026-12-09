@@ -76,7 +76,7 @@ jobs:
       # that the crates both build hit). This workflow saves none: its two
       # target trees evicted the caches pull requests restore (the 10 GB
       # GitHub keeps per repository).
-      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: sccache@0.19.0
       # The compiler cache's week: its key is the toolchain and the ISO week,

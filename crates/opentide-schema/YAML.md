@@ -66,12 +66,6 @@ Merge keys (`<<: *base`) are a YAML 1.1 type that YAML 1.2 dropped: `<<` is an o
 
 Changelog: **Tide objects are read as YAML 1.2**. Changes how an existing workspace file reads: **yes** (a question for the maintainers in the PR).
 
-### tab-after-colon
-
-saphyr refuses a tab right after a mapping's `:` (`a:<TAB>1`), which libyaml accepts and the YAML 1.2 grammar allows as separating white space. A space before the tab (`a: <TAB>1`) is read by both.
-
-Changelog: **Tide objects are read as YAML 1.2**. Changes how an existing workspace file reads: **yes** (a question for the maintainers in the PR).
-
 ### tags
 
 Tags follow the YAML 1.2 core schema: the non-specific `!` makes a string (`! 12` is the string 12), an explicit `!!int`, `!!float`, `!!bool` or `!!null` must fit its text, and other tags (`!!binary`, `!!set`, `!!omap`, `!!pairs`, `!!timestamp`, local tags) refuse the file, where the Pydantic models constructed Python objects. A plain `=` or `<<` is a string (PyYAML had no constructor for them).
@@ -215,7 +209,7 @@ Changelog: **Tide objects are read as YAML 1.2**. Changes how an existing worksp
 | Case | YAML | Oracle (PyYAML, YAML 1.1) | opentide-schema (saphyr, YAML 1.2) | |
 |---|---|---|---|---|
 | tab-indent | `"a:\n\tb: 1\n"` | refused: while scanning for the next token | refused: tabs disallowed within this context (block indentation) (line 2, column 2) | same |
-| tab-after-colon | `"a:\t1\nb: \tx\n"` | {"a": 1, "b": "x"} | refused: ':' must be followed by a valid YAML whitespace (line 1, column 4) | [tab-after-colon](#tab-after-colon) |
+| tab-after-colon | `"a:\t1\nb: \tx\n"` | {"a": 1, "b": "x"} | {"a": 1, "b": "x"} | same |
 | tab-in-value | `"a: x\ty\n"` | {"a": "x\ty"} | {"a": "x\ty"} | same |
 | tab-appended-key | `"a: 1\n\tindent: tab\n"` | refused: while scanning a plain scalar | refused: while scanning a plain scalar, found a tab (line 2, column 1) | same |
 | tab-in-flow | `"a: [1,\t2]\n"` | {"a": [1, 2]} | {"a": [1, 2]} | same |

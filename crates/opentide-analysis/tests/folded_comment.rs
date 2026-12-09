@@ -139,3 +139,16 @@ fn a_comment_that_loses_nothing_is_not_reported() {
         assert_eq!(folded(&rule(block)), [], "{case}");
     }
 }
+
+/// #3378: a lone `\r` and `\r\n` end the source lines the comment's check
+/// reads: the same findings, on the same lines, as in the `\n` file.
+#[test]
+fn a_folded_comment_is_found_on_lines_ending_in_cr() {
+    let lf =
+        rule("  sentinel:\n    query: >-\n      SecurityEvent\n      // note\n      | take 1\n");
+    let want = folded(&lf);
+    assert_eq!(want.len(), 1, "{want:?}");
+    for break_ in ["\r\n", "\r"] {
+        assert_eq!(folded(&lf.replace('\n', break_)), want, "{break_:?}");
+    }
+}
