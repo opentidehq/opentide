@@ -8,6 +8,9 @@ use crate::check::range;
 use crate::nav::{first_child_span, span, text};
 use crate::syntax::SyntaxNode;
 use crate::{Catalog, KEYWORD_WORDS, MAX_RUNS, MAX_SAMPLE_QUERIES, MAX_SEQUENCE_QUERIES};
+use opentide_core::std_specs::char_of;
+#[cfg(verus_keep_ghost)]
+use opentide_core::std_specs::is_char_value;
 use opentide_core::{ByteSpan, Diagnostic, Severity, codes, suggest};
 use opentide_parse::ast::AstNode;
 use vstd::prelude::*;
@@ -170,11 +173,6 @@ pub(crate) open spec fn pow16(n: nat) -> nat
     }
 }
 
-/// A Unicode scalar value: not a surrogate, at most `10FFFF`.
-pub(crate) open spec fn is_char_value(v: nat) -> bool {
-    v < 0xD800 || (0xE000 <= v <= 0x10FFFF)
-}
-
 /// The first `}` of `t` from byte `j`.
 pub(crate) open spec fn brace(t: Seq<u8>, j: int) -> Option<int>
     decreases t.len() - j,
@@ -253,20 +251,6 @@ fn hex(b: u8) -> (r: Option<u32>)
         b'a'..=b'f' => Some(u32::from(b - b'a') + 10),
         _ => None,
     }
-}
-
-/// The character whose Unicode scalar value is `v`. Trusted
-/// (docs/internal/proofs.md): vstd has no specification of
-/// `char::from_u32`; this adapter states only that, for a value the range
-/// check accepts, it returns the character of that value.
-#[verifier::external_body]
-fn char_of(v: u32) -> (c: char)
-    requires
-        is_char_value(v as nat),
-    ensures
-        c as u32 == v,
-{
-    char::from_u32(v).unwrap_or(char::REPLACEMENT_CHARACTER)
 }
 
 /// The `}` of the `\u{h}` escape whose `\` is at byte `at` of `token`, and

@@ -17,7 +17,7 @@
 //! The Markdown primitives (tables, callouts, fences) are here too, each a
 //! block a section body joins with [`join`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::flavor::Flavor;
 use super::text::{escape_pipes, join, markdown_lines, markdown_text, table_cell};
@@ -255,7 +255,12 @@ fn section_text(section: &Section, level: usize) -> String {
 /// Heading anchors as the flavour assigns them.
 struct Anchors {
     flavor: Flavor,
+    /// How many headings of each base anchor were claimed, which is the next
+    /// `-n` to try.
     seen: HashMap<String, usize>,
+    /// Every anchor handed out: a `-n` is taken only when no heading holds it
+    /// (a literal title can look suffixed, #3268).
+    used: HashSet<String>,
 }
 
 impl Anchors {
@@ -263,19 +268,24 @@ impl Anchors {
         Self {
             flavor,
             seen: HashMap::new(),
+            used: HashSet::new(),
         }
     }
 
     fn claim(&mut self, title: &str) -> String {
         let base = self.flavor.heading_anchor(title);
         let count = self.seen.entry(base.clone()).or_insert(0);
-        let anchor = if *count == 0 {
-            base
-        } else {
-            format!("{base}-{count}")
-        };
-        *count += 1;
-        anchor
+        loop {
+            let anchor = if *count == 0 {
+                base.clone()
+            } else {
+                format!("{base}-{count}")
+            };
+            *count += 1;
+            if self.used.insert(anchor.clone()) {
+                return anchor;
+            }
+        }
     }
 }
 
@@ -511,6 +521,44 @@ mod tests {
             page.render()
                 .contains("## Deployment\n\nbody\n\n### Tenant targeting\n\nrows")
         );
+    }
+
+    fn claimed(flavor: Flavor, titles: &[&str]) -> Vec<String> {
+        let mut claims = Anchors::new(flavor);
+        titles.iter().map(|title| claims.claim(title)).collect()
+    }
+
+    /// A repeated heading's `-1` is never an anchor a literal title already
+    /// holds, in either order (#3268).
+    #[test]
+    fn a_suffixed_anchor_is_never_handed_out_twice() {
+        let github = Flavor::Github;
+        assert_eq!(claimed(github, &["a", "a", "a-1"]), ["a", "a-1", "a-1-1"]);
+        assert_eq!(claimed(github, &["a-1", "a", "a"]), ["a-1", "a", "a-2"]);
+        assert_eq!(
+            claimed(github, &["a", "a", "a", "a-1", "a-2"]),
+            ["a", "a-1", "a-2", "a-1-1", "a-2-1"]
+        );
+        // Without a collision the anchors are as they were.
+        assert_eq!(
+            claimed(github, &["a", "b", "a", "a"]),
+            ["a", "b", "a-1", "a-2"]
+        );
+    }
+
+    proptest::proptest! {
+        /// Whatever the titles, no two headings share an anchor.
+        #[test]
+        fn claimed_anchors_are_distinct(
+            titles in proptest::collection::vec("[ab1-]{1,3}", 0..24),
+        ) {
+            let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+            for flavor in [Flavor::Github, Flavor::Gitlab, Flavor::Generic] {
+                let anchors = claimed(flavor, &titles);
+                let distinct: HashSet<&String> = anchors.iter().collect();
+                proptest::prop_assert_eq!(distinct.len(), anchors.len(), "{:?}: {:?}", titles, anchors);
+            }
+        }
     }
 
     #[test]

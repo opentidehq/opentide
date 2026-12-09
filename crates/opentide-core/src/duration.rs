@@ -342,12 +342,31 @@ pub fn duration_seconds(value: &str, allow_zero: bool) -> (r: Result<u128, Durat
     Ok(total)
 }
 
-/// An Elastic duration opentide writes, in seconds: [`duration_seconds`],
-/// refused past [`ELASTIC_MAX_SECONDS`] rather than written as a saturated
-/// number (#1982).
+/// What [`elastic_seconds`] returns for `text`: [`Iso8601::seconds`] on
+/// Elastic's grammar (no weeks, upper-case designators, the shorthand, at
+/// most [`ELASTIC_MAX_SECONDS`]), refused where it is zero and zero is not
+/// allowed.
+pub open spec fn elastic_spec(text: Seq<char>, allow_zero: bool) -> Result<u128, DurationError> {
+    match iso8601_spec(false, false, true, ELASTIC_MAX_SECONDS as u64, text) {
+        Ok(seconds) => if seconds == 0 && !allow_zero {
+            Err(DurationError::NotPositive)
+        } else {
+            Ok(seconds as u128)
+        },
+        Err(Iso8601Error::Format) => Err(DurationError::Format),
+        Err(Iso8601Error::TooLong) => Err(DurationError::TooLong),
+    }
+}
+
+/// An Elastic duration opentide writes, in seconds: the shorthand
+/// (`1h10m`) or ISO 8601 (`PT1H`, `P14D`), refused past
+/// [`ELASTIC_MAX_SECONDS`] rather than written as a saturated number (#1982).
 ///
-/// Proved: `Ok` exactly when [`duration_seconds`] is `Ok` with at most
-/// [`ELASTIC_MAX_SECONDS`], and then that number.
+/// Proved: `elastic_spec`, [`Iso8601::seconds`] on Elastic's grammar: `Ok`
+/// exactly when the text is a duration of at most [`ELASTIC_MAX_SECONDS`]
+/// (positive, where zero is not allowed), and then its seconds. The test
+/// `elastic_seconds_reads_what_the_patterns_match` holds it equal to
+/// [`duration_seconds`] (the regular expressions) bounded as before.
 ///
 /// # Errors
 ///
@@ -355,21 +374,24 @@ pub fn duration_seconds(value: &str, allow_zero: bool) -> (r: Result<u128, Durat
 /// [`ELASTIC_MAX_SECONDS`].
 pub fn elastic_seconds(value: &str, allow_zero: bool) -> (r: Result<u128, DurationError>)
     ensures
-        r == (match duration_spec(value@, allow_zero) {
-            Ok(seconds) => if seconds <= ELASTIC_MAX_SECONDS {
-                Ok(seconds)
-            } else {
-                Err(DurationError::TooLong)
-            },
-            Err(error) => Err(error),
-        }),
+        r == elastic_spec(value@, allow_zero),
         r matches Ok(seconds) ==> seconds <= ELASTIC_MAX_SECONDS,
 {
-    let seconds = duration_seconds(value, allow_zero)?;
-    if seconds > ELASTIC_MAX_SECONDS {
-        return Err(DurationError::TooLong);
+    let grammar = Iso8601 {
+        weeks: false,
+        any_case: false,
+        shorthand: true,
+        max_seconds: 0x7fff_ffff_ffff_ffff,
+    };
+    let seconds = match grammar.seconds(value) {
+        Ok(seconds) => seconds,
+        Err(Iso8601Error::Format) => return Err(DurationError::Format),
+        Err(Iso8601Error::TooLong) => return Err(DurationError::TooLong),
+    };
+    if seconds == 0 && !allow_zero {
+        return Err(DurationError::NotPositive);
     }
-    Ok(seconds)
+    Ok(u128::from(seconds))
 }
 
 /// The window a rule runs over, in seconds: `interval` plus `lookback`,
@@ -447,6 +469,122 @@ const WEEK: u64 = 7 * DAY;
 /// The shorthand's units, in order, as numbers (`SHORTHAND_UNITS`).
 pub open spec fn shorthand_units() -> Seq<(char, u64)> {
     seq![('d', 86_400u64), ('h', 3600u64), ('m', 60u64), ('s', 1u64)]
+}
+
+/// ISO 8601's date units as numbers (`DATE_UNITS_WEEKS`, `DATE_UNITS`).
+pub open spec fn date_units(weeks: bool) -> Seq<(char, u64)> {
+    if weeks {
+        seq![('W', 604_800u64), ('D', 86_400u64)]
+    } else {
+        seq![('D', 86_400u64)]
+    }
+}
+
+/// ISO 8601's time units as numbers (`TIME_UNITS`).
+pub open spec fn time_units() -> Seq<(char, u64)> {
+    seq![('H', 3600u64), ('M', 60u64), ('S', 1u64)]
+}
+
+/// The units a part may be written in: the time part's after the `T`.
+pub open spec fn iso_units(time: bool, weeks: bool) -> Seq<(char, u64)> {
+    if time {
+        time_units()
+    } else {
+        date_units(weeks)
+    }
+}
+
+/// An ISO 8601 reading so far: the run, whether the `T` has come, whether
+/// the last character was it.
+pub ghost struct IsoRun {
+    /// The parts read.
+    pub run: Run,
+    /// Whether the time part has begun.
+    pub time: bool,
+    /// Whether the last character was the `T`.
+    pub ends_t: bool,
+}
+
+/// Nothing read after the `P`.
+pub open spec fn iso_start() -> IsoRun {
+    IsoRun { run: run_init(), time: false, ends_t: false }
+}
+
+/// `s` after the character `c`: a `T` between parts begins the time part
+/// (its units start again), anything else is a run's character.
+pub open spec fn iso_step(s: IsoRun, c: char, weeks: bool, any_case: bool) -> Option<IsoRun> {
+    if !s.time && !s.run.digits && unit_is(c, 'T', any_case) {
+        Some(IsoRun { run: Run { next: 0, ..s.run }, time: true, ends_t: true })
+    } else {
+        match run_step(s.run, c, iso_units(s.time, weeks), any_case) {
+            Some(run) => Some(IsoRun { run, time: s.time, ends_t: false }),
+            None => None,
+        }
+    }
+}
+
+/// `s` after every character of `text`.
+pub open spec fn iso_from(s: IsoRun, text: Seq<char>, weeks: bool, any_case: bool) -> Option<
+    IsoRun,
+>
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        Some(s)
+    } else {
+        match iso_step(s, text[0], weeks, any_case) {
+            Some(next) => iso_from(next, text.drop_first(), weeks, any_case),
+            None => None,
+        }
+    }
+}
+
+/// What [`Iso8601::seconds`] gives a text that starts with the `P`: the
+/// parts' sum, as `run_from` reads it, unless the text ends in the `T` or in
+/// the digits of a part, or has no part.
+pub open spec fn iso_spec(text: Seq<char>, weeks: bool, any_case: bool, max: u64) -> Result<
+    u64,
+    Iso8601Error,
+> {
+    if text.len() == 0 || !unit_is(text[0], 'P', any_case) {
+        Err(Iso8601Error::Format)
+    } else {
+        match iso_from(iso_start(), text.drop_first(), weeks, any_case) {
+            None => Err(Iso8601Error::Format),
+            Some(end) => if end.run.digits || end.ends_t || !end.run.any {
+                Err(Iso8601Error::Format)
+            } else if end.run.total <= max {
+                Ok(end.run.total as u64)
+            } else {
+                Err(Iso8601Error::TooLong)
+            },
+        }
+    }
+}
+
+/// What [`Iso8601::seconds`] gives `text`: the shorthand's parts (where the
+/// grammar takes it, and the text is a run that ends between parts with a
+/// part written), else ISO 8601 (`iso_spec`).
+pub open spec fn iso8601_spec(
+    weeks: bool,
+    any_case: bool,
+    shorthand: bool,
+    max: u64,
+    text: Seq<char>,
+) -> Result<u64, Iso8601Error> {
+    let read = if shorthand {
+        run_from(run_init(), text, shorthand_units(), false)
+    } else {
+        None
+    };
+    match read {
+        Some(run) if !run.digits && run.any => if run.total <= max {
+            Ok(run.total as u64)
+        } else {
+            Err(Iso8601Error::TooLong)
+        },
+        _ => iso_spec(text, weeks, any_case, max),
+    }
 }
 
 /// The shorthand's units, in order.
@@ -626,6 +764,20 @@ impl Reader {
             digits: false,
             run: Ghost(run_init()),
         }
+    }
+
+    /// The time part begins: its units start again.
+    fn begin_time(&mut self)
+        ensures
+            old(self).holds() ==> final(self).holds() && final(self).run@ == (Run {
+                next: 0,
+                ..old(self).run@
+            }),
+    {
+        self.next = 0;
+        proof {
+            self.run = Ghost(Run { next: 0, ..self.run@ });
+        };
     }
 
     /// Reads `c` against `units`; `false` when it cannot come next: a unit
@@ -852,10 +1004,12 @@ impl Iso8601 {
     /// callers trim it where blanks are allowed.
     ///
     /// Proved: never more than `max_seconds`, and never an overflow or a
-    /// panic, whatever the text. A text the shorthand reads (`30m`, `1h10m`:
-    /// a run of `<digits><unit>` parts, `run_from`) is the sum of its parts,
-    /// `amount * unit` each, when that is at most `max_seconds`, else
-    /// [`Iso8601Error::TooLong`].
+    /// panic, whatever the text; exactly `iso8601_spec`. A text the shorthand
+    /// reads (`30m`, `1h10m`: a run of `<digits><unit>` parts, `run_from`) is
+    /// the sum of its parts, `amount * unit` each, when that is at most
+    /// `max_seconds`, else [`Iso8601Error::TooLong`]. Any other text is
+    /// `iso_spec`: the run with the `T` that restarts the units, over the
+    /// exact numbers, after the `P`.
     ///
     /// # Errors
     ///
@@ -864,20 +1018,14 @@ impl Iso8601 {
     pub fn seconds(&self, text: &str) -> (r: Result<u64, Iso8601Error>)
         ensures
             r matches Ok(seconds) ==> seconds <= self.max_seconds,
-            self.shorthand ==> (match run_from(run_init(), text@, shorthand_units(), false) {
-                Some(run) => (!run.digits && run.any) ==> r == (if run.total <= self.max_seconds {
-                    Ok(run.total as u64)
-                } else {
-                    Err(Iso8601Error::TooLong)
-                }),
-                None => true,
-            }),
+            r == iso8601_spec(self.weeks, self.any_case, self.shorthand, self.max_seconds, text@),
     {
+        proof {
+            assert(SHORTHAND_UNITS@ =~= shorthand_units());
+            assert(units_positive(SHORTHAND_UNITS@));
+            reveal_with_fuel(run_from, 2);
+        }
         let shorthand = if self.shorthand {
-            proof {
-                assert(SHORTHAND_UNITS@ =~= shorthand_units());
-                assert(units_positive(SHORTHAND_UNITS@));
-            }
             parts(text, &SHORTHAND_UNITS)
         } else {
             None
@@ -895,6 +1043,7 @@ impl Iso8601 {
     fn iso(&self, text: &str) -> (r: Result<u64, Iso8601Error>)
         ensures
             r matches Ok(seconds) ==> seconds <= self.max_seconds,
+            r == iso_spec(text@, self.weeks, self.any_case, self.max_seconds),
     {
         let ghost t = text@;
         let mut chars = text.chars();
@@ -907,6 +1056,13 @@ impl Iso8601 {
         } else {
             &DATE_UNITS
         };
+        proof {
+            assert(date@ =~= date_units(self.weeks));
+            assert(TIME_UNITS@ =~= time_units());
+            assert(units_positive(date@));
+            assert(units_positive(TIME_UNITS@));
+            assert(t.skip(1) =~= t.drop_first());
+        }
         let mut reader = Reader::new();
         let mut time = false;
         let mut ends_with_t = false;
@@ -914,22 +1070,44 @@ impl Iso8601 {
         loop
             invariant
                 1 <= i <= t.len(),
+                t == text@,
                 chars.remaining() == t.skip(i),
                 reader.next <= (if time {
                     TIME_UNITS.len()
                 } else {
                     date.len()
                 }),
+                reader.holds(),
+                date@ =~= date_units(self.weeks),
+                units_positive(date@),
+                units_positive(TIME_UNITS@),
+                TIME_UNITS@ =~= time_units(),
+                iso_from(
+                    IsoRun { run: reader.run@, time, ends_t: ends_with_t },
+                    t.skip(i),
+                    self.weeks,
+                    self.any_case,
+                ) == iso_from(iso_start(), t.drop_first(), self.weeks, self.any_case),
+            ensures
+                i == t.len(),
             decreases t.len() - i,
         {
             let Some(c) = chars.next() else {
                 break;
             };
+            let ghost before = IsoRun { run: reader.run@, time, ends_t: ends_with_t };
+            proof {
+                assert(c == t[i]);
+                assert(t.skip(i).len() > 0);
+                assert(t.skip(i)[0] == c);
+                assert(t.skip(i).drop_first() =~= t.skip(i + 1));
+                reveal_with_fuel(iso_from, 2);
+            }
             ends_with_t = false;
             if !time && !reader.digits && is_unit(c, 'T', self.any_case) {
                 time = true;
                 ends_with_t = true;
-                reader.next = 0;
+                reader.begin_time();
             } else if !reader.step(
                 c,
                 if time {
@@ -939,17 +1117,560 @@ impl Iso8601 {
                 },
                 self.any_case,
             ) {
+                proof {
+                    assert(iso_step(before, c, self.weeks, self.any_case) is None);
+                    assert(iso_from(iso_start(), t.drop_first(), self.weeks, self.any_case) is None);
+                }
                 return Err(Iso8601Error::Format);
             }
             proof {
                 i = i + 1;
             };
         }
+        proof {
+            assert(t.skip(i) =~= Seq::<char>::empty());
+            reveal_with_fuel(iso_from, 2);
+        }
         if reader.digits || ends_with_t || !reader.read.any {
             return Err(Iso8601Error::Format);
         }
         bounded(reader.read.seconds, self.max_seconds)
     }
+}
+
+// ---------------------------------------------------------------------------
+// Sentinel's durations written and read back (#2947)
+// ---------------------------------------------------------------------------
+
+/// `n` as two digits, `n` below 100.
+pub open spec fn pad2(n: nat) -> Seq<char> {
+    seq![digit_char((n / 10) as u8), digit_char((n % 10) as u8)]
+}
+
+/// The days of a Sentinel duration: `<n>D`, left out for none.
+pub open spec fn sentinel_date(days: nat) -> Seq<char> {
+    if days > 0 {
+        decimal_text(days).push('D')
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The time of a Sentinel duration: `T`, then the hours and the minutes
+/// (each two digits, written from the first part that is not zero, or after
+/// days) and the seconds; nothing for no hours, minutes or seconds.
+pub open spec fn sentinel_time(days: nat, hours: nat, minutes: nat, seconds: nat) -> Seq<char> {
+    if hours > 0 || minutes > 0 || seconds > 0 {
+        seq!['T'] + (if days > 0 || hours > 0 {
+            pad2(hours).push('H')
+        } else {
+            Seq::empty()
+        }) + (if days > 0 || hours > 0 || minutes > 0 {
+            pad2(minutes).push('M')
+        } else {
+            Seq::empty()
+        }) + pad2(seconds).push('S')
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The text Sentinel's API takes for a duration of `seconds`: `P`, the days,
+/// the time (`PT01H00M00S`, `PT30M00S`, `P1D`), `PT0S` for none.
+pub open spec fn sentinel_text(seconds: u64) -> Seq<char> {
+    let days = (seconds / 86_400) as nat;
+    let hours = ((seconds % 86_400) / 3600) as nat;
+    let minutes = ((seconds % 3600) / 60) as nat;
+    let rest = (seconds % 60) as nat;
+    if days == 0 && hours == 0 && minutes == 0 && rest == 0 {
+        seq!['P', 'T', '0', 'S']
+    } else {
+        seq!['P'] + sentinel_date(days) + sentinel_time(days, hours, minutes, rest)
+    }
+}
+
+/// Two digits that read back as `n`.
+proof fn lemma_pad2(n: nat)
+    requires
+        n < 100,
+    ensures
+        is_digits(pad2(n)),
+        dec(pad2(n)) == n,
+{
+    let s = pad2(n);
+    let a = (n / 10) as u8;
+    let b = (n % 10) as u8;
+    assert(digit_char(a) as nat == 48 + a);
+    assert(digit_char(b) as nat == 48 + b);
+    assert(n == (n / 10) * 10 + n % 10) by (nonlinear_arith);
+    reveal_with_fuel(dec, 3);
+    assert(s.drop_last() =~= seq![digit_char(a)]);
+    assert(s.drop_last().drop_last() =~= Seq::<char>::empty());
+    assert(s.last() == digit_char(b));
+    assert(dec(s.drop_last()) == a as nat);
+    assert(dec(s) == a * 10 + b);
+}
+
+/// Reading a text is reading its first part, then the rest.
+proof fn lemma_iso_from_append(s: IsoRun, a: Seq<char>, b: Seq<char>, weeks: bool, any_case: bool)
+    ensures
+        iso_from(s, a + b, weeks, any_case) == (match iso_from(s, a, weeks, any_case) {
+            Some(m) => iso_from(m, b, weeks, any_case),
+            None => None,
+        }),
+    decreases a.len(),
+{
+    reveal_with_fuel(iso_from, 2);
+    if a.len() == 0 {
+        assert(a + b =~= b);
+    } else {
+        assert((a + b)[0] == a[0]);
+        assert((a + b).drop_first() =~= a.drop_first() + b);
+        match iso_step(s, a[0], weeks, any_case) {
+            Some(n) => lemma_iso_from_append(n, a.drop_first(), b, weeks, any_case),
+            None => {},
+        }
+    }
+}
+
+/// Only ASCII digits.
+pub open spec fn digits_only(s: Seq<char>) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> '0' <= #[trigger] s[i] <= '9'
+}
+
+/// Digits add to the part being read: the number they write.
+proof fn lemma_iso_digits(st: IsoRun, ds: Seq<char>, weeks: bool, any_case: bool)
+    requires
+        digits_only(ds),
+        st.run.amount == 0,
+    ensures
+        iso_from(st, ds, weeks, any_case) == Some(
+            IsoRun {
+                run: Run { amount: dec(ds), digits: st.run.digits || ds.len() > 0, ..st.run },
+                time: st.time,
+                ends_t: if ds.len() == 0 {
+                    st.ends_t
+                } else {
+                    false
+                },
+            },
+        ),
+    decreases ds.len(),
+{
+    reveal_with_fuel(iso_from, 2);
+    if ds.len() == 0 {
+    } else {
+        let p = ds.drop_last();
+        let last = ds.last();
+        assert(digits_only(p));
+        lemma_iso_digits(st, p, weeks, any_case);
+        assert(ds =~= p + seq![last]);
+        lemma_iso_from_append(st, p, seq![last], weeks, any_case);
+        assert('0' <= last <= '9');
+        assert(!unit_is(last, 'T', any_case));
+        assert(dec(ds) == dec(p) * 10 + (last as nat - '0' as nat) as nat);
+    }
+}
+
+/// A part, `<digits><unit>`, adds its number times the unit's seconds, and
+/// the next part may not use a unit before it.
+proof fn lemma_iso_unit(
+    st: IsoRun,
+    ds: Seq<char>,
+    u: char,
+    rest: Seq<char>,
+    weeks: bool,
+    any_case: bool,
+    at: nat,
+)
+    requires
+        is_digits(ds),
+        st.run.amount == 0,
+        !st.run.digits,
+        !('0' <= u && u <= '9'),
+        unit_index(iso_units(st.time, weeks), u, any_case, st.run.next) == Some(at),
+    ensures
+        iso_from(st, ds + seq![u] + rest, weeks, any_case) == iso_from(
+            IsoRun {
+                run: Run {
+                    total: (st.run.total + dec(ds) * iso_units(st.time, weeks)[at as int].1) as nat,
+                    amount: 0,
+                    digits: false,
+                    next: (at + 1) as nat,
+                    any: true,
+                },
+                time: st.time,
+                ends_t: false,
+            },
+            rest,
+            weeks,
+            any_case,
+        ),
+{
+    reveal_with_fuel(iso_from, 2);
+    lemma_iso_digits(st, ds, weeks, any_case);
+    lemma_iso_from_append(st, ds + seq![u], rest, weeks, any_case);
+    lemma_iso_from_append(st, ds, seq![u], weeks, any_case);
+}
+
+/// The time of a duration, after the days: the `T`, the hours and minutes
+/// where written, the seconds.
+proof fn lemma_sentinel_time(st: IsoRun, days: nat, hours: nat, minutes: nat, seconds: nat)
+    requires
+        hours < 24,
+        minutes < 60,
+        seconds < 60,
+        hours > 0 || minutes > 0 || seconds > 0,
+        !st.time,
+        !st.run.digits,
+        st.run.amount == 0,
+        !st.ends_t,
+    ensures
+        iso_from(st, sentinel_time(days, hours, minutes, seconds), true, true) == Some(
+            IsoRun {
+                run: Run {
+                    total: (st.run.total + (if days > 0 || hours > 0 {
+                        hours * 3600
+                    } else {
+                        0
+                    }) + (if days > 0 || hours > 0 || minutes > 0 {
+                        minutes * 60
+                    } else {
+                        0
+                    }) + seconds) as nat,
+                    amount: 0,
+                    digits: false,
+                    next: 3,
+                    any: true,
+                },
+                time: true,
+                ends_t: false,
+            },
+        ),
+{
+    reveal_with_fuel(iso_from, 2);
+    reveal_with_fuel(unit_index, 4);
+    lemma_pad2(hours);
+    lemma_pad2(minutes);
+    lemma_pad2(seconds);
+    let wh = days > 0 || hours > 0;
+    let wm = wh || minutes > 0;
+    let hp = if wh { pad2(hours).push('H') } else { Seq::empty() };
+    let mp = if wm { pad2(minutes).push('M') } else { Seq::empty() };
+    let sp = pad2(seconds).push('S');
+    let s1 = IsoRun { run: Run { next: 0, ..st.run }, time: true, ends_t: true };
+    assert(unit_is('T', 'T', true));
+    assert(sentinel_time(days, hours, minutes, seconds) =~= seq!['T'] + (hp + mp + sp));
+    assert((seq!['T'] + (hp + mp + sp)).drop_first() =~= hp + mp + sp);
+    assert(iso_step(st, 'T', true, true) == Some(s1));
+    let whole = hp + mp + sp;
+    assert(iso_from(st, sentinel_time(days, hours, minutes, seconds), true, true) == iso_from(
+        s1,
+        whole,
+        true,
+        true,
+    ));
+    // The hours.
+    let s2 = if wh {
+        IsoRun {
+            run: Run {
+                total: (st.run.total + hours * 3600) as nat,
+                amount: 0,
+                digits: false,
+                next: 1,
+                any: true,
+            },
+            time: true,
+            ends_t: false,
+        }
+    } else {
+        s1
+    };
+    let tail = mp + sp;
+    if wh {
+        assert(whole =~= pad2(hours) + seq!['H'] + tail);
+        assert(unit_index(time_units(), 'H', true, 0) == Some(0nat));
+        lemma_iso_unit(s1, pad2(hours), 'H', tail, true, true, 0);
+    } else {
+        assert(whole =~= tail);
+    }
+    assert(iso_from(s1, whole, true, true) == iso_from(s2, tail, true, true));
+    // The minutes.
+    let s3 = if wm {
+        IsoRun {
+            run: Run {
+                total: (s2.run.total + minutes * 60) as nat,
+                amount: 0,
+                digits: false,
+                next: 2,
+                any: true,
+            },
+            time: true,
+            ends_t: false,
+        }
+    } else {
+        s2
+    };
+    if wm {
+        assert(tail =~= pad2(minutes) + seq!['M'] + sp);
+        assert(unit_index(time_units(), 'M', true, s2.run.next) == Some(1nat));
+        lemma_iso_unit(s2, pad2(minutes), 'M', sp, true, true, 1);
+    } else {
+        assert(tail =~= sp);
+    }
+    assert(iso_from(s2, tail, true, true) == iso_from(s3, sp, true, true));
+    // The seconds.
+    assert(sp =~= pad2(seconds) + seq!['S'] + Seq::<char>::empty());
+    assert(unit_index(time_units(), 'S', true, s3.run.next) == Some(2nat));
+    lemma_iso_unit(s3, pad2(seconds), 'S', Seq::empty(), true, true, 2);
+    assert(s3.time && s3.run.next <= 2);
+    assert(iso_units(true, true)[2].1 == 1u64);
+    assert(dec(pad2(seconds)) == seconds);
+    let done = IsoRun {
+        run: Run { total: (s3.run.total + seconds * 1) as nat, amount: 0, digits: false, next: 3, any: true },
+        time: true,
+        ends_t: false,
+    };
+    assert(iso_from(s3, sp, true, true) == Some(done));
+    assert(s3.run.total == st.run.total + (if wh { hours * 3600 } else { 0 }) + (if wm {
+        minutes * 60
+    } else {
+        0
+    }));
+}
+
+/// Every duration up to the longest Sentinel takes is written as a text that
+/// reads back as the same number of seconds.
+pub proof fn lemma_sentinel_round_trip(seconds: u64)
+    requires
+        seconds <= SENTINEL_MAX_SECONDS,
+    ensures
+        iso_spec(sentinel_text(seconds), true, true, SENTINEL_MAX_SECONDS) == Ok::<
+            u64,
+            Iso8601Error,
+        >(seconds),
+{
+    reveal_with_fuel(iso_from, 2);
+    reveal_with_fuel(unit_index, 4);
+    let days = (seconds / 86_400) as nat;
+    let hours = ((seconds % 86_400) / 3600) as nat;
+    let minutes = ((seconds % 3600) / 60) as nat;
+    let rest = (seconds % 60) as nat;
+    assert(hours < 24 && minutes < 60 && rest < 60);
+    assert(seconds == days * 86_400 + hours * 3600 + minutes * 60 + rest) by (nonlinear_arith)
+        requires
+            days == (seconds / 86_400) as nat,
+            hours == ((seconds % 86_400) / 3600) as nat,
+            minutes == ((seconds % 3600) / 60) as nat,
+            rest == (seconds % 60) as nat,
+    ;
+    let text = sentinel_text(seconds);
+    let s0 = iso_start();
+    assert(unit_is('P', 'P', true));
+    if days == 0 && hours == 0 && minutes == 0 && rest == 0 {
+        assert(text.drop_first() =~= seq!['T', '0', 'S']);
+        let s1 = IsoRun { run: Run { next: 0, ..s0.run }, time: true, ends_t: true };
+        assert(iso_step(s0, 'T', true, true) == Some(s1));
+        assert(seq!['T', '0', 'S'].drop_first() =~= seq!['0'] + seq!['S'] + Seq::<char>::empty());
+        assert(unit_index(time_units(), 'S', true, 0) == Some(2nat));
+        reveal_with_fuel(dec, 3);
+        assert(seq!['0'].drop_last() =~= Seq::<char>::empty());
+        assert(dec(seq!['0']) == 0nat);
+        assert(is_digits(seq!['0']));
+        lemma_iso_unit(s1, seq!['0'], 'S', Seq::empty(), true, true, 2);
+    } else {
+        let dp = sentinel_date(days);
+        let tp = sentinel_time(days, hours, minutes, rest);
+        assert(text =~= seq!['P'] + (dp + tp));
+        assert(text.drop_first() =~= dp + tp);
+        let s1 = if days > 0 {
+            IsoRun {
+                run: Run {
+                    total: (days * 86_400) as nat,
+                    amount: 0,
+                    digits: false,
+                    next: 2,
+                    any: true,
+                },
+                time: false,
+                ends_t: false,
+            }
+        } else {
+            s0
+        };
+        if days > 0 {
+            lemma_decimal_text(days);
+            assert(dp + tp =~= decimal_text(days) + seq!['D'] + tp);
+            assert(unit_index(date_units(true), 'D', true, 0) == Some(1nat));
+            lemma_iso_unit(s0, decimal_text(days), 'D', tp, true, true, 1);
+        }
+        if hours > 0 || minutes > 0 || rest > 0 {
+            lemma_sentinel_time(s1, days, hours, minutes, rest);
+        } else {
+            assert(tp =~= Seq::<char>::empty());
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Elastic's durations written and read back (#2947)
+// ---------------------------------------------------------------------------
+
+/// The shorthand unit (a position in `shorthand_units`) Elastic writes
+/// `total` seconds in: the largest that holds it exactly, `s` for none.
+pub open spec fn exact_unit(total: nat) -> nat {
+    if total == 0 {
+        3
+    } else if total % 86_400 == 0 {
+        0
+    } else if total % 3600 == 0 {
+        1
+    } else if total % 60 == 0 {
+        2
+    } else {
+        3
+    }
+}
+
+/// `total` seconds as Elastic date math: the amount in the largest unit that
+/// holds it exactly, then the unit (`6m`, `1h`, `61m`), `0s` for none.
+pub open spec fn elastic_text(total: nat) -> Seq<char> {
+    let unit = shorthand_units()[exact_unit(total) as int];
+    decimal_text(total / (unit.1 as nat)).push(unit.0)
+}
+
+/// The unit `elastic_format` picks holds `total` exactly and is the largest
+/// that does.
+proof fn lemma_exact_unit(total: nat)
+    ensures
+        exact_unit(total) < 4,
+        (shorthand_units()[exact_unit(total) as int].1 as nat) >= 1,
+        total % (shorthand_units()[exact_unit(total) as int].1 as nat) == 0,
+        forall|j: int|
+            0 <= j < exact_unit(total) && total > 0 ==> total % (
+            #[trigger] shorthand_units()[j].1 as nat) != 0,
+{
+    assert(shorthand_units()[0] == ('d', 86_400u64));
+    assert(shorthand_units()[1] == ('h', 3600u64));
+    assert(shorthand_units()[2] == ('m', 60u64));
+    assert(shorthand_units()[3] == ('s', 1u64));
+}
+
+/// Reading a text is reading its first part, then the rest.
+proof fn lemma_run_from_append(
+    r: Run,
+    a: Seq<char>,
+    b: Seq<char>,
+    units: Seq<(char, u64)>,
+    any_case: bool,
+)
+    ensures
+        run_from(r, a + b, units, any_case) == (match run_from(r, a, units, any_case) {
+            Some(m) => run_from(m, b, units, any_case),
+            None => None,
+        }),
+    decreases a.len(),
+{
+    reveal_with_fuel(run_from, 2);
+    if a.len() == 0 {
+        assert(a + b =~= b);
+    } else {
+        assert((a + b)[0] == a[0]);
+        assert((a + b).drop_first() =~= a.drop_first() + b);
+        match run_step(r, a[0], units, any_case) {
+            Some(n) => lemma_run_from_append(n, a.drop_first(), b, units, any_case),
+            None => {},
+        }
+    }
+}
+
+/// Digits add to the part being read: the number they write.
+proof fn lemma_run_digits(r: Run, ds: Seq<char>, units: Seq<(char, u64)>, any_case: bool)
+    requires
+        digits_only(ds),
+        r.amount == 0,
+    ensures
+        run_from(r, ds, units, any_case) == Some(
+            Run { amount: dec(ds), digits: r.digits || ds.len() > 0, ..r },
+        ),
+    decreases ds.len(),
+{
+    reveal_with_fuel(run_from, 2);
+    if ds.len() > 0 {
+        let p = ds.drop_last();
+        let last = ds.last();
+        assert(digits_only(p));
+        lemma_run_digits(r, p, units, any_case);
+        assert(ds =~= p + seq![last]);
+        lemma_run_from_append(r, p, seq![last], units, any_case);
+        assert('0' <= last <= '9');
+        assert(dec(ds) == dec(p) * 10 + (last as nat - '0' as nat) as nat);
+    }
+}
+
+/// A part, `<digits><unit>`, adds its number times the unit's seconds, and
+/// the next part may not use a unit before it.
+proof fn lemma_run_unit(
+    r: Run,
+    ds: Seq<char>,
+    u: char,
+    units: Seq<(char, u64)>,
+    any_case: bool,
+    at: nat,
+)
+    requires
+        is_digits(ds),
+        r.amount == 0,
+        !r.digits,
+        !('0' <= u && u <= '9'),
+        unit_index(units, u, any_case, r.next) == Some(at),
+    ensures
+        run_from(r, ds + seq![u], units, any_case) == Some(
+            Run {
+                total: (r.total + dec(ds) * units[at as int].1) as nat,
+                amount: 0,
+                digits: false,
+                next: (at + 1) as nat,
+                any: true,
+            },
+        ),
+{
+    reveal_with_fuel(run_from, 2);
+    lemma_run_digits(r, ds, units, any_case);
+    lemma_run_from_append(r, ds, seq![u], units, any_case);
+}
+
+/// Every positive duration up to the longest Elastic takes is written as a
+/// text that reads back as the same number of seconds.
+pub proof fn lemma_elastic_round_trip(total: nat)
+    requires
+        0 < total <= ELASTIC_MAX_SECONDS,
+    ensures
+        elastic_spec(elastic_text(total), false) == Ok::<u128, DurationError>(total as u128),
+{
+    lemma_exact_unit(total);
+    let at = exact_unit(total);
+    let unit = shorthand_units()[at as int];
+    let size = unit.1 as nat;
+    let amount = total / size;
+    assert(amount * size == total) by (nonlinear_arith)
+        requires
+            size >= 1,
+            total % size == 0,
+            amount == total / size,
+    ;
+    lemma_decimal_text(amount);
+    let ds = decimal_text(amount);
+    assert(shorthand_units()[0] == ('d', 86_400u64));
+    assert(shorthand_units()[1] == ('h', 3600u64));
+    assert(shorthand_units()[2] == ('m', 60u64));
+    assert(shorthand_units()[3] == ('s', 1u64));
+    reveal_with_fuel(unit_index, 5);
+    assert(unit_index(shorthand_units(), unit.0, false, 0) == Some(at));
+    assert(!('0' <= unit.0 && unit.0 <= '9'));
+    lemma_run_unit(run_init(), ds, unit.0, shorthand_units(), false, at);
+    assert(elastic_text(total) =~= ds + seq![unit.0]);
+    assert(dec(ds) * (shorthand_units()[at as int].1 as nat) == total);
 }
 
 // ---------------------------------------------------------------------------
@@ -1450,6 +2171,140 @@ fn push_decimal(out: &mut String, n: u64)
     assert(n < 10 ==> decimal_text(n as nat) =~= seq![digit_char((n % 10) as u8)]);
 }
 
+/// `out` with `n`, below 100, written after it as two digits.
+fn push_pair(out: &mut String, n: u64)
+    requires
+        n < 100,
+    ensures
+        final(out)@ == old(out)@ + pad2(n as nat),
+{
+    out.push(digit_char_exec(((n % 100) / 10) as u8));
+    out.push(digit_char_exec((n % 10) as u8));
+    assert(out@ =~= old(out)@ + pad2(n as nat));
+}
+
+/// A duration as the Sentinel API takes it: whole units keep their
+/// zero-padded time fields (`PT01H00M00S`, `PT30M00S`), whole days stay bare
+/// (`P1D`), none is `PT0S`.
+///
+/// Proved: it writes `sentinel_text`, which [`Iso8601::seconds`] on
+/// [`SENTINEL`] reads back as the same number of seconds for every duration
+/// up to [`SENTINEL_MAX_SECONDS`] (`lemma_sentinel_round_trip`).
+#[must_use]
+pub fn sentinel_isoformat(seconds: u64) -> (r: String)
+    ensures
+        r@ == sentinel_text(seconds),
+{
+    let days = seconds / 86_400;
+    let mut rest = seconds % 86_400;
+    let hours = rest / 3600;
+    rest %= 3600;
+    let minutes = rest / 60;
+    let secs = rest % 60;
+    assert((seconds % 86_400) % 3600 == seconds % 3600) by (nonlinear_arith);
+    assert((seconds % 3600) % 60 == seconds % 60) by (nonlinear_arith);
+    assert(days == seconds / 86_400 && hours == (seconds % 86_400) / 3600);
+    assert(minutes == (seconds % 3600) / 60 && secs == seconds % 60);
+    let mut out = String::new();
+    out.push('P');
+    if days > 0 {
+        push_decimal(&mut out, days);
+        out.push('D');
+    }
+    let timed = hours > 0 || minutes > 0 || secs > 0;
+    if timed {
+        out.push('T');
+        let mut bigger = days > 0 || hours > 0;
+        if bigger {
+            push_pair(&mut out, hours);
+            out.push('H');
+        }
+        bigger = bigger || minutes > 0;
+        if bigger {
+            push_pair(&mut out, minutes);
+            out.push('M');
+        }
+        push_pair(&mut out, secs);
+        out.push('S');
+    }
+    if days == 0 && !timed {
+        let mut zero = String::new();
+        zero.push('P');
+        zero.push('T');
+        zero.push('0');
+        zero.push('S');
+        assert(zero@ =~= seq!['P', 'T', '0', 'S']);
+        return zero;
+    }
+    assert(out@ =~= sentinel_text(seconds));
+    out
+}
+
+/// `total` seconds as Elastic date math: the amount in the largest unit
+/// that holds it exactly, then the unit (`6m`, `1h`, `61m`), `0s` for none.
+///
+/// Proved: it writes `elastic_text`, which [`elastic_seconds`] reads back as
+/// the same number of seconds for every duration from one second to
+/// [`ELASTIC_MAX_SECONDS`] (`lemma_elastic_round_trip`).
+#[must_use]
+#[expect(
+    clippy::manual_is_multiple_of,
+    reason = "Verus has no specification of `is_multiple_of`"
+)]
+pub fn elastic_format(total: u64) -> (r: String)
+    ensures
+        r@ == elastic_text(total as nat),
+{
+    let (unit, size): (char, u64) = if total == 0 {
+        ('s', 1)
+    } else if total % 86_400 == 0 {
+        ('d', 86_400)
+    } else if total % 3600 == 0 {
+        ('h', 3600)
+    } else if total % 60 == 0 {
+        ('m', 60)
+    } else {
+        ('s', 1)
+    };
+    proof {
+        assert(shorthand_units()[0] == ('d', 86_400u64));
+        assert(shorthand_units()[1] == ('h', 3600u64));
+        assert(shorthand_units()[2] == ('m', 60u64));
+        assert(shorthand_units()[3] == ('s', 1u64));
+        assert((unit, size) == shorthand_units()[exact_unit(total as nat) as int]);
+    }
+    let mut out = String::new();
+    push_decimal(&mut out, total / size);
+    out.push(unit);
+    assert(out@ =~= elastic_text(total as nat));
+    out
+}
+
+/// An Elastic duration as date math (`5m`, `1h`): [`elastic_format`] of its
+/// seconds.
+///
+/// Proved: `Ok` exactly when the duration is positive and at most
+/// [`ELASTIC_MAX_SECONDS`], and the text reads back as the same seconds:
+/// `elastic_seconds(elastic_date_math(v)) == elastic_seconds(v)`.
+///
+/// # Errors
+///
+/// As [`elastic_seconds`] with no zero allowed.
+pub fn elastic_date_math(value: &str) -> (r: Result<String, DurationError>)
+    ensures
+        r is Ok == (elastic_spec(value@, false) is Ok),
+        r matches Ok(text) ==> elastic_spec(text@, false) == elastic_spec(value@, false),
+{
+    let seconds = elastic_seconds(value, false)?;
+    #[expect(clippy::cast_possible_truncation, reason = "at most ELASTIC_MAX_SECONDS, proved")]
+    let total = seconds as u64;
+    proof {
+        assert(seconds > 0);
+        lemma_elastic_round_trip(total as nat);
+    }
+    Ok(elastic_format(total))
+}
+
 /// The schedule Graph's ISO 8601 duration `iso` imports as: `NRT` for a
 /// zero duration, `<n>H` for `PT<n>H` or `PT<n>M` in whole hours, `<n>D` for
 /// `P<n>D`, and `None` for a duration the block cannot write (`import_spec`).
@@ -1823,6 +2678,155 @@ mod tests {
         };
         assert_eq!(short.seconds("PT60S"), Ok(60));
         assert_eq!(short.seconds("PT61S"), Err(Iso8601Error::TooLong));
+    }
+
+    /// What `sentinel_isoformat` writes reads back as the same seconds
+    /// (`lemma_sentinel_round_trip`, proved), in the shapes the writer has:
+    /// days only, none, a time with and without the hours and the minutes.
+    #[test]
+    fn sentinel_writes_what_it_reads() {
+        for (seconds, text) in [
+            (0, "PT0S"),
+            (1, "PT01S"),
+            (59, "PT59S"),
+            (60, "PT01M00S"),
+            (1800, "PT30M00S"),
+            (3600, "PT01H00M00S"),
+            (3661, "PT01H01M01S"),
+            (86_399, "PT23H59M59S"),
+            (86_400, "P1D"),
+            (90_000, "P1DT01H00M00S"),
+            (86_400 + 1800, "P1DT00H30M00S"),
+            (86_400 + 59, "P1DT00H00M59S"),
+            (SENTINEL_MAX_SECONDS, "P999999999DT23H59M59S"),
+        ] {
+            assert_eq!(sentinel_isoformat(seconds), text);
+            assert_eq!(SENTINEL.seconds(text), Ok(seconds), "{text}");
+        }
+        let mut seconds = 0;
+        while seconds <= SENTINEL_MAX_SECONDS {
+            let text = sentinel_isoformat(seconds);
+            assert_eq!(SENTINEL.seconds(&text), Ok(seconds), "{text}");
+            seconds += 4_320_000_037;
+        }
+    }
+
+    /// What the two regular expressions give for `value`, bounded at
+    /// `ELASTIC_MAX_SECONDS`: what `elastic_seconds` was before it read the
+    /// text with `Iso8601` (kept as the test oracle, #2947).
+    fn elastic_oracle(value: &str, allow_zero: bool) -> Result<u128, DurationError> {
+        match duration_seconds(value, allow_zero) {
+            Ok(seconds) if seconds > ELASTIC_MAX_SECONDS => Err(DurationError::TooLong),
+            other => other,
+        }
+    }
+
+    /// `elastic_seconds` (the proved reader) and the regular expressions agree
+    /// on every text of up to four characters from the alphabet the grammar
+    /// uses and the characters next to it, and on the long and edge cases.
+    #[test]
+    fn elastic_seconds_reads_what_the_patterns_match() {
+        let alphabet: Vec<char> = "019dhmsDHMSPTW \u{7f}\u{0661}".chars().collect();
+        let mut texts = vec![String::new()];
+        let mut layer = vec![String::new()];
+        for _ in 0..4 {
+            layer = layer
+                .iter()
+                .flat_map(|text| alphabet.iter().map(move |c| format!("{text}{c}")))
+                .collect();
+            texts.extend(layer.iter().cloned());
+        }
+        for text in [
+            "9223372036854775807s",
+            "9223372036854775808s",
+            "153722867280912930m",
+            "153722867280912931m",
+            "106751991167300d",
+            "106751991167301d",
+            "99999999999999999999999999999999999999999d",
+            "000000000000000000000000000000000000001s",
+            "1d1d",
+            "1h1d",
+            "P106751991167300D",
+            "P106751991167301D",
+            "PT9223372036854775807S",
+            "PT9223372036854775808S",
+            "P1DT1H1M1S",
+            "P1T1H",
+            "P1DT",
+            "pt1h",
+            "P1W",
+            "5 m",
+            "0s",
+            "PT0S",
+        ] {
+            texts.push(text.to_owned());
+        }
+        for text in &texts {
+            for allow_zero in [true, false] {
+                assert_eq!(
+                    elastic_seconds(text, allow_zero),
+                    elastic_oracle(text, allow_zero),
+                    "{text:?} (zero allowed: {allow_zero})"
+                );
+            }
+        }
+    }
+
+    /// `elastic_format` writes the largest unit that holds the seconds
+    /// exactly, and `elastic_seconds(elastic_date_math(v)) == elastic_seconds(v)`
+    /// (`lemma_elastic_round_trip`, proved), in every shape and at the bounds.
+    #[test]
+    fn elastic_writes_what_it_reads() {
+        for (seconds, text) in [
+            (0, "0s"),
+            (1, "1s"),
+            (59, "59s"),
+            (60, "1m"),
+            (90, "90s"),
+            (3600, "1h"),
+            (3660, "61m"),
+            (86_400, "1d"),
+            (86_460, "1441m"),
+            (90_000, "25h"),
+            (i64::MAX.unsigned_abs(), "9223372036854775807s"),
+        ] {
+            assert_eq!(elastic_format(seconds), text);
+            if seconds > 0 {
+                assert_eq!(
+                    elastic_seconds(text, false),
+                    Ok(u128::from(seconds)),
+                    "{text}"
+                );
+            }
+        }
+        let mut seconds = 1;
+        while seconds <= i64::MAX.unsigned_abs() {
+            let text = elastic_format(seconds);
+            assert_eq!(
+                elastic_seconds(&text, false),
+                Ok(u128::from(seconds)),
+                "{text}"
+            );
+            seconds += 92_233_720_368_547;
+        }
+        for value in [
+            "5m", "300s", "PT1H", "P14D", "1d2h", "1h10m", "0090s", "P1DT1S",
+        ] {
+            let text = elastic_date_math(value).unwrap();
+            assert_eq!(
+                elastic_seconds(&text, false),
+                elastic_seconds(value, false),
+                "{value} written as {text}"
+            );
+        }
+        assert_eq!(elastic_date_math("60m").as_deref(), Ok("1h"));
+        assert_eq!(elastic_date_math("0s"), Err(DurationError::NotPositive));
+        assert_eq!(elastic_date_math("5"), Err(DurationError::Format));
+        assert_eq!(
+            elastic_date_math("9223372036854775808s"),
+            Err(DurationError::TooLong)
+        );
     }
 
     /// The shorthand adds `<digits><unit>` parts up to a `u64` exactly

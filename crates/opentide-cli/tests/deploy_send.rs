@@ -539,6 +539,62 @@ fn harfanglab_deploys_sigma_and_yara_to_one_tenant() {
     assert_eq!(sent.result.status, Status::Completed);
 }
 
+/// Two HarfangLab YARA rules that are one YARA rule name (`a b`, `a-b`) fail
+/// alone, each naming both, and send nothing; a rule of another name is
+/// deployed (#3267).
+#[test]
+fn harfanglab_refuses_two_yara_rules_of_one_name_and_deploys_the_rest() {
+    use wiremock::matchers::{method, path};
+    const A: &str = "00000000-0000-4000-8003-0000000000b1";
+    const B: &str = "00000000-0000-4000-8003-0000000000b2";
+    const C: &str = "00000000-0000-4000-8003-0000000000b3";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    // The one deployed rule is the only request the platform gets.
+    rt.block_on(
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/data/threat_intelligence/YaraFile/"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_string("{}"))
+            .expect(1)
+            .mount(&server),
+    );
+    let yara = "  harfanglab:\n    status: STAGING\n    yara:\n      meta:\n        context: [file]\n        \
+                os: Windows\n      strings: '$a = \"loader\"'\n      condition: $a\n";
+    let ws = workspace(
+        "harfanglab",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsource_id = \"src-0001\"\n",
+            server.uri()
+        ),
+        &[
+            ("a.yaml", rule("a b", A, "A.", yara)),
+            ("b.yaml", rule("a-b", B, "B.", yara)),
+            ("c.yaml", rule("a c", C, "C.", yara)),
+        ],
+    );
+    let env = Env::from_pairs([("HARFANGLAB_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, _) = deploy(
+        ws.path(),
+        "harfanglab",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    let rows = rows(&sent);
+    let mut statuses: Vec<&str> = rows.iter().map(|(status, _)| status.as_str()).collect();
+    statuses.sort_unstable();
+    assert_eq!(statuses, ["deployed", "failed", "failed"], "{rows:?}");
+    for (_, error) in rows.iter().filter(|(status, _)| status == "failed") {
+        let error = error.as_deref().unwrap();
+        for part in [A, B, "\"a b\"", "\"a-b\"", "`a_b`"] {
+            assert!(error.contains(part), "{part}: {error}");
+        }
+    }
+    assert_eq!(sent.result.status, Status::Failed);
+}
+
 /// A registered platform that forwards to a [`Scripted`] the test keeps.
 struct Forward(&'static Scripted);
 

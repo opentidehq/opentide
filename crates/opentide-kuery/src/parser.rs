@@ -48,8 +48,12 @@ pub(crate) fn parse_memo_on(source: &str, trailing_not: bool) -> Rc<Parsed> {
     thread_local! {
         static LAST: LastParse<Parsed> = const { LastParse::new() };
     }
-    if !trailing_not {
-        return parse_memo(source);
+    // A text the default reading accepts reads the same with the flag: the
+    // flag only turns a trailing `not` that is an error into text (#3253),
+    // so the second parse is for a broken query alone.
+    let default = parse_memo(source);
+    if !trailing_not || default.1.errors.is_empty() {
+        return default;
     }
     LAST.with(|last| {
         last.get(source, |source| {

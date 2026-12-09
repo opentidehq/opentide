@@ -169,6 +169,23 @@ fn a_trailing_not_is_text_from_kibana_9_6() {
     );
 }
 
+/// `parse_memo_on` reads a trailing `not` as text only when asked: the
+/// default reading of a broken query is returned as it is (a mutant that
+/// parsed with the flag whenever the text had an error went unseen).
+#[test]
+fn the_trailing_not_reading_is_the_flags_alone() {
+    for source in ["a and not ", "not "] {
+        assert!(
+            !parser::parse_memo_on(source, false).1.errors.is_empty(),
+            "{source:?}"
+        );
+        assert!(
+            parser::parse_memo_on(source, true).1.errors.is_empty(),
+            "{source:?}"
+        );
+    }
+}
+
 /// OpenSearch Dashboards runs its own fork of Kibana's grammar: a stack
 /// does not lift its findings (#3253, review of #3244).
 #[test]
@@ -426,13 +443,17 @@ fn texts(alphabet: &[char], len: usize) -> Vec<String> {
 
 /// #2926: `control_escape` and `newline_escapes` (proved) against a
 /// reference scan that reads the escapes as pairs from the start, on every
-/// text of up to six characters of an alphabet with `\`, the letters they
-/// look for in both cases, a digit and a two-byte character. The span each
+/// text of up to five characters of an alphabet with `\`, the letters they
+/// look for in both cases, `r` and `u` (a control escape and a Unicode one),
+/// a carriage return, a digit and a two-byte character. The span each
 /// gives is on char boundaries (`str::get` takes it).
 #[test]
 fn the_escape_warnings_land_on_the_escapes_they_name() {
     use crate::check::{control_escape, newline_escapes};
-    for text in texts(&['\\', 'n', 'N', 'o', 'O', 't', 'T', '1', 'é'], 5) {
+    for text in texts(
+        &['\\', 'n', 'N', 'o', 'O', 't', 'T', 'r', 'u', '\r', '1', 'é'],
+        5,
+    ) {
         let b = text.as_bytes();
         // Where each escape starts, reading pairs from the start.
         let mut starts = Vec::new();
@@ -474,7 +495,7 @@ fn the_escape_warnings_land_on_the_escapes_they_name() {
 }
 
 /// #2926: the `not` fixes' escapes read back, through kuery's decoding of
-/// `\uXXXX` (`hex_quad`, proved), as the letters they replace.
+/// `\uXXXX` (`unescape`, proved), as the letters they replace.
 #[test]
 fn the_not_fixes_escapes_read_as_their_letters() {
     for (word, letter) in [("not", "n"), ("NOT", "N")] {
@@ -495,6 +516,41 @@ fn the_not_fixes_escapes_read_as_their_letters() {
             )],
             "{fixed}"
         );
+    }
+}
+
+/// #2926: the quoting fix of a control escape (`"C:\temp"` → `"C:\\temp"`)
+/// reads back, through the proved quoted decoder (`unescape_quoted`), as a
+/// backslash and the letter, which is what the author wrote; the rest of the
+/// value is as it read before. A fix is applied until none is left.
+#[test]
+fn the_control_escape_fix_reads_as_a_backslash_and_the_letter() {
+    use crate::syntax::SyntaxKind as K;
+    let quoted_values = |src: &str| -> Vec<String> {
+        let parsed = crate::parser::parse_memo(src);
+        let (root, _) = &*parsed;
+        root.descendants_with_tokens()
+            .filter(|e| e.kind() == K::QuotedString)
+            .map(|e| crate::ecs::literal(&e, src).0)
+            .collect()
+    };
+    for (src, expected) in [
+        (r#"file.path: "C:\temp""#, r"C:\temp"),
+        (r#"file.path: "C:\temp\new\run1""#, r"C:\temp\new\run1"),
+        (r#"file.path: "é\tA\\tB😀\r2""#, "é\\tA\\tB😀\\r2"),
+    ] {
+        let mut fixed = src.to_owned();
+        for _ in 0..8 {
+            let found = analyze(&fixed)
+                .diagnostics
+                .into_iter()
+                .find(|d| d.code == codes::KUERY_ESCAPE);
+            let Some(d) = found else { break };
+            let start = opentide_core::position_to_offset(&fixed, d.range.start);
+            let end = opentide_core::position_to_offset(&fixed, d.range.end);
+            fixed.replace_range(start..end, d.suggestion.as_deref().unwrap());
+        }
+        assert_eq!(quoted_values(&fixed), [expected], "{src} -> {fixed}");
     }
 }
 
