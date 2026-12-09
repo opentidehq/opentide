@@ -339,13 +339,9 @@ pub(crate) fn reads_back(
     expected: &str,
     budget: &mut ReadBack,
 ) -> bool {
-    // A fix outside the scalar. The two `get`s below refuse the same spans
-    // (`place.start..span.start` and `span.end..place.end` are reversed ranges
-    // there, which `get` answers with `None`), so `||` and `&&` read back alike:
-    // this guard only says so first.
-    if span.start < place.start || span.end > place.end {
-        return false;
-    }
+    // A fix outside the scalar is refused here: `place.start..span.start` and
+    // `span.end..place.end` are reversed ranges there, which `get` answers
+    // with `None`.
     let (Some(before), Some(after)) = (
         source.get(place.start..span.start),
         source.get(span.end..place.end),

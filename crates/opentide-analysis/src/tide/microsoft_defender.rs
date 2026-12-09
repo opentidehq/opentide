@@ -1041,6 +1041,33 @@ mod tests {
         assert_eq!(found[0].label, "alert.title's placeholder {{Compté😀}}");
     }
 
+    /// A name that is its whole scalar starts it; a placeholder after other
+    /// text does not (`at_start` is what keeps a fix from writing an
+    /// indicator at a scalar's start).
+    #[test]
+    fn a_name_starts_its_scalar_only_when_nothing_comes_before_it() {
+        let source = "configurations:\n  microsoft_defender:\n    alert:\n      \
+                      title: see {{ Col }}\n      custom_details:\n        d: Col\n";
+        let root = crate::tide::yaml::parse(source).unwrap();
+        let block = root
+            .node()
+            .get("configurations")
+            .and_then(|configurations| configurations.get(PLATFORM))
+            .unwrap();
+        let named = named_columns(source, block);
+        let starts: Vec<_> = named
+            .iter()
+            .map(|name| (name.label.as_str(), name.at_start))
+            .collect();
+        assert_eq!(
+            starts,
+            [
+                ("alert.title's placeholder {{Col}}", false),
+                ("custom detail 'd'", true)
+            ]
+        );
+    }
+
     /// `yaml` with `text` written over bytes `start..end`, as the editor
     /// applies a fix.
     fn applied(yaml: &str, (start, end): (usize, usize), text: &str) -> String {
