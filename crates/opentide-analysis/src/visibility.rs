@@ -57,6 +57,7 @@ pub enum DatasetDeclaration {
 /// the table alone.
 pub fn declare_dataset(toml: Option<&str>, platform: &str, name: &str) -> DatasetDeclaration {
     let text = toml.unwrap_or("");
+    // `\n` alone is right in this module: TOML has no lone `\r` and the parse below refuses one.
     // Editors do not count a byte-order mark as a character of the first line.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let document = match toml_edit::Document::parse(text) {
@@ -163,19 +164,11 @@ fn insert_into_array(
     };
     // The end of the line `from` is on, before its `\r\n`, or `close`.
     let line_end = |from: usize| {
-        let end = slice(text, from, close)
-            .find('\n')
-            .map_or(close, |i| from + i);
-        // `end > from` and `end < close` do not change the result where they look
-        // like they could: `end >= from` only adds `end == from`, and `from` is one
-        // past a `,` or an element's last byte, never a `\r`; `end <= close` only adds
-        // `end == close`, which needs a bare `\r` right before the `]`, and TOML has
-        // none (`a_bare_carriage_return_before_the_closing_bracket_is_refused`).
-        if end > from && text.as_bytes()[end - 1] == b'\r' && end < close {
-            end - 1
-        } else {
-            end
-        }
+        slice(text, from, close)
+            .split_once('\n')
+            .map_or(close, |(line, _)| {
+                from + line.strip_suffix('\r').unwrap_or(line).len()
+            })
     };
     let Some(last) = array.iter().last().and_then(toml_edit::Value::span) else {
         // `[]`, `[ ]`: the table is the whole content. With a line break or
@@ -208,7 +201,7 @@ fn insert_into_array(
     let one_per_line = slice(text, span.start, last.start).contains('\n');
     let (at_start, at_end, new_text) = match (one_per_line, comma) {
         (true, Some(comma)) => {
-            let at = line_end(comma + 1);
+            let at = line_end(comma);
             (at, at, format!("{eol}{}{entry},", indent_of(last.start)))
         }
         (true, None) => {
@@ -611,6 +604,26 @@ FlowType_s = { type = "string" }
 
     /// `insert_into_array` only sees text `declare_dataset` has parsed, and TOML
     /// has no bare carriage return: one before the closing `]` is refused.
+    /// #3359: a lone `\r` is no line break of TOML's: the file is refused
+    /// wherever it is, so `\n` alone gives every position this module makes.
+    #[test]
+    fn a_lone_carriage_return_is_refused_wherever_it_is() {
+        for text in [
+            "# c\r[[logsources]]\rname = \"A\"\r",
+            "logsources = [\r{ name = \"A\", system = \"sentinel\" }]\n",
+            "logsources = [] # c\rx\n",
+            "a = \"\"\"x\ry\"\"\"\n",
+        ] {
+            assert!(
+                matches!(
+                    declare_dataset(Some(text), "sentinel", "T"),
+                    DatasetDeclaration::Refused(_)
+                ),
+                "{text:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_bare_carriage_return_before_the_closing_bracket_is_refused() {
         for text in [

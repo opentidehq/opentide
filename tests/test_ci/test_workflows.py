@@ -102,6 +102,60 @@ OUTSIDE_THE_GATE: set[str] = set()
 PR_FUZZ_JOBS = {"fuzz-pr-select", "fuzz-pr"}
 
 
+#: The labels CI reads: `release` (scripts/ci/changes.py), `semver-breaking` (the two semver
+#: jobs) and the fuzz floors' waiver (xtask/src/fuzz_floors.rs). A `labeled` event for any other
+#: label only skips (`changes` and the gate), so it cannot cancel the run that checks the PR.
+LABELS_CI_READS = ["release", "semver-breaking", "fuzz-floor-lowered"]
+NOOP_LABEL_EVENT = (
+    "(github.event.action == 'labeled' && !contains(fromJSON('"
+    + json.dumps(LABELS_CI_READS, separators=(",", ":"))
+    + "'), github.event.label.name))"
+)
+
+
+def test_the_labels_ci_reads_are_the_ones_a_label_event_runs_for() -> None:
+    text = CI.read_text(encoding="utf-8")
+    # Where a label is read: a new reader is a new place to list its label above.
+    assert text.count("github.event.pull_request.labels") == 4, (
+        "ci.yml reads pull request labels somewhere new: add its label to LABELS_CI_READS here "
+        "and in the workflow's expressions, or a bot adding it would not run CI"
+    )
+    read = set(re.findall(r'index\("([\w-]+)"\)', text))
+    changes = (ROOT / "scripts" / "ci" / "changes.py").read_text(encoding="utf-8")
+    read |= set(re.findall(r'"([\w-]+)" in labels', changes))
+    floors = (ROOT / "xtask" / "src" / "fuzz_floors.rs").read_text(encoding="utf-8")
+    read |= set(re.findall(r'pub const LABEL: &str = "([\w-]+)"', floors))
+    assert read == set(LABELS_CI_READS), read
+    # The workflow's own expressions name exactly this list.
+    assert (
+        text.count(NOOP_LABEL_EVENT) == 6
+    )  # group, cancel, changes, fuzz-pr-select, gate name, gate if
+    assert ci_jobs()["changes"]["if"] == f"${{{{ !{NOOP_LABEL_EVENT} }}}}"
+
+
+def test_every_job_skips_for_a_label_event_ci_does_not_read() -> None:
+    """The run of such an event skips whole: each job needs `changes` (which skips), or says so."""
+    jobs = ci_jobs()
+
+    def skips(job_id: str) -> bool:
+        """True for `changes`, a job naming the event itself, or one needing a job that skips."""
+        if job_id == "changes" or NOOP_LABEL_EVENT in " ".join(
+            str(jobs[job_id].get("if", "")).split()
+        ):
+            return True
+        needs = jobs[job_id].get("needs") or []
+        needs = [needs] if isinstance(needs, str) else needs
+        return any(skips(n) for n in needs)
+
+    for job_id, job in jobs.items():
+        if job_id in {"changes", "gate"} or nightly_only(job):
+            continue
+        assert skips(job_id), (
+            f"{job_id} runs for a label event CI does not read: it needs a path to `changes`, or "
+            "`!` + NOOP_LABEL_EVENT in its `if`"
+        )
+
+
 def test_the_gate_needs_every_job_that_is_not_the_nightlys() -> None:
     jobs = ci_jobs()
     gated = set(jobs["gate"]["needs"])
@@ -111,8 +165,9 @@ def test_the_gate_needs_every_job_that_is_not_the_nightlys() -> None:
         if job_id not in {"gate", "nightly-report"} | OUTSIDE_THE_GATE and not nightly_only(job)
     }
     assert gated == expected, {"missing": expected - gated, "extra": gated - expected}
-    assert jobs["gate"]["name"] == "PR gate"
-    assert jobs["gate"]["if"] == "always()"
+    # The required check's name; a label-only run renames its (skipped) gate.
+    assert jobs["gate"]["name"].endswith("|| 'PR gate' }}")
+    assert jobs["gate"]["if"] == f"${{{{ !cancelled() && !{NOOP_LABEL_EVENT} }}}}"
     # The branch rules require it alone; the guide lists what they require.
     guide = (ROOT / ".github" / "AGENTS.md").read_text(encoding="utf-8")
     block = guide.split("<!-- required-checks -->", 1)[1].split("```text\n", 1)[1]
@@ -366,12 +421,21 @@ def test_permissions_are_least_privilege_and_checkouts_keep_no_credentials(path:
 
 
 def test_runs_are_grouped_and_a_pull_request_cancels_its_stale_run() -> None:
-    for name in ("ci.yml", "codeql.yml"):
-        group = load(WORKFLOWS / name)["concurrency"]
-        assert group["group"].endswith(
-            "${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
-        ), name
-        assert group["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    codeql = load(WORKFLOWS / "codeql.yml")["concurrency"]
+    assert codeql["group"].endswith(
+        "${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
+    )
+    assert codeql["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    ci = load(CI)["concurrency"]
+    # A label CI does not read leaves the pull request's group (its own, the run id) and
+    # cancels nothing, so a bot's labels after `opened` stop killing the real run.
+    assert ci["group"].endswith(
+        "${{ github.event_name == 'pull_request' && !" + NOOP_LABEL_EVENT + " && github.ref"
+        " || github.run_id }}"
+    )
+    assert ci["cancel-in-progress"] == (
+        "${{ github.event_name == 'pull_request' && !" + NOOP_LABEL_EVENT + " }}"
+    )
     publish = load(PUBLISH)["concurrency"]
     assert publish == {"group": "publish", "cancel-in-progress": False}
 
@@ -384,7 +448,7 @@ def test_the_pr_gate_runs_on_the_merge_queue_without_a_run_never_cancelled_or_sk
     for variable in ("BASE_SHA", "HEAD_SHA", "BASE_REF"):
         assert "github.event.merge_group." in step["env"][variable], variable
     # The gate is required whatever happened: it has no `if` that the event could turn off.
-    assert ci_jobs()["gate"]["if"] == "always()"
+    assert ci_jobs()["gate"]["if"] == f"${{{{ !cancelled() && !{NOOP_LABEL_EVENT} }}}}"
     # No other workflow is a required check: none needs the event.
     for path in WORKFLOWS.glob("*.yml"):
         if path != CI:
@@ -804,8 +868,9 @@ def test_the_pr_fuzzing_has_no_secret_and_no_write_and_is_in_the_gate() -> None:
     # or the nightly (a skipped need passes the gate), and no label to ask for it.
     gate = " ".join(str(jobs["fuzz-pr-select"]["if"]).split())
     assert gate == (
-        "github.event_name == 'pull_request' "
-        "|| (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')"
+        "(github.event_name == 'pull_request' "
+        "|| (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')) "
+        f"&& !{NOOP_LABEL_EVENT}"
     )
     assert "labels" not in gate
     triggers = yaml.safe_load(CI.read_text(encoding="utf-8"))[True]
@@ -940,3 +1005,42 @@ def test_the_pr_fuzzing_in_the_gate_passes_when_skipped_and_fails_otherwise() ->
     assert "fuzz-pr-select" in needs and "fuzz-pr" in needs
     # `fuzz-pr` runs only when the selection says so, so a clean change skips it.
     assert ci_jobs()["fuzz-pr"]["if"] == "needs.fuzz-pr-select.outputs.any == 'true'"
+
+
+FACADE_FEATURES = (
+    "opentide/analysis,opentide/cli,opentide/connectors,opentide/lsp,"
+    "opentide/plugins,opentide/queries"
+)
+
+
+def test_the_pr_cross_checks_the_windows_and_macos_targets_beside_the_build() -> None:
+    """The nightly's Engine tests fail on Windows or macOS for code that compiles on Linux
+    only (dead code behind a cfg, a harness-less test with no `main`, E0601), four nights
+    running. `engine-lint-cross` lints every target for both OSes on the pull request, in
+    parallel with `build` (it waits for `changes` alone), only when Rust changes."""
+    job = ci_jobs()["engine-lint-cross"]
+    assert job["needs"] == "changes"
+    assert job["if"] == "needs.changes.outputs.rust == 'true'"
+    assert job["runs-on"] == "ubuntu-latest"
+    assert job["env"]["RUSTFLAGS"] == "-Dwarnings"
+    runs = "\n".join(str(step.get("run", "")) for step in job["steps"])
+    assert "scripts/ci/cross-check.sh" in runs
+    # sccache would wrap the C stand-ins (the cc crate does) and fail their compiles.
+    assert "RUSTC_WRAPPER" not in job["env"]
+    assert "unset RUSTC_WRAPPER" in (ROOT / "scripts/ci/cross-check.sh").read_text(encoding="utf-8")
+    script = (ROOT / "scripts" / "ci" / "cross-check.sh").read_text(encoding="utf-8")
+    nightly = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"))
+    matrix = nightly["jobs"]["engine-test-os"]["strategy"]["matrix"]["os"]
+    assert sorted(matrix) == ["macos-latest", "windows-latest"]
+    # One target per OS the nightly tests on, linted over every target of the workspace.
+    assert "x86_64-pc-windows-msvc aarch64-apple-darwin" in script
+    assert "clippy --workspace --all-targets --locked" in script
+    assert "-- -D warnings" in script
+    # The features the nightly builds with (changes.py), whatever crates the change touches.
+    assert f'features="{FACADE_FEATURES}"' in script
+
+
+def test_the_cross_check_uses_the_features_the_tests_build_with() -> None:
+    changes = (ROOT / "scripts" / "ci" / "changes.py").read_text(encoding="utf-8")
+    declared = "".join(re.findall(r'"(opentide/[a-z,/]*)"', changes.split("FEATURES:", 1)[1][:200]))
+    assert declared == FACADE_FEATURES
