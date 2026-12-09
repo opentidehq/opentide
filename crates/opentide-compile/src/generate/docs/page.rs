@@ -15,7 +15,7 @@
 //! 5. the generated-page notice.
 //!
 //! The Markdown primitives (tables, callouts, fences) are here too, each a
-//! block a section body joins with [`join`].
+//! block a section body joins with `join`.
 
 use std::collections::{HashMap, HashSet};
 

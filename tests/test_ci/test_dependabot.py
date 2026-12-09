@@ -1,0 +1,79 @@
+"""Every tracked lock file has a Dependabot entry for its directory (#3161).
+
+Dependabot opens update and security PRs only for the directories its config
+lists. The cargo entry once covered only the root, so the Cargo.lock of the
+Datadog oracle sat on RustSec advisories until the daily `cargo audit` opened an
+issue; the npm lock files had no entry at all. A new lock file in a new
+directory must come with its entry, and an entry must not outlive its lock.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+
+#: Lock file name -> the Dependabot ecosystem that reads it.
+LOCKS = {
+    "Cargo.lock": "cargo",
+    "uv.lock": "uv",
+    "package-lock.json": "npm",
+    "yarn.lock": "npm",
+    "pnpm-lock.yaml": "npm",
+}
+
+
+def tracked_locks() -> list[tuple[str, str]]:
+    """``(ecosystem, directory)`` of every lock file git tracks; the root is ``/``."""
+    out = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout
+    found = set()
+    for name in out.split("\0"):
+        path = PurePosixPath(name)
+        if path.name in LOCKS:
+            found.add((LOCKS[path.name], "/" + str(path.parent).removeprefix(".").lstrip("/")))
+    return sorted(found)
+
+
+def configured() -> set[tuple[str, str]]:
+    config: dict[str, Any] = yaml.safe_load(
+        (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    )
+    entries = set()
+    for update in config["updates"]:
+        directories = update.get("directories") or [update["directory"]]
+        entries.update((update["package-ecosystem"], d.rstrip("/") or "/") for d in directories)
+    return entries
+
+
+def test_the_lock_scan_sees_the_locks_this_test_exists_for() -> None:
+    found = tracked_locks()
+    assert ("cargo", "/") in found
+    assert ("cargo", "/scripts/engine/oracles/datadog") in found
+    assert ("uv", "/") in found
+    assert any(ecosystem == "npm" for ecosystem, _ in found)
+
+
+@pytest.mark.parametrize(("ecosystem", "directory"), tracked_locks())
+def test_every_tracked_lock_has_a_dependabot_entry(ecosystem: str, directory: str) -> None:
+    assert (ecosystem, directory) in configured(), (
+        f"{directory} has a {ecosystem} lock file and no entry in .github/dependabot.yml: "
+        "its advisories would wait for the daily audit and a human"
+    )
+
+
+@pytest.mark.parametrize(("ecosystem", "directory"), sorted(configured()))
+def test_every_dependabot_directory_of_these_ecosystems_still_has_its_lock(
+    ecosystem: str, directory: str
+) -> None:
+    if ecosystem not in {"cargo", "uv", "npm"}:
+        pytest.skip("not a lock-file ecosystem")
+    assert (ecosystem, directory) in tracked_locks(), (
+        f".github/dependabot.yml lists {ecosystem} {directory}, which has no tracked lock file"
+    )

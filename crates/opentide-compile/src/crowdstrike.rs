@@ -233,6 +233,35 @@ pub fn compile(
 mod tests {
     use super::*;
 
+    /// `ends_in_offset` reads the last six bytes as `+hh:mm` or `-hh:mm`:
+    /// each byte of them, and nothing shorter.
+    #[test]
+    fn an_offset_is_a_sign_two_digits_a_colon_and_two_digits_at_the_end() {
+        for yes in ["+05:30", "-05:30", "x+05:30", "2024-01-01T10:00:00-05:00"] {
+            assert!(ends_in_offset(yes), "{yes}");
+        }
+        for no in [
+            "",
+            "+05:3",
+            "+5:30",
+            "-0530",
+            "05:30",
+            "+05:3x",
+            "+05:x0",
+            "+05;30",
+            "+0a:30",
+            "+a5:30",
+            "x05:30",
+            " 05:30",
+            "+05:30x",
+            "+05:30Z",
+            "abcdef",
+            "+05:3\u{e9}",
+        ] {
+            assert!(!ends_in_offset(no), "{no}");
+        }
+    }
+
     #[test]
     fn timestamps_end_in_z() {
         assert_eq!(fix_datetime("2025-04-15T19:00:00Z"), "2025-04-15T19:00:00Z");

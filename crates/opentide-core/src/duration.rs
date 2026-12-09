@@ -377,11 +377,12 @@ pub fn elastic_seconds(value: &str, allow_zero: bool) -> (r: Result<u128, Durati
         r == elastic_spec(value@, allow_zero),
         r matches Ok(seconds) ==> seconds <= ELASTIC_MAX_SECONDS,
 {
+    #[expect(clippy::cast_possible_truncation, reason = "ELASTIC_MAX_SECONDS is a u63")]
     let grammar = Iso8601 {
         weeks: false,
         any_case: false,
         shorthand: true,
-        max_seconds: 0x7fff_ffff_ffff_ffff,
+        max_seconds: ELASTIC_MAX_SECONDS as u64,
     };
     let seconds = match grammar.seconds(value) {
         Ok(seconds) => seconds,
@@ -1510,6 +1511,37 @@ pub proof fn lemma_sentinel_round_trip(seconds: u64)
             assert(tp =~= Seq::<char>::empty());
         }
     }
+}
+
+/// [`SENTINEL`] itself reads what `sentinel_isoformat` writes: the lemma
+/// above states the reading on literals (`true, true, SENTINEL_MAX_SECONDS`),
+/// this one on the constant's own fields through `iso8601_spec`, the
+/// reading [`Iso8601::seconds`] is proved to give, shorthand included (the
+/// text starts with a `P`, which is no digit, so the shorthand takes none of
+/// it). `SENTINEL`'s fields are pinned to those literals: a change to the
+/// constant fails this proof (#3277). The writer uses no week and only upper
+/// case, so `weeks` and `any_case` do not change the reading; the pin is
+/// what keeps them as they are.
+pub proof fn lemma_sentinel_const_round_trip(seconds: u64)
+    requires
+        seconds <= SENTINEL_MAX_SECONDS,
+    ensures
+        SENTINEL.weeks && SENTINEL.any_case && SENTINEL.shorthand,
+        SENTINEL.max_seconds == SENTINEL_MAX_SECONDS,
+        iso8601_spec(
+            SENTINEL.weeks,
+            SENTINEL.any_case,
+            SENTINEL.shorthand,
+            SENTINEL.max_seconds,
+            sentinel_text(seconds),
+        ) == Ok::<u64, Iso8601Error>(seconds),
+{
+    lemma_sentinel_round_trip(seconds);
+    let text = sentinel_text(seconds);
+    assert(text[0] == 'P');
+    reveal_with_fuel(run_from, 2);
+    assert(run_step(run_init(), 'P', shorthand_units(), false) is None);
+    assert(run_from(run_init(), text, shorthand_units(), false) is None);
 }
 
 // ---------------------------------------------------------------------------
