@@ -150,7 +150,7 @@ impl Inputs {
 /// What a deploy sends for `rule` on `platform` to the tenant named
 /// `tenant`: the body (Sentinel, Elastic, Sysdig) or the writes, in order
 /// (the deployers), the platform's `[[modifiers]]` for that tenant applied
-/// ([`sent_to`]).
+/// (`sent_to`).
 ///
 /// # Errors
 ///

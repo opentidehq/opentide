@@ -285,9 +285,21 @@ pub fn file_issues(path: &str, document: Node<'_>, layers: &Layers<'_>) -> Vec<F
             )];
         }
     };
+    merged_findings(path, name, &key, merged.node(), layers)
+}
+
+/// The findings of the merged configuration file `merged` (the file's `key`
+/// and its `name`): the model's, and a platform file's `[[modifiers]]`.
+fn merged_findings(
+    path: &str,
+    name: &str,
+    key: &str,
+    merged: Node<'_>,
+    layers: &Layers<'_>,
+) -> Vec<Finding> {
     let platform_file = key.starts_with("platforms/");
     let mut issues = Vec::new();
-    for issue in validate(&key, merged.node()) {
+    for issue in validate(key, merged) {
         if layers.partial && issue.code == codes::MISSING_FIELD {
             continue;
         }
@@ -312,7 +324,7 @@ pub fn file_issues(path: &str, document: Node<'_>, layers: &Layers<'_>) -> Vec<F
             .clone()
             .unwrap_or_else(bundled_status_names);
         issues.extend(
-            modifier_issues(stem(name), merged.node(), &statuses)
+            modifier_issues(stem(name), merged, &statuses)
                 .into_iter()
                 .map(|issue| Finding {
                     file_path: Some(path.to_owned()),
