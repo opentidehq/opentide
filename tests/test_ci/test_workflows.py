@@ -102,6 +102,35 @@ OUTSIDE_THE_GATE: set[str] = set()
 PR_FUZZ_JOBS = {"fuzz-pr-select", "fuzz-pr"}
 
 
+#: The labels CI reads: `release` (scripts/ci/changes.py), `semver-breaking` (the two semver
+#: jobs) and the fuzz floors' waiver (xtask/src/fuzz_floors.rs). A `labeled` event for any other
+#: label only skips (`changes` and the gate), so it cannot cancel the run that checks the PR.
+LABELS_CI_READS = ["release", "semver-breaking", "fuzz-floor-lowered"]
+NOOP_LABEL_EVENT = (
+    "(github.event.action == 'labeled' && !contains(fromJSON('"
+    + json.dumps(LABELS_CI_READS, separators=(",", ":"))
+    + "'), github.event.label.name))"
+)
+
+
+def test_the_labels_ci_reads_are_the_ones_a_label_event_runs_for() -> None:
+    text = CI.read_text(encoding="utf-8")
+    # Where a label is read: a new reader is a new place to list its label above.
+    assert text.count("github.event.pull_request.labels") == 4, (
+        "ci.yml reads pull request labels somewhere new: add its label to LABELS_CI_READS here "
+        "and in the workflow's expressions, or a bot adding it would not run CI"
+    )
+    read = set(re.findall(r'index\("([\w-]+)"\)', text))
+    changes = (ROOT / "scripts" / "ci" / "changes.py").read_text(encoding="utf-8")
+    read |= set(re.findall(r'"([\w-]+)" in labels', changes))
+    floors = (ROOT / "xtask" / "src" / "fuzz_floors.rs").read_text(encoding="utf-8")
+    read |= set(re.findall(r'pub const LABEL: &str = "([\w-]+)"', floors))
+    assert read == set(LABELS_CI_READS), read
+    # The workflow's own expressions name exactly this list.
+    assert text.count(NOOP_LABEL_EVENT) == 5  # group, cancel, changes, gate name, gate if
+    assert ci_jobs()["changes"]["if"] == f"${{{{ !{NOOP_LABEL_EVENT} }}}}"
+
+
 def test_the_gate_needs_every_job_that_is_not_the_nightlys() -> None:
     jobs = ci_jobs()
     gated = set(jobs["gate"]["needs"])
@@ -111,8 +140,9 @@ def test_the_gate_needs_every_job_that_is_not_the_nightlys() -> None:
         if job_id not in {"gate", "nightly-report"} | OUTSIDE_THE_GATE and not nightly_only(job)
     }
     assert gated == expected, {"missing": expected - gated, "extra": gated - expected}
-    assert jobs["gate"]["name"] == "PR gate"
-    assert jobs["gate"]["if"] == "${{ !cancelled() }}"
+    # The required check's name; a label-only run renames its (skipped) gate.
+    assert jobs["gate"]["name"].endswith("|| 'PR gate' }}")
+    assert jobs["gate"]["if"] == f"${{{{ !cancelled() && !{NOOP_LABEL_EVENT} }}}}"
     # The branch rules require it alone; the guide lists what they require.
     guide = (ROOT / ".github" / "AGENTS.md").read_text(encoding="utf-8")
     block = guide.split("<!-- required-checks -->", 1)[1].split("```text\n", 1)[1]
@@ -366,12 +396,21 @@ def test_permissions_are_least_privilege_and_checkouts_keep_no_credentials(path:
 
 
 def test_runs_are_grouped_and_a_pull_request_cancels_its_stale_run() -> None:
-    for name in ("ci.yml", "codeql.yml"):
-        group = load(WORKFLOWS / name)["concurrency"]
-        assert group["group"].endswith(
-            "${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
-        ), name
-        assert group["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    codeql = load(WORKFLOWS / "codeql.yml")["concurrency"]
+    assert codeql["group"].endswith(
+        "${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
+    )
+    assert codeql["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    ci = load(CI)["concurrency"]
+    # A label CI does not read leaves the pull request's group (its own, the run id) and
+    # cancels nothing, so a bot's labels after `opened` stop killing the real run.
+    assert ci["group"].endswith(
+        "${{ github.event_name == 'pull_request' && !" + NOOP_LABEL_EVENT + " && github.ref"
+        " || github.run_id }}"
+    )
+    assert ci["cancel-in-progress"] == (
+        "${{ github.event_name == 'pull_request' && !" + NOOP_LABEL_EVENT + " }}"
+    )
     publish = load(PUBLISH)["concurrency"]
     assert publish == {"group": "publish", "cancel-in-progress": False}
 
@@ -384,7 +423,7 @@ def test_the_pr_gate_runs_on_the_merge_queue_without_a_run_never_cancelled_or_sk
     for variable in ("BASE_SHA", "HEAD_SHA", "BASE_REF"):
         assert "github.event.merge_group." in step["env"][variable], variable
     # The gate is required whatever happened: it has no `if` that the event could turn off.
-    assert ci_jobs()["gate"]["if"] == "${{ !cancelled() }}"
+    assert ci_jobs()["gate"]["if"] == f"${{{{ !cancelled() && !{NOOP_LABEL_EVENT} }}}}"
     # No other workflow is a required check: none needs the event.
     for path in WORKFLOWS.glob("*.yml"):
         if path != CI:
