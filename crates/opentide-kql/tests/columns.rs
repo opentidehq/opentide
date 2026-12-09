@@ -395,6 +395,10 @@ datatable(Actor:string, Action:string, CountryCode:string, UserAgent:string)
         "SecurityEvent | summarize take_any(Account, Activity) by Computer | project Activity",
         "SecurityEvent | summarize a = take_any(Account, Activity) by Computer | project a, Activity",
         "SecurityEvent | summarize (a, b) = arg_max(TimeGenerated, Account, Activity) by Computer | project a, b, Activity",
+        // `take_any(*)` is not modelled: the output is unknown (Kusto.Language
+        // gives the input's columns but the `by` keys, the first named `x`).
+        "SecurityEvent | summarize take_any(*) by Computer | project Nope",
+        "SecurityEvent | summarize x = take_any(*) by Computer | project Nope",
         // A computed argument's name is not modelled: the output is unknown,
         // not short (Kusto.Language names it strlen_Activity).
         "SecurityEvent | summarize take_any(Account, strlen(Activity), EventID) by Computer | project EventID, strlen_Activity",
@@ -409,6 +413,9 @@ datatable(Actor:string, Action:string, CountryCode:string, UserAgent:string)
         "SecurityEvent | summarize (a, b) = take_any(Account, strlen(Activity)) by Computer | project Nope",
         "SecurityEvent | summarize a = take_any(strlen(Activity)) by Computer | project Nope",
         "SecurityEvent | summarize a = count() by Computer | project Nope",
+        "SecurityEvent | summarize a = percentile(EventID, 50) by Computer | project Nope",
+        "SecurityEvent | summarize a = take_any(Account, Activity) by Computer | project Nope",
+        "SecurityEvent | summarize (a, b) = take_any(Account, Activity, EventID) by Computer | project Nope",
         "SecurityEvent | summarize take_any() by Computer | project Nope",
     ] {
         assert_eq!(column_errors(src).len(), 1, "{src}");
@@ -516,6 +523,14 @@ fn hover_on_a_renamed_column_shows_its_new_name_and_type() {
         md.starts_with("**Logins** column (`long`)") && md.contains("Made by `summarize`"),
         "{md}"
     );
+    // Where the names lead several columns (#3379), as for one.
+    for src in [
+        "SigninLogs | summarize Seen = take_any(AppId, IPAddress) by UserPrincipalName",
+        "SigninLogs | summarize Seen = arg_max(TimeGenerated, IPAddress) by UserPrincipalName",
+    ] {
+        let md = hover_at(src, "Seen", 0);
+        assert!(md.contains("Made by `summarize`"), "{src}: {md}");
+    }
     let md = hover_at("_Im_NetworkSession | take 1", "_Im_NetworkSession", 0);
     assert!(
         md.contains("unifying ASIM parser") && md.contains("dstportnumber: int"),

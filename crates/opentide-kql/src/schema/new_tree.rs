@@ -1367,16 +1367,18 @@ impl<'a> Pass<'a> {
                     // The names name the leading columns, in order; the rest
                     // keep their own (`(x, y) = take_any(A, B, C)` gives `x,
                     // y, C`, Kusto.Language, #3379).
+                    // A name's definition says the column is the
+                    // operator's, as the hover shows it.
+                    for column in &mut columns {
+                        column.made_by = Some(made_by);
+                    }
                     for (column, name) in columns.iter_mut().zip(names) {
                         column.name = name;
                     }
                     for (column, node) in columns.iter().zip(assigned_names(item)) {
                         self.define(span(node.syntax()), column);
                     }
-                    made.extend(columns.into_iter().map(|column| Column {
-                        made_by: Some(made_by),
-                        ..column
-                    }));
+                    made.extend(columns);
                 }
                 Item::Named(_, _)
                     if aggregate_call(item)
