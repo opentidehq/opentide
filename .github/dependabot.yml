@@ -68,3 +68,47 @@ updates:
       cargo:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+
+  # The Cargo.lock files outside the workspace: the pest tool of the Datadog
+  # oracle and the crates.io name placeholder. Neither is shipped, but each is
+  # read by `cargo audit` (rust-audit.yml) and a stale lock there sat on open
+  # advisories (#3161) because only the root had an entry. Security updates
+  # come immediately whatever the schedule; this entry also keeps them current.
+  # tests/test_ci/test_dependabot.py fails for a tracked lock without an entry.
+  - package-ecosystem: "cargo"
+    directories:
+      - "/scripts/engine/oracles/datadog"
+      - "/publishing/placeholders/crates/opentide"
+    target-branch: "development"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps-dev)"
+    groups:
+      cargo-tools:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # Every package-lock.json: the napi-rs binding, the editor and WebAssembly
+  # packages (packages/), and the engine's test tooling (highlights/test, the
+  # local npm registry, the Elastic oracle). One grouped PR for minor and patch
+  # bumps; a major bump gets its own.
+  - package-ecosystem: "npm"
+    directories:
+      - "/bindings/node"
+      - "/highlights/test"
+      - "/packages/lsp-client"
+      - "/packages/lsp-worker"
+      - "/packages/wasi-host"
+      - "/scripts/engine/npm-local-registry"
+      - "/scripts/engine/oracles/elastic"
+    target-branch: "development"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+      prefix-development: "chore(deps-dev)"
+    groups:
+      npm:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

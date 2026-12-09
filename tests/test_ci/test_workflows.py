@@ -289,6 +289,26 @@ def test_the_deny_job_fails_on_an_exception_that_no_longer_matches() -> None:
     assert "2786" not in deny
 
 
+def test_the_deny_job_reads_every_tracked_cargo_lock() -> None:
+    """A Cargo.lock cargo-deny does not read is audited only by the daily run (#3161): a yanked
+    crate or an advisory there reaches nobody until the nightly issue. The root lock is the
+    workspace's own run; every other one needs a `--manifest-path` run in the deny job."""
+    job = ci_jobs()["deny"]
+    commands = " ".join(str(step["run"]) for step in job["steps"] if "run" in step)
+    locks = subprocess.run(
+        ["git", "ls-files", "-z", "--", ":(glob)**/Cargo.lock"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split("\0")
+    for lock in filter(None, locks):
+        if lock == "Cargo.lock":
+            continue
+        manifest = lock.removesuffix("Cargo.lock") + "Cargo.toml"
+        assert f"--manifest-path {manifest} " in commands + " ", f"{lock}: no cargo deny run"
+
+
 # --- What no workflow does ---------------------------------------------------
 
 
