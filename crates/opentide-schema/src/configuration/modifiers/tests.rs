@@ -317,6 +317,119 @@ fn a_prefix_on_a_value_that_is_not_text_is_refused_not_stringified() {
 }
 
 #[test]
+fn a_modifier_with_one_bad_edit_is_left_out_whole() {
+    let (modifiers, findings) = read(
+        &json(
+            r#"[{"conditions": {"default": true},
+                 "set": {"query": "x"}, "prefix": {"scheduling": "x"}}]"#,
+        ),
+        scope(PlatformId::Sentinel),
+    );
+    assert!(!findings.is_empty());
+    assert!(modifiers.is_empty(), "{modifiers:?}");
+}
+
+#[test]
+fn a_path_is_shown_as_toml_keys() {
+    let path =
+        |keys: &[&str]| display_path(&keys.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>());
+    assert_eq!(path(&["alert", "title"]), "alert.title");
+    assert_eq!(path(&["a_b", "c-d", "E9"]), "a_b.c-d.E9");
+    assert_eq!(
+        path(&["advanced", "dispatch.latest_time"]),
+        "advanced.\"dispatch.latest_time\""
+    );
+    assert_eq!(path(&["a b"]), "\"a b\"");
+    assert_eq!(path(&[""]), "\"\"");
+    assert_eq!(path(&["a.b"]), "\"a.b\"");
+}
+
+#[test]
+fn an_edit_over_an_earlier_one_is_an_error() {
+    // The longer path comes first (`set` is listed before `unset`).
+    let longer_first = messages(
+        r#"[{"conditions": {"default": true},
+             "set": {"actions": {"allowed": []}}, "unset": {"actions": true}}]"#,
+        PlatformId::Splunk,
+    );
+    assert_eq!(
+        longer_first,
+        ["Two edits of this modifier reach `actions`: one edit per field."]
+    );
+}
+
+#[test]
+fn only_free_text_takes_a_prefix() {
+    let leaf = |schema: &Value| {
+        let shape = Shape::of(PlatformId::Splunk);
+        Kind::Leaf { schema }.is_text(shape)
+    };
+    assert!(leaf(&serde_json::json!({"type": "string"})));
+    assert!(!leaf(&serde_json::json!({"type": "integer"})));
+    assert!(!leaf(&serde_json::json!({"type": "null"})));
+    assert!(!leaf(&serde_json::json!({})));
+    assert!(!leaf(
+        &serde_json::json!({"type": "string", "enum": ["a", "b"]})
+    ));
+    assert!(!leaf(&serde_json::json!({"type": "string", "const": "a"})));
+    assert!(!leaf(
+        &serde_json::json!({"anyOf": [{"type": "string"}, {"type": "object"}]})
+    ));
+    let found = messages(
+        r#"[{"conditions": {"default": true}, "prefix": {"severity": "x"}}]"#,
+        PlatformId::Elastic,
+    );
+    assert!(found[0].contains("not a free-text field"), "{}", found[0]);
+}
+
+#[test]
+fn a_value_is_checked_against_the_fields_type_and_closed_values() {
+    let shape = Shape::of(PlatformId::Splunk);
+    let admits = |schema: &Value, value: &str| Kind::Leaf { schema }.admits(&json(value), shape);
+    let number = serde_json::json!({"type": "number"});
+    assert!(admits(&number, "1").is_ok());
+    assert!(admits(&number, "1.5").is_ok());
+    assert!(admits(&number, "\"x\"").is_err());
+    let integer = serde_json::json!({"type": "integer"});
+    assert!(admits(&integer, "1").is_ok());
+    assert!(admits(&integer, "1.5").is_err());
+    let closed = serde_json::json!({"enum": ["a", 2, true]});
+    assert!(admits(&closed, "\"a\"").is_ok());
+    assert!(admits(&closed, "2").is_ok());
+    assert!(admits(&closed, "true").is_ok());
+    assert_eq!(
+        admits(&closed, "\"b\"").unwrap_err(),
+        "takes one of its values, not a string"
+    );
+    assert!(admits(&closed, "3").is_err());
+    assert!(admits(&closed, "false").is_err());
+    let one = serde_json::json!({"const": "a"});
+    assert!(admits(&one, "\"a\"").is_ok());
+    assert_eq!(
+        admits(&one, "\"b\"").unwrap_err(),
+        "takes its one value, not a string"
+    );
+}
+
+#[test]
+fn a_type_is_named_in_a_message() {
+    for (kind, text) in [
+        ("boolean", "a boolean"),
+        ("integer", "an integer"),
+        ("number", "a number"),
+        ("string", "a string"),
+        ("array", "a list"),
+        ("object", "a table"),
+        ("null", "nothing"),
+        ("one of its values", "one of its values"),
+        ("its one value", "its one value"),
+        ("whatever", "another value"),
+    ] {
+        assert_eq!(article(kind), text);
+    }
+}
+
+#[test]
 fn a_plugins_block_takes_any_path_and_keeps_the_other_checks() {
     let (modifiers, findings) = read(
         &json(

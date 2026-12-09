@@ -314,6 +314,17 @@ mod tests {
     }
 
     #[test]
+    fn a_platform_with_no_modifier_is_empty() {
+        assert!(Modifiers::empty().is_empty());
+        let one = modifiers(
+            r#"[{"conditions": {"default": true}, "set": {"query": "q"}}]"#,
+            PlatformId::Sentinel,
+        );
+        assert!(!one.is_empty());
+        assert_eq!(one.as_slice().len(), 1);
+    }
+
+    #[test]
     fn a_prefix_on_a_field_that_is_not_text_fails_the_compile() {
         let modifiers = modifiers(
             r#"[{"conditions": {"default": true}, "prefix": {"alert": {"title": "[LAB] "}}}]"#,
