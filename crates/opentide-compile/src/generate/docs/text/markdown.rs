@@ -99,7 +99,7 @@ pub(crate) proof fn lemma_close_some(s: Seq<u8>, i: int, run: int, n: int)
 }
 
 /// The closing scan, an exact run exists exactly when it finds one.
-proof fn lemma_close_none(s: Seq<u8>, i: int, run: int, n: int)
+pub(crate) proof fn lemma_close_none(s: Seq<u8>, i: int, run: int, n: int)
     requires
         0 <= run <= i <= s.len(),
         n > 0,

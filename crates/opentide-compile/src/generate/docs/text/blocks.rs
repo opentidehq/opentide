@@ -48,7 +48,14 @@
 //! breaks (6.1; #3345). The `pulldown-cmark` property tests hold it.
 
 #[cfg(verus_keep_ghost)]
-use super::html::{amp_lt, et, lemma_et_free, lemma_tk, lt_free, opens_tag, piece, tk, unpaired};
+use super::html::{
+    after_ok, all_in, amp_lt, et, lemma_cc1, lemma_cc2, lemma_cont, lemma_et_free, lemma_et_none,
+    lemma_lt_sfx, lemma_lt_spans, lemma_skip_cat, lemma_tk, lt_free, none_at, opens_tag, piece, tk, unpaired,
+};
+#[cfg(verus_keep_ghost)]
+use super::close_end;
+#[cfg(verus_keep_ghost)]
+use super::markdown::{bt_run, exact_run, lemma_bt_run, lemma_close_none, lemma_close_some};
 use super::html::{copy_range, tags_bytes};
 use vstd::prelude::*;
 
@@ -1266,6 +1273,519 @@ proof fn lemma_bfo(
     }
 }
 
+// ---- the document, read as one inline text ----
+
+/// The text a renderer reads inline: what `escape_html` writes for every line
+/// outside a fence, one after the other (`eh` with the fenced lines left out).
+/// Read as CommonMark reads inline text (`html::lt_free(true, ..)`: a backslash
+/// and the byte after it, a code span from a backtick run to the next run of
+/// exactly the same length *anywhere later*, or a run alone), a span can cross
+/// a line break, and a line the writer kept its spans on is read from a
+/// position a span of an earlier line may have taken over.
+pub(crate) open spec fn edt(
+    s: Seq<u8>,
+    a: int,
+    fence: Option<(u8, int)>,
+    doubt: bool,
+    open: Seq<int>,
+) -> Seq<u8>
+    decreases s.len() - a,
+    via edt_dec
+{
+    if a < 0 || a >= s.len() {
+        Seq::empty()
+    } else {
+        let b = line_end(s, a);
+        let line = s.subrange(a, b);
+        match fence {
+            Some((c, n)) => edt(
+                s,
+                b,
+                if fence_close(s, a, b, c, n) {
+                    None
+                } else {
+                    fence
+                },
+                doubt,
+                open,
+            ),
+            None => {
+                let m = if doubt {
+                    None
+                } else {
+                    fence_open(s, a, b)
+                };
+                if m is Some {
+                    edt(s, b, m, doubt, open)
+                } else {
+                    esc_out(line, open) + edt(
+                        s,
+                        b,
+                        None,
+                        doubt || lf(s, a, b),
+                        esc_open(line, open),
+                    )
+                }
+            },
+        }
+    }
+}
+
+#[verifier::decreases_by]
+proof fn edt_dec(
+    s: Seq<u8>,
+    a: int,
+    fence: Option<(u8, int)>,
+    doubt: bool,
+    open: Seq<int>,
+) {
+    if a >= 0 && a < s.len() {
+        lemma_line_end(s, a);
+    }
+}
+
+/// The text `z` reads with no tag-opening `<` outside a code span, and, for
+/// each length `op` holds, a span that a run of that length opens before `z`
+/// and closes in it leaves `z` reading free after its closing run.
+pub(crate) open spec fn doc_ok(z: Seq<u8>, op: Seq<int>) -> bool {
+    lt_free(true, z) && forall|n: int| n > 0 && open_has(op, n) ==> after_ok(n, z)
+}
+
+/// A length stands in the first or in the second.
+proof fn lemma_has_cat(a: Seq<int>, b: Seq<int>, r: int)
+    ensures
+        open_has(a, r) ==> open_has(a + b, r),
+        open_has(b, r) ==> open_has(a + b, r),
+{
+    if open_has(a, r) {
+        let k = choose|k: int| 0 <= k < a.len() && #[trigger] a[k] == r;
+        assert((a + b)[k] == r);
+    }
+    if open_has(b, r) {
+        let k = choose|k: int| 0 <= k < b.len() && #[trigger] b[k] == r;
+        assert((a + b)[a.len() + k] == r);
+    }
+}
+
+/// Each run and one shorter are in `dbl`.
+proof fn lemma_dbl_has(runs: Seq<int>, r: int)
+    requires
+        open_has(runs, r),
+    ensures
+        open_has(dbl(runs), r),
+        r > 0 ==> open_has(dbl(runs), r - 1),
+    decreases runs.len(),
+{
+    let m = runs.len() - 1;
+    let q = runs[m];
+    let pre = dbl(runs.drop_last());
+    let k = choose|k: int| 0 <= k < runs.len() && #[trigger] runs[k] == r;
+    if k == m {
+        assert(dbl(runs) == pre + seq![q, if q > 0 { q - 1 } else { 0int }]);
+        assert(dbl(runs)[pre.len() as int] == r);
+        if r > 0 {
+            assert(dbl(runs)[pre.len() as int + 1] == r - 1);
+        }
+    } else {
+        assert(runs.drop_last()[k] == r);
+        lemma_dbl_has(runs.drop_last(), r);
+        lemma_has_cat(pre, seq![q, if q > 0 { q - 1 } else { 0int }], r);
+        if r > 0 {
+            lemma_has_cat(pre, seq![q, if q > 0 { q - 1 } else { 0int }], r - 1);
+        }
+    }
+}
+
+/// The length of a maximal run of backticks that starts at `a` is one of
+/// `bruns` of `y[i..]`.
+proof fn lemma_bruns_has(y: Seq<u8>, i: int, a: int)
+    requires
+        0 <= i <= a,
+        a < y.len(),
+        y[a] == 96u8,
+        a == 0 || y[a - 1] != 96u8,
+    ensures
+        open_has(bruns(y, i, y.len() as int), lrun(y, 96u8, a, y.len() as int)),
+    decreases y.len() - i,
+{
+    let e = y.len() as int;
+    if y[i] == 96u8 {
+        lemma_lrun(y, 96u8, i, e);
+        let r = lrun(y, 96u8, i, e);
+        assert(bruns(y, i, e) == seq![r] + bruns(y, i + r, e));
+        if a == i {
+            assert(bruns(y, i, e)[0] == r);
+        } else {
+            assert(a >= i + r) by {
+                if a < i + r {
+                    assert(y[a - 1] == 96u8);
+                }
+            }
+            lemma_bruns_has(y, i + r, a);
+            lemma_has_cat(seq![r], bruns(y, i + r, e), lrun(y, 96u8, a, e));
+        }
+    } else {
+        assert(a > i);
+        lemma_bruns_has(y, i + 1, a);
+    }
+}
+
+/// A position a token can start at inside a run of backticks: at the start of
+/// the run, or just after its first backtick when a backslash stands before it.
+pub(crate) open spec fn elig(y: Seq<u8>, k: int) -> bool {
+    0 <= k < y.len() && y[k] == 96u8 && (k == 0 || y[k - 1] != 96u8 || (k >= 2 && y[k - 2]
+        == 92u8))
+}
+
+/// The run read at such a position has the length of a maximal run, or one
+/// less: one of `dbl(bruns(y))`.
+proof fn lemma_elig_member(y: Seq<u8>, k: int)
+    requires
+        elig(y, k),
+    ensures
+        open_has(dbl(bruns(y, 0, y.len() as int)), lrun(y, 96u8, k, y.len() as int)),
+{
+    let e = y.len() as int;
+    if k == 0 || y[k - 1] != 96u8 {
+        lemma_bruns_has(y, 0, k);
+        lemma_dbl_has(bruns(y, 0, e), lrun(y, 96u8, k, e));
+    } else {
+        assert(y[k - 2] == 92u8);
+        lemma_bruns_has(y, 0, k - 1);
+        lemma_lrun(y, 96u8, k - 1, e);
+        let r = lrun(y, 96u8, k - 1, e);
+        assert(r == 1 + lrun(y, 96u8, k, e));
+        lemma_dbl_has(bruns(y, 0, e), r);
+    }
+}
+
+/// The run `bt_run` reads at `p` is the run of `lrun` to the end of `y`.
+proof fn lemma_bt_lrun(y: Seq<u8>, p: int)
+    requires
+        0 <= p <= y.len(),
+    ensures
+        bt_run(y.skip(p)) == lrun(y, 96u8, p, y.len() as int),
+    decreases y.len() - p,
+{
+    if p < y.len() && y[p] == 96u8 {
+        lemma_bt_lrun(y, p + 1);
+        assert(y.skip(p).skip(1) =~= y.skip(p + 1));
+    }
+}
+
+/// A reading of a line from a position where a token can start: every run it
+/// opens that nothing in the line closes has the length of a maximal run, or
+/// one less. The reading starts at `p`, and each token ends just after a
+/// backslash pair, a byte, or a run of backticks, so the next is a position of
+/// the same kind.
+proof fn lemma_unp_elig(y: Seq<u8>, p: int)
+    requires
+        0 <= p <= y.len(),
+        p == y.len() || y[p] != 96u8 || elig(y, p),
+    ensures
+        all_in(unpaired(true, y.skip(p)), dbl(bruns(y, 0, y.len() as int))),
+    decreases y.len() - p,
+{
+    let e = y.len() as int;
+    if p < e {
+        let ys = y.skip(p);
+        lemma_tk(true, ys);
+        let t = tk(true, ys);
+        let p2 = p + t;
+        assert(ys.skip(t) =~= y.skip(p2));
+        assert(ys[0] == y[p]);
+        if ys[0] == 92u8 {
+            if t == 2 {
+                assert(p2 >= 2 && y[p2 - 2] == 92u8);
+            }
+        } else if ys[0] == 96u8 {
+            let n = bt_run(ys);
+            lemma_bt_run(ys);
+            lemma_close_some(ys, n, 0, n);
+            match close_end(ys, n, 0, n) {
+                Some(m) => {
+                    assert(ys[m - 1] == 96u8);
+                    assert(m == ys.len() || ys[m] != 96u8);
+                    assert(p2 == e || y[p2] != 96u8);
+                },
+                None => {
+                    assert(p2 == e || y[p2] != 96u8);
+                },
+            }
+        } else {
+            assert(t == 1);
+            assert(y[p2 - 1] != 96u8);
+        }
+        lemma_unp_elig(y, p2);
+        if ys[0] != 92u8 && ys[0] == 96u8 && close_end(ys, bt_run(ys), 0, bt_run(ys)) is None {
+            lemma_bt_lrun(y, p);
+            lemma_elig_member(y, p);
+            let u = unpaired(true, ys);
+            let w = unpaired(true, y.skip(p2));
+            assert(u == seq![bt_run(ys)] + w);
+            let d = dbl(bruns(y, 0, e));
+            assert forall|j: int| 0 <= j < u.len() implies open_has(d, #[trigger] u[j]) by {
+                if j > 0 {
+                    assert(u[j] == w[j - 1]);
+                }
+            }
+        } else {
+            assert(unpaired(true, ys) == unpaired(true, y.skip(p2)));
+        }
+    }
+}
+
+/// A writing of a line has the line's backtick runs.
+proof fn lemma_sim_bruns(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+    ensures
+        bruns(l, i, e) == bruns(o, j, f),
+    decreases e - i,
+{
+    if i < e {
+        lemma_sim_step_l(l, i, e, o, j, f);
+        if l[i] == o[j] && simb(l, i + 1, e, o, j + 1, f) {
+            if l[i] == 96u8 {
+                lemma_sim_lrun(l, i, e, o, j, f, 96u8);
+                let r = lrun(l, 96u8, i, e);
+                lemma_lrun(l, 96u8, i, e);
+                assert forall|t: int| 0 <= t < r implies #[trigger] l[i + t] != 60u8 by {
+                    assert(l[i + t] == 96u8);
+                }
+                lemma_sim_adv(l, i, e, o, j, f, r);
+                lemma_sim_bruns(l, i + r, e, o, j + r, f);
+                assert(bruns(l, i, e) == seq![r] + bruns(l, i + r, e));
+                assert(bruns(o, j, f) == seq![r] + bruns(o, j + r, f));
+            } else {
+                lemma_sim_bruns(l, i + 1, e, o, j + 1, f);
+                assert(bruns(l, i, e) == bruns(l, i + 1, e));
+                assert(bruns(o, j, f) == bruns(o, j + 1, f));
+            }
+        } else {
+            assert(o[j] == 38u8 && o[j + 1] == 108u8 && o[j + 2] == 116u8 && o[j + 3] == 59u8);
+            lemma_sim_bruns(l, i + 1, e, o, j + 4, f);
+            assert(bruns(l, i, e) == bruns(l, i + 1, e));
+            assert(bruns(o, j, f) == bruns(o, j + 1, f));
+            assert(bruns(o, j + 1, f) == bruns(o, j + 2, f));
+            assert(bruns(o, j + 2, f) == bruns(o, j + 3, f));
+            assert(bruns(o, j + 3, f) == bruns(o, j + 4, f));
+        }
+    }
+}
+
+/// A line the writer escaped without spans (a doubtful one) reads, from any
+/// position a token can start at, with every run it leaves open among the
+/// runs it recorded.
+proof fn lemma_d_unp(line: Seq<u8>, op: Seq<int>, p: int)
+    requires
+        doubtful(line, op),
+        0 <= p <= et(false, line).len(),
+        p == et(false, line).len() || et(false, line)[p] != 96u8 || elig(et(false, line), p),
+    ensures
+        all_in(unpaired(true, et(false, line).skip(p)), esc_open(line, op)),
+{
+    let x = et(false, line);
+    lemma_sim_et(false, line, 0);
+    assert(line.skip(0) =~= line);
+    lemma_sim_bruns(line, 0, line.len() as int, x, 0, x.len() as int);
+    lemma_unp_elig(x, p);
+    let u = unpaired(true, x.skip(p));
+    let d = dbl(bruns(line, 0, line.len() as int));
+    let o2 = esc_open(line, op);
+    assert(o2 == op + d + unpaired(false, line));
+    assert forall|j: int| 0 <= j < u.len() implies open_has(o2, #[trigger] u[j]) by {
+        assert(open_has(d, u[j]));
+        lemma_has_cat(op, d, u[j]);
+        lemma_has_cat(op + d, unpaired(false, line), u[j]);
+    }
+}
+
+/// The length a closing run has is the length of a maximal run of the line.
+proof fn lemma_close_in_bruns(y: Seq<u8>, n: int)
+    requires
+        n > 0,
+        close_end(y, 0, 0, n) is Some,
+    ensures
+        open_has(bruns(y, 0, y.len() as int), n),
+{
+    lemma_close_none(y, 0, 0, n);
+    let a = choose|a: int| a >= 0 && #[trigger] exact_run(y, a, n);
+    assert(y[a] == 96u8);
+    let e = y.len() as int;
+    lemma_lrun(y, 96u8, a, e);
+    let r = lrun(y, 96u8, a, e);
+    if r < n {
+        assert(y[a + r] == 96u8);
+    }
+    if r > n {
+        assert(y[a + n] == 96u8);
+    }
+    assert(r == n);
+    lemma_bruns_has(y, 0, a);
+}
+
+/// One line of the document, written from `line` with the runs `op` open,
+/// followed by the rest of the document: the text reads free, and a span that
+/// an open run begins reads free after its closing run.
+proof fn lemma_line_doc(line: Seq<u8>, op: Seq<int>, rest: Seq<u8>)
+    requires
+        line.len() > 0,
+        forall|k: int| 0 <= k < line.len() - 1 ==> #[trigger] line[k] != 10u8,
+        line[line.len() - 1] == 10u8 || rest.len() == 0,
+        doc_ok(rest, esc_open(line, op)),
+    ensures
+        doc_ok(esc_out(line, op) + rest, op),
+{
+    let dbt = doubtful(line, op);
+    let spans = !dbt;
+    let x = et(spans, line);
+    let op2 = esc_open(line, op);
+    assert(esc_out(line, op) == x);
+    lemma_et_free(spans, line);
+    lemma_sim_et(spans, line, 0);
+    assert(line.skip(0) =~= line);
+    lemma_sim_nl(line, 0, line.len() as int, x, 0, x.len() as int);
+    assert(x.len() > 0);
+    assert(x[x.len() - 1] == 10u8 || rest.len() == 0);
+    // every length op holds is held by op2
+    assert forall|n: int| n > 0 && open_has(op2, n) implies after_ok(n, rest) by {}
+    assert forall|n: int| open_has(op, n) implies open_has(op2, n) by {
+        if dbt {
+            lemma_has_cat(op, dbl(bruns(line, 0, line.len() as int)), n);
+            lemma_has_cat(
+                op + dbl(bruns(line, 0, line.len() as int)),
+                unpaired(false, line),
+                n,
+            );
+        } else {
+            lemma_has_cat(op, unpaired(true, line), n);
+        }
+    }
+    // the line, read inside the document
+    if dbt {
+        lemma_lt_spans(x);
+        lemma_d_unp(line, op, 0);
+        assert(x.skip(0) =~= x);
+    } else {
+        assert forall|j: int| 0 <= j < unpaired(true, x).len() implies open_has(
+            op2,
+            #[trigger] unpaired(true, x)[j],
+        ) by {
+            assert(unpaired(true, x) == unpaired(true, line));
+            assert(op2 == op + unpaired(true, line));
+            assert(open_has(unpaired(true, line), unpaired(true, x)[j]));
+            lemma_has_cat(op, unpaired(true, line), unpaired(true, x)[j]);
+        }
+    }
+    lemma_cont(x, rest, op2);
+    // a span an open run begins
+    assert forall|n: int| n > 0 && open_has(op, n) implies after_ok(n, x + rest) by {
+        assert(open_has(op2, n));
+        assert(after_ok(n, rest));
+        match close_end(x, 0, 0, n) {
+            Some(e) => {
+                // only a doubtful line has a run an open length closes on
+                if !dbt {
+                    lemma_et_none(true, line, 0, n);
+                    assert(none_at(x, 0, n) == none_at(line, 0, n));
+                    if close_end(line, 0, 0, n) is Some {
+                        lemma_close_in_bruns(line, n);
+                        let j = choose|j: int| 0 <= j < bruns(line, 0, line.len() as int).len()
+                            && #[trigger] bruns(line, 0, line.len() as int)[j] == n;
+                        assert(open_has(op, bruns(line, 0, line.len() as int)[j]));
+                        assert(any_open(bruns(line, 0, line.len() as int), op));
+                    }
+                    assert(false);
+                }
+                lemma_close_some(x, 0, 0, n);
+                assert(e <= x.len());
+                assert(x[e - 1] == 96u8);
+                assert(e == x.len() || x[e] != 96u8);
+                if e < x.len() {
+                    lemma_cc1(x, rest, 0, 0, n, e);
+                } else {
+                    assert(rest.len() == 0);
+                    assert(x + rest =~= x);
+                }
+                assert((x + rest).skip(e) =~= x.skip(e) + rest);
+                lemma_lt_sfx(x, e);
+                lemma_lt_spans(x.skip(e));
+                lemma_d_unp(line, op, e);
+                assert(x.skip(e).len() == 0 || x.skip(e)[x.skip(e).len() - 1] == 10u8 || rest.len()
+                    == 0) by {
+                    if x.skip(e).len() > 0 {
+                        assert(x.skip(e)[x.skip(e).len() - 1] == x[x.len() - 1]);
+                    }
+                }
+                lemma_cont(x.skip(e), rest, op2);
+            },
+            None => {
+                if rest.len() > 0 {
+                    assert(x[x.len() - 1] == 10u8);
+                    lemma_cc2(x, rest, 0, 0, n);
+                    match close_end(rest, 0, 0, n) {
+                        Some(e2) => {
+                            lemma_close_some(rest, 0, 0, n);
+                            assert(close_end(x + rest, 0, 0, n) == Some(x.len() + e2));
+                            lemma_skip_cat(x, rest, e2);
+                        },
+                        None => {},
+                    }
+                } else {
+                    assert(x + rest =~= x);
+                }
+            },
+        }
+    }
+}
+
+/// The document `escape_html` writes, read as one inline text, has no
+/// tag-opening `<` outside a code span, from any state.
+proof fn lemma_edt(
+    s: Seq<u8>,
+    a: int,
+    fence: Option<(u8, int)>,
+    doubt: bool,
+    open: Seq<int>,
+)
+    ensures
+        doc_ok(edt(s, a, fence, doubt, open), open),
+    decreases s.len() - a,
+{
+    if a >= 0 && a < s.len() {
+        lemma_line_end(s, a);
+        lemma_line_end_props(s, a);
+        let b = line_end(s, a);
+        let line = s.subrange(a, b);
+        match fence {
+            Some((c, n)) => {
+                lemma_edt(s, b, if fence_close(s, a, b, c, n) { None } else { fence }, doubt, open);
+            },
+            None => {
+                let m = if doubt { None } else { fence_open(s, a, b) };
+                if m is Some {
+                    lemma_edt(s, b, m, doubt, open);
+                } else {
+                    let doubt2 = doubt || lf(s, a, b);
+                    let open2 = esc_open(line, open);
+                    lemma_edt(s, b, None, doubt2, open2);
+                    let rest = edt(s, b, None, doubt2, open2);
+                    if b == s.len() {
+                        assert(rest == Seq::<u8>::empty());
+                    }
+                    assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k] != 10u8 by {
+                        assert(line[k] == s[a + k]);
+                    }
+                    assert(line[line.len() - 1] == s[b - 1]);
+                    lemma_line_doc(line, open, rest);
+                }
+            },
+        }
+    }
+}
+
 // ---- the code ----
 
 /// The lengths a vector of `usize` holds, as integers.
@@ -1710,11 +2230,13 @@ pub(crate) fn escape_blocks(bytes: &[u8]) -> (r: Vec<u8>)
         r@ == eh(bytes@, 0, None, false, Seq::empty()),
         blk_free(bytes@, 0, None, false, Seq::empty()),
         bfo(r@, None, false),
+        lt_free(true, edt(bytes@, 0, None, false, Seq::empty())),
 {
     let len = bytes.len();
     proof {
         lemma_blk_free(bytes@, 0, None, false, Seq::empty());
         lemma_bfo(bytes@, 0, None, false, Seq::empty());
+        lemma_edt(bytes@, 0, None, false, Seq::empty());
     }
     let mut out: Vec<u8> = Vec::with_capacity(len);
     let mut open: Vec<usize> = Vec::new();
