@@ -34,11 +34,13 @@
 //! with).
 
 #[cfg(verus_keep_ghost)]
+use super::blocks::open_has;
+#[cfg(verus_keep_ghost)]
 use super::close_end;
 #[cfg(verus_keep_ghost)]
 use super::markdown::{
-    bt_run, lemma_bt_run, lemma_bt_run_is, lemma_close_agree, lemma_close_shift, lemma_close_some,
-    shift_opt,
+    bt_run, lemma_bt_run, lemma_bt_run_is, lemma_close_agree, lemma_close_ge, lemma_close_shift,
+    lemma_close_some, shift_opt,
 };
 use vstd::prelude::*;
 
@@ -207,6 +209,29 @@ proof fn lemma_plain(spans: bool, q: Seq<u8>, r: Seq<u8>)
     }
 }
 
+/// Bytes with no backslash or backtick leave the unpaired runs of what follows.
+proof fn lemma_plain_unp(spans: bool, q: Seq<u8>, r: Seq<u8>)
+    requires
+        forall|k: int| 0 <= k < q.len() ==> q[k] != 92u8 && q[k] != 96u8,
+    ensures
+        unpaired(spans, q + r) == unpaired(spans, r),
+    decreases q.len(),
+{
+    if q.len() > 0 {
+        let s = q + r;
+        assert(s[0] == q[0]);
+        assert(tk(spans, s) == 1);
+        assert(s.skip(1) =~= q.skip(1) + r);
+        assert forall|k: int| 0 <= k < q.skip(1).len() implies q.skip(1)[k] != 92u8
+            && q.skip(1)[k] != 96u8 by {
+            assert(q.skip(1)[k] == q[k + 1]);
+        }
+        lemma_plain_unp(spans, q.skip(1), r);
+    } else {
+        assert(q + r =~= r);
+    }
+}
+
 /// The closing scan finds nothing from the state `r`.
 pub(crate) open spec fn none_at(s: Seq<u8>, r: int, n: int) -> bool {
     close_end(s, 0, r, n) is None
@@ -274,7 +299,7 @@ proof fn lemma_nonticks(q: Seq<u8>, z: Seq<u8>, r: int, n: int)
 
 /// Writing `&lt;` for some `<` leaves the backtick runs, so what a closing
 /// scan finds is found, from any state.
-proof fn lemma_et_none(spans: bool, y: Seq<u8>, r: int, n: int)
+pub(super) proof fn lemma_et_none(spans: bool, y: Seq<u8>, r: int, n: int)
     requires
         n > 0,
     ensures
@@ -308,6 +333,7 @@ proof fn lemma_et_none(spans: bool, y: Seq<u8>, r: int, n: int)
 pub(super) proof fn lemma_et_free(spans: bool, x: Seq<u8>)
     ensures
         lt_free(spans, et(spans, x)),
+        unpaired(spans, et(spans, x)) == unpaired(spans, x),
     decreases x.len(),
 {
     if x.len() > 0 {
@@ -325,6 +351,9 @@ pub(super) proof fn lemma_et_free(spans: bool, x: Seq<u8>)
         if opens_tag(x) {
             assert(out == amp_lt() + e);
             lemma_plain(spans, amp_lt(), e);
+            lemma_plain_unp(spans, amp_lt(), e);
+            assert(x[0] == 60u8);
+            assert(unpaired(spans, x) == unpaired(spans, rest));
         } else if x[0] == 92u8 {
             assert(out == x.take(k) + e);
             if x.len() == 1 {
@@ -337,6 +366,8 @@ pub(super) proof fn lemma_et_free(spans: bool, x: Seq<u8>)
                 assert(tk(spans, out) == 2);
                 assert(out.skip(2) =~= e);
             }
+            assert(unpaired(spans, x) == unpaired(spans, rest));
+            assert(unpaired(spans, out) == unpaired(spans, out.skip(tk(spans, out))));
         } else if spans && x[0] == 96u8 {
             assert(out == x.take(k) + e);
             let n = bt_run(x);
@@ -371,6 +402,8 @@ pub(super) proof fn lemma_et_free(spans: bool, x: Seq<u8>)
                     lemma_close_agree(x, out, n, 0, n, m);
                     assert(tk(spans, out) == m);
                     assert(out.skip(m) =~= e);
+                    assert(unpaired(spans, x) == unpaired(spans, rest));
+                    assert(unpaired(spans, out) == unpaired(spans, e));
                 },
                 None => {
                     assert(k == n);
@@ -380,6 +413,8 @@ pub(super) proof fn lemma_et_free(spans: bool, x: Seq<u8>)
                     assert(out.skip(n) =~= e);
                     lemma_close_shift(out, n, 0, 0, n);
                     assert(tk(spans, out) == n);
+                    assert(unpaired(spans, x) == seq![n] + unpaired(spans, rest));
+                    assert(unpaired(spans, out) == seq![n] + unpaired(spans, e));
                 },
             }
         } else {
@@ -388,6 +423,8 @@ pub(super) proof fn lemma_et_free(spans: bool, x: Seq<u8>)
             assert(out[0] == x[0]);
             assert(out.skip(1) =~= e);
             assert(tk(spans, out) == 1);
+            assert(unpaired(spans, x) == unpaired(spans, rest));
+            assert(unpaired(spans, out) == unpaired(spans, e));
             if opens_tag(out) {
                 assert(out.len() >= 2);
                 assert(e.len() > 0);
@@ -397,6 +434,275 @@ pub(super) proof fn lemma_et_free(spans: bool, x: Seq<u8>)
                 assert(x[1] == rest[0]);
                 assert(opens_tag(x));
             }
+        }
+    }
+}
+
+// ---- the line read inside a document ----
+
+/// What a span left open reads once its closing run is found in `z`: the text
+/// after that run has no tag-opening `<` at the start of a token (and none is
+/// read when no run closes it).
+pub(crate) open spec fn after_ok(n: int, z: Seq<u8>) -> bool {
+    match close_end(z, 0, 0, n) {
+        Some(e) => lt_free(true, z.skip(e)),
+        None => true,
+    }
+}
+
+/// Every length of `u` stands among the lengths `op`.
+pub(crate) open spec fn all_in(u: Seq<int>, op: Seq<int>) -> bool {
+    forall|j: int| 0 <= j < u.len() ==> open_has(op, #[trigger] u[j])
+}
+
+/// Skipping the first text and `e` bytes of the second.
+pub(super) proof fn lemma_skip_cat(x: Seq<u8>, z: Seq<u8>, e: int)
+    requires
+        0 <= e <= z.len(),
+    ensures
+        (x + z).skip(x.len() + e) =~= z.skip(e),
+{
+    assert forall|k: int| 0 <= k < z.len() - e implies (x + z).skip(x.len() + e)[k] == z.skip(e)[k] by {
+        assert((x + z)[x.len() + e + k] == z[e + k]);
+    }
+}
+
+/// A closing scan that closes before the end of `x` closes the same way with
+/// more text after it.
+pub(super) proof fn lemma_cc1(x: Seq<u8>, z: Seq<u8>, i: int, run: int, n: int, e: int)
+    requires
+        0 <= i,
+        close_end(x, i, run, n) == Some(e),
+        e < x.len(),
+    ensures
+        close_end(x + z, i, run, n) == Some(e),
+    decreases x.len() - i,
+{
+    lemma_close_ge(x, i, run, n);
+    assert((x + z)[i] == x[i]);
+    if x[i] == 96u8 {
+        lemma_cc1(x, z, i + 1, run + 1, n, e);
+    } else if run == n && n > 0 {
+    } else {
+        lemma_cc1(x, z, i + 1, 0, n, e);
+    }
+}
+
+/// A closing scan that finds nothing in `x`, which ends with no backtick,
+/// goes on in the text after it with no run open.
+pub(super) proof fn lemma_cc2(x: Seq<u8>, z: Seq<u8>, i: int, run: int, n: int)
+    requires
+        0 <= i < x.len(),
+        n > 0,
+        x[x.len() - 1] != 96u8,
+        close_end(x, i, run, n) is None,
+    ensures
+        close_end(x + z, i, run, n) == shift_opt(close_end(z, 0, 0, n), x.len() as int),
+    decreases x.len() - i,
+{
+    let xs = x + z;
+    assert(xs[i] == x[i]);
+    if x[i] == 96u8 {
+        lemma_cc2(x, z, i + 1, run + 1, n);
+    } else {
+        assert(!(run == n && n > 0));
+        if i + 1 < x.len() {
+            lemma_cc2(x, z, i + 1, 0, n);
+        } else {
+            lemma_close_shift(xs, x.len() as int, 0, 0, n);
+            assert(xs.skip(x.len() as int) =~= z);
+            assert(close_end(xs, i, run, n) == close_end(xs, x.len() as int, 0, n));
+            match close_end(xs, x.len() as int, 0, n) {
+                Some(e) => {
+                    assert(close_end(z, 0, 0, n) == Some(e - x.len()));
+                },
+                None => {
+                    assert(close_end(z, 0, 0, n) is None);
+                },
+            }
+        }
+    }
+}
+
+/// What the tag-free reading of a line leaves for a reading that may skip some
+/// of it: from any position just after a backtick, the rest reads free.
+pub(super) proof fn lemma_lt_sfx(y: Seq<u8>, t: int)
+    requires
+        lt_free(false, y),
+        1 <= t <= y.len(),
+        y[t - 1] == 96u8,
+    ensures
+        lt_free(false, y.skip(t)),
+    decreases y.len(),
+{
+    lemma_tk(false, y);
+    let k = tk(false, y);
+    if t > k {
+        assert(y.skip(k)[t - k - 1] == y[t - 1]);
+        lemma_lt_sfx(y.skip(k), t - k);
+        assert(y.skip(k).skip(t - k) =~= y.skip(t));
+    }
+}
+
+/// A text that reads free with no code spans reads free with them: a span ends
+/// just after a backtick, where the reading with no spans has a token boundary
+/// too (a backslash pair that ends on a backtick ends there; the byte before a
+/// backtick that is not a backslash is a token of its own).
+pub(super) proof fn lemma_lt_spans(y: Seq<u8>)
+    requires
+        lt_free(false, y),
+    ensures
+        lt_free(true, y),
+    decreases y.len(),
+{
+    if y.len() > 0 {
+        lemma_tk(false, y);
+        lemma_tk(true, y);
+        let k = tk(true, y);
+        if y[0] == 92u8 {
+            assert(tk(false, y) == k);
+            lemma_lt_spans(y.skip(k));
+        } else if y[0] == 96u8 {
+            let n = bt_run(y);
+            lemma_bt_run(y);
+            lemma_close_some(y, n, 0, n);
+            assert(y[k - 1] == 96u8);
+            lemma_lt_sfx(y, k);
+            lemma_lt_spans(y.skip(k));
+        } else {
+            assert(tk(false, y) == 1 && k == 1);
+            lemma_lt_spans(y.skip(1));
+        }
+    }
+}
+
+/// The unpaired runs of what follows a token are among the unpaired runs.
+proof fn lemma_unp_tail(x: Seq<u8>, op: Seq<int>)
+    requires
+        x.len() > 0,
+        all_in(unpaired(true, x), op),
+    ensures
+        all_in(unpaired(true, x.skip(tk(true, x))), op),
+{
+    let t = tk(true, x);
+    let u = unpaired(true, x);
+    let w = unpaired(true, x.skip(t));
+    if x[0] != 92u8 && x[0] == 96u8 && close_end(x, bt_run(x), 0, bt_run(x)) is None {
+        assert(u == seq![bt_run(x) as int] + w);
+        assert forall|j: int| 0 <= j < w.len() implies open_has(op, #[trigger] w[j]) by {
+            assert(u[j + 1] == w[j]);
+        }
+    } else {
+        assert(u == w);
+    }
+}
+
+/// A line that reads free by itself, followed by a text that reads free, reads
+/// free as one text, when every run the line leaves unclosed is a length the
+/// following text is known to read free after (`after_ok`): the line's own
+/// spans close in it as before, and a span that does not close in it goes on
+/// into the text after it, where the reading resumes after its closing run.
+pub(super) proof fn lemma_cont(x: Seq<u8>, z: Seq<u8>, op: Seq<int>)
+    requires
+        lt_free(true, x),
+        x.len() == 0 || x[x.len() - 1] == 10u8 || z.len() == 0,
+        all_in(unpaired(true, x), op),
+        lt_free(true, z),
+        forall|n: int| n > 0 && open_has(op, n) ==> after_ok(n, z),
+    ensures
+        lt_free(true, x + z),
+    decreases x.len(),
+{
+    if x.len() == 0 {
+        assert(x + z =~= z);
+    } else if z.len() == 0 {
+        assert(x + z =~= x);
+    } else {
+        let xs = x + z;
+        let last = x.len() - 1;
+        assert(x[last] == 10u8);
+        lemma_tk(true, x);
+        let k = tk(true, x);
+        let xr = x.skip(k);
+        assert(xs[0] == x[0]);
+        if opens_tag(xs) {
+            assert(x[0] == 60u8);
+            assert(x.len() >= 2);
+            assert(xs[1] == x[1]);
+            assert(opens_tag(x));
+        }
+        assert(!opens_tag(xs));
+        assert(lt_free(true, xr));
+        lemma_unp_tail(x, op);
+        assert(xr.len() == 0 || xr[xr.len() - 1] == 10u8) by {
+            if xr.len() > 0 {
+                assert(xr[xr.len() - 1] == x[last]);
+            }
+        }
+        if x[0] == 92u8 {
+            assert(x.len() >= 2);
+            assert(k == 2);
+            assert(xs.len() >= 2);
+            assert(tk(true, xs) == 2);
+            assert(xs.skip(2) =~= xr + z);
+            lemma_cont(xr, z, op);
+        } else if x[0] == 96u8 {
+            let n = bt_run(x);
+            lemma_bt_run(x);
+            assert(n < x.len()) by {
+                if n == x.len() {
+                    assert(x[last] == 96u8);
+                }
+            }
+            assert(x[n as int] != 96u8);
+            assert forall|j: int| 0 <= j < n implies xs[j] == 96u8 by {
+                assert(xs[j] == x[j]);
+            }
+            assert(xs[n as int] == x[n as int]);
+            lemma_bt_run_is(xs, n);
+            match close_end(x, n, 0, n) {
+                Some(m) => {
+                    lemma_close_some(x, n, 0, n);
+                    assert(m < x.len()) by {
+                        if m == x.len() {
+                            assert(x[m - 1] == 96u8);
+                        }
+                    }
+                    lemma_cc1(x, z, n, 0, n, m);
+                    assert(tk(true, xs) == m);
+                    assert(xs.skip(m) =~= x.skip(m) + z);
+                    assert(k == m);
+                    lemma_cont(xr, z, op);
+                },
+                None => {
+                    assert(k == n);
+                    assert(unpaired(true, x) == seq![n] + unpaired(true, xr));
+                    assert(open_has(op, n)) by {
+                        assert(unpaired(true, x)[0] == n);
+                    }
+                    lemma_cc2(x, z, n, 0, n);
+                    match close_end(z, 0, 0, n) {
+                        Some(e2) => {
+                            lemma_close_some(z, 0, 0, n);
+                            assert(close_end(xs, n, 0, n) == Some(x.len() + e2));
+                            assert(tk(true, xs) == x.len() + e2);
+                            lemma_skip_cat(x, z, e2);
+                            assert(after_ok(n, z));
+                        },
+                        None => {
+                            assert(close_end(xs, n, 0, n) is None);
+                            assert(tk(true, xs) == n);
+                            assert(xs.skip(n) =~= xr + z);
+                            lemma_cont(xr, z, op);
+                        },
+                    }
+                },
+            }
+        } else {
+            assert(k == 1);
+            assert(tk(true, xs) == 1);
+            assert(xs.skip(1) =~= xr + z);
+            lemma_cont(xr, z, op);
         }
     }
 }
