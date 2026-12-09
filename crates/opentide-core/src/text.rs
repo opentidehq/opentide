@@ -13,8 +13,8 @@
 //! - [`unique`]: each item once, in the order it first came (names, ids),
 //!   in linear time;
 //! - [`cut`]: `text[start..end]` for a range a scanner computed, with its
-//!   char-boundary precondition stated (#2935), the one copy of what eleven
-//!   crates each defined;
+//!   char-boundary precondition stated (#2935), the one copy of what the
+//!   engine crates each defined;
 //! - `shell_word` and `shell_line` (the opt-in `shell` feature): words
 //!   quoted for a POSIX shell, as a command line the user may paste.
 //!
