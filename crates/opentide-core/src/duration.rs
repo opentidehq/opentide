@@ -2420,9 +2420,6 @@ mod tests {
         assert_eq!(short.seconds("PT61S"), Err(Iso8601Error::TooLong));
     }
 
-    /// The shorthand adds `<digits><unit>` parts up to a `u64` exactly
-    /// (`Reader`, proved): the largest sum fits, one second more or a part
-    /// that fits alone but not with another does not.
     /// What `sentinel_isoformat` writes reads back as the same seconds
     /// (`lemma_sentinel_round_trip`, proved), in the shapes the writer has:
     /// days only, none, a time with and without the hours and the minutes.
@@ -2454,6 +2451,9 @@ mod tests {
         }
     }
 
+    /// The shorthand adds `<digits><unit>` parts up to a `u64` exactly
+    /// (`Reader`, proved): the largest sum fits, one second more or a part
+    /// that fits alone but not with another does not.
     #[test]
     fn shorthand_adds_up_exactly() {
         let wide = Iso8601 {
