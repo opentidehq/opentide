@@ -539,7 +539,15 @@ fn a_known_method_without_its_params_is_invalid_params() {
             }
         };
         assert_eq!(answer["error"]["code"], -32602, "{answer}");
-        assert_eq!(answer["error"]["data"], method, "{answer}");
+        // rmcp (3.13) answers a missing params object itself, its detail
+        // naming the method; unreadable params reach `unhandled`, whose data
+        // is the method (server.rs's unit test).
+        let data = &answer["error"]["data"];
+        let named = data.as_str() == Some(method)
+            || data["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains(method));
+        assert!(named, "{answer}");
     }
     client.close();
     drop(ws);
