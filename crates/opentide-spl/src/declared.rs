@@ -17,10 +17,11 @@
 
 use super::Catalog;
 use super::scan::{
-    HiddenRule, Order, base_search, command_word, cut, end_of_brackets, skip_ws_and_comments,
+    HiddenRule, Order, base_search, command_word, end_of_brackets, skip_ws_and_comments,
     walk_pipelines,
 };
 use opentide_core::datasets::{DatasetKind, DeclaredColumn, DeclaredDatasets, current};
+use opentide_core::text::cut;
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 
 const PLATFORM: &str = "splunk";

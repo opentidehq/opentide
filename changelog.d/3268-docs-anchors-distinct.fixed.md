@@ -1,0 +1,1 @@
+- **A generated docs page no longer gives two headings one link** ([#3268](https://github.com/opentidehq/opentide/issues/3268)). A repeated heading takes `-1`, `-2` for its anchor, but a heading whose title already read `a-1` was given `a-1` too, so the second was unreachable from the table of contents; each anchor is now handed out once.

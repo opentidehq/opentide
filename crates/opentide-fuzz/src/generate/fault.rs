@@ -10,6 +10,7 @@
 use opentide_core::json::Json;
 
 use super::Draw;
+use crate::choose;
 
 /// How a field was broken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,30 +92,30 @@ fn at<'v>(value: &'v mut Json, path: &[String]) -> Option<&'v mut Json> {
 /// The same value with another type.
 fn other_type(draw: &mut Draw<'_, '_>, value: &Json) -> Json {
     match value {
-        Json::Str(_) => match draw.below(3) {
-            0 => Json::Int(draw.range(-5, 50)),
+        Json::Str(_) => choose!(*draw;
+            1 => Json::Int(draw.range(-5, 50)),
             1 => Json::Bool(draw.flip()),
-            _ => Json::Array(vec![Json::str("x")]),
-        },
-        Json::Int(_) | Json::UInt(_) | Json::Float(_) => match draw.below(3) {
-            0 => Json::str("not a number"),
+            else 1 => Json::Array(vec![Json::str("x")]),
+        ),
+        Json::Int(_) | Json::UInt(_) | Json::Float(_) => choose!(*draw;
+            1 => Json::str("not a number"),
             1 => Json::Bool(true),
-            _ => Json::Array(vec![]),
-        },
-        Json::Bool(_) => match draw.below(2) {
-            0 => Json::str("maybe"),
-            _ => Json::Int(2),
-        },
-        Json::Array(_) => match draw.below(3) {
-            0 => Json::str("scalar"),
+            else 1 => Json::Array(vec![]),
+        ),
+        Json::Bool(_) => choose!(*draw;
+            1 => Json::str("maybe"),
+            else 1 => Json::Int(2),
+        ),
+        Json::Array(_) => choose!(*draw;
+            1 => Json::str("scalar"),
             1 => Json::object([("k", Json::Int(1))]),
-            _ => Json::Int(0),
-        },
-        Json::Object(_) => match draw.below(3) {
-            0 => Json::str("scalar"),
+            else 1 => Json::Int(0),
+        ),
+        Json::Object(_) => choose!(*draw;
+            1 => Json::str("scalar"),
             1 => Json::Array(vec![Json::Int(1)]),
-            _ => Json::Bool(false),
-        },
+            else 1 => Json::Bool(false),
+        ),
         Json::Null => Json::str("not null"),
     }
 }
@@ -129,16 +130,16 @@ pub fn inject(draw: &mut Draw<'_, '_>, value: &mut Json) -> Option<Fault> {
     }
     let path = paths.get(draw.below(paths.len()))?.clone();
     let (last, parent_path) = path.split_last()?;
-    let kind = match draw.below(9) {
-        0 => Kind::Removed,
-        1 | 2 => Kind::WrongType,
-        3 => Kind::Null,
-        4 => Kind::Empty,
-        5 => Kind::BadName,
-        6 => Kind::Huge,
-        7 => Kind::Repeated,
-        _ => Kind::UnknownKey,
-    };
+    let kind = choose!(*draw;
+        1 => Kind::Removed,
+        2 => Kind::WrongType,
+        1 => Kind::Null,
+        1 => Kind::Empty,
+        1 => Kind::BadName,
+        1 => Kind::Huge,
+        1 => Kind::Repeated,
+        else 1 => Kind::UnknownKey,
+    );
     let target = at(value, &path)?.clone();
     let parent = if parent_path.is_empty() {
         &mut *value
@@ -297,6 +298,37 @@ mod tests {
         let fault = multibyte(&mut Draw::new(&mut u), &mut other).expect("a short text");
         assert_eq!(fault.path, ["status"]);
         assert_eq!(multibyte(&mut Draw::new(&mut u), &mut Json::Int(3)), None);
+    }
+
+    /// Every alternative of every `choose!` of this file is written, over a
+    /// tree that holds a value of each type (`generate::choose`).
+    #[test]
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("fault.rs"),
+            || {
+                let mut state = 0x1926_u64;
+                for _ in 0..3_000 {
+                    let data: Vec<u8> = (0..24)
+                        .map(|_| {
+                            state = state
+                                .wrapping_mul(6_364_136_223_846_793_005)
+                                .wrapping_add(1);
+                            state.to_le_bytes()[5]
+                        })
+                        .collect();
+                    let mut value = Json::object([
+                        ("s", Json::str("x")),
+                        ("n", Json::Int(1)),
+                        ("b", Json::Bool(true)),
+                        ("l", Json::Array(vec![Json::str("y")])),
+                        ("o", Json::object([("d", Json::Int(2))])),
+                    ]);
+                    let _ = inject(&mut Draw::new(&mut Unstructured::new(&data)), &mut value);
+                }
+            },
+        );
     }
 
     #[test]

@@ -143,9 +143,18 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
       exact result asserted, every arm and each side of a condition and boundary taken, every
       oracle or checker seen to fail, in the package that holds the code, test tooling included
       ([`mutants`](../mutants/SKILL.md) section 6 has the seven habits and why: #2872).
-- [ ] **The PR body has its mutation counts** for new or changed Rust logic:
-      `cargo mutants --in-diff` (narrowed with `-F` where slow), `0 missed` or each miss with its
-      verdict. A reviewer who finds a test that only touches a line runs the mutant on it.
+- [ ] **The PR body has its mutation counts, from a run on this diff** for new or changed Rust
+      logic: `cargo mutants --in-diff` (narrowed with `-F` where slow), `0 missed` or each miss
+      with `equivalent:` and its reason. `PR gate` checks that the line is
+      there; the reviewer checks that it is true: **run it on the one function of the diff whose
+      breakage would cost most** (`cargo mutants -p <crate> -F '<fn>'`, minutes), and on any test
+      that only touches a line. A miss the author did not report is a finding, and the line is
+      re-run before merging.
+- [ ] **A fuzz generator's choices are `choose!` or `dispatch!`**, each arm a `format!` or a call
+      (a condition or a loop in a named function), and its file's census test still passes and
+      sees each guard both ways; a converted `match` comes with a before-and-after digest of the
+      output and a guarded arm only where no later arm but the last takes its draw
+      ([`mutants`](../mutants/SKILL.md) section 6, habit 6). No shape test per arm.
 - [ ] **Errors keep their meaning.** A public error is a typed enum mapped to a stable code, or in
       an engine crate an `opentide_core::Diagnostic` with its code; `anyhow` stays in binaries. A
       diagnostic code is a constant in `opentide_core::codes`, never a second string at the call
@@ -166,6 +175,17 @@ Some code earns a proof rather than more tests: [`verus`](../verus/SKILL.md) say
       `ensures` is reviewed as an API change and called out in the PR body; no new `admit`,
       `assume`, `external_body` or `assume_specification` outside the trusted list in
       `docs/internal/proofs.md`.
+- [ ] **A hand-rolled copy of a shared kernel is a finding.** A quote scan, an escape table, a
+      masker, a char-boundary cut, a line splitter or a framer written beside the kernel in
+      [`verus`](../verus/SKILL.md) section 1's table (or a comparison against a literal the kernel
+      already decides) is replaced by the kernel, or the kernel is extended so every user gains.
+      A writer moved onto a kernel uses its theorem through an agreement lemma; it does not
+      re-prove it. Search for the pattern (`rg 'fn cut\('` — the CLI's `tui/text.rs` `cut` is a display helper, not a copy — and `rg 'fn quote_end'`) before you
+      approve a new scanner.
+- [ ] **A trusted edge supports a proved claim.** Delete each new `external_body`, re-verify, and
+      see what fails; an edge that nothing rests on is removed. A one-way `ensures` ("only when
+      ...") on a function about losing data lets one that drops every result verify: ask for the
+      converse.
 - [ ] **Write the contract before you trust the code.** Stating the property for every input is
       how fifteen bugs were found in code the tests passed (#2587): saturating arithmetic that
       stops saturating (#2594), a depth cap that bounds depth but not work (#2593), a memo or cap

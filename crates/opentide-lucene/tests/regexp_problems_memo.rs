@@ -40,3 +40,18 @@ fn another_body_is_its_own_and_a_long_one_is_not_kept() {
         "a body past the limit is checked again"
     );
 }
+
+/// The limit itself is kept (4096 bytes), one byte more is not.
+#[test]
+fn a_body_of_the_limit_is_kept_and_one_byte_more_is_not() {
+    let at_limit = "b".repeat(4096);
+    let before = problems_computed_here();
+    let _ = elasticsearch_problems(&at_limit);
+    let _ = elasticsearch_problems(&at_limit);
+    assert_eq!(problems_computed_here() - before, 1);
+    let past = "c".repeat(4097);
+    let before = problems_computed_here();
+    let _ = elasticsearch_problems(&past);
+    let _ = elasticsearch_problems(&past);
+    assert_eq!(problems_computed_here() - before, 2);
+}

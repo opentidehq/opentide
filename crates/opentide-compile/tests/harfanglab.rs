@@ -14,11 +14,18 @@ use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 
 fn workspace(text: &str) -> Workspace {
+    workspace_of(&[text.to_owned()])
+}
+
+/// A workspace holding each of `texts` as a rule file.
+fn workspace_of(texts: &[String]) -> Workspace {
     let fs = Arc::new(MemoryFs::new());
     fs.create_dir("/ws/.opentide/configurations/platforms");
     fs.create_dir("/ws/objects/rules");
     fs.create_dir("/ws/objects/objectives");
-    fs.write("/ws/objects/rules/r.yaml", text.to_owned());
+    for (at, text) in texts.iter().enumerate() {
+        fs.write(format!("/ws/objects/rules/r{at}.yaml"), text.clone());
+    }
     Workspace::open(
         fs as Arc<dyn FileSystem>,
         Options {
@@ -336,4 +343,102 @@ fn a_condition_naming_no_selection_still_compiles() {
 fn a_block_with_both_kinds_sends_the_sigma_rule() {
     let write = one("STAGING", "", &format!("{SIGMA}{YARA}"));
     assert!(write.starts_with("PUT "), "{write}");
+}
+
+/// The rule of [`rule`] under `name`, with the uuid ending `last` (two hex digits).
+fn named(name: &str, last: &str, status: &str, block: &str) -> String {
+    rule(status, "", block)
+        .replace("name: HL Rule", &format!("name: {name}"))
+        .replace("7e1", &format!("7{last}"))
+}
+
+/// The refusals `harfanglab::yara_name_clashes` gives the rules `texts`, as
+/// (uuid, reason).
+fn clashes(texts: &[String]) -> Vec<(String, String)> {
+    let workspace = workspace_of(texts);
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .unwrap();
+    let index = workspace.index().clone();
+    let cx = owned.context(&index);
+    let rules: Vec<Rule> = ["7e1", "7e2", "7e3"]
+        .iter()
+        .filter_map(|tail| index.get("rule", &format!("00000000-0000-4000-8005-000000000{tail}")))
+        .map(|object| Rule::new(object.root().unwrap(), None))
+        .collect();
+    let mut found: Vec<(String, String)> = harfanglab::yara_name_clashes(&cx, &rules)
+        .into_iter()
+        .map(|(uuid, error)| {
+            assert_eq!(error.code, CompileCode::Failed, "{error}");
+            assert!(error.hint.is_some(), "{error}");
+            (uuid, error.reason)
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Two YARA rules named `a b` and `a-b` are one YARA rule name: the compile
+/// refuses both, each error naming the two rules and the name (#3267).
+#[test]
+fn two_rules_of_one_yara_name_are_refused_naming_both() {
+    let found = clashes(&[
+        named("a b", "e1", "STAGING", YARA),
+        named("a-b", "e2", "STAGING", YARA),
+    ]);
+    assert_eq!(found.len(), 2, "{found:?}");
+    for (_, reason) in &found {
+        for part in [
+            "\"a b\" (00000000-0000-4000-8005-0000000007e1)",
+            "\"a-b\" (00000000-0000-4000-8005-0000000007e2)",
+            "`a_b`",
+        ] {
+            assert!(reason.contains(part), "{part}: {reason}");
+        }
+    }
+}
+
+/// Only what is deployed under a name clashes: names that differ, a rule with
+/// its own signature, a Sigma rule and a deleted rule do not (and a rule
+/// listed twice is not its own clash).
+#[test]
+fn rules_that_do_not_share_a_yara_name_are_left_alone() {
+    let signature =
+        "    yara:\n      signature: \"rule x {\\r\\n  condition: true\\r\\n}\"\n".to_owned();
+    for (label, second) in [
+        ("another name", named("a c", "e2", "STAGING", YARA)),
+        ("a signature", named("a-b", "e2", "STAGING", &signature)),
+        ("a sigma rule", named("a-b", "e2", "STAGING", SIGMA)),
+        ("a deletion", named("a-b", "e2", "REMOVED", YARA)),
+    ] {
+        let found = clashes(&[named("a b", "e1", "STAGING", YARA), second]);
+        assert!(found.is_empty(), "{label}: {found:?}");
+    }
+    let one = named("a b", "e1", "STAGING", YARA);
+    assert!(clashes(&[one]).is_empty());
+}
+
+/// Three rules of one name each name the other two.
+#[test]
+fn three_rules_of_one_yara_name_each_name_the_others() {
+    let found = clashes(&[
+        named("a b", "e1", "STAGING", YARA),
+        named("a-b", "e2", "STAGING", YARA),
+        named("A.B", "e3", "STAGING", YARA),
+    ]);
+    assert_eq!(found.len(), 3, "{found:?}");
+    for (uuid, reason) in &found {
+        let others = ["e1", "e2", "e3"]
+            .iter()
+            .filter(|tail| !uuid.ends_with(&format!("7{tail}")))
+            .count();
+        assert_eq!(others, 2, "{uuid}");
+        assert_eq!(
+            reason.matches("00000000-0000-4000-8005").count(),
+            3,
+            "{reason}"
+        );
+    }
 }

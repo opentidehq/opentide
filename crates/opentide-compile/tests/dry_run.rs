@@ -671,3 +671,63 @@ fn a_numeric_status_is_read_as_its_text_in_the_change_list() {
     assert!(changes.contains(r#""action":"delete""#), "{changes}");
     assert!(!changes.contains(r#""fails":true"#), "{changes}");
 }
+
+const HARFANGLAB: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"one\"\n\
+    description = \"d\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nssl = true\n\
+    url = \"https://hl.example\"\nsource_id = \"src\"\n\n[[tenants]]\nname = \"two\"\n\
+    description = \"d\"\nstrategies = [\"RELEASE\"]\n[tenants.setup]\nssl = true\n\
+    url = \"https://hl.example\"\nsource_id = \"src\"\n";
+
+/// A HarfangLab YARA rule named `name`.
+fn harfanglab_yara(name: &str, uuid: &str, status: &str) -> String {
+    format!(
+        "name: {name}\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\ndescription: d\n\
+         configurations:\n  harfanglab:\n    status: {status}\n    yara:\n      meta:\n        \
+         context: [file]\n        os: Linux\n      strings: '$a = \"x\"'\n      condition: $a\n"
+    )
+}
+
+/// Two rules a tenant receives that are one YARA rule name (`a b`, `a-b`)
+/// fail the plan, each diagnostic naming both rules; a rule of another name,
+/// and one of the same name that another tenant receives, are left alone (#3267).
+#[test]
+fn two_harfanglab_rules_of_one_yara_name_on_a_tenant_fail_the_plan() {
+    let (a, b, c, d) = (
+        "00000000-0000-4000-8005-0000000000a1",
+        "00000000-0000-4000-8005-0000000000a2",
+        "00000000-0000-4000-8005-0000000000a3",
+        "00000000-0000-4000-8005-0000000000a4",
+    );
+    let files = [
+        (
+            ".opentide/configurations/platforms/harfanglab.toml",
+            HARFANGLAB.to_owned(),
+        ),
+        ("objects/rules/a.yaml", harfanglab_yara("a b", a, "STAGING")),
+        ("objects/rules/b.yaml", harfanglab_yara("a-b", b, "STAGING")),
+        ("objects/rules/c.yaml", harfanglab_yara("a c", c, "STAGING")),
+        // The same name on the other tenant: not one ruleset.
+        (
+            "objects/rules/d.yaml",
+            harfanglab_yara("a_b", d, "PRODUCTION"),
+        ),
+    ];
+    let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    let ws = workspace(&refs);
+    let outcome = run(&ws, all(&["PREVIEW", "RELEASE"]), &[]);
+    assert_eq!(outcome.exit_code, 1);
+    assert_eq!(text(&outcome, "error"), "\"2 rules would fail to deploy\"");
+    let diagnostics = text(&outcome, "diagnostics");
+    assert_eq!(
+        diagnostics.matches("\"code\":\"compile_failed\"").count(),
+        2,
+        "{diagnostics}"
+    );
+    for part in [a, b, "`a_b`", "\\\"a b\\\"", "\\\"a-b\\\""] {
+        assert!(diagnostics.contains(part), "{part}: {diagnostics}");
+    }
+    assert!(
+        !diagnostics.contains(c) && !diagnostics.contains(d),
+        "{diagnostics}"
+    );
+}

@@ -10,16 +10,17 @@
 //! [`CompileCheck`] the host passes to `opentide-workspace`'s `validate`,
 //! which sits below this crate.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use opentide_schema::platforms::PlatformId;
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::Workspace;
 use opentide_workspace::validate::{CompileCheck, CompileFailure, CompileRule};
 
+use crate::harfanglab;
 use crate::json::Json;
 use crate::preview;
-use crate::rule::Rule;
+use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::{Context, Owned};
 
@@ -50,10 +51,46 @@ impl CompileCheck for Compilers {
             return rules.iter().map(|_| Vec::new()).collect();
         };
         let cx = owned.context(ws.index());
+        // Two HarfangLab rules of one YARA name refuse together (#3267): a
+        // finding only a pass over all of the rules gives.
+        let compiled: Vec<Rule> = rules
+            .iter()
+            .map(|rule| Rule::new(rule.root, Some(rule.path.to_string_lossy().into_owned())))
+            .collect();
+        let mut clashes = if enabled.contains(harfanglab::PLATFORM) {
+            harfanglab::yara_name_clashes(
+                &cx,
+                compiled
+                    .iter()
+                    .filter(|rule| deploys(&cx, rule.block(harfanglab::PLATFORM))),
+            )
+        } else {
+            HashMap::new()
+        };
         rules
             .iter()
-            .map(|rule| failures(&cx, rule, enabled))
+            .zip(&compiled)
+            .map(|(rule, compiled)| {
+                let mut found = failures(&cx, rule, enabled);
+                if let Some(error) = clashes.remove(&compiled.uuid) {
+                    found.push(failure(harfanglab::PLATFORM, error));
+                    // By identifier, as the findings are reported.
+                    found.sort_by(|a, b| a.platform.cmp(&b.platform));
+                }
+                found
+            })
             .collect()
+    }
+}
+
+/// `error` of `platform`, as a finding.
+fn failure(platform: &str, error: CompileError) -> CompileFailure {
+    CompileFailure {
+        platform: platform.to_owned(),
+        code: error.code.as_str().to_owned(),
+        message: error.reason,
+        hint: error.hint,
+        field_path: error.field,
     }
 }
 
@@ -76,13 +113,7 @@ pub fn failures(
             continue;
         }
         if let Some(Err(error)) = preview::compile_offline(cx, platform, &compiled) {
-            found.push(CompileFailure {
-                platform: platform.as_str().to_owned(),
-                code: error.code.as_str().to_owned(),
-                message: error.reason,
-                hint: error.hint,
-                field_path: error.field,
-            });
+            found.push(failure(platform.as_str(), error));
         }
     }
     found
