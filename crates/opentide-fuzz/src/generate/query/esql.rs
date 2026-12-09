@@ -1180,7 +1180,8 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("esql.rs"),
-            || {
+            0x53ef_bc15_5fb4_bac4,
+            |written| {
                 let stacks = [
                     None,
                     Some("8.19"),
@@ -1194,7 +1195,7 @@ mod tests {
                 let all: Vec<Vec<u8>> = buffers(1_500, SEED).into_iter().chain(repeated).collect();
                 for stack in stacks {
                     for bytes in &all {
-                        let _ = super::query(&mut Unstructured::new(bytes), stack);
+                        written.add(&super::query(&mut Unstructured::new(bytes), stack));
                     }
                 }
             },

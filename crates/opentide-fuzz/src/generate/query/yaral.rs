@@ -1032,9 +1032,10 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("yaral.rs"),
-            || {
+            0x81fd_1833_e6fc_92c0,
+            |written| {
                 for bytes in super::super::tests::buffers(6_000, 0x3165) {
-                    let _ = query(&mut Unstructured::new(&bytes));
+                    written.add(&query(&mut Unstructured::new(&bytes)));
                 }
             },
         );

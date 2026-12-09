@@ -507,9 +507,10 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("cql.rs"),
-            || {
+            0x3568_fe2d_c927_58af,
+            |written| {
                 for bytes in buffers(1_500, 0x3164_0000_0005) {
-                    let _ = super::query(&mut Unstructured::new(&bytes));
+                    written.add(&super::query(&mut Unstructured::new(&bytes)));
                 }
             },
         );

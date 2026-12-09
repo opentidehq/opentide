@@ -531,7 +531,10 @@ def test_a_pull_request_gives_its_mutants_counts_and_the_gate_checks_them() -> N
     fetch, check = gate["steps"][1:]
     when = "${{ !cancelled() && github.event_name == 'pull_request' }}"
     assert fetch["if"] == check["if"] == when
-    assert fetch["with"]["sparse-checkout"] == "scripts/ci/pr_mutants.py"
+    assert fetch["with"]["sparse-checkout"].split() == [
+        "scripts/ci/pr_mutants.py",
+        ".cargo/mutants.toml",
+    ]
     assert check["run"] == "python3 scripts/ci/pr_mutants.py"
     assert check["env"] == {
         "GH_TOKEN": "${{ github.token }}",

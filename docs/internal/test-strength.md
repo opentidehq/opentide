@@ -485,6 +485,35 @@ behind #3240 to #3243 had.
   or `not needed:` with one). It runs nothing; the review checks the line is true by running the
   mutants of the diff's riskiest function. The nightly stays the backstop.
 
+### What is mutated: the census's digest and the oracles (2026-12-09)
+
+The night after the generators moved to `choose!` (#3291) filed 27 survivors, 26 in
+`opentide-fuzz`: 16 in the generators, 10 in the fuzz targets. The generators' rows were no longer
+arms or guards but what the conversion moved into named functions: a body replaced
+(`interval_term` → `String::new()`, `call_stage` → `"xyzzy"`, `is_any` → `true`) and operators
+(`collect`'s `||`, `predicate`'s `+`). The census saw each reached; nothing read what it wrote.
+Over the 42 `mutants` issues filed by then, `opentide-fuzz` held about 460 of 760 rows: 274 in the
+generators and about 150 in the targets and `oracles.rs`.
+
+- **The census pins what its draws write.** Each census hands every output to
+  `Written::add` and pins the digest (FNV-1a over each text's length and bytes, the same on every
+  platform). A mutant that changes any text the draws write fails it, whether or not another test
+  reads that text, in the generator's own functions and in every helper it calls. The 16
+  generator rows of #3291, run against the 18 censuses alone: PROOF_COUNTS. It costs nothing:
+  the censuses already drew those texts (0.8 s for all 18). An intended change to a generator's
+  output fails the census too, with the digest to pin, and the pull request says the output
+  changed. The fixtures the generators' pools compile in are `-text`, so a Windows checkout writes
+  the same texts.
+- **The fuzz targets' oracles are not mutated** (`.cargo/mutants.toml`'s `exclude_globs`:
+  `crates/opentide-fuzz/src/targets/**`, `crates/opentide-fuzz/src/oracles.rs`). An oracle is a
+  test. A mutant that weakens it (`editor_check` → `()`, `lint_target` → `Ok(())`, `whole` →
+  `"xyzzy"`, a reach mark's `>` → `>=`) behaves as the oracle does while the engine is right, so
+  only a planted bug in the engine could kill it; the answers to such rows fed each check one
+  made-up observation, tests of the tests that found nothing. An oracle is held by its review and
+  by the faults the fuzzer finds. The PR gate reads the same list from the file, so a pull request
+  that changes only excluded Rust owes no counts. The rest of the harness (`known.rs`, `saved.rs`,
+  `random.rs`, the generators) and `opentide-fuzz-engine` stay mutated.
+
 ## Parity dashboard (retired)
 
 The dashboard (`cargo xtask parity dashboard`, `docs/internal/parity.md`, the `parity` workflow)

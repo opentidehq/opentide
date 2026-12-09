@@ -1315,10 +1315,11 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("yara.rs"),
-            || {
+            0x9b65_3ae1_179d_b1b5,
+            |written| {
                 for dialect in [None, Some(Dialect::Harfanglab), Some(Dialect::Bitdefender)] {
                     for bytes in crate::generate::query::tests::buffers(3_000, 0x3165) {
-                        let _ = rule(&mut Unstructured::new(&bytes), dialect);
+                        written.add(&rule(&mut Unstructured::new(&bytes), dialect));
                     }
                 }
             },

@@ -153,9 +153,10 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("kuery.rs"),
-            || {
+            0x81cb_5e4c_12b0_cb03,
+            |written| {
                 for bytes in buffers(3_000, 0x2771_0000_0002) {
-                    let _ = super::query(&mut Unstructured::new(&bytes));
+                    written.add(&super::query(&mut Unstructured::new(&bytes)));
                 }
             },
         );

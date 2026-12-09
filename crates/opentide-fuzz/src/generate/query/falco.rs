@@ -393,9 +393,10 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("falco.rs"),
-            || {
+            0x815e_3b1f_d1a9_a67f,
+            |written| {
                 for bytes in buffers(3_000, 0x2772_0000_0001) {
-                    let _ = super::query(&mut Unstructured::new(&bytes));
+                    written.add(&super::query(&mut Unstructured::new(&bytes)));
                 }
             },
         );

@@ -82,6 +82,15 @@ crates/testdata/oracles/graylog/** -text
 # HarfangLab's YARA fixtures: their tests edit them by LF patterns and compare
 # findings by line, so a Windows checkout holds the committed LF bytes too.
 tests/fixtures/harfanglab/** -text
+# The fuzz generators' pools (crates/opentide-fuzz/src/generate/pools.rs) compile
+# these rules in: the bytes as committed (LF) on a Windows checkout too, so the
+# generators write the same texts on every platform and each census's digest
+# (generate/choose.rs) holds there.
+tests/fixtures/bitdefender/** -text
+tests/fixtures/datadog/** -text
+tests/fixtures/elastic/** -text
+tests/fixtures/exabeam/** -text
+tests/fixtures/sysdig/** -text
 # The typed-AST grammars and what `cargo xtask codegen` generates from them
 # (xtask/src/astgen.rs): ungrammar refuses a `\r`, and the check compares the
 # generated file byte for byte, so a Windows checkout holds the LF bytes too.

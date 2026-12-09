@@ -152,9 +152,14 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
       re-run before merging.
 - [ ] **A fuzz generator's choices are `choose!` or `dispatch!`**, each arm a `format!` or a call
       (a condition or a loop in a named function), and its file's census test still passes and
-      sees each guard both ways; a converted `match` comes with a before-and-after digest of the
-      output and a guarded arm only where no later arm but the last takes its draw
-      ([`mutants`](../mutants/SKILL.md) section 6, habit 6). No shape test per arm.
+      sees each guard both ways, with its pinned digest unchanged unless the PR says the
+      generator's output changed (a new digest in a refactor is a finding); a guarded arm only
+      where no later arm but the last takes its draw ([`mutants`](../mutants/SKILL.md) section 6,
+      habit 6). No shape test per arm.
+- [ ] **A fuzz oracle names the bug it catches.** The targets and `oracles.rs` are not mutated
+      (`.cargo/mutants.toml`), so the review is their check: each new check says what engine
+      fault it fails on, and was seen failing once (on the fault it was written for, or by
+      hand).
 - [ ] **Errors keep their meaning.** A public error is a typed enum mapped to a stable code, or in
       an engine crate an `opentide_core::Diagnostic` with its code; `anyhow` stays in binaries. A
       diagnostic code is a constant in `opentide_core::codes`, never a second string at the call
