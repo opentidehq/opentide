@@ -516,8 +516,28 @@ mod tests {
         );
     }
 
-    use super::{Cql, Depth, Flaws, names};
+    use super::{Cql, Depth, Flaws, names, plain};
     use crate::generate::Draw;
+
+    /// A name the generator may write: the catalog holds no name that starts with `_` or a digit,
+    /// or ends in a `.`, so the census does not tell these apart.
+    #[test]
+    fn a_plain_name_starts_with_a_letter_or_underscore_after_its_sigil() {
+        for name in [
+            "aid",
+            "_x",
+            "@timestamp",
+            "#_repo",
+            "Vendor.id",
+            "a1",
+            "a_b.c",
+        ] {
+            assert!(plain(name), "{name}");
+        }
+        for name in ["", "1a", "@1", "#", "-a", "a-b", "a.", "a b", "é"] {
+            assert!(!plain(name), "{name}");
+        }
+    }
 
     /// What `f` writes over a range of draws, with no flaw.
     fn draws(f: impl Fn(&mut Cql<'_, '_>) -> String) -> Vec<String> {
