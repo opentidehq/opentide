@@ -129,7 +129,6 @@ pub(crate) fn parse(source: &str) -> Parsed {
         });
         r.unread();
     }
-    r.gap(source.len());
     while let Some(&(_, kind)) = r.open.last() {
         match kind {
             Some(kind) => r.complete(kind),
@@ -265,26 +264,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The blanks up to `to` as trivia.
-    fn gap(&mut self, to: usize) {
-        self.only_blanks_before(to);
-        self.tiles.gap(to);
-    }
-
-    /// Only blanks lie between the covered end and `to` (debug builds).
-    fn only_blanks_before(&self, to: usize) {
-        let covered = self.tiles.covered();
-        if to > covered {
-            debug_assert!(
-                span(self.text, covered, to)
-                    .chars()
-                    .all(char::is_whitespace),
-                "only blanks between tokens: {:?}",
-                span(self.text, covered, to)
-            );
-        }
-    }
-
     /// A token of `kind` over `start..end`, after the blanks before it. One
     /// that starts before the end of the last is an error token from there,
     /// and one inside what is already read is none (`Tiling::token`): the
@@ -292,7 +271,15 @@ impl<'a> Reader<'a> {
     /// unless it records nothing, so they are recorded here only then: one
     /// call per token on the common path (#3225's throughput).
     fn token(&mut self, kind: K, start: usize, end: usize) {
-        self.only_blanks_before(start);
+        // Only blanks lie between the covered end and `start` (debug builds); a
+        // `start` before the covered end reads as no gap.
+        debug_assert!(
+            self.text
+                .get(self.tiles.covered()..start)
+                .is_none_or(|gap| gap.chars().all(char::is_whitespace)),
+            "only blanks between tokens: {:?}",
+            self.text.get(self.tiles.covered()..start)
+        );
         let recorded = match self.tiles.token(kind.raw(), start, end) {
             Recorded::Token => kind,
             Recorded::Error => K::Error,

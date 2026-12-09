@@ -74,11 +74,7 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
             b'\'' if at_token_start(bytes, i) => i = string_end(bytes, i, &mut memo),
             b'(' => {
                 if directive_before(source, i) {
-                    // `i + 1` skips the `(`. `i - 1` or `i * 1` change nothing: the
-                    // byte before the `(` is the last letter of `TERM`, `CASE` or
-                    // `PREFIX`, and the `(` itself, which `end_of_directive` steps
-                    // over like any other byte, so it reads on to the same place.
-                    i = end_of_directive(bytes, i + 1, &mut memo);
+                    i = end_of_directive(bytes, i, &mut memo);
                 } else {
                     open.push((i, depth));
                     i += 1;
@@ -149,7 +145,8 @@ fn is_word_byte(b: u8) -> bool {
 }
 
 /// The raw contents of a directive, as the grammar's `term_text`: up to the
-/// closing `)` (consumed), or to whitespace or a `|` when it is left open.
+/// closing `)` (consumed), or to whitespace or a `|` when it is left open. It
+/// starts at the directive's own `(`, which it steps over like any other byte.
 fn end_of_directive(bytes: &[u8], mut i: usize, memo: &mut NoClose) -> usize {
     while i < bytes.len() {
         match bytes[i] {
