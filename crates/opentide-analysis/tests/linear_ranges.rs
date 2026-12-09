@@ -117,8 +117,8 @@ fn tide_editor_requests_do_not_scan_from_the_start() {
 }
 
 /// The name's range keeps UTF-16 columns and line counts through the table:
-/// an astral character is two units, CRLF ends a line at its `\n`, and a lone
-/// `\r` does not end one (the table breaks on `\n` only, as before; #2849).
+/// an astral character is two units, a CRLF is one line break and a lone `\r`
+/// ends a line too (LSP 3.17; #2849).
 #[test]
 fn indexed_name_ranges_keep_utf16_columns() {
     let head = "metadata:\n  uuid: 00000000-0000-4000-8003-000000000001\n  schema: rule::1.0\n";
@@ -145,7 +145,7 @@ fn indexed_name_ranges_keep_utf16_columns() {
 /// A lone `\r` ends a line for the table and the scan alike: both place the
 /// offset after `a\rb` on line 1 (LSP 3.17; #2849).
 #[test]
-fn a_lone_carriage_return_does_not_end_a_line() {
+fn a_lone_carriage_return_ends_a_line() {
     let text = "a\rb\nc";
     let lines = opentide_core::LineIndex::new(text);
     for offset in 0..=text.len() {

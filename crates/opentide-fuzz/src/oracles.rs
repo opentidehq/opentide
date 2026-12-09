@@ -182,7 +182,7 @@ pub fn lsp_line_ranges(text: &str) -> Vec<(usize, usize)> {
 pub fn lsp_lines(text: &str) -> Vec<&str> {
     lsp_line_ranges(text)
         .into_iter()
-        .map(|(start, end)| &text[start..end])
+        .map(|(start, end)| text.get(start..end).unwrap_or_default())
         .collect()
 }
 
