@@ -346,11 +346,31 @@ mod tests {
     use arbitrary::Unstructured;
 
     use super::super::tests::buffers;
-    use super::{Depth, Draw, FLAW_PERCENT, Falco, Flaws, names};
+    use super::{Depth, Draw, FLAW_PERCENT, Falco, Flaws, bare, names};
 
     /// An event type condition: `evt.type = open` or, with one type or
     /// several, `evt.type in (open, ...)`; both of the one-type forms are
     /// written.
+
+    /// Every name the catalogue holds today is bare, so no census draw tells the
+    /// filter from `true`: it is held here, on the names it must keep out.
+    #[test]
+    fn a_bare_name_is_letters_digits_and_three_marks_not_led_by_a_digit() {
+        for name in [
+            "spawned_process",
+            "proc.name",
+            "k8s-pod",
+            "a1",
+            "_x",
+            "-x",
+            ".",
+        ] {
+            assert!(bare(name), "{name}");
+        }
+        for name in ["", "1st", "9", "a b", "a(b)", "evt.arg[0]", "é", "a\"b"] {
+            assert!(!bare(name), "{name}");
+        }
+    }
     #[test]
     fn one_event_type_is_written_with_an_equals_sign_and_with_in() {
         let texts: Vec<String> = buffers(500, 0x2772_0000_0002)

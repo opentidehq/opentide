@@ -816,6 +816,18 @@ mod tests {
         );
     }
 
+    /// A generated workspace opens at [`ROOT`], as its repository and its
+    /// working directory: the paths the targets compare are under it.
+    #[test]
+    fn a_workspace_opens_at_the_root_as_repository_and_working_directory() {
+        let options = options();
+        assert_eq!(options.roots.repo.as_deref(), Some(Path::new(ROOT)));
+        assert_eq!(options.roots.cwd, Path::new(ROOT));
+        let workspace = open(&drawn(&spread(0)).fs()).expect("a spread workspace opens");
+        assert_eq!(workspace.cwd(), Path::new(ROOT));
+        assert_eq!(workspace.roots().repo, Path::new(ROOT));
+    }
+
     #[test]
     fn a_workspace_on_disk_holds_the_files_of_the_one_in_memory() {
         let workspace = drawn(&spread(7));
