@@ -1005,3 +1005,42 @@ def test_the_pr_fuzzing_in_the_gate_passes_when_skipped_and_fails_otherwise() ->
     assert "fuzz-pr-select" in needs and "fuzz-pr" in needs
     # `fuzz-pr` runs only when the selection says so, so a clean change skips it.
     assert ci_jobs()["fuzz-pr"]["if"] == "needs.fuzz-pr-select.outputs.any == 'true'"
+
+
+FACADE_FEATURES = (
+    "opentide/analysis,opentide/cli,opentide/connectors,opentide/lsp,"
+    "opentide/plugins,opentide/queries"
+)
+
+
+def test_the_pr_cross_checks_the_windows_and_macos_targets_beside_the_build() -> None:
+    """The nightly's Engine tests fail on Windows or macOS for code that compiles on Linux
+    only (dead code behind a cfg, a harness-less test with no `main`, E0601), four nights
+    running. `engine-lint-cross` lints every target for both OSes on the pull request, in
+    parallel with `build` (it waits for `changes` alone), only when Rust changes."""
+    job = ci_jobs()["engine-lint-cross"]
+    assert job["needs"] == "changes"
+    assert job["if"] == "needs.changes.outputs.rust == 'true'"
+    assert job["runs-on"] == "ubuntu-latest"
+    assert job["env"]["RUSTFLAGS"] == "-Dwarnings"
+    runs = "\n".join(str(step.get("run", "")) for step in job["steps"])
+    assert "scripts/ci/cross-check.sh" in runs
+    # sccache would wrap the C stand-ins (the cc crate does) and fail their compiles.
+    assert "RUSTC_WRAPPER" not in job["env"]
+    assert "unset RUSTC_WRAPPER" in (ROOT / "scripts/ci/cross-check.sh").read_text(encoding="utf-8")
+    script = (ROOT / "scripts" / "ci" / "cross-check.sh").read_text(encoding="utf-8")
+    nightly = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"))
+    matrix = nightly["jobs"]["engine-test-os"]["strategy"]["matrix"]["os"]
+    assert sorted(matrix) == ["macos-latest", "windows-latest"]
+    # One target per OS the nightly tests on, linted over every target of the workspace.
+    assert "x86_64-pc-windows-msvc aarch64-apple-darwin" in script
+    assert "clippy --workspace --all-targets --locked" in script
+    assert "-- -D warnings" in script
+    # The features the nightly builds with (changes.py), whatever crates the change touches.
+    assert f'features="{FACADE_FEATURES}"' in script
+
+
+def test_the_cross_check_uses_the_features_the_tests_build_with() -> None:
+    changes = (ROOT / "scripts" / "ci" / "changes.py").read_text(encoding="utf-8")
+    declared = "".join(re.findall(r'"(opentide/[a-z,/]*)"', changes.split("FEATURES:", 1)[1][:200]))
+    assert declared == FACADE_FEATURES

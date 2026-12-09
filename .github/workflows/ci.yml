@@ -415,6 +415,41 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
+  engine-lint-cross:
+    name: Engine lint (Windows and macOS targets)
+    needs: changes
+    # The cfg class: code that compiles and passes on Linux only (a gated item
+    # whose caller another cfg leaves out is dead code, a harness-less test with
+    # no `main` off Linux, E0601) merged green and failed the nightly's Engine
+    # tests on Windows and macOS four nights running. Clippy `-D warnings`
+    # over every target for both OSes, from Linux (scripts/ci/cross-check.sh:
+    # nothing is linked or run, the C build scripts get stand-in tools). Beside
+    # `build`, which it does not wait for: about 2 to 4 minutes against the
+    # build's 26. No compiler cache: sccache cannot wrap the C stand-ins
+    # (scripts/ci/cross-check.sh).
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: "-Dwarnings"
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          targets: x86_64-pc-windows-msvc aarch64-apple-darwin
+
+      - name: clippy for x86_64-pc-windows-msvc and aarch64-apple-darwin
+        run: bash scripts/ci/cross-check.sh
+
   # opentide's wheel, built by maturin as a release's is (#1157), for the
   # Python jobs, which install it without compiling: a job of its own, so they
   # start after this short build instead of after the tests (a push's Python
@@ -2516,6 +2551,7 @@ jobs:
       - lint
       - engine-lint
       - engine-lint-variants
+      - engine-lint-cross
       - native
       - build
       - python
