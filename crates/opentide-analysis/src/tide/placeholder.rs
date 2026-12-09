@@ -33,14 +33,23 @@ pub fn is_placeholder_query(source: &str, query: &InjectedQuery) -> bool {
     let Some((before, from_query)) = source.split_at_checked(query.host_span.start) else {
         return false;
     };
-    let (earlier, head) = before
-        .rsplit_once('\n')
-        .map_or((None, before), |(earlier, head)| (Some(earlier), head));
+    // Lines end at `\n`, `\r\n` or a lone `\r` (LSP 3.17, the YAML marks'):
+    // `head` is the query's line up to it, `above` the line before.
+    let breaks = ['\n', '\r'];
+    let line_start = before.rfind(breaks).map_or(0, |i| i + 1);
+    let (earlier, head) = before.split_at(line_start);
     let value = from_query
-        .split_once('\n')
-        .map_or(from_query, |(value, _)| value);
+        .find(breaks)
+        .map_or(from_query, |end| from_query.split_at(end).0);
     let line = format!("{head}{value}");
-    let above = earlier.map(|earlier| earlier.rsplit_once('\n').map_or(earlier, |(_, line)| line));
+    // The line above: `earlier` less its last break, from the break before.
+    let above = (!earlier.is_empty()).then(|| {
+        let earlier = earlier.strip_suffix('\n').unwrap_or(earlier);
+        let earlier = earlier.strip_suffix('\r').unwrap_or(earlier);
+        earlier
+            .split_at(earlier.rfind(breaks).map_or(0, |i| i + 1))
+            .1
+    });
     let marked = marker_start(&line).is_some() || above.is_some_and(|l| marker_start(l).is_some());
     marked && is_stand_in(value)
 }
@@ -103,6 +112,24 @@ mod tests {
         let queries = crate::tide::extract_injections(source);
         assert_eq!(queries.len(), 2);
         assert!(queries.iter().all(|q| is_placeholder_query(source, q)));
+    }
+
+    /// #3359: a lone `\r` ends a line, so a placeholder is found with the
+    /// marker on its own line or the line above, and a query written under a
+    /// forgotten marker is still checked.
+    #[test]
+    fn a_file_with_lone_cr_line_endings_keeps_its_placeholder() {
+        // The queries come from the `\n` text, whose bytes are the `\r` text's.
+        let lf = "configurations:\n  sentinel:\n    query: |  # opentide:placeholder\n      ...\n  splunk:\n    query: ...  # opentide:placeholder\n";
+        let cr = lf.replace('\n', "\r");
+        let queries = crate::tide::extract_injections(lf);
+        assert_eq!(queries.len(), 2);
+        assert!(queries.iter().all(|q| is_placeholder_query(&cr, q)));
+        let lf = lf.replace("      ...\n", "      SecurityEvent\n");
+        let cr = lf.replace('\n', "\r");
+        let queries = crate::tide::extract_injections(&lf);
+        assert!(!is_placeholder_query(&cr, &queries[0]));
+        assert!(is_placeholder_query(&cr, &queries[1]));
     }
 
     /// #1946: the stand-in and its marker among multi-byte text.

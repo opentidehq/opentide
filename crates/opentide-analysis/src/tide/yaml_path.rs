@@ -58,8 +58,24 @@ fn strip_comment(body: &str) -> &str {
     body.trim_end()
 }
 
+/// `source` split after each line break (`\n`, `\r\n` or a lone `\r`: LSP 3.17's
+/// lines, the YAML marks' too), each line with its break; like
+/// `split_inclusive`, no empty line after a final break.
+pub(crate) fn lines_inclusive(source: &str) -> impl Iterator<Item = &str> {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        if from >= source.len() {
+            return None;
+        }
+        let (_, next) = opentide_core::text::next_line(source, from);
+        let line = source.get(from..next)?;
+        from = next;
+        Some(line)
+    })
+}
+
 fn line_contains(offset: usize, line_start: usize, line_end: usize, raw: &str) -> bool {
-    if raw.ends_with('\n') {
+    if raw.ends_with(['\n', '\r']) {
         offset >= line_start && offset < line_end
     } else {
         offset >= line_start && offset <= line_end
@@ -87,7 +103,7 @@ pub fn yaml_cursor(source: &str, offset: usize) -> YamlCursor {
     };
 
     let mut byte = 0usize;
-    for raw in source.split_inclusive('\n') {
+    for raw in lines_inclusive(source) {
         let line_start = byte;
         let line_end = byte + raw.len();
         byte = line_end;
@@ -308,7 +324,7 @@ pub fn uuid_span(source: &str, uuid: &str) -> Option<ByteSpan> {
 /// The object's schema id (`rule::1.1`) from its first `schema:` line, or an
 /// empty string. Catalog lookups resolve it to its revision's fields.
 pub fn document_schema_id(source: &str) -> String {
-    for raw in source.lines() {
+    for raw in opentide_core::text::lines(source) {
         let t = raw.trim();
         if let Some(rest) = t.strip_prefix("schema:") {
             let v = rest.split_whitespace().next().unwrap_or("");
@@ -346,7 +362,7 @@ pub fn key_span_in(source: &str, path: &[(&str, Option<usize>)]) -> Option<ByteS
     let mut stack: Vec<(usize, String, Option<usize>)> = Vec::new();
     let mut block: Option<usize> = None;
     let mut offset = 0;
-    for raw in source.split_inclusive('\n') {
+    for raw in lines_inclusive(source) {
         let start = offset;
         offset += raw.len();
         let line = raw.trim_end_matches(['\n', '\r']);
@@ -599,5 +615,39 @@ configurations:
         assert_eq!(source.get(span.start..span.end), Some("clé"));
         let cursor = yaml_cursor("name: é😀 # é\n", 8);
         assert_eq!(cursor.value.as_deref(), Some("é😀"));
+    }
+
+    /// #3359: the cursor, the key spans and the schema id read lines as LSP
+    /// 3.17 does: a document whose lines end in a lone `\r` (or `\r\n`) gives
+    /// what the same document with `\n` gives, at every offset.
+    #[test]
+    fn lines_ending_in_cr_read_as_lines() {
+        for break_ in ["\r", "\r\n"] {
+            let text = RULE.replace('\n', break_);
+            // Offsets move by one byte per `\r\n`: compare line by line.
+            for (at, _) in RULE.char_indices() {
+                let crlf_at =
+                    at + RULE.bytes().take(at).filter(|b| *b == b'\n').count() * (break_.len() - 1);
+                assert_eq!(
+                    yaml_cursor(&text, crlf_at),
+                    yaml_cursor(RULE, at),
+                    "{break_:?} at {at}"
+                );
+            }
+            assert_eq!(document_schema_id(&text), "rule::1.0", "{break_:?}");
+            let span = key_span(&text, &["configurations", "sentinel", "query"]).unwrap();
+            assert_eq!(text.get(span.start..span.end), Some("query"), "{break_:?}");
+            let span = key_span(&text, &["metadata", "tlp"]).unwrap();
+            assert_eq!(text.get(span.start..span.end), Some("tlp"), "{break_:?}");
+        }
+    }
+
+    /// `lines_inclusive` keeps each line's break and has no empty last line.
+    #[test]
+    fn lines_inclusive_keeps_the_breaks() {
+        let got: Vec<&str> = lines_inclusive("a\rb\r\nc\n\nd").collect();
+        assert_eq!(got, ["a\r", "b\r\n", "c\n", "\n", "d"]);
+        assert_eq!(lines_inclusive("").count(), 0);
+        assert_eq!(lines_inclusive("a\r").count(), 1);
     }
 }
