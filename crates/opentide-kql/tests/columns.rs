@@ -300,8 +300,8 @@ fn summarize_names_its_columns_as_kusto_does() {
 
 /// `take_any(A, B, C)` returns a column for each argument, each named as its
 /// column; names given to the item name its leading columns, and the rest keep
-/// their own, as with `arg_max` (#3379). Every result is Kusto.Language
-/// 12.4.1's, the engine's vendor oracle.
+/// their own, as with `arg_max` (#3379). Each result is the KQL oracle's
+/// (scripts/engine/oracles).
 #[test]
 fn take_any_returns_a_column_for_each_argument() {
     let src = "datatable(Actor:string, Action:string, CountryCode:string, UserAgent:long)[\"a\",\"b\",\"c\",1] | summarize ";
@@ -395,12 +395,12 @@ datatable(Actor:string, Action:string, CountryCode:string, UserAgent:string)
         "SecurityEvent | summarize take_any(Account, Activity) by Computer | project Activity",
         "SecurityEvent | summarize a = take_any(Account, Activity) by Computer | project a, Activity",
         "SecurityEvent | summarize (a, b) = arg_max(TimeGenerated, Account, Activity) by Computer | project a, b, Activity",
-        // `take_any(*)` is not modelled: the output is unknown (Kusto.Language
+        // `take_any(*)` is not modelled: the output is unknown (the KQL oracle
         // gives the input's columns but the `by` keys, the first named `x`).
         "SecurityEvent | summarize take_any(*) by Computer | project Nope",
         "SecurityEvent | summarize x = take_any(*) by Computer | project Nope",
         // A computed argument's name is not modelled: the output is unknown,
-        // not short (Kusto.Language names it strlen_Activity).
+        // not short (the KQL oracle names it strlen_Activity).
         "SecurityEvent | summarize take_any(Account, strlen(Activity), EventID) by Computer | project EventID, strlen_Activity",
     ] {
         assert_eq!(column_errors(src), [], "{src}");

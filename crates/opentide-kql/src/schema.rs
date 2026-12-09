@@ -1035,7 +1035,7 @@ pub(crate) fn aggregate_columns_for(
         "make_list" | "make_list_if" => one(format!("list_{}", first()?), Some("dynamic".into())),
         // `take_any(A, B, C)` returns a column for each argument, named as
         // its column: the reference's `take_any(*)` "behaves as if the
-        // expressions are all columns of the input", and Kusto.Language gives
+        // expressions are all columns of the input", and the KQL oracle gives
         // `A, B, C` (#3379). A computed argument's name is not modelled.
         // `take_any()`, which Kusto rejects, returns none.
         "take_any" => args

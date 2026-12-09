@@ -1366,7 +1366,7 @@ impl<'a> Pass<'a> {
                     }
                     // The names name the leading columns, in order; the rest
                     // keep their own (`(x, y) = take_any(A, B, C)` gives `x,
-                    // y, C`, Kusto.Language, #3379).
+                    // y, C`, the KQL oracle, #3379).
                     // A name's definition says the column is the
                     // operator's, as the hover shows it.
                     for column in &mut columns {
@@ -1451,7 +1451,7 @@ impl<'a> Pass<'a> {
 
     /// Whether a named aggregate item's `names` name only the leading columns
     /// of the several it returns: `x = arg_max(T, A)` gives `x, A`, and
-    /// `(x, y) = take_any(A, B, C)` gives `x, y, C` (Kusto.Language, #3379).
+    /// `(x, y) = take_any(A, B, C)` gives `x, y, C` (the KQL oracle, #3379).
     /// Only `arg_max`, `arg_min` and `take_any` return a column for each
     /// argument; with as many names as arguments and no `*`, the names are
     /// every column, which the item names itself. A one-name `arg_max` is
