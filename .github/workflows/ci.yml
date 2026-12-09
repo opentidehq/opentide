@@ -2524,7 +2524,11 @@ jobs:
       - deny
       - release
       - python-matrix
-    if: always()
+    # Not `always()`: that also runs the gate in a run that concurrency cancelled
+    # (a newer push, or a label event, on the same pull request), where every
+    # need reads `cancelled` and the gate reported `failure` beside the live
+    # run's green one. `!cancelled()` still runs it after a failed need.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

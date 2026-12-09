@@ -112,7 +112,7 @@ def test_the_gate_needs_every_job_that_is_not_the_nightlys() -> None:
     }
     assert gated == expected, {"missing": expected - gated, "extra": gated - expected}
     assert jobs["gate"]["name"] == "PR gate"
-    assert jobs["gate"]["if"] == "always()"
+    assert jobs["gate"]["if"] == "${{ !cancelled() }}"
     # The branch rules require it alone; the guide lists what they require.
     guide = (ROOT / ".github" / "AGENTS.md").read_text(encoding="utf-8")
     block = guide.split("<!-- required-checks -->", 1)[1].split("```text\n", 1)[1]
@@ -384,7 +384,7 @@ def test_the_pr_gate_runs_on_the_merge_queue_without_a_run_never_cancelled_or_sk
     for variable in ("BASE_SHA", "HEAD_SHA", "BASE_REF"):
         assert "github.event.merge_group." in step["env"][variable], variable
     # The gate is required whatever happened: it has no `if` that the event could turn off.
-    assert ci_jobs()["gate"]["if"] == "always()"
+    assert ci_jobs()["gate"]["if"] == "${{ !cancelled() }}"
     # No other workflow is a required check: none needs the event.
     for path in WORKFLOWS.glob("*.yml"):
         if path != CI:

@@ -77,3 +77,47 @@ def test_every_dependabot_directory_of_these_ecosystems_still_has_its_lock(
     assert (ecosystem, directory) in tracked_locks(), (
         f".github/dependabot.yml lists {ecosystem} {directory}, which has no tracked lock file"
     )
+
+
+def test_bindings_node_ignores_its_own_release_packages() -> None:
+    """bindings/node's ``@opentide/*`` packages are pinned to ``0.0.0`` for the release train.
+
+    Dependabot proposed bumping them to the published version (#3331-#3333); the release
+    train writes the lockstep version in, so those PRs can never merge.
+    """
+    config: dict[str, Any] = yaml.safe_load(
+        (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    )
+    entries = [
+        update
+        for update in config["updates"]
+        if update["package-ecosystem"] == "npm"
+        and "/bindings/node" in (update.get("directories") or [update["directory"]])
+    ]
+    assert len(entries) == 1
+    ignored = {rule["dependency-name"] for rule in entries[0].get("ignore", [])}
+    assert "@opentide/*" in ignored
+    # The ignore is scoped: no other directory shares this entry.
+    assert (entries[0].get("directories") or [entries[0]["directory"]]) == ["/bindings/node"]
+
+
+def test_the_saphyr_crates_move_together() -> None:
+    """``saphyr``, ``saphyr-parser`` and ``serde-saphyr`` are bumped in one PR (#3343).
+
+    ``saphyr`` depends on one ``saphyr-parser`` line; bumping the parser alone leaves two
+    versions in the graph and the workspace does not compile. The group takes every update
+    type and comes before the catch-all group, which would otherwise claim the crates first.
+    """
+    config: dict[str, Any] = yaml.safe_load(
+        (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    )
+    root = next(
+        update
+        for update in config["updates"]
+        if update["package-ecosystem"] == "cargo" and update.get("directory") == "/"
+    )
+    names = list(root["groups"])
+    group = root["groups"]["saphyr"]
+    assert set(group["patterns"]) == {"saphyr*", "serde-saphyr"}
+    assert "update-types" not in group
+    assert names.index("saphyr") < names.index("cargo")
