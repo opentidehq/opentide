@@ -5248,3 +5248,97 @@ fn a_workspace_pull_yields_at_its_start_to_a_waiting_completion() {
         .unwrap();
     assert_eq!(yields, 1);
 }
+
+/// #2849: a lone `\r` and a `\r\n` end a line as LSP 3.17 says, so a client
+/// that splits the text itself reads the server's positions at the same
+/// places: diagnostics, hover, semantic tokens and an edit of a range.
+#[test]
+fn a_lone_cr_and_crlf_end_lines_for_every_answer() {
+    let (mut lsp, _) = start(json!({ "capabilities": {} }));
+    let uri = "file:///tmp/breaks.kql";
+    // Lines: "SecurityEvent", "| wher EventID == 4688", "| projct Account".
+    let text = "SecurityEvent\r| wher EventID == 4688\r\n| projct Account";
+    open(&mut lsp, uri, "kql", text);
+    let diagnostics = published_for(&mut lsp, uri);
+    let range_of = |word: &str| -> Value {
+        diagnostics
+            .iter()
+            .find(|d| d["message"].as_str().unwrap().contains(word))
+            .unwrap_or_else(|| panic!("{word}: {diagnostics:#?}"))["range"]
+            .clone()
+    };
+    // Each range starts at its word and ends on its own line, before the break.
+    let wher = range_of("wher");
+    assert_eq!(
+        wher["start"],
+        json!({ "line": 1, "character": 2 }),
+        "{wher}"
+    );
+    assert_eq!(wher["end"]["line"], 1, "{wher}");
+    let projct = range_of("projct");
+    assert_eq!(
+        projct["start"],
+        json!({ "line": 2, "character": 2 }),
+        "{projct}"
+    );
+    assert_eq!(projct["end"]["line"], 2, "{projct}");
+
+    // Hover names the word at the client's position on line 2.
+    let hover = lsp.request(
+        "textDocument/hover",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 2, "character": 9 } }),
+    );
+    assert!(
+        hover["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Account"),
+        "{hover}"
+    );
+
+    // Semantic tokens move to the next line at each break: three lines hold
+    // tokens, the last two starting at column 0 after a `|`.
+    let tokens = lsp.request(
+        "textDocument/semanticTokens/full",
+        json!({ "textDocument": { "uri": uri } }),
+    );
+    let data: Vec<u64> = tokens["result"]["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_u64().unwrap())
+        .collect();
+    let (mut line, mut column, mut starts) = (0, 0, Vec::new());
+    for token in data.chunks(5) {
+        line += token[0];
+        column = if token[0] == 0 {
+            column + token[1]
+        } else {
+            token[1]
+        };
+        starts.push((line, column));
+    }
+    assert_eq!(starts.first(), Some(&(0, 0)), "{starts:?}");
+    assert!(
+        starts.contains(&(1, 0)) && starts.contains(&(2, 0)),
+        "{starts:?}"
+    );
+    assert!(starts.iter().all(|&(l, _)| l <= 2), "{starts:?}");
+
+    // An edit of a range replaces the word the client sees at it, and a
+    // column past the line's end inserts before the line's break.
+    lsp.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [
+            { "range": { "start": { "line": 1, "character": 2 }, "end": { "line": 1, "character": 6 } }, "text": "where" },
+            { "range": { "start": { "line": 2, "character": 99 }, "end": { "line": 2, "character": 99 } }, "text": " | take 1" }
+        ] }),
+    );
+    let diagnostics = published_for(&mut lsp, uri);
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| !d["message"].as_str().unwrap().contains("wher ")),
+        "{diagnostics:#?}"
+    );
+}
