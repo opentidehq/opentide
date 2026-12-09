@@ -454,6 +454,37 @@ and files one issue per crate with new survivors, labelled `fuzz-mutants` (the k
 `--test-package` judges the mutants but not its baseline, so the workflow runs the replay on the
 unmutated tree first and skips the other (`--baseline skip`).
 
+### Where the survivors came from, and the two answers (2026-12-08)
+
+By 2026-12-08 the nightly had filed 771 survivors in its `mutants` issues. 433 (56%) were in
+`opentide-fuzz`, and 258 of those in its generators (`src/generate/`), where 136 were a deleted
+`match` arm or a guard set to `true` or `false`: a generator's choice between alternatives, which
+no test of its output notices, since without the arm the draw falls to the wildcard and still
+writes a valid query. The other half of the night's issues came from pull requests that had not
+run cargo-mutants on their diff, though the definition of done asked for it: none of the four
+behind #3240 to #3243 had.
+
+- **Generators: `choose!`, `dispatch!` and a census.** `crates/opentide-fuzz/src/generate/choose.rs`
+  makes a choice from the same bytes as the `match` it replaces and records, in test builds, which
+  alternative each site took and how each guard went. One census test per generator file draws a
+  range of seeds and fails on an alternative never taken, a guard never seen both holding and
+  failing, or a site never reached, naming the line: every choice of the file is held by one
+  deterministic test, where a shape test per arm held one. A test of the crate fails a file of
+  `generate/` that chooses without a census. cargo-mutants does not
+  mutate a macro's arguments, so an arm stays a `format!` or a call and any logic moves to a named
+  function, which is mutated as before. A conversion keeps the generator's output byte for byte
+  (a digest of a few thousand outputs per stack or dialect, before and after), so every saved seed
+  and regression replays as it did. `generate/query/esql.rs` was first: its 16 sites became
+  `choose!` and its command dispatch `dispatch!`, from 201 mutants to 154, none of them an arm or
+  a guard: 110 from the code as it was, and 44 new ones, a body replaced in each of the 22
+  functions its arms moved to, all 44 caught.
+- **Pull requests: the counts line, checked.** A step of `PR gate` itself
+  (`scripts/ci/pr_mutants.py`; a second or two, no job of its own, so pull requests pay no runner
+  for it) fails a pull request that changes Rust cargo-mutants mutates without
+  a `cargo mutants --in-diff: N caught, 0 missed` line (or misses each `equivalent:` with a reason,
+  or `not needed:` with one). It runs nothing; the review checks the line is true by running the
+  mutants of the diff's riskiest function. The nightly stays the backstop.
+
 ## Parity dashboard (retired)
 
 The dashboard (`cargo xtask parity dashboard`, `docs/internal/parity.md`, the `parity` workflow)
