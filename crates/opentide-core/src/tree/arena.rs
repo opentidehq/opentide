@@ -1252,6 +1252,270 @@ impl Writer {
     }
 }
 
+/// The copy of the node `id` reads `memo`'s: `id` is shared and `memo` holds its copy.
+pub(crate) open spec fn hit(recs: Seq<Rec>, memo: Seq<Option<NodeId>>, id: NodeId) -> bool {
+    &&& (id as int) < recs.len()
+    &&& recs[id as int].meta & SHARED != 0
+    &&& (id as int) < memo.len()
+    &&& memo[id as int] is Some
+}
+
+/// The records copying `id` writes at most, with `memo`'s copies: none for a node `memo` has,
+/// else one, and a collection's children's. Total, on the id alone, as `tree_size`.
+pub(crate) open spec fn copy_cost(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    memo: Seq<Option<NodeId>>,
+    id: NodeId,
+) -> nat
+    decreases 2 * (id as int) + 1, 0int,
+{
+    if hit(recs, memo, id) {
+        0
+    } else if (id as int) < recs.len() && is_collection(kind_of(recs[id as int].meta)) {
+        1 + kids_cost(
+            recs,
+            kids,
+            memo,
+            id,
+            pair_spec(recs[id as int].payload).0 as int,
+            (pair_spec(recs[id as int].payload).0 + child_count(recs[id as int])) as int,
+        )
+    } else {
+        1
+    }
+}
+
+/// The cost of the children `from..to` of the collection `bound`.
+pub(crate) open spec fn kids_cost(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    memo: Seq<Option<NodeId>>,
+    bound: NodeId,
+    from: int,
+    to: int,
+) -> nat
+    decreases 2 * (bound as int), if from < to { to - from } else { 0int },
+{
+    if 0 <= from && from < to && from < kids.len() {
+        (if kids[from] < bound {
+            copy_cost(recs, kids, memo, kids[from])
+        } else {
+            0
+        }) + kids_cost(recs, kids, memo, bound, from + 1, to)
+    } else {
+        0
+    }
+}
+
+/// What a frame has left to copy, in records.
+spec fn frame_cost(recs: Seq<Rec>, kids: Seq<NodeId>, memo: Seq<Option<NodeId>>, f: Open) -> nat {
+    if (f.id as int) < recs.len() {
+        kids_cost(
+            recs,
+            kids,
+            memo,
+            f.id,
+            (pair_spec(recs[f.id as int].payload).0 + f.next) as int,
+            (pair_spec(recs[f.id as int].payload).0 + child_count(recs[f.id as int])) as int,
+        )
+    } else {
+        0
+    }
+}
+
+/// What every open frame has left to copy, in records.
+spec fn left_cost(recs: Seq<Rec>, kids: Seq<NodeId>, memo: Seq<Option<NodeId>>, open: Seq<Open>) -> nat
+    decreases open.len(),
+{
+    if open.len() == 0 {
+        0
+    } else {
+        frame_cost(recs, kids, memo, open.last()) + left_cost(recs, kids, memo, open.drop_last())
+    }
+}
+
+/// `b` holds a copy wherever `a` does.
+spec fn memo_grew(a: Seq<Option<NodeId>>, b: Seq<Option<NodeId>>) -> bool {
+    forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Some ==> i < b.len() && b[i] is Some
+}
+
+/// `remember` only adds a copy.
+proof fn lemma_remember_grew(
+    old_memo: Seq<Option<NodeId>>,
+    new_memo: Seq<Option<NodeId>>,
+    len: int,
+    id: NodeId,
+    copied: NodeId,
+)
+    requires
+        old_memo.len() == 0 || old_memo.len() == len,
+        new_memo.len() == len,
+        forall|i: int|
+            0 <= i < len ==> #[trigger] new_memo[i] == if i == id as int {
+                Some(copied)
+            } else if old_memo.len() == 0 {
+                None
+            } else {
+                old_memo[i]
+            },
+    ensures
+        memo_grew(old_memo, new_memo),
+{
+    assert forall|i: int| 0 <= i < old_memo.len() && (#[trigger] old_memo[i]) is Some implies i
+        < new_memo.len() && new_memo[i] is Some by {
+        assert(new_memo[i] == if i == id as int {
+            Some(copied)
+        } else {
+            old_memo[i]
+        });
+    }
+}
+
+/// A copy found costs nothing, so more copies never cost more: the cost of a node.
+proof fn lemma_cost_mono(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    a: Seq<Option<NodeId>>,
+    b: Seq<Option<NodeId>>,
+    id: NodeId,
+)
+    requires
+        memo_grew(a, b),
+    ensures
+        copy_cost(recs, kids, b, id) <= copy_cost(recs, kids, a, id),
+    decreases 2 * (id as int) + 1, 0int,
+{
+    if (id as int) < recs.len() && is_collection(kind_of(recs[id as int].meta)) {
+        let first = pair_spec(recs[id as int].payload).0 as int;
+        let to = (pair_spec(recs[id as int].payload).0 + child_count(recs[id as int])) as int;
+        lemma_kids_cost_mono(recs, kids, a, b, id, first, to);
+    }
+}
+
+/// The cost of a range of children.
+proof fn lemma_kids_cost_mono(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    a: Seq<Option<NodeId>>,
+    b: Seq<Option<NodeId>>,
+    bound: NodeId,
+    from: int,
+    to: int,
+)
+    requires
+        memo_grew(a, b),
+    ensures
+        kids_cost(recs, kids, b, bound, from, to) <= kids_cost(recs, kids, a, bound, from, to),
+    decreases 2 * (bound as int), if from < to { to - from } else { 0int },
+{
+    if 0 <= from && from < to && from < kids.len() {
+        if kids[from] < bound {
+            lemma_cost_mono(recs, kids, a, b, kids[from]);
+        }
+        lemma_kids_cost_mono(recs, kids, a, b, bound, from + 1, to);
+    }
+}
+
+/// Every frame's cost, summed.
+proof fn lemma_left_cost_mono(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    a: Seq<Option<NodeId>>,
+    b: Seq<Option<NodeId>>,
+    open: Seq<Open>,
+)
+    requires
+        memo_grew(a, b),
+    ensures
+        left_cost(recs, kids, b, open) <= left_cost(recs, kids, a, open),
+    decreases open.len(),
+{
+    if open.len() > 0 {
+        let f = open.last();
+        if (f.id as int) < recs.len() {
+            lemma_kids_cost_mono(
+                recs,
+                kids,
+                a,
+                b,
+                f.id,
+                (pair_spec(recs[f.id as int].payload).0 + f.next) as int,
+                (pair_spec(recs[f.id as int].payload).0 + child_count(recs[f.id as int])) as int,
+            );
+        }
+        lemma_left_cost_mono(recs, kids, a, b, open.drop_last());
+    }
+}
+
+/// A node not found costs one, and a collection's children's more.
+proof fn lemma_cost_unfold(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    memo: Seq<Option<NodeId>>,
+    id: NodeId,
+)
+    requires
+        (id as int) < recs.len(),
+        !hit(recs, memo, id),
+    ensures
+        copy_cost(recs, kids, memo, id) == 1 + if is_collection(kind_of(recs[id as int].meta)) {
+            frame_cost(recs, kids, memo, Open { id, next: 0, base: 0 })
+        } else {
+            0
+        },
+{
+}
+
+/// A node found costs nothing.
+proof fn lemma_cost_hit(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    memo: Seq<Option<NodeId>>,
+    id: NodeId,
+)
+    requires
+        hit(recs, memo, id),
+    ensures
+        copy_cost(recs, kids, memo, id) == 0,
+{
+}
+
+/// A frame with a child left: the child's cost and the frame's cost after it.
+proof fn lemma_frame_cost_step(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    bytes: Seq<u8>,
+    memo: Seq<Option<NodeId>>,
+    f: Open,
+    child: NodeId,
+)
+    requires
+        nodes_wf(recs, kids, bytes),
+        frame_wf(recs, f),
+        f.next < child_count(recs[f.id as int]),
+        child == kids[pair_spec(recs[f.id as int].payload).0 + f.next],
+    ensures
+        frame_cost(recs, kids, memo, f) == copy_cost(recs, kids, memo, child) + frame_cost(
+            recs,
+            kids,
+            memo,
+            Open { id: f.id, next: (f.next + 1) as usize, base: f.base },
+        ),
+{
+    assert(rec_wf(recs, kids, bytes, f.id as int));
+}
+
+/// A frame with no child left costs nothing.
+proof fn lemma_frame_cost_done(recs: Seq<Rec>, kids: Seq<NodeId>, memo: Seq<Option<NodeId>>, f: Open)
+    requires
+        frame_wf(recs, f),
+        f.next >= child_count(recs[f.id as int]),
+    ensures
+        frame_cost(recs, kids, memo, f) == 0,
+{
+}
+
 /// Every copy `memo` holds is a node below `n`.
 pub(crate) open spec fn memo_below(memo: Seq<Option<NodeId>>, n: nat) -> bool {
     forall|i: int| 0 <= i < memo.len() ==> (#[trigger] memo[i]) is Some ==> (memo[i]->Some_0 as int) < n
@@ -1848,6 +2112,7 @@ impl Writer {
             final(self).grew_from(old(self)),
             r is Ok ==> (r->Ok_0 as int) < final(self).count(),
             r is Ok ==> same_tree(src.buf(), id, final(self).buf(), r->Ok_0),
+            r is Ok ==> final(self).count() == old(self).count() + 1,
             final(self).stack() == old(self).stack(),
     {
         proof {
@@ -1953,6 +2218,12 @@ impl Writer {
             final(self).grew_from(old(self)),
             r is Ok ==> (r->Ok_0 as int) < final(self).count(),
             r is Ok ==> same_tree(src.buf(), root, final(self).buf(), r->Ok_0),
+            r is Ok ==> final(self).count() as int - old(self).count() as int <= copy_cost(
+                src.recs(),
+                src.kids(),
+                old(memo)@,
+                root,
+            ) as int,
             memo_same(final(memo)@, src.buf(), final(self).buf()),
     {
         proof {
@@ -1962,6 +2233,10 @@ impl Writer {
         let ghost recs = src.recs@;
         let ghost kids = src.kids@;
         let ghost bytes = encode_utf8(src.text@);
+        let ghost count0 = self.count();
+        let ghost cost0 = copy_cost(recs, kids, old(memo)@, root);
+        assert(cost0 == copy_cost(src.recs(), src.kids(), old(memo)@, root));
+        assert(count0 == old(self).count());
         let mut open: Vec<Open> = Vec::new();
         let mut current = root;
         loop
@@ -1972,6 +2247,10 @@ impl Writer {
                 recs == src.recs@,
                 kids == src.kids@,
                 s == src.buf(),
+                count0 == old(self).count(),
+                cost0 == copy_cost(src.recs(), src.kids(), old(memo)@, root),
+                self.count() as int - count0 as int + copy_cost(recs, kids, memo@, current) as int
+                    + open@.len() + left_cost(recs, kids, memo@, open@) as int <= cost0 as int,
                 (current as int) < src.recs().len(),
                 memo@.len() == 0 || memo@.len() == src.recs().len(),
                 memo_below(memo@, self.count()),
@@ -1998,14 +2277,28 @@ impl Writer {
             };
             let ghost mut fsrc = current;
             let mut finished = match known {
-                Some(copied) => Some(copied),
+                Some(copied) => {
+                    proof {
+                        lemma_cost_hit(recs, kids, memo@, current);
+                    };
+                    Some(copied)
+                },
                 None => {
+                    proof {
+                        lemma_cost_unfold(recs, kids, memo@, current);
+                    };
                     if kind == SEQ || kind == MAP {
                         let base = self.begin();
                         proof {
                             let f = Open { id: current, next: 0, base };
                             assert(open@.push(f).drop_last() =~= open@);
                             assert(is_collection(kind_of(recs[current as int].meta)));
+                            assert(left_cost(recs, kids, memo@, open@.push(f)) == frame_cost(
+                                recs,
+                                kids,
+                                memo@,
+                                f,
+                            ) + left_cost(recs, kids, memo@, open@));
                             lemma_frames_open(s, self.buf(), self.stack(), open@, f);
                             if open@.len() > 0 {
                                 assert(open@.push(f)[0] == open@[0]);
@@ -2016,6 +2309,7 @@ impl Writer {
                     } else {
                         let ghost w0 = self.buf();
                         let ghost stack0 = self.stack();
+                        let ghost c0 = self.count();
                         let res = self.copy_scalar(src, current);
                         proof {
                             lemma_memo_grows(memo@, s, w0, self.buf());
@@ -2034,6 +2328,14 @@ impl Writer {
                                     current,
                                     copied,
                                 );
+                                lemma_remember_grew(
+                                    old_memo,
+                                    memo@,
+                                    src.recs@.len() as int,
+                                    current,
+                                    copied,
+                                );
+                                lemma_left_cost_mono(recs, kids, old_memo, memo@, open@);
                             };
                         }
                         Some(copied)
@@ -2067,10 +2369,18 @@ impl Writer {
                     recs == src.recs@,
                     kids == src.kids@,
                     s == src.buf(),
+                    count0 == old(self).count(),
+                    cost0 == copy_cost(src.recs(), src.kids(), old(memo)@, root),
                     (current as int) < src.recs().len(),
                     memo@.len() == 0 || memo@.len() == src.recs().len(),
                     memo_below(memo@, self.count()),
                     memo_same(memo@, s, self.buf()),
+                    self.count() as int - count0 as int + open@.len() + left_cost(
+                        recs,
+                        kids,
+                        memo@,
+                        open@,
+                    ) as int <= cost0 as int,
                     forall|k: int| 0 <= k < open@.len() ==> frame_wf(recs, #[trigger] open@[k]),
                     open@.len() > 0 ==> open@[0].id == root,
                     finished is Some ==> (finished->Some_0 as int) < self.count(),
@@ -2078,6 +2388,8 @@ impl Writer {
                     left_of(recs, kids, open@) < m0,
                 ensures
                     open@.len() > 0,
+                    self.count() as int - count0 as int + copy_cost(recs, kids, memo@, current) as int
+                        + open@.len() + left_cost(recs, kids, memo@, open@) as int <= cost0 as int,
                     tree_size(recs, kids, current) + left_of(recs, kids, open@) < m0,
                     frames_ok(s, self.buf(), self.stack(), open@, 1),
                     open@.len() > 0 ==> current == s.kids[frame_first(s, open@.last())
@@ -2086,6 +2398,9 @@ impl Writer {
             {
                 if let Some(id) = finished {
                     if open.len() == 0 {
+                        proof {
+                            assert(left_cost(recs, kids, memo@, open@) == 0);
+                        };
                         return Ok(id);
                     }
                     proof {
@@ -2101,6 +2416,23 @@ impl Writer {
                     let ghost next = Open { id: top.id, next: (top.next + 1) as usize, base: top.base };
                     proof {
                         lemma_frame_step(recs, kids, bytes, top, child);
+                        lemma_frame_cost_step(recs, kids, bytes, memo@, top, child);
+                        assert(open@.last() == top);
+                        assert(left_cost(recs, kids, memo@, open@) == frame_cost(
+                            recs,
+                            kids,
+                            memo@,
+                            top,
+                        ) + left_cost(recs, kids, memo@, open@.drop_last()));
+                        assert(open@.update(at as int, next).drop_last() =~= open@.drop_last());
+                        assert(open@.update(at as int, next).last() == next);
+                        assert(left_cost(recs, kids, memo@, open@.update(at as int, next))
+                            == frame_cost(recs, kids, memo@, next) + left_cost(
+                            recs,
+                            kids,
+                            memo@,
+                            open@.drop_last(),
+                        ));
                         assert(open@.update(at as int, next).drop_last() =~= open@.drop_last());
                         lemma_frames_take(s, self.buf(), self.stack(), open@);
                         if at > 0 {
@@ -2113,6 +2445,14 @@ impl Writer {
                 }
                 proof {
                     lemma_frame_done(recs, kids, top);
+                    lemma_frame_cost_done(recs, kids, memo@, top);
+                    assert(open@.last() == top);
+                    assert(left_cost(recs, kids, memo@, open@) == frame_cost(
+                        recs,
+                        kids,
+                        memo@,
+                        top,
+                    ) + left_cost(recs, kids, memo@, open@.drop_last()));
                 }
                 let ghost wa = self.buf();
                 let ghost stack_a = self.stack();
@@ -2143,6 +2483,8 @@ impl Writer {
                     remember(memo, src.len(), top.id, copied);
                     proof {
                         lemma_memo_remember(old_memo, memo@, s, self.buf(), top.id, copied);
+                        lemma_remember_grew(old_memo, memo@, src.recs@.len() as int, top.id, copied);
+                        lemma_left_cost_mono(recs, kids, old_memo, memo@, open@);
                     };
                 }
                 finished = Some(copied);
