@@ -99,7 +99,7 @@ anyhow.workspace = true
 # output of a command run from it, printed by the renderers as SGR runs at a
 # terminal, read back into ratatui's text for the Results tab.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "underline-color"], optional = true }
-ansi-to-tui = { version = "8.0", default-features = false, optional = true }
+ansi-to-tui = { version = "9.0", default-features = false, optional = true }
 # ratatui's own conversion of the renderers' anstyle styles (the query
 # highlights the Detail pane shares with the code frames).
 ratatui-core = { version = "0.1", default-features = false, features = ["anstyle"], optional = true }
