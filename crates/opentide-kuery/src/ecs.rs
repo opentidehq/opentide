@@ -1389,6 +1389,35 @@ mod tests {
         }
     }
 
+    /// The first test's tokens cannot build a surrogate pair (it takes six of
+    /// them: `\`, `u`, `D83D`, `\`, `u`, `DE00`). Whole escapes can: every
+    /// text of up to six tokens of units, pairs' halves, a short escape,
+    /// `\`, `u`, `*` and `é` reads as the old decoders did.
+    #[test]
+    fn the_proved_decoders_read_surrogate_pairs_as_the_old_ones() {
+        let tokens = [
+            "\\uD83D", "\\uDE00", "\\u0041", "\\uD83", "\\", "u", "*", "é",
+        ];
+        let mut level = vec![String::new()];
+        let mut seen = 0_usize;
+        for _ in 0..=6 {
+            for text in &level {
+                assert_eq!(
+                    unescape_quoted(text),
+                    old::old_unescape_quoted(text),
+                    "{text:?}"
+                );
+                assert_eq!(unescape(text), old::old_unescape(text), "{text:?}");
+                seen += 1;
+            }
+            level = level
+                .iter()
+                .flat_map(|t| tokens.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+        }
+        assert_eq!(seen, (0..=6).map(|n| 8_usize.pow(n)).sum::<usize>());
+    }
+
     /// What Kibana's quoted table writes reads back through
     /// `unescape_quoted` (`lemma_quoted_value_agrees` with the kernel's
     /// round trip), and a quoted token's body is what lies between its
