@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use opentide_compile::compiler::{Compiler, Splunk, SplunkTarget};
 use opentide_compile::json::Object;
-use opentide_compile::{Json, Owned, Rule, deploy, splunk};
+use opentide_compile::{Json, Owned, Rule, deploy, modifiers, splunk};
 use opentide_schema::platforms::PlatformKey;
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
@@ -29,16 +29,16 @@ enabled = true
 name = "defaults"
 [modifiers.conditions]
 default = true
-[modifiers.modifications]
-"alert.track" = "default"
-"dispatch.latest_time" = "now"
+[modifiers.fill]
+scheduling.timerange.latest = "now"
+advanced."alert.track" = "default"
 
 [[modifiers]]
 name = "production"
 [modifiers.conditions]
 status = ["PRODUCTION"]
-[modifiers.modifications]
-"alert.digest_mode" = "modifier"
+[modifiers.set]
+advanced."alert.digest_mode" = "modifier"
 
 [[tenants]]
 name = "es"
@@ -118,6 +118,14 @@ fn settings_at(block: &str, clock: Option<splunk::Clock>) -> Object {
     let object = index.get("rule", UUID).unwrap();
     let rule = Rule::new(object.root().unwrap(), None);
     let tenant = deploy::tenants(&cx, &PlatformKey::new(splunk::PLATFORM))[0].clone();
+    // The rule as a deploy to the tenant sends it: its modifiers applied.
+    let rule = modifiers::rule_for_tenant(
+        modifiers::of_platform(cx.config, &PlatformKey::new(splunk::PLATFORM)),
+        &PlatformKey::new(splunk::PLATFORM),
+        &rule,
+        &tenant.name,
+    )
+    .unwrap();
     let writes = Splunk::compile(
         &cx,
         &rule,
@@ -149,6 +157,14 @@ fn the_settings_sent_are_the_updates_the_dry_run_shows() {
     let object = index.get("rule", UUID).unwrap();
     let rule = Rule::new(object.root().unwrap(), None);
     let tenant = deploy::tenants(&cx, &PlatformKey::new(splunk::PLATFORM))[0].clone();
+    // The rule as a deploy to the tenant sends it: its modifiers applied.
+    let rule = modifiers::rule_for_tenant(
+        modifiers::of_platform(cx.config, &PlatformKey::new(splunk::PLATFORM)),
+        &PlatformKey::new(splunk::PLATFORM),
+        &rule,
+        &tenant.name,
+    )
+    .unwrap();
     let writes = Splunk::compile(
         &cx,
         &rule,

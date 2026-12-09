@@ -1625,6 +1625,18 @@ exit: 0
       "meaning": "An object file has no UUID, so it cannot be indexed."
     },
     {
+      "code": "modifier_invalid",
+      "meaning": "A platform file's `[[modifiers]]` entry cannot apply as written. The message says which part and why."
+    },
+    {
+      "code": "modifier_invalid_block",
+      "meaning": "A rule's block is invalid as a tenant receives it: a `[[modifiers]]` entry of the platform's file changes it into a block its model refuses, though the rule as written and the modifier on its own are both valid. The message ends with the tenants and the modifiers."
+    },
+    {
+      "code": "modifier_legacy_syntax",
+      "meaning": "A platform file's `[[modifiers]]` entry has a `modifications` table, which opentide no longer reads. Nothing in it is applied."
+    },
+    {
       "code": "name_invalid",
       "meaning": "A `sharing.toml` block name is not 1-64 lowercase letters, digits, `-` or `_`."
     },
@@ -2221,13 +2233,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "552 diagnostic codes",
+  "message": "555 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 552
+    "codes": 555
   }
 }
 

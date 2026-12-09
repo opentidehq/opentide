@@ -582,10 +582,12 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
     )
     assert shards["strategy"]["fail-fast"] is False
     assert shards["strategy"]["max-parallel"] <= 12
-    script = next(
-        str(s["run"]) for s in shards["steps"] if "cargo mutants" in str(s.get("run", ""))
-    )
-    assert 'timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m"' in script
+    # The step is scripts/ci/mutants-shard.sh; test_mutants_shard.py runs every exit of it.
+    step = next(s for s in shards["steps"] if s.get("name") == "The shard's mutants, time-boxed")
+    assert step["run"].strip() == "scripts/ci/mutants-shard.sh"
+    script = (ROOT / "scripts" / "ci" / "mutants-shard.sh").read_text(encoding="utf-8")
+    assert 'timeout --signal=INT --kill-after=10m "$1"' in script
+    assert 'mutants "${MUTANTS_MINUTES}m"' in script
     # The tests run without the step's output files: a line a test appends there fails the
     # step (run 47961310901, shard 14).
     assert "env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY" in script

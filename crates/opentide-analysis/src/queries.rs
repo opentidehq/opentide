@@ -610,7 +610,7 @@ impl EngineLintQueries {
                 loaded.as_ref()
             }
         };
-        let lines: Vec<&str> = text.lines().collect();
+        let lines: Vec<&str> = opentide_core::text::lines(&text).collect();
         let marked: Vec<usize> = lines
             .iter()
             .enumerate()
@@ -807,11 +807,16 @@ fn signature_lines<'v>(
     // A block scalar's node starts at its content; its indicator (`|`, `|-`,
     // after any anchor or tag) ends the line before.
     let before: String = text.chars().take(node.start().index()).collect();
-    let header = before
-        .trim_end_matches([' ', '\t'])
-        .strip_suffix('\n')
-        .and_then(|head| head.rsplit('\n').next())
-        .unwrap_or_default();
+    // The indicator's line is the last line of what precedes, when that ends
+    // in a break (`\n`, `\r\n` or a lone `\r`: the YAML marks count the same).
+    let before = before.trim_end_matches([' ', '\t']);
+    let header = if before.ends_with(['\n', '\r']) {
+        opentide_core::text::lines(before)
+            .last()
+            .unwrap_or_default()
+    } else {
+        ""
+    };
     let literal = header
         .split('#')
         .next()
@@ -933,6 +938,18 @@ pub fn finding_in(
     }
 }
 
+/// The text of 0-based line `index` of `text`, without its break: LSP 3.17's
+/// lines (`\n`, `\r\n` as one break, a lone `\r`), which include the empty
+/// line after a final break.
+fn lsp_line(text: &str, index: usize) -> Option<&str> {
+    opentide_core::text::lines(text).nth(index).or_else(|| {
+        // `lines` leaves out the empty line after a final break (or of an
+        // empty text): it is the next one, when the text has `index` lines.
+        let empty = text.is_empty() || text.ends_with(['\n', '\r']);
+        (empty && opentide_core::text::lines(text).count() == index).then_some("")
+    })
+}
+
 /// The end of a span on the line of its last character. The engine's end is
 /// exclusive, so a span whose last character is a line's newline (an
 /// "unexpected end" after `| where (`) ends at column 1 of the next line,
@@ -949,15 +966,9 @@ fn span_end(
     let last = end_line.wrapping_sub(1);
     // The chars of line `last`, without its `\r`, when the end moves there.
     let last_length = (end_column == 1 && end_line > line && last > 0)
-        .then(|| text.split('\n').nth(last - 1))
+        .then(|| lsp_line(text, last - 1))
         .flatten()
-        .map(|content| {
-            content
-                .strip_suffix('\r')
-                .unwrap_or(content)
-                .chars()
-                .count()
-        });
+        .map(|content| content.chars().count());
     opentide_core::end_on_last_line(line, column, end_line, end_column, last_length)
 }
 
@@ -1327,6 +1338,61 @@ mod tests {
         assert_eq!(line_of(value.len() + 10), 4);
     }
 
+    /// #3313: the YAML marks count lines as LSP 3.17 does (`\n`, `\r\n` as
+    /// one break, a lone `\r`), so a node's line indexes the lines of
+    /// `opentide_core::text::lines` and needs no conversion where it is used.
+    #[test]
+    fn yaml_node_lines_are_lsp_lines() {
+        let text = "a: 1\rb: 2\r\nc: 3\rd: 4\n";
+        let document = opentide_schema::node::load(text).unwrap();
+        let root = document.root_node().unwrap();
+        let lines: Vec<&str> = opentide_core::text::lines(text).collect();
+        for (key, line) in [("a", 1), ("b", 2), ("c", 3), ("d", 4)] {
+            let node = root.get(key).unwrap();
+            assert_eq!(node.start().line(), line, "{key}");
+            assert!(lines[line - 1].starts_with(key), "{key}: {lines:?}");
+        }
+    }
+
+    /// #3313: a literal block's indicator is found, and its lines counted,
+    /// when the lines end in a lone `\r` or `\r\n`.
+    #[test]
+    fn a_signature_on_lines_ending_in_cr_is_on_its_own_lines() {
+        for break_ in ["\r", "\r\n"] {
+            let text = "yara:\n  signature: |\n    é😀\n    rule x {}\n".replace('\n', break_);
+            let document = opentide_schema::node::load(&text).unwrap();
+            let signature = document
+                .root_node()
+                .unwrap()
+                .get("yara")
+                .unwrap()
+                .get("signature")
+                .unwrap();
+            let value = signature.as_str().unwrap();
+            let line_of = signature_lines(&text, signature, value);
+            assert_eq!(line_of(0), 2, "{break_:?}");
+            assert_eq!(line_of(value.find("rule").unwrap()), 3, "{break_:?}");
+            assert_eq!(line_of(value.len() + 10), 4, "{break_:?}");
+        }
+    }
+
+    /// #3313: a span that ends after a lone `\r` ends on its own line.
+    #[test]
+    fn a_span_ending_after_a_lone_cr_ends_on_its_own_line() {
+        let text = "a\r| where (\rnext\r";
+        assert_eq!(span_end(2, 9, 3, 1, text), (2, 10));
+        assert_eq!(span_end(1, 1, 3, 1, text), (2, 10));
+        assert_eq!(span_end(2, 3, 3, 2, text), (3, 2));
+        // CRLF, and the empty line after a final break.
+        assert_eq!(span_end(2, 9, 3, 1, "a\r\n| where (\r\nnext"), (2, 10));
+        assert_eq!(span_end(1, 1, 3, 1, "a\r\n"), span_end(1, 1, 3, 1, "a\n"));
+        assert_eq!(span_end(2, 1, 3, 1, "a\r\r"), span_end(2, 1, 3, 1, "a\n\n"));
+        // An empty text has the one empty line the span ends on.
+        assert_eq!(span_end(1, 1, 2, 1, ""), (1, 2));
+        // Lines are 1-based: an end on line 1 has no line before it.
+        assert_eq!(span_end(0, 1, 1, 1, "x"), (0, 2));
+    }
+
     #[test]
     fn a_span_ending_after_a_newline_ends_on_its_own_line() {
         let text = "a\n| where (\nnext\n";
@@ -1513,7 +1579,7 @@ mod tests {
     fn a_finding_in_a_marked_stand_in_is_the_placeholders_check_s() {
         let text = "a:\n  query: ...  # opentide:placeholder\n  b: |  # opentide:placeholder\n    \
                     ...\n  c: |  # opentide:placeholder\n    written ...\n  d: ...\n";
-        let lines: Vec<&str> = text.lines().collect();
+        let lines: Vec<&str> = opentide_core::text::lines(text).collect();
         let marked: Vec<usize> = lines
             .iter()
             .enumerate()

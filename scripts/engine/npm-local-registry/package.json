@@ -7,7 +7,7 @@
     "node": ">= 22"
   },
   "dependencies": {
-    "typescript": "5.9.3",
+    "typescript": "7.0.2",
     "verdaccio": "6.11.4"
   }
 }

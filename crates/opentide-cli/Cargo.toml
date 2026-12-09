@@ -99,7 +99,7 @@ anyhow.workspace = true
 # output of a command run from it, printed by the renderers as SGR runs at a
 # terminal, read back into ratatui's text for the Results tab.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "underline-color"], optional = true }
-ansi-to-tui = { version = "8.0", default-features = false, optional = true }
+ansi-to-tui = { version = "9.0", default-features = false, optional = true }
 # ratatui's own conversion of the renderers' anstyle styles (the query
 # highlights the Detail pane shares with the code frames).
 ratatui-core = { version = "0.1", default-features = false, features = ["anstyle"], optional = true }
@@ -153,7 +153,7 @@ serde-saphyr.workspace = true
 # `packaging.version.Version` orders them.
 pep440_rs = { version = "0.7", default-features = false }
 # `doctor` (UC-3.5c): whether git and an MCP server's command are on PATH.
-which = "7"
+which = "8"
 tracing-subscriber.workspace = true
 # `mcp start` (UC-3.7, #829): the official Rust MCP SDK serves the protocol on
 # stdio, on a current-thread tokio runtime (stdin, and the duplicate of stdout
