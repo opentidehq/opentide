@@ -18,7 +18,8 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
     let parent = node.parent();
     let is = |child: Option<SyntaxNode>| child.as_ref() == Some(&node);
     if let Some(p) = &parent {
-        if ast::FunctionCall::can_cast(p.kind()) && ast::FunctionName::can_cast(node.kind()) {
+        // A function name's parent is always its call (`cql.ungram`).
+        if ast::FunctionName::can_cast(node.kind()) {
             return catalog.function(text(&node, source)).map(function_hover);
         }
         if let Some(argument) = ast::NamedArgument::cast(p.clone())
@@ -517,6 +518,469 @@ mod tests {
         assert!(!ends_open("(a // b"));
         assert!(!ends_open("a \"b"));
         assert!(!ends_open(""));
+    }
+
+    fn parameter(name: &str) -> Parameter {
+        Parameter {
+            name: name.to_owned(),
+            ty: "string".to_owned(),
+            required: false,
+            unnamed: false,
+            multi: false,
+            query: false,
+            default: None,
+            values: Vec::new(),
+            values_open: false,
+            deprecated_values: Vec::new(),
+            min: None,
+            max: None,
+            aliases: Vec::new(),
+            deprecated: false,
+            deprecated_since: None,
+        }
+    }
+
+    fn function(name: &str) -> Function {
+        Function {
+            name: name.to_owned(),
+            aliases: Vec::new(),
+            category: Vec::new(),
+            kind: Vec::new(),
+            aggregate: false,
+            signature: None,
+            docs: "Docs.".to_owned(),
+            citation: "https://x".to_owned(),
+            contexts: Vec::new(),
+            incompatible: Vec::new(),
+            since: None,
+            deprecated: false,
+            deprecated_note: None,
+            removed: false,
+            removed_in: None,
+            replacement: None,
+            experimental: false,
+            feature_flag: None,
+            ngsiem: false,
+            logscale: None,
+            unavailable: false,
+            parameters: Vec::new(),
+        }
+    }
+
+    fn field(name: &str) -> Field {
+        Field {
+            name: name.to_owned(),
+            layer: "falcon".to_owned(),
+            kind: "field".to_owned(),
+            ty: "string".to_owned(),
+            scope: None,
+            docs: None,
+            ecs: false,
+            values: Vec::new(),
+            sources: Vec::new(),
+        }
+    }
+
+    fn event(name: &str) -> Event {
+        Event {
+            name: name.to_owned(),
+            category: None,
+            platforms: Vec::new(),
+            fields: Vec::new(),
+            sources: Vec::new(),
+            mentions: 0,
+        }
+    }
+
+    fn names(items: impl IntoIterator<Item = CompletionItem>) -> Vec<String> {
+        items.into_iter().map(|item| item.label).collect()
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    const DOCS: &str = "\n\n[CrowdStrike docs](https://x)";
+
+    #[test]
+    fn a_function_hover_shows_the_signature_the_docs_and_each_fact_once() {
+        let head = "```cql\nf()\n```\n\nDocs.";
+        assert_eq!(function_hover(&function("f")), format!("{head}{DOCS}"));
+        let mut f = function("f");
+        f.aggregate = true;
+        assert_eq!(
+            function_hover(&f),
+            format!("{head}\n\nAggregate function.{DOCS}")
+        );
+        let mut f = function("f");
+        f.removed = true;
+        f.deprecated = true;
+        f.deprecated_note = Some("old".to_owned());
+        assert_eq!(
+            function_hover(&f),
+            format!("{head}\n\nRemoved from CQL.{DOCS}")
+        );
+        f.replacement = Some("g".to_owned());
+        assert_eq!(
+            function_hover(&f),
+            format!("{head}\n\nRemoved from CQL; use `g()`.{DOCS}")
+        );
+        f.removed = false;
+        assert_eq!(
+            function_hover(&f),
+            format!("{head}\n\nDeprecated. old{DOCS}")
+        );
+        f.deprecated_note = None;
+        assert_eq!(function_hover(&f), format!("{head}\n\nDeprecated.{DOCS}"));
+        let mut f = function("f");
+        f.experimental = true;
+        f.since = Some("1.2".to_owned());
+        f.logscale = Some(false);
+        assert_eq!(
+            function_hover(&f),
+            format!("{head}\n\nExperimental. Next-Gen SIEM only. Since LogScale 1.2.{DOCS}")
+        );
+        for logscale in [Some(true), None] {
+            f.logscale = logscale;
+            assert!(!function_hover(&f).contains("Next-Gen"), "{logscale:?}");
+        }
+    }
+
+    #[test]
+    fn a_parameter_detail_lists_what_the_catalog_says_in_order() {
+        assert_eq!(parameter_detail(&parameter("p")), "_string_");
+        let mut p = parameter("p");
+        p.ty = "integer".to_owned();
+        p.required = true;
+        p.unnamed = true;
+        p.default = Some("5".to_owned());
+        p.values = strings(&["a", "b"]);
+        p.min = Some(1);
+        p.max = Some(9);
+        p.deprecated = true;
+        assert_eq!(
+            parameter_detail(&p),
+            "_integer_, required, name may be omitted, default `5`, one of `a`, `b`, 1..9, deprecated"
+        );
+        p.values_open = true;
+        p.max = None;
+        p.deprecated = false;
+        assert_eq!(
+            parameter_detail(&p),
+            "_integer_, required, name may be omitted, default `5`, `a`, `b` or a number, at least 1"
+        );
+        p.min = None;
+        p.max = Some(9);
+        assert!(parameter_detail(&p).ends_with(", at most 9"));
+        assert_eq!(
+            parameter_hover(&function("f"), &parameter("p")),
+            format!("`p` of `f()`: _string_{DOCS}")
+        );
+    }
+
+    #[test]
+    fn a_layer_is_named_for_the_reader() {
+        assert_eq!(layer_name("logscale"), "LogScale built-in");
+        assert_eq!(layer_name("falcon"), "Falcon");
+        assert_eq!(
+            layer_name("cps"),
+            "CrowdStrike Parsing Standard (ECS-based)"
+        );
+        assert_eq!(layer_name("other"), "other");
+    }
+
+    #[test]
+    fn a_field_hover_has_its_docs_and_values_only_when_it_has_them() {
+        let mut f = field("f");
+        assert_eq!(field_hover(&f), "`f`: _string_, Falcon");
+        f.docs = Some("D".to_owned());
+        f.values = strings(&["a", "b"]);
+        assert_eq!(
+            field_hover(&f),
+            "`f`: _string_, Falcon\n\nD\n\nValues: a, b"
+        );
+    }
+
+    #[test]
+    fn an_event_hover_names_its_platforms_and_at_most_24_fields() {
+        let mut e = event("E");
+        assert_eq!(event_hover(&e), "`E`: Falcon sensor event");
+        e.platforms = strings(&["Win", "Mac"]);
+        assert_eq!(event_hover(&e), "`E`: Falcon sensor event (Win, Mac)");
+        for (count, more) in [(1, false), (24, false), (25, true), (30, true)] {
+            e.fields = (0..count).map(|i| format!("f{i}")).collect();
+            let shown: Vec<String> = (0..count.min(24)).map(|i| format!("f{i}")).collect();
+            let tail = if more { ", …" } else { "" };
+            assert_eq!(
+                event_hover(&e),
+                format!(
+                    "`E`: Falcon sensor event (Win, Mac)\n\nSeen with: {}{tail}",
+                    shown.join(", ")
+                ),
+                "{count}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_is_hovered_for_what_it_is_and_a_value_is_not_a_name() {
+        let q = "#event_simpleName=ProcessRollup2 | groupBy(field=ImageFileName, function=count())";
+        let at = |needle: &str, plus: usize| hover(q, q.find(needle).unwrap() + plus);
+        let parameter = at("field=Image", 0).unwrap();
+        assert!(
+            parameter.starts_with("`field` of `groupBy()`:"),
+            "{parameter}"
+        );
+        // The value of a named argument is no parameter name.
+        assert_eq!(at("ImageFileName", 0), None);
+        assert!(at("groupBy", 2).unwrap().starts_with("```cql\ngroupBy("));
+        // A punctuation token holds no hover.
+        assert_eq!(at("(field", 0), None);
+        // The event of `#event_simpleName=` and of `event_simpleName=`; any other tag's value is not.
+        assert!(
+            at("ProcessRollup2", 3)
+                .unwrap()
+                .starts_with("`ProcessRollup2`: Falcon sensor event")
+        );
+        let bare = "event_simpleName=ProcessRollup2";
+        assert!(
+            hover(bare, 20)
+                .unwrap()
+                .starts_with("`ProcessRollup2`: Falcon")
+        );
+        assert_eq!(hover("ComputerName=ProcessRollup2", 20), None);
+    }
+
+    #[test]
+    fn the_leaf_at_an_offset_is_a_one_token_node_and_never_an_error() {
+        let text = "#event_simpleName=x | f(a) 'q";
+        let (root, _) = crate::parser::parse(text);
+        let at = |needle: &str| leaf_at(&root, text.find(needle).unwrap());
+        assert_eq!(at("#event").map(|n| n.kind()), Some(K::TAG));
+        // `(`'s parent holds more than the token.
+        assert_eq!(at("(a)"), None);
+        // An error node that holds just its token.
+        assert_eq!(at("'q"), None);
+    }
+
+    #[test]
+    fn a_function_name_may_hold_colons_and_underscores() {
+        assert_eq!(call("ioc:lookup(").as_deref(), Some("ioc:lookup"));
+        assert_eq!(call("x | my_fn(").as_deref(), Some("my_fn"));
+        assert_eq!(call("a:b_c9(").as_deref(), Some("a:b_c9"));
+        assert_eq!(call("x | a-b(").as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn arguments_split_at_the_commas_outside_every_kind_of_bracket() {
+        let chars = |s: &str| -> Vec<(usize, char)> { s.char_indices().collect() };
+        for (text, parts) in [
+            ("a,b", vec!["a", "b"]),
+            ("a,(b,c),d", vec!["a", "(b,c)", "d"]),
+            ("(b),c", vec!["(b)", "c"]),
+            ("[b,c],d", vec!["[b,c]", "d"]),
+            ("{b,c},d", vec!["{b,c}", "d"]),
+            ("f(g(1,2)),3", vec!["f(g(1,2))", "3"]),
+            ("", vec![""]),
+        ] {
+            assert_eq!(top_level_arguments(&chars(text)), parts, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_argument_has_a_name_when_one_equals_sign_follows_it() {
+        assert_eq!(argument_name("x=1"), Some("x"));
+        assert_eq!(argument_name("  as_1 = 2"), Some("as_1"));
+        assert_eq!(argument_name("x==1"), None);
+        assert_eq!(argument_name("x"), None);
+        assert_eq!(argument_name("x:1"), None);
+        assert_eq!(argument_name("=1"), None);
+        assert_eq!(argument_name(""), None);
+    }
+
+    #[test]
+    fn the_function_items_leave_out_what_a_query_cannot_use() {
+        let catalog = Catalog::cached();
+        let items = function_items(catalog).collect::<Vec<_>>();
+        let listed = names(items.iter().cloned());
+        let (removed, unavailable, parser_only) = (
+            catalog.functions.iter().find(|f| f.removed),
+            catalog
+                .functions
+                .iter()
+                .find(|f| f.unavailable && !f.removed),
+            catalog.functions.iter().find(|f| !f.in_queries()),
+        );
+        for (what, f) in [("removed", removed), ("unavailable", unavailable)] {
+            if let Some(f) = f {
+                assert!(!listed.contains(&f.name), "{what} {}", f.name);
+            }
+        }
+        // A parser-only function is `in_queries` when `removed`; the others stay out.
+        if let Some(f) = parser_only {
+            assert!(!listed.contains(&f.name), "parser-only {}", f.name);
+        }
+        let group = catalog.function("groupBy").unwrap();
+        let item = items.iter().find(|i| i.label == "groupBy").unwrap();
+        assert_eq!(item.detail.as_deref(), Some(group.signature().as_str()));
+        assert_eq!(item.documentation.as_deref(), Some(group.docs.as_str()));
+        assert_eq!(
+            listed.len(),
+            catalog
+                .functions
+                .iter()
+                .filter(|f| !f.removed && !f.unavailable && f.in_queries())
+                .count()
+        );
+    }
+
+    #[test]
+    fn the_field_items_are_the_fields_with_their_type_and_layer_and_no_namespace() {
+        let catalog = Catalog::cached();
+        let items = field_items(catalog).collect::<Vec<_>>();
+        let listed = names(items.iter().cloned());
+        assert!(!items.is_empty());
+        let namespaces = catalog.fields.iter().filter(|f| f.kind == "namespace");
+        for f in namespaces {
+            assert!(!listed.contains(&f.name), "{}", f.name);
+        }
+        assert_eq!(
+            listed.len(),
+            catalog
+                .fields
+                .iter()
+                .filter(|f| f.kind != "namespace")
+                .count()
+        );
+        let tag = catalog.field("#event_simpleName").unwrap();
+        let item = items.iter().find(|i| i.label == tag.name).unwrap();
+        assert_eq!(
+            item.detail.as_deref(),
+            Some(format!("{} ({})", tag.ty, layer_name(&tag.layer)).as_str())
+        );
+    }
+
+    #[test]
+    fn a_name_before_an_operator_is_the_last_word_unquoted() {
+        assert_eq!(name_before("| #event_simpleName "), "#event_simpleName");
+        assert_eq!(
+            name_before("x | \"#event_simpleName\""),
+            "#event_simpleName"
+        );
+        assert_eq!(name_before("a.b"), "a.b");
+        assert_eq!(name_before("f(x, y"), "y");
+    }
+
+    #[test]
+    fn the_events_are_completed_after_either_event_tag_with_either_operator() {
+        let events = names(event_items(Catalog::cached()));
+        assert!(events.len() > 10);
+        for source in [
+            "#event_simpleName=",
+            "event_simpleName=",
+            "#event_simpleName!=",
+            "event_simpleName!=",
+            "x | \"#event_simpleName\"=Pro",
+            "#event_simpleName =",
+        ] {
+            assert_eq!(names(completions(source, source.len())), events, "{source}");
+        }
+        // Any other name is not the event tag.
+        let default =
+            names(function_items(Catalog::cached()).chain(field_items(Catalog::cached())));
+        for source in ["#repo!=", "ComputerName!=", "#repo>=", "x==", ""] {
+            let got = names(completions(source, source.len()));
+            assert_ne!(got, events, "{source}");
+        }
+        assert_eq!(names(completions("", 0)), default);
+    }
+
+    #[test]
+    fn the_values_of_a_parameter_or_a_field_are_completed_after_its_equals_sign() {
+        let catalog = Catalog::cached();
+        let at = |source: &str| names(completions(source, source.len()));
+        // An enumerated parameter, a function-valued one, a boolean one.
+        let (f, p) = catalog
+            .functions
+            .iter()
+            .filter(|f| !f.removed)
+            .find_map(|f| {
+                f.parameters
+                    .iter()
+                    .find(|p| !p.values.is_empty())
+                    .map(|p| (f, p))
+            })
+            .unwrap();
+        assert_eq!(at(&format!("{}({}=", f.name, p.name)), p.values);
+        let (f, p) = catalog
+            .functions
+            .iter()
+            .filter(|f| !f.removed)
+            .find_map(|f| {
+                f.parameters
+                    .iter()
+                    .find(|p| p.values.is_empty() && (p.query || p.ty.contains("function")))
+                    .map(|p| (f, p))
+            })
+            .unwrap();
+        assert_eq!(
+            at(&format!("{}({}=", f.name, p.name)),
+            names(function_items(catalog))
+        );
+        let (f, p) = catalog
+            .functions
+            .iter()
+            .filter(|f| !f.removed)
+            .find_map(|f| {
+                f.parameters
+                    .iter()
+                    .find(|p| p.ty == "boolean" && p.values.is_empty() && !p.query)
+                    .map(|p| (f, p))
+            })
+            .unwrap();
+        assert_eq!(at(&format!("{}({}=", f.name, p.name)), ["true", "false"]);
+        // A field with values, one without, and a name the catalog does not know.
+        let valued = catalog
+            .fields
+            .iter()
+            .find(|f| !f.values.is_empty())
+            .unwrap();
+        assert_eq!(at(&format!("{}=", valued.name)), valued.values);
+        assert_eq!(at("zzz_unknown="), Vec::<String>::new());
+        // An operator that is not `=` offers no values.
+        assert_ne!(at("#repo=="), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_parameters_not_given_yet_are_offered_after_a_paren_or_a_comma() {
+        let catalog = Catalog::cached();
+        let group = catalog.function("groupBy").unwrap();
+        let named = |source: &str| -> Vec<String> {
+            let items = completions(source, source.len());
+            let properties: Vec<&CompletionItem> = items
+                .iter()
+                .filter(|i| i.kind == "property" && group.parameter(&i.label).is_some())
+                .collect();
+            properties.into_iter().map(|i| i.label.clone()).collect()
+        };
+        let all = vec!["field", "function", "limit"];
+        assert_eq!(named("groupBy("), all);
+        assert_eq!(named("groupBy(field=x, "), ["function", "limit"]);
+        assert_eq!(named("groupBy(function=count(), "), ["field", "limit"]);
+        // A finished argument with no name binds the omittable parameter, `field`.
+        assert_eq!(named("groupBy(x, "), ["function", "limit"]);
+        // A blank one binds nothing.
+        assert_eq!(named("groupBy(, "), all);
+        // Neither right after `(` nor after `,`: the steps and fields.
+        assert_eq!(named("groupBy(x "), Vec::<String>::new());
+        let items = completions("groupBy(", 8);
+        let field = items.iter().find(|i| i.label == "field").unwrap();
+        assert_eq!(
+            field.detail.as_deref(),
+            Some(parameter_detail(group.parameter("field").unwrap()).as_str())
+        );
+        // The fields follow the parameters.
+        assert!(items.iter().any(|i| i.label == "#event_simpleName"));
     }
 
     fn call(before: &str) -> Option<String> {
