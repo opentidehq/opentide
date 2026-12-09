@@ -64,6 +64,14 @@ updates:
       # Must match the Verus release xtask/verus.toml pins; moved together
       # with it (.agents/skills/verus/SKILL.md).
       - dependency-name: "vstd"
+      # One copy of each in the shipped graph, or cargo deny refuses the second
+      # (#3374, #3375): crossterm 0.29 (inquire, ratatui) is on signal-hook 0.3
+      # and garde 0.23 on compact_str 0.9, both their newest releases. Lift each
+      # when that crate moves.
+      - dependency-name: "signal-hook"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "compact_str"
+        update-types: ["version-update:semver-major"]
     groups:
       # saphyr, saphyr-parser and serde-saphyr share one parser: a bump of one
       # alone leaves two saphyr-parser versions in the graph and does not
@@ -113,6 +121,12 @@ updates:
     commit-message:
       prefix: "chore(deps)"
       prefix-development: "chore(deps-dev)"
+    ignore:
+      # verdaccio 7 needs Node 24; the release smoke (release-pipeline.yml,
+      # scripts/build/smoke_release.sh) runs the local-registry test on Node 22,
+      # the oldest runtime it installs the npm package on. Lift this with that.
+      - dependency-name: "verdaccio"
+        update-types: ["version-update:semver-major"]
     groups:
       npm:
         patterns: ["*"]
@@ -134,6 +148,10 @@ updates:
       prefix-development: "chore(deps-dev)"
     ignore:
       - dependency-name: "@opentide/*"
+      # The types follow Node 22, the runtime CI builds and tests the binding
+      # on: a newer major would type-check APIs Node 22 does not have.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       npm-node-binding:
         patterns: ["*"]

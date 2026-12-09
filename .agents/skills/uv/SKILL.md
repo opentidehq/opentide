@@ -59,7 +59,7 @@ test toolchain grouped; ruff and ty on their own), `github-actions` (one grouped
 are pinned by commit SHA with a `# vX.Y.Z` comment) and `pre-commit` (remote hooks only —
 ruff and ty run as local hooks from `uv.lock`) and `cargo` (the Rust workspace: minor and
 patch bumps grouped, majors on their own; the workspace's own `opentide*` crates and `vstd`,
-which moves with `xtask/verus.toml`, are ignored; the Datadog oracle's and the placeholder's locks have a second, grouped entry).
+which moves with `xtask/verus.toml`, are ignored, and so are `signal-hook` and `compact_str` majors while crossterm and garde pin the old ones (one copy each, for cargo deny); the Datadog oracle's and the placeholder's locks have a second, grouped entry).
 
 To merge one:
 
