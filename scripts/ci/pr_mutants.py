@@ -68,10 +68,11 @@ CONFIG = Path(__file__).resolve().parents[2] / ".cargo" / "mutants.toml"
 CAUGHT = re.compile(r"(\d+)\s+caught\b", re.IGNORECASE)
 MISSED = re.compile(r"(\d+)\s+missed\b", re.IGNORECASE)
 TIMEOUTS = re.compile(r"(\d+)\s+timeouts?\b", re.IGNORECASE)
-#: A run of the library's unit tests only (`-- --lib`): the nightly runs every test of the
+#: A run of the library's unit tests only (`-- --lib`, the test tool's argument after `--`;
+#: "no `--lib`" in a description is not one): the nightly runs every test of the
 #: package, so such a run reports as missed what an integration test catches, and never shows
 #: what the nightly will find (the mutants skill, section 6).
-LIB_ONLY = re.compile(r"(?:^|[\s`'\"])--lib\b")
+LIB_ONLY = re.compile(r"(?:^|[\s`'\"])--\s+(?:[^\s:]+\s+)*?--lib\b")
 NOT_NEEDED = re.compile(r"^not needed\s*[:—-]\s*(?P<reason>.*)$", re.IGNORECASE)
 EQUIVALENT = re.compile(r"equivalent\s*[:—-]\s*(?P<reason>.{10,})", re.IGNORECASE)
 
