@@ -350,7 +350,7 @@ fn object_digest(object: &IndexedObject) -> u64 {
 /// (`  schema: rule::1.0`), read line by line so a half-typed document counts.
 pub(crate) fn names_tide_schema(text: &str) -> bool {
     let mut in_metadata = false;
-    for line in text.lines() {
+    for line in opentide_core::text::lines(text) {
         if !line.starts_with([' ', '\t']) {
             in_metadata = line.trim_end() == "metadata:";
             continue;
@@ -3318,6 +3318,16 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    /// #3313: a lone `\r` ends the `metadata:` line, so its block is found.
+    #[test]
+    fn names_tide_schema_reads_lone_cr_lines() {
+        assert!(super::names_tide_schema("metadata:\r  schema: rule::1.0\r"));
+        assert!(super::names_tide_schema(
+            "metadata:\r\n  schema: rule::1.0\r\n"
+        ));
+        assert!(!super::names_tide_schema("other:\r  schema: rule::1.0\r"));
+    }
+
     use super::{
         Arc, CatalogSightings, DiskObjects, HashMap, Ordering, Root, Session, Sighting,
         VISIBILITY_CONFIGURATION, glob_path, path_key, root_key,
