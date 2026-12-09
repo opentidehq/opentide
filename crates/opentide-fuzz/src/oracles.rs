@@ -146,18 +146,59 @@ fn utf16_len(line: &str) -> usize {
     line.chars().map(char::len_utf16).sum()
 }
 
+/// The byte ranges of `text`'s lines without their breaks, by LSP 3.17: a line
+/// ends at `\n`, at `\r\n` (one break) or at a lone `\r`; the last line has no
+/// break (and is empty after a final one). A reference read a byte at a time,
+/// apart from the code under test.
+#[must_use]
+pub fn lsp_line_ranges(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let (mut ranges, mut start, mut at) = (Vec::new(), 0, 0);
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\n' => {
+                ranges.push((start, at));
+                at += 1;
+                start = at;
+            }
+            b'\r' => {
+                ranges.push((start, at));
+                at += if bytes.get(at + 1) == Some(&b'\n') {
+                    2
+                } else {
+                    1
+                };
+                start = at;
+            }
+            _ => at += 1,
+        }
+    }
+    ranges.push((start, bytes.len()));
+    ranges
+}
+
+/// The lines of `text` as [`lsp_line_ranges`] reads them.
+#[must_use]
+pub fn lsp_lines(text: &str) -> Vec<&str> {
+    lsp_line_ranges(text)
+        .into_iter()
+        .map(|(start, end)| &text[start..end])
+        .collect()
+}
+
 /// Every range is a range of the text: both ends are positions in it (the line
 /// exists, the column is within the line, on a character boundary in UTF-16:
 /// not inside a surrogate pair), and the start is at or before the end.
 /// Replaces the check that only the start line was in the text.
 ///
-/// A column is UTF-16 units and a line ends at `\n`. The `\r` before it is a
-/// character of the line, as the LSP counts it for a client that splits on `\n`.
+/// A column is UTF-16 units and a line ends at `\n`, at `\r\n` (one break) or at
+/// a lone `\r`, as LSP 3.17 reads it (#2849): a column past a line's content is
+/// no position.
 ///
 /// # Panics
 /// On the first range that breaks one of these.
 pub fn ranges_valid(text: &str, ranges: &[Range]) {
-    let lines: Vec<&str> = text.split('\n').collect();
+    let lines = lsp_lines(text);
     for (index, range) in ranges.iter().enumerate() {
         for (name, position) in [("start", range.start), ("end", range.end)] {
             let Some(line) = lines.get(position.line as usize) else {
@@ -699,6 +740,28 @@ mod tests {
             ],
         );
         ranges_valid("", &[range(0, 0, 0, 0)]);
+    }
+
+    #[test]
+    fn lsp_lines_end_at_lf_crlf_and_a_lone_cr() {
+        assert_eq!(lsp_lines(""), [""]);
+        assert_eq!(lsp_lines("a\rb\r\nc\n"), ["a", "b", "c", ""]);
+        assert_eq!(lsp_lines("\r\r\n\n\r"), ["", "", "", "", ""]);
+        // A `\r` line end makes a line of its own: a range on it is valid.
+        ranges_valid("a\rb", &[range(1, 0, 1, 1)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "line 1")]
+    fn ranges_valid_fires_on_a_line_a_lone_cr_does_not_make() {
+        // Two lines under LSP 3.17, one under a client that splits on `\n`.
+        ranges_valid("ab", &[range(1, 0, 1, 0)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "column 3")]
+    fn ranges_valid_fires_on_a_column_past_a_crlf_lines_content() {
+        ranges_valid("ab\r\ncd", &[range(0, 0, 0, 3)]);
     }
 
     #[test]
