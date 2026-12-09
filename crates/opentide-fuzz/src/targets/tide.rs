@@ -192,7 +192,7 @@ pub fn configuration(data: &[u8]) -> usize {
     let file = configuration_file(pick);
     let path = format!("/w/{}{file}", opentide_analysis::CONFIGURATIONS_DIRECTORY);
     let diagnostics = opentide_analysis::place_configuration_issues(text, issues);
-    let lines = u32::try_from(text.split('\n').count()).unwrap_or(u32::MAX);
+    let lines = u32::try_from(crate::oracles::lsp_lines(text).len()).unwrap_or(u32::MAX);
     for d in &diagnostics {
         assert!(d.range.start.line < lines.max(1), "{d:?}");
         assert!(d.range.end.line < lines.max(1), "{d:?}");
