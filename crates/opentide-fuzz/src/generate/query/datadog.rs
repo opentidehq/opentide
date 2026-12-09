@@ -183,9 +183,10 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("datadog.rs"),
-            || {
+            0xefd9_b9b7_f848_4bc7,
+            |written| {
                 for bytes in super::super::tests::buffers(3_000, 0x2771_0000_0004) {
-                    let _ = query(&mut Unstructured::new(&bytes));
+                    written.add(&query(&mut Unstructured::new(&bytes)));
                 }
             },
         );

@@ -583,10 +583,13 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("config.rs"),
-            || {
+            0x7fd6_7a82_88a0_777f,
+            |written| {
                 for seed in 0..3_000 {
                     let data = seeded(seed);
-                    let _ = configuration(&mut Draw::new(&mut Unstructured::new(&data)));
+                    written.add(&configuration(&mut Draw::new(&mut Unstructured::new(
+                        &data,
+                    ))));
                 }
             },
         );

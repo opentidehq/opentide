@@ -102,6 +102,9 @@ crates/changelog.d/** text eol=lf
 # The compiler's numeric-status tests (crates/opentide-compile/tests/numeric_status.rs)
 # look for `    status: STAGING\n` in these platforms' rule fixtures: the bytes as
 # committed, LF, on a Windows checkout too.
+# The fuzz generators' pools (crates/opentide-fuzz/src/generate/pools.rs) compile
+# them in as well: each census's digest (generate/choose.rs) holds there only if the
+# generators write the same texts on every platform.
 tests/fixtures/datadog/** -text
 tests/fixtures/elastic/** -text
 tests/fixtures/exabeam/** -text

@@ -51,9 +51,22 @@ code is excluded in [`.cargo/mutants.toml`](../../../.cargo/mutants.toml).
   reported missed. Hold behaviour in a unit or integration test.
 - `additional_cargo_args = ["--locked"]`.
 - `cap_lints = true`: a mutant that only trips a lint (an unused variable) still builds and is tested.
-- `exclude_globs`: each grammar's `src/generated/` and the binding's generated models.
+- `exclude_globs`: each grammar's `src/generated/` and the binding's generated models, and the
+  fuzz targets' oracles (`opentide-fuzz`'s `src/targets/**` and `src/oracles.rs`; "What is not
+  mutated" below). The PR gate reads this list from the file, so a pull request that changes only
+  excluded Rust owes no counts.
 - `exclude_re`: mutants no Linux test can observe, each with its reason (`paths::prefix_of`, see
   "Platform-only" below).
+
+**What is not mutated, and why.** A fuzz target's oracle is a test: it states what the engine
+under test must do. A mutant that weakens it (a check replaced by `()`, a comparison loosened)
+changes nothing while the engine is right, so only a planted bug in the engine could kill it; the
+tests written to answer such rows fed each check one made-up observation and found nothing. They
+were about 150 of the 460 rows the nightly filed in `opentide-fuzz` in its first six weeks. An
+oracle is held by its review (what bug does each check catch?) and by the faults the fuzzer finds.
+The rest of the harness stays mutated: the generators (their census pins what they write: habit
+6), `known.rs`, `saved.rs`, `random.rs` and the engine crate `opentide-fuzz-engine`. Exclude
+nothing else this way without the same argument, in review.
 
 **Only the mutated package's tests run.** A mutant in `opentide-schema` is tested by
 `opentide-schema`'s own tests, not by the command line's snapshots and not by the Python suite. A test that
@@ -312,9 +325,11 @@ So, while writing the code, for each function you add or change:
    `i < n`: `i == n - 1` and `i == n`.
 4. **Use telling numbers.** Offsets and lengths of 2 or more, multi-byte text where positions are
    bytes, and zero where an underflow would panic.
-5. **An oracle or a checker must be seen to fail.** Fuzz targets, oracles, validators and
-   lints: a test with a known-bad input that asserts it is **reported**, beside the known-good
-   one. An oracle whose `check` can become `Ok(())` unnoticed finds nothing.
+5. **A checker must be seen to fail.** Validators, lints and every check a user runs: a test
+   with a known-bad input that asserts it is **reported**, beside the known-good one. A check that
+   can become `Ok(())` unnoticed finds nothing. The fuzz harness's oracles are not mutated
+   (section 2, "What is not mutated"); their review asks the same question: name the bug each
+   check catches.
 6. **Generators make their choices with `choose!` and `dispatch!`, and a census holds them.**
    A choice written as `match d.below(4) { 0 => …, _ => … }` gives one mutant per arm that no
    test of the output notices: without the arm, the draw falls to the wildcard, which still
@@ -341,8 +356,27 @@ So, while writing the code, for each function you add or change:
      pattern takes the value. They agree only when no arm between the guarded one and the last
      takes its draw (`1 if a => …, 1 | 2 => …, _ => …` does not convert as written): check each
      guarded site.
-   - Converting an existing `match` keeps the bytes: compare a digest of a few thousand outputs
-     per generator (and per stack or dialect) before and after, and say so in the PR.
+   - **The census pins what its draws write.** It hands each output to `written.add(&text)` and
+     pins the digest as its third argument (`0x81fd_1833_e6fc_92c0`): a mutant that changes any
+     text the draws write fails it, whether or not another test reads that text. That is what
+     ends the rows for whole bodies replaced (`String::new()`, `"xyzzy"`, `true`), operators and
+     conditions outside a macro, in the file's own functions and in the helpers it calls
+     (#3291: 10 of its 16 generator rows caught by the censuses alone). A change meant to alter what a generator
+     writes fails it too, on purpose: the message gives the new digest. Pin it in the same commit
+     and say in the PR that the generator's output changed (the inputs the fuzzer draws from the
+     same bytes, saved seeds included, change with it). A refactor that keeps the digest has kept
+     the bytes: that is the proof a `match` converted to `choose!` writes what it wrote.
+   - **A rule over the catalogue is a pure function with its own test.** A census sees today's
+     catalogue only: a filter for names it does not hold yet (`falco::bare`), a walk's guard for
+     members it has none of (`yara::writable`, `collect`), an arity no function has yet
+     (`yaral::arity`) changes nothing the draws write, so no digest pins it. The other 6 rows of
+     #3291 were these. Give such a rule a name and a test on crafted input (`collect` reads its
+     members through a closure for that); a rule that holds for every input (`is_any`, true of
+     every type) goes.
+   - What a census hands to `written.add` is everything the draws produce (`{:?}` of a
+     workspace, of a fault and the value it broke), and the draws only read compiled-in data that
+     is the same on every platform: a fixture a generator's pool compiles in is `-text` in
+     `.gitattributes`, so a Windows checkout does not turn it to CRLF.
 7. **Test in the package that holds the code.** A test in another crate never runs against its
    mutants (section 2).
 
@@ -367,3 +401,7 @@ So, while writing the code, for each function you add or change:
 - A generator choice written as `match d.below(n)` or `match *weighted(…)`, or logic inside a
   `choose!` arm where no mutant can reach it.
 - A shape test per arm of a generator: the census holds every arm; a test asserts a property.
+- A census that hands nothing (or a summary, a count) to `written.add`: the digest pins only what
+  it is given.
+- Re-pinning a census's digest in a pull request that means to keep what the generator writes.
+- A test written to a row in the fuzz targets' oracles: they are not mutated (section 2).

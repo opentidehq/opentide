@@ -24,7 +24,8 @@ characters or more: a change to tests only, a move or rename proven with
 
 Only Rust that cargo-mutants mutates counts: code under `crates/`, `xtask/` and
 `bindings/`, outside test files (`tests/`, `benches/`, `examples/`, a `tests.rs`)
-and the generated code `.cargo/mutants.toml` excludes.
+and the files `.cargo/mutants.toml`'s `exclude_globs` name (the generated code,
+the fuzz targets' oracles), read from that file so the two never disagree.
 
 Usage (a step of ci.yml's `gate` job sets the environment)::
 
@@ -44,8 +45,10 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 #: The folders whose Rust cargo-mutants mutates.
 ROOTS = ("crates/", "xtask/", "bindings/")
@@ -57,6 +60,9 @@ NOT_MUTATED = re.compile(
     r"|(^|/)tests\.rs$"
     r"|^bindings/python/src/models/generated\.rs$"
 )
+
+#: cargo-mutants' settings, whose `exclude_globs` this check reads.
+CONFIG = Path(__file__).resolve().parents[2] / ".cargo" / "mutants.toml"
 
 CAUGHT = re.compile(r"(\d+)\s+caught\b", re.IGNORECASE)
 MISSED = re.compile(r"(\d+)\s+missed\b", re.IGNORECASE)
@@ -76,12 +82,50 @@ class Verdict:
     message: str
 
 
-def mutated(paths: Iterable[str]) -> list[str]:
-    """The paths among `paths` that hold Rust cargo-mutants mutates."""
+def glob_pattern(glob: str) -> re.Pattern[str]:
+    """`glob` as cargo-mutants matches it: with a `/`, against the whole path from
+    the root (`**` any folders, `*` and `?` within one name); without one, against
+    the file's name."""
+    pattern = ""
+    at = 0
+    while at < len(glob):
+        if glob.startswith("**/", at):
+            pattern += "(?:.*/)?"
+            at += 3
+        elif glob.startswith("**", at):
+            pattern += ".*"
+            at += 2
+        elif glob[at] == "*":
+            pattern += "[^/]*"
+            at += 1
+        elif glob[at] == "?":
+            pattern += "[^/]"
+            at += 1
+        else:
+            pattern += re.escape(glob[at])
+            at += 1
+    if "/" not in glob:
+        pattern = "(?:.*/)?" + pattern
+    return re.compile(pattern + r"\Z")
+
+
+def exclude_globs(config: Path = CONFIG) -> tuple[str, ...]:
+    """The `exclude_globs` of cargo-mutants' settings."""
+    with config.open("rb") as file:
+        return tuple(tomllib.load(file).get("exclude_globs", ()))
+
+
+def mutated(paths: Iterable[str], globs: Sequence[str] | None = None) -> list[str]:
+    """The paths among `paths` that hold Rust cargo-mutants mutates: `globs`
+    (`.cargo/mutants.toml`'s `exclude_globs` when not given) excluded."""
+    excluded = [glob_pattern(glob) for glob in (exclude_globs() if globs is None else globs)]
     return sorted(
         path
         for path in paths
-        if path.endswith(".rs") and path.startswith(ROOTS) and not NOT_MUTATED.search(path)
+        if path.endswith(".rs")
+        and path.startswith(ROOTS)
+        and not NOT_MUTATED.search(path)
+        and not any(pattern.match(path) for pattern in excluded)
     )
 
 
