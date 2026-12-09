@@ -101,7 +101,9 @@ fn facts() -> RuleFacts {
 
 /// The text of the assembled rule's 1-based `line`.
 fn line_text(rule: &AssembledRule, line: usize) -> &str {
-    rule.text.lines().nth(line.saturating_sub(1)).unwrap_or("")
+    opentide_core::text::lines(&rule.text)
+        .nth(line.saturating_sub(1))
+        .unwrap_or("")
 }
 
 /// The word a finding's range covers on its line of the assembled rule
@@ -360,6 +362,22 @@ mod tests {
             .chain(found.block.iter().map(|d| d.code.as_str()))
             .collect();
         assert!(all.contains(&"yaral_multi_event_match"), "{all:?}");
+    }
+
+    /// #3313: the assembled rule's lines end at `\n`, `\r\n` or a lone `\r`.
+    #[test]
+    fn a_line_of_the_rule_ends_at_a_lone_cr() {
+        let rule = AssembledRule {
+            name: "r".to_owned(),
+            text: "rule r {\r  match:\r\n    $user\r}\n".to_owned(),
+            sections: Vec::new(),
+        };
+        assert_eq!(line_text(&rule, 2), "  match:");
+        assert_eq!(line_text(&rule, 3), "    $user");
+        assert_eq!(line_text(&rule, 4), "}");
+        assert_eq!(line_text(&rule, 9), "");
+        let range = Range::new(Position::new(2, 4), Position::new(2, 9));
+        assert_eq!(covered(&rule, range), "$user");
     }
 
     #[test]
