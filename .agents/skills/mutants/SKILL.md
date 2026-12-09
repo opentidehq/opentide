@@ -361,11 +361,18 @@ So, while writing the code, for each function you add or change:
      text the draws write fails it, whether or not another test reads that text. That is what
      ends the rows for whole bodies replaced (`String::new()`, `"xyzzy"`, `true`), operators and
      conditions outside a macro, in the file's own functions and in the helpers it calls
-     (#3291: 16 of 16 caught by the censuses alone). A change meant to alter what a generator
+     (#3291: 10 of its 16 generator rows caught by the censuses alone). A change meant to alter what a generator
      writes fails it too, on purpose: the message gives the new digest. Pin it in the same commit
      and say in the PR that the generator's output changed (the inputs the fuzzer draws from the
      same bytes, saved seeds included, change with it). A refactor that keeps the digest has kept
      the bytes: that is the proof a `match` converted to `choose!` writes what it wrote.
+   - **A rule over the catalogue is a pure function with its own test.** A census sees today's
+     catalogue only: a filter for names it does not hold yet (`falco::bare`), a walk's guard for
+     members it has none of (`yara::writable`, `collect`), an arity no function has yet
+     (`yaral::arity`) changes nothing the draws write, so no digest pins it. The other 6 rows of
+     #3291 were these. Give such a rule a name and a test on crafted input (`collect` reads its
+     members through a closure for that); a rule that holds for every input (`is_any`, true of
+     every type) goes.
    - What a census hands to `written.add` is everything the draws produce (`{:?}` of a
      workspace, of a fault and the value it broke), and the draws only read compiled-in data that
      is the same on every platform: a fixture a generator's pool compiles in is `-text` in

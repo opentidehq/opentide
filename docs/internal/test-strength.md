@@ -499,7 +499,11 @@ generators and about 150 in the targets and `oracles.rs`.
   `Written::add` and pins the digest (FNV-1a over each text's length and bytes, the same on every
   platform). A mutant that changes any text the draws write fails it, whether or not another test
   reads that text, in the generator's own functions and in every helper it calls. The 16
-  generator rows of #3291, run against the 18 censuses alone: PROOF_COUNTS. It costs nothing:
+  generator rows of #3291, run against the 18 censuses alone: 10 caught. The other 6 were rules
+  over the catalogue that today's catalogue never tests (Falco's `bare` filter, YARA's member
+  walk, YARA-L's arity): each is now a function with a test on crafted input, and `is_any`, true
+  of every type, is gone (the digests unchanged). Run again with those tests: 0 missed (71 mutants
+  of the four files' functions in question, 27 of the YARA walk alone). It costs nothing:
   the censuses already drew those texts (0.8 s for all 18). An intended change to a generator's
   output fails the census too, with the digest to pin, and the pull request says the output
   changed. The fixtures the generators' pools compile in are `-text`, so a Windows checkout writes
