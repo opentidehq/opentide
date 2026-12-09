@@ -18,6 +18,7 @@ merges cleanly into its base, and no review thread waits on you.
 | **GitLab CI lint** | glint + gitlab-ci-verify on rendered pipelines | `scripts/ci-local.sh --full` (installs the linters; offline it uses `.cache/gitlab-ci-linters` or `OPENTIDE_GITLAB_CI_LINTERS_MIRROR`, else skips the lint and says so) |
 | **CLI Windows smoke** | console launcher + promotion keeping CRLF on NTFS | no local equivalent; reason about it (below) |
 | **CodeQL** | Python + Actions, `security-extended` | [`codeql`](../codeql/SKILL.md) |
+| **Throughput (instructions)** | `cargo xtask throughput --check`: every instruction count within 1% of `tests/bench/instructions.toml`, over **and under** | a count over is a regression: recover it. A count under is a gain, and a rise made on purpose is a cost: run `cargo xtask throughput --record` on an ubuntu-24.04 host with valgrind 3.22 (the file's environment line must not change), commit the file, and give the reason in the PR. Never edit the numbers by hand or loosen the band; [`THROUGHPUT.md`](../../../docs/engine/THROUGHPUT.md), "Record the budgets" |
 
 Serial output is easier to read: `PYTEST_WORKERS=0 scripts/ci-local.sh`.
 
