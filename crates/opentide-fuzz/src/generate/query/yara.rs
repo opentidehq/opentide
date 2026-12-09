@@ -76,7 +76,8 @@ fn modules() -> &'static BTreeMap<String, Module> {
 /// or a key's (`{}`), and no segment named like a keyword
 /// (`macho.segments[].filesize`).
 fn writable(path: &str, keywords: &std::collections::BTreeSet<String>) -> bool {
-    !(path.contains("[]") || path.contains("{}"))
+    !path.contains("[]")
+        && !path.contains("{}")
         && !path
             .split('.')
             .any(|segment| keywords.contains(segment.trim_end_matches("[]")))

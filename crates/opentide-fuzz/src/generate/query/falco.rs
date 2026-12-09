@@ -348,10 +348,6 @@ mod tests {
     use super::super::tests::buffers;
     use super::{Depth, Draw, FLAW_PERCENT, Falco, Flaws, bare, names};
 
-    /// An event type condition: `evt.type = open` or, with one type or
-    /// several, `evt.type in (open, ...)`; both of the one-type forms are
-    /// written.
-
     /// Every name the catalogue holds today is bare, so no census draw tells the
     /// filter from `true`: it is held here, on the names it must keep out.
     #[test]
@@ -371,6 +367,9 @@ mod tests {
             assert!(!bare(name), "{name}");
         }
     }
+    /// An event type condition: `evt.type = open` or, with one type or
+    /// several, `evt.type in (open, ...)`; both of the one-type forms are
+    /// written.
     #[test]
     fn one_event_type_is_written_with_an_equals_sign_and_with_in() {
         let texts: Vec<String> = buffers(500, 0x2772_0000_0002)
