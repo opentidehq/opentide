@@ -128,18 +128,20 @@ fn chomped(source: &str, at: usize, scalar: Scalar) -> String {
         let last = last_mapped.unwrap_or(at);
         // A line ends at `\n`, `\r\n` or a lone `\r` (YAML 1.2 5.4).
         let mut offset = 0;
-        while offset < tail.len() {
+        loop {
             let start = at + offset;
             let (end, next) = opentide_core::text::next_line(tail, offset);
             let line = tail.get(offset..end).unwrap_or_default();
+            let last_line = end == next;
             offset = next;
-            if start <= last {
-                continue;
-            }
-            if !line.trim().is_empty() || end == next {
+            if start > last {
+                if !line.trim().is_empty() || last_line {
+                    break;
+                }
+                text.push('\n');
+            } else if last_line {
                 break;
             }
-            text.push('\n');
         }
     }
     text
@@ -288,9 +290,11 @@ fn skip_separation(bytes: &[u8], mut at: usize, end: usize) -> usize {
         match bytes[at] {
             b' ' | b'\t' | b'\n' | b'\r' => at += 1,
             b'#' if comment_at(bytes, at) => {
-                while at < end && !is_break(bytes, at) {
-                    at += 1;
-                }
+                // To the line's end (or the region's).
+                at += bytes[at..end]
+                    .iter()
+                    .position(|b| matches!(b, b'\n' | b'\r'))
+                    .unwrap_or(end - at);
             }
             _ => break,
         }
