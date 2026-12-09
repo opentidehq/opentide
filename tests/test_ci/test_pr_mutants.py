@@ -132,15 +132,30 @@ def test_zero_missed_passes(line: str) -> None:
 @pytest.mark.parametrize(
     "line",
     [
-        "cargo mutants --in-diff -- --lib: 12 caught, 0 missed",
-        "`cargo mutants --in-place --in-diff x.diff -- --lib`: 12 caught",
-        "cargo mutants --in-diff (-F 'reads_back') -- --lib --bins: 12 caught",
+        "cargo mutants --in-diff -- --lib: 12 caught, 2 missed",
+        "`cargo mutants --in-place --in-diff x.diff -- --lib`: 12 caught, 1 missed",
+        "cargo mutants --in-diff (-F 'reads_back') -- --lib --bins: 12 caught, 1 missed",
+        "cargo mutants --in-diff -- --lib: 12 caught, 1 missed (equivalent: the guard repeats)",
     ],
 )
-def test_a_run_of_the_unit_tests_only_fails(line: str) -> None:
+def test_a_miss_from_the_unit_tests_only_fails(line: str) -> None:
     verdict = pr_mutants.judge(f"Intro\n{line}", RUST)
     assert not verdict.ok
     assert "--lib" in verdict.message
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cargo mutants --in-diff -- --lib: 12 caught, 0 missed",
+        "`cargo mutants --in-place --in-diff x.diff -- --lib`: 12 caught",
+        "cargo mutants --in-diff (-F 'reads_back') -- --lib --bins: 12 caught, 0 missed",
+    ],
+)
+def test_nothing_missed_by_the_unit_tests_only_passes(line: str) -> None:
+    # The unit tests are a subset of the package's: what they catch, the nightly catches.
+    verdict = pr_mutants.judge(f"Intro\n{line}", RUST)
+    assert verdict.ok, verdict.message
 
 
 @pytest.mark.parametrize(

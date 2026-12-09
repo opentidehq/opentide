@@ -69,9 +69,10 @@ CAUGHT = re.compile(r"(\d+)\s+caught\b", re.IGNORECASE)
 MISSED = re.compile(r"(\d+)\s+missed\b", re.IGNORECASE)
 TIMEOUTS = re.compile(r"(\d+)\s+timeouts?\b", re.IGNORECASE)
 #: A run of the library's unit tests only (`-- --lib`, the test tool's argument after `--`;
-#: "no `--lib`" in a description is not one): the nightly runs every test of the
-#: package, so such a run reports as missed what an integration test catches, and never shows
-#: what the nightly will find (the mutants skill, section 6).
+#: "no `--lib`" in a description is not one). Its unit tests are a subset of the package's, so
+#: what it catches the nightly catches too, and `0 missed` holds; but it reports as missed what
+#: an integration test catches, so a miss or an equivalence from it proves nothing (the mutants
+#: skill, section 6).
 LIB_ONLY = re.compile(r"(?:^|[\s`'\"])--\s+(?:[^\s:]+\s+)*?--lib\b")
 NOT_NEEDED = re.compile(r"^not needed\s*[:—-]\s*(?P<reason>.*)$", re.IGNORECASE)
 EQUIVALENT = re.compile(r"equivalent\s*[:—-]\s*(?P<reason>.{10,})", re.IGNORECASE)
@@ -170,14 +171,7 @@ def judge(body: str, files: Sequence[str]) -> Verdict:
     if not files:
         return Verdict(True, "No Rust that cargo-mutants mutates changed.")
     split = [pair for pair in map(split_line, body.splitlines()) if pair is not None]
-    if any(LIB_ONLY.search(command) for command, _ in split):
-        return Verdict(
-            False,
-            "The `cargo mutants --in-diff` line ran with `--lib`: the nightly runs every test "
-            "of the package, so run it without `-- --lib` and give those counts (the mutants "
-            "skill, section 6).",
-        )
-    lines = [verdict for _, verdict in split]
+    lines = [(verdict, LIB_ONLY.search(command) is not None) for command, verdict in split]
     if not lines:
         return Verdict(
             False,
@@ -187,7 +181,7 @@ def judge(body: str, files: Sequence[str]) -> Verdict:
             "section 6). Run it on the diff, add the line, then re-run this job "
             "(Re-run failed jobs): it reads the description afresh.",
         )
-    for verdict in lines:
+    for verdict, lib_only in lines:
         not_needed = NOT_NEEDED.match(verdict)
         if not_needed:
             reason = not_needed.group("reason").strip()
@@ -210,6 +204,13 @@ def judge(body: str, files: Sequence[str]) -> Verdict:
             )
         if missed == 0:
             return Verdict(True, f"{caught} caught, 0 missed.")
+        if lib_only:
+            return Verdict(
+                False,
+                f"{missed} mutant(s) missed by a run with `-- --lib`: an integration test may "
+                "catch them, so run them again without `--lib` before writing a test or a "
+                "verdict for them (the mutants skill, section 6).",
+            )
         if EQUIVALENT.search(verdict):
             return Verdict(True, f"{caught} caught, {missed} missed, each equivalent.")
         return Verdict(
