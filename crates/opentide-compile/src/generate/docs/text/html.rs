@@ -77,7 +77,7 @@ pub(crate) open spec fn tk(spans: bool, s: Seq<u8>) -> int {
     }
 }
 
-proof fn lemma_tk(spans: bool, s: Seq<u8>)
+pub(super) proof fn lemma_tk(spans: bool, s: Seq<u8>)
     requires
         s.len() > 0,
     ensures

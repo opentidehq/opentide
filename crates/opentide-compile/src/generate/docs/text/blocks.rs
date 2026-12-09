@@ -33,15 +33,23 @@
 //! The bytes rewrite is held to the loop it replaced by a differential test
 //! (`text::tests`).
 //!
-//! What is not proved: that the output, read as a document, has the fences the
-//! state machine found (the reading of the output is not shown to equal the
-//! reading of the input, though only a `<` changes), and that a line's code
-//! spans, kept when its backtick runs pair with no earlier unpaired run, are
-//! spans to a renderer. The `pulldown-cmark` property tests hold both.
+//! The output read as a document finds the same fences (`bfo`, `lemma_bfo`):
+//! read with the same rules, line by line, the written text has the lines the
+//! writer read (a line written has its line feed where the line had it, `simb`
+//! relates each line to what is written of it: a byte copied, or a `<` written
+//! `&lt;`), opens and closes its fences on those lines, and puts a fence in
+//! doubt on them; and every line it finds outside a fence reads with no
+//! tag-opening `<` (`lt_free`). So the whole document, read as a renderer reads
+//! fenced code blocks (4.5), has no tag-opening `<` outside a fence or, on a
+//! line the writer kept its spans on, outside the spans of that line.
+//!
+//! What is not proved: that a line's code spans, kept when its backtick runs
+//! pair with no earlier unpaired run, are spans to a renderer across line
+//! breaks (6.1; #3345). The `pulldown-cmark` property tests hold it.
 
-use super::html::{copy_range, tags_bytes};
 #[cfg(verus_keep_ghost)]
-use super::html::{et, lemma_et_free, lt_free, unpaired};
+use super::html::{amp_lt, et, lemma_et_free, lemma_tk, lt_free, opens_tag, piece, tk, unpaired};
+use super::html::{copy_range, tags_bytes};
 use vstd::prelude::*;
 
 verus! {
@@ -76,6 +84,8 @@ proof fn lemma_nl_from(s: Seq<u8>, i: int)
         0 <= i <= s.len(),
     ensures
         i <= nl_from(s, i) <= s.len(),
+        forall|k: int| i <= k < nl_from(s, i) ==> #[trigger] s[k] != 10u8,
+        nl_from(s, i) < s.len() ==> s[nl_from(s, i)] == 10u8,
     decreases s.len() - i,
 {
     if i < s.len() && s[i] != 10u8 {
@@ -94,17 +104,6 @@ proof fn lemma_line_end(s: Seq<u8>, a: int)
 
 // ---- the fence rules ----
 
-/// The end of `s[a..e]` without its trailing line feeds and carriage returns.
-pub(crate) open spec fn trim_end(s: Seq<u8>, a: int, e: int) -> int
-    decreases e - a,
-{
-    if e > a && (s[e - 1] == 10u8 || s[e - 1] == 13u8) {
-        trim_end(s, a, e - 1)
-    } else {
-        e
-    }
-}
-
 /// The number of bytes `c` that `s[i..e]` starts with.
 pub(crate) open spec fn lrun(s: Seq<u8>, c: u8, i: int, e: int) -> int
     decreases e - i,
@@ -121,9 +120,25 @@ pub(crate) open spec fn has_byte(s: Seq<u8>, x: u8, i: int, e: int) -> bool {
     exists|k: int| i <= k < e && #[trigger] s[k] == x
 }
 
-/// Only spaces and tabs stand in `s[i..e]`.
-pub(crate) open spec fn all_st(s: Seq<u8>, i: int, e: int) -> bool {
-    forall|k: int| i <= k < e ==> #[trigger] s[k] == 32u8 || s[k] == 9u8
+/// Only line feeds and carriage returns stand in `s[i..e]`.
+pub(crate) open spec fn all_nl(s: Seq<u8>, i: int, e: int) -> bool {
+    forall|k: int| i <= k < e ==> #[trigger] s[k] == 10u8 || s[k] == 13u8
+}
+
+/// Spaces and tabs, then only line feeds and carriage returns, make up
+/// `s[i..e]`: what may follow a closing fence's run.
+pub(crate) open spec fn close_tail(s: Seq<u8>, i: int, e: int) -> bool
+    decreases e - i,
+{
+    if i >= e {
+        true
+    } else if s[i] == 32u8 || s[i] == 9u8 {
+        close_tail(s, i + 1, e)
+    } else if s[i] == 10u8 || s[i] == 13u8 {
+        all_nl(s, i, e)
+    } else {
+        false
+    }
 }
 
 /// The fence character and the length of its run when the line `s[a..b]` opens
@@ -131,11 +146,10 @@ pub(crate) open spec fn all_st(s: Seq<u8>, i: int, e: int) -> bool {
 /// tildes at the start of the line; a backtick fence's info string holds no
 /// backtick.
 pub(crate) open spec fn fence_open(s: Seq<u8>, a: int, b: int) -> Option<(u8, int)> {
-    let e = trim_end(s, a, b);
-    if e > a && (s[a] == 96u8 || s[a] == 126u8) {
+    if b > a && (s[a] == 96u8 || s[a] == 126u8) {
         let c = s[a];
-        let r = lrun(s, c, a, e);
-        if r >= 3 && !(c == 96u8 && has_byte(s, 96u8, a + r, e)) {
+        let r = lrun(s, c, a, b);
+        if r >= 3 && !(c == 96u8 && has_byte(s, 96u8, a + r, b)) {
             Some((c, r))
         } else {
             None
@@ -148,9 +162,8 @@ pub(crate) open spec fn fence_open(s: Seq<u8>, a: int, b: int) -> Option<(u8, in
 /// The line `s[a..b]` closes the fence of `n` bytes `c` (4.5): at most three
 /// spaces, a run of `c` at least `n` long, then only spaces and tabs.
 pub(crate) open spec fn fence_close(s: Seq<u8>, a: int, b: int, c: u8, n: int) -> bool {
-    let e = trim_end(s, a, b);
-    let sp = lrun(s, 32u8, a, e);
-    sp <= 3 && lrun(s, c, a + sp, e) >= n && all_st(s, a + sp + lrun(s, c, a + sp, e), e)
+    let sp = lrun(s, 32u8, a, b);
+    sp <= 3 && lrun(s, c, a + sp, b) >= n && close_tail(s, a + sp + lrun(s, c, a + sp, b), b)
 }
 
 /// The number of ASCII digits `s[i..e]` starts with.
@@ -448,6 +461,811 @@ proof fn lemma_blk_free(
     }
 }
 
+// ---- the output, read as a document ----
+
+/// `l[i..e]` is written as `o[j..f]`: each byte is copied, or a `<` is written
+/// `&lt;`.
+pub(crate) open spec fn simb(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int) -> bool
+    decreases e - i,
+{
+    if i >= e {
+        j == f
+    } else {
+        (j < f && l[i] == o[j] && simb(l, i + 1, e, o, j + 1, f)) || (l[i] == 60u8 && j + 4 <= f
+            && o[j] == 38u8 && o[j + 1] == 108u8 && o[j + 2] == 116u8 && o[j + 3] == 59u8 && simb(
+            l,
+            i + 1,
+            e,
+            o,
+            j + 4,
+            f,
+        ))
+    }
+}
+
+/// The ranges lie in their sequences.
+pub(crate) open spec fn wf(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int) -> bool {
+    0 <= i <= e <= l.len() && 0 <= j <= f <= o.len()
+}
+
+proof fn lemma_sim_step_l(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+        i < e,
+    ensures
+        j < f,
+        (l[i] == o[j] && simb(l, i + 1, e, o, j + 1, f)) || (l[i] == 60u8 && j + 4 <= f && o[j]
+            == 38u8 && simb(l, i + 1, e, o, j + 4, f)),
+{
+}
+
+proof fn lemma_sim_step_o(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+        j < f,
+    ensures
+        i < e,
+        (l[i] == o[j] && simb(l, i + 1, e, o, j + 1, f)) || (l[i] == 60u8 && j + 4 <= f && o[j]
+            == 38u8 && simb(l, i + 1, e, o, j + 4, f)),
+{
+}
+
+/// The bytes of `l` that are not `<`, for `r` of them, are copied.
+proof fn lemma_sim_adv(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int, r: int)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+        0 <= r,
+        i + r <= e,
+        forall|t: int| 0 <= t < r ==> #[trigger] l[i + t] != 60u8,
+    ensures
+        j + r <= f,
+        simb(l, i + r, e, o, j + r, f),
+        forall|t: int| 0 <= t < r ==> #[trigger] o[j + t] == l[i + t],
+    decreases r,
+{
+    if r > 0 {
+        lemma_sim_step_l(l, i, e, o, j, f);
+        assert(l[i + 0] != 60u8);
+        assert forall|t: int| 0 <= t < r - 1 implies #[trigger] l[i + 1 + t] != 60u8 by {
+            assert(l[i + (t + 1)] != 60u8);
+        }
+        lemma_sim_adv(l, i + 1, e, o, j + 1, f, r - 1);
+        assert forall|t: int| 0 <= t < r implies #[trigger] o[j + t] == l[i + t] by {
+            if t > 0 {
+                assert(o[j + 1 + (t - 1)] == l[i + 1 + (t - 1)]);
+            }
+        }
+    }
+}
+
+/// `k` copied bytes in front of a writing of the rest are a writing.
+proof fn lemma_sim_copy_then(
+    l: Seq<u8>,
+    i: int,
+    e: int,
+    o: Seq<u8>,
+    j: int,
+    f: int,
+    k: int,
+)
+    requires
+        wf(l, i, e, o, j, f),
+        0 <= k,
+        i + k <= e,
+        j + k <= f,
+        forall|t: int| 0 <= t < k ==> #[trigger] l[i + t] == o[j + t],
+        simb(l, i + k, e, o, j + k, f),
+    ensures
+        simb(l, i, e, o, j, f),
+    decreases k,
+{
+    if k > 0 {
+        assert forall|t: int| 0 <= t < k - 1 implies #[trigger] l[i + 1 + t] == o[j + 1 + t] by {
+            assert(l[i + (t + 1)] == o[j + (t + 1)]);
+        }
+        lemma_sim_copy_then(l, i + 1, e, o, j + 1, f, k - 1);
+        assert(l[i + 0] == o[j + 0]);
+    }
+}
+
+/// Equal copies are a writing.
+proof fn lemma_sim_copy(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int)
+    requires
+        0 <= i <= e <= l.len(),
+        0 <= j,
+        j + (e - i) <= o.len(),
+        forall|t: int| 0 <= t < e - i ==> #[trigger] l[i + t] == o[j + t],
+    ensures
+        simb(l, i, e, o, j, j + (e - i)),
+{
+    lemma_sim_copy_then(l, i, e, o, j, j + (e - i), e - i);
+}
+
+/// A writing is a writing of the same bytes in other sequences.
+proof fn lemma_sim_cong(
+    l1: Seq<u8>,
+    i1: int,
+    e1: int,
+    o1: Seq<u8>,
+    j1: int,
+    f1: int,
+    l2: Seq<u8>,
+    i2: int,
+    e2: int,
+    o2: Seq<u8>,
+    j2: int,
+    f2: int,
+)
+    requires
+        wf(l1, i1, e1, o1, j1, f1),
+        wf(l2, i2, e2, o2, j2, f2),
+        simb(l1, i1, e1, o1, j1, f1),
+        e1 - i1 == e2 - i2,
+        f1 - j1 == f2 - j2,
+        forall|t: int| 0 <= t < e1 - i1 ==> #[trigger] l1[i1 + t] == l2[i2 + t],
+        forall|t: int| 0 <= t < f1 - j1 ==> #[trigger] o1[j1 + t] == o2[j2 + t],
+    ensures
+        simb(l2, i2, e2, o2, j2, f2),
+    decreases e1 - i1,
+{
+    if i1 < e1 {
+        lemma_sim_step_l(l1, i1, e1, o1, j1, f1);
+        assert(l1[i1 + 0] == l2[i2 + 0]);
+        if l1[i1] == o1[j1] && simb(l1, i1 + 1, e1, o1, j1 + 1, f1) {
+            assert(o1[j1 + 0] == o2[j2 + 0]);
+            assert forall|t: int| 0 <= t < e1 - (i1 + 1) implies #[trigger] l1[i1 + 1 + t] == l2[i2
+                + 1 + t] by {
+                assert(l1[i1 + (t + 1)] == l2[i2 + (t + 1)]);
+            }
+            assert forall|t: int| 0 <= t < f1 - (j1 + 1) implies #[trigger] o1[j1 + 1 + t] == o2[j2
+                + 1 + t] by {
+                assert(o1[j1 + (t + 1)] == o2[j2 + (t + 1)]);
+            }
+            lemma_sim_cong(l1, i1 + 1, e1, o1, j1 + 1, f1, l2, i2 + 1, e2, o2, j2 + 1, f2);
+        } else {
+            assert(o1[j1 + 0] == o2[j2 + 0]);
+            assert(o1[j1 + 1] == o2[j2 + 1]);
+            assert(o1[j1 + 2] == o2[j2 + 2]);
+            assert(o1[j1 + 3] == o2[j2 + 3]);
+            assert forall|t: int| 0 <= t < e1 - (i1 + 1) implies #[trigger] l1[i1 + 1 + t] == l2[i2
+                + 1 + t] by {
+                assert(l1[i1 + (t + 1)] == l2[i2 + (t + 1)]);
+            }
+            assert forall|t: int| 0 <= t < f1 - (j1 + 4) implies #[trigger] o1[j1 + 4 + t] == o2[j2
+                + 4 + t] by {
+                assert(o1[j1 + (t + 4)] == o2[j2 + (t + 4)]);
+            }
+            lemma_sim_cong(l1, i1 + 1, e1, o1, j1 + 4, f1, l2, i2 + 1, e2, o2, j2 + 4, f2);
+        }
+    }
+}
+
+/// What `escape_tags` writes is a writing of its input.
+proof fn lemma_sim_et(spans: bool, x: Seq<u8>, i: int)
+    requires
+        0 <= i <= x.len(),
+    ensures
+        simb(x, i, x.len() as int, et(spans, x.skip(i)), 0, et(spans, x.skip(i)).len() as int),
+    decreases x.len() - i,
+{
+    let y = x.skip(i);
+    if y.len() == 0 {
+        assert(et(spans, y) == Seq::<u8>::empty());
+    } else {
+        lemma_tk(spans, y);
+        let k = tk(spans, y);
+        let e1 = et(spans, x.skip(i + k));
+        assert(y.skip(k) =~= x.skip(i + k));
+        lemma_sim_et(spans, x, i + k);
+        let big = et(spans, y);
+        assert(big == piece(spans, y) + e1);
+        if opens_tag(y) {
+            assert(y[0] == 60u8);
+            assert(k == 1);
+            assert(piece(spans, y) == amp_lt());
+            assert(big.len() == 4 + e1.len());
+            assert(big[0] == 38u8 && big[1] == 108u8 && big[2] == 116u8 && big[3] == 59u8);
+            assert(x[i] == 60u8);
+            assert forall|t: int| 0 <= t < x.len() - (i + 1) implies #[trigger] x[i + 1 + t] == x[i
+                + 1 + t] by {}
+            assert forall|t: int| 0 <= t < e1.len() implies #[trigger] e1[0 + t] == big[4 + t] by {
+                assert(big[4 + t] == e1[t]);
+            }
+            lemma_sim_cong(
+                x,
+                i + 1,
+                x.len() as int,
+                e1,
+                0,
+                e1.len() as int,
+                x,
+                i + 1,
+                x.len() as int,
+                big,
+                4,
+                big.len() as int,
+            );
+        } else {
+            assert(piece(spans, y) == y.take(k));
+            assert(big.len() == k + e1.len());
+            assert forall|t: int| 0 <= t < k implies #[trigger] x[i + t] == big[0 + t] by {
+                assert(big[t] == y.take(k)[t]);
+                assert(y[t] == x[i + t]);
+            }
+            assert forall|t: int| 0 <= t < e1.len() implies #[trigger] e1[0 + t] == big[k + t] by {
+                assert(big[k + t] == e1[t]);
+            }
+            lemma_sim_cong(
+                x,
+                i + k,
+                x.len() as int,
+                e1,
+                0,
+                e1.len() as int,
+                x,
+                i + k,
+                x.len() as int,
+                big,
+                k,
+                big.len() as int,
+            );
+            lemma_sim_copy_then(
+                x,
+                i,
+                x.len() as int,
+                big,
+                0,
+                big.len() as int,
+                k,
+            );
+        }
+    }
+}
+
+/// What a writing does to line feeds: none appear but at the end, where one
+/// stays and none appears.
+proof fn lemma_sim_nl(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+        forall|t: int| i <= t < e - 1 ==> #[trigger] l[t] != 10u8,
+    ensures
+        forall|t: int| j <= t < f - 1 ==> #[trigger] o[t] != 10u8,
+        i < e ==> j < f,
+        i < e ==> ((o[f - 1] == 10u8) == (l[e - 1] == 10u8)),
+    decreases e - i,
+{
+    if i < e {
+        lemma_sim_step_l(l, i, e, o, j, f);
+        if l[i] == o[j] && simb(l, i + 1, e, o, j + 1, f) {
+            lemma_sim_nl(l, i + 1, e, o, j + 1, f);
+            if i + 1 < e {
+                assert(l[i] != 10u8);
+            } else {
+                assert(j + 1 == f);
+            }
+        } else {
+            lemma_sim_nl(l, i + 1, e, o, j + 4, f);
+            if i + 1 >= e {
+                assert(j + 4 == f);
+            }
+        }
+    }
+}
+
+proof fn lemma_has_unf(s: Seq<u8>, x: u8, i: int, e: int)
+    requires
+        i < e,
+    ensures
+        has_byte(s, x, i, e) == (s[i] == x || has_byte(s, x, i + 1, e)),
+{
+    if has_byte(s, x, i, e) {
+        let k = choose|k: int| i <= k < e && #[trigger] s[k] == x;
+        if k > i {
+            assert(i + 1 <= k < e && s[k] == x);
+        }
+    }
+    if s[i] == x {
+        assert(i <= i < e && s[i] == x);
+    }
+    if has_byte(s, x, i + 1, e) {
+        let k = choose|k: int| i + 1 <= k < e && #[trigger] s[k] == x;
+        assert(i <= k < e && s[k] == x);
+    }
+}
+
+proof fn lemma_alln_unf(s: Seq<u8>, i: int, e: int)
+    requires
+        i < e,
+    ensures
+        all_nl(s, i, e) == ((s[i] == 10u8 || s[i] == 13u8) && all_nl(s, i + 1, e)),
+{
+    if all_nl(s, i, e) {
+        assert(s[i] == 10u8 || s[i] == 13u8);
+    }
+    if (s[i] == 10u8 || s[i] == 13u8) && all_nl(s, i + 1, e) {
+        assert forall|k: int| i <= k < e implies #[trigger] s[k] == 10u8 || s[k] == 13u8 by {
+            if k > i {
+                assert(s[k] == 10u8 || s[k] == 13u8);
+            }
+        }
+    }
+}
+
+proof fn lemma_sim_lrun(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int, c: u8)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+        c != 60u8,
+        c != 38u8,
+    ensures
+        lrun(l, c, i, e) == lrun(o, c, j, f),
+    decreases e - i,
+{
+    if i < e {
+        lemma_sim_step_l(l, i, e, o, j, f);
+        if l[i] == o[j] && simb(l, i + 1, e, o, j + 1, f) {
+            lemma_sim_lrun(l, i + 1, e, o, j + 1, f, c);
+        }
+    }
+}
+
+proof fn lemma_sim_ldig(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+    ensures
+        ldig(l, i, e) == ldig(o, j, f),
+    decreases e - i,
+{
+    if i < e {
+        lemma_sim_step_l(l, i, e, o, j, f);
+        if l[i] == o[j] && simb(l, i + 1, e, o, j + 1, f) {
+            lemma_sim_ldig(l, i + 1, e, o, j + 1, f);
+        }
+    }
+}
+
+proof fn lemma_ldig_digits(s: Seq<u8>, i: int, e: int)
+    requires
+        0 <= i <= e,
+    ensures
+        forall|t: int| 0 <= t < ldig(s, i, e) ==> 48u8 <= #[trigger] s[i + t] <= 57u8,
+    decreases e - i,
+{
+    if i < e && 48u8 <= s[i] <= 57u8 {
+        lemma_ldig_digits(s, i + 1, e);
+        assert forall|t: int| 0 <= t < ldig(s, i, e) implies 48u8 <= #[trigger] s[i + t] <= 57u8 by {
+            if t > 0 {
+                assert(48u8 <= s[i + 1 + (t - 1)] <= 57u8);
+            }
+        }
+    }
+}
+
+proof fn lemma_sim_has(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int, x: u8)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+        x != 60u8,
+        x != 38u8,
+        x != 108u8,
+        x != 116u8,
+        x != 59u8,
+    ensures
+        has_byte(l, x, i, e) == has_byte(o, x, j, f),
+    decreases e - i,
+{
+    if i >= e {
+        assert(!has_byte(l, x, i, e));
+        assert(!has_byte(o, x, j, f));
+    } else {
+        lemma_sim_step_l(l, i, e, o, j, f);
+        lemma_has_unf(l, x, i, e);
+        if l[i] == o[j] && simb(l, i + 1, e, o, j + 1, f) {
+            lemma_sim_has(l, i + 1, e, o, j + 1, f, x);
+            lemma_has_unf(o, x, j, f);
+        } else {
+            lemma_sim_has(l, i + 1, e, o, j + 4, f, x);
+            lemma_has_unf(o, x, j, f);
+            lemma_has_unf(o, x, j + 1, f);
+            lemma_has_unf(o, x, j + 2, f);
+            lemma_has_unf(o, x, j + 3, f);
+        }
+    }
+}
+
+proof fn lemma_sim_alln(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+    ensures
+        all_nl(l, i, e) == all_nl(o, j, f),
+    decreases e - i,
+{
+    if i < e {
+        lemma_sim_step_l(l, i, e, o, j, f);
+        lemma_alln_unf(l, i, e);
+        if l[i] == o[j] && simb(l, i + 1, e, o, j + 1, f) {
+            lemma_sim_alln(l, i + 1, e, o, j + 1, f);
+            lemma_alln_unf(o, j, f);
+        } else {
+            lemma_alln_unf(o, j, f);
+        }
+    }
+}
+
+proof fn lemma_sim_tail(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+    ensures
+        close_tail(l, i, e) == close_tail(o, j, f),
+    decreases e - i,
+{
+    if i < e {
+        lemma_sim_step_l(l, i, e, o, j, f);
+        if l[i] == o[j] && simb(l, i + 1, e, o, j + 1, f) {
+            lemma_sim_tail(l, i + 1, e, o, j + 1, f);
+            lemma_sim_alln(l, i, e, o, j, f);
+        }
+    }
+}
+
+/// A digit run and a `.` or `)` after it, the same in both.
+pub(crate) open spec fn num_mark(s: Seq<u8>, j: int, e: int) -> bool {
+    ldig(s, j, e) > 0 && j + ldig(s, j, e) < e && (s[j + ldig(s, j, e)] == 46u8 || s[j + ldig(
+        s,
+        j,
+        e,
+    )] == 41u8)
+}
+
+proof fn lemma_sim_num(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+    ensures
+        num_mark(l, i, e) == num_mark(o, j, f),
+        num_mark(l, i, e) ==> simb(
+            l,
+            i + ldig(l, i, e) + 1,
+            e,
+            o,
+            j + ldig(l, i, e) + 1,
+            f,
+        ),
+{
+    lemma_sim_ldig(l, i, e, o, j, f);
+    let d = ldig(l, i, e);
+    lemma_ldig(l, i, e);
+    lemma_ldig_digits(l, i, e);
+    assert forall|t: int| 0 <= t < d implies #[trigger] l[i + t] != 60u8 by {
+        assert(48u8 <= l[i + t] <= 57u8);
+    }
+    lemma_sim_adv(l, i, e, o, j, f, d);
+    if i + d < e {
+        lemma_sim_step_l(l, i + d, e, o, j + d, f);
+    } else {
+        assert(i + d == e);
+    }
+    if d > 0 && i + d < e && (l[i + d] == 46u8 || l[i + d] == 41u8) {
+        assert(l[i + d] != 60u8);
+    }
+    if d > 0 && j + d < f && (o[j + d] == 46u8 || o[j + d] == 41u8) {
+        lemma_sim_step_o(l, i + d, e, o, j + d, f);
+    }
+}
+
+proof fn lemma_sim_s3(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+    ensures
+        starts3(l, i, e) == starts3(o, j, f),
+{
+    if starts3(l, i, e) {
+        assert forall|t: int| 0 <= t < 3 implies #[trigger] l[i + t] != 60u8 by {
+            assert(l[i + t] == l[i]);
+        }
+        lemma_sim_adv(l, i, e, o, j, f, 3);
+        assert(o[j + 0] == l[i + 0] && o[j + 1] == l[i + 1] && o[j + 2] == l[i + 2]);
+    }
+    if starts3(o, j, f) {
+        lemma_sim_step_o(l, i, e, o, j, f);
+        assert(l[i] == o[j] && simb(l, i + 1, e, o, j + 1, f));
+        lemma_sim_step_o(l, i + 1, e, o, j + 1, f);
+        assert(l[i + 1] == o[j + 1] && simb(l, i + 2, e, o, j + 2, f));
+        lemma_sim_step_o(l, i + 2, e, o, j + 2, f);
+        assert(l[i + 2] == o[j + 2]);
+    }
+}
+
+proof fn lemma_sim_lf(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+    ensures
+        lf(l, i, e) == lf(o, j, f),
+    decreases e - i,
+{
+    if i < e {
+        lemma_sim_step_l(l, i, e, o, j, f);
+        if l[i] == o[j] && simb(l, i + 1, e, o, j + 1, f) {
+            let x = l[i];
+            if x == 32u8 || x == 9u8 || x == 62u8 || x == 45u8 || x == 42u8 || x == 43u8 {
+                lemma_sim_lf(l, i + 1, e, o, j + 1, f);
+            } else {
+                lemma_sim_num(l, i, e, o, j, f);
+                lemma_sim_ldig(l, i, e, o, j, f);
+                if num_mark(l, i, e) {
+                    lemma_sim_lf(l, i + ldig(l, i, e) + 1, e, o, j + ldig(l, i, e) + 1, f);
+                } else {
+                    lemma_sim_s3(l, i, e, o, j, f);
+                }
+            }
+        } else {
+            assert(l[i] == 60u8 && o[j] == 38u8);
+            assert(ldig(l, i, e) == 0);
+            assert(ldig(o, j, f) == 0);
+        }
+    }
+}
+
+/// The fence a line opens is the same in a writing of it.
+proof fn lemma_sim_open(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+    ensures
+        fence_open(l, i, e) == fence_open(o, j, f),
+{
+    if e > i && (l[i] == 96u8 || l[i] == 126u8) {
+        lemma_sim_step_l(l, i, e, o, j, f);
+        let c = l[i];
+        lemma_sim_lrun(l, i, e, o, j, f, c);
+        let r = lrun(l, c, i, e);
+        lemma_lrun(l, c, i, e);
+        assert forall|t: int| 0 <= t < r implies #[trigger] l[i + t] != 60u8 by {
+            assert(l[i + t] == c);
+        }
+        lemma_sim_adv(l, i, e, o, j, f, r);
+        lemma_sim_has(l, i + r, e, o, j + r, f, 96u8);
+    } else if f > j && (o[j] == 96u8 || o[j] == 126u8) {
+        lemma_sim_step_o(l, i, e, o, j, f);
+    }
+}
+
+proof fn lemma_sim_close(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int, c: u8, n: int)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+        c == 96u8 || c == 126u8,
+    ensures
+        fence_close(l, i, e, c, n) == fence_close(o, j, f, c, n),
+{
+    lemma_sim_lrun(l, i, e, o, j, f, 32u8);
+    let sp = lrun(l, 32u8, i, e);
+    lemma_lrun(l, 32u8, i, e);
+    assert forall|t: int| 0 <= t < sp implies #[trigger] l[i + t] != 60u8 by {
+        assert(l[i + t] == 32u8);
+    }
+    lemma_sim_adv(l, i, e, o, j, f, sp);
+    lemma_sim_lrun(l, i + sp, e, o, j + sp, f, c);
+    let k = lrun(l, c, i + sp, e);
+    lemma_lrun(l, c, i + sp, e);
+    assert forall|t: int| 0 <= t < k implies #[trigger] l[i + sp + t] != 60u8 by {
+        assert(l[i + sp + t] == c);
+    }
+    lemma_sim_adv(l, i + sp, e, o, j + sp, f, k);
+    lemma_sim_tail(l, i + sp + k, e, o, j + sp + k, f);
+}
+
+// ---- the lines of the output ----
+
+proof fn lemma_line_end_props(s: Seq<u8>, a: int)
+    requires
+        0 <= a < s.len(),
+    ensures
+        a < line_end(s, a) <= s.len(),
+        forall|k: int| a <= k < line_end(s, a) - 1 ==> #[trigger] s[k] != 10u8,
+        s[line_end(s, a) - 1] == 10u8 || line_end(s, a) == s.len(),
+{
+    lemma_nl_from(s, a);
+}
+
+/// A line followed by the rest is read as that line.
+proof fn lemma_le_piece(p: Seq<u8>, r: Seq<u8>)
+    requires
+        p.len() > 0,
+        forall|k: int| 0 <= k < p.len() - 1 ==> #[trigger] p[k] != 10u8,
+        p[p.len() - 1] == 10u8 || r.len() == 0,
+    ensures
+        line_end(p + r, 0) == p.len(),
+        (p + r).subrange(0, p.len() as int) =~= p,
+        (p + r).skip(p.len() as int) =~= r,
+{
+    let o = p + r;
+    lemma_nl_from(o, 0);
+    assert forall|k: int| 0 <= k < p.len() - 1 implies #[trigger] o[k] != 10u8 by {
+        assert(o[k] == p[k]);
+    }
+    if p[p.len() - 1] == 10u8 {
+        assert(o[p.len() - 1] == 10u8);
+        assert(nl_from(o, 0) <= p.len() - 1);
+        assert(nl_from(o, 0) >= p.len() - 1);
+    } else {
+        assert forall|k: int| 0 <= k < p.len() implies #[trigger] o[k] != 10u8 by {
+            assert(o[k] == p[k]);
+        }
+        assert(nl_from(o, 0) >= p.len());
+        assert(r.len() == 0);
+        assert(o =~= p);
+    }
+}
+
+#[verifier::decreases_by]
+proof fn bfo_dec(o: Seq<u8>, fence: Option<(u8, int)>, doubt: bool) {
+    if o.len() > 0 {
+        lemma_line_end(o, 0);
+    }
+}
+
+/// `blk_free`, read off the output itself: its lines and fences are found in
+/// the written document with the same rules.
+pub(crate) open spec fn bfo(o: Seq<u8>, fence: Option<(u8, int)>, doubt: bool) -> bool
+    decreases o.len(),
+    via bfo_dec
+{
+    if o.len() == 0 {
+        true
+    } else {
+        let b = line_end(o, 0);
+        let line = o.subrange(0, b);
+        let rest = o.skip(b);
+        match fence {
+            Some((c, n)) => bfo(
+                rest,
+                if fence_close(o, 0, b, c, n) {
+                    None
+                } else {
+                    fence
+                },
+                doubt,
+            ),
+            None => {
+                let m = if doubt {
+                    None
+                } else {
+                    fence_open(o, 0, b)
+                };
+                if m is Some {
+                    bfo(rest, m, doubt)
+                } else {
+                    (lt_free(false, line) || lt_free(true, line)) && bfo(
+                        rest,
+                        None,
+                        doubt || lf(o, 0, b),
+                    )
+                }
+            },
+        }
+    }
+}
+
+/// The fence is one the rules open.
+pub(crate) open spec fn fence_ok(fence: Option<(u8, int)>) -> bool {
+    match fence {
+        Some((c, n)) => c == 96u8 || c == 126u8,
+        None => true,
+    }
+}
+
+/// The document the writer writes, read by the same rules, has every line
+/// outside a fence free of tag-opening `<`, and finds the fences the writer
+/// found: the lines are the writer's lines, the fences close where it closed
+/// them.
+proof fn lemma_bfo(
+    s: Seq<u8>,
+    a: int,
+    fence: Option<(u8, int)>,
+    doubt: bool,
+    open: Seq<int>,
+)
+    requires
+        fence_ok(fence),
+    ensures
+        bfo(eh(s, a, fence, doubt, open), fence, doubt),
+    decreases s.len() - a,
+{
+    if a >= 0 && a < s.len() {
+        lemma_line_end(s, a);
+        lemma_line_end_props(s, a);
+        let b = line_end(s, a);
+        let line = s.subrange(a, b);
+        match fence {
+            Some((c, n)) => {
+                let fence2 = if fence_close(s, a, b, c, n) { None } else { fence };
+                lemma_bfo(s, b, fence2, doubt, open);
+                let rest = eh(s, b, fence2, doubt, open);
+                if b == s.len() {
+                    assert(rest == Seq::<u8>::empty());
+                }
+                assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k] != 10u8 by {
+                    assert(line[k] == s[a + k]);
+                }
+                assert(line[line.len() - 1] == s[b - 1]);
+                lemma_le_piece(line, rest);
+                let o = line + rest;
+                lemma_sim_copy(s, a, b, o, 0);
+                lemma_sim_close(s, a, b, o, 0, line.len() as int, c, n);
+            },
+            None => {
+                let m = if doubt { None } else { fence_open(s, a, b) };
+                if m is Some {
+                    lemma_bfo(s, b, m, doubt, open);
+                    let rest = eh(s, b, m, doubt, open);
+                    if b == s.len() {
+                        assert(rest == Seq::<u8>::empty());
+                    }
+                    assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k] != 10u8 by {
+                        assert(line[k] == s[a + k]);
+                    }
+                    assert(line[line.len() - 1] == s[b - 1]);
+                    lemma_le_piece(line, rest);
+                    let o = line + rest;
+                    lemma_sim_copy(s, a, b, o, 0);
+                    lemma_sim_open(s, a, b, o, 0, line.len() as int);
+                } else {
+                    let doubt2 = doubt || lf(s, a, b);
+                    let open2 = esc_open(line, open);
+                    lemma_bfo(s, b, None, doubt2, open2);
+                    let rest = eh(s, b, None, doubt2, open2);
+                    let spans = !doubtful(line, open);
+                    let p = et(spans, line);
+                    assert(esc_out(line, open) == p);
+                    // the line is a writing of itself, and what is written has its shape
+                    lemma_sim_et(spans, line, 0);
+                    assert(line.skip(0) =~= line);
+                    assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k] != 10u8 by {
+                        assert(line[k] == s[a + k]);
+                    }
+                    lemma_sim_nl(line, 0, line.len() as int, p, 0, p.len() as int);
+                    assert(line[line.len() - 1] == s[b - 1]);
+                    assert(p.len() > 0);
+                    if b == s.len() {
+                        assert(rest == Seq::<u8>::empty());
+                    }
+                    assert(p[p.len() - 1] == 10u8 || rest.len() == 0);
+                    lemma_le_piece(p, rest);
+                    lemma_et_free(spans, line);
+                    let o = p + rest;
+                    assert forall|t: int| 0 <= t < line.len() implies #[trigger] line[0 + t] == s[a + t] by {}
+                    lemma_sim_cong(
+                        line,
+                        0,
+                        line.len() as int,
+                        p,
+                        0,
+                        p.len() as int,
+                        s,
+                        a,
+                        b,
+                        o,
+                        0,
+                        p.len() as int,
+                    );
+                    lemma_sim_open(s, a, b, o, 0, p.len() as int);
+                    lemma_sim_lf(s, a, b, o, 0, p.len() as int);
+                }
+            },
+        }
+    }
+}
+
 // ---- the code ----
 
 /// The lengths a vector of `usize` holds, as integers.
@@ -482,27 +1300,6 @@ fn line_end_pos(bytes: &[u8], a: usize) -> (r: usize)
     } else {
         len
     }
-}
-
-/// The end of `bytes[a..b]` without its trailing line feeds and carriage
-/// returns.
-fn trim_end_pos(bytes: &[u8], a: usize, b: usize) -> (r: usize)
-    requires
-        a <= b <= bytes.len(),
-    ensures
-        r as int == trim_end(bytes@, a as int, b as int),
-        a <= r <= b,
-{
-    let mut e = b;
-    while e > a && (bytes[e - 1] == 10 || bytes[e - 1] == 13)
-        invariant
-            a <= e <= b <= bytes.len(),
-            trim_end(bytes@, a as int, b as int) == trim_end(bytes@, a as int, e as int),
-        decreases e - a,
-    {
-        e -= 1;
-    }
-    e
 }
 
 /// The number of bytes `c` that `bytes[i..e]` starts with.
@@ -554,39 +1351,47 @@ fn find_byte(bytes: &[u8], x: u8, i: usize, e: usize) -> (r: bool)
     false
 }
 
-/// Only spaces and tabs stand in `bytes[i..e]`.
-fn only_st(bytes: &[u8], i: usize, e: usize) -> (r: bool)
+/// Spaces and tabs, then only line feeds and carriage returns, make up
+/// `bytes[i..e]` ([`close_tail`]).
+fn tail_ok(bytes: &[u8], i: usize, e: usize) -> (r: bool)
     requires
         i <= e <= bytes.len(),
     ensures
-        r == all_st(bytes@, i as int, e as int),
+        r == close_tail(bytes@, i as int, e as int),
 {
     let mut k = i;
-    while k < e
+    while k < e && (bytes[k] == 32 || bytes[k] == 9)
         invariant
             i <= k <= e <= bytes.len(),
-            all_st(bytes@, i as int, k as int),
+            close_tail(bytes@, i as int, e as int) == close_tail(bytes@, k as int, e as int),
         decreases e - k,
     {
-        if bytes[k] != 32 && bytes[k] != 9 {
-            return false;
-        }
+        k += 1;
+    }
+    let ghost start = k;
+    while k < e && (bytes[k] == 10 || bytes[k] == 13)
+        invariant
+            start <= k <= e <= bytes.len(),
+            all_nl(bytes@, start as int, k as int),
+            close_tail(bytes@, i as int, e as int) == close_tail(bytes@, start as int, e as int),
+            start == e || !(bytes@[start as int] == 32u8 || bytes@[start as int] == 9u8),
+        decreases e - k,
+    {
         proof {
-            assert forall|j: int| i <= j < k + 1 implies #[trigger] bytes@[j] == 32u8
-                || bytes@[j] == 9u8 by {
+            assert forall|j: int| start <= j < k + 1 implies #[trigger] bytes@[j] == 10u8
+                || bytes@[j] == 13u8 by {
                 if j < k {
-                    assert(all_st(bytes@, i as int, k as int));
+                    assert(all_nl(bytes@, start as int, k as int));
                 }
             }
         }
         k += 1;
     }
-    true
+    k == e
 }
 
 /// The fence character and the length of its run when the line `bytes[a..b]`
 /// opens a fenced code block ([`fence_open`]).
-#[expect(clippy::many_single_char_names, reason = "the positions of a line: start, end, bytes")]
 pub(crate) fn fence_marker(bytes: &[u8], a: usize, b: usize) -> (r: Option<(u8, usize)>)
     requires
         a <= b <= bytes.len(),
@@ -596,11 +1401,10 @@ pub(crate) fn fence_marker(bytes: &[u8], a: usize, b: usize) -> (r: Option<(u8, 
             None => None::<(u8, int)>,
         },
 {
-    let e = trim_end_pos(bytes, a, b);
-    if e > a && (bytes[a] == b'`' || bytes[a] == b'~') {
+    if b > a && (bytes[a] == b'`' || bytes[a] == b'~') {
         let c = bytes[a];
-        let r = run_len(bytes, c, a, e);
-        if r >= 3 && !(c == b'`' && find_byte(bytes, b'`', a + r, e)) {
+        let r = run_len(bytes, c, a, b);
+        if r >= 3 && !(c == b'`' && find_byte(bytes, b'`', a + r, b)) {
             Some((c, r))
         } else {
             None
@@ -619,13 +1423,12 @@ pub(crate) fn fence_closes(bytes: &[u8], a: usize, b: usize, c: u8, n: usize) ->
     ensures
         r == fence_close(bytes@, a as int, b as int, c, n as int),
 {
-    let e = trim_end_pos(bytes, a, b);
-    let sp = run_len(bytes, 32, a, e);
+    let sp = run_len(bytes, 32, a, b);
     if sp > 3 {
         return false;
     }
-    let k = run_len(bytes, c, a + sp, e);
-    k >= n && only_st(bytes, a + sp + k, e)
+    let k = run_len(bytes, c, a + sp, b);
+    k >= n && tail_ok(bytes, a + sp + k, b)
 }
 
 /// The number of ASCII digits `bytes[i..e]` starts with.
@@ -906,10 +1709,12 @@ pub(crate) fn escape_blocks(bytes: &[u8]) -> (r: Vec<u8>)
     ensures
         r@ == eh(bytes@, 0, None, false, Seq::empty()),
         blk_free(bytes@, 0, None, false, Seq::empty()),
+        bfo(r@, None, false),
 {
     let len = bytes.len();
     proof {
         lemma_blk_free(bytes@, 0, None, false, Seq::empty());
+        lemma_bfo(bytes@, 0, None, false, Seq::empty());
     }
     let mut out: Vec<u8> = Vec::with_capacity(len);
     let mut open: Vec<usize> = Vec::new();
