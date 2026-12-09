@@ -43,20 +43,45 @@
 //! fenced code blocks (4.5), has no tag-opening `<` outside a fence or, on a
 //! line the writer kept its spans on, outside the spans of that line.
 //!
-//! What is not proved: that a line's code spans, kept when its backtick runs
-//! pair with no earlier unpaired run, are spans to a renderer across line
-//! breaks (6.1; #3345). The `pulldown-cmark` property tests hold it.
+//! The whole document, read as one inline text (`edt`, `lemma_edt`, #3345): the
+//! lines the writer writes outside a fence, one after the other, read as
+//! CommonMark reads inline text, which `html::lt_free(true, ..)` is over any
+//! text (a backslash and the byte after it; a backtick run closed by the next
+//! run of exactly the same length *anywhere later*, so a span crosses lines;
+//! a run alone when none closes). It has no tag-opening `<` at the start of a
+//! token. The proof is an invariant of the open runs: `doc_ok(rest, open)` says
+//! the rest reads free and that, for every length `open` holds, a span such a
+//! run begins reads free after its closing run (`after_ok`). A line the writer
+//! kept its spans on has no run of an open length, so no earlier span closes in
+//! it (and its own spans close in it as `lt_free` read them: `lemma_cont`); its
+//! runs no run of the line closes are recorded (`unpaired`), so a span that goes
+//! on into a later line begins from a recorded length. A doubtful line is
+//! written with no spans: a closing run in it ends a span just after a backtick,
+//! where the reading with no spans has a token boundary too (a backslash pair
+//! that ends on a backtick ends there, and the byte before a backtick that is
+//! not a backslash is a token of its own: `html::lemma_lt_spans`, so the
+//! backslash parity agrees with `lt_free(false, ..)`), and the runs it opens
+//! have the length of a maximal run or one less (`elig`, `lemma_unp_elig`), which
+//! are the lengths `dbl` records.
+//!
+//! What is not proved: that a renderer reads a line's spans as this inline
+//! reading does inside its blocks. The reading lets a span cross a fenced
+//! block and a blank line, which a renderer ends a paragraph at (the writer
+//! keeps its open runs across both, so the invariant covers it); the quotes,
+//! lists and table rows of the line rules are held by the `pulldown-cmark`
+//! property tests.
 
-#[cfg(verus_keep_ghost)]
-use super::html::{
-    after_ok, all_in, amp_lt, et, lemma_cc1, lemma_cc2, lemma_cont, lemma_et_free, lemma_et_none,
-    lemma_lt_sfx, lemma_lt_spans, lemma_skip_cat, lemma_tk, lt_free, none_at, opens_tag, piece, tk, unpaired,
-};
 #[cfg(verus_keep_ghost)]
 use super::close_end;
 #[cfg(verus_keep_ghost)]
-use super::markdown::{bt_run, exact_run, lemma_bt_run, lemma_close_none, lemma_close_some};
+use super::html::{
+    after_ok, all_in, amp_lt, et, lemma_cc1, lemma_cc2, lemma_cont, lemma_et_free, lemma_et_none,
+    lemma_lt_sfx, lemma_lt_spans, lemma_skip_cat, lemma_tk, lt_free, none_at, opens_tag, piece, tk,
+    unpaired,
+};
 use super::html::{copy_range, tags_bytes};
+#[cfg(verus_keep_ghost)]
+use super::markdown::{bt_run, exact_run, lemma_bt_run, lemma_close_none, lemma_close_some};
 use vstd::prelude::*;
 
 verus! {

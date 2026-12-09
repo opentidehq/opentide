@@ -34,9 +34,9 @@
 //! with).
 
 #[cfg(verus_keep_ghost)]
-use super::close_end;
-#[cfg(verus_keep_ghost)]
 use super::blocks::open_has;
+#[cfg(verus_keep_ghost)]
+use super::close_end;
 #[cfg(verus_keep_ghost)]
 use super::markdown::{
     bt_run, lemma_bt_run, lemma_bt_run_is, lemma_close_agree, lemma_close_ge, lemma_close_shift,
