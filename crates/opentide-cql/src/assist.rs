@@ -217,7 +217,7 @@ fn open_call(before: &str) -> Option<(String, Vec<(usize, char)>)> {
 
 /// The characters of `text` outside strings, regexes' patterns and comments,
 /// with their byte offsets, and whether the text ends inside a string, a
-/// regex or a block comment. They are read off the lexer's tokens, so they
+/// regex or a comment. They are read off the lexer's tokens, so they
 /// end where the parser's do (#3181): the lexer says what is a comment, a
 /// string or a regex (`https://x` is no comment; a `"` in a regex opens no
 /// string).
@@ -227,6 +227,9 @@ fn code_chars(text: &str) -> (Vec<(usize, char)>, bool) {
         let range = std::ops::Range::<usize>::from(lexeme.range);
         let token = crate::cut(text, range.start, range.end);
         match kind_of(&lexeme) {
+            // A line comment ends before its line break, so one that ends at the end of the
+            // text holds the cursor.
+            K::LINE_COMMENT if range.end == text.len() => return (out, true),
             K::LINE_COMMENT | K::BLOCK_COMMENT | K::STRING_TOKEN | K::REGEX_PATTERN_TOKEN => {}
             // No `"` closes after it: the text ends inside a string.
             K::ERROR_TOKEN if token.starts_with('"') => return (out, true),
@@ -508,6 +511,12 @@ mod tests {
         // tokens alone show the call open there, only `ends_open` sees the cursor is not code.
         assert_eq!(call("join(query={x=/a, "), None);
         assert_eq!(call("in(field=x, /* values, "), None);
+        // A line comment that runs to the cursor holds it; after its line break the call is
+        // open again.
+        assert_eq!(call("in(field=x, // c"), None);
+        assert_eq!(call("in(field=x, //"), None);
+        assert_eq!(call("in(field=x, // c\n"), in_);
+        assert_eq!(call("in(field=x, // c\r\n"), in_);
         // Closed, a comment hides its commas and parentheses.
         let (name, args) = open_call("in(field=x, /* ,( */ values=[").unwrap();
         assert_eq!(name, "in");

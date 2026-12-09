@@ -274,13 +274,13 @@ const TEMPLATES: [(&str, &str); 4] = [
 /// The block's chomping indicator keeps the text's trailing newlines: `|-`
 /// for none, `|` for one, `|+` for more (the extra ones written as blank
 /// lines). Text a block cannot hold is double quoted: one that is nothing but
-/// newlines, whose first line that is not empty starts with a space (a block
+/// newlines, whose first line that is not empty starts with a space or a tab (a block
 /// reads its indentation from that line), or that has a control character
 /// but a tab (a carriage return is read as a line break).
 fn scalar(text: String, indent: usize) -> String {
     if text.contains('\n') {
         let first = text.split('\n').find(|line| !line.is_empty());
-        if first.is_none_or(|line| line.starts_with(' '))
+        if first.is_none_or(|line| line.starts_with([' ', '\t']))
             || text
                 .chars()
                 .any(|c| c.is_control() && c != '\n' && c != '\t')
@@ -1081,6 +1081,8 @@ mod tests {
         assert_eq!(scalar("a: b".into(), 4), "\"a: b\"");
         assert_eq!(scalar("x\ny\n".into(), 4), "|\n    x\n    y");
         assert_eq!(scalar("x\n\ny".into(), 2), "|-\n  x\n\n  y");
+        // A tab-led first line is no block for libyaml (GitLab's reader).
+        assert_eq!(scalar("\ta\nb".into(), 4), "\"\\ta\\nb\"");
     }
 
     /// The text a mapping value and a sequence item read back as, in a
@@ -1130,6 +1132,9 @@ mod tests {
                 "\n  x\ny",
                 "a\r\nb",
                 "a\tb\n\tc\n",
+                "\ta\n",
+                "\n\tx",
+                "\t\n",
                 "a\n\u{7}b",
             ]
             .map(str::to_owned),

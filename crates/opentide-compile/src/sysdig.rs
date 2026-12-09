@@ -198,6 +198,22 @@ fn list_in_value(name: &str, place: &str) -> CompileError {
     ))
 }
 
+/// The most bytes of macro text one expansion writes in. Each macro is
+/// written in whole, so a chain where every macro uses the one before it
+/// twice doubles at each step (#2955); past this the block is refused.
+/// shortcut: a flat cap, not a shared expansion; Falco's own rules expand to
+/// a few kilobytes, so raise it only for a real rule that reaches it.
+const MAX_EXPANDED_BYTES: usize = 1 << 20;
+
+/// The block's macros expand to more than [`MAX_EXPANDED_BYTES`].
+fn too_large(place: &str) -> CompileError {
+    expansion_error(format!(
+        "{place} expands to more than {MAX_EXPANDED_BYTES} bytes of macro text: a macro that \
+         uses an earlier macro more than once copies it each time, so a chain of them grows \
+         exponentially"
+    ))
+}
+
 /// One block's macros and lists, expanded in block order (`Expander`).
 struct Expander {
     /// The lists, flattened (`compile_list_infos`), in block order.
@@ -239,7 +255,7 @@ impl Expander {
                         .join(", ")
                 )));
             }
-            let written = expander.substitute(&text, visible);
+            let written = expander.substitute(&text, visible, &format!("macro {name:?}"))?;
             upsert(&mut expander.macros, name, written);
         }
         Ok(expander)
@@ -253,23 +269,41 @@ impl Expander {
         text
     }
 
-    /// `text` with each visible block macro written in, in parentheses.
-    fn substitute(&self, text: &str, visible: &[&str]) -> String {
-        substitute_macros(text, |name| {
-            if !visible.contains(&name) {
+    /// `text` with each visible block macro written in, in parentheses; an
+    /// error when the macros written in come to more than
+    /// [`MAX_EXPANDED_BYTES`] (the writing stops there, so the refusal costs
+    /// no more than the cap).
+    fn substitute(
+        &self,
+        text: &str,
+        visible: &[&str],
+        place: &str,
+    ) -> Result<String, CompileError> {
+        let mut written = 0usize;
+        let mut over = false;
+        let out = substitute_macros(text, |name| {
+            if over || !visible.contains(&name) {
                 return None;
             }
-            self.macros
-                .iter()
-                .find(|(known, _)| known == name)
-                .map(|(_, condition)| format!("({condition})"))
-        })
+            let (_, condition) = self.macros.iter().find(|(known, _)| known == name)?;
+            written += condition.len() + 2;
+            if written > MAX_EXPANDED_BYTES {
+                over = true;
+                return None;
+            }
+            Some(format!("({condition})"))
+        });
+        if over { Err(too_large(place)) } else { Ok(out) }
     }
 
     /// `condition` on one line, with the block's lists and macros written in.
-    fn expand(&self, condition: &str) -> String {
+    fn expand(&self, condition: &str) -> Result<String, CompileError> {
         let all: Vec<&str> = self.macros.iter().map(|(name, _)| name.as_str()).collect();
-        self.substitute(&self.resolve_lists(join_lines(condition)), &all)
+        self.substitute(
+            &self.resolve_lists(join_lines(condition)),
+            &all,
+            "the rule's condition",
+        )
     }
 
     fn items(&self, name: &str) -> Option<&[String]> {
@@ -499,7 +533,9 @@ fn compile_config(
         })
         .collect::<Result<_, CompileError>>()?;
     let expander = Expander::new(&macros, &lists)?;
-    let condition = set(config.condition.as_ref()).map(|condition| expander.expand(condition));
+    let condition = set(config.condition.as_ref())
+        .map(|condition| expander.expand(condition))
+        .transpose()?;
     let mut exceptions = Vec::new();
     if let Some(Json::Array(entries)) = block.get("exceptions") {
         for entry in entries {

@@ -1535,6 +1535,7 @@ fn an_undeclared_table_has_a_code_action_that_declares_it() {
         target.ends_with("/.opentide/configurations/visibility.toml"),
         "{target}"
     );
+    assert_eq!(action["kind"], "quickfix", "{action}");
     // A new log source after the last line; the existing one is not edited.
     assert_eq!(
         edits[0]["newText"],
@@ -1603,6 +1604,7 @@ fn the_declare_quick_fix_is_disabled_or_absent_where_the_file_cannot_take_it() {
     let actions = declare_actions(true, "NTAIpDetails | take 1", visibility);
     assert_eq!(actions.len(), 1, "{actions:?}");
     assert!(actions[0]["edit"].is_null(), "{}", actions[0]);
+    assert_eq!(actions[0]["kind"], "quickfix", "{}", actions[0]);
     let reason = actions[0]["disabled"]["reason"].as_str().unwrap();
     assert!(reason.contains("logsources"), "{reason}");
     assert_answers_finding(&actions[0], "NTAIpDetails");

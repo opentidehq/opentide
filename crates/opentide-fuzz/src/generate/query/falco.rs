@@ -17,6 +17,7 @@ use arbitrary::Unstructured;
 use opentide_falco::catalog::{ArgRule, Catalog, Kind};
 
 use super::combine::{Depth, Flaw, Flaws, length, weighted};
+use crate::choose;
 use crate::generate::Draw;
 
 /// How many conditions in a hundred have a flaw.
@@ -147,13 +148,13 @@ impl Falco<'_, '_> {
             }
             return format!("({inner})");
         }
-        match *weighted(&mut self.d, &[(5, 0), (2, 1), (2, 2), (1, 3), (1, 4)]) {
-            0 => self.comparison(),
-            1 => self.membership(),
+        choose!(self.d;
+            5 => self.comparison(),
+            2 => self.membership(),
             2 => self.reference(),
-            3 => self.exists(),
-            _ => self.event_type(),
-        }
+            1 => self.exists(),
+            else 1 => self.event_type(),
+        )
     }
 
     fn word(&mut self) -> String {
@@ -170,12 +171,26 @@ impl Falco<'_, '_> {
         };
         let written = match arg {
             ArgRule::None => name,
-            ArgRule::Allowed if self.d.flip() => name,
-            _ if name == "evt.arg" => format!("evt.arg.{}", self.word()),
-            _ if self.d.flip() => format!("{name}[{}]", self.d.below(5)),
-            _ => format!("{name}[{}]", self.word()),
+            // An argument is optional: the bare name is the coin's second face.
+            ArgRule::Allowed => choose!(self.d;
+                1 => self.argument(name),
+                else 1 => name,
+            ),
+            ArgRule::Required => self.argument(name),
         };
         (written, kind)
+    }
+
+    /// `name` with its argument: the name of `evt.arg`, or an index or a word
+    /// in brackets.
+    fn argument(&mut self, name: String) -> String {
+        if name == "evt.arg" {
+            return format!("evt.arg.{}", self.word());
+        }
+        choose!(self.d;
+            1 => format!("{name}[{}]", self.word()),
+            else 1 => format!("{name}[{}]", self.d.below(5)),
+        )
     }
 
     /// A field, perhaps behind a transformer.
@@ -195,19 +210,21 @@ impl Falco<'_, '_> {
     fn transformer_list(&mut self) -> String {
         let count = length(&mut self.d, 0, 3);
         let items: Vec<String> = (0..count)
-            .map(|_| match self.d.below(3) {
-                0 => self.field().0,
-                1 => format!("\"{}\"", self.word()),
-                _ => self.d.below(100).to_string(),
+            .map(|_| {
+                choose!(self.d;
+                    1 => self.field().0,
+                    1 => format!("\"{}\"", self.word()),
+                    else 1 => self.d.below(100).to_string(),
+                )
             })
             .collect();
         let list = format!("({})", items.join(", "));
-        match self.d.below(4) {
-            0 => format!("join(\",\", {list})"),
+        choose!(self.d;
+            1 => format!("join(\",\", {list})"),
             1 => format!("concat({})", items.join(", ")).replace("concat()", "concat(proc.name)"),
-            2 => format!("getopt({}, \"nt:\")[t]", self.field().0),
-            _ => "len(())".to_owned(),
-        }
+            1 => format!("getopt({}, \"nt:\")[t]", self.field().0),
+            else 1 => "len(())".to_owned(),
+        )
     }
 
     fn value(&mut self, kind: Kind) -> String {
@@ -227,18 +244,15 @@ impl Falco<'_, '_> {
 
     fn string(&mut self) -> String {
         let word = self.word();
-        match *weighted(
-            &mut self.d,
-            &[(6, 0), (3, 1), (2, 2), (1, 3), (1, 4), (1, 5), (1, 6)],
-        ) {
-            0 => word,
-            1 => format!("\"{word}\""),
+        choose!(self.d;
+            6 => word,
+            3 => format!("\"{word}\""),
             2 => format!("'{word}'"),
-            3 => format!("/{word}/bin"),
-            4 => format!("\"{word} \\\"{word}\\\"\""),
-            5 => format!("\"{}\"", "\u{e9}\u{1F600}"),
-            _ => "\"\"".to_owned(),
-        }
+            1 => format!("/{word}/bin"),
+            1 => format!("\"{word} \\\"{word}\\\"\""),
+            1 => format!("\"{}\"", "\u{e9}\u{1F600}"),
+            else 1 => "\"\"".to_owned(),
+        )
     }
 
     fn list(&mut self, kind: Kind) -> String {
@@ -317,8 +331,73 @@ impl Falco<'_, '_> {
             })
             .collect();
         match items.as_slice() {
-            [one] if self.d.flip() => format!("evt.type = {one}"),
+            // One type: `=` when the coin lands true, the second face.
+            [one] => choose!(self.d;
+                1 => format!("evt.type in ({one})"),
+                else 1 => format!("evt.type = {one}"),
+            ),
             _ => format!("evt.type in ({})", items.join(", ")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use arbitrary::Unstructured;
+
+    use super::super::tests::buffers;
+    use super::{Depth, Draw, FLAW_PERCENT, Falco, Flaws, names};
+
+    /// An event type condition: `evt.type = open` or, with one type or
+    /// several, `evt.type in (open, ...)`; both of the one-type forms are
+    /// written.
+    #[test]
+    fn one_event_type_is_written_with_an_equals_sign_and_with_in() {
+        let texts: Vec<String> = buffers(500, 0x2772_0000_0002)
+            .iter()
+            .map(|bytes| {
+                let mut u = Unstructured::new(bytes);
+                let mut draw = Draw::new(&mut u);
+                let flaws = Flaws::draw(&mut draw, FLAW_PERCENT);
+                Falco {
+                    d: draw,
+                    depth: Depth::new(3),
+                    flaws,
+                    cat: names(),
+                }
+                .event_type()
+            })
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .all(|text| text.starts_with("evt.type = ") || text.starts_with("evt.type in (")),
+            "{texts:?}"
+        );
+        let equals = texts
+            .iter()
+            .filter(|text| text.starts_with("evt.type = "))
+            .count();
+        assert!(equals > 50, "{equals} of {}", texts.len());
+        let single_in = texts
+            .iter()
+            .filter(|text| text.starts_with("evt.type in (") && !text.contains(','))
+            .count();
+        assert!(single_in > 50, "{single_in} of {}", texts.len());
+    }
+
+    /// Every alternative of every `choose!` of this file is written
+    /// (`generate::choose`).
+    #[test]
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("falco.rs"),
+            || {
+                for bytes in buffers(3_000, 0x2772_0000_0001) {
+                    let _ = super::query(&mut Unstructured::new(&bytes));
+                }
+            },
+        );
     }
 }

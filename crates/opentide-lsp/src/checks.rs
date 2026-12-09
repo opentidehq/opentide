@@ -2497,14 +2497,14 @@ mod tests {
     /// The workspace of `root` for a client that watches no files, loaded on
     /// its thread and waited for, and the checks of it after `during` ran
     /// (the disk changing after the load read it) and one batch of findings.
-    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    #[cfg(all(debug_assertions, not(any(target_family = "wasm", fuzzing))))]
     fn unwatched_resolutions(during: impl FnOnce(&Path)) -> usize {
         unwatched_resolutions_with(|_| {}, during, |_| Vec::new())
     }
 
     /// [`unwatched_resolutions`] with `before` run on the root before the
     /// load starts, and the buffers `open` names open when the checks run.
-    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    #[cfg(all(debug_assertions, not(any(target_family = "wasm", fuzzing))))]
     fn unwatched_resolutions_with(
         before: impl FnOnce(&Path),
         during: impl FnOnce(&Path),
@@ -2909,6 +2909,30 @@ mod tests {
         let resolve = |file: &Path| workspace.fs().resolve(file);
         let (first, second) = (resolve(&first), resolve(&second));
         (workspace, root, first, second)
+    }
+
+    /// `loaded_missed`: a file below an object folder that the load did not list is one it
+    /// missed; a nested file (never read) and a file the load read as it is, are not.
+    #[test]
+    fn a_file_the_load_did_not_list_is_missed_and_a_nested_one_is_not() {
+        let (_, root, _, _) = two_rule_workspace("missed");
+        let nested = root.join("objects/rules/team/n.yaml");
+        std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        std::fs::write(&nested, "name: x\n").unwrap();
+        let fs: Arc<dyn FileSystem> = Arc::new(opentide_workspace::OsFs);
+        let workspace = Workspace::open(fs, open_options(&root)).expect("a workspace");
+        let nested = workspace.fs().resolve(&nested);
+        assert!(
+            workspace.index().nested.iter().any(|n| n.path == nested),
+            "the load lists the nested file"
+        );
+        assert!(!loaded_missed(&workspace, &Change::created(nested), None));
+        // A new file in an object folder the load did not list.
+        let fresh = workspace.fs().resolve(&root.join("objects/rules/new.yaml"));
+        assert!(loaded_missed(&workspace, &Change::created(fresh), None));
+        // A file outside the object folders is no concern of the load's.
+        let outside = workspace.fs().resolve(&root.join("notes/n.yaml"));
+        assert!(!loaded_missed(&workspace, &Change::created(outside), None));
     }
 
     #[test]
