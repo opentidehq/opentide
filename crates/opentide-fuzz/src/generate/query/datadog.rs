@@ -9,9 +9,9 @@
 
 use arbitrary::Unstructured;
 
-use super::combine::weighted;
 use super::fieldcat::{self, Kind};
 use super::fieldquery::{Cx, Slip, Spelling};
+use crate::choose;
 use crate::generate::Draw;
 
 const SPELLING: Spelling = Spelling {
@@ -36,89 +36,75 @@ fn term(cx: &mut Cx<'_, '_>) -> String {
         || ("host".to_owned(), Kind::Text),
         |f| (f.name.clone(), f.kind),
     );
-    match *weighted(
-        &mut cx.d,
-        &[
-            (10, 0),
-            (3, 1),
-            (3, 2),
-            (3, 3),
-            (2, 4),
-            (2, 5),
-            (1, 6),
-            (1, 7),
-            (1, 8),
-            (1, 9),
-            (1, 10),
-            (1, 11),
-            (1, 12),
-            (2, 13),
-        ],
-    ) {
-        0 => {
-            if cx.slips.take(Slip::NoValue) {
-                return format!("{name}:");
-            }
-            let v = cx.plain_value(kind);
-            format!("{name}:{v}")
-        }
-        // A phrase.
-        1 => {
-            let p = cx.phrase();
-            format!("{name}:{p}")
-        }
-        // A wildcard.
-        2 => {
-            let w = cx.wildcard();
-            format!("{name}:{w}")
-        }
-        // A range.
-        3 => {
-            let open = *cx.d.pick_ref(&['[', '{']);
-            let close = *cx.d.pick_ref(&[']', '}']);
-            let low = cx.plain_value(Kind::Number);
-            let high = cx.plain_value(Kind::Number);
-            format!("{name}:{open}{low} TO {high}{close}")
-        }
-        // A comparison.
-        4 => {
-            let op = *cx.d.pick_ref(&[">", ">=", "<", "<="]);
-            let v = cx.plain_value(Kind::Number);
-            format!("{name}:{op}{v}")
-        }
-        // A list of values.
-        5 => {
-            let count = 2 + cx.d.below(2);
-            let values: Vec<String> = (0..count).map(|_| cx.plain_value(kind)).collect();
-            let join = *cx.d.pick_ref(&[" OR ", " AND ", " "]);
-            format!("{name}:({})", values.join(join))
-        }
+    choose!(cx.d;
+        10 => match_value(cx, &name, kind),
+        3 => format!("{name}:{}", cx.phrase()),
+        3 => format!("{name}:{}", cx.wildcard()),
+        3 => range(cx, &name),
+        2 => comparison(cx, &name),
+        2 => list(cx, &name, kind),
         // Whether the attribute is there.
-        6 => format!("{name}:*"),
+        1 => format!("{name}:*"),
         // A word, and a phrase, with no attribute.
-        7 => cx.word().to_owned(),
-        8 => cx.phrase(),
+        1 => cx.word().to_owned(),
+        1 => cx.phrase(),
         // Every event.
-        9 => "*:*".to_owned(),
+        1 => "*:*".to_owned(),
         // A value in any attribute.
-        10 => {
-            let v = cx.plain_value(Kind::Text);
-            format!("*:{v}")
-        }
+        1 => format!("*:{}", cx.plain_value(Kind::Text)),
         // A quoted attribute name (Observability Pipelines).
-        11 => {
-            let quoted = cx.quoted(name.trim_start_matches('@'));
-            let v = cx.plain_value(kind);
-            format!("{quoted}:{v}")
-        }
+        1 => quoted_name(cx, &name, kind),
         // A calculated field.
-        12 => {
-            let field = cx.word();
-            let v = cx.plain_value(Kind::Number);
-            format!("#{field}:{v}")
-        }
-        _ => cidr(cx),
+        1 => calculated(cx),
+        else 2 => cidr(cx),
+    )
+}
+
+/// `attribute:value`, or `attribute:` for the slip that drops the value.
+fn match_value(cx: &mut Cx<'_, '_>, name: &str, kind: Kind) -> String {
+    if cx.slips.take(Slip::NoValue) {
+        return format!("{name}:");
     }
+    let v = cx.plain_value(kind);
+    format!("{name}:{v}")
+}
+
+/// A range: `attribute:[1 TO 5}`.
+fn range(cx: &mut Cx<'_, '_>, name: &str) -> String {
+    let open = *cx.d.pick_ref(&['[', '{']);
+    let close = *cx.d.pick_ref(&[']', '}']);
+    let low = cx.plain_value(Kind::Number);
+    let high = cx.plain_value(Kind::Number);
+    format!("{name}:{open}{low} TO {high}{close}")
+}
+
+/// A comparison: `attribute:>=5`.
+fn comparison(cx: &mut Cx<'_, '_>, name: &str) -> String {
+    let op = *cx.d.pick_ref(&[">", ">=", "<", "<="]);
+    let v = cx.plain_value(Kind::Number);
+    format!("{name}:{op}{v}")
+}
+
+/// A list of values: `attribute:(a OR b)`.
+fn list(cx: &mut Cx<'_, '_>, name: &str, kind: Kind) -> String {
+    let count = 2 + cx.d.below(2);
+    let values: Vec<String> = (0..count).map(|_| cx.plain_value(kind)).collect();
+    let join = *cx.d.pick_ref(&[" OR ", " AND ", " "]);
+    format!("{name}:({})", values.join(join))
+}
+
+/// A quoted attribute name, without its `@`: `"http.status_code":200`.
+fn quoted_name(cx: &mut Cx<'_, '_>, name: &str, kind: Kind) -> String {
+    let quoted = cx.quoted(name.trim_start_matches('@'));
+    let v = cx.plain_value(kind);
+    format!("{quoted}:{v}")
+}
+
+/// A calculated field: `#word:5`.
+fn calculated(cx: &mut Cx<'_, '_>) -> String {
+    let field = cx.word();
+    let v = cx.plain_value(Kind::Number);
+    format!("#{field}:{v}")
 }
 
 /// `CIDR(@network.client.ip, 10.0.0.0/8, fc00::/7)`: an attribute that holds
@@ -135,10 +121,12 @@ fn cidr(cx: &mut Cx<'_, '_>) -> String {
     };
     let count = 1 + cx.d.below(3);
     let blocks: Vec<String> = (0..count)
-        .map(|_| match cx.d.below(3) {
-            0 => format!("{}/{}", cx.ip(), 8 + cx.d.below(24)),
-            1 => format!("fc{:02x}::/{}", cx.d.below(256), 7 + cx.d.below(9)),
-            _ => format!("2001:db8:{:x}::/{}", cx.d.below(4096), 32 + cx.d.below(32)),
+        .map(|_| {
+            choose!(cx.d;
+                1 => format!("{}/{}", cx.ip(), 8 + cx.d.below(24)),
+                1 => format!("fc{:02x}::/{}", cx.d.below(256), 7 + cx.d.below(9)),
+                else 1 => format!("2001:db8:{:x}::/{}", cx.d.below(4096), 32 + cx.d.below(32)),
+            )
         })
         .collect();
     format!("CIDR({name}, {})", blocks.join(", "))
@@ -147,21 +135,6 @@ fn cidr(cx: &mut Cx<'_, '_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn run(seed: u32) -> String {
-        let bytes: Vec<u8> = (0..256u32)
-            .flat_map(|i| (seed.wrapping_mul(2_654_435_761).wrapping_add(i * 977)).to_le_bytes())
-            .collect();
-        query(&mut Unstructured::new(&bytes))
-    }
-
-    #[test]
-    fn a_bare_word_with_no_attribute_is_generated() {
-        let found = (0..4000)
-            .map(run)
-            .any(|q| !q.is_empty() && q.chars().all(|c| c.is_ascii_lowercase()));
-        assert!(found, "no query was a bare word");
-    }
 
     #[test]
     fn cidr_has_one_to_three_blocks_and_all_counts_occur() {
@@ -201,5 +174,20 @@ mod tests {
         }
         assert_eq!(seen, [false, true, true, true]);
         assert!(v4 && fc && doc, "v4={v4} fc={fc} doc={doc}");
+    }
+
+    /// Every alternative of every `choose!` of this file is written
+    /// (`generate::choose`).
+    #[test]
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("datadog.rs"),
+            || {
+                for bytes in super::super::tests::buffers(3_000, 0x2771_0000_0004) {
+                    let _ = query(&mut Unstructured::new(&bytes));
+                }
+            },
+        );
     }
 }

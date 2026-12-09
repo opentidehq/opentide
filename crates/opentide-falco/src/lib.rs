@@ -71,14 +71,7 @@ pub use cst::{debug_parse, tree_fields, tree_has_error};
 pub use highlight::highlight_captures;
 pub use loader::{check_position_names, occurs_delimited};
 
-/// `text[start..end]`, a range this crate computes: a match's bounds, a
-/// character's, or an ASCII byte's, so its ends are char boundaries. A range
-/// that is not fails a debug assertion and reads as empty.
-pub(crate) fn cut(text: &str, start: usize, end: usize) -> &str {
-    let piece = text.get(start..end);
-    debug_assert!(piece.is_some(), "{start}..{end} in {} bytes", text.len());
-    piece.unwrap_or_default()
-}
+use opentide_core::text::cut;
 
 /// The operators a modifier (`oneof`, `anyof`, `allof`) can follow: Falco's
 /// `cmpop_supports_modifier`.

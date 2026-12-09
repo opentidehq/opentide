@@ -358,6 +358,11 @@ So, while writing the code, for each function you add or change:
 - Committing after an interrupted `--in-place` run without checking `git status`, or while a run is
   in progress because a hook reported uncommitted changes.
 - Reading `Found 0 mutants` (a filter that matched nothing) as a clean run.
+- Expecting mutants inside `verus!`: cargo-mutants does not mutate proved code, so `--in-diff` of a
+  change that only touches a proved function lists 0. The proof is the check there
+  (`cargo xtask verify`); the unproved glue around it is what a run reports. With nothing tested,
+  the PR body's line is `cargo mutants --in-diff: not needed: <reason>` (section 6), naming the
+  proof that holds the change.
 - A `cargo mutants --in-diff` line in a PR description with no run behind it.
 - A generator choice written as `match d.below(n)` or `match *weighted(…)`, or logic inside a
   `choose!` arm where no mutant can reach it.

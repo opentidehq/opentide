@@ -12,6 +12,9 @@
 //! - [`fill`]: `{name}` placeholders of a template filled in, in one pass;
 //! - [`unique`]: each item once, in the order it first came (names, ids),
 //!   in linear time;
+//! - [`cut`]: `text[start..end]` for a range a scanner computed, with its
+//!   char-boundary precondition stated (#2935), the one copy of what the
+//!   engine crates each defined;
 //! - `shell_word` and `shell_line` (the opt-in `shell` feature): words
 //!   quoted for a POSIX shell, as a command line the user may paste.
 //!
@@ -25,9 +28,10 @@
 //! `\r`; [`with_newlines_of`] writes `crlf` (every `\n` after a `\r`) when
 //! the original has a CRLF (`has_crlf`, what [`newline_of`] reads) and the
 //! text as it is otherwise; [`fill`] is `fill_spec`, one pass from the left
-//! in which a value is never read again; [`next_line`] reads the line from a byte on,
-//! and the lines it gives tile the text (`cargo xtask verify`). A normal build
-//! erases the specs and proofs.
+//! in which a value is never read again; [`cut`] is exactly the bytes
+//! `text[start..end]` when both ends are char boundaries; [`next_line`] reads
+//! the line from a byte on, and the lines it gives tile the text (`cargo xtask
+//! verify`). A normal build erases the specs and proofs.
 
 use std::borrow::Cow;
 use std::hash::Hash;
@@ -38,6 +42,14 @@ use sha2::{Digest as _, Sha256};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::iter::IteratorSpec;
+#[cfg(verus_keep_ghost)]
+use vstd::{
+    string::StringSliceAdditionalSpecFns,
+    utf8::{
+        encode_utf8_valid_utf8, is_char_boundary, is_char_boundary_iff_not_is_continuation_byte,
+        is_char_boundary_start_end_of_seq,
+    },
+};
 
 verus! {
 
@@ -937,6 +949,56 @@ pub fn fill(template: &str, values: &[(&str, &str)]) -> (out: String)
     out
 }
 
+/// `text[start..end]` for a range a scanner computed (#2935).
+///
+/// Every scanner and lexer cuts the text at bounds it found itself: a
+/// token's, a match's, a character's or an ASCII byte's. Those bounds are
+/// char boundaries, which `str::get` re-checks and a verified caller can
+/// prove. The precondition is the whole contract: both ends are char
+/// boundaries of `text` and `start <= end`.
+///
+/// A caller that does not discharge it (an unverified one, or a range that
+/// is not what it computed) fails a debug assertion; a release build reads
+/// the empty text rather than panic or cut a character in two.
+///
+/// Proved (`cargo xtask verify`): under the precondition the result is
+/// exactly the bytes `text[start..end]`, and the fallback is unreachable.
+#[inline]
+#[must_use]
+pub fn cut(text: &str, start: usize, end: usize) -> (r: &str)
+    requires
+        start <= end,
+        is_char_boundary(text.spec_bytes(), start as int),
+        is_char_boundary(text.spec_bytes(), end as int),
+    ensures
+        r.spec_bytes() =~= text.spec_bytes().subrange(start as int, end as int),
+{
+    if start <= end && text.is_char_boundary(start) && text.is_char_boundary(end) {
+        // `split_at` is what vstd specifies; the index syntax has no `ensures` for `str`.
+        let (head, _) = text.split_at(end);
+        proof {
+            let bytes = text.spec_bytes();
+            let kept = head.spec_bytes();
+            // `head` is `bytes[..end]`: `start` is a boundary of it, as of `bytes`.
+            encode_utf8_valid_utf8(text@);
+            encode_utf8_valid_utf8(head@);
+            if start == end {
+                is_char_boundary_start_end_of_seq(kept);
+            } else if start != 0 {
+                is_char_boundary_iff_not_is_continuation_byte(bytes, start as int);
+                is_char_boundary_iff_not_is_continuation_byte(kept, start as int);
+                assert(kept[start as int] == bytes[start as int]);
+            }
+        }
+        let (_, piece) = head.split_at(start);
+        piece
+    } else {
+        // Unreachable under the precondition; a caller that breaks it is a bug to find.
+        debug_assert!(false, "{start}..{end} in {} bytes", text.len());
+        ""
+    }
+}
+
 /// The length of the line break that starts at byte `i` of `s`: 2 for
 /// `\r\n`, 1 for a lone `\r` or a `\n`, 0 where none starts (`\r` and `\n`
 /// are ASCII, so no UTF-8 character holds one of their bytes).
@@ -1085,7 +1147,55 @@ pub fn shell_line<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
 mod tests {
     use std::borrow::Cow;
 
-    use super::{fill, hex, lines, newline_of, unique, universal_newlines, with_newlines_of};
+    use super::{cut, fill, hex, lines, newline_of, unique, universal_newlines, with_newlines_of};
+
+    #[test]
+    fn cut_reads_the_range_between_char_boundaries() {
+        let text = "aé😀z";
+        assert_eq!(cut(text, 0, text.len()), text);
+        assert_eq!(cut(text, 1, 3), "é");
+        assert_eq!(cut(text, 3, 7), "😀");
+        assert_eq!(cut(text, 3, 3), "");
+        assert_eq!(cut(text, text.len(), text.len()), "");
+        assert_eq!(cut("", 0, 0), "");
+    }
+
+    #[test]
+    fn every_char_boundary_range_of_a_text_is_its_slice() {
+        let text = "a\u{e9}\u{20ac}\u{1f600}\r\n z";
+        let at: Vec<usize> = (0..=text.len())
+            .filter(|&i| text.is_char_boundary(i))
+            .collect();
+        for &start in &at {
+            for &end in at.iter().filter(|&&e| e >= start) {
+                assert_eq!(Some(cut(text, start, end)), text.get(start..end));
+            }
+        }
+    }
+
+    // A range that breaks the precondition (inside a character, backwards, past the end) fails
+    // a debug assertion; a release build reads the empty text, as `str::get` did.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "1..2 in 3 bytes")]
+    fn a_range_inside_a_char_fails_the_debug_assertion() {
+        let _ = cut("é!", 1, 2);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "3..1 in 3 bytes")]
+    fn a_backwards_range_fails_the_debug_assertion() {
+        let _ = cut("é!", 3, 1);
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn a_range_that_breaks_the_precondition_reads_as_empty_in_release() {
+        assert_eq!(cut("é!", 1, 2), "");
+        assert_eq!(cut("é!", 3, 1), "");
+        assert_eq!(cut("é!", 0, 9), "");
+    }
 
     /// #2928: a line ends at `\n`, `\r\n` (one break) or a lone `\r`, and the
     /// lines with their breaks tile the text.

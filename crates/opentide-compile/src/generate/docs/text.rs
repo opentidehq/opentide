@@ -12,6 +12,8 @@ use std::collections::HashSet;
 
 use opentide_schema::std_specs::string_with_capacity;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Whitespace runs collapsed to one space, the ends trimmed.
 pub fn collapse(text: &str) -> String {
@@ -85,19 +87,11 @@ pub fn markdown_text(text: &str) -> String {
 
 /// `text` cut after the first run of exactly `length` backticks: the code and
 /// that closing run, then what follows; `None` when no run closes the span.
+/// The cut is [`closing_cut`], proved (#2923): a char boundary, and the end of
+/// the first maximal run of `length` backticks, found in one pass.
 fn closing_code_span(text: &str, length: usize) -> Option<(&str, &str)> {
-    let mut searched = text;
-    while let Some((_, run_on)) = searched.split_once('`') {
-        let tail = run_on.trim_start_matches('`');
-        if run_on.len() - tail.len() + 1 == length {
-            // `tail` is a suffix of `text`, so the cut is on a char boundary.
-            let cut = text.len() - tail.len();
-            debug_assert!(text.is_char_boundary(cut), "{text:?} cut at {cut}");
-            return text.split_at_checked(cut);
-        }
-        searched = tail;
-    }
-    None
+    let cut = closing_cut(text, length)?;
+    text.split_at_checked(cut)
 }
 
 /// One table cell of free text: one line, pipes escaped, `-` when empty.
@@ -147,6 +141,90 @@ pub fn code_span(text: &str) -> String {
 }
 
 verus! {
+
+/// Where a code span closes, read byte by byte: `run` is the number of
+/// backticks just before byte `i`. A run that ends (a byte that is no
+/// backtick, or the end of the text) at exactly `n > 0` closes the span there;
+/// any other run is passed over. The reference scan [`closing_cut`] is proved
+/// to be (#2923).
+pub(crate) open spec fn close_end(s: Seq<u8>, i: int, run: int, n: int) -> Option<int>
+    decreases s.len() - i,
+{
+    if i < 0 || i >= s.len() {
+        if run == n && n > 0 {
+            Some(i)
+        } else {
+            None
+        }
+    } else if s[i] == 96u8 {
+        close_end(s, i + 1, run + 1, n)
+    } else if run == n && n > 0 {
+        Some(i)
+    } else {
+        close_end(s, i + 1, 0, n)
+    }
+}
+
+/// The byte just after the first maximal run of exactly `length` backticks in
+/// `text` (CommonMark's closing fence of a code span opened by a run of
+/// `length`); `None` when no run has that length.
+///
+/// Proved (#2923): the result is `close_end` from the start, in one pass; it
+/// is a char boundary of `text` (a backtick stands before it), the `length`
+/// bytes before it are backticks, and a backtick does not follow them. The
+/// scan reads each byte once.
+pub(crate) fn closing_cut(text: &str, length: usize) -> (r: Option<usize>)
+    ensures
+        r matches Some(e) ==> {
+            &&& close_end(text.spec_bytes(), 0, 0, length as int) == Some(e as int)
+            &&& e <= text.spec_bytes().len()
+            &&& vstd::utf8::is_char_boundary(text.spec_bytes(), e as int)
+            &&& e >= length
+            &&& forall|k: int|
+                e - length <= k < e ==> text.spec_bytes()[k] == 96u8
+            &&& e == text.spec_bytes().len() || text.spec_bytes()[e as int] != 96u8
+        },
+        r is None ==> close_end(text.spec_bytes(), 0, 0, length as int) is None,
+{
+    let t = text.as_bytes();
+    let len = t.len();
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(text@);
+    }
+    let mut i: usize = 0;
+    let mut run: usize = 0;
+    while i < len
+        invariant
+            t@ == text.spec_bytes(),
+            len == t@.len(),
+            vstd::utf8::valid_utf8(t@),
+            i <= len,
+            run <= i,
+            close_end(t@, 0, 0, length as int) == close_end(t@, i as int, run as int, length as int),
+            forall|k: int| i - run <= k < i ==> t@[k] == 96u8,
+        decreases len - i,
+    {
+        if t[i] == b'`' {
+            run += 1;
+        } else {
+            if run == length && length > 0 {
+                proof {
+                    opentide_spec::lemma_ascii_char(t@, i as int - 1);
+                }
+                return Some(i);
+            }
+            run = 0;
+        }
+        i += 1;
+    }
+    if run == length && length > 0 {
+        proof {
+            opentide_spec::lemma_ascii_char(t@, len as int - 1);
+        }
+        return Some(len);
+    }
+    None
+}
 
 /// The length of the run of `c` just before index `i` of `s`: none before
 /// the start, past the end or after another character.
@@ -269,7 +347,7 @@ pub fn fence_len(text: &str) -> (r: usize)
     longest + 1
 }
 
-/// `text` with `|` escaped where it would end a table cell: a `\\` added
+/// `text` with `|` escaped where it would end a table cell: a `\` added
 /// before each `|` that follows an even run of backslashes (none counts), as
 /// [`escape_pipes`] writes it.
 pub open spec fn pipes_escaped(text: Seq<char>) -> Seq<char>
@@ -299,7 +377,7 @@ pub open spec fn pipes_safe(s: Seq<char>) -> bool {
 /// backslashes is escaped already; after an even run (`\\|`) the
 /// backslashes escape each other, and the `|` would end the cell.
 ///
-/// Proved: the result is `text` with a `\\` added before each `|` that
+/// Proved: the result is `text` with a `\` added before each `|` that
 /// follows an even run of backslashes (`pipes_escaped`), and no `|` of it
 /// follows an even run (`pipes_safe`). `requires` holds for every Rust
 /// string, as for [`fence_len`].
@@ -744,6 +822,56 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+
+    /// The scan `closing_cut` replaced (#2923): split at each backtick and
+    /// read the run after it.
+    fn old_closing_code_span(text: &str, length: usize) -> Option<(&str, &str)> {
+        let mut searched = text;
+        while let Some((_, run_on)) = searched.split_once('`') {
+            let tail = run_on.trim_start_matches('`');
+            if run_on.len() - tail.len() + 1 == length {
+                let cut = text.len() - tail.len();
+                return text.split_at_checked(cut);
+            }
+            searched = tail;
+        }
+        None
+    }
+
+    /// Every text of up to seven characters of backticks, a letter, a line
+    /// break and a two-byte and a four-byte character, and every run length
+    /// from none to four, is cut where the old scan cut it.
+    #[test]
+    fn the_proved_cut_is_where_the_old_scan_cut() {
+        let alphabet = ['`', '`', 'a', '\n', 'é', '😀'];
+        let mut texts = vec![String::new()];
+        let mut level = texts.clone();
+        for _ in 0..7 {
+            level = level
+                .iter()
+                .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+            texts.extend(level.iter().cloned());
+        }
+        for text in &texts {
+            for length in 0..=4 {
+                assert_eq!(
+                    closing_code_span(text, length),
+                    old_closing_code_span(text, length),
+                    "{text:?} {length}"
+                );
+            }
+        }
+    }
+
+    /// A million backticks in runs of two scan in one pass: the cut is found
+    /// at the first run of three, and none of two is.
+    #[test]
+    fn the_cut_reads_each_byte_once() {
+        let text = "``a".repeat(500_000) + "```";
+        assert_eq!(closing_cut(&text, 3), Some(text.len()));
+        assert_eq!(closing_cut(&"``a".repeat(500_000), 3), None);
+    }
 
     #[test]
     fn escape_html_makes_markup_inert_and_keeps_the_rest() {

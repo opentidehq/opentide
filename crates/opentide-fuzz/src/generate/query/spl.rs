@@ -11,7 +11,8 @@
 use arbitrary::Unstructured;
 
 use super::catalog::{self, Function};
-use super::combine::{Depth, Flaw, Flaws, length, weighted};
+use super::combine::{Depth, Flaw, Flaws, length};
+use crate::choose;
 use crate::generate::Draw;
 
 /// How many queries in a hundred have a flaw.
@@ -86,13 +87,13 @@ impl Spl<'_, '_> {
     }
 
     fn value(&mut self) -> String {
-        match *weighted(&mut self.d, &[(4, 0), (3, 1), (2, 2), (2, 3), (1, 4)]) {
-            0 => self.word().to_owned(),
-            1 => format!("\"{}\"", self.word()),
+        choose!(self.d;
+            4 => self.word().to_owned(),
+            3 => format!("\"{}\"", self.word()),
             2 => self.d.below(1000).to_string(),
-            3 => format!("{}*", self.word()),
-            _ => format!("\"{} {}\"", self.word(), self.word()),
-        }
+            2 => format!("{}*", self.word()),
+            else 1 => format!("\"{} {}\"", self.word(), self.word()),
+        )
     }
 
     /// The search that starts a query, or a generating command.
@@ -112,59 +113,50 @@ impl Spl<'_, '_> {
     }
 
     fn generating(&mut self) -> String {
-        match self.d.below(5) {
-            0 => format!(
+        choose!(self.d;
+            1 => format!(
                 "| tstats count where index={} by {}",
                 self.word(),
                 self.field()
             ),
             1 => format!("| inputlookup {}.csv", self.word()),
-            2 => format!("| makeresults count={}", self.d.below(20) + 1),
-            3 => format!("| rest /services/{}/info", self.word()),
-            _ => format!(
+            1 => format!("| makeresults count={}", self.d.below(20) + 1),
+            1 => format!("| rest /services/{}/info", self.word()),
+            else 1 => format!(
                 "| metadata type={}",
                 self.d.pick_ref(&["hosts", "sources", "sourcetypes"])
             ),
-        }
+        )
     }
 
     /// One term of a search.
     fn term(&mut self) -> String {
-        match *weighted(
-            &mut self.d,
-            &[
-                (6, 0),
-                (3, 1),
-                (2, 2),
-                (1, 3),
-                (1, 4),
-                (1, 5),
-                (1, 6),
-                (1, 7),
-            ],
-        ) {
-            0 => format!("{}={}", self.field(), self.value()),
-            1 => self.word().to_owned(),
+        choose!(self.d;
+            6 => format!("{}={}", self.field(), self.value()),
+            3 => self.word().to_owned(),
             2 => format!("\"{} {}\"", self.word(), self.word()),
-            3 => format!("{}!={}", self.field(), self.value()),
-            4 => format!("NOT {}={}", self.field(), self.value()),
-            5 => format!(
+            1 => format!("{}!={}", self.field(), self.value()),
+            1 => format!("NOT {}={}", self.field(), self.value()),
+            1 => format!(
                 "({}={} OR {}={})",
                 self.field(),
                 self.value(),
                 self.field(),
                 self.value()
             ),
-            6 => format!(
+            1 => format!(
                 "earliest=-{}{}",
                 self.d.below(30) + 1,
                 self.d.pick_ref(&["h", "d", "m"])
             ),
-            _ => {
-                let field = self.field();
-                format!("{field} IN ({}, {})", self.value(), self.value())
-            }
-        }
+            else 1 => self.in_term(),
+        )
+    }
+
+    /// `field IN (a, b)`.
+    fn in_term(&mut self) -> String {
+        let field = self.field();
+        format!("{field} IN ({}, {})", self.value(), self.value())
     }
 
     /// A subsearch in brackets: a search and a command or two. A bare search
@@ -217,39 +209,39 @@ impl Spl<'_, '_> {
                 self.value()
             };
         }
-        let text = match *weighted(
-            &mut self.d,
-            &[(4, 0), (3, 1), (4, 2), (3, 3), (1, 4), (1, 5)],
-        ) {
-            0 => self.field(),
-            1 => self.value(),
-            2 => self.call(false),
-            3 => {
-                let op = *self.d.pick_ref(&["+", "-", "*", "/", "%", "."]);
-                format!("{} {op} {}", self.field(), self.expr())
-            }
-            4 => format!("if({}, {}, {})", self.condition(), self.expr(), self.expr()),
-            _ => format!("({})", self.expr()),
-        };
+        let text = choose!(self.d;
+            4 => self.field(),
+            3 => self.value(),
+            4 => self.call(false),
+            3 => self.operation(),
+            1 => format!("if({}, {}, {})", self.condition(), self.expr(), self.expr()),
+            else 1 => format!("({})", self.expr()),
+        );
         self.depth.leave();
         text
     }
 
+    /// `field <operator> expression`, the operator drawn first.
+    fn operation(&mut self) -> String {
+        let op = *self.d.pick_ref(&["+", "-", "*", "/", "%", "."]);
+        format!("{} {op} {}", self.field(), self.expr())
+    }
+
     /// A boolean expression, for `where` and `if`.
     fn condition(&mut self) -> String {
-        match self.d.below(5) {
-            0 => format!("{} > {}", self.field(), self.d.below(1000)),
+        choose!(self.d;
+            1 => format!("{} > {}", self.field(), self.d.below(1000)),
             1 => format!("{}=\"{}\"", self.field(), self.word()),
-            2 => format!("like({}, \"%{}%\")", self.field(), self.word()),
-            3 => format!("isnotnull({})", self.field()),
-            _ => format!(
+            1 => format!("like({}, \"%{}%\")", self.field(), self.word()),
+            1 => format!("isnotnull({})", self.field()),
+            else 1 => format!(
                 "{}!={} AND {} < {}",
                 self.field(),
                 self.value(),
                 self.field(),
                 self.d.below(100)
             ),
-        }
+        )
     }
 
     /// An aggregate of `stats`: a catalog function over a field, now and then
@@ -287,134 +279,112 @@ impl Spl<'_, '_> {
         format!(" by {}", self.fields(1, 3).join(", "))
     }
 
+    /// A command: the first of the table is the likeliest.
     fn command(&mut self) -> String {
-        let choice = *weighted(
-            &mut self.d,
-            &[
-                (6, 0),
-                (4, 1),
-                (4, 2),
-                (3, 3),
-                (3, 4),
-                (2, 5),
-                (2, 6),
-                (2, 7),
-                (2, 8),
-                (2, 9),
-                (2, 10),
-                (2, 11),
-                (2, 12),
-                (1, 13),
-                (1, 14),
-                (1, 15),
-                (1, 16),
-                (1, 17),
-                (1, 18),
-                (3, 19),
-            ],
-        );
-        if choice < 10 {
-            self.command_a(choice)
-        } else {
-            self.command_b(choice)
-        }
-    }
-
-    /// The first ten commands of [`Spl::command`]'s table.
-    fn command_a(&mut self, choice: u8) -> String {
-        match choice {
-            0 => {
-                let keyword = *self.d.pick_ref(&["stats", "eventstats", "streamstats"]);
-                format!("{keyword} {}{}", self.aggregates(), self.by())
-            }
-            1 => {
-                let count = length(&mut self.d, 1, 2);
-                let assignments: Vec<String> = (0..count)
-                    .map(|_| format!("{} = {}", self.field(), self.expr()))
-                    .collect();
-                format!("eval {}", assignments.join(", "))
-            }
-            2 => format!("where {}", self.condition()),
+        choose!(self.d;
+            6 => self.stats(),
+            4 => self.eval(),
+            4 => format!("where {}", self.condition()),
             3 => self.list_command("table", " "),
-            4 => {
-                let sign = *self.d.pick_ref(&["", "+ ", "- "]);
-                if self.flaws.take(Flaw::EmptyList) {
-                    return "fields".to_owned();
-                }
-                format!("fields {sign}{}", self.fields(1, 3).join(", "))
-            }
-            5 => {
-                let keys: Vec<String> = (0..length(&mut self.d, 1, 2))
-                    .map(|_| {
-                        let sign = *self.d.pick_ref(&["", "-", "+"]);
-                        format!("{sign}{}", self.field())
-                    })
-                    .collect();
-                format!("sort {}", keys.join(", "))
-            }
-            6 => format!(
+            3 => self.fields_command(),
+            2 => self.sort(),
+            2 => format!(
                 "{} {}",
                 self.d.pick_ref(&["head", "tail"]),
                 self.d.below(100) + 1
             ),
-            7 => self.list_command("dedup", " "),
-            8 => {
-                let keyword = *self.d.pick_ref(&["as", "AS"]);
-                format!("rename {} {keyword} {}", self.field(), self.word())
-            }
-            9 => format!("rex field={} \"(?<{}>[a-z]+)\"", self.field(), self.word()),
-            _ => self.catalog_command(),
-        }
-    }
-
-    /// The rest of [`Spl::command`]'s table.
-    fn command_b(&mut self, choice: u8) -> String {
-        match choice {
-            10 => format!(
+            2 => self.list_command("dedup", " "),
+            2 => self.rename(),
+            2 => format!("rex field={} \"(?<{}>[a-z]+)\"", self.field(), self.word()),
+            2 => format!(
                 "{} limit={} {}{}",
                 self.d.pick_ref(&["top", "rare"]),
                 self.d.below(20) + 1,
                 self.field(),
                 self.by()
             ),
-            11 => format!(
+            2 => format!(
                 "timechart span={}{} {}{}",
                 self.d.below(12) + 1,
                 self.d.pick_ref(&["m", "h", "d"]),
                 self.aggregate_for_chart(),
                 self.by()
             ),
-            12 => format!(
+            2 => format!(
                 "lookup {}.csv {} OUTPUT {}",
                 self.word(),
                 self.field(),
                 self.field()
             ),
-            13 => {
-                let sub = self.subsearch();
-                format!("join type=inner {} {sub}", self.field())
-            }
-            14 => format!(
+            1 => self.join(),
+            1 => format!(
                 "{} {}",
                 self.d.pick_ref(&["append", "appendcols"]),
                 self.subsearch()
             ),
-            15 => format!(
+            1 => format!(
                 "fillnull value={} {}",
                 self.d.below(10),
                 self.fields(1, 2).join(" ")
             ),
-            16 => format!("mvexpand {}", self.field()),
-            17 => format!("bin {} span={}h", self.field(), self.d.below(12) + 1),
-            18 => format!(
+            1 => format!("mvexpand {}", self.field()),
+            1 => format!("bin {} span={}h", self.field(), self.d.below(12) + 1),
+            1 => format!(
                 "spath input={} path={}.{} output={}",
                 self.field(),
                 self.word(),
                 self.word(),
                 self.word()
             ),
-            _ => self.catalog_command(),
+            else 3 => self.catalog_command(),
+        )
+    }
+
+    /// `stats`, `eventstats` or `streamstats`, with aggregates and `by`.
+    fn stats(&mut self) -> String {
+        let keyword = *self.d.pick_ref(&["stats", "eventstats", "streamstats"]);
+        format!("{keyword} {}{}", self.aggregates(), self.by())
+    }
+
+    /// `eval` with one or two assignments.
+    fn eval(&mut self) -> String {
+        let count = length(&mut self.d, 1, 2);
+        let assignments: Vec<String> = (0..count)
+            .map(|_| format!("{} = {}", self.field(), self.expr()))
+            .collect();
+        format!("eval {}", assignments.join(", "))
+    }
+
+    /// `fields`, with a sign, and its list (none on the flaw).
+    fn fields_command(&mut self) -> String {
+        let sign = *self.d.pick_ref(&["", "+ ", "- "]);
+        if self.flaws.take(Flaw::EmptyList) {
+            return "fields".to_owned();
         }
+        format!("fields {sign}{}", self.fields(1, 3).join(", "))
+    }
+
+    /// `sort` with one or two signed keys.
+    fn sort(&mut self) -> String {
+        let keys: Vec<String> = (0..length(&mut self.d, 1, 2))
+            .map(|_| {
+                let sign = *self.d.pick_ref(&["", "-", "+"]);
+                format!("{sign}{}", self.field())
+            })
+            .collect();
+        format!("sort {}", keys.join(", "))
+    }
+
+    /// `rename field as name`.
+    fn rename(&mut self) -> String {
+        let keyword = *self.d.pick_ref(&["as", "AS"]);
+        format!("rename {} {keyword} {}", self.field(), self.word())
+    }
+
+    /// `join type=inner field [subsearch]`.
+    fn join(&mut self) -> String {
+        let sub = self.subsearch();
+        format!("join type=inner {} {sub}", self.field())
     }
 
     fn aggregate_for_chart(&mut self) -> String {
@@ -468,57 +438,55 @@ mod tests {
             .collect()
     }
 
-    /// Every draw of `f` starts with one of `prefixes`, and each prefix is seen.
-    fn each_prefix(f: impl Fn(&mut Spl<'_, '_>) -> String, prefixes: &[&str]) {
-        let texts = draws(f);
-        for text in &texts {
-            assert!(
-                prefixes.iter().any(|p| text.starts_with(p)),
-                "{text} starts with none of {prefixes:?}"
-            );
-        }
+    /// Every alternative of every `choose!` of this file is written
+    /// (`generate::choose`).
+    #[test]
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("spl.rs"),
+            || {
+                for bytes in buffers(1_500, 0x3164_0000_0003) {
+                    let _ = super::query(&mut Unstructured::new(&bytes));
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn a_command_of_the_table_is_written_as_its_name_says() {
+        let prefixes = [
+            "stats ",
+            "eventstats ",
+            "streamstats ",
+            "eval ",
+            "where ",
+            "table ",
+            "fields ",
+            "sort ",
+            "head ",
+            "tail ",
+            "dedup ",
+            "rename ",
+            "rex field=",
+            "top ",
+            "rare ",
+            "timechart span=",
+            "lookup ",
+            "join type=inner ",
+            "append ",
+            "appendcols ",
+            "fillnull value=",
+            "mvexpand ",
+            "bin ",
+            "spath input=",
+        ];
+        let texts = draws(|s: &mut Spl<'_, '_>| s.command());
         for prefix in prefixes {
             assert!(
                 texts.iter().any(|t| t.starts_with(prefix)),
-                "no draw starts with {prefix}"
+                "no command starts with {prefix}"
             );
-        }
-    }
-
-    #[test]
-    fn a_command_of_the_first_table_is_the_one_its_number_names() {
-        let table: [(u8, &[&str]); 10] = [
-            (0, &["stats ", "eventstats ", "streamstats "]),
-            (1, &["eval "]),
-            (2, &["where "]),
-            (3, &["table "]),
-            (4, &["fields "]),
-            (5, &["sort "]),
-            (6, &["head ", "tail "]),
-            (7, &["dedup "]),
-            (8, &["rename "]),
-            (9, &["rex field="]),
-        ];
-        for (choice, prefixes) in table {
-            each_prefix(|s: &mut Spl<'_, '_>| s.command_a(choice), prefixes);
-        }
-    }
-
-    #[test]
-    fn a_command_of_the_second_table_is_the_one_its_number_names() {
-        let table: [(u8, &[&str]); 9] = [
-            (10, &["top ", "rare "]),
-            (11, &["timechart span="]),
-            (12, &["lookup "]),
-            (13, &["join type=inner "]),
-            (14, &["append ", "appendcols "]),
-            (15, &["fillnull value="]),
-            (16, &["mvexpand "]),
-            (17, &["bin "]),
-            (18, &["spath input="]),
-        ];
-        for (choice, prefixes) in table {
-            each_prefix(|s: &mut Spl<'_, '_>| s.command_b(choice), prefixes);
         }
     }
 
@@ -532,6 +500,17 @@ mod tests {
         assert!(has(&|t| t.starts_with("earliest=-")), "earliest");
         assert!(has(&|t| t.contains(" IN (")), "IN");
         assert!(has(&|t| t.starts_with('"') && t.contains(' ')), "phrase");
+        assert!(has(&|t| t.chars().all(|c| c.is_ascii_alphabetic())), "word");
+        assert!(texts.iter().all(|t| !t.is_empty() && t != "xyzzy"));
+    }
+
+    #[test]
+    fn an_in_term_is_a_field_and_two_values() {
+        for text in draws(|s: &mut Spl<'_, '_>| s.in_term()) {
+            let (field, list) = text.split_once(" IN (").expect(&text);
+            assert!(!field.is_empty() && !field.contains(' '), "{text}");
+            assert!(list.ends_with(')') && list.contains(", "), "{text}");
+        }
     }
 
     #[test]
@@ -543,5 +522,57 @@ mod tests {
         assert!(has(&|t| t.starts_with("like(")), "like");
         assert!(has(&|t| t.starts_with("isnotnull(")), "isnotnull");
         assert!(has(&|t| t.contains("!=") && t.contains(" AND ")), "AND");
+        assert!(texts.iter().all(|t| t.len() > 8));
+    }
+
+    #[test]
+    fn a_value_is_a_word_a_quoted_word_a_number_a_prefix_or_a_phrase() {
+        let texts = draws(|s: &mut Spl<'_, '_>| s.value());
+        let has = |f: &dyn Fn(&str) -> bool| texts.iter().any(|t| f(t));
+        assert!(has(&|t| t.chars().all(|c| c.is_ascii_alphabetic())), "word");
+        assert!(has(&|t| t.chars().all(|c| c.is_ascii_digit())), "number");
+        assert!(has(&|t| t.starts_with('"') && !t.contains(' ')), "quoted");
+        assert!(has(&|t| t.ends_with('*') && !t.starts_with('"')), "prefix");
+        assert!(has(&|t| t.starts_with('"') && t.contains(' ')), "phrase");
+        assert!(texts.iter().all(|t| !t.is_empty() && t != "xyzzy"));
+    }
+
+    #[test]
+    fn a_generating_command_starts_with_a_pipe_and_names_one_of_five() {
+        let texts = draws(|s: &mut Spl<'_, '_>| s.generating());
+        for prefix in [
+            "| tstats count where index=",
+            "| inputlookup ",
+            "| makeresults count=",
+            "| rest /services/",
+            "| metadata type=",
+        ] {
+            assert!(texts.iter().any(|t| t.starts_with(prefix)), "{prefix}");
+        }
+        assert!(texts.iter().all(|t| t.starts_with("| ")));
+    }
+
+    #[test]
+    fn an_eval_expression_is_a_name_a_value_a_call_an_operation_an_if_or_parentheses() {
+        let texts = draws(|s: &mut Spl<'_, '_>| s.expr());
+        let has = |f: &dyn Fn(&str) -> bool| texts.iter().any(|t| f(t));
+        assert!(has(&|t| t.starts_with("if(") && t.ends_with(')')), "if");
+        assert!(has(&|t| t.starts_with('(') && t.ends_with(')')), "parens");
+        assert!(
+            has(&|t| t.contains('(') && !t.starts_with(['(', 'i'])),
+            "call"
+        );
+        assert!(has(&|t| t.chars().all(|c| c.is_ascii_digit())), "number");
+        assert!(texts.iter().all(|t| !t.is_empty() && t != "xyzzy"));
+    }
+
+    #[test]
+    fn an_operation_is_a_field_an_operator_and_an_expression() {
+        let texts = draws(|s: &mut Spl<'_, '_>| s.operation());
+        for op in ["+", "-", "*", "/", "%", "."] {
+            let spaced = format!(" {op} ");
+            assert!(texts.iter().any(|t| t.contains(&spaced)), "{op}");
+        }
+        assert!(texts.iter().all(|t| t.matches(' ').count() >= 2));
     }
 }

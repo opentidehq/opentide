@@ -17,9 +17,10 @@
 
 use super::Catalog;
 use super::scan::{
-    HiddenRule, NoClose, Order, base_search, closing_bracket, command_word, count_nested_scan, cut,
+    HiddenRule, NoClose, Order, base_search, closing_bracket, command_word, count_nested_scan,
     quote_closes, read_word, skip_ws_and_comments, walk_pipelines,
 };
+use opentide_core::text::cut;
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes};
 use std::collections::HashSet;
 

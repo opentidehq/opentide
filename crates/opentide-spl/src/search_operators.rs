@@ -20,7 +20,8 @@
 //! `|`, not from grammar rule names.
 
 use super::Catalog;
-use super::scan::{HiddenRule, Order, closing_bracket, count_nested_scan, cut, walk_pipelines};
+use super::scan::{HiddenRule, Order, closing_bracket, count_nested_scan, walk_pipelines};
+use opentide_core::text::cut;
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 
 /// Where a search clause sits, which decides what Splunk does with the

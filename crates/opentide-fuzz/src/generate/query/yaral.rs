@@ -19,8 +19,9 @@ use std::sync::OnceLock;
 use arbitrary::Unstructured;
 use opentide_yaral::catalog::{Functions, TypeKind, Udm};
 
-use super::combine::{Depth, Flaw, Flaws, length, weighted};
+use super::combine::{Depth, Flaw, Flaws, length};
 use crate::generate::Draw;
+use crate::{choose, dispatch};
 
 /// How many texts in a hundred have a flaw.
 const FLAW_PERCENT: u8 = 10;
@@ -327,34 +328,19 @@ impl Gen<'_, '_> {
     /// A statement on `event` (`None` in a search): a comparison, a predicate, a
     /// membership, an `or` in parentheses, a negation.
     fn statement(&mut self, event: Option<&str>) -> String {
-        match *weighted(
-            &mut self.d,
-            &[
-                (8, 0),
-                (3, 1),
-                (3, 2),
-                (2, 3),
-                (3, 4),
-                (2, 5),
-                (2, 6),
-                (2, 7),
-                (2, 8),
-                (1, 9),
-                (1, 10),
-            ],
-        ) {
-            0 => self.string_comparison(event),
-            1 => self.number_comparison(event),
-            2 => self.predicate(event),
-            3 => self.membership(event),
-            4 => self.either(event),
-            5 => self.negation(event),
-            6 => self.quantified(event),
-            7 => self.regex_comparison(event),
-            8 => self.indexed(event),
-            9 => self.arithmetic(event),
-            _ => self.transformed(event),
-        }
+        choose!(self.d;
+            8 => self.string_comparison(event),
+            3 => self.number_comparison(event),
+            3 => self.predicate(event),
+            2 => self.membership(event),
+            3 => self.either(event),
+            2 => self.negation(event),
+            2 => self.quantified(event),
+            2 => self.regex_comparison(event),
+            2 => self.indexed(event),
+            1 => self.arithmetic(event),
+            else 1 => self.transformed(event),
+        )
     }
 
     fn string_comparison(&mut self, event: Option<&str>) -> String {
@@ -388,11 +374,11 @@ impl Gen<'_, '_> {
     }
 
     fn number(&mut self) -> String {
-        match self.d.below(5) {
-            0 => format!("{}.{}", self.d.below(100), self.d.below(100)),
+        choose!(self.d;
+            1 => format!("{}.{}", self.d.below(100), self.d.below(100)),
             1 => "0".to_owned(),
-            _ => self.d.below(70_000).to_string(),
-        }
+            else 3 => self.d.below(70_000).to_string(),
+        )
     }
 
     fn number_comparison(&mut self, event: Option<&str>) -> String {
@@ -416,11 +402,10 @@ impl Gen<'_, '_> {
         };
         let mut arguments = Vec::new();
         for at in 0..count {
-            arguments.push(match (at, name.as_str()) {
-                (0, _) => field.clone(),
-                (_, "re.regex") => self.regex_argument(),
-                (_, "net.ip_in_range_cidr") => "\"10.0.0.0/8\"".to_owned(),
-                _ => self.string_value(),
+            arguments.push(if at == 0 {
+                field.clone()
+            } else {
+                self.predicate_argument(&name)
             });
         }
         let nocase = if name == "re.regex" && self.d.chance(1, 3) {
@@ -429,6 +414,16 @@ impl Gen<'_, '_> {
             ""
         };
         format!("{name}({}){nocase}", arguments.join(", "))
+    }
+
+    /// An argument after the field of the predicate `name`: a pattern for
+    /// `re.regex`, a range for `net.ip_in_range_cidr`, a string for the rest.
+    fn predicate_argument(&mut self, name: &str) -> String {
+        dispatch!(name;
+            "re.regex" => self.regex_argument(),
+            "net.ip_in_range_cidr" => "\"10.0.0.0/8\"".to_owned(),
+            else => self.string_value(),
+        )
     }
 
     /// The pattern of `re.regex`: a regex literal or a raw string.
@@ -449,13 +444,13 @@ impl Gen<'_, '_> {
         let leaf = self.leaf(Self::is_str);
         let field = self.at(event, &leaf);
         let list = *self.d.pick_ref(LISTS);
-        match self.d.below(5) {
-            0 => format!("{field} in %{list}"),
+        choose!(self.d;
+            1 => format!("{field} in %{list}"),
             1 => format!("{field} in regex %{list}{}", self.nocase()),
-            2 => format!("{field} in cidr %{list}"),
-            3 => format!("{field} in %{list}.{}", self.d.word()),
-            _ => format!("{field} in %{list}{}", self.nocase()),
-        }
+            1 => format!("{field} in cidr %{list}"),
+            1 => format!("{field} in %{list}.{}", self.d.word()),
+            else 1 => format!("{field} in %{list}{}", self.nocase()),
+        )
     }
 
     fn nocase(&mut self) -> &'static str {
@@ -688,13 +683,13 @@ impl Gen<'_, '_> {
     /// `events` binds to the event's IP and `condition` reads.
     fn graph_rule(&mut self, mut head: String) -> String {
         let list = *self.d.pick_ref(LISTS);
-        head.push_str(&match self.d.below(3) {
-            0 => format!("  setup:\n    graph_override ($g.graph.entity.ip = %{list}.ip)\n"),
+        head.push_str(&choose!(self.d;
+            1 => format!("  setup:\n    graph_override ($g.graph.entity.ip = %{list}.ip)\n"),
             1 => format!("  setup:\n    graph_append [$g, %{list}]\n"),
-            _ => format!(
+            else 1 => format!(
                 "  setup:\n    graph_exclude ($g.graph.entity.hostname = %{list}.hostname)\n"
             ),
-        });
+        ));
         let first = self.event_var();
         head.push_str("  events:\n");
         self.event_statements(&first, &mut head);
@@ -713,14 +708,14 @@ impl Gen<'_, '_> {
         let size = *self
             .d
             .pick_ref(&["5m", "10m", "30m", "1h", "2h", "12h", "1d"]);
-        let window = match self.d.below(4) {
-            0 if !joined => format!("by {}", self.d.pick_ref(&["1h", "6h", "24h", "2d"])),
+        let window = choose!(self.d;
+            1 if !joined => format!("by {}", self.d.pick_ref(&["1h", "6h", "24h", "2d"])),
             1 if joined => format!(
                 "over {size} {} ${pivot}",
                 self.d.pick_ref(&["after", "before"])
             ),
-            _ => format!("over {size}"),
-        };
+            else 2 => format!("over {size}"),
+        );
         format!("  match:\n    ${name} {window}\n")
     }
 
@@ -739,44 +734,18 @@ impl Gen<'_, '_> {
             } else {
                 name
             };
-            let value = match self.d.below(8) {
-                0 => format!("max({})", self.d.below(100)),
-                1 => {
-                    let aggregation = self.d.pick_ref(&c.aggregations).clone();
-                    let leaf = self.leaf(Self::is_int);
-                    // `sum` and its kind take numbers, `count`, `array` anything.
-                    let number = matches!(aggregation.as_str(), "sum" | "max" | "min");
-                    let leaf = if number {
-                        leaf
-                    } else {
-                        self.leaf(Self::is_str)
-                    };
-                    format!("{aggregation}(${event}.{})", leaf.path)
-                }
-                2 => {
-                    let leaf = self.leaf(Self::is_str);
-                    format!("count_distinct(${event}.{})", leaf.path)
-                }
-                3 if self.d.chance(1, 4) => format!("-{}", 1 + self.d.below(100)),
-                3 => format!("\"{}\"", self.d.word()),
-                4 if self.windowed => "window_start".to_owned(),
-                5 if self.windowed => "window_end".to_owned(),
-                6 if !self.windowed && placeholder.is_none() => {
-                    let leaf = self.leaf(Self::is_str);
-                    format!(
-                        "if(${event}.{} = {}, {}, {})",
-                        leaf.path,
-                        self.string_value(),
-                        self.d.below(100),
-                        self.d.below(100)
-                    )
-                }
-                7 if self.d.chance(1, 3) => {
-                    let leaf = self.leaf(Self::is_int);
-                    format!("max(${event}.{}) / {}", leaf.path, 1 + self.d.below(9))
-                }
-                _ => format!("{}", self.d.below(100)),
-            };
+            // A false guard writes a number, as the last alternative does.
+            let value = choose!(self.d;
+                1 => format!("max({})", self.d.below(100)),
+                1 => self.aggregation_outcome(event),
+                1 => self.distinct_outcome(event),
+                1 => self.negative_or_text(),
+                1 if self.windowed => "window_start".to_owned(),
+                1 if self.windowed => "window_end".to_owned(),
+                1 if !self.windowed && placeholder.is_none() => self.if_outcome(event),
+                1 if self.d.chance(1, 3) => self.scaled_max_outcome(event),
+                else 0 => format!("{}", self.d.below(100)),
+            );
             out.push_str(&format!("    ${name} = {value}\n"));
             self.outcomes.push(name);
         }
@@ -791,6 +760,54 @@ impl Gen<'_, '_> {
         out
     }
 
+    /// `sum($e.f)`, `array($e.f)`: an aggregation of the catalogue over a number
+    /// or, for the ones that take anything, a string.
+    fn aggregation_outcome(&mut self, event: &str) -> String {
+        let aggregation = self.d.pick_ref(&catalog().aggregations).clone();
+        let leaf = self.leaf(Self::is_int);
+        // `sum` and its kind take numbers, `count`, `array` anything.
+        let number = matches!(aggregation.as_str(), "sum" | "max" | "min");
+        let leaf = if number {
+            leaf
+        } else {
+            self.leaf(Self::is_str)
+        };
+        format!("{aggregation}(${event}.{})", leaf.path)
+    }
+
+    /// `count_distinct($e.f)`.
+    fn distinct_outcome(&mut self, event: &str) -> String {
+        let leaf = self.leaf(Self::is_str);
+        format!("count_distinct(${event}.{})", leaf.path)
+    }
+
+    /// A negative number one time in four, a quoted word otherwise.
+    fn negative_or_text(&mut self) -> String {
+        if self.d.chance(1, 4) {
+            format!("-{}", 1 + self.d.below(100))
+        } else {
+            format!("\"{}\"", self.d.word())
+        }
+    }
+
+    /// `if($e.f = "x", 1, 2)`.
+    fn if_outcome(&mut self, event: &str) -> String {
+        let leaf = self.leaf(Self::is_str);
+        format!(
+            "if(${event}.{} = {}, {}, {})",
+            leaf.path,
+            self.string_value(),
+            self.d.below(100),
+            self.d.below(100)
+        )
+    }
+
+    /// `max($e.f) / 3`.
+    fn scaled_max_outcome(&mut self, event: &str) -> String {
+        let leaf = self.leaf(Self::is_int);
+        format!("max(${event}.{}) / {}", leaf.path, 1 + self.d.below(9))
+    }
+
     fn condition(&mut self, first: &str, second: Option<&str>) -> String {
         let mut out = String::from("  condition:\n");
         if self.flaws.take(Flaw::EmptyList) {
@@ -798,17 +815,17 @@ impl Gen<'_, '_> {
             return out;
         }
         let body = match second {
-            Some(second) => match self.d.below(4) {
-                0 => format!("any of [${first}, ${second}]"),
+            Some(second) => choose!(self.d;
+                1 => format!("any of [${first}, ${second}]"),
                 1 => format!("all of [${first}, ${second}]"),
-                2 => format!("${first} and #{second} > {}", self.d.below(5)),
-                _ => format!("${first} and ${second}"),
-            },
-            None => match self.d.below(5) {
-                0 => format!("#{first} > {}", self.d.below(10)),
+                1 => format!("${first} and #{second} > {}", self.d.below(5)),
+                else 1 => format!("${first} and ${second}"),
+            ),
+            None => choose!(self.d;
+                1 => format!("#{first} > {}", self.d.below(10)),
                 1 => format!("#{first} >= {}", 1 + self.d.below(5)),
-                _ => format!("${first}"),
-            },
+                else 3 => format!("${first}"),
+            ),
         };
         out.push_str(&format!("    {body}\n"));
         out
@@ -830,11 +847,11 @@ impl Gen<'_, '_> {
     // --------------------------------------------------------------- searches
 
     fn search(&mut self) -> String {
-        match *weighted(&mut self.d, &[(6, 0), (2, 1), (2, 2)]) {
-            0 => self.plain_search(),
-            1 => self.staged_search(),
-            _ => self.cross_join_search(),
-        }
+        choose!(self.d;
+            6 => self.plain_search(),
+            2 => self.staged_search(),
+            else 2 => self.cross_join_search(),
+        )
     }
 
     fn bare_events(&mut self, out: &mut String, indent: &str) {
@@ -914,41 +931,51 @@ impl Gen<'_, '_> {
 
     /// One of `dedup`, `order`, `limit`, `select`, `unselect`, or two in rank order.
     fn tail_sections(&mut self, placeholder: &str) -> String {
-        let mut out = String::new();
-        match self.d.below(7) {
-            0 => {
-                let leaf = self.leaf(Self::is_str);
-                let other = self.leaf(Self::is_str);
-                out.push_str(&format!("dedup:\n  {}, {}\n", leaf.path, other.path));
-            }
-            1 => {
-                let n = self
-                    .outcomes
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| placeholder.to_owned());
-                out.push_str(&format!("order:\n  ${n} desc, ${placeholder} asc\n"));
-            }
-            2 => out.push_str(&format!("limit:\n  {}\n", 1 + self.d.below(1000))),
-            3 => {
-                let leaf = self.leaf(Self::is_str);
-                out.push_str(&format!(
-                    "select:\n  {}, {}\n",
-                    leaf.path,
-                    self.leaf(Self::is_int).path
-                ));
-            }
-            4 => {
-                let leaf = self.leaf(Self::is_str);
-                out.push_str(&format!("unselect:\n  {}\n", leaf.path));
-            }
-            5 => out.push_str(&format!(
+        choose!(self.d;
+            1 => self.dedup_section(),
+            1 => self.order_section(placeholder),
+            1 => format!("limit:\n  {}\n", 1 + self.d.below(1000)),
+            1 => self.select_section(),
+            1 => self.unselect_section(),
+            1 => format!(
                 "order:\n  ${placeholder}\nlimit:\n  {}\n",
                 1 + self.d.below(50)
-            )),
-            _ => {}
-        }
-        out
+            ),
+            else 1 => String::new(),
+        )
+    }
+
+    /// `dedup:` over two fields.
+    fn dedup_section(&mut self) -> String {
+        let leaf = self.leaf(Self::is_str);
+        let other = self.leaf(Self::is_str);
+        format!("dedup:\n  {}, {}\n", leaf.path, other.path)
+    }
+
+    /// `order:` by the first outcome (the placeholder when there is none), then the placeholder.
+    fn order_section(&mut self, placeholder: &str) -> String {
+        let n = self
+            .outcomes
+            .first()
+            .cloned()
+            .unwrap_or_else(|| placeholder.to_owned());
+        format!("order:\n  ${n} desc, ${placeholder} asc\n")
+    }
+
+    /// `select:` of a string field and an integer one.
+    fn select_section(&mut self) -> String {
+        let leaf = self.leaf(Self::is_str);
+        format!(
+            "select:\n  {}, {}\n",
+            leaf.path,
+            self.leaf(Self::is_int).path
+        )
+    }
+
+    /// `unselect:` of a string field.
+    fn unselect_section(&mut self) -> String {
+        let leaf = self.leaf(Self::is_str);
+        format!("unselect:\n  {}\n", leaf.path)
     }
 
     /// A stage and the root query that reads it.
@@ -997,6 +1024,171 @@ impl Gen<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every alternative of every `choose!` and `dispatch!` of this file is
+    /// written (`generate::choose`).
+    #[test]
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("yaral.rs"),
+            || {
+                for bytes in super::super::tests::buffers(6_000, 0x3165) {
+                    let _ = query(&mut Unstructured::new(&bytes));
+                }
+            },
+        );
+    }
+
+    /// What `f` writes over 600 texts' worth of draws.
+    fn written(f: impl Fn(&mut Gen<'_, '_>) -> String) -> Vec<String> {
+        super::super::tests::buffers(600, 0x3165)
+            .iter()
+            .map(|buffer| {
+                let mut u = Unstructured::new(buffer);
+                let mut generator = Gen {
+                    d: Draw::new(&mut u),
+                    flaws: Flaws::draw(&mut Draw::new(&mut Unstructured::new(&[0; 8])), 0),
+                    depth: Depth::new(2),
+                    udm: Udm::cached(),
+                    events: Vec::new(),
+                    placeholders: Vec::new(),
+                    outcomes: Vec::new(),
+                    windowed: false,
+                    lists: 0,
+                };
+                f(&mut generator)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn yaral_predicates_take_the_arguments_of_their_name_and_nocase_only_for_a_regex() {
+        for text in written(|g| g.predicate_argument("re.regex")) {
+            assert!(text.starts_with('/') || text.starts_with('`'), "{text}");
+        }
+        for text in written(|g| g.predicate_argument("net.ip_in_range_cidr")) {
+            assert_eq!(text, "\"10.0.0.0/8\"");
+        }
+        for text in written(|g| g.predicate_argument("strings.contains")) {
+            assert!(text.starts_with('"') && text != "\"10.0.0.0/8\"", "{text}");
+        }
+        let predicates = written(|g| g.predicate(Some("e")));
+        // The field comes first, and no other argument is a field.
+        for text in &predicates {
+            let (_, arguments) = text.split_once('(').unwrap_or_else(|| panic!("{text}"));
+            assert!(arguments.starts_with("$e."), "{text}");
+            for later in arguments.split(", ").skip(1) {
+                assert!(later.starts_with(['"', '/', '`']), "{text}");
+            }
+        }
+        let regexes: Vec<&String> = predicates
+            .iter()
+            .filter(|t| t.starts_with("re.regex("))
+            .collect();
+        assert!(regexes.iter().any(|t| t.ends_with(" nocase")));
+        assert!(regexes.iter().any(|t| !t.ends_with(" nocase")));
+        assert!(
+            predicates
+                .iter()
+                .filter(|t| !t.starts_with("re.regex("))
+                .all(|t| !t.ends_with(" nocase")),
+            "nocase on a predicate that is not a regex"
+        );
+    }
+
+    #[test]
+    fn yaral_memberships_and_graph_setups_are_written_whole() {
+        let memberships = written(|g| g.membership(Some("e")));
+        for text in &memberships {
+            assert!(text.starts_with("$e.") && text.contains(" in "), "{text}");
+        }
+        for form in [" in regex %", " in cidr %", " in %"] {
+            assert!(memberships.iter().any(|t| t.contains(form)), "{form}");
+        }
+        for text in written(|g| g.graph_rule("HEAD".to_owned())) {
+            assert!(text.starts_with("HEAD  setup:\n    graph_"), "{text}");
+            assert!(
+                text.ends_with("}\n") && text.contains("  condition:\n"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn yaral_outcomes_are_aggregations_counts_negatives_ifs_and_conditions() {
+        for text in written(|g| g.aggregation_outcome("e")) {
+            let (name, rest) = text.split_once("($e.").unwrap_or_else(|| panic!("{text}"));
+            assert!(!name.is_empty() && rest.ends_with(')'), "{text}");
+        }
+        for text in written(|g| g.distinct_outcome("e")) {
+            assert!(text.starts_with("count_distinct($e."), "{text}");
+        }
+        let signed = written(|g| g.negative_or_text());
+        assert!(signed.iter().any(|t| t.starts_with('-') && t.len() > 1));
+        assert!(
+            signed
+                .iter()
+                .any(|t| t.starts_with('"') && t.ends_with('"'))
+        );
+        for text in written(|g| g.if_outcome("e")) {
+            assert!(text.starts_with("if($e.") && text.ends_with(')'), "{text}");
+        }
+        for text in written(|g| g.condition("a", None)) {
+            assert!(
+                text.starts_with("  condition:\n    ") && text.ends_with('\n'),
+                "{text}"
+            );
+            assert!(text.contains('a'), "{text}");
+        }
+        for text in written(|g| g.condition("a", Some("b"))) {
+            assert!(
+                text.starts_with("  condition:\n    ") && text.contains('b'),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn yaral_tail_sections_are_one_clause_or_none() {
+        let tails = written(|g| g.tail_sections("host"));
+        assert!(tails.iter().any(String::is_empty));
+        for head in [
+            "dedup:\n  ",
+            "order:\n  $",
+            "limit:\n  ",
+            "select:\n  ",
+            "unselect:\n  ",
+        ] {
+            assert!(tails.iter().any(|t| t.starts_with(head)), "{head}");
+        }
+        assert!(
+            tails
+                .iter()
+                .any(|t| t.starts_with("order:\n  $host\nlimit:\n  "))
+        );
+        for text in written(|g| g.dedup_section()) {
+            assert!(
+                text.starts_with("dedup:\n  ") && text.contains(", "),
+                "{text}"
+            );
+        }
+        for text in written(|g| g.order_section("host")) {
+            assert_eq!(text, "order:\n  $host desc, $host asc\n");
+        }
+        for text in written(|g| g.select_section()) {
+            assert!(
+                text.starts_with("select:\n  ") && text.contains(", "),
+                "{text}"
+            );
+        }
+        for text in written(|g| g.unselect_section()) {
+            assert!(
+                text.starts_with("unselect:\n  ") && text.len() > 12,
+                "{text}"
+            );
+        }
+    }
 
     #[test]
     fn yaral_transforms_take_exactly_one_string() {
