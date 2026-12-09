@@ -331,9 +331,12 @@ What the run must cover, or the nightly finds what it skipped:
 
 - **Every function the diff adds or changes.** A `-F` narrowed to some of them leaves the rest to
   the nightly. Name the functions covered in the line.
-- **Every test of the package, not `-- --lib`.** The nightly runs the integration tests too; a
-  `--lib` run reports as missed what an integration test catches, and the author then writes a
-  verdict for a mutant that was never alive. `PR gate` fails a line whose command has `--lib`.
+- **A miss counts only from every test of the package.** The nightly runs the integration tests
+  too; a `-- --lib` run reports as missed what an integration test catches, and the author then
+  writes a test or a verdict for a mutant that was never alive. Its unit tests are a subset of the
+  package's, so a `--lib` run with `0 missed` is a proof (and the cheap one where a package's
+  integration tests are slow); a miss from it is not: run that mutant again without `--lib`.
+  `PR gate` fails a `--lib` line with a miss or an equivalence.
 - **`not needed` only for what is not mutated**: tests, a move or rename proven with
   `ast_equivalence.py`, comments and docs. Code inside `verus!` is not mutated, but its callers
   and everything else the diff touches outside the macro is (#3208 wrote "not run: the kernels
@@ -454,7 +457,8 @@ So, while writing the code, for each function you add or change:
 - Calling a mutant equivalent without a reason, or with "the CLI covers it".
 - Calling a mutant equivalent when the code it mutates could be removed, or answering one with a
   comment in the code (#3315's comment on `parens.rs:81` became #3367 the next night).
-- Proving a fix with `-- --lib`, or with a `-F` that leaves out functions the diff changed.
+- Answering a miss from a `-- --lib` run, or proving with a `-F` that leaves out functions the
+  diff changed.
 - A broad `exclude_re` (`"tree.rs"`, `"replace .* with"`) to make an issue go away.
 - Raising the nightly's time box because a shard's runner died.
 - Committing after an interrupted `--in-place` run without checking `git status`, or while a run is
