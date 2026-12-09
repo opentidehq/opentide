@@ -1031,7 +1031,7 @@ pub fn visibility_report(
 /// The UTC time now as ISO 8601 with microseconds and a `+00:00` offset.
 fn now_iso() -> String {
     jiff::Timestamp::now()
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .strftime("%Y-%m-%dT%H:%M:%S%.6f+00:00")
         .to_string()
 }

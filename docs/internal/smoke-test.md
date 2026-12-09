@@ -69,7 +69,7 @@ of a run on this commit (wheels, `npm-packages`, the binaries; development versi
   Expected: `$REPO/target/release/opentide` and `$REPO/target/release/opentide-lsp`.
 - [ ] **WebAssembly worker:**
   ```bash
-  cargo install wasm-bindgen-cli --version 0.2.128 --locked
+  cargo install wasm-bindgen-cli --version 0.2.130 --locked
   (cd "$REPO" && bash scripts/engine/build-wasm.sh browser)
   ```
   `wasm-bindgen` must be the version `Cargo.lock` pins; without it the script skips `highlight()`

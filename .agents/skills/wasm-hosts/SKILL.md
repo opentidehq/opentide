@@ -47,7 +47,7 @@ Build both artifacts with `scripts/engine/build-wasm.sh` (`ci.yml` job `wasm`, a
 Only the WASI command line (`build-wasm.sh cli`) links C: `ring`, built with the wasi-sdk the script pins and fetches for that target alone. Do not add a C dependency (a `cc` build, a `*-sys` crate) to the browser or the language server's graph: the browser module must import nothing but wasm-bindgen's glue, which `wasm-smoke.mjs imports` checks.
 
 ```bash
-bash scripts/engine/build-wasm.sh            # both; needs node, and wasm-bindgen-cli 0.2.128 for the highlight() check
+bash scripts/engine/build-wasm.sh            # both; needs node, and wasm-bindgen-cli 0.2.130 for the highlight() check
 bash scripts/engine/build-wasm.sh browser
 ```
 

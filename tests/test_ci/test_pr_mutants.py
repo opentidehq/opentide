@@ -129,6 +129,53 @@ def test_zero_missed_passes(line: str) -> None:
     assert verdict.ok, verdict.message
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cargo mutants --in-diff -- --lib: 12 caught, 2 missed",
+        "`cargo mutants --in-place --in-diff x.diff -- --lib`: 12 caught, 1 missed",
+        "cargo mutants --in-diff (-F 'reads_back') -- --lib --bins: 12 caught, 1 missed",
+        "cargo mutants --in-diff -- --lib: 12 caught, 1 missed (equivalent: the guard repeats)",
+    ],
+)
+def test_a_miss_from_the_unit_tests_only_fails(line: str) -> None:
+    verdict = pr_mutants.judge(f"Intro\n{line}", RUST)
+    assert not verdict.ok
+    assert "--lib" in verdict.message
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cargo mutants --in-diff -- --lib: 12 caught, 0 missed",
+        "`cargo mutants --in-place --in-diff x.diff -- --lib`: 12 caught",
+        "cargo mutants --in-diff (-F 'reads_back') -- --lib --bins: 12 caught, 0 missed",
+    ],
+)
+def test_nothing_missed_by_the_unit_tests_only_passes(line: str) -> None:
+    # The unit tests are a subset of the package's: what they catch, the nightly catches.
+    verdict = pr_mutants.judge(f"Intro\n{line}", RUST)
+    assert verdict.ok, verdict.message
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cargo mutants --in-diff (in place, no --lib): 12 caught, 0 missed",
+        "cargo mutants --in-diff (-F 'f', no `--lib`): 12 caught, 0 missed",
+        "cargo mutants --in-diff -- --test regexp: 12 caught, 0 missed",
+    ],
+)
+def test_saying_no_lib_or_naming_a_test_target_passes(line: str) -> None:
+    verdict = pr_mutants.judge(line, RUST)
+    assert verdict.ok, verdict.message
+
+
+def test_lib_in_the_verdict_text_is_not_a_flag() -> None:
+    verdict = pr_mutants.judge("cargo mutants --in-diff: 3 caught (the --library helper)", RUST)
+    assert verdict.ok, verdict.message
+
+
 def test_the_count_caught_is_reported() -> None:
     assert pr_mutants.judge("cargo mutants --in-diff: 41 caught, 0 missed", RUST).message == (
         "41 caught, 0 missed."

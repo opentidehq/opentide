@@ -119,15 +119,15 @@ mod tests {
     /// forgotten marker is still checked.
     #[test]
     fn a_file_with_lone_cr_line_endings_keeps_its_placeholder() {
-        // The queries come from the `\n` text, whose bytes are the `\r` text's.
         let lf = "configurations:\n  sentinel:\n    query: |  # opentide:placeholder\n      ...\n  splunk:\n    query: ...  # opentide:placeholder\n";
         let cr = lf.replace('\n', "\r");
-        let queries = crate::tide::extract_injections(lf);
+        let queries = crate::tide::extract_injections(&cr);
         assert_eq!(queries.len(), 2);
         assert!(queries.iter().all(|q| is_placeholder_query(&cr, q)));
         let lf = lf.replace("      ...\n", "      SecurityEvent\n");
         let cr = lf.replace('\n', "\r");
-        let queries = crate::tide::extract_injections(&lf);
+        let queries = crate::tide::extract_injections(&cr);
+        assert_eq!(queries.len(), 2);
         assert!(!is_placeholder_query(&cr, &queries[0]));
         assert!(is_placeholder_query(&cr, &queries[1]));
     }

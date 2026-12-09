@@ -40,7 +40,7 @@ pub(crate) fn folded_comments(
         };
         // The source lines after the comment's own: blank or comment lines
         // fold away harmlessly; anything else is query text lost.
-        let mut lines = covered.split('\n');
+        let mut lines = opentide_core::text::lines(covered);
         let first = lines.next().unwrap_or_default();
         let Some(lost) = lines
             .map(str::trim)

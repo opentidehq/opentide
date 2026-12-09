@@ -804,25 +804,24 @@ fn signature_lines<'v>(
     node: opentide_schema::tree::Node<'_>,
     value: &'v str,
 ) -> impl Fn(usize) -> usize + 'v {
-    // A block scalar's node starts at its content; its indicator (`|`, `|-`,
-    // after any anchor or tag) ends the line before.
-    let before: String = text.chars().take(node.start().index()).collect();
-    // The indicator's line is the last line of what precedes, when that ends
-    // in a break (`\n`, `\r\n` or a lone `\r`: the YAML marks count the same).
-    let before = before.trim_end_matches([' ', '\t']);
-    let header = if before.ends_with(['\n', '\r']) {
-        opentide_core::text::lines(before)
-            .last()
-            .unwrap_or_default()
+    // A block scalar's node starts at its header: any anchor and tag, then
+    // its indicator (`|`, `|-`, `>2+`); its content starts on the next line.
+    let header: String = text
+        .chars()
+        .skip(node.start().index())
+        .take_while(|c| !matches!(c, '\n' | '\r'))
+        .collect();
+    let indicator = header
+        .split_whitespace()
+        .find(|token| !token.starts_with(['&', '!']));
+    let block = indicator.is_some_and(|token| token.starts_with(['|', '>']));
+    let literal = indicator.is_some_and(|token| token.starts_with('|'));
+    // Lines from 0: the node's own line, or for a block the line after it.
+    let first = if block {
+        node.start().line()
     } else {
-        ""
+        node.start().line().saturating_sub(1)
     };
-    let literal = header
-        .split('#')
-        .next()
-        .and_then(|head| head.split_whitespace().last())
-        .is_some_and(|token| token.starts_with('|'));
-    let first = node.start().line().saturating_sub(1);
     move |offset: usize| {
         if literal {
             // Newlines are single bytes, so an offset inside a character
@@ -1374,6 +1373,38 @@ mod tests {
             assert_eq!(line_of(value.find("rule").unwrap()), 3, "{break_:?}");
             assert_eq!(line_of(value.len() + 10), 4, "{break_:?}");
         }
+    }
+
+    /// saphyr 0.4 starts a block scalar's node at its header: an anchor or a
+    /// tag before the indicator is still a block, its content on the next
+    /// line; a folded block puts every offset on its first content line, and
+    /// a plain scalar on its own line.
+    #[test]
+    fn a_signature_header_with_properties_or_folded_still_counts_its_lines() {
+        // The line of the signature's text at the offset `at` picks.
+        fn line_at(text: &str, at: fn(&str) -> usize) -> usize {
+            let document = opentide_schema::node::load(text).unwrap();
+            let signature = document
+                .root_node()
+                .unwrap()
+                .get("yara")
+                .unwrap()
+                .get("signature")
+                .unwrap();
+            let value = signature.as_str().unwrap();
+            signature_lines(text, signature, value)(at(value))
+        }
+        let start: fn(&str) -> usize = |_| 0;
+        let rule: fn(&str) -> usize = |value| value.find("rule").unwrap();
+        for header in ["&s |", "!!str |-", "&s !!str |2"] {
+            let text = format!("yara:\n  signature: {header}\n    a\n    rule x {{}}\n");
+            assert_eq!(line_at(&text, start), 2, "{header}");
+            assert_eq!(line_at(&text, rule), 3, "{header}");
+        }
+        let folded = "yara:\n  signature: >\n    a\n    rule x {}\n";
+        assert_eq!(line_at(folded, start), 2);
+        assert_eq!(line_at(folded, rule), 2);
+        assert_eq!(line_at("yara:\n  signature: rule x {}\n", str::len), 1);
     }
 
     /// #3313: a span that ends after a lone `\r` ends on its own line.

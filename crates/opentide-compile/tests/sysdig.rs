@@ -140,6 +140,31 @@ fn a_condition_that_uses_a_large_macro_often_is_refused_too() {
     );
 }
 
+/// A block whose macro `big` is `len` bytes, used twice by the rule's condition.
+fn big_macro_used_twice(len: usize) -> String {
+    format!(
+        "    status: STAGING\n    condition: big or big\n    macros:\n    - name: big\n      \
+         condition: {}\n",
+        "a".repeat(len)
+    )
+}
+
+/// The cap is on the bytes written in, each use costing the macro's length
+/// and its two parentheses: two uses of a macro of 524286 bytes come to
+/// exactly 1048576, which fits; one byte more is refused.
+#[test]
+fn the_cap_counts_each_use_at_the_macros_length_plus_its_parentheses() {
+    let text = body(&big_macro_used_twice(524_286)).unwrap();
+    let used = format!("({})", "a".repeat(524_286));
+    assert_eq!(text.matches(&used).count(), 2);
+    let (code, reason) = body(&big_macro_used_twice(524_287)).unwrap_err();
+    assert_eq!(code, "compile_failed");
+    assert!(
+        reason.contains("the rule's condition expands to more than 1048576 bytes"),
+        "{reason}"
+    );
+}
+
 #[test]
 fn a_macro_cannot_use_itself() {
     let (code, reason) = body(

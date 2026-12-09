@@ -146,6 +146,32 @@ fn string_escape() {
     clean("x := \"a\\\"b\\\\c\\n\\t\"");
 }
 
+/// The finding spans the `\` and the character after it, and names that
+/// character: the span's offsets are not the node's start alone.
+#[test]
+fn string_escape_names_and_spans_the_bad_escape() {
+    // `x := "a\qb"`: the string starts at byte 5, the `\` is its byte 2.
+    let d = analyze("x := \"a\\qb\"").diagnostics;
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert!(d[0].message.starts_with("`\\q` is not"), "{}", d[0].message);
+    assert_eq!(
+        d[0].range,
+        opentide_core::Range::new(
+            opentide_core::Position::new(0, 7),
+            opentide_core::Position::new(0, 9)
+        )
+    );
+    // Two findings, the second after text: each span is its own.
+    let d = analyze("x := \"ab\\q\\zc\"").diagnostics;
+    let at: Vec<_> = d
+        .iter()
+        .map(|d| (d.range.start.character, d.range.end.character))
+        .collect();
+    assert_eq!(at, vec![(8, 10), (10, 12)], "{d:#?}");
+    assert!(d[0].message.starts_with("`\\q` is not"), "{}", d[0].message);
+    assert!(d[1].message.starts_with("`\\z` is not"), "{}", d[1].message);
+}
+
 #[test]
 fn free_text_after_aggregate() {
     only("groupBy(aid) | error", codes::CQL_FREE_TEXT_AFTER_AGGREGATE);
@@ -782,4 +808,141 @@ fn ending_reads_slashes_inside_a_word_as_the_word() {
     assert!(ending("x///H|").trailing_pipe);
     assert!(!ending("% //H|").trailing_pipe);
     assert!(!ending("x=1 //H|").trailing_pipe);
+}
+
+#[test]
+fn a_deprecated_function_says_why() {
+    let d = analyze("lowercase(x)").diagnostics;
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert_eq!(d[0].code, codes::CQL_DEPRECATED_FUNCTION);
+    assert_eq!(
+        d[0].message,
+        "`lowercase` is deprecated: Deprecated in queries; meant for parsers. Use lower() in a query."
+    );
+}
+
+#[test]
+fn an_aggregate_in_correlate_is_fine_under_aggregation_at_any_depth() {
+    clean("x=1 | correlate(a: { y=1 }, aggregation=count())");
+    clean("case { * | correlate(a: { y=1 }, aggregation=count()) }");
+    clean("case { * | correlate(a: { y=1 }, b: { z=2 }, aggregation=count()) }");
+}
+
+#[test]
+fn a_parameter_is_judged_for_each_element_only_when_it_takes_several() {
+    let found = |source: &str| {
+        analyze(source)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::CQL_PARAMETER_VALUE)
+            .map(|d| d.message)
+            .collect::<Vec<_>>()
+    };
+    // `order` takes several: each element is judged, a bare word or a string.
+    assert_eq!(
+        found("sort(x, order=[\"asc\", \"sideways\"])"),
+        ["`order` of `sort` is one of `asc`, `desc`, not `sideways`"]
+    );
+    assert_eq!(
+        found("sort(x, order=[asc, up])"),
+        ["`order` of `sort` is one of `asc`, `desc`, not `up`"]
+    );
+    assert_eq!(
+        found("sort(x, order=\"sideways\")"),
+        ["`order` of `sort` is one of `asc`, `desc`, not `sideways`"]
+    );
+    assert!(found("sort(x, order=[\"asc\", \"desc\"])").is_empty());
+    // `current` takes one: an array is not judged.
+    assert!(found("accumulate(sum(x), current=[include, bad])").is_empty());
+}
+
+#[test]
+fn a_correlate_named_subquery_may_carry_attributes() {
+    clean("correlate(a: { y=1 } include: [x], b: { z=2 })");
+    // Each one binds `query`, the one with attributes after the one without too.
+    clean("correlate(a: { y=1 }, b: { z=2 } include: [x])");
+}
+
+#[test]
+fn free_text_follows_only_an_aggregate_in_each_shape_of_step() {
+    let after = |source: &str| {
+        codes_of(source)
+            .iter()
+            .filter(|c| *c == codes::CQL_FREE_TEXT_AFTER_AGGREGATE)
+            .count()
+    };
+    assert_eq!(after("a=1 | foo"), 0);
+    assert_eq!(after("x := lower(y) | foo"), 0);
+    for aggregate in [
+        "[count()]",
+        "count()",
+        "!count()",
+        "x := count()",
+        "a =~ count()",
+        "a =~ !count()",
+    ] {
+        assert_eq!(after(&format!("{aggregate} | foo")), 1, "{aggregate}");
+    }
+}
+
+#[test]
+fn a_negated_call_is_ordered_like_the_call() {
+    let found = |source: &str| analyze(source).diagnostics;
+    let d = found("groupBy(a) | !wildcard(\"x\")");
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert!(
+        d[0].message.starts_with("wildcard() without"),
+        "{}",
+        d[0].message
+    );
+    let d = found("groupBy(a) | !eventSize()");
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert_eq!(d[0].code, codes::CQL_EVENT_FUNCTION_AFTER_AGGREGATE);
+}
+
+#[test]
+fn correlate_after_a_plain_call_is_fine_and_after_a_source_is_not() {
+    clean("lower(x) | correlate(a: { y=1 })");
+    only(
+        "createEvents([\"a=1\"]) | correlate(a: { y=1 })",
+        codes::CQL_CORRELATE_PLACEMENT,
+    );
+}
+
+#[test]
+fn a_string_is_a_pattern_in_a_regex_function_whatever_the_parameter() {
+    clean("regex(\"a\\d\")");
+    clean("replace(\"a\", with=\"\\1\")");
+    only("lower(\"a\\qb\")", codes::CQL_STRING_ESCAPE);
+}
+
+/// `regex_argument` reads the function's category alone, which holds only while
+/// every `regex` parameter is of a function in it.
+#[test]
+fn every_regex_parameter_is_in_the_regular_expression_category() {
+    let functions: toml::Table =
+        toml::from_str(include_str!("../../../data/catalogs/cql/functions.toml")).unwrap();
+    let list = functions
+        .values()
+        .find_map(|v| v.as_array())
+        .expect("the catalog's function list");
+    let mut regex_parameters = 0;
+    for function in list {
+        let in_category = function
+            .get("category")
+            .and_then(|c| c.as_array())
+            .is_some_and(|c| c.iter().any(|c| c.as_str() == Some("regular-expression")));
+        for parameter in function
+            .get("parameters")
+            .and_then(|p| p.as_array())
+            .into_iter()
+            .flatten()
+        {
+            if parameter["type"].as_str() == Some("regex") {
+                regex_parameters += 1;
+                assert!(in_category, "{}: {}", function["name"], parameter["name"]);
+            }
+        }
+    }
+    assert!(regex_parameters >= 4, "{regex_parameters}");
 }

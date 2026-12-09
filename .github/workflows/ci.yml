@@ -1755,7 +1755,7 @@ jobs:
         uses: ./.github/actions/rust-setup
         with:
           targets: wasm32-unknown-unknown wasm32-wasip1
-          tools: sccache@0.19.0,wasm-bindgen@0.2.128
+          tools: sccache@0.19.0,wasm-bindgen@0.2.130
           cache: wasm
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

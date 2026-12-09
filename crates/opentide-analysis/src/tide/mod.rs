@@ -3110,14 +3110,14 @@ configurations:
 
     /// #3359: what is typed after a decomposed line is read on lines ended by
     /// a lone `\r`: the column of the block's lines and of the new line. The
-    /// injections come from the `\n` text, whose bytes are the `\r` text's.
+    /// injections come from the `\r` text itself (#3378).
     #[test]
     fn completion_sees_what_is_typed_on_lines_ending_in_cr() {
         let head = "name: R\nconfigurations:\n  harfanglab:\n    yara:\n      strings: |\n        $cmd = \"cmd.exe\" ascii\n      condition: |\n";
         let typed_at = |tail: &str| {
             let lf = format!("{head}{tail}");
             let cr = lf.replace('\n', "\r");
-            let inj = extract_injections(&lf).into_iter().next().unwrap();
+            let inj = extract_injections(&cr).into_iter().next().unwrap();
             assembled_line_end(&cr, &inj, cr.len(), true).map(|(_, typed)| typed.to_owned())
         };
         assert_eq!(
@@ -3164,5 +3164,40 @@ configurations:
         let source = "name:\rdescription: Rule\r";
         let range = super::name_range(source, "Rule");
         assert_eq!(range, span_to_range(source, ByteSpan::new(0, 4)));
+    }
+
+    /// #3378: the same queries, at the same LSP positions, whether the lines
+    /// end in `\n`, `\r\n` or a lone `\r`: a literal, a folded, a plain, a
+    /// double-quoted and a single-quoted scalar, with empty lines, and a
+    /// HarfangLab rule assembled from several fields.
+    #[test]
+    fn injections_are_the_same_whatever_ends_the_lines() {
+        let lf = "name: R\nconfigurations:\n  sentinel:\n    query: |\n      T\n\n      | where a == 1\n  splunk:\n    query: >-\n      index=a\n\n      | head 1\n  elastic:\n    type: query\n    language: kuery\n    query: \"message: a\n      b\n\n      c\"\n  crowdstrike:\n    query: 'x\n\n      y'\n  graylog:\n    query: a\n      b\n  harfanglab:\n    yara:\n      strings: |\n        $cmd = \"cmd.exe\" ascii\n      condition: |\n        $cmd\n";
+        let want = extract_injections(lf);
+        assert!(want.len() >= 5, "{want:?}");
+        for break_ in ["\r\n", "\r"] {
+            let text = lf.replace('\n', break_);
+            let got = extract_injections(&text);
+            assert_eq!(got.len(), want.len(), "{break_:?}");
+            for (g, w) in got.iter().zip(&want) {
+                assert_eq!(g.field_path, w.field_path, "{break_:?}");
+                assert_eq!(g.inner, w.inner, "{break_:?}");
+                assert_eq!(g.language, w.language, "{break_:?}");
+                // Where each query is, as an editor counts it: the lines
+                // and columns of its extent and of every byte it maps.
+                let at = |text: &str, span: ByteSpan| span_to_range(text, span);
+                assert_eq!(at(&text, g.host_span), at(lf, w.host_span), "{break_:?}");
+                assert_eq!(g.host_map.len(), w.host_map.len(), "{break_:?}");
+                for (gm, wm) in g.host_map.iter().zip(&w.host_map) {
+                    let (gr, wr) = (
+                        at(&text, ByteSpan::new(*gm, *gm)),
+                        at(lf, ByteSpan::new(*wm, *wm)),
+                    );
+                    // A folded line's break maps to a position on the line
+                    // it ends: the same line and column in every copy.
+                    assert_eq!(gr, wr, "{break_:?} {} {gm} {wm}", g.inner);
+                }
+            }
+        }
     }
 }

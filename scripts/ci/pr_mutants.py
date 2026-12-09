@@ -20,7 +20,8 @@ mutant was tested. A missed mutant gets a test, or the word `equivalent` with
 the reason on the line (and, for one the nightly would file again, an
 `exclude_re` in `.cargo/mutants.toml`). `not needed` takes a reason of 10
 characters or more: a change to tests only, a move or rename proven with
-`ast_equivalence.py`, or comments and docs.
+`ast_equivalence.py`, or comments and docs. A line whose command ran the unit tests
+only (`-- --lib`) fails: the nightly runs every test of the package.
 
 Only Rust that cargo-mutants mutates counts: code under `crates/`, `xtask/` and
 `bindings/`, outside test files (`tests/`, `benches/`, `examples/`, a `tests.rs`)
@@ -67,6 +68,12 @@ CONFIG = Path(__file__).resolve().parents[2] / ".cargo" / "mutants.toml"
 CAUGHT = re.compile(r"(\d+)\s+caught\b", re.IGNORECASE)
 MISSED = re.compile(r"(\d+)\s+missed\b", re.IGNORECASE)
 TIMEOUTS = re.compile(r"(\d+)\s+timeouts?\b", re.IGNORECASE)
+#: A run of the library's unit tests only (`-- --lib`, the test tool's argument after `--`;
+#: "no `--lib`" in a description is not one). Its unit tests are a subset of the package's, so
+#: what it catches the nightly catches too, and `0 missed` holds; but it reports as missed what
+#: an integration test catches, so a miss or an equivalence from it proves nothing (the mutants
+#: skill, section 6).
+LIB_ONLY = re.compile(r"(?:^|[\s`'\"])--\s+(?:[^\s:]+\s+)*?--lib\b")
 NOT_NEEDED = re.compile(r"^not needed\s*[:—-]\s*(?P<reason>.*)$", re.IGNORECASE)
 EQUIVALENT = re.compile(r"equivalent\s*[:—-]\s*(?P<reason>.{10,})", re.IGNORECASE)
 
@@ -134,6 +141,13 @@ def verdict_of(line: str) -> str | None:
     `--in-diff` among them, then the first colon outside parentheses (a `-F` may
     name a path, `-F 'assist::values_at'`). One pass over the line, so a long
     description costs linear time."""
+    split = split_line(line)
+    return None if split is None else split[1]
+
+
+def split_line(line: str) -> tuple[str, str] | None:
+    """`line`'s command (from `cargo mutants` to the colon) and its verdict, as
+    `verdict_of` reads them."""
     lower = line.lower()
     start = lower.find("cargo mutants")
     if start < 0:
@@ -148,7 +162,7 @@ def verdict_of(line: str) -> str | None:
         elif char == ":" and depth == 0:
             if "--in-diff" not in lower[start:at]:
                 return None
-            return line[at + 1 :].strip().strip("`").strip()
+            return line[start:at], line[at + 1 :].strip().strip("`").strip()
     return None
 
 
@@ -156,7 +170,8 @@ def judge(body: str, files: Sequence[str]) -> Verdict:
     """Whether `body` answers for the Rust in `files` (the mutated ones)."""
     if not files:
         return Verdict(True, "No Rust that cargo-mutants mutates changed.")
-    lines = [verdict for verdict in map(verdict_of, body.splitlines()) if verdict is not None]
+    split = [pair for pair in map(split_line, body.splitlines()) if pair is not None]
+    lines = [(verdict, LIB_ONLY.search(command) is not None) for command, verdict in split]
     if not lines:
         return Verdict(
             False,
@@ -166,7 +181,7 @@ def judge(body: str, files: Sequence[str]) -> Verdict:
             "section 6). Run it on the diff, add the line, then re-run this job "
             "(Re-run failed jobs): it reads the description afresh.",
         )
-    for verdict in lines:
+    for verdict, lib_only in lines:
         not_needed = NOT_NEEDED.match(verdict)
         if not_needed:
             reason = not_needed.group("reason").strip()
@@ -189,6 +204,13 @@ def judge(body: str, files: Sequence[str]) -> Verdict:
             )
         if missed == 0:
             return Verdict(True, f"{caught} caught, 0 missed.")
+        if lib_only:
+            return Verdict(
+                False,
+                f"{missed} mutant(s) missed by a run with `-- --lib`: an integration test may "
+                "catch them, so run them again without `--lib` before writing a test or a "
+                "verdict for them (the mutants skill, section 6).",
+            )
         if EQUIVALENT.search(verdict):
             return Verdict(True, f"{caught} caught, {missed} missed, each equivalent.")
         return Verdict(
