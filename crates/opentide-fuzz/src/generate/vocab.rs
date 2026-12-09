@@ -6,6 +6,7 @@ use opentide_schema::vocab::Version;
 
 use super::fault::{self, Fault};
 use super::{Draw, render};
+use crate::choose;
 
 /// One key of a generated vocabulary.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,25 +41,25 @@ pub fn version(draw: &mut Draw<'_, '_>) -> Version {
 
 /// Text that is, or nearly is, a version: what `parse_version` reads.
 pub fn version_text(draw: &mut Draw<'_, '_>) -> String {
-    match draw.below(8) {
-        0 => draw.range(0, 99).to_string(),
+    choose!(*draw;
+        1 => draw.range(0, 99).to_string(),
         1 => format!("{}.{}", draw.range(0, 9), draw.range(0, 9)),
-        2 => format!("{}.{}", draw.range(0, 99_999_999_999), draw.range(0, 9)),
-        3 => format!(" {}.{}", draw.range(0, 9), draw.range(0, 9)),
-        4 => format!(
+        1 => format!("{}.{}", draw.range(0, 99_999_999_999), draw.range(0, 9)),
+        1 => format!(" {}.{}", draw.range(0, 9), draw.range(0, 9)),
+        1 => format!(
             "{}.{}.{}",
             draw.range(0, 9),
             draw.range(0, 9),
             draw.range(0, 9)
         ),
-        5 => format!("{}.", draw.range(0, 9)),
-        6 => format!("-{}.{}", draw.range(0, 9), draw.range(0, 9)),
-        _ => format!(
+        1 => format!("{}.", draw.range(0, 9)),
+        1 => format!("-{}.{}", draw.range(0, 9), draw.range(0, 9)),
+        else 1 => format!(
             "{}.{}",
             draw.range(4_294_967_290, 4_294_967_300),
             draw.range(0, 9)
         ),
-    }
+    )
 }
 
 /// A vocabulary document with up to six keys, valid or with one field wrong.
@@ -133,6 +134,21 @@ mod tests {
         data.extend([9; 40]);
         let mut u = Unstructured::new(&data);
         version_text(&mut Draw::new(&mut u))
+    }
+
+    /// Every alternative of every `choose!` of this file is written
+    /// (`generate::choose`).
+    #[test]
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("vocab.rs"),
+            || {
+                for first in 0..=255u8 {
+                    version_text_for(first);
+                }
+            },
+        );
     }
 
     #[test]
