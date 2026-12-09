@@ -1,6 +1,8 @@
 //! An editor's analysis of a `.yar` file builds one YARA AST for its
 //! diagnostics and its outline (ADR 0014, rule 7): it built one for each.
 
+// The count is debug-only (`opentide_yara::asts_built`), as in #3227.
+#[cfg(debug_assertions)]
 use opentide_analysis::{AnalyzeRequest, LanguageId, MemoryWorkspace, analyze};
 
 #[cfg(debug_assertions)]

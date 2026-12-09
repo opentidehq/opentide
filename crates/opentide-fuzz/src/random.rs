@@ -241,11 +241,16 @@ struct Watchdog {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
+/// How often the watchdog looks: a twentieth of the deadline, between 5 and 250 ms.
+fn tick_of(deadline: Duration) -> Duration {
+    (deadline / 20).clamp(Duration::from_millis(5), Duration::from_millis(250))
+}
+
 impl Watchdog {
     fn start(name: &'static str, deadline: Duration) -> Self {
         let current: Arc<Mutex<Option<Running>>> = Arc::new(Mutex::new(None));
         let done = Arc::new(AtomicBool::new(false));
-        let tick = (deadline / 20).clamp(Duration::from_millis(5), Duration::from_millis(250));
+        let tick = tick_of(deadline);
         let watched = (Arc::clone(&current), Arc::clone(&done));
         // If no thread can be started the run goes on unwatched.
         let thread = std::thread::Builder::new()
@@ -328,6 +333,16 @@ mod tests {
         // The id's bits and the clock's overlap: XOR clears them, OR keeps them.
         assert_eq!(base_of(3 << 32 | 1, 3), seed_at(1, 0));
         assert!(search_base() > 1);
+    }
+
+    #[test]
+    fn the_watchdog_looks_a_twentieth_of_the_deadline_within_5_and_250_ms() {
+        let ms = Duration::from_millis;
+        assert_eq!(tick_of(ms(1)), ms(5));
+        assert_eq!(tick_of(ms(100)), ms(5));
+        assert_eq!(tick_of(ms(400)), ms(20));
+        assert_eq!(tick_of(ms(2000)), ms(100));
+        assert_eq!(tick_of(Duration::from_secs(60)), ms(250));
     }
 
     use arbitrary::Unstructured;
