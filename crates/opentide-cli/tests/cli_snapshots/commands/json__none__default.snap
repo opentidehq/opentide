@@ -12946,6 +12946,111 @@ exit: 0
     {
       "arguments": [],
       "deprecated": false,
+      "example": "opentide hygiene",
+      "group": false,
+      "help": "Compare each tenant's rules with the repository and report drift\n\nEvery rule the repository deploys is compiled for each tenant it reaches,\nas deploy --dry-run compiles it, then read back from the tenant and\ncompared field by field, as a deploy compares it before it writes. A rule\nis in sync when the next deploy would send it nothing. Nothing is written\nto a tenant. Exits 1 when a rule drifted or could not be read.",
+      "name": "hygiene",
+      "options": [
+        {
+          "choices": [
+            "sentinel",
+            "microsoft_defender",
+            "splunk",
+            "sentinel_one",
+            "crowdstrike",
+            "harfanglab",
+            "carbon_black_cloud",
+            "elastic",
+            "sysdig",
+            "bitdefender",
+            "graylog",
+            "exabeam",
+            "google_secops",
+            "datadog"
+          ],
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--platform"
+          ],
+          "help": "Only this platform: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
+          "is_flag": false,
+          "multiple": false,
+          "name": "platform",
+          "required": false,
+          "secondary_flags": [],
+          "type": "choice"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--tenant"
+          ],
+          "help": "Only this tenant, by name (repeatable)",
+          "is_flag": false,
+          "multiple": true,
+          "name": "tenants",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--format"
+          ],
+          "help": "Report format: text, markdown (an issue's body) or json (the report alone)",
+          "is_flag": false,
+          "multiple": false,
+          "name": "format",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--output"
+          ],
+          "help": "Write the --format report to this file instead of stdout",
+          "is_flag": false,
+          "multiple": false,
+          "name": "output",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--allow-drift"
+          ],
+          "help": "Report drift and exit 0 (a tenant that could not be read still exits 1)",
+          "is_flag": true,
+          "multiple": false,
+          "name": "allow_drift",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        }
+      ],
+      "output_schema": null,
+      "path": "hygiene",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Compare each tenant's rules with the repository and report drift"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
       "example": "opentide share --dry-run",
       "group": true,
       "help": "Publish objects to intelligence platforms",
@@ -13911,6 +14016,23 @@ exit: 0
           "default": null,
           "envvars": [],
           "flags": [
+            "--hygiene"
+          ],
+          "help": "Add the nightly hygiene run: opentide hygiene on a schedule, one issue kept open while a tenant is out of step (a file of its own on GitHub and Azure, a scheduled job on GitLab); omit to keep what the existing pipeline has",
+          "is_flag": true,
+          "multiple": false,
+          "name": "hygiene",
+          "required": false,
+          "secondary_flags": [
+            "--no-hygiene"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
             "--default-branch"
           ],
           "help": "Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)",
@@ -14722,6 +14844,23 @@ exit: 0
           "required": false,
           "secondary_flags": [
             "--no-prune"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--hygiene"
+          ],
+          "help": "Add the nightly hygiene run: opentide hygiene on a schedule, one issue kept open while a tenant is out of step (a file of its own on GitHub and Azure, a scheduled job on GitLab); omit to keep what the existing pipeline has",
+          "is_flag": true,
+          "multiple": false,
+          "name": "hygiene",
+          "required": false,
+          "secondary_flags": [
+            "--no-hygiene"
           ],
           "type": "boolean"
         },
@@ -16197,14 +16336,14 @@ exit: 0
       "type": "boolean"
     }
   ],
-  "message": "59 commands",
+  "message": "60 commands",
   "next_actions": [],
   "ok": true,
   "program": "opentide",
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "commands": 59,
+    "commands": 60,
     "groups": 15
   },
   "version": "0.28.1"

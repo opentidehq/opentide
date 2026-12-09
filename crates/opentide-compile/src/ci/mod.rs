@@ -68,6 +68,24 @@ impl Provider {
         }
     }
 
+    /// The file of the nightly hygiene pipeline (`--hygiene`), when it is a
+    /// file of its own: GitLab's hygiene job is in `.gitlab-ci.yml`.
+    pub fn hygiene_path(self) -> Option<&'static str> {
+        match self {
+            Self::GitHub => Some(".github/workflows/opentide-hygiene.yml"),
+            Self::GitLab => None,
+            Self::Azure => Some("opentide-hygiene.yml"),
+        }
+    }
+
+    fn hygiene_template(self) -> Option<&'static str> {
+        match self {
+            Self::GitHub => Some("hygiene-github.yml.j2"),
+            Self::GitLab => None,
+            Self::Azure => Some("hygiene-azure.yml.j2"),
+        }
+    }
+
     fn template(self) -> &'static str {
         match self {
             Self::GitHub => "github.yml.j2",
@@ -161,6 +179,12 @@ pub struct Options {
     /// retiring the rules whose file the push deleted (#1713); `false`
     /// (`--no-prune`, recorded in the header) only warns about them.
     pub prune: bool,
+    /// The nightly hygiene run (`--hygiene`): a scheduled pipeline that runs
+    /// `opentide hygiene` and keeps one issue open while a tenant is out of
+    /// step ([`render_hygiene`]; on GitLab, a job of the pipeline that only
+    /// a schedule setting `OPENTIDE_HYGIENE` starts, every other job kept
+    /// out of scheduled pipelines). Recorded in the header.
+    pub hygiene: bool,
     /// What sits between the markers of the pipeline's user-owned region
     /// ([`USER_BEGIN`], [`USER_END`]), as [`user_region`] read it from the
     /// file being replaced; `None` for an empty region.
@@ -186,6 +210,92 @@ pub const EXPLORER_RELEASE: &str = "v0.6.0";
 
 /// The commit [`EXPLORER_RELEASE`] tags.
 pub const EXPLORER_COMMIT: &str = "7a34f7bcb0bfc24f40d222298d5fca9f30e00e3e";
+
+/// When the nightly hygiene run starts: 03:17 UTC, off the hour so it does
+/// not queue behind every other scheduled pipeline.
+pub const HYGIENE_CRON: &str = "17 3 * * *";
+
+/// The label of the issue the hygiene run keeps open while a tenant is out
+/// of step.
+pub const HYGIENE_LABEL: &str = "opentide-hygiene";
+
+/// The title of that issue.
+pub const HYGIENE_TITLE: &str = "opentide hygiene: tenants out of step with the repository";
+
+/// Where the hygiene run writes its Markdown report.
+pub const HYGIENE_MARKDOWN: &str = "opentide-reports/hygiene.md";
+
+/// The shell every provider's hygiene run starts with: the report as
+/// Markdown and as the `--json` document, and the exit code in `$code` (0:
+/// in sync, 1: drift or a tenant not read, 2: the run could not be made).
+pub const HYGIENE_RUN: &str = "mkdir -p opentide-reports
+set +e
+opentide --json hygiene --format markdown --output opentide-reports/hygiene.md > opentide-reports/hygiene.json
+code=$?
+set -e";
+
+/// GitLab: opens, updates or closes the hygiene issue through the issues API
+/// with `$OPENTIDE_HYGIENE_TOKEN` (a project access token with the `api`
+/// scope; the job token cannot write issues), after [`HYGIENE_RUN`]. Python's
+/// standard library only: the job's image has nothing else.
+pub const GITLAB_HYGIENE_ISSUE: &str = r#"if [ -z "${OPENTIDE_HYGIENE_TOKEN:-}" ]; then
+  echo "OPENTIDE_HYGIENE_TOKEN is not set: no issue is opened or closed" >&2
+elif [ "$code" -le 1 ]; then
+  HYGIENE_EXIT="$code" python3 - <<'PY'
+import json, os, urllib.parse, urllib.request
+api = f"{os.environ['CI_API_V4_URL']}/projects/{os.environ['CI_PROJECT_ID']}"
+label, run = "opentide-hygiene", os.environ.get("CI_PIPELINE_URL", "")
+def call(method, path, data=None):
+    body = urllib.parse.urlencode(data).encode() if data else None
+    request = urllib.request.Request(api + path, data=body, method=method, headers={"PRIVATE-TOKEN": os.environ["OPENTIDE_HYGIENE_TOKEN"]})
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return json.load(answer)
+found = call("GET", "/issues?" + urllib.parse.urlencode({"labels": label, "state": "opened", "per_page": 1}))
+issue = found[0]["iid"] if found else None
+with open("opentide-reports/hygiene.md", encoding="utf-8") as report:
+    text = report.read()
+if os.environ["HYGIENE_EXIT"] == "1":
+    if issue:
+        call("PUT", f"/issues/{issue}", {"description": text})
+        call("POST", f"/issues/{issue}/notes", {"body": f"Still out of step: {run}"})
+    else:
+        call("POST", "/issues", {"title": "opentide hygiene: tenants out of step with the repository", "labels": label, "description": text})
+elif issue:
+    call("POST", f"/issues/{issue}/notes", {"body": f"Every tenant in sync: {run}"})
+    call("PUT", f"/issues/{issue}", {"state_event": "close"})
+PY
+fi"#;
+
+/// The nightly hygiene pipeline's file, when `options` ask for it
+/// (`--hygiene`) and the provider keeps it in a file of its own: its path and
+/// its text. `None` without `--hygiene`, and on GitLab, whose hygiene job is
+/// in the pipeline [`render`] writes.
+///
+/// # Errors
+///
+/// A template that does not render.
+pub fn render_hygiene(options: &Options) -> Result<Option<(&'static str, String)>, RenderError> {
+    let (Some(path), Some(template)) = (
+        options.provider.hygiene_path(),
+        options.provider.hygiene_template(),
+    ) else {
+        return Ok(None);
+    };
+    if !options.hygiene {
+        return Ok(None);
+    }
+    let env = environment_from(&SOURCES);
+    let fail = |source| RenderError {
+        provider: options.provider.name(),
+        source,
+    };
+    let text = env
+        .get_template(template)
+        .map_err(fail)?
+        .render(values(options))
+        .map_err(fail)?;
+    Ok(Some((path, format!("{}\n", text.trim_end_matches('\n')))))
+}
 
 /// The pipeline `options` describe, as its file holds it.
 ///
@@ -254,7 +364,15 @@ fn environment_from(sources: &'static [(&'static str, String)]) -> Environment<'
     env
 }
 
-const TEMPLATES: [(&str, &str); 4] = [
+const TEMPLATES: [(&str, &str); 6] = [
+    (
+        "hygiene-github.yml.j2",
+        include_str!("templates/hygiene-github.yml.j2"),
+    ),
+    (
+        "hygiene-azure.yml.j2",
+        include_str!("templates/hygiene-azure.yml.j2"),
+    ),
     ("scripts.sh.j2", include_str!("templates/scripts.sh.j2")),
     ("github.yml.j2", include_str!("templates/github.yml.j2")),
     (
@@ -891,6 +1009,30 @@ pub fn no_prune(text: &str) -> bool {
     records(text, "--no-prune")
 }
 
+/// Whether the pipeline `text` was written with `--hygiene`: its header's
+/// `regenerate with` line records the flag.
+pub fn hygiene(text: &str) -> bool {
+    records(text, "--hygiene")
+}
+
+/// The first lines of the hygiene pipeline's own file: how to regenerate
+/// it, what it needs, and the variables it maps.
+fn hygiene_header(options: &Options, names: &[String]) -> String {
+    let mut header = header(options, names);
+    let provider = match options.provider {
+        Provider::GitHub => {
+            "It opens one issue labelled opentide-hygiene while a tenant is out of step, updates it every night, and closes it once every tenant is in sync.\n"
+        }
+        Provider::Azure => {
+            "Create a pipeline from this file in Azure DevOps. A run that finds drift fails, with the report as its summary.\n"
+        }
+        Provider::GitLab => "",
+    };
+    header.push_str("# The nightly hygiene run: opentide hygiene reads every rule back from its tenant and compares it with the default branch. Nothing is written to a tenant.\n# ");
+    header.push_str(provider);
+    header
+}
+
 /// Whether the header's `regenerate with` line of `text` holds `flag`.
 fn records(text: &str, flag: &str) -> bool {
     text.trim_start_matches('\u{feff}')
@@ -933,7 +1075,8 @@ fn header(options: &Options, names: &[String]) -> String {
         "# Generated by opentide — regenerate with `opentide setup ci {}`\n",
         options.provider.name()
     );
-    if !options.variable_groups.is_empty() || options.app_token || !options.prune {
+    if !options.variable_groups.is_empty() || options.app_token || !options.prune || options.hygiene
+    {
         // Keep the flags through a regenerate: the line is what people run.
         header.truncate(header.len() - "`\n".len());
         for group in &options.variable_groups {
@@ -945,7 +1088,15 @@ fn header(options: &Options, names: &[String]) -> String {
         if !options.prune {
             header.push_str(" --no-prune");
         }
+        if options.hygiene {
+            header.push_str(" --hygiene");
+        }
         header.push_str("`\n");
+    }
+    if options.hygiene && options.provider == Provider::GitLab {
+        header.push_str(
+            "# --hygiene: create a pipeline schedule on the default branch (CI/CD > Schedules) with the variable OPENTIDE_HYGIENE=true; any other schedule starts nothing.\n#   OPENTIDE_HYGIENE_TOKEN (masked variable: a project access token with the api scope, which opens, updates and closes the hygiene issue)\n",
+        );
     }
     if options.app_token {
         header.push_str(&format!(
@@ -1011,6 +1162,14 @@ fn values(options: &Options) -> Value {
         version => options.opentide_version,
         variable_groups => options.variable_groups,
         app_token => options.app_token,
+        hygiene => options.hygiene,
+        hygiene_header => hygiene_header(options, &header_names),
+        hygiene_run => HYGIENE_RUN,
+        hygiene_markdown => HYGIENE_MARKDOWN,
+        hygiene_label => HYGIENE_LABEL,
+        hygiene_title => HYGIENE_TITLE,
+        hygiene_cron => HYGIENE_CRON,
+        gitlab_issue => GITLAB_HYGIENE_ISSUE,
         user_region => user_block(options),
         version_json => serde_json::to_string(&options.opentide_version).unwrap_or_default(),
         version_entry => format!(
@@ -1194,6 +1353,7 @@ mod tests {
             variable_groups: Vec::new(),
             app_token: false,
             prune: true,
+            hygiene: false,
             user_region: None,
         }
     }

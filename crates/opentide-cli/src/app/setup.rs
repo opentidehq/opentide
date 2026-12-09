@@ -104,6 +104,7 @@ impl Run<'_> {
             variable_group: pipeline.variable_group.clone(),
             app_token: pipeline.app_token.get(),
             prune: pipeline.prune.get(),
+            hygiene: pipeline.hygiene.get(),
             stdout: ci.stdout,
             default_branch: pipeline.default_branch.clone(),
             plan: ci.confirm.plan || args.plan,

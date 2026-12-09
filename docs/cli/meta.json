@@ -19,6 +19,7 @@
     "lint",
     "rules",
     "deploy",
+    "hygiene",
     "share",
     "info",
     "tui",

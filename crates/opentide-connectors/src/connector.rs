@@ -1280,6 +1280,107 @@ pub trait ConfigurationCheck: Send + Sync {
     -> Result<Vec<ConfigurationFinding>, ConnectorError>;
 }
 
+/// What `opentide hygiene` expects of one rule on one tenant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expect {
+    /// The rule is there, as the compiled body says (enabled or disabled).
+    Present,
+    /// The rule is gone: its status is a DELETION.
+    Absent,
+}
+
+/// One rule [`Auditor::audit`] reads back and compares.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AuditRequest {
+    /// The rule's identifier on the platform, as a deploy addresses it (its
+    /// UUID, or the vendor id deployment state records).
+    pub rule_id: String,
+    /// What the rule should be.
+    pub expect: Expect,
+    /// The rule's status is a DISABLEMENT: it should be there, turned off.
+    /// Most bodies say so themselves; Elastic's adds `enabled` at the send.
+    pub disabled: bool,
+    /// The compiled body for this tenant, as `opentide deploy --dry-run`
+    /// shows it; `null` for [`Expect::Absent`].
+    pub body: opentide_compile::Json,
+}
+
+/// What the tenant holds of a rule, against what was expected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuditState {
+    /// The tenant holds the rule as a deploy would leave it: the next deploy
+    /// sends nothing.
+    InSync,
+    /// The tenant holds the rule with other values ([`Audit::differences`]).
+    Drifted,
+    /// The rule should be on the tenant, and is not.
+    Missing,
+    /// The rule should be gone, and is still on the tenant.
+    Lingering,
+}
+
+impl AuditState {
+    /// Its name, as `--json` prints it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::InSync => "in_sync",
+            Self::Drifted => "drifted",
+            Self::Missing => "missing",
+            Self::Lingering => "lingering",
+        }
+    }
+}
+
+/// [`Auditor::audit`]'s answer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Audit {
+    /// The verdict.
+    pub state: AuditState,
+    /// Each field that differs, for [`AuditState::Drifted`].
+    pub differences: Vec<crate::drift::Difference>,
+}
+
+impl Audit {
+    /// The verdict on the rule the tenant answered (`held`, `None` when it
+    /// has none) under the platform's `profile`: [`crate::drift::diff`] of
+    /// `expected`, the body a deploy would send, against it.
+    pub fn of(
+        expect: Expect,
+        expected: &opentide_compile::Json,
+        held: Option<&opentide_compile::Json>,
+        profile: &crate::drift::Profile,
+    ) -> Self {
+        let (state, differences) = match (expect, held) {
+            (Expect::Absent, None) => (AuditState::InSync, Vec::new()),
+            (Expect::Absent, Some(_)) => (AuditState::Lingering, Vec::new()),
+            (Expect::Present, None) => (AuditState::Missing, Vec::new()),
+            (Expect::Present, Some(held)) => {
+                let found = crate::drift::diff(expected, held, profile);
+                let state = if found.is_empty() {
+                    AuditState::InSync
+                } else {
+                    AuditState::Drifted
+                };
+                (state, found)
+            }
+        };
+        Self { state, differences }
+    }
+}
+
+/// Reads a rule back from the tenant and compares it with the body a deploy
+/// would send (`opentide hygiene`). It writes nothing: only the reads a
+/// deploy makes before it writes. A platform whose API cannot read a rule
+/// back has no `Auditor` ([`Platform::auditor`]), never a faked pass.
+pub trait Auditor: Send + Sync {
+    /// Reads *request*'s rule on the tenant and compares it.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, ConnectorError>>;
+}
+
 /// A platform and what it can do.
 pub trait Platform: Send + Sync {
     /// Its identifier (`sentinel`, `elastic`, a plugin's entry-point name).
@@ -1301,6 +1402,11 @@ pub trait Platform: Send + Sync {
     /// Its query runner (`opentide query`); `None` where the platform runs no
     /// queries.
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
+        None
+    }
+    /// Its read-back of a deployed rule (`opentide hygiene`); `None` where
+    /// no read of a rule is implemented (`supported: false`).
+    fn auditor(&self) -> Option<&dyn Auditor> {
         None
     }
     /// Its check of a rule's configuration block; `None` for a built-in

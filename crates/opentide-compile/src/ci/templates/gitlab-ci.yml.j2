@@ -11,6 +11,13 @@
     - if: $CI_MERGE_REQUEST_LABELS =~ /(^|,)skip-deploy(,|$)/
       when: never
 {%- endmacro %}
+{#- With --hygiene, a scheduled pipeline runs the hygiene job alone: every
+    other job is never part of one (a schedule on the default branch would
+    otherwise deploy to production). -#}
+{% macro not_scheduled() %}
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+{%- endmacro %}
 {% macro install(git=false) %}
   before_script:
 {% if git %}
@@ -39,6 +46,12 @@
 # starts one pipeline, not two.
 workflow:
   rules:
+{% if hygiene %}
+    # The nightly hygiene schedule sets OPENTIDE_HYGIENE; any other schedule
+    # starts nothing.
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $OPENTIDE_HYGIENE == "true"
+[[ not_scheduled() ]]
+{% endif %}
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
@@ -56,6 +69,9 @@ stages:
 {% if docs %}
   - document
 {% endif %}
+{% if hygiene %}
+  - hygiene
+{% endif %}
 
 default:
   image: [[ image | scalar(4) ]]
@@ -63,6 +79,11 @@ default:
 validate:
   stage: validate
   image: [[ image | scalar(4) ]]
+{% if hygiene %}
+  rules:
+[[ not_scheduled() ]]
+    - when: on_success
+{% endif %}
 {% if lint_changed %}
   variables:
     GIT_DEPTH: "0"
@@ -83,6 +104,11 @@ validate:
 generate:
   stage: generate
   image: [[ image | scalar(4) ]]
+{% if hygiene %}
+  rules:
+[[ not_scheduled() ]]
+    - when: on_success
+{% endif %}
 [[ install() ]]
   script:
     - opentide generate
@@ -98,6 +124,9 @@ validate_query_[[ query.id ]]:
   stage: validate
   image: [[ image | scalar(4) ]]
   rules:
+{% if hygiene %}
+[[ not_scheduled() ]]
+{% endif %}
 [[ skip_rules() ]]
     - when: on_success
   variables:
@@ -113,6 +142,9 @@ deploy_staging:
   stage: deploy
   image: [[ image | scalar(4) ]]
   rules:
+{% if hygiene %}
+[[ not_scheduled() ]]
+{% endif %}
 [[ skip_rules() ]]
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH
   variables:
@@ -134,6 +166,9 @@ deploy_production:
   stage: deploy
   image: [[ image | scalar(4) ]]
   rules:
+{% if hygiene %}
+[[ not_scheduled() ]]
+{% endif %}
 [[ skip_rules() ]]
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   variables:
@@ -156,6 +191,9 @@ inflight_shards:
   stage: deploy
   image: [[ image | scalar(4) ]]
   rules:
+{% if hygiene %}
+[[ not_scheduled() ]]
+{% endif %}
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH
   variables:
     GIT_DEPTH: "0"
@@ -169,6 +207,9 @@ inflight_prune:
   stage: deploy
   image: [[ image | scalar(4) ]]
   rules:
+{% if hygiene %}
+[[ not_scheduled() ]]
+{% endif %}
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   variables:
     GIT_DEPTH: "0"
@@ -184,6 +225,9 @@ share:
   stage: share
   image: [[ image | scalar(4) ]]
   rules:
+{% if hygiene %}
+[[ not_scheduled() ]]
+{% endif %}
 [[ skip_rules() ]]
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "merge_request_event"
       when: always
@@ -206,6 +250,9 @@ document:
   stage: document
   image: [[ image | scalar(4) ]]
   rules:
+{% if hygiene %}
+[[ not_scheduled() ]]
+{% endif %}
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   artifacts:
     name: opentide-docs
@@ -216,6 +263,24 @@ document:
 [[ (docs) | items(4) ]]
   needs:
     - generate
+{% endif %}
+{% if hygiene %}
+
+hygiene:
+  stage: hygiene
+  image: [[ image | scalar(4) ]]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $OPENTIDE_HYGIENE == "true"
+  needs: []
+  artifacts:
+    when: always
+    expose_as: opentide hygiene
+    paths:
+      - opentide-reports/hygiene.md
+      - opentide-reports/hygiene.json
+[[ install() ]]
+  script:
+[[ ([hygiene_run ~ "\n" ~ gitlab_issue ~ "\nexit \"$code\"\n"]) | items(4) ]]
 {% endif %}
 
 [[ user_region ]]

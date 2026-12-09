@@ -24,6 +24,7 @@ pub mod extract;
 pub(crate) mod findings;
 pub(crate) mod generate;
 pub(crate) mod home;
+pub mod hygiene;
 pub(crate) mod info;
 mod interrupt;
 pub(crate) mod lint;
