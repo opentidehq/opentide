@@ -59,6 +59,13 @@ struct Catalog {
     metrics: Vec<String>,
 }
 
+/// The arguments the generator writes to a function that takes `min` to `max`
+/// (`None`: any number more): from `min` to `max`, one more than `min` when
+/// open-ended, and never more than 3.
+fn arity(min: usize, max: Option<usize>) -> (usize, usize) {
+    (min, max.unwrap_or(min + 1).min(3))
+}
+
 fn catalog() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
@@ -91,7 +98,7 @@ fn catalog() -> &'static Catalog {
                 continue;
             }
             let strings = !f.params.is_empty() && f.params.iter().all(|p| p == "STRING");
-            let arity = (f.min_args, f.max_args.unwrap_or(f.min_args + 1).min(3));
+            let arity = arity(f.min_args, f.max_args);
             match f.result.as_deref() {
                 Some("BOOL") if strings => out.predicates.push((f.name.clone(), arity.0, arity.1)),
                 Some("STRING") if strings && f.min_args == 1 && f.max_args == Some(1) => {
@@ -281,10 +288,6 @@ impl Gen<'_, '_> {
         matches!(ty, Ty::Int)
     }
 
-    fn is_any(ty: &Ty) -> bool {
-        matches!(ty, Ty::Str | Ty::Int | Ty::Bool | Ty::Float | Ty::Enum(_))
-    }
-
     /// A field as written: `$e.principal.hostname`, or bare in a search.
     fn at(&self, event: Option<&str>, leaf: &Leaf) -> String {
         match event {
@@ -344,7 +347,7 @@ impl Gen<'_, '_> {
     }
 
     fn string_comparison(&mut self, event: Option<&str>) -> String {
-        let mut leaf = self.leaf(Self::is_any);
+        let mut leaf = self.leaf(|_| true);
         if self.flaws.take(Flaw::UnknownName) {
             leaf.path = format!("{}.no_such_field_{}", leaf.path, self.d.below(100));
         }
@@ -398,7 +401,7 @@ impl Gen<'_, '_> {
         let count = if self.flaws.take(Flaw::MissingArgument) {
             0
         } else {
-            min + self.d.below(max.saturating_sub(min) + 1)
+            self.argument_count(min, max)
         };
         let mut arguments = Vec::new();
         for at in 0..count {
@@ -414,6 +417,11 @@ impl Gen<'_, '_> {
             ""
         };
         format!("{name}({}){nocase}", arguments.join(", "))
+    }
+
+    /// How many arguments a call of `min` to `max` gets: each count in that range.
+    fn argument_count(&mut self, min: usize, max: usize) -> usize {
+        min + self.d.below(max.saturating_sub(min) + 1)
     }
 
     /// An argument after the field of the predicate `name`: a pattern for
@@ -1032,9 +1040,10 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("yaral.rs"),
-            || {
+            0x81fd_1833_e6fc_92c0,
+            |written| {
                 for bytes in super::super::tests::buffers(6_000, 0x3165) {
-                    let _ = query(&mut Unstructured::new(&bytes));
+                    written.add(&query(&mut Unstructured::new(&bytes)));
                 }
             },
         );
@@ -1060,6 +1069,24 @@ mod tests {
                 f(&mut generator)
             })
             .collect()
+    }
+
+    /// The catalogue's functions all close their arity today, so no census draw
+    /// tells these rules apart: they are held here, on arities it may hold tomorrow.
+    #[test]
+    fn a_call_takes_each_count_of_its_arity_and_an_open_one_takes_one_more() {
+        assert_eq!(arity(1, None), (1, 2));
+        assert_eq!(arity(2, None), (2, 3));
+        assert_eq!(arity(2, Some(2)), (2, 2));
+        assert_eq!(arity(1, Some(5)), (1, 3));
+        let counts = |min: usize, max: usize| -> std::collections::BTreeSet<String> {
+            written(|g| g.argument_count(min, max).to_string())
+                .into_iter()
+                .collect()
+        };
+        assert_eq!(counts(1, 3), ["1", "2", "3"].map(String::from).into());
+        assert_eq!(counts(2, 2), ["2"].map(String::from).into());
+        assert_eq!(counts(3, 1), ["3"].map(String::from).into());
     }
 
     #[test]
@@ -1234,7 +1261,7 @@ mod tests {
                     fallbacks += 1;
                     continue;
                 }
-                let any = generator.leaf(Gen::is_any);
+                let any = generator.leaf(|_| true);
                 floats += usize::from(matches!(any.ty, Ty::Float));
                 if let Ty::Enum(values) = &any.ty {
                     assert!(!values.is_empty(), "an enum without values: {}", any.path);

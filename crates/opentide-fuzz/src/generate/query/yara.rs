@@ -64,27 +64,41 @@ fn modules() -> &'static BTreeMap<String, Module> {
         let mut out = BTreeMap::new();
         for name in &catalog.known_modules {
             let mut module = Module::default();
-            collect(catalog, name, "", &mut module);
+            let children = |path: &str| catalog.children(name, path).cloned().collect();
+            collect(&children, &catalog.keywords, "", &mut module);
             out.insert(name.clone(), module);
         }
         out
     })
 }
 
-/// Reads the members under `path` of `module`, a level at a time: a structure is
-/// walked into, an array of structures keeps its element's scalar fields.
-fn collect(catalog: &Catalog, module: &str, path: &str, into: &mut Module) {
-    let members: Vec<&Member> = catalog.children(module, path).collect();
-    for member in members {
-        if member.path.contains("[]") || member.path.contains("{}") {
-            continue;
-        }
-        // A member named like a keyword (`macho.segments[].filesize`) cannot be written.
-        if member
-            .path
+/// Whether the member at `path` is written by its path: not an element's (`[]`)
+/// or a key's (`{}`), and no segment named like a keyword
+/// (`macho.segments[].filesize`).
+fn writable(path: &str, keywords: &std::collections::BTreeSet<String>) -> bool {
+    !path.contains("[]")
+        && !path.contains("{}")
+        && !path
             .split('.')
-            .any(|segment| catalog.keywords.contains(segment.trim_end_matches("[]")))
-        {
+            .any(|segment| keywords.contains(segment.trim_end_matches("[]")))
+}
+
+/// The members of a module directly under a path (`""`: the module itself), as
+/// `Catalog::children` lists them.
+type Children<'a> = dyn Fn(&str) -> Vec<Member> + 'a;
+
+/// Reads the members under `path` of a module (`children` lists them), a level
+/// at a time: a structure is walked into, an array keeps its element's scalar
+/// fields (an array of scalars has none: no member is under its `[]`), a
+/// dictionary of strings is kept.
+fn collect(
+    children: &Children<'_>,
+    keywords: &std::collections::BTreeSet<String>,
+    path: &str,
+    into: &mut Module,
+) {
+    for member in children(path) {
+        if !writable(&member.path, keywords) {
             continue;
         }
         let name = member.path.clone();
@@ -93,7 +107,7 @@ fn collect(catalog: &Catalog, module: &str, path: &str, into: &mut Module) {
             Kind::Float => into.floats.push(name),
             Kind::String => into.strings.push(name),
             Kind::Boolean => into.booleans.push(name),
-            Kind::Struct => collect(catalog, module, &member.path, into),
+            Kind::Struct => collect(children, keywords, &member.path, into),
             Kind::Function => {
                 let overloads: Vec<(String, String)> = member
                     .overloads
@@ -105,15 +119,15 @@ fn collect(catalog: &Catalog, module: &str, path: &str, into: &mut Module) {
                     into.functions.push((name, overloads));
                 }
             }
-            Kind::Array if member.element == Some(Kind::Struct) => {
+            Kind::Array => {
                 let element = format!("{}[]", member.path);
-                let fields: Vec<(String, Kind)> = catalog
-                    .children(module, &element)
+                let fields: Vec<(String, Kind)> = children(&element)
+                    .into_iter()
                     .filter_map(|m| {
                         let leaf = m.path.strip_prefix(element.as_str())?.strip_prefix('.')?;
                         (matches!(m.kind, Kind::Integer | Kind::String)
                             && !leaf.contains(['[', '{'])
-                            && !catalog.keywords.contains(leaf))
+                            && !keywords.contains(leaf))
                         .then(|| (leaf.to_owned(), m.kind))
                     })
                     .collect();
@@ -1308,6 +1322,65 @@ impl File<'_, '_> {
 mod tests {
     use super::*;
 
+    /// What the walk keeps of members the catalogue may hold tomorrow: no
+    /// dictionary today has values other than strings, so no census draw tells
+    /// the dictionary's guard from `true`.
+    #[test]
+    fn the_walk_keeps_scalars_structures_arrays_of_structures_and_dictionaries_of_strings() {
+        let member = |path: &str, kind: Kind, element: Option<Kind>| Member {
+            module: "m".to_owned(),
+            path: path.to_owned(),
+            kind,
+            element,
+            doc: None,
+            overloads: Vec::new(),
+        };
+        let members = [
+            member("n", Kind::Integer, None),
+            member("s", Kind::Struct, None),
+            member("s.f", Kind::Float, None),
+            member("list", Kind::Array, Some(Kind::Integer)),
+            member("rows", Kind::Array, Some(Kind::Struct)),
+            member("rows[].id", Kind::Integer, None),
+            member("rows[].at", Kind::String, None),
+            member("rows[].ok", Kind::Boolean, None),
+            member("names", Kind::Dict, Some(Kind::String)),
+            member("sizes", Kind::Dict, Some(Kind::Integer)),
+        ];
+        let children = |path: &str| {
+            members
+                .iter()
+                .filter(|m| opentide_yara::catalog::parent_of(&m.path) == path)
+                .cloned()
+                .collect()
+        };
+        let keywords = ["at".to_owned()].into();
+        let mut module = Module::default();
+        collect(&children, &keywords, "", &mut module);
+        assert_eq!(module.integers, ["n"]);
+        assert_eq!(module.floats, ["s.f"]);
+        assert_eq!(
+            module.arrays,
+            [("rows".to_owned(), vec![("id".to_owned(), Kind::Integer)])]
+        );
+        assert_eq!(module.dicts, ["names"]);
+    }
+
+    /// No member the walk reaches today is an element's or a key's, so no census
+    /// draw tells this filter from a weaker one: it is held here.
+    #[test]
+    fn a_member_is_written_by_its_path_unless_an_element_a_key_or_a_keyword() {
+        let keywords: std::collections::BTreeSet<String> =
+            ["filesize", "at"].map(String::from).into();
+        assert!(writable("pe.number_of_sections", &keywords));
+        assert!(writable("console.log", &keywords));
+        assert!(!writable("pe.sections[]", &keywords));
+        assert!(!writable("pe.version_info{}", &keywords));
+        assert!(!writable("macho.segments[].filesize", &keywords));
+        assert!(!writable("x.at", &keywords));
+        assert!(!writable("filesize[]", &keywords));
+    }
+
     /// Every alternative of every `choose!` and `dispatch!` of this file is
     /// written, under each profile and with none (`generate::choose`).
     #[test]
@@ -1315,10 +1388,11 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("yara.rs"),
-            || {
+            0x9b65_3ae1_179d_b1b5,
+            |written| {
                 for dialect in [None, Some(Dialect::Harfanglab), Some(Dialect::Bitdefender)] {
                     for bytes in crate::generate::query::tests::buffers(3_000, 0x3165) {
-                        let _ = rule(&mut Unstructured::new(&bytes), dialect);
+                        written.add(&rule(&mut Unstructured::new(&bytes), dialect));
                     }
                 }
             },

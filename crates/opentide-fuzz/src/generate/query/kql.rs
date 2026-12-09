@@ -498,9 +498,10 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("kql.rs"),
-            || {
+            0x19d5_4365_372c_1364,
+            |written| {
                 for bytes in buffers(1_500, 0x3164_0000_0006) {
-                    let _ = super::query(&mut Unstructured::new(&bytes));
+                    written.add(&super::query(&mut Unstructured::new(&bytes)));
                 }
             },
         );
