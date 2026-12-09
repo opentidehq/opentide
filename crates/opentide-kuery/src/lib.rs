@@ -115,22 +115,15 @@ impl Kibana {
 
     /// Whether Kibana reads a `not` inside an unquoted value as text: from
     /// 9.6 (elastic/kibana#297585), and on Serverless. Before, the value
-    /// ends at the `not ` and the query fails.
+    /// ends at the `not ` and the query fails. A `not` that white space and
+    /// no clause follow (`response:200 and not `) is read as text, the value
+    /// `not`, from the same releases (`grammar.peggy`'s `TrailingNot`, #3253).
     pub(crate) fn reads_embedded_not(self) -> bool {
         match self {
             Self::Unknown => false,
             Self::Line(major, minor) => (major, minor) >= (9, 6),
             Self::Serverless => true,
         }
-    }
-
-    /// Whether Kibana reads a `not` that white space and no clause follow
-    /// (`response:200 and not `) as text, the value `not`: from 9.6
-    /// (`grammar.peggy`'s `TrailingNot`, on the 9.6 branch and not on 9.5),
-    /// and on Serverless; the same releases as [`Kibana::reads_embedded_not`]
-    /// (#3253). Before, the query fails there.
-    pub(crate) fn reads_trailing_not(self) -> bool {
-        self.reads_embedded_not()
     }
 }
 

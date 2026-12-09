@@ -35,6 +35,19 @@ fn lowercase_operators_are_terms() {
     );
 }
 
+/// A bound that ends in a lone backslash is flagged on that backslash alone.
+#[test]
+fn a_lone_backslash_is_flagged_on_its_byte() {
+    let d = analyze("x:[a\\ TO b]").diagnostics;
+    let d: Vec<_> = d
+        .iter()
+        .filter(|d| d.code == codes::LUCENE_ESCAPE)
+        .collect();
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert_eq!(d[0].range.start.character, 4);
+    assert_eq!(d[0].range.end.character, 5);
+}
+
 #[test]
 fn parse_errors_are_reported() {
     assert!(codes_of("name:(a OR b").contains(&codes::LUCENE_PARSE_ERROR.to_string()));
