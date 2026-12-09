@@ -203,6 +203,8 @@ class Shard:
     seconds: dict[str, float] = field(default_factory=dict)
     #: Seconds the build and baseline took.
     baseline: float = 0.0
+    #: Tests (`<binary> <test>`) whose baseline failed once and passed on the re-run.
+    flaky: list[str] = field(default_factory=list)
 
     @property
     def reported(self) -> bool:
@@ -232,7 +234,10 @@ def read_shard(folder: Path, index: int) -> Shard:
     status_path = folder / "status"
     text = status_path.read_text(encoding="utf-8").strip() if status_path.is_file() else ""
     seconds, baseline = read_durations(out / "outcomes.json")
-    return Shard(index, listed, outcomes, int(text) if text.isdigit() else None, seconds, baseline)
+    flaky_path = folder / "flaky"
+    flaky = flaky_path.read_text(encoding="utf-8").split("\n") if flaky_path.is_file() else []
+    return Shard(index, listed, outcomes, int(text) if text.isdigit() else None, seconds, baseline,
+                 [name.strip() for name in flaky if name.strip()])  # fmt: skip
 
 
 def read_durations(path: Path) -> tuple[dict[str, float], float]:
@@ -1081,6 +1086,41 @@ def file_issue(
     ).strip()  # fmt: skip
 
 
+def flaky_baselines(
+    names: Sequence[str], run_gh: Run, repo: str, run_url: str, file_issues: bool, known: bool
+) -> list[str]:
+    """The summary's "Flaky baseline" section; on development an issue a test, once.
+
+    A baseline that failed and passed on its re-run is green, and a warning in a
+    green log reaches no one: the test is an issue labelled `mutants` (the survivors'
+    label and `known_keys`' dedupe: the key hashes the test's name).
+    """
+    if not names:
+        return []
+    lines = ["\n### Flaky baseline\n", "These tests failed the unmutated baseline and passed "
+             "on its re-run; a flaky test is a bug to fix, not to hide:"]  # fmt: skip
+    held = known_keys(run_gh, repo) if file_issues or known else set()
+    labelled = False
+    for name in names:
+        key = hashlib.sha256(f"flaky-baseline\n{name}".encode()).hexdigest()[:16]
+        if key in held:
+            lines.append(f"- `{name}` (already reported)")
+        elif file_issues:
+            if not labelled:
+                ensure_label(run_gh, repo)
+                labelled = True
+            body = (f"The nightly's baseline failed `{name}` and passed it on a re-run "
+                    f"({run_url}).\n\n"
+                    "Find why it is nondeterministic (load, ordering, a race) and fix the test or "
+                    "the code; close this issue once fixed.\n\n"
+                    f"<!-- mutants-keys: {key} -->\n")  # fmt: skip
+            url = file_issue(run_gh, repo, f"Flaky baseline: {name}", body)
+            lines.append(f"- [`{name}`]({url})")
+        else:
+            lines.append(f"- `{name}` (not filed: `--file-issues` is off)")
+    return lines
+
+
 def merge_groups(groups: list[Group], limit: int) -> list[Group]:
     """At most `limit` groups: the smallest ones past it fold into one."""
     if len(groups) <= limit:
@@ -1163,6 +1203,8 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
             "tests this window again (its base stays where it was)."
         )
     lines += shard_times(shards, args.plan / SHARDS_FILE)
+    lines += flaky_baselines(sorted({n for s in shards for n in s.flaky}), run_gh, repo, run_url,
+                             args.file_issues, args.known)  # fmt: skip
     survivors = [m for m in listed if outcomes.get(m.name) == "missed"]
     if survivors and base:
         metadata = json.loads(

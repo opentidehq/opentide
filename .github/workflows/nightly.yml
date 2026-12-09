@@ -587,6 +587,7 @@ jobs:
           name: mutants-shard-${{ matrix.shard }}
           path: |
             mutants-shard/status
+            mutants-shard/flaky
             mutants-shard/mutants.out/*.txt
             mutants-shard/mutants.out/*.json
           if-no-files-found: ignore

@@ -145,6 +145,9 @@ def test_a_baseline_that_fails_once_and_passes_is_a_warning_naming_the_test(
     assert "::warning::baseline failed once: " in done.stdout and "flaky_one" in done.stdout
     assert "::error" not in done.stdout
     assert files["status"].read_text(encoding="utf-8").strip() == "2"
+    # The flake reaches the report (nightly_mutants.py lists and files it): `<binary> <test>`.
+    flaky = sandbox["work"] / "mutants-shard" / "flaky"
+    assert flaky.read_text(encoding="utf-8") == "opentide-cli::mcp_stdio flaky_one\n"
 
 
 def test_a_baseline_that_fails_twice_is_red(sandbox: dict[str, Path]) -> None:
@@ -155,6 +158,7 @@ def test_a_baseline_that_fails_twice_is_red(sandbox: dict[str, Path]) -> None:
     assert done.returncode == 1
     assert "::error::cargo mutants exited 4" in done.stdout and "broken_one" in done.stdout
     assert files["status"].read_text(encoding="utf-8").strip() == "4"
+    assert not (sandbox["work"] / "mutants-shard" / "flaky").exists()
 
 
 def test_no_second_baseline_when_the_box_is_spent(sandbox: dict[str, Path]) -> None:

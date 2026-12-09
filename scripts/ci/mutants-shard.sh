@@ -56,16 +56,25 @@ mutants "${MUTANTS_MINUTES}m" || status=$?
 # the build is warm, so the second baseline takes minutes, out of what is left of
 # the box, and the flake is a warning naming the test. Twice red is red.
 if [ "${status}" -eq 4 ]; then
+  failed=""
   log=mutants-shard/mutants.out/log/baseline.log
   if [ -f "${log}" ]; then
-    sed 's/\x1b\[[0-9;]*m//g' "${log}" | grep -a -E '(^|[[:space:]])FAIL[[:space:]]' | sort -u | head -5 \
-      | while IFS= read -r line; do echo "::warning::baseline failed once: ${line}"; done
+    # `<binary> <test>` of each failed test, the colours and counters left out.
+    failed=$(sed 's/\x1b\[[0-9;]*m//g' "${log}" | grep -a -E '(^|[[:space:]])FAIL[[:space:]]' \
+      | awk '{print $(NF-1) " " $NF}' | sort -u | head -5)
+    printf '%s\n' "${failed}" | while IFS= read -r line; do
+      [ -n "${line}" ] && echo "::warning::baseline failed once: ${line}"
+    done
   fi
   left=$((MUTANTS_MINUTES - SECONDS / 60))
   if [ "${left}" -gt 10 ]; then
-    cp -r mutants-shard "${RUNNER_TEMP}/mutants-shard-first-baseline" 2>/dev/null || true
     status=0
     mutants "${left}m" || status=$?
+    # Passed the second time: a flake. `flaky` is in the artifact, and the
+    # report files it as an issue (a warning alone is read by no one).
+    if [ "${status}" -ne 4 ] && [ -n "${failed}" ]; then
+      printf '%s\n' "${failed}" > mutants-shard/flaky
+    fi
   fi
 fi
 

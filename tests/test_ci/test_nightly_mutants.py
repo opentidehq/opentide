@@ -876,3 +876,26 @@ def test_a_diff_with_backticks_cannot_close_its_fence() -> None:
     _, body = nm.render_issue(nm.Group(title="", reference="#1", mutants=[mutant]),
                               nm.keys([mutant]), CONTEXT)  # fmt: skip
     assert "`````diff\n-```\n+````x\n`````" in body
+
+
+def test_a_flaky_baseline_is_listed_and_filed_once(night: dict[str, Any]) -> None:
+    """A baseline that failed and passed on its re-run reaches a human: a heading in the
+    summary and an issue a test, deduplicated as the survivors' are."""
+    (night["args"].shards / "mutants-shard-1" / "flaky").write_text(
+        "opentide-cli::mcp_stdio flaky_one\n", encoding="utf-8"
+    )
+    gh = report(night)
+    titles = [issue["title"] for issue in gh.issues]
+    assert "Flaky baseline: opentide-cli::mcp_stdio flaky_one" in titles
+    summary = night["summary"].read_text(encoding="utf-8")
+    assert "### Flaky baseline" in summary and "mcp_stdio flaky_one" in summary
+    flaky = next(i for i in gh.issues if i["title"].startswith("Flaky baseline"))
+    assert flaky["labels"] == ["mutants"] and len(nm.KEY_MARKER.findall(flaky["body"])) == 1
+    again = report(night, FakeGh(issues=[*night["known"], *(i["body"] for i in gh.issues)]))
+    assert not any(i["title"].startswith("Flaky baseline") for i in again.issues)
+    assert "already reported" in night["summary"].read_text(encoding="utf-8")
+
+
+def test_no_flaky_section_when_no_baseline_flaked(night: dict[str, Any]) -> None:
+    report(night)
+    assert "Flaky baseline" not in night["summary"].read_text(encoding="utf-8")
