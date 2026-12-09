@@ -291,6 +291,43 @@ mod tests {
         );
     }
 
+    /// `TERM(`, `CASE(` and `PREFIX(` are directives only as a word of their
+    /// own: after a letter, a digit, `_` or `.` they are the tail of another
+    /// word, and the `(` opens a group. At the very start of the text they
+    /// are a word of their own.
+    #[test]
+    fn a_directive_name_is_a_word_of_its_own() {
+        let at = |query: &str| unbalanced(query).map(|(span, _)| span.start);
+        assert_eq!(at("TERM(x"), None);
+        assert_eq!(at("CASE(a b"), None);
+        assert_eq!(at("PREFIX(a b"), None);
+        assert_eq!(at("index=a TERM(x"), None);
+        assert_eq!(at("index=a (TERM(x"), Some(8));
+        for before in ["a", "Z", "7", "_", ".", "é"] {
+            let query = format!("index=a {before}TERM(x");
+            // `é` is not a word byte: it is two bytes, each past ASCII.
+            let want = if before == "é" {
+                None
+            } else {
+                Some(8 + before.len() + 4)
+            };
+            assert_eq!(at(&query), want, "{query}");
+        }
+        assert_eq!(at("index=a foo.CASE(x"), Some(16));
+    }
+
+    /// A directive left open ends at white space: what comes after is read as
+    /// ordinary text, so a `)` there has no `(`.
+    #[test]
+    fn a_directive_left_open_ends_at_white_space() {
+        let at = |query: &str| unbalanced(query).map(|(span, _)| span.start);
+        assert_eq!(at("index=a TERM(x )"), Some(15));
+        assert_eq!(at("index=a TERM(x\t)"), Some(15));
+        assert_eq!(at("index=a TERM(x\n)"), Some(15));
+        assert_eq!(at("index=a TERM(x)"), None);
+        assert_eq!(at("index=a TERM(x | y)"), Some(18));
+    }
+
     #[test]
     fn the_syntax_error_names_the_parenthesis() {
         for (src, at, text) in [
