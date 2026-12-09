@@ -57,6 +57,7 @@ pub enum DatasetDeclaration {
 /// the table alone.
 pub fn declare_dataset(toml: Option<&str>, platform: &str, name: &str) -> DatasetDeclaration {
     let text = toml.unwrap_or("");
+    // `\n` alone is right in this module: TOML has no lone `\r` and the parse below refuses one.
     // Editors do not count a byte-order mark as a character of the first line.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let document = match toml_edit::Document::parse(text) {
@@ -611,6 +612,26 @@ FlowType_s = { type = "string" }
 
     /// `insert_into_array` only sees text `declare_dataset` has parsed, and TOML
     /// has no bare carriage return: one before the closing `]` is refused.
+    /// #3359: a lone `\r` is no line break of TOML's: the file is refused
+    /// wherever it is, so `\n` alone gives every position this module makes.
+    #[test]
+    fn a_lone_carriage_return_is_refused_wherever_it_is() {
+        for text in [
+            "# c\r[[logsources]]\rname = \"A\"\r",
+            "logsources = [\r{ name = \"A\", system = \"sentinel\" }]\n",
+            "logsources = [] # c\rx\n",
+            "a = \"\"\"x\ry\"\"\"\n",
+        ] {
+            assert!(
+                matches!(
+                    declare_dataset(Some(text), "sentinel", "T"),
+                    DatasetDeclaration::Refused(_)
+                ),
+                "{text:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_bare_carriage_return_before_the_closing_bracket_is_refused() {
         for text in [
