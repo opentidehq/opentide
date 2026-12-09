@@ -579,45 +579,7 @@ jobs:
       # interrupted it; 137: it was killed ten minutes after that. Anything
       # else (a build or baseline failure, a usage error) fails the shard.
       - name: The shard's mutants, time-boxed
-        run: |
-          mkdir -p mutants-shard
-          status=0
-          # Memory and disk in the log every five minutes (a plain line: a step
-          # shows ten annotations at most): a runner that dies takes the upload
-          # with it, the log is what is left. It stops its own `sleep` with it.
-          (
-            trap 'kill "${sleeper}" 2>/dev/null; exit 0' TERM
-            while :; do
-              sleep 300 &
-              sleeper=$!
-              wait "${sleeper}"
-              echo "shard ${SHARD}: $(free -m | awk '/Mem:/{print "memory used " $3 " MB of " $2}'), $(df -h / | awk 'NR==2{print "disk free " $4}')"
-            done
-          ) &
-          sampler=$!
-          # The shard's packages and its part of them (`--package`, `--shard`),
-          # as the plan weighed them: one argument a line.
-          python3 scripts/ci/nightly_mutants.py shard-args --plan mutants-plan \
-            --shard "${SHARD}" > "${RUNNER_TEMP}/mutants-scope.txt"
-          mapfile -t scope < "${RUNNER_TEMP}/mutants-scope.txt"
-          # Without the step's output and summary files: a test (or a mutant of
-          # it) that writes the step's outputs, as `xtask fuzz select` does,
-          # would append to this step's, and a line that is not `name=value`
-          # fails the step after the box (run 47961310901, shard 14; #2584).
-          env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY \
-            timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m" \
-            cargo mutants --in-place --in-diff mutants-plan/mutants.diff \
-              "${scope[@]}" --shuffle --timeout-multiplier 3 \
-              --caught --unviable --cargo-test-arg=--profile=mutants \
-              --output mutants-shard || status=$?
-          kill "${sampler}" 2>/dev/null || true
-          wait "${sampler}" 2>/dev/null || true
-          echo "${status}" > mutants-shard/status
-          case "${status}" in
-            0 | 2 | 3) ;;
-            124 | 137) echo "::notice::The ${MUTANTS_MINUTES}-minute time box ended the shard: the report counts the mutants it did not reach." ;;
-            *) echo "::error::cargo mutants exited ${status}"; exit 1 ;;
-          esac
+        run: scripts/ci/mutants-shard.sh
       - name: Upload the outcomes
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
