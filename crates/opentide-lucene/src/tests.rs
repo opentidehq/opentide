@@ -48,6 +48,23 @@ fn a_lone_backslash_is_flagged_on_its_byte() {
     assert_eq!(d[0].range.end.character, 5);
 }
 
+/// A bad `\u` and a dropped backslash are each flagged on the backslash and
+/// the byte after it, at offsets that are neither 0 nor 2.
+#[test]
+fn a_bad_unicode_and_a_dropped_backslash_are_flagged_on_two_bytes() {
+    for (src, start, error) in [("x:abc\\u12", 5, true), ("x:\"ab\\q\"", 5, false)] {
+        let d = analyze(src).diagnostics;
+        let d: Vec<_> = d
+            .iter()
+            .filter(|d| d.code == codes::LUCENE_ESCAPE)
+            .collect();
+        assert_eq!(d.len(), 1, "{src:?}: {d:#?}");
+        assert_eq!(d[0].severity == Severity::Error, error, "{src:?}");
+        assert_eq!(d[0].range.start.character, start, "{src:?}");
+        assert_eq!(d[0].range.end.character, start + 2, "{src:?}");
+    }
+}
+
 #[test]
 fn parse_errors_are_reported() {
     assert!(codes_of("name:(a OR b").contains(&codes::LUCENE_PARSE_ERROR.to_string()));
