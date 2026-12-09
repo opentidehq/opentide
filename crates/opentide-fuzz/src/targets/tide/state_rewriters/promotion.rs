@@ -271,11 +271,12 @@ fn error_is_expected(error: &Error, document: &node::Document, target: &str, tex
 }
 
 /// The file has a block scalar status: a `status` key whose value starts
-/// with `|` or `>` (a header such as `|-` or `>2+`). The promotion
-/// replaces the text inside it and keeps its header, so a quoted target is
-/// text there, and a literal block's trailing line break is part of the
-/// value: the read-back check finds a different value and refuses (or finds
-/// no YAML), which is the check doing its work, so such a file may be refused.
+/// with `|` or `>` (a header such as `|-` or `>2+`). The YAML node starts
+/// at the header, so the promotion replaces the whole block, header and
+/// text, with the target; a literal block's trailing line break is part of
+/// the value. Where the result reads back as another value (or no YAML) the
+/// read-back check refuses, which is the check doing its work, so such a
+/// file may be refused.
 /// A comment line, or a word that only holds "status", is not one.
 fn block_scalar_status(text: &str) -> bool {
     yaml_lines(text).any(|line| {
