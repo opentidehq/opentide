@@ -146,6 +146,32 @@ fn string_escape() {
     clean("x := \"a\\\"b\\\\c\\n\\t\"");
 }
 
+/// The finding spans the `\` and the character after it, and names that
+/// character: the span's offsets are not the node's start alone.
+#[test]
+fn string_escape_names_and_spans_the_bad_escape() {
+    // `x := "a\qb"`: the string starts at byte 5, the `\` is its byte 2.
+    let d = analyze("x := \"a\\qb\"").diagnostics;
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert!(d[0].message.starts_with("`\\q` is not"), "{}", d[0].message);
+    assert_eq!(
+        d[0].range,
+        opentide_core::Range::new(
+            opentide_core::Position::new(0, 7),
+            opentide_core::Position::new(0, 9)
+        )
+    );
+    // Two findings, the second after text: each span is its own.
+    let d = analyze("x := \"ab\\q\\zc\"").diagnostics;
+    let at: Vec<_> = d
+        .iter()
+        .map(|d| (d.range.start.character, d.range.end.character))
+        .collect();
+    assert_eq!(at, vec![(8, 10), (10, 12)], "{d:#?}");
+    assert!(d[0].message.starts_with("`\\q` is not"), "{}", d[0].message);
+    assert!(d[1].message.starts_with("`\\z` is not"), "{}", d[1].message);
+}
+
 #[test]
 fn free_text_after_aggregate() {
     only("groupBy(aid) | error", codes::CQL_FREE_TEXT_AFTER_AGGREGATE);
