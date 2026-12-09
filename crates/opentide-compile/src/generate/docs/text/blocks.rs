@@ -47,11 +47,9 @@
 //! pair with no earlier unpaired run, are spans to a renderer across line
 //! breaks (6.1; #3345). The `pulldown-cmark` property tests hold it.
 
-use super::html::{copy_range, tags_bytes};
 #[cfg(verus_keep_ghost)]
-use super::html::{
-    amp_lt, et, lemma_et_free, lemma_tk, lt_free, opens_tag, piece, tk, unpaired,
-};
+use super::html::{amp_lt, et, lemma_et_free, lemma_tk, lt_free, opens_tag, piece, tk, unpaired};
+use super::html::{copy_range, tags_bytes};
 use vstd::prelude::*;
 
 verus! {
@@ -1370,7 +1368,7 @@ fn tail_ok(bytes: &[u8], i: usize, e: usize) -> (r: bool)
     {
         k += 1;
     }
-    let start = k;
+    let ghost start = k;
     while k < e && (bytes[k] == 10 || bytes[k] == 13)
         invariant
             start <= k <= e <= bytes.len(),
@@ -1394,7 +1392,6 @@ fn tail_ok(bytes: &[u8], i: usize, e: usize) -> (r: bool)
 
 /// The fence character and the length of its run when the line `bytes[a..b]`
 /// opens a fenced code block ([`fence_open`]).
-#[expect(clippy::many_single_char_names, reason = "the positions of a line: start, end, bytes")]
 pub(crate) fn fence_marker(bytes: &[u8], a: usize, b: usize) -> (r: Option<(u8, usize)>)
     requires
         a <= b <= bytes.len(),
