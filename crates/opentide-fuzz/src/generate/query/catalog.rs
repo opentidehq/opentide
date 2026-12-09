@@ -38,6 +38,12 @@ fn callable(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// A function row the generator leaves out: a deprecated alias, a function of one dialect only
+/// (it has a profile) or one whose name a call cannot be written with.
+fn left_out(deprecated: bool, profile: bool, name: &str) -> bool {
+    deprecated || profile || !callable(name)
+}
+
 /// KQL's catalog, as far as the generator reads it.
 #[derive(Debug)]
 pub struct Kql {
@@ -71,7 +77,7 @@ pub fn kql() -> &'static Kql {
         let mut scalars = Vec::new();
         let mut aggregates = Vec::new();
         for row in &sentinel.functions {
-            if row.deprecated.is_some() || row.profile.is_some() || !callable(&row.name) {
+            if left_out(row.deprecated.is_some(), row.profile.is_some(), &row.name) {
                 continue;
             }
             let function = Function {
@@ -337,6 +343,28 @@ pub fn eql() -> &'static Eql {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_function_row_is_left_out_for_each_reason_alone() {
+        assert!(!left_out(false, false, "ago"));
+        assert!(left_out(true, false, "ago"));
+        assert!(left_out(false, true, "ago"));
+        assert!(left_out(false, false, "a-b"));
+        assert!(left_out(false, false, ""));
+        assert!(left_out(true, true, "1x"));
+    }
+
+    #[test]
+    fn a_callable_name_is_letters_digits_and_underscores_not_starting_with_a_digit() {
+        assert!(callable("ago"));
+        assert!(callable("_x"));
+        assert!(callable("a_1"));
+        assert!(callable("A9"));
+        assert!(!callable("1a"));
+        assert!(!callable("a-b"));
+        assert!(!callable("a.b"));
+        assert!(!callable(""));
+    }
 
     #[test]
     fn the_kql_catalog_has_what_the_generator_reads() {
