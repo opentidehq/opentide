@@ -744,20 +744,9 @@ pub fn encode_lsp_semantic_tokens(tokens: &[HighlightToken]) -> Vec<u32> {
     )
 }
 
-/// The types the order proofs read, declared to Verus: plain structs with public
-/// fields, read through them. Trusted: docs/internal/proofs.md.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-pub struct ExByteSpan(ByteSpan);
-
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-pub struct ExPosition(opentide_core::Position);
-
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-pub struct ExRange(Range);
-
+/// The type the order proofs read, declared to Verus: a plain struct with public
+/// fields (`ByteSpan`, `Position` and `Range` are declared by opentide-core).
+/// Trusted: docs/internal/proofs.md.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
 pub struct ExHighlightToken(HighlightToken);
@@ -1104,7 +1093,7 @@ proof fn lemma_sorted_pairwise(starts: Seq<(int, int)>, i: int, j: int)
 }
 
 /// Encodes the kept tokens, five `u32` each ([`Encoder::push`], proved). The
-/// tokens must be sorted by position, as [`tokens_with`] leaves them
+/// tokens must be sorted by position, as `tokens_at` leaves them
 /// (`order_tokens`): the result decodes to the starts of the kept tokens
 /// (`decode_starts`), a subsequence of the tokens' in their order.
 #[expect(
@@ -1251,51 +1240,226 @@ fn html_escape(s: &str) -> String {
 /// `source`, when one is; otherwise from a [`LineIndex`] built here. An
 /// engine that holds a [`LineIndex`] of `source` passes it to
 /// [`tokens_in`] instead (ADR 0014 §1: one table per analysis).
+///
+/// # Errors
+///
+/// A span names a capture the spec does not know.
 pub fn tokens_from_spans(
     spec: &HighlightSpec,
     source: &str,
     spans: &[(ByteSpan, &str)],
 ) -> Result<Vec<HighlightToken>, HighlightError> {
+    let types = token_types(spec, spans)?;
     if opentide_core::line_index_installed(source) {
-        tokens_with(spec, spans, |span| {
-            opentide_core::span_to_range(source, span)
-        })
+        Ok(tokens_in_scope(source, spans, types.as_slice()))
     } else {
-        tokens_in(spec, &LineIndex::new(source), spans)
+        Ok(tokens_at(&LineIndex::new(source), spans, types.as_slice()))
     }
 }
 
 /// [`tokens_from_spans`], with the ranges from `lines`, the caller's line
 /// table of the text.
+///
+/// # Errors
+///
+/// A span names a capture the spec does not know.
 pub fn tokens_in(
     spec: &HighlightSpec,
     lines: &LineIndex<'_>,
     spans: &[(ByteSpan, &str)],
 ) -> Result<Vec<HighlightToken>, HighlightError> {
-    tokens_with(spec, spans, |span| lines.range(span))
+    let types = token_types(spec, spans)?;
+    Ok(tokens_at(lines, spans, types.as_slice()))
 }
 
-/// Orders the tokens by byte start with [`order_tokens`] (proved sorted by
-/// position when `range` places each start as `placed` says), so that
-/// [`encode_semantic_tokens_with`]'s input is in the order it requires.
-fn tokens_with(
+/// The token type of each span's capture, in order.
+fn token_types(
     spec: &HighlightSpec,
     spans: &[(ByteSpan, &str)],
-    range: impl Fn(ByteSpan) -> opentide_core::Range,
-) -> Result<Vec<HighlightToken>, HighlightError> {
-    let mut out = Vec::with_capacity(spans.len());
-    for (span, capture) in spans {
-        let token_type = spec.token_index(capture)?;
-        out.push(HighlightToken {
-            span: *span,
-            range: range(*span),
-            capture: (*capture).to_string(),
-            token_type,
-        });
+) -> Result<Vec<u32>, HighlightError> {
+    let mut types = Vec::with_capacity(spans.len());
+    for (_, capture) in spans {
+        types.push(spec.token_index(capture)?);
+    }
+    Ok(types)
+}
+
+verus! {
+
+use vstd::string::StringExecFns;
+
+/// The tokens of `spans`, the `i`th with type `types[i]` and range
+/// `ranges[i]`: the plain join of the three lists.
+fn assemble(spans: &[(ByteSpan, &str)], types: &[u32], ranges: &[Range]) -> (out: Vec<
+    HighlightToken,
+>)
+    requires
+        types@.len() == spans@.len(),
+        ranges@.len() == spans@.len(),
+    ensures
+        out@.len() == spans@.len(),
+        forall|i: int|
+            0 <= i < spans@.len() ==> (#[trigger] out@[i]).span == spans@[i].0 && out@[i].range
+                == ranges@[i],
+{
+    let mut out: Vec<HighlightToken> = Vec::with_capacity(spans.len());
+    let mut i = 0usize;
+    while i < spans.len()
+        invariant
+            i <= spans@.len(),
+            types@.len() == spans@.len(),
+            ranges@.len() == spans@.len(),
+            out@.len() == i,
+            forall|k: int|
+                0 <= k < i ==> (#[trigger] out@[k]).span == spans@[k].0 && out@[k].range
+                    == ranges@[k],
+        decreases spans@.len() - i,
+    {
+        out.push(
+            HighlightToken {
+                span: spans[i].0,
+                range: ranges[i],
+                capture: String::from_str(spans[i].1),
+                token_type: types[i],
+            },
+        );
+        i += 1;
+    }
+    out
+}
+
+/// The ranges of `spans` in the text of `lines`: each start is the position
+/// of its byte offset (`opentide_core::position_placed`) in a text within
+/// the 4 GiB bound.
+fn ranges_at(lines: &LineIndex<'_>, spans: &[(ByteSpan, &str)]) -> (out: Vec<Range>)
+    ensures
+        out@.len() == spans@.len(),
+        opentide_spec::text_within_bound(opentide_spec::utf8_len(lines.text())) ==> forall|i: int|
+            0 <= i < spans@.len() ==> opentide_core::position_placed(
+                lines.text(),
+                (#[trigger] spans@[i]).0.start as nat,
+                out@[i].start,
+            ),
+{
+    let mut out: Vec<Range> = Vec::with_capacity(spans.len());
+    let mut i = 0usize;
+    while i < spans.len()
+        invariant
+            i <= spans@.len(),
+            out@.len() == i,
+            opentide_spec::text_within_bound(opentide_spec::utf8_len(lines.text())) ==> forall|
+                k: int,
+            |
+                0 <= k < i ==> opentide_core::position_placed(
+                    lines.text(),
+                    (#[trigger] spans@[k]).0.start as nat,
+                    out@[k].start,
+                ),
+        decreases spans@.len() - i,
+    {
+        out.push(lines.range(spans[i].0));
+        i += 1;
+    }
+    out
+}
+
+/// [`ranges_at`] for the line table [`opentide_core::with_line_index`]
+/// installed for `source`, or a scan from its start.
+fn ranges_in_scope(source: &str, spans: &[(ByteSpan, &str)]) -> (out: Vec<Range>)
+    ensures
+        out@.len() == spans@.len(),
+        opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) ==> forall|i: int|
+            0 <= i < spans@.len() ==> opentide_core::position_placed(
+                source@,
+                (#[trigger] spans@[i]).0.start as nat,
+                out@[i].start,
+            ),
+{
+    let mut out: Vec<Range> = Vec::with_capacity(spans.len());
+    let mut i = 0usize;
+    while i < spans.len()
+        invariant
+            i <= spans@.len(),
+            out@.len() == i,
+            opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) ==> forall|
+                k: int,
+            |
+                0 <= k < i ==> opentide_core::position_placed(
+                    source@,
+                    (#[trigger] spans@[k]).0.start as nat,
+                    out@[k].start,
+                ),
+        decreases spans@.len() - i,
+    {
+        out.push(opentide_core::span_to_range(source, spans[i].0));
+        i += 1;
+    }
+    out
+}
+
+/// The tokens of `spans` ordered by [`order_tokens`], with the ranges of
+/// `lines`: for a text within the 4 GiB bound, sorted by position as
+/// `encode_semantic_tokens_with` requires. `placed` is derived here, from
+/// `LineIndex::range`'s contract, not held by a test.
+fn tokens_at(lines: &LineIndex<'_>, spans: &[(ByteSpan, &str)], types: &[u32]) -> (out: Vec<
+    HighlightToken,
+>)
+    requires
+        types@.len() == spans@.len(),
+    ensures
+        opentide_spec::text_within_bound(opentide_spec::utf8_len(lines.text())) ==> sorted_starts(
+            tok_starts(out@),
+        ),
+{
+    let ranges = ranges_at(lines, spans);
+    let mut out = assemble(spans, types, ranges.as_slice());
+    let ghost before = out@;
+    proof {
+        let text = lines.text();
+        if opentide_spec::text_within_bound(opentide_spec::utf8_len(text)) {
+            assert(all_placed(text, before)) by {
+                assert forall|i: int| 0 <= i < before.len() implies placed(text, #[trigger] before[i]) by {
+                    assert(before[i].span == spans@[i].0);
+                    assert(before[i].range == ranges@[i]);
+                }
+            }
+        }
     }
     order_tokens(&mut out);
-    Ok(out)
+    out
 }
+
+/// [`tokens_at`] with the ranges [`opentide_core::span_to_range`] gives
+/// `source`.
+fn tokens_in_scope(source: &str, spans: &[(ByteSpan, &str)], types: &[u32]) -> (out: Vec<
+    HighlightToken,
+>)
+    requires
+        types@.len() == spans@.len(),
+    ensures
+        opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) ==> sorted_starts(
+            tok_starts(out@),
+        ),
+{
+    let ranges = ranges_in_scope(source, spans);
+    let mut out = assemble(spans, types, ranges.as_slice());
+    let ghost before = out@;
+    proof {
+        let text = source@;
+        if opentide_spec::text_within_bound(opentide_spec::utf8_len(text)) {
+            assert(all_placed(text, before)) by {
+                assert forall|i: int| 0 <= i < before.len() implies placed(text, #[trigger] before[i]) by {
+                    assert(before[i].span == spans@[i].0);
+                    assert(before[i].range == ranges@[i]);
+                }
+            }
+        }
+    }
+    order_tokens(&mut out);
+    out
+}
+
+} // verus!
 
 /// The TextMate `scopeName` of `language`'s generated grammar (#195).
 ///
