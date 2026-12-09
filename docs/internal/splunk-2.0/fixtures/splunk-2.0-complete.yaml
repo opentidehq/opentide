@@ -20,7 +20,7 @@ configurations:
     flags: [credential-access]
     tenants: [soc-es]
     contributors: [detection-team]
-    name: "Credential Access - LSASS Memory Read - Rule"   # saved-search name; empty = the rule name, as written
+    name: "Endpoint - LSASS Memory Read - Rule"   # saved-search name; empty = the rule name, as written
     description: |                         # `description`; empty = the rule description
       LSASS memory read by a process that is not a known security tool.
     query: |                               # `search`, sent as written (trimmed)
@@ -115,7 +115,7 @@ configurations:
         queue: tier2
         priority: high
     enterprise_security:                   # present: action.correlationsearch.enabled = 1 (ES only)
-      label: "Credential Access - LSASS Memory Read - Rule"   # action.correlationsearch.label
+      label: "LSASS Memory Read"                     # action.correlationsearch.label, the name ES lists
       detection_type: ebd                  # action.correlationsearch.detection_type (ES 8)
       annotations:                         # action.correlationsearch.annotations, JSON
         mitre_attack: [T1003.001]

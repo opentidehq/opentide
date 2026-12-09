@@ -77,7 +77,8 @@ The implementation diverges from `specs/platforms/splunk-1.0.md` in eleven place
 | `[live-9.4]` | Splunk Enterprise **9.4.18**, Docker image `splunk/splunk:9.4` | 2026-12-09 |
 | `[spec]` | `etc/system/README/savedsearches.conf.spec` (1286 lines) and `alert_actions.conf.spec` (688 lines) shipped with 10.6.2.5, and each bundled app's `README/alert_actions.conf.spec` | 2026-12-09 |
 | `[ui]` | Splunk Web 10.6.2.5, `share/splunk/search_mrsparkle/exposed/build/pages/enterprise/search.js`: the alert dialog's `transposeToSavedsearch` (UI fields to settings) and its severity and comparator lists | 2026-12-09 |
-| `[contentctl]` | Splunk's own content tool, `splunk/contentctl` `main`: `contentctl/output/templates/savedsearches_detections.j2` (the keys Splunk writes for ES detections) | 2026-12-09 |
+| `[contentctl]` | Splunk's own content tool, `splunk/contentctl` `main`: `contentctl/output/templates/savedsearches_detections.j2` (the keys Splunk writes for ES detections) and `contentctl/objects/constants.py` (how ES's editor names the searches it saves) | 2026-12-09 |
+| `[es-docs]` | Splunk Enterprise Security documentation: *Upgrade correlation searches in Splunk Enterprise Security* (ES 7.3) and *Create finding-based detections in Splunk Enterprise Security* (ES 8.4), help.splunk.com | 2026-12-09 |
 | `[opentide]` | opentide 1.2.0 (`crates/opentide-compile/src/splunk.rs`, `crates/opentide-connectors/src/splunk.rs`) and its dry run | 2026-12-09 |
 
 Enterprise Security is a licensed premium app and could not be installed. Its two actions were stood in for by an app declaring `[notable]` and `[risk]` the way ES declares them (`is_custom = 1`, `param.*`), so the requests could be stored and read back; what ES itself does with each parameter is from `[contentctl]` and is marked as unverified where it matters.
@@ -115,6 +116,20 @@ Every row was run on both versions with the same result unless the row says othe
 | V14 | Splunk's own `allow_skew` setting moves a scheduled search's start time at random within the given share of its period. 1.0's tenant `allow_skew` is unrelated: it stretches the lookback. | 2.0 exposes Splunk's setting as `schedule.skew`; 1.0's tenant key is not read for 2.0 blocks. |
 
 How to reproduce: [Appendix B](#appendix-b-reproducing-the-research).
+
+### Enterprise Security naming, from the sources
+
+ES could not be installed ([Sources](#sources)), so these rows come from Splunk's documentation and Splunk's own content tool, not from a live run.
+
+| # | Finding | Source | Consequence for 2.0 |
+|---|---|---|---|
+| E1 | ES identifies a correlation search by `action.correlationsearch.enabled = 1` (since ES 4.6.0), not by its name; `action.correlationsearch.label` is the name ES shows. | `[es-docs]` 7.3 | The `enterprise_security` section, not the name, makes a correlation search. |
+| E2 | ES documents that it supports only detections whose name ends with `- Rule`; a detection's name is at most 83 characters, and 99 with its prefix and suffix. | `[es-docs]` 8.4 | On an ES tenant, a block with `enterprise_security` is named `... - Rule`, in at most 99 characters. |
+| E3 | When ES's editor saves or clones a correlation search it names the stanza `<Security domain> - <name> - Rule`, and ES cannot edit a search whose stanza is longer than 99 characters; a cloned ESCU search becomes `Endpoint - ESCU - <name> - Rule - Rule`. | `[contentctl]` `constants.py` | The suffix is ES's editor's convention, applied when a person saves in ES. 2.0 writes the whole name literally, so ES shows what the file says. |
+| E4 | Splunk's own content (ESCU) names stanzas `<app label> - <name> - Rule` and sets the label to the same string. | `[contentctl]` | Two forms are in use; 2.0 requires the suffix and the length, and advises the domain form. |
+| E5 | Splunk without ES stores a saved search under any name (every live run of this RFC). | `[live-10.6]`, `[live-9.4]` | The naming rule applies only where ES runs: it follows the tenant's `enterprise_security`, like the ES actions. |
+
+1.0 imitates half of E3: it appends ` - Rule` when the tenant has ES, without the domain and whatever the rule says, so the name in the file is never the name in Splunk. What ES does with a correlation search named without the suffix (hide it, refuse to edit it, or run it regardless) is not confirmed ([Unresolved questions](#unresolved-questions), 8).
 
 ### What the sources leave open
 
@@ -162,7 +177,7 @@ configurations:
     flags: [credential-access]
     tenants: [soc-es]
     contributors: [detection-team]
-    name: "Credential Access - LSASS Memory Read - Rule"   # saved-search name; empty = the rule name, as written
+    name: "Endpoint - LSASS Memory Read - Rule"   # saved-search name; empty = the rule name, as written
     description: |                         # `description`; empty = the rule description
       LSASS memory read by a process that is not a known security tool.
     query: |                               # `search`, sent as written (trimmed)
@@ -257,7 +272,7 @@ configurations:
         queue: tier2
         priority: high
     enterprise_security:                   # present: action.correlationsearch.enabled = 1 (ES only)
-      label: "Credential Access - LSASS Memory Read - Rule"   # action.correlationsearch.label
+      label: "LSASS Memory Read"                     # action.correlationsearch.label, the name ES lists
       detection_type: ebd                  # action.correlationsearch.detection_type (ES 8)
       annotations:                         # action.correlationsearch.annotations, JSON
         mitre_attack: [T1003.001]
@@ -389,10 +404,15 @@ Adding a parameter to a core action uses the same table with the core name (`nam
 |---|---|---|
 | `actions.notable`, `actions.risk` | allowed | `splunk_enterprise_security_required` (error): Splunk would store the action and nothing would run it (V4) |
 | `enterprise_security:` section | allowed | `splunk_enterprise_security_required` (error) |
-| ES lint advisories (`splunk_es_no_output`, `splunk_annotations_differ`) | run | do not run |
+| `name`, for a block with `enterprise_security` | must end in ` - Rule`, at most 99 characters (`splunk_es_name_invalid`, error) | not checked: the section is already refused |
+| ES lint advisories (`splunk_es_no_output`, `splunk_es_name_convention`, `splunk_annotations_differ`) | run | do not run |
 | saved-search name, `action.correlationsearch.*` when the block has no section | not added | not added |
 
 A rule routed to both kinds of tenant uses a modifier to drop its ES parts on the plain one (`unset` of `actions.notable` and `enterprise_security`, conditioned on the tenant), which the dry run shows.
+
+**Names.** 2.0 adds nothing to a name: `name` is the saved-search name, written as given, on every tenant. Enterprise Security has a naming rule of its own (E2, E3), so on an ES tenant a block with an `enterprise_security` section must carry a `name` that ends in ` - Rule` and is at most 99 characters long (`splunk_es_name_invalid`). The default for `name`, the rule's name, has no suffix, so an ES block states its name; nothing appends one. The advisory `splunk_es_name_convention` (info) suggests the form ES's editor writes, `<Security domain> - <label> - Rule`, with the domain from `actions.notable.security_domain` capitalized (`Access`, `Endpoint`, `Network`, `Threat`, `Identity`, `Audit`); its quick fix, and the completion for `enterprise_security`, write that name into the file. `enterprise_security.label`, the name ES lists, stays required. Changing `name` renames the saved search ([Deploy lifecycle](#12-deploy-lifecycle)).
+
+An error rather than a derived suffix: deriving the name from the section's presence, or from the tenant, would again make the deployed name differ from the file. The error is fixed once, in the file, and the name stays literal.
 
 ### 8. Validation
 
@@ -409,6 +429,7 @@ A rule routed to both kinds of tenant uses a modifier to drop its ES parts on th
 | `splunk_action_unavailable` | opentide | a routed tenant's `setup.actions` does not list the action | tenant `core` does not have `soar_ticket` | | `splunk-2.0-action-unavailable/` |
 | `splunk_action_redefined` | opentide | `[[actions]]` redefines a catalog parameter | configuration error | | `splunk-2.0-redefined.toml` |
 | `splunk_enterprise_security_required` | V4 | `notable`, `risk` or `enterprise_security` on a tenant without ES | tenant `core` does not run Enterprise Security | | `splunk-2.0-es-required/` |
+| `splunk_es_name_invalid` | E2, E3 | an ES tenant, `enterprise_security` present, a `name` not ending in ` - Rule` or longer than 99 characters | ES supports only correlation searches named `... - Rule`, and cannot edit one over 99 characters | `name: LSASS Memory Read` | `splunk-2.0-es-name/` |
 | `splunk_cron_invalid` | V8 | `schedule.cron` not five valid fields | Splunk refuses `0 0 * * * *` | `cron: "0 0 * * * *"` | `splunk-2.0-cron.yaml` |
 | `splunk_time_invalid` | V8 | `earliest`, `latest`, `expires`, `throttle.period`, `realtime.window` not parsable | Splunk refuses `-5x` | `earliest: -5x` | `splunk-2.0-time.yaml` |
 | `splunk_schedule_conflict` | opentide | `schedule` and `realtime` both present | a search is scheduled or real-time | | `splunk-2.0-schedule-conflict.yaml` |
@@ -433,6 +454,7 @@ Lint advisories:
 | `splunk_realtime` | info | `realtime` present: real-time searches hold a search slot each |
 | `splunk_action_deprecated` | warning | `script` |
 | `splunk_es_no_output` | warning | an ES tenant, `enterprise_security` present, neither `notable` nor `risk`: the correlation search produces nothing in ES |
+| `splunk_es_name_convention` | info | an ES tenant, `enterprise_security` present, a `name` not of the form `<Security domain> - <label> - Rule` that ES's editor writes (E3); the quick fix writes it |
 | `splunk_annotations_differ` | info | `annotations.mitre_attack` differs from the rule's resolved techniques; the quick fix writes them |
 | `splunk_tenant_setting_ignored` | warning | a 2.0 rule routed to a tenant whose setup sets a 1.0-only key ([Tenant setup](#11-tenant-setup)) |
 | `splunk_tenant_default_differs` | warning (`doctor --live`) | the tenant's `_new` defaults differ from the codified ones for an owned setting (a site `[default]` stanza): deploy still writes the codified value |
@@ -451,7 +473,7 @@ The complete list of values deploy computes:
 | `realtime` settings | `realtime.window` | as Splunk Web writes them (V11) |
 | `actions` | the keys of `actions` | in order, minus `triggered_alerts` |
 
-Not derived any more, each a 1.0 behaviour: the ` - Rule` suffix, `alert.severity` from `response.alert_severity`, the notable's title, description and severity from the rule, `_risk_score = 0`, ATT&CK annotations from the rule's techniques, the cron's minute from the clock or a hash, the lookback's skew and offset, actions from `default_actions`, and `alert.managedBy`. Each has an explicit field, and an authoring aid writes it ([Scheduling and authoring aids](#14-scheduling-and-authoring-aids)).
+Not derived any more, each a 1.0 behaviour: the ` - Rule` suffix (an ES block writes its whole name, [Enterprise Security](#7-enterprise-security)), `alert.severity` from `response.alert_severity`, the notable's title, description and severity from the rule, `_risk_score = 0`, ATT&CK annotations from the rule's techniques, the cron's minute from the clock or a hash, the lookback's skew and offset, actions from `default_actions`, and `alert.managedBy`. Each has an explicit field, and an authoring aid writes it ([Scheduling and authoring aids](#14-scheduling-and-authoring-aids)).
 
 ### 10. Request
 
@@ -462,7 +484,7 @@ The mapping, field by field, is the [Block fields](#5-block-fields) table. Deplo
   "method": "POST",
   "url": "https://<tenant:url>:<tenant:port>/servicesNS/nobody/<tenant:app>/saved/searches",
   "body": {
-    "name": "Credential Access - LSASS Memory Read - Rule",
+    "name": "Endpoint - LSASS Memory Read - Rule",
     "search": "| tstats summariesonly=true count min(_time) as firstTime max(_time) as lastTime\n    from datamodel=Endpoint.Processes\n    where Processes.process_name!=\"MsMpEng.exe\"\n    by Processes.dest Processes.user Processes.process_name\n| rename Processes.* as *",
     "description": "LSASS memory read by a process that is not a known security tool.\n\nopentide rule 00000000-0000-4000-8003-000000000026",
     "disabled": "0",
@@ -489,7 +511,7 @@ The mapping, field by field, is the [Block fields](#5-block-fields) table. Deplo
     "alert.severity": "4",
     "actions": "notable,risk,email,webhook,soar_ticket",
     "action.correlationsearch.enabled": "1",
-    "action.correlationsearch.label": "Credential Access - LSASS Memory Read - Rule",
+    "action.correlationsearch.label": "LSASS Memory Read",
     "action.correlationsearch.detection_type": "ebd",
     "action.correlationsearch.annotations": "{\"mitre_attack\":[\"T1003.001\"],\"kill_chain_phases\":[\"Exploitation\"],\"cis20\":[\"CIS 10\"],\"nist\":[\"DE.CM\"]}",
     "action.notable.param.rule_title": "LSASS read on $dest$ by $process_name$",
@@ -682,7 +704,8 @@ Unchanged from 1.0: offline, the SPL engine checks `query` (and, new, `trigger.c
 
 - **Schedule presets.** The language server's completions for `schedule` insert a whole, literal schedule: "every hour" inserts `cron: "<m> * * * *"`, `earliest: -65m@m`, `latest: -5m@m`; also every 5, 10, 15 and 30 minutes, every 4 hours and daily. `<m>` is the rule's own minute: the FNV-1a hash of its UUID that 1.0's `random` mode uses (`rule_minute_and_hour`, proved in Verus), so a fleet still spreads over the hour.
 - **`opentide splunk schedule spread [--tenant <name>] [--write]`** rewrites the cron minute of rules that share a hot minute, moving the fewest rules, and prints the diff; `--write` edits the files.
-- **Quick fixes** for `splunk_all_time`, `splunk_coverage_gap`, `splunk_latest_now` and `splunk_annotations_differ` write the suggested values.
+- **ES name.** Completing `enterprise_security` inserts `label` and a literal `name: "<Domain> - <label> - Rule"`, the form ES's editor writes (E3).
+- **Quick fixes** for `splunk_es_name_convention`, `splunk_all_time`, `splunk_coverage_gap`, `splunk_latest_now` and `splunk_annotations_differ` write the suggested values.
 - **Modifiers** remain for per-tenant differences, with their result in the dry run.
 
 ### 15. Fixtures
@@ -752,6 +775,7 @@ The same mapping read the other way imports any existing saved search into a 2.0
 5. **`alert.severity = 6`**, valid for Splunk and unnamed in Splunk Web. Position: not offered; add `fatal` if someone needs it.
 6. **ACLs.** Splunk Web's Permissions (sharing, read and write roles) are a separate endpoint (`.../acl`). Position: out of this RFC; the saved search keeps the app's sharing, as in 1.0.
 7. **Catalog version.** Generated from 10.6.2.5; a 9.x tenant has fewer email parameters (no `oauth_*`). Position: the catalog marks each parameter's minimum version, and `doctor --live` reports the tenant's version.
+8. **ES and a name without ` - Rule`.** ES documents that it supports only suffixed names (E2); whether it then hides such a correlation search from Content Management, refuses to edit it, or still runs its notable and risk actions is not confirmed. Position: `splunk_es_name_invalid` stays an error until an ES 8 run shows a softer outcome.
 
 ## Test plan
 
@@ -760,13 +784,14 @@ The research ran on a laptop-sized container and is reproducible end to end ([Ap
 1. Start Splunk 10.6.2.5 (tarball, `splunk start --accept-license`) and 9.4.18 (`docker run splunk/splunk:9.4`, port 8089 mapped elsewhere).
 2. Install the two lab apps: `opentide_lab_actions` (a custom action `soar_ticket` with three parameters) and `es_stub` (`notable` and `risk` declared as ES declares them). Restart.
 3. Run `scripts/splunk_lab/experiments.py` (V1 to V10) and `verify.py` (V13) against each instance; every check must print `ok` and every step `mismatches=[]`.
-4. For unresolved 3 and 4, and to verify the ES rows: on a Splunk with ES 8, deploy the complete block, open it in ES Content Management, and confirm that every field shows where expected; then trigger it and confirm a finding with the drilldown, risk objects and annotations.
+4. For unresolved 3 and 4, and to verify the ES rows: on a Splunk with ES 8, deploy the complete block, open it in ES Content Management, and confirm that every field shows where expected; then trigger it and confirm a finding with the drilldown, risk objects and annotations. Deploy it again renamed without ` - Rule`, and record what Content Management and Incident Review show (unresolved 8).
 5. After implementation: CLI snapshots of `deploy --dry-run --json` for both fixtures, `payload_corpus` against the goldens, and the nightly `live` job against a Splunk container.
 
 ## References
 
 - Splunk Enterprise 10.6.2.5 and 9.4.18: `savedsearches.conf.spec`, `alert_actions.conf.spec`, the REST endpoints `saved/searches`, `saved/searches/_new`, `alerts/alert_actions` (tested live)
-- [splunk/contentctl](https://github.com/splunk/contentctl), `contentctl/output/templates/savedsearches_detections.j2`
+- [splunk/contentctl](https://github.com/splunk/contentctl), `contentctl/output/templates/savedsearches_detections.j2`, `contentctl/objects/constants.py`
+- Splunk Enterprise Security: [Upgrade correlation searches](https://help.splunk.com/en/splunk-enterprise-security-7/administer/7.3/correlation-searches/upgrade-correlation-searches-in-splunk-enterprise-security) (7.3), [Create finding-based detections](https://help.splunk.com/en/splunk-enterprise-security-8/administer/8.4/detections/create-finding-based-detections-in-splunk-enterprise-security) (8.4)
 - [specs/platforms/splunk-1.0.md](https://github.com/opentidehq/specifications/blob/main/specs/platforms/splunk-1.0.md), [specs/versioning.md](https://github.com/opentidehq/specifications/blob/main/specs/versioning.md), [specs/deployment.md](https://github.com/opentidehq/specifications/blob/main/specs/deployment.md)
 - opentide 1.2.0: `crates/opentide-compile/src/splunk.rs`, `crates/opentide-connectors/src/splunk.rs`, `crates/opentide-schema/src/objects/platform/splunk.rs`
 - [RFC 0010](https://github.com/opentidehq/specifications/blob/main/rfcs/0010-deployment-external-ids.md), [RFC 0017](https://github.com/opentidehq/specifications/blob/main/rfcs/0017-graylog-platform.md), [RFC 0024](https://github.com/opentidehq/specifications/blob/main/rfcs/0024-drift-detection.md)

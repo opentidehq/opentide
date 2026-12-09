@@ -1,6 +1,6 @@
 {
   "method": "DELETE",
-  "url": "https://<tenant:url>:<tenant:port>/servicesNS/nobody/<tenant:app>/saved/searches/Credential%20Access%20-%20LSASS%20Memory%20Read%20-%20Rule",
+  "url": "https://<tenant:url>:<tenant:port>/servicesNS/nobody/<tenant:app>/saved/searches/Endpoint%20-%20LSASS%20Memory%20Read%20-%20Rule",
   "body": null,
   "headers": {
     "Authorization": "Splunk <tenant:token>",

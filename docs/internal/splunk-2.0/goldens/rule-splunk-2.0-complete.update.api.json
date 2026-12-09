@@ -1,6 +1,6 @@
 {
   "method": "POST",
-  "url": "https://<tenant:url>:<tenant:port>/servicesNS/nobody/<tenant:app>/saved/searches/Credential%20Access%20-%20LSASS%20Memory%20Read%20-%20Rule",
+  "url": "https://<tenant:url>:<tenant:port>/servicesNS/nobody/<tenant:app>/saved/searches/Endpoint%20-%20LSASS%20Memory%20Read%20-%20Rule",
   "body": {
     "search": "| tstats summariesonly=true count min(_time) as firstTime max(_time) as lastTime\n    from datamodel=Endpoint.Processes\n    where Processes.process_name!=\"MsMpEng.exe\"\n    by Processes.dest Processes.user Processes.process_name\n| rename Processes.* as *",
     "description": "LSASS memory read by a process that is not a known security tool.\n\nopentide rule 00000000-0000-4000-8003-000000000026",
@@ -28,7 +28,7 @@
     "alert.severity": "4",
     "actions": "notable,risk,email,webhook,soar_ticket",
     "action.correlationsearch.enabled": "1",
-    "action.correlationsearch.label": "Credential Access - LSASS Memory Read - Rule",
+    "action.correlationsearch.label": "LSASS Memory Read",
     "action.correlationsearch.detection_type": "ebd",
     "action.correlationsearch.annotations": "{\"mitre_attack\":[\"T1003.001\"],\"kill_chain_phases\":[\"Exploitation\"],\"cis20\":[\"CIS 10\"],\"nist\":[\"DE.CM\"]}",
     "action.notable.param.rule_title": "LSASS read on $dest$ by $process_name$",
