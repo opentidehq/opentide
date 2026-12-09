@@ -1006,6 +1006,12 @@ mod tests {
             let text = format!("```\n{closer}\n<b>\n");
             assert_eq!(escape_html(&text), text, "{closer:?}");
         }
+        // A fence of four is not closed by a run of three (a run shorter than
+        // the opening one, of either character).
+        for (opener, closer) in [("````", "```"), ("~~~~~", "~~~~"), ("`````", "````")] {
+            let text = format!("{opener}\n{closer}\n<b>\n");
+            assert_eq!(escape_html(&text), text, "{opener:?} {closer:?}");
+        }
         // Longer, three spaces in, trailing white space: it closes.
         for closer in ["````", "   ```", "```  "] {
             let text = format!("```\n{closer}\n<b>\n");
