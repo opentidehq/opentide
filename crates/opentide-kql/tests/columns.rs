@@ -298,6 +298,137 @@ fn summarize_names_its_columns_as_kusto_does() {
     assert!(column_errors("ThreatIntelligenceIndicator | summarize T = argmax(TimeGenerated, *) by IndicatorId | extend D = max_TimeGenerated_Description").is_empty());
 }
 
+/// `take_any(A, B, C)` returns a column for each argument, each named as its
+/// column; names given to the item name its leading columns, and the rest keep
+/// their own, as with `arg_max` (#3379). Every result is Kusto.Language
+/// 12.4.1's, the engine's vendor oracle.
+#[test]
+fn take_any_returns_a_column_for_each_argument() {
+    let src = "datatable(Actor:string, Action:string, CountryCode:string, UserAgent:long)[\"a\",\"b\",\"c\",1] | summarize ";
+    let out = |items: &str| output(&format!("{src}{items}"));
+    assert_eq!(
+        out("take_any(Action, CountryCode, UserAgent) by Actor"),
+        ["Actor", "Action", "CountryCode", "UserAgent"]
+    );
+    assert_eq!(
+        out("take_any(Action, CountryCode, UserAgent)"),
+        ["Action", "CountryCode", "UserAgent"]
+    );
+    assert_eq!(
+        out("x = take_any(Action, CountryCode, UserAgent) by Actor"),
+        ["Actor", "x", "CountryCode", "UserAgent"]
+    );
+    assert_eq!(
+        out("(x, y) = take_any(Action, CountryCode, UserAgent) by Actor"),
+        ["Actor", "x", "y", "UserAgent"]
+    );
+    assert_eq!(
+        out("(x, y, z) = take_any(Action, CountryCode, UserAgent) by Actor"),
+        ["Actor", "x", "y", "z"]
+    );
+    assert_eq!(
+        out("take_any(Action, Action) by Actor"),
+        ["Actor", "Action", "Action1"]
+    );
+    assert_eq!(
+        out("take_any(Actor, Action) by Actor"),
+        ["Actor", "Actor1", "Action"]
+    );
+    assert_eq!(
+        out("take_any(Action), take_any(Action, CountryCode) by Actor"),
+        ["Actor", "Action", "Action1", "CountryCode"]
+    );
+    assert_eq!(
+        out("take_any(Action, UserAgent), make_set(CountryCode) by Actor"),
+        ["Actor", "Action", "UserAgent", "set_CountryCode"]
+    );
+    // arg_max names the same way: the trailing column keeps its name.
+    assert_eq!(
+        out("(x, y) = arg_max(UserAgent, Action, CountryCode) by Actor"),
+        ["Actor", "x", "y", "CountryCode"]
+    );
+    // With a `*`, the names name the leading columns of those it copies; the
+    // `by` key is not copied.
+    let starred = "datatable(Actor:string, UserAgent:long, Action:string, CountryCode:string)[\"a\",1,\"b\",\"c\"] | summarize (a, b) = arg_max(UserAgent, *) by Actor";
+    assert_eq!(output(starred), ["Actor", "a", "b", "CountryCode"]);
+    // `take_any()` (a Kusto error) returns no column.
+    assert_eq!(out("take_any() by Actor"), ["Actor"]);
+    // The columns keep their types: a named one, and one past the names.
+    let analysis = columns(
+        &format!("{src}x = take_any(Action, UserAgent) by Actor"),
+        Dialect::Sentinel,
+    );
+    let schema = &analysis.pipelines[0]
+        .stages
+        .last()
+        .expect("summarize")
+        .output;
+    let types: Vec<_> = schema
+        .columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.type_name.as_deref()))
+        .collect();
+    assert_eq!(
+        types,
+        [
+            ("Actor", Some("string")),
+            ("x", Some("string")),
+            ("UserAgent", Some("long"))
+        ]
+    );
+}
+
+/// The report of #3379: the second and later columns of a `take_any` were not
+/// columns after `summarize`, or a `lookup` after it, and every reference to
+/// them was a false `kql_unknown_column`.
+#[test]
+fn take_any_columns_after_it_are_not_unknown() {
+    let report = "let M = datatable(Login:string, UPN:string)[\"a\",\"a@x\"];
+datatable(Actor:string, Action:string, CountryCode:string, UserAgent:string)
+  [\"a\",\"clone\",\"SE\",\"git/2.4\"]
+| summarize take_any(Action, CountryCode, UserAgent) by Actor
+| extend Login = Actor
+| lookup kind=leftouter M on Login
+| project Actor, Action, CountryCode, UserAgent, UPN";
+    assert_eq!(column_errors(report), []);
+    for src in [
+        "SecurityEvent | summarize take_any(Account, Activity) by Computer | project Activity",
+        "SecurityEvent | summarize a = take_any(Account, Activity) by Computer | project a, Activity",
+        "SecurityEvent | summarize (a, b) = arg_max(TimeGenerated, Account, Activity) by Computer | project a, b, Activity",
+        // A computed argument's name is not modelled: the output is unknown,
+        // not short (Kusto.Language names it strlen_Activity).
+        "SecurityEvent | summarize take_any(Account, strlen(Activity), EventID) by Computer | project EventID, strlen_Activity",
+    ] {
+        assert_eq!(column_errors(src), [], "{src}");
+    }
+    // A column the aggregate does not return is still unknown, also where
+    // the names name every column, whatever the arguments are.
+    for src in [
+        // A `*` that copies as many columns as there are names.
+        "datatable(Actor:string, UserAgent:long, Action:string)[\"a\",1,\"b\"] | summarize (a, b) = arg_max(UserAgent, *) by Actor | project Nope",
+        "SecurityEvent | summarize (a, b) = take_any(Account, strlen(Activity)) by Computer | project Nope",
+        "SecurityEvent | summarize a = take_any(strlen(Activity)) by Computer | project Nope",
+        "SecurityEvent | summarize a = count() by Computer | project Nope",
+        "SecurityEvent | summarize take_any() by Computer | project Nope",
+    ] {
+        assert_eq!(column_errors(src).len(), 1, "{src}");
+    }
+    assert_eq!(
+        column_errors(
+            "SecurityEvent | summarize take_any(Account, Activity) by Computer | project EventID"
+        )
+        .len(),
+        1
+    );
+    assert_eq!(
+        column_errors(
+            "SecurityEvent | summarize (a, b) = take_any(Account, Activity) by Computer | project Activity"
+        )
+        .len(),
+        1
+    );
+}
+
 #[test]
 fn join_lookup_and_union_combine_columns() {
     assert_eq!(

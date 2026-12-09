@@ -1033,11 +1033,18 @@ pub(crate) fn aggregate_columns_for(
         }
         "make_set" | "make_set_if" => one(format!("set_{}", first()?), Some("dynamic".into())),
         "make_list" | "make_list_if" => one(format!("list_{}", first()?), Some("dynamic".into())),
-        "take_any" => {
-            let column = first()?;
-            let type_name = typed(&column);
-            one(column, type_name)
-        }
+        // `take_any(A, B, C)` returns a column for each argument, named as
+        // its column: the reference's `take_any(*)` "behaves as if the
+        // expressions are all columns of the input", and Kusto.Language gives
+        // `A, B, C` (#3379). A computed argument's name is not modelled.
+        // `take_any()`, which Kusto rejects, returns none.
+        "take_any" => args
+            .iter()
+            .map(|arg| match arg {
+                AggArg::Name(column) => Some(Column::new(column.clone(), typed(column))),
+                AggArg::Star | AggArg::Other => None,
+            })
+            .collect(),
         "arg_max" | "arg_min" => {
             let mut out = Vec::new();
             for arg in args {

@@ -1346,7 +1346,7 @@ impl<'a> Pass<'a> {
         for item in &aggregates {
             let item = item.syntax();
             match self.column_item(item, &ctx_input, scope, op_span, None) {
-                Item::Named(names, _) if names.len() == 1 && self.is_arg_extreme(item) => {
+                Item::Named(names, _) if self.names_lead(item, names.len()) => {
                     let Some((mut columns, star)) = self.aggregate_columns(item, &ctx_input) else {
                         out.make_open();
                         continue;
@@ -1358,14 +1358,20 @@ impl<'a> Pass<'a> {
                     // `a = arg_max()`, or `a = arg_max(*)` over no known
                     // column, returns no column for `a` to name: the output
                     // is unknown, as when the columns cannot be worked out
-                    // (#2272). `drop_by_keys` keeps the first column.
-                    let Some(first) = columns.first_mut() else {
+                    // (#2272), and so with more names than columns.
+                    // `drop_by_keys` keeps the first column.
+                    if columns.len() < names.len() {
                         out.make_open();
                         continue;
-                    };
-                    first.name.clone_from(&names[0]);
-                    if let Some(node) = assigned_names(item).first() {
-                        self.define(span(node.syntax()), first);
+                    }
+                    // The names name the leading columns, in order; the rest
+                    // keep their own (`(x, y) = take_any(A, B, C)` gives `x,
+                    // y, C`, Kusto.Language, #3379).
+                    for (column, name) in columns.iter_mut().zip(names) {
+                        column.name = name;
+                    }
+                    for (column, node) in columns.iter().zip(assigned_names(item)) {
+                        self.define(span(node.syntax()), column);
                     }
                     made.extend(columns.into_iter().map(|column| Column {
                         made_by: Some(made_by),
@@ -1441,10 +1447,31 @@ impl<'a> Pass<'a> {
         }
     }
 
-    fn is_arg_extreme(&self, item: &SyntaxNode) -> bool {
-        aggregate_call(item)
-            .and_then(|c| c.name())
-            .is_some_and(|n| matches!(n.text(), "arg_max" | "arg_min"))
+    /// Whether a named aggregate item's `names` name only the leading columns
+    /// of the several it returns: `x = arg_max(T, A)` gives `x, A`, and
+    /// `(x, y) = take_any(A, B, C)` gives `x, y, C` (Kusto.Language, #3379).
+    /// Only `arg_max`, `arg_min` and `take_any` return a column for each
+    /// argument; with as many names as arguments and no `*`, the names are
+    /// every column, which the item names itself. A one-name `arg_max` is
+    /// always read here, so that `a = arg_max()` leaves the output open
+    /// (#2272).
+    fn names_lead(&self, item: &SyntaxNode, names: usize) -> bool {
+        let Some(call) = aggregate_call(item) else {
+            return false;
+        };
+        let extreme = match call.name() {
+            Some(name) if matches!(name.text(), "arg_max" | "arg_min") => true,
+            Some(name) if name.text() == "take_any" => false,
+            _ => return false,
+        };
+        let mut args = 0;
+        for arg in slots::<ast::Argument>(call.syntax()) {
+            if matches!(arg, Slot::Typed(ast::Argument::StarArg(_))) {
+                return true;
+            }
+            args += 1;
+        }
+        args > names || (extreme && names == 1)
     }
 
     /// The columns an unnamed aggregate item makes, and whether one of its
