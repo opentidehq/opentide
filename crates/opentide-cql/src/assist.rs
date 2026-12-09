@@ -251,7 +251,8 @@ fn kind_of(lexeme: &opentide_parse::Lexeme) -> K {
 /// operators, so `code_chars` alone sees code; an unclosed regex is a
 /// pattern token that runs to the end, which `code_chars` skips, so this
 /// matters for a regex only inside an enclosing call (a subquery's regex in a
-/// call's argument, `join(query={x=/a, `).
+/// call's argument, `join(query={x=/a, `). A block comment is the last token only if it
+/// started inside `text`: the closer holds no `/*`.
 fn ends_open(text: &str) -> bool {
     let closed = |closer: &str| crate::lexer::lex(&format!("{text}{closer}"));
     let regex = closed("/");
@@ -265,9 +266,7 @@ fn ends_open(text: &str) -> bool {
     regex_open
         || crate::lexer::lex(&format!("{text}*/"))
             .last()
-            .is_some_and(|last| {
-                kind_of(last) == K::BLOCK_COMMENT && usize::from(last.range.start()) < text.len()
-            })
+            .is_some_and(|last| kind_of(last) == K::BLOCK_COMMENT)
 }
 
 /// Split argument text at top-level commas, comments left out.

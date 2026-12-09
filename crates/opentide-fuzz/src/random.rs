@@ -118,7 +118,8 @@ pub fn seed_at(base: u64, index: u64) -> u64 {
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^= z >> 31;
     let random = (z >> 32).max(1);
-    (random << 32) | size
+    // The size is under 2^32 and the shifted half has no bit there: the sum cannot carry.
+    (random << 32) + size
 }
 
 /// Runs `target` as the process's environment says ([`plan`]).
@@ -417,6 +418,20 @@ mod tests {
         let (watchdog, reports) = watched();
         watchdog.arm(7);
         assert_eq!(reports.recv_timeout(Duration::from_secs(10)), Ok(7));
+    }
+
+    #[test]
+    fn dropping_the_watchdog_ends_its_thread() {
+        // The thread's closure holds `token`: it is released only when the thread has ended, and
+        // `drop` joins the thread before it returns.
+        let token = Arc::new(());
+        let held = Arc::clone(&token);
+        let watchdog = Watchdog::start_with("t", Duration::from_secs(60), move |_| {
+            let _ = &held;
+        });
+        assert_eq!(Arc::strong_count(&token), 2);
+        drop(watchdog);
+        assert_eq!(Arc::strong_count(&token), 1);
     }
 
     #[test]
