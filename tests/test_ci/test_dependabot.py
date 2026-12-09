@@ -77,3 +77,25 @@ def test_every_dependabot_directory_of_these_ecosystems_still_has_its_lock(
     assert (ecosystem, directory) in tracked_locks(), (
         f".github/dependabot.yml lists {ecosystem} {directory}, which has no tracked lock file"
     )
+
+
+def test_bindings_node_ignores_its_own_release_packages() -> None:
+    """bindings/node's ``@opentide/*`` packages are pinned to ``0.0.0`` for the release train.
+
+    Dependabot proposed bumping them to the published version (#3331-#3333); the release
+    train writes the lockstep version in, so those PRs can never merge.
+    """
+    config: dict[str, Any] = yaml.safe_load(
+        (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    )
+    entries = [
+        update
+        for update in config["updates"]
+        if update["package-ecosystem"] == "npm"
+        and "/bindings/node" in (update.get("directories") or [update["directory"]])
+    ]
+    assert len(entries) == 1
+    ignored = {rule["dependency-name"] for rule in entries[0].get("ignore", [])}
+    assert "@opentide/*" in ignored
+    # The ignore is scoped: no other directory shares this entry.
+    assert (entries[0].get("directories") or [entries[0]["directory"]]) == ["/bindings/node"]
