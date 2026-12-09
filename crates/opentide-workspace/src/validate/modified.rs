@@ -267,6 +267,16 @@ mod tests {
 
     /// A Sentinel rule whose lookback is its frequency, under `sentinel.toml`.
     fn findings(sentinel_toml: &str) -> Vec<(String, Vec<String>, String)> {
+        findings_of(sentinel_toml, "STAGING", "")
+    }
+
+    /// [`findings`] of a rule whose block has `status` and the YAML lines
+    /// `block` too.
+    fn findings_of(
+        sentinel_toml: &str,
+        status: &str,
+        block: &str,
+    ) -> Vec<(String, Vec<String>, String)> {
         let fs = Arc::new(MemoryFs::new());
         fs.create_dir("/ws/.opentide/configurations/platforms");
         fs.write(
@@ -276,10 +286,12 @@ mod tests {
         fs.create_dir("/ws/objects/rules");
         fs.write(
             "/ws/objects/rules/r.yaml",
-            "name: R\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000001\n  \
-             schema: rule::1.1\nconfigurations:\n  sentinel:\n    status: STAGING\n    \
-             query: SecurityEvent\n    scheduling:\n      frequency: 1h\n      lookback: 1h\n"
-                .to_owned(),
+            format!(
+                "name: R\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000001\n  \
+                 schema: rule::1.1\nconfigurations:\n  sentinel:\n    status: {status}\n    \
+                 query: SecurityEvent\n    scheduling:\n      frequency: 1h\n      \
+                 lookback: 1h\n{block}"
+            ),
         );
         let ws = Workspace::open(
             Arc::clone(&fs) as Arc<dyn FileSystem>,
@@ -337,6 +349,54 @@ mod tests {
                 .ends_with(r#"(on tenants "lab", "prod", after modifier #1)"#),
             "{}",
             found[0].2
+        );
+    }
+
+    /// The tail of the one finding of `found`.
+    fn tenants_named(found: &[(String, Vec<String>, String)]) -> &str {
+        assert_eq!(found.len(), 1, "{found:?}");
+        let message = &found[0].2;
+        &message[message.rfind("(on ").unwrap_or(0)..]
+    }
+
+    #[test]
+    fn a_manual_tenant_counts_when_the_block_names_it() {
+        let modifier = "[[modifiers]]\n[modifiers.conditions]\ndefault = true\n\
+                        [modifiers.set]\nscheduling.frequency = \"2h\"\n";
+        let found = findings_of(
+            &format!("{TENANTS}\n{modifier}"),
+            "STAGING",
+            "    tenants: [manual]\n",
+        );
+        assert_eq!(
+            tenants_named(&found),
+            r#"(on tenants "lab", "prod", "manual", after modifier #1)"#
+        );
+    }
+
+    #[test]
+    fn a_flags_condition_reads_the_block_s_flags() {
+        let modifier = "[[modifiers]]\nname = \"slow\"\n[modifiers.conditions]\n\
+                        flags = [\"slow\"]\n[modifiers.set]\nscheduling.frequency = \"2h\"\n";
+        let toml = format!("{TENANTS}\n{modifier}");
+        assert_eq!(
+            tenants_named(&findings_of(&toml, "STAGING", "    flags: [slow]\n")),
+            r#"(on tenants "lab", "prod", after modifier "slow")"#
+        );
+        assert_eq!(findings_of(&toml, "STAGING", "    flags: [fast]\n"), []);
+        assert_eq!(findings_of(&toml, "STAGING", ""), []);
+    }
+
+    #[test]
+    fn a_modifier_whose_status_is_unknown_never_applies() {
+        // `modifier_invalid` reports the condition; the modifier is not
+        // applied, even to a rule that holds that status.
+        let modifier = "[[modifiers]]\n[modifiers.conditions]\nstatus = [\"WEIRD\"]\n\
+                        [modifiers.set]\nscheduling.frequency = \"2h\"\n";
+        let found = findings_of(&format!("{TENANTS}\n{modifier}"), "WEIRD", "");
+        assert!(
+            found.iter().all(|(code, ..)| code != super::CODE),
+            "{found:?}"
         );
     }
 
