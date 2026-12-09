@@ -196,14 +196,16 @@ fn stands_alone(source: &str, start: usize, len: usize) -> bool {
     let Some((head, tail)) = source.split_at_checked(start) else {
         return false;
     };
-    let before = head.rsplit_once('\n').map_or(head, |(_, line)| line);
-    let rest = tail.split_once('\n').map_or(tail, |(line, _)| line);
+    // A line ends at `\n`, `\r\n` or a lone `\r` (LSP 3.17).
+    let before = head
+        .rsplit_once(['\n', '\r'])
+        .map_or(head, |(_, line)| line);
+    let rest = tail.split_once(['\n', '\r']).map_or(tail, |(line, _)| line);
     // A value that runs past the end of its line (a string value with a
     // line feed, found where the text spells it out) is not alone on it.
     let Some(after) = rest.get(len..) else {
         return false;
     };
-    let after = after.trim_end_matches('\r');
     // Where a quoted scalar opened, if one is open at `start`.
     let mut quote: Option<(char, usize)> = None;
     let mut chars = before.char_indices().peekable();
@@ -507,6 +509,26 @@ mod tests {
             assert_eq!(found.len(), 1, "{source:?} {found:?}");
             assert_eq!(found[0].field_path, "detection_model");
             assert_eq!(found[0].uuid, value);
+        }
+    }
+
+    /// #3378: the lines of a lone-`\r` file are read as the `\n` file's are:
+    /// a UUID is a reference where its value stands alone on its line.
+    #[test]
+    fn refs_are_found_on_lines_ending_in_cr() {
+        let lf = format!(
+            "name: R\nmetadata:\n  uuid: {OWN}\ndescription: see {MODEL}\ndetection_model: {MODEL}\ntags:\n  - {MODEL}\n"
+        );
+        let want = refs(&lf);
+        assert!(!want.is_empty());
+        for break_ in ["\r\n", "\r"] {
+            let got = refs(&lf.replace('\n', break_));
+            assert_eq!(got.len(), want.len(), "{break_:?}");
+            for (g, w) in got.iter().zip(&want) {
+                assert_eq!(g.uuid, w.uuid, "{break_:?}");
+                assert_eq!(g.field_path, w.field_path, "{break_:?}");
+                assert_eq!(g.range, w.range, "{break_:?}");
+            }
         }
     }
 }

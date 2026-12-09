@@ -474,7 +474,7 @@ also run dynamic Python on push. Local Python: `scripts/codeql-local.sh`. Skill:
 [codeql](../.agents/skills/codeql/SKILL.md).
 
 **Dependabot:** weekly PRs for `uv` (test toolchain grouped), `github-actions` (SHA pins),
-`pre-commit` and `cargo` (minor and patch grouped; `opentide*` and `vstd` ignored). Merge procedure: [uv skill](../.agents/skills/uv/SKILL.md#dependency-upgrades-and-dependabot).
+`pre-commit`, `cargo` (minor and patch grouped; `opentide*` and `vstd` ignored, `signal-hook` and `compact_str` majors held for one copy each) and `npm` (`verdaccio` and `@types/node` majors held to Node 22, the runtime the release smoke and the binding's CI use). Merge procedure: [uv skill](../.agents/skills/uv/SKILL.md#dependency-upgrades-and-dependabot).
 
 ## Rules for workflow changes
 

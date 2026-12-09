@@ -143,6 +143,19 @@ def test_a_run_of_the_unit_tests_only_fails(line: str) -> None:
     assert "--lib" in verdict.message
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cargo mutants --in-diff (in place, no --lib): 12 caught, 0 missed",
+        "cargo mutants --in-diff (-F 'f', no `--lib`): 12 caught, 0 missed",
+        "cargo mutants --in-diff -- --test regexp: 12 caught, 0 missed",
+    ],
+)
+def test_saying_no_lib_or_naming_a_test_target_passes(line: str) -> None:
+    verdict = pr_mutants.judge(line, RUST)
+    assert verdict.ok, verdict.message
+
+
 def test_lib_in_the_verdict_text_is_not_a_flag() -> None:
     verdict = pr_mutants.judge("cargo mutants --in-diff: 3 caught (the --library helper)", RUST)
     assert verdict.ok, verdict.message

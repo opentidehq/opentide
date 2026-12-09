@@ -184,13 +184,19 @@ impl Line<'_> {
 /// one at a time: a scalar reads the lines it spans and stops, so its cost
 /// does not grow with the rest of the document (#3220).
 fn lines_iter(text: &str, from: usize) -> impl Iterator<Item = Line<'_>> {
-    text.split_inclusive('\n').scan(from, |start, raw| {
+    // `\n`, `\r\n` and a lone `\r` end a line (YAML 1.2 5.4, LSP 3.17).
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        if at >= text.len() {
+            return None;
+        }
+        let (end, next) = opentide_core::text::next_line(text, at);
         let line = Line {
-            start: *start,
-            text: raw.trim_end_matches('\n').trim_end_matches('\r'),
-            next: *start + raw.len(),
+            start: from + at,
+            text: text.get(at..end).unwrap_or_default(),
+            next: from + next,
         };
-        *start += raw.len();
+        at = next;
         Some(line)
     })
 }
@@ -385,7 +391,6 @@ pub(crate) fn scalar_text(source: &str, key: &YamlKey) -> Option<String> {
 /// `header` (`|` or `>`, then indicators, then at most a comment): whether it
 /// folds, and the indicator's digit.
 fn block_header(header: &str) -> Option<(bool, Option<u32>)> {
-    let header = header.trim_end_matches('\r');
     // The indentation indicator and the chomping indicator, in either order.
     // Chomping only decides the value's trailing line breaks, which are left
     // out here: a scalar ends at its last line of text.
@@ -459,11 +464,15 @@ fn block_rows<'a>(
 /// The block scalar `tail` starts with (at its `|` or `>`), `tail` being the
 /// source from byte `at`.
 fn block_scalar(tail: &str, at: usize, indent: usize) -> Option<Scalar> {
-    let (header, body) = tail.split_once('\n').unwrap_or((tail, ""));
+    let (header_len, body_off) = opentide_core::text::next_line(tail, 0);
+    let (header, body) = (
+        tail.get(..header_len).unwrap_or_default(),
+        tail.get(body_off..).unwrap_or_default(),
+    );
     let header_end = at + header.len();
     let source_len = at + tail.len();
     let (folded, explicit) = block_header(header)?;
-    let body_start = (header_end + 1).min(source_len);
+    let body_start = at + body_off;
     let mut end = body_start;
     let mut rows = if header_end < source_len {
         block_rows(body, body_start, indent, explicit)
@@ -687,8 +696,15 @@ fn skip_folded_lines(
     loop {
         let &(i, c) = chars.peek()?;
         match c {
-            ' ' | '\t' | '\r' => {
+            ' ' | '\t' => {
                 chars.next();
+            }
+            '\r' => {
+                chars.next();
+                // `\r\n` is one break, counted at its `\n`; a lone `\r` is one.
+                if chars.peek().map(|(_, n)| *n) != Some('\n') {
+                    empties.push(i);
+                }
             }
             '\n' => {
                 empties.push(i);
@@ -888,5 +904,88 @@ mod tests {
         let key = mapping_keys(source).into_iter().next().unwrap();
         assert_eq!(scalar_text(source, &key).as_deref(), Some("é😀"));
         assert_eq!(key.tail(source), source);
+    }
+
+    /// #3378: `\n`, `\r\n` and a lone `\r` end the lines of every scalar style
+    /// alike (YAML 1.2 5.4): the value is the same, and so are its mapped
+    /// positions once the longer break is allowed for.
+    #[test]
+    fn scalars_read_lines_ended_by_a_lone_cr() {
+        for (source, path, expected) in CASES {
+            // Sources that spell a `\r` themselves are the cases above.
+            if source.contains('\r') {
+                continue;
+            }
+            let want = value_at(source, path).unwrap_or_else(|| panic!("{source:?}"));
+            for break_ in ["\r\n", "\r"] {
+                let text = source.replace('\n', break_);
+                let got = value_at(&text, path).unwrap_or_else(|| panic!("{break_:?} {source:?}"));
+                assert_eq!(got.text(), want.text(), "{break_:?} {source:?}");
+                assert_eq!(
+                    got.text().trim_end_matches('\n'),
+                    expected.trim_end_matches('\n'),
+                    "{break_:?} {source:?}"
+                );
+                // Each mapped byte is on the same line and column.
+                let place = |text: &str, mut at: usize| {
+                    while !text.is_char_boundary(at) {
+                        at -= 1;
+                    }
+                    // A position between a `\r` and its `\n` is the break's.
+                    let at = if text.get(..at).is_some_and(|t| t.ends_with('\r'))
+                        && text.get(at..).is_some_and(|t| t.starts_with('\n'))
+                    {
+                        at - 1
+                    } else {
+                        at
+                    };
+                    let before = text.get(..at).unwrap();
+                    let lines = opentide_core::text::lines(before).count()
+                        + usize::from(before.ends_with(['\n', '\r']));
+                    let line_start = before.rfind(['\n', '\r']).map_or(0, |i| i + 1);
+                    (lines, at - line_start)
+                };
+                for (g, w) in got.map().iter().zip(want.map()) {
+                    assert_eq!(place(&text, *g), place(source, *w), "{break_:?} {source:?}");
+                }
+                assert_eq!(
+                    mapping_keys(&text).len(),
+                    mapping_keys(source).len(),
+                    "{break_:?} {source:?}"
+                );
+            }
+        }
+    }
+
+    /// #3378: a block scalar's header ends at a lone `\r`, and its folding
+    /// is YAML's: a blank line is a line feed, a more-indented line keeps
+    /// its breaks.
+    #[test]
+    fn a_block_scalar_folds_on_lone_cr_as_yaml_does() {
+        let cases = [
+            ("q: >-\r  a\r  b\r\r  c\r", "a b\nc"),
+            ("q: >\r  a\r   b\r  c\r", "a\n b\nc\n"),
+            ("q: |\r  a\r\r  b\rr: 1\r", "a\n\nb\n"),
+            ("q: |2\r     a\r    b\r", "   a\n  b\n"),
+        ];
+        for (source, expected) in cases {
+            let got = value_at(source, "q").unwrap().into_text();
+            assert_eq!(got.trim_end_matches('\n'), expected.trim_end_matches('\n'));
+        }
+        assert_eq!(value_at("q: |\rr: 1\r", "r").unwrap().text(), "1");
+    }
+
+    /// #3378: empty lines inside a quoted scalar, ended by a lone `\r`, are
+    /// line feeds: `\r\n` counts one, a lone `\r` counts one.
+    #[test]
+    fn empty_lines_in_a_quoted_scalar_count_once_whatever_ends_them() {
+        for break_ in ["\n", "\r\n", "\r"] {
+            let source = "q: \"a\n\n\n    b\"\n".replace('\n', break_);
+            assert_eq!(
+                value_at(&source, "q").unwrap().text(),
+                "a\n\nb",
+                "{break_:?}"
+            );
+        }
     }
 }

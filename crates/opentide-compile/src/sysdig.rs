@@ -280,20 +280,21 @@ impl Expander {
         place: &str,
     ) -> Result<String, CompileError> {
         let mut written = 0usize;
-        let mut over = false;
         let out = substitute_macros(text, |name| {
-            if over || !visible.contains(&name) {
+            if !visible.contains(&name) {
                 return None;
             }
             let (_, condition) = self.macros.iter().find(|(known, _)| known == name)?;
             written += condition.len() + 2;
-            if written > MAX_EXPANDED_BYTES {
-                over = true;
-                return None;
-            }
-            Some(format!("({condition})"))
+            // Past the cap every later macro is refused too, as `written`
+            // only grows.
+            (written <= MAX_EXPANDED_BYTES).then(|| format!("({condition})"))
         });
-        if over { Err(too_large(place)) } else { Ok(out) }
+        if written > MAX_EXPANDED_BYTES {
+            Err(too_large(place))
+        } else {
+            Ok(out)
+        }
     }
 
     /// `condition` on one line, with the block's lists and macros written in.
@@ -759,4 +760,40 @@ pub fn api_body(compiled: &FalcoRule) -> Result<Json, CompileError> {
     body.insert("tags".into(), compiled.tags.clone().into());
     body.insert("details".into(), Json::Object(details));
     Ok(Json::Object(body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_severity_has_its_falco_priority() {
+        for (severity, priority) in [
+            ("critical", "CRITICAL"),
+            ("high", "ERROR"),
+            ("medium", "WARNING"),
+            ("low", "NOTICE"),
+            ("informational", "INFORMATIONAL"),
+        ] {
+            assert_eq!(severity_priority(severity), Some(priority), "{severity}");
+        }
+        assert_eq!(severity_priority("severe"), None);
+    }
+
+    #[test]
+    fn every_falco_priority_has_its_api_value() {
+        for (priority, api) in [
+            ("EMERGENCY", "emergency"),
+            ("ALERT", "alert"),
+            ("CRITICAL", "critical"),
+            ("ERROR", "error"),
+            ("WARNING", "warning"),
+            ("NOTICE", "notice"),
+            ("INFORMATIONAL", "info"),
+            ("DEBUG", "debug"),
+        ] {
+            assert_eq!(api_priority(priority), Some(api), "{priority}");
+        }
+        assert_eq!(api_priority("PANIC"), None);
+    }
 }

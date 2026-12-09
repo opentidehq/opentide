@@ -652,3 +652,30 @@ fn a_dry_run_shows_the_first_call() {
         }
     }
 }
+
+#[test]
+fn the_graph_status_is_enabled_unless_the_status_is_a_disablement() {
+    for (status, graph) in [
+        ("STAGING", "enabled"),
+        ("DISABLED", "disabled"),
+        ("REMOVED", "enabled"),
+    ] {
+        let text = minimal("", "").replace("status: STAGING", &format!("status: {status}"));
+        let workspace = workspace(&[("rules/r.yaml", &text)]);
+        let owned = Owned::new(
+            &Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        )
+        .unwrap();
+        let index = workspace.index().clone();
+        let cx = owned.context(&index);
+        let object = index.get("rule", &uuid_of(&text)).unwrap();
+        let rule = Rule::new(object.root().unwrap(), None);
+        let block = rule.block("microsoft_defender").unwrap();
+        assert_eq!(
+            microsoft_defender::status(&cx, block).unwrap(),
+            graph,
+            "{status}"
+        );
+    }
+}
