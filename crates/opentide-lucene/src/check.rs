@@ -976,18 +976,12 @@ fn java_float(s: &str) -> JavaFloat {
     let negative = s.starts_with('-');
     let signed = |v: f32| JavaFloat::Value(if negative { -v } else { v });
     let body = unsigned.strip_suffix(['F', 'D']).unwrap_or(unsigned);
-    let (mantissa, exponent) = match body.split_once('E') {
-        Some((m, e)) => (m, Some(e)),
-        None => (body, None),
-    };
+    // The exponent is left to `parse` below, which rejects a malformed one.
+    let mantissa = body.split_once('E').map_or(body, |(m, _)| m);
     let (whole, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let digits = |d: &str| d.chars().all(|c| c.is_ascii_digit());
     let mantissa_ok = digits(whole) && digits(frac) && !(whole.is_empty() && frac.is_empty());
-    let exponent_ok = exponent.is_none_or(|e| {
-        let e = e.strip_prefix(['+', '-']).unwrap_or(e);
-        !e.is_empty() && digits(e)
-    });
-    if !mantissa_ok || !exponent_ok {
+    if !mantissa_ok {
         return JavaFloat::Invalid;
     }
     let normalized = body.replace('E', "e");
@@ -1014,9 +1008,6 @@ fn regexp_body(
     let source = cx.source;
     // The lexer closes a regexp token: `/` at both ends.
     let t = node.text(source);
-    if t.len() < 2 {
-        return;
-    }
     let body = t.strip_prefix('/').unwrap_or(t);
     let body = body.strip_suffix('/').unwrap_or(body);
     let start = node.start() + 1;
@@ -1268,7 +1259,37 @@ fn highlight(spec: &HighlightSpec, root: &syntax::SyntaxNode, source: &str) -> V
 
 #[cfg(test)]
 mod tests {
-    use super::{EscapeFinding, escape_finding};
+    use super::{Cx, EscapeFinding, escape_finding, regexp_pcre_habits};
+    use crate::Dialect;
+    use opentide_core::LineIndex;
+
+    /// `regexp_body` hands the habit scan only bodies the regexp check found
+    /// no syntax error in, so a quote or a class the body ends inside never
+    /// reaches it there: the scan itself stops at the end all the same.
+    #[test]
+    fn the_habit_scan_stops_at_the_end_of_a_body_that_ends_inside_a_quote_or_a_class() {
+        let scan = |body: &str| {
+            let lines = LineIndex::new(body);
+            let cx = Cx {
+                source: body,
+                lines: &lines,
+            };
+            let mut out = Vec::new();
+            regexp_pcre_habits(body, 0, cx, Dialect::CarbonBlack, true, &mut out);
+            out.iter()
+                .map(|d| (d.severity, d.range.start.character))
+                .collect::<Vec<_>>()
+        };
+        let hint = |at| vec![(opentide_core::Severity::Hint, at)];
+        assert_eq!(scan("\"Ab"), hint(1));
+        assert_eq!(scan("[aAb"), hint(2));
+        assert_eq!(scan("[^aAb"), hint(3));
+        assert_eq!(scan("[Ab"), vec![]);
+        assert_eq!(scan("["), vec![]);
+        assert_eq!(scan("[^"), vec![]);
+        assert_eq!(scan("a["), vec![]);
+        assert_eq!(scan("a\\"), vec![]);
+    }
 
     /// The scan `escape_finding` replaced (#2926), as it read a value's
     /// text.

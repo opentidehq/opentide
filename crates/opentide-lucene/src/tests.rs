@@ -2634,3 +2634,44 @@ fn a_carbon_black_query_keeps_its_highlight_on_the_source_lines() {
         ]
     );
 }
+
+#[test]
+fn java_floats_that_rust_parses_and_java_does_not_are_rejected() {
+    for slop in [
+        "inf", "Infinity", "nan", "1e", "1e+", "1e-x", "1e5e3", "1e+-5",
+    ] {
+        let found = shown(&format!("ab~{slop}"), Dialect::Elastic);
+        assert_eq!(found.len(), 1, "{slop}: {found:?}");
+        assert!(
+            found[0].contains(&format!("rejects the fuzziness `{slop}`")),
+            "{slop}: {found:?}"
+        );
+    }
+    assert_eq!(shown("ab~1e+0", Dialect::Elastic), Vec::<String>::new());
+    assert_eq!(shown("ab~1E-0", Dialect::Elastic), Vec::<String>::new());
+}
+
+#[test]
+fn an_empty_regexp_has_nothing_to_report() {
+    for dialect in [Dialect::Elastic, Dialect::CarbonBlack, Dialect::Graylog] {
+        assert_eq!(shown("a://", dialect), Vec::<String>::new());
+        assert_eq!(shown("//", dialect), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_quoted_run_inside_a_regexp_hides_its_pcre_habits_and_shows_its_capitals() {
+    let cb = |body: &str| shown(&format!("process_cmdline:/{body}/"), Dialect::CarbonBlack);
+    // Inside quotes `^`, `$` and `(?` are text.
+    assert_eq!(cb("\"a^$(?b\""), Vec::<String>::new());
+    assert_eq!(cb("\"a\"^").len(), 1);
+    assert!(cb("\"a\"^")[0].contains("`^` is a literal character"));
+    assert!(cb("\"a\"^")[0].starts_with("lucene_regexp Warning 0:20-0:21 "));
+    // A capital inside quotes, and one after them, at its own offset.
+    assert!(cb("x\"y\"Z")[0].starts_with("lucene_regexp Hint 0:21-0:22 "));
+    assert!(cb("x\"yY\"z")[0].starts_with("lucene_regexp Hint 0:20-0:21 "));
+    // The first character after `[` or `[^` is a member, `]` included.
+    assert!(cb("[]A]")[0].starts_with("lucene_regexp Hint 0:19-0:20 "));
+    assert!(cb("[^]A]")[0].starts_with("lucene_regexp Hint 0:20-0:21 "));
+    assert!(cb("[a\\]A]")[0].starts_with("lucene_regexp Hint 0:21-0:22 "));
+}
