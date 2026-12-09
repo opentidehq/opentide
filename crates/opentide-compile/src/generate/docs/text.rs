@@ -10,6 +10,7 @@
 
 use std::collections::HashSet;
 
+mod html;
 mod markdown;
 
 use opentide_schema::std_specs::string_with_capacity;
@@ -50,6 +51,7 @@ pub fn markdown_text(text: &str) -> String {
 /// that closing run, then what follows; `None` when no run closes the span.
 /// The cut is [`closing_cut`], proved (#2923): a char boundary, and the end of
 /// the first maximal run of `length` backticks, found in one pass.
+#[cfg(test)]
 fn closing_code_span(text: &str, length: usize) -> Option<(&str, &str)> {
     let cut = closing_cut(text, length)?;
     text.split_at_checked(cut)
@@ -712,50 +714,13 @@ fn escape_line(line: &str, open_runs: &mut HashSet<usize>) -> String {
 /// `line` with each `<` that opens a tag escaped; with `spans`, a code span on
 /// the line is kept and a run that pairs with nothing is added to `open_runs`.
 fn escape_tags(line: &str, spans: bool, open_runs: &mut HashSet<usize>) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(c) = rest.chars().next() {
-        let mut chars = rest.chars();
-        chars.next();
-        let after_c = chars.as_str();
-        match c {
-            '`' if spans => {
-                let after = rest.trim_start_matches('`');
-                let run = rest.len() - after.len();
-                out.extend(std::iter::repeat_n('`', run));
-                rest = after;
-                if let Some((code, tail)) = closing_code_span(after, run) {
-                    out.push_str(code);
-                    rest = tail;
-                } else {
-                    open_runs.insert(run);
-                }
-            }
-            '\\' => {
-                out.push('\\');
-                rest = after_c;
-                if let Some(next) = rest.chars().next() {
-                    out.push(next);
-                    let mut chars = rest.chars();
-                    chars.next();
-                    rest = chars.as_str();
-                }
-            }
-            '<' if after_c
-                .chars()
-                .next()
-                .is_some_and(|n| n.is_ascii_alphabetic() || matches!(n, '/' | '!' | '?')) =>
-            {
-                out.push_str("&lt;");
-                rest = after_c;
-            }
-            _ => {
-                out.push(c);
-                rest = after_c;
-            }
-        }
-    }
-    out
+    // The bytes are the line's, with `&lt;` for some `<`: UTF-8, as `html`
+    // proves what they say, not their encoding, so the conversion keeps a
+    // fallback that is never taken.
+    let (bytes, unpaired) = html::tags_bytes(line.as_bytes(), spans);
+    open_runs.extend(unpaired);
+    String::from_utf8(bytes)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
 }
 
 /// `str.title()` for the type and direction words tables show.
@@ -832,6 +797,84 @@ mod tests {
         let text = "``a".repeat(500_000) + "```";
         assert_eq!(closing_cut(&text, 3), Some(text.len()));
         assert_eq!(closing_cut(&"``a".repeat(500_000), 3), None);
+    }
+
+    /// `escape_tags` before it was proved (#2923), character by character.
+    fn old_escape_tags(line: &str, spans: bool, open_runs: &mut HashSet<usize>) -> String {
+        let mut out = String::with_capacity(line.len());
+        let mut rest = line;
+        while let Some(c) = rest.chars().next() {
+            let mut chars = rest.chars();
+            chars.next();
+            let after_c = chars.as_str();
+            match c {
+                '`' if spans => {
+                    let after = rest.trim_start_matches('`');
+                    let run = rest.len() - after.len();
+                    out.extend(std::iter::repeat_n('`', run));
+                    rest = after;
+                    if let Some((code, tail)) = closing_code_span(after, run) {
+                        out.push_str(code);
+                        rest = tail;
+                    } else {
+                        open_runs.insert(run);
+                    }
+                }
+                '\\' => {
+                    out.push('\\');
+                    rest = after_c;
+                    if let Some(next) = rest.chars().next() {
+                        out.push(next);
+                        let mut chars = rest.chars();
+                        chars.next();
+                        rest = chars.as_str();
+                    }
+                }
+                '<' if after_c
+                    .chars()
+                    .next()
+                    .is_some_and(|n| n.is_ascii_alphabetic() || matches!(n, '/' | '!' | '?')) =>
+                {
+                    out.push_str("&lt;");
+                    rest = after_c;
+                }
+                _ => {
+                    out.push(c);
+                    rest = after_c;
+                }
+            }
+        }
+        out
+    }
+
+    /// Every line of up to six characters from a set that holds each case of
+    /// the writer (a tag opener of each kind, a `<` that opens none, a
+    /// backslash, a backtick, a two-byte character), with and without code
+    /// spans, is written as the old loop wrote it, and leaves the same runs
+    /// unpaired.
+    #[test]
+    fn the_proved_tags_are_the_old_ones() {
+        let alphabet = ['<', 'a', '/', '!', '?', '\\', '`', 'é', ' '];
+        let mut level = vec![String::new()];
+        let mut texts = level.clone();
+        for _ in 0..6 {
+            level = level
+                .iter()
+                .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+            texts.extend(level.iter().cloned());
+        }
+        for text in &texts {
+            for spans in [false, true] {
+                let (mut new_runs, mut old_runs) = (HashSet::new(), HashSet::new());
+                assert_eq!(
+                    escape_tags(text, spans, &mut new_runs),
+                    old_escape_tags(text, spans, &mut old_runs),
+                    "{text:?} spans={spans}"
+                );
+                assert_eq!(new_runs, old_runs, "{text:?} spans={spans}");
+            }
+        }
     }
 
     #[test]

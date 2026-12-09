@@ -71,7 +71,7 @@ pub(crate) open spec fn exact_run(s: Seq<u8>, a: int, n: int) -> bool {
 }
 
 /// What a closing scan found is where it says.
-proof fn lemma_close_some(s: Seq<u8>, i: int, run: int, n: int)
+pub(crate) proof fn lemma_close_some(s: Seq<u8>, i: int, run: int, n: int)
     requires
         0 <= run <= i <= s.len(),
         n > 0,
@@ -149,7 +149,7 @@ pub(crate) open spec fn shift_opt(o: Option<int>, d: int) -> Option<int> {
 }
 
 /// The scan reads from a suffix as it reads from the whole text.
-proof fn lemma_close_shift(s: Seq<u8>, k: int, i: int, run: int, n: int)
+pub(crate) proof fn lemma_close_shift(s: Seq<u8>, k: int, i: int, run: int, n: int)
     requires
         0 <= k <= s.len(),
         0 <= i,
@@ -170,7 +170,7 @@ proof fn lemma_close_shift(s: Seq<u8>, k: int, i: int, run: int, n: int)
 
 /// A scan closes at or after where it starts, and a close where it starts
 /// is a run of exactly `n` just before.
-proof fn lemma_close_ge(s: Seq<u8>, i: int, run: int, n: int)
+pub(crate) proof fn lemma_close_ge(s: Seq<u8>, i: int, run: int, n: int)
     requires
         0 <= i,
     ensures
@@ -190,7 +190,7 @@ proof fn lemma_close_ge(s: Seq<u8>, i: int, run: int, n: int)
 
 /// Two texts that agree up to where one scan closes, and neither goes on
 /// with a backtick there, close the same scan at the same place.
-proof fn lemma_close_agree(u1: Seq<u8>, u2: Seq<u8>, k: int, r: int, n: int, m: int)
+pub(crate) proof fn lemma_close_agree(u1: Seq<u8>, u2: Seq<u8>, k: int, r: int, n: int, m: int)
     requires
         0 <= k <= m,
         n > 0,
@@ -242,7 +242,7 @@ pub(crate) open spec fn bt_run(s: Seq<u8>) -> int
     }
 }
 
-proof fn lemma_bt_run(s: Seq<u8>)
+pub(crate) proof fn lemma_bt_run(s: Seq<u8>)
     ensures
         0 <= bt_run(s) <= s.len(),
         forall|k: int| 0 <= k < bt_run(s) ==> s[k] == 96u8,
@@ -701,7 +701,7 @@ pub(crate) open spec fn md(prev: bool, x: Seq<u8>) -> Seq<u8>
 
 // ---- the writer's steps ----
 
-proof fn lemma_bt_run_is(s: Seq<u8>, n: int)
+pub(crate) proof fn lemma_bt_run_is(s: Seq<u8>, n: int)
     requires
         0 <= n <= s.len(),
         forall|k: int| 0 <= k < n ==> s[k] == 96u8,
