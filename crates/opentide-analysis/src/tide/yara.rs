@@ -1176,4 +1176,34 @@ mod tests {
             }
         }
     }
+
+    /// #3378: a comment in a flow list ends at a lone `\r` or `\r\n` as at
+    /// `\n`; a `#` that follows no blank is no comment.
+    #[test]
+    fn flow_list_comments_end_at_any_line_break() {
+        let items = |text: &str| -> Vec<String> {
+            let keys = crate::tide::yaml_scalar::mapping_keys(text);
+            raw_items(&keys, text, &["names"])
+                .into_iter()
+                .map(|item| item.0)
+                .collect()
+        };
+        for lf in [
+            "names: [a, # c1\n  b, # c2\n  c\n]\n",
+            "names: [a, # c1\n  # c2\n  b ]\nr: 1\n",
+            "names: [a,#b]\nr: 1\n",
+            "names: [a\n  , b # c\n]\n",
+        ] {
+            let want = items(lf);
+            assert!(want.len() >= 2, "{lf:?} {want:?}");
+            for break_ in ["\r\n", "\r"] {
+                assert_eq!(items(&lf.replace('\n', break_)), want, "{lf:?} {break_:?}");
+            }
+        }
+        assert_eq!(
+            items("names: [a, # c1\r  b, # c2\r  c\r]\r"),
+            ["a", "b", "c"]
+        );
+        assert_eq!(items("names: [a,#b]\r"), ["a", "#b"]);
+    }
 }
