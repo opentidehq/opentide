@@ -160,6 +160,13 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
       (`.cargo/mutants.toml`), so the review is their check: each new check says what engine
       fault it fails on, and was seen failing once (on the fault it was written for, or by
       hand).
+- [ ] **A `cfg` gate is whole.** Each item gated by `cfg(unix)`, `target_os` or `target_arch` has
+      its callers gated alike (no `dead_code` on the other OS), a `harness = false` test target
+      has a `main` on every platform, and a test that reads a file by bytes reads a file that is
+      LF on Windows too (`.gitattributes`: every text file `eol=lf`, a file with a CR `-text`).
+      `scripts/ci/cross-check.sh` lints the Windows and macOS targets from Linux (the rust skill,
+      "Other OSes, from Linux"); behaviour that differs by OS is not seen there, so say how the
+      change was checked on it, or what the nightly's Engine tests will see.
 - [ ] **Errors keep their meaning.** A public error is a typed enum mapped to a stable code, or in
       an engine crate an `opentide_core::Diagnostic` with its code; `anyhow` stays in binaries. A
       diagnostic code is a constant in `opentide_core::codes`, never a second string at the call

@@ -269,6 +269,21 @@ pub fn strip_bom_at(text: &str, offset: usize) -> (&str, usize) {
     (stripped, offset.saturating_sub(shift))
 }
 
+/// The plain structs the position converter's contracts read and build,
+/// declared to Verus: public fields, read and built through them. Trusted:
+/// docs/internal/proofs.md.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExPosition(Position);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExRange(Range);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExByteSpan(ByteSpan);
+
 verus! {
 
 /// The UTF-16 length of `c` ([`char::len_utf16`]).
@@ -3254,30 +3269,143 @@ impl CharLines {
     }
 }
 
-} // verus!
+/// Whether `p` is the position of byte `offset` in the text `t`:
+/// [`opentide_spec::pos_after`] the chars that end at or before `offset`
+/// ([`opentide_spec::chars_within`]), as `u32`s. What the converters
+/// ([`offset_to_position`], [`span_to_range`], [`LineIndex::position`]) prove
+/// of their result for a text within the 4 GiB bound
+/// ([`opentide_spec::text_within_bound`], #843).
+pub open spec fn position_placed(t: Seq<char>, offset: nat, p: Position) -> bool {
+    (p.line as nat, p.character as nat) == opentide_spec::pos_after(
+        t,
+        opentide_spec::chars_within(t, offset) as int,
+    )
+}
 
 /// Convert a UTF-8 byte offset to an LSP position. An offset inside a
 /// multi-byte character counts from that character's start: a span that ends
 /// mid-character gives a slightly short range, never a panic.
 ///
 /// Proved (`scan_position`, and `LineTable` when a table is installed):
-/// the position is `opentide_spec::pos_after` the chars that end at or before
-/// `offset` (`opentide_spec::chars_within`), whose line and column fit a `u32` for a
-/// text under 4 GiB (#843).
+/// for a text within the 4 GiB bound the position is `position_placed`:
+/// `opentide_spec::pos_after` the chars that end at or before `offset`
+/// (`opentide_spec::chars_within`), whose line and column fit a `u32` (#843).
+/// The installed table's answer is `scoped::position`'s contract (trusted).
 #[expect(
     clippy::cast_possible_truncation,
     reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
 )]
-pub fn offset_to_position(source: &str, offset: usize) -> Position {
-    if let Some(position) = scoped::position(source, offset) {
-        return position;
-    }
-    let (line, character) = scan_position(source, offset);
-    Position {
-        line: line as u32,
-        character: character as u32,
+pub fn offset_to_position(source: &str, offset: usize) -> (r: Position)
+    ensures
+        opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) ==> position_placed(
+            source@,
+            offset as nat,
+            r,
+        ),
+{
+    match scoped::position(source, offset) {
+        Some(position) => position,
+        None => {
+            let (line, character) = scan_position(source, offset);
+            proof {
+                opentide_spec::lemma_lengths_bounded(source@);
+            }
+            Position { line: line as u32, character: character as u32 }
+        },
     }
 }
+
+/// The LSP range of `span` in `source`. Each call scans `source` from its
+/// start, unless [`with_line_index`] has installed the line table of this very
+/// `source`: an engine that reports many findings runs its analysis inside
+/// [`with_line_index`], so that converting them all stays linear.
+///
+/// Proved: for a text within the 4 GiB bound, each end is `position_placed`.
+pub fn span_to_range(source: &str, span: ByteSpan) -> (r: Range)
+    ensures
+        opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) ==> {
+            &&& position_placed(source@, span.start as nat, r.start)
+            &&& position_placed(source@, span.end as nat, r.end)
+        },
+{
+    Range { start: offset_to_position(source, span.start), end: offset_to_position(source, span.end) }
+}
+
+/// Line starts of a text, for many offset-to-position conversions: each is a
+/// binary search instead of [`offset_to_position`]'s scan from the start, so
+/// converting every token of a large query stays linear.
+///
+/// Its table is the text's, whatever the text (`LineTable::wf`, the type's
+/// invariant), as `LineIndex::from_hint`, the only constructor, proves.
+pub struct LineIndex<'a> {
+    source: &'a str,
+    table: LineTable,
+}
+
+#[expect(
+    clippy::elidable_lifetime_names,
+    reason = "Verus needs the lifetime named in a spec fn's impl"
+)]
+impl<'a> LineIndex<'a> {
+    #[verifier::type_invariant]
+    spec fn wf(self) -> bool {
+        self.table.wf(self.source@)
+    }
+
+    /// The text the index is of.
+    pub closed spec fn text(&self) -> Seq<char> {
+        self.source@
+    }
+}
+
+impl<'a> LineIndex<'a> {
+    /// The index of `source`; `lines` is only a capacity hint for the table's
+    /// per-line vectors (`LineTable::build`): any value builds the same table.
+    fn from_hint(source: &'a str, lines: usize) -> (r: Self)
+        ensures
+            r.text() == source@,
+    {
+        let table = LineTable::build(source, lines);
+        LineIndex { source, table }
+    }
+
+    /// The position of byte `offset`: [`offset_to_position`]'s result, by
+    /// binary search (`LineTable::position_of`).
+    ///
+    /// Proved: for a text within the 4 GiB bound, `position_placed`.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
+    )]
+    pub fn position(&self, offset: usize) -> (r: Position)
+        ensures
+            opentide_spec::text_within_bound(opentide_spec::utf8_len(self.text())) ==> position_placed(
+                self.text(),
+                offset as nat,
+                r,
+            ),
+    {
+        proof {
+            use_type_invariant(self);
+            opentide_spec::lemma_lengths_bounded(self.source@);
+        }
+        let (line, character) = self.table.position_of(self.source, offset);
+        Position { line: line as u32, character: character as u32 }
+    }
+
+    /// Same result as [`span_to_range`]: each end is [`LineIndex::position`]'s.
+    pub fn range(&self, span: ByteSpan) -> (r: Range)
+        ensures
+            opentide_spec::text_within_bound(opentide_spec::utf8_len(self.text())) ==> {
+                &&& position_placed(self.text(), span.start as nat, r.start)
+                &&& position_placed(self.text(), span.end as nat, r.end)
+            },
+    {
+        Range { start: self.position(span.start), end: self.position(span.end) }
+    }
+}
+
+} // verus!
 
 /// Convert an LSP position (UTF-16 columns) to a UTF-8 byte offset, the
 /// inverse of [`offset_to_position`]. A column past the end of its line
@@ -3291,35 +3419,17 @@ pub fn position_to_offset(source: &str, position: Position) -> usize {
     scan_offset(source, position.line, position.character)
 }
 
-/// The LSP range of `span` in `source`. Each call scans `source` from its
-/// start, unless [`with_line_index`] has installed the line table of this very
-/// `source`: an engine that reports many findings runs its analysis inside
-/// [`with_line_index`], so that converting them all stays linear.
-pub fn span_to_range(source: &str, span: ByteSpan) -> Range {
-    Range {
-        start: offset_to_position(source, span.start),
-        end: offset_to_position(source, span.end),
-    }
-}
-
-/// Line starts of a text, for many offset-to-position conversions: each is a
-/// binary search instead of [`offset_to_position`]'s scan from the start, so
-/// converting every token of a large query stays linear.
-pub struct LineIndex<'a> {
-    source: &'a str,
-    /// Built from `source` by [`LineIndex::new`], the only constructor: the
-    /// table's proofs require that it is `source`'s.
-    table: LineTable,
-}
-
 impl LineTable {
     fn new(source: &str) -> Self {
         scoped::TABLES.with(|tables| tables.set(tables.get() + 1));
-        // The lines, at most one more than the `\n` and `\r` bytes, counted
-        // ahead of the build (vectorised) so that its per-line vectors are
-        // reserved once.
-        let lines = memchr::memchr2_iter(b'\n', b'\r', source.as_bytes()).count() + 1;
-        Self::build(source, lines)
+        Self::build(source, Self::line_hint(source))
+    }
+
+    /// The lines, at most one more than the `\n` and `\r` bytes, counted
+    /// ahead of the build (vectorised) so that its per-line vectors are
+    /// reserved once.
+    fn line_hint(source: &str) -> usize {
+        memchr::memchr2_iter(b'\n', b'\r', source.as_bytes()).count() + 1
     }
 
     /// The position of `offset` in `source`, the text the table was built
@@ -3339,15 +3449,8 @@ impl LineTable {
 
 impl<'a> LineIndex<'a> {
     pub fn new(source: &'a str) -> Self {
-        Self {
-            source,
-            table: LineTable::new(source),
-        }
-    }
-
-    /// Same result as [`offset_to_position`].
-    pub fn position(&self, offset: usize) -> Position {
-        self.table.position(self.source, offset)
+        scoped::TABLES.with(|tables| tables.set(tables.get() + 1));
+        Self::from_hint(source, LineTable::line_hint(source))
     }
 
     /// Same result as [`position_to_offset`]: the byte offset of an LSP
@@ -3357,14 +3460,6 @@ impl<'a> LineIndex<'a> {
     pub fn offset(&self, position: Position) -> usize {
         self.table
             .offset_of(self.source, position.line, position.character)
-    }
-
-    /// Same result as [`span_to_range`].
-    pub fn range(&self, span: ByteSpan) -> Range {
-        Range {
-            start: self.position(span.start),
-            end: self.position(span.end),
-        }
     }
 }
 
@@ -3408,6 +3503,7 @@ pub fn line_tables_built() -> usize {
 mod scoped {
     use super::{LineTable, Position};
     use std::cell::{Cell, RefCell};
+    use vstd::prelude::*;
 
     /// The installed table and the text it is for, by address and length.
     /// While [`with`] runs, that text is borrowed, so no other text can have
@@ -3464,9 +3560,21 @@ mod scoped {
         })
     }
 
+    verus! {
+
     /// The position of `offset` from the installed table, if it is
     /// `source`'s; otherwise `None`, counted as a scan from the start.
-    pub(super) fn position(source: &str, offset: usize) -> Option<Position> {
+    ///
+    /// Trusted (docs/internal/proofs.md): the installed table is the one
+    /// `with` built for the text at this address and length, borrowed while
+    /// it is installed, so it is `source`'s and `LineTable::position_of`
+    /// (proved) gives `position_placed`.
+    #[verifier::external_body]
+    pub(super) fn position(source: &str, offset: usize) -> (r: Option<Position>)
+        ensures
+            opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) ==> (r is Some
+                ==> super::position_placed(source@, offset as nat, r->Some_0)),
+    {
         let found = INSTALLED.with(|installed| {
             installed
                 .borrow()
@@ -3479,6 +3587,8 @@ mod scoped {
         }
         found
     }
+
+    } // verus!
 }
 
 /// The length of `text` in UTF-16 code units, the unit of an LSP column.
@@ -4830,6 +4940,18 @@ x😀é
         // Byte 3 is inside `é` (bytes 2..4): its column is `é`'s start, 2.
         assert_eq!(offset_to_position(src, 3), Position::new(0, 2));
         let _ = span_to_range(src, ByteSpan::new(1, 4));
+    }
+
+    /// The table's per-line vectors are reserved once, from the count of
+    /// breaks ahead of the build (`LineTable::line_hint`): five lines of
+    /// `\n` reserve five entries, no more and no growth.
+    #[test]
+    fn the_line_table_reserves_its_lines_once() {
+        let table = LineTable::new("a\nb\nc\nd\ne");
+        assert_eq!(table.starts.len(), 5);
+        assert_eq!(table.starts.capacity(), 5);
+        assert_eq!(table.ascii.capacity(), 5);
+        assert_eq!(LineTable::line_hint("a\nb\r\nc\rd"), 5);
     }
 
     #[test]
