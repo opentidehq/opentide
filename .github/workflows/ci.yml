@@ -108,7 +108,6 @@ env:
 #   engine-check    `engine-lint`: the workspace's clippy and rustdoc
 #   engine-variants `engine-lint-variants`: clippy without `terminal`, on
 #                   wasm32 and on opentide-schema's `stubs`
-#   engine-cross    `engine-lint-cross`: clippy for the Windows and macOS targets
 #   wasm            `wasm`: the browser module, the WASI server and command line
 #   facade-semver-Linux, facade-reexports-Linux
 #                   the two facade jobs that build rustdoc JSON (`cargo rustdoc
@@ -418,7 +417,8 @@ jobs:
     # over every target for both OSes, from Linux (scripts/ci/cross-check.sh:
     # nothing is linked or run, the C build scripts get stand-in tools). Beside
     # `build`, which it does not wait for: about 2 to 4 minutes against the
-    # build's 26. Its own compiler cache family (`engine-cross`).
+    # build's 26. No compiler cache: sccache cannot wrap the C stand-ins
+    # (scripts/ci/cross-check.sh).
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -429,32 +429,18 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      SCCACHE_CACHE_SIZE: 3G
-      SCCACHE_IDLE_TIMEOUT: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Rust
-        id: sccache
         uses: ./.github/actions/rust-setup
         with:
           targets: x86_64-pc-windows-msvc aarch64-apple-darwin
-          tools: sccache@0.19.0
-          cache: engine-cross
 
       - name: clippy for x86_64-pc-windows-msvc and aarch64-apple-darwin
         run: bash scripts/ci/cross-check.sh
-
-      - name: Save the compiler cache
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/sccache-save
-        with:
-          key: ${{ steps.sccache.outputs.key }}
-          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
   # opentide's wheel, built by maturin as a release's is (#1157), for the
   # Python jobs, which install it without compiling: a job of its own, so they

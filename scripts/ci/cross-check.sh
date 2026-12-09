@@ -60,6 +60,10 @@ chmod +x "${shim}/stub-cc" "${shim}/stub-ar"
 ln -s stub-cc "${shim}/nasm"
 export PATH="${shim}:${PATH}"
 
+# No compiler wrapper: the cc crate prefixes a C compiler with `RUSTC_WRAPPER` when it
+# is sccache, and sccache cannot run a stand-in that writes nothing (the compile fails).
+unset RUSTC_WRAPPER CARGO_BUILD_RUSTC_WRAPPER
+
 features="opentide/analysis,opentide/cli,opentide/connectors,opentide/lsp,opentide/plugins,opentide/queries"
 
 for target in "${targets[@]}"; do

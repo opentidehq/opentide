@@ -938,8 +938,9 @@ def test_the_pr_cross_checks_the_windows_and_macos_targets_beside_the_build() ->
     assert job["env"]["RUSTFLAGS"] == "-Dwarnings"
     runs = "\n".join(str(step.get("run", "")) for step in job["steps"])
     assert "scripts/ci/cross-check.sh" in runs
-    setup = next(step for step in job["steps"] if step.get("id") == "sccache")
-    assert setup["with"]["cache"] == "engine-cross"
+    # sccache would wrap the C stand-ins (the cc crate does) and fail their compiles.
+    assert "RUSTC_WRAPPER" not in job["env"]
+    assert "unset RUSTC_WRAPPER" in (ROOT / "scripts/ci/cross-check.sh").read_text(encoding="utf-8")
     script = (ROOT / "scripts" / "ci" / "cross-check.sh").read_text(encoding="utf-8")
     nightly = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"))
     matrix = nightly["jobs"]["engine-test-os"]["strategy"]["matrix"]["os"]
