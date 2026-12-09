@@ -89,6 +89,14 @@ command = { command-line = "scripts/ci/mutants-test-wrapper.sh", relative-to = "
 [scripts.wrapper.mutants-cap-large]
 command = { command-line = "scripts/ci/mutants-test-wrapper.sh --as-mb=4096", relative-to = "workspace-root" }
 
+# The text bound's 4 GiB test (opentide-core text_bound): it maps a zeroed 4 GiB `Vec`, lazily,
+# so no memory is committed, but the 4 GiB counts against the address-space cap (it aborted with
+# "memory allocation of 4294967295 bytes failed" under 2 GiB, which fails the baseline and so the
+# whole shard, #3296). No smaller text can stand in for it: `check_text`'s over-the-bound arm
+# is only reached by a text of u32::MAX bytes.
+[scripts.wrapper.mutants-cap-4gib]
+command = { command-line = "scripts/ci/mutants-test-wrapper.sh --as-mb=6144", relative-to = "workspace-root" }
+
 [profile.mutants]
 inherits = "default"
 
@@ -96,6 +104,11 @@ inherits = "default"
 platform = 'cfg(target_os = "linux")'
 filter = "binary_id(opentide-lucene::long_runs) and test(a_million_fields_groups_and_ranges)"
 run-wrapper = "mutants-cap-large"
+
+[[profile.mutants.scripts]]
+platform = 'cfg(target_os = "linux")'
+filter = "package(opentide-core) and test(a_text_of_u32_max_bytes_is_too_large)"
+run-wrapper = "mutants-cap-4gib"
 
 [[profile.mutants.scripts]]
 platform = 'cfg(target_os = "linux")'
