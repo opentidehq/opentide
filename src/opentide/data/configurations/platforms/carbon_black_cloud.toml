@@ -16,10 +16,17 @@ operations centres (SOCs) and incident response (IR) teams."""
 # token = "$CBC_TOKEN"
 # watchlist = "opentide"
 
+# Modifiers edit a rule's block for one tenant before it deploys. The conditions
+# pick the rules (status, tenants, flags, all of which must hold; or default = true
+# alone); the tables edit the block's own fields: set, fill (only where the field
+# is absent or null), prefix and suffix (free text), unset (field = true).
+# `opentide validate` checks every path and value against the block's model.
 # [[modifiers]]
-# name = "example_modifier"
-# description = "Example deployment modifier"
+# name = "Modifier Demo"
+# description = "Example of using modifiers as a development lifecycle automation"
 # [modifiers.conditions]
-# status = ["PRODUCTION"]
-# [modifiers.modifications]
-# key = "value"
+# status = ["STAGING"]
+# [modifiers.set]
+# tags = ["staging"]
+# [modifiers.prefix]
+# report = "[Staging] "
