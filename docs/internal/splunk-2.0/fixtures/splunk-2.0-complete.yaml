@@ -1,0 +1,128 @@
+name: Splunk 2.0 complete block
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000026
+  schema: rule::1.1
+  version: 1
+  created: "2026-12-09"
+  modified: "2026-12-09"
+  tlp: clear
+description: |
+  LSASS memory read by a process that is not a known security tool.
+status: PRODUCTION
+severity: High
+response:
+  alert_severity: High
+configurations:
+  splunk:
+    schema: platform::splunk::2.0          # required for 2.0: a block without `schema` is 1.0
+    enabled: true
+    status: PRODUCTION                     # PRODUCTION's strategy is RELEASE: deployed enabled (disabled = 0)
+    flags: [credential-access]
+    tenants: [soc-es]
+    contributors: [detection-team]
+    name: "Credential Access - LSASS Memory Read - Rule"   # saved-search name; empty = the rule name, as written
+    description: |                         # `description`; empty = the rule description
+      LSASS memory read by a process that is not a known security tool.
+    query: |                               # `search`, sent as written (trimmed)
+      | tstats summariesonly=true count min(_time) as firstTime max(_time) as lastTime
+          from datamodel=Endpoint.Processes
+          where Processes.process_name!="MsMpEng.exe"
+          by Processes.dest Processes.user Processes.process_name
+      | rename Processes.* as *
+    run_as: owner                          # dispatchAs: owner | user
+    schedule:                              # Alert type: Scheduled (is_scheduled = 1)
+      cron: "17 * * * *"                   # cron_schedule, five fields
+      earliest: -65m@m                     # dispatch.earliest_time
+      latest: -5m@m                        # dispatch.latest_time
+      window: auto                         # schedule_window: auto | 0..44640 (minutes)
+      priority: higher                     # schedule_priority: default | higher | highest
+      skew: 0                              # allow_skew (Splunk's own setting): 0 | <n>% | <n><unit>
+      continuous: false                    # realtime_schedule = 1 (skip missed runs); true writes 0 (catch up)
+    trigger:
+      when: number of events               # alert_type: always | number of events | number of hosts | number of sources | custom
+      comparator: greater than             # alert_comparator: greater than | less than | equal to | not equal to | drops by | rises by
+      threshold: 0                         # alert_threshold
+      mode: each_result                    # alert.digest_mode: once (1) | each_result (0)
+      expires: 24h                         # alert.expires
+      throttle:                            # present: alert.suppress = 1
+        period: 1h                         # alert.suppress.period
+        fields: [dest, user]               # alert.suppress.fields, comma-joined
+        group_name: lsass                  # alert.suppress.group_name
+    actions:                               # `actions` = the keys below, in order
+      triggered_alerts:                    # alert.track = 1 ("Add to Triggered Alerts")
+        severity: high                     # alert.severity: info 1 | low 2 | medium 3 | high 4 | critical 5
+      notable:                             # ES: action.notable.param.*
+        rule_title: "LSASS read on $dest$ by $process_name$"
+        rule_description: "$process_name$ read LSASS memory on $dest$ as $user$."
+        security_domain: endpoint
+        severity: high
+        default_owner: soc-tier1
+        default_status: "1"
+        nes_fields: [dest, user]
+        drilldown_name: "Process activity on $dest$"
+        drilldown_search: '| from datamodel:Endpoint.Processes | search dest="$dest$"'
+        drilldown_earliest_offset: $info_min_time$
+        drilldown_latest_offset: $info_max_time$
+        drilldown_searches:
+          - name: "Process activity on $dest$"
+            search: '| from datamodel:Endpoint.Processes | search dest="$dest$"'
+            earliest_offset: $info_min_time$
+            latest_offset: $info_max_time$
+        investigation_profiles:
+          profile://lateral_movement: {}
+        extract_artifacts:
+          asset: [dest]
+          identity: [user]
+        next_steps:
+          version: 1
+          data: "Isolate $dest$ if the process is not approved."
+        recommended_actions: [risk]
+      risk:                                # ES: action.risk.param.*
+        _risk_message: "$process_name$ read LSASS memory on $dest$"
+        _risk:
+          - risk_object_field: dest
+            risk_object_type: system
+            risk_score: 60
+          - risk_object_field: user
+            risk_object_type: user
+            risk_score: 40
+          - threat_object_field: process_name
+            threat_object_type: process
+        _risk_score: 0
+        verbose: false
+      email:                               # action.email.* (a core action: no `param.`)
+        to: soc@example.com
+        cc: ir@example.com
+        bcc: audit@example.com
+        priority: 2
+        subject:
+          alert: "Splunk alert: $name$"
+        message:
+          alert: "The alert $name$ fired $job.resultCount$ times."
+        content_type: html
+        include:
+          results_link: true
+          search: false
+          trigger: true
+          trigger_time: true
+          view_link: false
+        inline: true
+        sendcsv: false
+        sendpdf: false
+      webhook:                             # action.webhook.param.*
+        url: https://soar.example.com/hooks/splunk
+      soar_ticket:                         # declared in splunk.toml [[actions]]: action.soar_ticket.param.*
+        queue: tier2
+        priority: high
+    enterprise_security:                   # present: action.correlationsearch.enabled = 1 (ES only)
+      label: "Credential Access - LSASS Memory Read - Rule"   # action.correlationsearch.label
+      detection_type: ebd                  # action.correlationsearch.detection_type (ES 8)
+      annotations:                         # action.correlationsearch.annotations, JSON
+        mitre_attack: [T1003.001]
+        kill_chain_phases: [Exploitation]
+        cis20: [CIS 10]
+        nist: [DE.CM]
+    advanced:                              # any other savedsearches.conf key, as written
+      request.ui_dispatch_app: SplunkEnterpriseSecuritySuite
+      request.ui_dispatch_view: search
+      dispatch.ttl: 2p
