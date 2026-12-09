@@ -16,7 +16,7 @@
 //!   fence's character at least as long as the opening run, and then only spaces
 //!   and tabs (`fence_close`). A shorter run does not close it.
 //! - **Doubt.** A line outside a fence that a renderer could read as opening
-//!   one (white space, quote marks, list markers and numbers, then three
+//!   one (white space, quote marks, list markers and numbers, footnote labels, then three
 //!   backticks or tildes: `lf`) makes every later fence untrusted (`doubt`): no
 //!   later line is copied as fenced code.
 //! - **Every other line is escaped** (`esc_out`) with `escape_tags`: its code
@@ -217,17 +217,70 @@ pub(crate) open spec fn starts3(s: Seq<u8>, j: int, e: int) -> bool {
     j + 3 <= e && s[j] == s[j + 1] && s[j + 1] == s[j + 2] && (s[j] == 96u8 || s[j] == 126u8)
 }
 
+/// The index of the first `]` of `s[i..e]`, or `e`.
+pub(crate) open spec fn lab_end(s: Seq<u8>, i: int, e: int) -> int
+    decreases e - i,
+{
+    if i >= e {
+        e
+    } else if s[i] == 93u8 {
+        i
+    } else {
+        lab_end(s, i + 1, e)
+    }
+}
+
+/// A footnote definition label starts at `s[j]` (`[^label]:` in GFM, remark-gfm
+/// and pulldown-cmark's footnotes): `[^`, bytes up to the first `]`, and a `:`.
+/// The label is taken as any bytes, which flags more than a renderer reads.
+pub(crate) open spec fn fn_def(s: Seq<u8>, j: int, e: int) -> bool {
+    s[j] == 91u8 && j + 1 < e && s[j + 1] == 94u8 && lab_end(s, j + 2, e) + 1 < e && s[lab_end(
+        s,
+        j + 2,
+        e,
+    ) + 1] == 58u8
+}
+
+/// The index after the label's `:`.
+pub(crate) open spec fn fn_end(s: Seq<u8>, j: int, e: int) -> int {
+    lab_end(s, j + 2, e) + 2
+}
+
+pub(crate) proof fn lemma_lab_end(s: Seq<u8>, i: int, e: int)
+    ensures
+        i <= e ==> i <= lab_end(s, i, e) <= e,
+        i > e ==> lab_end(s, i, e) == e,
+        lab_end(s, i, e) < e ==> s[lab_end(s, i, e)] == 93u8,
+        forall|k: int| i <= k < lab_end(s, i, e) ==> #[trigger] s[k] != 93u8,
+    decreases e - i,
+{
+    if i < e && s[i] != 93u8 {
+        lemma_lab_end(s, i + 1, e);
+    }
+}
+
+#[verifier::decreases_by]
+proof fn lf_dec(s: Seq<u8>, j: int, e: int) {
+    if j + 1 < e {
+        lemma_lab_end(s, j + 2, e);
+    }
+}
+
 /// A renderer could read the line `s[j..e]` as opening a fence: white space,
 /// quote marks and list markers (`>`, `-`, `*`, `+`, a number and `.` or `)`)
-/// of any depth, then three backticks or tildes.
+/// and footnote labels (`[^label]:`) of any depth, then three backticks or
+/// tildes.
 pub(crate) open spec fn lf(s: Seq<u8>, j: int, e: int) -> bool
     decreases e - j,
+    via lf_dec
 {
     if j >= e {
         false
     } else if s[j] == 32u8 || s[j] == 9u8 || s[j] == 62u8 || s[j] == 45u8 || s[j] == 42u8
         || s[j] == 43u8 {
         lf(s, j + 1, e)
+    } else if fn_def(s, j, e) {
+        lf(s, fn_end(s, j, e), e)
     } else if ldig(s, j, e) > 0 && j + ldig(s, j, e) < e && (s[j + ldig(s, j, e)] == 46u8
         || s[j + ldig(s, j, e)] == 41u8) {
         lf(s, j + ldig(s, j, e) + 1, e)
@@ -1019,6 +1072,81 @@ proof fn lemma_sim_s3(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
     }
 }
 
+/// The first `]` of a line is the first `]` of what is written of it.
+proof fn lemma_sim_lab(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+    ensures
+        wf(l, lab_end(l, i, e), e, o, lab_end(o, j, f), f),
+        simb(l, i, lab_end(l, i, e), o, j, lab_end(o, j, f)),
+        simb(l, lab_end(l, i, e), e, o, lab_end(o, j, f), f),
+    decreases e - i,
+{
+    lemma_lab_end(l, i, e);
+    lemma_lab_end(o, j, f);
+    if i < e {
+        lemma_sim_step_l(l, i, e, o, j, f);
+        if l[i] == o[j] && simb(l, i + 1, e, o, j + 1, f) {
+            if l[i] != 93u8 {
+                lemma_sim_lab(l, i + 1, e, o, j + 1, f);
+                lemma_lab_end(l, i + 1, e);
+                lemma_lab_end(o, j + 1, f);
+            }
+        } else {
+            assert(o[j + 1] == 108u8 && o[j + 2] == 116u8 && o[j + 3] == 59u8);
+            lemma_sim_lab(l, i + 1, e, o, j + 4, f);
+            lemma_lab_end(l, i + 1, e);
+            lemma_lab_end(o, j + 4, f);
+            assert(lab_end(o, j, f) == lab_end(o, j + 4, f));
+        }
+    }
+}
+
+/// A footnote label is read the same in a writing of the line, and what follows
+/// it is a writing of what follows it.
+proof fn lemma_sim_fn(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
+    requires
+        wf(l, i, e, o, j, f),
+        simb(l, i, e, o, j, f),
+        i < e,
+        j < f,
+        l[i] == o[j],
+        simb(l, i + 1, e, o, j + 1, f),
+    ensures
+        fn_def(l, i, e) == fn_def(o, j, f),
+        fn_def(l, i, e) ==> wf(l, fn_end(l, i, e), e, o, fn_end(o, j, f), f) && simb(
+            l,
+            fn_end(l, i, e),
+            e,
+            o,
+            fn_end(o, j, f),
+            f,
+        ),
+{
+    if l[i] == 91u8 && i + 1 < e {
+        lemma_sim_step_l(l, i + 1, e, o, j + 1, f);
+        if l[i + 1] == 94u8 {
+            assert(o[j + 1] == 94u8);
+            lemma_sim_lab(l, i + 2, e, o, j + 2, f);
+            let k = lab_end(l, i + 2, e);
+            let k2 = lab_end(o, j + 2, f);
+            lemma_lab_end(l, i + 2, e);
+            lemma_lab_end(o, j + 2, f);
+            if k < e {
+                lemma_sim_step_l(l, k, e, o, k2, f);
+                assert(o[k2] == 93u8);
+                if k + 1 < e {
+                    lemma_sim_step_l(l, k + 1, e, o, k2 + 1, f);
+                    if l[k + 1] == 58u8 {
+                        assert(o[k2 + 1] == 58u8);
+                    }
+                }
+            }
+        }
+    }
+}
+
 proof fn lemma_sim_lf(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
     requires
         wf(l, i, e, o, j, f),
@@ -1034,12 +1162,18 @@ proof fn lemma_sim_lf(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
             if x == 32u8 || x == 9u8 || x == 62u8 || x == 45u8 || x == 42u8 || x == 43u8 {
                 lemma_sim_lf(l, i + 1, e, o, j + 1, f);
             } else {
-                lemma_sim_num(l, i, e, o, j, f);
-                lemma_sim_ldig(l, i, e, o, j, f);
-                if num_mark(l, i, e) {
-                    lemma_sim_lf(l, i + ldig(l, i, e) + 1, e, o, j + ldig(l, i, e) + 1, f);
+                lemma_sim_fn(l, i, e, o, j, f);
+                if fn_def(l, i, e) {
+                    lemma_lab_end(l, i + 2, e);
+                    lemma_sim_lf(l, fn_end(l, i, e), e, o, fn_end(o, j, f), f);
                 } else {
-                    lemma_sim_s3(l, i, e, o, j, f);
+                    lemma_sim_num(l, i, e, o, j, f);
+                    lemma_sim_ldig(l, i, e, o, j, f);
+                    if num_mark(l, i, e) {
+                        lemma_sim_lf(l, i + ldig(l, i, e) + 1, e, o, j + ldig(l, i, e) + 1, f);
+                    } else {
+                        lemma_sim_s3(l, i, e, o, j, f);
+                    }
                 }
             }
         } else {
@@ -1999,6 +2133,26 @@ fn digit_len(bytes: &[u8], i: usize, e: usize) -> (r: usize)
     k - i
 }
 
+/// The index of the first `]` of `bytes[i..e]`, or `e`.
+fn find_close(bytes: &[u8], i: usize, e: usize) -> (r: usize)
+    requires
+        i <= e <= bytes.len(),
+    ensures
+        r as int == lab_end(bytes@, i as int, e as int),
+        i <= r <= e,
+{
+    let mut k = i;
+    while k < e && bytes[k] != 93
+        invariant
+            i <= k <= e <= bytes.len(),
+            lab_end(bytes@, i as int, e as int) == lab_end(bytes@, k as int, e as int),
+        decreases e - k,
+    {
+        k += 1;
+    }
+    k
+}
+
 /// Whether a renderer could read the line `bytes[a..b]` as opening a fence
 /// ([`lf`]).
 #[expect(clippy::many_single_char_names, reason = "the positions of a line: start, end, bytes")]
@@ -2019,6 +2173,13 @@ pub(crate) fn looks_like_fence(bytes: &[u8], a: usize, b: usize) -> (r: bool)
         if c == 32 || c == 9 || c == 62 || c == 45 || c == 42 || c == 43 {
             j += 1;
             continue ;
+        }
+        if c == 91 && j + 1 < b && bytes[j + 1] == 94 {
+            let k = find_close(bytes, j + 2, b);
+            if k < b && k + 1 < b && bytes[k + 1] == 58 {
+                j = k + 2;
+                continue ;
+            }
         }
         let d = digit_len(bytes, j, b);
         if d > 0 && j + d < b && (bytes[j + d] == 46 || bytes[j + d] == 41) {
