@@ -1,16 +1,16 @@
 diff --git a/crates/opentide-kql/src/schema/new_tree.rs b/crates/opentide-kql/src/schema/new_tree.rs
-index 4eb34be..ef274d5 100644
+index f872ab1..0427d37 100644
 --- a/crates/opentide-kql/src/schema/new_tree.rs
 +++ b/crates/opentide-kql/src/schema/new_tree.rs
-@@ -1359,10 +1359,7 @@ impl<'a> Pass<'a> {
-                     // column, returns no column for `a` to name: the output
+@@ -1360,10 +1360,7 @@ impl<'a> Pass<'a> {
                      // is unknown, as when the columns cannot be worked out
-                     // (#2272). `drop_by_keys` keeps the first column.
--                    let Some(first) = columns.first_mut() else {
+                     // (#2272), and so with more names than columns.
+                     // `drop_by_keys` keeps the first column.
+-                    if columns.len() < names.len() {
 -                        out.make_open();
 -                        continue;
--                    };
-+                    let first = &mut columns[0];
-                     first.name.clone_from(&names[0]);
-                     if let Some(node) = assigned_names(item).first() {
-                         self.define(span(node.syntax()), first);
+-                    }
++                    columns[0].name.clone_from(&names[0]);
+                     // The names name the leading columns, in order; the rest
+                     // keep their own (`(x, y) = take_any(A, B, C)` gives `x,
+                     // y, C`, the KQL oracle, #3379).
