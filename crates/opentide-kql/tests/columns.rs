@@ -300,8 +300,8 @@ fn summarize_names_its_columns_as_kusto_does() {
 
 /// `take_any(A, B, C)` returns a column for each argument, each named as its
 /// column; names given to the item name its leading columns, and the rest keep
-/// their own, as with `arg_max` (#3379). Each result is the KQL oracle's
-/// (scripts/engine/oracles).
+/// their own, as with `arg_max` (#3379). Each result was checked against the
+/// KQL oracle (scripts/engine/oracles).
 #[test]
 fn take_any_returns_a_column_for_each_argument() {
     let src = "datatable(Actor:string, Action:string, CountryCode:string, UserAgent:long)[\"a\",\"b\",\"c\",1] | summarize ";
