@@ -489,6 +489,37 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
 mod tests {
     use super::*;
 
+    fn chars_of(text: &str) -> (String, bool) {
+        let (code, open) = code_chars(text);
+        (code.into_iter().map(|(_, c)| c).collect(), open)
+    }
+
+    /// An error token that is no string's start (a stray `'`, a backtick) is code; one that
+    /// starts with a `"` is a string no `"` closes, and the cursor is inside it.
+    #[test]
+    fn a_stray_character_is_code_and_an_unclosed_string_holds_the_cursor() {
+        assert_eq!(chars_of("a 'b"), ("a 'b".to_owned(), false));
+        assert_eq!(chars_of("a `b c"), ("a `b c".to_owned(), false));
+        assert_eq!(chars_of("a \u{1} b"), ("a \u{1} b".to_owned(), false));
+        assert_eq!(chars_of("a \"b"), ("a ".to_owned(), true));
+        assert_eq!(chars_of("a 'x' \"b"), ("a 'x' ".to_owned(), true));
+    }
+
+    #[test]
+    fn the_text_ends_open_only_inside_a_regex_or_a_block_comment() {
+        // Inside a block comment, and (with a pattern the closing `/` would end) a regex.
+        assert!(ends_open("a /* b"));
+        assert!(ends_open("a /*"));
+        assert!(ends_open("a / b"));
+        // Closed or never opened. A last token that starts inside the text but is no block comment
+        // (a line comment, a string's stray quote) is not one.
+        assert!(!ends_open("a /* b */"));
+        assert!(!ends_open("a b"));
+        assert!(!ends_open("(a // b"));
+        assert!(!ends_open("a \"b"));
+        assert!(!ends_open(""));
+    }
+
     fn call(before: &str) -> Option<String> {
         open_call(before).map(|(name, _)| name)
     }

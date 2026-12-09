@@ -246,8 +246,40 @@ fn tick_of(deadline: Duration) -> Duration {
     (deadline / 20).clamp(Duration::from_millis(5), Duration::from_millis(250))
 }
 
+/// The seed of the input under way, when it has run longer than `deadline` by `now`.
+fn overdue(running: Option<&Running>, now: Instant, deadline: Duration) -> Option<u64> {
+    running
+        .filter(|running| now.duration_since(running.since) > deadline)
+        .map(|running| running.seed)
+}
+
+/// What the watchdog says of an input still running: its seed, its size (the low half of the
+/// seed) and the command that runs it again.
+fn overdue_message(name: &str, seed: u64, deadline: Duration) -> String {
+    format!(
+        "{name}: the input of seed {seed:#x} ({} bytes) was still running \
+         after {deadline:?}; run it again with \
+         `ARBTEST_SEED={seed:#x} cargo nextest run -p opentide-fuzz {name}_random`",
+        seed & 0xffff_ffff
+    )
+}
+
 impl Watchdog {
+    /// Watches the inputs armed on it; one that outlasts `deadline` ends the process, after
+    /// saying which it was.
     fn start(name: &'static str, deadline: Duration) -> Self {
+        Self::start_with(name, deadline, move |seed| {
+            eprintln!("{}", overdue_message(name, seed, deadline));
+            std::process::abort();
+        })
+    }
+
+    /// A watchdog that calls `on_overdue` with the seed of an input still running after `deadline`.
+    fn start_with(
+        name: &'static str,
+        deadline: Duration,
+        on_overdue: impl Fn(u64) + Send + 'static,
+    ) -> Self {
         let current: Arc<Mutex<Option<Running>>> = Arc::new(Mutex::new(None));
         let done = Arc::new(AtomicBool::new(false));
         let tick = tick_of(deadline);
@@ -262,20 +294,16 @@ impl Watchdog {
                     if done.load(Ordering::Relaxed) {
                         return;
                     }
-                    let overdue = current
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .as_ref()
-                        .filter(|running| running.since.elapsed() > deadline)
-                        .map(|running| running.seed);
-                    if let Some(seed) = overdue {
-                        eprintln!(
-                            "{name}: the input of seed {seed:#x} ({} bytes) was still running \
-                             after {deadline:?}; run it again with \
-                             `ARBTEST_SEED={seed:#x} cargo nextest run -p opentide-fuzz {name}_random`",
-                            seed & 0xffff_ffff
-                        );
-                        std::process::abort();
+                    let late = overdue(
+                        current
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .as_ref(),
+                        Instant::now(),
+                        deadline,
+                    );
+                    if let Some(seed) = late {
+                        on_overdue(seed);
                     }
                 }
             })
@@ -333,6 +361,72 @@ mod tests {
         // The id's bits and the clock's overlap: XOR clears them, OR keeps them.
         assert_eq!(base_of(3 << 32 | 1, 3), seed_at(1, 0));
         assert!(search_base() > 1);
+    }
+
+    fn running(since: Instant, seed: u64) -> Running {
+        Running { since, seed }
+    }
+
+    #[test]
+    fn an_input_is_overdue_only_after_the_deadline_has_passed() {
+        let ms = Duration::from_millis;
+        let since = Instant::now();
+        let input = running(since, 0xabc);
+        let deadline = ms(100);
+        assert_eq!(overdue(Some(&input), since, deadline), None);
+        assert_eq!(overdue(Some(&input), since + ms(99), deadline), None);
+        // Exactly the deadline is not past it.
+        assert_eq!(overdue(Some(&input), since + deadline, deadline), None);
+        assert_eq!(
+            overdue(
+                Some(&input),
+                since + deadline + Duration::from_nanos(1),
+                deadline
+            ),
+            Some(0xabc)
+        );
+        assert_eq!(overdue(None, since + ms(500), deadline), None);
+    }
+
+    #[test]
+    fn the_overdue_message_names_the_seed_its_size_and_the_command_to_run_it_again() {
+        let message = overdue_message("kql", 0x1234_0000_0abc, Duration::from_secs(2));
+        assert_eq!(
+            message,
+            "kql: the input of seed 0x123400000abc (2748 bytes) was still running after 2s; \
+             run it again with `ARBTEST_SEED=0x123400000abc cargo nextest run -p opentide-fuzz \
+             kql_random`"
+        );
+    }
+
+    /// A watchdog on a 100 ms deadline, with the seeds it reports sent down a channel.
+    fn watched() -> (Watchdog, std::sync::mpsc::Receiver<u64>) {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let sender = Mutex::new(sender);
+        let watchdog = Watchdog::start_with("t", Duration::from_millis(100), move |seed| {
+            let _ = sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .send(seed);
+        });
+        (watchdog, receiver)
+    }
+
+    #[test]
+    fn the_watchdog_reports_an_armed_input_that_outlasts_the_deadline() {
+        let (watchdog, reports) = watched();
+        watchdog.arm(7);
+        assert_eq!(reports.recv_timeout(Duration::from_secs(10)), Ok(7));
+    }
+
+    #[test]
+    fn a_disarmed_input_is_never_reported() {
+        let (watchdog, reports) = watched();
+        watchdog.arm(7);
+        watchdog.disarm();
+        // Well past the deadline and many ticks.
+        assert!(reports.recv_timeout(Duration::from_millis(600)).is_err());
+        drop(watchdog);
     }
 
     #[test]
