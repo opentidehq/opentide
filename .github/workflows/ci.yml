@@ -76,10 +76,14 @@ on:
 concurrency:
   # A pull request's new push cancels its stale run; every other run (a push
   # to a base branch, the nightly, Run workflow) has a group of its own, its
-  # run id, so none cancels another and each push to a base branch gets a
-  # complete run (tests/test_ci/test_workflows.py).
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # run id, so none cancel another and each push to a base branch gets a
+  # complete run (tests/test_ci/test_workflows.py). So does a `labeled` event
+  # for a label CI does not read (a bot labelling a pull request it just
+  # opened): that run only skips (see `changes`), and must neither cancel the
+  # run that checks the pull request nor be cancelled by it. The three labels
+  # are the ones ci.yml and its scripts read; the test names where.
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && !(github.event.action == 'labeled' && !contains(fromJSON('["release","semver-breaking","fuzz-floor-lowered"]'), github.event.label.name)) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !(github.event.action == 'labeled' && !contains(fromJSON('["release","semver-breaking","fuzz-floor-lowered"]'), github.event.label.name)) }}
 
 permissions:
   contents: read
@@ -127,6 +131,10 @@ jobs:
   # only, so it takes seconds.
   changes:
     name: Changes
+    # Skipped for a label CI does not read: every job needs this one, so the run
+    # skips whole (a skipped job is no check run named like a required one: the
+    # gate's name changes for that run, below).
+    if: ${{ !(github.event.action == 'labeled' && !contains(fromJSON('["release","semver-breaking","fuzz-floor-lowered"]'), github.event.label.name)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1989,9 +1997,11 @@ jobs:
     name: Fuzz selection
     # Every pull request, or Run workflow with `fuzz-base` (#2978). A push, the merge queue and the
     # nightly skip it, and a skipped need passes `gate`.
+    # Not for a label CI does not read: this job needs no other, so it names that itself.
     if: >-
-      github.event_name == 'pull_request'
-      || (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')
+      (github.event_name == 'pull_request'
+      || (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != ''))
+      && !(github.event.action == 'labeled' && !contains(fromJSON('["release","semver-breaking","fuzz-floor-lowered"]'), github.event.label.name))
     runs-on: ubuntu-latest
     # xtask is restored from the cache, or built here on a miss (the compiler cache is restored,
     # never saved).
@@ -2494,7 +2504,10 @@ jobs:
   # required check passes. Branch protection requires this name alone
   # (.github/AGENTS.md, "Required checks").
   gate:
-    name: PR gate
+    # A run that only skips (a label CI does not read) must not report a `PR gate`
+    # beside the real run's, which may still be pending: it is skipped and named
+    # otherwise.
+    name: ${{ (github.event.action == 'labeled' && !contains(fromJSON('["release","semver-breaking","fuzz-floor-lowered"]'), github.event.label.name)) && 'PR gate (label event, nothing to run)' || 'PR gate' }}
     needs:
       - stubs
       - wiring
@@ -2528,7 +2541,7 @@ jobs:
     # (a newer push, or a label event, on the same pull request), where every
     # need reads `cancelled` and the gate reported `failure` beside the live
     # run's green one. `!cancelled()` still runs it after a failed need.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !(github.event.action == 'labeled' && !contains(fromJSON('["release","semver-breaking","fuzz-floor-lowered"]'), github.event.label.name)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
