@@ -914,6 +914,192 @@ impl Writer {
     }
 }
 
+/// Every copy `memo` holds is a node below `n`.
+pub(crate) open spec fn memo_below(memo: Seq<Option<NodeId>>, n: nat) -> bool {
+    forall|i: int| 0 <= i < memo.len() ==> (#[trigger] memo[i]) is Some ==> (memo[i]->Some_0 as int) < n
+}
+
+/// A collection of the source being copied: its node, its next child, and its base on the stack.
+#[derive(Clone, Copy)]
+struct Open {
+    id: NodeId,
+    next: usize,
+    base: usize,
+}
+
+/// Records that `copied` is the copy of the shared node `id` of a source of `len` nodes: the table
+/// is empty until the source has a shared node to copy, and then `len` long.
+#[expect(clippy::len_zero, reason = "Verus reasons about `len`, not `is_empty`")]
+fn remember(memo: &mut Vec<Option<NodeId>>, len: usize, id: NodeId, copied: NodeId)
+    requires
+        old(memo)@.len() == 0 || old(memo)@.len() == len,
+        (id as int) < len,
+    ensures
+        final(memo)@.len() == len,
+        forall|i: int|
+            0 <= i < len ==> #[trigger] final(memo)@[i] == if i == id as int {
+                Some(copied)
+            } else if old(memo)@.len() == 0 {
+                None
+            } else {
+                old(memo)@[i]
+            },
+{
+    if memo.len() == 0 {
+        let mut n = 0;
+        while n < len
+            invariant
+                n <= len,
+                memo@.len() == n,
+                forall|i: int| 0 <= i < n ==> #[trigger] memo@[i] is None,
+            decreases len - n,
+        {
+            memo.push(None);
+            n += 1;
+        }
+    }
+    memo.set(id as usize, Some(copied));
+}
+
+impl Writer {
+    /// Copies the scalar `id` of `src`, its text and its written text included, as a new node.
+    pub(crate) fn copy_scalar(&mut self, src: &Nodes, id: NodeId) -> (r: Result<NodeId, Overflow>)
+        requires
+            old(self).wf(),
+            (id as int) < src.recs().len(),
+        ensures
+            final(self).wf(),
+            final(self).count() >= old(self).count(),
+            r is Ok ==> (r->Ok_0 as int) < final(self).count(),
+    {
+        let rec = *src.rec(id);
+        let kind = rec.meta & KIND_MASK;
+        let text = if kind == STR || kind == DATETIME {
+            Some(self.push_text(src.str_of(id))?)
+        } else {
+            None
+        };
+        let written = match src.written_of(id) {
+            None => None,
+            Some(written) => Some(self.push_text(written)?),
+        };
+        let copied = if let Some(range) = text {
+            self.text_node(kind == DATETIME, range, rec.start, rec.end, written)?
+        } else if kind == BOOL {
+            self.bits(Bits::Bool(rec.payload != 0), rec.start, rec.end, written)?
+        } else if kind == INT {
+            self.bits(Bits::Int(rec.payload), rec.start, rec.end, written)?
+        } else if kind == FLOAT {
+            self.bits(Bits::Float(rec.payload), rec.start, rec.end, written)?
+        } else {
+            self.bits(Bits::Null, rec.start, rec.end, written)?
+        };
+        if rec.meta & SHARED != 0 {
+            self.share(copied);
+        }
+        Ok(copied)
+    }
+
+    /// Copies the node `root` of the tree `src`, as a new node of this one, without recursion. A
+    /// shared node (an anchor) is copied once per `memo`, so a DAG stays a DAG and the copy is as
+    /// small as the original; a node no alias shares is copied without a lookup.
+    ///
+    /// `memo[id]` is the copy of the shared node `id` of `src`, if one was made. It is empty
+    /// until `src` has a shared node to copy, and then `src.len()` long (every id is below
+    /// that), so a tree with no alias never pays for the table. It belongs to `src` alone:
+    /// another tree's copies are another table's.
+    #[expect(clippy::len_zero, reason = "Verus reasons about `len`, not `is_empty`")]
+    #[verifier::exec_allows_no_decreases_clause]
+    pub(crate) fn copy(&mut self, src: &Nodes, root: NodeId, memo: &mut Vec<Option<NodeId>>) -> (r:
+        Result<NodeId, Overflow>)
+        requires
+            old(self).wf(),
+            (root as int) < src.recs().len(),
+            old(memo)@.len() == 0 || old(memo)@.len() == src.recs().len(),
+            memo_below(old(memo)@, old(self).count()),
+        ensures
+            final(self).wf(),
+            r is Ok ==> (r->Ok_0 as int) < final(self).count(),
+    {
+        let mut open: Vec<Open> = Vec::new();
+        let mut current = root;
+        loop
+            invariant
+                self.wf(),
+                (current as int) < src.recs().len(),
+                memo@.len() == 0 || memo@.len() == src.recs().len(),
+                memo_below(memo@, self.count()),
+                forall|k: int|
+                    0 <= k < open@.len() ==> (#[trigger] open@[k].id as int) < src.recs().len()
+                        && is_collection(kind_of(src.recs()[open@[k].id as int].meta)),
+        {
+            let rec = *src.rec(current);
+            let shared = rec.meta & SHARED != 0;
+            let kind = rec.meta & KIND_MASK;
+            let known = if shared && (current as usize) < memo.len() {
+                memo[current as usize]
+            } else {
+                None
+            };
+            let mut finished = match known {
+                Some(copied) => Some(copied),
+                None => {
+                    if kind == SEQ || kind == MAP {
+                        let base = self.begin();
+                        open.push(Open { id: current, next: 0, base });
+                        None
+                    } else {
+                        let copied = self.copy_scalar(src, current)?;
+                        if shared {
+                            remember(memo, src.len(), current, copied);
+                        }
+                        Some(copied)
+                    }
+                },
+            };
+            // Attach what is finished; close what has no child left; stop at the next child.
+            loop
+                invariant
+                    self.wf(),
+                    (current as int) < src.recs().len(),
+                    memo@.len() == 0 || memo@.len() == src.recs().len(),
+                    memo_below(memo@, self.count()),
+                    forall|k: int|
+                        0 <= k < open@.len() ==> (#[trigger] open@[k].id as int)
+                            < src.recs().len() && is_collection(
+                            kind_of(src.recs()[open@[k].id as int].meta),
+                        ),
+                    finished is Some ==> (finished->Some_0 as int) < self.count(),
+                    finished is None ==> open@.len() > 0,
+            {
+                if let Some(id) = finished {
+                    if open.len() == 0 {
+                        return Ok(id);
+                    }
+                    self.push_child(id);
+                }
+                let at = open.len() - 1;
+                let top = open[at];
+                let kids = src.children(top.id);
+                if top.next < kids.len() {
+                    let child = kids[top.next];
+                    open.set(at, Open { id: top.id, next: top.next + 1, base: top.base });
+                    current = child;
+                    break ;
+                }
+                open.pop();
+                let rec = *src.rec(top.id);
+                let copied = self.close(rec.meta & KIND_MASK == MAP, top.base, rec.start, rec.end)?;
+                if rec.meta & SHARED != 0 {
+                    self.share(copied);
+                    remember(memo, src.len(), top.id, copied);
+                }
+                finished = Some(copied);
+            }
+        }
+    }
+}
+
 } // verus!
 
 impl Default for Nodes {

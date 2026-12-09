@@ -628,7 +628,8 @@ pub proof fn lemma_kql_value_agrees(t: Escapes, b: Seq<char>, v: Seq<char>, body
 /// The analysis reads the body `kql_string` writes for `value` back as
 /// `value`: the table's round trip (`escape::lemma_read_written`), carried
 /// to the analysis's reading by `lemma_kql_value_agrees`. The writer and
-/// the decoder cannot drift apart.
+/// the decoder cannot drift apart. `t` is any table that is `kql_named`
+/// after `\`: `kql_escapes()`'s, the one `kql_string` writes with.
 pub proof fn lemma_kql_value_written(t: Escapes, value: Seq<char>)
     requires
         t.escape == '\\',

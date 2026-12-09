@@ -3034,13 +3034,25 @@ fn handle_selection_range(
     params: lsp::SelectionRangeParams,
 ) -> Option<Vec<lsp::SelectionRange>> {
     let doc = session.docs.get(params.text_document.uri.as_str())?;
-    Some(
-        params
-            .positions
-            .iter()
-            .map(|p| selection_range_at(&doc.text, *p))
-            .collect(),
-    )
+    Some(selection_ranges(&doc.text, &params.positions))
+}
+
+/// The selection chains at `positions`: the text's lines and indents are
+/// read once for the request, not once per position (#2929's follow-up).
+fn selection_ranges(text: &str, positions: &[lsp::Position]) -> Vec<lsp::SelectionRange> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    // The byte span of each line, `\n` excluded.
+    let mut spans = Vec::with_capacity(lines.len());
+    let mut start = 0;
+    for line in &lines {
+        spans.push(ByteSpan::new(start, start + line.len()));
+        start += line.len() + 1;
+    }
+    let indents = indents(&lines);
+    positions
+        .iter()
+        .map(|p| selection_range_at(text, &spans, &indents, *p))
+        .collect()
 }
 
 /// The selection chain at `position`: the line, then the indented block that
@@ -3051,23 +3063,23 @@ fn handle_selection_range(
 /// last, empty line, and a caret there is answered by that empty range alone
 /// (nothing on earlier lines contains it). A position past the end of the
 /// text is clamped to its last line. A parent equal to its child is left out.
-fn selection_range_at(text: &str, position: lsp::Position) -> lsp::SelectionRange {
-    let lines: Vec<&str> = text.split('\n').collect();
-    // The byte span of each line, `\n` excluded.
-    let mut spans = Vec::with_capacity(lines.len());
-    let mut start = 0;
-    for line in &lines {
-        spans.push(ByteSpan::new(start, start + line.len()));
-        start += line.len() + 1;
-    }
-    let line = (position.line as usize).min(lines.len() - 1);
+///
+/// `spans` and `indents` are the text's, one per line (never empty: a text
+/// has a last line).
+fn selection_range_at(
+    text: &str,
+    spans: &[ByteSpan],
+    indents: &[Option<usize>],
+    position: lsp::Position,
+) -> lsp::SelectionRange {
+    let line = (position.line as usize).min(spans.len() - 1);
     let range = span_range(text, spans[line]);
-    // The block ends at `line` or after it, even when `line` is blank.
-    let (block_start, block_end) = enclosing_block(&lines, line);
-    let block_end = block_end as usize;
+    // The block ends at `line` or after it, even when `line` is blank
+    // (`crate::blocks::enclosing`, proved: `parent <= line <= end < lines.len()`).
+    let (block_start, block_end) = crate::blocks::enclosing(indents, line);
     let block = span_range(
         text,
-        ByteSpan::new(spans[block_start as usize].start, spans[block_end].end),
+        ByteSpan::new(spans[block_start].start, spans[block_end].end),
     );
     lsp::SelectionRange {
         range,
@@ -3098,27 +3110,19 @@ pub(crate) fn folding_ranges(text: &str) -> Vec<(u32, u32)> {
         .collect()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Lines `content_indent` has read on this thread: the work a request does.
+    static LINES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn indents(lines: &[&str]) -> Vec<Option<usize>> {
     lines.iter().map(|line| content_indent(line)).collect()
 }
 
-/// The block that encloses `line` (the last line, past the end): from the
-/// nearest line above it that is indented less (itself, if none) to the last
-/// line indented deeper than that one, or `line` if that comes first
-/// (`crate::blocks::enclosing`, proved: `parent <= line <= end < lines.len()`).
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
-)]
-pub(crate) fn enclosing_block(lines: &[&str], line: usize) -> (u32, u32) {
-    if lines.is_empty() {
-        return (0, 0);
-    }
-    let (parent, end) = crate::blocks::enclosing(&indents(lines), line);
-    (parent as u32, end as u32)
-}
-
 fn content_indent(line: &str) -> Option<usize> {
+    #[cfg(test)]
+    LINES_READ.with(|n| n.set(n.get() + 1));
     if line.trim().is_empty() {
         None
     } else {
@@ -3269,6 +3273,10 @@ fn handle_custom_highlight(params: custom::TextParams) -> Result<Value, String> 
 mod tests {
     use super::*;
 
+    fn selection_range_of(text: &str, p: lsp::Position) -> lsp::SelectionRange {
+        selection_ranges(text, &[p]).remove(0)
+    }
+
     fn contains(outer: lsp::Range, inner: lsp::Range) -> bool {
         outer.start <= inner.start && inner.end <= outer.end
     }
@@ -3276,7 +3284,7 @@ mod tests {
     /// Every parent contains its child, and the innermost range holds the
     /// position when the position lies within the text.
     fn assert_nested(text: &str, p: lsp::Position) {
-        let chain = selection_range_at(text, p);
+        let chain = selection_range_of(text, p);
         let mut child = chain.range;
         let mut parent = chain.parent.as_deref();
         while let Some(up) = parent {
@@ -3310,18 +3318,18 @@ mod tests {
 
     #[test]
     fn selection_range_at_the_end_of_a_text_ending_in_a_line_break() {
-        let end = selection_range_at("\n", lsp::Position::new(1, 0));
+        let end = selection_range_of("\n", lsp::Position::new(1, 0));
         assert_eq!(
             end.range,
             lsp::Range::new(lsp::Position::new(1, 0), lsp::Position::new(1, 0))
         );
         assert!(end.parent.is_none(), "nothing before it contains it");
         let rule = "rule a { condition: true }\n";
-        let end = selection_range_at(rule, lsp::Position::new(1, 0));
+        let end = selection_range_of(rule, lsp::Position::new(1, 0));
         assert_eq!(end.range.start, lsp::Position::new(1, 0));
         assert!(end.parent.is_none());
         // The line before still answers its own line and block.
-        let line = selection_range_at(rule, lsp::Position::new(0, 3));
+        let line = selection_range_of(rule, lsp::Position::new(0, 3));
         assert_eq!(line.range.end, lsp::Position::new(0, 26));
     }
 
@@ -3625,13 +3633,35 @@ mod tests {
         );
     }
 
+    /// #2929's follow-up: a request for many positions reads each line once,
+    /// not once per position (200 positions on 200 lines read 40000 lines
+    /// before; a count, so it holds on a loaded host).
+    #[test]
+    fn selection_ranges_read_each_line_once_per_request() {
+        const LINES: u32 = 200;
+        let text = "a:\n  b\n".repeat(LINES as usize / 2);
+        let positions: Vec<lsp::Position> =
+            (0..LINES).map(|line| lsp::Position::new(line, 1)).collect();
+        let before = LINES_READ.with(std::cell::Cell::get);
+        let chains = selection_ranges(&text, &positions);
+        let read = LINES_READ.with(std::cell::Cell::get) - before;
+        assert_eq!(chains.len(), positions.len());
+        // The text has one more (empty) line than its line breaks.
+        assert_eq!(read, LINES as usize + 1);
+        // The answers are the per-position answers.
+        for (p, chain) in positions.iter().zip(&chains) {
+            assert_eq!(*chain, selection_range_of(&text, *p));
+        }
+    }
+
     #[test]
     fn selection_parent_includes_blank_lines_inside_the_block() {
         let lines: Vec<&str> = "metadata:\n  uuid: a\n\n  schema: b\nname: x"
             .lines()
             .collect();
-        assert_eq!(enclosing_block(&lines, 1), (0, 3));
-        assert_eq!(enclosing_block(&lines, 4), (4, 4));
+        let indents = indents(&lines);
+        assert_eq!(crate::blocks::enclosing(&indents, 1), (0, 3));
+        assert_eq!(crate::blocks::enclosing(&indents, 4), (4, 4));
     }
 
     #[test]
