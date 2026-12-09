@@ -618,7 +618,7 @@ fn today(env: &Env) -> String {
         .filter(|name| !name.is_empty())
         .and_then(|name| jiff::tz::TimeZone::get(name.trim_start_matches(':')).ok())
         .unwrap_or_else(jiff::tz::TimeZone::system);
-    jiff::Timestamp::now().to_zoned(zone).date().to_string()
+    jiff::Timestamp::now().to_zoned_datetime(zone).date().to_string()
 }
 
 fn path(parts: &[&str]) -> FieldPath {
