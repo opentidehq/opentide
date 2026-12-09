@@ -28,7 +28,7 @@
 use opentide_core::{first_hit, hits};
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{
-    char_utf8_len, char_utf16_len, lemma_char_lengths, lemma_encode_utf8_len,
+    char_utf8_len, char_utf16_len, in_crlf, lemma_char_lengths, lemma_encode_utf8_len,
     lemma_encode_utf8_take, lemma_prefix_monotonic, pos_of, splice, utf8_len,
 };
 use vstd::prelude::*;
@@ -157,6 +157,7 @@ pub fn position_at(text: &str, position: Pos) -> (r: (usize, usize))
     }
     let mut row: u128 = 0;
     let mut col: u128 = 0;
+    let mut cr = false;
     let mut idx: usize = 0;
     let mut k: usize = 0;
     for c in iter: text.chars()
@@ -170,6 +171,8 @@ pub fn position_at(text: &str, position: Pos) -> (r: (usize, usize))
             _bytes == utf8_len(t),
             idx == utf8_len(t.take(k as int)),
             (row as nat, col as nat) == pos_of(t.take(k as int)),
+            cr == (k > 0 && t[k as int - 1] == '\r'),
+            cr ==> !hits(t, line as nat, character as nat, k as int - 1),
             row <= k,
             col <= 2 * k,
             first_hit(t, line as nat, character as nat, 0) == first_hit(
@@ -187,23 +190,43 @@ pub fn position_at(text: &str, position: Pos) -> (r: (usize, usize))
             assert(t.take(k + 1).drop_last() =~= t.take(k as int));
             assert(t.take(k + 1).last() == c);
             lemma_char_lengths(c);
-        }
-        if row == line && (col >= character || c == '\n') {
-            proof {
-                assert(k < t.len());
-                assert(hits(t, line as nat, character as nat, k as int));
-                assert(first_hit(t, line as nat, character as nat, k as int) == k as int);
-                assert(line as nat == position.line as nat && character as nat
-                    == position.character as nat);
+            let s = t.take(k + 1);
+            if k > 0 {
+                assert(s[s.len() - 2] == t[k as int - 1]);
             }
-            return (k, idx);
         }
-        if c == '\n' {
-            row += 1;
-            col = 0;
+        if c == '\n' && cr {
+            // The `\n` of a `\r\n` is no position: the scan stopped at the `\r`
+            // if the line was this one, and the line goes on after the `\n`.
+            proof {
+                assert(in_crlf(t, k as int));
+                assert(!in_crlf(t, k as int - 1));
+                assert(!hits(t, line as nat, character as nat, k as int));
+            };
         } else {
-            col += utf16_units(c);
+            if row == line && (col >= character || c == '\n' || c == '\r') {
+                proof {
+                    assert(k < t.len());
+                    assert(!in_crlf(t, k as int));
+                    assert(hits(t, line as nat, character as nat, k as int));
+                    assert(first_hit(t, line as nat, character as nat, k as int) == k as int);
+                    assert(line as nat == position.line as nat && character as nat
+                        == position.character as nat);
+                }
+                return (k, idx);
+            }
+            if c == '\n' || c == '\r' {
+                row += 1;
+                col = 0;
+            } else {
+                col += utf16_units(c);
+            }
+            proof {
+                assert(!in_crlf(t, k as int));
+                assert(!hits(t, line as nat, character as nat, k as int));
+            };
         }
+        cr = c == '\r';
         idx += utf8_units(c);
         k += 1;
     }
@@ -416,6 +439,54 @@ mod tests {
                 character: u32::try_from(self.next(9)).unwrap_or(0),
             }
         }
+    }
+
+    fn edit(text: &str, from: (u32, u32), to: (u32, u32), insert: &str) -> String {
+        let pos = |(line, character)| Pos { line, character };
+        apply_changes(
+            text.to_owned(),
+            &[Change {
+                range: Some((pos(from), pos(to))),
+                text: insert.to_owned(),
+            }],
+        )
+    }
+
+    /// A client that follows LSP 3.17 sees lines "a", "b" and "c" in
+    /// `a\rb\r\nc`: a lone `\r` ends a line, `\r\n` is one break, and a column
+    /// past a line is its end, before its break (#2849).
+    #[test]
+    fn edits_land_on_the_lines_a_client_reads() {
+        let text = "a\rb\r\nc";
+        assert_eq!(edit(text, (1, 0), (1, 1), "X"), "a\rX\r\nc");
+        assert_eq!(edit(text, (2, 0), (2, 1), "Y"), "a\rb\r\nY");
+        assert_eq!(edit(text, (0, 0), (0, 1), "Z"), "Z\rb\r\nc");
+        // A column past the line is the line's end: an insert goes before the break.
+        assert_eq!(edit(text, (1, 99), (1, 99), "!"), "a\rb!\r\nc");
+        assert_eq!(edit(text, (0, 99), (0, 99), "!"), "a!\rb\r\nc");
+        // The whole second break, from the end of line 1 to the start of line 2.
+        assert_eq!(edit(text, (1, 1), (2, 0), " "), "a\rb c");
+        // A line past the end is the end of the text.
+        assert_eq!(edit(text, (9, 0), (9, 0), "!"), "a\rb\r\nc!");
+        // An empty line between two breaks.
+        assert_eq!(edit("a\r\rb", (1, 0), (1, 0), "-"), "a\r-\rb");
+        assert_eq!(edit("a\r\n\r\nb", (1, 0), (1, 0), "-"), "a\r\n-\r\nb");
+    }
+
+    /// `position_at` finds the char index and byte offset of each position as
+    /// the editor's lines read it, for every break.
+    #[test]
+    fn positions_index_the_chars_of_lsp_lines() {
+        let text = "é\r😀\r\n\nz";
+        let at = |line, character| position_at(text, Pos { line, character });
+        assert_eq!(at(0, 0), (0, 0));
+        assert_eq!(at(0, 5), (1, "é".len()));
+        assert_eq!(at(1, 0), (2, "é\r".len()));
+        assert_eq!(at(1, 2), (3, "é\r😀".len()));
+        assert_eq!(at(1, 9), (3, "é\r😀".len()));
+        assert_eq!(at(2, 0), (5, "é\r😀\r\n".len()));
+        assert_eq!(at(3, 1), (7, text.len()));
+        assert_eq!(at(9, 0), (7, text.len()));
     }
 
     #[test]

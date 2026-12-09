@@ -1794,6 +1794,7 @@ py_model! {
         notable: Option<schema::objects::platform::splunk::SplunkNotable> = "Enterprise Security notable event. Sent only when the tenant has Enterprise Security\nenabled.",
         risk: Option<schema::objects::platform::splunk::SplunkRisk> = "Enterprise Security risk action. Sent only when the tenant has Enterprise Security\nenabled.",
         email: Option<schema::objects::platform::splunk::SplunkEmail> = "Email action.",
+        allowed: Option<Vec<String>> = "The actions this rule may trigger, of the tenant's `actions_enabled`: its\n`default_actions` included. Unset: every one; `[]`: none. A `[[modifiers]]` entry\nsets it to narrow a rule's actions by status, flag or tenant.",
     }
 }
 

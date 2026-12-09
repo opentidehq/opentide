@@ -28,8 +28,8 @@ const PLATFORM: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"basi
      = [\"PREVIEW\"]\n[tenants.setup]\nurl = \"https://kibana.invalid\"\ntags = [\"soc\"]\nindex \
      = [\"winlogbeat-*\"]\nsuppression = false\n\n[[tenants]]\nname = \"full\"\nstrategies = \
      [\"PREVIEW\"]\n[tenants.setup]\nurl = \"https://kibana-full.invalid\"\n\n[[modifiers]]\nname \
-     = \"basic hourly\"\n[modifiers.conditions]\ntenants = [\"basic\"]\n[modifiers.modifications]\n\
-     \"scheduling.interval\" = \"1h\"\n";
+     = \"basic hourly\"\n[modifiers.conditions]\ntenants = [\"basic\"]\n[modifiers.set]\n\
+     scheduling.interval = \"1h\"\n";
 
 fn workspace() -> Workspace {
     workspace_with(RULE)
@@ -81,7 +81,8 @@ fn a_dry_run_shows_the_body_a_deploy_compiles_for_the_first_tenant() {
         &PlatformKey::new("elastic"),
         &rule,
         "basic",
-    );
+    )
+    .unwrap();
     let sent = elastic::deploy_body(&elastic::ElasticRule {
         payload: elastic::compile(&cx, &modified, &elastic::Setup::from_tenant(table)).unwrap(),
         block: Some(preview::config_dump(

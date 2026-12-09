@@ -882,6 +882,9 @@ jobs:
           # servers they start (#1141, a one-line opentide-yara change: 85 s at
           # eight threads; 90-120 s at four, by the runner's CPU).
           NEXTEST_TEST_THREADS: "8"
+          # The nightly's mutants shards cap each test's address space at this
+          # (nightly.yml, `mutants`): a test that cannot run under it fails here.
+          MUTANTS_TEST_AS_MB: "2048"
         run: |
           read -ra pkg_args <<< "${PACKAGES}"
           read -ra feature_args <<< "${FEATURES}"
@@ -2229,6 +2232,11 @@ jobs:
       # its own, published, so every check applies.
       - name: cargo deny (publishing/ placeholder crate)
         run: cargo deny --config deny.toml --manifest-path publishing/placeholders/crates/opentide/Cargo.toml --locked check
+      # The Datadog oracle's pest tool (its own lock, never shipped): advisories
+      # and yanked versions only, which is what the daily `cargo audit` reads
+      # there (#3161). Seconds, in the job that already runs.
+      - name: cargo deny (Datadog oracle, advisories)
+        run: cargo deny --config deny.toml --manifest-path scripts/engine/oracles/datadog/Cargo.toml --locked check advisories
 
   # ---------------------------------------------------------------------------
   # The release tier: a release pull request, Run workflow with scope

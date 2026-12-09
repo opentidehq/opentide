@@ -12748,6 +12748,23 @@
     },
     {
       "schema": "rule::1.0",
+      "path": "configurations.splunk.actions.allowed",
+      "name": "allowed",
+      "title": "Allowed",
+      "description": "The actions this rule may trigger, of the tenant's actions_enabled: its default_actions included. Unset: every one; []: none. A [[modifiers]] entry sets it to narrow a rule's actions by status, flag or tenant.",
+      "type": "array",
+      "required": false,
+      "markdown": false,
+      "hidden": false,
+      "capture": "tide.property",
+      "enum": [],
+      "enum_docs": [],
+      "ref": null,
+      "const": null,
+      "array": true
+    },
+    {
+      "schema": "rule::1.0",
       "path": "configurations.splunk.actions.email",
       "name": "email",
       "title": "Email",
@@ -26674,6 +26691,23 @@
       "const": null,
       "array": false,
       "closed": true
+    },
+    {
+      "schema": "rule::1.1",
+      "path": "configurations.splunk.actions.allowed",
+      "name": "allowed",
+      "title": "Allowed",
+      "description": "The actions this rule may trigger, of the tenant's actions_enabled: its default_actions included. Unset: every one; []: none. A [[modifiers]] entry sets it to narrow a rule's actions by status, flag or tenant.",
+      "type": "array",
+      "required": false,
+      "markdown": false,
+      "hidden": false,
+      "capture": "tide.property",
+      "enum": [],
+      "enum_docs": [],
+      "ref": null,
+      "const": null,
+      "array": true
     },
     {
       "schema": "rule::1.1",

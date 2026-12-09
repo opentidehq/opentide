@@ -17,9 +17,11 @@ use super::models::{
     SysdigConfiguration, VisibilityConfig,
 };
 use super::sharing::{SharingIssue, merge_sharing_documents};
-use super::{Finding, Severity, bundled, codes, models::TLP_ORDER, repr, toml};
+use super::{Finding, Severity, bundled, codes, models::TLP_ORDER, modifiers, repr, toml};
 use crate::from_node::{Context, FromNode};
+use crate::platforms::PlatformId;
 use crate::tree::{Builder, Node, NodeRef, Value};
+use opentide_core::json::Json;
 
 /// Router key of a platform file opentide has no dedicated model for.
 pub const GENERIC_PLATFORM_FILE: &str = "platforms/*.toml";
@@ -283,9 +285,32 @@ pub fn file_issues(path: &str, document: Node<'_>, layers: &Layers<'_>) -> Vec<F
             )];
         }
     };
+    merged_findings(path, name, &key, merged.node(), layers)
+}
+
+/// The findings of the merged configuration file `merged` (the file's `key`
+/// and its `name`): the model's, and a platform file's `[[modifiers]]`.
+fn merged_findings(
+    path: &str,
+    name: &str,
+    key: &str,
+    merged: Node<'_>,
+    layers: &Layers<'_>,
+) -> Vec<Finding> {
+    let platform_file = key.starts_with("platforms/");
     let mut issues = Vec::new();
-    for issue in validate(&key, merged.node()) {
+    for issue in validate(key, merged) {
         if layers.partial && issue.code == codes::MISSING_FIELD {
+            continue;
+        }
+        // `[[modifiers]]` are read by their own reader, below: one finding
+        // per fault, under the modifier codes, whatever the model says.
+        if platform_file
+            && issue
+                .field_path
+                .first()
+                .is_some_and(|key| key == "modifiers")
+        {
             continue;
         }
         issues.push(Finding {
@@ -293,7 +318,50 @@ pub fn file_issues(path: &str, document: Node<'_>, layers: &Layers<'_>) -> Vec<F
             ..issue
         });
     }
+    if platform_file {
+        let statuses = layers
+            .status_names
+            .clone()
+            .unwrap_or_else(bundled_status_names);
+        issues.extend(
+            modifier_issues(stem(name), merged, &statuses)
+                .into_iter()
+                .map(|issue| Finding {
+                    file_path: Some(path.to_owned()),
+                    ..issue
+                }),
+        );
+    }
     issues
+}
+
+/// The findings of the `[[modifiers]]` of the merged platform file
+/// `merged` of platform `id`, whose `status` conditions must name one of
+/// `statuses` and whose `tenants` conditions one of the file's tenants
+/// ([`modifiers::read`]).
+pub fn modifier_issues(id: &str, merged: Node<'_>, statuses: &[String]) -> Vec<Finding> {
+    let Some(value) = merged.get("modifiers") else {
+        return Vec::new();
+    };
+    let tenants: Vec<String> = merged
+        .get("tenants")
+        .and_then(Node::items)
+        .map(|tenants| {
+            tenants
+                .iter()
+                .filter_map(|tenant| tenant.get("name")?.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let (_, findings) = modifiers::read(
+        &Json::from_node(value),
+        modifiers::Scope {
+            platform: PlatformId::parse(id),
+            statuses: (!statuses.is_empty()).then_some(statuses),
+            tenants: Some(&tenants),
+        },
+    );
+    findings
 }
 
 /// The model of router key `key` over `merged`: its findings (no file), the
@@ -630,6 +698,9 @@ pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
             }
         }
     }
+    let statuses = resolved
+        .get("deployment")
+        .map_or_else(bundled_status_names, status_names);
     let mut issues = Vec::new();
     for (file_key, document) in documents {
         if !matches!(document.value(), Value::Map(_)) {
@@ -650,11 +721,30 @@ pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
         {
             continue;
         }
+        let platform = file_key
+            .strip_prefix("platforms/")
+            .and_then(|name| name.strip_suffix(".toml"));
         issues.extend(
             validate(&file_key, document)
                 .into_iter()
+                // `[[modifiers]]` are read by their own reader, below, as in
+                // `merged_findings`.
+                .filter(|issue| {
+                    platform.is_none()
+                        || issue
+                            .field_path
+                            .first()
+                            .is_none_or(|key| key != "modifiers")
+                })
                 .map(|issue| named(issue, &file_key)),
         );
+        if let Some(platform) = platform {
+            issues.extend(
+                modifier_issues(platform, document, &statuses)
+                    .into_iter()
+                    .map(|issue| named(issue, &file_key)),
+            );
+        }
     }
     issues
 }

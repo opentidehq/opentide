@@ -305,7 +305,7 @@ proof fn lemma_et_none(spans: bool, y: Seq<u8>, r: int, n: int)
 }
 
 /// What is written reads with no tag-opening `<`.
-proof fn lemma_et_free(spans: bool, x: Seq<u8>)
+pub(super) proof fn lemma_et_free(spans: bool, x: Seq<u8>)
     ensures
         lt_free(spans, et(spans, x)),
     decreases x.len(),
@@ -416,7 +416,7 @@ fn tag_byte(b: u8) -> (r: bool)
 }
 
 /// Appends `bytes[a..b]`.
-fn copy_range(bytes: &[u8], a: usize, b: usize, out: &mut Vec<u8>)
+pub(super) fn copy_range(bytes: &[u8], a: usize, b: usize, out: &mut Vec<u8>)
     requires
         a <= b <= bytes.len(),
     ensures

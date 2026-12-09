@@ -69,6 +69,28 @@ fail-fast = false
 retries = 0
 failure-output = "immediate-final"
 
+# The nightly's address-space cap, on the pull request's run too (ci.yml's `cargo nextest
+# (profile ci)` step sets MUTANTS_TEST_AS_MB to the nightly's value): a test that cannot run
+# under the cap fails the pull request that adds it, not the nightly's baseline a day later
+# (runs 47961310901 and 48203486670: the baseline of a shard fails, so the shard does).
+# No time is added: prlimit only sets the limit. Unset, the wrapper runs the test uncapped
+# (the push, the local runs); the filters are the `mutants` profile's, held equal by
+# tests/test_ci/test_nextest_cap.py.
+[[profile.ci.scripts]]
+platform = 'cfg(target_os = "linux")'
+filter = "binary_id(opentide-lucene::long_runs) and test(a_million_fields_groups_and_ranges)"
+run-wrapper = "mutants-cap-large"
+
+[[profile.ci.scripts]]
+platform = 'cfg(target_os = "linux")'
+filter = "package(opentide-core) and test(a_text_of_u32_max_bytes_is_too_large)"
+run-wrapper = "mutants-cap-4gib"
+
+[[profile.ci.scripts]]
+platform = 'cfg(target_os = "linux")'
+filter = "all()"
+run-wrapper = "mutants-cap"
+
 [profile.ci.junit]
 # target/nextest/ci/junit.xml, under the workspace root (nextest's store
 # directory does not follow CARGO_TARGET_DIR).

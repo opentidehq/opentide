@@ -8,8 +8,7 @@
 //! [`code_span`] and [`markdown_lines`] are the one copy for every place
 //! that writes Markdown, the command line's job summaries included (#1957).
 
-use std::collections::HashSet;
-
+mod blocks;
 mod html;
 mod markdown;
 
@@ -589,40 +588,16 @@ where
 pub(crate) fn escape_html(text: &str) -> String {
     // Renderers disagree on a lone CR (CommonMark ends a line with it, others
     // do not), so no fence or span in such text is certain: escape them all.
-    if has_lone_cr(text) {
-        return escape_tags(text, false, &mut HashSet::new());
-    }
-    let mut out = String::with_capacity(text.len());
-    // Lengths of backtick runs that an earlier line left unpaired: one of
-    // them can pair with a later run of its length, anywhere in the block.
-    let mut open_runs: HashSet<usize> = HashSet::new();
-    // The fence that is open: its character and length.
-    let mut fence: Option<(char, usize)> = None;
-    // Set by a fence the renderer may open or close where this does not (one
-    // indented or inside a list or quote): which later line opens a fence is
-    // then in doubt, so none is trusted.
-    let mut fences_in_doubt = false;
-    for line in text.split_inclusive('\n') {
-        match fence {
-            Some(open) => {
-                out.push_str(line);
-                if fence_closes(line, open) {
-                    fence = None;
-                }
-            }
-            None => {
-                let marker = fence_marker(line).filter(|_| !fences_in_doubt);
-                if let Some(marker) = marker {
-                    out.push_str(line);
-                    fence = Some(marker);
-                } else {
-                    fences_in_doubt |= looks_like_fence(line);
-                    out.push_str(&escape_line(line, &mut open_runs));
-                }
-            }
-        }
-    }
-    out
+    let bytes = if has_lone_cr(text) {
+        html::tags_bytes(text.as_bytes(), false).0
+    } else {
+        blocks::escape_blocks(text.as_bytes())
+    };
+    // The bytes are the text's, with `&lt;` for some `<`: UTF-8, as `blocks`
+    // and `html` prove what they say, not their encoding, so the conversion
+    // keeps a fallback that is never taken.
+    String::from_utf8(bytes)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
 }
 
 /// Whether `text` has a `\r` that no `\n` follows.
@@ -636,91 +611,6 @@ fn has_lone_cr(text: &str) -> bool {
         at = next;
     }
     false
-}
-
-/// The fence character and length when `line` opens a fenced code block:
-/// three or more backticks or tildes at the start of the line. A fence
-/// indented, or inside a list item or a quote, ends with its container, so
-/// only one at column 0 is trusted. A backtick fence's info string cannot
-/// hold a backtick (`` ```x` `` is a paragraph, not a fence); a tilde
-/// fence's can.
-fn fence_marker(line: &str) -> Option<(char, usize)> {
-    let body = line.trim_end_matches(['\n', '\r']);
-    let c = body.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let run = body.chars().take_while(|d| *d == c).count();
-    let info = body.trim_start_matches(c);
-    (run >= 3 && !(c == '`' && info.contains('`'))).then_some((c, run))
-}
-
-/// Whether `line` could open a fence in a renderer: three backticks or tildes
-/// after white space, quote marks and list markers of any depth.
-fn looks_like_fence(line: &str) -> bool {
-    let mut rest = line.trim_start_matches([' ', '\t']);
-    loop {
-        let body = if let Some(tail) = rest.strip_prefix(['>', '-', '*', '+']) {
-            tail
-        } else {
-            let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-            match digits.strip_prefix(['.', ')']) {
-                Some(tail) if digits.len() < rest.len() => tail,
-                _ => break,
-            }
-        };
-        rest = body.trim_start_matches([' ', '\t']);
-    }
-    ["```", "~~~"].iter().any(|fence| rest.starts_with(fence))
-}
-
-/// Whether `line` closes the fence `(c, n)`: at most three spaces, a run of
-/// `c` at least `n` long, then only spaces and tabs.
-fn fence_closes(line: &str, (c, n): (char, usize)) -> bool {
-    let body = line.trim_end_matches(['\n', '\r']);
-    let trimmed = body.trim_start_matches(' ');
-    if body.len() - trimmed.len() > 3 {
-        return false;
-    }
-    let rest = trimmed.trim_start_matches(c);
-    trimmed.len() - rest.len() >= n && rest.trim_matches([' ', '\t']).is_empty()
-}
-
-/// The lengths of the maximal backtick runs of `line`.
-fn backtick_runs(line: &str) -> Vec<usize> {
-    let mut runs = Vec::new();
-    let mut rest = line;
-    while let Some((_, from)) = rest.split_once('`') {
-        let after = from.trim_start_matches('`');
-        runs.push(from.len() - after.len() + 1);
-        rest = after;
-    }
-    runs
-}
-
-/// [`escape_html`] over one line outside fenced code; `open_runs` carries the
-/// backtick runs earlier lines left unpaired.
-fn escape_line(line: &str, open_runs: &mut HashSet<usize>) -> String {
-    let runs = backtick_runs(line);
-    let doubtful = line.contains('|')
-        || line.contains("\\`")
-        || runs.iter().any(|run| open_runs.contains(run));
-    if doubtful {
-        // A backslash before a run escapes its first backtick: the run that
-        // is left is one shorter.
-        open_runs.extend(runs.iter().flat_map(|run| [*run, run.saturating_sub(1)]));
-        return escape_tags(line, false, open_runs);
-    }
-    escape_tags(line, true, open_runs)
-}
-
-/// `line` with each `<` that opens a tag escaped; with `spans`, a code span on
-/// the line is kept and a run that pairs with nothing is added to `open_runs`.
-fn escape_tags(line: &str, spans: bool, open_runs: &mut HashSet<usize>) -> String {
-    // The bytes are the line's, with `&lt;` for some `<`: UTF-8, as `html`
-    // proves what they say, not their encoding, so the conversion keeps a
-    // fallback that is never taken.
-    let (bytes, unpaired) = html::tags_bytes(line.as_bytes(), spans);
-    open_runs.extend(unpaired);
-    String::from_utf8(bytes)
-        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
 }
 
 /// `str.title()` for the type and direction words tables show.
@@ -748,6 +638,7 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    use std::collections::HashSet;
 
     /// The scan `closing_cut` replaced (#2923): split at each backtick and
     /// read the run after it.
@@ -797,6 +688,133 @@ mod tests {
         let text = "``a".repeat(500_000) + "```";
         assert_eq!(closing_cut(&text, 3), Some(text.len()));
         assert_eq!(closing_cut(&"``a".repeat(500_000), 3), None);
+    }
+
+    /// `escape_html` as it was before its block reading moved onto bytes
+    /// (#3318): `str` scans and a `HashSet` of open runs. The tests hold the
+    /// bytes version to it.
+    fn old_escape_html(text: &str) -> String {
+        // Renderers disagree on a lone CR (CommonMark ends a line with it, others
+        // do not), so no fence or span in such text is certain: escape them all.
+        if has_lone_cr(text) {
+            return escape_tags(text, false, &mut HashSet::new());
+        }
+        let mut out = String::with_capacity(text.len());
+        // Lengths of backtick runs that an earlier line left unpaired: one of
+        // them can pair with a later run of its length, anywhere in the block.
+        let mut open_runs: HashSet<usize> = HashSet::new();
+        // The fence that is open: its character and length.
+        let mut fence: Option<(char, usize)> = None;
+        // Set by a fence the renderer may open or close where this does not (one
+        // indented or inside a list or quote): which later line opens a fence is
+        // then in doubt, so none is trusted.
+        let mut fences_in_doubt = false;
+        for line in text.split_inclusive('\n') {
+            match fence {
+                Some(open) => {
+                    out.push_str(line);
+                    if fence_closes(line, open) {
+                        fence = None;
+                    }
+                }
+                None => {
+                    let marker = fence_marker(line).filter(|_| !fences_in_doubt);
+                    if let Some(marker) = marker {
+                        out.push_str(line);
+                        fence = Some(marker);
+                    } else {
+                        fences_in_doubt |= looks_like_fence(line);
+                        out.push_str(&escape_line(line, &mut open_runs));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The fence character and length when `line` opens a fenced code block:
+    /// three or more backticks or tildes at the start of the line. A fence
+    /// indented, or inside a list item or a quote, ends with its container, so
+    /// only one at column 0 is trusted. A backtick fence's info string cannot
+    /// hold a backtick (`` ```x` `` is a paragraph, not a fence); a tilde
+    /// fence's can.
+    fn fence_marker(line: &str) -> Option<(char, usize)> {
+        let body = line.trim_end_matches(['\n', '\r']);
+        let c = body.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+        let run = body.chars().take_while(|d| *d == c).count();
+        let info = body.trim_start_matches(c);
+        (run >= 3 && !(c == '`' && info.contains('`'))).then_some((c, run))
+    }
+
+    /// Whether `line` could open a fence in a renderer: three backticks or tildes
+    /// after white space, quote marks and list markers of any depth.
+    fn looks_like_fence(line: &str) -> bool {
+        let mut rest = line.trim_start_matches([' ', '\t']);
+        loop {
+            let body = if let Some(tail) = rest.strip_prefix(['>', '-', '*', '+']) {
+                tail
+            } else {
+                let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+                match digits.strip_prefix(['.', ')']) {
+                    Some(tail) if digits.len() < rest.len() => tail,
+                    _ => break,
+                }
+            };
+            rest = body.trim_start_matches([' ', '\t']);
+        }
+        ["```", "~~~"].iter().any(|fence| rest.starts_with(fence))
+    }
+
+    /// Whether `line` closes the fence `(c, n)`: at most three spaces, a run of
+    /// `c` at least `n` long, then only spaces and tabs.
+    fn fence_closes(line: &str, (c, n): (char, usize)) -> bool {
+        let body = line.trim_end_matches(['\n', '\r']);
+        let trimmed = body.trim_start_matches(' ');
+        if body.len() - trimmed.len() > 3 {
+            return false;
+        }
+        let rest = trimmed.trim_start_matches(c);
+        trimmed.len() - rest.len() >= n && rest.trim_matches([' ', '\t']).is_empty()
+    }
+
+    /// The lengths of the maximal backtick runs of `line`.
+    fn backtick_runs(line: &str) -> Vec<usize> {
+        let mut runs = Vec::new();
+        let mut rest = line;
+        while let Some((_, from)) = rest.split_once('`') {
+            let after = from.trim_start_matches('`');
+            runs.push(from.len() - after.len() + 1);
+            rest = after;
+        }
+        runs
+    }
+
+    /// [`escape_html`] over one line outside fenced code; `open_runs` carries the
+    /// backtick runs earlier lines left unpaired.
+    fn escape_line(line: &str, open_runs: &mut HashSet<usize>) -> String {
+        let runs = backtick_runs(line);
+        let doubtful = line.contains('|')
+            || line.contains("\\`")
+            || runs.iter().any(|run| open_runs.contains(run));
+        if doubtful {
+            // A backslash before a run escapes its first backtick: the run that
+            // is left is one shorter.
+            open_runs.extend(runs.iter().flat_map(|run| [*run, run.saturating_sub(1)]));
+            return escape_tags(line, false, open_runs);
+        }
+        escape_tags(line, true, open_runs)
+    }
+
+    /// `line` with each `<` that opens a tag escaped; with `spans`, a code span on
+    /// the line is kept and a run that pairs with nothing is added to `open_runs`.
+    fn escape_tags(line: &str, spans: bool, open_runs: &mut HashSet<usize>) -> String {
+        // The bytes are the line's, with `&lt;` for some `<`: UTF-8, as `html`
+        // proves what they say, not their encoding, so the conversion keeps a
+        // fallback that is never taken.
+        let (bytes, unpaired) = html::tags_bytes(line.as_bytes(), spans);
+        open_runs.extend(unpaired);
+        String::from_utf8(bytes)
+            .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
     }
 
     /// `escape_tags` before it was proved (#2923), character by character.
@@ -875,6 +893,35 @@ mod tests {
                 assert_eq!(new_runs, old_runs, "{text:?} spans={spans}");
             }
         }
+    }
+
+    /// Every document of up to five pieces from a set that holds each case of
+    /// the block reading (fences of both characters and of two lengths, an
+    /// indented or listed fence, line breaks and a lone `\r`, backtick runs of
+    /// three lengths, a `|`, a backslash, a tag opener) is written as the old
+    /// loop wrote it, and a random one of up to forty characters as well.
+    #[test]
+    fn the_bytes_loop_is_the_old_one() {
+        let pieces = [
+            "`", "``", "```", "~~~", "\n", "\r", "<b", "|", "\\", " ", "- ", "a",
+        ];
+        let mut level = vec![String::new()];
+        for _ in 0..5 {
+            level = level
+                .iter()
+                .flat_map(|t| pieces.iter().map(move |p| format!("{t}{p}")))
+                .collect();
+            for text in &level {
+                assert_eq!(escape_html(text), old_escape_html(text), "{text:?}");
+            }
+        }
+        let mut runner = proptest::test_runner::TestRunner::default();
+        runner
+            .run(&"[`~<b/!?|\\\n\r 1.>*a-]{0,40}", |text| {
+                prop_assert_eq!(escape_html(&text), old_escape_html(&text));
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]
@@ -958,6 +1005,12 @@ mod tests {
         for closer in ["``", "``  ", "~~~", "``` x", "    ```"] {
             let text = format!("```\n{closer}\n<b>\n");
             assert_eq!(escape_html(&text), text, "{closer:?}");
+        }
+        // A fence of four is not closed by a run of three (a run shorter than
+        // the opening one, of either character).
+        for (opener, closer) in [("````", "```"), ("~~~~~", "~~~~"), ("`````", "````")] {
+            let text = format!("{opener}\n{closer}\n<b>\n");
+            assert_eq!(escape_html(&text), text, "{opener:?} {closer:?}");
         }
         // Longer, three spaces in, trailing white space: it closes.
         for closer in ["````", "   ```", "```  "] {
@@ -1111,12 +1164,15 @@ mod tests {
                 continue;
             }
             let intraword = c == '_'
-                && out.chars().next_back().is_some_and(char::is_alphanumeric)
+                && out
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_alphanumeric())
                 && chars
                     .as_str()
                     .chars()
                     .next()
-                    .is_some_and(char::is_alphanumeric);
+                    .is_some_and(|c| c.is_ascii_alphanumeric());
             if matches!(c, '\\' | '[' | ']' | '<' | '>' | '*' | '~') || (c == '_' && !intraword) {
                 out.push('\\');
             }
@@ -1157,12 +1213,11 @@ mod tests {
         assert!(changed > 0, "the change is exercised");
     }
 
-    /// The writer keeps a `_` between two characters `char::is_alphanumeric`
-    /// takes, and the proof knows that rule for ASCII only (a letter or a
-    /// digit): the old writer, which asked `is_alphanumeric` of each, agrees
-    /// on every `char`, either side of the `_`.
+    /// The writer keeps a `_` between two ASCII letters or digits and no other
+    /// character (#3319): the old writer, which asked `is_ascii_alphanumeric`
+    /// of each, agrees on every `char`, either side of the `_`.
     #[test]
-    fn the_word_rule_is_is_alphanumeric_for_each_character() {
+    fn the_word_rule_is_ascii_alphanumeric_for_each_character() {
         for c in (0..=char::MAX as u32).filter_map(char::from_u32) {
             for text in [format!("é_{c}"), format!("{c}_é"), format!("{c}_{c}")] {
                 assert_eq!(
@@ -1274,22 +1329,24 @@ mod tests {
         assert_eq!(markdown_text("_x_"), "\\_x\\_");
     }
 
-    /// A known gap, not a regression: `markdown_text` leaves a `_` between two
-    /// characters `char::is_alphanumeric` takes, and CommonMark's flanking rule
-    /// (6.2) is about punctuation and white space, so a symbol that is
-    /// alphabetic (`Ⓐ`, a circled letter) does not make a `_` intraword: the
-    /// renderer reads emphasis. ASCII, and every letter or digit that is not a
-    /// symbol, is as proved. The fix is to leave a `_` bare only between ASCII
-    /// word characters (a change of `is_word` and its proof, not made here).
+    /// `markdown_text` leaves a `_` bare only between ASCII letters or digits
+    /// (#3319). A symbol that `char::is_alphanumeric` takes (`Ⓐ`, a circled
+    /// letter) does not make a `_` intraword for CommonMark's flanking rule
+    /// (6.2, about punctuation and white space), so the renderer read emphasis
+    /// in `Ⓐ_a_Ⓐ` while the `_` was bare; it is escaped now.
     #[test]
-    fn an_alphabetic_symbol_around_an_underscore_still_renders_emphasis() {
-        let name = "Ⓐ_a_Ⓐ";
-        assert_eq!(markdown_text(name), name);
-        let paragraph = format!("w {} z", markdown_text(name));
-        assert!(
-            Parser::new(&paragraph).any(|event| matches!(event, Event::Start(Tag::Emphasis))),
-            "{paragraph:?}"
-        );
+    fn an_alphabetic_symbol_around_an_underscore_is_not_emphasis() {
+        for name in ["Ⓐ_a_Ⓐ", "Ⓐ_Ⓐ", "a_Ⓐ_a", "é_é_é", "x_é"] {
+            let written = markdown_text(name);
+            assert_ne!(written, name, "{name:?}");
+            let paragraph = format!("w {written} z");
+            assert!(
+                !Parser::new(&paragraph)
+                    .any(|event| matches!(event, Event::Start(Tag::Emphasis | Tag::Strong))),
+                "{name:?}: {paragraph:?}"
+            );
+        }
+        assert_eq!(markdown_text("snake_case_2"), "snake_case_2");
     }
 
     /// Markup `events` must not hold: HTML (block or inline), links, images
