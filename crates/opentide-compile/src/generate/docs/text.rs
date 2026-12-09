@@ -9,6 +9,7 @@
 //! that writes Markdown, the command line's job summaries included (#1957).
 
 mod blocks;
+mod containers;
 mod html;
 mod markdown;
 
@@ -1375,6 +1376,45 @@ mod tests {
                 )
             })
             .count()
+    }
+
+    const CONTAINER_PARTS: &[&str] = &[
+        "> ", ">", "- ", "* ", "+ ", "1. ", "2) ", " ", "  ", "    ", "\t", "```", "~~~", "``",
+        "x", "|", "`", "\n", "\n", "\n", "[^a]: ", "<", "# ",
+    ];
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(8192))]
+
+        /// A renderer opens a fenced code block, inside a block quote or a list
+        /// item or at the start of a line, only on a line `lf` flags
+        /// (`containers.rs`, `lemma_ropen`): the container markers it strips
+        /// before a fence are the ones `lf` skips.
+        #[test]
+        fn a_renderer_opens_a_fence_only_where_lf_flags(
+            parts in proptest::collection::vec(proptest::sample::select(CONTAINER_PARTS), 0..24)
+        ) {
+            let doc = parts.concat();
+            // Footnote definitions and definition lists are containers `lf`
+            // does not read (a gap, `containers.rs`): left out here.
+            let options = Options::all()
+                - Options::ENABLE_FOOTNOTES
+                - Options::ENABLE_OLD_FOOTNOTES
+                - Options::ENABLE_DEFINITION_LIST;
+            for (event, range) in Parser::new_ext(&doc, options).into_offset_iter() {
+                if let Event::Start(Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(_))) = event {
+                    let bytes = doc.as_bytes();
+                    let start = bytes[..range.start].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+                    let end = bytes[start..].iter().position(|&b| b == b'\n').map_or(bytes.len(), |i| start + i + 1);
+                    prop_assert!(
+                        blocks::looks_like_fence(bytes, start, end),
+                        "{:?}: fence on {:?}",
+                        doc,
+                        String::from_utf8_lossy(&bytes[start..end])
+                    );
+                }
+            }
+        }
     }
 
     proptest! {

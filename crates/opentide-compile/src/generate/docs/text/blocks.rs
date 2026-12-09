@@ -67,9 +67,12 @@
 //! What is not proved: that a renderer reads a line's spans as this inline
 //! reading does inside its blocks. The reading lets a span cross a fenced
 //! block and a blank line, which a renderer ends a paragraph at (the writer
-//! keeps its open runs across both, so the invariant covers it); the quotes,
-//! lists and table rows of the line rules are held by the `pulldown-cmark`
-//! property tests.
+//! keeps its open runs across both, so the invariant covers it). That is safe:
+//! a kept line has no run of an open length (`lemma_close_in_bruns`), so no
+//! earlier span closes in it, and a doubtful line is written with no spans. The
+//! containers around a fence (quotes, list items, table rows) are read in
+//! `containers` (#3347); that a renderer's block structure is that reading is
+//! held by the `pulldown-cmark` property tests.
 
 #[cfg(verus_keep_ghost)]
 use super::close_end;
@@ -125,7 +128,7 @@ proof fn lemma_nl_from(s: Seq<u8>, i: int)
     }
 }
 
-proof fn lemma_line_end(s: Seq<u8>, a: int)
+pub(crate) proof fn lemma_line_end(s: Seq<u8>, a: int)
     requires
         0 <= a < s.len(),
     ensures
@@ -233,7 +236,7 @@ pub(crate) open spec fn lf(s: Seq<u8>, j: int, e: int) -> bool
     }
 }
 
-proof fn lemma_ldig(s: Seq<u8>, i: int, e: int)
+pub(crate) proof fn lemma_ldig(s: Seq<u8>, i: int, e: int)
     requires
         0 <= i <= e,
     ensures
@@ -262,7 +265,7 @@ pub(crate) open spec fn bruns(s: Seq<u8>, i: int, e: int) -> Seq<int>
     }
 }
 
-proof fn lemma_lrun(s: Seq<u8>, c: u8, i: int, e: int)
+pub(crate) proof fn lemma_lrun(s: Seq<u8>, c: u8, i: int, e: int)
     requires
         0 <= i <= e,
     ensures
