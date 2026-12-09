@@ -563,6 +563,9 @@ mod tests {
         );
         // A `/*` does open one, and the quote inside it is not read.
         assert_eq!(check_strict("[ /* 'x' */ 1 ]"), Ok(()));
+        // A comment ends at `*/`, not at a `*` or a `/` of its own: the quote stays inside it.
+        assert_eq!(check_strict("[ /* a/b 'x' */ 1 ]"), Ok(()));
+        assert_eq!(check_strict("[ /* a*b 'x' */ 1 ]"), Ok(()));
     }
 
     #[test]
