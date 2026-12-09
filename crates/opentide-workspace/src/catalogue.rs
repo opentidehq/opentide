@@ -271,11 +271,10 @@ pub struct Catalogue {
 }
 
 #[expect(clippy::expect_used, reason = "regex literals")]
-fn patterns() -> &'static [Regex; 4] {
-    static PATTERNS: OnceLock<[Regex; 4]> = OnceLock::new();
+fn patterns() -> &'static [Regex; 3] {
+    static PATTERNS: OnceLock<[Regex; 3]> = OnceLock::new();
     PATTERNS.get_or_init(|| {
         [
-            Regex::new(r"(?m)^name[ \t]*:").expect("a valid pattern"),
             Regex::new(r"^([ \t]*)([A-Za-z_][\w-]*)[ \t]*:(?:[ \t]+(.*?))?[ \t]*$")
                 .expect("a valid pattern"),
             Regex::new(r"^[0-9A-Fa-f-]{32,36}$").expect("a valid pattern"),
@@ -285,10 +284,17 @@ fn patterns() -> &'static [Regex; 4] {
 }
 
 /// The 1-based line of the root `name:` key, or 1.
+///
+/// Lines are LSP 3.17's: they end at `\n`, `\r\n` or a lone `\r`.
 pub fn name_line(text: &str) -> usize {
-    patterns()[0].find(text).map_or(1, |found| {
-        crate::cut(text, 0, found.start()).matches('\n').count() + 1
-    })
+    opentide_core::text::line_bounds(text)
+        .iter()
+        .position(|&(start, end)| {
+            crate::cut(text, start, end)
+                .strip_prefix("name")
+                .is_some_and(|rest| rest.trim_start_matches([' ', '\t']).starts_with(':'))
+        })
+        .map_or(1, |index| index + 1)
 }
 
 /// A plain or quoted YAML scalar written on one line, without its comment.
@@ -339,7 +345,7 @@ fn scalar(raw: Option<&str>) -> Option<String> {
 /// load: `name` is the root key; `uuid` the root key, else `metadata.uuid`;
 /// `schema` `metadata.schema`, else the root key.
 pub fn text_fields(text: &str) -> HashMap<&'static str, String> {
-    let key_line = &patterns()[1];
+    let key_line = &patterns()[0];
     let mut root: HashMap<String, String> = HashMap::new();
     let mut metadata: HashMap<String, String> = HashMap::new();
     let mut in_metadata = false;
@@ -386,8 +392,8 @@ pub fn text_fields(text: &str) -> HashMap<&'static str, String> {
         fields.insert("name", name);
     }
     for (key, pattern, sources) in [
-        ("uuid", &patterns()[2], [&root, &metadata]),
-        ("schema", &patterns()[3], [&metadata, &root]),
+        ("uuid", &patterns()[1], [&root, &metadata]),
+        ("schema", &patterns()[2], [&metadata, &root]),
     ] {
         for source in sources {
             if let Some(value) = scalar(source.get(key).map(String::as_str))
@@ -966,6 +972,16 @@ fn load_error_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #3313: a lone `\r` ends a line, so the root `name:` after one is found
+    /// on the line the editor shows.
+    #[test]
+    fn the_name_line_counts_lone_cr_and_crlf_breaks() {
+        assert_eq!(name_line("a: 1\r  name: x\rname: y\r"), 3);
+        assert_eq!(name_line("a: 1\r\nb: 2\r\nname: y\r\n"), 3);
+        assert_eq!(name_line("a: 1\r\rname : y"), 3);
+        assert_eq!(name_line("names: 1\rx: 2\r"), 1);
+    }
 
     #[test]
     fn the_name_line_is_the_root_key() {
