@@ -18,6 +18,7 @@ use arbitrary::Unstructured;
 
 use super::catalog::{self, EqlFunction};
 use super::combine::{Depth, Flaw, Flaws, length, weighted};
+use crate::choose;
 use crate::generate::Draw;
 
 /// How many queries in a hundred have a flaw.
@@ -82,12 +83,12 @@ struct Eql<'u, 'a> {
 
 impl Eql<'_, '_> {
     fn query(&mut self) -> String {
-        let mut out = match *weighted(&mut self.d, &[(10, 0), (5, 1), (2, 2), (2, 3)]) {
-            1 => self.sequence(),
+        let mut out = choose!(self.d;
+            10 => self.event_query(),
+            5 => self.sequence(),
             2 => self.sample(),
-            3 => self.join(),
-            _ => self.event_query(),
-        };
+            else 2 => self.join(),
+        );
         let pipes = *weighted(&mut self.d, &[(7, 0usize), (3, 1), (1, 2)]);
         for _ in 0..pipes {
             out.push_str(&self.pipe());
@@ -106,14 +107,13 @@ impl Eql<'_, '_> {
         if self.d.chance(1, 10) {
             out.push('?');
         }
-        out.push_str(
-            &match *weighted(&mut self.d, &[(12, 0), (2, 1), (1, 2), (1, 3)]) {
-                0 => (*self.d.pick_ref(FIELDS)).to_owned(),
-                1 => self.word().to_owned(),
-                2 => format!("`{} {}`", self.word(), self.word()),
-                _ => format!("{}.{}", self.word(), self.word()),
-            },
+        let name = choose!(self.d;
+            12 => (*self.d.pick_ref(FIELDS)).to_owned(),
+            2 => self.word().to_owned(),
+            1 => format!("`{} {}`", self.word(), self.word()),
+            else 1 => format!("{}.{}", self.word(), self.word()),
         );
+        out.push_str(&name);
         if self.d.chance(1, 12) {
             out.push_str(&format!("[{}]", self.d.below(4)));
             if self.d.flip() {
@@ -125,45 +125,33 @@ impl Eql<'_, '_> {
 
     fn string(&mut self) -> String {
         let word = self.word();
-        match *weighted(
-            &mut self.d,
-            &[
-                (8, 0),
-                (2, 1),
-                (1, 2),
-                (1, 3),
-                (1, 4),
-                (1, 5),
-                (1, 6),
-                (1, 7),
-            ],
-        ) {
-            0 => format!("\"{word}\""),
-            1 => "\"\"".to_owned(),
-            2 => format!("\"{word}\\\"{word}\""),
-            3 => "\"\u{e9}\u{1F600}\"".to_owned(),
-            4 => format!("\"\"\"{word} \"quoted\" {word}\"\"\""),
-            5 => format!("\"C:\\\\Users\\\\{word}.exe\""),
-            6 => format!("\"{word}\\n\\t{word}\""),
-            _ => format!("\"{word}*\""),
-        }
+        choose!(self.d;
+            8 => format!("\"{word}\""),
+            2 => "\"\"".to_owned(),
+            1 => format!("\"{word}\\\"{word}\""),
+            1 => "\"\u{e9}\u{1F600}\"".to_owned(),
+            1 => format!("\"\"\"{word} \"quoted\" {word}\"\"\""),
+            1 => format!("\"C:\\\\Users\\\\{word}.exe\""),
+            1 => format!("\"{word}\\n\\t{word}\""),
+            else 1 => format!("\"{word}*\""),
+        )
     }
 
     fn number(&mut self) -> String {
-        match self.d.below(4) {
-            0 => format!("{}.{}", self.d.below(100), self.d.below(100)),
+        choose!(self.d;
+            1 => format!("{}.{}", self.d.below(100), self.d.below(100)),
             1 => format!("{}e{}", self.d.below(10) + 1, self.d.below(5)),
-            _ => self.d.below(10_000).to_string(),
-        }
+            else 2 => self.d.below(10_000).to_string(),
+        )
     }
 
     fn constant(&mut self) -> String {
-        match *weighted(&mut self.d, &[(8, 0), (8, 1), (1, 2), (1, 3)]) {
-            0 => self.number(),
-            1 => self.string(),
-            2 => "null".to_owned(),
-            _ => (*self.d.pick_ref(&["true", "false"])).to_owned(),
-        }
+        choose!(self.d;
+            8 => self.number(),
+            8 => self.string(),
+            1 => "null".to_owned(),
+            else 1 => (*self.d.pick_ref(&["true", "false"])).to_owned(),
+        )
     }
 
     fn leaf(&mut self) -> String {
@@ -206,23 +194,29 @@ impl Eql<'_, '_> {
 
     /// A comparison, a predicate, lineage, or an arithmetic expression alone.
     fn comparison(&mut self) -> String {
-        match *weighted(&mut self.d, &[(8, 0), (5, 1), (1, 2), (3, 3)]) {
-            0 => {
-                let (a, b) = (self.arithmetic(), self.arithmetic());
-                format!(
-                    "{a} {} {b}",
-                    self.d.pick_ref(&["==", "!=", "<", "<=", ">", ">="])
-                )
-            }
-            1 => self.predicate(),
-            2 if self.depth.enter() => {
-                let relation = *self.d.pick_ref(&["descendant", "child", "event"]);
-                let subquery = self.subquery(false);
-                self.depth.leave();
-                format!("{relation} of {subquery}")
-            }
-            _ => self.arithmetic(),
-        }
+        choose!(self.d;
+            8 => self.compare(),
+            5 => self.predicate(),
+            1 if self.depth.enter() => self.lineage(),
+            else 3 => self.arithmetic(),
+        )
+    }
+
+    /// `a <operator> b`, over two arithmetic expressions.
+    fn compare(&mut self) -> String {
+        let (a, b) = (self.arithmetic(), self.arithmetic());
+        format!(
+            "{a} {} {b}",
+            self.d.pick_ref(&["==", "!=", "<", "<=", ">", ">="])
+        )
+    }
+
+    /// `descendant of [ ... ]`, a level of the depth already entered.
+    fn lineage(&mut self) -> String {
+        let relation = *self.d.pick_ref(&["descendant", "child", "event"]);
+        let subquery = self.subquery(false);
+        self.depth.leave();
+        format!("{relation} of {subquery}")
     }
 
     /// `field [not] operator value` or `operator (v, v)`; `not` takes `in` only.
@@ -277,19 +271,27 @@ impl Eql<'_, '_> {
 
     /// A field or a constant, a call, or a parenthesised condition.
     fn primary(&mut self) -> String {
-        match *weighted(&mut self.d, &[(12, 0), (3, 1), (1, 2)]) {
-            1 if self.depth.enter() => {
-                let text = self.call();
-                self.depth.leave();
-                text
-            }
-            2 if self.depth.enter() => {
-                let inner = self.expr();
-                self.depth.leave();
-                format!("({inner})")
-            }
-            _ => self.leaf(),
-        }
+        // `leaf` is both the first alternative and where a false guard falls.
+        choose!(self.d;
+            12 => self.leaf(),
+            3 if self.depth.enter() => self.nested_call(),
+            1 if self.depth.enter() => self.parenthesised(),
+            else 0 => self.leaf(),
+        )
+    }
+
+    /// A call, a level of the depth already entered.
+    fn nested_call(&mut self) -> String {
+        let text = self.call();
+        self.depth.leave();
+        text
+    }
+
+    /// `(condition)`, a level of the depth already entered.
+    fn parenthesised(&mut self) -> String {
+        let inner = self.expr();
+        self.depth.leave();
+        format!("({inner})")
     }
 
     /// A call of one of the catalog's functions, with the argument counts its
@@ -318,11 +320,11 @@ impl Eql<'_, '_> {
     // ---- queries ------------------------------------------------------------
 
     fn category(&mut self) -> String {
-        match *weighted(&mut self.d, &[(12, 0), (2, 1), (1, 2)]) {
-            0 => (*self.d.pick_ref(CATEGORIES)).to_owned(),
-            1 => "any".to_owned(),
-            _ => format!("\"{} {}\"", self.word(), self.word()),
-        }
+        choose!(self.d;
+            12 => (*self.d.pick_ref(CATEGORIES)).to_owned(),
+            2 => "any".to_owned(),
+            else 1 => format!("\"{} {}\"", self.word(), self.word()),
+        )
     }
 
     fn event_query(&mut self) -> String {
@@ -355,11 +357,11 @@ impl Eql<'_, '_> {
     /// rejects a mix, and terms with different counts.
     fn key_plan(&mut self) -> KeyPlan {
         let count = length(&mut self.d, 1, 2);
-        match *weighted(&mut self.d, &[(4, 0), (3, 1), (3, 2)]) {
-            1 => KeyPlan::Shared(count),
-            2 => KeyPlan::PerTerm(count),
-            _ => KeyPlan::None,
-        }
+        choose!(self.d;
+            4 => KeyPlan::None,
+            3 => KeyPlan::Shared(count),
+            else 3 => KeyPlan::PerTerm(count),
+        )
     }
 
     /// The terms of a sequence, a sample or a join: two to four of them, with
@@ -481,4 +483,26 @@ enum KeyPlan {
     Shared(usize),
     /// After each term, this many each.
     PerTerm(usize),
+}
+
+#[cfg(test)]
+mod tests {
+    use arbitrary::Unstructured;
+
+    use crate::generate::query::tests::buffers;
+
+    /// Every alternative of every `choose!` of this file is written
+    /// (`generate::choose`).
+    #[test]
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("eql.rs"),
+            || {
+                for bytes in buffers(1_500, 0x3164_0000_0005) {
+                    let _ = super::query(&mut Unstructured::new(&bytes));
+                }
+            },
+        );
+    }
 }
