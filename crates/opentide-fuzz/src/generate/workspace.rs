@@ -25,6 +25,7 @@ use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions};
 use super::config::{self, Config};
 use super::objects::{self, ObjectKind};
 use super::{Draw, pools, render};
+use crate::choose;
 
 /// The workspace's root in the filesystem.
 pub const ROOT: &str = "/ws";
@@ -206,13 +207,13 @@ fn vocabulary_words() -> &'static std::collections::HashSet<String> {
 
 /// A vocabulary word in a spelling a safe fix corrects.
 fn respell(draw: &mut Draw<'_, '_>, word: &str) -> String {
-    match draw.below(5) {
-        0 => word.to_lowercase(),
+    choose!(*draw;
+        1 => word.to_lowercase(),
         1 => word.to_uppercase(),
-        2 => word.replace(' ', "_"),
-        3 => word.replace([' ', '_'], "-").to_lowercase(),
-        _ => format!("{} ", word.replace(' ', "")),
-    }
+        1 => word.replace(' ', "_"),
+        1 => word.replace([' ', '_'], "-").to_lowercase(),
+        else 1 => format!("{} ", word.replace(' ', "")),
+    )
 }
 
 /// Writes some vocabulary words of `value` in another case, with `_` or `-`
@@ -360,13 +361,19 @@ fn stem(draw: &mut Draw<'_, '_>, value: &Json) -> String {
         Some(Json::Str(name)) => name.clone(),
         _ => String::new(),
     };
-    match draw.below(4) {
-        0 | 1 => opentide_workspace::lint::stems::expected_stem(&name, "slug")
-            .filter(|stem| !stem.is_empty())
-            .unwrap_or_else(|| draw.slug()),
-        2 => draw.slug(),
-        _ => uuid_of(value).unwrap_or_else(|| draw.slug()),
-    }
+    choose!(*draw;
+        2 => expected_or_slug(draw, &name),
+        1 => draw.slug(),
+        else 1 => uuid_of(value).unwrap_or_else(|| draw.slug()),
+    )
+}
+
+/// The stem lint expects of an object called `name`, or a slug when it
+/// expects none.
+fn expected_or_slug(draw: &mut Draw<'_, '_>, name: &str) -> String {
+    opentide_workspace::lint::stems::expected_stem(name, "slug")
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or_else(|| draw.slug())
 }
 
 /// The path of an object file of `family`: in its folder, mostly with the
@@ -377,11 +384,11 @@ fn place(draw: &mut Draw<'_, '_>, family: &str, stem: &str, taken: &[Entry]) -> 
         .iter()
         .find(|(name, _)| *name == family)
         .map_or("rules", |(_, folder)| folder);
-    let suffix = match draw.below(12) {
-        0 | 1 => ".yml",
-        2 => ".debug.yaml",
-        _ => ".yaml",
-    };
+    let suffix = choose!(*draw;
+        2 => ".yml",
+        1 => ".debug.yaml",
+        else 9 => ".yaml",
+    );
     let nested = if draw.chance(1, 10) { "team/" } else { "" };
     let mut path = format!("objects/{folder}/{nested}{stem}{suffix}");
     let mut copy = 0;
@@ -571,12 +578,12 @@ fn collision_stem(draw: &mut Draw<'_, '_>, value: &Json) -> String {
     };
     let slug = opentide_workspace::lint::stems::expected_stem(&name, "slug").unwrap_or(name);
     let prefix: String = uuid_of(value).unwrap_or_default().chars().take(8).collect();
-    match draw.below(4) {
-        0 => slug,
+    choose!(*draw;
+        1 => slug,
         1 => format!("{slug}-{prefix}"),
-        2 => format!("{slug}-{prefix}-{}", 1 + draw.below(2)),
-        _ => stem(draw, value),
-    }
+        1 => format!("{slug}-{prefix}-{}", 1 + draw.below(2)),
+        else 1 => stem(draw, value),
+    )
 }
 
 /// A workspace: up to four rules, three threats and three objectives with
@@ -640,17 +647,17 @@ pub fn workspace(draw: &mut Draw<'_, '_>) -> Workspace {
     }
     swap_names(draw, &mut entries);
     for _ in 0..draw.below(3) {
-        let (path, bytes): (&str, &[u8]) = match draw.below(6) {
-            0 => ("objects/rules/broken.yaml", b"metadata: [unclosed\n"),
+        let (path, bytes): (&str, &[u8]) = choose!(*draw;
+            1 => ("objects/rules/broken.yaml", b"metadata: [unclosed\n"),
             1 => ("objects/threats/binary.yaml", b"\xff\xfe not text"),
-            2 => ("objects/objectives/empty.yaml", b""),
-            3 => (
+            1 => ("objects/objectives/empty.yaml", b""),
+            1 => (
                 "objects/rules/no-uuid.yaml",
                 b"name: no uuid\nmetadata:\n  name: x\n",
             ),
-            4 => ("notes/readme.yaml", b"metadata:\n  uuid: elsewhere\n"),
-            _ => ("objects/rules/list.yaml", b"- not\n- a mapping\n"),
-        };
+            1 => ("notes/readme.yaml", b"metadata:\n  uuid: elsewhere\n"),
+            else 1 => ("objects/rules/list.yaml", b"- not\n- a mapping\n"),
+        );
         if entries.iter().all(|entry| entry.path != path) {
             entries.push(Entry {
                 path: path.to_owned(),
@@ -670,12 +677,11 @@ pub fn workspace(draw: &mut Draw<'_, '_>) -> Workspace {
         .chance(3, 4)
         .then(|| render::toml(&lint_settings(draw)));
     let paths = draw.chance(1, 8).then(|| {
-        match draw.below(3) {
-            0 => "[paths.objects]\nrule = \"detections/\"\n",
-            1 => "[paths.objects]\nrule = \"objects/rules/\"\n",
-            _ => "[paths.objects]\nrule = \"objects/rules/team/\"\n",
-        }
-        .to_owned()
+        choose!(*draw;
+            1 => "[paths.objects]\nrule = \"detections/\"\n".to_owned(),
+            1 => "[paths.objects]\nrule = \"objects/rules/\"\n".to_owned(),
+            else 1 => "[paths.objects]\nrule = \"objects/rules/team/\"\n".to_owned(),
+        )
     });
     Workspace {
         entries,
@@ -792,6 +798,21 @@ mod tests {
     fn drawn(bytes: &[u8]) -> Workspace {
         let mut u = Unstructured::new(bytes);
         workspace(&mut Draw::new(&mut u))
+    }
+
+    /// Every alternative of every `choose!` of this file is written
+    /// (`generate::choose`).
+    #[test]
+    fn every_alternative_of_every_choice_is_written() {
+        crate::generate::choose::census::assert_every_alternative(
+            file!(),
+            include_str!("workspace.rs"),
+            || {
+                for seed in 0..300 {
+                    drawn(&spread(seed));
+                }
+            },
+        );
     }
 
     #[test]

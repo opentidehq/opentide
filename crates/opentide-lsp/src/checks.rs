@@ -2911,6 +2911,30 @@ mod tests {
         (workspace, root, first, second)
     }
 
+    /// `loaded_missed`: a file below an object folder that the load did not list is one it
+    /// missed; a nested file (never read) and a file the load read as it is, are not.
+    #[test]
+    fn a_file_the_load_did_not_list_is_missed_and_a_nested_one_is_not() {
+        let (_, root, _, _) = two_rule_workspace("missed");
+        let nested = root.join("objects/rules/team/n.yaml");
+        std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        std::fs::write(&nested, "name: x\n").unwrap();
+        let fs: Arc<dyn FileSystem> = Arc::new(opentide_workspace::OsFs);
+        let workspace = Workspace::open(fs, open_options(&root)).expect("a workspace");
+        let nested = workspace.fs().resolve(&nested);
+        assert!(
+            workspace.index().nested.iter().any(|n| n.path == nested),
+            "the load lists the nested file"
+        );
+        assert!(!loaded_missed(&workspace, &Change::created(nested), None));
+        // A new file in an object folder the load did not list.
+        let fresh = workspace.fs().resolve(&root.join("objects/rules/new.yaml"));
+        assert!(loaded_missed(&workspace, &Change::created(fresh), None));
+        // A file outside the object folders is no concern of the load's.
+        let outside = workspace.fs().resolve(&root.join("notes/n.yaml"));
+        assert!(!loaded_missed(&workspace, &Change::created(outside), None));
+    }
+
     #[test]
     fn a_root_is_opened_at_itself_whatever_is_above_it() {
         let root = Path::new("/work/tree/inner");
