@@ -1336,12 +1336,15 @@ pub(crate) fn finding_range(text: &str, finding: &Diagnostic) -> Range {
     }
 }
 
-/// The lines of `text`: split at `\n`, a trailing `\r` removed (a lone `\r`
-/// does not break a line).
+/// The lines of `text` as LSP 3.17 ends them (`\n`, `\r\n` as one break, a
+/// lone `\r`), without their breaks; a text that ends in a break, or is
+/// empty, ends in an empty line (#2849).
 fn text_lines(text: &str) -> Vec<&str> {
-    text.split('\n')
-        .map(|line| line.strip_suffix('\r').unwrap_or(line))
-        .collect()
+    let mut lines: Vec<&str> = opentide_core::text::lines(text).collect();
+    if text.is_empty() || text.ends_with(['\n', '\r']) {
+        lines.push("");
+    }
+    lines
 }
 
 /// A finding as the editor's diagnostic: its code, severity, message and
@@ -1445,13 +1448,10 @@ mod tests {
         let Some(line) = finding.line.filter(|line| *line > 0) else {
             return Range::point(0, 0);
         };
-        let lines: Vec<&str> = text.split('\n').collect();
+        // The arithmetic is the old code's; the lines are LSP 3.17's (#2849).
+        let lines = text_lines(text);
         let last = lines.len();
-        let line_text = |line: usize| {
-            lines
-                .get(line - 1)
-                .map_or("", |text| text.strip_suffix('\r').unwrap_or(text))
-        };
+        let line_text = |line: usize| lines.get(line - 1).copied().unwrap_or("");
         // A loader reports an error at the end of its input as the line after
         // the last one (`line 2, column 1` for `name: [[`, with no final
         // newline): such a line is the end of the text, not a line past it.
@@ -1562,8 +1562,10 @@ mod tests {
         finding.line = Some(2);
         finding.column = Some(1);
         assert_eq!(finding_range("name: [[", &finding), Range::point(0, 8));
-        // A trailing `\r` is not a column; a multi-byte last line counts UTF-16 units.
-        assert_eq!(finding_range("a: [\r", &finding), Range::point(0, 4));
+        // A `\r` ends a line (LSP 3.17): the line after it is the empty last one; a
+        // multi-byte last line counts UTF-16 units.
+        assert_eq!(finding_range("a: [\r", &finding), Range::point(1, 0));
+        assert_eq!(finding_range("a: [\r\n", &finding), Range::point(1, 0));
         assert_eq!(finding_range("k: é𝄞 [[", &finding), Range::point(0, 9));
         // Several lines: the last one. Far past the end, and an end line past it too.
         finding.line = Some(40);

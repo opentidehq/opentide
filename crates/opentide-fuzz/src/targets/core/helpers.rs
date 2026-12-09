@@ -202,12 +202,17 @@ fn lines(u: &mut Unstructured<'_>) -> Result<()> {
             before.chars().count(),
             "offset {offset} of {source:?}"
         );
-        assert_eq!(
-            line,
-            before.matches('\n').count(),
-            "offset {offset} of {source:?}"
-        );
-        let line_chars = before.rsplit('\n').next().map_or(0, |l| l.chars().count());
+        // The line and column are the ones the editor reads: lines end at
+        // `\n`, `\r\n` or a lone `\r`, and the offset between a `\r` and its
+        // `\n` reads as the start of the break.
+        let mut clamped = end;
+        if before.ends_with('\r') && source[end..].starts_with('\n') {
+            clamped -= 1;
+        }
+        let ranges = crate::oracles::lsp_line_ranges(&source[..clamped]);
+        assert_eq!(line, ranges.len() - 1, "offset {offset} of {source:?}");
+        let (start, last) = ranges.last().copied().unwrap_or_default();
+        let line_chars = source[start..last].chars().count();
         assert_eq!(column, line_chars, "offset {offset} of {source:?}");
     }
     Ok(())

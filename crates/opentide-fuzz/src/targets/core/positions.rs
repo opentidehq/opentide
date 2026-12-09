@@ -16,41 +16,57 @@ use crate::oracles::{self, budgets};
 const MAX_TEXT: usize = 1536;
 
 /// The position of the char boundary at or before `offset`, by reading the
-/// text: the line counts `\n`, the column the UTF-16 units since the last.
+/// text as LSP 3.17 does: a line ends at `\n`, `\r\n` or a lone `\r`, the
+/// column counts the UTF-16 units since the last break, and the offset between
+/// a `\r` and its `\n` is no position: it reads as the start of the `\r`.
 fn position_by_hand(text: &str, offset: usize) -> Position {
-    let end = text.floor_char_boundary(offset.min(text.len()));
+    let mut end = text.floor_char_boundary(offset.min(text.len()));
+    if text[..end].ends_with('\r') && text[end..].starts_with('\n') {
+        end -= 1;
+    }
     let (mut line, mut column) = (0u32, 0u32);
-    for c in text[..end].chars() {
-        if c == '\n' {
-            line += 1;
-            column = 0;
-        } else {
-            column += c.len_utf16() as u32;
+    let mut chars = text[..end].chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\n' => {
+                line += 1;
+                column = 0;
+            }
+            '\r' => {
+                // The `\n` of a `\r\n` belongs to the same break.
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                line += 1;
+                column = 0;
+            }
+            _ => column += c.len_utf16() as u32,
         }
     }
     Position::new(line, column)
 }
 
+/// Whether `offset` is between the `\r` and the `\n` of a break: no position
+/// of the text reads as it.
+fn inside_a_break(text: &str, offset: usize) -> bool {
+    text[..offset].ends_with('\r') && text[offset..].starts_with('\n')
+}
+
 /// The offset of a position, by reading the text: a line past the end is the
-/// text's end, a column past the end of its line is the line's end, and a
-/// column inside a surrogate pair is after the character.
+/// text's end, a column past the end of its line is the line's end (before its
+/// break), and a column inside a surrogate pair is after the character.
 fn offset_by_hand(text: &str, position: Position) -> usize {
-    let mut start = 0;
-    for _ in 0..position.line {
-        match text[start..].find('\n') {
-            Some(at) => start += at + 1,
-            None => return text.len(),
-        }
-    }
-    let line = text[start..].split('\n').next().unwrap_or("");
+    let Some(&(start, end)) = oracles::lsp_line_ranges(text).get(position.line as usize) else {
+        return text.len();
+    };
     let mut units = 0;
-    for (at, c) in line.char_indices() {
+    for (at, c) in text[start..end].char_indices() {
         if units >= position.character {
             return start + at;
         }
         units += c.len_utf16() as u32;
     }
-    start + line.len()
+    end
 }
 
 pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
@@ -82,19 +98,21 @@ pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
             "positions go forward: {text:?}"
         );
         last = position;
-        // The inverse, on every character boundary.
-        assert_eq!(
-            position_to_offset(text, position),
-            offset,
-            "{position:?} of {text:?}"
-        );
+        // The inverse, on every character boundary but the one inside a break.
+        if !inside_a_break(text, offset) {
+            assert_eq!(
+                position_to_offset(text, position),
+                offset,
+                "{position:?} of {text:?}"
+            );
+            assert_eq!(index.offset(position), offset, "{position:?} of {text:?}");
+        }
         // The table answers as the scan does.
         assert_eq!(
             index.position(offset),
             position,
             "offset {offset} of {text:?}"
         );
-        assert_eq!(index.offset(position), offset, "{position:?} of {text:?}");
     }
     // An offset inside a character counts from the character's start.
     for offset in 0..=text.len() {
@@ -168,7 +186,7 @@ fn boundaries_of(text: &str) -> Vec<usize> {
 /// wrapped to the text's lines and two past them, then the far corner and
 /// the far end of the first line.
 fn positions_asked(text: &str, asked: &[(u8, u8)]) -> Vec<Position> {
-    let lines = text.matches('\n').count() as u32 + 1;
+    let lines = oracles::lsp_lines(text).len() as u32;
     let mut positions: Vec<Position> = asked
         .iter()
         .map(|&(line, column)| Position::new(u32::from(line) % (lines + 2), u32::from(column)))
@@ -181,7 +199,7 @@ fn positions_asked(text: &str, asked: &[(u8, u8)]) -> Vec<Position> {
 /// The per-line conversions: UTF-16 columns and code points.
 fn lines_of(text: &str, asked: &[(u8, u8)]) -> usize {
     let mut checked = 0;
-    for line in text.split('\n') {
+    for line in oracles::lsp_lines(text) {
         for &(units, points) in asked {
             checked += 1;
             let (units, points) = (u32::from(units), usize::from(points));

@@ -712,10 +712,10 @@ impl Model {
         let mut applied_end = end;
         if shape == 7 {
             // The end column is past the end of its line: the line's end.
-            let before = text.get(..end).unwrap_or_default();
-            let after = text.get(end..).unwrap_or_default();
-            let line_start = before.rfind('\n').map_or(0, |at| at + 1);
-            let line_end = end + after.find('\n').unwrap_or(after.len());
+            let (line_start, line_end) = oracles::lsp_line_ranges(&text)
+                .into_iter()
+                .find(|&(start, last)| start <= end && end <= last)
+                .unwrap_or((end, end));
             let width: usize = text
                 .get(line_start..line_end)
                 .unwrap_or_default()
@@ -739,7 +739,7 @@ impl Model {
         }
         if shape == 11 {
             // An end line past the last: the end of the text.
-            let lines = u32::try_from(text.split('\n').count()).unwrap_or(u32::MAX);
+            let lines = u32::try_from(crate::oracles::lsp_lines(&text).len()).unwrap_or(u32::MAX);
             sent_range.end = opentide_core::Position::new(lines.saturating_add(3), 0);
             applied_end = text.len();
             start = start.min(applied_end);
@@ -865,25 +865,31 @@ impl Model {
 /// line's end (its `\n`), or the end of the text for a line past it. A column
 /// inside a surrogate pair is the offset after the pair.
 fn model_offset(text: &str, line: u32, character: u32) -> usize {
-    let (mut l, mut col) = (0u32, 0u32);
-    for (index, ch) in text.char_indices() {
-        if l == line && (col >= character || ch == '\n') {
-            return index;
+    // Lines as LSP 3.17 ends them: `\n`, `\r\n` or a lone `\r`; a column past a
+    // line's content is its end.
+    let Some(&(start, end)) = oracles::lsp_line_ranges(text).get(line as usize) else {
+        return text.len();
+    };
+    let mut col = 0u32;
+    for (index, ch) in text.get(start..end).unwrap_or_default().char_indices() {
+        if col >= character {
+            return start + index;
         }
-        if ch == '\n' {
-            l += 1;
-            col = 0;
-        } else {
-            col += u32::try_from(ch.len_utf16()).unwrap_or(2);
-        }
+        col += u32::try_from(ch.len_utf16()).unwrap_or(2);
     }
-    text.len()
+    end
 }
 
 /// The nearest character boundary at or before `offset`.
 fn snap(text: &str, mut offset: usize) -> usize {
     offset = offset.min(text.len());
     while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    // Between a `\r` and its `\n` is no position (LSP 3.17): it reads as the
+    // `\r`'s, so the model starts the edit there.
+    let bytes = text.as_bytes();
+    if offset > 0 && bytes.get(offset - 1) == Some(&b'\r') && bytes.get(offset) == Some(&b'\n') {
         offset -= 1;
     }
     offset
@@ -1979,6 +1985,13 @@ mod tests {
         assert_eq!(model_offset("ab\ncd", 0, 9), 2);
         assert_eq!(model_offset("ab\ncd", 1, 1), 4);
         assert_eq!(model_offset("ab\ncd", 7, 0), 5);
+        // A lone `\r` ends a line, a `\r\n` is one break, a column past a line
+        // is the end of its content.
+        assert_eq!(model_offset("a\rb\r\nc", 1, 0), 2);
+        assert_eq!(model_offset("a\rb\r\nc", 1, 9), 3);
+        assert_eq!(model_offset("a\rb\r\nc", 2, 0), 5);
+        assert_eq!(snap("ab\r\ncd", 3), 2);
+        assert_eq!(snap("ab\r\ncd", 4), 4);
     }
 
     /// The comparison is not vacuous: a server that is never told of an edit
