@@ -43,12 +43,13 @@ struct Line<'a> {
 fn lines(source: &str) -> Vec<Line<'_>> {
     let mut out = Vec::new();
     let mut start = 0;
-    for text in source.split_inclusive('\n') {
+    while start < source.len() {
+        let (end, next) = opentide_core::text::next_line(source, start);
         out.push(Line {
             start,
-            text: text.trim_end_matches(['\n', '\r']),
+            text: source.get(start..end).unwrap_or_default(),
         });
-        start += text.len();
+        start = next;
     }
     out
 }
@@ -517,5 +518,27 @@ mod tests {
         assert_eq!(line_key("é😀:x"), None);
         let nodes = outline(&source);
         assert!(nodes.iter().any(|n| n.name == "Règle 😀"), "{nodes:?}");
+    }
+
+    /// #3378: the outline of a lone-`\r` file has the `\n` file's nodes at
+    /// the same lines and columns.
+    #[test]
+    fn the_outline_reads_lines_ending_in_cr() {
+        fn flat(text: &str, nodes: &[OutlineNode], out: &mut Vec<String>) {
+            for n in nodes {
+                let at = opentide_core::span_to_range(text, n.selection);
+                out.push(format!("{} {:?} {:?} {at:?}", n.name, n.detail, n.kind));
+                flat(text, &n.children, out);
+            }
+        }
+        let mut want = Vec::new();
+        flat(RULE, &outline(RULE), &mut want);
+        assert!(want.len() > 8, "{want:?}");
+        for break_ in ["\r\n", "\r"] {
+            let text = RULE.replace('\n', break_);
+            let mut got = Vec::new();
+            flat(&text, &outline(&text), &mut got);
+            assert_eq!(got, want, "{break_:?}");
+        }
     }
 }
