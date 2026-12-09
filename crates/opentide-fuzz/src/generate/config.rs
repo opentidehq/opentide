@@ -306,13 +306,15 @@ fn edit(platform: &str) -> (&'static str, &'static str, Json) {
     ("unset", field, Json::Bool(true))
 }
 
-/// A modifier of `platform`: conditions, and one edit.
+/// A modifier of `platform`: conditions, and one edit. A status condition
+/// names the statuses every drawn `deployment.toml` has: a status the
+/// workspace does not define is `modifier_invalid`.
 fn modifier(draw: &mut Draw<'_, '_>, platform: &str) -> Json {
     let conditions = choose!(*draw;
         1 => Json::object([("default", Json::Bool(true))]),
-        1 => Json::object([("status", list(&["STAGING"]))]),
+        1 => Json::object([("status", list(&["PRODUCTION"]))]),
         else 1 => Json::object([
-            ("status", list(&["DEVELOPMENT", "STAGING"])),
+            ("status", list(&["DEVELOPMENT", "PRODUCTION"])),
             ("flags", list(&["noisy"])),
         ]),
     );
@@ -603,7 +605,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("config.rs"),
-            0x91a8_98f4_2836_b1b1,
+            0xc758_8b62_9a52_1fe0,
             |written| {
                 for seed in 0..3_000 {
                     let data = seeded(seed);
