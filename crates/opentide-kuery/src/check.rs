@@ -4,13 +4,18 @@
 
 use crate::highlight::capture;
 use crate::syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode, SyntaxToken};
-use crate::{AnalyzeResult, cut, parser};
+use crate::{AnalyzeResult, Kibana, cut, parser};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes};
 use opentide_highlight::{HighlightSpec, tokens_in};
 use opentide_parse::TokenSet;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{ascii_alnum, backslashes_before, starts_escape};
 use regex::Regex;
 use rowan::{NodeOrToken, TextRange, TextSize};
 use std::sync::OnceLock;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// [`crate::analyze`]: one walk, then the checks in its order, then the
 /// highlight from the captures it gathered.
@@ -18,11 +23,15 @@ use std::sync::OnceLock;
     clippy::expect_used,
     reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
 )]
-pub(crate) fn analyze(source: &str, lucene_parses: fn(&str) -> bool) -> AnalyzeResult {
+pub(crate) fn analyze(
+    source: &str,
+    lucene_parses: fn(&str) -> bool,
+    kibana: Kibana,
+) -> AnalyzeResult {
     let spec = HighlightSpec::shared().expect("highlight spec");
     // Kibana reads `or`, `and`, and `not` as keywords only with whitespace
     // after them; at the end of the query or before `)` they are value text.
-    let parsed = parser::parse_memo(source);
+    let parsed = parser::parse_memo_on(source, kibana.reads_trailing_not());
     let (root, parse) = &*parsed;
     let lines = LineIndex::new(source);
     // Recovery builds fragments after a syntax error that Kibana never
@@ -35,13 +44,9 @@ pub(crate) fn analyze(source: &str, lucene_parses: fn(&str) -> bool) -> AnalyzeR
     let walked = walk(root);
     // The characters no token takes (a lone `\`), sorted: a node glued to
     // one (`process\-name`) is part of the same broken word.
-    let error_tokens = &walked.error_tokens;
-    let error_starts_at = |at: TextSize| {
-        error_tokens
-            .binary_search_by_key(&at, |r| r.start())
-            .is_ok()
-    };
-    let error_ends_at = |at: TextSize| error_tokens.binary_search_by_key(&at, |r| r.end()).is_ok();
+    let error_tokens = ErrorSpans::new(walked.error_tokens);
+    let error_starts_at = |at: TextSize| error_tokens.starts_at(at.into());
+    let error_ends_at = |at: TextSize| error_tokens.ends_at(at.into());
     let glued_after = |node: &SyntaxNode| error_starts_at(node.text_range().end());
     let recovered = |node: &SyntaxNode| {
         first_error.is_some_and(|at| node.text_range().end() > at) || glued_after(node)
@@ -60,7 +65,9 @@ pub(crate) fn analyze(source: &str, lucene_parses: fn(&str) -> bool) -> AnalyzeR
         match element {
             NodeOrToken::Node(node) => match node.kind() {
                 K::UnquotedLiteral => {
-                    diagnostics.extend(embedded_not(&node, source, &lines));
+                    if !kibana.reads_embedded_not() {
+                        diagnostics.extend(embedded_not(&node, source, &lines));
+                    }
                     if !glued(&node)
                         && let Some((d, sign)) = lucene_syntax(&node, source, &lines)
                     {
@@ -206,7 +213,8 @@ fn unexpected_message(source: &str, span: ByteSpan, expected: TokenSet) -> Strin
 /// numeric, date, or ip type, are left alone: the list is never closed.
 fn range_type(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Option<Diagnostic> {
     let field = child(node, K::Field)?;
-    let name = text(field.text_range(), source).trim_matches('"');
+    let (name, _) = crate::ecs::field_text(&field, source)?;
+    let name = &*name;
     let ecs = opentide_ecs::field(name)?;
     if ecs.class() != opentide_ecs::TypeClass::Text {
         return None;
@@ -226,7 +234,10 @@ fn range_type(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Option<
 
 /// Kibana's `UnquotedCharacter` stops at `!Keyword`, and `Keyword` includes
 /// `'not'i Space` with no space required before it. `cannot run` therefore
-/// ends the value at `can`, and the query fails.
+/// ends the value at `can`, and the query fails. Kibana 9.6 reads the `not`
+/// as text there (elastic/kibana#297585), so the check runs only for an
+/// older or unknown Kibana ([`Kibana`], #3124); the grammar it follows is
+/// `grammar.peggy` at elastic/kibana@1623175defbc.
 #[expect(
     clippy::expect_used,
     reason = "a regex literal: an invalid pattern fails every test that reaches it"
@@ -246,18 +257,41 @@ fn embedded_not(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Optio
         end += rest.chars().next().map_or(0, char::len_utf8);
     }
     let window = source.get(start..end)?;
-    let m = re
-        .find_iter(window)
-        .find(|m| m.start() == 0 || window.as_bytes()[m.start() - 1] != b'\\')?;
+    // A `not` a backslash escapes is text; one after an escaped backslash
+    // (`a\\not`) is not escaped (#3135).
+    let m = re.find_iter(window).find(|m| !escaped(window, m.start()))?;
     let at = start + m.start();
+    // `not` is ASCII (the regex's three letters), so `at..at + 3` is on char
+    // boundaries.
+    let word = source.get(at..at + 3)?;
+    let (letter, code) = escaped_letter(word)?;
+    let fix = format!("{code}{}", word.get(1..)?);
     Some(
         Diagnostic::error(
             codes::KUERY_PARSE_ERROR,
-            "Kibana ends an unquoted value at `not ` and rejects the query; quote the value",
+            format!(
+                "Kibana before 9.6 ends an unquoted value at `not ` and rejects the query; write its `{letter}` as `{code}`, which reads as the same value"
+            ),
             range(lines, ByteSpan::new(at, at + 3)),
         )
-        .with_suggestion(format!("\"{}\"", text(node.text_range(), source))),
+        .with_suggestion(fix),
     )
+}
+
+/// The first letter of `word` (`not`, `nOT`, any case) and that letter as a
+/// Unicode escape: `n` and `\u006E`, or `N` and `\u004E`. Kibana decodes
+/// the escape before it looks for a keyword or a `\n`
+/// (`UnquotedCharacter`'s `EscapedUnicodeSequence` comes before `!Keyword`),
+/// so `\u006Eot` is the same text, unquoted: still a `match`, a wildcard
+/// still a wildcard. Quoting it would make the search a `match_phrase` and
+/// a `*` literal (#2925). One function, so a message and its fix name the
+/// same escape (#3179).
+fn escaped_letter(word: &str) -> Option<(char, &'static str)> {
+    match word.chars().next()? {
+        'n' => Some(('n', "\\u006E")),
+        'N' => Some(('N', "\\u004E")),
+        _ => None,
+    }
 }
 
 /// A kind of Lucene syntax KQL reads as text: what `looks_like_lucene` counts.
@@ -384,19 +418,42 @@ fn exclusive_range(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Op
     })
 }
 
-/// `\not` outside quotes: Kibana reads `\n` first, a newline plus `ot`.
+/// Whether the character at byte `at` of `text` is escaped: Kibana reads
+/// escapes as pairs from the start, so it is when an odd run of backslashes
+/// ends just before it (`escaped_at`, proved). The one check that asks
+/// (`embedded_not`) asks at the `n` of each `not`, and the runs before those
+/// offsets do not overlap, so asking stays linear in the text.
+fn escaped(text: &str, at: usize) -> bool {
+    escaped_at(text.as_bytes(), at)
+}
+
+/// `\not` outside quotes, in any case after the `n` (`\nOT`, `\nOt`,
+/// `\noT`, #3179): Kibana reads `\n` first, a newline, then the rest. The
+/// fix writes the `n` as `\u006E`, which reads as `n`, so the value is the
+/// text the author wrote (`\u006Eot` is `not`); a `\` that is the second
+/// half of an escaped backslash (`\\not`) starts nothing (#3135).
 fn unquoted_escapes(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Vec<Diagnostic> {
     let (start, _) = bounds(node.text_range());
-    text(node.text_range(), source)
-        .match_indices("\\not")
-        .map(|(i, _)| {
+    let value = text(node.text_range(), source);
+    // `newline_escapes` (proved): each `i` starts an escape `\n` that two
+    // ASCII letters `ot` (any case) follow, so `i..i + 4` is inside the value
+    // and on char boundaries.
+    newline_escapes(value)
+        .into_iter()
+        .filter_map(|i| {
+            let rest = value.get(i + 2..i + 4)?;
             let at = start + i;
-            Diagnostic::warning(
-                codes::KUERY_ESCAPE,
-                "Kibana reads `\\not` as a newline followed by `ot`; write `\\NOT` or quote the value",
-                range(lines, ByteSpan::new(at, at + 4)),
+            let (_, code) = escaped_letter("n")?;
+            Some(
+                Diagnostic::warning(
+                    codes::KUERY_ESCAPE,
+                    format!(
+                        "Kibana reads `\\n{rest}` as a newline followed by `{rest}`; write `{code}{rest}`, which reads as `n{rest}`"
+                    ),
+                    range(lines, ByteSpan::new(at, at + 4)),
+                )
+                .with_suggestion(format!("{code}{rest}")),
             )
-            .with_suggestion("\\NOT")
         })
         .collect()
 }
@@ -406,32 +463,24 @@ fn unquoted_escapes(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> V
 fn quoted_string(token: &SyntaxToken, lines: &LineIndex<'_>) -> Vec<Diagnostic> {
     let t = token.text();
     let (start, _) = bounds(token.text_range());
-    let bytes = t.as_bytes();
     let mut out = Vec::new();
-    let mut i = 1;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'\\' {
-            let next = bytes[i + 1];
-            let followed_by_word = bytes.get(i + 2).is_some_and(u8::is_ascii_alphanumeric);
-            if matches!(next, b't' | b'r' | b'n') && followed_by_word {
-                let at = start + i;
-                out.push(
-                    Diagnostic::warning(
-                        codes::KUERY_ESCAPE,
-                        format!(
-                            "Kibana turns `\\{}` inside quotes into a control character; write `\\\\{}` for a backslash",
-                            next as char, next as char
-                        ),
-                        range(lines, ByteSpan::new(at, at + 2)),
-                    )
-                    .with_suggestion(format!("\\\\{}", next as char)),
-                );
-                break;
-            }
-            i += 2;
-            continue;
-        }
-        i += 1;
+    // The body after the opening `"` (ASCII, so byte 1 is a char boundary).
+    // `control_escape` (proved): the first `\` that starts an escape `\t`,
+    // `\r` or `\n` with a letter or digit after it, and that escape's letter;
+    // `i..i + 2` is the escape, inside the body and on char boundaries.
+    if let Some((i, letter)) = control_escape(t.get(1..).unwrap_or("")) {
+        let at = start + 1 + i;
+        let next = char::from(letter);
+        out.push(
+            Diagnostic::warning(
+                codes::KUERY_ESCAPE,
+                format!(
+                    "Kibana turns `\\{next}` inside quotes into a control character; write `\\\\{next}` for a backslash"
+                ),
+                range(lines, ByteSpan::new(at, at + 2)),
+            )
+            .with_suggestion(format!("\\\\{next}")),
+        );
     }
     let inner = t.get(1..t.len().saturating_sub(1)).unwrap_or("");
     if inner.contains('*') && inner != "*" {
@@ -604,23 +653,10 @@ fn missing_after(before: &str) -> String {
     }
 }
 
-/// Byte offset of an opening `"` with no closing quote.
+/// Byte offset of the first opening `"` the lexer leaves unclosed: read from
+/// its lexemes (`lexer::unclosed_quote`), so it cannot disagree with them.
 fn unclosed_quote(source: &str) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let mut open: Option<usize> = None;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            // In a quoted string a backslash escapes any character but a
-            // line break, as the lexer reads it: `"x\<LF>` never closes.
-            b'\\' if open.is_some() && bytes.get(i + 1) == Some(&b'\n') => return open,
-            b'\\' => i += 1,
-            b'"' => open = if open.is_some() { None } else { Some(i) },
-            _ => {}
-        }
-        i += 1;
-    }
-    open
+    crate::lexer::unclosed_quote(source)
 }
 
 /// `/…/` with a regex metacharacter. A plain path such as
@@ -692,12 +728,442 @@ pub(crate) fn text(r: TextRange, source: &str) -> &str {
     source.get(std::ops::Range::<usize>::from(r)).unwrap_or("")
 }
 
+verus! {
+
+/// Whether byte `at` of `b` is escaped: Kibana reads escapes as pairs from
+/// the start, so it is when an odd run of backslashes ends just before it
+/// (`opentide_spec::backslashes_before`).
+///
+/// Proved: exactly `backslashes_before(b, at)` odd, for every `b` and `at`
+/// (an `at` past the end is never escaped), and no index is out of bounds.
+pub(crate) fn escaped_at(b: &[u8], at: usize) -> (r: bool)
+    ensures
+        r == (at <= b@.len() && backslashes_before(b@, at as int) % 2 == 1),
+{
+    if at > b.len() {
+        return false;
+    }
+    let mut i = at;
+    let mut odd = false;
+    while i > 0 && b[i - 1] == b'\\'
+        invariant
+            i <= at <= b@.len(),
+            backslashes_before(b@, at as int) == backslashes_before(b@, i as int) + (at - i),
+            odd == ((at - i) % 2 == 1),
+        decreases i,
+    {
+        i -= 1;
+        odd = !odd;
+    }
+    odd
+}
+
+/// `u8::is_ascii_alphanumeric`, which Verus has no specification of.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not Range::contains"
+)]
+fn is_alnum(c: u8) -> (r: bool)
+    ensures
+        r == ascii_alnum(c),
+{
+    (b'0' <= c && c <= b'9') || (b'A' <= c && c <= b'Z') || (b'a' <= c && c <= b'z')
+}
+
+/// What `quoted_string` warns about at byte `i` of a quoted string's body:
+/// an escape `\t`, `\r` or `\n`, which Kibana turns into a control
+/// character, with a letter or digit right after it (`"C:\temp"`).
+pub(crate) open spec fn control_escape_at(b: Seq<u8>, i: int) -> bool {
+    &&& starts_escape(b, i)
+    &&& i + 2 < b.len()
+    &&& (b[i + 1] == 0x74u8 || b[i + 1] == 0x72u8 || b[i + 1] == 0x6eu8)
+    &&& ascii_alnum(b[i + 2])
+}
+
+/// What the `\n` warning (`unquoted_escapes`) names at byte `i` of an
+/// unquoted value: an escape `\n` with `ot` after it, in any case
+/// (`\nOT`, `\noT`, #3179).
+pub(crate) open spec fn newline_ot_at(b: Seq<u8>, i: int) -> bool {
+    &&& starts_escape(b, i)
+    &&& i + 4 <= b.len()
+    &&& b[i + 1] == 0x6eu8
+    &&& (b[i + 2] == 0x6fu8 || b[i + 2] == 0x4fu8)
+    &&& (b[i + 3] == 0x74u8 || b[i + 3] == 0x54u8)
+}
+
+/// The first control escape of a quoted string's body (the text after the
+/// opening `"`), with its letter: `Some((i, c))` for the first `i` that
+/// `control_escape_at` holds of, `c` the byte after its `\`; `None` when it
+/// holds of none.
+///
+/// Proved (#2926): the warning's span `i..i + 2` is the `\` and its letter,
+/// inside the body, both ends char boundaries, and the `\` starts an escape
+/// (the second half of `\\` starts none); no index is out of bounds.
+pub(crate) fn control_escape(body: &str) -> (r: Option<(usize, u8)>)
+    ensures
+        r matches Some((i, c)) ==> {
+            &&& control_escape_at(body.spec_bytes(), i as int)
+            &&& c == body.spec_bytes()[i + 1]
+            &&& vstd::utf8::is_char_boundary(body.spec_bytes(), i as int)
+            &&& vstd::utf8::is_char_boundary(body.spec_bytes(), i + 2)
+            &&& forall|j: int| 0 <= j < i ==> !control_escape_at(body.spec_bytes(), j)
+        },
+        r is None ==> forall|j: int| !control_escape_at(body.spec_bytes(), j),
+{
+    let b = body.as_bytes();
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(body@);
+    }
+    let mut i: usize = 0;
+    while i < b.len() && b.len() - i >= 2
+        invariant
+            b@ == body.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            i <= b@.len(),
+            backslashes_before(b@, i as int) % 2 == 0,
+            forall|j: int| 0 <= j < i ==> !control_escape_at(b@, j),
+        decreases b@.len() - i,
+    {
+        if b[i] == b'\\' {
+            let next = b[i + 1];
+            if (next == b't' || next == b'r' || next == b'n') && b.len() - i > 2 && is_alnum(
+                b[i + 2],
+            ) {
+                proof {
+                    opentide_spec::lemma_ascii_char(b@, i as int);
+                    opentide_spec::lemma_ascii_char(b@, i + 2);
+                }
+                return Some((i, next));
+            }
+            proof {
+                // The byte after the `\` is escaped; the one after the pair
+                // ends a run of two more backslashes, or none.
+                assert(backslashes_before(b@, i + 1) == backslashes_before(b@, i as int) + 1);
+                assert(!control_escape_at(b@, i + 1));
+                assert(backslashes_before(b@, i + 2) % 2 == 0);
+            }
+            i += 2;
+        } else {
+            proof {
+                assert(backslashes_before(b@, i + 1) == 0);
+            }
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Every `\n` warning of an unquoted value: the bytes `i` that
+/// `newline_ot_at` holds of, in order, each once.
+///
+/// Proved (#2926): each warning's span `i..i + 4` is the escape `\n` and
+/// the `ot` after it, inside the value, both ends char boundaries, and the
+/// `\` starts an escape (`\\nOT` raises none, #3135); every such `i` is
+/// there. One pass, reading each byte once; no index is out of bounds.
+#[expect(
+    clippy::semicolon_if_nothing_returned,
+    reason = "Verus expands a proof block to a statement"
+)]
+pub(crate) fn newline_escapes(value: &str) -> (r: Vec<usize>)
+    ensures
+        forall|k: int|
+            0 <= k < r@.len() ==> {
+                &&& newline_ot_at(value.spec_bytes(), #[trigger] r@[k] as int)
+                &&& vstd::utf8::is_char_boundary(value.spec_bytes(), r@[k] as int)
+                &&& vstd::utf8::is_char_boundary(value.spec_bytes(), r@[k] + 4)
+            },
+        forall|k: int, l: int| 0 <= k < l < r@.len() ==> r@[k] < r@[l],
+        forall|j: int| newline_ot_at(value.spec_bytes(), j) ==> r@.contains(j as usize),
+{
+    let b = value.as_bytes();
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(value@);
+    }
+    let mut r: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    // Whether byte `i` is escaped: an odd run of backslashes before it.
+    let mut odd = false;
+    while i < b.len()
+        invariant
+            b@ == value.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            i <= b@.len(),
+            odd == (backslashes_before(b@, i as int) % 2 == 1),
+            forall|k: int|
+                0 <= k < r@.len() ==> {
+                    &&& newline_ot_at(b@, #[trigger] r@[k] as int)
+                    &&& r@[k] < i
+                    &&& vstd::utf8::is_char_boundary(b@, r@[k] as int)
+                    &&& vstd::utf8::is_char_boundary(b@, r@[k] + 4)
+                },
+            forall|k: int, l: int| 0 <= k < l < r@.len() ==> r@[k] < r@[l],
+            forall|j: int| 0 <= j < i && newline_ot_at(b@, j) ==> r@.contains(j as usize),
+        decreases b@.len() - i,
+    {
+        let slash = b[i] == b'\\';
+        if slash && !odd && b.len() - i >= 4 && b[i + 1] == b'n' && (b[i + 2] == b'o' || b[i + 2]
+            == b'O') && (b[i + 3] == b't' || b[i + 3] == b'T') {
+            proof {
+                opentide_spec::lemma_ascii_char(b@, i as int);
+                opentide_spec::lemma_ascii_char(b@, i + 3);
+            }
+            let ghost prev = r@;
+            r.push(i);
+            proof {
+                assert forall|j: int| 0 <= j <= i && newline_ot_at(b@, j) implies r@.contains(
+                    j as usize,
+                ) by {
+                    if j < i {
+                        let k = choose|k: int| 0 <= k < prev.len() && prev[k] == j as usize;
+                        assert(r@[k] == prev[k]);
+                    } else {
+                        assert(r@[prev.len() as int] == i);
+                    }
+                }
+            }
+        } else {
+            proof {
+                assert(!newline_ot_at(b@, i as int));
+            }
+        }
+        proof {
+            assert(slash ==> backslashes_before(b@, i + 1) == backslashes_before(b@, i as int) + 1);
+            assert(!slash ==> backslashes_before(b@, i + 1) == 0);
+        }
+        odd = slash && !odd;
+        i += 1;
+    }
+    r
+}
+
+/// The two Unicode escapes the `not` fixes write read back as the letters
+/// they stand for: `006E` is `n` and `004E` is `N` under `ecs`'s proved
+/// `\uXXXX` decoding (`quad_value`, which `hex_quad` is), so `\u006Eot` is
+/// `not` and `\u004EOT` is `NOT` (#2926).
+pub(crate) proof fn lemma_letter_escapes()
+    ensures
+        crate::ecs::quad_value(seq![0x30u8, 0x30u8, 0x36u8, 0x45u8]) == Some(0x6Enat),
+        crate::ecs::quad_value(seq![0x30u8, 0x30u8, 0x34u8, 0x45u8]) == Some(0x4Enat),
+{
+}
+
+} // verus!
+
+verus! {
+
+/// Spans as `opentide_spec::sorted_disjoint` reads them.
+pub(crate) open spec fn nat_spans(spans: Seq<(u32, u32)>) -> Seq<(nat, nat)> {
+    spans.map_values(|s: (u32, u32)| (s.0 as nat, s.1 as nat))
+}
+
+/// A span's start, or its end when `by_end`.
+pub(crate) open spec fn key(span: (u32, u32), by_end: bool) -> u32 {
+    if by_end {
+        span.1
+    } else {
+        span.0
+    }
+}
+
+/// Sorted disjoint spans: their starts rise, and so do their ends.
+proof fn lemma_rising(spans: Seq<(u32, u32)>)
+    requires
+        opentide_spec::sorted_disjoint(nat_spans(spans)),
+    ensures
+        forall|i: int, j: int|
+            0 <= i < j < spans.len() ==> #[trigger] spans[i].0 <= #[trigger] spans[j].0
+                && spans[i].1 <= spans[j].1,
+{
+    let s = nat_spans(spans);
+    assert forall|i: int, j: int| 0 <= i < j < spans.len() implies #[trigger] spans[i].0
+        <= #[trigger] spans[j].0 && spans[i].1 <= spans[j].1 by {
+        assert(s[i] == (spans[i].0 as nat, spans[i].1 as nat));
+        assert(s[j] == (spans[j].0 as nat, spans[j].1 as nat));
+        assert(s[i].0 <= s[i].1 && s[i].1 <= s[j].0 && s[j].0 <= s[j].1);
+    }
+}
+
+/// The characters no token takes, as spans in document order: sorted and
+/// disjoint (a type invariant), so their starts and their ends both rise
+/// and one binary search finds each.
+pub(crate) struct ErrorSpans {
+    spans: Vec<(u32, u32)>,
+}
+
+impl ErrorSpans {
+    /// The spans held, in order.
+    pub(crate) closed spec fn view(self) -> Seq<(u32, u32)> {
+        self.spans@
+    }
+
+    /// Every span ends where it may, and before the next starts.
+    #[verifier::type_invariant]
+    spec fn sorted(self) -> bool {
+        opentide_spec::sorted_disjoint(nat_spans(self.spans@))
+    }
+
+    /// The spans of `spans` up to the first that does not follow the one
+    /// before it (empty, or starting before its end): the characters no
+    /// token takes, in document order, always all follow.
+    pub(crate) fn new(spans: Vec<(u32, u32)>) -> (r: Self)
+        ensures
+            r@.len() <= spans@.len(),
+            r@ == spans@.take(r@.len() as int),
+            r@.len() < spans@.len() ==> {
+                let k = r@.len() as int;
+                spans@[k].0 > spans@[k].1 || (k > 0 && spans@[k - 1].1 > spans@[k].0)
+            },
+    {
+        let mut spans = spans;
+        let mut k = 0;
+        while k < spans.len() && spans[k].0 <= spans[k].1 && (k == 0 || spans[k - 1].1
+            <= spans[k].0)
+            invariant
+                k <= spans@.len(),
+                forall|i: int| 0 <= i < k ==> #[trigger] spans@[i].0 <= spans@[i].1,
+                forall|i: int| 0 < i < k ==> spans@[i - 1].1 <= #[trigger] spans@[i].0,
+            decreases spans@.len() - k,
+        {
+            k += 1;
+        }
+        let ghost whole = spans@;
+        spans.truncate(k);
+        proof {
+            assert(spans@ =~= whole.take(k as int));
+            opentide_spec::lemma_sorted_disjoint_from_neighbours(nat_spans(spans@));
+        }
+        Self { spans }
+    }
+
+    /// The first span whose start (`by_end` false) or end is not below `at`.
+    fn lower_bound(&self, at: u32, by_end: bool) -> (r: usize)
+        ensures
+            r <= self@.len(),
+            forall|k: int|
+                0 <= k < r ==> #[trigger] key(self@[k], by_end) < at,
+            forall|k: int|
+                r <= k < self@.len() ==> #[trigger] key(self@[k], by_end) >= at,
+    {
+        proof {
+            use_type_invariant(self);
+            lemma_rising(self.spans@);
+        }
+        let mut lo = 0;
+        let mut hi = self.spans.len();
+        while lo < hi
+            invariant
+                lo <= hi <= self@.len(),
+                self@ == self.spans@,
+                forall|i: int, j: int|
+                    0 <= i < j < self@.len() ==> #[trigger] self@[i].0 <= #[trigger] self@[j].0
+                        && self@[i].1 <= self@[j].1,
+                forall|k: int|
+                    0 <= k < lo ==> #[trigger] key(self@[k], by_end) < at,
+                forall|k: int|
+                    hi <= k < self@.len() ==> #[trigger] key(self@[k], by_end) >= at,
+            decreases hi - lo,
+        {
+            let mid = lo + (hi - lo) / 2;
+            let probe = if by_end {
+                self.spans[mid].1
+            } else {
+                self.spans[mid].0
+            };
+            proof {
+                assert(probe == key(self@[mid as int], by_end));
+                assert forall|k: int| 0 <= k <= mid implies (#[trigger] key(self@[k], by_end)
+                    <= probe) by {
+                    if k < mid {
+                        assert(self@[k].0 <= self@[mid as int].0);
+                    }
+                }
+                assert forall|k: int| mid <= k < self@.len() implies (#[trigger] key(
+                    self@[k],
+                    by_end,
+                ) >= probe) by {
+                    if k > mid {
+                        assert(self@[mid as int].0 <= self@[k].0);
+                    }
+                }
+            }
+            if probe < at {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    /// Whether a span starts at `at`.
+    ///
+    /// Proved (#2638): exactly when one does, by a binary search the
+    /// invariant makes sound.
+    pub(crate) fn starts_at(&self, at: u32) -> (r: bool)
+        ensures
+            r == exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].0 == at,
+    {
+        let i = self.lower_bound(at, false);
+        proof {
+            use_type_invariant(self);
+            lemma_rising(self.spans@);
+            if i < self@.len() && self@[i as int].0 == at {
+                assert(self@[i as int].0 == at);
+            }
+            if exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].0 == at {
+                let k = choose|k: int| 0 <= k < self@.len() && #[trigger] self@[k].0 == at;
+                assert(key(self@[k], false) == at);
+                if k > i {
+                    assert(self@[i as int].0 <= self@[k].0);
+                }
+            }
+            if i < self@.len() {
+                assert(key(self@[i as int], false) == self@[i as int].0);
+                assert(self@[i as int] == self.spans@[i as int]);
+            }
+        }
+        i < self.spans.len() && self.spans[i].0 == at
+    }
+
+    /// Whether a span ends at `at`.
+    ///
+    /// Proved (#2638): exactly when one does.
+    pub(crate) fn ends_at(&self, at: u32) -> (r: bool)
+        ensures
+            r == exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].1 == at,
+    {
+        let i = self.lower_bound(at, true);
+        proof {
+            use_type_invariant(self);
+            lemma_rising(self.spans@);
+            if i < self@.len() && self@[i as int].1 == at {
+                assert(self@[i as int].1 == at);
+            }
+            if exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].1 == at {
+                let k = choose|k: int| 0 <= k < self@.len() && #[trigger] self@[k].1 == at;
+                assert(key(self@[k], true) == at);
+                if k > i {
+                    assert(self@[i as int].0 <= self@[k].0);
+                    assert(self@[i as int].1 <= self@[k].1);
+                }
+            }
+            if i < self@.len() {
+                assert(key(self@[i as int], true) == self@[i as int].1);
+                assert(self@[i as int] == self.spans@[i as int]);
+            }
+        }
+        i < self.spans.len() && self.spans[i].1 == at
+    }
+}
+
+} // verus!
+
 /// What [`analyze`] reads of a tree, from one walk over it (ADR 0014 §5a).
 struct Walked {
     /// Each token's highlight capture, in document order.
     spans: Vec<(ByteSpan, &'static str)>,
     /// The characters no token takes, in document order.
-    error_tokens: Vec<TextRange>,
+    error_tokens: Vec<(u32, u32)>,
     /// The error nodes, in preorder.
     error_nodes: Vec<SyntaxNode>,
     /// The nodes and tokens a check reads, in preorder.
@@ -735,7 +1201,12 @@ fn walk(root: &SyntaxNode) -> Walked {
                     walked.spans.push((ByteSpan::new(start, end), capture));
                 }
                 match token.kind() {
-                    K::ErrorToken => walked.error_tokens.push(token.text_range()),
+                    K::ErrorToken => {
+                        let range = token.text_range();
+                        walked
+                            .error_tokens
+                            .push((range.start().into(), range.end().into()));
+                    }
                     K::OrKw | K::AndKw | K::NotKw | K::QuotedString => {
                         walked.checked.push(NodeOrToken::Token(token));
                     }

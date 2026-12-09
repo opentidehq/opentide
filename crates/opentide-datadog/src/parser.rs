@@ -12,7 +12,7 @@
 
 use crate::lexer::{self, is_number};
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
-use opentide_parse::{Grammar, Input, Parse, Parser, TokenSet, build};
+use opentide_parse::{Grammar, Parse, Parser, TokenSet, build};
 
 /// Nesting deeper than this is one error: the floor every new language keeps
 /// (`deep_queries`' `NESTING_CEILING`). A group opens at most four nodes a level (a `NOT`, an
@@ -109,7 +109,7 @@ const CLOSERS: TokenSet = K::set(&[K::R_BRACK, K::R_BRACE]);
 
 /// Parses `source`.
 pub(crate) fn parse(source: &str) -> (SyntaxNode, Parse) {
-    let input = Input::new(source, lexer::lex(source), GRAMMAR);
+    let input = lexer::input(source, GRAMMAR);
     let mut p = Parser::new(&input);
     let root = p.start();
     if starts_clause(&p) {

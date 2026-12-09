@@ -10,6 +10,7 @@ use crate::{Context, Dialect, Finding, regexp};
 use opentide_core::{Severity, codes};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use vstd::prelude::*;
 use yara_x_parser::Span;
 use yara_x_parser::ast::{
     AST, BinaryExpr, Expr, ForIn, ForOf, HexSubPattern, HexToken, Ident, IdentWithIndex, Iterable,
@@ -605,10 +606,10 @@ impl<'a> Checker<'a> {
                 if text.text.literal.starts_with("\"\"\"") {
                     self.yara_x_only("A `\"\"\"` string", text_at);
                 }
-                if value.is_empty() {
+                if crate::errors::is_empty_text(text) {
                     self.error(
                         codes::YARA_PARSE_ERROR,
-                        "a text string cannot be empty".to_string(),
+                        crate::errors::EMPTY_TEXT_STRING.to_string(),
                         text_at,
                     );
                     return;
@@ -2197,26 +2198,553 @@ fn unescaped_len(literal: &str) -> usize {
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
         .unwrap_or(literal);
-    let bytes = inner.as_bytes();
-    let (mut i, mut n) = (0, 0);
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            i += if bytes.get(i + 1) == Some(&b'x') {
-                4
-            } else {
-                2
-            };
+    escaped_len(inner.as_bytes())
+}
+
+verus! {
+
+/// YARA's named escapes in a text string: `\"`, `\\`, `\t`, `\n`, `\r`
+/// (`\xHH` is YARA's own, outside the table).
+pub(crate) open spec fn yara_named() -> Seq<(char, char)> {
+    seq![('"', '"'), ('\\', '\\'), ('\t', 't'), ('\n', 'n'), ('\r', 'r')]
+}
+
+/// The entries of [`yara_escapes`].
+const YARA_NAMED: [(char, char); 5] = [
+    ('"', '"'),
+    ('\\', '\\'),
+    ('\t', 't'),
+    ('\n', 'n'),
+    ('\r', 'r'),
+];
+
+/// YARA's escape table for a text string (`opentide_core::escape`).
+///
+/// Proved: the table is `yara_named` after `\`, and well formed. No writer
+/// uses it yet; `lemma_yara_len_agrees` holds `escaped_len` to it.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the table escaped_len is proved against (#2927); no YARA writer yet")
+)]
+pub(crate) fn yara_escapes() -> (t: opentide_core::escape::Escapes)
+    ensures
+        t.escape == '\\',
+        t.named@ == yara_named(),
+        opentide_core::escape::well_formed(t),
+{
+    let t = opentide_core::escape::Escapes { escape: '\\', named: &YARA_NAMED };
+    proof {
+        assert(t.named@ =~= yara_named());
+        reveal_with_fuel(opentide_core::escape::code_of, 3);
+    }
+    t
+}
+
+/// How many bytes the text string body `t` holds from byte `i` once its
+/// escapes are read: a backslash and an `x` start a `\xHH` of four bytes, a
+/// backslash and any other byte an escape of two, and any other byte is
+/// one. An escape cut short by the end still counts one.
+pub(crate) open spec fn len_from(t: Seq<u8>, i: int) -> nat
+    decreases t.len() + 4 - i,
+{
+    if i < 0 || i >= t.len() {
+        0
+    } else if t[i] == 92u8 && i + 1 < t.len() && t[i + 1] == 120u8 {
+        1 + len_from(t, i + 4)
+    } else if t[i] == 92u8 {
+        1 + len_from(t, i + 2)
+    } else {
+        1 + len_from(t, i + 1)
+    }
+}
+
+/// [`unescaped_len`] of a literal's body: its byte length once its escapes
+/// are read.
+///
+/// Proved (#2927): no panic or overflow, and the count is `len_from` of the
+/// body from its start; on a body with nothing bare under YARA's table it is
+/// the byte length of the table's reading (`lemma_yara_len_agrees`).
+fn escaped_len(bytes: &[u8]) -> (r: usize)
+    ensures
+        r as nat == len_from(bytes@, 0),
+{
+    let len = bytes.len();
+    let mut i: usize = 0;
+    let mut n: usize = 0;
+    while i < len
+        invariant
+            len == bytes@.len(),
+            n <= i,
+            len_from(bytes@, 0) == n + len_from(bytes@, i as int),
+        decreases len - i,
+    {
+        let step: usize = if bytes[i] == b'\\' && i + 1 < len && bytes[i + 1] == b'x' {
+            4
+        } else if bytes[i] == b'\\' {
+            2
         } else {
-            i += 1;
+            1
+        };
+        if step >= len - i {
+            proof {
+                assert(len_from(bytes@, i + step as int) == 0);
+            }
+            n += 1;
+            i = len;
+        } else {
+            n += 1;
+            i += step;
         }
-        n += 1;
+    }
+    proof {
+        assert(len_from(bytes@, i as int) == 0);
     }
     n
 }
 
-/// The value of a constant integer expression that fits `i64`, as YARA-X
-/// folds it; `None` when it is not one or does not fold.
+/// Bytes from `a` to `b` with no backslash among them count one each.
+proof fn lemma_len_plain(t: Seq<u8>, a: int, b: int)
+    requires
+        0 <= a <= b <= t.len(),
+        forall|k: int| a <= k < b ==> t[k] != 92u8,
+    ensures
+        len_from(t, a) == (b - a) + len_from(t, b),
+    decreases b - a,
+{
+    if a < b {
+        lemma_len_plain(t, a + 1, b);
+    }
+}
 
+/// The code `k` names in YARA's table is ASCII, no `x`, and the character
+/// it names is ASCII: one byte, written with two.
+proof fn lemma_yara_named_by(k: char)
+    ensures
+        opentide_core::escape::named_by(yara_named(), k) matches Some(c) ==> (k as u32) < 0x80
+            && k != 'x' && (c as u32) < 0x80,
+{
+    reveal_with_fuel(opentide_core::escape::named_by, 6);
+    let n = yara_named();
+    assert(n.skip(1) =~= seq![('\\', '\\'), ('\t', 't'), ('\n', 'n'), ('\r', 'r')]);
+    assert(n.skip(1).skip(1) =~= seq![('\t', 't'), ('\n', 'n'), ('\r', 'r')]);
+    assert(n.skip(1).skip(1).skip(1) =~= seq![('\n', 'n'), ('\r', 'r')]);
+    assert(n.skip(1).skip(1).skip(1).skip(1) =~= seq![('\r', 'r')]);
+    assert(n.skip(1).skip(1).skip(1).skip(1).skip(1) =~= Seq::<(char, char)>::empty());
+}
+
+/// The count agrees with the table's canonical decoder (`escape::read`): a
+/// body `b` with nothing bare under YARA's table, read by `escape::read` as
+/// `v`, counts as many bytes as `v`'s UTF-8 has, in any body that holds
+/// `b`'s bytes from byte `i`, whatever follows. A standalone theorem: the
+/// agreement a language proves for its table (`opentide_core::escape`).
+pub(crate) proof fn lemma_yara_len_agrees(
+    t: opentide_core::escape::Escapes,
+    b: Seq<char>,
+    v: Seq<char>,
+    body: Seq<u8>,
+    i: int,
+)
+    requires
+        t.escape == '\\',
+        t.named@ == yara_named(),
+        opentide_core::escape::no_bare(t, b),
+        opentide_core::escape::read(t, b) == Some(v),
+        0 <= i,
+        i + vstd::utf8::encode_utf8(b).len() <= body.len(),
+        body.subrange(i, i + vstd::utf8::encode_utf8(b).len()) == vstd::utf8::encode_utf8(b),
+    ensures
+        len_from(body, i) == vstd::utf8::encode_utf8(v).len() + len_from(
+            body,
+            i + vstd::utf8::encode_utf8(b).len(),
+        ),
+    decreases b.len(),
+{
+    let e = vstd::utf8::encode_utf8(b);
+    if b.len() == 0 {
+        assert(v =~= Seq::<char>::empty());
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+    } else if b[0] == '\\' {
+        let k = b[1];
+        let c = opentide_core::escape::named_by(t.named@, k)->Some_0;
+        let rest = b.skip(2);
+        let w = opentide_core::escape::read(t, rest)->Some_0;
+        lemma_yara_named_by(k);
+        opentide_spec::lemma_encode_scalar('\\');
+        opentide_spec::lemma_encode_scalar(k);
+        opentide_spec::lemma_encode_scalar(c);
+        assert(b =~= seq!['\\', k] + rest);
+        vstd::utf8::encode_utf8_concat(seq!['\\', k], rest);
+        assert(seq!['\\', k] =~= seq!['\\'].push(k));
+        vstd::utf8::encode_utf8_push(seq!['\\'], k);
+        assert(seq!['\\'] =~= Seq::<char>::empty().push('\\'));
+        vstd::utf8::encode_utf8_push(Seq::<char>::empty(), '\\');
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        let er = vstd::utf8::encode_utf8(rest);
+        assert(e =~= seq![92u8, (k as u32) as u8] + er);
+        assert(body[i] == e[0]);
+        assert(body[i + 1] == e[1]);
+        assert((k as u32) as u8 != 120u8);
+        assert(body.subrange(i + 2, i + 2 + er.len()) =~= er) by {
+            assert forall|m: int| 0 <= m < er.len() implies body.subrange(
+                i + 2,
+                i + 2 + er.len(),
+            )[m] == er[m] by {
+                assert(body[i + 2 + m] == body.subrange(i, i + e.len())[2 + m]);
+            }
+        }
+        lemma_yara_len_agrees(t, rest, w, body, i + 2);
+        assert(v =~= seq![c] + w);
+        vstd::utf8::encode_utf8_concat(seq![c], w);
+        assert(seq![c] =~= Seq::<char>::empty().push(c));
+        vstd::utf8::encode_utf8_push(Seq::<char>::empty(), c);
+    } else {
+        let c = b[0];
+        let rest = b.skip(1);
+        let w = opentide_core::escape::read(t, rest)->Some_0;
+        let ec = vstd::utf8::encode_scalar(c as u32);
+        let er = vstd::utf8::encode_utf8(rest);
+        assert(b =~= seq![c] + rest);
+        vstd::utf8::encode_utf8_concat(seq![c], rest);
+        assert(seq![c] =~= Seq::<char>::empty().push(c));
+        vstd::utf8::encode_utf8_push(Seq::<char>::empty(), c);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        assert(e =~= ec + er);
+        opentide_spec::lemma_encode_scalar(c);
+        assert forall|m: int| i <= m < i + ec.len() implies body[m] != 92u8 by {
+            assert(body[m] == body.subrange(i, i + e.len())[m - i]);
+            assert(e[m - i] == ec[m - i]);
+            if m - i >= 1 {
+                assert(vstd::utf8::is_continuation_byte(ec[m - i]));
+            } else if (c as u32) >= 0x80 {
+                assert(ec[0] >= 0x80u8);
+            }
+        }
+        lemma_len_plain(body, i, i + ec.len());
+        assert(body.subrange(i + ec.len(), i + ec.len() + er.len()) =~= er) by {
+            assert forall|m: int| 0 <= m < er.len() implies body.subrange(
+                i + ec.len(),
+                i + ec.len() + er.len(),
+            )[m] == er[m] by {
+                assert(body[i + ec.len() + m] == body.subrange(i, i + e.len())[ec.len() + m]);
+            }
+        }
+        lemma_yara_len_agrees(t, rest, w, body, i + ec.len());
+        assert(v =~= seq![c] + w);
+        vstd::utf8::encode_utf8_concat(seq![c], w);
+    }
+}
+
+} // verus!
+
+// Constant folding and the comparisons it decides, proved with Verus
+// (#2641): each operator over `i128`, exact or refused, and what a
+// comparison of `filesize` with a constant says for every file size. The
+// AST match stays in `Folds::compute` and `constant_comparison`. A normal
+// build erases the specs and proofs.
+verus! {
+
+/// `|a|`.
+spec fn abs(a: int) -> int {
+    if a < 0 {
+        -a
+    } else {
+        a
+    }
+}
+
+/// An n-ary arithmetic operator YARA-X folds.
+#[derive(Clone, Copy)]
+enum Arith {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+}
+
+/// `a op b` exactly, over the integers; `None` for a division or a
+/// remainder by zero. Division and remainder truncate, as Rust's and C's do.
+spec fn apply(op: Arith, a: int, b: int) -> Option<int> {
+    match op {
+        Arith::Add => Some(a + b),
+        Arith::Sub => Some(a - b),
+        Arith::Mul => Some(a * b),
+        Arith::Div => if b == 0 {
+            None
+        } else {
+            Some(vstd::arithmetic::div_mod::rust_div(a, b))
+        },
+        Arith::Rem => if b == 0 {
+            None
+        } else {
+            Some(vstd::arithmetic::div_mod::rust_rem(a, b))
+        },
+    }
+}
+
+/// `first op rest[0] op rest[1] ...`, left to right and exact; `None` once
+/// a step divides by zero.
+spec fn left_fold(op: Arith, first: int, rest: Seq<i128>) -> Option<int>
+    decreases rest.len(),
+{
+    if rest.len() == 0 {
+        Some(first)
+    } else {
+        match left_fold(op, first, rest.drop_last()) {
+            Some(a) => apply(op, a, rest.last() as int),
+            None => None,
+        }
+    }
+}
+
+/// Whether every partial result of the fold (`first`, then each step) is
+/// defined and lies in `[lo, hi]`.
+spec fn fits(op: Arith, first: int, rest: Seq<i128>, lo: int, hi: int) -> bool {
+    forall|k: int|
+        0 <= k <= rest.len() ==> match #[trigger] left_fold(op, first, rest.take(k)) {
+            Some(v) => lo <= v <= hi,
+            None => false,
+        }
+}
+
+/// `a op b` in `i128`: the exact result when it fits, `None` otherwise or
+/// for a division by zero.
+fn apply_exec(op: Arith, a: i128, b: i128) -> (r: Option<i128>)
+    requires
+        a != i128::MIN,
+    ensures
+        match apply(op, a as int, b as int) {
+            Some(v) => if i128::MIN <= v <= i128::MAX {
+                r == Some(v as i128)
+            } else {
+                r is None
+            },
+            None => r is None,
+        },
+{
+    match op {
+        Arith::Add => a.checked_add(b),
+        Arith::Sub => a.checked_sub(b),
+        Arith::Mul => a.checked_mul(b),
+        Arith::Div => {
+            let r = a.checked_div(b);
+            proof {
+                if b != 0 {
+                    lemma_rust_div_bound(a as int, b as int);
+                }
+            }
+            r
+        },
+        Arith::Rem => {
+            let r = a.checked_rem(b);
+            proof {
+                if b != 0 {
+                    lemma_rust_rem_bound(a as int, b as int);
+                }
+            }
+            r
+        },
+    }
+}
+
+/// A truncated quotient is no further from zero than the dividend.
+proof fn lemma_rust_div_bound(a: int, b: int)
+    requires
+        b != 0,
+    ensures
+        -abs(a) <= vstd::arithmetic::div_mod::rust_div(a, b) <= abs(a),
+{
+    let n = abs(a);
+    if b > 0 {
+        assert(0 <= n / b <= n) by (nonlinear_arith)
+            requires
+                n >= 0,
+                b > 0,
+        ;
+    } else {
+        assert(-n <= n / b <= 0) by (nonlinear_arith)
+            requires
+                n >= 0,
+                b < 0,
+        ;
+    }
+}
+
+/// A truncated remainder is no further from zero than the dividend.
+proof fn lemma_rust_rem_bound(a: int, b: int)
+    requires
+        b != 0,
+    ensures
+        -abs(a) <= vstd::arithmetic::div_mod::rust_rem(a, b) <= abs(a),
+{
+    let n = abs(a);
+    assert(0 <= n % b <= n) by (nonlinear_arith)
+        requires
+            n >= 0,
+            b != 0,
+    ;
+}
+
+/// `first op rest[0] op rest[1] ...` as YARA-X folds it, every partial
+/// result held to `[lo, hi]`: the exact fold when each one fits (`fits`), and
+/// `None` ("integer overflow", or no value for a division) as soon as one
+/// does not.
+fn fold(op: Arith, first: i128, rest: &[i128], lo: i128, hi: i128) -> (r: Option<i128>)
+    requires
+        i128::MIN < lo <= hi,
+    ensures
+        (r is Some) == fits(op, first as int, rest@, lo as int, hi as int),
+        r is Some ==> left_fold(op, first as int, rest@) == Some(r->Some_0 as int),
+{
+    proof {
+        assert(rest@.take(0) =~= Seq::<i128>::empty());
+    }
+    if first < lo || first > hi {
+        proof {
+            assert(left_fold(op, first as int, rest@.take(0)) == Some(first as int));
+        }
+        return None;
+    }
+    let mut acc = first;
+    let mut i = 0;
+    while i < rest.len()
+        invariant
+            i128::MIN < lo <= hi,
+            0 <= i <= rest@.len(),
+            lo <= acc <= hi,
+            left_fold(op, first as int, rest@.take(i as int)) == Some(acc as int),
+            forall|k: int|
+                0 <= k <= i ==> match #[trigger] left_fold(op, first as int, rest@.take(k)) {
+                    Some(v) => lo <= v <= hi,
+                    None => false,
+                },
+        decreases rest@.len() - i,
+    {
+        let v = rest[i];
+        proof {
+            assert(rest@.take(i + 1).drop_last() =~= rest@.take(i as int));
+            assert(rest@.take(i + 1).last() == v);
+        }
+        match apply_exec(op, acc, v) {
+            Some(n) if lo <= n && n <= hi => {
+                acc = n;
+            },
+            _ => {
+                proof {
+                    assert(!fits(op, first as int, rest@, lo as int, hi as int)) by {
+                        let k = i + 1;
+                        match left_fold(op, first as int, rest@.take(k)) {
+                            Some(x) => assert(!(lo <= x <= hi)),
+                            None => {},
+                        }
+                    }
+                }
+                return None;
+            },
+        }
+        i += 1;
+    }
+    proof {
+        assert(rest@.take(rest@.len() as int) =~= rest@);
+    }
+    Some(acc)
+}
+
+/// A shift's direction.
+#[derive(Clone, Copy)]
+enum Shift {
+    Left,
+    Right,
+}
+
+/// `a << s` or `a >> s` as YARA-X shifts an `i64`: `None` for a negative
+/// shift (an error); a shift of 64 or more gives 0, or -1 for a negative
+/// `>>`.
+fn shift(dir: Shift, a: i64, s: i64) -> (r: Option<i64>)
+    ensures
+        s < 0 <==> r is None,
+        s >= 64 ==> r == Some(if dir is Right && a < 0 { -1i64 } else { 0i64 }),
+        0 <= s < 64 ==> r == Some(if dir is Left { a << s } else { a >> s }),
+{
+    if s < 0 {
+        None
+    } else if s >= 64 {
+        Some(if matches!(dir, Shift::Right) && a < 0 { -1 } else { 0 })
+    } else {
+        Some(match dir {
+            Shift::Left => a << s,
+            Shift::Right => a >> s,
+        })
+    }
+}
+
+/// `-v`, when it lies in `[lo, hi]`.
+fn negate(v: i128, lo: i128, hi: i128) -> (r: Option<i128>)
+    requires
+        i128::MIN < lo,
+    ensures
+        r == (if lo <= -v <= hi { Some((-v) as i128) } else { None }),
+{
+    if v == i128::MIN {
+        return None;
+    }
+    let n = -v;
+    if lo <= n && n <= hi {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+/// `i64::MIN`, `i64::MAX` and `u64::MAX` as `i128`.
+const I64_MIN: i128 = -0x8000_0000_0000_0000;
+const I64_MAX: i128 = 0x7FFF_FFFF_FFFF_FFFF;
+const U64_MAX: i128 = 0xFFFF_FFFF_FFFF_FFFF;
+
+/// `v` as YARA-X's `i64`: `None` outside its range.
+#[expect(clippy::cast_possible_truncation, reason = "in `i64`'s range: proved")]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus has no spec of `RangeInclusive::contains`"
+)]
+fn as_i64(v: i128) -> (r: Option<i64>)
+    ensures
+        r == (if i64::MIN <= v <= i64::MAX { Some(v as i64) } else { None }),
+{
+    if v < I64_MIN || v > I64_MAX {
+        None
+    } else {
+        Some(v as i64)
+    }
+}
+
+/// `v` as YARA-X stores it: an `i64`, or above `i64::MAX` and up to
+/// `u64::MAX` the `i64` of the same bits (`v - 2^64`); `None` otherwise.
+#[expect(clippy::cast_possible_truncation, reason = "in `i64`'s range: proved")]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus has no spec of `RangeInclusive::contains`"
+)]
+fn as_bits(v: i128) -> (r: Option<i64>)
+    ensures
+        r == (if i64::MIN <= v <= i64::MAX {
+            Some(v as i64)
+        } else if i64::MAX < v <= u64::MAX {
+            Some((v - 0x1_0000_0000_0000_0000) as i64)
+        } else {
+            None
+        }),
+{
+    if v < I64_MIN || v > U64_MAX {
+        None
+    } else if v <= I64_MAX {
+        Some(v as i64)
+    } else {
+        Some((v - 0x1_0000_0000_0000_0000) as i64)
+    }
+}
+
+/// A comparison operator.
 #[derive(Clone, Copy)]
 enum Cmp {
     Eq,
@@ -2227,8 +2755,35 @@ enum Cmp {
     Ge,
 }
 
+/// `a op b`, over the integers.
+spec fn holds(op: Cmp, a: int, b: int) -> bool {
+    match op {
+        Cmp::Eq => a == b,
+        Cmp::Ne => a != b,
+        Cmp::Lt => a < b,
+        Cmp::Gt => a > b,
+        Cmp::Le => a <= b,
+        Cmp::Ge => a >= b,
+    }
+}
+
+/// Whether `r` tells `x op c` for every `x` at or above `min`: `Some(b)`
+/// when the comparison is `b` for every one of them, `None` when it holds
+/// for one and fails for another.
+spec fn decides(op: Cmp, min: int, c: int, r: Option<bool>) -> bool {
+    match r {
+        Some(b) => forall|x: int| x >= min ==> #[trigger] holds(op, x, c) == b,
+        None => exists|x: int, y: int|
+            x >= min && y >= min && #[trigger] holds(op, x, c) != #[trigger] holds(op, y, c),
+    }
+}
+
 impl Cmp {
-    fn eval(self, a: i64, b: i64) -> bool {
+    /// `a op b`.
+    fn eval(self, a: i64, b: i64) -> (r: bool)
+        ensures
+            r == holds(self, a as int, b as int),
+    {
         match self {
             Cmp::Eq => a == b,
             Cmp::Ne => a != b,
@@ -2240,7 +2795,10 @@ impl Cmp {
     }
 
     /// `b op a` as `a op' b`.
-    fn swapped(self) -> Self {
+    fn swapped(self) -> (r: Self)
+        ensures
+            forall|a: int, b: int| #[trigger] holds(r, a, b) == holds(self, b, a),
+    {
         match self {
             Cmp::Lt => Cmp::Gt,
             Cmp::Gt => Cmp::Lt,
@@ -2251,27 +2809,47 @@ impl Cmp {
     }
 }
 
-/// yara-1.0's invariant or unsatisfiable condition: a comparison of two
-/// constants (`1 == 1`), or of `filesize`, never negative, with a constant
-/// that decides it (`filesize < 0`, `filesize >= 0`). `Some(result)` when
-/// the comparison does not depend on the scanned data.
-fn constant_comparison(folds: &Folds, op: Cmp, lhs: &Expr, rhs: &Expr) -> Option<bool> {
-    if let (Some(a), Some(b)) = (folds.value(lhs), folds.value(rhs)) {
-        return Some(op.eval(a, b));
-    }
-    let (op, c) = match (lhs, rhs) {
-        (Expr::Filesize { .. }, other) => (op, folds.value(other)?),
-        (other, Expr::Filesize { .. }) => (op.swapped(), folds.value(other)?),
-        _ => return None,
-    };
-    // `filesize op c` for every filesize >= 0.
-    match op {
+/// `filesize op c` for every file size (never negative): `Some(b)` when it
+/// is `b` whatever the file, `None` when it depends on the file.
+fn filesize_decides(op: Cmp, c: i64) -> (r: Option<bool>)
+    ensures
+        decides(op, 0, c as int, r),
+{
+    let r = match op {
         Cmp::Lt if c <= 0 => Some(false),
         Cmp::Le if c < 0 => Some(false),
         Cmp::Eq if c < 0 => Some(false),
         Cmp::Gt if c < 0 => Some(true),
         Cmp::Ge if c <= 0 => Some(true),
         Cmp::Ne if c < 0 => Some(true),
+        _ => None,
+    };
+    proof {
+        let c = c as int;
+        if r is None {
+            match op {
+                Cmp::Lt | Cmp::Ge => assert(holds(op, 0, c) != holds(op, c, c)),
+                Cmp::Le | Cmp::Eq | Cmp::Ne => assert(holds(op, c, c) != holds(op, c + 1, c)),
+                Cmp::Gt => assert(holds(op, 0, c) != holds(op, c + 1, c)),
+            }
+        }
+    }
+    r
+}
+
+} // verus!
+
+/// yara-1.0's invariant or unsatisfiable condition: a comparison of two
+/// constants (`1 == 1`), or of `filesize`, never negative, with a constant
+/// that decides it (`filesize < 0`, `filesize >= 0`). `Some(result)` when
+/// the comparison does not depend on the scanned data (`filesize_decides`).
+fn constant_comparison(folds: &Folds, op: Cmp, lhs: &Expr, rhs: &Expr) -> Option<bool> {
+    if let (Some(a), Some(b)) = (folds.value(lhs), folds.value(rhs)) {
+        return Some(op.eval(a, b));
+    }
+    match (lhs, rhs) {
+        (Expr::Filesize { .. }, other) => filesize_decides(op, folds.value(other)?),
+        (other, Expr::Filesize { .. }) => filesize_decides(op.swapped(), folds.value(other)?),
         _ => None,
     }
 }
@@ -2313,23 +2891,14 @@ fn visited() {
 impl Folds {
     /// `e`'s constant value as YARA-X's `i64`.
     fn value(&self, e: &Expr) -> Option<i64> {
-        self.step(e)
-            .0
-            .ok()
-            .flatten()
-            .and_then(|v| i64::try_from(v).ok())
+        self.step(e).0.ok().flatten().and_then(as_i64)
     }
 
     /// `e`'s constant value as YARA-X stores it: an unsigned result above
     /// `i64::MAX` is the `i64` of the same bits (`0xFFFFFFFFFFFFFFFF` is
     /// `-1`), as YARA-X reads a string index.
     fn bits(&self, e: &Expr) -> Option<i64> {
-        let v = self.step(e).0.ok().flatten()?;
-        i64::try_from(v).ok().or_else(|| {
-            u64::try_from(v)
-                .ok()
-                .map(|u| i64::from_ne_bytes(u.to_ne_bytes()))
-        })
+        self.step(e).0.ok().flatten().and_then(as_bits)
     }
 
     /// One folding step. Values are `i128`: a literal above `i64::MAX`
@@ -2349,24 +2918,21 @@ impl Folds {
     fn compute(&self, e: &Expr) -> Folded {
         #[cfg(test)]
         COMPUTES.set(COMPUTES.get() + 1);
-        const SIGNED: (i128, i128) = (i64::MIN as i128, i64::MAX as i128);
-        const UNSIGNED: (i128, i128) = (i64::MIN as i128, u64::MAX as i128);
-        let nary = |operands: &[Expr], op: fn(i128, i128) -> Option<i128>| -> Folded {
+        const SIGNED: (i128, i128) = (I64_MIN, I64_MAX);
+        const UNSIGNED: (i128, i128) = (I64_MIN, U64_MAX);
+        let nary = |operands: &[Expr], op: Arith| -> Folded {
             let folded: Vec<Folded> = operands.iter().map(|o| self.step(o)).collect();
             let unsigned = folded.iter().any(|f| f.1);
             let values: Option<Vec<i128>> = folded.iter().map(|f| f.0.ok().flatten()).collect();
-            let Some(values) = values else {
+            // yara-x-parser gives two operands or more; none is no constant.
+            let Some((&first, rest)) = values.as_deref().and_then(<[i128]>::split_first) else {
                 return (Ok(None), unsigned);
             };
             let (lo, hi) = if unsigned { UNSIGNED } else { SIGNED };
-            let mut acc = values[0];
-            for &v in &values[1..] {
-                match op(acc, v).filter(|r| (lo..=hi).contains(r)) {
-                    Some(r) => acc = r,
-                    None => return (Err("integer overflow"), unsigned),
-                }
+            match fold(op, first, rest, lo, hi) {
+                Some(v) => (Ok(Some(v)), unsigned),
+                None => (Err("integer overflow"), unsigned),
             }
-            (Ok(Some(acc)), unsigned)
         };
         let signed = |v: Folded| {
             (
@@ -2387,9 +2953,9 @@ impl Folds {
             Expr::LiteralInteger(i) => (Ok(Some(i128::from(i.value))), false),
             Expr::Minus(u) => {
                 let (v, unsigned) = self.step(&u.operand);
-                let v = match v.ok().flatten() {
-                    Some(v) if (SIGNED.0..=SIGNED.1).contains(&-v) => Ok(Some(-v)),
-                    Some(_) => Err("integer overflow"),
+                let v = match v.ok().flatten().map(|v| negate(v, SIGNED.0, SIGNED.1)) {
+                    Some(Some(v)) => Ok(Some(v)),
+                    Some(None) => Err("integer overflow"),
                     None => Ok(None),
                 };
                 (v, unsigned)
@@ -2398,32 +2964,30 @@ impl Folds {
                 Ok(self.value(&u.operand).map(|v| i128::from(!v))),
                 self.step(&u.operand).1,
             ),
-            Expr::Add(n) => nary(n.as_slice(), i128::checked_add),
-            Expr::Sub(n) => nary(n.as_slice(), i128::checked_sub),
-            Expr::Mul(n) => nary(n.as_slice(), i128::checked_mul),
+            Expr::Add(n) => nary(n.as_slice(), Arith::Add),
+            Expr::Sub(n) => nary(n.as_slice(), Arith::Sub),
+            Expr::Mul(n) => nary(n.as_slice(), Arith::Mul),
             // A division by zero or `i64::MIN \\ -1` is `undefined`, no error.
             Expr::Div(n) => {
-                let (v, u) = nary(n.as_slice(), |a, b| a.checked_div(b));
+                let (v, u) = nary(n.as_slice(), Arith::Div);
                 signed((Ok(v.unwrap_or(None)), u))
             }
             Expr::Mod(n) => {
-                let (v, u) = nary(n.as_slice(), |a, b| a.checked_rem(b));
+                let (v, u) = nary(n.as_slice(), Arith::Rem);
                 signed((Ok(v.unwrap_or(None)), u))
             }
-            Expr::Shl(b) | Expr::Shr(b) => match binary(&b.lhs, &b.rhs) {
-                Some((_, s)) if s < 0 => (Err("a negative shift"), false),
-                Some((a, s)) if s >= 64 => wide(Some(if matches!(e, Expr::Shr(_)) && a < 0 {
-                    -1
+            Expr::Shl(b) | Expr::Shr(b) => {
+                let dir = if matches!(e, Expr::Shl(_)) {
+                    Shift::Left
                 } else {
-                    0
-                })),
-                Some((a, s)) => wide(Some(if matches!(e, Expr::Shl(_)) {
-                    a << s
-                } else {
-                    a >> s
-                })),
-                None => wide(None),
-            },
+                    Shift::Right
+                };
+                match binary(&b.lhs, &b.rhs).map(|(a, s)| shift(dir, a, s)) {
+                    Some(Some(v)) => wide(Some(v)),
+                    Some(None) => (Err("a negative shift"), false),
+                    None => wide(None),
+                }
+            }
             Expr::BitwiseAnd(b) => wide(binary(&b.lhs, &b.rhs).map(|(x, y)| x & y)),
             Expr::BitwiseOr(b) => wide(binary(&b.lhs, &b.rhs).map(|(x, y)| x | y)),
             Expr::BitwiseXor(b) => wide(binary(&b.lhs, &b.rhs).map(|(x, y)| x ^ y)),
@@ -2558,5 +3122,60 @@ mod tests {
         assert_eq!(unescaped_len("\"abc\""), 3);
         assert_eq!(unescaped_len("\"a\\x09b\""), 3);
         assert_eq!(unescaped_len("\"a\\\"b\""), 3);
+    }
+
+    /// The byte loop `escaped_len` replaced (#2927).
+    fn old_escaped_len(bytes: &[u8]) -> usize {
+        let (mut i, mut n) = (0, 0);
+        while i < bytes.len() {
+            if bytes[i] == b'\\' {
+                i += if bytes.get(i + 1) == Some(&b'x') {
+                    4
+                } else {
+                    2
+                };
+            } else {
+                i += 1;
+            }
+            n += 1;
+        }
+        n
+    }
+
+    /// Every body of up to six bytes from an alphabet of a backslash, `x`,
+    /// hex digits, a quote and the bytes of `é` counts as it did.
+    #[test]
+    fn the_proved_count_is_the_old_one() {
+        let alphabet = [b'\\', b'x', b'0', b'f', b'"', b'n', 0xC3, 0xA9];
+        let mut bodies = vec![Vec::new()];
+        let mut level = bodies.clone();
+        for _ in 0..6 {
+            level = level
+                .iter()
+                .flat_map(|b: &Vec<u8>| {
+                    alphabet.iter().map(move |c| {
+                        let mut longer = b.clone();
+                        longer.push(*c);
+                        longer
+                    })
+                })
+                .collect();
+            bodies.extend(level.iter().cloned());
+        }
+        assert_eq!(bodies.len(), (0..=6).map(|n| 8_usize.pow(n)).sum::<usize>());
+        for body in &bodies {
+            assert_eq!(escaped_len(body), old_escaped_len(body), "{body:?}");
+        }
+    }
+
+    /// What YARA's table writes counts as many bytes as the text it wrote
+    /// (`lemma_yara_len_agrees` with the kernel's round trip).
+    #[test]
+    fn a_text_written_with_the_table_counts_its_bytes() {
+        let table = yara_escapes();
+        for text in ["", "abc", "a\"b\\c", "tab\tnew\nline\r", "é😀"] {
+            let written = opentide_core::escape::write(&table, text);
+            assert_eq!(escaped_len(written.as_bytes()), text.len(), "{written:?}");
+        }
     }
 }

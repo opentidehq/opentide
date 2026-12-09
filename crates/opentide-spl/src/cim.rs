@@ -20,8 +20,8 @@
 //! checked.
 
 use super::scan::{
-    Order, command_word, cut, end_of_brackets, end_of_macro, end_quoted, skip_comment, skip_hidden,
-    skip_ws, split_segments, walk_pipelines,
+    HiddenRule, Order, command_word, cut, end_of_brackets, skip_ws_and_comments, split_segments,
+    walk_pipelines,
 };
 use super::{Catalog, DatamodelRow};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
@@ -207,7 +207,7 @@ pub(crate) fn collect(source: &str, lines: &LineIndex<'_>, out: &mut Vec<Diagnos
     walk_pipelines(
         source,
         (0, source.len()),
-        skip_hidden,
+        HiddenRule::Scan,
         Order::SubsearchesFirst,
         |_| Vec::new(),
         |prefixes, _, (seg_start, seg_end)| {
@@ -318,7 +318,7 @@ fn plain_words(source: &str, start: usize, end: usize, limit: usize) -> Vec<(usi
         while i < end && bytes[i].is_ascii_whitespace() {
             i += 1;
         }
-        if let Some(next) = skip_comment(source, i, end) {
+        if let Some(next) = crate::hidden::comment_end_at(source, i, end) {
             i = next;
             continue;
         }
@@ -348,7 +348,7 @@ fn tstats_refs(source: &str, start: usize, end: usize) -> Vec<DatamodelRef> {
     let mut out = Vec::new();
     let mut i = start;
     while i < end {
-        if let Some(next) = skip_hidden(source, i, end) {
+        if let Some(next) = crate::hidden::skip_hidden_at(source, i, end) {
             i = next;
             continue;
         }
@@ -357,9 +357,9 @@ fn tstats_refs(source: &str, start: usize, end: usize) -> Vec<DatamodelRef> {
             continue;
         }
         if keyword_at(source, i, end, "datamodel") {
-            let mut j = skip_ws(bytes, i + "datamodel".len(), end);
+            let mut j = skip_ws_and_comments(source, i + "datamodel".len(), end);
             if j < end && bytes[j] == b'=' {
-                j = skip_ws(bytes, j + 1, end);
+                j = skip_ws_and_comments(source, j + 1, end);
                 if let Some(r) = value_at(source, j, end) {
                     i = r.end;
                     out.push(r);
@@ -381,17 +381,21 @@ fn from_refs(source: &str, start: usize, end: usize) -> Vec<DatamodelRef> {
     let Some(&(_, after_from)) = words.first() else {
         return Vec::new();
     };
-    let i = skip_ws(bytes, after_from, end);
+    let i = skip_ws_and_comments(source, after_from, end);
     if !keyword_at(source, i, end, "datamodel") {
         return Vec::new();
     }
     let mut j = i + "datamodel".len();
     if j < end && (bytes[j] == b':' || bytes[j] == b'=') {
         j += 1;
-    } else if j < end && !bytes[j].is_ascii_whitespace() {
+    } else if j < end
+        && !bytes[j].is_ascii_whitespace()
+        && crate::hidden::comment_end_at(source, j, end).is_none()
+    {
+        // The keyword runs on into more text (`datamodelx`), not into a blank or a comment.
         return Vec::new();
     }
-    let j = skip_ws(bytes, j, end);
+    let j = skip_ws_and_comments(source, j, end);
     value_at(source, j, end).into_iter().collect()
 }
 
@@ -402,7 +406,7 @@ fn value_at(source: &str, i: usize, end: usize) -> Option<DatamodelRef> {
         return None;
     }
     let (start, stop) = if bytes[i] == b'"' || bytes[i] == b'\'' {
-        let close = end_quoted(bytes, i, end);
+        let close = crate::hidden::quote_end_at(source, i, end);
         (i + 1, close.saturating_sub(1).max(i + 1))
     } else {
         let mut j = i;
@@ -599,22 +603,27 @@ fn field_tokens(source: &str, start: usize, end: usize, word: &str) -> Vec<(usiz
             i += 1;
             continue;
         }
-        if let Some(next) = skip_comment(source, i, end) {
+        if let Some(next) = crate::hidden::comment_end_at(source, i, end) {
             i = next;
             prev_sig = b'`';
             prev_word_as = false;
             continue;
         }
         if b == b'"' || b == b'\'' {
-            i = end_quoted(bytes, i, end);
+            i = crate::hidden::quote_end_at(source, i, end);
             prev_sig = b'"';
             prev_word_as = false;
             continue;
         }
         if b == b'`' {
-            i = end_of_macro(bytes, i, end);
-            prev_sig = b'`';
-            prev_word_as = false;
+            // A macro, or (where the lexer reads none) a stray backtick: nothing.
+            if let Some(next) = crate::hidden::macro_end_at(source, i, end) {
+                i = next;
+                prev_sig = b'`';
+                prev_word_as = false;
+            } else {
+                i += 1;
+            }
             continue;
         }
         if b == b'[' {
@@ -640,7 +649,7 @@ fn field_tokens(source: &str, start: usize, end: usize, word: &str) -> Vec<(usiz
             b' '
         };
         let next = if i < end { bytes[i] } else { b' ' };
-        let after = skip_ws(bytes, i, end);
+        let after = skip_ws_and_comments(source, i, end);
         let assignment = assigns
             && after < end
             && bytes[after] == b'='
@@ -1071,5 +1080,110 @@ mod tests {
             assert!(processes.fields.iter().any(|x| x == f), "{f}");
         }
         assert!(!cim.model("Risk").unwrap().complete);
+    }
+
+    #[test]
+    fn tstats_refs_read_the_model_after_datamodel() {
+        let src = "tstats count datamodel = Endpoint.Processes by x";
+        let refs = tstats_refs(src, 0, src.len());
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].text, "Endpoint.Processes");
+        // Text that ends in the keyword, or just after it, is read without going past its end.
+        for s in [
+            "tstats datamodel",
+            "tstats datamodel ",
+            "tstats datamodel=",
+            "tstats datamodel= ",
+        ] {
+            assert!(tstats_refs(s, 0, s.len()).is_empty(), "{s}");
+        }
+        // A `datamodel` with no `=` is stepped over, not past the next one.
+        let s = "tstats datamodel x datamodel=Endpoint.Processes";
+        let refs = tstats_refs(s, 0, s.len());
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].text, "Endpoint.Processes");
+        // A segment that ends before the `=` does not see it.
+        let s = "tstats datamodel=Endpoint";
+        assert!(tstats_refs(s, 0, "tstats datamodel".len()).is_empty());
+    }
+
+    #[test]
+    fn from_refs_read_the_model_after_from_datamodel() {
+        let one = |s: &str| {
+            from_refs(s, 0, s.len())
+                .into_iter()
+                .map(|r| r.text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            one("from datamodel:Endpoint.Processes"),
+            ["Endpoint.Processes"]
+        );
+        assert_eq!(
+            one("from datamodel=Endpoint.Processes"),
+            ["Endpoint.Processes"]
+        );
+        assert_eq!(
+            one("from datamodel Endpoint.Processes"),
+            ["Endpoint.Processes"]
+        );
+        assert_eq!(
+            one("from datamodel```c```Endpoint.Processes"),
+            ["Endpoint.Processes"]
+        );
+        assert!(one("from datamodelx").is_empty());
+        // The keyword runs on into a quote, not into a blank or a comment.
+        assert!(one("from datamodel\"Endpoint.Processes\"").is_empty());
+        assert!(one("from datamodel'Endpoint.Processes'").is_empty());
+        assert!(one("from datamodelx:Endpoint").is_empty());
+        for s in ["from datamodel", "from datamodel:", "from datamodel "] {
+            assert!(one(s).is_empty(), "{s}");
+        }
+        let s = "from datamodel:Endpoint";
+        assert!(from_refs(s, 0, "from datamodel".len()).is_empty());
+    }
+
+    #[test]
+    fn field_tokens_pick_dotted_names_by_what_surrounds_them() {
+        fn toks<'a>(s: &'a str, w: &str) -> Vec<&'a str> {
+            field_tokens(s, 0, s.len(), w)
+                .into_iter()
+                .map(|(a, b)| cut(s, a, b))
+                .collect()
+        }
+        assert_eq!(toks("f(x.a,y.b|z.c", "by"), ["x.a", "y.b", "z.c"]);
+        assert_eq!(toks("a.b* c.d(x) e.f:g h.i", "by"), ["h.i"]);
+        assert_eq!(toks("x.y", "by"), ["x.y"]);
+        assert_eq!(
+            toks("`m` a.b ```c``` d.e \"s\" f.g", "by"),
+            ["a.b", "d.e", "f.g"]
+        );
+        assert_eq!(toks("x=a.b a.c", "by"), ["a.c"]);
+        assert_eq!(toks("'a.b' c.d", "by"), ["c.d"]);
+        assert_eq!(toks("\"a.b\" c.d", "by"), ["c.d"]);
+        assert_eq!(toks("a.b as c.d e.f", "by"), ["a.b", "e.f"]);
+        assert!(toks("a.b = c.d", "eval").is_empty());
+        assert_eq!(toks("` stray a.b", "by"), ["a.b"]);
+        assert_eq!(toks("[ a.b ] c.d", "by"), ["c.d"]);
+    }
+
+    #[test]
+    fn field_tokens_skip_quoted_text_and_comparisons() {
+        fn toks<'a>(s: &'a str, w: &str) -> Vec<&'a str> {
+            field_tokens(s, 0, s.len(), w)
+                .into_iter()
+                .map(|(a, b)| cut(s, a, b))
+                .collect()
+        }
+        assert_eq!(toks("\"x a.b\" c.d", "by"), ["c.d"]);
+        assert_eq!(toks("'x a.b' c.d", "by"), ["c.d"]);
+        assert_eq!(toks("x-a.b c.d", "by"), ["c.d"]);
+        assert_eq!(toks("x.y == 1", "eval"), ["x.y"]);
+        assert!(toks("x.y=1", "eval").is_empty());
+        assert!(toks("x.y = 1", "fieldformat").is_empty());
+        // A token at the start of a later part of the text is judged by that part's start.
+        let s = "ab c.d";
+        let got = field_tokens(s, 3, s.len(), "by");
+        assert_eq!(got, [(3, 6)]);
     }
 }

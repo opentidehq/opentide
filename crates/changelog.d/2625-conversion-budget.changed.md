@@ -1,0 +1,2 @@
+#### `opentide-schema`
+- **`Context::child` spends one unit of the conversion's budget for each child it reads, a model's field included** ([#2625](https://github.com/opentidehq/opentide/issues/2625)). Before, `Fields::field` read a field without spending, so a document costs 1.5 to 4 times the units it did: a `visibility.toml` of 20 000 three-field log sources took 40 001 units and now 100 002, past `BUDGET` (100 000), and gets `ErrorKind::Limit`. The largest document of the test corpora takes 239.

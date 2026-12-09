@@ -28,6 +28,9 @@ fn analyse(source: &str) -> Vec<Diagnostic> {
     })
     .diagnostics;
     out.extend(block_diagnostics(source, &[]));
+    // No decoder or assembly needed a repair (a map of the wrong length, a
+    // position out of order): zero in this process, whatever runs alongside.
+    assert_eq!(opentide_analysis::tide::repairs(), 0, "a repair: {source}");
     out
 }
 

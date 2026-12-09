@@ -1,0 +1,2 @@
+#### `opentide-esql`
+- **A string cut by a line break is read once** ([#2639](https://github.com/opentidehq/opentide/issues/2639)). The lexer remembered only a string that ran to the end of the source, so a `"` followed by many `\"` and a line break was read again from each escaped quote (quadratic in the line). It now remembers where any failed string stopped, and skips the quotes before that offset.

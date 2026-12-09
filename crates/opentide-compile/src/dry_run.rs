@@ -14,7 +14,7 @@ use opentide_workspace::{FileSystem, Workspace};
 
 use crate::config::Config;
 use crate::json::{Json, Object};
-use crate::plan::{self, Change, PlanError, Scope, SelectOptions, Tenant};
+use crate::plan::{self, Change, PlanError, Scope, SelectOptions};
 use crate::preview;
 use crate::rule::Rule;
 use crate::strategy::{self, RunStrategies, StatusStrategy};
@@ -500,10 +500,9 @@ fn plan_outcome(
         .map(|(platform, uuids)| (platform.clone(), Json::from(uuids.clone())))
         .collect();
     let tenantless = tenantless_report(workspace, config, &deployment);
-    let (targets, unrouted) = route(
+    let (targets, unrouted) = plan::targets(
         workspace,
         owned,
-        config,
         &deployment,
         &tenantless.platforms,
         runs,
@@ -1016,10 +1015,8 @@ fn planned_changes(
                 .as_ref()
                 .and_then(|data| data.get("configurations"))
                 .and_then(|configurations| configurations.get(platform))
-                .and_then(|block| block.get("status"))
-                .and_then(Json::as_str)
-                .unwrap_or_default()
-                .to_owned();
+                .and_then(crate::deploy::status)
+                .unwrap_or_default();
             let known = || match &tenant {
                 Some(tenant) => plan::state_id(fs, &workspace_root, &uuid, platform, tenant),
                 None => None,
@@ -1075,76 +1072,6 @@ fn tenants_json(targets: &IndexMap<String, IndexMap<String, Vec<String>>>) -> Js
             })
             .collect(),
     )
-}
-
-/// [`route`]'s answer: the tenants each rule reaches, per platform, and the
-/// rules no tenant takes, with why.
-type Routes = (
-    IndexMap<String, IndexMap<String, Vec<String>>>,
-    Vec<(String, String, String)>,
-);
-
-/// Tenants each rule reaches, per platform with tenants, and the rules no
-/// tenant of a platform takes, as the deploy skips them: (platform, uuid,
-/// reason). A tenantless platform is in neither.
-fn route(
-    workspace: &Workspace,
-    owned: &Owned,
-    config: &Config,
-    deployment: &IndexMap<String, Vec<String>>,
-    tenantless: &[&String],
-    runs: &RunStrategies,
-    wide: bool,
-) -> Routes {
-    let index = workspace.index();
-    // Tenants each rule reaches, per platform with tenants.
-    let mut targets: IndexMap<String, IndexMap<String, Vec<String>>> = IndexMap::new();
-    // The rules no tenant of a platform takes, as the deploy skips them:
-    // (platform, uuid, reason).
-    let mut unrouted: Vec<(String, String, String)> = Vec::new();
-    for (platform, uuids) in deployment {
-        if tenantless.contains(&platform) {
-            continue;
-        }
-        let tenants: Vec<Tenant> = plan::tenants(config, &PlatformKey::new(platform))
-            .iter()
-            .map(Tenant::from_config)
-            .collect();
-        let mut per_tenant: IndexMap<String, Vec<String>> = IndexMap::new();
-        for uuid in uuids {
-            let Some(rule) = index.get("rule", uuid).and_then(|object| object.root()) else {
-                continue;
-            };
-            let block = Json::from_node(rule)
-                .get("configurations")
-                .and_then(|configurations| configurations.get(platform))
-                .cloned()
-                .unwrap_or(Json::Null);
-            let status = block
-                .get("status")
-                .and_then(Json::as_str)
-                .unwrap_or_default();
-            let Ok(strategy) = owned.statuses.strategy(status) else {
-                continue;
-            };
-            let routed = plan::rule_tenants(&tenants, &block, strategy, runs, wide);
-            if routed.is_empty() {
-                unrouted.push((
-                    platform.clone(),
-                    crate::rule::canonical_uuid(uuid),
-                    plan::unrouted_reason(platform, &tenants, &block, status, strategy, runs, wide),
-                ));
-            }
-            for tenant in routed {
-                per_tenant
-                    .entry(tenant.name.clone())
-                    .or_default()
-                    .push(crate::rule::canonical_uuid(uuid));
-            }
-        }
-        targets.insert(platform.clone(), per_tenant);
-    }
-    (targets, unrouted)
 }
 
 /// What a dry run says of the Splunk saved searches it cannot see.

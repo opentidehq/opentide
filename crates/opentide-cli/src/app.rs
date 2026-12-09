@@ -114,7 +114,7 @@ pub const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
     clippy::struct_excessive_bools,
     reason = "the root's flags, one field each, as the command line has them"
 )]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Globals {
     /// `--json`.
     pub json: bool,
@@ -138,6 +138,24 @@ pub struct Globals {
     pub proxy: Option<String>,
     /// `--data`, as typed on the command line (not from the environment).
     pub data: Option<String>,
+}
+
+impl std::fmt::Debug for Globals {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Globals")
+            .field("json", &self.json)
+            .field("no_color", &self.no_color)
+            .field("debug", &self.debug)
+            .field("quiet", &self.quiet)
+            .field("verbose", &self.verbose)
+            .field("version", &self.version)
+            .field("install_completion", &self.install_completion)
+            .field("show_completion", &self.show_completion)
+            .field("repo", &self.repo)
+            .field("proxy", &crate::redact::proxy_shown(self.proxy.as_deref()))
+            .field("data", &self.data)
+            .finish()
+    }
 }
 
 /// `args` parsed as far as clap can: the global flags, the root's options and
@@ -245,7 +263,7 @@ impl Run<'_> {
                 let text = document_text(&outcome.document(self.duration_ms()), self.indent);
                 out.write_all(text.as_bytes())?;
             }
-            _ if outcome.failure.is_some() && outcome.exit_code != ExitCode::Success => {
+            _ if outcome.failure.is_some() && outcome.exit() != ExitCode::Success => {
                 let message = outcome
                     .failure
                     .as_ref()
@@ -273,7 +291,7 @@ impl Run<'_> {
         }
         out.flush()?;
         err.flush()?;
-        Ok(outcome.exit_code.code())
+        Ok(outcome.exit().code())
     }
 
     /// A usage error a command found itself once the line parsed: exit 2,
@@ -309,8 +327,17 @@ impl Run<'_> {
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> std::io::Result<i32> {
+        // clap echoes what was typed (`unrecognized subcommand '<argument>'`),
+        // and an argument can hold a secret the run knows (#2996).
+        let redactor = self.redactor();
         if self.mode == Mode::Json {
-            let outcome = Outcome::failed(&problem.command, ExitCode::Usage, problem.failure);
+            let mut failure = problem.failure;
+            failure.message = redactor.redact(&failure.message);
+            failure.argument = failure.argument.map(|argument| redactor.redact(&argument));
+            failure.suggestion = failure
+                .suggestion
+                .map(|suggestion| redactor.redact(&suggestion));
+            let outcome = Outcome::failed(&problem.command, ExitCode::Usage, failure);
             return self.emit(&outcome, &[], out, err);
         }
         let console = self.console(self.host.stderr_tty);
@@ -319,7 +346,7 @@ impl Run<'_> {
         } else {
             problem.rendered.to_string()
         };
-        err.write_all(text.as_bytes())?;
+        err.write_all(redactor.redact(&text).as_bytes())?;
         err.write_all(console.agent_tip(self.mode).as_bytes())?;
         err.flush()?;
         Ok(USAGE_EXIT_CODE)
@@ -540,6 +567,16 @@ impl Run<'_> {
             (Some(cwd), false) => cwd.join(path),
             _ => path,
         }
+    }
+
+    /// What this run must not print: the secrets its workspaces and its
+    /// variables hold, and the credentials of `--proxy`.
+    fn redactor(&self) -> Redactor {
+        let mut redactor = workspace_redactor(&self.workspaces(), self.env);
+        if let Some(proxy) = &self.globals.proxy {
+            redactor = redactor.with_secrets(url_secrets(proxy).0);
+        }
+        redactor
     }
 
     fn workspaces(&self) -> Vec<PathBuf> {
@@ -801,10 +838,7 @@ fn run_with(
         host,
         started,
     };
-    let mut redactor = workspace_redactor(&run.workspaces(), env);
-    if let Some(proxy) = &run.globals.proxy {
-        redactor = redactor.with_secrets(url_secrets(proxy).0);
-    }
+    let redactor = run.redactor();
     let layer = LogLayer::new(
         logging::Config {
             debug,
@@ -1064,11 +1098,26 @@ pub fn main(argv: &[String], version: &str) -> i32 {
         width: terminal_width(),
         interrupt,
     };
-    // The renderers decide whether to style (`App::console`); the console
-    // streams only make a Windows console read what they write.
-    let mut out = anstream::AutoStream::always(std::io::stdout()).lock();
-    let mut err = anstream::AutoStream::always(std::io::stderr());
+    let (mut out, mut err) = console_streams();
     run(argv, &env, &host, &mut out, &mut err)
+}
+
+/// The streams a command runs with. The renderers decide whether to style
+/// (`App::console`); these only make a Windows console read what they write.
+///
+/// Neither holds the `stdout` lock for the command's run: a lock held that long
+/// made the `println!` (or any write to `stdout`) of every thread but this one
+/// wait for it for ever, and `opentide mcp start`, which runs its handlers on
+/// other threads, stalled the answer of a handler that printed (#2962). Each
+/// write takes the lock for itself.
+fn console_streams() -> (
+    anstream::AutoStream<std::io::Stdout>,
+    anstream::AutoStream<std::io::Stderr>,
+) {
+    (
+        anstream::AutoStream::always(std::io::stdout()),
+        anstream::AutoStream::always(std::io::stderr()),
+    )
 }
 
 /// What `opentide --version` (or `-V`) prints when it is the only argument:
@@ -1108,3 +1157,56 @@ fn phases_and_subcommands(phases: &[String], matches: &clap::ArgMatches) -> Vec<
 
 #[cfg(test)]
 mod tests;
+
+/// #2962: a write to `stdout` from another thread, while a command's streams
+/// exist and while `opentide mcp start` has descriptor 1 reserved, is not held up
+/// and lands on stderr.
+#[cfg(all(test, unix))]
+mod stdout_lock_tests {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    const CHILD: &str = "OPENTIDE_CONSOLE_TEST_CHILD";
+
+    /// The child: a no-op in a normal run.
+    #[test]
+    fn console_child() {
+        if std::env::var_os(CHILD).is_none() {
+            return;
+        }
+        let (_out, _err) = super::console_streams();
+        let reserved = crate::mcp::stdio::reserve_stdout().unwrap();
+        // What a handler of the server does on a thread of the runtime.
+        let (done, waiting) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _written = writeln!(std::io::stdout(), "HANDLER-LINE");
+            let _sent = done.send(());
+        });
+        let answered = waiting.recv_timeout(Duration::from_secs(20)).is_ok();
+        reserved.writer().unwrap().write_all(b"FRAME\n").unwrap();
+        reserved.restore().unwrap();
+        assert!(answered, "a write to stdout waited for a lock for ever");
+    }
+
+    #[test]
+    fn a_write_to_stdout_from_a_thread_is_answered_and_lands_on_stderr() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app::stdout_lock_tests::console_child",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+        assert!(!stdout.contains("HANDLER-LINE"), "{stdout}");
+        assert!(stdout.contains("FRAME"), "{stdout}");
+        assert!(stderr.contains("HANDLER-LINE"), "{stderr}");
+    }
+}

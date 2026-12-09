@@ -95,6 +95,51 @@ fn a_macro_sees_only_earlier_macros() {
     );
 }
 
+/// A block whose rule uses `m{macros}`, where `m1` is a check and each next
+/// macro is `(m{N-1} or m{N-1})`.
+fn doubling_chain(macros: usize) -> String {
+    let mut block = String::from("    status: STAGING\n    condition: m");
+    block.push_str(&macros.to_string());
+    block.push_str("\n    macros:\n    - name: m1\n      condition: evt.type = open\n");
+    for n in 2..=macros {
+        let before = n - 1;
+        block.push_str(&format!(
+            "    - name: m{n}\n      condition: (m{before} or m{before})\n"
+        ));
+    }
+    block
+}
+
+/// #2955: macros that each use the one before twice are refused past a cap,
+/// not expanded to 2^30 copies; a chain under the cap still expands in full.
+#[test]
+fn a_macro_chain_that_doubles_is_refused_past_the_cap() {
+    let (code, reason) = body(&doubling_chain(30)).unwrap_err();
+    assert_eq!(code, "compile_failed");
+    assert!(
+        reason.starts_with("Sysdig cannot compile this rule: macro \"m")
+            && reason.contains("expands to more than 1048576 bytes"),
+        "{reason}"
+    );
+    // Seven doublings: 2^6 copies of the check.
+    let text = body(&doubling_chain(7)).unwrap();
+    assert_eq!(text.matches("evt.type = open").count(), 64, "{text}");
+}
+
+/// The rule's own condition counts too: a macro that fits, used often enough.
+#[test]
+fn a_condition_that_uses_a_large_macro_often_is_refused_too() {
+    let block = doubling_chain(12);
+    assert!(body(&block).is_ok());
+    let many = vec!["m12"; 60].join(" or ");
+    let (_, reason) =
+        body(&block.replace("condition: m12\n", &format!("condition: {many}\n"))).unwrap_err();
+    assert!(
+        reason.contains("the rule's condition expands to more than 1048576 bytes"),
+        "{reason}"
+    );
+}
+
 #[test]
 fn a_macro_cannot_use_itself() {
     let (code, reason) = body(

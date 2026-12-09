@@ -13,6 +13,16 @@ mod table;
 use crate::lexer::lex;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{Grammar, Input, Parse, Parser, build};
+use vstd::prelude::*;
+
+verus! {
+
+/// The parser's input: `source`'s lexemes, which tile it (`lex`'s `ensures`).
+fn input(source: &str, grammar: Grammar) -> Input<'_> {
+    Input::new(source, lex(source), grammar)
+}
+
+} // verus!
 
 /// Nesting (groups, subsearches) deeper than this is one error: the floor
 /// of `crates/opentide-analysis/tests/deep_queries.rs`, which tree-sitter
@@ -39,7 +49,7 @@ pub(super) enum Context {
 
 /// Parses `source`: the lossless tree and its errors.
 pub fn parse(source: &str) -> (SyntaxNode, Parse) {
-    let input = Input::new(source, lex(source), GRAMMAR);
+    let input = input(source, GRAMMAR);
     let mut p = Parser::new(&input);
     let root = p.start();
     pipeline(&mut p, Context::Query);
@@ -96,9 +106,9 @@ pub(super) fn pipeline(p: &mut Parser<'_>, ctx: Context) {
             // Something a stage cannot continue with: a stray `)` or `]`, a
             // term after a command that takes none.
             let stop = if ctx == Context::Subsearch {
-                K::set(&[K::PIPE, K::R_BRACKET])
+                const { K::set(&[K::PIPE, K::R_BRACKET]) }
             } else {
-                K::set(&[K::PIPE])
+                const { K::set(&[K::PIPE]) }
             };
             p.err_until("unexpected token", stop);
         }
@@ -177,7 +187,7 @@ fn command_stage(p: &mut Parser<'_>, first: bool) {
     } else if at(p, K::IDENT) && !stats::reserved(p) {
         rest::catalog_or_unknown(p);
     } else {
-        let stop = K::set(&[K::PIPE, K::R_BRACKET]);
+        let stop = const { K::set(&[K::PIPE, K::R_BRACKET]) };
         if p.at_eof() || stop.contains(p.current()) {
             // An empty stage: the error, with no empty node.
             p.error("expected a command");

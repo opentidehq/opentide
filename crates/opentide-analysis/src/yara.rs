@@ -30,7 +30,7 @@ pub(crate) fn outline(text: &str, symbols: Vec<editor::Symbol>) -> Vec<DocumentS
 enum At {
     Raw,
     Injected {
-        inj: InjectedQuery,
+        inj: Box<InjectedQuery>,
         inner: usize,
         bom: usize,
     },
@@ -43,7 +43,11 @@ fn at(language: LanguageId, text: &str, offset: usize) -> Option<At> {
             let (stripped, offset) = opentide_core::strip_bom_at(text, offset);
             let bom = text.len() - stripped.len();
             let (inj, inner) = injection_at_offset(stripped, offset)?;
-            (inj.language == LanguageId::Yara).then_some(At::Injected { inj, inner, bom })
+            (inj.language == LanguageId::Yara).then(|| At::Injected {
+                inj: Box::new(inj),
+                inner,
+                bom,
+            })
         }
         _ => None,
     }

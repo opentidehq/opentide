@@ -137,7 +137,7 @@ Every object page has the same layout:
 1. a **breadcrumb** back to the catalogue and the folder index (`Catalogue / Detection rules`), then the title (front matter with `[gitlab] uuid_permalinks`). Azure DevOps pages have no breadcrumb: its wiki addresses pages by name, and every index is named `README`;
 2. a **subtitle**: what the object is, its schema, version, modification date and TLP marking;
 3. a **TLP banner** when the marking is anything but `TLP:CLEAR`, quoting what the marking allows;
-4. the object's **description**, as written;
+4. the object's **description**, as written: the author's Markdown (paragraphs, lists, emphasis, links, code) is kept, but raw HTML is not. A `<` that would open a tag, a comment or a declaration outside code is written `&lt;`, so no renderer runs markup (`<` in code spans, fenced code and plain text such as `a < b` is unchanged). Bare links (`https://…`, `www.…`, email addresses) stay as written, and each renderer decides whether to make them live;
 5. an **overview** table with the facts a reader needs first, and any warning about the object (a threat no objective addresses, a signal no rule implements);
 6. **On this page**: one line of links to the sections. GitLab and Azure DevOps render their own contents instead (`[[_TOC_]]`);
 7. the sections below, each left out when it has nothing to say;

@@ -738,7 +738,7 @@ fn quoted_key_end(text: &str) -> usize {
 /// `text` read by `toml_edit`, with every secret value replaced and every
 /// URL user hidden.
 fn redacted_text(text: &str, env: &Env) -> Result<String, ScanError> {
-    let parsed = toml_edit::ImDocument::parse(text).map_err(|_| ScanError)?;
+    let parsed = toml_edit::Document::parse(text).map_err(|_| ScanError)?;
     let mut redactor = Redactor {
         env,
         replaced: Vec::new(),
@@ -859,7 +859,7 @@ fn file(
     let mut own: Option<NodeRef> = None;
     let (mut raw, mut raw_problem) = (None, None);
     if let Some(file_path) = &path {
-        match std::fs::read(file_path) {
+        match opentide_workspace::read_bounded(file_path) {
             Err(error) => {
                 raw_problem = Some(format!("the file could not be read: {error}"));
             }
@@ -994,7 +994,7 @@ fn sharing_findings(folders: &[PathBuf], resolved: Node<'_>) -> Vec<ConfigFindin
         let file = folder.join("sharing.toml");
         let text = file
             .is_file()
-            .then(|| std::fs::read(&file).ok())
+            .then(|| opentide_workspace::read_bounded(&file).ok())
             .flatten()
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
         layers.push((
@@ -1203,8 +1203,9 @@ fn reaching_rules(
         if manual {
             continue;
         }
-        let status = block.get("status").and_then(|status| status.as_str());
-        let Some(strategy) = status.and_then(|status| strategies.get(status)) else {
+        // The status as the routing reads it (`status: 1` is `"1"`, #3149).
+        let status = opentide_compile::deploy::node_status(block.get("status"));
+        let Some(strategy) = status.and_then(|status| strategies.get(&status)) else {
             continue;
         };
         let runs = opentide_compile::strategy::deployed_by(*strategy);

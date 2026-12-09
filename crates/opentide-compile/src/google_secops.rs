@@ -19,6 +19,7 @@ use opentide_schema::tree::{BuildError, NodeRef};
 use crate::config::Tenant;
 use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
+use crate::path::NotASegment;
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::{Context, elastic, typed};
@@ -390,11 +391,12 @@ pub fn scope_id(scope: &str) -> &str {
 }
 
 /// A rule id as a path segment under `rules/`.
-pub fn rule_path(rule_id: &str) -> String {
-    format!(
-        "rules/{}",
-        percent_encoding::utf8_percent_encode(rule_id, crate::deploy::PATH_SEGMENT)
-    )
+///
+/// # Errors
+///
+/// The id is empty, `.` or `..`: `rules/` with it would name another path.
+pub fn rule_path(rule_id: &str) -> Result<String, NotASegment> {
+    Ok(format!("rules/{}", crate::path::seg(rule_id)?))
 }
 
 /// One request: method, path from the API root (`/v1/<instance>…`), query
@@ -494,8 +496,8 @@ pub fn create_request(instance: &str, text: &str, scope: Option<&str>) -> Reques
 }
 
 /// `GET rules/<id>?view=FULL`.
-pub fn get_rule_request(instance: &str, rule_id: &str) -> Request {
-    Request::new("GET", instance, &rule_path(rule_id), None).with_query("view", "FULL")
+pub fn get_rule_request(instance: &str, rule_id: &str) -> Result<Request, NotASegment> {
+    Ok(Request::new("GET", instance, &rule_path(rule_id)?, None).with_query("view", "FULL"))
 }
 
 /// `PATCH rules/<id>?updateMask=text`, with the read `etag`.
@@ -504,13 +506,15 @@ pub fn update_text_request(
     rule_id: &str,
     text: &str,
     etag: Option<&str>,
-) -> Request {
+) -> Result<Request, NotASegment> {
     let mut body = vec![("text", Json::from(text))];
     if let Some(etag) = etag.filter(|etag| !etag.is_empty()) {
         body.push(("etag", etag.into()));
     }
-    Request::new("PATCH", instance, &rule_path(rule_id), Some(object(&body)))
-        .with_query("updateMask", "text")
+    Ok(
+        Request::new("PATCH", instance, &rule_path(rule_id)?, Some(object(&body)))
+            .with_query("updateMask", "text"),
+    )
 }
 
 /// `PATCH rules/<id>?updateMask=scope`; an empty `scope` makes the rule
@@ -520,38 +524,48 @@ pub fn update_scope_request(
     rule_id: &str,
     scope: &str,
     etag: Option<&str>,
-) -> Request {
+) -> Result<Request, NotASegment> {
     let mut body = vec![("scope", Json::from(scope))];
     if let Some(etag) = etag.filter(|etag| !etag.is_empty()) {
         body.push(("etag", etag.into()));
     }
-    Request::new("PATCH", instance, &rule_path(rule_id), Some(object(&body)))
-        .with_query("updateMask", "scope")
+    Ok(
+        Request::new("PATCH", instance, &rule_path(rule_id)?, Some(object(&body)))
+            .with_query("updateMask", "scope"),
+    )
 }
 
 /// `GET rules/<id>/deployment`.
-pub fn get_deployment_request(instance: &str, rule_id: &str) -> Request {
-    Request::new(
+pub fn get_deployment_request(instance: &str, rule_id: &str) -> Result<Request, NotASegment> {
+    Ok(Request::new(
         "GET",
         instance,
-        &format!("{}/deployment", rule_path(rule_id)),
+        &format!("{}/deployment", rule_path(rule_id)?),
         None,
-    )
+    ))
 }
 
 /// `PATCH rules/<id>/deployment?updateMask=<mask>`.
-pub fn deployment_request(instance: &str, rule_id: &str, state: &RunState) -> Request {
-    Request::new(
+pub fn deployment_request(
+    instance: &str,
+    rule_id: &str,
+    state: &RunState,
+) -> Result<Request, NotASegment> {
+    Ok(Request::new(
         "PATCH",
         instance,
-        &format!("{}/deployment", rule_path(rule_id)),
+        &format!("{}/deployment", rule_path(rule_id)?),
         Some(Json::Object(state.body.clone())),
     )
-    .with_query("updateMask", state.mask.clone())
+    .with_query("updateMask", state.mask.clone()))
 }
 
 /// `PATCH rules/<id>/deployment?updateMask=archived`.
-pub fn archived_request(instance: &str, rule_id: &str, archived: bool) -> Request {
+pub fn archived_request(
+    instance: &str,
+    rule_id: &str,
+    archived: bool,
+) -> Result<Request, NotASegment> {
     let state = RunState {
         mask: "archived".to_owned(),
         body: match object(&[("archived", Json::Bool(archived))]) {
@@ -563,8 +577,8 @@ pub fn archived_request(instance: &str, rule_id: &str, archived: bool) -> Reques
 }
 
 /// `DELETE rules/<id>`, never with `force`: a rule's detections are kept.
-pub fn delete_request(instance: &str, rule_id: &str) -> Request {
-    Request::new("DELETE", instance, &rule_path(rule_id), None)
+pub fn delete_request(instance: &str, rule_id: &str) -> Result<Request, NotASegment> {
+    Ok(Request::new("DELETE", instance, &rule_path(rule_id)?, None))
 }
 
 /// `GET :udmSearch` with its parameters.
@@ -593,15 +607,17 @@ pub fn compile(
     let instance = tenant_instance(tenant);
     let base = endpoint(tenant);
     let rule_id = known.unwrap_or("<rule_id>");
+    let unsendable = |error: NotASegment| CompileError::failed(DISPLAY, &error.to_string());
     let requests = match deploy::action(cx, DISPLAY, status, known)? {
         None => Vec::new(),
         Some(deploy::Action::Delete(_)) => {
             if deploy::setup_text(tenant, "deletion") == "delete" {
-                vec![delete_request(&instance, rule_id)]
+                vec![delete_request(&instance, rule_id).map_err(unsendable)?]
             } else {
                 vec![
-                    deployment_request(&instance, rule_id, &RunState::disabled()),
-                    archived_request(&instance, rule_id, true),
+                    deployment_request(&instance, rule_id, &RunState::disabled())
+                        .map_err(unsendable)?,
+                    archived_request(&instance, rule_id, true).map_err(unsendable)?,
                 ]
             }
         }
@@ -616,15 +632,16 @@ pub fn compile(
                 vec![
                     verify_request(&instance, &assembled.text),
                     create_request(&instance, &assembled.text, scope.as_deref()),
-                    deployment_request(&instance, rule_id, &state),
+                    deployment_request(&instance, rule_id, &state).map_err(unsendable)?,
                 ]
             } else if strategy == StatusStrategy::Disablement {
-                vec![deployment_request(&instance, rule_id, &state)]
+                vec![deployment_request(&instance, rule_id, &state).map_err(unsendable)?]
             } else {
                 vec![
                     verify_request(&instance, &assembled.text),
-                    update_text_request(&instance, rule_id, &assembled.text, None),
-                    deployment_request(&instance, rule_id, &state),
+                    update_text_request(&instance, rule_id, &assembled.text, None)
+                        .map_err(unsendable)?,
+                    deployment_request(&instance, rule_id, &state).map_err(unsendable)?,
                 ]
             }
         }
@@ -766,13 +783,16 @@ mod tests {
         assert_eq!(scope_resource(&instance, None), None);
         assert_eq!(scope_id("a/dataAccessScopes/s2"), "s2");
         assert_eq!(scope_id(""), "");
-        assert_eq!(rule_path("ru_a/b c"), "rules/ru_a%2Fb%20c");
+        assert_eq!(rule_path("ru_a/b c").unwrap(), "rules/ru_a%2Fb%20c");
+        // An empty id would name `rules/`, the collection.
+        assert!(rule_path("").is_err());
+        assert!(rule_path("..").is_err());
     }
 
     #[test]
     fn requests_as_the_fixtures_hold_them() {
         let instance = instance_resource("p", "eu", "i");
-        let request = update_text_request(&instance, "ru_1", "t", Some("e"));
+        let request = update_text_request(&instance, "ru_1", "t", Some("e")).unwrap();
         assert_eq!(
             request.to_json().to_compact(),
             r#"{"method":"PATCH","path":"/v1/projects/p/locations/eu/instances/i/rules/ru_1","query":{"updateMask":"text"},"body":{"text":"t","etag":"e"}}"#
@@ -783,18 +803,20 @@ mod tests {
             "https://x/v1/projects/p/locations/eu/instances/i/rules/ru_1?updateMask=text"
         );
         assert_eq!(
-            update_scope_request(&instance, "ru_1", "", None).body,
+            update_scope_request(&instance, "ru_1", "", None)
+                .unwrap()
+                .body,
             Some(json(r#"{"scope": ""}"#))
         );
         assert_eq!(
-            get_rule_request(&instance, "ru_1").query,
+            get_rule_request(&instance, "ru_1").unwrap().query,
             [("view", "FULL".to_owned())]
         );
         assert_eq!(
-            get_deployment_request(&instance, "ru_1").path,
+            get_deployment_request(&instance, "ru_1").unwrap().path,
             "/v1/projects/p/locations/eu/instances/i/rules/ru_1/deployment"
         );
-        assert_eq!(delete_request(&instance, "ru_1").method, "DELETE");
+        assert_eq!(delete_request(&instance, "ru_1").unwrap().method, "DELETE");
         let search = udm_search_request(&instance, &[("query", "x".to_owned())]);
         assert_eq!(
             search.path,

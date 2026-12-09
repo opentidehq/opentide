@@ -27,6 +27,28 @@ fn range_on_an_ecs_text_field_is_a_hint() {
     assert!(hints("source.port >= 1024").is_empty());
     assert!(hints("@timestamp > now-1d").is_empty());
     assert!(hints("my.custom.count > 5").is_empty());
+    // A quoted field name is read as Kibana reads it, escapes decoded
+    // (review of #3194): it named no ECS field.
+    assert_eq!(hints(r#""process\u002Ename" >= 10"#).len(), 1);
+    assert_eq!(hints(r#""process.name" >= 10"#).len(), 1);
+    // Kibana trims an unquoted field name and keeps a quoted one's spaces
+    // (`QuotedString` has no `trim()`): ` process.name` is no ECS field.
+    assert!(hints(r#"" process.name" >= 10"#).is_empty());
+    assert!(hints(r#""process.name " >= 10"#).is_empty());
+}
+
+#[test]
+fn a_quoted_field_name_is_read_with_its_escapes() {
+    assert_eq!(
+        crate::assist::fields(r#""process\u002Ename": x and "a\"b": y and event.*: z"#),
+        ["a\"b", "event.*", "process.name"]
+    );
+    // A quoted name keeps its spaces; an unquoted one is trimmed, escaped
+    // whitespace included, as Kibana trims after it decodes.
+    assert_eq!(
+        crate::assist::fields(r#"" process.name": x and "user.name ": y and host.name\t: z"#),
+        [" process.name", "host.name", "user.name "]
+    );
 }
 
 fn codes_of(src: &str) -> Vec<String> {
@@ -46,6 +68,120 @@ fn detection_query_is_clean() {
     assert!(r.tokens.iter().any(|t| t.capture == "keyword"));
 }
 
+/// Kibana 9.6 reads a `not` inside an unquoted value as text
+/// (elastic/kibana#297585): through the engine, with the stack a workspace
+/// targets, the finding is for an older or unknown Kibana only (#3124).
+#[test]
+fn an_embedded_not_is_text_from_kibana_9_6() {
+    use opentide_highlight::{QueryEngine, Setting};
+    let engine = Engine {
+        lucene_parses: |_| false,
+    };
+    let found = |stack: Option<&str>| -> Vec<String> {
+        engine
+            .analyze_for(
+                "message: cannot run",
+                &Setting {
+                    stack,
+                    ..Setting::default()
+                },
+            )
+            .diagnostics
+            .into_iter()
+            .map(|d| d.code)
+            .collect()
+    };
+    let parse_error = vec![codes::KUERY_PARSE_ERROR.to_string()];
+    for stack in [None, Some("8.19"), Some("9.5"), Some("nine"), Some("9.6.1")] {
+        assert_eq!(found(stack), parse_error, "{stack:?}");
+    }
+    for stack in [
+        Some("9.6"),
+        Some("9.7"),
+        Some("10.0"),
+        Some("serverless"),
+        Some(" Serverless "),
+    ] {
+        assert!(found(stack).is_empty(), "{stack:?}: {:?}", found(stack));
+    }
+    assert_eq!(Kibana::from_stack(Some("9.12")), Kibana::Line(9, 12));
+    assert_eq!(Kibana::from_stack(Some("+9.6")), Kibana::Unknown);
+    assert_eq!(Kibana::from_stack(None), Kibana::Unknown);
+}
+
+/// The codes the engine finds in `source` for the stack `stack` on
+/// `platform` (`""` for none).
+fn codes_on(source: &str, platform: &str, stack: Option<&str>) -> Vec<String> {
+    use opentide_highlight::{QueryEngine, Setting};
+    let engine = Engine {
+        lucene_parses: |_| false,
+    };
+    engine
+        .analyze_for(
+            source,
+            &Setting {
+                platform,
+                stack,
+                ..Setting::default()
+            },
+        )
+        .diagnostics
+        .into_iter()
+        .map(|d| d.code)
+        .collect()
+}
+
+/// Kibana 9.6's `TrailingNot`: a `not` that white space and no clause
+/// follow is text, so `response:200 and not ` searches `not` (#3253). An
+/// older or unknown Kibana fails the query there, as before.
+#[test]
+fn a_trailing_not_is_text_from_kibana_9_6() {
+    let syntax = codes::KUERY_PARSE_ERROR.to_string();
+    for source in [
+        "response:200 and not ",
+        "not ",
+        "(a and not )",
+        "f:(a or not )",
+        "n:{ a and not }",
+    ] {
+        for stack in [None, Some("9.5"), Some("8.19")] {
+            let found = codes_on(source, "", stack);
+            assert!(
+                found.contains(&syntax),
+                "{source:?} on {stack:?}: {found:?}"
+            );
+        }
+        for stack in [Some("9.6"), Some("serverless")] {
+            let found = codes_on(source, "elastic", stack);
+            assert!(
+                !found.contains(&syntax),
+                "{source:?} on {stack:?}: {found:?}"
+            );
+        }
+    }
+    // A `not` with a clause after it still negates it.
+    let (root, parse) = parser::parse_memo_on("a and not b", true).as_ref().clone();
+    assert!(parse.errors.is_empty());
+    assert!(
+        root.descendants()
+            .any(|n| n.kind() == crate::syntax::SyntaxKind::NotQuery),
+        "{root:#?}"
+    );
+}
+
+/// OpenSearch Dashboards runs its own fork of Kibana's grammar: a stack
+/// does not lift its findings (#3253, review of #3244).
+#[test]
+fn opensearch_kuery_is_not_targeted_by_a_kibana_stack() {
+    let parse_error = codes::KUERY_PARSE_ERROR.to_string();
+    let syntax = codes::KUERY_PARSE_ERROR.to_string();
+    for stack in [Some("9.6"), Some("serverless")] {
+        assert!(codes_on("message: cannot run", "opensearch", stack).contains(&parse_error));
+        assert!(codes_on("response:200 and not ", "opensearch", stack).contains(&syntax));
+        assert!(!codes_on("message: cannot run", "", stack).contains(&parse_error));
+    }
+}
+
 #[test]
 fn not_inside_an_unquoted_value_fails_in_kibana() {
     assert!(codes_of("message: cannot run").contains(&codes::KUERY_PARSE_ERROR.to_string()));
@@ -59,6 +195,133 @@ fn not_inside_an_unquoted_value_fails_in_kibana() {
     assert!(codes_of("not message:x").is_empty());
     assert!(codes_of("process.executable:/var/lib/command-not-found/").is_empty());
     assert!(codes_of("file.name:PROGRA~1").is_empty());
+}
+
+/// The embedded `not` fix writes `not`'s `n` as `\u006E`, on `not`'s three
+/// bytes: Kibana decodes the escape before it looks for the keyword, so the
+/// value is the same unquoted text, a `match` and not a `match_phrase`, and a
+/// wildcard stays one. Quoting the value changed the search; quoting it over
+/// `not` alone wrote `can"cannot run" run` (#2925).
+#[test]
+fn the_embedded_not_fix_escapes_its_n() {
+    let fix = |src: &str| {
+        let d = find(src, codes::KUERY_PARSE_ERROR).unwrap_or_else(|| panic!("{src}"));
+        let span = (
+            d.range.start.character as usize,
+            d.range.end.character as usize,
+        );
+        (src.get(span.0..span.1).unwrap().to_owned(), d.suggestion)
+    };
+    let escaped = |s: &str| ("not".to_owned(), Some(s.to_owned()));
+    assert_eq!(fix("message: cannot run"), escaped(r"\u006Eot"));
+    assert_eq!(fix("message:cannot "), escaped(r"\u006Eot"));
+    assert_eq!(fix("message: can*not run"), escaped(r"\u006Eot"));
+    let upper = fix("message: CANNOT run");
+    assert_eq!(upper, ("NOT".into(), Some(r"\u004EOT".into())));
+    let mixed = fix("message: canNoT run");
+    assert_eq!(mixed, ("NoT".into(), Some(r"\u004EoT".into())));
+}
+
+/// Kibana reads escapes as pairs from the start (#3135): in `a\\not run`
+/// the `\\` is one backslash and `not ` then ends the value, so the query
+/// fails and no `\n` is read; in `a\\\not run` the third `\` starts `\n`;
+/// in `a\not run` the `\` starts `\n`. Each case through both checks: the
+/// embedded `not` error and the `\not` warning, with their ranges.
+#[test]
+fn an_escaped_backslash_before_not_escapes_nothing() {
+    let spans = |src: &str, code: &str| -> Vec<(u32, u32)> {
+        analyze(src)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == code)
+            .map(|d| (d.range.start.character, d.range.end.character))
+            .collect()
+    };
+    let not = codes::KUERY_PARSE_ERROR;
+    let newline = codes::KUERY_ESCAPE;
+    assert_eq!(spans(r"message: a\\not run", not), [(12, 15)]);
+    assert_eq!(spans(r"message: a\\not run", newline), []);
+    assert_eq!(spans(r"message: a\\\not run", not), []);
+    assert_eq!(spans(r"message: a\\\not run", newline), [(12, 16)]);
+    assert_eq!(spans(r"message: a\not run", not), []);
+    assert_eq!(spans(r"message: a\not run", newline), [(10, 14)]);
+    assert_eq!(spans(r"message: \\\\not run", not), [(13, 16)]);
+}
+
+/// The message names the letter the fix escapes, `n` or `N` (#3113's review).
+#[test]
+fn the_embedded_not_message_names_its_letter() {
+    let message = |src: &str| find(src, codes::KUERY_PARSE_ERROR).unwrap().message;
+    assert!(
+        message("message: cannot run")
+            .ends_with(r"write its `n` as `\u006E`, which reads as the same value")
+    );
+    assert!(
+        message("message: CANNOT run")
+            .ends_with(r"write its `N` as `\u004E`, which reads as the same value")
+    );
+}
+
+/// Every embedded `not` fixed, by one edit each as `source.fixAll` applies
+/// them: the query parses with no error and no new finding, and each value
+/// reads as it did before (its text, and whether it is a wildcard), with
+/// tabs, line breaks, escapes, wildcards and multi-byte text around it.
+#[test]
+fn the_fixed_query_reads_as_the_same_value() {
+    use crate::syntax::SyntaxKind as K;
+    let values = |src: &str| -> Vec<(String, bool)> {
+        let parsed = crate::parser::parse_memo(src);
+        let (root, _) = &*parsed;
+        root.descendants()
+            .filter(|n| n.kind() == K::UnquotedLiteral)
+            .filter(|n| n.parent().is_some_and(|p| p.kind() != K::Field))
+            .map(|n| crate::ecs::literal(&rowan::NodeOrToken::Node(n), src))
+            .collect()
+    };
+    // Applies every embedded `not` fix of `text`, from the last so earlier
+    // offsets stay right, and returns the fixes applied.
+    let fix_once = |text: &mut String| -> Vec<Diagnostic> {
+        let mut found: Vec<Diagnostic> = analyze(text)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::KUERY_PARSE_ERROR)
+            .collect();
+        found.sort_by_key(|d| std::cmp::Reverse((d.range.start.line, d.range.start.character)));
+        let source = text.clone();
+        for d in &found {
+            let start = opentide_core::position_to_offset(&source, d.range.start);
+            let end = opentide_core::position_to_offset(&source, d.range.end);
+            text.replace_range(start..end, d.suggestion.as_deref().unwrap());
+        }
+        found
+    };
+    for src in [
+        "message: cannot run",
+        "message: CANNOT run and x:1",
+        "message: can*not run",
+        "message: a\\tb cannot run\\n",
+        "message: a\\:b cannot run",
+        "message: café 😀 cannot run",
+        "message: cannot knot run",
+        "message: cannot\trun",
+        "message: cannot\nrun",
+        "message: x\\*cannot run*",
+        // #3135: an escaped backslash, then `not ` that ends the value.
+        "message: a\\\\not run",
+    ] {
+        // A value with two embedded `not`s has one finding at a time, the
+        // first: applied until none is left, as a second `source.fixAll` would.
+        let mut fixed = src.to_owned();
+        assert!(!fix_once(&mut fixed).is_empty(), "{src:?}");
+        for _ in 0..4 {
+            if fix_once(&mut fixed).is_empty() {
+                break;
+            }
+        }
+        let after = analyze(&fixed).diagnostics;
+        assert!(after.is_empty(), "{src:?} -> {fixed:?}: {after:?}");
+        assert_eq!(values(&fixed), values(src), "{src:?} -> {fixed:?}");
+    }
 }
 
 #[test]
@@ -75,6 +338,192 @@ fn lucene_constructs_are_flagged() {
             codes_of(src).contains(&codes::KUERY_LUCENE_SYNTAX.to_string()),
             "{src}"
         );
+    }
+}
+
+/// #2927: a quoted value reads as Kibana's `QuotedCharacter` reads it: a
+/// backslash before a character it does not escape is kept (`"a\:b"` is
+/// `a\:b`), where unquoted it is dropped (`a\:b` is `a:b`). The ECS value
+/// checks read this value.
+#[test]
+fn a_quoted_value_keeps_a_backslash_kibana_keeps() {
+    use crate::syntax::SyntaxKind as K;
+    let quoted = |src: &str| {
+        let parsed = crate::parser::parse_memo(src);
+        let (root, _) = &*parsed;
+        let token = root
+            .descendants_with_tokens()
+            .find(|e| e.kind() == K::QuotedString)
+            .unwrap();
+        crate::ecs::literal(&token, src).0
+    };
+    assert_eq!(quoted(r#"message:"a\:b""#), r"a\:b");
+    assert_eq!(quoted(r#"message:"a\\:b""#), r"a\:b");
+    assert_eq!(quoted(r#"message:"a\"b\tc""#), "a\"b\tc");
+    assert_eq!(quoted(r#"message:"\u0041\*""#), r"A\*");
+}
+
+/// #3179: Kibana reads `\n` as a newline whatever the case of what
+/// follows, so `\nOT`, `\nOt` and `\noT` are a newline too; `\NOT` is the
+/// escaped keyword, and `\\nOT` an escaped backslash then text. Each warning's
+/// fix writes the `n` as `\u006E`: the fixed value is the author's text and
+/// raises nothing.
+#[test]
+fn a_newline_escape_before_ot_in_any_case_is_named() {
+    let warned = |src: &str| -> Vec<(u32, u32, Option<String>)> {
+        analyze(src)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::KUERY_ESCAPE)
+            .map(|d| (d.range.start.character, d.range.end.character, d.suggestion))
+            .collect()
+    };
+    for rest in ["ot", "OT", "Ot", "oT"] {
+        let src = format!(r"message: a\n{rest} run");
+        let fix = format!(r"\u006E{rest}");
+        assert_eq!(warned(&src), [(10, 14, Some(fix))], "{src}");
+        let fixed = src.replace(r"\n", r"\u006E");
+        assert!(analyze(&fixed).diagnostics.is_empty(), "{fixed}");
+        // The fixed value reads as the author's text: the `n` kept.
+        assert_eq!(unquoted_values(&fixed), [(format!("an{rest} run"), false)]);
+    }
+    assert_eq!(warned(r"message: a\NOT run"), []);
+    assert_eq!(warned(r"message: a\\nOT run"), []);
+    assert_eq!(warned(r"message: a\nox run"), []);
+    assert_eq!(warned(r"message: a\no"), []);
+    assert_eq!(
+        warned(r"message: a\\\nOT run"),
+        [(12, 16, Some(r"\u006EOT".into()))]
+    );
+}
+
+/// The values of `src`'s unquoted literals, as `ecs::literal` reads them
+/// (text, and whether a wildcard is in it).
+fn unquoted_values(src: &str) -> Vec<(String, bool)> {
+    use crate::syntax::SyntaxKind as K;
+    let parsed = crate::parser::parse_memo(src);
+    let (root, _) = &*parsed;
+    root.descendants()
+        .filter(|n| n.kind() == K::UnquotedLiteral)
+        .filter(|n| n.parent().is_some_and(|p| p.kind() != K::Field))
+        .map(|n| crate::ecs::literal(&rowan::NodeOrToken::Node(n), src))
+        .collect()
+}
+
+/// Every text of up to `len` characters of `alphabet`.
+fn texts(alphabet: &[char], len: usize) -> Vec<String> {
+    let mut all = vec![String::new()];
+    let mut last = all.clone();
+    for _ in 0..len {
+        last = last
+            .iter()
+            .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+            .collect();
+        all.extend(last.iter().cloned());
+    }
+    all
+}
+
+/// #2926: `control_escape` and `newline_escapes` (proved) against a
+/// reference scan that reads the escapes as pairs from the start, on every
+/// text of up to six characters of an alphabet with `\`, the letters they
+/// look for in both cases, a digit and a two-byte character. The span each
+/// gives is on char boundaries (`str::get` takes it).
+#[test]
+fn the_escape_warnings_land_on_the_escapes_they_name() {
+    use crate::check::{control_escape, newline_escapes};
+    for text in texts(&['\\', 'n', 'N', 'o', 'O', 't', 'T', '1', 'é'], 5) {
+        let b = text.as_bytes();
+        // Where each escape starts, reading pairs from the start.
+        let mut starts = Vec::new();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'\\' && i + 1 < b.len() {
+                starts.push(i);
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        let control = starts.iter().copied().find(|&i| {
+            matches!(b[i + 1], b't' | b'r' | b'n')
+                && b.get(i + 2).is_some_and(u8::is_ascii_alphanumeric)
+        });
+        assert_eq!(
+            control_escape(&text),
+            control.map(|i| (i, b[i + 1])),
+            "{text:?}"
+        );
+        if let Some(i) = control {
+            assert!(text.get(i..i + 2).is_some(), "{text:?}");
+        }
+        let newline: Vec<usize> = starts
+            .iter()
+            .copied()
+            .filter(|&i| {
+                b[i + 1] == b'n'
+                    && b.get(i + 2..i + 4)
+                        .is_some_and(|r| r.eq_ignore_ascii_case(b"ot"))
+            })
+            .collect();
+        assert_eq!(newline_escapes(&text), newline, "{text:?}");
+        for i in newline {
+            assert!(text.get(i..i + 4).is_some(), "{text:?}");
+        }
+    }
+}
+
+/// #2926: the `not` fixes' escapes read back, through kuery's decoding of
+/// `\uXXXX` (`hex_quad`, proved), as the letters they replace.
+#[test]
+fn the_not_fixes_escapes_read_as_their_letters() {
+    for (word, letter) in [("not", "n"), ("NOT", "N")] {
+        let src = format!("message: a{word} run");
+        let found = analyze(&src);
+        let d = found
+            .diagnostics
+            .iter()
+            .find(|d| d.code == codes::KUERY_PARSE_ERROR)
+            .unwrap_or_else(|| panic!("{src}"));
+        let fix = d.suggestion.as_deref().unwrap_or_default();
+        let fixed = src.replacen(word, fix, 1);
+        assert_eq!(
+            unquoted_values(&fixed),
+            [(
+                format!("a{letter}{} run", word.get(1..).unwrap_or_default()),
+                false
+            )],
+            "{fixed}"
+        );
+    }
+}
+
+/// `escaped_at` against a scan from the start that pairs backslashes, on
+/// every text of up to six bytes of `\`, `a` and the first byte of `é`, at
+/// every offset and one past the end.
+#[test]
+fn escaped_at_pairs_backslashes_from_the_start() {
+    let alphabet = [b'\\', b'a', 0xC3];
+    let mut texts: Vec<Vec<u8>> = vec![Vec::new()];
+    let mut last = texts.clone();
+    for _ in 0..6 {
+        last = last
+            .iter()
+            .flat_map(|t| alphabet.iter().map(move |b| [t.as_slice(), &[*b]].concat()))
+            .collect();
+        texts.extend(last.iter().cloned());
+    }
+    for text in texts {
+        let mut pending = false;
+        for at in 0..=text.len() + 1 {
+            let expected = at <= text.len() && pending;
+            assert_eq!(
+                crate::check::escaped_at(&text, at),
+                expected,
+                "{text:?} at {at}"
+            );
+            pending = at < text.len() && !pending && text[at] == b'\\';
+        }
     }
 }
 
@@ -194,17 +643,40 @@ fn an_unclosed_quote_after_the_first_error_is_named() {
 }
 
 #[test]
-fn an_escaped_line_break_leaves_the_quote_open() {
-    // The lexer takes no `\` before a line break inside quotes, so the
-    // string never closes; the message says so, from its quote.
-    let d = find("a:\"x\\\ny\"", codes::KUERY_PARSE_ERROR).expect("an error");
+fn an_escaped_line_break_stays_in_the_quoted_value() {
+    // #3204: inside quotes Kibana reads a `\` before anything but `\` or `"`
+    // as itself (`QuotedCharacter`'s `[^"]`), so a line break after it is
+    // text too and the string closes, in each line-break spelling. The value
+    // keeps the `\` and the break.
+    for brk in ["\n", "\r\n", "\r"] {
+        let src = format!("a:\"x\\{brk}y\"");
+        assert!(
+            find(&src, codes::KUERY_PARSE_ERROR).is_none(),
+            "{src:?}: {:?}",
+            analyze(&src).diagnostics
+        );
+        assert_eq!(quoted_values(&src), [format!("x\\{brk}y")], "{src:?}");
+    }
+    assert!(find("a:\"x\\ny\"", codes::KUERY_PARSE_ERROR).is_none());
+    // Still never closed: a `\` that takes the closing quote.
+    let d = find("a:\"x\\\ny\\\"", codes::KUERY_PARSE_ERROR).expect("an error");
     assert!(
         d.message.ends_with("a quoted string is never closed"),
         "{}",
         d.message
     );
     assert_eq!(d.range.start.character, 2);
-    assert!(find("a:\"x\\ny\"", codes::KUERY_PARSE_ERROR).is_none());
+}
+
+/// The values of `src`'s quoted strings, as `ecs::literal` reads them.
+fn quoted_values(src: &str) -> Vec<String> {
+    use crate::syntax::SyntaxKind as K;
+    let parsed = crate::parser::parse_memo(src);
+    let (root, _) = &*parsed;
+    root.descendants_with_tokens()
+        .filter(|e| e.kind() == K::QuotedString)
+        .map(|e| crate::ecs::literal(&e, src).0)
+        .collect()
 }
 
 #[test]

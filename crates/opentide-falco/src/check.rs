@@ -17,6 +17,27 @@ use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range}
 use opentide_highlight::{HighlightSpec, tokens_from_spans};
 use opentide_parse::walk_once;
 use rowan::NodeOrToken;
+use vstd::prelude::*;
+
+// The text's span of a span of the text with a prefix before it, proved with
+// Verus (#2644): inside the text, and in order when the span is. A normal
+// build erases the specs and proofs.
+verus! {
+
+/// `start..end`, a span of the text with `prefix` bytes before it, as a span
+/// of the text of `len` bytes: the prefix taken off, clamped to the text.
+fn in_text(prefix: usize, len: usize, start: usize, end: usize) -> (r: (usize, usize))
+    ensures
+        r.0 <= len,
+        r.1 <= len,
+        start <= end ==> r.0 <= r.1,
+        prefix <= start <= prefix + len ==> r.0 == start - prefix,
+        prefix <= end <= prefix + len ==> r.1 == end - prefix,
+{
+    (start.saturating_sub(prefix).min(len), end.saturating_sub(prefix).min(len))
+}
+
+} // verus!
 
 #[expect(
     clippy::expect_used,
@@ -125,11 +146,8 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     };
     let full = format!("{prefix}{text}");
     let to_text = |(s, e): (usize, usize)| {
-        let p = prefix.len();
-        ByteSpan::new(
-            s.saturating_sub(p).min(text.len()),
-            e.saturating_sub(p).min(text.len()),
-        )
+        let (s, e) = in_text(prefix.len(), text.len(), s, e);
+        ByteSpan::new(s, e)
     };
 
     // libsinsp's AST of the text before list expansion, read off the tree,
@@ -160,7 +178,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     // names among a list's items, the AST already read takes them
     // (`expand_in_ast`, its spans in the text before expansion). Otherwise
     // the tree reads the expanded text, a second text as in Falco.
-    let rewritten = expanded.text != full;
+    let rewritten = expanded.text() != full;
     let mut in_place = false;
     let after = rewritten.then(|| {
         match original
@@ -172,7 +190,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
                 in_place = true;
                 Ok(ast)
             }
-            None => lower::parse_plain(&expanded.text),
+            None => lower::parse_plain(expanded.text()),
         }
     });
     // Where a span of the AST stands in the text before expansion.
@@ -188,7 +206,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         Err(e) => {
             let at = expanded.original(expr::Span {
                 start: e.offset,
-                end: e.offset + 1,
+                end: e.offset.saturating_add(1),
             });
             let span = to_text(at);
             let span = if span.start == span.end && span.start > 0 && span.start >= text.len() {
@@ -234,12 +252,10 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
                 ),
                 range(text, to_text(place(span))),
             );
-            let names = ctx
-                .macros
-                .keys()
-                .map(String::as_str)
-                .chain(catalog.macros.keys().map(String::as_str));
-            if let Some(near) = near_miss(&name, names) {
+            // A name the default rules define for another source is not a
+            // typo: the macro is only missing from this source.
+            let elsewhere = catalog.macros.contains_key(&name);
+            if !elsewhere && let Some(near) = macro_near_miss(catalog, ctx, &name) {
                 d = d.with_suggestion(near);
             }
             out.push(d);
@@ -293,7 +309,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
             .filter(|rule| rule.source == ctx.source())
             .and_then(|rule| {
                 let combined = format!("{} {text}", rule.condition);
-                lower::parse_plain(&expand_lists(&combined, ctx).text).ok()
+                lower::parse_plain(expand_lists(&combined, ctx).text()).ok()
             })
     } else {
         None
@@ -409,6 +425,34 @@ pub fn near_miss<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> O
     #[cfg(test)]
     FIELD_SETS_PREPARED.set(FIELD_SETS_PREPARED.get() + 1);
     opentide_core::suggest::closest(name, candidates).map(str::to_string)
+}
+
+/// The macro `name` most likely means, among the block's and the default
+/// rules'. The default rules' names are prepared once ([`near_miss`] prepared
+/// all of them for each unknown macro); a block that defines macros of its
+/// own keeps the call, which ranks both sets together.
+fn macro_near_miss(catalog: &'static Catalog, ctx: &Context, name: &str) -> Option<String> {
+    type Prepared = (Vec<&'static str>, opentide_core::suggest::Candidates);
+    static PREPARED: std::sync::OnceLock<Prepared> = std::sync::OnceLock::new();
+    if !ctx.macros.is_empty() || !std::ptr::eq(catalog, Catalog::cached()) {
+        let names = ctx
+            .macros
+            .keys()
+            .map(String::as_str)
+            .chain(catalog.macros.keys().map(String::as_str));
+        return near_miss(name, names);
+    }
+    let (names, prepared) = PREPARED.get_or_init(|| {
+        #[cfg(test)]
+        FIELD_SETS_PREPARED.set(FIELD_SETS_PREPARED.get() + 1);
+        let names: Vec<&'static str> = catalog.macros.keys().map(String::as_str).collect();
+        let prepared = opentide_core::suggest::Candidates::new(names.iter().copied());
+        (names, prepared)
+    });
+    prepared
+        .closest(name)
+        .and_then(|i| names.get(i))
+        .map(|s| (*s).to_owned())
 }
 
 fn range(text: &str, span: ByteSpan) -> Range {

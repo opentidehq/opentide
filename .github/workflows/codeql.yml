@@ -23,7 +23,6 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "vendor/**"
-      - "fuzz/**"
       - "rust-toolchain.toml"
       - ".cargo/**"
   schedule:
@@ -89,7 +88,6 @@ jobs:
             Cargo.toml
             Cargo.lock
             vendor/*
-            fuzz/*
             rust-toolchain.toml
             .cargo/*
           ACTIONS_PATHS: |
@@ -158,12 +156,11 @@ jobs:
               - crates/testdata/**
               - "**/tests/**"
               - "**/benches/**"
-              - fuzz/**
               - xtask/**
               - vendor/**
               - tests/**
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: steps.scope.outputs.analyse == 'true' && matrix.language == 'python'
         with:
           enable-cache: true

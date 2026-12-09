@@ -21,6 +21,8 @@ serde_json.workspace = true
 toml.workspace = true
 thiserror.workspace = true
 regex.workspace = true
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
@@ -30,3 +32,7 @@ opentide-dataset = { workspace = true, features = ["encode"] }
 # The Tide field catalog is parsed once at build time (`build.rs`, #1743).
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

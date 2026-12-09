@@ -246,29 +246,39 @@ fn node_of(slot: Option<&Slot>) -> Option<&SyntaxNode> {
 }
 
 /// The type of an expression. Parentheses and signs pass a type through (a sign only a
-/// number's): they are unwound in a loop, as a run is folded in one.
+/// number's): they are unwound in a loop, as a run is folded in one. Each node the loop
+/// passes remembers the type it ended at and whether a sign lay at or below it, so the node
+/// below one already typed is a lookup: a chain of `- - - …` is typed once, not once at each
+/// level (quadratic in the chain).
 fn ty(node: &SyntaxNode, source: &str) -> Ty {
+    let mut path: Vec<(SyntaxNode, bool)> = Vec::new();
     let mut node = node.clone();
-    let mut signed = false;
-    loop {
+    let (leaf, mut signed) = loop {
         crate::step();
+        if let Some(known) = CHAINS.with(|c| c.borrow().get(&node).copied()) {
+            break known;
+        }
         match node.kind() {
             K::PARENTHESIZED_EXPRESSION | K::UNARY_EXPRESSION => {
-                signed |= node.kind() == K::UNARY_EXPRESSION;
+                path.push((node.clone(), node.kind() == K::UNARY_EXPRESSION));
                 match node.first_child() {
                     Some(inner) => node = inner,
-                    None => return Ty::Unknown,
+                    None => break (Ty::Unknown, false),
                 }
             }
-            _ => {
-                let t = ty_of(&node, source);
-                return if signed && !t.numeric() {
-                    Ty::Unknown
-                } else {
-                    t
-                };
-            }
+            _ => break (ty_of(&node, source), false),
         }
+    };
+    let mut at_top = signed;
+    for (passed, sign) in path.into_iter().rev() {
+        signed |= sign;
+        at_top = signed;
+        CHAINS.with(|c| c.borrow_mut().insert(passed, (leaf, signed)));
+    }
+    if at_top && !leaf.numeric() {
+        Ty::Unknown
+    } else {
+        leaf
     }
 }
 
@@ -330,11 +340,17 @@ thread_local! {
     /// its operands' types, so without it `((1 + 1) + 1) …` would be typed again at every depth.
     static TYPES: std::cell::RefCell<HashMap<SyntaxNode, Ty>> =
         std::cell::RefCell::new(HashMap::new());
+
+    /// The parenthesized and signed nodes [`ty`] has unwound: the type of what they hold, and
+    /// whether a sign lies at or below them.
+    static CHAINS: std::cell::RefCell<HashMap<SyntaxNode, (Ty, bool)>> =
+        std::cell::RefCell::new(HashMap::new());
 }
 
 /// Forgets the types of the last query's runs (its tree is gone).
 pub(crate) fn forget_types() {
     TYPES.with(|t| t.borrow_mut().clear());
+    CHAINS.with(|c| c.borrow_mut().clear());
 }
 
 /// The type of a run of `+ - * / %`: each level's right operand folded in, from the innermost
@@ -826,5 +842,24 @@ pub(crate) fn check_predicate_fields(
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forget_types_empties_both_caches() {
+        let root =
+            SyntaxNode::new_root(crate::parser::parse("process where (1 + 2) * 3 > 4").green);
+        for node in root.descendants() {
+            let _ = ty(&node, "process where (1 + 2) * 3 > 4");
+        }
+        assert!(TYPES.with(|t| !t.borrow().is_empty()));
+        assert!(CHAINS.with(|c| !c.borrow().is_empty()));
+        forget_types();
+        assert!(TYPES.with(|t| t.borrow().is_empty()));
+        assert!(CHAINS.with(|c| c.borrow().is_empty()));
     }
 }

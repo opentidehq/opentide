@@ -10,7 +10,7 @@
 //! and the loop goes on.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -71,9 +71,13 @@ struct Inner {
 
 /// The lines of a stream, one at a time, without their `\n`; a last line
 /// without one is read at the end of input.
+///
+/// Read with [`BufRead::read_until`], as the MCP server does (linear in the
+/// line's length, std's documented behaviour). No length is capped, as in the
+/// MCP server: the client owns this pipe and a message is parsed whole, so a
+/// cap would be a protocol change with an error of its own (#2934).
 pub struct Lines<R> {
-    source: R,
-    pending: Vec<u8>,
+    source: BufReader<R>,
     ended: bool,
 }
 
@@ -81,8 +85,7 @@ impl<R: Read> Lines<R> {
     /// The lines `source` will give.
     pub fn new(source: R) -> Lines<R> {
         Lines {
-            source,
-            pending: Vec::new(),
+            source: BufReader::new(source),
             ended: false,
         }
     }
@@ -91,28 +94,29 @@ impl<R: Read> Lines<R> {
     /// whole line is waiting (a last line without its `\n` waits for the end
     /// of input).
     pub fn buffered_line(&mut self) -> Option<Vec<u8>> {
-        let end = self.pending.iter().position(|byte| *byte == b'\n')?;
-        let mut line: Vec<u8> = self.pending.drain(..=end).collect();
-        line.pop();
+        let waiting = self.source.buffer();
+        let end = waiting.iter().position(|byte| *byte == b'\n')?;
+        let line = waiting[..end].to_vec();
+        self.source.consume(end + 1);
         Some(line)
     }
 
     /// The next line, reading as much as it takes; `None` at the end of
     /// input (or once reading fails).
     pub fn next_line(&mut self) -> Option<Vec<u8>> {
-        let mut chunk = [0_u8; 8192];
-        loop {
-            if let Some(end) = self.pending.iter().position(|byte| *byte == b'\n') {
-                let mut line: Vec<u8> = self.pending.drain(..=end).collect();
+        if self.ended {
+            return None;
+        }
+        let mut line = Vec::new();
+        match self.source.read_until(b'\n', &mut line) {
+            Ok(_) if line.last() == Some(&b'\n') => {
                 line.pop();
-                return Some(line);
+                Some(line)
             }
-            if self.ended {
-                return (!self.pending.is_empty()).then(|| std::mem::take(&mut self.pending));
-            }
-            match self.source.read(&mut chunk) {
-                Ok(0) | Err(_) => self.ended = true,
-                Ok(read) => self.pending.extend_from_slice(&chunk[..read]),
+            // The end of input, or a failed read: what came is the last line.
+            _ => {
+                self.ended = true;
+                (!line.is_empty()).then_some(line)
             }
         }
     }
@@ -745,6 +749,95 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A source that gives at most `step` bytes a read, as a pipe does, from
+    /// `head`, then `fill` bytes of `b'x'`, then `tail`.
+    struct Pipe {
+        head: Vec<u8>,
+        fill: usize,
+        tail: Vec<u8>,
+        step: usize,
+    }
+
+    impl Read for Pipe {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let room = out.len().min(self.step);
+            if !self.head.is_empty() {
+                let n = room.min(self.head.len());
+                out[..n].copy_from_slice(&self.head[..n]);
+                self.head.drain(..n);
+                return Ok(n);
+            }
+            if self.fill > 0 {
+                let n = room.min(self.fill);
+                out[..n].fill(b'x');
+                self.fill -= n;
+                return Ok(n);
+            }
+            let n = room.min(self.tail.len());
+            out[..n].copy_from_slice(&self.tail[..n]);
+            self.tail.drain(..n);
+            Ok(n)
+        }
+    }
+
+    fn pipe(head: &[u8], fill: usize, tail: &[u8], step: usize) -> Lines<Pipe> {
+        Lines::new(Pipe {
+            head: head.to_vec(),
+            fill,
+            tail: tail.to_vec(),
+            step,
+        })
+    }
+
+    #[test]
+    fn lines_are_split_at_each_newline_however_the_reads_fall() {
+        for step in [1, 2, 3, 8192] {
+            let mut lines = pipe(b"a\nbc\n\r\n\nlast", 0, b"", step);
+            let mut got = Vec::new();
+            while let Some(line) = lines.next_line() {
+                got.push(line);
+            }
+            let want: [&[u8]; 5] = [b"a", b"bc", b"\r", b"", b"last"];
+            assert_eq!(got, want, "reads of {step}");
+            assert_eq!(lines.next_line(), None, "reads of {step}");
+        }
+        let mut lines = pipe(b"", 0, b"", 8192);
+        assert_eq!(lines.next_line(), None, "no input, no line");
+        let mut lines = pipe(b"\n", 0, b"", 8192);
+        assert_eq!(lines.next_line(), Some(Vec::new()), "an empty line");
+        assert_eq!(lines.next_line(), None);
+    }
+
+    #[test]
+    fn buffered_line_gives_the_whole_lines_a_read_brought_and_no_more() {
+        let mut lines = pipe(b"one\ntwo\nthr", 0, b"", 8192);
+        assert_eq!(lines.next_line().as_deref(), Some(&b"one"[..]));
+        assert_eq!(lines.buffered_line().as_deref(), Some(&b"two"[..]));
+        assert_eq!(lines.buffered_line(), None, "`thr` is not a whole line");
+        assert_eq!(lines.next_line().as_deref(), Some(&b"thr"[..]));
+        assert_eq!(lines.next_line(), None);
+    }
+
+    /// #2934: one line of 64 MiB, read 8 KiB at a time, is read in time that
+    /// grows with its length. Searching `pending` again from its start after
+    /// every read took about 8192 x 32 MiB byte comparisons, tens of seconds;
+    /// the bound is generous for a loaded host and far under the old time.
+    #[test]
+    fn a_long_line_is_read_in_linear_time() {
+        const LEN: usize = 64 << 20;
+        let mut lines = pipe(b"", LEN, b"\nnext\n", 8192);
+        let started = std::time::Instant::now();
+        let line = lines.next_line().expect("the long line");
+        let took = started.elapsed();
+        assert_eq!(line.len(), LEN);
+        assert!(line.iter().all(|byte| *byte == b'x'));
+        assert_eq!(lines.next_line().as_deref(), Some(&b"next"[..]));
+        assert!(
+            took < Duration::from_secs(8),
+            "64 MiB in 8 KiB reads took {took:?}"
+        );
+    }
 
     fn params(text: &str) -> Result<RunRequest, &'static str> {
         run_params(&parse_message(text).unwrap_or(Json::Null)).map_err(|ProtocolError(_, m)| m)

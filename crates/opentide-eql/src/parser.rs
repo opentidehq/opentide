@@ -13,10 +13,16 @@
 
 use crate::lexer::lex;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
+use opentide_parse::rowan;
 use opentide_parse::{
-    CompletedMarker, Grammar, Input, Lexeme, Parse, Parser, TokenSet, build, debug_errors,
-    debug_tree,
+    CompletedMarker, Grammar, Input, Lexeme, Parse, Parser, TokenKind, TokenSet, build,
+    debug_errors, debug_tree, set_kind,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_parse::{lemma_tiled_rekinded, lexeme_span, tiled};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Nesting deeper than this is one error. A level is a parenthesis, a call, a sign, a `not`, a
 /// list, a subquery, or an operand under an operator of a looser level (so `(a or b == c` is
@@ -123,27 +129,62 @@ const UNARY: u8 = 7;
 pub const EXPECTED_EXPRESSION: &str = "an expression is missing";
 pub const UNEXPECTED: &str = "unexpected token";
 
+verus! {
+
+/// The keyword a lexeme is, when it is a word whose text is one. Claims
+/// nothing: the kind does not move a lexeme's span.
+#[verifier::external_body]
+fn keyword(source: &str, lexeme: &Lexeme) -> Option<rowan::SyntaxKind> {
+    if lexeme.kind != K::WORD.raw() {
+        return None;
+    }
+    let text = crate::cut(source, lexeme.range.start().into(), lexeme.range.end().into());
+    KEYWORDS.iter().find(|(word, _)| *word == text).map(|(_, kind)| kind.raw())
+}
+
 /// Re-kinds the reserved words: Elasticsearch reserves every keyword, so a word with a
-/// keyword's text is that keyword wherever it stands.
-fn keywords(source: &str, mut lexemes: Vec<Lexeme>) -> Vec<Lexeme> {
-    for lexeme in &mut lexemes {
-        if lexeme.kind == K::WORD.raw() {
-            let text = crate::cut(
-                source,
-                lexeme.range.start().into(),
-                lexeme.range.end().into(),
-            );
-            if let Some((_, kind)) = KEYWORDS.iter().find(|(word, _)| *word == text) {
-                lexeme.kind = kind.raw();
-            }
+/// keyword's text is that keyword wherever it stands. The spans do not move: the lexemes
+/// still tile the source.
+fn keywords(source: &str, lexemes: Vec<Lexeme>) -> (r: Vec<Lexeme>)
+    requires
+        tiled(lexemes@, source.spec_bytes()),
+    ensures
+        tiled(r@, source.spec_bytes()),
+{
+    let ghost lexed = lexemes@;
+    let mut lexemes = lexemes;
+    let n = lexemes.len();
+    let mut i = 0;
+    while i < n
+        invariant
+            n == lexed.len(),
+            lexemes@.len() == n,
+            i <= n,
+            forall|k: int|
+                0 <= k < n ==> lexeme_span(#[trigger] lexemes@[k]) == lexeme_span(lexed[k]),
+        decreases n - i,
+    {
+        if let Some(kind) = keyword(source, &lexemes[i]) {
+            set_kind(&mut lexemes, i, kind);
         }
+        i += 1;
+    }
+    proof {
+        lemma_tiled_rekinded(lexed, lexemes@, source.spec_bytes());
     }
     lexemes
 }
 
+/// The parser's input: `source`'s lexemes, keywords re-kinded, which tile it.
+fn input(source: &str, grammar: Grammar) -> Input<'_> {
+    Input::new(source, keywords(source, lex(source)), grammar)
+}
+
+} // verus!
+
 /// Parses `source`.
 pub fn parse(source: &str) -> Parse {
-    let input = Input::new(source, keywords(source, lex(source)), GRAMMAR);
+    let input = input(source, GRAMMAR);
     let mut p = Parser::new(&input);
     let root = p.start();
     if at(&mut p, K::PIPE) {
@@ -155,7 +196,7 @@ pub fn parse(source: &str) -> Parse {
         if at(&mut p, K::PIPE) {
             pipe_stage(&mut p);
         } else {
-            p.err_until(UNEXPECTED, K::set(&[K::PIPE]));
+            p.err_until(UNEXPECTED, const { K::set(&[K::PIPE]) });
         }
     }
     root.complete(&mut p, K::SOURCE_FILE.raw());
@@ -412,7 +453,7 @@ fn pipe_stage(p: &mut Parser<'_>) {
         list(p);
     }
     if !p.at_eof() && !at(p, K::PIPE) {
-        p.err_until(UNEXPECTED, K::set(&[K::PIPE]));
+        p.err_until(UNEXPECTED, const { K::set(&[K::PIPE]) });
     }
     m.complete(p, K::PIPE_STAGE.raw());
 }
@@ -487,8 +528,8 @@ fn expr_bp(p: &mut Parser<'_>, min: u8) {
 #[inline(never)]
 fn expect_infix(p: &mut Parser<'_>, min: u8, ceiling: u8) {
     let levels = [
-        (OR, K::set(&[K::OR_KW])),
-        (AND, K::set(&[K::AND_KW])),
+        (OR, const { K::set(&[K::OR_KW]) }),
+        (AND, const { K::set(&[K::AND_KW]) }),
         (COMPARISON, COMPARISON_OPS),
         (ADDITIVE, ADDITIVE_OPS),
         (MULTIPLICATIVE, MULTIPLICATIVE_OPS),
@@ -566,15 +607,19 @@ fn predicate(p: &mut Parser<'_>, subject: CompletedMarker) -> CompletedMarker {
 fn tilde_operator(p: &mut Parser<'_>, n: usize) -> Option<K> {
     let kind = K::from_raw(p.nth(n));
     if n == 0 {
-        p.at_set(K::set(&[
-            K::IN_KW,
-            K::IN_TILDE,
-            K::COLON,
-            K::LIKE_KW,
-            K::LIKE_TILDE,
-            K::REGEX_KW,
-            K::REGEX_TILDE,
-        ]));
+        p.at_set(
+            const {
+                K::set(&[
+                    K::IN_KW,
+                    K::IN_TILDE,
+                    K::COLON,
+                    K::LIKE_KW,
+                    K::LIKE_TILDE,
+                    K::REGEX_KW,
+                    K::REGEX_TILDE,
+                ])
+            },
+        );
     }
     match kind {
         K::IN_KW | K::COLON | K::LIKE_KW | K::REGEX_KW => Some(kind),
@@ -608,8 +653,11 @@ fn parenthesized_list(p: &mut Parser<'_>, expressions: bool) {
 
 /// `)` or `]`; anything before it is one error node.
 fn close(p: &mut Parser<'_>, kind: K) {
-    if !at(p, kind) && !p.at_eof() && !p.at_set(K::set(&[K::PIPE, K::R_BRACK])) {
-        p.err_until(UNEXPECTED, K::set(&[kind, K::PIPE, K::R_BRACK]));
+    let stop = const { K::set(&[K::PIPE, K::R_BRACK]) };
+    if !at(p, kind) && !p.at_eof() && !p.at_set(stop) {
+        // `kind` is a closing token; a node kind is never the current token.
+        let stop = TokenKind::new(kind.raw()).map_or(stop, |kind| stop.with(kind));
+        p.err_until(UNEXPECTED, stop);
     }
     expect(p, kind);
 }
@@ -670,7 +718,8 @@ fn missing_expression(p: &mut Parser<'_>, min: u8) {
     let mut start = EXPR_START;
     if min > COMPARISON {
         start = TokenSet::EMPTY;
-        for kind in EXPR_START.iter().filter(|&k| k != K::NOT_KW.raw()) {
+        let kinds = EXPR_START.iter().filter(|&k| k != K::NOT_KW.raw());
+        for kind in kinds.filter_map(TokenKind::new) {
             start = start.with(kind);
         }
     }

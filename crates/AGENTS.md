@@ -13,6 +13,8 @@ Before editing, read the one skill that matches the change. Skills follow the [A
 | A `crates/CHANGELOG.md` entry, or an engine release's notes | `.agents/skills/engine-release-notes/SKILL.md` |
 | A release: the release train (`.github/workflows/publish.yml`, `vX.Y.Z` tags; `scripts/engine/release.py` for the crates and assets); the engine's own `engine-v*` releases are retired | `release-management`, in the root `AGENTS.md`'s skills table |
 | `data/catalogs/`, `highlights/spec.toml`, `crates/testdata/conformance`, `crates/testdata/oracles`, `scripts/engine/oracles`, schema sync | `.agents/skills/catalogs/SKILL.md` |
+| A `mutants` issue (a survivor of the nightly's cargo-mutants run), or how strong a change's tests are | `.agents/skills/mutants/SKILL.md`: kill each survivor with a test in the mutated package, or show it is equivalent, gone or platform-only |
+| Code that computes an offset, a span, a bound, a count, an ordering or a round trip; a module with `verus!` proofs | `.agents/skills/verus/SKILL.md`: whether it is in scope for formal verification, and how a proof is kept |
 | A new query language (S1QL, Sigma) | `.agents/skills/add-language/SKILL.md`: its checklist and definition of done, which link every rule the language meets (then the rows above) |
 
 ## Product
@@ -25,12 +27,13 @@ Engines are I/O-free. Hosts (`opentide-lsp`, the WASM crate, the TypeScript pack
 
 ## Crates and layers
 
-One workspace (root `Cargo.toml`, one `Cargo.lock`; `fuzz/` keeps its own). A crate depends only on crates of a lower layer, or of a lower tier of its own layer; `cargo xtask check-layers` enforces [`xtask/layers.toml`](../xtask/layers.toml), the one copy of the table (plan §4), and a new crate fails it until it is placed there.
+One workspace (root `Cargo.toml`, one `Cargo.lock`). A crate depends only on crates of a lower layer, or of a lower tier of its own layer; `cargo xtask check-layers` enforces [`xtask/layers.toml`](../xtask/layers.toml), the one copy of the table (plan §4), and a new crate fails it until it is placed there.
 
 | Layer, tier | Crates (each with an `AGENTS.md`) |
 | --- | --- |
-| foundation 0 | [`opentide-core`](opentide-core/AGENTS.md), [`opentide-schema-derive`](opentide-schema-derive/AGENTS.md) (the `#[derive(FromNode)]` proc-macro opentide-schema uses), [`opentide-dataset`](opentide-dataset/AGENTS.md) (the embedded datasets, compressed at build time and decoded on first use, #1743), [`opentide-cassette`](opentide-cassette/AGENTS.md) (the recorded-HTTP harness, UC-4.1, not published) |
-| foundation 1 | [`opentide-parse`](opentide-parse/AGENTS.md) (the pure-Rust parsers' toolkit, ADR 0012), [`opentide-highlight`](opentide-highlight/AGENTS.md), [`opentide-ecs`](opentide-ecs/AGENTS.md) |
+| specification | [`opentide-spec`](opentide-spec/AGENTS.md) (the ghost specifications and lemmas the Verus proofs share, #2588; a normal build erases them) |
+| foundation 0 | [`opentide-core`](opentide-core/AGENTS.md), [`opentide-schema-derive`](opentide-schema-derive/AGENTS.md) (the `#[derive(FromNode)]` proc-macro opentide-schema uses), [`opentide-dataset`](opentide-dataset/AGENTS.md) (the embedded datasets, compressed at build time and decoded on first use, #1743) |
+| foundation 1 | [`opentide-parse`](opentide-parse/AGENTS.md) (the pure-Rust parsers' toolkit, ADR 0012), [`opentide-highlight`](opentide-highlight/AGENTS.md), [`opentide-ecs`](opentide-ecs/AGENTS.md), [`opentide-cassette`](opentide-cassette/AGENTS.md) (the recorded-HTTP harness, UC-4.1, not published; on opentide-core for the masking kernel its redaction uses, #2632) |
 | foundation 2 | [`opentide-kql`](opentide-kql/AGENTS.md), [`opentide-spl`](opentide-spl/AGENTS.md), [`opentide-kuery`](opentide-kuery/AGENTS.md), [`opentide-falco`](opentide-falco/AGENTS.md), [`opentide-cql`](opentide-cql/AGENTS.md), [`opentide-yara`](opentide-yara/AGENTS.md), [`opentide-yaral`](opentide-yaral/AGENTS.md), [`opentide-exabeam`](opentide-exabeam/AGENTS.md), [`opentide-datadog`](opentide-datadog/AGENTS.md). A new query language goes here, with an `AGENTS.md` |
 | foundation 3 | [`opentide-lucene`](opentide-lucene/AGENTS.md) (above kuery: each tells the other's rules by the other's grammar) |
 | foundation 4 | [`opentide-esql`](opentide-esql/AGENTS.md), [`opentide-eql`](opentide-eql/AGENTS.md) |
@@ -39,7 +42,9 @@ One workspace (root `Cargo.toml`, one `Cargo.lock`; `fuzz/` keeps its own). A cr
 | application 0, 1 | [`opentide-lsp`](opentide-lsp/AGENTS.md), then [`opentide-cli`](opentide-cli/AGENTS.md) (the command line, UC-3.3, which hosts the language server: `lsp start`) |
 | facade | [`opentide`](opentide/AGENTS.md): the Rust SDK, the only crate with a stability promise (UC-5.1, #836) |
 | bindings | [`opentide-native`](../bindings/python/AGENTS.md) (`bindings/python/`), [`opentide-wasm`](opentide-wasm/AGENTS.md), [`opentide-node`](../bindings/node/AGENTS.md) (`bindings/node`, the npm package `@opentide/opentide`, UC-5.3) |
-| tooling | [`xtask`](../xtask/AGENTS.md) |
+| tooling 0 | [`opentide-fuzz`](opentide-fuzz/AGENTS.md) (the fuzz targets as functions, replayed under nextest, #2760, and fuzzed by the engine of #2761), beside `xtask-verus` |
+| tooling 1 | [`opentide-fuzz-engine`](opentide-fuzz-engine/AGENTS.md) (the fuzzing engine, LibAFL's core with SanitizerCoverage hooks in Rust, Linux only, ADR 0020; it links `opentide-fuzz`) |
+| tooling 2 | [`xtask`](../xtask/AGENTS.md) |
 
 ## Hard rules
 

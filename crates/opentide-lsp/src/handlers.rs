@@ -11,9 +11,9 @@ use lsp_server::{ErrorCode, Request, Response};
 use lsp_types as lsp;
 use lsp_types::notification::Notification as _;
 use opentide_analysis::{
-    VISIBILITY_CONFIGURATION, WorkspaceHost, codes, compiled_kql, compiled_spl, completions,
-    configuration_completions, configuration_hover, declare_dataset, hover, signature_help,
-    workspace_index,
+    DatasetDeclaration, VISIBILITY_CONFIGURATION, WorkspaceHost, codes, compiled_kql, compiled_spl,
+    completions, configuration_completions, configuration_hover, declare_dataset, hover,
+    signature_help, workspace_index,
 };
 use opentide_core::{ByteSpan, LanguageId, LineIndex, Position, Range, span_to_range};
 use opentide_highlight::encode_lsp_semantic_tokens;
@@ -132,7 +132,7 @@ pub mod custom {
 
     /// Debug builds: a handler that panics, for the isolation test. These
     /// test hooks are left out of fuzz builds (`--cfg fuzzing`, which
-    /// cargo-fuzz sets with debug assertions on): a fuzzer that finds
+    /// `cargo xtask fuzz` sets with debug assertions on): a fuzzer that finds
     /// `opentide/__panic` or a long `opentide/__sleep` reports the hook, not a
     /// bug.
     #[cfg(all(debug_assertions, not(fuzzing)))]
@@ -611,6 +611,10 @@ fn read_caps(caps: &lsp::ClientCapabilities, raw: &Value) -> crate::session::Cli
             && edit
                 .and_then(|e| e.resource_operations.as_ref())
                 .is_some_and(|ops| ops.contains(&lsp::ResourceOperationKind::Rename)),
+        disabled_code_actions: text
+            .and_then(|t| t.code_action.as_ref())
+            .and_then(|c| c.disabled_support)
+            .unwrap_or(false),
         code_description: publish
             .and_then(|p| p.code_description_support)
             .unwrap_or(false),
@@ -819,6 +823,12 @@ fn did_open(session: &mut Session, params: lsp::DidOpenTextDocumentParams) {
         // Some other YAML (`.github/workflows/ci.yml`).
         return;
     }
+    if let Some(error) = session.refuses_text(item.text.len()) {
+        // Never read: its offsets would not fit the `u32`s every position
+        // is made of (#2713).
+        session.refuse_text(uri, "cannot open", error);
+        return;
+    }
     let path = uri_to_path(uri);
     session.discover_root(&path);
     // A byte-order mark is not text: the editor counts no column for it.
@@ -866,6 +876,21 @@ fn did_change(session: &mut Session, params: lsp::DidChangeTextDocumentParams) {
             None => return,
         },
     };
+    if known.is_none()
+        && params
+            .content_changes
+            .first()
+            .is_none_or(|c| c.range.is_some())
+    {
+        // An edit of a range in a text the server does not hold (refused as
+        // too large, #2713, or never opened) has no text to apply to: it is
+        // not applied to an empty one. The next full-text change or `didOpen`
+        // gives the server the document again.
+        session.log_warning(&format!(
+            "ignoring an incremental change of {uri}: the server does not hold the document"
+        ));
+        return;
+    }
     // The document's text is edited in place, not copied (#1943): it is
     // replaced below whatever the edits are.
     let current = session
@@ -874,6 +899,20 @@ fn did_change(session: &mut Session, params: lsp::DidChangeTextDocumentParams) {
         .map(|d| std::mem::take(&mut d.text))
         .unwrap_or_default();
     let mut text = apply_content_changes(current, params.content_changes);
+    if let Some(error) = session.refuses_text(text.len()) {
+        // The text was taken out of the document: close it, so nothing is
+        // read from a stale or an oversize buffer (#2713).
+        session.refuse_text(&uri, "cannot apply the change to", error);
+        did_close(
+            session,
+            lsp::DidCloseTextDocumentParams {
+                text_document: lsp::TextDocumentIdentifier {
+                    uri: params.text_document.uri,
+                },
+            },
+        );
+        return;
+    }
     if text.starts_with('\u{feff}') {
         text.drain(..'\u{feff}'.len_utf8());
     }
@@ -984,22 +1023,27 @@ fn mark_configuration(session: &Session) {
     }
 }
 
+/// The text after the editor's changes, in order (`didChange`): a change with
+/// a range replaces it, one without replaces the whole text. Proved
+/// (`crate::edit`, #2634): the result is the editor's text for every text and
+/// every sequence of changes, and no position can fall off a char boundary,
+/// since the edit counts chars and never slices bytes.
 fn apply_content_changes(
     text: impl Into<String>,
     changes: impl IntoIterator<Item = lsp::TextDocumentContentChangeEvent>,
 ) -> String {
-    let mut current = text.into();
-    for change in changes {
-        match change.range {
-            Some(range) => {
-                let start = offset(&current, range.start);
-                let end = offset(&current, range.end).max(start);
-                current.replace_range(start..end, &change.text);
-            }
-            None => current = change.text,
-        }
-    }
-    current
+    let position = |p: lsp::Position| crate::edit::Pos {
+        line: p.line,
+        character: p.character,
+    };
+    let changes: Vec<crate::edit::Change> = changes
+        .into_iter()
+        .map(|change| crate::edit::Change {
+            range: change.range.map(|r| (position(r.start), position(r.end))),
+            text: change.text,
+        })
+        .collect();
+    crate::edit::apply_changes(text.into(), &changes)
 }
 
 /// Read again the files a watcher reports: an object file re-indexes its
@@ -1699,10 +1743,14 @@ struct ItemData {
     field_path: Option<String>,
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
-)]
+/// The range a dotted completion replaces: from `word_start` to the caret,
+/// both read from the text. The client's own column is not used: past the end
+/// of its line it names no character, while `offset` is clamped to the line
+/// (#2930). `offset` is the clamped caret, `word_start` at or before it.
+fn completion_edit_range(text: &str, word_start: usize, offset: usize) -> lsp::Range {
+    span_range(text, ByteSpan::new(word_start, offset))
+}
+
 fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Option<Value> {
     let (uri, doc, offset) = at(session, &params.text_document_position)?;
     let typed_space = params.context.as_ref().is_some_and(|c| {
@@ -1717,7 +1765,6 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
     {
         return None;
     }
-    let position = params.text_document_position.position;
     // A dotted field label (`process.parent.name`) replaces the whole dotted
     // prefix already typed. Editors split words at `.`, so plain insertText
     // would append after `process.`.
@@ -1726,12 +1773,7 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
         c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@' | '-')
     });
     let dotted = crate::cut(before, word_start, before.len());
-    let start = lsp::Position::new(
-        position.line,
-        position
-            .character
-            .saturating_sub(dotted.encode_utf16().count() as u32),
-    );
+    let edit_range = completion_edit_range(&doc.text, word_start, offset);
     let found = if doc.language == LanguageId::Config {
         configuration_completions(
             crate::models::configuration_schemas(),
@@ -1808,12 +1850,10 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
                     .filter_text
                     .clone()
                     .or_else(|| dotted_edit.then(|| c.label.clone())),
-                text_edit: dotted_edit.then(|| {
-                    lsp::CompletionTextEdit::Edit(lsp::TextEdit {
-                        range: lsp::Range::new(start, position),
-                        new_text,
-                    })
-                }),
+                text_edit: dotted_edit.then_some(lsp::CompletionTextEdit::Edit(lsp::TextEdit {
+                    range: edit_range,
+                    new_text,
+                })),
                 data: serde_json::to_value(data).ok(),
                 label: c.label,
                 ..Default::default()
@@ -2394,6 +2434,14 @@ fn handle_code_action(
             .collect()
     };
     if wanted(only, &lsp::CodeActionKind::QUICKFIX) {
+        // The styles of the document's scalars and its line table, built
+        // once for every title (#3125, review of #3178).
+        let shown_by = session.docs.get(uri.as_str()).map(|doc| {
+            (
+                opentide_analysis::tide::ShownStyles::new(&doc.text),
+                opentide_core::LineIndex::new(&doc.text),
+            )
+        });
         for finding in &findings {
             let Some(suggestion) = &finding.suggestion else {
                 continue;
@@ -2409,10 +2457,22 @@ fn handle_code_action(
             let end = Position::new(range.end.line, range.end.character);
             let (replaced, new_text) =
                 suggestion_edit(&finding.code, Range::new(start, end), suggestion, text);
+            // The title shows the engine's text; the edit writes it for the
+            // YAML scalar that holds the query, with its escapes (#3125).
+            let shown = match &shown_by {
+                Some((styles, index)) => {
+                    let at = index.offset(opentide_core::Position::new(
+                        range.start.line,
+                        range.start.character,
+                    ));
+                    styles.shown(at, suggestion)
+                }
+                None => suggestion.clone(),
+            };
             let title = if finding.code == codes::MICROSOFT_DEFENDER_UNPROJECTED_OUTPUT {
-                format!("Append {suggestion}")
+                format!("Append {shown}")
             } else {
-                format!("Apply suggestion: {suggestion}")
+                format!("Apply suggestion: {shown}")
             };
             actions.push(lsp::CodeActionOrCommand::CodeAction(lsp::CodeAction {
                 title,
@@ -2575,7 +2635,7 @@ fn declare_actions(
     let existing = r
         .visibility
         .clone()
-        .or_else(|| std::fs::read_to_string(&file).ok());
+        .or_else(|| crate::session::read_text(&file).ok());
     if existing.is_none() && !session.caps.create_files {
         return Vec::new();
     }
@@ -2591,7 +2651,27 @@ fn declare_actions(
         if !seen.insert((platform, name.clone())) {
             continue;
         }
-        let edit = declare_dataset(existing.as_deref(), platform, &name);
+        let edit = match declare_dataset(existing.as_deref(), platform, &name) {
+            DatasetDeclaration::Edit(edit) => edit,
+            // Declared already (the diagnostic is stale): nothing to add.
+            DatasetDeclaration::AlreadyDeclared => continue,
+            // The file cannot be edited safely (#2795): say why, where the
+            // client shows a disabled action; otherwise offer nothing.
+            DatasetDeclaration::Refused(reason) => {
+                if session.caps.disabled_code_actions {
+                    actions.push(lsp::CodeActionOrCommand::CodeAction(lsp::CodeAction {
+                        title: format!(
+                            "Add a [[logsources]] entry declaring '{name}' to visibility.toml"
+                        ),
+                        kind: Some(lsp::CodeActionKind::QUICKFIX),
+                        diagnostics: Some(vec![finding.diagnostic.clone()]),
+                        disabled: Some(lsp::CodeActionDisabled { reason }),
+                        ..Default::default()
+                    }));
+                }
+                continue;
+            }
+        };
         let text_edit = lsp::TextEdit {
             range: lsp_range(edit.range),
             new_text: edit.new_text,
@@ -2671,18 +2751,25 @@ fn suggestion_range(code: &str, range: Range, text: Option<&str>) -> Range {
         return range;
     }
     let units: usize = word.chars().map(char::len_utf16).sum();
-    let end = Position::new(
-        range.start.line,
-        range
-            .start
-            .character
-            .saturating_add(u32::try_from(units).unwrap_or(u32::MAX)),
-    );
-    // Never past the diagnostic's own end.
-    if (end.line, end.character) > (range.end.line, range.end.character) {
-        return range;
+    // Proved (`crate::fixes::narrowed`, #2665): inside `range`, on its first
+    // line, unless it is the range itself.
+    let narrowed = crate::fixes::narrowed(fix_span(range), units);
+    Range::new(
+        Position::new(narrowed.start.line, narrowed.start.character),
+        Position::new(narrowed.end.line, narrowed.end.character),
+    )
+}
+
+/// `range` as the fix-all kernel reads it.
+fn fix_span(range: Range) -> crate::fixes::Span {
+    let pos = |p: Position| crate::edit::Pos {
+        line: p.line,
+        character: p.character,
+    };
+    crate::fixes::Span {
+        start: pos(range.start),
+        end: pos(range.end),
     }
-    Range::new(range.start, end)
 }
 
 /// Every suggestion of the document as one edit; overlapping ones after the
@@ -2709,20 +2796,16 @@ fn fix_all(session: &Session, uri: &lsp::Uri) -> Option<lsp::CodeActionOrCommand
         })
         .collect();
     fixes.sort_by_key(|(range, _)| (range.start.line, range.start.character));
-    let mut edits: Vec<lsp::TextEdit> = Vec::new();
-    let mut last_end: Option<Position> = None;
-    for (range, new_text) in fixes {
-        if last_end.is_some_and(|end| {
-            (range.start.line, range.start.character) < (end.line, end.character)
-        }) {
-            continue;
-        }
-        last_end = Some(range.end);
-        edits.push(lsp::TextEdit {
-            range: lsp_range(range),
-            new_text,
-        });
-    }
+    // Proved (`crate::fixes::select_disjoint`, #2665): each edit is a
+    // suggestion's own, and they are sorted and pairwise disjoint.
+    let spans: Vec<crate::fixes::Span> = fixes.iter().map(|(range, _)| fix_span(*range)).collect();
+    let edits: Vec<lsp::TextEdit> = crate::fixes::select_disjoint(&spans)
+        .into_iter()
+        .map(|at| lsp::TextEdit {
+            range: lsp_range(fixes[at].0),
+            new_text: fixes[at].1.clone(),
+        })
+        .collect();
     if edits.is_empty() {
         return None;
     }
@@ -2946,44 +3029,55 @@ fn handle_inlay(
     )
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
-)]
 fn handle_selection_range(
     session: &mut Session,
     params: lsp::SelectionRangeParams,
 ) -> Option<Vec<lsp::SelectionRange>> {
     let doc = session.docs.get(params.text_document.uri.as_str())?;
-    let lines: Vec<&str> = doc.text.lines().collect();
-    let width = |line: usize| {
-        lines
-            .get(line)
-            .map_or(0, |l| l.encode_utf16().count() as u32)
-    };
     Some(
         params
             .positions
             .iter()
-            .map(|p| {
-                let line = p.line as usize;
-                let (parent_start, parent_end) = enclosing_block(&lines, line);
-                lsp::SelectionRange {
-                    range: lsp::Range::new(
-                        lsp::Position::new(p.line, 0),
-                        lsp::Position::new(p.line, width(line)),
-                    ),
-                    parent: Some(Box::new(lsp::SelectionRange {
-                        range: lsp::Range::new(
-                            lsp::Position::new(parent_start, 0),
-                            lsp::Position::new(parent_end, width(parent_end as usize)),
-                        ),
-                        parent: None,
-                    })),
-                }
-            })
+            .map(|p| selection_range_at(&doc.text, *p))
             .collect(),
     )
+}
+
+/// The selection chain at `position`: the line, then the indented block that
+/// encloses it. Every parent contains its child (LSP 3.17, `SelectionRange`),
+/// at every position. Lines are the server's own (`opentide_core`'s proved
+/// position model, which every other answer uses): they end at `\n`, and a
+/// `\r` is a column of its line, so a text that ends in a line break has a
+/// last, empty line, and a caret there is answered by that empty range alone
+/// (nothing on earlier lines contains it). A position past the end of the
+/// text is clamped to its last line. A parent equal to its child is left out.
+fn selection_range_at(text: &str, position: lsp::Position) -> lsp::SelectionRange {
+    let lines: Vec<&str> = text.split('\n').collect();
+    // The byte span of each line, `\n` excluded.
+    let mut spans = Vec::with_capacity(lines.len());
+    let mut start = 0;
+    for line in &lines {
+        spans.push(ByteSpan::new(start, start + line.len()));
+        start += line.len() + 1;
+    }
+    let line = (position.line as usize).min(lines.len() - 1);
+    let range = span_range(text, spans[line]);
+    // The block ends at `line` or after it, even when `line` is blank.
+    let (block_start, block_end) = enclosing_block(&lines, line);
+    let block_end = block_end as usize;
+    let block = span_range(
+        text,
+        ByteSpan::new(spans[block_start as usize].start, spans[block_end].end),
+    );
+    lsp::SelectionRange {
+        range,
+        parent: (block != range).then(|| {
+            Box::new(lsp::SelectionRange {
+                range: block,
+                parent: None,
+            })
+        }),
+    }
 }
 
 #[expect(
@@ -2993,57 +3087,34 @@ fn handle_selection_range(
 pub(crate) fn folding_ranges(text: &str) -> Vec<(u32, u32)> {
     let lines: Vec<&str> = text.lines().collect();
     let last = lines.len().saturating_sub(1);
-    let mut out = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        let Some(indent) = content_indent(line) else {
-            continue;
-        };
-        let mut end = None;
-        for (j, child) in lines.iter().enumerate().skip(i + 1) {
-            let Some(child_indent) = content_indent(child) else {
-                continue;
-            };
-            if child_indent > indent {
-                end = Some(j);
-            } else {
-                break;
-            }
-        }
-        if let Some(end) = end
-            && !(i == 0 && end == last)
-        {
-            out.push((i as u32, end as u32));
-        }
-    }
-    out
+    // The blocks are `crate::blocks`' (proved): each line is read once.
+    crate::blocks::fold_ends(&indents(&lines))
+        .into_iter()
+        .enumerate()
+        .filter_map(|(start, end)| {
+            let end = end?;
+            (!(start == 0 && end == last)).then_some((start as u32, end as u32))
+        })
+        .collect()
 }
 
+fn indents(lines: &[&str]) -> Vec<Option<usize>> {
+    lines.iter().map(|line| content_indent(line)).collect()
+}
+
+/// The block that encloses `line` (the last line, past the end): from the
+/// nearest line above it that is indented less (itself, if none) to the last
+/// line indented deeper than that one, or `line` if that comes first
+/// (`crate::blocks::enclosing`, proved: `parent <= line <= end < lines.len()`).
 #[expect(
     clippy::cast_possible_truncation,
     reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
 )]
 pub(crate) fn enclosing_block(lines: &[&str], line: usize) -> (u32, u32) {
-    let line = line.min(lines.len().saturating_sub(1));
-    let indent = content_indent(lines.get(line).copied().unwrap_or("")).unwrap_or(0);
-    let mut parent = line;
-    for i in (0..line).rev() {
-        if let Some(parent_indent) = content_indent(lines[i])
-            && parent_indent < indent
-        {
-            parent = i;
-            break;
-        }
+    if lines.is_empty() {
+        return (0, 0);
     }
-    let parent_indent = content_indent(lines.get(parent).copied().unwrap_or("")).unwrap_or(0);
-    let mut end = parent;
-    for (j, child) in lines.iter().enumerate().skip(parent + 1) {
-        if let Some(child_indent) = content_indent(child) {
-            if child_indent <= parent_indent {
-                break;
-            }
-            end = j;
-        }
-    }
+    let (parent, end) = crate::blocks::enclosing(&indents(lines), line);
     (parent as u32, end as u32)
 }
 
@@ -3198,6 +3269,89 @@ fn handle_custom_highlight(params: custom::TextParams) -> Result<Value, String> 
 mod tests {
     use super::*;
 
+    fn contains(outer: lsp::Range, inner: lsp::Range) -> bool {
+        outer.start <= inner.start && inner.end <= outer.end
+    }
+
+    /// Every parent contains its child, and the innermost range holds the
+    /// position when the position lies within the text.
+    fn assert_nested(text: &str, p: lsp::Position) {
+        let chain = selection_range_at(text, p);
+        let mut child = chain.range;
+        let mut parent = chain.parent.as_deref();
+        while let Some(up) = parent {
+            assert!(
+                contains(up.range, child),
+                "{text:?} at {p:?}: {:?} does not contain {child:?}",
+                up.range
+            );
+            child = up.range;
+            parent = up.parent.as_deref();
+        }
+    }
+
+    /// #2930: the edit starts at the UTF-16 column of the word's start, on the
+    /// word's line, and ends at the caret.
+    #[test]
+    fn completion_edit_range_is_the_word_to_the_caret() {
+        let text = "a\u{1F600}b process.pa\nx";
+        let caret = text.find('\n').unwrap();
+        let word = text.find("process").unwrap();
+        assert_eq!(
+            completion_edit_range(text, word, caret),
+            lsp::Range::new(lsp::Position::new(0, 5), lsp::Position::new(0, 15))
+        );
+        let end = text.len();
+        assert_eq!(
+            completion_edit_range(text, end, end),
+            lsp::Range::new(lsp::Position::new(1, 1), lsp::Position::new(1, 1))
+        );
+    }
+
+    #[test]
+    fn selection_range_at_the_end_of_a_text_ending_in_a_line_break() {
+        let end = selection_range_at("\n", lsp::Position::new(1, 0));
+        assert_eq!(
+            end.range,
+            lsp::Range::new(lsp::Position::new(1, 0), lsp::Position::new(1, 0))
+        );
+        assert!(end.parent.is_none(), "nothing before it contains it");
+        let rule = "rule a { condition: true }\n";
+        let end = selection_range_at(rule, lsp::Position::new(1, 0));
+        assert_eq!(end.range.start, lsp::Position::new(1, 0));
+        assert!(end.parent.is_none());
+        // The line before still answers its own line and block.
+        let line = selection_range_at(rule, lsp::Position::new(0, 3));
+        assert_eq!(line.range.end, lsp::Position::new(0, 26));
+    }
+
+    #[test]
+    fn selection_ranges_nest_at_every_position() {
+        let texts = [
+            "",
+            "\n",
+            "\n\n",
+            "T\n",
+            "T",
+            "a\r\nb\r\n",
+            "a\rb",
+            "a\r",
+            "a\r\n",
+            "\r\n",
+            "name: \u{1F600}x\n  child: \u{1F600}\n\n  other\nlast\n",
+            "metadata:\n  uuid: a\n\n  schema: b\nname: x",
+            "rule a { condition: true }\n",
+        ];
+        for text in texts {
+            let lines = u32::try_from(text.split('\n').count()).unwrap_or(u32::MAX);
+            for line in 0..lines + 2 {
+                for character in 0..40 {
+                    assert_nested(text, lsp::Position::new(line, character));
+                }
+            }
+        }
+    }
+
     /// A pull the server cannot answer is `ServerCancelled` (-32802) with
     /// `data.retriggerRequest`: a client that reads either asks again, and
     /// keeps nothing.
@@ -3238,6 +3392,100 @@ mod tests {
             range_length: None,
             text: text.into(),
         }
+    }
+
+    fn open_params(uri: &str, text: &str, version: i32) -> lsp::DidOpenTextDocumentParams {
+        lsp::DidOpenTextDocumentParams {
+            text_document: lsp::TextDocumentItem {
+                uri: uri.parse().expect("a uri"),
+                language_id: "kql".into(),
+                version,
+                text: text.into(),
+            },
+        }
+    }
+
+    fn errors(session: &mut Session) -> Vec<String> {
+        session
+            .take_outbox()
+            .into_iter()
+            .filter_map(|message| match message {
+                lsp_server::Message::Notification(n)
+                    if n.method == "window/showMessage" && n.params["type"] == 1 =>
+                {
+                    n.params["message"].as_str().map(str::to_string)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The decision is a length: the first refused one is `u32::MAX`.
+    #[test]
+    fn the_session_refuses_a_text_at_the_bound_and_not_below_it() {
+        let session = Session::default();
+        assert!(session.refuses_text(0).is_none());
+        assert!(session.refuses_text(u32::MAX as usize - 1).is_none());
+        assert!(session.refuses_text(u32::MAX as usize).is_some());
+        assert!(session.refuses_text(u32::MAX as usize + 1).is_some());
+    }
+
+    #[test]
+    fn did_open_refuses_a_text_at_the_bound_with_an_error_and_keeps_nothing() {
+        let mut session = Session::default();
+        session.initialized = true;
+        session.text_limit = Some(8);
+        did_open(&mut session, open_params("file:///w/a.kql", "T | take", 1));
+        let shown = errors(&mut session);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert!(
+            shown[0].contains("cannot open file:///w/a.kql"),
+            "{shown:?}"
+        );
+        assert!(shown[0].contains("too large"), "{shown:?}");
+        assert!(session.docs.is_empty());
+        // One byte under the bound opens.
+        did_open(&mut session, open_params("file:///w/a.kql", "T | tak", 1));
+        assert!(errors(&mut session).is_empty());
+        assert_eq!(session.docs["file:///w/a.kql"].text, "T | tak");
+    }
+
+    #[test]
+    fn did_change_refuses_a_text_at_the_bound_and_closes_the_document() {
+        let mut session = Session::default();
+        session.initialized = true;
+        session.text_limit = Some(8);
+        did_open(&mut session, open_params("file:///w/a.kql", "T", 1));
+        assert!(session.docs.contains_key("file:///w/a.kql"));
+        let edit = |version: i32, text: &str| lsp::DidChangeTextDocumentParams {
+            text_document: lsp::VersionedTextDocumentIdentifier {
+                uri: "file:///w/a.kql".parse().expect("a uri"),
+                version,
+            },
+            content_changes: vec![whole(text)],
+        };
+        did_change(&mut session, edit(2, "T | tak"));
+        assert!(errors(&mut session).is_empty());
+        assert_eq!(session.docs["file:///w/a.kql"].text, "T | tak");
+        did_change(&mut session, edit(3, "T | take"));
+        let shown = errors(&mut session);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert!(shown[0].contains("cannot apply the change"), "{shown:?}");
+        assert!(!session.docs.contains_key("file:///w/a.kql"));
+        // The client still has the document open, and sends a ranged edit
+        // of it: not applied to an empty text, which would be a wrong one.
+        let ranged = lsp::DidChangeTextDocumentParams {
+            text_document: lsp::VersionedTextDocumentIdentifier {
+                uri: "file:///w/a.kql".parse().expect("a uri"),
+                version: 4,
+            },
+            content_changes: vec![change(0, 0, 0, 0, "x")],
+        };
+        did_change(&mut session, ranged);
+        assert!(!session.docs.contains_key("file:///w/a.kql"));
+        // A full text under the bound gives the server the document again.
+        did_change(&mut session, edit(5, "T | tak"));
+        assert_eq!(session.docs["file:///w/a.kql"].text, "T | tak");
     }
 
     fn at(text: &str, line: u32, character: u32) -> usize {
@@ -3349,6 +3597,32 @@ mod tests {
         let nested = "outer:\n  inner:\n    leaf\nname: x\n";
         assert_eq!(folding_ranges(nested), vec![(0, 2), (1, 2)]);
         assert!(folding_ranges("meta:\n\tuuid: a\n").is_empty());
+    }
+
+    /// #2929: every line deeper than the last, the worst case for scanning
+    /// each fold to its end again: 4000 lines took the scan about 8M steps of
+    /// a line's width each (it did not finish in five minutes); one pass reads
+    /// each line once. The bound is generous for a loaded host.
+    #[test]
+    fn a_deepening_indent_folds_in_linear_time() {
+        const LINES: usize = 4000;
+        let mut text = String::new();
+        for i in 0..LINES {
+            text.push_str(&" ".repeat(i));
+            text.push_str("x\n");
+        }
+        let started = std::time::Instant::now();
+        let folds = folding_ranges(&text);
+        let took = started.elapsed();
+        let last = u32::try_from(LINES - 1).unwrap();
+        // Every line but the last starts a fold to the last; the first is the whole text.
+        assert_eq!(folds.len(), LINES - 2);
+        assert_eq!(folds.first(), Some(&(1, last)));
+        assert!(folds.iter().all(|(start, end)| start < end && *end == last));
+        assert!(
+            took < std::time::Duration::from_secs(5),
+            "{LINES} lines took {took:?}"
+        );
     }
 
     #[test]

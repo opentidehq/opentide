@@ -14,6 +14,8 @@
 //!   likely means ([`opentide_core::suggest`]).
 //! - [`attack`]: the ATT&CK Enterprise matrix `info catalog` shows.
 //! - [`sentinel`]: the ATT&CK v18 ids Microsoft Sentinel accepts.
+//! - [`technique`]: a technique id's parent, and the one predicate that says a detection covers a
+//!   technique.
 //!
 //! The crate stays I/O-free: documents come in as text, from the bundle
 //! (`include_str!`) or from the caller.
@@ -27,6 +29,7 @@ pub mod offer;
 pub mod sentinel;
 #[cfg(test)]
 mod split;
+pub mod technique;
 mod version;
 
 use std::collections::BTreeSet;
@@ -44,7 +47,9 @@ pub use document::{
     Description, Descriptions, Entry, KeyKind, Metadata, SUFFIX, Stage, Vocabulary,
 };
 pub use error::VocabError;
-pub use version::{Contract, Version, VocabRef};
+#[cfg(verus_keep_ghost)]
+pub use version::lemma_key_identifies;
+pub use version::{Contract, Version, VocabRef, parse_number, parse_version};
 
 /// The object families whose workspace objects form vocabularies of their
 /// own, keyed by UUID (`CORE_OBJECT_TYPES`).

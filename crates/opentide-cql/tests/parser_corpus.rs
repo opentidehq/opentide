@@ -45,12 +45,15 @@ fn ours_fails(source: &str) -> bool {
 /// The tree is lossless: its text is the source.
 #[test]
 fn the_tree_holds_every_byte_of_every_corpus_file() {
+    // No parse takes a repair: the grammar's events are one balanced root.
+    let repairs = opentide_parse::repairs();
     for path in corpus() {
         let file = std::fs::read_to_string(&path).unwrap_or_default();
         let source = query(&file);
         let (root, _) = parser::parse(source);
         assert_eq!(root.text().to_string(), source, "{}", path.display());
     }
+    assert_eq!(opentide_parse::repairs(), repairs, "a parse took a repair");
 }
 
 /// Nothing the parser reports is a toolkit guard on a small input.

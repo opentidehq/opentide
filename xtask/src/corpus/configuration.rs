@@ -171,7 +171,7 @@ pub fn rust_findings(
                     format!("{path}{place}: {message}")
                 }
                 ResolveError::Retired { path, message } => format!("{path}: {message}"),
-                ResolveError::Proxy(message) => message.clone(),
+                ResolveError::Proxy(message) | ResolveError::Merge(message) => message.clone(),
             };
             return vec![json!({ "code": error.code(), "message": message })];
         }

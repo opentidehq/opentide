@@ -133,7 +133,7 @@ fn operators(p: &mut Parser<'_>, min: u8) -> Option<CompletedMarker> {
     let mut lhs = prefix(p, min)?;
     loop {
         let Some((bp, op)) = infix(p) else {
-            let _ = p.at_set(K::set(&[K::OR_KW, K::AND_KW]));
+            let _ = p.at_set(const { K::set(&[K::OR_KW, K::AND_KW]) });
             break;
         };
         let lhs_kind = lhs.kind();

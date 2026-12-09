@@ -11,20 +11,6 @@ use std::collections::BTreeSet;
 
 thread_local! {
     static COLUMNS_MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static TYPED_LITERAL_SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// How many bytes the lexer read on this thread looking for a typed
-/// literal's `)` (`datetime(…)`): a test bounds it by the input's length, so
-/// a scan per `datetime(` to the end of its line cannot come back unnoticed
-/// (a work count, not a wall clock).
-#[must_use]
-pub fn typed_literal_bytes_scanned() -> usize {
-    TYPED_LITERAL_SCANNED.with(std::cell::Cell::get)
-}
-
-pub(crate) fn count_typed_literal_scan(bytes: usize) {
-    TYPED_LITERAL_SCANNED.with(|n| n.set(n.get() + bytes));
 }
 
 /// How many columns an unknown column's name was measured against
@@ -79,6 +65,20 @@ pub fn lex_spans(source: &str) -> Vec<(usize, usize, bool)> {
             )
         })
         .collect()
+}
+
+/// The value of `source` when the lexer reads all of it as exactly one
+/// string token (its quotes and prefixes removed, its escapes read, as the
+/// analysis reads a literal); `None` for any other text. The test of
+/// [`crate::kql_string`] (`tests/kql_string.rs`, #2658) cross-checks the writer against it.
+#[must_use]
+pub fn string_value(source: &str) -> Option<String> {
+    let lexemes = lex_kql(source);
+    let [only] = lexemes.as_slice() else {
+        return None;
+    };
+    (K::from_raw(only.kind) == K::STRING && usize::from(only.range.len()) == source.len())
+        .then(|| crate::syntax_util::string_token_value(source))
 }
 
 /// Whether the tree of `source` prints back as `source`.

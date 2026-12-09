@@ -22,8 +22,21 @@ fn cql(value: &str) -> String {
 /// The only injection of `source`.
 fn query(source: &str) -> InjectedQuery {
     let mut all = extract_injections(source);
+    no_repairs();
     assert_eq!(all.len(), 1, "{source}");
     all.remove(0)
+}
+
+/// No scalar decoder and no assembly in this process needed a repair
+/// (`opentide_analysis::tide::repairs`): a position out of order, a map of
+/// the wrong length. Every test here decodes in-order escapes, so it stays
+/// zero whatever runs alongside.
+fn no_repairs() {
+    assert_eq!(
+        opentide_analysis::tide::repairs(),
+        0,
+        "a decoder needed a repair"
+    );
 }
 
 /// The host span of the first occurrence of `text` in `source`.
@@ -146,6 +159,7 @@ fn the_cursor_on_an_escape_is_before_on_its_first_bytes_and_after_on_the_rest() 
         let (_, at) = injection_at_offset(&source, escape.end).unwrap();
         assert_eq!(at, after, "{value}: after the escape");
     }
+    no_repairs();
 }
 
 #[test]
@@ -165,6 +179,7 @@ fn the_cursor_in_or_after_a_last_escape_is_the_end_of_the_query() {
             assert_eq!(at, 1 + decoded.len(), "{value}: at {offset}");
         }
     }
+    no_repairs();
 }
 
 /// A decomposed HarfangLab YARA rule: its bodies are what an editor
@@ -177,10 +192,12 @@ fn harfanglab(strings: &str) -> String {
 
 /// The decomposed YARA injection of `source`.
 fn yara(source: &str) -> InjectedQuery {
-    extract_injections(source)
+    let found = extract_injections(source)
         .into_iter()
         .find(|q| q.field_path.last().map(String::as_str) == Some("yara"))
-        .unwrap()
+        .unwrap();
+    no_repairs();
+    found
 }
 
 const YARA_ESCAPES: &[(&str, &str)] = &[
@@ -247,4 +264,5 @@ fn a_yara_cursor_in_or_after_the_escape_that_ends_a_line_is_the_line_end() {
             assert_eq!(at, end, "{escape}: at {offset}");
         }
     }
+    no_repairs();
 }

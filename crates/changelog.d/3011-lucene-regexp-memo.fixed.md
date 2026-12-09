@@ -1,0 +1,2 @@
+#### `opentide-lucene`
+- **`regexp::elasticsearch_problems` remembers its answers** ([#3011](https://github.com/opentidehq/opentide/issues/3011)). The problems of a body are a function of the body, and finding them (two automata constructions, up to 8,000,000 work units each) could take tens of milliseconds for a body such as `@++++$............\x17`, once per analysis of a buffer that holds it. It keeps the last 256 bodies of up to 4 KiB, behind a mutex; the problems returned do not change. `regexp::problems_computed_here` (hidden) counts the times a body was worked on.

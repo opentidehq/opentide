@@ -2,7 +2,9 @@
 //! (#1809): each construct's TextMate scope is under the scopes its token
 //! type maps to in the `opentide-yaml` language contribution (copied to
 //! `highlights/test/fixtures/semantic-token-scopes.json`), so a theme
-//! colours it as it colours the server's token for the same text.
+//! colours it as it colours the server's token for the same text. The
+//! innermost scope of a key, a value and an enumeration member is the first
+//! scope the contribution lists for their types: the scopes of a YAML file.
 
 #![expect(
     clippy::expect_used,
@@ -11,9 +13,11 @@
 
 use opentide_core::LanguageId;
 use opentide_highlight::{
-    HighlightSpec, KEY_VALUE_SCOPE, LIST_DASH_SCOPE, LSP_TOKEN_TYPES, LSP_TYPE_SCOPES,
+    BLOCK_TEXT_SCOPE, ENUM_MEMBER_SCOPE, ENUM_VALUE_SCOPE, HighlightSpec, KEY_SCOPE,
+    KEY_VALUE_SCOPE, LIST_DASH_SCOPE, LSP_TOKEN_TYPES, LSP_TYPE_SCOPES, VALUE_SCOPE,
     block_text_scope, capture_base_scope, construct_captures, construct_scope,
     generate_tm_language, lsp_capture_has_semantic_token, lsp_token_type_index, plain_value_scope,
+    quoted_value_scope,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -42,11 +46,13 @@ fn type_scopes() -> BTreeMap<String, Vec<String>> {
         .collect()
 }
 
-/// A theme resolves `scope` like one of `mapped`.
+/// A theme resolves `scope` like one of `mapped`: its innermost scope (the
+/// last of a name of several) is one of them or under one.
 fn under(scope: &str, mapped: &[String]) -> bool {
+    let innermost = scope.rsplit(' ').next().unwrap_or(scope);
     mapped
         .iter()
-        .any(|m| scope == m || scope.starts_with(&format!("{m}.")))
+        .any(|m| innermost == m || innermost.starts_with(&format!("{m}.")))
 }
 
 fn lsp_type(capture: &str) -> &'static str {
@@ -85,6 +91,110 @@ fn a_construct_scope_is_under_the_scopes_of_its_semantic_token_type() {
         (block_text_scope(), "string"),
     ] {
         assert!(under(&scope, &table[ty]), "{scope}");
+    }
+}
+
+/// The extension lists the YAML scope of a key, a value and an enumeration
+/// member first for their token types; the grammar's innermost scope is it,
+/// not a scope under the default scope of the type (`variable.other.property`
+/// is plain in GitHub, Dracula, Monokai and Catppuccin).
+#[test]
+fn a_key_a_value_and_an_enumeration_member_have_the_scopes_of_a_yaml_file() {
+    let table = type_scopes();
+    assert_eq!(table["property"][0], KEY_SCOPE);
+    assert_eq!(table["string"][0], VALUE_SCOPE);
+    assert_eq!(table["enumMember"][0], ENUM_VALUE_SCOPE);
+    assert_eq!(KEY_SCOPE, "entity.name.tag.yaml.tide");
+    assert_eq!(VALUE_SCOPE, "string.unquoted.plain.out.yaml.tide");
+    assert_eq!(BLOCK_TEXT_SCOPE, "string.unquoted.block.yaml.tide");
+    assert_eq!(ENUM_VALUE_SCOPE, "support.constant.enum.tide");
+    assert_eq!(construct_scope("tide.property").as_deref(), Some(KEY_SCOPE));
+    assert_eq!(plain_value_scope(), VALUE_SCOPE);
+    assert_eq!(block_text_scope(), BLOCK_TEXT_SCOPE);
+    // An enumeration member keeps the enummember scope and adds the enum one innermost.
+    assert_eq!(
+        ENUM_MEMBER_SCOPE,
+        "variable.other.enummember.tide support.constant.enum.tide"
+    );
+    for capture in ["boolean", "constant"] {
+        assert_eq!(construct_scope(capture).as_deref(), Some(ENUM_MEMBER_SCOPE));
+    }
+    // A quoted value keeps its quote scope and adds the value scope innermost.
+    assert_eq!(
+        quoted_value_scope("string.quoted.opentide"),
+        "string.quoted.opentide string.unquoted.plain.out.yaml.tide"
+    );
+}
+
+/// The grammar has no scope of its first version left (the key under
+/// `variable.other.property`, the value under `string.unquoted.plain.tide`)
+/// and gives each rule the scope of the construct: a key, a plain value, a
+/// quoted value, block text and an enumeration member.
+#[test]
+fn the_generated_grammar_uses_the_scopes_of_a_yaml_file() {
+    let spec = HighlightSpec::load().expect("spec");
+    let grammar = generate_tm_language(LanguageId::TideYaml, &spec);
+    let mut scopes = Vec::new();
+    collect(&grammar["patterns"], &mut scopes);
+    for old in [
+        "variable.other.property.tide",
+        "string.unquoted.plain.tide",
+        "string.unquoted.block.tide",
+    ] {
+        assert!(
+            !scopes.iter().any(|s| s.split(' ').any(|p| p == old)),
+            "{old}"
+        );
+    }
+    for scope in [
+        KEY_SCOPE,
+        VALUE_SCOPE,
+        BLOCK_TEXT_SCOPE,
+        ENUM_MEMBER_SCOPE,
+        "string.quoted.opentide string.unquoted.plain.out.yaml.tide",
+    ] {
+        assert!(scopes.iter().any(|s| s == scope), "no rule with {scope}");
+    }
+}
+
+/// An Elastic block's `type` and `language` values are enumeration members to
+/// the server (`type: esql` is a `constant` token); `language: <other>` is a
+/// plain string there, and in the grammar.
+#[test]
+fn an_elastic_selector_value_is_an_enumeration_member_as_the_server_has_it() {
+    let spec = HighlightSpec::load().expect("spec");
+    let grammar = generate_tm_language(LanguageId::TideYaml, &spec);
+    let mut regions = Vec::new();
+    find_regions(&grammar["patterns"], &mut regions);
+    assert!(regions.len() >= 8, "{}", regions.len());
+    for (comment, scope) in regions {
+        let other = comment.starts_with("configurations.elastic.language: (?!");
+        let want = if other {
+            VALUE_SCOPE
+        } else {
+            ENUM_MEMBER_SCOPE
+        };
+        assert_eq!(scope, want, "{comment}");
+    }
+}
+
+/// The value scope (capture 7) of every Elastic selector region.
+fn find_regions(rule: &Value, out: &mut Vec<(String, String)>) {
+    match rule {
+        Value::Array(rules) => rules.iter().for_each(|r| find_regions(r, out)),
+        Value::Object(map) => {
+            if let Some(comment) = map.get("comment").and_then(Value::as_str)
+                && (comment.starts_with("configurations.elastic.type:")
+                    || comment.starts_with("configurations.elastic.language:"))
+            {
+                let scope = map["beginCaptures"]["7"]["name"].as_str().expect("scope");
+                out.push((comment.to_string(), scope.to_string()));
+            }
+            if let Some(patterns) = map.get("patterns") {
+                find_regions(patterns, out);
+            }
+        }
+        _ => {}
     }
 }
 

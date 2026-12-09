@@ -762,16 +762,9 @@ pub struct RuleDeploy {
     pub recreate_refusal: Option<String>,
 }
 
-/// What deployment state makes of a deploy.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StateChange {
-    /// Nothing changes.
-    Keep,
-    /// Record the id Graylog gave the definition (`record_created`).
-    Record(String),
-    /// Forget the definition's id (`record_deleted`).
-    Forget,
-}
+/// What deployment state makes of a deploy: the one enum the by-id
+/// connectors share (#2939).
+pub use crate::deploy::outcome::IdChange;
 
 /// A warning a deploy raises.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -800,7 +793,7 @@ pub struct RuleFailure {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleOutcome {
     /// The deployment-state change.
-    pub state: StateChange,
+    pub state: IdChange,
     /// Warnings raised.
     pub warnings: Vec<Warning>,
     /// The rule's failure.
@@ -813,7 +806,7 @@ pub struct RuleOutcome {
 impl RuleOutcome {
     fn new() -> Self {
         Self {
-            state: StateChange::Keep,
+            state: IdChange::Keep,
             warnings: Vec::new(),
             failure: None,
             event: None,
@@ -857,7 +850,7 @@ async fn run(
     let definition_id = match &rule.action {
         Action::Delete(definition_id) => {
             client.delete(definition_id).await??;
-            outcome.state = StateChange::Forget;
+            outcome.state = IdChange::Forget;
             outcome.event = Some(("graylog_definition_deleted", definition_id.clone()));
             return Ok(());
         }
@@ -949,7 +942,7 @@ async fn create(
         });
         return Ok(());
     };
-    outcome.state = StateChange::Record(definition_id.clone());
+    outcome.state = IdChange::Record(definition_id.clone());
     outcome.event = Some(("graylog_definition_created", definition_id));
     Ok(())
 }
@@ -967,7 +960,7 @@ async fn recreate(
             detail: "the recorded definition no longer exists on the tenant; its id is removed"
                 .to_owned(),
         });
-        outcome.state = StateChange::Forget;
+        outcome.state = IdChange::Forget;
         return Ok(());
     }
     outcome.warnings.push(Warning {
@@ -1381,12 +1374,9 @@ impl Deployer for Graylog {
                 recreate_refusal: refusal.map(|refusal| refusal.message.clone()),
             };
             let outcome = deploy_rule(cx, &rule).await.map_err(tenant_failure)?;
-            let mut done = DeployOutcome::new(
-                match &outcome.state {
-                    StateChange::Record(id) => Some(id.clone()),
-                    StateChange::Keep => Some(request.rule_id.clone()),
-                    StateChange::Forget => None,
-                },
+            let mut done = DeployOutcome::with_id_change(
+                outcome.state.clone(),
+                &request.rule_id,
                 request.operation,
             )
             .with_warnings(deploy_warnings(version, outcome.warnings));
@@ -1470,8 +1460,10 @@ fn definition_of(
 
 /// The rule's UUID, from its `opentide.<uuid>` tag (7.2 and later), which a
 /// create that got no answer names the definition by: `rule_id` when its tag
-/// is there (a create's), else the tag `derive_tags` puts right after the
-/// bare `opentide` one, never a block's own tag naming another rule.
+/// is there (a create's), else the tag right after the first bare
+/// `opentide` one, where `derive_tags` puts this rule's (`tags_kernel`
+/// starts with the two, #2655), never a block's own tag naming another
+/// rule, which comes after both.
 fn rule_uuid(definition: &opentide_compile::json::Object, rule_id: &str) -> Option<String> {
     let Some(Json::Array(tags)) = definition.get("tags") else {
         return None;
@@ -1950,6 +1942,26 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert!(!rows[0].contains("user"));
         assert!(rows[1].contains(r#""user":"bob""#));
+    }
+
+    /// A block whose own tags already hold `opentide` and another rule's
+    /// `opentide.<uuid>` does not lend the definition that rule's UUID: the
+    /// fallback reads this rule's (#2655).
+    #[test]
+    fn a_block_tag_naming_another_rule_is_not_read_as_this_one() {
+        let this = "0000000a-0000-4000-8003-00000000000b";
+        let other = "11111111-1111-4111-8111-111111111111";
+        let block = ["opentide".to_owned(), format!("opentide.{other}")];
+        let tags = opentide_compile::graylog::tags_kernel(this, &block, &["extra".to_owned()]);
+        let mut definition = opentide_compile::json::Object::new();
+        definition.insert(
+            "tags".into(),
+            Json::Array(tags.into_iter().map(Json::Str).collect()),
+        );
+        assert_eq!(
+            rule_uuid(&definition, "definition-id").as_deref(),
+            Some(this)
+        );
     }
 
     /// The tag after the bare `opentide` one is read as any UUID spelling

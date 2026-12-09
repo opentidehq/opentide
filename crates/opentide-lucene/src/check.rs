@@ -6,8 +6,13 @@ use crate::highlight::capture;
 use crate::syntax::{self, SyntaxKind as K};
 use crate::tree::{self, Node, Tree, walk_once};
 use crate::{AnalyzeResult, Dialect, carbon_black, cut, graylog, parser, regexp};
-use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes, position_to_offset};
+use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes};
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans, tokens_in};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{ascii_alnum, backslashes_before, starts_escape};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 #[expect(
     clippy::expect_used,
@@ -103,12 +108,13 @@ pub(crate) fn analyze_with(source: &str, dialect: Dialect) -> AnalyzeResult {
         diagnostics.push(d);
     }
     // The checks ran on the joined text, where every newline is a space:
-    // move their ranges back onto the source's lines (same byte offsets).
+    // move their ranges back onto the source's lines (same byte offsets), through the
+    // joined text's line table: `position_to_offset` would scan it per finding (#2794).
     if !std::ptr::eq(text, source) {
         let source_lines = LineIndex::new(source);
         for d in &mut diagnostics {
-            let start = position_to_offset(text, d.range.start);
-            let end = position_to_offset(text, d.range.end);
+            let start = lines.offset(d.range.start);
+            let end = lines.offset(d.range.end);
             d.range = source_lines.range(ByteSpan::new(start, end));
         }
     }
@@ -363,53 +369,211 @@ fn range_whitespace(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
 fn escapes(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
     let source = cx.source;
     let t = node.text(source);
-    let bytes = t.as_bytes();
-    let phrase = node.kind() == K::Phrase;
-    let mut i = 0;
-    while i + 1 < bytes.len() {
-        if bytes[i] != b'\\' {
-            i += 1;
-            continue;
+    // `escape_finding` (proved): the escape the value's text is reported on,
+    // its `\` at byte `i`; each span is inside the text, on char boundaries.
+    let Some(finding) = escape_finding(t, node.kind() == K::Phrase) else {
+        return;
+    };
+    match finding {
+        EscapeFinding::Unicode(i) => {
+            let at = node.start() + i;
+            out.push(Diagnostic::error(
+                codes::LUCENE_ESCAPE,
+                "`\\u` must be followed by four hex digits; Lucene rejects the query. Write `\\\\u` for a literal backslash",
+                cx.range(ByteSpan::new(at, at + 2)),
+            ));
         }
-        let next = bytes[i + 1];
-        let at = node.start() + i;
-        if next == b'u' {
-            let hex = t.get(i + 2..i + 6).unwrap_or("");
-            if hex.len() < 4 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-                out.push(Diagnostic::error(
-                    codes::LUCENE_ESCAPE,
-                    "`\\u` must be followed by four hex digits; Lucene rejects the query. Write `\\\\u` for a literal backslash",
-                    cx.range(ByteSpan::new(at, at + 2)),
-                ));
-                return;
-            }
-        } else if phrase && next.is_ascii_alphanumeric() {
+        EscapeFinding::Dropped(i, letter) => {
+            let at = node.start() + i;
+            let next = char::from(letter);
             out.push(
                 Diagnostic::warning(
                     codes::LUCENE_ESCAPE,
                     format!(
-                        "Lucene drops a single backslash: `\\{}` searches `{}`. Write `\\\\` for a literal backslash",
-                        next as char, next as char
+                        "Lucene drops a single backslash: `\\{next}` searches `{next}`. Write `\\\\` for a literal backslash"
                     ),
                     cx.range(ByteSpan::new(at, at + 2)),
                 )
-                .with_suggestion(format!("\\\\{}", next as char)),
+                .with_suggestion(format!("\\\\{next}")),
             );
-            return;
+        }
+        // A range bound is taken up to the next space, so `[a\ TO b]` leaves
+        // a bound that ends in a backslash, which Lucene rejects.
+        EscapeFinding::Lone(i) => {
+            let at = node.start() + i;
+            out.push(Diagnostic::error(
+                codes::LUCENE_ESCAPE,
+                "a value cannot end with a lone backslash; Lucene rejects the query. Write `\\\\` for a literal backslash",
+                cx.range(ByteSpan::new(at, at + 1)),
+            ));
+        }
+    }
+}
+
+verus! {
+
+/// What `escapes` reports on a value's text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EscapeFinding {
+    /// `\u` at this byte without four hex digits after it.
+    Unicode(usize),
+    /// In a phrase, `\` at this byte before this ASCII letter or digit,
+    /// which Lucene drops the `\` of.
+    Dropped(usize, u8),
+    /// A `\` at this byte, the text's last, that escapes nothing.
+    Lone(usize),
+}
+
+/// An ASCII hex digit.
+pub(crate) open spec fn hex(c: u8) -> bool {
+    (0x30u8 <= c <= 0x39u8) || (0x41u8 <= c <= 0x46u8) || (0x61u8 <= c <= 0x66u8)
+}
+
+/// Four hex digits follow the `\u` at byte `i` of `b`.
+pub(crate) open spec fn four_hex(b: Seq<u8>, i: int) -> bool {
+    i + 6 <= b.len() && hex(b[i + 2]) && hex(b[i + 3]) && hex(b[i + 4]) && hex(b[i + 5])
+}
+
+/// The escape `escapes` reports at byte `i` of a value's text: a `\` that
+/// starts an escape (`opentide_spec::starts_escape`, read as pairs from the
+/// start) with a byte after it, which is `u` without four hex digits, or,
+/// in a phrase, another ASCII letter or digit.
+pub(crate) open spec fn flagged(b: Seq<u8>, i: int, phrase: bool) -> bool {
+    &&& starts_escape(b, i)
+    &&& i + 1 < b.len()
+    &&& (b[i + 1] == 0x75u8 && !four_hex(b, i) || phrase && b[i + 1] != 0x75u8 && ascii_alnum(
+        b[i + 1],
+    ))
+}
+
+/// The escape `escapes` reports on a value's text `t`, if any: the first
+/// `i` that `flagged` holds of (`Unicode` for a `u`, `Dropped` with the
+/// letter otherwise); with none, `Lone` when the last byte is a `\` that
+/// starts an escape; `None` otherwise.
+///
+/// Proved (#2926): a finding's span (`i..i + 2`, or `i..i + 1` for `Lone`)
+/// is inside the text and both its ends are char boundaries; the finding is
+/// the one the spec names. No index is out of bounds on any text.
+pub(crate) fn escape_finding(t: &str, phrase: bool) -> (r: Option<EscapeFinding>)
+    ensures
+        r matches Some(EscapeFinding::Unicode(i)) ==> {
+            &&& flagged(t.spec_bytes(), i as int, phrase)
+            &&& t.spec_bytes()[i + 1] == 0x75u8
+            &&& forall|j: int| 0 <= j < i ==> !flagged(t.spec_bytes(), j, phrase)
+            &&& vstd::utf8::is_char_boundary(t.spec_bytes(), i as int)
+            &&& vstd::utf8::is_char_boundary(t.spec_bytes(), i + 2)
+        },
+        r matches Some(EscapeFinding::Dropped(i, c)) ==> {
+            &&& flagged(t.spec_bytes(), i as int, phrase)
+            &&& c == t.spec_bytes()[i + 1] && c != 0x75u8
+            &&& forall|j: int| 0 <= j < i ==> !flagged(t.spec_bytes(), j, phrase)
+            &&& vstd::utf8::is_char_boundary(t.spec_bytes(), i as int)
+            &&& vstd::utf8::is_char_boundary(t.spec_bytes(), i + 2)
+        },
+        r matches Some(EscapeFinding::Lone(i)) ==> {
+            &&& i + 1 == t.spec_bytes().len()
+            &&& starts_escape(t.spec_bytes(), i as int)
+            &&& forall|j: int| !flagged(t.spec_bytes(), j, phrase)
+            &&& vstd::utf8::is_char_boundary(t.spec_bytes(), i as int)
+            &&& vstd::utf8::is_char_boundary(t.spec_bytes(), i + 1)
+        },
+        r is None ==> {
+            &&& forall|j: int| !flagged(t.spec_bytes(), j, phrase)
+            &&& !starts_escape(t.spec_bytes(), t.spec_bytes().len() - 1)
+        },
+{
+    let b = t.as_bytes();
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(t@);
+    }
+    let mut i: usize = 0;
+    while i < b.len() && b.len() - i >= 2
+        invariant
+            b@ == t.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            i <= b@.len(),
+            backslashes_before(b@, i as int) % 2 == 0,
+            forall|j: int| 0 <= j < i ==> !flagged(b@, j, phrase),
+        decreases b@.len() - i,
+    {
+        if b[i] != b'\\' {
+            proof {
+                assert(backslashes_before(b@, i + 1) == 0);
+            }
+            i += 1;
+            continue;
+        }
+        let next = b[i + 1];
+        proof {
+            opentide_spec::lemma_ascii_char(b@, i as int);
+        }
+        if next == b'u' {
+            if !(b.len() - i >= 6 && is_hex(b[i + 2]) && is_hex(b[i + 3]) && is_hex(b[i + 4])
+                && is_hex(b[i + 5])) {
+                proof {
+                    opentide_spec::lemma_ascii_char(b@, i + 1);
+                }
+                return Some(EscapeFinding::Unicode(i));
+            }
+        } else if phrase && is_alnum(next) {
+            proof {
+                opentide_spec::lemma_ascii_char(b@, i + 1);
+            }
+            return Some(EscapeFinding::Dropped(i, next));
+        }
+        proof {
+            // The byte after the `\` is escaped; the one after the pair
+            // ends a run of two more backslashes, or none.
+            assert(backslashes_before(b@, i + 1) == backslashes_before(b@, i as int) + 1);
+            assert(!flagged(b@, i + 1, phrase));
+            assert(backslashes_before(b@, i + 2) % 2 == 0);
         }
         i += 2;
     }
-    // A range bound is taken up to the next space, so `[a\ TO b]` leaves a
-    // bound that ends in a backslash, which Lucene rejects.
-    if i + 1 == bytes.len() && bytes[i] == b'\\' {
-        let at = node.start() + i;
-        out.push(Diagnostic::error(
-            codes::LUCENE_ESCAPE,
-            "a value cannot end with a lone backslash; Lucene rejects the query. Write `\\\\` for a literal backslash",
-            cx.range(ByteSpan::new(at, at + 1)),
-        ));
+    if b.len() - i == 1 && b[i] == b'\\' {
+        proof {
+            opentide_spec::lemma_ascii_char(b@, i as int);
+        }
+        return Some(EscapeFinding::Lone(i));
     }
+    proof {
+        // The last byte is passed over as the second half of a pair, or it
+        // is no `\`.
+        if b@.len() > 0 && i == b@.len() {
+            assert(backslashes_before(b@, i as int) % 2 == 0);
+            if b@[i - 1] == 0x5cu8 {
+                assert(backslashes_before(b@, i - 1) % 2 == 1);
+            }
+        }
+    }
+    None
 }
+
+/// An ASCII hex digit, as code.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not Range::contains"
+)]
+fn is_hex(c: u8) -> (r: bool)
+    ensures
+        r == hex(c),
+{
+    (b'0' <= c && c <= b'9') || (b'A' <= c && c <= b'F') || (b'a' <= c && c <= b'f')
+}
+
+/// `u8::is_ascii_alphanumeric`, which Verus has no specification of.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not Range::contains"
+)]
+fn is_alnum(c: u8) -> (r: bool)
+    ensures
+        r == ascii_alnum(c),
+{
+    (b'0' <= c && c <= b'9') || (b'A' <= c && c <= b'Z') || (b'a' <= c && c <= b'z')
+}
+
+} // verus!
 
 /// `f:v w`: `w` has no field. Elasticsearch searches it in every field
 /// (`index.query.default_field`); Carbon Black searches its default fields
@@ -662,9 +826,9 @@ fn java_float(s: &str) -> JavaFloat {
         Some((m, e)) => (m, Some(e)),
         None => (body, None),
     };
-    let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let (whole, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let digits = |d: &str| d.chars().all(|c| c.is_ascii_digit());
-    let mantissa_ok = digits(int) && digits(frac) && !(int.is_empty() && frac.is_empty());
+    let mantissa_ok = digits(whole) && digits(frac) && !(whole.is_empty() && frac.is_empty());
     let exponent_ok = exponent.is_none_or(|e| {
         let e = e.strip_prefix(['+', '-']).unwrap_or(e);
         !e.is_empty() && digits(e)
@@ -946,4 +1110,70 @@ fn highlight(spec: &HighlightSpec, root: &syntax::SyntaxNode, source: &str) -> V
         })
         .collect();
     tokens_from_spans(spec, source, &spans).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EscapeFinding, escape_finding};
+
+    /// The scan `escape_finding` replaced (#2926), as it read a value's
+    /// text.
+    fn reference(t: &str, phrase: bool) -> Option<EscapeFinding> {
+        let bytes = t.as_bytes();
+        let mut i = 0;
+        while i + 1 < bytes.len() {
+            if bytes[i] != b'\\' {
+                i += 1;
+                continue;
+            }
+            let next = bytes[i + 1];
+            if next == b'u' {
+                let hex = t.get(i + 2..i + 6).unwrap_or("");
+                if hex.len() < 4 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Some(EscapeFinding::Unicode(i));
+                }
+            } else if phrase && next.is_ascii_alphanumeric() {
+                return Some(EscapeFinding::Dropped(i, next));
+            }
+            i += 2;
+        }
+        (i + 1 == bytes.len() && bytes[i] == b'\\').then_some(EscapeFinding::Lone(i))
+    }
+
+    /// #2926: `escape_finding` (proved) against the scan it replaced, in a
+    /// phrase and outside one, on every text of up to six characters of
+    /// `\`, `u`, a hex digit, a letter that is none, a space and a
+    /// two-byte character; each span is whole characters.
+    #[test]
+    fn escape_finding_is_the_scan_it_replaced() {
+        let alphabet = ['\\', 'u', 'a', 'z', ' ', 'é'];
+        let mut texts = vec![String::new()];
+        let mut last = texts.clone();
+        for _ in 0..6 {
+            last = last
+                .iter()
+                .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+            texts.extend(last.iter().cloned());
+        }
+        for text in texts {
+            for phrase in [false, true] {
+                let found = escape_finding(&text, phrase);
+                assert_eq!(found, reference(&text, phrase), "{text:?} {phrase}");
+                let span = match found {
+                    Some(EscapeFinding::Unicode(i) | EscapeFinding::Dropped(i, _)) => (i, i + 2),
+                    Some(EscapeFinding::Lone(i)) => (i, i + 1),
+                    None => continue,
+                };
+                assert!(text.get(span.0..span.1).is_some(), "{text:?}");
+            }
+        }
+        // Four hex digits after `\u`, of each case.
+        assert_eq!(escape_finding(r"a\u00e9", false), None);
+        assert_eq!(escape_finding(r"a\u00E9", true), None);
+        assert_eq!(
+            escape_finding(r"a\u00g9", false),
+            Some(EscapeFinding::Unicode(1))
+        );
+    }
 }

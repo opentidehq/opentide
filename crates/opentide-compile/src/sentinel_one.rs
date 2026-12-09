@@ -27,29 +27,22 @@ fn bare() -> CompileError {
     CompileError::failed(DISPLAY, "")
 }
 
-/// A duration in minutes: `30m`, or `2h`.
+/// A duration in minutes: `30m`, or `2h`. A count that is not positive
+/// (`-5m`, `0h`) is refused: SentinelOne's window and renotify minutes are
+/// lengths of time (#2594). `validate` refuses it too (the schema's
+/// `check_timespan`); this refuses it for a model built without that check,
+/// and any other shape the schema leaves to deploy (`30s`). The count is
+/// read by `window_minutes`, whose kernel is proved never to give a window
+/// of zero or fewer minutes (#2649).
 pub fn minutes(timespan: &str) -> Result<i64, CompileError> {
-    let refused = || {
+    opentide_schema::objects::platform::sentinel_one::window_minutes(timespan).ok_or_else(|| {
         CompileError::failed(
             DISPLAY,
             &format!(
                 "SentinelOne expects a duration in minutes (30m) or hours (2h), got {timespan:?}"
             ),
         )
-    };
-    let (count, factor) = if let Some(count) = timespan.strip_suffix('m') {
-        (count, 1)
-    } else if let Some(count) = timespan.strip_suffix('h') {
-        (count, 60)
-    } else {
-        return Err(refused());
-    };
-    count
-        .trim()
-        .parse::<i64>()
-        .ok()
-        .and_then(|count| count.checked_mul(factor))
-        .ok_or_else(refused)
+    })
 }
 
 /// SentinelOne's severity of an opentide severity:
@@ -282,10 +275,9 @@ pub fn compile(
     use crate::compiler::{Compiler, SentinelOne};
     let status = rule
         .block(PLATFORM)
-        .and_then(|block| block.get("status"))
-        .and_then(Json::as_str)
+        .and_then(deploy::status)
         .unwrap_or_default();
-    let Some(action) = deploy::action(cx, DISPLAY, status, known)? else {
+    let Some(action) = deploy::action(cx, DISPLAY, &status, known)? else {
         return Ok(Vec::new());
     };
     let body = SentinelOne::body(&SentinelOne::compile(cx, rule, tenant)?);
@@ -320,6 +312,22 @@ mod tests {
              (30m) or hours (2h), got \"30s\""
         );
         assert!(minutes("xm").is_err());
+    }
+
+    /// #2594: a window that is not positive is refused, not sent as
+    /// `windowMinutes: -5`.
+    #[test]
+    fn durations_that_are_not_positive_are_refused() {
+        for timespan in ["-5m", "-1h", "0m", "0h", "-0m"] {
+            assert_eq!(
+                minutes(timespan).unwrap_err().reason,
+                format!(
+                    "SentinelOne cannot compile this rule: SentinelOne expects a duration in \
+                     minutes (30m) or hours (2h), got {timespan:?}"
+                ),
+            );
+        }
+        assert_eq!(minutes("1m").unwrap(), 1);
     }
 
     #[test]

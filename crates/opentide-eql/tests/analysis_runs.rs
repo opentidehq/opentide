@@ -278,6 +278,45 @@ fn a_long_chain_of_not_is_linear() {
     );
 }
 
+/// Hover walks down the path to its offset and spans one node at each level: in a chain of
+/// `not` each span ends at the chain's last leaf, so a walk of its own at every level made
+/// hover quadratic in the depth (a flat 530,000 steps at the parser's limit, twice for the
+/// fuzz target's two offsets inside it, #2792). The walk's edges are remembered now.
+#[test]
+fn hover_in_a_deep_chain_of_not_is_linear() {
+    assert_steps_linear(
+        "hover in a chain of not",
+        100,
+        |n| format!("process where {}a == 1", "not ".repeat(n)),
+        |q| drop(hover(q, q.len() / 2)),
+    );
+}
+
+/// A chain of `not` the parser found a problem in (no operand) is spanned once per `not` to
+/// see whether the problem is in it, each a walk down the rest of the chain: quadratic in the
+/// depth, a flat 530,000 steps at the parser's limit (#2792). The walk's edges are remembered.
+#[test]
+fn a_broken_chain_of_not_is_linear() {
+    assert_steps_linear(
+        "broken chain of not",
+        100,
+        |n| format!("process where {}", "not ".repeat(n)),
+        |q| drop(analyze(q)),
+    );
+}
+
+/// A chain of unary signs is unwound to its operand once: each sign's type was found by a loop
+/// down the rest of the chain, quadratic in it (#2792).
+#[test]
+fn a_long_chain_of_signs_is_linear() {
+    assert_steps_linear(
+        "chained signs",
+        100,
+        |n| format!("process where {}1 == 1", "- ".repeat(n)),
+        |q| drop(analyze(q)),
+    );
+}
+
 /// Unclosed calls around a long run: a span's end is found from the end of each node's
 /// children, and hover spans only the child that holds the offset.
 #[test]

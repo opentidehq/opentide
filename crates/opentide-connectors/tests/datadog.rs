@@ -19,9 +19,10 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::datadog::{
-    self, Action, Datadog, RuleDeploy, RuleOutcome, Session, StateChange, check_rule, deploy_rule,
+    self, Action, Datadog, IdChange, RuleDeploy, RuleOutcome, Session, check_rule, deploy_rule,
 };
 use opentide_connectors::pace::Clock;
+use opentide_connectors::transport::Method;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Tenant};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_json, body_partial_json, header, method, path};
@@ -104,10 +105,26 @@ struct Stand {
 impl Stand {
     async fn start() -> Self {
         let server = MockServer::start().await;
+        let uri = server.uri();
+        Self::at(server, &uri)
+    }
+
+    /// A tenant whose API address nothing listens on: every connection is
+    /// refused. (The stand-in server is up but never asked.)
+    async fn unreachable() -> Self {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let server = MockServer::start().await;
+        Self::at(server, &format!("http://127.0.0.1:{port}"))
+    }
+
+    fn at(server: MockServer, uri: &str) -> Self {
         let setup = format!(
             "ssl = true\nsite = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\n\
-             app_key = \"$DD_APP_KEY\"\napi_url = \"{}/\"\n",
-            server.uri()
+             app_key = \"$DD_APP_KEY\"\napi_url = \"{uri}/\"\n",
         );
         let tenant = Self::tenant(&setup);
         let http = HttpClient::new(&tenant.label, &tenant.http, &Self::env(), None).unwrap();
@@ -250,7 +267,7 @@ async fn a_create_is_validated_then_sent_with_the_rfc_body_and_records_the_id() 
         .await
         .unwrap();
     assert_eq!(outcome.failure, None);
-    assert_eq!(outcome.state, StateChange::Record(ID.to_owned()));
+    assert_eq!(outcome.state, IdChange::Record(ID.to_owned()));
     assert_eq!(outcome.done, Some(("datadog_rule_created", ID.to_owned())));
     assert_eq!(outcome.calls, ["POST validation", "POST"]);
     // The body is sent as compiled: the RFC's key order.
@@ -268,7 +285,7 @@ async fn an_unchanged_rule_sends_no_put() {
     stand.no_writes().await;
     let outcome = deploy_rule(&stand.session(), &update()).await.unwrap();
     assert_eq!(outcome.failure, None);
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(outcome.done, Some(("rule_unchanged", ID.to_owned())));
     assert_eq!(outcome.calls, ["GET"]);
     assert!(
@@ -307,7 +324,7 @@ async fn a_changed_rule_is_validated_and_put_with_the_version_read() {
     assert_eq!(outcome.done, Some(("datadog_rule_updated", ID.to_owned())));
     assert_eq!(outcome.changed, ["cases", "tags"]);
     assert_eq!(outcome.calls, ["GET", "POST validation", "PUT"]);
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[tokio::test]
@@ -340,7 +357,7 @@ async fn a_disable_puts_is_enabled_false_and_keeps_the_binding() {
     let outcome = deploy_rule(&stand.session(), &disable).await.unwrap();
     assert_eq!(outcome.done, Some(("datadog_rule_disabled", ID.to_owned())));
     assert_eq!(outcome.changed, ["isEnabled"]);
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[tokio::test]
@@ -451,7 +468,7 @@ async fn a_stale_version_is_a_concurrent_modification_not_a_refused_key() {
         failure_code(&outcome),
         Some("datadog_concurrent_modification")
     );
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[tokio::test]
@@ -483,7 +500,7 @@ async fn an_invalid_body_fails_with_datadog_s_errors_before_any_write() {
             r#"["Invalid query: unbalanced parenthesis","keepAlive is too long"]"#.to_owned()
         )]
     );
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[tokio::test]
@@ -504,7 +521,7 @@ async fn a_default_rule_is_never_changed_nor_deleted() {
             Some("datadog_rule_default"),
             "{action:?}"
         );
-        assert_eq!(outcome.state, StateChange::Keep);
+        assert_eq!(outcome.state, IdChange::Keep);
     }
 }
 
@@ -534,7 +551,7 @@ async fn a_rule_gone_is_created_again_and_its_new_id_recorded() {
             .await;
         let outcome = deploy_rule(&stand.session(), &update()).await.unwrap();
         assert_eq!(warnings(&outcome), ["datadog_rule_recreated"], "{gone:?}");
-        assert_eq!(outcome.state, StateChange::Record("new-id0-abc".to_owned()));
+        assert_eq!(outcome.state, IdChange::Record("new-id0-abc".to_owned()));
     }
 }
 
@@ -582,7 +599,7 @@ async fn disabling_or_deleting_a_rule_gone_forgets_it() {
         .await
         .unwrap();
         assert_eq!(warnings(&outcome), ["datadog_rule_missing"]);
-        assert_eq!(outcome.state, StateChange::Forget);
+        assert_eq!(outcome.state, IdChange::Forget);
         assert_eq!(outcome.failure, None);
     }
 }
@@ -601,7 +618,7 @@ async fn a_deletion_reads_the_rule_then_deletes_it() {
         .await
         .unwrap();
     assert_eq!(outcome.done, Some(("datadog_rule_deleted", ID.to_owned())));
-    assert_eq!(outcome.state, StateChange::Forget);
+    assert_eq!(outcome.state, IdChange::Forget);
     assert_eq!(outcome.calls, ["GET", "DELETE"]);
 }
 
@@ -619,7 +636,7 @@ async fn a_create_that_gets_a_5xx_is_unconfirmed_and_not_sent_again() {
         .await
         .unwrap();
     assert_eq!(failure_code(&outcome), Some("datadog_create_unconfirmed"));
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
     assert!(stand.slept().is_empty());
 }
 
@@ -649,7 +666,7 @@ async fn a_429_waits_out_the_reset_and_sends_the_same_request_again() {
         .await
         .unwrap();
     assert_eq!(outcome.failure, None);
-    assert_eq!(outcome.state, StateChange::Record(ID.to_owned()));
+    assert_eq!(outcome.state, IdChange::Record(ID.to_owned()));
     assert_eq!(
         stand.slept(),
         [
@@ -687,6 +704,43 @@ async fn a_long_or_endless_rate_limit_fails_the_rule() {
     assert_eq!(stand.slept(), vec![Duration::from_secs(1); 3]);
 }
 
+/// One request is sent at most four times, whatever mix of gateway
+/// failures and rate limits answers it (#2629): the resends share one
+/// budget of three, so a 502 then three 429s fail the rule, where seven
+/// sends were made before.
+#[tokio::test]
+async fn gateway_failures_and_rate_limits_share_one_budget_of_resends() {
+    let stand = Stand::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(502))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("X-RateLimit-Reset", "1"))
+        .up_to_n_times(3)
+        .expect(3)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{RULES}/{ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(stored(7)))
+        .expect(0)
+        .mount(&stand.server)
+        .await;
+    let outcome = deploy_rule(&stand.session(), &update()).await.unwrap();
+    assert_eq!(failure_code(&outcome), Some("datadog_rate_limited"));
+    assert_eq!(
+        stand.slept(),
+        [
+            Duration::from_millis(500),
+            Duration::from_secs(1),
+            Duration::from_secs(1)
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_gateway_failure_of_a_read_is_retried_on_the_shared_policy() {
     let stand = Stand::start().await;
@@ -701,6 +755,233 @@ async fn a_gateway_failure_of_a_read_is_retried_on_the_shared_policy() {
     assert_eq!(
         stand.slept(),
         [Duration::from_millis(500), Duration::from_secs(1)]
+    );
+}
+
+/// A `GET` answered `502` on every send is sent four times (the first and
+/// three resends) and the last answer is the caller's to judge: the reply,
+/// not a rate-limit failure, since no send was rate limited.
+#[tokio::test]
+async fn a_read_answered_502_every_time_gives_the_last_answer_after_four_sends() {
+    let stand = Stand::start().await;
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(502))
+        .expect(4)
+        .mount(&stand.server)
+        .await;
+    let reply = stand
+        .session()
+        .request(&Method::GET, RULES, None, None)
+        .await
+        .unwrap();
+    assert_eq!(reply.answer.status, 502);
+    assert_eq!(
+        stand.slept(),
+        [
+            Duration::from_millis(500),
+            Duration::from_secs(1),
+            Duration::from_secs(2)
+        ]
+    );
+}
+
+/// Only a gateway's answer (502 to 504) is resent: a `408` is the caller's
+/// to judge at once, though the retry policy calls it transient.
+#[tokio::test]
+async fn a_read_answered_408_is_not_sent_again() {
+    let stand = Stand::start().await;
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(408))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let reply = stand
+        .session()
+        .request(&Method::GET, RULES, None, None)
+        .await
+        .unwrap();
+    assert_eq!(reply.answer.status, 408);
+    assert!(stand.slept().is_empty());
+}
+
+/// A write that got a gateway's answer reached the tenant: it is not sent
+/// again, and the answer comes back as it is.
+#[tokio::test]
+async fn a_write_answered_502_is_not_sent_again() {
+    let stand = Stand::start().await;
+    Mock::given(method("POST"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(502))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let reply = stand
+        .session()
+        .request(
+            &Method::POST,
+            RULES,
+            Some(&Json::Object(opentide_core::json::Object::default())),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply.answer.status, 502);
+    assert!(stand.slept().is_empty());
+}
+
+/// A read whose connection was never made is sent again, up to three
+/// times, after the backoff; the failure is the last one.
+#[tokio::test]
+async fn a_read_that_cannot_connect_is_sent_again_after_the_backoff() {
+    let stand = Stand::unreachable().await;
+    let failure = stand
+        .session()
+        .request(&Method::GET, RULES, None, None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            failure,
+            datadog::Failure::NoAnswer(ConnectorError::Unreachable { .. })
+        ),
+        "{failure:?}"
+    );
+    assert_eq!(
+        stand.slept(),
+        [
+            Duration::from_millis(500),
+            Duration::from_secs(1),
+            Duration::from_secs(2)
+        ]
+    );
+}
+
+/// A write whose connection was never made is not sent again here: the
+/// failure comes back at once and nothing waits.
+#[tokio::test]
+async fn a_write_that_cannot_connect_is_not_sent_again() {
+    let stand = Stand::unreachable().await;
+    let failure = stand
+        .session()
+        .request(
+            &Method::POST,
+            RULES,
+            Some(&Json::Object(opentide_core::json::Object::default())),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            failure,
+            datadog::Failure::NoAnswer(ConnectorError::Unreachable { .. })
+        ),
+        "{failure:?}"
+    );
+    assert!(stand.slept().is_empty());
+}
+
+/// The tenant's HTTP settings: 30 s a request (the library's default is
+/// 120 s) and no transport retries, since the session waits out rate limits
+/// itself.
+#[test]
+fn the_tenant_is_reached_with_a_30_second_timeout_and_no_transport_retries() {
+    let settings = datadog::http_defaults();
+    assert_eq!(settings.timeout, Duration::from_secs(30));
+    assert_eq!(
+        settings.retry,
+        opentide_connectors::retry::RetryPolicy::none()
+    );
+}
+
+/// A rate limit that outlasts the waits fails the rule's live check with
+/// `datadog_rate_limited`; it is never a pass.
+#[tokio::test]
+async fn a_rate_limit_that_outlasts_the_waits_fails_the_live_check_of_a_rule() {
+    let stand = Stand::start().await;
+    Mock::given(method("POST"))
+        .and(path(VALIDATION))
+        .respond_with(ResponseTemplate::new(429).insert_header("X-RateLimit-Reset", "500"))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let check = datadog::check_rule(&stand.session(), &golden())
+        .await
+        .unwrap();
+    assert_eq!(check.errors.len(), 1, "{:?}", check.errors);
+    assert!(
+        check.errors[0].starts_with("datadog_rate_limited: POST "),
+        "{}",
+        check.errors[0]
+    );
+}
+
+/// A search with 10,000 events or more is cut at 10,000 and says so.
+#[tokio::test]
+async fn a_search_cut_at_the_most_events_it_reads_carries_a_warning() {
+    let stand = Stand::start().await;
+    let events: Vec<serde_json::Value> = (0..datadog::MAX_ROWS)
+        .map(|n| serde_json::json!({"id": format!("e{n}"), "attributes": {"service": "okta"}}))
+        .collect();
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": events,
+        })))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let request = QueryRequest {
+        limit: datadog::MAX_ROWS,
+        ..QueryRequest::new("source:okta", "datadog", window())
+    };
+    let outcome = datadog::run_query(&stand.session(), &request)
+        .await
+        .unwrap();
+    assert_eq!(outcome.rows.len(), datadog::MAX_ROWS);
+    assert_eq!(
+        outcome.warnings,
+        ["opentide reads at most 10000 Datadog events per search"]
+    );
+    assert!(!outcome.truncated);
+    let names: Vec<&str> = outcome.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["id", "service"]);
+}
+
+/// The live check of a search keeps the one event it read: its columns,
+/// the row and the language.
+#[tokio::test]
+async fn the_live_check_of_a_search_keeps_the_event_it_read() {
+    let stand = Stand::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [event("e1")],
+        })))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let request = QueryRequest::new("source:okta", "datadog", window());
+    let check = datadog::check_query(&stand.session(), &request)
+        .await
+        .unwrap();
+    let result = check.result.expect("the search's answer");
+    assert_eq!(result.language.as_deref(), Some("datadog"));
+    assert_eq!(result.rows.len(), 1);
+    assert_eq!(result.rows[0]["service"], Json::Str("okta".into()));
+    let names: Vec<&str> = result.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(
+        names,
+        result.rows[0]
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        names.contains(&"service") && names.contains(&"@usr.email"),
+        "{names:?}"
     );
 }
 
@@ -899,6 +1180,66 @@ async fn a_query_pages_through_logs_search() {
     assert_eq!(outcome.language.as_deref(), Some("datadog"));
 }
 
+/// A cursor that brings an event again (a page that overlaps the one
+/// before) has it held once, by its `id` (#2659).
+#[tokio::test]
+async fn an_event_a_cursor_brings_again_is_held_once() {
+    let stand = Stand::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_partial_json(serde_json::json!({"page": {"limit": 4}})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [event("e1"), event("e2")],
+            "meta": {"page": {"after": "cursor-2"}},
+        })))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_partial_json(
+            serde_json::json!({"page": {"limit": 2, "cursor": "cursor-2"}}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [event("e2"), event("e3")],
+            "meta": {"page": {"after": "cursor-3"}},
+        })))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_partial_json(
+            serde_json::json!({"page": {"limit": 1, "cursor": "cursor-3"}}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [event("e4")],
+        })))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let request = QueryRequest {
+        limit: 3,
+        ..QueryRequest::new("source:okta", "datadog", window())
+    };
+    let outcome = Datadog::new()
+        .query_runner()
+        .unwrap()
+        .run(stand.cx(), &request)
+        .await
+        .unwrap();
+    let ids: Vec<&Json> = outcome.rows.iter().map(|row| &row["id"]).collect();
+    assert_eq!(
+        ids,
+        [
+            &Json::Str("e1".into()),
+            &Json::Str("e2".into()),
+            &Json::Str("e3".into())
+        ]
+    );
+    assert!(outcome.truncated);
+}
+
 #[tokio::test]
 async fn the_live_check_of_a_search_reads_200_and_400() {
     let stand = Stand::start().await;
@@ -1022,4 +1363,25 @@ async fn the_probe_reads_the_rules_and_writes_nothing() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
+    // #2662: the id was written into the path as it was, so `a/b?c#d` asked
+    // for `/rules/a/b`, with a query, another endpoint of the same tenant.
+    let stand = Stand::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&stand.server)
+        .await;
+    assert!(stand.session().get_rule("a/b?c#d").await.unwrap().is_none());
+    let received = stand.server.received_requests().await.unwrap();
+    assert_eq!(received.len(), 1);
+    assert_eq!(
+        received[0].url.path(),
+        format!("{RULES}/a%2Fb%3Fc%23d"),
+        "{:?}",
+        received[0].url
+    );
+    assert_eq!(received[0].url.query(), None);
 }

@@ -78,7 +78,7 @@ codes, `ENGINE_REFERENCES`, its row in the engine registry, the `KEYWORDS` file 
 registry's offline languages and suffixes, the output schema, the Python stub, the npm client,
 the WASM smoke sample, the editors, the corpus and its `LANGUAGE.md` section, the corpus gate's
 arm, the depth floors, a 1 MB-stack test, the parser baseline, the external test or oracles
-README row, the throughput rows and budgets, and the fuzz target, matrix, script and seeds; MCP's
+README row, the throughput rows and budgets, and the fuzz target, its class in `xtask/fuzz.toml`, script and seeds; MCP's
 `default_language` has its own test. Run it after step 1 and again at the end. It does not see
 the corpus gate's tags and lists, `tests/long_runs.rs`, the keyword test, the goldens, the Tide
 and highlight injection tables, the engine's `Setting` mapping and editor hooks, the docs and
@@ -164,6 +164,10 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
   `src/generated/ast.rs` from `cargo xtask codegen`, as [`parser`](../parser/SKILL.md) lays them
   out: no second parser and no highlight-only tree. A plain `parses(text)` that builds the tree
   and nothing else (the bench's parse mode).
+- [ ] A quoted string is scanned by the toolkit's kernel, `opentide_parse::quote_end` under the
+  language's `QuoteRule` and a `Skip` memo in the lexer's `extras` (#2910; Kibana KQL's
+  `scan::quote_scan` is the shortest user): never a scanner of its own, and no second scan of
+  the text (a diagnostic reads the lexemes, as Kibana KQL's `first_unclosed` does).
 - [ ] The hidden hooks the corpus gate reads: `debug_kinds`, `debug_node_kinds` and
   `debug_error_kinds` (`opentide-kuery` has the shortest set).
 
@@ -291,10 +295,11 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
   instruction and allocation budgets in `tests/bench/instructions.toml`:
   `cargo xtask throughput --record --language <id>` (#1581). Its corpus figures are in the range of
   the other languages', and a callgrind of the warm loop shows no setup repeated per call.
-- [ ] **Fuzzing.** `fuzz/fuzz_targets/<id>.rs` (`exercise` in `fuzz/src/lib.rs`), its `[[bin]]` in
-  `fuzz/Cargo.toml`, the target in `.github/workflows/engine-fuzz.yml`'s matrix and in
-  `scripts/engine/fuzz.sh`, its seeds row in `fuzz/README.md`; crashes it finds go in
-  `crates/opentide-analysis/tests/fuzz_regressions.rs`.
+- [ ] **Fuzzing.** The target in `crates/opentide-fuzz/src/targets/lang.rs` (the `language!` list,
+  which runs `exercise`) and its two lines in `crates/opentide-fuzz/tests/replay.rs`'s `target!`
+  (`crates/opentide-fuzz/README.md`); its class under `[target]` in `xtask/fuzz.toml`, which the
+  nightly plans from; its seeds in `crates/opentide-fuzz/seeds/<id>/`. `cargo xtask check-languages`
+  checks the three; a crash the fuzzer finds is saved in `crates/opentide-fuzz/regressions/<id>/`.
 - [ ] **The command line.** `crates/opentide-cli/tests/validate_query.rs` checks a query file of
   the language offline. A platform that gains an offline check changes `validate`'s and
   `validate query`'s output: the cases in `tests/golden/cases.toml` and their reviewed snapshots,

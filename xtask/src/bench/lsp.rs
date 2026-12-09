@@ -149,7 +149,8 @@ struct SessionInfo {
 /// (it must end the session with `shutdown` and `exit`), reaps the server
 /// and returns what `drive` returned with the server's peak RSS. A server
 /// that does not exit within [`EXIT_TIMEOUT`], exits with a status other
-/// than 0, or whose peak RSS does not exceed xtask's own fails the run.
+/// than 0, or whose peak RSS does not exceed xtask's own by more than
+/// [`measure::OWN_RSS_MARGIN`] fails the run.
 fn run_server<T>(
     program: &Path,
     args: &[OsString],
@@ -363,6 +364,20 @@ pub const EDITOR_CYCLES: i64 = 10;
 /// The pulls after the first that [`editor_latency`] leaves unmeasured.
 const SETTLE_PULLS: i64 = 2;
 
+/// The keystroke before each pull of [`editor_latency`], if any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keystroke {
+    /// None: the editor's idle state.
+    None,
+    /// A `didChange` that sends the whole text (`TextDocumentSyncKind::Full`
+    /// as a client may send it).
+    Whole,
+    /// A `didChange` with a range edit at the document's end, as an editor
+    /// sends a keystroke under `TextDocumentSyncKind::Incremental`: the
+    /// server splices it into the text it holds (#2634).
+    Range,
+}
+
 /// What one run of [`editor_latency`] measured.
 #[derive(Clone, Copy, Debug)]
 pub struct EditorLatency {
@@ -385,7 +400,7 @@ pub struct EditorLatency {
 /// completion waits is what a server that runs the pull to its end first
 /// makes the user wait for.
 ///
-/// With `typing`, each cycle starts with a keystroke in the open document
+/// With a `keystroke`, each cycle starts with one in the open document
 /// (`didChange`) and the pull of that document's diagnostics beside the
 /// workspace's: what an editor sends when the user types and then presses
 /// Ctrl+Space. The server then validates the workspace again before it can
@@ -395,7 +410,7 @@ pub fn editor_latency(
     args: &[OsString],
     run: &RunDir,
     document: &Path,
-    typing: bool,
+    keystroke: Keystroke,
 ) -> Result<EditorLatency> {
     let ((worst, first_pull, repeat_pull), peak_rss_bytes) = run_server(
         program,
@@ -403,7 +418,7 @@ pub fn editor_latency(
         run,
         document,
         || {},
-        |stdin, messages, session| drive_editor(stdin, messages, session, typing),
+        |stdin, messages, session| drive_editor(stdin, messages, session, keystroke),
     )?;
     Ok(EditorLatency {
         sample: Sample {
@@ -562,12 +577,45 @@ fn next_pull(answer: &Value) -> Value {
     json!({ "previousResultIds": ids })
 }
 
+/// The change of `cycle`'s keystroke in a document whose text is `text`: the
+/// same two texts either way, a line typed at the end and then taken away,
+/// sent whole or as a range edit at the end.
+fn keystroke_change(keystroke: Keystroke, cycle: i64, text: &str) -> Value {
+    if keystroke == Keystroke::Range {
+        // Where the document ends: its last line and that line's UTF-16 length.
+        let end_line = text.matches('\n').count();
+        let end_character = text
+            .rsplit('\n')
+            .next()
+            .map_or(0, |line| line.encode_utf16().count());
+        let end = json!({ "line": end_line, "character": end_character });
+        if cycle % 2 == 0 {
+            json!({ "range": { "start": end, "end": end }, "text": "\n# typed\n" })
+        } else {
+            let typed_end = json!({ "line": end_line + 2, "character": 0 });
+            json!({ "range": { "start": end, "end": typed_end }, "text": "" })
+        }
+    } else if cycle % 2 == 0 {
+        json!({ "text": format!("{text}\n# typed\n") })
+    } else {
+        json!({ "text": text })
+    }
+}
+
+/// The median of the repeated pulls (the upper middle for an even count);
+/// zero for none.
+fn median_pull(mut pulls: Vec<Duration>) -> Duration {
+    pulls.sort();
+    pulls.get(pulls.len() / 2).copied().unwrap_or_default()
+}
+
 fn drive_editor(
     stdin: &mut ChildStdin,
     messages: &mpsc::Receiver<Result<Option<Value>>>,
     session: &SessionInfo,
-    typing: bool,
+    keystroke: Keystroke,
 ) -> Result<(Duration, Duration, Duration)> {
+    let typing = keystroke != Keystroke::None;
     start_editor(stdin, messages, session)?;
     let request = |stdin: &mut ChildStdin, id: i64, method: &str, params: Value| {
         write_message(
@@ -610,18 +658,14 @@ fn drive_editor(
             (10 + 3 * cycle, 11 + 3 * cycle, 12 + 3 * cycle);
         if typing {
             // A keystroke, then the pull of the document it changed.
-            let text = if cycle % 2 == 0 {
-                format!("{}\n# typed\n", session.text)
-            } else {
-                session.text.clone()
-            };
+            let change = keystroke_change(keystroke, cycle, &session.text);
             write_message(
                 stdin,
                 &json!({
                     "jsonrpc": "2.0", "method": "textDocument/didChange",
                     "params": {
                         "textDocument": { "uri": session.uri, "version": 2 + cycle },
-                        "contentChanges": [{ "text": text }]
+                        "contentChanges": [change]
                     }
                 }),
             )?;
@@ -661,8 +705,7 @@ fn drive_editor(
             }
         }
     }
-    pulls.sort();
-    let repeat_pull = pulls.get(pulls.len() / 2).copied().unwrap_or_default();
+    let repeat_pull = median_pull(pulls);
 
     write_message(
         stdin,
@@ -878,5 +921,206 @@ done
             file_uri(Path::new("/tmp/a b/rule-1.yaml")),
             "file:///tmp/a%20b/rule-1.yaml"
         );
+    }
+
+    #[test]
+    fn a_whole_text_keystroke_types_a_line_and_takes_it_away_in_turn() {
+        let text = "name: a\n";
+        let typed = "name: a\n\n# typed\n";
+        for cycle in [0, 2, 4] {
+            assert_eq!(
+                keystroke_change(Keystroke::Whole, cycle, text),
+                json!({ "text": typed }),
+                "cycle {cycle}"
+            );
+        }
+        for cycle in [1, 3, 5] {
+            assert_eq!(
+                keystroke_change(Keystroke::Whole, cycle, text),
+                json!({ "text": text }),
+                "cycle {cycle}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_range_keystroke_types_at_the_documents_end_and_takes_it_away_in_turn() {
+        // The document ends on its second line, `b: é`: 4 UTF-16 units.
+        let text = "name: a\nb: é";
+        let end = json!({ "line": 1, "character": 4 });
+        for cycle in [0, 2, 4] {
+            assert_eq!(
+                keystroke_change(Keystroke::Range, cycle, text),
+                json!({ "range": { "start": end, "end": end }, "text": "\n# typed\n" }),
+                "cycle {cycle}"
+            );
+        }
+        for cycle in [1, 3, 5] {
+            assert_eq!(
+                keystroke_change(Keystroke::Range, cycle, text),
+                json!({
+                    "range": { "start": end, "end": { "line": 3, "character": 0 } },
+                    "text": ""
+                }),
+                "cycle {cycle}"
+            );
+        }
+        // A document that ends on a line end: the end is the empty last line.
+        let end = json!({ "line": 1, "character": 0 });
+        assert_eq!(
+            keystroke_change(Keystroke::Range, 0, "a\n"),
+            json!({ "range": { "start": end, "end": end }, "text": "\n# typed\n" })
+        );
+    }
+
+    /// A language server in `sh` that answers every request with `null` and
+    /// appends each message it receives to `$LOG`, one per line.
+    #[cfg(target_os = "linux")]
+    const RECORDING_SERVER: &str = r#"#!/bin/sh
+send() { printf 'Content-Length: %d\r\n\r\n%s' "${#1}" "$1"; }
+while :; do
+  len=
+  while IFS= read -r line; do
+    line=$(printf '%s' "$line" | tr -d '\r')
+    [ -z "$line" ] && break
+    case $line in Content-Length:*) len=${line#Content-Length: } ;; esac
+  done
+  [ -z "$len" ] && exit 0
+  body=$(dd bs=1 count="$len" 2>/dev/null)
+  printf '%s\n' "$body" >> "$LOG"
+  case $body in
+    *'"method":"exit"'*) exit 0 ;;
+    *'"method":"initialize"'*) send '{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}' ;;
+    *'"method":"shutdown"'*)
+      # A stray answer to another request first, the real one later.
+      send '{"jsonrpc":"2.0","id":99,"result":null}'
+      sleep "${SHUTDOWN_DELAY:-0}"
+      send '{"jsonrpc":"2.0","id":2000000,"result":null}' ;;
+    *'"id":'*'"method":'*|*'"method":'*'"id":'*)
+      id=$(printf '%s' "$body" | sed 's/.*"id":\([0-9]*\).*/\1/')
+      send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":null}" ;;
+  esac
+done
+"#;
+
+    /// Runs `drive_editor` against [`RECORDING_SERVER`]: what it measured and
+    /// the messages the server received.
+    #[cfg(target_os = "linux")]
+    fn recorded_editor(
+        keystroke: Keystroke,
+    ) -> ((Duration, Duration, Duration), Duration, Vec<Value>) {
+        let temp = tempfile::tempdir().unwrap();
+        let server = temp.path().join("server");
+        crate::script::write_executable(&server, RECORDING_SERVER).unwrap();
+        let log = temp.path().join("log");
+        let mut child = std::process::Command::new(&server)
+            .env("LOG", &log)
+            .env("SHUTDOWN_DELAY", "2")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (sender, messages) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut stdout = BufReader::new(stdout);
+            loop {
+                let message = read_message(&mut stdout);
+                let done = !matches!(message, Ok(Some(_)));
+                if sender.send(message).is_err() || done {
+                    break;
+                }
+            }
+        });
+        let session = SessionInfo {
+            root_uri: "file:///work".to_owned(),
+            uri: "file:///work/a.yaml".to_owned(),
+            text: "name: a\n".to_owned(),
+            start: Instant::now(),
+        };
+        let began = Instant::now();
+        let measured = drive_editor(&mut stdin, &messages, &session, keystroke).unwrap();
+        let took = began.elapsed();
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+        let received = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        (measured, took, received)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn count(received: &[Value], method: &str) -> usize {
+        received.iter().filter(|m| m["method"] == method).count()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_editor_run_without_a_keystroke_sends_no_didchange_and_measures_waits() {
+        let ((worst, first_pull, repeat_pull), _, received) = recorded_editor(Keystroke::None);
+        assert!(
+            worst > Duration::ZERO && first_pull > Duration::ZERO && repeat_pull > Duration::ZERO
+        );
+        assert_eq!(count(&received, "textDocument/didChange"), 0);
+        assert_eq!(count(&received, "textDocument/diagnostic"), 1);
+        let cycles = usize::try_from(EDITOR_CYCLES).unwrap();
+        assert_eq!(count(&received, "textDocument/completion"), cycles);
+        assert_eq!(
+            count(&received, "workspace/diagnostic"),
+            1 + usize::try_from(SETTLE_PULLS).unwrap() + cycles
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_editor_run_with_a_keystroke_sends_a_didchange_and_a_document_pull_each_cycle() {
+        let ((worst, first_pull, repeat_pull), _, received) = recorded_editor(Keystroke::Whole);
+        assert!(
+            worst > Duration::ZERO && first_pull > Duration::ZERO && repeat_pull > Duration::ZERO
+        );
+        let cycles = usize::try_from(EDITOR_CYCLES).unwrap();
+        assert_eq!(count(&received, "textDocument/didChange"), cycles);
+        assert_eq!(count(&received, "textDocument/diagnostic"), 1 + cycles);
+        assert_eq!(count(&received, "textDocument/completion"), cycles);
+    }
+
+    #[test]
+    fn the_repeat_pull_is_the_median_of_the_pulls() {
+        let ms = Duration::from_millis;
+        assert_eq!(median_pull(Vec::new()), Duration::ZERO);
+        assert_eq!(median_pull(vec![ms(7)]), ms(7));
+        // Sorted first; the upper middle of an even count.
+        assert_eq!(median_pull(vec![ms(9), ms(1), ms(5), ms(3)]), ms(5));
+        assert_eq!(median_pull(vec![ms(9), ms(1), ms(5)]), ms(5));
+        let ten: Vec<Duration> = [9, 2, 7, 4, 5, 6, 3, 8, 1, 10].map(ms).to_vec();
+        assert_eq!(median_pull(ten), ms(6));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_editor_run_numbers_its_requests_and_ends_on_the_shutdown_answer() {
+        let (_, took, received) = recorded_editor(Keystroke::Whole);
+        // The run waited for the real shutdown answer (2 s after the
+        // request), not for the stray answer sent before it.
+        assert!(took >= Duration::from_secs(2), "{took:?}");
+        let ids = |method: &str| -> Vec<i64> {
+            received
+                .iter()
+                .filter(|m| m["method"] == method)
+                .filter_map(|m| m["id"].as_i64())
+                .collect()
+        };
+        let cycles = EDITOR_CYCLES;
+        let cycle_ids = |offset: i64| (0..cycles).map(|c| offset + 3 * c).collect::<Vec<_>>();
+        let mut pulls = vec![3, 4, 5];
+        pulls.extend(cycle_ids(10));
+        assert_eq!(ids("workspace/diagnostic"), pulls);
+        assert_eq!(ids("textDocument/completion"), cycle_ids(11));
+        let mut documents = vec![2];
+        documents.extend(cycle_ids(12));
+        assert_eq!(ids("textDocument/diagnostic"), documents);
     }
 }

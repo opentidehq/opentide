@@ -1,0 +1,2 @@
+#### `opentide-core`
+- **Falco's list expansion is proved** ([#2608](https://github.com/opentidehq/opentide/issues/2608)). `falco::upsert` keeps a dictionary's names in order and unique, `flatten_lists` expands an item exactly when it names a list flattened before it, every list at most `EXPANSION_LIMIT` long, and `value_passes` replaces exactly the members equal to a list's name. Both stop copying items at `EXPANSION_LIMIT` instead of copying them and truncating, so a crafted block no longer allocates past the cap before it is cut.

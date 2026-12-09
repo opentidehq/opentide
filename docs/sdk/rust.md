@@ -37,7 +37,7 @@ The language server on its own: `cargo install opentide-lsp --locked`, or the bi
 | Feature | Default | What it adds |
 |---------|:-------:|--------------|
 | `schema` | yes | `opentide::models`: the Tide models, every revision, schema identifiers |
-| `analysis` | no | `opentide::analysis`: check one query on its own and highlight a text, without a workspace |
+| `analysis` | no | `opentide::analysis`: check one query on its own and highlight a text, without a workspace (`try_highlight` refuses a text of 4 GiB or more with `TextTooLarge`) |
 | `workspace` | yes | `Workspace`: open, `validate`, `lint`, `info`, `catalog`, `coverage` |
 | `compile` | yes | `Workspace::deploy_plan` and `opentide::deploy`, and validate's compile check (a rule a deploy would compile must compile); without it `validate` compiles nothing |
 | `queries` | yes | The offline query engines (KQL, SPL, ES\|QL, EQL, Kibana KQL, Lucene, Falco, CQL) behind validate's and lint's queries checks |

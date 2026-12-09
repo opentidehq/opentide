@@ -12,7 +12,7 @@
 //! [`Value::Seq`]: crate::tree::Value::Seq
 //! [`Value::Datetime`]: crate::tree::Value::Datetime
 
-use toml_edit::{ImDocument, Item, Table};
+use toml_edit::{Document, Item, Table};
 
 use crate::node::{MAX_DEPTH, Mark};
 use crate::tree::{Builder, NodeRef, Scalar};
@@ -34,11 +34,12 @@ pub struct ParseError {
 
 /// Line starts of a text, to turn byte offsets into [`Mark`]s: each line's
 /// first byte and the number of characters before it, so that a mark counts
-/// only the characters of its own line.
+/// only the characters of its own line ([`opentide_core::CharLines`]).
 struct Positions<'t> {
     text: &'t str,
-    line_starts: Vec<usize>,
-    line_chars: Vec<usize>,
+    /// Built from `text` by [`Positions::new`], the only constructor: the
+    /// table's proofs require that it is `text`'s.
+    lines: opentide_core::CharLines,
     /// How many bytes [`Self::mark`] has counted characters over.
     #[cfg(test)]
     scanned: std::cell::Cell<usize>,
@@ -46,45 +47,24 @@ struct Positions<'t> {
 
 impl<'t> Positions<'t> {
     fn new(text: &'t str) -> Self {
-        let mut line_starts = vec![0];
-        let mut line_chars = vec![0];
-        let mut chars = 0;
-        let mut previous = 0;
-        for line in text.split_inclusive('\n') {
-            if !line.ends_with('\n') {
-                break;
-            }
-            chars += line.chars().count();
-            previous += line.len();
-            line_starts.push(previous);
-            line_chars.push(chars);
-        }
         Self {
             text,
-            line_starts,
-            line_chars,
+            lines: opentide_core::CharLines::new(text),
             #[cfg(test)]
             scanned: std::cell::Cell::new(text.len()),
         }
     }
 
+    /// The mark of `byte`, floored to a char boundary: its char index, line
+    /// and code-point column (proved with Verus, #2604).
     fn mark(&self, byte: usize) -> Mark {
-        let byte = self.text.floor_char_boundary(byte);
-        let line = self.line_starts.partition_point(|start| *start <= byte);
-        let start = self.line_starts[line.saturating_sub(1)];
-        // `start` is a line's first byte and `byte` was floored to a char
-        // boundary, so the range is always there.
-        let before = self
-            .text
-            .get(start..byte)
-            .map_or(0, |line| line.chars().count());
+        let (index, line, column) = self.lines.mark(self.text, byte);
         #[cfg(test)]
-        self.scanned.set(self.scanned.get() + (byte - start));
-        Mark::new(
-            self.line_chars[line.saturating_sub(1)] + before,
-            line,
-            before + 1,
-        )
+        self.scanned.set(
+            self.scanned.get() + self.text.floor_char_boundary(byte)
+                - self.lines.line_start_byte(line),
+        );
+        Mark::new(index, line + 1, column + 1)
     }
 }
 
@@ -95,17 +75,11 @@ impl<'t> Positions<'t> {
 /// A [`ParseError`] when `toml_edit` refuses the text, or when it nests
 /// deeper than [`MAX_DEPTH`].
 pub fn parse(text: &str) -> Result<NodeRef, ParseError> {
-    let document = ImDocument::parse(text).map_err(|error| {
+    let document = Document::parse(text).map_err(|error| {
         let positions = Positions::new(text);
         let mark = error.span().map(|span| positions.mark(span.start));
         ParseError {
-            message: error
-                .message()
-                .trim()
-                .lines()
-                .next()
-                .unwrap_or("")
-                .to_owned(),
+            message: message(text, &error),
             line: mark.map(|mark| mark.line()),
             column: mark.map(|mark| mark.column()),
             too_deep: false,
@@ -124,6 +98,21 @@ pub fn parse(text: &str) -> Result<NodeRef, ParseError> {
         column: None,
         too_deep: false,
     })
+}
+
+/// The first line of `error`'s message. toml_edit 0.25 names no key in a
+/// duplicate key's message: the key, as its span shows it, is added.
+fn message(text: &str, error: &toml_edit::TomlError) -> String {
+    let message = error.message().trim().lines().next().unwrap_or("");
+    let key = error
+        .span()
+        .and_then(|span| text.get(span))
+        .map(str::trim)
+        .filter(|key| !key.is_empty() && !key.contains(['\n', '`']));
+    match key {
+        Some(key) if message == "duplicate key" => format!("duplicate key `{key}`"),
+        _ => message.to_owned(),
+    }
 }
 
 fn too_deep() -> ParseError {

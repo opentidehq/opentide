@@ -13,6 +13,10 @@
 //! `invalid_value` naming every code, this block's reports one error per
 //! finding, typed by its code and placed at the path the spec fixes for it,
 //! so `validate` and the editor name the same finding.
+//!
+//! Proved with Verus (#2649): [`duration_seconds`] accepts exactly a positive
+//! count and a unit (`s`, `m`, `h`, `d`), and is the true number of seconds
+//! or `u64::MAX`, without a panic or an overflow.
 
 pub mod advisories;
 pub mod assemble;
@@ -28,9 +32,15 @@ use crate::FromNode;
 use crate::configuration::repr;
 use crate::error::ErrorKind;
 use crate::from_node::Context;
+use crate::objects::platform::window::positive_count;
+#[cfg(verus_keep_ghost)]
+use crate::objects::platform::window::{decimal, lemma_scale, scaled};
 use crate::objects::platform::{literal_enum, optional_literal, platform_block};
 use crate::pins::Pins;
 use crate::tree::{Builder, Node, NodeRef, Value};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 pub use yaral::Finding;
 
@@ -375,19 +385,54 @@ platform_block! {
 // The named check `google_secops_rule_shape` ([`block_findings`]).
 // ---------------------------------------------------------------------------
 
+verus! {
+
+/// `text` as `<n>s`, `<n>m`, `<n>h` or `<n>d` (`n` a positive count), in
+/// seconds: the true value, or `u64::MAX` past it.
+pub open spec fn seconds_of(text: Seq<u8>) -> Option<u64> {
+    if text.len() == 0 {
+        None
+    } else if text.last() == b's' {
+        scaled(text.drop_last(), 1)
+    } else if text.last() == b'm' {
+        scaled(text.drop_last(), 60)
+    } else if text.last() == b'h' {
+        scaled(text.drop_last(), 3600)
+    } else if text.last() == b'd' {
+        scaled(text.drop_last(), 86_400)
+    } else {
+        None
+    }
+}
+
 /// A positive `<n>s`, `<n>m`, `<n>h` or `<n>d` duration in seconds, or
 /// `None`.
-pub fn duration_seconds(value: &str) -> Option<u64> {
-    let unit = value.chars().last()?;
-    let factor: u64 = match unit {
-        's' => 1,
-        'm' => 60,
-        'h' => 3600,
-        'd' => 86_400,
+pub fn duration_seconds(value: &str) -> (r: Option<u64>)
+    ensures
+        r == seconds_of(value.spec_bytes()),
+{
+    let bytes = value.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let last = bytes.len() - 1;
+    let factor: u64 = match bytes[last] {
+        b's' => 1,
+        b'm' => 60,
+        b'h' => 3600,
+        b'd' => 86_400,
         _ => return None,
     };
-    yaral::positive_number(value.strip_suffix(unit)?).map(|count| count.saturating_mul(factor))
+    let digits = &bytes[..last];
+    assert(digits@ == bytes@.drop_last());
+    let (count, _) = positive_count(digits)?;
+    proof {
+        lemma_scale(decimal(digits@), factor);
+    }
+    Some(count.saturating_mul(factor))
 }
+
+} // verus!
 
 fn schedule_findings(block: Node<'_>) -> Vec<Finding> {
     let Some(schedule) = block

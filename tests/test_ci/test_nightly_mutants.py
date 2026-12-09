@@ -284,11 +284,95 @@ def test_the_base_is_the_last_nights_commit_or_a_day_back(repo: Path) -> None:
     assert nm.choose_base(None, old, git)[0] is None  # nothing a day before the first commit
 
 
-def test_shards_hold_about_a_hundred_and_fifty_mutants_up_to_the_cap() -> None:
-    assert nm.shard_count(0) == 0
-    assert nm.shard_count(1) == 1
-    assert nm.shard_count(nm.PER_SHARD + 1) == 2
-    assert nm.shard_count(100_000) == nm.MAX_SHARDS
+COSTS = {"slow": {"seconds": 100.0, "mutants": 50.0}, "fast": {"seconds": 5.0, "mutants": 50.0}}
+
+
+def test_a_slow_package_gets_shards_of_its_own_and_fast_ones_share() -> None:
+    """Run 47460346599's shard 1 held `opentide-cli` mutants by count and reached about 25
+    of 143: shards are cut by time, not by count."""
+    shards = nm.plan_shards({"slow": 100, "fast": 300, "other": 10}, COSTS, budget=4000)
+    slow = [s for s in shards if s.packages == ("slow",)]
+    # 100 x 100 s = 10,000 s: three parts of about 3,333 s, each `--shard k/3`.
+    assert [(s.part, s.parts, s.mutants) for s in slow] == [(0, 3, 34), (1, 3, 34), (2, 3, 34)]
+    assert slow[1].arguments() == ["--package", "slow", "--shard", "1/3"]
+    # 300 x 5 s and 10 x 40 s (unmeasured: DEFAULT_SECONDS) share one shard, no `--shard`.
+    (shared,) = (s for s in shards if s.packages != ("slow",))
+    assert shared.packages == ("fast", "other")
+    assert shared.arguments() == ["--package", "fast", "--package", "other"]
+    assert (shared.mutants, shared.seconds) == (310, 300 * 5 + 10 * nm.DEFAULT_SECONDS)
+    assert all(s.seconds <= 4000 for s in shards)
+
+
+def test_packages_that_do_not_fit_together_take_the_first_shard_they_fit() -> None:
+    costs = {name: {"seconds": 10.0, "mutants": 1.0} for name in "abcd"}
+    shards = nm.pack({"a": 70, "b": 50, "c": 30, "d": 20}, costs, budget=1000)
+    # 700, 500, 300, 200 s into 1,000 s shards, largest first: a+c, b+d.
+    assert [s.packages for s in shards] == [("a", "c"), ("b", "d")]
+
+
+def test_more_work_than_the_shards_reach_stays_within_the_cap() -> None:
+    shards = nm.plan_shards({"slow": 10_000}, COSTS, budget=4000, cap=4)
+    assert len(shards) <= 4 and {s.parts for s in shards} == {len(shards)}
+    assert sum(s.mutants for s in shards) >= 10_000
+    assert nm.plan_shards({}, COSTS) == []
+
+
+def test_the_seeds_hold_until_a_night_measures_a_package() -> None:
+    costs = nm.costs_from({"opentide-cli": {"seconds": 90, "mutants": 30}})
+    assert nm.cost_of(costs, "opentide-cli") == 90
+    assert nm.cost_of(costs, "opentide-core") == nm.SEED_SECONDS["opentide-core"]
+    assert nm.cost_of(costs, "opentide-new") == nm.DEFAULT_SECONDS
+
+
+def test_a_nights_measurement_moves_a_packages_cost_within_days() -> None:
+    a, b = entry("src/a.rs", 1, "replace a", package="p"), entry("src/b.rs", 1, "x", package="q")
+    shard = nm.Shard(
+        0, [nm.Mutant.from_json(a), nm.Mutant.from_json(b)], {}, 2,
+        seconds={a["name"]: 60.0, b["name"]: 9.0},
+    )  # fmt: skip
+    planned = {"p": {"seconds": 20.0, "mutants": 1000.0}, "seed": {"seconds": 5.0, "mutants": 0}}
+    costs = nm.measured_costs(planned, [shard])
+    # p's thousand earlier mutants weigh as COST_HISTORY: (20 x 100 + 60) / 101.
+    assert costs["p"] == {"seconds": round((20 * nm.COST_HISTORY + 60) / 101, 1), "mutants": 1001}
+    # q was never measured: DEFAULT_SECONDS weighs as SEED_WEIGHT mutants against tonight's one.
+    weighted = (nm.DEFAULT_SECONDS * nm.SEED_WEIGHT + 9) / (nm.SEED_WEIGHT + 1)
+    assert costs["q"] == {"seconds": round(weighted, 1), "mutants": 1}
+    # A seed nothing measured is not written back as a measurement.
+    assert "seed" not in costs
+
+
+def test_a_few_fast_mutants_do_not_make_a_slow_package_fast() -> None:
+    """A night that reached two fast unviable `opentide-cli` mutants keeps its seed's weight:
+    planned from their 4.5 s alone, 600 mutants would be one shard instead of eleven."""
+    fast = [entry(f"src/{n}.rs", 1, "x", package="opentide-cli") for n in "ab"]
+    shard = nm.Shard(
+        0, [nm.Mutant.from_json(e) for e in fast], {}, 2,
+        seconds={fast[0]["name"]: 5.0, fast[1]["name"]: 4.0},
+    )  # fmt: skip
+    costs = nm.measured_costs(nm.costs_from({}), [shard])
+    assert costs["opentide-cli"]["seconds"] > 60
+    assert len(nm.plan_shards({"opentide-cli": 600}, costs)) > 8
+
+
+def test_a_mutant_without_a_package_fails_the_plan(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit(repo, {"src/a.rs": "fn a() {}\n"}, "base", 1_790_000_000)
+    commit(repo, {"src/a.rs": "fn a() -> u8 { 1 }\n"}, "head", 1_790_000_000 + DAY + 1)
+    plan_env(tmp_path, monkeypatch)
+    nameless = [{"name": "src/a.rs:1:1: replace a"}]
+    args = argparse.Namespace(out=tmp_path / "plan", no_state=True)
+    with pytest.raises(ValueError, match="without a package"):
+        nm.plan(args, run_gh=FakeGh(), git=git_in(repo), cargo=lambda *a: json.dumps(nameless))
+
+
+def test_a_shards_arguments_come_from_the_plan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    shards = [nm.ShardPlan(("a", "b"), 0, 1, 5, 50.0), nm.ShardPlan(("c",), 1, 2, 9, 900.0)]
+    (tmp_path / nm.SHARDS_FILE).write_text(json.dumps([s.to_json() for s in shards]), "utf-8")
+    assert nm.main(["shard-args", "--plan", str(tmp_path), "--shard", "1"]) == 0
+    assert capsys.readouterr().out == "--package\nc\n--shard\n1/2\n"
 
 
 class FakeGh:
@@ -359,27 +443,56 @@ def test_the_plan_reads_the_last_state_and_lists_the_diffs_mutants(
     gh = FakeGh(
         {
             "repos/o/r/actions/artifacts": artifact_listing(),
-            "state": json.dumps({"schema": 2, "sha": base, "pending": {}}),
+            "state": json.dumps(
+                {"schema": 2, "sha": base, "pending": {},
+                 "costs": {"slow": {"seconds": 60, "mutants": 500}}}
+            ),
         }
-    )
+    )  # fmt: skip
     listed: list[str] = []
 
     def cargo(*argv: str) -> str:
         listed.append(Path(argv[-1]).read_text(encoding="utf-8"))
-        return json.dumps([entry("src/a.rs", 1, "replace a -> u8 with 0")] * 151)
+        slow = [entry("src/a.rs", 1, "replace a -> u8 with 0", package="slow")] * 100
+        return json.dumps([*slow, entry("src/b.rs", 1, "replace b", package="fast")])
 
-    outputs, _ = plan_env(tmp_path, monkeypatch)
+    outputs, summary = plan_env(tmp_path, monkeypatch)
     args = argparse.Namespace(out=tmp_path / "plan", no_state=False)
     assert nm.plan(args, run_gh=gh, git=git_in(repo), cargo=cargo) == 0
     assert read_outputs(outputs) == {
         "base": base,
         "head": head,
-        "count": "151",
-        "shard-count": "2",
-        "shards": "[0, 1]",
+        "count": "101",
+        "shard-count": "3",
+        "shards": "[0, 1, 2]",
     }
     # The Rust files only.
     assert "src/a.rs" in listed[0] and "x.md" not in listed[0]
+    # 100 mutants at the last night's 60 s are two shards' time; `fast` gets the seed's
+    # default cost and a shard of its own.
+    shards = json.loads((tmp_path / "plan" / nm.SHARDS_FILE).read_text(encoding="utf-8"))
+    assert [(s["packages"], s["part"], s["parts"]) for s in shards] == [
+        (["slow"], 0, 2),
+        (["slow"], 1, 2),
+        (["fast"], 0, 1),
+    ]
+    costs = json.loads((tmp_path / "plan" / nm.COSTS_FILE).read_text(encoding="utf-8"))
+    assert costs["slow"] == {"seconds": 60, "mutants": 500}
+    assert "| 0 | `slow` | 1 of 2 | 50 | 50 |" in summary.read_text(encoding="utf-8")
+
+
+def test_a_night_past_the_cap_names_the_packages_that_need_more_shards(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit(repo, {"src/a.rs": "fn a() {}\n"}, "base", 1_790_000_000)
+    commit(repo, {"src/a.rs": "fn a() -> u8 { 1 }\n"}, "head", 1_790_000_000 + DAY + 1)
+    many = [entry("src/a.rs", 1, "replace a", package="opentide-cli")] * 2_000
+    outputs, summary = plan_env(tmp_path, monkeypatch)
+    args = argparse.Namespace(out=tmp_path / "plan", no_state=True)
+    nm.plan(args, run_gh=FakeGh(), git=git_in(repo), cargo=lambda *a: json.dumps(many))
+    assert read_outputs(outputs)["shard-count"] == str(nm.MAX_SHARDS)
+    assert "`opentide-cli`" in summary.read_text(encoding="utf-8")
+    assert "opentide-cli need(s) more shards than the cap allows" in summary.read_text("utf-8")
 
 
 def test_a_carried_file_is_diffed_from_its_own_base_until_it_is_too_old(
@@ -442,6 +555,36 @@ def test_no_state_yet_starts_a_day_back(
     assert read_outputs(outputs)["base"] == yesterday
 
 
+def test_the_default_gh_runs_the_gh_program(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The nightly of 2026-12-04: with no `run_gh` given, the plan ran `api`
+    # as a program. The default must run `gh api ...`.
+    calls = tmp_path / "gh-calls"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "gh"
+    fake.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        f"open({str(calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    commit(repo, {"a.md": "a"}, "old", 1_790_000_000)
+    yesterday = commit(repo, {"a.md": "b"}, "yesterday", 1_790_000_000 + DAY)
+    commit(repo, {"a.md": "c"}, "today", 1_790_000_000 + 2 * DAY + 60)
+    outputs, _ = plan_env(tmp_path, monkeypatch)
+    args = argparse.Namespace(out=tmp_path / "plan", no_state=False)
+    assert nm.plan(args, git=git_in(repo), cargo=lambda *a: "[]") == 0
+    assert read_outputs(outputs)["base"] == yesterday
+    asked = calls.read_text(encoding="utf-8").splitlines()
+    assert asked[0].startswith("api repos/o/r/actions/artifacts?"), asked
+    assert nm.gh("api", "x") == ""
+    assert calls.read_text(encoding="utf-8").splitlines()[-1] == "api x"
+
+
 @pytest.mark.parametrize(
     "state",
     [None, json.dumps({"schema": 1, "sha": "a" * 40}), json.dumps({"schema": 2, "sha": "x"})],
@@ -474,11 +617,25 @@ def test_a_state_that_cannot_be_read_fails_the_plan(
 
 
 def write_shard(
-    folder: Path, listed: list[dict], outcomes: dict[str, list[str]], status: int | None
+    folder: Path,
+    listed: list[dict],
+    outcomes: dict[str, list[str]],
+    status: int | None,
+    seconds: dict[str, float] | None = None,
 ) -> None:
     out = folder / "mutants.out"
     out.mkdir(parents=True)
     (out / "mutants.json").write_text(json.dumps(listed), encoding="utf-8")
+    if seconds is not None:
+        by_name = {e["name"]: e for e in listed}
+        timed = [{"scenario": "Baseline", "phase_results": [{"phase": "Build", "duration": 120}]}]
+        timed += [
+            {"scenario": {"Mutant": by_name[name]},
+             "phase_results": [{"phase": "Build", "duration": t / 2},
+                               {"phase": "Test", "duration": t / 2}]}
+            for name, t in seconds.items()
+        ]  # fmt: skip
+        (out / "outcomes.json").write_text(json.dumps({"outcomes": timed}), encoding="utf-8")
     for outcome, names in outcomes.items():
         (out / f"{outcome}.txt").write_text("".join(f"{n}\n" for n in names), encoding="utf-8")
     if status is not None:
@@ -514,6 +671,7 @@ def night(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[s
         [a, b, known],
         {"missed": [a["name"], b["name"], known["name"]]},
         2,
+        seconds={a["name"]: 30.0, b["name"]: 60.0, known["name"]: 90.0},
     )
     write_shard(
         shards / "mutants-shard-1",
@@ -524,6 +682,9 @@ def night(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[s
     plan = tmp_path / "plan"
     plan.mkdir()
     (plan / "bases.json").write_text("{}", encoding="utf-8")
+    planned = [nm.ShardPlan(("p",), 0, 2, 3, 600.0), nm.ShardPlan(("p",), 1, 2, 3, 600.0)]
+    (plan / nm.SHARDS_FILE).write_text(json.dumps([s.to_json() for s in planned]), "utf-8")
+    (plan / nm.COSTS_FILE).write_text(json.dumps({"p": {"seconds": 40, "mutants": 0}}), "utf-8")
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("GITHUB_RUN_ID", "99")
     summary = tmp_path / "summary.md"
@@ -597,6 +758,21 @@ def test_a_carried_file_keeps_its_own_base(night: dict[str, Any]) -> None:
     report(night)
     state = json.loads((night["args"].state_dir / "state.json").read_text(encoding="utf-8"))
     assert state["pending"] == {"src/lib.rs": "c" * 40}
+
+
+def test_the_report_measures_each_packages_cost_and_each_shards_time(
+    night: dict[str, Any],
+) -> None:
+    report(night)
+    state = json.loads((night["args"].state_dir / "state.json").read_text(encoding="utf-8"))
+    # Three of p's mutants took 30, 60 and 90 s; the plan's unmeasured 40 s weighs as
+    # SEED_WEIGHT mutants: (40 x 20 + 180) / 23.
+    seconds = round((40 * nm.SEED_WEIGHT + 180) / (nm.SEED_WEIGHT + 3), 1)
+    assert state["costs"] == {"p": {"seconds": seconds, "mutants": 3}}
+    summary = night["summary"].read_text(encoding="utf-8")
+    # Shard 0: a 120 s baseline and 180 s of mutants, against the plan's 10 minutes.
+    assert "| 0 | p | 10 | 5 | 3 of 3 |" in summary
+    assert "| 1 | p | 10 | 0 | 2 of 3 |" in summary
 
 
 def test_a_second_report_of_the_same_night_files_nothing(night: dict[str, Any]) -> None:

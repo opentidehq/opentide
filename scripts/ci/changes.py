@@ -33,6 +33,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -74,6 +75,11 @@ EVERYTHING = (
     "scripts/ci/*",
     "scripts/ci-local.sh",
 )
+
+#: Files inside one crate that another crate's tests read: a change to one marks that crate too
+#: (and its reverse dependencies). xtask/fuzz.toml is held to the harness's targets by
+#: crates/opentide-fuzz/tests/classes.rs, and xtask is no dependency of the harness.
+PATH_CRATES: tuple[tuple[str, tuple[str, ...]], ...] = (("xtask/fuzz.toml", ("opentide-fuzz",)),)
 
 #: (pattern, areas, crates) for the paths outside a workspace crate, first
 #: match wins. ``crates`` is a tuple of package names, or ``ALL`` for every
@@ -142,7 +148,6 @@ RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("vendor/*", ("deny", "wasm"), ALL),
     ("crates/testdata/*", (), ALL),
     ("crates/*.md", ("docs",), ()),
-    ("fuzz/*", ("deny",), ()),
     ("deny.toml", ("deny",), ()),
     ("publishing/*", ("deny", "python"), ()),
     ("about.toml", ("deny",), ()),
@@ -247,6 +252,7 @@ CRATE_PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crates/*/Cargo.toml", ("deny",)),
     ("bindings/*/Cargo.toml", ("deny",)),
     ("xtask/Cargo.toml", ("deny",)),
+    ("xtask/verus/Cargo.toml", ("deny",)),
 )
 
 #: Checks inside a job that run when their own inputs change (and on every
@@ -259,9 +265,11 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
         "data/specifications.lock.json",
         "xtask/src/vocab/sync.rs",
     ),
-    # xtask spec-fields: the models' field descriptions against its tables.
+    # xtask spec-fields: the models' field descriptions against its tables,
+    # and a spec for every platform of the registry.
     "fields": (
         "crates/opentide-schema/src/objects/*",
+        "crates/opentide-schema/src/platforms.rs",
         "xtask/src/spec_fields.rs",
     ),
     # `cargo xtask stubs --check` (the `stubs` job): the committed stubs of
@@ -281,21 +289,29 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
     # check-languages`' check: the files outside a crate it reads, so that a
     # pull request that drops a language from one fails its gate. A crate's
     # change runs it in `build` (xtask is in every crate's reverse closure);
-    # the workflows and this file are EVERYTHING.
+    # the workflows and this file are EVERYTHING. Also xtask's whole-tree source tests
+    # (`unsafe_listing`, `engine_vocabulary`, `masking`: they read every crate's Rust, so a
+    # crate xtask does not depend on, like opentide-fuzz-engine, still has to run them,
+    # #3074): any Rust file.
     "wiring": (
+        "*.rs",
         "scripts/engine/wasm-smoke.mjs",
-        "scripts/engine/fuzz.sh",
         "scripts/engine/check-io-free.sh",
         "scripts/engine/oracles/README.md",
         "highlights/generated/*",
         "docs/engine/LANGUAGE.md",
         "docs/engine/THROUGHPUT.md",
         "packages/lsp-client/*",
-        "fuzz/*",
+        # The classes `check-languages` holds each language to.
+        "xtask/fuzz.toml",
         "editors/*",
         "src/opentide/_native/__init__.pyi",
         "tests/bench/instructions.toml",
         "crates/testdata/corpus/*",
+        # `cargo xtask fuzz-floors` (a step of the `wiring` job, #2891): the two tables
+        # that hold a fuzz floor.
+        "xtask/coverage.toml",
+        "xtask/fuzz.toml",
         # xtask's platform_docs test: the pages that restate the registry.
         "AGENTS.md",
         "docs/cli/new.md",
@@ -310,7 +326,36 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
     # every crate a release publishes from crates/*/Cargo.toml (a crate added,
     # removed or set to `publish = false`).
     "website": ("docs/*", "crates/*/Cargo.toml"),
+    # `cargo xtask verify` (the `verify` job): the pin, the command (the
+    # package xtask-verus, #2716), the proof budgets it holds each crate to
+    # (#2718) and the script that installs Verus. A change to a verified
+    # crate, or to a workspace crate below it, runs it too (`plan_for_paths`,
+    # VERIFIED). xtask's own `verify` subcommand only calls xtask-verus.
+    "verify": (
+        "xtask/verus.toml",
+        "xtask/verus/*",
+        "tests/bench/verus.toml",
+        "scripts/verus-install.sh",
+    ),
+    # `cargo xtask fuzz smoke` (the `fuzz-smoke` job, #2761, ADR 0020): the engine
+    # and the command that builds and runs it, and the toolchain they are pinned to
+    # (the hooks and the wrapper's flags are rustc's: a new release can break them).
+    "fuzz": (
+        "crates/opentide-fuzz-engine/*",
+        # The targets and seeds the smoke test runs (`magic`, `kql`) and `all()`.
+        "crates/opentide-fuzz/*",
+        "xtask/src/fuzz/*",
+        "rust-toolchain.toml",
+    ),
 }
+
+#: The crates with Verus proofs, as xtask/verus.toml lists them: a change to a
+#: file of one of them, or of a workspace crate one of them depends on (whose
+#: reverse closure holds it), runs the `verify` job. Not a path that marks
+#: every crate (data, fixtures, the engine's scripts): proofs read sources.
+VERIFIED: tuple[str, ...] = tuple(
+    tomllib.loads((ROOT / "xtask" / "verus.toml").read_text(encoding="utf-8"))["crates"]["verified"]
+)
 
 #: The facade's features, which the tests build with (the facade crate's job
 #: builds every feature).
@@ -358,6 +403,9 @@ class Plan:
     crates: set[str] = field(default_factory=set)
     checks: set[str] = field(default_factory=set)
     reasons: list[str] = field(default_factory=list)
+    #: The verified crates the `verify` job proves; `None` is every one
+    #: (a push, or the pin or the command changed).
+    proofs: set[str] | None = None
 
     def outputs(self, workspace: Iterable[str]) -> dict[str, str]:
         """The `changes` job's outputs."""
@@ -390,6 +438,13 @@ class Plan:
                 out[area] = _bool(area in self.areas)
         for check in CHECKS:
             out[check] = _bool(check in self.checks)
+        # The `verify` job's crates: `-p` each affected verified crate, in
+        # xtask/verus.toml's order; empty for every one.
+        out["verify_packages"] = (
+            " ".join(f"-p {c}" for c in VERIFIED if c in self.proofs)
+            if "verify" in self.checks and self.proofs is not None
+            else ""
+        )
         # The instruction counts change with any crate the analysis is built
         # from: opentide-analysis is in the reverse closure of each of them.
         out["throughput"] = _bool("throughput" in self.checks or THROUGHPUT_CRATE in crates)
@@ -478,10 +533,11 @@ def owning_crate(path: str, dirs: Mapping[str, str]) -> str | None:
 
 
 def everything(plan: Plan, members: Iterable[str], reason: str) -> Plan:
-    """Mark every area and every crate."""
+    """Mark every area and every crate, and every proof."""
     plan.areas.update(AREAS)
     plan.crates.update(members)
     plan.checks.update(CHECKS)
+    plan.proofs = None
     plan.checks.add("throughput")
     plan.reasons.append(reason)
     return plan
@@ -494,6 +550,8 @@ def plan_for_paths(
     plan = Plan(mode="pr")
     members = list(dirs)
     changed: set[str] = set()
+    # The crates a changed file belongs to (not those a rule marks).
+    owned: set[str] = set()
     shipped = shipped_crates(rdeps)
     for path in paths:
         if any(_matches(path, pattern) for pattern in EVERYTHING):
@@ -506,6 +564,10 @@ def plan_for_paths(
         crate = owning_crate(path, dirs)
         if crate is not None:
             changed.add(crate)
+            owned.add(crate)
+            for pattern, extra in PATH_CRATES:
+                if _matches(path, pattern):
+                    changed.update(extra)
             plan.areas.add("rust")
             if crate in shipped and not any(fnmatch.fnmatchcase(path, p) for p in NOT_SHIPPED):
                 plan.areas.add("python")
@@ -526,6 +588,14 @@ def plan_for_paths(
         else:
             return everything(plan, members, f"{path}: no rule, everything runs")
     plan.crates = reverse_closure(changed, rdeps)
+    affected = reverse_closure(owned, rdeps) & set(VERIFIED)
+    if affected and "verify" not in plan.checks:
+        # Only the verified crates whose own files or dependencies changed:
+        # the others' proofs cannot have moved. The pin or the command
+        # proves every one.
+        plan.proofs = affected
+    if affected:
+        plan.checks.add("verify")
     if plan.crates:
         plan.areas.add("rust")
     return plan

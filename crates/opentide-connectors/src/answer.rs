@@ -48,7 +48,7 @@ impl std::fmt::Debug for Answer {
 }
 
 /// What the request itself carries as a credential, to keep out of what the
-/// API says back: an answer may echo the `Authorization` header it got.
+/// API says back: an answer may echo the headers, the form or the JSON it got.
 #[derive(Clone, Default)]
 pub struct Credentials(Vec<String>);
 
@@ -62,51 +62,116 @@ impl std::fmt::Debug for Credentials {
 /// password like `token`) would be hidden wherever the answer says it.
 const MIN_CREDENTIAL: usize = 8;
 
-/// The fields of a form or JSON body that hold a credential (a token
-/// endpoint's).
-const FORM_CREDENTIALS: [&str; 6] = [
+/// The names of the form fields, JSON members and query parameters that
+/// hold a credential: one list for all three, compared without case.
+const CREDENTIAL_NAMES: [&str; 18] = [
     "client_secret",
     "client_assertion",
     "assertion",
     "refresh_token",
+    "access_token",
+    "id_token",
+    "token",
     "password",
+    "secret",
     "api_key",
+    "api-key",
+    "apikey",
+    "key",
+    "code",
+    "code_verifier",
+    "private_key",
+    "sig",
+    "signature",
 ];
 
+/// Whether a field, member or parameter called *name* holds a credential.
+fn holds_credential(name: &str) -> bool {
+    CREDENTIAL_NAMES
+        .iter()
+        .any(|credential| name.eq_ignore_ascii_case(credential))
+}
+
+/// Names too common in a rule's own JSON (`code`, `key`, `sig`, `token`,
+/// `secret`) to read as a credential there: a form or a query still does.
+const GENERIC_NAMES: [&str; 5] = ["code", "key", "sig", "token", "secret"];
+
+/// Whether *name* is one of the [`GENERIC_NAMES`].
+fn is_generic(name: &str) -> bool {
+    GENERIC_NAMES
+        .iter()
+        .any(|generic| name.eq_ignore_ascii_case(generic))
+}
+
+/// The credential strings a JSON value holds: the string of each member
+/// named as a credential's, at any depth.
+fn json_credentials(value: &serde_json::Value, found: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Object(members) => {
+            for (name, member) in members {
+                match member.as_str() {
+                    Some(text) if holds_credential(name) && !is_generic(name) => {
+                        found.push(text.to_owned());
+                    }
+                    _ => json_credentials(member, found),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                json_credentials(item, found);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl Credentials {
-    /// The credentials *request* sends: the value of each `Authorization`,
-    /// `Proxy-Authorization`, `X-API-Key` and `X-Auth-Token` header (and any
-    /// header marked sensitive): its parameter after the scheme, or the value
-    /// whole with none, and a Basic header's decoded user and password; and
-    /// the credential fields of a form body or a JSON object body.
+    /// The credentials *request* sends: the value of every header marked
+    /// sensitive (a connector marks its own with
+    /// [`RequestBuilder::secret_header`](crate::transport::RequestBuilder::secret_header),
+    /// whatever the platform names it) and of each header the transport names
+    /// as a credential's (`Authorization`, `X-API-Key`, `DD-API-KEY`, ...):
+    /// its parameter after the scheme, or the value whole with none, and a
+    /// Basic header's decoded user and password; the credential fields of a
+    /// form body or a JSON object body, as decoded and as written in the
+    /// body; and the credential parameters of the URL's query.
     pub fn of(request: &crate::transport::Request) -> Self {
         use crate::transport::header;
         use base64::Engine as _;
-        let named = [
-            header::AUTHORIZATION,
-            header::PROXY_AUTHORIZATION,
-            header::HeaderName::from_static("x-api-key"),
-            header::HeaderName::from_static("x-auth-token"),
-        ];
         let mut found = Vec::new();
         for (name, value) in request.headers() {
-            if !value.is_sensitive() && !named.contains(name) {
+            if !value.is_sensitive() && !crate::transport::is_credential_header(name) {
                 continue;
             }
             let Ok(value) = value.to_str() else { continue };
-            // `Bearer <token>`: the token, the scheme staying readable; a
-            // value with no scheme (an API key) is the credential whole.
-            let Some((scheme, parameter)) = value.trim().split_once(' ') else {
-                found.push(value.trim().to_owned());
-                continue;
-            };
-            let parameter = parameter.trim();
-            found.push(parameter.to_owned());
-            if scheme.eq_ignore_ascii_case("basic") {
-                let decoded = base64::engine::general_purpose::STANDARD.decode(parameter);
-                if let Some(pair) = decoded.ok().and_then(|bytes| String::from_utf8(bytes).ok()) {
-                    // A password may hold a colon: split once.
-                    found.extend(pair.splitn(2, ':').map(str::to_owned));
+            let value = value.trim();
+            // Only `Authorization`'s first word is a scheme (`Bearer
+            // <token>`, the scheme staying readable); any other header's
+            // value is a credential whole, and so is each of its parts (a
+            // cookie's `a=b; c=d`).
+            if name == header::AUTHORIZATION || name == header::PROXY_AUTHORIZATION {
+                let Some((scheme, parameter)) = value.split_once(' ') else {
+                    found.push(value.to_owned());
+                    continue;
+                };
+                let parameter = parameter.trim();
+                found.push(parameter.to_owned());
+                if scheme.eq_ignore_ascii_case("basic") {
+                    let decoded = base64::engine::general_purpose::STANDARD.decode(parameter);
+                    if let Some(pair) = decoded.ok().and_then(|bytes| String::from_utf8(bytes).ok())
+                    {
+                        // A password may hold a colon: split once.
+                        found.extend(pair.splitn(2, ':').map(str::to_owned));
+                    }
+                }
+            } else {
+                found.push(value.to_owned());
+                for part in value.split(|c: char| c == ';' || c.is_whitespace()) {
+                    found.push(part.to_owned());
+                    if let Some((_, written)) = part.split_once('=') {
+                        found.push(written.to_owned());
+                    }
                 }
             }
         }
@@ -117,24 +182,52 @@ impl Credentials {
             .and_then(|value| value.to_str().ok())
             .is_some_and(|kind| kind.contains("application/x-www-form-urlencoded"));
         match (is_form, request.body()) {
-            (true, Some(body)) => found.extend(
-                url::form_urlencoded::parse(body)
-                    .filter(|(name, _)| FORM_CREDENTIALS.contains(&name.as_ref()))
-                    .map(|(_, value)| value.into_owned()),
-            ),
+            (true, Some(body)) => {
+                found.extend(
+                    url::form_urlencoded::parse(body)
+                        .filter(|(name, _)| holds_credential(name))
+                        .map(|(_, value)| value.into_owned()),
+                );
+                // As the body wrote it, too (`%7E` for a `~`).
+                found.extend(written_values(&String::from_utf8_lossy(body), '&'));
+            }
             // `{"client_id": ..., "client_secret": ...}`, as Exabeam signs in.
             (false, Some(body)) => {
-                if let Ok(serde_json::Value::Object(fields)) = serde_json::from_slice(body) {
-                    found.extend(
-                        fields
-                            .iter()
-                            .filter(|(name, _)| FORM_CREDENTIALS.contains(&name.as_str()))
-                            .filter_map(|(_, value)| value.as_str().map(str::to_owned)),
-                    );
+                if let Ok(json) = serde_json::from_slice::<serde_json::Value>(body) {
+                    json_credentials(&json, &mut found);
                 }
             }
             _ => {}
         }
+        // A credential in the URL's query (none of the connectors sends one;
+        // a connector that does stays masked), as decoded and as written.
+        found.extend(
+            request
+                .url()
+                .query_pairs()
+                .filter(|(name, _)| holds_credential(name))
+                .map(|(_, value)| value.into_owned()),
+        );
+        found.extend(written_values(
+            request.url().query().unwrap_or_default(),
+            '&',
+        ));
+        // The URL's user and password, as decoded and as written.
+        let (user, password) = (request.url().username(), request.url().password());
+        for written in std::iter::once(user).chain(password) {
+            found.push(written.to_owned());
+            found.push(
+                percent_encoding::percent_decode_str(written)
+                    .decode_utf8_lossy()
+                    .into_owned(),
+            );
+        }
+        // A credential too short to mask is not masked in any form: the
+        // length is judged before the forms, which are longer.
+        found.retain(|credential| credential.len() >= MIN_CREDENTIAL);
+        // Each in every form an echo may write it in.
+        let forms: Vec<String> = found.iter().flat_map(|found| secret_forms(found)).collect();
+        found.extend(forms);
         found.retain(|credential| credential.len() >= MIN_CREDENTIAL);
         // The longest first, so a credential that holds another is masked
         // whole, not left with a tail.
@@ -158,9 +251,11 @@ impl Credentials {
         if !self.echoed(text) {
             return text.to_owned();
         }
-        self.0.iter().fold(text.to_owned(), |text, credential| {
-            text.replace(credential.as_str(), "***")
-        })
+        // Proved (`opentide_core::mask`, #2632): every byte an occurrence of a
+        // credential covers is masked, those that overlap one another as one,
+        // and no credential is left, a masked neighbour's `*` included.
+        let credentials: Vec<&str> = self.0.iter().map(String::as_str).collect();
+        opentide_core::mask::mask_secrets(text, &credentials, "***")
     }
 
     /// Every string and key of *json* with each credential it holds
@@ -289,6 +384,18 @@ impl Answer {
     /// The first *chars* characters of the text (`response.text[:chars]`).
     pub fn text_head(&self, chars: usize) -> String {
         self.text().chars().take(chars).collect()
+    }
+
+    /// The body as text, invalid UTF-8 replaced, with the request's
+    /// credentials and *also* (secrets the request did not send: a token an
+    /// earlier attempt used, a credential's other forms) masked by `***` in
+    /// one pass of the proved kernel (`opentide_core::mask`, #2632), so an
+    /// occurrence of one that overlaps another's is masked whole (#2933). An
+    /// empty secret is no secret.
+    pub(crate) fn text_masking(&self, also: &[&str]) -> String {
+        let mut secrets: Vec<&str> = self.credentials.0.iter().map(String::as_str).collect();
+        secrets.extend(also.iter().copied().filter(|secret| !secret.is_empty()));
+        opentide_core::mask::mask_secrets(&String::from_utf8_lossy(&self.body), &secrets, "***")
     }
 
     /// Why a page that should be JSON is not, naming its `Content-Type`
@@ -437,6 +544,97 @@ pub(crate) fn answer_to_bearer(body: &str) -> Answer {
 #[cfg(test)]
 pub(crate) const TEST_BEARER: &str = "abcdefgh12345678";
 
+/// The forms *secret* may be echoed in: as it is; form-encoded, a space as
+/// `+` or `%20`; percent-encoded as a URI component or byte by byte; each
+/// escape's hex in either case; and as a JSON string's content. Longest
+/// first, so a longer form is masked whole; none when the secret is empty.
+pub(crate) fn secret_forms(secret: &str) -> Vec<String> {
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+    /// RFC 3986's unreserved characters left as they are.
+    const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    /// JavaScript's `encodeURIComponent`.
+    const COMPONENT: &AsciiSet = &UNRESERVED
+        .remove(b'!')
+        .remove(b'*')
+        .remove(b'\'')
+        .remove(b'(')
+        .remove(b')');
+    if secret.is_empty() {
+        return Vec::new();
+    }
+    let encoded = [
+        url::form_urlencoded::byte_serialize(secret.as_bytes()).collect(),
+        utf8_percent_encode(secret, NON_ALPHANUMERIC).to_string(),
+        utf8_percent_encode(secret, UNRESERVED).to_string(),
+        utf8_percent_encode(secret, COMPONENT).to_string(),
+    ];
+    // A `+` the secret holds is `%2B` in each: a `+` there is a space.
+    let mut forms: Vec<String> = encoded
+        .iter()
+        .flat_map(|text| [text.replace('+', "%20"), text.replace("%20", "+")])
+        .flat_map(|text| [lower_hex(&text), text])
+        .collect();
+    forms.push(secret.to_owned());
+    if let Ok(quoted) = serde_json::to_string(secret)
+        && let Some(inner) = quoted.strip_prefix('"').and_then(|q| q.strip_suffix('"'))
+    {
+        forms.push(inner.to_owned());
+        // PHP writes a `/` as `\/`, Go writes `<`, `>` and `&` as `\u003c`...
+        forms.push(inner.replace('/', "\\/"));
+        forms.push(
+            inner
+                .replace('<', "\\u003c")
+                .replace('>', "\\u003e")
+                .replace('&', "\\u0026"),
+        );
+    }
+    // An HTML error page escapes what it echoes.
+    forms.push(
+        secret
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\'', "&#x27;")
+            .replace('/', "&#x2F;"),
+    );
+    forms.sort_by_key(|form| std::cmp::Reverse(form.len()));
+    forms.dedup();
+    forms
+}
+
+/// *text* with the hex digits of each `%XX` escape in lower case.
+fn lower_hex(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut after = 0;
+    for c in text.chars() {
+        if c == '%' {
+            after = 2;
+            out.push(c);
+        } else if after > 0 {
+            after -= 1;
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The values of the credential fields of *text*, a `&`-separated list of
+/// `name=value`, as written (not decoded).
+fn written_values(text: &str, separator: char) -> impl Iterator<Item = String> + '_ {
+    text.split(separator).filter_map(|pair| {
+        let (name, written) = pair.split_once('=')?;
+        let name = url::form_urlencoded::parse(name.as_bytes()).next()?.0;
+        holds_credential(&name).then(|| written.to_owned())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -572,6 +770,34 @@ mod tests {
     }
 
     #[test]
+    fn credentials_that_overlap_are_masked_whole() {
+        // Longest first, the sequential replace left `CDEFGH` of the second
+        // in clear once the first was replaced (#2632).
+        let mut request = request_with("authorization", "Bearer 12345678AB");
+        request
+            .headers_mut()
+            .insert("x-api-key", "ABCDEFGHIJ".parse().unwrap());
+        let credentials = Credentials::of(&request);
+        assert_eq!(credentials.mask_text("12345678ABCDEFGHIJ"), "***");
+        assert_eq!(
+            credentials.mask_text("x 12345678AB y ABCDEFGHIJ"),
+            "x *** y ***"
+        );
+    }
+
+    #[test]
+    fn a_credential_the_mask_would_join_is_masked_again() {
+        let mut request = request_with("authorization", "Bearer Pr0d-key-admin*");
+        request
+            .headers_mut()
+            .insert("x-api-key", "swordfish42".parse().unwrap());
+        let credentials = Credentials::of(&request);
+        let masked = credentials.mask_text("Pr0d-key-adminswordfish42");
+        assert!(!masked.contains("Pr0d-key-admin*"), "{masked}");
+        assert_eq!(credentials.mask_text(&masked), masked);
+    }
+
+    #[test]
     fn a_form_body_credential_is_masked() {
         let mut request = request_with("content-type", "application/x-www-form-urlencoded");
         request.set_body(Some(
@@ -620,5 +846,78 @@ mod tests {
         );
         // Any other slow answer still reads as a gateway's.
         assert!(gateway_answer(500, waited).is_some_and(|hint| hint.contains("after 40s")));
+    }
+
+    #[test]
+    fn a_secret_is_masked_in_every_form_it_may_be_echoed_in() {
+        let secret = "aB3~Q8_x.y+z/w=v&u%t s~9";
+        let forms = secret_forms(secret);
+        for echoed in [
+            secret,
+            "aB3%7EQ8_x.y%2Bz%2Fw%3Dv%26u%25t+s%7E9",
+            "aB3%7EQ8_x.y%2Bz%2Fw%3Dv%26u%25t%20s%7E9",
+            "aB3~Q8_x.y%2Bz%2Fw%3Dv%26u%25t+s~9",
+            "aB3~Q8_x.y%2Bz%2Fw%3Dv%26u%25t%20s~9",
+            "aB3~Q8_x.y%2bz%2fw%3dv%26u%25t+s~9",
+            "aB3%7EQ8%5Fx%2Ey%2Bz%2Fw%3Dv%26u%25t%20s%7E9",
+        ] {
+            assert!(
+                forms.iter().any(|form| form == echoed),
+                "{echoed}: {forms:?}"
+            );
+        }
+        assert!(secret_forms("").is_empty());
+        // Longest first: the `+` form is masked before a shorter one could
+        // leave part of it.
+        assert!(forms.windows(2).all(|pair| pair[0].len() >= pair[1].len()));
+    }
+
+    #[test]
+    fn a_proxy_authorization_header_masks_its_parameter_and_keeps_the_scheme() {
+        let credentials = Credentials::of(&request_with(
+            "proxy-authorization",
+            "Bearer abcdefgh12345678",
+        ));
+        let masked = credentials.mask(b"Bearer abcdefgh12345678".to_vec());
+        assert_eq!(String::from_utf8(masked).unwrap(), "Bearer ***");
+    }
+
+    #[test]
+    fn a_header_that_is_not_authorization_is_a_credential_whole_and_by_part() {
+        // Not `Authorization`: no scheme is kept. Each `;`- or space-separated part is one,
+        // and so is what a `name=value` part writes.
+        let credentials = Credentials::of(&request_with(
+            "x-api-key",
+            "Bearer abcdefgh12345678; sid=ijklmnop87654321",
+        ));
+        let masked = credentials.mask(b"1 abcdefgh12345678 2 ijklmnop87654321 3".to_vec());
+        assert_eq!(String::from_utf8(masked).unwrap(), "1 *** 2 *** 3");
+        let whole = "Bearer abcdefgh12345678; sid=ijklmnop87654321";
+        assert_eq!(credentials.mask_text(whole), "***");
+        // A cookie's parts split at `;` alone, with no space after it.
+        let cookie = Credentials::of(&request_with(
+            "x-api-key",
+            "a=abcdefgh12345678;b=ijklmnop87654321",
+        ));
+        let masked = cookie.mask_text("abcdefgh12345678 ijklmnop87654321");
+        assert_eq!(masked, "*** ***");
+    }
+
+    #[test]
+    fn lower_hex_lowers_the_two_digits_after_each_percent_and_no_others() {
+        assert_eq!(lower_hex("%2F/AbC%2F"), "%2f/AbC%2f");
+        assert_eq!(lower_hex("%AB%CDxYZ%"), "%ab%cdxYZ%");
+        assert_eq!(lower_hex("%A"), "%a");
+        assert_eq!(lower_hex("QRS"), "QRS");
+    }
+
+    #[test]
+    fn written_values_are_those_of_the_credential_fields_as_written() {
+        let found: Vec<String> =
+            written_values("grant=x&client_secret=a%7Eb&token=%2f&Q=z&=y&noequals", '&').collect();
+        assert_eq!(found, vec!["a%7Eb".to_string(), "%2f".to_string()]);
+        let found: Vec<String> = written_values("password=p;api_key=k;x=1", ';').collect();
+        assert_eq!(found, vec!["p".to_string(), "k".to_string()]);
+        assert_eq!(written_values("", '&').count(), 0);
     }
 }

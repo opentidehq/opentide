@@ -106,3 +106,20 @@ test('an Elastic guide `setup:` block is plain block text, as the server colours
   const yaral = out.find(([t]) => t.includes('event_type'));
   assert.ok(yaral && yaral[1].some((s) => s.startsWith('meta.embedded.block.yaral')), JSON.stringify(yaral));
 });
+
+test("keys, values and enumerations have the scopes of a YAML file's, which every theme colours (#1809)", () => {
+  const text = "metadata:\n  tlp: amber\n  author: qa\nname: 'x'\ndescription: |\n  text\n";
+  let st = textmate.INITIAL;
+  const out = text.split('\n').map((line) => {
+    const r = grammar.tokenizeLine(line, st);
+    st = r.ruleStack;
+    return { line, tokens: r.tokens.map((t) => ({ text: line.slice(t.startIndex, t.endIndex), scopes: t.scopes.slice(1) })) };
+  });
+  const at = (row, word) => out.find(({ line }) => line.includes(row)).tokens.find((t) => t.text === word).scopes;
+  assert.equal(at('metadata:', 'metadata').at(-1), 'entity.name.tag.yaml.tide');
+  assert.equal(at('author:', 'qa').at(-1), 'string.unquoted.plain.out.yaml.tide');
+  assert.deepEqual(at('tlp:', 'amber').slice(-2), ['variable.other.enummember.tide', 'support.constant.enum.tide']);
+  assert.equal(at('name:', "'x'").at(-1), 'string.unquoted.plain.out.yaml.tide');
+  assert.deepEqual(at('name:', "'x'").slice(-2), ['string.quoted.opentide', 'string.unquoted.plain.out.yaml.tide']);
+  assert.equal(at('  text', '  text').at(-1), 'string.unquoted.block.yaml.tide');
+});

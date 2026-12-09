@@ -390,9 +390,11 @@ pub fn highlight(source: &str) -> Vec<HighlightToken> {
 }
 
 /// Format a YARA signature with `yara-x-fmt`'s defaults. `None` when the text
-/// does not parse, so an editor never rewrites a broken buffer.
+/// has a syntax error, one the analysis reports as `yara_parse_error` (the
+/// parser's, or an empty text string), so an editor never rewrites a broken
+/// buffer.
 pub fn format(source: &str) -> Option<String> {
-    if !ast(source).errors().is_empty() {
+    if errors::has_syntax_errors(&ast(source)) {
         return None;
     }
     let mut out = Vec::with_capacity(source.len());
@@ -593,6 +595,56 @@ rule Loader_Stage1 : loader {
         assert_eq!(at("is_dll").as_deref(), Some("function"));
     }
 
+    /// `format` refuses what the analysis reports as `yara_parse_error`: the
+    /// parser's errors and the checker's one, an empty text string (#2961).
+    fn assert_format_refused(source: &str) {
+        assert!(
+            codes_of(source)
+                .iter()
+                .any(|c| c == codes::YARA_PARSE_ERROR),
+            "{source:?} is not a parse error: {:?}",
+            codes_of(source)
+        );
+        assert_eq!(format(source), None, "{source:?}");
+    }
+
+    #[test]
+    fn format_refuses_an_empty_text_string() {
+        assert_format_refused("rule a {\n  strings:\n    $a = \"\"\n  condition:\n    $a\n}\n");
+    }
+
+    #[test]
+    fn format_refuses_an_empty_text_string_with_modifiers() {
+        assert_format_refused("rule a { strings: $a = \"\" wide nocase condition: $a }");
+    }
+
+    #[test]
+    fn format_refuses_an_empty_triple_quoted_string() {
+        assert_format_refused("rule a { strings: $a = \"\"\"\"\"\" condition: $a }");
+    }
+
+    #[test]
+    fn format_refuses_an_empty_text_string_in_a_later_rule() {
+        assert_format_refused(
+            "rule a { strings: $a = \"x\" condition: $a }\nrule b { strings: $a = \"x\" $b = \"\" condition: any of them }",
+        );
+    }
+
+    #[test]
+    fn format_refuses_the_parsers_errors() {
+        assert_format_refused("rule a {\n  condition:\n    true and\n}\n");
+    }
+
+    #[test]
+    fn format_rewrites_a_signature_with_non_empty_strings() {
+        let formatted =
+            format("rule a{strings:$a=\" \" $b=\"x\" condition:any of them}").expect("formats");
+        assert_eq!(
+            formatted,
+            "rule a {\n  strings:\n    $a = \" \"\n    $b = \"x\"\n\n  condition:\n    any of them\n}\n"
+        );
+    }
+
     #[test]
     fn format_rewrites_a_valid_signature() {
         let formatted = format("rule a{condition:true}").expect("formats");
@@ -616,8 +668,12 @@ rule Loader_Stage1 : loader {
             "rule broken { condition: ( }",
             "",
         ] {
+            // The count is debug-only (`ASTS`), so a release test run checks the answers alone
+            // (#3227).
+            #[cfg(debug_assertions)]
             let before = ASTS.get();
             let (result, symbols) = analyze_document(source);
+            #[cfg(debug_assertions)]
             assert_eq!(ASTS.get() - before, 1, "{source}");
             assert_eq!(result.diagnostics, analyze(source).diagnostics);
             assert_eq!(result.tokens, analyze(source).tokens);

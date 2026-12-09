@@ -66,10 +66,28 @@ impl<'a> Columns<'a> {
     }
 }
 
-/// The checks over the text of a query (`search`, `union *`, a wildcard
-/// table): a token scan that reads no tree, so it runs on broken input too.
-pub(crate) fn check_scope(source: &str, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
-    warn_scope(source, lines, out);
+/// The checks over the tokens of a query (`search`, `union *`, a wildcard
+/// table): a token scan that reads no tree's shape, so it runs on broken
+/// input too. The tokens are the tree's, gathered by the analysis's one walk
+/// ([`ScopeTokens::see`]): the lexer's, read once (#2915).
+pub(crate) fn check_scope(tokens: &ScopeTokens, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+    warn_scope(&tokens.0, lines, out);
+}
+
+/// The tokens the scope checks read, gathered as the analysis's walk meets
+/// them.
+#[derive(Default)]
+pub(crate) struct ScopeTokens(Vec<Tok>);
+
+impl ScopeTokens {
+    /// Takes in one token of the tree, in order.
+    pub(crate) fn see(&mut self, token: &crate::syntax::SyntaxToken) {
+        let range = token.text_range();
+        let (start, end) = (usize::from(range.start()), usize::from(range.end()));
+        if let Some(tok) = scope_token(token.kind(), start, end, token.text()) {
+            self.0.push(tok);
+        }
+    }
 }
 
 /// The pipeline starts from a table (or ASIM parser), not a `let`.
@@ -197,6 +215,9 @@ enum Kind {
     String,
     /// A number (`2`, `1.5`, `10m`): a scalar, never a table (`2 * 3`).
     Number,
+    /// Any other token (an operator, a bracket, a character no token takes):
+    /// it takes the place it stands in, so a `*` after it is no table.
+    Other,
 }
 
 struct Tok {
@@ -205,128 +226,47 @@ struct Tok {
     kind: Kind,
 }
 
+/// The scope checks' reading of one of the lexer's tokens, of `kind` over
+/// `start..end` holding `text`: trivia is none, a quoted name counts as a
+/// string, as its quotes did, a word is any token that starts with a letter
+/// or `_` (names, keywords, word operators, a hyphen keyword whole), and any
+/// other token keeps its place (`Other`), so a string, a verbatim string, a
+/// comment and a fence end where the lexer ends them (#2915).
+fn scope_token(
+    kind: crate::syntax::SyntaxKind,
+    start: usize,
+    end: usize,
+    text: &str,
+) -> Option<Tok> {
+    use crate::syntax::SyntaxKind as K;
+    let kind = match kind {
+        K::WHITESPACE | K::COMMENT => return None,
+        K::STRING | K::QUOTED_IDENT => Kind::String,
+        K::NUMBER | K::TIMESPAN => Kind::Number,
+        K::STAR => Kind::Star,
+        K::PIPE => Kind::Pipe,
+        K::L_PAREN => Kind::LParen,
+        K::R_PAREN => Kind::RParen,
+        K::SEMICOLON => Kind::Semi,
+        _ if text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => {
+            Kind::Word(text.to_string())
+        }
+        _ => Kind::Other,
+    };
+    Some(Tok { start, end, kind })
+}
+
+/// The tokens of `source` the scope checks read, from the lexer
+/// (`lexer::lex_kql`): for a rule's checks, which have no tree.
 fn tokenize(source: &str) -> Vec<Tok> {
-    let bytes = source.as_bytes();
-    let mut i = 0;
-    let mut out = Vec::new();
-    while i < bytes.len() {
-        let c = bytes[i];
-        if c.is_ascii_whitespace() {
-            i += 1;
-            continue;
-        }
-        if c == b'/' && bytes.get(i + 1) == Some(&b'/') {
-            i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if c == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(bytes.len());
-            continue;
-        }
-        if c == b'@' && matches!(bytes.get(i + 1), Some(b'"' | b'\'')) {
-            let quote = bytes[i + 1];
-            let start = i;
-            i += 2;
-            while i < bytes.len() && bytes[i] != quote {
-                i += 1;
-            }
-            i = (i + 1).min(bytes.len());
-            out.push(Tok {
-                start,
-                end: i,
-                kind: Kind::String,
-            });
-            continue;
-        }
-        if c == b'"' || c == b'\'' {
-            let start = i;
-            i = end_quoted(bytes, i);
-            out.push(Tok {
-                start,
-                end: i,
-                kind: Kind::String,
-            });
-            continue;
-        }
-        if let Some(kind) = punctuation(c) {
-            out.push(Tok {
-                start: i,
-                end: i + 1,
-                kind,
-            });
-            i += 1;
-            continue;
-        }
-        if c.is_ascii_digit() {
-            let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.') {
-                i += 1;
-            }
-            out.push(Tok {
-                start,
-                end: i,
-                kind: Kind::Number,
-            });
-            continue;
-        }
-        if c.is_ascii_alphabetic() || c == b'_' {
-            let start = i;
-            i += 1;
-            while i < bytes.len()
-                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'-')
-            {
-                i += 1;
-            }
-            #[expect(
-                clippy::string_slice,
-                reason = "`start..i` is a run of ASCII name bytes: char boundaries"
-            )]
-            let word = &source[start..i];
-            out.push(Tok {
-                start,
-                end: i,
-                kind: Kind::Word(word.to_string()),
-            });
-            continue;
-        }
-        i += 1;
-    }
-    out
-}
-
-/// The kind of a one-byte punctuation token.
-fn punctuation(c: u8) -> Option<Kind> {
-    match c {
-        b'*' => Some(Kind::Star),
-        b'|' => Some(Kind::Pipe),
-        b'(' => Some(Kind::LParen),
-        b')' => Some(Kind::RParen),
-        b';' => Some(Kind::Semi),
-        _ => None,
-    }
-}
-
-fn end_quoted(bytes: &[u8], start: usize) -> usize {
-    let quote = bytes[start];
-    let mut i = start + 1;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            i += 2;
-            continue;
-        }
-        if bytes[i] == quote {
-            return i + 1;
-        }
-        i += 1;
-    }
-    bytes.len()
+    use crate::syntax::SyntaxKind as K;
+    crate::lexer::lex_kql(source)
+        .into_iter()
+        .filter_map(|l| {
+            let (start, end) = (usize::from(l.range.start()), usize::from(l.range.end()));
+            scope_token(K::from_raw(l.kind), start, end, source.get(start..end)?)
+        })
+        .collect()
 }
 
 enum SearchShape {
@@ -335,8 +275,7 @@ enum SearchShape {
     Wildcard(Vec<(usize, usize)>),
 }
 
-fn warn_scope(source: &str, lines: &LineIndex, out: &mut Vec<Diagnostic>) {
-    let tokens = tokenize(source);
+fn warn_scope(tokens: &[Tok], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
     let mut depth = 0i32;
     let mut at_source = true;
     let mut after_pipe = false;
@@ -372,7 +311,7 @@ fn warn_scope(source: &str, lines: &LineIndex, out: &mut Vec<Diagnostic>) {
                 after_pipe = false;
             }
             Kind::Word(word) if word == "search" && at_source => {
-                match classify_search(&tokens, i) {
+                match classify_search(tokens, i) {
                     SearchShape::Unscoped => push(
                         out,
                         lines,
@@ -403,7 +342,7 @@ fn warn_scope(source: &str, lines: &LineIndex, out: &mut Vec<Diagnostic>) {
                 after_pipe = false;
             }
             Kind::Word(word) if word == "union" && (at_source || after_pipe) => {
-                if let Some((start, end)) = union_star(&tokens, i) {
+                if let Some((start, end)) = union_star(tokens, i) {
                     push(
                         out,
                         lines,
@@ -418,7 +357,7 @@ fn warn_scope(source: &str, lines: &LineIndex, out: &mut Vec<Diagnostic>) {
                 at_source = false;
                 after_pipe = false;
             }
-            Kind::Word(_) | Kind::String | Kind::Star | Kind::Number => {
+            Kind::Word(_) | Kind::String | Kind::Star | Kind::Number | Kind::Other => {
                 if at_source {
                     at_source = false;
                 }
@@ -476,7 +415,7 @@ pub(crate) fn rule_scope(source: &str, lines: &LineIndex<'_>, out: &mut Vec<Diag
                 at_source = false;
                 after_pipe = false;
             }
-            Kind::Word(_) | Kind::String | Kind::Star | Kind::Number => {
+            Kind::Word(_) | Kind::String | Kind::Star | Kind::Number | Kind::Other => {
                 at_source = false;
                 after_pipe = false;
             }
@@ -656,6 +595,33 @@ mod tests {
         assert_eq!(scanned, 0, "pipelines scanned by `Analysis::pipeline`");
     }
 
+    /// A word is a token that starts with a letter or `_`; any other token
+    /// the lexer reads (an operator, a dot) is `Other`, so a `*` after it is no
+    /// table (#3150's survivor).
+    #[test]
+    fn a_token_that_starts_with_no_letter_is_not_a_word() {
+        use crate::syntax::SyntaxKind as K;
+        let kind =
+            |k: K, text: &str| format!("{:?}", scope_token(k, 0, text.len(), text).unwrap().kind);
+        assert!(scope_token(K::WHITESPACE, 0, 1, " ").is_none());
+        assert!(scope_token(K::COMMENT, 0, 4, "// x").is_none());
+        assert_eq!(kind(K::STRING, "\"a\""), "String");
+        assert_eq!(kind(K::QUOTED_IDENT, "['a b']"), "String");
+        assert_eq!(kind(K::NUMBER, "2"), "Number");
+        assert_eq!(kind(K::TIMESPAN, "10m"), "Number");
+        assert_eq!(kind(K::STAR, "*"), "Star");
+        assert_eq!(kind(K::PIPE, "|"), "Pipe");
+        assert_eq!(kind(K::L_PAREN, "("), "LParen");
+        assert_eq!(kind(K::R_PAREN, ")"), "RParen");
+        assert_eq!(kind(K::SEMICOLON, ";"), "Semi");
+        assert_eq!(kind(K::PLUS, "+"), "Other");
+        assert_eq!(kind(K::DOT, "."), "Other");
+        assert_eq!(kind(K::COMMA, ","), "Other");
+        assert_eq!(kind(K::IDENT, "_x"), r#"Word("_x")"#);
+        assert_eq!(kind(K::IDENT, "Abc"), r#"Word("Abc")"#);
+        assert_eq!(kind(K::IDENT, "1x"), "Other");
+    }
+
     #[test]
     fn where_not_first_after_table() {
         let src = "SecurityEvent | extend Computer = tolower(Computer) | where EventID == 4688";
@@ -701,6 +667,38 @@ mod tests {
         assert!(has(
             "search in (SecurityEvent, *) \"error\"",
             codes::KQL_WILDCARD_TABLE
+        ));
+    }
+
+    /// The scope checks read the query's tokens as the lexer does (#2915): a
+    /// verbatim string takes a backslash as itself and `""` as a quote, a
+    /// backslash before a line break leaves a string open to the end, and a
+    /// `search` the lexer reads as code is one.
+    #[test]
+    fn the_scope_checks_read_strings_as_the_lexer_does() {
+        // `@"a""\"` is one verbatim string: the `search` after it is a statement.
+        assert!(has(
+            "print @\"a\"\"\\\" ; search x ; \"z\"",
+            codes::KQL_UNSCOPED_SEARCH
+        ));
+        // `@'a''\'` likewise.
+        assert!(has(
+            "print @'a''\\' ; search x ; 'z'",
+            codes::KQL_UNSCOPED_SEARCH
+        ));
+        // A backslash before a line break leaves the string open: no `search`
+        // follows it, only more of the string.
+        assert!(!has(
+            "print \"a\\\n\" ; search x",
+            codes::KQL_UNSCOPED_SEARCH
+        ));
+        // A comment hides a `search`; a string's `//` is no comment.
+        assert!(!has("print 1 // ; search x", codes::KQL_UNSCOPED_SEARCH));
+        assert!(has("print \"//\" ; search x", codes::KQL_UNSCOPED_SEARCH));
+        // A fenced string hides what it holds.
+        assert!(!has(
+            "print ```\n; search x\n```",
+            codes::KQL_UNSCOPED_SEARCH
         ));
     }
 

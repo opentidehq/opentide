@@ -16,6 +16,8 @@ categories = ["parser-implementations", "development-tools"]
 workspace = true
 
 [dependencies]
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 thiserror.workspace = true
 opentide-core.workspace = true
 opentide-highlight.workspace = true
@@ -55,8 +57,11 @@ rayon = { workspace = true, optional = true }
 queries = ["dep:opentide-workspace", "dep:indexmap", "dep:rayon"]
 
 [dev-dependencies]
+# The fuzz targets (crates/opentide-fuzz) assert that no parse took a repair (`repairs`).
+opentide-parse.workspace = true
 serde_json.workspace = true
 insta.workspace = true
+proptest.workspace = true
 
 [build-dependencies]
 opentide-dataset = { workspace = true, features = ["encode"] }
@@ -80,3 +85,7 @@ harness = false
 name = "datasets"
 harness = false
 required-features = ["queries"]
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

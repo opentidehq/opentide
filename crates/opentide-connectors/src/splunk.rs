@@ -26,9 +26,8 @@ use crate::connector::{
 };
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient};
+use crate::segment::seg;
 use crate::{HttpSettings, TenantLabel};
-use opentide_compile::deploy::PATH_SEGMENT;
-use percent_encoding::utf8_percent_encode;
 use url::form_urlencoded::byte_serialize;
 
 /// The platform's identifier.
@@ -285,6 +284,9 @@ fn entity_name(name: &str) -> String {
     byte_serialize(name.as_bytes()).collect()
 }
 
+/// The path of the saved searches under a namespace.
+const SAVED_SEARCHES: &str = "saved/searches/";
+
 /// A saved search the tenant holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedSearch {
@@ -351,9 +353,21 @@ fn flag(text: &str) -> Option<bool> {
 
 /// *query* as Splunk runs it: a query that does not start with a command
 /// searches (`spl_search`).
+///
+/// The first command is read from the query's code, past any leading
+/// ``` comment ``` (`opentide_spl::code_start`, from the lexer): `|`, or
+/// `search` followed by any white space. A query that opens with a comment
+/// before its `|` is left as written, with the comment in place.
 pub fn spl_search(query: &str) -> String {
     let text = query.trim();
-    if text.starts_with('|') || text.to_lowercase().starts_with("search ") {
+    let code = text.get(opentide_spl::code_start(text)..).unwrap_or(text);
+    let first_is_search = code
+        .get(..6)
+        .is_some_and(|word| word.eq_ignore_ascii_case("search"))
+        && code
+            .get(6..)
+            .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+    if code.starts_with('|') || first_is_search {
         return text.to_owned();
     }
     format!("search {text}")
@@ -519,7 +533,7 @@ impl Splunk {
     fn namespace(cx: TenantContext<'_>) -> Result<String, ConnectorError> {
         Ok(format!(
             "/servicesNS/nobody/{}/",
-            utf8_percent_encode(&Self::app(cx)?, PATH_SEGMENT)
+            seg(&cx.tenant.label, &Self::app(cx)?)?
         ))
     }
 
@@ -540,7 +554,7 @@ impl Splunk {
         let mut builder = cx
             .http
             .request(method, &url)
-            .header("Authorization", authorization);
+            .secret_header("Authorization", authorization);
         if let Some(body) = body {
             builder = builder
                 .header("Content-Type", "application/x-www-form-urlencoded")
@@ -715,12 +729,17 @@ impl Splunk {
                 .filter(|(key, _)| key.as_str() != "search")
                 .map(|(key, value)| (key.clone(), value.clone())),
         );
-        let path = saved
-            .path
-            .split('/')
-            .map(|segment| utf8_percent_encode(segment, PATH_SEGMENT).to_string())
-            .collect::<Vec<_>>()
-            .join("/");
+        // The path is percent-decoded (`entity_path`): the name after
+        // `saved/searches/` is one segment whatever it holds, a `/` included.
+        let path = match saved.path.strip_prefix(SAVED_SEARCHES) {
+            Some(name) => format!("{SAVED_SEARCHES}{}", seg(&cx.tenant.label, name)?),
+            None => saved
+                .path
+                .split('/')
+                .map(|segment| seg(&cx.tenant.label, segment).map(|segment| segment.to_string()))
+                .collect::<Result<Vec<_>, _>>()?
+                .join("/"),
+        };
         let path = format!("{}{path}", Self::namespace(cx)?);
         let reply = Self::send(
             cx,
@@ -827,7 +846,7 @@ impl Splunk {
             .filter(|entry| entry.key("app").is_none_or(|found| found == app))
             .filter_map(|entry| {
                 let saved = SavedSearch::from_entry(entry)?;
-                let name = saved.path.strip_prefix("saved/searches/")?.to_owned();
+                let name = saved.path.strip_prefix(SAVED_SEARCHES)?.to_owned();
                 Some((name, entry.key("owner")))
             })
             .filter(|(name, _)| name != keep)
@@ -1512,6 +1531,20 @@ mod tests {
         assert_eq!(spl_search(" index=main "), "search index=main");
         assert_eq!(spl_search("| tstats count"), "| tstats count");
         assert_eq!(spl_search("SEARCH x"), "SEARCH x");
+        // `search` then a line break or a tab is the command, not a term.
+        assert_eq!(spl_search("search\nindex=x"), "search\nindex=x");
+        assert_eq!(spl_search("search\tindex=x"), "search\tindex=x");
+        assert_eq!(spl_search("searching"), "search searching");
+        // A comment ahead of the command is not the first token (#2813).
+        assert_eq!(
+            spl_search("```header```\n| tstats count"),
+            "```header```\n| tstats count"
+        );
+        assert_eq!(
+            spl_search("```c``` search\nindex=x"),
+            "```c``` search\nindex=x"
+        );
+        assert_eq!(spl_search("```c``` index=x"), "search ```c``` index=x");
     }
 
     #[test]

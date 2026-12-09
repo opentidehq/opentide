@@ -20,10 +20,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::segment::seg;
 use opentide_compile::Json;
-use opentide_compile::deploy::PATH_SEGMENT;
 use opentide_compile::json::Object;
-use percent_encoding::utf8_percent_encode;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
@@ -356,7 +355,7 @@ impl<'a> Session<'a> {
                     let builder = cx
                         .http
                         .request(method.clone(), url)
-                        .header("Authorization", format!("Bearer {}", token.expose()))
+                        .secret_header("Authorization", format!("Bearer {}", token.expose()))
                         .header("Content-Type", "application/json")
                         .header("accept", "application/json");
                     match body {
@@ -471,7 +470,7 @@ impl<'a> Session<'a> {
         let jobs = format!(
             "{}/humio/api/v1/repositories/{}/queryjobs",
             self.base,
-            utf8_percent_encode(repository, PATH_SEGMENT)
+            seg(&self.cx.tenant.label, repository)?
         );
         let sent = cql_with_limit(&request.text, request.limit);
         let start = JobStart {
@@ -500,7 +499,7 @@ impl<'a> Session<'a> {
                 None,
             ));
         }
-        let status_url = format!("{jobs}/{}", utf8_percent_encode(&job_id, PATH_SEGMENT));
+        let status_url = format!("{jobs}/{}", seg(&self.cx.tenant.label, &job_id)?);
         let status = match self.wait(&status_url, request).await {
             Ok(status) => status,
             Err(error) => {
@@ -526,7 +525,8 @@ impl<'a> Session<'a> {
     /// Polls the job at *url* until it is done, its deadline passes, the
     /// tenant cancels it or the run is cancelled.
     async fn wait(&self, url: &str, request: &QueryRequest) -> Result<Status, ConnectorError> {
-        let deadline = tokio::time::Instant::now() + request.timeout;
+        // A timeout too long for the clock (`Duration::MAX`) is no panic.
+        let deadline = crate::transport::deadline_after(request.timeout);
         let mut delay = FIRST_POLL_DELAY;
         let tenant = &self.cx.tenant.label.tenant;
         loop {
@@ -625,19 +625,18 @@ struct JobStart<'a> {
 }
 
 /// *query* with `| head(limit=limit+1)` appended, unless it has a `head` or
-/// `tail` of its own (`cql_with_limit`).
+/// `tail` stage of its own (`cql_with_limit`). The tree decides, not the text:
+/// a string or a comment that mentions `| head(` is no stage (#2813). A query
+/// that already ends in `|` gets the stage without a second pipe, which CQL
+/// rejects (`||`).
 pub fn cql_with_limit(query: &str, limit: usize) -> String {
-    static HEAD: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
     let text = query.trim();
-    let has_head = HEAD
-        .get_or_init(|| regex::Regex::new(r"(?i)\|\s*(?:head|tail)\s*\(").ok())
-        .as_ref()
-        .is_some_and(|head| head.is_match(text));
-    if has_head {
-        text.to_owned()
-    } else {
-        format!("{text}\n| head(limit={})", limit.saturating_add(1))
+    let ending = opentide_cql::ending(text);
+    if ending.limited {
+        return text.to_owned();
     }
+    let pipe = if ending.trailing_pipe { "" } else { "| " };
+    format!("{text}\n{pipe}head(limit={})", limit.saturating_add(1))
 }
 
 /// The platform: a deployer and the CQL runner, which share each tenant's
@@ -782,6 +781,7 @@ impl Deployer for Crowdstrike {
                 }
             };
             Ok(DeployOutcome {
+                id_change: None,
                 events: Vec::new(),
                 remote_id,
                 operation: request.operation,
@@ -983,8 +983,51 @@ mod tests {
     #[test]
     fn a_limit_is_appended_unless_the_query_has_one() {
         assert_eq!(cql_with_limit("  x  ", 100), "x\n| head(limit=101)");
-        assert_eq!(cql_with_limit("x | HEAD (5)", 1), "x | HEAD (5)");
+        assert_eq!(cql_with_limit("x | HEAD(5)", 1), "x | HEAD(5)");
+        // A space before the parenthesis makes it free text, not a call.
+        assert_eq!(
+            cql_with_limit("x | HEAD (5)", 1),
+            "x | HEAD (5)\n| head(limit=2)"
+        );
         assert_eq!(cql_with_limit("x |tail(limit=3)", 1), "x |tail(limit=3)");
         assert_eq!(cql_with_limit("headline", 0), "headline\n| head(limit=1)");
+    }
+
+    #[test]
+    fn a_string_or_comment_that_mentions_head_does_not_suppress_the_limit() {
+        // #2813: the text said `| head(`, the tree has no such stage.
+        assert_eq!(
+            cql_with_limit(r#"msg = "a | head(5)""#, 9),
+            "msg = \"a | head(5)\"\n| head(limit=10)"
+        );
+        assert_eq!(
+            cql_with_limit("x // | tail(3)", 9),
+            "x // | tail(3)\n| head(limit=10)"
+        );
+        // A nested branch is no top-level stage either.
+        assert!(!opentide_cql::ending("case { a | head(2) ; * } ").limited);
+        // A query with a syntax error is read from what the parse recovered.
+        assert_eq!(cql_with_limit("x | head(5", 9), "x | head(5");
+    }
+
+    #[test]
+    fn a_trailing_pipe_takes_the_limit_without_a_second_pipe() {
+        // The engine reads `W|` and refuses `||`.
+        assert_eq!(cql_with_limit("W|", 9), "W|\nhead(limit=10)");
+        assert_eq!(cql_with_limit("W | ", 9), "W |\nhead(limit=10)");
+        assert!(opentide_cql::parses(&cql_with_limit("W|", 9)));
+        assert!(opentide_cql::parses(&cql_with_limit("W", 9)));
+    }
+
+    /// A `//` inside a word is no comment, so the `|` after `%//H` is the
+    /// query's own and takes no second one (#2982): the rewriter reads the
+    /// tree, which the fuzz target's model now agrees with.
+    #[test]
+    fn a_trailing_pipe_after_slashes_in_a_word_is_a_pipe() {
+        let written = cql_with_limit("%//H|", 10);
+        assert_eq!(written, "%//H|\nhead(limit=11)");
+        assert!(opentide_cql::parses(&written));
+        // With a space before them the slashes are a comment: no pipe is there.
+        assert_eq!(cql_with_limit("% //H|", 10), "% //H|\n| head(limit=11)");
     }
 }

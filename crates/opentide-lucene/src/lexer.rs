@@ -4,25 +4,23 @@
 //! a range's bounds are lexed by their own rules (`RANGE_GOOP` runs to a
 //! space, `]` or `}`; `TO` is a keyword only between them), which no
 //! context-free token set can say.
+//!
+//! The scans are `scan`'s, proved (#2711): each reads a bounded number of bytes
+//! per byte it takes, and the lexer reads each byte of a hostile query a bounded
+//! number of times. The loop is `opentide_parse::lex_tokens`, proved: the
+//! lexemes tile the source. The lexer is its token stream.
 
+use crate::scan::{boost_end, phrase_end, range_end, regexp_end, sp_end, term_end, ws_end};
 use crate::syntax::SyntaxKind;
 use SyntaxKind as K;
 use opentide_parse::Lexeme;
-use rowan::{TextRange, TextSize};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Lucene's whitespace: NBSP is a term character, U+3000 is whitespace.
 fn is_ws(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\r' | '\n' | '\u{3000}')
-}
-
-/// A character that cannot continue a term (`TERM_CHAR` is everything else,
-/// and `*`, `?` besides, which a wildcard takes).
-fn ends_term(c: char) -> bool {
-    is_ws(c)
-        || matches!(
-            c,
-            '!' | '(' | ')' | ':' | '^' | '[' | ']' | '"' | '{' | '}' | '~' | '/' | '\\'
-        )
 }
 
 /// What the lexer is reading.
@@ -40,12 +38,19 @@ enum Mode {
 struct Lexer<'s> {
     source: &'s str,
     pos: usize,
-    out: Vec<Lexeme>,
+    /// The token the last step made: its kind and where it ends.
+    pending: Option<(K, usize)>,
     mode: Mode,
-}
-
-fn size(n: usize) -> TextSize {
-    TextSize::from(u32::try_from(n).unwrap_or(u32::MAX))
+    /// What the phrase scan remembers of the text it read (`scan::memo_ok`): as
+    /// counts of bytes left to the end, where a failed scan started and where
+    /// it stopped. A scan from a quote inside that range fails without reading,
+    /// so an unclosed quote is read once, never from each later one.
+    from: usize,
+    stop: usize,
+    /// The bytes the phrase and regular expression scans read, in all (the tests hold them
+    /// to the proved bounds).
+    phrase_reads: usize,
+    regexp_reads: usize,
 }
 
 impl<'s> Lexer<'s> {
@@ -59,41 +64,19 @@ impl<'s> Lexer<'s> {
     }
 
     fn push(&mut self, kind: K, end: usize) {
-        self.out.push(Lexeme {
-            kind: kind.raw(),
-            range: TextRange::new(size(self.pos), size(end)),
-        });
+        self.pending = Some((kind, end));
         self.pos = end;
     }
 
     /// The end of the whitespace run at the position.
     fn ws_end(&self) -> usize {
-        let rest = self.rest();
-        self.pos + rest.len() - rest.trim_start_matches(is_ws).len()
+        ws_end(self.source, self.pos).0
     }
 
     /// The end of a term-like run starting here, and whether it holds an
     /// unescaped `*` or `?`. `None` when no character starts one.
     fn run(&self) -> Option<(usize, bool)> {
-        let mut wild = false;
-        let mut end = self.pos;
-        let mut chars = self.rest().char_indices().peekable();
-        while let Some((i, c)) = chars.next() {
-            let at = self.pos + i;
-            if c == '\\' {
-                match chars.next() {
-                    Some((_, e)) => end = at + 1 + e.len_utf8(),
-                    None => break,
-                }
-            } else if c == '*' || c == '?' {
-                wild = true;
-                end = at + 1;
-            } else if ends_term(c) || (i == 0 && matches!(c, '+' | '-')) {
-                break;
-            } else {
-                end = at + c.len_utf8();
-            }
-        }
+        let (end, wild, _) = term_end(self.source, self.pos, true, false);
         (end > self.pos).then_some((end, wild))
     }
 
@@ -120,80 +103,32 @@ impl<'s> Lexer<'s> {
 
     /// `"..."` with `\x` escapes.
     fn phrase(&mut self) -> Option<usize> {
-        let mut chars = self.rest().char_indices().skip(1);
-        while let Some((i, c)) = chars.next() {
-            match c {
-                '\\' => {
-                    chars.next()?;
-                }
-                '"' => return Some(self.pos + i + 1),
-                _ => {}
-            }
-        }
-        None
+        let scanned = phrase_end(self.source, self.pos + 1, self.from, self.stop);
+        debug_assert!(scanned.read <= self.source.len());
+        self.phrase_reads += scanned.read;
+        self.from = scanned.from;
+        self.stop = scanned.stop;
+        scanned.end
     }
 
     /// `/.../`, where `\/` does not close it; the longest match.
     fn regexp(&mut self) -> Option<usize> {
-        let mut candidate = None;
-        let mut chars = self.rest().char_indices().skip(1).peekable();
-        while let Some((i, c)) = chars.next() {
-            match c {
-                '/' => return Some(self.pos + i + 1),
-                '\\' if matches!(chars.peek(), Some((_, '/'))) => {
-                    // `\` alone, then `/` closing, or the pair `\/` and more.
-                    candidate = Some(self.pos + i + 2);
-                    chars.next();
-                }
-                _ => {}
-            }
-        }
-        candidate
+        let scanned = regexp_end(self.source, self.pos + 1);
+        debug_assert!(scanned.read <= self.source.len());
+        debug_assert!(!scanned.closed || scanned.end.is_some());
+        self.regexp_reads += scanned.read;
+        scanned.end
     }
 
     /// `^` and its number.
     fn boost(&mut self) -> Option<usize> {
-        let bytes = self.rest().as_bytes();
-        let digits = |from: usize| {
-            bytes[from..]
-                .iter()
-                .take_while(|b| b.is_ascii_digit())
-                .count()
-        };
-        let int = digits(1);
-        if int == 0 {
-            return None;
-        }
-        let mut end = 1 + int;
-        if bytes.get(end) == Some(&b'.') {
-            let frac = digits(end + 1);
-            if frac > 0 {
-                end += 1 + frac;
-            }
-        }
-        Some(self.pos + end)
+        boost_end(self.source, self.pos).0
     }
 
     /// `~` and the term characters after it.
     fn fuzzy(&mut self) -> usize {
-        let base = self.pos + 1;
-        let mut end = base;
         // Past the `~`.
-        let mut chars = crate::cut(self.source, base, self.source.len()).char_indices();
-        while let Some((i, c)) = chars.next() {
-            let at = base + i;
-            if c == '\\' {
-                match chars.next() {
-                    Some((_, e)) => end = at + 1 + e.len_utf8(),
-                    None => break,
-                }
-            } else if ends_term(c) || c == '*' || c == '?' {
-                break;
-            } else {
-                end = at + c.len_utf8();
-            }
-        }
-        end
+        term_end(self.source, self.pos + 1, false, true).0
     }
 
     /// One bound of a range: a phrase, or a run to a space, `]` or `}`.
@@ -217,11 +152,7 @@ impl<'s> Lexer<'s> {
             }
             return;
         }
-        let len = self
-            .rest()
-            .find([' ', ']', '}'])
-            .unwrap_or(self.rest().len());
-        self.push(K::RangeTerm, self.pos + len.max(c.len_utf8()));
+        self.push(K::RangeTerm, range_end(self.source, self.pos).0);
         self.mode = if self.mode == Mode::Lower {
             Mode::To
         } else {
@@ -235,11 +166,7 @@ impl<'s> Lexer<'s> {
         // there starts the bound (`RANGE_GOOP` takes anything but a space,
         // `]` and `}`).
         if matches!(self.mode, Mode::Lower | Mode::Upper) && c == ' ' {
-            let rest = self.rest();
-            return self.push(
-                K::Whitespace,
-                self.pos + rest.len() - rest.trim_start_matches(' ').len(),
-            );
+            return self.push(K::Whitespace, sp_end(self.source, self.pos).0);
         }
         if is_ws(c) && !matches!(self.mode, Mode::Lower | Mode::Upper) {
             self.push(K::Whitespace, self.ws_end());
@@ -308,28 +235,97 @@ impl<'s> Lexer<'s> {
     }
 }
 
-/// Lexes `source`; the lexemes tile it.
-pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
-    let mut lexer = Lexer {
+verus! {
+
+// The lexer, opaque to the proofs: its steps are read through `TokenStream`.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExLexer<'s>(Lexer<'s>);
+
+/// The lexer of `source`, at its start. Trusted, with `Lexer`'s `TokenStream`
+/// (docs/internal/proofs.md): its text is the source and it starts at 0.
+#[verifier::external_body]
+fn lexer(source: &str) -> (r: Lexer<'_>)
+    ensures
+        opentide_parse::stream_text(r) == source.spec_bytes(),
+        opentide_parse::stream_at(r) == 0,
+{
+    Lexer {
         source,
         pos: 0,
-        out: Vec::new(),
+        pending: None,
         mode: Mode::Normal,
-    };
-    while lexer.pos < source.len() {
-        let before = lexer.pos;
-        lexer.next();
-        if lexer.pos == before {
-            // A bound that is not one (`[]`): the closer lexes in normal mode.
-            lexer.next();
-        }
-        debug_assert!(lexer.pos > before, "the lexer stalled at {before}");
+        from: 0,
+        stop: 0,
+        phrase_reads: 0,
+        regexp_reads: 0,
     }
-    lexer.out
 }
+
+/// Lexes `source`; the lexemes tile it (`tiled`, #2944): the loop is
+/// `opentide_parse::lex_tokens`, proved (#2711), with this lexer as its token
+/// stream.
+pub(crate) fn lex(source: &str) -> (r: Vec<Lexeme>)
+    ensures
+        opentide_parse::tiled(r@, source.spec_bytes()),
+{
+    let mut lexer = lexer(source);
+    opentide_parse::lex_tokens(source, &mut lexer)
+}
+
+/// The lexer as `lex_tokens` reads it (`TokenStream`). Trusted, as the toolkit's
+/// logos adapter is (docs/internal/proofs.md): a token that does not end after
+/// where it started, inside the text, on a char boundary, is not one, so what
+/// the promise says holds by this check, whatever the steps do; it is an error
+/// token, which `lex_tokens` makes one character and resumes after.
+impl opentide_parse::TokenStream for Lexer<'_> {
+    #[verifier::external_body]
+    fn next_token(&mut self) -> (r: Option<(bool, usize)>) {
+        if self.pos >= self.source.len() {
+            return None;
+        }
+        let before = self.pos;
+        self.pending = None;
+        self.next();
+        if self.pos == before {
+            // A bound that is not one (`[]`): the closer lexes in normal mode.
+            self.next();
+        }
+        let end = self.pos;
+        if end > before && end <= self.source.len() && self.source.is_char_boundary(end) {
+            Some((false, end))
+        } else {
+            self.pos = before;
+            self.pending = None;
+            Some((true, before))
+        }
+    }
+
+    #[verifier::external_body]
+    fn resume(&mut self, at: usize) {
+        self.pos = at;
+        self.mode = Mode::Normal;
+    }
+
+    #[verifier::external_body]
+    fn kind(&mut self, _start: usize, _end: usize) -> (r: rowan::SyntaxKind) {
+        self.pending
+            .take()
+            .map_or(K::ErrorToken, |(kind, _)| kind)
+            .raw()
+    }
+}
+
+} // verus!
+
+#[cfg(test)]
+#[path = "lexer_as_before.rs"]
+mod as_before;
 
 #[cfg(test)]
 mod tests {
+    use super::as_before::lex_as_before;
     use super::*;
 
     fn kinds(source: &str) -> Vec<(SyntaxKind, &str)> {
@@ -470,6 +466,128 @@ mod tests {
         ] {
             let end = lex(source).last().map_or(0, |l| usize::from(l.range.end()));
             assert_eq!(end, source.len(), "{source:?}");
+        }
+    }
+
+    /// Every string of up to `max` of these characters.
+    fn small_strings(alphabet: &[&str], max: usize) -> Vec<String> {
+        let mut all = vec![String::new()];
+        let mut layer = vec![String::new()];
+        for _ in 0..max {
+            layer = layer
+                .iter()
+                .flat_map(|s| alphabet.iter().map(move |a| format!("{s}{a}")))
+                .collect();
+            all.extend(layer.iter().cloned());
+        }
+        all
+    }
+
+    /// The phrase and regular expression scans' reads over a lex of `source`.
+    fn scan_reads(source: &str) -> (usize, usize) {
+        // Through the trusted constructor `lex` calls, so its start values are the ones counted.
+        let mut stream = lexer(source);
+        opentide_parse::lex_tokens(source, &mut stream);
+        (stream.phrase_reads, stream.regexp_reads)
+    }
+
+    fn assert_bounded_reads(source: &str) {
+        let (phrase, regexp) = scan_reads(source);
+        assert!(
+            phrase <= source.len(),
+            "phrase reads {phrase} of {}",
+            source.len()
+        );
+        assert!(
+            regexp <= 2 * source.len(),
+            "regexp reads {regexp} of {}",
+            source.len()
+        );
+    }
+
+    #[test]
+    fn the_proved_scans_lex_as_the_character_lexer_did() {
+        let alphabet = [
+            "a", "T", "O", "\\", "\"", "/", "[", "]", "{", "}", " ", "\t", "^", "~", "1", ".", "*",
+            "?", "+", "-", "!", ":", "&", "é", "\u{3000}", "\u{a0}",
+        ];
+        for text in small_strings(&alphabet[..12], 6)
+            .into_iter()
+            .chain(small_strings(&alphabet[10..], 5))
+        {
+            assert_eq!(lex(&text), lex_as_before(&text), "{text:?}");
+            assert_bounded_reads(&text);
+        }
+    }
+
+    #[test]
+    fn the_proved_scans_lex_the_mixed_alphabet_as_the_character_lexer_did() {
+        let alphabet = [
+            "a", "TO", "\\", "\"", "/", "[", "]", "^", "~", "1", ".", "*", "é", "\u{3000}", " ",
+            "-",
+        ];
+        for text in small_strings(&alphabet, 5) {
+            assert_eq!(lex(&text), lex_as_before(&text), "{text:?}");
+            assert_bounded_reads(&text);
+        }
+    }
+
+    #[test]
+    fn the_scans_count_the_bytes_they_read() {
+        let (phrase, regexp) = scan_reads("\"abc\"");
+        assert!(phrase > 0, "a phrase is read, not skipped");
+        assert_eq!(regexp, 0);
+        let (phrase, regexp) = scan_reads("/abc/");
+        assert_eq!(phrase, 0);
+        assert!(regexp > 0, "a regular expression is read, not skipped");
+        // They add up over the phrases of one text.
+        let (twice, _) = scan_reads("\"abc\" \"abc\"");
+        assert!(twice > scan_reads("\"abc\"").0);
+        let (_, twice) = scan_reads("/abc/ /abc/");
+        assert!(twice > scan_reads("/abc/").1);
+    }
+
+    #[test]
+    fn resuming_after_an_error_starts_a_normal_token_at_the_given_byte() {
+        let mut lexer = Lexer {
+            source: "[a é",
+            pos: 0,
+            pending: None,
+            mode: Mode::Upper,
+            from: 0,
+            stop: 0,
+            phrase_reads: 0,
+            regexp_reads: 0,
+        };
+        opentide_parse::TokenStream::resume(&mut lexer, 3);
+        assert_eq!(lexer.pos, 3);
+        assert!(lexer.mode == Mode::Normal);
+    }
+
+    #[test]
+    fn hostile_queries_lex_in_linear_time() {
+        let n = 300_000;
+        for source in [
+            "\"".repeat(n),
+            format!("\"{}", "\\\"".repeat(n)),
+            format!("\"{}", "\\\\\"".repeat(n)),
+            "/\\/".repeat(n),
+            format!("/{}", "\\/".repeat(n)),
+            "/a".repeat(n),
+            "\\\\".repeat(n),
+            "a~".repeat(n),
+            "^1.".repeat(n),
+            "[a ".repeat(n),
+            "[\"a".repeat(n),
+            "\u{3000}".repeat(n),
+            "a ".repeat(n),
+            "-a".repeat(n),
+            format!("{}\"", "x".repeat(n)),
+        ] {
+            assert_bounded_reads(&source);
+            let lexemes = lex(&source);
+            let last = lexemes.last().map(|l| usize::from(l.range.end()));
+            assert_eq!(last, Some(source.len()));
         }
     }
 }

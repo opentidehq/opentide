@@ -3,30 +3,13 @@
 //! of it (create, update or delete) and a tenant's settings.
 
 use opentide_schema::platforms::PlatformKey;
+use opentide_schema::tree::Node;
 
 use crate::Context;
 use crate::config::Tenant;
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
-
-/// The WHATWG URL path-segment percent-encode set, the one
-/// `url::Url::path_segments_mut().push` applies: controls, space,
-/// `"#<>?`{}`, `/` and `%` are escaped, every other ASCII character is kept
-/// (non-ASCII is always escaped as UTF-8). Encode a value that becomes one
-/// segment of a request's path with it.
-pub const PATH_SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
-    .add(b' ')
-    .add(b'"')
-    .add(b'#')
-    .add(b'<')
-    .add(b'>')
-    .add(b'?')
-    .add(b'`')
-    .add(b'{')
-    .add(b'}')
-    .add(b'/')
-    .add(b'%');
 
 /// One request a deploy sends: its method, its URL (or, for a vendor SDK that
 /// builds the URL itself, the REST path), and its body (`null` for none).
@@ -241,6 +224,30 @@ pub fn inherited_techniques(
         .map_err(|missing| CompileError::failed(display, &format!("{:?}", missing.0)))
 }
 
+/// The status a rule's platform `block` names, as the plan selects it: a
+/// filled value as its text (`status: 1` is `"1"`), `None` when the block has
+/// none, it is empty or a boolean ([`status_text`]). The one reader of a rule's `status` the routing, the
+/// change lists and the platform compiles share (#3149, after #2936).
+pub fn status(block: &Json) -> Option<String> {
+    block.get("status").and_then(status_text)
+}
+
+/// A `status` value as [`status`] reads it: its text when filled. A boolean
+/// is none (`status: true` names no status a writer means; the routing
+/// reports the status missing, and the compiles refuse it at the field).
+/// The rule is `opentide_workspace::fields::status_text`, which the
+/// workspace's catalogue reads too.
+pub fn status_text(status: &Json) -> Option<String> {
+    opentide_workspace::fields::status_text(status)
+}
+
+/// A rule's `status` read from its YAML tree (a listing's node, not the
+/// rule's JSON), as [`status_text`] reads it: the MCP and TUI listings read
+/// it as the routing does (#3149).
+pub fn node_status(status: Option<Node<'_>>) -> Option<String> {
+    opentide_workspace::fields::status(status)
+}
+
 /// The strings of a list; nothing for anything else, and the items that are
 /// not strings left out.
 pub fn strings(value: Option<&Json>) -> Vec<String> {
@@ -362,11 +369,12 @@ mod tests {
 
     #[test]
     fn a_path_segment_escapes_separators_and_keeps_index_patterns() {
-        let encoded =
-            |value: &str| percent_encoding::utf8_percent_encode(value, PATH_SEGMENT).to_string();
+        let encoded = |value: &str| crate::path::seg(value).unwrap().to_string();
         assert_eq!(encoded("logs-*,x_y.z~"), "logs-*,x_y.z~");
         assert_eq!(encoded("a b/c?d#e%"), "a%20b%2Fc%3Fd%23e%25");
         assert_eq!(encoded("é"), "%C3%A9");
+        // #2602: `\` separates segments in an `http(s)` path, as `/` does.
+        assert_eq!(encoded("a\\..\\..\\x"), "a%5C..%5C..%5Cx");
     }
 
     #[test]

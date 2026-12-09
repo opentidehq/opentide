@@ -41,17 +41,11 @@ pub(crate) fn analyze_lines(source: &str) -> AnalyzeResult {
         ));
     }
     check_comments(&prepared.comments, source, &mut out);
-    if let Some(span) = highlight::expression_depth_exceeded(&parsed.syntax, source) {
-        out.push(Diagnostic::warning(
-            codes::EQL_EXPRESSION_DEPTH,
-            format!(
-                "expression nesting exceeds {} levels (parentheses plus chained `not`/`-`/`+`): Elasticsearch 8.19.17+, 9.3.5+, 9.4.3+, and 9.5 reject this query; earlier patches and 9.0 to 9.2 accept it",
-                lexical::MAX_EXPRESSION_DEPTH
-            ),
-            range(source, span),
-        ));
-    }
+    // The depth pre-scan reads the walk's tokens; its warning goes here.
+    let depth_at = out.len();
+    let mut depth = highlight::DepthScan::new(source.as_bytes());
     let mut translated = semantics::Translated::default();
+    let mut edges = nav::Edges::default();
     semantics::forget_types();
     // One walk over every element: the checks read the nodes, the highlight
     // the tokens (ADR 0014 §5a).
@@ -60,10 +54,49 @@ pub(crate) fn analyze_lines(source: &str) -> AnalyzeResult {
         count_visit();
         match element {
             rowan::NodeOrToken::Node(node) => {
-                check_node(&node, &parsed, &mut translated, source, catalog, &mut out);
+                check_node(
+                    &node,
+                    &parsed,
+                    &mut translated,
+                    &mut edges,
+                    source,
+                    catalog,
+                    &mut out,
+                );
             }
-            rowan::NodeOrToken::Token(token) => spans.extend(highlight::capture_of(&token)),
+            rowan::NodeOrToken::Token(token) => {
+                if depth.reading() && highlight::is_visible(&token) {
+                    let at = highlight::span_of(&token);
+                    depth.feed(
+                        source.as_bytes(),
+                        highlight::depth_class(&token),
+                        at.start,
+                        at.end,
+                    );
+                }
+                spans.extend(highlight::capture_of(&token));
+            }
         }
+    }
+    // The walk's tokens are in order, non-empty and inside the source, and every opener or
+    // prefix starts with its character: a token that fails the scan's checks is a lexer change
+    // that would lose the warning, so it fails the tests rather than pass in silence.
+    debug_assert!(
+        !depth.is_stopped(),
+        "the depth pre-scan refused a token of the walk"
+    );
+    if let Some((start, end)) = depth.finish(source.as_bytes()) {
+        out.insert(
+            depth_at,
+            Diagnostic::warning(
+                codes::EQL_EXPRESSION_DEPTH,
+                format!(
+                    "expression nesting exceeds {} levels (parentheses plus chained `not`/`-`/`+`): Elasticsearch 8.19.17+, 9.3.5+, 9.4.3+, and 9.5 reject this query; earlier patches and 9.0 to 9.2 accept it",
+                    lexical::MAX_EXPRESSION_DEPTH
+                ),
+                range(source, ByteSpan::new(start, end)),
+            ),
+        );
     }
     semantics::forget_types();
     if let Some(root) = ast::SourceFile::cast(parsed.syntax.clone()) {
@@ -147,6 +180,7 @@ fn check_node(
     node: &SyntaxNode,
     parsed: &parsed::Parsed,
     translated: &mut semantics::Translated,
+    edges: &mut nav::Edges,
     source: &str,
     catalog: &Catalog,
     out: &mut Vec<Diagnostic>,
@@ -163,7 +197,7 @@ fn check_node(
     // An expression the parser could not finish (`startsWith(a, `) is not checked further: its
     // arity and types are those of a fragment, and the syntax error already says what is wrong.
     // (A span is a walk down the node's edges: worth it only when the parser found a problem.)
-    if expression && parsed.has_problems() && parsed.broken(nav::span(node)) {
+    if expression && parsed.has_problems() && parsed.broken(edges.span(node)) {
         return;
     }
     match kind {

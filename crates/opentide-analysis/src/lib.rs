@@ -16,7 +16,7 @@
 pub use opentide_core::datasets::{
     DatasetKind, Declaration, DeclaredColumn, DeclaredDatasets, DeclaredSource,
 };
-pub use visibility::{DatasetEdit, VISIBILITY_CONFIGURATION, declare_dataset};
+pub use visibility::{DatasetDeclaration, DatasetEdit, VISIBILITY_CONFIGURATION, declare_dataset};
 
 mod visibility;
 
@@ -34,6 +34,7 @@ pub use config::{
     configuration_completions, configuration_hover, configuration_path, is_configuration_path,
     place_configuration_issues,
 };
+pub use opentide_core::text_bound::{TextTooLarge, check_len as check_text_len};
 pub use opentide_core::{
     CompletionItem, Diagnostic, LanguageId, Position, Range, Severity, SignatureHelp, codes,
 };
@@ -387,8 +388,9 @@ pub struct QueryRequest {
     /// profile: the position does ([`analyze_query_at`]).
     pub platform: Option<String>,
     /// Elastic stack the query must run on (`"9.5"`, `"serverless"`), for
-    /// ES|QL. `None`, or a value that does not parse, checks every supported
-    /// stack.
+    /// ES|QL and Kibana KQL. `None`, or a value that does not parse, checks
+    /// ES|QL against every supported stack and Kibana KQL against the oldest
+    /// tracked Kibana (#3124).
     pub stack: Option<String>,
     pub text: String,
 }
@@ -412,7 +414,7 @@ impl QueryRequest {
         self
     }
 
-    /// The request for an Elastic `stack` (ES|QL), or for every one.
+    /// The request for an Elastic `stack` (ES|QL, Kibana KQL), or for every one.
     #[must_use]
     pub fn with_stack(mut self, stack: Option<&str>) -> Self {
         self.stack = stack.map(str::to_owned);
@@ -743,6 +745,22 @@ pub fn legend() -> Vec<String> {
     HighlightSpec::shared().expect("spec").legend.clone()
 }
 
+/// [`highlight`] of a text the engine may read: refused, with its error and no
+/// tokens, when it is at or past the text bound (`opentide_core::text_bound`,
+/// #2713), which the lexers' offsets assume. The hosts (the Python package,
+/// the browser build) call this and raise the error.
+///
+/// # Errors
+///
+/// `text` is `u32::MAX` bytes or more.
+pub fn try_highlight(
+    language: LanguageId,
+    text: &str,
+) -> Result<HighlightResult, opentide_core::text_bound::TextTooLarge> {
+    opentide_core::text_bound::check_text(text)?;
+    Ok(highlight(language, text))
+}
+
 pub fn highlight(language: LanguageId, text: &str) -> HighlightResult {
     let host = MemoryWorkspace {
         files: vec![("memory".into(), text.to_string())],
@@ -896,7 +914,12 @@ fn query_completions(
 pub use yara::{RenameRefused, definition, folding, format, references, rename};
 
 pub fn compiled_kql(text: &str, tenant: &str) -> String {
-    opentide_kql::compile_kql_query(text, &[], tenant)
+    // No exclusion, so no `let` name to refuse: the text is the compiled form.
+    // A caller that passes exclusions must handle the error, not take this
+    // fallback: it would return the query without its exclusions.
+    let compiled = opentide_kql::compile_kql_query(text, &[], tenant);
+    debug_assert!(compiled.is_ok(), "no exclusion, no `let` name to refuse");
+    compiled.unwrap_or_else(|_| text.to_owned())
 }
 
 pub fn compiled_spl(text: &str) -> String {
@@ -939,6 +962,12 @@ fn query_signature_help(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kql_query_with_no_exclusions_compiles_to_its_own_text() {
+        let text = "SecurityEvent | where EventID == 4688 | take 1";
+        assert_eq!(compiled_kql(text, "tenant"), text);
+    }
 
     /// A query in `language` that parses, and one that does not.
     /// `LanguageId` is non-exhaustive, so this `match` and the ones in this

@@ -12,6 +12,16 @@ mod processing;
 use crate::lexer;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{Grammar, Input, Parse, Parser, TokenSet, build};
+use vstd::prelude::*;
+
+verus! {
+
+/// The parser's input: `source`'s lexemes, which tile it (`lexer::lex`'s `ensures`).
+fn input(source: &str, grammar: Grammar) -> Input<'_> {
+    Input::new(source, lexer::lex(source), grammar)
+}
+
+} // verus!
 
 /// The toolkit's view of the language. The nesting limit sits above the
 /// floor `deep_queries` holds (1,000 parentheses) by the levels a query's own
@@ -25,7 +35,7 @@ pub const GRAMMAR: Grammar = Grammar {
 
 /// Parses `source` into a lossless tree and its syntax errors.
 pub fn parse(source: &str) -> Parse {
-    let input = Input::new(source, lexer::lex(source), GRAMMAR);
+    let input = input(source, GRAMMAR);
     let mut p = Parser::new(&input);
     source_file(&mut p);
     build(&input, p.finish())
@@ -140,6 +150,24 @@ mod tests {
             "FROM a | WEHRE x == 1 | LIMIT 1",
             "PROMQL rate(a[5m]) | LIMIT 1",
             "EXPLAIN (FROM a) | LIMIT 1",
+        ] {
+            clean(source);
+        }
+    }
+
+    /// `at_end` is where a command with optional operands stops: at a `|`, at a `)`
+    /// that closes a subquery, and at the end of the input.
+    #[test]
+    fn a_command_with_optional_operands_ends_at_a_pipe_a_paren_or_the_end() {
+        for source in [
+            "FROM a | STATS",
+            "FROM a | STATS | LIMIT 1",
+            "FROM a | FORK (STATS) (KEEP x)",
+            "FROM a | HIGHLIGHT",
+            "FROM a | HIGHLIGHT | LIMIT 1",
+            "FROM a | FORK (HIGHLIGHT) (KEEP x)",
+            "FROM a | DENSE_VECTOR x",
+            "FROM a | DENSE_VECTOR x | LIMIT 1",
         ] {
             clean(source);
         }

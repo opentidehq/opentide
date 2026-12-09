@@ -33,8 +33,39 @@ checkout, and build dependencies (`cc`) run at build time and link nothing in, a
 `ignore-build-dependencies` says.
 
 **Advisories.** Vulnerable, unsound, unmaintained and yanked crates all fail. An exception is an
-`[advisories] ignore` entry with its reason and its follow-up issue; `cargo audit` reads the same
-list (`scripts/engine/audit.py ignores`). Today there is none.
+`[advisories] ignore` entry with its reason; `cargo audit` reads the same list
+(`scripts/engine/audit.py ignores`).
+
+*Policy for an exception.* Two cases only:
+
+1. **Fixable or shipped: a follow-up issue.** A vulnerability, an unsound crate, a yanked
+   version, or anything that reaches an artifact we ship (the wheel, the npm packages, the
+   binaries) is excepted only with a reason and an issue of ours that removes it.
+2. **An unmaintained advisory in a tool: accepted risk, no issue of ours.** An `unmaintained`
+   advisory (never a vulnerability or an unsound one) in a crate reached only through tool crates
+   that ship in no artifact (`publish = false`, not in the wheel, the npm packages or the
+   binaries) may be excepted as accepted risk. The reason names the path (the crate that brings
+   it, and the tool) and the upstream issue that will remove it; no follow-up issue of ours is
+   opened, because nothing is ours to do until upstream moves.
+
+*The tripwire.* Every exception removes itself. ci.yml's `Supply chain (cargo deny)` job runs the
+workspace with `-D advisory-not-detected` (cargo-deny 0.20.2), which turns the lint that reports
+an `ignore` entry no crate of the graph matches into an error. When the dependency that carried
+the advisory goes, or moves to a release without it, the next run on a pull request or on a push
+to `development` fails until the entry is deleted from `deny.toml`. Nobody needs to remember to
+check. The flag is on the workspace run only: the `publishing/` placeholder crate's run reads the
+same `deny.toml` but never has the tools' dependencies, so the flag there would fail on every
+entry.
+
+Today there is one exception: RUSTSEC-2025-0141 (`bincode` 2.0.1, unmaintained; a team that ceased
+development, not a vulnerability), case 2. It comes only through `libafl` 0.16.1, whose `std`
+feature enables `bincode`, in the fuzzing engine (`crates/opentide-fuzz-engine`,
+[ADR 0020](adr/0020-fuzzing-engine.md)), which is Linux-only, `publish = false` and in no wheel,
+package or binary we ship. On LibAFL's `main` nothing uses `bincode` any more (concolic, its last
+user, was removed in LibAFL#3714); the upstream fix is tracked in
+[LibAFL#3273](https://github.com/AFLplusplus/LibAFL/issues/3273). The tripwire fires when a
+`libafl` release without `bincode` is locked: delete the entry then (the newest release,
+0.16.1, still has it).
 
 RUSTSEC-2026-0542 (`humantime`, unmaintained) came only through the dev-dependency `trycmd` 1.2.1,
 which has no release without it; the command-line cases now run on `snapbox` (which has no
@@ -54,20 +85,15 @@ YAML onto the node tree every crate reads YAML with, `opentide_core::node` (saph
 
 **Bans.** A second version of a crate we ship fails, unless `[bans] skip` lists it with its reason. There is `syn` 2, which `garde_derive` 0.23 needs (`opentide-schema`'s validation derive, plan D-2; no garde release uses `syn` 3 yet), beside the `syn` 3 of every other proc macro. The gix 0.29 generation (#1675) also brings `jiff` 1 (with `jiff-core` 1), `parking_lot` 0.13 (with `parking_lot_core` 0.10, `lock_api` 0.5 and `redox_syscall` 0.9) beside `jiff` 0.2 and `parking_lot` 0.12: `skip` names each. We stay on `jiff` 0.2 because the `opentide` facade re-exports `jiff::Timestamp`, so `jiff` 1 is a facade major; `crossterm`, `prodash` and `jsonschema` are still on `parking_lot` 0.12. Dev-dependencies are
 left out, as cargo-deny leaves them out by default. These test tools duplicate a shipped crate,
-reviewed and harmless because none of them ships: `insta`'s `similar` 2 beside `snapbox`'s `similar` 3
-(the shipped `opentide-workspace`, for `validate --fix --dry-run`'s diff, and xtask use `similar` 2,
-so the shipped graph holds one `similar`);
+reviewed and harmless because none of them ships: `insta`'s `similar` 2 beside the `similar` 3
+of `snapbox`, the shipped `opentide-workspace` (`validate --fix --dry-run`'s diff) and xtask,
+so the shipped graph holds one `similar`;
 `tempfile`'s `bitflags` 2 beside `lsp-types`'s `bitflags` 1. `trybuild`'s `toml` 1 (with its `toml_*` crates) beside the engine's `toml` 0.8, for `opentide-schema`'s compile-fail tests. xtask (tooling, never shipped) uses `rustix` (the golden runner's pseudo-terminals) and `tempfile` at run time, and `opentide-workspace` uses `tempfile` (`validate --fix`'s writes) and `notify` (`--watch`), whose `inotify` and `kqueue-sys` bring `bitflags` 2 (`bitflags` 1 comes only from `lsp-types` 0.97, directly and through `fluent-uri` 0.1, and from the dev-dependency `portable-pty` 0.9), and `opentide-cli`'s setup wizard prompts with `inquire` on `crossterm`, both on `bitflags` 2: `skip` names `bitflags@2.13.2` with that reason. No release of `lsp-types` or `portable-pty` removes `bitflags` 1 yet (the `lsp-types` bump to `bitflags` 2 is an open pull request, gluon-lang/lsp-types#288). `Cargo.lock` also lists `termwiz`, `ratatui-termwiz`, `defmt` 1, `wezterm-input-types` and a second `sha2` and `digest` (0.10, beside 0.11) behind ratatui's optional `termwiz` backend: no feature of ours enables it, so they are never built and cargo-deny does not report them (#2198). The wizard's pseudo-terminal test drives the CLI with wezterm's `portable-pty` (a dev-dependency), which brings `nix` 0.28 beside the shipped `nix` 0.31. xtask's schema comparison (`cargo xtask codegen --check`, UC-1.8b) validates with the `jsonschema` crate, which brings `fluent-uri` 0.4, `getrandom` 0.3 and `r-efi` 5 beside the shipped crates' versions (its `fancy-regex` 0.20 is `opentide-schema`'s too): `skip` names each, with that reason; and `borrow-or-share` under MIT-0, which the global list allows. The connectors' HTTP client (UC-4.1, #831: reqwest 0.13 on rustls with ring, the one HTTP client of the workspace) brings ring's `getrandom` 0.2 and, on Windows, `windows-sys` 0.52, and `skip` names each with that reason. `base64` 0.22 comes with wiremock 0.6 (the recorded-HTTP harness, `opentide-cassette`), a dev-dependency, never shipped, beside the 0.23 of opentide's crates and reqwest's `hyper-util`: `skip` names it, with the open upstream pull request that removes it (wiremock's base64 0.23 bump, #179). The Google SecOps connector (UC-4) signs its service-account JWT (RS256) itself, on ring, from the PEM key `rustls-pki-types` reads (`opentide-connectors`' `google_secops/auth/rs256.rs`, #1966); `jsonwebtoken` 12 is a dev-dependency only, in the test that checks the signer writes its token byte for byte. It is built with no cryptographic backend: the test installs ring's RS256 as its `CryptoProvider`, so neither RustCrypto's `rsa` nor `aws-lc-rs` enters the lock. It shares `pem` 4 with `opentide-cassette`'s `rcgen` (its test certificates, never shipped). reqwest's rustls backend requires `rustls-platform-verifier`, which brings `webpki-root-certs` (Mozilla's root certificates as data, CDLA-Permissive-2.0, on the global list). Two proc macros convert identifiers' case at compile time with different `convert_case` versions, crossterm's `derive_more-impl` (0.10) and `napi-derive` (0.12, the Node binding, UC-5.3): `skip` names 0.10 with that reason; neither links into an artifact. `openssl-sys`, `openssl` and
 `native-tls` are banned: TLS is rustls (plan D-8; per-tenant TLS settings are a §3 invariant), with
 no system library to link on every wheel target. Wildcard version requirements fail.
 
 **Sources.** crates.io only. A git dependency, or another registry's, fails until it is added to
 `allow-git` or `allow-registry` with a comment saying why.
-
-**fuzz/.** The fuzz targets are a workspace of their own with their own lock file, built on
-nightly and never distributed. The `deny` job checks them for advisories, bans and sources with the
-same `deny.toml`, and `--locked` keeps `fuzz/Cargo.lock` current. Their licences are not checked:
-nothing in `fuzz/` ships.
 
 **publishing/.** The crate that reserves the name `opentide` on crates.io
 (`publishing/placeholders/crates/opentide`) has its own workspace and lock file and no
@@ -80,9 +106,9 @@ dependencies. It is published, so the `deny` job runs every check on it, licence
 
 Eleven targets, one per input the engine reads from a user: the seven query languages, Tide YAML,
 configuration TOML (`config`), the language server's sessions (`protocol`) and its raw input stream
-(`framing`). `fuzz/README.md` lists their seeds and the targets later items add (`from_node`, the
+(`framing`). `crates/opentide-fuzz/README.md` lists their seeds and the targets later items add (`from_node`, the
 CLI's argument parser, `opentide serve`'s reader). A crash becomes a regression test that fails
-without the fix, and its input goes under `fuzz/regressions/<target>/`, where the normal test run
+without the fix, and its input goes under `crates/opentide-fuzz/regressions/<target>/`, where the normal test run
 replays it on stable Rust.
 
 ## SBOMs

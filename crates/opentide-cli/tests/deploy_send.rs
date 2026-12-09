@@ -4531,6 +4531,44 @@ fn a_promoted_rule_no_tenant_takes_is_skipped_and_keeps_its_status() {
     );
 }
 
+/// #2618: a rule whose status is a number is routed by the status the plan
+/// read (its text), where the routing once read no status, found no
+/// strategy and dropped the rule without a word: nothing sent, nothing
+/// reported. It now reaches its tenant and has a result there.
+#[test]
+fn a_rule_the_routing_reads_is_never_dropped() {
+    let uuid = "00000000-0000-4000-8047-000000000918";
+    let block = "  splunk:\n    status: 1\n    query: index=main\n";
+    let ws = workspace(
+        "splunk",
+        "lab",
+        "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+        &[("r.yaml", rule("Numbered", uuid, "A rule.", block))],
+    );
+    std::fs::write(
+        ws.path().join(".opentide/configurations/deployment.toml"),
+        "[[statuses]]\nname = \"1\"\ndescription = \"d\"\nstrategy = \"PREVIEW\"\n",
+    )
+    .unwrap();
+    let argv = [
+        "--json",
+        "deploy",
+        "--platform",
+        "splunk",
+        "--strategy",
+        "PREVIEW",
+        "--all",
+    ];
+    let (_, out, err) = cli(ws.path(), &argv, &[]);
+    let document: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|_| {
+        panic!("{out}{err}");
+    });
+    let results = document["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1, "{out}");
+    assert_eq!(results[0]["id"], uuid, "{out}");
+    assert_eq!(results[0]["tenant"], "lab", "{out}");
+}
+
 /// A RELEASE push skipped for want of tenants (`--skip-unconfigured`) sends
 /// nothing, so the rules it promoted keep the status they had: the
 /// write-back commits no PRODUCTION status for a rule never deployed
@@ -4813,6 +4851,103 @@ fn a_dry_run_reports_a_rule_no_tenant_takes() {
             .contains("its tenants list names no splunk tenant"),
         "{out}"
     );
+}
+
+/// #2936: the dry run routes a rule as the deploy does. A status the
+/// workspace defines under a name YAML reads as a number (`status: 1`) is
+/// the plan's `"1"`, and the deploy's routing reads it so: the rule goes to
+/// `lab` (where Splunk's compile then refuses the number). The dry run read
+/// it as `""`, which names no strategy, and dropped the rule: no change on
+/// any tenant, and not listed as unrouted either.
+#[test]
+fn a_dry_run_routes_a_numeric_status_as_the_deploy_does() {
+    let uuid = "00000000-0000-4000-8047-000000000918";
+    let block = "  splunk:\n    status: 1\n    query: index=main\n";
+    let ws = workspace(
+        "splunk",
+        "lab",
+        "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+        &[("r.yaml", rule("Numbered", uuid, "A rule.", block))],
+    );
+    std::fs::write(
+        ws.path().join(".opentide/configurations/deployment.toml"),
+        "[[statuses]]\nname = \"1\"\ndescription = \"Numbered\"\nstrategy = \"PREVIEW\"\n",
+    )
+    .unwrap();
+    let argv = [
+        "--json",
+        "deploy",
+        "--dry-run",
+        "--all",
+        "--platform",
+        "splunk",
+        "--strategy",
+        "PREVIEW",
+    ];
+    let (_, out, err) = cli(ws.path(), &argv, &[]);
+    let document: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(document.get("unrouted"), None, "{out}{err}");
+    let changes = document["changes"].as_array().unwrap();
+    let previewed: Vec<(&str, &str)> = changes
+        .iter()
+        .map(|change| {
+            (
+                change["uuid"].as_str().unwrap_or_default(),
+                change["tenant"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(previewed, [(uuid, "lab")], "{out}");
+    assert_eq!(
+        document["tenants"]["splunk"]["lab"],
+        serde_json::json!([uuid]),
+        "{out}"
+    );
+}
+
+/// #3149: the deploy's change list reads a status YAML reads as a number
+/// (`status: 1`, which `deployment.toml` maps to DELETION) as the routing
+/// does, `"1"`: the change is a delete, not failing. It read `""`, which
+/// names no strategy: `"status":"","action":"upsert","fails":true`. A
+/// real deploy (not `--dry-run`): the change list is `deploy_send`'s
+/// planning (`planning.rs`), and Splunk's compile, which reads the status
+/// the same way, sends nothing for the delete.
+#[test]
+fn a_deploy_plans_a_numeric_status_as_the_routing_reads_it() {
+    let uuid = "00000000-0000-4000-8047-000000000919";
+    let block = "  splunk:\n    status: 1\n    query: index=main\n";
+    let ws = workspace(
+        "splunk",
+        "lab",
+        "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+        &[("r.yaml", rule("Numbered", uuid, "A rule.", block))],
+    );
+    std::fs::write(
+        ws.path().join(".opentide/configurations/deployment.toml"),
+        "[[statuses]]\nname = \"1\"\ndescription = \"d\"\nstrategy = \"DELETION\"\n",
+    )
+    .unwrap();
+    let argv = [
+        "--json",
+        "deploy",
+        "--platform",
+        "splunk",
+        "--strategy",
+        "RELEASE",
+        "--keep-deprecated",
+        "--all",
+    ];
+    let (_, out, err) = cli(ws.path(), &argv, &[]);
+    let document: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|_| {
+        panic!("{out}{err}");
+    });
+    let changes = document["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1, "{out}");
+    assert_eq!(changes[0]["uuid"], uuid, "{out}");
+    assert_eq!(changes[0]["status"], "1", "{out}");
+    assert_eq!(changes[0]["action"], "delete", "{out}");
+    assert_ne!(changes[0]["fails"], true, "{out}");
+    assert!(!out.contains("compile_failed"), "{out}");
 }
 
 /// A Splunk stand-in that runs `during` on its first request, then answers

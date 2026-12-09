@@ -139,7 +139,9 @@ fn workspace_case(case: &toml::Value) -> Json {
             "code": "retired_configuration_file", "path": path, "message": message,
             "line": null, "column": null,
         }}),
-        Err(ResolveError::Proxy(message)) => json!({"error": {"code": null, "message": message}}),
+        Err(ResolveError::Proxy(message) | ResolveError::Merge(message)) => {
+            json!({"error": {"code": null, "message": message}})
+        }
     }
 }
 
@@ -160,7 +162,7 @@ fn filenames_json(config: &FilenameConfig) -> Json {
 fn lint_case(case: &toml::Value) -> Json {
     let bundled = config_toml::parse(bundled::text("lint.toml").unwrap()).unwrap();
     let own = config_toml::parse(case["text"].as_str().unwrap()).unwrap();
-    let merged = merge_layers([bundled.node(), own.node()]);
+    let merged = merge_layers([bundled.node(), own.node()]).unwrap();
     match parse_lint_config(Some(merged.node())) {
         Err(error) => json!({"error": error.0}),
         Ok(config) => {
@@ -1221,7 +1223,7 @@ fn a_file_key_reads_the_folder_it_sits_in() {
 fn the_bundled_statuses_are_the_bundled_deployment_toml_s() {
     // #1614: the `[[statuses]]` names of the bundled file, read here with
     // the `toml` crate, in order.
-    let bundled: toml::Value = bundled::text("deployment.toml").unwrap().parse().unwrap();
+    let bundled: toml::Table = bundled::text("deployment.toml").unwrap().parse().unwrap();
     let names: Vec<&str> = bundled["statuses"]
         .as_array()
         .unwrap()

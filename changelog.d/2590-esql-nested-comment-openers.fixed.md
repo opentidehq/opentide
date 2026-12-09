@@ -1,0 +1,1 @@
+- **An ES|QL block comment with 32 or more nested `/*` is read as a comment** ([#2590](https://github.com/opentidehq/opentide/issues/2590)). It was never closed, so its `/` was reported as a syntax error and no later `/* */` in the query was read as a comment either; it now ends at its first `*/`.

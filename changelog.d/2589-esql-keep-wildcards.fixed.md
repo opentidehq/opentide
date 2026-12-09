@@ -1,0 +1,1 @@
+- **The editor and `opentide validate` no longer stall on an ES|QL `KEEP` pattern with many wildcards** ([#2589](https://github.com/opentidehq/opentide/issues/2589)). A pattern such as `KEEP ************z` tried every way to split each column's name between its `*`s, which took longer than anyone waits; a name is now matched in one pass.

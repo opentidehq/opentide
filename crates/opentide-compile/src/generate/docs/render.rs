@@ -30,11 +30,13 @@ use super::page::{Callout, Page, Section, callout, code_block, key_value_table, 
 use super::platforms::{self, TEXT, platform_label};
 use super::settings::{Settings as BlockSettings, flatten};
 use super::text::{
-    first_sentence, inline_code, join, join_lines, markdown_text, plural, table_cell, title_case,
+    collapse, escape_html, first_sentence, inline_code, join, join_lines, markdown_text, plural,
+    table_cell, title_case,
 };
 use super::vocab::{Enriched, Vocab};
 use crate::json::Json;
 use crate::strategy::StatusStrategy;
+use opentide_schema::vocab::technique;
 
 /// What renders pages: the catalogue, the settings, the vocabularies and
 /// the deployment facts.
@@ -295,8 +297,8 @@ impl Pages<'_, '_> {
         let parts = [
             kind.noun.to_owned(),
             inline_code(meta.schema),
-            format!("version {}", meta.version),
-            format!("modified {}", meta.modified),
+            format!("version {}", markdown_text(&collapse(&meta.version))),
+            format!("modified {}", markdown_text(&collapse(meta.modified))),
             self.tlp_marking(meta.tlp),
         ];
         let kept: Vec<&str> = parts
@@ -311,7 +313,8 @@ impl Pages<'_, '_> {
     fn tlp_marking(&self, tlp: &str) -> String {
         let entry = self.vocab.enrich("tlp", tlp);
         if entry.id.is_empty() {
-            tlp.to_owned()
+            // A value the vocabulary lacks is the object's own text.
+            markdown_text(&collapse(tlp))
         } else {
             entry.id
         }
@@ -321,9 +324,9 @@ impl Pages<'_, '_> {
     fn tlp_label(&self, tlp: &str) -> String {
         let entry = self.vocab.enrich("tlp", tlp);
         if !entry.id.is_empty() && entry.id != entry.label {
-            format!("{} ({})", entry.label, inline_code(&entry.id))
+            format!("{} ({})", entry.text_label(), inline_code(&entry.id))
         } else {
-            entry.label
+            entry.text_label()
         }
     }
 
@@ -351,14 +354,31 @@ impl Pages<'_, '_> {
             ("Created", inline_code(meta.created)),
             ("Modified", inline_code(meta.modified)),
             ("TLP", self.tlp_label(meta.tlp)),
-            ("Author", table_cell(meta.author.unwrap_or_default())),
+            // The author, the contributors and the organisation are the
+            // rule's own text: names, as everywhere else (#2802).
+            (
+                "Author",
+                table_cell(&markdown_text(meta.author.unwrap_or_default())),
+            ),
             (
                 "Contributors",
-                meta.contributors.unwrap_or_default().join(", "),
+                meta.contributors
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|name| markdown_text(&collapse(name)))
+                    .collect::<Vec<_>>()
+                    .join(", "),
             ),
         ];
         if let Some((name, uuid)) = meta.organisation {
-            rows.push(("Organisation", format!("{name} ({})", inline_code(uuid))));
+            rows.push((
+                "Organisation",
+                format!(
+                    "{} ({})",
+                    table_cell(&markdown_text(name)),
+                    inline_code(uuid)
+                ),
+            ));
         }
         Section::new("Metadata", [key_value_table(&rows, ["Field", "Value"])])
     }
@@ -403,9 +423,9 @@ impl Pages<'_, '_> {
     fn vocab_label(&self, field: &str, key: &str) -> String {
         let entry = self.vocab.enrich(field, key);
         if entry.label == key {
-            key.to_owned()
+            markdown_text(key)
         } else {
-            format!("{} ({})", entry.label, inline_code(key))
+            format!("{} ({})", entry.text_label(), inline_code(key))
         }
     }
 
@@ -417,7 +437,7 @@ impl Pages<'_, '_> {
             let name = if entry.label == *technique {
                 String::new()
             } else {
-                format!(" {}", entry.label)
+                format!(" {}", entry.text_label())
             };
             let mark = if inherited.contains(technique) {
                 " (inherited)"
@@ -457,9 +477,9 @@ impl Pages<'_, '_> {
                 table_cell(
                     &match (entry.label == *technique, inherited.contains(technique)) {
                         (true, false) => String::new(),
-                        (false, false) => entry.label.clone(),
+                        (false, false) => entry.text_label(),
                         (true, true) => "*(inherited)*".to_owned(),
-                        (false, true) => format!("{} *(inherited)*", entry.label),
+                        (false, true) => format!("{} *(inherited)*", entry.text_label()),
                     },
                 ),
                 table_cell(&self.vocab.technique_tactics(technique, &order).join(", ")),
@@ -500,15 +520,16 @@ impl Pages<'_, '_> {
         unique(techniques)
             .into_iter()
             .map(|technique| {
+                let wanted = technique::fold(technique);
                 let rules = self
                     .catalog
                     .rules
                     .iter()
                     .filter(|record| {
                         self.catalog
-                            .rule_techniques(&record.uuid)
+                            .rule_techniques_folded(&record.uuid)
                             .iter()
-                            .any(|found| covers_technique(found, technique))
+                            .any(|found| technique::covers_folded(&wanted, found))
                     })
                     .map(|record| self.link_to(&record.uuid, from, false))
                     .collect();
@@ -686,13 +707,13 @@ impl Pages<'_, '_> {
                 response
                     .and_then(|response| response.playbook.as_deref())
                     .filter(|text| !text.is_empty())
-                    .map(table_cell)
+                    .map(|text| table_cell(&markdown_text(text)))
                     .unwrap_or_default(),
             ),
             (
                 "Responders",
                 response
-                    .map(|response| table_cell(&self.responders(response)))
+                    .map(|response| table_cell(&markdown_text(&self.responders(response))))
                     .unwrap_or_default(),
             ),
         ];
@@ -721,9 +742,14 @@ impl Pages<'_, '_> {
             ),
             (
                 "Playbook",
-                table_cell(response.playbook.as_deref().unwrap_or_default()),
+                table_cell(&markdown_text(
+                    response.playbook.as_deref().unwrap_or_default(),
+                )),
             ),
-            ("Responders", table_cell(&self.responders(response))),
+            (
+                "Responders",
+                table_cell(&markdown_text(&self.responders(response))),
+            ),
         ];
         let mut parts = vec![key_value_table(&rows, ["Property", "Value"])];
         if let Some(procedure) = &response.procedure {
@@ -869,20 +895,24 @@ impl Pages<'_, '_> {
         }
         platforms.sort();
         let rows = [
-            ("Priority", table_cell(&body.priority)),
+            ("Priority", table_cell(&markdown_text(&body.priority))),
             (
                 "Type",
-                self.vocab.enrich("detection.types", &body.r#type).label,
+                self.vocab
+                    .enrich("detection.types", &body.r#type)
+                    .text_label(),
             ),
             (
                 "Composition",
                 self.vocab
                     .enrich("detection.composition", &body.composition.strategy)
-                    .label,
+                    .text_label(),
             ),
             (
                 "Investment",
-                table_cell(body.investment.as_deref().unwrap_or_default()),
+                table_cell(&markdown_text(
+                    body.investment.as_deref().unwrap_or_default(),
+                )),
             ),
             (
                 "Threats addressed",
@@ -933,7 +963,7 @@ impl Pages<'_, '_> {
         let entry = self
             .vocab
             .enrich("detection.composition", &composition.strategy);
-        let mut lead = format!("**{}**", entry.label);
+        let mut lead = format!("**{}**", entry.text_label());
         if !entry.description.is_empty() {
             lead = format!("{lead}: {}", super::text::collapse(&entry.description));
         }
@@ -945,7 +975,10 @@ impl Pages<'_, '_> {
         for uuid in objective.objective.threats.iter().flatten() {
             match self.catalog.record(uuid).map(|record| &record.model) {
                 Some(Model::Threat(threat)) => {
-                    let criticality = self.vocab.enrich("criticality", &threat.criticality).label;
+                    let criticality = self
+                        .vocab
+                        .enrich("criticality", &threat.criticality)
+                        .text_label();
                     let phases = killchain_phases(threat.threat.killchain.as_ref());
                     rows.push([
                         self.link_to(uuid, "objectives", false),
@@ -979,8 +1012,8 @@ impl Pages<'_, '_> {
         let facts = [
             format!(
                 "**Data:** {}. {}",
-                table_cell(&data.availability),
-                data.requirements.trim()
+                table_cell(&markdown_text(&data.availability)),
+                markdown_text(&collapse(&data.requirements))
             ),
             if logsources.is_empty() {
                 String::new()
@@ -999,7 +1032,7 @@ impl Pages<'_, '_> {
                 signal
                     .entities
                     .iter()
-                    .map(|entity| self.vocab.enrich("signal.entities", entity).label)
+                    .map(|entity| self.vocab.enrich("signal.entities", entity).text_label())
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
@@ -1057,10 +1090,12 @@ impl Pages<'_, '_> {
                     &table_cell(&markdown_text(&signal.name)),
                     &format!("#{anchor}"),
                 ),
-                self.vocab.enrich("alert_severity", &signal.severity).label,
+                self.vocab
+                    .enrich("alert_severity", &signal.severity)
+                    .text_label(),
                 self.vocab
                     .enrich("detection.methodology", &signal.methodology)
-                    .label,
+                    .text_label(),
                 signal
                     .effort
                     .map_or_else(|| "-".to_owned(), |effort| effort.to_string()),
@@ -1188,7 +1223,7 @@ impl Pages<'_, '_> {
             )]);
         }
         let criticality = self.vocab.enrich("criticality", &threat.criticality);
-        let mut criticality_text = format!("**Criticality: {}**", criticality.label);
+        let mut criticality_text = format!("**Criticality: {}**", criticality.text_label());
         if !criticality.description.is_empty() {
             criticality_text = format!(
                 "{criticality_text}. {}",
@@ -1263,11 +1298,13 @@ impl Pages<'_, '_> {
         let rows = [
             (
                 "Criticality",
-                self.vocab.enrich("criticality", &threat.criticality).label,
+                self.vocab
+                    .enrich("criticality", &threat.criticality)
+                    .text_label(),
             ),
             (
                 "Severity",
-                self.vocab.enrich("severity", &body.severity).label,
+                self.vocab.enrich("severity", &body.severity).text_label(),
             ),
             (
                 "Kill chain",
@@ -1391,7 +1428,7 @@ impl Pages<'_, '_> {
             return found;
         }
         let entry = self.vocab.enrich("surface", value);
-        (entry.label, entry.description)
+        (entry.text_label(), entry.description)
     }
 
     fn surface_table(&self, surface: &[String]) -> String {
@@ -1438,7 +1475,10 @@ impl Pages<'_, '_> {
                     .sighting
                     .clone()
                     .filter(|text| !text.is_empty())
-                    .unwrap_or_else(|| first_sentence(&entry.description, 240));
+                    .map_or_else(
+                        || first_sentence(&entry.description, 240),
+                        |text| markdown_text(&text),
+                    );
                 [
                     name,
                     inline_code(&actor.name),
@@ -1846,7 +1886,7 @@ impl Pages<'_, '_> {
                 row.push(
                     severity
                         .filter(|severity| !severity.is_empty())
-                        .map_or_else(|| "-".to_owned(), table_cell),
+                        .map_or_else(|| "-".to_owned(), |text| table_cell(&markdown_text(text))),
                 );
                 row.push(self.rule_platforms(&record.uuid));
                 let mut cell = codes(techniques);
@@ -1865,13 +1905,17 @@ impl Pages<'_, '_> {
                 row.push(if body.priority.is_empty() {
                     "-".to_owned()
                 } else {
-                    table_cell(&body.priority)
+                    table_cell(&markdown_text(&body.priority))
                 });
                 row.push(body.signals.len().to_string());
                 row.push(body.threats.as_ref().map_or(0, Vec::len).to_string());
             }
             Model::Threat(threat) => {
-                row.push(self.vocab.enrich("criticality", &threat.criticality).label);
+                row.push(
+                    self.vocab
+                        .enrich("criticality", &threat.criticality)
+                        .text_label(),
+                );
                 let phases = killchain_phases(threat.threat.killchain.as_ref());
                 row.push(if phases.is_empty() {
                     "-".to_owned()
@@ -2401,7 +2445,7 @@ impl Pages<'_, '_> {
             .catalog
             .rules
             .iter()
-            .flat_map(|record| self.catalog.rule_techniques(&record.uuid))
+            .flat_map(|record| self.catalog.rule_techniques_folded(&record.uuid))
             .collect();
         let order = self.vocab.attack_tactics();
         let mut by_tactic: Vec<(String, Vec<&String>)> = Vec::new();
@@ -2436,9 +2480,10 @@ impl Pages<'_, '_> {
                 let gaps: Vec<String> = techniques
                     .iter()
                     .filter(|technique| {
+                        let wanted = technique::fold(technique);
                         !detected
                             .iter()
-                            .any(|found| covers_technique(found, technique))
+                            .any(|found| technique::covers_folded(&wanted, found))
                     })
                     .map(|technique| inline_code(technique))
                     .collect();
@@ -2544,22 +2589,44 @@ fn icon(scope: Scope) -> &'static str {
     }
 }
 
-/// Author text as written: its own paragraphs, lists and emphasis.
+/// Author text as written: its own paragraphs, lists and emphasis. Raw HTML
+/// is escaped ([`escape_html`], #2820), so no renderer runs markup; a bare
+/// autolink stays as written, the same on every renderer.
 fn prose(text: &str) -> String {
     if text.trim().is_empty() {
         String::new()
     } else {
-        paragraph(text)
+        paragraph(&escape_html(text))
     }
 }
 
-/// A URL as a link, anything else as text.
+/// A URL as a link, anything else as text. The text is escaped and the
+/// destination percent-encoded where it would end the link or the cell: a
+/// reference is the rule's own text.
 fn reference_value(value: &str) -> String {
     if value.starts_with("http://") || value.starts_with("https://") {
-        Flavor::link(value, value)
+        let destination = link_destination(&collapse(value));
+        Flavor::link(&markdown_text(&collapse(value)), &destination)
     } else {
-        table_cell(value)
+        table_cell(&markdown_text(value))
     }
+}
+
+/// `url` as a link destination: what ends it (`(`, `)`, `<`, `>`, `\`, white
+/// space, controls) or a link's text (`[`, `]`), percent-encoded.
+fn link_destination(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    for c in url.chars() {
+        if c.is_whitespace() || c.is_control() || "()<>[]\\|`".contains(c) {
+            let mut bytes = [0; 4];
+            for byte in c.encode_utf8(&mut bytes).bytes() {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// An entry's label (or `label`), linked when it has a web link.
@@ -2590,15 +2657,6 @@ fn entry_link(entry: &Enriched, fallback: &str, label: Option<&str>) -> String {
 /// `values` each once, in order.
 fn unique(values: &[String]) -> Vec<&String> {
     opentide_core::text::unique(values)
-}
-
-/// Whether detecting `detected` detects `wanted`: the same technique, or
-/// one of its sub-techniques.
-fn covers_technique(detected: &str, wanted: &str) -> bool {
-    detected == wanted
-        || detected
-            .strip_prefix(wanted)
-            .is_some_and(|rest| rest.starts_with('.'))
 }
 
 /// Codes as code spans, comma-separated; `-` when there are none.
@@ -2871,7 +2929,10 @@ fn tenant_row(deployment: &PlatformDeployment, target: &TenantTarget) -> [String
     };
     let mut name = inline_code(&target.name);
     if !target.description.is_empty() {
-        name = format!("{name}<br>{}", table_cell(&target.description));
+        name = format!(
+            "{name}<br>{}",
+            table_cell(&markdown_text(&target.description))
+        );
     }
     let remote = inline_code(&target.remote_id);
     [

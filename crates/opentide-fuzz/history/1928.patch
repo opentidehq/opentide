@@ -1,0 +1,16 @@
+diff --git a/crates/opentide-schema/src/objects/platform/splunk.rs b/crates/opentide-schema/src/objects/platform/splunk.rs
+index 7db7f5b20..5a94489be 100644
+--- a/crates/opentide-schema/src/objects/platform/splunk.rs
++++ b/crates/opentide-schema/src/objects/platform/splunk.rs
+@@ -237,10 +237,7 @@ pub fn lookback_minutes(count: &[u8], unit: Option<char>) -> (r: Result<i64, Loo
+     let Some(per) = unit_minutes(unit) else {
+         return Err(LookbackError::NotAUnit);
+     };
+-    match count.checked_mul(per) {
+-        Some(minutes) => Ok(minutes),
+-        None => Err(LookbackError::TooLong),
+-    }
++    Ok(count.wrapping_mul(per))
+ }
+ 
+ /// Whether a lookback of `count` (its digits, trimmed) and `unit` has

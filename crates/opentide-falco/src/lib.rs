@@ -43,6 +43,7 @@ mod lower;
 mod syntax;
 #[cfg(test)]
 mod tests;
+mod utf8;
 
 /// The typed AST `cargo xtask codegen` writes from `falco.ungram`: what the
 /// analysis reads the tree through (`lower`). Public but hidden, for the
@@ -128,8 +129,16 @@ impl Context {
         self.source.as_deref().unwrap_or(DEFAULT_SOURCE)
     }
 
+    /// The block defines the macro, or the default rules do for this source: a
+    /// default macro of another source (`kall` of `k8s_audit`) is not one here.
+    /// A source the catalogue does not know (a plugin's) is not judged: any
+    /// default macro may be the one it uses.
     fn is_macro(&self, name: &str) -> bool {
-        self.macros.contains_key(name) || Catalog::cached().macros.contains_key(name)
+        self.macros.contains_key(name)
+            || Catalog::cached()
+                .macros
+                .get(name)
+                .is_some_and(|m| !self.known_source() || m.source == self.source())
     }
 
     fn is_list(&self, name: &str) -> bool {
@@ -241,15 +250,6 @@ pub fn parses(source: &str) -> bool {
     cst::parse(source).1.errors.is_empty()
 }
 
-/// How many bytes the lexer read on this thread looking for a quote's closing
-/// delimiter, for `tests/long_runs.rs`: the work of an unterminated string,
-/// counted, never timed. Not part of the API.
-#[doc(hidden)]
-#[must_use]
-pub fn quoted_bytes_scanned() -> usize {
-    lexer::quoted_bytes_scanned()
-}
-
 /// The lexemes of `source`, each its kind and byte range: what `tests/lexer_corpus.rs`
 /// reads. Not part of the API.
 #[doc(hidden)]
@@ -308,11 +308,11 @@ pub fn debug_expansion(
     };
     let ast = lower::parse_plain(source).ok()?;
     let expanded = loader::expand_lists(source, &ctx);
-    if expanded.text == source {
+    if expanded.text() == source {
         return None;
     }
     let in_place = loader::expand_in_ast(&ast, source, &expanded, &ctx);
-    let parsed = lower::parse_plain(&expanded.text)
+    let parsed = lower::parse_plain(expanded.text())
         .map(|e| {
             e.map_spans(&|s| {
                 let (start, end) = expanded.original(s);

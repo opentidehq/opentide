@@ -18,7 +18,7 @@ pub(super) fn keyword(p: &Parser<'_>) -> Option<K> {
 
 /// Whether the query or the command ends here.
 pub(super) fn at_end(p: &mut Parser<'_>) -> bool {
-    p.at_set(K::set(&[K::PIPE, K::R_PAREN])) || p.at_eof()
+    p.at_set(const { K::set(&[K::PIPE, K::R_PAREN]) }) || p.at_eof()
 }
 
 /// `SetCommand = 'set' name:Identifier '=' value:(Constant | MapExpression) ';'`
@@ -66,7 +66,7 @@ pub(super) fn pipeline(p: &mut Parser<'_>) {
         } else {
             p.err_until(
                 "expected `|` or the end of the query",
-                K::set(&[K::PIPE, K::R_PAREN]),
+                const { K::set(&[K::PIPE, K::R_PAREN]) },
             );
         }
     }
@@ -97,13 +97,9 @@ fn source_command(p: &mut Parser<'_>) {
             m.complete(p, K::EXPLAIN_COMMAND.raw());
         }
         _ => {
-            let _ = p.at_set(K::set(&[
-                K::FROM_KW,
-                K::TS_KW,
-                K::ROW_KW,
-                K::SHOW_KW,
-                K::EXPLAIN_KW,
-            ]));
+            let _ = p.at_set(
+                const { K::set(&[K::FROM_KW, K::TS_KW, K::ROW_KW, K::SHOW_KW, K::EXPLAIN_KW]) },
+            );
             p.err_recover("expected a source command", COMMAND_END);
         }
     }
@@ -170,7 +166,7 @@ pub(super) fn source_subquery(p: &mut Parser<'_>) {
             Some(kw @ (K::FROM_KW | K::TS_KW)) => from_command(p, kw),
             Some(K::ROW_KW) => processing::fields_command(p, K::ROW_COMMAND, K::ROW_KW),
             _ => {
-                let _ = p.at_set(K::set(&[K::FROM_KW, K::TS_KW, K::ROW_KW]));
+                let _ = p.at_set(const { K::set(&[K::FROM_KW, K::TS_KW, K::ROW_KW]) });
                 p.err_recover("expected `from`, `ts` or `row`", COMMAND_END);
             }
         }

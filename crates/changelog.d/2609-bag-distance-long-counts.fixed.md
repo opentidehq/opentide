@@ -1,0 +1,2 @@
+#### `opentide-core`
+- **`suggest::bag_distance` counts past `u32::MAX` copies of one byte** ([#2609](https://github.com/opentidehq/opentide/issues/2609)). Its counts were `u32`: a spelling of more than `u32::MAX` copies of one ASCII byte overflowed one, a panic in a debug build and a wrong distance in a release one, which `ranked` could use to cut a candidate the edit distance keeps. The counts are now `usize`.

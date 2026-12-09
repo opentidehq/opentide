@@ -778,3 +778,19 @@ fn helpers_read_multi_byte_text() {
         None
     );
 }
+
+#[test]
+fn code_start_skips_white_space_and_comments() {
+    assert_eq!(code_start("index=x"), 0);
+    assert_eq!(code_start("  | tstats"), 2);
+    assert_eq!(code_start("```c```\n| tstats"), 8);
+    assert_eq!(code_start("```a``` ```b``` search x"), 16);
+    assert_eq!(code_start(""), 0);
+    assert_eq!(code_start("  "), 2);
+    assert_eq!(code_start("```only a comment```"), 20);
+    // An unclosed comment is no token to skip: the lexer's error token stands, at its first
+    // backtick (the old bound, `<= 19`, held for every value: the text is 19 bytes).
+    assert_eq!(code_start("```never closed | x"), 0);
+    assert_eq!(code_start("```a``` ```never closed | x"), 8);
+    assert_eq!(code_start("  ```never closed"), 2);
+}

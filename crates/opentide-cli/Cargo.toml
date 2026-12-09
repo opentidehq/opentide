@@ -56,6 +56,8 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 opentide-dataset.workspace = true
 clap = { workspace = true, features = ["env", "string"] }
 # The renderers' styles (render::text) and the console streams they reach.
@@ -108,7 +110,7 @@ jiff.workspace = true
 form_urlencoded.workspace = true
 # `doctor` (UC-3.5c): VS Code's and the MCP hosts' JSON with comments and
 # trailing commas, as VS Code reads them.
-jsonc-parser = { version = "0.26", features = ["cst", "serde"] }
+jsonc-parser = { version = "0.34", features = ["cst", "serde"] }
 # `setup`'s paths: a path shown relative to another (`os.path.relpath`), and
 # a path resolved where it exists and kept where it does not (`Path.resolve()`).
 pathdiff = "0.2"
@@ -223,3 +225,7 @@ portable-pty = "0.9"
 insta.workspace = true
 # The command-line cases (tests/cli.rs, crates/testdata/cmd_cases.rs).
 snapbox.workspace = true
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

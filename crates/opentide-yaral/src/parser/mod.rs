@@ -15,6 +15,16 @@ mod tests;
 use crate::lexer::lex;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{CompletedMarker, Grammar, Input, Marker, Parse, Parser, TokenSet, build};
+use vstd::prelude::*;
+
+verus! {
+
+/// The parser's input: `source`'s lexemes, which tile it (`lex`'s `ensures`).
+fn input(source: &str, grammar: Grammar) -> Input<'_> {
+    Input::new(source, lex(source), grammar)
+}
+
+} // verus!
 
 /// The deepest nesting of expressions the parser takes: a thousand
 /// parentheses (the floor of `deep_queries`) and the statement around them.
@@ -24,13 +34,13 @@ pub(crate) const MAX_DEPTH: u32 = 1_100;
 pub(crate) const GRAMMAR: Grammar = Grammar {
     eof: K::EOF.raw(),
     error: K::ERROR.raw(),
-    trivia: TokenSet::new(&[K::WHITESPACE.raw(), K::COMMENT.raw()]),
+    trivia: opentide_parse::token_set![K::WHITESPACE.raw(), K::COMMENT.raw()],
     max_depth: MAX_DEPTH,
 };
 
 /// Parses `source` into a lossless tree and its syntax errors.
 pub(crate) fn parse(source: &str) -> Parse {
-    let input = Input::new(source, lex(source), GRAMMAR);
+    let input = input(source, GRAMMAR);
     let mut p = P(Parser::new(&input));
     section::source_file(&mut p);
     build(&input, p.0.finish())

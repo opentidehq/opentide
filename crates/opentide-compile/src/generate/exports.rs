@@ -182,10 +182,12 @@ fn techniques_of(
     ordered.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
     let label = family.to_uppercase();
     let mut mapping: IndexMap<String, Vec<String>> = IndexMap::new();
+    let walks = crate::attack::Resolver::new(index);
     for (_, uuid, root) in ordered {
         // Resolved for every object, rules included (their techniques are read
         // below instead), so an object the walk cannot read fails the run.
-        let resolved = crate::attack::techniques(index, uuid)
+        let resolved = walks
+            .techniques(uuid)
             .map_err(|missing| PhaseError::rendering(uuid, &Cause::from(missing)))?;
         let techniques = if family == "rule" {
             // A rule's own techniques and those it inherits: `info coverage`'s count.

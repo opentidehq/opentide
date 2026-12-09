@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::{self, ConnectorError};
 use crate::proxy::ProxySettings;
-use crate::retry::{Outcome, RetryPolicy};
+use crate::retry::{Outcome, RetryPolicy, Step};
 use crate::tls::TlsSettings;
 use crate::transport::{
     self, Method, Request, RequestBuilder, Response, Transport, TransportFailure, TransportSpec,
@@ -261,29 +261,36 @@ impl HttpClient {
             ),
             error: self.error(failure, &url),
         };
-        for retried in 0..retry.max_retries {
-            let outcome = self
-                .attempt(request.clone(), cancel)
-                .await
-                .map_err(failed)?;
-            let Some(delay) = retry.wait_for(
-                idempotent,
-                retry_outcome(&outcome),
-                retried,
-                jiff::Timestamp::now(),
-            ) else {
-                return outcome.map_err(unsent);
-            };
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => return Err(failed(ConnectorError::Cancelled)),
-                () = tokio::time::sleep(delay) => {}
+        // The sends are the policy's (`retry::Resends::next`, proved): at
+        // most `max_retries + 1`, each resend after an outcome `may_resend`
+        // allows. The last send that can be made takes the request.
+        let mut sends = retry.resends(idempotent);
+        let mut last = None;
+        loop {
+            match sends.next(last.take()) {
+                Step::Send { last: true } => {
+                    return self
+                        .attempt(request, cancel)
+                        .await
+                        .map_err(failed)?
+                        .map_err(unsent);
+                }
+                Step::Send { last: false } => {
+                    let outcome = self
+                        .attempt(request.clone(), cancel)
+                        .await
+                        .map_err(failed)?;
+                    let ended = retry_outcome(&outcome).ended(jiff::Timestamp::now());
+                    last = Some((ended, outcome));
+                }
+                Step::Wait(delay) => tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => return Err(failed(ConnectorError::Cancelled)),
+                    () = tokio::time::sleep(crate::deadline::duration(delay)) => {}
+                },
+                Step::Stop(outcome) => return outcome.map_err(unsent),
             }
         }
-        self.attempt(request, cancel)
-            .await
-            .map_err(failed)?
-            .map_err(unsent)
     }
 
     /// One attempt at *request*, stopped with [`ConnectorError::Cancelled`]

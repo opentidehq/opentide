@@ -83,16 +83,14 @@ pub fn rule_for_tenant<'r>(
     rule: &'r crate::Rule,
     tenant: &str,
 ) -> Result<Cow<'r, crate::Rule>, CompileError> {
-    let Some(Json::Object(block)) = rule.block(platform.as_str()) else {
+    let Some(whole @ Json::Object(block)) = rule.block(platform.as_str()) else {
         return Ok(Cow::Borrowed(rule));
     };
-    let status = match block.get("status") {
-        Some(Json::Str(text)) => text.as_str(),
-        _ => "",
-    };
+    // The status as the routing reads it (#3149).
+    let status = deploy::status(whole).unwrap_or_default();
     let flags = deploy::strings(block.get("flags"));
     let edits: Vec<Edit> = modifiers
-        .edits_for(status, tenant, &flags)
+        .edits_for(&status, tenant, &flags)
         .cloned()
         .collect();
     if edits.is_empty() {

@@ -63,6 +63,8 @@ fn search_verdicts_are_pinned() {
 /// `parser_baseline` keeps each file's verdict).
 #[test]
 fn every_file_parses_losslessly() {
+    // No parse takes a repair: the grammar's events are one balanced root.
+    let repairs = opentide_parse::repairs();
     let mut files = Vec::new();
     walk(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
@@ -75,6 +77,7 @@ fn every_file_parses_losslessly() {
         let (tree, _) = parse(&source);
         assert_eq!(tree.to_string(), source, "{}", path.display());
     }
+    assert_eq!(opentide_parse::repairs(), repairs, "a parse took a repair");
 }
 
 #[test]

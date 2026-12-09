@@ -18,7 +18,7 @@ use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, LiveCheck,
     LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
-    QueryRunner, Row, TenantContext, TimeWindow, kql_code, probe_verdict, utc_z,
+    QueryRunner, Row, TenantContext, TimeWindow, probe_verdict, quoted_code, utc_z,
 };
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient, object};
@@ -191,7 +191,7 @@ impl SentinelOne {
         let mut builder = cx
             .http
             .request(method, url)
-            .header(
+            .secret_header(
                 "Authorization",
                 format!("ApiToken {}", setup.token.expose()),
             )
@@ -364,8 +364,9 @@ impl SentinelOne {
         }
         let bytes = write(cx, &Json::Object(body))?;
         let url = format!("{}{QUERY_PATH}", setup.url);
-        // A timeout too long to add to the clock never comes.
-        let deadline = Instant::now().checked_add(request.timeout);
+        // A timeout too long to add to the clock never comes: the deadline
+        // is at most 30 years away (`deadline::horizon`).
+        let deadline = Instant::now().checked_add(crate::deadline::horizon(request.timeout));
         let answer = Self::call(
             cx,
             &setup,
@@ -636,18 +637,45 @@ fn http_error(answer: &Answer) -> SentinelOneError {
 }
 
 /// `powerquery_with_limit`: `| limit limit+1` on a line of its own, unless
-/// the query has a `limit` stage outside its strings and comments.
+/// the query has a `limit` stage of its own: outside its strings and comments
+/// and outside any parentheses, so a `limit` in a `join` or `union` subquery
+/// is not it (#2813). The engine has no PowerQuery parser to ask (the
+/// platform's offline engine is none: `--live` is required), so the text,
+/// with strings and comments blanked, is read with its nesting counted.
 pub fn powerquery_with_limit(query: &str, limit: usize) -> String {
     static STAGE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
     let text = query.trim();
+    let code = quoted_code(text);
+    let outer = outside_parentheses(&code);
     let has_stage = STAGE
         .get_or_init(|| regex::Regex::new(r"(?i)\|\s*limit\s+\d+").ok())
         .as_ref()
-        .is_some_and(|stage| stage.is_match(&kql_code(text)));
+        .is_some_and(|stage| stage.is_match(&outer));
     if has_stage {
         return text.to_owned();
     }
     format!("{text}\n| limit {}", limit.saturating_add(1))
+}
+
+/// *code* with everything inside parentheses blanked to spaces (line breaks
+/// kept), for a search that must see the outer pipeline only.
+fn outside_parentheses(code: &str) -> String {
+    let mut depth = 0_usize;
+    code.chars()
+        .map(|c| match c {
+            '(' => {
+                depth += 1;
+                ' '
+            }
+            ')' => {
+                depth = depth.saturating_sub(1);
+                ' '
+            }
+            '\n' | '\r' => c,
+            _ if depth > 0 => ' ',
+            _ => c,
+        })
+        .collect()
 }
 
 /// Whether a PowerQuery is done; a failed one is a refusal.
@@ -803,6 +831,7 @@ impl Deployer for SentinelOne {
                 }
             };
             Ok(DeployOutcome {
+                id_change: None,
                 events: Vec::new(),
                 remote_id,
                 operation: request.operation,
@@ -1130,9 +1159,34 @@ mod tests {
         );
     }
 
+    /// #2980: `~~~` is Kusto's multi-line string, not PowerQuery's: it must
+    /// not blank what follows it, the stage the rewrite wrote included, or
+    /// the next rewrite adds a second one.
+    #[test]
+    fn a_tilde_run_is_no_string_and_the_limit_is_written_once() {
+        for (query, limit, once) in [
+            ("~~~", 1, "~~~\n| limit 2"),
+            ("~~~", 10, "~~~\n| limit 11"),
+            ("a ~~~ b", 5, "a ~~~ b\n| limit 6"),
+        ] {
+            assert_eq!(powerquery_with_limit(query, limit), once, "{query:?}");
+            assert_eq!(powerquery_with_limit(once, limit), once, "{query:?} again");
+        }
+        // Quotes still hide a stage.
+        assert_eq!(
+            powerquery_with_limit("a = \"~~~\" | limit 5", 9),
+            "a = \"~~~\" | limit 5"
+        );
+    }
+
     #[test]
     fn the_limit_stage_is_read_past_strings_and_comments() {
         assert_eq!(powerquery_with_limit(" a | LIMIT 5 ", 100), "a | LIMIT 5");
+        // A `limit` inside a subquery limits the subquery, not the answer.
+        assert_eq!(
+            powerquery_with_limit("a | union (b | limit 5)", 9),
+            "a | union (b | limit 5)\n| limit 10"
+        );
         assert_eq!(
             powerquery_with_limit("a = '| limit 5' // | limit 3", 100),
             "a = '| limit 5' // | limit 3\n| limit 101"
@@ -1147,5 +1201,31 @@ mod tests {
             r#"{"accountIds":"42","q":"é","ids":[]}"#
         );
         assert!(matches!(rule_id("x1"), Err(SentinelOneError::BadId(_))));
+    }
+
+    #[test]
+    fn a_tenant_is_reached_with_the_connectors_retries_and_the_default_timeout() {
+        let settings = http_settings();
+        assert_eq!(settings.retry, crate::retry::RetryPolicy::standard());
+        assert_ne!(settings.retry, crate::retry::RetryPolicy::none());
+        let default = HttpSettings::default();
+        assert_eq!(
+            settings,
+            HttpSettings {
+                retry: crate::retry::RetryPolicy::standard(),
+                ..default
+            }
+        );
+    }
+
+    #[test]
+    fn only_the_outer_pipeline_is_left_outside_parentheses() {
+        // A closing parenthesis ends the blanking: what follows it is the outer pipeline.
+        assert_eq!(outside_parentheses("a (b) c"), "a     c");
+        assert_eq!(outside_parentheses("(a(b)c) d"), "        d");
+        // Line breaks are kept, inside parentheses too, so offsets and lines hold.
+        assert_eq!(outside_parentheses("(a\nb)\r\nc"), "  \n  \r\nc");
+        // An unmatched `)` does not go below the outer level.
+        assert_eq!(outside_parentheses(") (a) b"), "      b");
     }
 }

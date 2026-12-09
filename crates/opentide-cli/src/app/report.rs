@@ -37,19 +37,19 @@ impl Run<'_> {
                 out.write_all(whole.as_bytes())?;
             }
             out.flush()?;
-            return Ok(outcome.exit_code.code());
+            return Ok(outcome.exit().code());
         }
         if self.mode != Mode::Mcp {
             self.write_body(report, stdout, out, err)?;
         }
-        if report.body_only && outcome.exit_code == ExitCode::Success {
+        if report.body_only && outcome.exit() == ExitCode::Success {
             out.flush()?;
             err.flush()?;
-            return Ok(outcome.exit_code.code());
+            return Ok(outcome.exit().code());
         }
         self.unparsed_file_frames(outcome, err)?;
         self.write_result(report, stdout, out, err)?;
-        Ok(outcome.exit_code.code())
+        Ok(outcome.exit().code())
     }
 
     /// The reports that print nothing more: one a Ctrl-C stopped, one that
@@ -73,7 +73,7 @@ impl Run<'_> {
         if report.bare_exit {
             out.flush()?;
             err.flush()?;
-            return Ok(Some(outcome.exit_code.code()));
+            return Ok(Some(outcome.exit().code()));
         }
         if report.usage_notes
             && let Some(failure) = &outcome.failure
@@ -135,7 +135,7 @@ impl Run<'_> {
         }
         out.write_all(document_text(&document, self.indent).as_bytes())?;
         out.flush()?;
-        Ok(outcome.exit_code.code())
+        Ok(outcome.exit().code())
     }
 
     /// The steps' checklist or rows on stderr, and the log lines that came
@@ -196,7 +196,7 @@ impl Run<'_> {
     ) -> std::io::Result<()> {
         let outcome = &report.outcome;
         if let Some(markdown) = &report.ci_summary
-            && outcome.exit_code != ExitCode::Usage
+            && outcome.exit() != ExitCode::Usage
         {
             use crate::render::{ci, summary};
             let markdown = summary::fit(markdown, summary::MAX_SUMMARY_BYTES);

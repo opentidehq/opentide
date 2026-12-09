@@ -20,7 +20,13 @@ repository.workspace = true
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)", "cfg(coverage)"] }
+unexpected_cfgs = { level = "warn", check-cfg = [
+  "cfg(fuzzing)",
+  "cfg(coverage)",
+  "cfg(verus_keep_ghost)",
+  "cfg(verus_keep_ghost_body)",
+  "cfg(verus_only)",
+] }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }

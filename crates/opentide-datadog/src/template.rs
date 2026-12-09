@@ -12,8 +12,51 @@
 //! template language is one). Not tags: a backslash-escaped `\{{` (rendered as written), the
 //! text of a raw block (`{{{{raw}}}}` ... `{{{{/raw}}}}`). A triple-brace `{{{x}}}` is a variable
 //! rendered unescaped, and `{{!-- ... --}}` is a comment.
+//!
+//! Proved with Verus (#2645, `.agents/skills/verus/SKILL.md`): for every text, [`tokens`] ends,
+//! and its tokens are sorted, disjoint, non-empty and start and end on char boundaries inside
+//! the text; a brace token that opens a tag starts at a `{{` after an even run of backslashes,
+//! so an odd run (`\{{`) opens none. The catalogue lookups are uninterpreted: the proof holds
+//! whatever they answer. A normal build erases the specs and proofs.
 
 use crate::catalog::template_variables;
+#[cfg(verus_keep_ghost)]
+use opentide_parse::lemma_quoted;
+use opentide_parse::{ByteSet, Escape, QuoteRule, quoted_body};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{
+    lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within,
+    lemma_sorted_disjoint_from_neighbours, sorted_disjoint,
+};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::{
+    encode_utf8_valid_utf8, is_char_boundary, is_char_boundary_start_end_of_seq, valid_utf8,
+};
+
+// The bytes `find_byte` has read on this thread: a test bounds the line-end searches of a long
+// line of tags (#2645).
+#[cfg(test)]
+thread_local! {
+    static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// One more byte read by `find_byte` (test builds only).
+#[cfg(test)]
+fn note_read() {
+    READ.with(|read| read.set(read.get().saturating_add(1)));
+}
+
+verus! {
+
+/// `c.is_alphanumeric()` (Unicode's Alphabetic and Numeric): uninterpreted, the proofs hold for
+/// whatever it answers. Trusted: docs/internal/proofs.md.
+#[verifier::external_body]
+fn is_alphanumeric(c: char) -> bool {
+    c.is_alphanumeric()
+}
 
 /// What a token of a message is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,208 +94,942 @@ pub struct TemplateToken {
     pub class: TemplateClass,
 }
 
-/// Whether the catalogue lists the conditional `word` (`is_match`, or `else`). `#` opens it, `^`
-/// negates it and `/` closes it, whichever the page writes: Datadog's engine negates any
-/// conditional with `^`, though a page lists `#is_priority` alone.
-fn is_conditional(word: &str) -> bool {
-    template_variables().iter().any(|row| {
-        row.kind == "conditional"
-            && (row.name == word || row.name.strip_prefix(['#', '^']).is_some_and(|n| n == word))
+/// Whether the catalogue lists the conditional `text[from..to]` (`is_match`, or `else`). `#`
+/// opens it, `^` negates it and `/` closes it, whichever the page writes: Datadog's engine
+/// negates any conditional with `^`, though a page lists `#is_priority` alone.
+///
+/// A catalogue lookup, uninterpreted in the proof of [`tokens`]: only its answer picks a class.
+#[verifier::external_body]
+fn is_conditional(text: &str, from: usize, to: usize) -> bool {
+    text.get(from..to).is_some_and(|word| {
+        template_variables().iter().any(|row| {
+            row.kind == "conditional"
+                && (row.name == word
+                    || row.name.strip_prefix(['#', '^']).is_some_and(|n| n == word))
+        })
     })
 }
 
-fn is_helper(word: &str) -> bool {
-    template_variables()
-        .iter()
-        .any(|row| row.kind == "helper" && row.name == word)
+/// Whether the catalogue lists the helper `text[from..to]`; uninterpreted, as
+/// `is_conditional`.
+#[verifier::external_body]
+fn is_helper(text: &str, from: usize, to: usize) -> bool {
+    text.get(from..to).is_some_and(|word| {
+        template_variables()
+            .iter()
+            .any(|row| row.kind == "helper" && row.name == word)
+    })
+}
+
+/// The run of backslashes that ends at byte `i` of `bytes`.
+pub open spec fn backslashes(bytes: Seq<u8>, i: int) -> nat
+    decreases i,
+{
+    if i <= 0 || i > bytes.len() || bytes[i - 1] != 92u8 {
+        0
+    } else {
+        1 + backslashes(bytes, i - 1)
+    }
+}
+
+/// Byte `i` of `bytes` may open a tag: a `{{` after an even run of backslashes. After an odd
+/// run the braces are escaped (`\{{x}}` renders as written).
+pub open spec fn opens_tag(bytes: Seq<u8>, i: int) -> bool {
+    &&& 0 <= i
+    &&& i + 1 < bytes.len()
+    &&& bytes[i] == 123u8
+    &&& bytes[i + 1] == 123u8
+    &&& backslashes(bytes, i) % 2 == 0
+}
+
+/// Token `t` of `bytes` is non-empty, inside the text, and starts and ends on char boundaries;
+/// a brace token on a `{` opens a tag.
+pub open spec fn in_text(t: TemplateToken, bytes: Seq<u8>) -> bool {
+    &&& t.start < t.end <= bytes.len()
+    &&& is_char_boundary(bytes, t.start as int)
+    &&& is_char_boundary(bytes, t.end as int)
+    &&& (t.class is Brace && bytes[t.start as int] == 123u8) ==> opens_tag(bytes, t.start as int)
+}
+
+/// The tokens' byte ranges.
+pub open spec fn spans(tokens: Seq<TemplateToken>) -> Seq<(nat, nat)> {
+    tokens.map_values(|t: TemplateToken| (t.start as nat, t.end as nat))
+}
+
+/// Every token is in the text, each ends where the next may start, and none ends past `at`.
+pub open spec fn lexed(tokens: Seq<TemplateToken>, bytes: Seq<u8>, at: int) -> bool {
+    &&& forall|k: int| 0 <= k < tokens.len() ==> in_text(#[trigger] tokens[k], bytes)
+    &&& forall|k: int| 0 <= k < tokens.len() - 1 ==> #[trigger] tokens[k].end <= tokens[k + 1].start
+    &&& tokens.len() > 0 ==> tokens.last().end <= at
+}
+
+/// Appends the token `start..end` when it is not empty.
+fn push(
+    out: &mut Vec<TemplateToken>,
+    start: usize,
+    end: usize,
+    class: TemplateClass,
+    Ghost(bytes): Ghost<Seq<u8>>,
+)
+    requires
+        lexed(old(out)@, bytes, start as int),
+        start <= end,
+        start < end ==> in_text(TemplateToken { start, end, class }, bytes),
+    ensures
+        lexed(final(out)@, bytes, end as int),
+{
+    if start < end {
+        let ghost before = out@;
+        out.push(TemplateToken { start, end, class });
+        proof {
+            assert forall|k: int| 0 <= k < out@.len() implies in_text(#[trigger] out@[k], bytes) by {
+                if k < before.len() {
+                    assert(out@[k] == before[k]);
+                }
+            }
+            assert forall|k: int| 0 <= k < out@.len() - 1 implies #[trigger] out@[k].end
+                <= out@[k + 1].start by {
+                assert(out@[k] == before[k]);
+                if k + 1 < before.len() {
+                    assert(out@[k + 1] == before[k + 1]);
+                }
+            }
+        };
+    }
+}
+
+/// How many bytes the character whose lead byte is `lead` takes.
+fn width(lead: u8) -> (w: usize)
+    ensures
+        w == lead_width(lead),
+{
+    if lead < 0x80 {
+        1
+    } else if lead < 0xe0 {
+        2
+    } else if lead < 0xf0 {
+        3
+    } else {
+        4
+    }
+}
+
+/// The distance from `from` to `to`, 0 when `from` is past it.
+pub open spec fn dist(from: int, to: int) -> int {
+    if to > from {
+        to - from
+    } else {
+        0
+    }
+}
+
+/// The first `{{` at or after `from`. Reads two bytes for each position it tries.
+fn find_open(bytes: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: Option<usize>)
+    ensures
+        r matches Some(i) ==> from <= i && i + 1 < bytes@.len() && bytes@[i as int] == 123u8
+            && bytes@[i + 1] == 123u8,
+        final(reads)@ <= old(reads)@ + 2 * (match r {
+            Some(i) => i - from,
+            None => dist(from as int, bytes@.len() as int),
+        }) + 2,
+{
+    let mut i = from;
+    while i < bytes.len() && bytes.len() - i >= 2
+        invariant
+            from <= i,
+            i <= bytes@.len() || i == from,
+            reads@ <= old(reads)@ + 2 * (i - from),
+        decreases bytes@.len() - i,
+    {
+        *reads = Ghost(reads@ + 2);
+        if bytes[i] == b'{' && bytes[i + 1] == b'{' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// A `{{{{/` starts at `i`.
+pub open spec fn raw_close_at(bytes: Seq<u8>, i: int) -> bool {
+    &&& 0 <= i
+    &&& i + 5 <= bytes.len()
+    &&& bytes[i] == 123u8
+    &&& bytes[i + 1] == 123u8
+    &&& bytes[i + 2] == 123u8
+    &&& bytes[i + 3] == 123u8
+    &&& bytes[i + 4] == 47u8
+}
+
+/// The first `{{{{/` at or after `from`; none when no `{{{{/` starts at or after `from`. Reads
+/// five bytes for each position it tries.
+fn find_raw_close(bytes: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: Option<usize>)
+    ensures
+        r matches Some(i) ==> from <= i && raw_close_at(bytes@, i as int),
+        r is None ==> forall|j: int| from <= j ==> !raw_close_at(bytes@, j),
+        final(reads)@ <= old(reads)@ + 5 * (match r {
+            Some(i) => i - from,
+            None => dist(from as int, bytes@.len() as int),
+        }) + 5,
+{
+    let mut i = from;
+    while i < bytes.len() && bytes.len() - i >= 5
+        invariant
+            from <= i,
+            i <= bytes@.len() || i == from,
+            forall|j: int| from <= j < i ==> !raw_close_at(bytes@, j),
+            reads@ <= old(reads)@ + 5 * (i - from),
+        decreases bytes@.len() - i,
+    {
+        #[cfg(test)]
+        note_read();
+        *reads = Ghost(reads@ + 5);
+        if bytes[i] == b'{' && bytes[i + 1] == b'{' && bytes[i + 2] == b'{' && bytes[i + 3] == b'{'
+            && bytes[i + 4] == b'/' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The first `byte` in `from..to`. Reads one byte for each position it tries.
+fn find_byte(bytes: &[u8], from: usize, to: usize, byte: u8, reads: &mut Ghost<int>) -> (r: Option<
+    usize,
+>)
+    requires
+        to <= bytes@.len(),
+    ensures
+        r matches Some(i) ==> from <= i < to && bytes@[i as int] == byte,
+        final(reads)@ <= old(reads)@ + (match r {
+            Some(i) => i - from,
+            None => dist(from as int, to as int),
+        }) + 1,
+{
+    let mut i = from;
+    while i < to
+        invariant
+            from <= i,
+            i <= to || i == from,
+            to <= bytes@.len(),
+            reads@ <= old(reads)@ + (i - from),
+        decreases to - i,
+    {
+        #[cfg(test)]
+        note_read();
+        *reads = Ghost(reads@ + 1);
+        if bytes[i] == byte {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The first run of `width` closing braces inside `from..to`. Reads at most four bytes for each
+/// position it tries.
+fn find_close(bytes: &[u8], from: usize, to: usize, width: usize, reads: &mut Ghost<int>) -> (r: Option<
+    usize,
+>)
+    requires
+        to <= bytes@.len(),
+        1 <= width <= 4,
+    ensures
+        r matches Some(i) ==> from <= i && i + width <= to && forall|k: int|
+            i <= k < i + width ==> bytes@[k] == 125u8,
+        final(reads)@ <= old(reads)@ + 4 * (match r {
+            Some(i) => i - from,
+            None => dist(from as int, to as int),
+        }) + 4,
+{
+    let mut i = from;
+    while i < to && to - i >= width
+        invariant
+            from <= i,
+            i <= to || i == from,
+            to <= bytes@.len(),
+            1 <= width <= 4,
+            reads@ <= old(reads)@ + 4 * (i - from),
+        decreases to - i,
+    {
+        let ghost before = reads@;
+        let mut k = 0;
+        while k < width && bytes[i + k] == b'}'
+            invariant
+                0 <= k <= width,
+                i + width <= to <= bytes@.len(),
+                forall|m: int| i <= m < i + k ==> bytes@[m] == 125u8,
+                reads@ == before + k,
+            decreases width - k,
+        {
+            *reads = Ghost(reads@ + 1);
+            k += 1;
+        }
+        // The read that stopped the run, when there is one.
+        *reads = Ghost(reads@ + if k < width { 1int } else { 0int });
+        if k == width {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The run of backslashes that ends at byte `open`. Reads one byte for each, and the one that
+/// ends the run.
+fn backslash_run(bytes: &[u8], open: usize, reads: &mut Ghost<int>) -> (r: usize)
+    requires
+        open <= bytes@.len(),
+    ensures
+        r == backslashes(bytes@, open as int),
+        final(reads)@ <= old(reads)@ + r + 1,
+{
+    let mut i = open;
+    while i > 0 && bytes[i - 1] == b'\\'
+        invariant
+            i <= open <= bytes@.len(),
+            backslashes(bytes@, open as int) == (open - i) + backslashes(bytes@, i as int),
+            reads@ <= old(reads)@ + (open - i),
+        decreases i,
+    {
+        *reads = Ghost(reads@ + 1);
+        i -= 1;
+    }
+    *reads = Ghost(reads@ + 1);
+    open - i
+}
+
+/// Where the character at char boundary `at` ends. Reads its first byte.
+fn char_end(bytes: &[u8], at: usize, Ghost(to): Ghost<int>, reads: &mut Ghost<int>) -> (r: usize)
+    requires
+        valid_utf8(bytes@),
+        at < to <= bytes@.len(),
+        is_char_boundary(bytes@, at as int),
+        is_char_boundary(bytes@, to),
+    ensures
+        at < r <= to,
+        r == at + lead_width(bytes@[at as int]),
+        is_char_boundary(bytes@, r as int),
+        final(reads)@ == old(reads)@ + 1,
+{
+    proof {
+        lemma_char_end(bytes@, at as int);
+        lemma_char_within(bytes@, at as int, to);
+    }
+    *reads = Ghost(reads@ + 1);
+    at + width(bytes[at])
+}
+
+/// Whether the character at char boundary `at` is white space. Reads the character: at most
+/// four bytes.
+#[expect(clippy::string_slice, reason = "`at` is a char boundary: the precondition")]
+fn is_space(text: &str, at: usize, reads: &mut Ghost<int>) -> (r: bool)
+    requires
+        at <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), at as int),
+    ensures
+        final(reads)@ == old(reads)@ + 4,
+{
+    *reads = Ghost(reads@ + 4);
+    proof {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(text.spec_bytes());
+    }
+    match text[at..].chars().next() {
+        Some(c) => c.is_whitespace(),
+        None => false,
+    }
+}
+
+/// Whether the character at char boundary `at` continues a word: variable and attribute
+/// characters. Reads the character: at most four bytes.
+#[expect(clippy::string_slice, reason = "`at` is a char boundary: the precondition")]
+fn is_word(text: &str, at: usize, reads: &mut Ghost<int>) -> (r: bool)
+    requires
+        at <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), at as int),
+    ensures
+        final(reads)@ == old(reads)@ + 4,
+{
+    *reads = Ghost(reads@ + 4);
+    proof {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(text.spec_bytes());
+    }
+    match text[at..].chars().next() {
+        Some(c) => is_alphanumeric(c) || c == '_' || c == '.' || c == '-' || c == '@' || c == '#'
+            || c == '^' || c == '/',
+        None => false,
+    }
+}
+
+/// `from` past the white space of `from..to`. Reads at most five bytes for each character it
+/// passes, and four for the one that stops it.
+fn skip_space(text: &str, from: usize, to: usize, reads: &mut Ghost<int>) -> (r: usize)
+    requires
+        from <= to <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), from as int),
+        is_char_boundary(text.spec_bytes(), to as int),
+    ensures
+        from <= r <= to,
+        is_char_boundary(text.spec_bytes(), r as int),
+        final(reads)@ <= old(reads)@ + 5 * (r - from) + 4,
+{
+    let bytes = text.as_bytes();
+    proof {
+        encode_utf8_valid_utf8(text@);
+    }
+    let mut k = from;
+    while k < to && is_space(text, k, reads)
+        invariant
+            bytes@ == text.spec_bytes(),
+            valid_utf8(bytes@),
+            from <= k <= to <= bytes@.len(),
+            is_char_boundary(bytes@, k as int),
+            is_char_boundary(bytes@, to as int),
+            reads@ <= old(reads)@ + 5 * (k - from),
+        decreases to - k,
+    {
+        k = char_end(bytes, k, Ghost(to as int), reads);
+    }
+    k
+}
+
+/// The end of the word that starts at `from`, inside `from..to`: variable and attribute
+/// characters. Reads at most five bytes for each character it passes, and four for the one that
+/// stops it.
+fn word_end(text: &str, from: usize, to: usize, reads: &mut Ghost<int>) -> (r: usize)
+    requires
+        from <= to <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), from as int),
+        is_char_boundary(text.spec_bytes(), to as int),
+    ensures
+        from <= r <= to,
+        is_char_boundary(text.spec_bytes(), r as int),
+        final(reads)@ <= old(reads)@ + 5 * (r - from) + 4,
+{
+    let bytes = text.as_bytes();
+    proof {
+        encode_utf8_valid_utf8(text@);
+    }
+    let mut k = from;
+    while k < to && is_word(text, k, reads)
+        invariant
+            bytes@ == text.spec_bytes(),
+            valid_utf8(bytes@),
+            from <= k <= to <= bytes@.len(),
+            is_char_boundary(bytes@, k as int),
+            is_char_boundary(bytes@, to as int),
+            reads@ <= old(reads)@ + 5 * (k - from),
+        decreases to - k,
+    {
+        k = char_end(bytes, k, Ghost(to as int), reads);
+    }
+    k
+}
+
+/// The end of the string quoted with `quote` (`"` or `'`) at `at`, inside `at..to`, quotes
+/// included; an unclosed one runs to `to`. A backslash escapes the next character. The scan is
+/// the toolkit's (`opentide_parse::quoted_body`, #2919) over the slice up to `to`, with no memo:
+/// an unclosed string takes the rest of the tag, so it is read once. A backslash's byte at a
+/// time reads what its character at a time did: a longer character's other bytes are never a
+/// quote or `\`.
+fn string_end(bytes: &[u8], at: usize, to: usize, quote: u8, reads: &mut Ghost<int>) -> (r: usize)
+    requires
+        valid_utf8(bytes@),
+        at < to <= bytes@.len(),
+        bytes@[at as int] < 0x80u8,
+        quote == 0x22u8 || quote == 0x27u8,
+        is_char_boundary(bytes@, at as int),
+        is_char_boundary(bytes@, to as int),
+    ensures
+        at < r <= to,
+        is_char_boundary(bytes@, r as int),
+        final(reads)@ <= old(reads)@ + 2 * (r - at),
+{
+    let body = vstd::slice::slice_subrange(bytes, 0, to);
+    let rule = QuoteRule {
+        delim: quote,
+        escape: Escape::Backslash,
+        stops: ByteSet::none(),
+        unescaped: ByteSet::none(),
+    };
+    proof {
+        assert(!rule.stops@.contains(rule.delim));
+        lemma_quoted(body@, rule, at as int + 1);
+    }
+    match quoted_body(body, at + 1, rule, reads) {
+        Ok(end) => {
+            proof {
+                assert(bytes@[end - 1] == body@[end - 1]);
+                lemma_ascii_char(bytes@, end as int - 1);
+            }
+            end
+        },
+        Err(_) => to,
+    }
+}
+
+/// Whether a `"` follows `from` in `from..to`, past white space. Reads the white space and one
+/// byte more.
+fn quoted_follows(text: &str, from: usize, to: usize, reads: &mut Ghost<int>) -> (r: bool)
+    requires
+        from <= to <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), from as int),
+        is_char_boundary(text.spec_bytes(), to as int),
+    ensures
+        final(reads)@ <= old(reads)@ + 5 * (to - from) + 5,
+{
+    let next = skip_space(text, from, to, reads);
+    *reads = Ghost(reads@ + 1);
+    next < to && text.as_bytes()[next] == b'"'
+}
+
+/// Whether `b` is an ASCII digit.
+#[expect(clippy::manual_is_ascii_check, reason = "Verus specifies no `u8::is_ascii_digit`")]
+fn is_digit(b: u8) -> bool {
+    matches!(b, b'0'..=b'9')
+}
+
+/// Whether `bytes[from..to]` is digits and dots. Reads one byte for each.
+fn is_number(bytes: &[u8], from: usize, to: usize, reads: &mut Ghost<int>) -> (r: bool)
+    requires
+        to <= bytes@.len(),
+    ensures
+        final(reads)@ <= old(reads)@ + dist(from as int, to as int),
+{
+    let mut k = from;
+    while k < to
+        invariant
+            from <= k,
+            k <= to || k == from,
+            to <= bytes@.len(),
+            reads@ <= old(reads)@ + (k - from),
+        decreases to - k,
+    {
+        *reads = Ghost(reads@ + 1);
+        if !matches!(bytes[k], b'0'..=b'9' | b'.') {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Whether `bytes[from..to]` is `else`. Reads at most four bytes.
+fn is_else(bytes: &[u8], from: usize, to: usize, reads: &mut Ghost<int>) -> (r: bool)
+    requires
+        from <= to <= bytes@.len(),
+    ensures
+        final(reads)@ <= old(reads)@ + 4,
+{
+    *reads = Ghost(reads@ + 4);
+    to - from == 4 && bytes[from] == b'e' && bytes[from + 1] == b'l' && bytes[from + 2] == b's'
+        && bytes[from + 3] == b'e'
+}
+
+/// The run of backslashes that ends at byte `i` is at most `i - lo` when no backslash ends at
+/// `lo - 1`: the runs before two tags' openers never overlap.
+proof fn lemma_run_within(bytes: Seq<u8>, i: int, lo: int)
+    requires
+        0 <= lo <= i <= bytes.len(),
+        lo == 0 || bytes[lo - 1] != 92u8,
+    ensures
+        backslashes(bytes, i) <= i - lo,
+    decreases i - lo,
+{
+    if i > lo && i > 0 && i <= bytes.len() && bytes[i - 1] == 92u8 {
+        lemma_run_within(bytes, i - 1, lo);
+    }
 }
 
 /// The tokens of `text`, in order.
+///
+/// Proved (#2645): the scan ends on any text; the tokens are sorted, disjoint, non-empty, and
+/// start and end on char boundaries inside the text; a brace token that opens a tag starts at
+/// a `{{` after an even run of backslashes, so `\{{` opens no tag.
+///
+/// Proved (#2711): the scan reads at most `40 * len + 10` bytes (`tokens_counted`).
 #[must_use]
-pub fn tokens(text: &str) -> Vec<TemplateToken> {
+pub fn tokens(text: &str) -> (out: Vec<TemplateToken>)
+    ensures
+        forall|k: int| 0 <= k < out@.len() ==> in_text(#[trigger] out@[k], text.spec_bytes()),
+        sorted_disjoint(spans(out@)),
+{
+    tokens_counted(text).0
+}
+
+/// [`tokens`] and the bytes its scans read (a ghost count): at most `40 * len + 10`. Each scan
+/// reads forward from where the last tag ended (`main`, at most 32 for each byte it passes);
+/// the backslashes before an opener lie between the last opener's braces and it (`run`); one
+/// search for the line's end serves every tag on the line (`line`); and a search for a `{{{{/`
+/// that finds none is not made again (`raw`): none starts at or after where it began, so none
+/// starts at or after a later tag.
+#[expect(clippy::too_many_lines, reason = "the loop invariant is the proof (#2645, #2711)")]
+// The loop's invariants, with the accounting, need more than the default resource limit.
+#[verifier::rlimit(200)]
+fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
+    ensures
+        forall|k: int|
+            0 <= k < r.0@.len() ==> in_text(#[trigger] r.0@[k], text.spec_bytes()),
+        sorted_disjoint(spans(r.0@)),
+        r.1@ <= 40 * (text.spec_bytes().len() as int) + 10,
+{
+    let bytes = text.as_bytes();
+    let ghost b = bytes@;
+    proof {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(b);
+    }
+    let len = bytes.len();
     let mut out = Vec::new();
     let mut at = 0;
-    while let Some(found) = text.get(at..).and_then(|rest| rest.find("{{")) {
-        let open = at + found;
+    // A line break, or the end, found for an earlier tag (`searched`).
+    let mut newline = len;
+    let mut searched = false;
+    // No `{{{{/` starts at or after `dead_from`, once a search found none (`dead`).
+    let mut dead = false;
+    let ghost mut dead_from: int = 0;
+    // The bytes read: by the scans that move on, by the backslash runs, by the line searches,
+    // and by the one search for a `{{{{/` that finds none.
+    let mut main: Ghost<int> = Ghost(0);
+    let mut run: Ghost<int> = Ghost(0);
+    let mut line: Ghost<int> = Ghost(0);
+    let ghost mut raw_reads: int = 0;
+    // Past the last opener's braces: no backslash run reaches back past it.
+    let ghost mut lo: int = 0;
+    let mut scan: Ghost<int> = Ghost(0);
+    loop
+        invariant_except_break
+            main@ <= 32 * at,
+        invariant
+            b == bytes@,
+            b == text.spec_bytes(),
+            len == b.len(),
+            newline <= len,
+            newline < len ==> b[newline as int] == 0x0Au8,
+            valid_utf8(b),
+            at <= b.len(),
+            is_char_boundary(b, at as int),
+            is_char_boundary(b, b.len() as int),
+            lexed(out@, b, at as int),
+            0 <= lo <= at,
+            lo == 0 || b[lo - 1] != 92u8,
+            run@ <= lo,
+            line@ <= if searched {
+                newline + 1
+            } else {
+                0
+            },
+            dead ==> (dead_from <= at && forall|j: int| dead_from <= j ==> !raw_close_at(b, j)),
+            raw_reads <= if dead {
+                5 * len + 5
+            } else {
+                0
+            },
+            scan@ == 0,
+        ensures
+            main@ <= 32 * len + 2,
+        decreases b.len() - at,
+    {
+        let ghost main_before_open = main@;
+        let found = find_open(bytes, at, &mut main);
+        #[expect(clippy::manual_let_else, reason = "Verus reads no `let ... else`")]
+        let open = match found {
+            Some(open) => open,
+            None => {
+                proof {
+                    // The scan for the next `{{` ran to the end: it is paid for by the bytes it
+                    // passed.
+                    assert(dist(at as int, len as int) <= len - at);
+                    assert(main@ <= main_before_open + 2 * (len - at) + 2);
+                }
+                break;
+            },
+        };
+        proof {
+            lemma_ascii_char(b, open as int);
+            lemma_ascii_char(b, open + 1);
+            assert(at <= open);
+            lemma_run_within(b, open as int, lo);
+        }
         // `\{{x}}` renders as written: an odd run of backslashes escapes the braces.
-        let slashes = text.get(..open).map_or(0, |head| {
-            head.bytes().rev().take_while(|b| *b == b'\\').count()
-        });
+        let slashes = backslash_run(bytes, open, &mut run);
         if slashes % 2 == 1 {
+            proof {
+                // `find_open` read `2 * (open - at) + 2` bytes, and `at` moves to `open + 2`.
+                lo = open as int + 2;
+            }
             at = open + 2;
             continue;
         }
-        let braces = text
-            .get(open..)
-            .map_or(0, |rest| rest.bytes().take_while(|b| *b == b'{').count());
         // `{{{{` opens a raw tag, `{{{` an unescaped variable; any other run is a tag whose first
         // two braces are the open.
-        let raw = braces >= 4;
-        let width = match braces {
-            0..=2 => 2,
-            3 => 3,
-            _ => 4,
-        };
-        let close = if width == 2 {
-            "}}"
-        } else if width == 3 {
-            "}}}"
-        } else {
-            "}}}}"
-        };
-        let body_start = open + width;
-        let line_end = text
-            .get(body_start..)
-            .and_then(|rest| rest.find('\n'))
-            .map_or(text.len(), |n| body_start + n);
-        let (body_end, closed) = match text
-            .get(body_start..line_end)
-            .and_then(|line| line.find(close))
+        let mut width = 2;
+        let ghost mut width_reads: int = 0;
+        while width < 4 && open + width < len && bytes[open + width] == b'{'
+            invariant
+                len == b.len(),
+                2 <= width <= 4,
+                open + width <= b.len(),
+                bytes@ == b,
+                valid_utf8(b),
+                is_char_boundary(b, (open + width) as int),
+                width_reads <= width - 2,
+            decreases 4 - width,
         {
-            Some(n) => (body_start + n, true),
+            proof {
+                lemma_ascii_char(b, (open + width) as int);
+                width_reads = width_reads + 1;
+            }
+            width += 1;
+        }
+        let raw = width == 4;
+        let body_start = open + width;
+        // The first line break at or after `body_start`: the one found for an earlier tag, if
+        // it is not behind, as no line break lies between that tag and it (one search per
+        // line, not per tag: a long line of tags was quadratic).
+        if !(searched && body_start <= newline) {
+            let ghost old_newline = newline;
+            let ghost was_searched = searched;
+            newline = match find_byte(bytes, body_start, bytes.len(), b'\n', &mut line) {
+                Some(n) => n,
+                None => bytes.len(),
+            };
+            searched = true;
+            proof {
+                // The search began behind the last one's end, so it reads only past it.
+                assert(line@ <= if was_searched {
+                    old_newline + 1
+                } else {
+                    0
+                } + (newline - body_start) + 1);
+            };
+        }
+        let line_end = newline;
+        proof {
+            if line_end < b.len() {
+                lemma_ascii_char(b, line_end as int);
+            }
+        }
+        let (body_end, closed) = match find_close(bytes, body_start, line_end, width, &mut main) {
+            Some(n) => (n, true),
             None => (line_end, false),
         };
-        out.push(TemplateToken {
-            start: open,
-            end: body_start,
-            class: TemplateClass::Brace,
-        });
-        if text
-            .get(body_start..body_end)
-            .is_some_and(|b| b.starts_with('!'))
-        {
-            out.push(TemplateToken {
-                start: body_start,
-                end: body_end,
-                class: TemplateClass::Comment,
-            });
+        proof {
+            if closed {
+                lemma_ascii_char(b, body_end as int);
+                assert(b[body_end as int] == 125u8);
+                lemma_ascii_char(b, (body_end + width - 1) as int);
+            }
+        }
+        push(&mut out, open, body_start, TemplateClass::Brace, Ghost(b));
+        if body_start < body_end && bytes[body_start] == b'!' {
+            push(&mut out, body_start, body_end, TemplateClass::Comment, Ghost(b));
         } else {
-            tag_body(text, body_start, body_end, raw, &mut out);
+            tag_body(text, body_start, body_end, raw, &mut out, &mut main);
         }
         at = body_end;
         if closed {
-            out.push(TemplateToken {
-                start: body_end,
-                end: body_end + width,
-                class: TemplateClass::Brace,
-            });
+            push(&mut out, body_end, body_end + width, TemplateClass::Brace, Ghost(b));
             at = body_end + width;
+        }
+        proof {
+            lo = open as int + 2;
         }
         if raw && closed {
             // The text up to the matching `{{{{/` is not a template.
-            let is_closing = text
-                .get(body_start..body_end)
-                .is_some_and(|b| b.trim_start().starts_with('/'));
-            if !is_closing && let Some(n) = text.get(at..).and_then(|rest| rest.find("{{{{/")) {
-                at += n;
-            }
-        }
-    }
-    out
-}
-
-/// The tokens of the tag body `text[start..end]`.
-fn tag_body(text: &str, start: usize, end: usize, raw: bool, out: &mut Vec<TemplateToken>) {
-    let Some(body) = text.get(start..end) else {
-        return;
-    };
-    let mut push = |from: usize, to: usize, class| {
-        if from < to {
-            out.push(TemplateToken {
-                start: start + from,
-                end: start + to,
-                class,
-            });
-        }
-    };
-    let mut at = 0;
-    let mut first = true;
-    while let Some(rest) = body.get(at..) {
-        let Some(ch) = rest.chars().next() else {
-            break;
-        };
-        if ch.is_whitespace() {
-            at += ch.len_utf8();
-            continue;
-        }
-        let len = match ch {
-            '"' | '\'' => string_len(rest, ch),
-            '[' => {
-                let close = rest.find(']').map_or(rest.len(), |n| n + 1);
-                close + rest.get(close..).map_or(0, word_len)
-            }
-            _ => word_len(rest).max(ch.len_utf8()),
-        };
-        let word = rest.get(..len).unwrap_or("");
-        match ch {
-            '"' | '\'' => push(at, at + len, TemplateClass::String),
-            '@' => push(at, at + len, TemplateClass::Property),
-            '#' | '^' | '/' if first => {
-                let name = word.get(1..).unwrap_or("");
-                if is_conditional(name) {
-                    push(at, at + len, TemplateClass::Keyword);
-                } else if ch == '/' && is_helper(name) {
-                    // `{{{{/raw}}}}`.
-                    push(at, at + len, TemplateClass::Function);
+            let first = skip_space(text, body_start, body_end, &mut main);
+            let is_closing = first < body_end && bytes[first] == b'/';
+            if !is_closing {
+                if dead {
+                    // No `{{{{/` starts at or after where an earlier search began, so none
+                    // starts at or after `at`: the search would find none.
                 } else {
-                    push(at, at + len, TemplateClass::Unknown);
+                    let ghost searched_from = at as int;
+                    match find_raw_close(bytes, at, &mut scan) {
+                        Some(n) => {
+                            proof {
+                                lemma_ascii_char(b, n as int);
+                            }
+                            // The search moved `at` on by what it read.
+                            main = Ghost(main@ + scan@);
+                            at = n;
+                        },
+                        None => {
+                            dead = true;
+                            proof {
+                                dead_from = searched_from;
+                                raw_reads = scan@;
+                            };
+                        },
+                    }
+                    scan = Ghost(0);
                 }
             }
-            c if c.is_ascii_digit() && word.bytes().all(|b| b.is_ascii_digit() || b == b'.') => {
-                push(at, at + len, TemplateClass::Number);
+        }
+    }
+    proof {
+        let s = spans(out@);
+        assert forall|k: int| 0 <= k < s.len() implies #[trigger] s[k].0 <= s[k].1 by {
+            assert(in_text(out@[k], b));
+        }
+        assert forall|k: int| 0 <= k < s.len() - 1 implies #[trigger] s[k].1 <= s[k + 1].0 by {
+            assert(out@[k].end <= out@[k + 1].start);
+        }
+        lemma_sorted_disjoint_from_neighbours(s);
+    }
+    let ghost total = main@ + run@ + line@ + raw_reads;
+    (out, Ghost(total))
+}
+
+/// The tokens of the tag body `text[start..end]`, and the bytes its scans read: at most 23 for
+/// each byte of the body and nine more.
+#[expect(clippy::too_many_lines, reason = "the classes in the order the lexer tries them")]
+fn tag_body(
+    text: &str,
+    start: usize,
+    end: usize,
+    raw: bool,
+    out: &mut Vec<TemplateToken>,
+    reads: &mut Ghost<int>,
+)
+    requires
+        start <= end <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), start as int),
+        is_char_boundary(text.spec_bytes(), end as int),
+        lexed(old(out)@, text.spec_bytes(), start as int),
+    ensures
+        lexed(final(out)@, text.spec_bytes(), end as int),
+        final(reads)@ <= old(reads)@ + 23 * (end - start) + 9,
+{
+    let bytes = text.as_bytes();
+    let ghost b = bytes@;
+    proof {
+        encode_utf8_valid_utf8(text@);
+    }
+    let mut at = start;
+    let mut first = true;
+    while at < end
+        invariant
+            b == bytes@,
+            b == text.spec_bytes(),
+            valid_utf8(b),
+            start <= at <= end <= b.len(),
+            is_char_boundary(b, at as int),
+            is_char_boundary(b, end as int),
+            lexed(out@, b, at as int),
+            // Each token costs at most 18 for each byte; the first word costs more, once.
+            reads@ <= old(reads)@ + 18 * (at - start) + if first {
+                0
+            } else {
+                5 * (end - start) + 9
+            },
+        decreases end - at,
+    {
+        let ghost before = reads@;
+        let lead = bytes[at];
+        *reads = Ghost(reads@ + 1);
+        if is_space(text, at, reads) {
+            at = char_end(bytes, at, Ghost(end as int), reads);
+            continue;
+        }
+        let quoted = lead == b'"' || lead == b'\'';
+        let stop = if quoted {
+            string_end(bytes, at, end, lead, reads)
+        } else if lead == b'[' {
+            proof {
+                lemma_ascii_char(b, at as int);
             }
-            _ if first && is_helper(word) => push(at, at + len, TemplateClass::Function),
+            let close = match find_byte(bytes, at, end, b']', reads) {
+                Some(n) => {
+                    proof {
+                        lemma_ascii_char(b, n as int);
+                    }
+                    n + 1
+                },
+                None => end,
+            };
+            word_end(text, close, end, reads)
+        } else {
+            let next = char_end(bytes, at, Ghost(end as int), reads);
+            let word = word_end(text, at, end, reads);
+            if word < next {
+                next
+            } else {
+                word
+            }
+        };
+        proof {
+            if lead < 0x80 {
+                lemma_ascii_char(b, at as int);
+            }
+        }
+        // The reads so far: the white space test, the lead, and the token's scan.
+        let ghost scanned = reads@;
+        assert(at < stop);
+        assert(scanned <= before + 1 + 4 + 6 * (stop - at) + 4);
+        // The reads of what class it is: for each branch, at most `stop - at` more bytes, and
+        // the first word's checks once.
+        if quoted {
+            push(out, at, stop, TemplateClass::String, Ghost(b));
+        } else if lead == b'@' {
+            push(out, at, stop, TemplateClass::Property, Ghost(b));
+        } else if (lead == b'#' || lead == b'^' || lead == b'/') && first {
+            if is_conditional(text, at + 1, stop) {
+                push(out, at, stop, TemplateClass::Keyword, Ghost(b));
+            } else if lead == b'/' && is_helper(text, at + 1, stop) {
+                // `{{{{/raw}}}}`.
+                push(out, at, stop, TemplateClass::Function, Ghost(b));
+            } else {
+                push(out, at, stop, TemplateClass::Unknown, Ghost(b));
+            }
+        } else if is_digit(lead) && is_number(bytes, at, stop, reads) {
+            push(out, at, stop, TemplateClass::Number, Ghost(b));
+        } else if first && is_helper(text, at, stop) {
+            push(out, at, stop, TemplateClass::Function, Ghost(b));
+        } else if first && (raw || is_else(bytes, at, stop, reads)) && is_conditional(
+            text,
+            at,
+            stop,
+        ) {
             // A raw tag names its conditional without the sigil: `{{{{is_match "a" "b"}}}}`.
-            _ if first && (raw || word == "else") && is_conditional(word) => {
-                push(at, at + len, TemplateClass::Keyword);
-            }
+            push(out, at, stop, TemplateClass::Keyword, Ghost(b));
+        } else if first && quoted_follows(text, stop, end, reads) {
             // A word with quoted arguments is a helper or a conditional, never a variable.
-            _ if first
-                && body
-                    .get(at + len..)
-                    .is_some_and(|r| r.trim_start().starts_with('"')) =>
-            {
-                push(at, at + len, TemplateClass::Unknown);
-            }
-            _ => {
-                // `service.name`, `[dot.key].name`: the key is the variable, the rest its property.
-                let split = if ch == '[' {
-                    word.find(']').map_or(len, |n| n + 1)
-                } else {
-                    word.find('.').unwrap_or(len)
-                };
-                push(at, at + split, TemplateClass::Variable);
-                push(at + split, at + len, TemplateClass::Property);
-            }
+            push(out, at, stop, TemplateClass::Unknown, Ghost(b));
+        } else {
+            // `service.name`, `[dot.key].name`: the key is the variable, the rest its property.
+            let split = if lead == b'[' {
+                match find_byte(bytes, at, stop, b']', reads) {
+                    Some(n) => {
+                        proof {
+                            lemma_ascii_char(b, n as int);
+                        }
+                        n + 1
+                    },
+                    None => stop,
+                }
+            } else {
+                match find_byte(bytes, at, stop, b'.', reads) {
+                    Some(n) => {
+                        proof {
+                            lemma_ascii_char(b, n as int);
+                        }
+                        n
+                    },
+                    None => stop,
+                }
+            };
+            push(out, at, split, TemplateClass::Variable, Ghost(b));
+            push(out, split, stop, TemplateClass::Property, Ghost(b));
         }
         first = false;
-        at += len;
+        at = stop;
     }
 }
 
-/// The length of the word at the start of `text`: variable and attribute characters.
-fn word_len(text: &str) -> usize {
-    text.find(|c: char| {
-        !(c.is_alphanumeric() || matches!(c, '_' | '.' | '-' | '@' | '#' | '^' | '/'))
-    })
-    .unwrap_or(text.len())
-}
-
-/// The length of the string quoted with `quote` (`"` or `'`) at the start of `text`, quotes
-/// included; an unclosed one is the rest of the text. A backslash escapes the next character.
-fn string_len(text: &str, quote: char) -> usize {
-    let mut chars = text.char_indices().skip(1);
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
-            }
-            c if c == quote => return i + 1,
-            _ => {}
-        }
-    }
-    text.len()
-}
+} // verus!
 
 #[cfg(test)]
 mod tests {
@@ -491,5 +1268,342 @@ mod tests {
         );
         let _ = tokens("{{{ {{[ {{\"unclosed");
         let _ = tokens("{{@}} {{#}} {{[}} {{é}}");
+    }
+
+    // `tokens` and its helpers as they were before their kernel moved onto bytes for the proof.
+    /// [`tokens`] as it was before the proof (#2645): its kernel moved onto bytes, and the two
+    /// must agree.
+    fn tokens_as_before(text: &str) -> Vec<TemplateToken> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        while let Some(found) = text.get(at..).and_then(|rest| rest.find("{{")) {
+            let open = at + found;
+            // `\{{x}}` renders as written: an odd run of backslashes escapes the braces.
+            let slashes = text.get(..open).map_or(0, |head| {
+                head.bytes().rev().take_while(|b| *b == b'\\').count()
+            });
+            if slashes % 2 == 1 {
+                at = open + 2;
+                continue;
+            }
+            let braces = text
+                .get(open..)
+                .map_or(0, |rest| rest.bytes().take_while(|b| *b == b'{').count());
+            // `{{{{` opens a raw tag, `{{{` an unescaped variable; any other run is a tag whose first
+            // two braces are the open.
+            let raw = braces >= 4;
+            let width = match braces {
+                0..=2 => 2,
+                3 => 3,
+                _ => 4,
+            };
+            let close = if width == 2 {
+                "}}"
+            } else if width == 3 {
+                "}}}"
+            } else {
+                "}}}}"
+            };
+            let body_start = open + width;
+            let line_end = text
+                .get(body_start..)
+                .and_then(|rest| rest.find('\n'))
+                .map_or(text.len(), |n| body_start + n);
+            let (body_end, closed) = match text
+                .get(body_start..line_end)
+                .and_then(|line| line.find(close))
+            {
+                Some(n) => (body_start + n, true),
+                None => (line_end, false),
+            };
+            out.push(TemplateToken {
+                start: open,
+                end: body_start,
+                class: TemplateClass::Brace,
+            });
+            if text
+                .get(body_start..body_end)
+                .is_some_and(|b| b.starts_with('!'))
+            {
+                out.push(TemplateToken {
+                    start: body_start,
+                    end: body_end,
+                    class: TemplateClass::Comment,
+                });
+            } else {
+                tag_body_as_before(text, body_start, body_end, raw, &mut out);
+            }
+            at = body_end;
+            if closed {
+                out.push(TemplateToken {
+                    start: body_end,
+                    end: body_end + width,
+                    class: TemplateClass::Brace,
+                });
+                at = body_end + width;
+            }
+            if raw && closed {
+                // The text up to the matching `{{{{/` is not a template.
+                let is_closing = text
+                    .get(body_start..body_end)
+                    .is_some_and(|b| b.trim_start().starts_with('/'));
+                if !is_closing && let Some(n) = text.get(at..).and_then(|rest| rest.find("{{{{/")) {
+                    at += n;
+                }
+            }
+        }
+        out
+    }
+
+    /// The tokens of the tag body `text[start..end]`.
+    fn tag_body_as_before(
+        text: &str,
+        start: usize,
+        end: usize,
+        raw: bool,
+        out: &mut Vec<TemplateToken>,
+    ) {
+        let Some(body) = text.get(start..end) else {
+            return;
+        };
+        let mut push = |from: usize, to: usize, class| {
+            if from < to {
+                out.push(TemplateToken {
+                    start: start + from,
+                    end: start + to,
+                    class,
+                });
+            }
+        };
+        let mut at = 0;
+        let mut first = true;
+        while let Some(rest) = body.get(at..) {
+            let Some(ch) = rest.chars().next() else {
+                break;
+            };
+            if ch.is_whitespace() {
+                at += ch.len_utf8();
+                continue;
+            }
+            let len = match ch {
+                '"' | '\'' => string_len_as_before(rest, ch),
+                '[' => {
+                    let close = rest.find(']').map_or(rest.len(), |n| n + 1);
+                    close + rest.get(close..).map_or(0, word_len_as_before)
+                }
+                _ => word_len_as_before(rest).max(ch.len_utf8()),
+            };
+            let word = rest.get(..len).unwrap_or("");
+            match ch {
+                '"' | '\'' => push(at, at + len, TemplateClass::String),
+                '@' => push(at, at + len, TemplateClass::Property),
+                '#' | '^' | '/' if first => {
+                    let name = word.get(1..).unwrap_or("");
+                    if is_conditional(name, 0, name.len()) {
+                        push(at, at + len, TemplateClass::Keyword);
+                    } else if ch == '/' && is_helper(name, 0, name.len()) {
+                        // `{{{{/raw}}}}`.
+                        push(at, at + len, TemplateClass::Function);
+                    } else {
+                        push(at, at + len, TemplateClass::Unknown);
+                    }
+                }
+                c if c.is_ascii_digit()
+                    && word.bytes().all(|b| b.is_ascii_digit() || b == b'.') =>
+                {
+                    push(at, at + len, TemplateClass::Number);
+                }
+                _ if first && is_helper(word, 0, word.len()) => {
+                    push(at, at + len, TemplateClass::Function);
+                }
+                // A raw tag names its conditional without the sigil: `{{{{is_match "a" "b"}}}}`.
+                _ if first && (raw || word == "else") && is_conditional(word, 0, word.len()) => {
+                    push(at, at + len, TemplateClass::Keyword);
+                }
+                // A word with quoted arguments is a helper or a conditional, never a variable.
+                _ if first
+                    && body
+                        .get(at + len..)
+                        .is_some_and(|r| r.trim_start().starts_with('"')) =>
+                {
+                    push(at, at + len, TemplateClass::Unknown);
+                }
+                _ => {
+                    // `service.name`, `[dot.key].name`: the key is the variable, the rest its property.
+                    let split = if ch == '[' {
+                        word.find(']').map_or(len, |n| n + 1)
+                    } else {
+                        word.find('.').unwrap_or(len)
+                    };
+                    push(at, at + split, TemplateClass::Variable);
+                    push(at + split, at + len, TemplateClass::Property);
+                }
+            }
+            first = false;
+            at += len;
+        }
+    }
+
+    /// The length of the word at the start of `text`: variable and attribute characters.
+    fn word_len_as_before(text: &str) -> usize {
+        text.find(|c: char| {
+            !(c.is_alphanumeric() || matches!(c, '_' | '.' | '-' | '@' | '#' | '^' | '/'))
+        })
+        .unwrap_or(text.len())
+    }
+
+    /// The length of the string quoted with `quote` (`"` or `'`) at the start of `text`, quotes
+    /// included; an unclosed one is the rest of the text. A backslash escapes the next character.
+    fn string_len_as_before(text: &str, quote: char) -> usize {
+        let mut chars = text.char_indices().skip(1);
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '\\' => {
+                    chars.next();
+                }
+                c if c == quote => return i + 1,
+                _ => {}
+            }
+        }
+        text.len()
+    }
+
+    /// Tags on one line share a search for its end: the lexer found the line
+    /// end again for every tag, which made a long line of tags quadratic.
+    /// The tokens are those of the old lexer, with line breaks between runs
+    /// of tags and tags left open.
+    #[test]
+    fn a_line_of_tags_lexes_as_before() {
+        let mut text = std::string::String::new();
+        for k in 0..600 {
+            text.push_str(match k % 7 {
+                0 => "{{a}} ",
+                1 => "{{#is_match \"x\" \"y\"}}",
+                2 => "\n",
+                3 => "{{b",
+                4 => "{{{{raw}}}}x{{{{/raw}}}}",
+                5 => "\\{{c}}",
+                _ => "{{!-- note --}}",
+            });
+        }
+        assert_eq!(tokens(&text), tokens_as_before(&text));
+        let line = "{{a}} ".repeat(2_000);
+        assert_eq!(tokens(&line), tokens_as_before(&line));
+    }
+
+    /// A long line of tags is read in time linear in its length: the line end is searched for
+    /// once, not once per tag, which read the rest of the line again for every tag (#2645).
+    #[test]
+    fn a_line_of_tags_reads_each_byte_a_bounded_number_of_times() {
+        for line in [
+            "{{a}} ".repeat(2_000),
+            "{{#is_match \"x\" \"y\"}}{{b}}".repeat(1_000),
+        ] {
+            READ.with(|read| read.set(0));
+            let _ = tokens(&line);
+            let read = READ.with(std::cell::Cell::get);
+            assert!(
+                read <= 2 * line.len(),
+                "the line-end searches read {read} bytes of {}",
+                line.len()
+            );
+        }
+    }
+
+    /// A long run of closed raw tags with no `{{{{/` after them is read in time linear in its
+    /// length: a search that finds no `{{{{/` is not made again (#2711). Each raw tag searched
+    /// the rest of the text for one, so a text of `n` of them was read `n` times over.
+    #[test]
+    fn raw_tags_without_a_raw_close_read_each_byte_a_bounded_number_of_times() {
+        // Counted, so it fails at once without the memo: 2 000 raw tags would make the
+        // searches read millions of positions.
+        let text = "{{{{a}}}}".repeat(2_000);
+        READ.with(|read| read.set(0));
+        let _ = tokens(&text);
+        let read = READ.with(std::cell::Cell::get);
+        assert!(
+            read <= 3 * text.len(),
+            "the searches read {read} positions of {}",
+            text.len()
+        );
+    }
+
+    /// The same at a size where the unfixed scan does not finish.
+    #[test]
+    fn raw_tags_without_a_raw_close_are_linear() {
+        let small = "{{{{a}}}} ".repeat(50);
+        assert_eq!(tokens(&small), tokens_as_before(&small));
+        let text = "{{{{a}}}}".repeat(150_000);
+        let started = std::time::Instant::now();
+        let found = tokens(&text);
+        assert_eq!(found.len(), 3 * 150_000);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "{} tokens took {:?}",
+            found.len(),
+            started.elapsed()
+        );
+    }
+
+    /// The proved kernel reads every message as the code before it did: the same tokens for
+    /// generated texts of braces, backslashes, quotes, sigils, digits, white space (Unicode's
+    /// too) and multi-byte characters.
+    #[test]
+    fn the_kernel_lexes_as_before() {
+        let alphabet = [
+            "{",
+            "{{",
+            "}",
+            "}}",
+            "\\",
+            "\"",
+            "'",
+            "!",
+            "#",
+            "^",
+            "/",
+            "@",
+            "[",
+            "]",
+            ".",
+            "-",
+            "_",
+            "1",
+            "3.5",
+            "a",
+            "is_match",
+            "eval",
+            "else",
+            "raw",
+            " ",
+            "\t",
+            "\n",
+            "\u{a0}",
+            "\u{2003}",
+            "\u{e9}",
+            "\u{1F600}",
+            "{{{{/",
+            "--",
+        ];
+        let mut seed: u32 = 7;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as usize
+        };
+        for _ in 0..20_000 {
+            let len = next() % 24;
+            let text: std::string::String = (0..len)
+                .map(|_| alphabet[next() % alphabet.len()])
+                .collect();
+            assert_eq!(tokens(&text), tokens_as_before(&text), "{text:?}");
+        }
+        for text in [
+            "{{severity}} {{@usr.id}} {{service.name}} {{[dot.key].name}}",
+            "{{{{raw}}}}{{ .x }}{{{{/raw}}}}",
+            "\\{{#is_mtach \"a\"}} and \\{{severity}}",
+            "{{!-- {{#is_mtach \"a\"}} --}}",
+        ] {
+            assert_eq!(tokens(text), tokens_as_before(text), "{text:?}");
+        }
     }
 }

@@ -1712,3 +1712,96 @@ fn sysdig_exception_fields_are_non_empty_and_non_blank() {
         );
     }
 }
+
+/// A SentinelOne correlation block with `time_window` and `cool_off`.
+fn sentinel_one_correlation(time_window: &str, cool_off: &str) -> Json {
+    json!({
+        "status": "STAGING",
+        "condition": {
+            "type": "Correlation",
+            "correlation": {
+                "entity": "host",
+                "match_in_order": true,
+                "time_window": time_window,
+                "sub_queries": [{"query": "a", "matches_required": 1}],
+            },
+            "cool_off": cool_off,
+        },
+    })
+}
+
+/// #2594: `validate` refuses a SentinelOne window or renotify count that is
+/// not positive, as deploy does; any other shape stays deploy's to judge.
+#[test]
+fn sentinel_one_refuses_a_window_that_is_not_positive() {
+    for refused in [
+        "0m",
+        "-5m",
+        "0h",
+        "-0m",
+        "+0h",
+        " -5 m",
+        "-99999999999999999999m",
+    ] {
+        let found = errors("sentinel_one", &sentinel_one_correlation(refused, "30m"));
+        assert_eq!(
+            found,
+            format!(
+                "condition.correlation.time_window: time_window {} must be a \
+                 positive number of minutes (30m) or hours (2h)",
+                repr::quote(refused)
+            ),
+        );
+        let found = errors("sentinel_one", &sentinel_one_correlation("1h", refused));
+        assert_eq!(
+            found,
+            format!(
+                "condition.cool_off: cool_off {} must be a positive number of \
+                 minutes (30m) or hours (2h)",
+                repr::quote(refused)
+            ),
+        );
+    }
+    // A positive count, and every shape deploy judges itself, still pass.
+    for passed in [
+        "1m",
+        "30m",
+        "2h",
+        "+5m",
+        "007h",
+        "30s",
+        "xm",
+        "m",
+        "99999999999999999999m",
+    ] {
+        let block = sentinel_one_correlation(passed, passed);
+        assert_eq!(errors("sentinel_one", &block), "", "{passed:?}");
+    }
+    let mut block = sentinel_one_correlation("1h", "30m");
+    block["condition"]["cool_off"] = Json::Null;
+    assert_eq!(errors("sentinel_one", &block), "");
+
+    // garde, on a model built without the conversion (the SDK, a dump).
+    let PlatformConfig::SentinelOne(mut config) =
+        valid("sentinel_one", &sentinel_one_correlation("1h", "30m"))
+    else {
+        unreachable!()
+    };
+    assert!(config.validate_with(&Pins::default()).is_ok());
+    config.condition.cool_off = Some("0m".to_owned());
+    if let Some(correlation) = config.condition.correlation.as_mut() {
+        correlation.time_window = "-5m".to_owned();
+    }
+    let report = config
+        .validate_with(&Pins::default())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        report.contains("time_window \"-5m\" must be a positive number"),
+        "{report}"
+    );
+    assert!(
+        report.contains("cool_off \"0m\" must be a positive number"),
+        "{report}"
+    );
+}

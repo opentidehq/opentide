@@ -1131,6 +1131,60 @@ mod lint {
         );
     }
 
+    /// #2844: three files of one name and one UUID prefix. `--fix` renames two
+    /// of them to the collision names; the next run keeps those names instead of
+    /// handing them out again in the order the files now sort in.
+    #[test]
+    fn a_file_on_its_collision_name_keeps_it_and_fix_converges() {
+        let fs = workspace();
+        let uuid = "11111111-1111-4111-8111-111111111111";
+        for file in ["a", "a-1", "a-2"] {
+            fs.write(format!("/ws/objects/rules/{file}.yaml"), rule(uuid, "A"));
+        }
+        let fixing = LintOptions {
+            fix: true,
+            ..options()
+        };
+        let first = run(&fs, &LintConfig::default(), &fixing);
+        assert_eq!(first.fixed, 2, "{:?}", codes(&first));
+        let second = run(&fs, &LintConfig::default(), &fixing);
+        assert!(
+            second.findings.is_empty(),
+            "a second run still finds {:?}",
+            codes(&second)
+        );
+        assert_eq!(second.fixed, 0);
+    }
+
+    /// A file is on its collision name only when what follows `{stem}-{uuid[:8]}-` is a counter:
+    /// an empty or a non-numeric rest is another name, and the file is renamed.
+    #[test]
+    fn a_file_is_on_its_collision_name_only_with_a_counter_after_it() {
+        for (file, in_place) in [
+            ("a-11111111", true),
+            ("a-11111111-2", true),
+            ("a-11111111-", false),
+            ("a-11111111-x", false),
+            ("a-11111111-2x", false),
+        ] {
+            let fs = workspace();
+            // The first object holds `a`; the second wants `a-11111111`.
+            fs.write("/ws/objects/rules/a.yaml", rule(U2, "A"));
+            fs.write(format!("/ws/objects/rules/{file}.yaml"), rule(U1, "A"));
+            let report = run(&fs, &LintConfig::default(), &options());
+            let found: Vec<String> = report
+                .findings
+                .iter()
+                .map(|finding| entry(finding)["expected"].as_str().unwrap().to_owned())
+                .collect();
+            if in_place {
+                assert!(found.is_empty(), "{file}: {found:?}");
+            } else {
+                assert_eq!(found, ["objects/rules/a-11111111.yaml"], "{file}");
+            }
+        }
+    }
+
     #[test]
     fn file_narrows_every_check_but_stems_still_collide() {
         let fs = workspace();

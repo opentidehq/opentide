@@ -65,8 +65,12 @@ fn grows_linearly(name: &str, build: impl Fn(usize) -> String) {
 
 #[test]
 fn broken_inputs_are_linear() {
-    let cases: [Case; 12] = [
+    let cases: [Case; 14] = [
         ("unclosed quotes", |n| "a=\"b ".repeat(n)),
+        ("unclosed single quotes", |n| "a='b ".repeat(n)),
+        ("escaped single quotes", |n| {
+            format!("a='{}", "\\'".repeat(n))
+        }),
         ("escaped quotes", |n| format!("a=\"{}", "\\\"".repeat(n))),
         ("stray closers", |n| "a ) ".repeat(n)),
         ("stray brackets", |n| "a ] ".repeat(n)),
@@ -120,6 +124,37 @@ fn long_valid_inputs_are_linear() {
         }),
         ("macros", |n| "`m(a)` ".repeat(n)),
         ("comments", |n| "a ```c``` ".repeat(n)),
+    ];
+    for (name, build) in cases {
+        grows_linearly(name, build);
+    }
+}
+
+/// A string left unclosed by a `\` before a line feed, after a run of escaped quotes: the lexer
+/// reads on after its quote, and so does the parenthesis check, so every escaped quote is a new
+/// start there. Each one scanned to the line feed again, quadratic (80 kB took 2.4 s in a release
+/// build); the check's memo answers them from the first scan (#2916, review of #3180).
+#[test]
+fn escaped_quotes_before_a_line_break_are_linear() {
+    let cases: [Case; 6] = [
+        ("a field value", |n| {
+            format!("index=main x=\"{}\\\n", "\\\"".repeat(n))
+        }),
+        ("a field value in a group", |n| {
+            format!("index=main (x=\"{}\\\n)", "\\\"".repeat(n))
+        }),
+        ("a phrase in a group", |n| {
+            format!("index=main (\"{}\\\n)", "\\\"".repeat(n))
+        }),
+        ("an eval expression", |n| {
+            format!("| eval x=(\"{}\\\n)", "\\\"".repeat(n))
+        }),
+        ("a match( directive", |n| {
+            format!("index=main | where match(x, \"{}\\\n)", "\\\"".repeat(n))
+        }),
+        ("a phrase", |n| {
+            format!("index=main \"{}\\\n \"", "\\\"".repeat(n))
+        }),
     ];
     for (name, build) in cases {
         grows_linearly(name, build);

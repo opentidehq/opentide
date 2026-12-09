@@ -1,0 +1,2 @@
+#### `opentide-connectors`
+- **Datadog's request loop drives `retry::Resends::next`: at most `MAX_RATE_LIMITED + 1` sends** ([#2629](https://github.com/opentidehq/opentide/issues/2629)). Rate limits and gateway or connection failures had separate budgets of three resends, so one request could be sent seven times; they now share one (proved with Verus). `datadog::rate_limited` and `datadog::RateLimited` are crate-private, and `RateLimited::Spent` is gone: the resends are counted by `Resends`.

@@ -8,34 +8,32 @@
 //! [`code_span`] and [`markdown_lines`] are the one copy for every place
 //! that writes Markdown, the command line's job summaries included (#1957).
 
+use std::collections::HashSet;
+
+use opentide_schema::std_specs::string_with_capacity;
+use vstd::prelude::*;
+
 /// Whitespace runs collapsed to one space, the ends trimmed.
 pub fn collapse(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Every `|` not already escaped, escaped: a `|` after an odd run of
-/// backslashes is escaped already; after an even run (`\\|`) the
-/// backslashes escape each other, and the `|` would end the cell.
-pub fn escape_pipes(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut backslashes = 0usize;
-    for c in text.chars() {
-        if c == '|' && backslashes.is_multiple_of(2) {
-            out.push('\\');
-        }
-        out.push(c);
-        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
-    }
-    out
-}
-
 /// A name (an object's, a signal's) as Markdown text that renders as
-/// itself: `\\`, `[`, `]`, `<` and `>` backslash-escaped, so a name cannot
-/// open a link (`[x](javascript:…)`), an image or raw HTML (`<b>`).
+/// itself: `\\`, `[`, `]`, `<`, `>`, `*` and `~` backslash-escaped, and `_`
+/// unless it sits between two letters or digits, so a name cannot open a link
+/// (`[x](javascript:…)`), an image, raw HTML (`<b>`) or emphasis (`*x*`,
+/// `_x_`, `~~x~~`, #2873).
 ///
 /// A code span (a backtick run, the text, a closing run of the same length)
-/// is kept as it is: nothing in it is Markdown, and a backslash there would
-/// show.
+/// is kept as it is when it is on one line: nothing in it is Markdown, and a
+/// backslash there would show. One that holds a line break is not kept (#2800):
+/// a blank line, or a line that starts a block, ends the paragraph and the
+/// span with it, so the "code" would be live Markdown. Its backticks are
+/// escaped and what is between them is escaped like any text.
+///
+/// Callers collapse multi-line text to one line first; the escaping covers
+/// inline structure only (a line that starts a block, such as `#` or a list
+/// marker, is not escaped).
 pub fn markdown_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -47,16 +45,36 @@ pub fn markdown_text(text: &str) -> String {
         if c == '`' {
             let after = rest.trim_start_matches('`');
             let run = rest.len() - after.len();
-            out.extend(std::iter::repeat_n('`', run));
             rest = after;
-            // No closing run: the backticks are text, as CommonMark reads them.
-            if let Some((code, tail)) = closing_code_span(after, run) {
-                out.push_str(code);
-                rest = tail;
+            match closing_code_span(after, run) {
+                // A span on one line: CommonMark reads it as code.
+                Some((code, tail)) if !code.contains(['\n', '\r']) => {
+                    out.extend(std::iter::repeat_n('`', run));
+                    out.push_str(code);
+                    rest = tail;
+                }
+                // A span across a line break may end at the paragraph's end:
+                // the backticks are escaped, so no later run pairs with them.
+                Some(_) => {
+                    for _ in 0..run {
+                        out.push_str("\\`");
+                    }
+                }
+                // No closing run: the backticks are text, as CommonMark reads them.
+                None => out.extend(std::iter::repeat_n('`', run)),
             }
             continue;
         }
-        if matches!(c, '\\' | '[' | ']' | '<' | '>') {
+        // `_` between two letters or digits is no emphasis (CommonMark), so a
+        // snake_case name stays as it is; everywhere else it is escaped.
+        let intraword = c == '_'
+            && out.chars().next_back().is_some_and(char::is_alphanumeric)
+            && chars
+                .as_str()
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric);
+        if matches!(c, '\\' | '[' | ']' | '<' | '>' | '*' | '~') || (c == '_' && !intraword) {
             out.push('\\');
         }
         out.push(c);
@@ -98,26 +116,28 @@ pub fn inline_code(text: &str) -> String {
     code_span(&text)
 }
 
-/// `text` as a code span, as it is: fenced with a run of backticks longer
+/// `text` as a code span on one line: fenced with a run of backticks longer
 /// than any it holds. Nothing in it is escaped; empty when the text is, as
 /// CommonMark has no empty code span (`` `` `` is two backticks as text).
 ///
+/// Each line ending (`\n`, `\r\n`, a lone `\r`) becomes a space, which is how
+/// a code span renders it. A line ending cannot stay: a blank line, or a line
+/// that starts a block (`>`, `#`, a list marker, a fence), ends the paragraph
+/// and the span with it, and what follows is Markdown (#2801).
+///
 /// It is padded with a space inside the fence when it starts or ends with a
 /// backtick, which would otherwise join the fence, and when it starts and
-/// ends with a space (a line ending counts as one), of which CommonMark
-/// strips one from each end.
+/// ends with a space, of which CommonMark strips one from each end.
 pub fn code_span(text: &str) -> String {
     if text.is_empty() {
         return String::new();
     }
-    let mut fence = "`".to_owned();
-    while text.contains(&fence) {
-        fence.push('`');
-    }
-    let space = [' ', '\n', '\r'];
-    let stripped = text.starts_with(space)
-        && text.ends_with(space)
-        && !text.chars().all(|c| space.contains(&c));
+    let text = line_endings_as_spaces(text);
+    let text = text.as_str();
+    // One pass (`fence_len`, proved): growing the fence a backtick at a time
+    // with a search of the whole text for each was quadratic (#2922).
+    let fence = "`".repeat(fence_len(text));
+    let stripped = text.starts_with(' ') && text.ends_with(' ') && !text.chars().all(|c| c == ' ');
     let padding = if stripped || text.starts_with('`') || text.ends_with('`') {
         " "
     } else {
@@ -126,27 +146,270 @@ pub fn code_span(text: &str) -> String {
     format!("{fence}{padding}{text}{padding}{fence}")
 }
 
+verus! {
+
+/// The length of the run of `c` just before index `i` of `s`: none before
+/// the start, past the end or after another character.
+pub open spec fn run_of(s: Seq<char>, i: int, c: char) -> nat
+    decreases i,
+{
+    if i <= 0 || i > s.len() {
+        0
+    } else if s[i - 1] == c {
+        run_of(s, i - 1, c) + 1
+    } else {
+        0
+    }
+}
+
+/// The run of backticks just before index `i` of `s`.
+pub open spec fn run_before(s: Seq<char>, i: int) -> nat {
+    run_of(s, i, '`')
+}
+
+/// A run before `i` reads only the text before `i`: one character more after
+/// it leaves it as it was.
+proof fn lemma_run_of_push(s: Seq<char>, d: char, i: int, c: char)
+    requires
+        0 <= i <= s.len(),
+    ensures
+        run_of(s.push(d), i, c) == run_of(s, i, c),
+    decreases i,
+{
+    if i > 0 {
+        assert(s.push(d)[i - 1] == s[i - 1]);
+        lemma_run_of_push(s, d, i - 1, c);
+    }
+}
+
+/// The run at the end after one character more: one longer after a `c`,
+/// none after anything else.
+proof fn lemma_run_of_end(s: Seq<char>, d: char, c: char)
+    ensures
+        run_of(s.push(d), s.len() + 1 as int, c) == if d == c {
+            run_of(s, s.len() as int, c) + 1
+        } else {
+            0
+        },
+{
+    lemma_run_of_push(s, d, s.len() as int, c);
+    assert(s.push(d)[s.len() as int] == d);
+}
+
+/// The length of a code span's fence for `text`: one backtick longer than
+/// its longest run, in one pass (#2922).
+///
+/// Proved: longer than every run of backticks in `text`, and exactly one
+/// longer than one of them (so no longer than it needs to be). `requires`
+/// holds for every Rust string: it has fewer characters than bytes, and at
+/// most `isize::MAX` bytes.
+pub fn fence_len(text: &str) -> (r: usize)
+    requires
+        text@.len() < usize::MAX,
+    ensures
+        forall|i: int| 0 <= i <= text@.len() ==> run_before(text@, i) < r,
+        exists|i: int| 0 <= i <= text@.len() && run_before(text@, i) + 1 == r,
+{
+    let mut longest: usize = 0;
+    let mut run: usize = 0;
+    let ghost mut read: Seq<char> = Seq::empty();
+    let ghost mut at: int = 0;
+    for c in iter: text.chars()
+        invariant
+            read == iter.history(),
+            read.len() <= text@.len(),
+            text@.len() < usize::MAX,
+            run == run_before(read, read.len() as int),
+            run <= read.len(),
+            longest <= read.len(),
+            forall|i: int| 0 <= i <= read.len() ==> #[trigger] run_before(read, i) <= longest,
+            0 <= at <= read.len(),
+            run_before(read, at) == longest,
+    {
+        let ghost before = read;
+        proof {
+            assert forall|i: int| 0 <= i <= before.len() implies #[trigger] run_before(
+                before.push(c),
+                i,
+            ) == run_before(before, i) by {
+                lemma_run_of_push(before, c, i, '`');
+            }
+            read = before.push(c);
+            assert(read[before.len() as int] == c);
+        }
+        if c == '`' {
+            run += 1;
+        } else {
+            run = 0;
+        }
+        proof {
+            // The run before the new end is the one before it, one longer
+            // after a backtick and none after anything else.
+            lemma_run_of_end(before, c, '`');
+            assert(run == run_before(read, read.len() as int));
+        }
+        if run > longest {
+            longest = run;
+            proof {
+                at = read.len() as int;
+            };
+        }
+        proof {
+            assert forall|i: int| 0 <= i <= read.len() implies #[trigger] run_before(read, i)
+                <= longest by {
+                if i < read.len() {
+                    assert(run_before(read, i) == run_before(before, i));
+                }
+            }
+        };
+    }
+    proof {
+        assert(read =~= text@);
+    }
+    longest + 1
+}
+
+/// `text` with `|` escaped where it would end a table cell: a `\\` added
+/// before each `|` that follows an even run of backslashes (none counts), as
+/// [`escape_pipes`] writes it.
+pub open spec fn pipes_escaped(text: Seq<char>) -> Seq<char>
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = text.drop_last();
+        let c = text.last();
+        let added = if c == '|' && run_of(before, before.len() as int, '\\') % 2 == 0 {
+            seq!['\\', '|']
+        } else {
+            seq![c]
+        };
+        pipes_escaped(before) + added
+    }
+}
+
+/// Whether every `|` of `s` follows an odd run of backslashes: escaped, so no
+/// `|` ends a table cell.
+pub open spec fn pipes_safe(s: Seq<char>) -> bool {
+    forall|i: int| 0 <= i < s.len() && #[trigger] s[i] == '|' ==> run_of(s, i, '\\') % 2 == 1
+}
+
+/// Every `|` not already escaped, escaped: a `|` after an odd run of
+/// backslashes is escaped already; after an even run (`\\|`) the
+/// backslashes escape each other, and the `|` would end the cell.
+///
+/// Proved: the result is `text` with a `\\` added before each `|` that
+/// follows an even run of backslashes (`pipes_escaped`), and no `|` of it
+/// follows an even run (`pipes_safe`). `requires` holds for every Rust
+/// string, as for [`fence_len`].
+#[expect(
+    clippy::manual_is_multiple_of,
+    reason = "Verus has no specification of `is_multiple_of`"
+)]
+pub fn escape_pipes(text: &str) -> (r: String)
+    requires
+        text@.len() < usize::MAX,
+    ensures
+        r@ == pipes_escaped(text@),
+        pipes_safe(r@),
+{
+    let mut out = string_with_capacity(text.len());
+    let mut backslashes = 0usize;
+    let ghost mut read: Seq<char> = Seq::empty();
+    for c in iter: text.chars()
+        invariant
+            read == iter.history(),
+            read.len() <= text@.len(),
+            text@.len() < usize::MAX,
+            out@ == pipes_escaped(read),
+            backslashes == run_of(read, read.len() as int, '\\'),
+            backslashes == run_of(out@, out@.len() as int, '\\'),
+            backslashes <= read.len(),
+            pipes_safe(out@),
+    {
+        let ghost before = read;
+        let ghost old_out = out@;
+        proof {
+            read = before.push(c);
+            assert(read.drop_last() =~= before);
+            assert(read.last() == c);
+        }
+        if c == '|' && backslashes % 2 == 0 {
+            out.push('\\');
+            proof {
+                lemma_run_of_end(old_out, '\\', '\\');
+            };
+        }
+        let ghost mid = out@;
+        out.push(c);
+        proof {
+            // The run before the new `|` (or any character) is the run `mid`
+            // ends with; every earlier index keeps its run.
+            lemma_run_of_end(mid, c, '\\');
+            lemma_run_of_end(before, c, '\\');
+            assert(out@ == mid.push(c));
+            assert forall|i: int| 0 <= i < mid.len() && #[trigger] mid[i] == '|' implies run_of(
+                mid,
+                i,
+                '\\',
+            ) % 2 == 1 by {
+                if mid.len() > old_out.len() {
+                    assert(mid == old_out.push('\\'));
+                    assert(mid[i] == old_out[i]);
+                    lemma_run_of_push(old_out, '\\', i, '\\');
+                }
+            }
+            assert forall|i: int| 0 <= i < out@.len() && #[trigger] out@[i] == '|' implies run_of(
+                out@,
+                i,
+                '\\',
+            ) % 2 == 1 by {
+                if i < mid.len() {
+                    assert(out@[i] == mid[i]);
+                    lemma_run_of_push(mid, c, i, '\\');
+                } else {
+                    lemma_run_of_push(mid, c, i, '\\');
+                }
+            }
+            reveal_with_fuel(pipes_escaped, 2);
+        }
+        backslashes = if c == '\\' {
+            backslashes + 1
+        } else {
+            0
+        };
+    }
+    proof {
+        assert(read =~= text@);
+    }
+    out
+}
+
+} // verus!
+
+/// `text` with each line ending (`\r\n` is one) replaced by a space.
+fn line_endings_as_spaces(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < text.len() {
+        let (end, next) = opentide_core::text::next_line(text, at);
+        out.push_str(text.get(at..end).unwrap_or_default());
+        if next > end {
+            out.push(' ');
+        }
+        at = next;
+    }
+    out
+}
+
 /// The lines of `text` as Markdown reads them: a line ends at `\n`, `\r\n`
 /// or a lone `\r` (CommonMark), and a line ending at the end of the text
 /// starts no line after it. A writer that must keep text on one line, a
-/// table cell, joins these.
+/// table cell, joins these. They are `opentide_core::text::lines`, the one
+/// line iterator (#2928).
 pub fn markdown_lines(text: &str) -> impl Iterator<Item = &str> {
-    let mut rest = text;
-    std::iter::from_fn(move || {
-        if rest.is_empty() {
-            return None;
-        }
-        let Some(at) = rest.find(['\r', '\n']) else {
-            return Some(std::mem::take(&mut rest));
-        };
-        // `at` is the offset of an ASCII byte, so a char boundary.
-        let (line, ending) = rest.split_at_checked(at)?;
-        rest = ending
-            .strip_prefix("\r\n")
-            .or_else(|| ending.get(1..))
-            .unwrap_or_default();
-        Some(line)
-    })
+    opentide_core::text::lines(text)
 }
 
 /// `text` without ATT&CK's inline `(Citation: …)` markers, and the blanks
@@ -263,6 +526,199 @@ where
         .join("\n\n")
 }
 
+/// Author Markdown with its raw HTML made inert: a `<` that would open a tag,
+/// a closing tag, a comment, a declaration or a processing instruction
+/// (`<b`, `</b`, `<!--`, `<?`) is written `&lt;`, which every renderer shows as
+/// `<` and none runs (#2820). Emphasis, lists, links and the rest of the
+/// author's Markdown are kept.
+///
+/// What is left as written is only what is certainly not Markdown or HTML in
+/// every renderer: a fenced code block that opens at the start of a line
+/// (CommonMark's fence rules), a code span on one line, a
+/// backslash-escaped `<`, and a `<` that opens nothing (`a < b`). When the
+/// structure is open to doubt the `<` is escaped, which shows as the same
+/// text in prose and as `&lt;` in code, never as markup: a span that runs
+/// over a line break, a line with a `|` (a table row splits cells there), a
+/// line with `\``, a line whose backtick runs could pair with an earlier
+/// unpaired run of the same length, a fence indented or inside a list or
+/// quote, and an indented code block. A bare autolink (`https://…`, `www.…`,
+/// an email) stays: it is the author's content and every renderer reads it
+/// the same. An angle autolink (`<https://…>`) is escaped, as it looks like
+/// a tag.
+pub fn escape_html(text: &str) -> String {
+    // Renderers disagree on a lone CR (CommonMark ends a line with it, others
+    // do not), so no fence or span in such text is certain: escape them all.
+    if has_lone_cr(text) {
+        return escape_tags(text, false, &mut HashSet::new());
+    }
+    let mut out = String::with_capacity(text.len());
+    // Lengths of backtick runs that an earlier line left unpaired: one of
+    // them can pair with a later run of its length, anywhere in the block.
+    let mut open_runs: HashSet<usize> = HashSet::new();
+    // The fence that is open: its character and length.
+    let mut fence: Option<(char, usize)> = None;
+    // Set by a fence the renderer may open or close where this does not (one
+    // indented or inside a list or quote): which later line opens a fence is
+    // then in doubt, so none is trusted.
+    let mut fences_in_doubt = false;
+    for line in text.split_inclusive('\n') {
+        match fence {
+            Some(open) => {
+                out.push_str(line);
+                if fence_closes(line, open) {
+                    fence = None;
+                }
+            }
+            None => {
+                let marker = fence_marker(line).filter(|_| !fences_in_doubt);
+                if let Some(marker) = marker {
+                    out.push_str(line);
+                    fence = Some(marker);
+                } else {
+                    fences_in_doubt |= looks_like_fence(line);
+                    out.push_str(&escape_line(line, &mut open_runs));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether `text` has a `\r` that no `\n` follows.
+fn has_lone_cr(text: &str) -> bool {
+    let mut at = 0;
+    while at < text.len() {
+        let (end, next) = opentide_core::text::next_line(text, at);
+        if next - end == 1 && text.as_bytes().get(end) == Some(&b'\r') {
+            return true;
+        }
+        at = next;
+    }
+    false
+}
+
+/// The fence character and length when `line` opens a fenced code block:
+/// three or more backticks or tildes at the start of the line. A fence
+/// indented, or inside a list item or a quote, ends with its container, so
+/// only one at column 0 is trusted. A backtick fence's info string cannot
+/// hold a backtick (`` ```x` `` is a paragraph, not a fence); a tilde
+/// fence's can.
+fn fence_marker(line: &str) -> Option<(char, usize)> {
+    let body = line.trim_end_matches(['\n', '\r']);
+    let c = body.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let run = body.chars().take_while(|d| *d == c).count();
+    let info = body.trim_start_matches(c);
+    (run >= 3 && !(c == '`' && info.contains('`'))).then_some((c, run))
+}
+
+/// Whether `line` could open a fence in a renderer: three backticks or tildes
+/// after white space, quote marks and list markers of any depth.
+fn looks_like_fence(line: &str) -> bool {
+    let mut rest = line.trim_start_matches([' ', '\t']);
+    loop {
+        let body = if let Some(tail) = rest.strip_prefix(['>', '-', '*', '+']) {
+            tail
+        } else {
+            let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+            match digits.strip_prefix(['.', ')']) {
+                Some(tail) if digits.len() < rest.len() => tail,
+                _ => break,
+            }
+        };
+        rest = body.trim_start_matches([' ', '\t']);
+    }
+    ["```", "~~~"].iter().any(|fence| rest.starts_with(fence))
+}
+
+/// Whether `line` closes the fence `(c, n)`: at most three spaces, a run of
+/// `c` at least `n` long, then only spaces and tabs.
+fn fence_closes(line: &str, (c, n): (char, usize)) -> bool {
+    let body = line.trim_end_matches(['\n', '\r']);
+    let trimmed = body.trim_start_matches(' ');
+    if body.len() - trimmed.len() > 3 {
+        return false;
+    }
+    let rest = trimmed.trim_start_matches(c);
+    trimmed.len() - rest.len() >= n && rest.trim_matches([' ', '\t']).is_empty()
+}
+
+/// The lengths of the maximal backtick runs of `line`.
+fn backtick_runs(line: &str) -> Vec<usize> {
+    let mut runs = Vec::new();
+    let mut rest = line;
+    while let Some((_, from)) = rest.split_once('`') {
+        let after = from.trim_start_matches('`');
+        runs.push(from.len() - after.len() + 1);
+        rest = after;
+    }
+    runs
+}
+
+/// [`escape_html`] over one line outside fenced code; `open_runs` carries the
+/// backtick runs earlier lines left unpaired.
+fn escape_line(line: &str, open_runs: &mut HashSet<usize>) -> String {
+    let runs = backtick_runs(line);
+    let doubtful = line.contains('|')
+        || line.contains("\\`")
+        || runs.iter().any(|run| open_runs.contains(run));
+    if doubtful {
+        // A backslash before a run escapes its first backtick: the run that
+        // is left is one shorter.
+        open_runs.extend(runs.iter().flat_map(|run| [*run, run.saturating_sub(1)]));
+        return escape_tags(line, false, open_runs);
+    }
+    escape_tags(line, true, open_runs)
+}
+
+/// `line` with each `<` that opens a tag escaped; with `spans`, a code span on
+/// the line is kept and a run that pairs with nothing is added to `open_runs`.
+fn escape_tags(line: &str, spans: bool, open_runs: &mut HashSet<usize>) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        let mut chars = rest.chars();
+        chars.next();
+        let after_c = chars.as_str();
+        match c {
+            '`' if spans => {
+                let after = rest.trim_start_matches('`');
+                let run = rest.len() - after.len();
+                out.extend(std::iter::repeat_n('`', run));
+                rest = after;
+                if let Some((code, tail)) = closing_code_span(after, run) {
+                    out.push_str(code);
+                    rest = tail;
+                } else {
+                    open_runs.insert(run);
+                }
+            }
+            '\\' => {
+                out.push('\\');
+                rest = after_c;
+                if let Some(next) = rest.chars().next() {
+                    out.push(next);
+                    let mut chars = rest.chars();
+                    chars.next();
+                    rest = chars.as_str();
+                }
+            }
+            '<' if after_c
+                .chars()
+                .next()
+                .is_some_and(|n| n.is_ascii_alphabetic() || matches!(n, '/' | '!' | '?')) =>
+            {
+                out.push_str("&lt;");
+                rest = after_c;
+            }
+            _ => {
+                out.push(c);
+                rest = after_c;
+            }
+        }
+    }
+    out
+}
+
 /// `str.title()` for the type and direction words tables show.
 pub fn title_case(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -286,6 +742,136 @@ pub fn title_case(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+
+    #[test]
+    fn escape_html_makes_markup_inert_and_keeps_the_rest() {
+        assert_eq!(
+            escape_html("<img src=x onerror=alert(1)>"),
+            "&lt;img src=x onerror=alert(1)>"
+        );
+        assert_eq!(
+            escape_html("<script>x</script>"),
+            "&lt;script>x&lt;/script>"
+        );
+        assert_eq!(escape_html("a <!-- c --> b"), "a &lt;!-- c --> b");
+        assert_eq!(escape_html("a < b and 1<2"), "a < b and 1<2");
+        assert_eq!(
+            escape_html("`<b>` and ``a <i> ` b``"),
+            "`<b>` and ``a <i> ` b``"
+        );
+        assert_eq!(escape_html("\\<b>"), "\\<b>");
+        let fenced = "x <b>\n```html\n<script>\n```\n<i>\n~~~\n<u>\n";
+        assert_eq!(
+            escape_html(fenced),
+            "x &lt;b>\n```html\n<script>\n```\n&lt;i>\n~~~\n<u>\n"
+        );
+        let autolink = "see https://example.com/a_b and www.example.com, me@example.com *bold*";
+        assert_eq!(escape_html(autolink), autolink);
+    }
+
+    /// Whether the renderer reads any raw HTML in `text`.
+    fn has_html(text: &str) -> bool {
+        Parser::new_ext(text, Options::all()).any(|event| {
+            matches!(
+                event,
+                Event::Html(_) | Event::InlineHtml(_) | Event::Start(Tag::HtmlBlock)
+            )
+        })
+    }
+
+    /// A tilde fence has no such rule, so its content is code.
+    #[test]
+    fn a_backtick_in_a_backtick_fence_info_string_is_not_a_fence() {
+        // CommonMark: "```x`" opens no fence (its info string holds a backtick),
+        // so the next line is a paragraph and its tag is raw HTML unless escaped.
+        let text = "```x`\n<img src=x onerror=alert(1)>";
+        assert!(!has_html(&escape_html(text)), "{:?}", escape_html(text));
+        assert_eq!(escape_html(text), "```x`\n&lt;img src=x onerror=alert(1)>");
+        let tildes = "~~~x`\n<img src=x>\n~~~\n";
+        assert_eq!(escape_html(tildes), tildes);
+    }
+
+    /// Each text is a bypass an earlier version of `escape_html` let through:
+    /// the renderer pairs backticks, cuts spans and ends fences differently
+    /// from a scan of the text alone.
+    #[test]
+    fn what_the_renderer_structures_differently_is_still_escaped() {
+        for text in [
+            // A span cannot cross the start of a quote, so the pairs shift.
+            "<img onerror=1>`<img onerror=1>\n> `",
+            "`\n`<img onerror=1>`",
+            "`\n> `q`<img onerror=1>`",
+            // An earlier unpaired run pairs with one inside a later span.
+            "`\n`` x ` <img onerror=1> ``",
+            // A table row splits its cells at a pipe, spans or not.
+            "| a | b |\n|-|-|\n| ` | `x` <img onerror=1> `",
+            "| a |\n|-|\n| a ` | <img onerror=1> ` |",
+            // A lone CR ends the line, and the fence with it.
+            "```\n<b>\n```\r<img onerror=1>",
+            // A fence in a list item ends with the item.
+            "- a\n   ```\n<img onerror=1>",
+            "> ```\n<img onerror=1>",
+        ] {
+            let escaped = escape_html(text);
+            assert!(!has_html(&escaped), "{text:?} -> {escaped:?}");
+        }
+    }
+
+    #[test]
+    fn closing_fences_follow_commonmark() {
+        // Too short, a different character, text after it, four spaces in:
+        // none closes the block, so the tag stays code.
+        for closer in ["``", "``  ", "~~~", "``` x", "    ```"] {
+            let text = format!("```\n{closer}\n<b>\n");
+            assert_eq!(escape_html(&text), text, "{closer:?}");
+        }
+        // Longer, three spaces in, trailing white space: it closes.
+        for closer in ["````", "   ```", "```  "] {
+            let text = format!("```\n{closer}\n<b>\n");
+            assert_eq!(
+                escape_html(&text),
+                format!("```\n{closer}\n&lt;b>\n"),
+                "{closer:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn backtick_runs_are_the_lengths_of_the_maximal_runs() {
+        assert_eq!(backtick_runs("a `` b ``` c ` d"), [2, 3, 1]);
+        assert_eq!(backtick_runs("````"), [4]);
+        assert!(backtick_runs("no ticks").is_empty());
+    }
+
+    proptest! {
+        /// The guard: whatever an author writes, the renderer reads no raw
+        /// HTML in what `escape_html` returns.
+        #[test]
+        fn escape_html_leaves_no_html_event(
+            text in prop::collection::vec(
+                prop::sample::select(vec![
+                    "```", "~~~", "````", "``", "`", "<img onerror=1>", "<!--", "<b>", "</b>",
+                    "<?x", "\n", "\n\n", "\r", "\r\n", " ", "  ", "   ", "    ", "> ", "- ", "1. ", "* ",
+                    "|", "|-|", "\n|-|\n", "\\`", "<a href=\"`\">",
+                    "\\", "x", "info", "&", "<", "\t", "#", "|",
+                ]),
+                0..14,
+            ).prop_map(|parts| parts.concat())
+        ) {
+            let escaped = escape_html(&text);
+            prop_assert!(!has_html(&escaped), "{text:?} -> {escaped:?}");
+        }
+
+        #[test]
+        fn escape_html_leaves_no_html_event_in_random_text(
+            text in "[a-z<>/!?&;=\"`~ \n\\*>#.0-9-]{0,80}"
+        ) {
+            let escaped = escape_html(&text);
+            prop_assert!(!has_html(&escaped), "{text:?} -> {escaped:?}");
+        }
+    }
 
     #[test]
     fn names_cannot_open_links_or_html() {
@@ -304,6 +890,261 @@ mod tests {
         assert_eq!(markdown_text("é`<é>`é <"), "é`<é>`é \\<");
     }
 
+    /// #2800: a backtick pair across a blank line is not a code span in
+    /// CommonMark: the paragraph ends first, and what follows is Markdown.
+    #[test]
+    fn a_backtick_pair_across_a_blank_line_is_not_a_code_span() {
+        // The fuzz target's input (`known/docs/markdown-text-blank-line`).
+        assert_eq!(
+            markdown_text("`\n\n<img src=x>`"),
+            "\\`\n\n\\<img src=x\\>`"
+        );
+        // A line that starts a block ends the paragraph as a blank line does.
+        assert_eq!(markdown_text("`a\n> <b>`"), "\\`a\n\\> \\<b\\>`");
+        assert_eq!(markdown_text("`a\r\r<b>`"), "\\`a\r\r\\<b\\>`");
+        // On one line it is still a code span, kept as it is.
+        assert_eq!(markdown_text("`<b>` <i>"), "`<b>` \\<i\\>");
+    }
+
+    /// #2801: a paragraph break ends a code span; `code_span` writes one line.
+    #[test]
+    fn a_code_span_with_a_paragraph_break_stays_one_span() {
+        assert_eq!(code_span("`a`\n\n<b>"), "`` `a`  <b> ``");
+        assert_eq!(code_span("\n>"), "` >`");
+        assert_eq!(code_span("a\r\nb\rc"), "`a b c`");
+        for text in [
+            "`a`\n\n<b>",
+            "\n>",
+            "a\n# b",
+            "a\n\n- b",
+            "a\n```\nb",
+            "\n\n",
+        ] {
+            let span = code_span(text);
+            let events: Vec<Event<'_>> = Parser::new(&span).collect();
+            assert!(
+                matches!(
+                    events.as_slice(),
+                    [
+                        Event::Start(Tag::Paragraph),
+                        Event::Code(_),
+                        Event::End(TagEnd::Paragraph)
+                    ]
+                ),
+                "{text:?}: {events:?}"
+            );
+        }
+    }
+
+    /// #2800: a heading is one line, whatever its name holds.
+    #[test]
+    fn a_heading_with_a_line_break_stays_a_heading() {
+        use super::super::page::heading;
+        assert_eq!(heading(1, &markdown_text("a\n\nb\r\nc")), "# a  b c\n");
+    }
+
+    /// The characters Markdown and HTML are made of, and a few others.
+    const ALPHABET: &[&str] = &[
+        "`",
+        "``",
+        "```",
+        "\\",
+        "<",
+        ">",
+        "[",
+        "]",
+        "(",
+        ")",
+        "!",
+        "|",
+        "\n",
+        "\r",
+        "\r\n",
+        " ",
+        "  ",
+        "a",
+        "b",
+        "&",
+        "#",
+        "*",
+        "_",
+        "-",
+        "=",
+        ":",
+        "/",
+        "~",
+        "\t",
+        "é",
+        "😀",
+        "<b>",
+        "<!--",
+        "-->",
+        "](x)",
+        "<http://x>",
+        "javascript:",
+        "1.",
+        "+",
+    ];
+
+    fn drawn_text() -> impl Strategy<Value = String> {
+        proptest::collection::vec(proptest::sample::select(ALPHABET), 0..32)
+            .prop_map(|parts| parts.concat())
+    }
+
+    /// A name is never emphasis, strong text or strikethrough (#2873), and a
+    /// snake_case name keeps its underscores as they are.
+    #[test]
+    fn a_name_is_never_emphasis() {
+        let options = Options::ENABLE_STRIKETHROUGH;
+        for name in [
+            "*em*",
+            "**strong**",
+            "***both***",
+            "_em_",
+            "__strong__",
+            "~~gone~~",
+            "~x~",
+            "a *b* c",
+            "_a_b_",
+            "x_ y_",
+        ] {
+            let paragraph = format!("w {} z", markdown_text(name));
+            let events: Vec<Event<'_>> = Parser::new_ext(&paragraph, options).collect();
+            assert!(
+                !events.iter().any(|event| matches!(
+                    event,
+                    Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough)
+                )),
+                "{name:?}: {paragraph:?}: {events:?}"
+            );
+        }
+        assert_eq!(markdown_text("snake_case_name"), "snake_case_name");
+        assert_eq!(markdown_text("_x_"), "\\_x\\_");
+    }
+
+    /// Markup `events` must not hold: HTML (block or inline), links, images
+    /// and footnotes, which only text from a rule would add.
+    fn markup(events: &[Event<'_>]) -> Option<String> {
+        events.iter().find_map(|event| match event {
+            Event::Html(_)
+            | Event::InlineHtml(_)
+            | Event::Start(Tag::Link { .. } | Tag::Image { .. } | Tag::HtmlBlock) => {
+                Some(format!("{event:?}"))
+            }
+            _ => None,
+        })
+    }
+
+    /// Whether `events` hold a block other than the paragraphs given.
+    fn blocks(events: &[Event<'_>]) -> usize {
+        events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    Event::Start(
+                        Tag::Heading { .. } | Tag::BlockQuote(_) | Tag::List(_) | Tag::CodeBlock(_)
+                    ) | Event::Rule
+                )
+            })
+            .count()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+
+        /// `markdown_text` writes inline text: on one line (what every caller
+        /// gives it: names, cells, collapsed free text) it is one paragraph,
+        /// whatever it holds; on several lines it is still never markup
+        /// (`markdown_text_is_never_markup`).
+        #[test]
+        fn one_line_of_markdown_text_is_one_paragraph(text in drawn_text()) {
+            let line = collapse(&text);
+            let paragraph = format!("x {}", markdown_text(&line));
+            let events: Vec<Event<'_>> = Parser::new_ext(&paragraph, Options::all()).collect();
+            prop_assert_eq!(markup(&events), None, "{:?}", paragraph);
+            prop_assert_eq!(blocks(&events), 0, "{:?}: {:?}", paragraph, events);
+            let paragraphs = events.iter().filter(|e| matches!(e, Event::Start(Tag::Paragraph))).count();
+            prop_assert_eq!(paragraphs, 1, "{:?}: {:?}", paragraph, events);
+        }
+
+        /// A pipe in a code span in a table cell is written `\|`, so the
+        /// cell does not end there (GFM splits cells before it reads code).
+        #[test]
+        fn a_code_span_in_a_cell_stays_in_its_cell(text in drawn_text()) {
+            let row = super::super::page::table(&["h"], &[[inline_code(&text)]]);
+            let events: Vec<Event<'_>> = Parser::new_ext(&row, Options::ENABLE_TABLES).collect();
+            let cells = events.iter().filter(|e| matches!(e, Event::Start(Tag::TableCell))).count();
+            // The header's cell and the one cell of the row.
+            prop_assert_eq!(cells, 2, "{:?}", row);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+        /// Text through `markdown_text` is never HTML, a link or an image,
+        /// in a paragraph, a table cell or a heading, and in a cell or a
+        /// heading it adds no block: one table (a header, a rule and one row
+        /// of cells) or one heading.
+        #[test]
+        fn markdown_text_is_never_markup(text in drawn_text()) {
+            let escaped = markdown_text(&text);
+            let paragraph = format!("x {escaped} y");
+            let events: Vec<Event<'_>> = Parser::new_ext(&paragraph, Options::ENABLE_TABLES).collect();
+            prop_assert_eq!(markup(&events), None, "paragraph {:?}", paragraph);
+
+            let table = format!("| h |\n|---|\n| {} |\n", table_cell(&escaped));
+            let events: Vec<Event<'_>> = Parser::new_ext(&table, Options::ENABLE_TABLES).collect();
+            prop_assert_eq!(markup(&events), None, "table {:?}", table);
+            let rows = events.iter().filter(|e| matches!(e, Event::Start(Tag::TableRow))).count();
+            let tables = events.iter().filter(|e| matches!(e, Event::Start(Tag::Table(_)))).count();
+            let blocks = events.iter().filter(|e| matches!(e, Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::BlockQuote(_) | Tag::List(_) | Tag::CodeBlock(_)))).count();
+            prop_assert_eq!((tables, rows, blocks), (1, 1, 0), "table {:?}", table);
+
+            let heading = super::super::page::heading(2, &escaped);
+            let events: Vec<Event<'_>> = Parser::new(&heading).collect();
+            prop_assert_eq!(markup(&events), None, "heading {:?}", heading);
+            let starts: Vec<&Event<'_>> = events.iter().filter(|e| matches!(e, Event::Start(_))).collect();
+            prop_assert!(
+                matches!(starts.first(), Some(Event::Start(Tag::Heading { .. }))) && !starts.iter().skip(1).any(|e| matches!(e, Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::BlockQuote(_) | Tag::List(_) | Tag::CodeBlock(_)))),
+                "heading {:?}: {:?}", heading, events
+            );
+        }
+
+        /// Text through `code_span` is one code span with the text in it
+        /// (its line endings as spaces) and nothing else, whatever it holds.
+        #[test]
+        fn code_span_is_always_one_span(text in drawn_text()) {
+            let span = code_span(&text);
+            if text.is_empty() {
+                prop_assert_eq!(span, "");
+                return Ok(());
+            }
+            let events: Vec<Event<'_>> = Parser::new(&span).collect();
+            let [Event::Start(Tag::Paragraph), Event::Code(code), Event::End(TagEnd::Paragraph)] = events.as_slice() else {
+                return Err(TestCaseError::fail(format!("{text:?} -> {span:?}: {events:?}")));
+            };
+            let want = line_endings_as_spaces(&text);
+            prop_assert_eq!(code.as_ref(), want.as_str());
+        }
+
+        /// `inline_code` too: one span with the text's words in it.
+        #[test]
+        fn inline_code_is_always_one_span(text in drawn_text()) {
+            let span = inline_code(&text);
+            if collapse(&text).is_empty() {
+                prop_assert_eq!(span, "");
+                return Ok(());
+            }
+            let events: Vec<Event<'_>> = Parser::new(&span).collect();
+            let [Event::Start(Tag::Paragraph), Event::Code(code), Event::End(TagEnd::Paragraph)] = events.as_slice() else {
+                return Err(TestCaseError::fail(format!("{text:?} -> {span:?}: {events:?}")));
+            };
+            let want = collapse(&text);
+            prop_assert_eq!(code.as_ref(), want.as_str());
+        }
+    }
+
     #[test]
     fn a_pipe_after_escaped_backslashes_is_escaped() {
         assert_eq!(table_cell("a|b"), "a\\|b");
@@ -316,6 +1157,57 @@ mod tests {
     fn cells_are_one_line_with_pipes_escaped() {
         assert_eq!(table_cell(" a|b\\|c\n d "), "a\\|b\\|c d");
         assert_eq!(table_cell("  \n"), "-");
+    }
+
+    /// A `|` after an even run of backslashes (none, two) is escaped; after
+    /// an odd run it is escaped already. A backslash elsewhere is kept.
+    #[test]
+    fn a_pipe_after_an_even_run_of_backslashes_is_escaped() {
+        assert_eq!(escape_pipes(""), "");
+        assert_eq!(escape_pipes("a|b"), "a\\|b");
+        assert_eq!(escape_pipes("a\\|b"), "a\\|b");
+        assert_eq!(escape_pipes("a\\\\|b"), "a\\\\\\|b");
+        assert_eq!(escape_pipes("a\\\\\\|b"), "a\\\\\\|b");
+        assert_eq!(escape_pipes("||"), "\\|\\|");
+        assert_eq!(escape_pipes("\\x|"), "\\x\\|");
+        assert_eq!(escape_pipes("é|😀\\"), "é\\|😀\\");
+    }
+
+    /// The proof's properties, cross-checked on every text of up to five
+    /// characters from `\`, `|`, `a` and `é`: every `|` of the result follows
+    /// an odd run of backslashes, and only backslashes are added, at most one
+    /// per `|`.
+    #[test]
+    fn escape_pipes_leaves_no_pipe_after_an_even_run() {
+        let alphabet = ['\\', '|', 'a', 'é'];
+        let mut texts = vec![String::new()];
+        let mut last = texts.clone();
+        for _ in 0..5 {
+            last = last
+                .iter()
+                .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+            texts.extend(last.iter().cloned());
+        }
+        for text in texts {
+            let out = escape_pipes(&text);
+            let chars: Vec<char> = out.chars().collect();
+            for (i, c) in chars.iter().enumerate() {
+                let run = chars[..i].iter().rev().take_while(|d| **d == '\\').count();
+                if *c == '|' {
+                    assert_eq!(run % 2, 1, "{text:?} -> {out:?}");
+                }
+            }
+            // Only backslashes are added, and no more than one per `|`.
+            assert!(
+                out.len() - text.len() <= text.matches('|').count(),
+                "{text:?}"
+            );
+            assert_eq!(
+                out.chars().filter(|c| *c != '\\').collect::<String>(),
+                text.chars().filter(|c| *c != '\\').collect::<String>()
+            );
+        }
     }
 
     #[test]
@@ -335,7 +1227,7 @@ mod tests {
         // starts and ends with one, so those spans take one more.
         assert_eq!(code_span(" a "), "`  a  `");
         assert_eq!(code_span(" é😀 "), "`  é😀  `");
-        assert_eq!(code_span("\né\n"), "` \né\n `");
+        assert_eq!(code_span("\né\n"), "`  é  `");
         // One end only, or spaces only: nothing is stripped.
         assert_eq!(code_span(" é"), "` é`");
         assert_eq!(code_span("😀 "), "`😀 `");
@@ -351,6 +1243,117 @@ mod tests {
         assert_eq!(code_span(""), "");
         assert_eq!(code_span("é"), "`é`");
         assert_eq!(code_span("😀"), "`😀`");
+    }
+
+    /// The fence is one longer than the longest run, wherever it is: first,
+    /// last, between shorter ones, after a multi-byte character.
+    #[test]
+    fn the_fence_is_one_longer_than_the_longest_run() {
+        assert_eq!(fence_len(""), 1);
+        assert_eq!(fence_len("abc"), 1);
+        assert_eq!(fence_len("```a`"), 4);
+        assert_eq!(fence_len("a`b``"), 3);
+        assert_eq!(fence_len("é``😀```é`"), 4);
+        assert_eq!(fence_len("``a``"), 3);
+        assert_eq!(code_span("a```b`c"), "````a```b`c````");
+        assert_eq!(code_span("a`b``c```"), "```` a`b``c``` ````");
+        assert_eq!(code_span("é``😀`"), "``` é``😀` ```");
+        assert_eq!(code_span("a``b``c"), "```a``b``c```");
+    }
+
+    /// Fails unless `code_span` of `4 * n` backticks takes less than 8 times
+    /// what `n` takes: linear work takes 4 times as long, quadratic 16. Each is
+    /// the best of three runs, the sizes alternated; a run under 50 ms passes
+    /// whatever the ratio, and a growth over the bound is measured again up to
+    /// three times (the shape of `opentide-spl`'s `assert_linear`). The fence
+    /// grew one backtick at a time with a search of the whole text for each,
+    /// so a text of `n` backticks cost `n` searches (#2922: 160,000 took 40 s
+    /// in a release build).
+    #[test]
+    fn a_long_backtick_run_is_linear() {
+        use std::time::{Duration, Instant};
+        let n = 5_000;
+        let time = |k: usize| {
+            let text = "`".repeat(k);
+            let started = Instant::now();
+            let span = code_span(&text);
+            let elapsed = started.elapsed();
+            assert_eq!(span.len(), 3 * k + 4, "{k}");
+            elapsed
+        };
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let (mut small, mut large) = (Duration::MAX, Duration::MAX);
+            for _ in 0..3 {
+                small = small.min(time(n));
+                large = large.min(time(4 * n));
+            }
+            if large < Duration::from_millis(50) || large < small * 8 {
+                return;
+            }
+            seen.push((small, large));
+        }
+        panic!(
+            "not linear from {n} to {} backticks in any of 3 measurements: {seen:?}",
+            4 * n
+        );
+    }
+
+    /// #2931: the helpers read the line iterator and give what the hand-written
+    /// scans gave, for every text of up to four pieces (each line break, a
+    /// multi-byte character, text).
+    #[test]
+    fn the_line_helpers_are_the_hand_written_scans_for_every_short_text() {
+        fn old_endings_as_spaces(text: &str) -> String {
+            let mut out = String::new();
+            let mut chars = text.chars().peekable();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\r' => {
+                        chars.next_if_eq(&'\n');
+                        out.push(' ');
+                    }
+                    '\n' => out.push(' '),
+                    _ => out.push(c),
+                }
+            }
+            out
+        }
+        fn old_lone_cr(text: &str) -> bool {
+            text.match_indices('\r')
+                .any(|(i, _)| text.as_bytes().get(i + 1) != Some(&b'\n'))
+        }
+        fn old_lines(text: &str) -> Vec<&str> {
+            let mut rest = text;
+            let mut out = Vec::new();
+            while !rest.is_empty() {
+                let Some(at) = rest.find(['\r', '\n']) else {
+                    out.push(std::mem::take(&mut rest));
+                    break;
+                };
+                let (line, ending) = rest.split_at(at);
+                rest = ending
+                    .strip_prefix("\r\n")
+                    .or_else(|| ending.get(1..))
+                    .unwrap_or_default();
+                out.push(line);
+            }
+            out
+        }
+        let pieces = ["a", "\u{e9}", "\u{1F600}", "\n", "\r\n", "\r"];
+        let mut texts = vec![String::new()];
+        for _ in 0..5 {
+            let more: Vec<String> = texts
+                .iter()
+                .flat_map(|prefix| pieces.iter().map(move |piece| format!("{prefix}{piece}")))
+                .collect();
+            for text in &texts {
+                assert_eq!(line_endings_as_spaces(text), old_endings_as_spaces(text));
+                assert_eq!(has_lone_cr(text), old_lone_cr(text), "{text:?}");
+                assert_eq!(markdown_lines(text).collect::<Vec<_>>(), old_lines(text));
+            }
+            texts = more;
+        }
     }
 
     #[test]
@@ -429,5 +1432,15 @@ mod tests {
             first_sentence("Été chaud. Le 😀 dort. Fin", 100),
             "Été chaud."
         );
+    }
+
+    #[test]
+    fn a_fence_after_a_list_marker_needs_digits_before_the_dot() {
+        assert!(looks_like_fence("1. ```"));
+        assert!(looks_like_fence("12) ~~~"));
+        assert!(looks_like_fence("> - ```"));
+        assert!(!looks_like_fence(". ```"));
+        assert!(!looks_like_fence(") ~~~"));
+        assert!(!looks_like_fence("x. ```"));
     }
 }

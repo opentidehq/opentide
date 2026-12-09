@@ -183,7 +183,7 @@ impl MicrosoftDefender {
                     let builder = cx
                         .http
                         .request(method.clone(), url)
-                        .header("Authorization", format!("Bearer {}", token.expose()))
+                        .secret_header("Authorization", format!("Bearer {}", token.expose()))
                         .header("Content-Type", "application/json");
                     match &bytes {
                         Some(bytes) => builder.body(bytes.clone()),
@@ -845,6 +845,7 @@ impl Deployer for MicrosoftDefender {
                 ));
             }
             Ok(DeployOutcome {
+                id_change: None,
                 events: vec![
                     crate::connector::DeployEvent::new(sent.event())
                         .with_field("rule_id", id.clone()),

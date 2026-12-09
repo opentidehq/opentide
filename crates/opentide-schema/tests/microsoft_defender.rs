@@ -1078,3 +1078,58 @@ fn every_graph_beta_property_is_modelled_or_listed_with_its_reason() {
         ["enabled", "disabled", "autoDisabled"]
     );
 }
+
+/// The schema's proved reader of a `schedule` (#2649) and the core's proved
+/// reader the Defender import writes back through (#2607) are two proofs of
+/// one grammar: they agree on every text.
+#[test]
+fn the_schedule_readers_of_the_schema_and_the_core_agree() {
+    use opentide_core::duration::{Schedule, read_schedule};
+    let mut texts: Vec<String> = [
+        "",
+        "N",
+        "NR",
+        "NRT",
+        "NRTH",
+        "nrt",
+        " NRT",
+        "NRT ",
+        "H",
+        "D",
+        "0H",
+        "0D",
+        "01H",
+        "1h",
+        "1d",
+        "1M",
+        "PT1H",
+        "-1H",
+        "+1H",
+        "1.5H",
+        "1 H",
+        "1é",
+        "1😀",
+        "é",
+        "😀",
+        "١H",
+        "18446744073709551615H",
+        "18446744073709551616H",
+        "99999999999999999999D",
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect();
+    for count in ["1", "9", "10", "24", "168", "4294967296"] {
+        for unit in ['H', 'D', 'M', 'T', 'h', 'é'] {
+            texts.push(format!("{count}{unit}"));
+        }
+    }
+    for text in &texts {
+        let core = read_schedule(text).map(|schedule| match schedule {
+            Schedule::NearRealTime => Duration::NearRealTime,
+            Schedule::Hours(hours) => Duration::Hours(hours),
+            Schedule::Days(days) => Duration::Days(days),
+        });
+        assert_eq!(Duration::parse(text), core, "{text:?}");
+    }
+}

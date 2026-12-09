@@ -33,6 +33,12 @@ mod highlight;
 // AST, for the crate's corpus, tree and conformance tests (`tests/`). Not an API.
 #[doc(hidden)]
 pub mod lexer;
+#[cfg(test)]
+#[expect(
+    dead_code,
+    reason = "a copy of the old lexer: the tests call its `lex` only"
+)]
+mod lexer_as_before;
 #[doc(hidden)]
 pub mod lexical;
 mod nav;
@@ -226,13 +232,12 @@ pub fn sequences(source: &str) -> Vec<SequenceInfo> {
 }
 
 fn maxspan_millis(unit: &ast::TimeUnit, source: &str) -> Option<u64> {
-    let value = unit
-        .value()
-        .and_then(|v| nav::text(v.syntax(), source).parse::<u64>().ok())
-        .filter(|v| *v > 0)?;
-    let suffix = nav::text(unit.unit()?.syntax(), source);
-    let factor = MAXSPAN_UNITS.iter().find(|(n, _)| *n == suffix)?.1;
-    Some(value.saturating_mul(factor))
+    // The proved kernel (`opentide_core::duration::maxspan_millis`, #2607):
+    // `Some` exactly when `check_maxspan` reports nothing.
+    opentide_core::duration::maxspan_millis(
+        unit.value().map(|v| nav::text(v.syntax(), source)),
+        unit.unit().map(|u| nav::text(u.syntax(), source)),
+    )
 }
 
 /// Each valid `with maxspan=` in the query: its span and length in

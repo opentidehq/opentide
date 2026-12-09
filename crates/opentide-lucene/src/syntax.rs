@@ -1,6 +1,6 @@
 //! The Lucene classic query syntax's kinds and rowan language.
 
-use opentide_parse::TokenSet;
+use opentide_parse::{TokenKind, TokenSet};
 
 /// A token or node of the Lucene tree. The names follow the tree-sitter
 /// grammar this replaces (`grammars/tree-sitter-opentide-lucene`), so the
@@ -130,11 +130,17 @@ impl SyntaxKind {
     }
 
     /// A set of token kinds.
+    ///
+    /// Call it in a `const` (an item or a `const { }` block): a node kind
+    /// there fails the build instead of a run.
     pub(crate) const fn set(kinds: &[SyntaxKind]) -> TokenSet {
         let mut set = TokenSet::EMPTY;
         let mut i = 0;
         while i < kinds.len() {
-            set = set.with(kinds[i].raw());
+            let Some(kind) = TokenKind::new(kinds[i].raw()) else {
+                panic!("a node kind in a token set");
+            };
+            set = set.with(kind);
             i += 1;
         }
         set

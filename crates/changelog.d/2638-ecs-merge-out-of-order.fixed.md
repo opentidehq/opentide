@@ -1,0 +1,2 @@
+#### `opentide-ecs`
+- **`merge` stays linear when the ECS errors come out of order** ([#2638](https://github.com/opentidehq/opentide/issues/2638)). Each error added was inserted into a sorted `Vec`, shifting every error after it: errors in reverse order of position made the merge quadratic (8,002,000 steps for 4,000 errors, against 500,500 for 1,000). The errors added are now an ordered set, so each costs O(log n); the merge is still proved to keep exactly what the pairwise merge keeps.

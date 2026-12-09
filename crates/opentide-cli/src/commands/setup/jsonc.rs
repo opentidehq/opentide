@@ -13,13 +13,196 @@ use crate::json::{Json, Object};
 const BOM: &str = "\u{feff}";
 
 /// How setup reads these files: comments and trailing commas, as VS Code
-/// does, but no unquoted keys.
+/// does, but no unquoted keys and none of JSON5's extensions, which
+/// jsonc-parser allows by default.
 fn options() -> ParseOptions {
     ParseOptions {
         allow_comments: true,
         allow_loose_object_property_names: false,
         allow_trailing_commas: true,
+        allow_missing_commas: false,
+        allow_single_quoted_strings: false,
+        allow_hexadecimal_numbers: false,
+        allow_unary_plus_numbers: false,
+        allow_bare_decimal_point_numbers: false,
+        allow_non_finite_numbers: false,
+        allow_extended_string_escapes: false,
     }
+}
+
+/// Moves past the rest of a string whose opening quote is read: a raw
+/// control character in it is an error at its position.
+fn scan_string(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    line: &mut usize,
+    column: &mut usize,
+) -> Result<(), String> {
+    let fail = |line: usize, column: usize| {
+        Err(format!(
+            "A control character in a string must be escaped on line {line} column {column}"
+        ))
+    };
+    let mut escaped = false;
+    for next in chars.by_ref() {
+        if next < '\u{20}' {
+            return fail(*line, *column);
+        }
+        *column += 1;
+        if escaped {
+            escaped = false;
+        } else if next == '\\' {
+            escaped = true;
+        } else if next == '"' {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `token` is a number as JSON writes it: an optional `-`, `0` or a
+/// digit run without a leading zero, an optional fraction with a digit, and
+/// an optional exponent with a digit. `01`, `.5`, `1.`, `+1` and `1e` are not.
+fn is_json_number(token: &str) -> bool {
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let rest = token.strip_prefix('-').unwrap_or(token);
+    let (mantissa, exponent) = match rest.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
+        None => (rest, None),
+    };
+    let (integer, fraction) = match mantissa.split_once('.') {
+        Some((integer, fraction)) => (integer, Some(fraction)),
+        None => (mantissa, None),
+    };
+    digits(integer)
+        && (integer == "0" || !integer.starts_with('0'))
+        && fraction.is_none_or(digits)
+        && exponent.is_none_or(|e| digits(e.strip_prefix(['+', '-']).unwrap_or(e)))
+}
+
+/// A number token the parser would not read as a number: not JSON's shape,
+/// or no finite `f64` (the parser reads `5E2222` as a string, silently:
+/// #3001, #3009).
+fn check_number(token: &str, line: usize, column: usize) -> Result<(), String> {
+    if !is_json_number(token) {
+        return Err(format!(
+            "`{token}` is not a valid number on line {line} column {column}"
+        ));
+    }
+    if !token.parse::<f64>().is_ok_and(f64::is_finite) {
+        return Err(format!(
+            "`{token}` is out of range for a number on line {line} column {column}"
+        ));
+    }
+    Ok(())
+}
+
+/// What the parser behind [`options`] reads that JSON with comments does
+/// not, found before it reads the text: a single-quoted string, a raw
+/// control character (a line break included) in a string, and a missing
+/// comma between two values (#2869, #2855, #2841). The error names the
+/// line and column, counted in characters from 1 as the parser's own do.
+fn check_strict(body: &str) -> Result<(), String> {
+    /// What the last token was.
+    #[derive(PartialEq)]
+    enum Last {
+        /// Nothing, or a `,`, `:` or an opening bracket.
+        Open,
+        /// A string, a number, a keyword or a closing bracket.
+        Value,
+    }
+    let fail = |what: &str, line: usize, column: usize| {
+        Err(format!("{what} on line {line} column {column}"))
+    };
+    let mut chars = body.chars().peekable();
+    let (mut line, mut column) = (1_usize, 1_usize);
+    let mut last = Last::Open;
+    // Advances the position over `ch`.
+    let step = |ch: char, line: &mut usize, column: &mut usize| {
+        if ch == '\n' {
+            *line += 1;
+            *column = 1;
+        } else {
+            *column += 1;
+        }
+    };
+    while let Some(ch) = chars.next() {
+        let (at_line, at_column) = (line, column);
+        step(ch, &mut line, &mut column);
+        match ch {
+            ' ' | '\t' | '\n' | '\r' => {}
+            // JSON's whitespace is these four: a vertical tab, a form feed
+            // or a no-break space is a stray byte, not a gap between tokens.
+            c if c.is_whitespace() => {
+                return fail(
+                    &format!("Unexpected whitespace character U+{:04X}", u32::from(c)),
+                    at_line,
+                    at_column,
+                );
+            }
+            '/' if chars.peek() == Some(&'/') => {
+                for next in chars.by_ref() {
+                    step(next, &mut line, &mut column);
+                    if next == '\n' {
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                step('*', &mut line, &mut column);
+                chars.next();
+                let mut previous = '\0';
+                for next in chars.by_ref() {
+                    step(next, &mut line, &mut column);
+                    if previous == '*' && next == '/' {
+                        break;
+                    }
+                    previous = next;
+                }
+            }
+            '\'' => return fail("Single-quoted strings are not allowed", at_line, at_column),
+            '"' => {
+                if last == Last::Value {
+                    return fail("Expected a comma", at_line, at_column);
+                }
+                scan_string(&mut chars, &mut line, &mut column)?;
+                last = Last::Value;
+            }
+            ',' | ':' => last = Last::Open,
+            '{' | '[' => {
+                if last == Last::Value {
+                    return fail("Expected a comma", at_line, at_column);
+                }
+                last = Last::Open;
+            }
+            '}' | ']' => last = Last::Value,
+            _ => {
+                // A number, a keyword or a bare word: the parser judges it.
+                if last == Last::Value {
+                    return fail("Expected a comma", at_line, at_column);
+                }
+                // A number ends at a `-` or `+` that is not an exponent's
+                // sign, so `1-2` and `-0.25-2` are two values (#2967).
+                let numeric = matches!(ch, '-' | '+' | '.') || ch.is_ascii_digit();
+                let mut token = String::from(ch);
+                while let Some(&next) = chars.peek() {
+                    if next.is_whitespace() || ",:{}[]\"'/".contains(next) {
+                        break;
+                    }
+                    if numeric && matches!(next, '-' | '+') && !token.ends_with(['e', 'E']) {
+                        break;
+                    }
+                    token.push(next);
+                    step(next, &mut line, &mut column);
+                    chars.next();
+                }
+                if numeric {
+                    check_number(&token, at_line, at_column)?;
+                }
+                last = Last::Value;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `text` (a file's, a byte-order mark allowed) as a value, comments and
@@ -27,13 +210,43 @@ fn options() -> ParseOptions {
 ///
 /// # Errors
 ///
-/// The text is not JSON with comments: the parser's message.
+/// The text is not JSON with comments: the message names the line and column.
 pub fn parse(text: &str) -> Result<serde_json::Value, String> {
     let body = text.strip_prefix(BOM).unwrap_or(text);
-    match jsonc_parser::parse_to_serde_value(body, &options()) {
-        Ok(Some(value)) => Ok(value),
+    check_strict(body)?;
+    // The serde reader refuses a number no double holds, at its position. The
+    // value is read again from the tree, with each number's digits: the serde
+    // reader takes `-0` as the integer 0, and a `null` document as no value.
+    if let Err(error) = jsonc_parser::parse_to_serde_value::<serde_json::Value>(body, &options()) {
+        return Err(error.to_string());
+    }
+    match jsonc_parser::parse_to_value(body, &options()) {
+        Ok(Some(value)) => Ok(to_serde(value)),
         Ok(None) => Err("the file is empty".to_owned()),
         Err(error) => Err(error.to_string()),
+    }
+}
+
+/// `value` with each number as JSON reads it (serde_json): `-0` is -0.0.
+fn to_serde(value: jsonc_parser::JsonValue<'_>) -> serde_json::Value {
+    use jsonc_parser::JsonValue;
+    match value {
+        JsonValue::Null => serde_json::Value::Null,
+        JsonValue::Boolean(value) => serde_json::Value::Bool(value),
+        JsonValue::String(value) => serde_json::Value::String(value.into_owned()),
+        // The serde reader above took every number as finite.
+        JsonValue::Number(digits) => {
+            serde_json::from_str(digits).unwrap_or(serde_json::Value::Null)
+        }
+        JsonValue::Array(items) => {
+            serde_json::Value::Array(items.into_iter().map(to_serde).collect())
+        }
+        JsonValue::Object(members) => serde_json::Value::Object(
+            members
+                .into_iter()
+                .map(|(key, value)| (key.into_owned(), to_serde(value)))
+                .collect(),
+        ),
     }
 }
 
@@ -129,6 +342,7 @@ fn merge_with(
         Some(body) => (BOM, body),
         None => ("", text),
     };
+    check_strict(body).map_err(MergeError::Invalid)?;
     let root = CstRootNode::parse(body, &options())
         .map_err(|error| MergeError::Invalid(error.to_string()))?;
     let object = root_object(&root)?;
@@ -246,6 +460,7 @@ pub fn edit(
         Some(body) => (BOM, body),
         None => ("", text),
     };
+    check_strict(body).map_err(MergeError::Invalid)?;
     let root = CstRootNode::parse(body, &options())
         .map_err(|error| MergeError::Invalid(error.to_string()))?;
     let object = root_object(&root)?;
@@ -259,6 +474,7 @@ pub fn edit(
 /// and trailing commas allowed; `None` when it is not JSON with comments.
 pub fn ordered(text: &str) -> Option<Json> {
     let body = text.strip_prefix(BOM).unwrap_or(text);
+    check_strict(body).ok()?;
     let root = CstRootNode::parse(body, &options()).ok()?;
     node_json(&root.value()?)
 }
@@ -337,6 +553,141 @@ pub fn dumps(value: &Json, newline: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_no_double_holds_is_refused_not_read_as_a_string() {
+        // jsonc-parser keeps the digits as a string when they overflow an f64.
+        for text in [
+            "3E56789",
+            "[5E2222]",
+            "[ -225E+222222222222 ,]",
+            "{\"a\": 1e400}",
+            "[1e309]",
+            "[-1e309]",
+        ] {
+            let error = parse(text).expect_err(text);
+            assert!(error.contains("out of range"), "{text}: {error}");
+            assert!(merge(text, &Json::Object(Object::new())).is_err(), "{text}");
+        }
+        let error = parse("[0,\n  1e999]").expect_err("position");
+        assert!(error.contains("line 2 column 3"), "{error}");
+        // The largest and the underflowing ones are numbers, as serde_json reads them.
+        assert_eq!(
+            parse("1.7976931348623157e308").unwrap(),
+            serde_json::json!(1.797_693_134_862_315_7e308)
+        );
+        assert_eq!(parse("[1e-400]").unwrap(), serde_json::json!([0.0]));
+        assert_eq!(
+            parse("[-225E-222222222222222]").unwrap(),
+            serde_json::json!([-0.0])
+        );
+    }
+
+    #[test]
+    fn a_vertical_tab_or_form_feed_is_not_whitespace() {
+        // The reader behind `options` takes them as the gaps between tokens;
+        // JSON has four (#3002 to #3008), and the fuzz reference refuses the rest.
+        for text in [
+            "\u{b}1",
+            "5E2\u{c}",
+            "{\"\":\u{c}null}",
+            "{}\u{c}",
+            "[1,\u{a0}2]",
+            "\u{feff}{}\u{c}\r\u{c}\r",
+            "//\n{\u{b}\"\":1}",
+        ] {
+            let error = parse(text).expect_err(text);
+            assert!(error.contains("Unexpected whitespace"), "{text:?}: {error}");
+            assert!(
+                merge(text, &Json::Object(Object::new())).is_err(),
+                "{text:?}"
+            );
+        }
+        // Inside a string or a comment they are text, and the four stay.
+        assert!(
+            parse("[\"a\u{c}b\"] // \u{b}\n").is_err(),
+            "a raw control in a string"
+        );
+        assert!(parse("[1,\t2,\r\n3] /* \u{b} */").is_ok());
+        let error = parse("[1,\n \u{c}2]").expect_err("position");
+        assert!(error.contains("line 2 column 2"), "{error}");
+    }
+
+    #[test]
+    fn a_malformed_number_is_refused_with_its_position() {
+        for text in [
+            "[01]",
+            "[-025E-2]",
+            "[.5]",
+            "[1.]",
+            "[+1]",
+            "[1e]",
+            "[1e+]",
+            "[-]",
+            "[00]",
+        ] {
+            let error = parse(text).expect_err(text);
+            assert!(error.contains("is not a valid number"), "{text}: {error}");
+            assert!(error.contains("line 1 column 2"), "{text}: {error}");
+        }
+        let error = parse("[0,\n  01]").expect_err("second line");
+        assert!(error.contains("line 2 column 3"), "{error}");
+    }
+
+    #[test]
+    fn a_null_document_is_null_and_a_comment_alone_is_empty() {
+        assert_eq!(parse("null"), Ok(serde_json::Value::Null));
+        assert_eq!(parse(" // note\n null "), Ok(serde_json::Value::Null));
+        assert_eq!(parse("// note\n"), Err("the file is empty".to_owned()));
+        assert_eq!(parse(""), Err("the file is empty".to_owned()));
+        assert_eq!(parse("[-0]"), Ok(serde_json::json!([-0.0])));
+    }
+
+    #[test]
+    fn json5_extensions_are_refused() {
+        // jsonc-parser reads each of these by default; VS Code's JSON does not.
+        for text in [
+            "{'a': 1}",
+            "[0x1F]",
+            "[+1]",
+            "[Infinity]",
+            "[NaN]",
+            "[\"\\x41\"]",
+            "[1 2]",
+            "{\"a\": 1 \"b\": 2}",
+        ] {
+            assert!(parse(text).is_err(), "{text:?} was accepted");
+        }
+    }
+
+    #[test]
+    fn well_formed_numbers_are_accepted() {
+        let value = parse("[0, -0, 0.5, -0.0e1, 1E+3, 10, 1e-2]").unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!([0, -0.0, 0.5, -0.0, 1000.0, 10, 0.01])
+        );
+    }
+
+    #[test]
+    fn a_missing_comma_after_a_number_is_refused_with_its_position() {
+        for (text, position) in [
+            ("[1-2]", "line 1 column 3"),
+            ("[-0.25-2]", "line 1 column 7"),
+            ("[1 -2]", "line 1 column 4"),
+            ("[\n  1\n  -2]", "line 3 column 3"),
+        ] {
+            let error = parse(text).expect_err(text);
+            assert!(error.contains("Expected a comma"), "{text}: {error}");
+            assert!(error.contains(position), "{text}: {error}");
+        }
+    }
+
+    #[test]
+    fn exponent_signs_and_negative_numbers_are_accepted() {
+        let value = parse("[1e-2, -0.5, 2E+3]").unwrap();
+        assert_eq!(value, serde_json::json!([0.01, -0.5, 2000.0]));
+    }
 
     #[test]
     fn dumps_writes_utf8_with_the_files_newline() {
@@ -497,5 +848,90 @@ mod tests {
         let value = parse("\u{feff}{/* a */ \"a\": [1, 2,], // b\n}").unwrap();
         assert_eq!(value, serde_json::json!({"a": [1, 2]}));
         assert!(parse("{a: 1}").is_err());
+    }
+
+    #[test]
+    fn a_missing_comma_is_refused_with_its_position() {
+        for (text, at) in [
+            ("[1 2]", "line 1 column 4"),
+            ("[1\n2]", "line 2 column 1"),
+            ("{\"a\":1 \"b\":2}", "line 1 column 8"),
+            ("{\"a\":1\n\"b\":2}", "line 2 column 1"),
+            ("[[1] [2]]", "line 1 column 6"),
+            ("[\"a\" {}]", "line 1 column 6"),
+            ("[/* c */null/* c */,false \n-1,]", "line 2 column 1"),
+        ] {
+            let error = parse(text).unwrap_err();
+            assert!(
+                error.contains("comma") && error.ends_with(at),
+                "{text:?}: {error}"
+            );
+            assert!(
+                matches!(merge(text, &template()), Err(MergeError::Invalid(_))),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_single_quoted_string_is_refused_with_its_position() {
+        for (text, at) in [
+            ("'abc'", "line 1 column 1"),
+            ("{'a': 1}", "line 1 column 2"),
+            ("{\"a\": 'b'}", "line 1 column 7"),
+            ("[\"x\",\n 'y']", "line 2 column 2"),
+        ] {
+            let error = parse(text).unwrap_err();
+            assert!(
+                error.contains("Single-quoted") && error.ends_with(at),
+                "{text:?}: {error}"
+            );
+            assert!(
+                matches!(merge(text, &template()), Err(MergeError::Invalid(_))),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_raw_control_character_in_a_string_is_refused_with_its_position() {
+        for (text, at) in [
+            ("\"a\nb\"", "line 1 column 3"),
+            ("\"a\rb\"", "line 1 column 3"),
+            ("\"a\u{1}b\"", "line 1 column 3"),
+            ("\"a\tb\"", "line 1 column 3"),
+            ("{\"k\": \"a\nb\"}", "line 1 column 9"),
+            ("[1,\n\"a\tb\"]", "line 2 column 3"),
+            ("\"a\\\nb\"", "line 1 column 4"),
+        ] {
+            let error = parse(text).unwrap_err();
+            assert!(
+                error.contains("control character") && error.ends_with(at),
+                "{text:?}: {error}"
+            );
+            assert!(
+                matches!(merge(text, &template()), Err(MergeError::Invalid(_))),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn valid_text_the_strict_check_must_not_refuse_still_parses() {
+        let text = "\u{feff}{\n  // it's a 'comment', with a \"quote\n  \"a\": [1 /* 'x' */, 2.5e3, 7, true, null,],\n  /* two\n lines */ \"b\": \"tab\\t nl\\n nul\\u0000 q\\\" bs\\\\ it's // not a comment\",\r\n  \"c\": {\"d\": []},\n}\n";
+        let value = parse(text).unwrap();
+        assert_eq!(value["a"], serde_json::json!([1, 2500.0, 7, true, null]));
+        assert_eq!(
+            value["b"],
+            "tab\t nl\n nul\u{0} q\" bs\\ it's // not a comment"
+        );
+        assert_eq!(value["c"], serde_json::json!({"d": []}));
+        assert!(ordered(text).is_some());
+        assert!(ordered("[1 2]").is_none());
+        // Non-ASCII text, and a comma on the next line, are no fault.
+        assert_eq!(
+            parse("[\"caf\u{e9}\"\n, 1]").unwrap(),
+            serde_json::json!(["caf\u{e9}", 1])
+        );
     }
 }

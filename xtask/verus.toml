@@ -1,0 +1,166 @@
+# The Verus that proves the workspace's verified crates (#2588,
+# .agents/skills/verus/SKILL.md). `cargo xtask verify` and CI's `verify` job
+# read this file, and nothing else names these versions: a Verus upgrade is a
+# change of this file, the `vstd` pin in the root Cargo.toml and Cargo.lock,
+# and whatever the new vstd renamed.
+
+[verus]
+# A release of github.com/verus-lang/verus, installed as its INSTALL.md
+# says: the prebuilt zip from the release's page (scripts/verus-install.sh,
+# which CI's `verify` job runs and caches keyed on this table). The release
+# is the one that published `vstd` below to crates.io: a later one may carry
+# a different vstd under the same version, which Verus then refuses.
+repository = "https://github.com/verus-lang/verus"
+release = "0.2026.11.29.f823b28"
+commit = "f823b28ad5034dfc7cd88674241558cf543682e0"
+# SHA-256 of verus-<release>-x86-linux.zip.
+sha256 = "1cb9ec46bb68674a46697f1abb50b2471eda7bd91604cc5fca616821678acb16"
+# The Rust release Verus runs on (the toolchain its version.json names),
+# separate from the workspace's rust-toolchain.toml: builds and tests keep
+# that one, verification runs on this one.
+rust = "1.100.0"
+# The solver the zip bundles.
+z3 = "4.16.0"
+# The crates.io releases of Verus's library at that commit: the root
+# Cargo.toml pins vstd exactly, which pins the builtins exactly, and
+# `cargo xtask verify` (and xtask's tests) hold Cargo.lock to both.
+vstd = "0.0.0-2026-11-29-0413"
+verus_builtin = "0.0.0-2026-11-22-0344"
+
+# The crates with verified modules, one line each: `cargo xtask verify` runs
+# `cargo verus verify` on them, and each has `[package.metadata.verus]
+# verify = true` (`cargo xtask verify` and xtask's tests hold the two equal).
+[crates]
+verified = [
+  # `lexer`: a nested comment ends on a `*/`, or none follows (#2667);
+  # `highlight`: the cheap depth bound cuts no overflow the walk finds (#2669);
+  # `builder`: the string check's reading of escapes (#2670).
+  "opentide-eql",
+  # `columns`: KEEP and DROP patterns match as the reference glob (#2635);
+  # `lexer`: a nested comment ends on a `*/`, or none follows (#2667);
+  # `check`: string values and the escape quick fix agree with the check (#2670).
+  "opentide-esql",
+  # `check`: the tables' scopes, each node's parent and the functions over
+  # it, read from an abstract preorder (#2671).
+  "opentide-kql",
+  # `lexer`: the memo's scans answer as the scans without it do, and end
+  # after their start on a char boundary (#2639).
+  # `check`: each string escape warning is the `\` and the whole character
+  # after it, on char boundaries (#2926).
+  "opentide-cql",
+  # `template`: a message's tokens are sorted, disjoint, non-empty and on
+  # char boundaries; an escaped `\{{` opens no tag (#2645).
+  "opentide-datadog",
+  # `check`: the RE2 rewrite of a pattern panics on none, and keeps every
+  # character it takes (#2647); datetimes and epochs: Hinnant's day count
+  # is the plain one, the instant is increasing, the zone taken off once,
+  # no overflow (#2646); `lexer`: the quote scan's memo answers as the scan
+  # without it does, within one read per byte per delimiter (#2639).
+  "opentide-exabeam",
+  # `scan`: `skip_hidden` skips only from a quote or a backtick, always
+  # forward, and no scan of hidden text panics (#2668).
+  "opentide-spl",
+  # `lib`: the sorted catalog's search and prefix block; `check`: `merge`
+  # is the pairwise merge, the errors added disjoint with rising ends (#2638).
+  "opentide-ecs",
+  # `ecs`: `\uXXXX` decodes only four hex digits (#2640); `check`: the
+  # error spans are sorted and disjoint, found by start and by end (#2638).
+  # `check`: the escape warnings land on the escape they name (#2926).
+  "opentide-kuery",
+  # `check::support`: windows and counts saturate at u64::MAX, never a
+  # fallback; `format_minutes` reads back through `duration` (#2642); the
+  # RE2 rewrite of a pattern panics on none, and keeps every character it
+  # takes (#2647); `lexer`: the string, regular expression and block comment
+  # scans' memo answers as the scans without it do, within one read per
+  # byte per scanner (#2639).
+  "opentide-yaral",
+  # `replay`: a replay matches a recording exactly when its alignment says
+  # so, and a `Sequence` serves each interaction in turn, cycling (#2636).
+  "opentide-cassette",
+  # `regexp`: every automaton is well formed, `determinize` gives a
+  # deterministic one and `totalize` a total one, so `minimize_9` indexes
+  # nothing out of range and its refinement ends within `n` rounds (#2648);
+  # `graylog`: a regex body's scan panics on none, its findings are whole
+  # characters at their byte offsets, and the masked copy keeps every
+  # character's byte offset (#2647); `scan`, `lexer`: the phrase and
+  # regular expression scans read each byte a bounded number of times
+  # (#2711), and `lex` ensures `tiled`, so `parser::input` builds its
+  # `Input` at a verified `Input::new` (#2944).
+  # `check`: the escape a value is reported on, on char boundaries (#2926).
+  "opentide-lucene",
+  # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
+  # sorted disjoint spans, characters of UTF-8 bytes) the other proofs use.
+  "opentide-spec",
+  # `yara`, `text`: the escapers and templates that write what goes to
+  # tenants (#2606); `node`, `node::locate`: YAML lines, spans and marks as
+  # byte offsets (#2612); the crate root: byte offsets to LSP positions and
+  # back, the line table and the converters (#2604); `datasets`: glob_matches
+  # is the reference glob match (#2635); `tree::arena`, `ids`, `json`,
+  # `node::core_schema`, `node::accounts`: the YAML node arena, id reading,
+  # JSON number classes, and the loader's plain scalars and accounting;
+  # `duration`: the Elastic and ISO 8601 duration arithmetic (#2607);
+  # `falco`: the list expansion (#2608); `suggest`: the bag distance below
+  # the edit distance, and the total tie order (#2609);
+  # `mask`: known secrets and whole-word identifiers masked out of text (every
+  # covered byte, overlaps included; no secret left; whole words only);
+  # `text_bound`: a text is within the 4 GiB bound exactly when its length is
+  # under `u32::MAX`, the precondition the lexers' and position proofs state (#2713).
+  "opentide-core",
+  # The dataset container: the header `header` reads is the one the build
+  # writes, from any input, and a decode is the header's length (#2610).
+  "opentide-dataset",
+  # `Encoder`: LSP semantic tokens read back to their starts, five u32
+  # each, every length at least 1.
+  "opentide-highlight",
+  # `token_set`: TokenSet is a set of kinds below CAPACITY; `green`: the
+  # interning builder builds the plain builder's tree, within its cap;
+  # `walk`: the single walk is the preorder, with its ancestors; `tree`: the
+  # replay is lossless whatever the events.
+  "opentide-parse",
+  # `deadline`, `retry`, `pace`, `paging`: deadlines saturate, retries resend
+  # only what may be resent, pacing keeps a tenant's rate, pagers stop;
+  # `share/ledger`, `elastic` query masking, the import file names: the
+  # ledger's collapse and lookups, a mask of the same length and still
+  # UTF-8, a unique stem and a run's names each once.
+  "opentide-connectors",
+  # `regexp`: `\xHH` is two hex digits, decoded; `check`: constant folding
+  # over i128, and the filesize comparisons it decides.
+  "opentide-yara",
+  # `lexer`: the quote scan's memo answers as the scan without it does,
+  # within three reads per byte, and the post-pass keeps the tiling (#2639);
+  # `expr`: libsinsp's unescaping, and escaping it reads back;
+  # `event_types`: the evt.num comparisons decided for every event, and
+  # code sets are sets of the universe, `len` their count; `loader`: list
+  # expansion is core's resolve_list, its offset maps in order and in range.
+  "opentide-falco",
+  # `tide::span_map`, `tide::parts`: a scalar's map back to the source is well formed, inside
+  # the source the decoder read, and a remap stays inside it; a query keeps the escapes its
+  # bytes need; an assembled query's parts are disjoint and cover its text.
+  "opentide-analysis",
+  # `platforms`: the registry's identifiers are unique and round-trip;
+  # the platforms' windows and durations: total and saturating;
+  # the alias-bomb budgets: a conversion and a block walk stop within BUDGET;
+  # versions order by number and read back, and migration moves forward and ends;
+  # the revision dispatch is the module doc's table, and the family's newest is its greatest version;
+  # the configuration merge's run of tables, its keys in first-appearance order and their
+  # chains, and its plan is the documented pairwise merge folded left.
+  "opentide-schema",
+  # the deploy gates and routing; status promotion's splices; the link and
+  # folder walks end and visit each once; Splunk's schedules and lookbacks;
+  # `graylog`: server versions read as `M.m[.p]` and gate the body's fields;
+  # `path`: `seg`, the one encoder of a name or id written into a request's
+  # path, is one segment of it; the transport's dot-segment refusal.
+  "opentide-compile",
+  # `fix` (the --fix splice), `paths`, `fs::normalise`, `state::shard`,
+  # `workspace::index` (the incremental index) and `lint::stems`.
+  "opentide-workspace",
+  # `frame`: the bytes of a `Content-Length` frame, and the frames' round trip;
+  # `edit`: `didChange`'s buffer is the editor's text; `fixes`: fix all's edits
+  # are a diagnostic's own, sorted and disjoint; `blocks`: the folding ranges and
+  # the selection's enclosing block index inside the text.
+  "opentide-lsp",
+  # `render::fit`: the job-summary cut is at most the limit, whole lines, every
+  # `<details>` closed; `commands::result`/`envelope`: exit codes read back,
+  # a non-zero exit carries `error` and `failure`, the envelope's key order.
+  "opentide-cli",
+]

@@ -36,8 +36,9 @@ Options:
                 GitLab CI lint, and CI's Rust jobs: cargo nextest (profile
                 ci), doctests, the editor against validate (lsp parity, the
                 nightly's), rustdoc, the crates' package and licence scan;
-                the WebAssembly build, the grammar drift check and the fuzz
-                smoke run when their tools are installed (each says what it
+                the WebAssembly build, the grammar drift check and, on Linux,
+                the fuzz engine's smoke test
+                when their tools are installed (each says what it
                 skipped and why) — pre-push
   --coverage    Alias for --full
   --store-e2e-durations
@@ -50,9 +51,8 @@ Options:
 
 Environment:
   FUZZ_SMOKE_SECONDS
-                  Seconds per fuzz target in --full's fuzz smoke run (default
-                  60; the nightly's engine-fuzz.yml runs each for 600); 0
-                  skips it.
+                  0 skips --full's fuzz engine smoke test (any other value runs
+                  it: the test has its own time limits).
   OPENTIDE_GITLAB_CI_LINTERS_MIRROR
                   Where --full's GitLab CI lint gets glint and gitlab-ci-verify
                   without the release hosts: a base URL (or file:///folder)
@@ -117,10 +117,10 @@ rust_jobs() {
   # Every crate the release train publishes, from its package, as in ci.yml's
   # release job (release-pipeline.yml's sources); the unpublished members' sources are scanned, and
   # opentide-cli, which carries opentide's package data, as a product.
-  cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude opentide-cassette --exclude opentide-wasm --exclude opentide-node --allow-dirty --quiet
+  cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude opentide-cassette --exclude opentide-fuzz --exclude opentide-fuzz-engine --exclude opentide-wasm --exclude opentide-node --exclude xtask-verus --allow-dirty --quiet
   find "${CARGO_TARGET_DIR:-target}/package" -maxdepth 1 -name '*.crate' ! -name 'opentide-cli-*' -print0 | xargs -0 bash scripts/engine/license-scan.sh
   bash scripts/engine/license-scan.sh --product "${CARGO_TARGET_DIR:-target}"/package/opentide-cli-*.crate
-  bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-wasm bindings/node bindings/python
+  bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-fuzz crates/opentide-fuzz-engine crates/opentide-wasm bindings/node bindings/python
   python3 scripts/engine/release.py vendor --clean
   trap - EXIT
 
@@ -143,17 +143,17 @@ rust_jobs() {
   fi
 
   local seconds="${FUZZ_SMOKE_SECONDS:-60}"
+  # The fuzzing engine's own check (ci.yml's `fuzz-smoke`, ADR 0020): about two minutes
+  # once built, Linux only. The targets' seeds and saved crashes are replayed by the
+  # nextest run above (`opentide-fuzz`'s tests); the nightly runs them for minutes
+  # (engine-fuzz.yml).
   if [[ "$seconds" == "0" ]]; then
-    skip "fuzz smoke: FUZZ_SMOKE_SECONDS=0"
-  elif ! rustup run "$(cat fuzz/NIGHTLY)" cargo fuzz --version >/dev/null 2>&1; then
-    skip "fuzz smoke: rustup toolchain install $(cat fuzz/NIGHTLY) && cargo +$(cat fuzz/NIGHTLY) install cargo-fuzz --locked"
+    skip "fuzz engine smoke: FUZZ_SMOKE_SECONDS=0"
+  elif [[ "$(uname -s)" != "Linux" ]]; then
+    skip "fuzz engine smoke: the engine runs on Linux only"
   else
-    local target
-    for target in fuzz/fuzz_targets/*.rs; do
-      target="$(basename "$target" .rs)"
-      echo "==> Fuzz smoke: $target (${seconds}s)"
-      bash scripts/engine/fuzz.sh "$target" "$seconds"
-    done
+    echo "==> Fuzz engine smoke (cargo xtask fuzz smoke)"
+    cargo xtask fuzz smoke
   fi
 }
 

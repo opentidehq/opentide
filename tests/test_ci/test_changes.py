@@ -28,10 +28,32 @@ ROOT = "/repo"
 # name -> (directory, [(dependency, kind)]); a dependency outside the
 # workspace (serde) has no path and never counts.
 CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
+    # The Verus proofs' ghost specs (xtask/verus.toml): no workspace dependency.
+    "opentide-spec": ("crates/opentide-spec", [("vstd", None)]),
     "opentide-parse": ("crates/opentide-parse", [("serde", None)]),
-    "opentide-kql": ("crates/opentide-kql", [("opentide-parse", None)]),
+    # Verified (xtask/verus.toml), below opentide-schema and the parsers.
+    "opentide-core": ("crates/opentide-core", [("opentide-spec", None)]),
+    "opentide-dataset": ("crates/opentide-dataset", []),
+    "opentide-kql": (
+        "crates/opentide-kql",
+        [("opentide-parse", None), ("opentide-core", None), ("opentide-dataset", None)],
+    ),
+    "opentide-datadog": (
+        "crates/opentide-datadog",
+        [("opentide-parse", None), ("opentide-core", None), ("opentide-dataset", None)],
+    ),
     "opentide-kuery": ("crates/opentide-kuery", [("opentide-parse", None)]),
-    "opentide-schema": ("crates/opentide-schema", []),
+    # The registry reads the languages' crates: opentide-schema is below
+    # opentide-connectors (verified) and above opentide-core (verified).
+    "opentide-schema": (
+        "crates/opentide-schema",
+        [
+            ("opentide-kql", None),
+            ("opentide-datadog", None),
+            ("opentide-dataset", None),
+            ("opentide-core", None),
+        ],
+    ),
     "opentide-schema-derive": ("crates/opentide-schema-derive", []),
     "opentide-analysis": (
         "crates/opentide-analysis",
@@ -42,7 +64,8 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
             ("opentide-schema", None),
         ],
     ),
-    "opentide-compile": ("crates/opentide-compile", [("opentide-schema", None)]),
+    # Verified (xtask/verus.toml): the path segment encoder.
+    "opentide-compile": ("crates/opentide-compile", [("opentide-schema", None), ("vstd", None)]),
     "opentide-cli": (
         "crates/opentide-cli",
         [("opentide-analysis", None), ("opentide-compile", None)],
@@ -54,13 +77,41 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
     # A test-only dependency affects the crate that tests with it.
     "xtask": ("xtask", [("opentide-schema", "dev")]),
     "opentide-compare": ("crates/opentide-compare", []),
-    # An anchor (changes.ANCHORS): built with every pull request's crates.
-    "opentide-connectors": ("crates/opentide-connectors", [("opentide-schema", None)]),
+    # The fuzzing engine (#2761): a binary no other crate reads.
+    "opentide-fuzz-engine": ("crates/opentide-fuzz-engine", []),
+    "opentide-fuzz": ("crates/opentide-fuzz", []),
+    # The anchors (changes.ANCHORS), built with every pull request's crates,
+    # both verified (xtask/verus.toml), as in the real workspace: the
+    # connectors read the workspace, which reads opentide-schema.
+    "opentide-connectors": (
+        "crates/opentide-connectors",
+        [("opentide-schema", None), ("opentide-workspace", None), ("vstd", None)],
+    ),
+    "opentide-workspace": (
+        "crates/opentide-workspace",
+        [("opentide-schema", None), ("opentide-spec", None)],
+    ),
 }
 MEMBERS = sorted(CRATES)
 ABOVE_PARSE = {
     "opentide-parse",
     "opentide-kql",
+    "opentide-datadog",
+    "opentide-kuery",
+    "opentide-schema",
+    "opentide-analysis",
+    "opentide-compile",
+    "opentide-cli",
+    "opentide",
+    "opentide-native",
+    "opentide-node",
+    "opentide-wasm",
+    "opentide-connectors",
+    "opentide-workspace",
+    "xtask",
+}
+# Above opentide-kuery: nothing below opentide-connectors, the anchor.
+ABOVE_KUERY = {
     "opentide-kuery",
     "opentide-analysis",
     "opentide-cli",
@@ -69,6 +120,30 @@ ABOVE_PARSE = {
     "opentide-node",
     "opentide-wasm",
 }
+
+
+# The crates the synthetic workspace treats as verified (xtask/verus.toml lists
+# the real ones): fixed, so a case's meaning does not move as proofs land.
+# opentide-kuery stands for a crate no proof covers.
+VERIFIED = (
+    "opentide-spec",
+    "opentide-parse",
+    "opentide-core",
+    "opentide-kql",
+    "opentide-datadog",
+    "opentide-schema",
+    "opentide-compile",
+    "opentide-connectors",
+    "opentide-analysis",
+)
+# The pin's own list, read before the fixture below replaces it.
+PINNED: tuple[str, ...] = changes.VERIFIED
+
+
+@pytest.fixture(autouse=True)
+def fixed_verified(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plans see `VERIFIED`, not whatever xtask/verus.toml lists today."""
+    monkeypatch.setattr(changes, "VERIFIED", VERIFIED)
 
 
 def _id(name: str) -> str:
@@ -142,6 +217,14 @@ def test_documentation_cannot_reach_a_package_so_it_runs_no_licence_scan() -> No
     assert plan("docs/usage/configuration.md")["licence"] == "false"
 
 
+def test_the_fuzz_classes_run_the_harness_test_that_holds_them() -> None:
+    """xtask/fuzz.toml is read by crates/opentide-fuzz/tests/classes.rs, and xtask is no
+    dependency of the harness: the file marks the harness too."""
+    outputs = plan("xtask/fuzz.toml")
+    assert {"xtask", "opentide-fuzz"} <= set(outputs["crates"].split())
+    assert "package(=opentide-fuzz)" in outputs["filter"]
+
+
 def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
     outputs = plan("crates/opentide-parse/src/lib.rs")
     assert set(outputs["crates"].split()) == ABOVE_PARSE
@@ -149,13 +232,27 @@ def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
     # the Python E2E run (#1715); of the specialised jobs, it runs the
     # WebAssembly builds (WASI and browser) and the analysis's instruction
     # counts, which it is built into.
-    assert on(outputs) == {"rust", "lint", "wasm", "throughput", "python", "native"}
+    # Its own proofs run too (`verify`: xtask/verus.toml lists it).
+    assert on(outputs) == {
+        "rust",
+        "lint",
+        "wasm",
+        "throughput",
+        "python",
+        "native",
+        "verify",
+        "wiring",
+    }
+    assert outputs["filter"].count("package(=") == len(ABOVE_PARSE)
     # The anchors are built, so the third-party features resolve as on the
     # push that saved the compiler cache; only the affected crates' tests run.
+    outputs = plan("crates/opentide-kuery/src/lib.rs")
+    assert set(outputs["crates"].split()) == ABOVE_KUERY
     built = set(outputs["packages"].replace("-p ", "").split())
-    assert built == ABOVE_PARSE | {"opentide-connectors"}
+    assert built == ABOVE_KUERY | set(changes.ANCHORS)
     assert "opentide-connectors" not in outputs["filter"]
-    assert outputs["filter"].count("package(=") == len(ABOVE_PARSE)
+    assert "opentide-workspace" not in outputs["filter"]
+    assert outputs["filter"].count("package(=") == len(ABOVE_KUERY)
     # A test-only dependency counts.
     assert "xtask" in plan("crates/opentide-schema/src/lib.rs")["crates"].split()
 
@@ -412,38 +509,57 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
     ("path", "checks"),
     [
         ("src/opentide/data/vocabulary/mitre/attack.vocab.toml", {"vocab"}),
-        ("bindings/python/src/sdk.rs", {"stubs"}),
-        ("crates/opentide/src/lib.rs", {"stubs"}),
+        ("bindings/python/src/sdk.rs", {"stubs", "wiring"}),
+        ("crates/opentide/src/lib.rs", {"stubs", "wiring"}),
         ("src/opentide/_native/models.pyi", {"stubs"}),
-        ("xtask/src/stubs.rs", {"stubs"}),
+        ("xtask/src/stubs.rs", {"stubs", "wiring"}),
         ("src/opentide/data/pins/specifications.toml", {"vocab"}),
         ("data/specifications.lock.json", {"vocab"}),
-        ("xtask/src/vocab/sync.rs", {"vocab"}),
-        ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs"}),
-        ("xtask/src/spec_fields.rs", {"fields"}),
-        ("crates/opentide-schema/src/lib.rs", {"stubs"}),
+        ("xtask/src/vocab/sync.rs", {"vocab", "wiring"}),
+        ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs", "verify", "wiring"}),
+        ("xtask/src/spec_fields.rs", {"fields", "wiring"}),
+        ("crates/opentide-schema/src/lib.rs", {"stubs", "verify", "wiring"}),
         # A crate's manifest is also the website guard's: the site lists every
         # crate a release publishes from them.
-        ("crates/opentide-schema/Cargo.toml", {"stubs", "website"}),
-        ("crates/opentide-schema-derive/src/lib.rs", {"stubs"}),
-        # Not their inputs: another crate, another xtask command.
-        ("crates/opentide-kql/src/lib.rs", set()),
-        ("xtask/src/codegen.rs", set()),
+        ("crates/opentide-schema/Cargo.toml", {"stubs", "website", "verify"}),
+        ("crates/opentide-schema-derive/src/lib.rs", {"stubs", "wiring"}),
+        # Not their inputs: another crate (one no proof covers), another xtask
+        # command.
+        ("crates/opentide-cli/src/lib.rs", {"wiring"}),
+        # A verified crate, below opentide-connectors (verified) too: the
+        # proofs, none of `build`'s checks.
+        ("crates/opentide-kql/src/lib.rs", {"verify", "wiring"}),
+        ("xtask/src/codegen.rs", {"wiring"}),
         ("src/opentide/data/vocabulary/README.md", set()),
         # Shared configuration runs every check, as a push does.
-        ("Cargo.lock", {"vocab", "fields", "stubs", "wiring", "website"}),
+        ("Cargo.lock", {"vocab", "fields", "stubs", "wiring", "website", "verify", "fuzz"}),
         (
             ".github/workflows/ci.yml",
-            {"vocab", "fields", "stubs", "wiring", "website"},
+            {"vocab", "fields", "stubs", "wiring", "website", "verify", "fuzz"},
         ),
+        # The fuzzing engine's smoke test (`fuzz-smoke`, #2761): the engine, the command
+        # that builds and runs it, and the toolchain. A crate's `build` checks stay quiet.
+        ("crates/opentide-fuzz-engine/src/hooks.rs", {"fuzz", "wiring"}),
+        ("crates/opentide-fuzz-engine/Cargo.toml", {"fuzz", "website"}),
+        ("xtask/src/fuzz/wrapper.rs", {"fuzz", "wiring"}),
+        # `magic` and `kql` are the smoke test's fixtures (the harness crate, #2760).
+        ("crates/opentide-fuzz/src/targets/builtin.rs", {"fuzz", "wiring"}),
+        ("crates/opentide-fuzz/seeds/magic/zeros", {"fuzz"}),
+        (
+            "rust-toolchain.toml",
+            {"vocab", "fields", "stubs", "wiring", "website", "verify", "fuzz"},
+        ),
+        ("xtask/src/bench/mod.rs", {"wiring"}),
         # The files outside a crate that the language wiring test reads.
         ("scripts/engine/wasm-smoke.mjs", {"wiring"}),
-        ("scripts/engine/fuzz.sh", {"wiring"}),
+        ("xtask/fuzz.toml", {"wiring"}),
         ("packages/lsp-client/src/index.ts", {"wiring"}),
-        ("fuzz/fuzz_targets/kql.rs", {"wiring"}),
         ("editors/zed/opentide.json", {"wiring"}),
         ("src/opentide/_native/__init__.pyi", {"wiring", "stubs"}),
         ("tests/bench/instructions.toml", {"wiring"}),
+        # The tables that hold a fuzz floor: the floors-only-rise step (#2891).
+        ("xtask/coverage.toml", {"wiring"}),
+        ("xtask/fuzz.toml", {"wiring"}),
         ("scripts/engine/oracles/README.md", {"wiring"}),
         ("highlights/generated/kql.tmLanguage.json", {"wiring"}),
         ("docs/engine/LANGUAGE.md", {"wiring", "website"}),
@@ -468,6 +584,147 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
 def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]) -> None:
     """`build`'s specifications and compile-fail checks read these outputs."""
     assert on(plan(path)) & set(changes.CHECKS) == checks
+
+
+@pytest.mark.parametrize(
+    ("path", "runs"),
+    [
+        # A verified crate's own file (xtask/verus.toml lists opentide-parse).
+        ("crates/opentide-parse/src/token_set.rs", True),
+        ("crates/opentide-parse/Cargo.toml", True),
+        # opentide-compile's own proofs (#2655-#2658, #2662), and a crate below
+        # it whose change the compile proofs build against.
+        ("crates/opentide-compile/src/graylog.rs", True),
+        ("crates/opentide-compile/src/path.rs", True),
+        ("crates/opentide-workspace/src/coverage.rs", True),
+        # The shared ghost specs, a crate of their own below every other.
+        ("crates/opentide-spec/src/lib.rs", True),
+        # A verified crate above the others (opentide-compile: the deploy
+        # gates, the walks, promotion, Splunk).
+        ("crates/opentide-compile/src/plan.rs", True),
+        # The pin, the command (xtask-verus, #2716), the proof budgets (#2718)
+        # and the script that installs Verus.
+        ("xtask/verus.toml", True),
+        ("xtask/verus/src/lib.rs", True),
+        ("xtask/verus/src/timings.rs", True),
+        ("xtask/verus/Cargo.toml", True),
+        ("tests/bench/verus.toml", True),
+        ("scripts/verus-install.sh", True),
+        # The rest of xtask: its `verify` only calls xtask-verus.
+        ("xtask/src/lib.rs", False),
+        ("xtask/src/throughput.rs", False),
+        ("crates/opentide-workspace/src/fix.rs", True),
+        # A verified crate above opentide-parse: its own proofs run.
+        ("crates/opentide-kql/src/check.rs", True),
+        # An unverified crate above a verified one: its proofs cannot change.
+        ("crates/opentide-cli/src/lib.rs", False),
+        # An unverified crate below a verified one (opentide-analysis): its
+        # proofs run.
+        ("crates/opentide-kuery/src/parse.rs", True),
+        # A verified crate below another (opentide-connectors): both run.
+        ("crates/opentide-schema/src/lib.rs", True),
+        # A verified crate's own proofs: the retry policy and its send loops.
+        ("crates/opentide-connectors/src/retry.rs", True),
+        ("crates/opentide-connectors/src/lib.rs", True),
+        # A crate no verified crate depends on.
+        ("crates/opentide-wasm/src/lib.rs", False),
+        # A verified crate (opentide-analysis, #2617).
+        ("crates/opentide-analysis/src/lib.rs", True),
+        # A path that marks every crate's tests reads no proof's source.
+        ("crates/testdata/corpus/kql/take.kql", False),
+        ("src/opentide/data/vocabulary/mitre/attack.vocab.toml", False),
+        ("docs/engine/LANGUAGE.md", False),
+        # Shared configuration (a vstd bump in Cargo.lock) runs everything.
+        ("Cargo.lock", True),
+        ("Cargo.toml", True),
+    ],
+)
+def test_the_proofs_run_when_a_verified_crate_or_the_pin_changes(path: str, runs: bool) -> None:
+    """The `verify` job (#2588): `cargo xtask verify` on the crates xtask/verus.toml
+    lists, when one of them, a workspace crate below one, or the pin changes."""
+    assert plan(path)["verify"] == str(runs).lower()
+
+
+@pytest.mark.parametrize(
+    ("paths", "packages"),
+    [
+        # A verified crate: its own proofs, and those of the verified crates
+        # above it, in xtask/verus.toml's order.
+        (("crates/opentide-connectors/src/lib.rs",), "-p opentide-connectors"),
+        (
+            ("crates/opentide-kql/src/check.rs",),
+            "-p opentide-kql -p opentide-schema -p opentide-compile "
+            "-p opentide-connectors -p opentide-analysis",
+        ),
+        # An unverified crate below a verified one: the proofs built on it.
+        (("crates/opentide-kuery/src/parse.rs",), "-p opentide-analysis"),
+        # A crate above every verified one: no proof.
+        (("crates/opentide-cli/src/main.rs",), ""),
+        # The pin or the command: every proof (no `-p`), with a crate or not.
+        (("xtask/verus.toml",), ""),
+        (("xtask/verus/src/lib.rs", "crates/opentide-kql/src/check.rs"), ""),
+        # No proof to run.
+        (("docs/usage/configuration.md",), ""),
+    ],
+)
+def test_a_pull_request_proves_only_the_verified_crates_it_reaches(
+    paths: tuple[str, ...], packages: str
+) -> None:
+    """The `verify` job's `cargo xtask verify` arguments (#2631): a pull request
+    proves the verified crates its change reaches, in one `cargo verus` run;
+    the pin or the command proves every one (no `-p`)."""
+    assert plan(*paths)["verify_packages"] == packages
+
+
+def test_a_release_pull_request_proves_every_verified_crate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A release pull request checks everything (#2631): its `verify` job proves
+    every verified crate (no `-p`), even when its change reaches only one."""
+    monkeypatch.setattr(
+        changes, "changed_paths", lambda base, head: ["crates/opentide-connectors/src/lib.rs"]
+    )
+    env = {
+        "EVENT": "pull_request",
+        "BASE_SHA": "aaa",
+        "HEAD_SHA": "bbb",
+        "BASE_REF": "development",
+        "HEAD_REF": "release/1.0",
+        "LABELS": "[]",
+    }
+    result: Any = changes.plan_run(env, metadata())
+    assert result.release is True
+    dirs, _ = changes.workspace_graph(metadata())
+    outputs = result.outputs(dirs)
+    assert outputs["verify"] == "true"
+    assert outputs["verify_packages"] == ""
+
+
+def test_the_verify_job_passes_the_packages_to_the_command() -> None:
+    """ci.yml hands `verify_packages` to `cargo xtask verify`, which keeps its
+    pin check whatever it proves."""
+    workflow = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "verify_packages: ${{ steps.plan.outputs.verify_packages }}" in workflow
+    assert "PACKAGES: ${{ needs.changes.outputs.verify_packages }}" in workflow
+    assert 'read -ra pkg_args <<< "${PACKAGES}"' in workflow
+    # The driver alone (#2716), not xtask and the workspace it links, with
+    # the proof budgets (#2718).
+    assert (
+        "cargo run --locked --quiet --package xtask-verus -- "
+        '--budget tests/bench/verus.toml "${pkg_args[@]}"'
+    ) in workflow
+
+
+def test_the_verified_crates_are_the_pins() -> None:
+    """changes.py reads the list from xtask/verus.toml, the file xtask reads."""
+    import tomllib
+
+    pin = Path(__file__).resolve().parents[2] / "xtask" / "verus.toml"
+    listed = tomllib.loads(pin.read_text(encoding="utf-8"))["crates"]["verified"]
+    assert list(PINNED) == listed
+    assert "opentide-parse" in listed
 
 
 @pytest.mark.parametrize(
@@ -525,3 +782,23 @@ def test_a_budgets_only_change_runs_the_throughput_gate_and_the_wiring_test_alon
 )
 def test_the_facade_job_runs_when_what_it_re_exports_can_change(path: str, facade: bool) -> None:
     assert plan(path)["facade"] == str(facade).lower()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # A crate xtask does not depend on: xtask's tests are not in its reverse closure, yet
+        # `unsafe_listing` reads its source (#3074).
+        "crates/opentide-fuzz-engine/src/engine.rs",
+        "crates/opentide-wasm/src/lib.rs",
+        "bindings/node/src/lib.rs",
+        "publishing/opentide/src/lib.rs",
+    ],
+)
+def test_any_rust_change_runs_the_whole_tree_source_checks(path: str) -> None:
+    assert plan(path)["wiring"] == "true"
+
+
+@pytest.mark.parametrize("path", ["docs/usage/configuration.md", "crates/opentide-kql/README.md"])
+def test_a_change_with_no_rust_in_it_does_not(path: str) -> None:
+    assert plan(path)["wiring"] == "false"

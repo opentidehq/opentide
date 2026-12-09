@@ -12,9 +12,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use opentide_compile::deploy::PATH_SEGMENT;
+use crate::segment::seg;
 use opentide_compile::json::{Json, Object};
-use percent_encoding::utf8_percent_encode;
 use serde::Deserialize;
 
 use crate::answer::Answer;
@@ -153,13 +152,13 @@ impl Sentinel {
         let workspace = cx.tenant.secret("workspace_name")?.expose();
         let mut url = format!(
             "{ARM_ENDPOINT}/subscriptions/{}/resourceGroups/{}/providers/Microsoft.OperationalInsights/workspaces/{}/providers/Microsoft.SecurityInsights/alertRules",
-            utf8_percent_encode(subscription, PATH_SEGMENT),
-            utf8_percent_encode(group, PATH_SEGMENT),
-            utf8_percent_encode(workspace, PATH_SEGMENT)
+            seg(&cx.tenant.label, subscription)?,
+            seg(&cx.tenant.label, group)?,
+            seg(&cx.tenant.label, workspace)?
         );
         if let Some(rule_id) = rule_id {
             url.push('/');
-            url.extend(utf8_percent_encode(rule_id, PATH_SEGMENT));
+            url.push_str(&seg(&cx.tenant.label, rule_id)?.to_string());
         }
         Ok(url)
     }
@@ -193,7 +192,7 @@ impl Sentinel {
                     .http
                     .request(method.clone(), &sent)
                     .header("Accept", "application/json")
-                    .header("Authorization", format!("Bearer {}", token.expose()));
+                    .secret_header("Authorization", format!("Bearer {}", token.expose()));
                 match &bytes {
                     Some(bytes) => builder
                         .header("Content-Type", "application/json")
@@ -370,14 +369,14 @@ impl Sentinel {
         let wait = request.timeout.min(MAX_SERVER_TIMEOUT).as_secs();
         let url = format!(
             "{LOGS_ENDPOINT}/workspaces/{}/query",
-            utf8_percent_encode(&workspace, PATH_SEGMENT)
+            seg(&cx.tenant.label, &workspace)?
         );
         let answer = self
             .send(cx, LOGS_SCOPE, |token| {
                 cx.http
                     .request(crate::transport::Method::POST, &url)
                     .header("Accept", "application/json")
-                    .header("Authorization", format!("Bearer {}", token.expose()))
+                    .secret_header("Authorization", format!("Bearer {}", token.expose()))
                     .header("Content-Type", "application/json")
                     .header("Prefer", format!("wait={wait}"))
                     .body(bytes.clone())
@@ -968,6 +967,7 @@ impl Deployer for Sentinel {
             if request.operation == Operation::Delete {
                 self.delete(cx, &request.rule_id).await?.map_err(refused)?;
                 return Ok(DeployOutcome {
+                    id_change: None,
                     events: Vec::new(),
                     remote_id: None,
                     operation: request.operation,
@@ -994,6 +994,7 @@ impl Deployer for Sentinel {
                     .map_err(refused)?;
             }
             Ok(DeployOutcome {
+                id_change: None,
                 events: vec![
                     DeployEvent::new(event).with_field("rule_id", request.rule_id.clone()),
                 ],

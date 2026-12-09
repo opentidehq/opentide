@@ -30,19 +30,26 @@
 //! Splunk fills with `$token$` values when an analyst opens the notable: its
 //! text is not what runs, and it is not the rule's query.
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
+
 use crate::tide::elastic::{elastic_query_language, elastic_search_language};
+use crate::tide::span_map::QueryMap;
 use crate::tide::yaml_scalar::{YamlKey, mapping_keys, scalar_at, scalar_text};
-use crate::tide::{InjectedQuery, language_for_field_path, platform_field_language};
-use opentide_core::{ByteSpan, LanguageId};
+use crate::tide::{
+    InjectedQuery, ScalarPlace, ScalarStyle, language_for_field_path, platform_field_language,
+};
+use opentide_core::LanguageId;
 use opentide_schema::platforms::PlatformId;
 
 /// Every query a Tide object carries, in source order.
 pub(crate) fn extract_injections(source: &str) -> Vec<InjectedQuery> {
     let keys = mapping_keys(source);
+    let first = FirstKeys::new(&keys);
     let mut out: Vec<InjectedQuery> = keys
         .iter()
         .filter_map(|key| {
-            let (language, platform) = query_language(source, &keys, key)?;
+            let (language, platform) = query_language(source, &first, key)?;
             injected(source, key, language, platform)
         })
         .collect();
@@ -77,13 +84,43 @@ pub fn hunt_query_language(system: &str, language: Option<&str>) -> Option<Langu
     }
 }
 
+/// The first key of each path, found once, and only when a query asks for a sibling's value (a
+/// hunt's `system` and `language` are read for each of its searches, #3220): a document with no
+/// such query builds nothing.
+struct FirstKeys<'a> {
+    keys: &'a [YamlKey],
+    by_path: OnceCell<HashMap<Vec<&'a str>, &'a YamlKey>>,
+}
+
+impl<'a> FirstKeys<'a> {
+    fn new(keys: &'a [YamlKey]) -> Self {
+        Self {
+            keys,
+            by_path: OnceCell::new(),
+        }
+    }
+
+    fn get(&self, path: &[&str]) -> Option<&'a YamlKey> {
+        let by_path = self.by_path.get_or_init(|| {
+            let mut first = HashMap::with_capacity(self.keys.len());
+            for key in self.keys {
+                first
+                    .entry(key.path.iter().map(String::as_str).collect())
+                    .or_insert(key);
+            }
+            first
+        });
+        by_path.get(path).copied()
+    }
+}
+
 /// The language and platform of the query `key` holds, if it holds one.
-fn query_language(source: &str, keys: &[YamlKey], key: &YamlKey) -> Option<(LanguageId, String)> {
-    let value = |path: &[&str]| {
-        keys.iter()
-            .find(|k| k.path_is(path))
-            .and_then(|k| scalar_text(source, k))
-    };
+fn query_language(
+    source: &str,
+    first: &FirstKeys<'_>,
+    key: &YamlKey,
+) -> Option<(LanguageId, String)> {
+    let value = |path: &[&str]| first.get(path).and_then(|k| scalar_text(source, k));
     let path: Vec<&str> = key.path.iter().map(String::as_str).collect();
     match path.as_slice() {
         ["configurations", "elastic", "query"] => {
@@ -136,29 +173,35 @@ fn injected(
     language: LanguageId,
     platform: String,
 ) -> Option<InjectedQuery> {
+    let style = ScalarStyle::of(source.get(key.scalar?..)?.chars().next()?);
     let scalar = scalar_at(source, key.scalar?, key.column)?;
-    let text = scalar.text.as_str();
+    let text = scalar.text();
     let lead = text.len() - text.trim_start_matches(['\n', '\r']).len();
     let trail = text.len() - text.trim_end_matches(['\n', '\r']).len();
     if lead + trail >= text.len() || text.trim().is_empty() {
         return None;
     }
-    let inner = text
-        .trim_start_matches(['\n', '\r'])
-        .trim_end_matches(['\n', '\r'])
-        .to_string();
-    let host_map = scalar.map[lead..scalar.map.len() - trail].to_vec();
-    let start = *host_map.first()?;
-    let end = scalar.end.max(host_map.last()? + 1);
+    // The query's text, map, escapes and span, cut together: a map entry per
+    // byte of the text, and well formed (`span_map::query_text`, proved).
+    let (
+        inner,
+        QueryMap {
+            map: host_map,
+            escapes,
+            span,
+        },
+    ) = scalar.query(lead, trail)?;
     Some(InjectedQuery {
         language,
         platform,
         field_path: key.path.clone(),
         inner,
         host_map,
-        escapes: scalar.escapes,
-        host_span: ByteSpan::new(start, end),
+        escapes,
+        host_span: span,
         parts: Vec::new(),
+        style,
+        place: ScalarPlace::of(source, key),
     })
 }
 
@@ -619,6 +662,313 @@ objective:
                 "SecurityEvent | take 1"
             )]
         );
+    }
+
+    /// #3125: a quick fix is written into the YAML scalar that holds the
+    /// query so that the file loads back with the engine's text in place.
+    /// The Kibana KQL `not` fix (`\u006Eot`) in a double-quoted scalar was
+    /// inserted as it is, and YAML decoded `\u006E` to `n`: the file read
+    /// back as the query the fix was for.
+    #[test]
+    fn a_quick_fix_reads_back_through_its_scalar_style() {
+        let rule = |query: &str| {
+            format!(
+                "{HEAD}configurations:\n  elastic:\n    type: query\n    language: kuery\n    query: {query}\n"
+            )
+        };
+        for (style, query) in [
+            ("plain", "message:cannot run".to_owned()),
+            ("double", "\"message: cannot run\"".to_owned()),
+            ("single", "'message: cannot run'".to_owned()),
+            ("block", "|\n      message: cannot run".to_owned()),
+        ] {
+            let fixed = if style == "plain" {
+                r"message:can\u006Eot run"
+            } else {
+                r"message: can\u006Eot run"
+            };
+            let source = rule(&query);
+            let found = diagnostics(&source);
+            let d = found
+                .iter()
+                .find(|d| d.code == codes::KUERY_PARSE_ERROR)
+                .unwrap_or_else(|| panic!("{style}: {found:?}"));
+            let start = opentide_core::position_to_offset(&source, d.range.start);
+            let end = opentide_core::position_to_offset(&source, d.range.end);
+            let mut edited = source.clone();
+            edited.replace_range(start..end, d.suggestion.as_deref().unwrap());
+            // As deploy loads the file, and as the editor reads the query.
+            let loaded = crate::tide::yaml::parse(&edited).and_then(|root| {
+                let query = root
+                    .node()
+                    .get("configurations")?
+                    .get("elastic")?
+                    .get("query")?;
+                query.as_str().map(|q| q.trim_end().to_owned())
+            });
+            assert_eq!(loaded.as_deref(), Some(fixed), "{style}: {edited}");
+            let read = queries(&edited);
+            assert_eq!(read.len(), 1, "{style}: {edited}");
+            assert_eq!(read[0].3, fixed, "{style}: {edited}");
+            assert!(
+                !diagnostics(&edited)
+                    .iter()
+                    .any(|d| d.code == codes::KUERY_PARSE_ERROR),
+                "{style}: {edited}"
+            );
+        }
+    }
+
+    /// The text a suggestion becomes in each style, and the styles that
+    /// cannot hold it.
+    #[test]
+    fn a_suggestion_is_written_for_its_scalar() {
+        use super::super::{ScalarStyle as S, host_suggestion as host};
+        let text = r#"a\"b'c"#;
+        assert_eq!(
+            host(S::DoubleQuoted, text, false).as_deref(),
+            Some(r#"a\\\"b'c"#)
+        );
+        assert_eq!(
+            host(S::SingleQuoted, text, false).as_deref(),
+            Some(r#"a\"b''c"#)
+        );
+        assert_eq!(host(S::Block, text, false).as_deref(), Some(text));
+        assert_eq!(host(S::Plain, text, false).as_deref(), Some(text));
+        assert_eq!(host(S::Assembled, text, false), None);
+        assert_eq!(host(S::Assembled, "ab", false).as_deref(), Some("ab"));
+        // A line break: only a double-quoted scalar holds it, as `\n`.
+        assert_eq!(
+            host(S::DoubleQuoted, "a\nb", false).as_deref(),
+            Some(r"a\nb")
+        );
+        for style in [S::SingleQuoted, S::Block, S::Plain, S::Assembled] {
+            assert_eq!(host(style, "a\nb", false), None, "{style:?}");
+            assert_eq!(host(style, "a\rb", false), None, "{style:?}");
+        }
+        // What ends or changes a plain scalar.
+        for text in ["a: b", "a #b", "a\t#b", "a:"] {
+            assert_eq!(host(S::Plain, text, false), None, "{text:?}");
+            assert_eq!(host(S::Block, text, false).as_deref(), Some(text));
+        }
+        assert_eq!(host(S::Plain, "\"a", true), None);
+        assert_eq!(host(S::Plain, "\"a", false).as_deref(), Some("\"a"));
+        assert_eq!(host(S::Plain, "a:b", true).as_deref(), Some("a:b"));
+    }
+
+    #[test]
+    fn the_style_is_the_scalars_first_character() {
+        use super::super::ScalarStyle as S;
+        assert_eq!(S::of('"'), S::DoubleQuoted);
+        assert_eq!(S::of('\''), S::SingleQuoted);
+        assert_eq!(S::of('|'), S::Block);
+        assert_eq!(S::of('>'), S::Block);
+        assert_eq!(S::of('m'), S::Plain);
+    }
+
+    /// #3125 (review of #3178): a fix [`host_suggestion`] lets through but
+    /// that the scalar it lands in does not hold is dropped, because the
+    /// edited file does not read back with deploy's loader: `#` after a
+    /// blank in a plain scalar (a comment), a character YAML refuses raw
+    /// outside double quotes (BEL, U+FEFF), a blank at a plain scalar's
+    /// edge or a block line's start. `@` marks where the fix goes.
+    #[test]
+    fn a_fix_is_kept_only_when_it_reads_back() {
+        use super::super::{ReadBack, ScalarPlace, ScalarStyle as S, host_suggestion, yaml_fix};
+        let case = |style: S, template: &str, text: &str, value: &str| {
+            let at = template.find('@').unwrap();
+            let source = template.replacen('@', "", 1);
+            let at_start = source.get(..at).is_some_and(|b| b.ends_with("q: "));
+            let key = crate::tide::yaml_scalar::mapping_keys(&source)
+                .into_iter()
+                .find(|k| k.path_is(&["q"]))
+                .unwrap();
+            let place = ScalarPlace::of(&source, &key).unwrap();
+            yaml_fix(
+                &source,
+                (style, Some(place)),
+                opentide_core::ByteSpan::new(at, at),
+                (text, value),
+                at_start,
+                &mut ReadBack::of(place),
+            )
+        };
+        for (style, template, text, value) in [
+            (S::Plain, "q: pre @post\n", "#x ", "pre #x post"),
+            (S::Plain, "q: pre\n  @x post\n", "#y ", "pre #y x post"),
+            (S::Plain, "q: pre @post\n", "a\u{7}b ", "pre a\u{7}b post"),
+            (
+                S::SingleQuoted,
+                "q: 'pre @post'\n",
+                "a\u{7}b ",
+                "pre a\u{7}b post",
+            ),
+            (
+                S::Block,
+                "q: |-\n  pre @post\n",
+                "a\u{7}b ",
+                "pre a\u{7}b post",
+            ),
+            (
+                S::Plain,
+                "q: pre @post\n",
+                "a\u{feff}b ",
+                "pre a\u{feff}b post",
+            ),
+            (
+                S::Block,
+                "q: |-\n  pre @post\n",
+                "a\u{feff}b ",
+                "pre a\u{feff}b post",
+            ),
+            (S::Plain, "q: @post\n", " lead ", " lead post"),
+            (S::Plain, "q: pre @\n", " trail ", "pre  trail "),
+            (S::Block, "q: |-\n  @post\n", " lead ", " lead post"),
+        ] {
+            assert_eq!(
+                case(style, template, text, value),
+                None,
+                "{template:?} {text:?}"
+            );
+        }
+        // The same places with text they hold.
+        for (style, template, text, value) in [
+            (S::Plain, "q: pre @post\n", "x#y ", "pre x#y post"),
+            (S::Plain, "q: pre @post\n", "é😀 ", "pre é😀 post"),
+            (
+                S::SingleQuoted,
+                "q: 'pre @post'\n",
+                "it's ",
+                "pre it's post",
+            ),
+            (
+                S::DoubleQuoted,
+                "q: \"pre @post\"\n",
+                "a\u{7}\"b ",
+                "pre a\u{7}\"b post",
+            ),
+            (S::DoubleQuoted, "q: \"pre @post\"\n", "#x ", "pre #x post"),
+            (S::Block, "q: |-\n  pre @post\n", "#x ", "pre #x post"),
+        ] {
+            assert!(
+                case(style, template, text, value).is_some(),
+                "{template:?} {text:?}"
+            );
+        }
+        // Text from several scalars cannot be read back as one: only text
+        // every style holds as it is.
+        for text in ["#x", "a #x", " lead", "trail ", "a\u{7}b", "a\u{feff}b"] {
+            assert_eq!(host_suggestion(S::Assembled, text, false), None, "{text:?}");
+        }
+    }
+
+    /// #3125: Falco's `append_to_rule` fix is on the value it replaces. It
+    /// was on the key, so applying it wrote the rule's name over
+    /// `append_to_rule`.
+    #[test]
+    fn the_append_to_rule_fix_replaces_the_rule_name() {
+        for value in [
+            "Terminal shell in containr",
+            "'Terminal shell in containr'",
+            "\"Terminal shell in containr\"",
+        ] {
+            let source = format!(
+                "{HEAD}configurations:\n  sysdig:\n    append_to_rule: {value}\n    condition: proc.name = bash\n"
+            );
+            let root = crate::tide::yaml::parse(&source).unwrap();
+            let block = root
+                .node()
+                .get("configurations")
+                .and_then(|c| c.get("sysdig"));
+            let found = super::super::falco::tuning_diagnostics(&source, block.unwrap());
+            let d = found
+                .iter()
+                .find(|d| d.code == codes::FALCO_UNKNOWN_RULE)
+                .unwrap_or_else(|| panic!("{value}: {found:?}"));
+            let start = opentide_core::position_to_offset(&source, d.range.start);
+            let end = opentide_core::position_to_offset(&source, d.range.end);
+            let mut edited = source.clone();
+            edited.replace_range(start..end, d.suggestion.as_deref().unwrap());
+            let read = crate::tide::yaml::parse(&edited).and_then(|root| {
+                let rule = root.node().get("configurations")?.get("sysdig")?;
+                rule.get("append_to_rule")?.as_str().map(str::to_owned)
+            });
+            assert_eq!(
+                read.as_deref(),
+                Some("Terminal shell in container"),
+                "{edited}"
+            );
+        }
+    }
+
+    /// #3125 (review of #3178): a query with many fixable findings reads its
+    /// fixes back in time linear in its length: only the edited scalar is
+    /// re-read, within its budget (`ReadBack`). A read-back of the whole
+    /// file per fix parsed 1,000 times the file here.
+    #[test]
+    fn the_read_back_is_linear_in_the_query() {
+        use super::super::{READ_BACK_BYTES, ReadBack};
+        let stages: String = (0..1_000).map(|_| "      | wher x == 1\n").collect();
+        let source = format!(
+            "{HEAD}configurations:\n  sentinel:\n    query: |\n      DeviceEvents\n{stages}"
+        );
+        READ_BACK_BYTES.with(|bytes| bytes.set(0));
+        let found = diagnostics(&source);
+        let read = READ_BACK_BYTES.with(std::cell::Cell::get);
+        let fixed = found
+            .iter()
+            .filter(|d| d.code == codes::KQL_UNKNOWN_OPERATOR && d.suggestion.is_some())
+            .count();
+        assert!(fixed > 0, "{found:?}");
+        assert!(
+            read <= ReadBack::FACTOR * source.len() + ReadBack::SLACK,
+            "{read} bytes re-read for a {}-byte file",
+            source.len()
+        );
+        // The first fix is kept, and reads back.
+        let d = found
+            .iter()
+            .find(|d| d.code == codes::KQL_UNKNOWN_OPERATOR)
+            .unwrap();
+        assert_eq!(d.suggestion.as_deref(), Some("where"));
+    }
+
+    /// #3125: a fix in a query inside a list item reads back too (the
+    /// re-read scalar keeps its key's column).
+    #[test]
+    fn a_fix_in_a_list_item_reads_back() {
+        let source = format!(
+            "{HEAD}response:\n  procedure:\n    searches:\n      - purpose: x\n        system: sentinel\n        query: |\n          DeviceEvents\n          | wher x == 1\n"
+        );
+        let found = diagnostics(&source);
+        let d = found
+            .iter()
+            .find(|d| d.code == codes::KQL_UNKNOWN_OPERATOR)
+            .unwrap_or_else(|| panic!("{found:?}"));
+        assert_eq!(d.suggestion.as_deref(), Some("where"));
+    }
+
+    /// #3125 (review of #3178): a code action's title and the CLI's `try:`
+    /// show the engine's text, not the text written for a quoted scalar.
+    #[test]
+    fn a_suggestion_shows_the_engines_text() {
+        use super::super::shown_suggestion as shown;
+        let source = format!(
+            "{HEAD}configurations:\n  elastic:\n    type: query\n    language: kuery\n    query: \"message: cannot run\"\n"
+        );
+        let at = source.find("cannot").unwrap();
+        assert_eq!(shown(&source, at, r"\\u006Eot"), r"\u006Eot");
+        let single = source.replace('"', "'");
+        assert_eq!(shown(&single, at, "it''s"), "it's");
+        let plain = source.replace("\"message: cannot run\"", "message:cannot run");
+        let at = plain.find("cannot").unwrap();
+        assert_eq!(shown(&plain, at, r"\u006Eot"), r"\u006Eot");
+        // Outside every query, the text as it is.
+        assert_eq!(shown(&source, 0, r"\\x"), r"\\x");
+        // A double-quoted value that is not a query reads back too.
+        let other = format!("{HEAD}title: \"v\"\n");
+        let at = other.find("\"v").unwrap() + 1;
+        assert_eq!(shown(&other, at, r"\\x"), r"\x");
     }
 
     #[test]

@@ -13,11 +13,18 @@ use toml::{Table, Value};
 
 /// The members that may contain `unsafe`, and why. Keep it minimal: FFI and
 /// the symbols a binding must export, nothing else.
-const UNSAFE_CRATES: &[(&str, &str)] = &[(
-    "bindings/node",
-    "napi-derive's registration: each #[napi] item expands to a `ctor` static \
+const UNSAFE_CRATES: &[(&str, &str)] = &[
+    (
+        "bindings/node",
+        "napi-derive's registration: each #[napi] item expands to a `ctor` static \
          constructor carrying #[allow(unsafe_code)], which forbid refuses; no unsafe of its own",
-)];
+    ),
+    (
+        "crates/opentide-fuzz-engine",
+        "the SanitizerCoverage hooks (ADR 0020): `#[unsafe(no_mangle)]` symbols that LLVM's \
+         instrumentation calls, and the raw counter and comparison tables they are handed",
+    ),
+];
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -170,7 +177,7 @@ fn rust_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) -> Result<(), Box<d
 /// `path function` for each suppression whose reason defers the split.
 fn deferred_sites(root: &std::path::Path) -> Result<Vec<String>, Box<dyn Error>> {
     let mut files = Vec::new();
-    for top in ["bindings", "crates", "fuzz", "xtask"] {
+    for top in ["bindings", "crates", "xtask"] {
         rust_files(&root.join(top), &mut files)?;
     }
     let mut sites = Vec::new();

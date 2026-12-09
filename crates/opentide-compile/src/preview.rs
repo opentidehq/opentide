@@ -442,7 +442,12 @@ pub(crate) fn bitdefender_tenant(
 }
 
 /// The block read by its model and serialised, fields in declaration order.
+/// The model is handed the status as the compiles read it
+/// ([`crate::typed::with_status_text`]): `status: 1` dumps as `status: "1"` does,
+/// so Elastic's deploy body, whose checks read this dump, does not depend on
+/// the status being quoted (#3149).
 fn model_dump<T: DeserializeOwned + Serialize>(block: &Json) -> Option<Json> {
+    let block = crate::typed::with_status_text(block);
     let model: T = serde_json::from_str(&block.to_compact()).ok()?;
     Json::from_serialize(&model).ok()
 }
@@ -639,10 +644,9 @@ fn no_body(cx: &Context<'_>, platform: PlatformId, rule: &Rule, known: Option<&s
 fn strategy_of(cx: &Context<'_>, platform: PlatformId, rule: &Rule) -> Option<StatusStrategy> {
     let status = rule
         .block(platform.as_str())
-        .and_then(|block| block.get("status"))
-        .and_then(Json::as_str)
+        .and_then(crate::deploy::status)
         .unwrap_or_default();
-    cx.statuses.strategy(status).ok()
+    cx.statuses.strategy(&status).ok()
 }
 
 /// What `platform`'s deploy sends a tenant for `rule` (as it is sent there),

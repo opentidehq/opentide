@@ -1,0 +1,6 @@
+call explain {"code": "rule_unknown_field"}
+call validate_query {"query": "SecurityEvent | take 1", "platform": "sentinel"}
+call run_query {"query": "SecurityEvent | take 1", "platform": "sentinel"}
+call deploy_rule {"uuid": "00000000-0000-4000-8003-000000000001"}
+call deployment_status {"uuid": "00000000-0000-4000-8003-000000000001"}
+call nope {}

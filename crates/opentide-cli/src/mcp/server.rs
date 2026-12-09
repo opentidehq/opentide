@@ -307,16 +307,32 @@ impl Server {
         I: tokio::io::AsyncRead + Send + Unpin + 'static,
         O: tokio::io::AsyncWrite + Send + Unpin + 'static,
     {
-        let service = match self.serve((stdin, rpc)).await {
-            Ok(service) => service,
+        // A line that names a request wrongly is answered with the `id` JSON-RPC requires (#2880).
+        let (rpc, stdin, written) = super::frames::pair(rpc, stdin);
+        let served = match self.serve((stdin, rpc)).await {
+            Ok(service) => service
+                .waiting()
+                .await
+                .map(drop)
+                .map_err(std::io::Error::other),
             Err(error) => {
                 // The client left (or never sent `initialize`): nothing to serve.
                 tracing::debug!(%error, "the MCP session did not start");
-                return Ok(());
+                Ok(())
             }
         };
-        service.waiting().await.map_err(std::io::Error::other)?;
-        Ok(())
+        // `rmcp` closes the transport by dropping it, not by shutting the writer
+        // down: the answers still queued (the last request's, when the input ended
+        // right after it) are written after that, so wait for them before the
+        // server returns and the process can end (#2974).
+        if let Err(error) = written.finish().await {
+            if error.kind() == std::io::ErrorKind::TimedOut {
+                tracing::warn!(%error, "the MCP session ended with frames unwritten");
+            } else {
+                tracing::debug!(%error, "the MCP session's last frames were not written");
+            }
+        }
+        served
     }
 
     /// The turn the calls take, which the running call holds until its work

@@ -14,6 +14,7 @@ pub mod defender;
 pub mod elastic;
 pub mod plan;
 pub mod sentinel;
+pub(crate) mod stem;
 
 use opentide_compile::json::{Json, Object};
 

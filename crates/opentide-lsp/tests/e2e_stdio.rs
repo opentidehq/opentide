@@ -666,6 +666,37 @@ configurations:
     assert_eq!(item["textEdit"]["newText"], "process.parent.name");
 }
 
+/// #2930: a caret column past the end of its line is clamped to the line, and
+/// so is the dotted edit: its range stays on the line and starts at the word.
+#[test]
+fn dotted_completion_past_the_end_of_the_line_edits_the_word() {
+    let mut lsp = Lsp::spawn();
+    lsp.request("initialize", json!({ "capabilities": {} }));
+    lsp.notify("initialized", json!({}));
+    let text = "host.name:x and process.pa\nother";
+    published_codes(&mut lsp, "file:///tmp/c2930.kuery", "plaintext", text);
+    let items = lsp.request(
+        "textDocument/completion",
+        json!({
+            "textDocument": { "uri": "file:///tmp/c2930.kuery" },
+            "position": { "line": 0, "character": 400 }
+        }),
+    );
+    let item = items["result"]
+        .as_array()
+        .and_then(|a| a.iter().find(|i| i["label"] == "process.parent.name"))
+        .cloned()
+        .unwrap_or_else(|| panic!("ECS field completion: {items}"));
+    assert_eq!(
+        item["textEdit"]["range"],
+        json!({
+            "start": { "line": 0, "character": 16 },
+            "end": { "line": 0, "character": 26 }
+        }),
+        "{item}"
+    );
+}
+
 #[test]
 fn falco_over_stdio() {
     let mut lsp = Lsp::spawn();
@@ -1504,6 +1535,7 @@ fn an_undeclared_table_has_a_code_action_that_declares_it() {
         target.ends_with("/.opentide/configurations/visibility.toml"),
         "{target}"
     );
+    assert_eq!(action["kind"], "quickfix", "{action}");
     // A new log source after the last line; the existing one is not edited.
     assert_eq!(
         edits[0]["newText"],
@@ -1511,6 +1543,129 @@ fn an_undeclared_table_has_a_code_action_that_declares_it() {
     );
     assert_eq!(edits[0]["range"]["start"]["line"], 4);
     assert_eq!(edits[0]["range"]["start"]["character"], 0);
+    assert_answers_finding(&action, "NTAIpDetails");
+}
+
+/// The code action names, in its `diagnostics`, the one finding of `name` it answers.
+fn assert_answers_finding(action: &serde_json::Value, name: &str) {
+    let answered = action["diagnostics"].as_array().unwrap();
+    assert_eq!(answered.len(), 1, "{action}");
+    let message = answered[0]["message"].as_str().unwrap();
+    assert!(message.contains(&format!("'{name}'")), "{action}");
+}
+
+/// The declare quick fix for a `visibility.toml` it cannot edit safely (#2795):
+/// `logsources` holds an entry that is not a table. With `disabledSupport` the
+/// action is listed disabled, with the reason and no edit; without it, nothing
+/// is offered. A name that is declared already gets no action either.
+#[test]
+fn the_declare_quick_fix_is_disabled_or_absent_where_the_file_cannot_take_it() {
+    let visibility = "logsources = [{ name = \"NTANetAnalytics\", system = \"sentinel\" }, 1]\n";
+    let declare_actions = |disabled_support: bool,
+                           query: &str,
+                           file: &str|
+     -> Vec<serde_json::Value> {
+        let scratch = Scratch::new("declare-refused");
+        let root = &scratch.0;
+        std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
+        std::fs::write(root.join(".opentide/configurations/visibility.toml"), file).unwrap();
+        let uri = file_uri(&root.join("hunt.kql"));
+        let mut lsp = Lsp::spawn();
+        lsp.request(
+            "initialize",
+            json!({
+                "capabilities": { "textDocument": { "codeAction": { "disabledSupport": disabled_support } } },
+                "rootUri": file_uri(root)
+            }),
+        );
+        published_codes(&mut lsp, &uri, "kql", query);
+        let actions = lsp.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": uri },
+                "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 3 } },
+                "context": { "diagnostics": [] }
+            }),
+        );
+        actions["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| {
+                a["title"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("visibility.toml"))
+            })
+            .cloned()
+            .collect()
+    };
+
+    // Refused, and the client shows disabled actions: the reason, no edit.
+    let actions = declare_actions(true, "NTAIpDetails | take 1", visibility);
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    assert!(actions[0]["edit"].is_null(), "{}", actions[0]);
+    assert_eq!(actions[0]["kind"], "quickfix", "{}", actions[0]);
+    let reason = actions[0]["disabled"]["reason"].as_str().unwrap();
+    assert!(reason.contains("logsources"), "{reason}");
+    assert_answers_finding(&actions[0], "NTAIpDetails");
+
+    // Refused, and the client does not: no action.
+    assert!(declare_actions(false, "NTAIpDetails | take 1", visibility).is_empty());
+
+    // Declared already: the diagnostic is stale (a watching client has not
+    // told the server of the new file), so the action is offered to the
+    // finding and `declare_dataset` answers `AlreadyDeclared`: no action.
+    let scratch = Scratch::new("declare-already");
+    let root = &scratch.0;
+    let file = root.join(".opentide/configurations/visibility.toml");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let before = "[[logsources]]\nname = \"NTANetAnalytics\"\nsystem = \"sentinel\"\n";
+    std::fs::write(&file, before).unwrap();
+    let uri = file_uri(&root.join("hunt.kql"));
+    let mut lsp = Lsp::spawn();
+    lsp.request(
+        "initialize",
+        json!({
+            "capabilities": { "workspace": { "didChangeWatchedFiles": { "dynamicRegistration": true } } },
+            "rootUri": file_uri(root)
+        }),
+    );
+    lsp.notify("initialized", json!({}));
+    let register = lsp.read();
+    assert_eq!(
+        register["method"], "client/registerCapability",
+        "{register}"
+    );
+    lsp.write(&json!({ "jsonrpc": "2.0", "id": register["id"], "result": null }));
+    let codes = published_codes(&mut lsp, &uri, "kql", "NTAIpDetails | take 1");
+    assert_eq!(codes, vec!["kql_table_not_declared".to_string()]);
+    let ask = |lsp: &mut Lsp| {
+        let actions = lsp.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": uri },
+                "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 3 } },
+                "context": { "diagnostics": [] }
+            }),
+        );
+        actions["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| {
+                a["title"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("NTAIpDetails"))
+            })
+            .count()
+    };
+    // Undeclared: the action is there (so the absence below is not vacuous).
+    assert_eq!(ask(&mut lsp), 1);
+    // The file now declares it, behind the server's back.
+    let after =
+        format!("{before}\n[[logsources]]\nname = \"NTAIpDetails\"\nsystem = \"sentinel\"\n");
+    std::fs::write(&file, after).unwrap();
+    assert_eq!(ask(&mut lsp), 0);
 }
 
 #[test]
@@ -2633,6 +2788,35 @@ configurations:
         !codes.iter().any(|c| c == "falco_unknown_rule"),
         "{codes:?}"
     );
+}
+
+/// #2797: a YAML error at the end of a text with no final newline is reported
+/// by the loader on the line after the last; the range stays in the text.
+#[test]
+fn analyze_clamps_a_yaml_parse_range_to_the_end_of_the_text() {
+    let scratch = Scratch::new("analyze-yaml-past-the-end");
+    let rules = scratch.0.join("objects/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    let file = rules.join("a.yaml");
+    std::fs::write(&file, "name: [[").unwrap();
+    let out = Command::new(bin())
+        .arg("analyze")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let found: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let parse = found
+        .iter()
+        .find(|d| d["code"] == "yaml_parse")
+        .unwrap_or_else(|| panic!("no yaml_parse in {found:?}"));
+    let point = serde_json::json!({ "line": 0, "character": 8 });
+    assert_eq!(parse["range"]["start"], point, "{parse}");
+    assert_eq!(parse["range"]["end"], point, "{parse}");
 }
 
 /// `analyze --blocks` adds a Tide object's platform-block findings, which

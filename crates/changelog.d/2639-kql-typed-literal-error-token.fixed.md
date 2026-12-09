@@ -1,0 +1,2 @@
+#### `opentide-parse`
+- **`lex` keeps the lexer's `extras` past an error** ([#2639](https://github.com/opentidehq/opentide/issues/2639)). After a character no token takes, `lex` started a fresh logos lexer on the rest of the source, with fresh `extras`, so a language's memo of failed scans was lost at each such character: KQL's unclosed typed literals were read once per `datetime(` on a line with a `#` after each. It now resumes the same source with the same `extras`, and token offsets are the source's.

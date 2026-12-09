@@ -20,7 +20,7 @@
 //! `|`, not from grammar rule names.
 
 use super::Catalog;
-use super::scan::{Order, closing_bracket, count_nested_scan, cut, walk_pipelines};
+use super::scan::{HiddenRule, Order, closing_bracket, count_nested_scan, cut, walk_pipelines};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 
 /// Where a search clause sits, which decides what Splunk does with the
@@ -81,7 +81,7 @@ fn walk(
     walk_pipelines(
         source,
         (start, end),
-        skip_hidden,
+        HiddenRule::Scan,
         Order::StageFirst,
         |_| (),
         |(), index, (seg_start, seg_end)| {
@@ -161,7 +161,7 @@ fn top_level_words(source: &str, start: usize, end: usize) -> Vec<(usize, usize)
     let mut depth = 0i32;
     let mut i = start;
     while i < end {
-        if let Some(next) = skip_hidden(source, i, end) {
+        if let Some(next) = crate::hidden::skip_hidden_at(source, i, end) {
             i = next;
             continue;
         }
@@ -221,7 +221,7 @@ fn scan(
             continue;
         }
         if brackets == 0
-            && let Some(next) = skip_hidden(source, i, end)
+            && let Some(next) = crate::hidden::skip_hidden_at(source, i, end)
         {
             i = next;
             field_before = false;
@@ -251,7 +251,7 @@ fn scan(
             }
             _ if brackets > 0 => {
                 // A subsearch is its own query; `walk` reads it.
-                if let Some(next) = skip_hidden(source, i, end) {
+                if let Some(next) = crate::hidden::skip_hidden_at(source, i, end) {
                     i = next;
                 } else {
                     i += 1;
@@ -409,24 +409,23 @@ fn is_field(source: &str, at: usize, end: usize) -> bool {
     i < end && is_op_byte(source.as_bytes()[i])
 }
 
-/// The end of a comment, quoted string or macro starting at `i`: the scan's
-/// own rule, so the analysis's one plan of the pipelines serves this walk too
-/// (ADR 0014 §5). The two were copies of one rule.
-pub(crate) use super::scan::skip_hidden;
-
-/// This module's own copy of [`skip_hidden`], as it was: what the tests hold
-/// the shared rule to.
+/// This module's own copy of [`crate::scan::skip_hidden`] (the lexer's comment and macro rules, #2828,
+/// #2840): what the tests hold the shared rule to.
 #[cfg(test)]
 pub(crate) fn skip_hidden_own(source: &str, i: usize, end: usize) -> Option<usize> {
     let bytes = source.as_bytes();
     if i >= end {
         return None;
     }
-    if bytes[i..end].starts_with(b"```") {
-        let close = bytes[i + 3..end]
-            .windows(3)
-            .position(|run| run == b"```")
-            .map_or(end, |at| i + 3 + at + 3);
+    // A comment ends after the whole run of backticks that closes it; one that never closes is
+    // no comment (its backticks are read one by one, as the lexer does).
+    if bytes[i..end].starts_with(b"```")
+        && let Some(at) = bytes[i + 3..end].windows(3).position(|run| run == b"```")
+    {
+        let mut close = i + 3 + at + 3;
+        while close < end && bytes[close] == b'`' {
+            close += 1;
+        }
         return Some(close);
     }
     match bytes[i] {
@@ -435,6 +434,10 @@ pub(crate) fn skip_hidden_own(source: &str, i: usize, end: usize) -> Option<usiz
             let mut j = i + 1;
             while j < end {
                 if bytes[j] == b'\\' {
+                    // A backslash takes no line feed: unclosed (#2916).
+                    if bytes.get(j + 1) == Some(&b'\n') {
+                        return Some(end);
+                    }
                     j += 2;
                     continue;
                 }
@@ -445,12 +448,26 @@ pub(crate) fn skip_hidden_own(source: &str, i: usize, end: usize) -> Option<usiz
             }
             Some(end)
         }
-        b'`' => Some(
-            bytes[i + 1..end]
+        // A macro is a name, then a closing backtick or `(` arguments ending in `)` and a closing
+        // backtick; any other backtick hides nothing.
+        b'`' => {
+            let name = bytes[i + 1..end]
                 .iter()
-                .position(|b| *b == b'`')
-                .map_or(end, |at| i + 1 + at + 1),
-        ),
+                .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                .count();
+            let after = i + 1 + name;
+            if name == 0 || after >= end {
+                return None;
+            }
+            match bytes[after] {
+                b'`' => Some(after + 1),
+                b'(' => {
+                    let close = bytes[after..end].iter().position(|b| *b == b'`')? + after;
+                    (close > after + 1 && bytes[close - 1] == b')').then_some(close + 1)
+                }
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -463,7 +480,7 @@ fn skip_ws_and_comments(source: &str, mut i: usize, end: usize) -> usize {
         }
         if i < end
             && bytes[i..end].starts_with(b"```")
-            && let Some(next) = skip_hidden(source, i, end)
+            && let Some(next) = crate::hidden::skip_hidden_at(source, i, end)
         {
             i = next;
             continue;

@@ -102,11 +102,9 @@ impl std::str::FromStr for SchemaId {
     }
 }
 
-/// One version number: ASCII digits, at least one, within `u32`.
+/// One version number: ASCII digits, at least one, within `u32`
+/// ([`crate::vocab::parse_number`], proved).
 fn number(text: &str, version: &str) -> Result<u32, SchemaIdError> {
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(SchemaIdError::Version(version.to_owned()));
-    }
-    text.parse()
-        .map_err(|_| SchemaIdError::Version(version.to_owned()))
+    crate::vocab::parse_number(text.as_bytes())
+        .ok_or_else(|| SchemaIdError::Version(version.to_owned()))
 }

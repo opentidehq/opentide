@@ -95,7 +95,8 @@ fn load_file(file: &str, repo: &Path, cwd: &Path) -> Result<Rule, Refusal> {
     }
     let unreadable =
         |problem: String| Refusal::file(format!("cannot read the rule in {file}: {problem}"));
-    let bytes = std::fs::read(&path).map_err(|error| unreadable(error.to_string()))?;
+    let bytes =
+        opentide_workspace::read_bounded(&path).map_err(|error| unreadable(error.to_string()))?;
     let document =
         opentide_schema::node::load_bytes(&bytes).map_err(|error| unreadable(error.to_string()))?;
     let root = match document.root_node() {

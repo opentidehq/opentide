@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
+use vstd::prelude::*;
 
 use crate::error::ConnectorError;
 use crate::{HttpClient, Tenant};
@@ -260,7 +261,9 @@ impl DeployRequest {
 ///
 /// `#[non_exhaustive]`: a [`Deployer`] outside this crate builds one with
 /// [`DeployOutcome::new`] (and [`DeployOutcome::with_warnings`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Two outcomes are equal when what a caller reads of them is: the
+/// crate's own `id_change` is not compared.
+#[derive(Clone, Debug, Eq)]
 #[non_exhaustive]
 pub struct DeployOutcome {
     /// The platform's identifier of the rule, kept in deployment state.
@@ -278,6 +281,29 @@ pub struct DeployOutcome {
     /// level (`sysdig_rule_created` with the rule's id): not warnings, and
     /// nothing to act on.
     pub events: Vec<DeployEvent>,
+    /// What a by-id connector said the deploy did to the stored id (#2939):
+    /// deployment state follows it rather than decoding `remote_id`. `None`
+    /// for the other platforms and for a plugin, whose `remote_id` is read.
+    pub(crate) id_change: Option<crate::deploy::outcome::IdChange>,
+}
+
+/// Equal when what the SDK sees is equal: `id_change`, the crate's own
+/// note to deployment state, is left out. Destructured, so a field added
+/// later is a compile error here until it is compared or left out by name.
+impl PartialEq for DeployOutcome {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            remote_id,
+            operation,
+            warnings,
+            events,
+            id_change: _,
+        } = self;
+        *remote_id == other.remote_id
+            && *operation == other.operation
+            && *warnings == other.warnings
+            && *events == other.events
+    }
 }
 
 impl DeployOutcome {
@@ -289,6 +315,21 @@ impl DeployOutcome {
             operation,
             warnings: Vec::new(),
             events: Vec::new(),
+            id_change: None,
+        }
+    }
+
+    /// `operation` done by a by-id connector that says what it did to the
+    /// stored id (`change`, #2939); `remote_id` is what that change means
+    /// for a request naming `rule_id`.
+    pub(crate) fn with_id_change(
+        change: crate::deploy::outcome::IdChange,
+        rule_id: &str,
+        operation: Operation,
+    ) -> Self {
+        Self {
+            id_change: Some(change.clone()),
+            ..Self::new(change.remote_id(rule_id), operation)
         }
     }
 
@@ -508,9 +549,12 @@ impl DeployError {
 
     /// The same failure, after the deploy did *partial*
     /// ([`DeployError::partial`]): nothing is kept when it carries no id,
-    /// warning or event.
+    /// warning or event. A partial carries no `IdChange`: its state is read
+    /// from its `remote_id` alone, so the intent the connector built its
+    /// outcome with is dropped here, once for every connector (#2939).
     #[must_use]
-    pub fn with_partial(mut self, partial: DeployOutcome) -> Self {
+    pub fn with_partial(mut self, mut partial: DeployOutcome) -> Self {
+        partial.id_change = None;
         let empty =
             partial.remote_id.is_none() && partial.warnings.is_empty() && partial.events.is_empty();
         self.partial = (!empty).then(|| Box::new(partial));
@@ -766,19 +810,17 @@ impl TimeWindow {
         )
     }
 
-    /// The window's length in whole seconds, at least one (`seconds`).
+    /// The window's length in whole seconds, at least one (`seconds`):
+    /// the crate's verified `window_seconds` of its ends. jiff's timestamps
+    /// meet its `requires`: seconds within ±`MAX_EPOCH_SECONDS` (jiff holds
+    /// years -9999 to 9999), nanoseconds below a second either way.
     pub fn seconds(&self) -> i64 {
-        let span = self.end.as_second() - self.start.as_second();
-        let nanos = self.end.subsec_nanosecond() - self.start.subsec_nanosecond();
-        // Whole seconds, truncated toward zero.
-        let whole = if nanos < 0 && span > 0 {
-            span - 1
-        } else if nanos > 0 && span < 0 {
-            span + 1
-        } else {
-            span
-        };
-        whole.max(1)
+        window_seconds(
+            self.start.as_second(),
+            self.start.subsec_nanosecond(),
+            self.end.as_second(),
+            self.end.subsec_nanosecond(),
+        )
     }
 
     /// The minute before *now* (`check_window`): `validate query --live`'s.
@@ -789,6 +831,86 @@ impl TimeWindow {
         Self { start, end: now }
     }
 }
+
+verus! {
+
+/// The most seconds a timestamp is from the epoch either way (jiff's range,
+/// about 9999 years): far inside what the arithmetic below holds.
+#[cfg_attr(
+    not(any(verus_keep_ghost, test)),
+    expect(dead_code, reason = "read by `window_seconds`' `requires`, which a normal build erases")
+)]
+pub(crate) const MAX_EPOCH_SECONDS: i64 = 400_000_000_000;
+
+/// A timestamp's whole seconds and its nanoseconds, as jiff gives them: the
+/// nanoseconds take the seconds' sign (`-1.5 s` is `-1` and `-500_000_000`).
+pub(crate) open spec fn instant(second: i64, nano: i32) -> int {
+    second * 1_000_000_000 + nano
+}
+
+/// The window from `start` to `end` (each a timestamp's whole seconds and
+/// nanoseconds) in whole seconds: its length truncated toward zero, at least
+/// one (#2947). Proved: `max(1, (end − start) truncated toward zero)`, with
+/// no overflow, for every timestamp jiff holds. The sum of the two
+/// differences it replaced lost a second when the window crossed the epoch
+/// (`-1.5 s` to `1.5 s` is three seconds, not two).
+#[expect(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    reason = "Verus reasons about `as`, not `From`; the whole seconds are proved to fit an `i64`"
+)]
+pub(crate) fn window_seconds(start: i64, start_nano: i32, end: i64, end_nano: i32) -> (r: i64)
+    requires
+        -MAX_EPOCH_SECONDS <= start <= MAX_EPOCH_SECONDS,
+        -MAX_EPOCH_SECONDS <= end <= MAX_EPOCH_SECONDS,
+        -1_000_000_000 < start_nano < 1_000_000_000,
+        -1_000_000_000 < end_nano < 1_000_000_000,
+    ensures
+        ({
+            let length = instant(end, end_nano) - instant(start, start_nano);
+            let whole = if length >= 0 {
+                length / 1_000_000_000
+            } else {
+                -((-length) / 1_000_000_000)
+            };
+            r == if whole < 1 { 1 } else { whole }
+        }),
+{
+    let length = (end as i128 * 1_000_000_000 + end_nano as i128) - (start as i128
+        * 1_000_000_000 + start_nano as i128);
+    // Truncated toward zero, as Rust's `/` is; written on the magnitude so
+    // the spec reads it without `/`'s rounding rule.
+    let whole = if length >= 0 {
+        length / 1_000_000_000
+    } else {
+        -((-length) / 1_000_000_000)
+    };
+    proof {
+        let bound = 2 * MAX_EPOCH_SECONDS + 2;
+        assert(-bound * 1_000_000_000 <= length <= bound * 1_000_000_000) by (nonlinear_arith)
+            requires
+                length == (end * 1_000_000_000 + end_nano) - (start * 1_000_000_000 + start_nano),
+                -MAX_EPOCH_SECONDS <= start <= MAX_EPOCH_SECONDS,
+                -MAX_EPOCH_SECONDS <= end <= MAX_EPOCH_SECONDS,
+                -1_000_000_000 < start_nano < 1_000_000_000,
+                -1_000_000_000 < end_nano < 1_000_000_000,
+                bound == 2 * MAX_EPOCH_SECONDS + 2,
+        ;
+        if length >= 0 {
+            assert(length / 1_000_000_000 <= bound) by (nonlinear_arith)
+                requires
+                    0 <= length <= bound * 1_000_000_000,
+            ;
+        }
+    }
+    if whole < 1 {
+        1
+    } else {
+        whole as i64
+    }
+}
+
+} // verus!
 
 /// *at* as [`TimeWindow::utc_z`] writes it.
 pub fn utc_z(at: jiff::Timestamp) -> String {
@@ -923,13 +1045,46 @@ pub fn columns_of(rows: &[Row]) -> Vec<QueryColumn> {
 /// *query* with its `//` comments and string literals blanked
 /// (`query.runner.kql_code`): opentide-schema's, which the offline Defender
 /// checks read too (#1885).
-pub use opentide_schema::objects::platform::microsoft_defender::required_columns::kql_code;
+pub use opentide_schema::objects::platform::microsoft_defender::required_columns::{
+    kql_code, quoted_code,
+};
 
 /// *query* with `| take limit+1` on a line of its own, unless it already
-/// ends in `take` or `limit` (`query.runner.kql_with_limit`).
+/// ends in `take` or `limit` (`query.runner.kql_with_limit`), or is a
+/// control command (`.show tables`): the engine's parser reads a stage after
+/// one as an error (#2798). A control command is the one the parse tree holds,
+/// not a text that starts with a dot. It is left as written, a command with
+/// stages of its own (`.show tables | where ...`) too: that has rows, and the
+/// tenant's own row cap, not this limit, bounds them. A text that does not
+/// parse as a command (`print 1; .show tables`) is limited as any query.
+///
+/// The stage must parse after the text, so the tree decides where it goes
+/// (#2981, #2983): a text whose last statement is a `let` has no tabular
+/// expression to limit and is left as written (`let x = 5` plus `| take 11`
+/// reads as an error), and a `;` that ends the last query, with a comment
+/// after it (`T; // done`), is taken out, as a trailing one is, since a pipe
+/// after it would start a statement.
 pub fn kql_with_limit(query: &str, limit: usize) -> String {
     static TAIL: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
     let text = query.trim_end().trim_end_matches(';').trim_end();
+    if matches!(
+        opentide_kql::lower(text),
+        opentide_kql::Hir::ControlCommand { .. }
+    ) {
+        return text.to_owned();
+    }
+    let ending = opentide_kql::ending(text);
+    if !ending.tabular {
+        return text.to_owned();
+    }
+    let unterminated;
+    let text = match ending.semicolon.and_then(|at| text.split_at_checked(at)) {
+        Some((before, after)) => {
+            unterminated = format!("{before}{}", after.strip_prefix(';').unwrap_or(after));
+            unterminated.as_str()
+        }
+        None => text,
+    };
     let ends_in_take = TAIL
         .get_or_init(|| regex::Regex::new(r"(?i)\|\s*(?:take|limit)\s+\d+\s*$").ok())
         .as_ref()
@@ -1224,6 +1379,40 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
+    /// #2947: whole seconds, truncated toward zero, at least one; a window
+    /// across the epoch keeps every second (the old sum of differences
+    /// gave 2 for `-1.5 s` to `1.5 s`).
+    #[test]
+    fn a_window_is_its_whole_seconds_and_at_least_one() {
+        use super::TimeWindow;
+        let at = |text: &str| text.parse::<jiff::Timestamp>().unwrap();
+        let window = |start: &str, end: &str| TimeWindow {
+            start: at(start),
+            end: at(end),
+        };
+        let cases = [
+            ("2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z", 3600),
+            ("2026-01-01T00:00:00.5Z", "2026-01-01T00:00:02.2Z", 1),
+            ("2026-01-01T00:00:00.2Z", "2026-01-01T00:00:02.5Z", 2),
+            ("1969-12-31T23:59:58.5Z", "1970-01-01T00:00:01.5Z", 3),
+            ("1969-12-31T23:59:59.5Z", "1970-01-01T00:00:00.5Z", 1),
+            ("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", 1),
+            ("2026-01-01T01:00:00Z", "2026-01-01T00:00:00Z", 1),
+        ];
+        for (start, end, seconds) in cases {
+            assert_eq!(window(start, end).seconds(), seconds, "{start} to {end}");
+        }
+        // jiff's whole range, within `window_seconds`' bound.
+        let (min, max) = (jiff::Timestamp::MIN, jiff::Timestamp::MAX);
+        assert!(min.as_second() >= -super::MAX_EPOCH_SECONDS);
+        assert!(max.as_second() <= super::MAX_EPOCH_SECONDS);
+        let widest = TimeWindow {
+            start: min,
+            end: max,
+        };
+        assert_eq!(widest.seconds(), max.as_second() - min.as_second());
+    }
+
     /// A request that crosses a `catch_unwind` (the facade's callers) must
     /// keep doing so with a tenant's state on it (#1954).
     #[test]
@@ -1465,6 +1654,114 @@ mod tests {
             kql_with_limit("T | where x == ```| take 3```", 10),
             "T | where x == ```| take 3```\n| take 11"
         );
+    }
+
+    /// #2798: `kql_with_limit(".show tables", 10)` wrote `.show tables\n| take 11`,
+    /// which the engine's parser rejects ("unexpected input after the query")
+    /// though it reads the command: a control command has no rows to limit.
+    #[test]
+    fn a_control_command_gets_no_limit_stage() {
+        for command in [
+            ".show tables",
+            ".show tables details",
+            "  .show tables;  ",
+            "// a comment\n.show database schema",
+            "let x = 1;\n.show tables",
+            ".show tables | where TableName startswith \"x\"",
+            ".SHOW tables // | take 3",
+        ] {
+            let sent = kql_with_limit(command, 10);
+            assert_eq!(
+                sent,
+                command.trim_end().trim_end_matches(';').trim_end(),
+                "{command:?}"
+            );
+            // What was sent reads as the command did.
+            assert_eq!(
+                opentide_kql::inspect::parse_error_count(&sent),
+                opentide_kql::inspect::parse_error_count(command.trim_end().trim_end_matches(';')),
+                "{command:?}"
+            );
+        }
+        assert_eq!(opentide_kql::inspect::parse_error_count(".show tables"), 0);
+    }
+
+    /// What is not a control command by its tree is limited, whatever its
+    /// text holds: a string, a comment and a dot that starts a name.
+    #[test]
+    fn a_query_that_mentions_a_control_command_still_gets_its_limit() {
+        for (query, sent) in [
+            (
+                "T | where x == \".show tables\"",
+                "T | where x == \".show tables\"\n| take 11",
+            ),
+            ("T // .show tables", "T // .show tables\n| take 11"),
+            ("T\n| where x == 1;", "T\n| where x == 1\n| take 11"),
+        ] {
+            assert_eq!(kql_with_limit(query, 10), sent, "{query:?}");
+            assert_eq!(
+                opentide_kql::inspect::parse_error_count(sent),
+                0,
+                "{sent:?}"
+            );
+        }
+        // No command by its tree (a command follows no query): limited as any
+        // query, as before, though the engine reads the result as an error.
+        assert_eq!(
+            kql_with_limit("print 1; .show tables", 10),
+            "print 1; .show tables\n| take 11"
+        );
+    }
+
+    /// #2981: `let x = 5` has no tabular expression, and `| take 11` after it
+    /// reads as `expected ;`. It is left as written, a `;` and a comment too.
+    #[test]
+    fn a_text_ending_in_a_let_is_left_as_written() {
+        for (query, kept) in [
+            ("let x=5", "let x=5"),
+            ("let x=5;", "let x=5"),
+            ("let x=_<x", "let x=_<x"),
+            ("let x = 5; // done", "let x = 5; // done"),
+            ("let t = T | take 5;", "let t = T | take 5"),
+        ] {
+            let sent = kql_with_limit(query, 10);
+            assert_eq!(sent, kept, "{query:?}");
+            assert_eq!(kql_with_limit(&sent, 10), sent, "{query:?} again");
+        }
+        // A query after the lets is limited.
+        assert_eq!(
+            kql_with_limit("let x = 5; T | where a == x", 10),
+            "let x = 5; T | where a == x\n| take 11"
+        );
+    }
+
+    /// #2983: `S;// c` is a query, a `;` and a comment: a pipe after them
+    /// starts a statement (`expected a name`). The `;` is taken out, as a
+    /// trailing one is, and the comment stays.
+    #[test]
+    fn a_semicolon_before_a_trailing_comment_is_taken_out() {
+        for (query, sent) in [
+            ("S;//", "S//\n| take 11"),
+            (
+                "SecurityEvent;// | take 5",
+                "SecurityEvent// | take 5\n| take 11",
+            ),
+            ("T ; // done\n", "T  // done\n| take 11"),
+            (
+                "T | where a == \";\"; // c",
+                "T | where a == \";\" // c\n| take 11",
+            ),
+        ] {
+            let written = kql_with_limit(query, 10);
+            assert_eq!(written, sent, "{query:?}");
+            assert!(
+                opentide_kql::ending(&written).semicolon.is_none(),
+                "{written:?}"
+            );
+            assert_eq!(kql_with_limit(&written, 10), written, "{query:?} again");
+        }
+        // One that already ends in a take keeps it, the `;` gone.
+        assert_eq!(kql_with_limit("T | take 5; // c", 10), "T | take 5 // c");
     }
 
     #[test]

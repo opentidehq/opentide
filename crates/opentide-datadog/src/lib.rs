@@ -22,6 +22,7 @@ mod check;
 mod highlight;
 mod lexer;
 mod parser;
+mod scan;
 mod syntax;
 pub mod template;
 

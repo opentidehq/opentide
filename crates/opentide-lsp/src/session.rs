@@ -80,6 +80,10 @@ pub(crate) struct ClientCaps {
     /// The client applies `RenameFile` operations (`workspaceEdit.documentChanges`
     /// and `resourceOperations: ["rename"]`): a `filename_slug` fix renames the file.
     pub rename_files: bool,
+    /// The client shows a code action with a `disabled` reason, and does not
+    /// apply it (`codeAction.disabledSupport`): `visibility.toml` that cannot
+    /// be edited safely is explained rather than left without an action.
+    pub disabled_code_actions: bool,
     pub code_description: bool,
     pub deprecated_tag: bool,
     pub related_information: bool,
@@ -270,7 +274,7 @@ impl Root {
         if self.visibility.is_some() {
             return false;
         }
-        let text = std::fs::read_to_string(self.visibility_path()).ok();
+        let text = read_text(self.visibility_path()).ok();
         self.disk_visibility
             .replace(Some(text.clone()))
             .is_some_and(|seen| seen != text)
@@ -782,7 +786,7 @@ impl DiskObjects {
     /// link to (a [`path_key`]) when it is one; `None` for a file that cannot
     /// be read.
     fn on_disk(path: &str) -> Option<(String, Option<String>)> {
-        let text = std::fs::read_to_string(path).ok()?;
+        let text = read_text(path).ok()?;
         let text = opentide_core::strip_bom(&text).to_string();
         let link = std::fs::symlink_metadata(path)
             .is_ok_and(|meta| meta.file_type().is_symlink())
@@ -994,6 +998,21 @@ struct Watched {
     serial: u32,
 }
 
+/// The text of the file at `path`, or why it is not text: unreadable, not
+/// UTF-8, or at or past the text bound (`opentide_core::text_bound`, #2713),
+/// which is refused before it is read and noted on stderr (never a panic).
+/// Every disk read of a document the server analyses goes through this.
+pub(crate) fn read_text(path: impl AsRef<Path>) -> std::io::Result<String> {
+    let path = path.as_ref();
+    let bytes = opentide_workspace::read_bounded(path).inspect_err(|error| {
+        if error.kind() == std::io::ErrorKind::InvalidData {
+            eprintln!("opentide-lsp: cannot read {}: {error}", path.display());
+        }
+    })?;
+    String::from_utf8(bytes)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
 #[derive(Default)]
 pub(crate) struct Session {
     pub docs: HashMap<String, Document>,
@@ -1004,6 +1023,10 @@ pub(crate) struct Session {
     pub caps: ClientCaps,
     /// `initialize` was answered: logs go to the client.
     pub initialized: bool,
+    /// A lower text bound than the 4 GiB one, which tests set to try the
+    /// edge without a 4 GiB text (#2713); not in the server's build.
+    #[cfg(test)]
+    pub text_limit: Option<u64>,
     /// Bumped by anything that can change an analysis: an edit, a file on
     /// disk, `visibility.toml`, the roots. A cached analysis is current only
     /// for the generation it ran in (#185 P1.3).
@@ -1483,7 +1506,7 @@ impl Session {
         let text = r
             .visibility
             .clone()
-            .or_else(|| std::fs::read_to_string(r.visibility_path()).ok())
+            .or_else(|| read_text(r.visibility_path()).ok())
             .or_else(|| {
                 self.supplied
                     .files
@@ -2632,7 +2655,7 @@ impl Session {
             .collect();
         let read = |file: &Path| -> Option<String> {
             let key = path_key(&file.display().to_string());
-            std::fs::read(file)
+            opentide_workspace::read_bounded(file)
                 .ok()
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .or_else(|| {
@@ -2870,7 +2893,7 @@ impl Session {
         if let Some(doc) = self.open_at(&path_key(&path)) {
             return Some((path, doc.text.clone()));
         }
-        std::fs::read_to_string(&path).ok().map(|text| (path, text))
+        read_text(&path).ok().map(|text| (path, text))
     }
 
     /// The language of a document, or `None` for a document this server does
@@ -3238,6 +3261,41 @@ impl Session {
         self.log(lsp_types::MessageType::WARNING, message);
     }
 
+    /// Whether a document of `len` bytes is refused: at or past the text
+    /// bound (`opentide_core::text_bound`), which every lexer, parser and
+    /// position kernel the server calls assumes (#2713). Tests lower
+    /// [`text_limit`](Self::text_limit) to try the edge without 4 GiB.
+    pub(crate) fn refuses_text(
+        &self,
+        len: usize,
+    ) -> Option<opentide_core::text_bound::TextTooLarge> {
+        let len = len as u64;
+        #[cfg(test)]
+        if self.text_limit.is_some_and(|limit| len >= limit) {
+            return Some(opentide_core::text_bound::TextTooLarge { len });
+        }
+        opentide_core::text_bound::check_len(len).err()
+    }
+
+    /// Tell the user a document was refused (`window/showMessage`, an error:
+    /// `didOpen` and `didChange` are notifications, with no response to
+    /// carry one).
+    pub(crate) fn refuse_text(
+        &self,
+        uri: &str,
+        what: &str,
+        error: opentide_core::text_bound::TextTooLarge,
+    ) {
+        let message = format!("opentide: {what} {uri}: {error}");
+        self.log_warning(&message);
+        if self.initialized {
+            self.notify::<lsp_types::notification::ShowMessage>(lsp_types::ShowMessageParams {
+                typ: lsp_types::MessageType::ERROR,
+                message,
+            });
+        }
+    }
+
     /// Tell the user once per session that a file of theirs is broken; the
     /// log has the rest.
     pub(crate) fn warn_once(&self, message: &str) {
@@ -3261,8 +3319,8 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::{
-        Arc, CatalogSightings, DiskObjects, HashMap, Ordering, Session, Sighting, glob_path,
-        path_key, root_key,
+        Arc, CatalogSightings, DiskObjects, HashMap, Ordering, Root, Session, Sighting,
+        VISIBILITY_CONFIGURATION, glob_path, path_key, root_key,
     };
 
     #[test]
@@ -3566,5 +3624,27 @@ mod tests {
         assert_eq!(path_key("É:/x"), "É:/x");
         assert_eq!(path_key("😀:/x"), "😀:/x");
         assert_eq!(path_key("/é"), "/é");
+    }
+
+    #[test]
+    fn a_visibility_file_that_changed_on_disk_is_seen_once() {
+        let base =
+            std::env::temp_dir().join(format!("opentide-lsp-visibility-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = Root::new(base.clone());
+        // The first ask only records what is there: nothing to compare with.
+        assert!(!root.visibility_changed_on_disk());
+        assert!(!root.visibility_changed_on_disk());
+        let file = base.join(VISIBILITY_CONFIGURATION);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "[datasets]\n").unwrap();
+        assert!(root.visibility_changed_on_disk(), "the file appeared");
+        assert!(!root.visibility_changed_on_disk(), "and is the same now");
+        std::fs::write(&file, "[datasets]\n# edited\n").unwrap();
+        assert!(root.visibility_changed_on_disk(), "the file changed");
+        assert!(!root.visibility_changed_on_disk());
+        std::fs::remove_file(&file).unwrap();
+        assert!(root.visibility_changed_on_disk(), "the file went");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

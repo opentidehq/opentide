@@ -1,0 +1,432 @@
+name: Engine fuzz weekly
+
+# What the week adds to the nightly's fuzzing (epic #2759, #2783), in two parts, both
+# read from the nightly's `fuzz-corpus` artifact (engine-fuzz.yml) and never
+# committing a corpus or a result: they are artifacts of this run.
+#
+# 1. The mutation score of the replay. cargo-mutants mutates a sample of each parser
+#    crate's functions (30 mutants a crate: a mutant takes about 180 s, so 30 fill a shard's
+#    100-minute box; drawn by the ISO week, and run `--shuffle`d as the nightly's are) and judges
+#    each one by the replay alone, `cargo nextest run -p opentide-fuzz --test replay`
+#    over the saved inputs and the corpus (`OPENTIDE_FUZZ_CORPUS`). The sample is packed
+#    into shards as the nightly's mutants are (scripts/ci/nightly_mutants.py), each
+#    time-boxed. The summary lists the survivors; one issue per crate with survivors
+#    no issue holds yet is filed in the nightly's format, labelled `fuzz-mutants`
+#    (its keys are the replay's gaps, not the nightly's `mutants`, the unit tests').
+# 2. Differentials. The week's new corpus entries (those the corpus of a week ago does
+#    not hold), read as the targets read them (`fuzz-render`), go through
+#    (a) the vendor oracles of oracle.yml for KQL, Kibana KQL, Lucene, YARA and Falco
+#    (its `feed` input), and (b) the last released `opentide` binary and the
+#    current one (`validate query --json`), which are compared in acceptance and in
+#    diagnostic codes (scripts/ci/last_release.toml pins the release and its
+#    SHA-256). Disagreements are listed in the summary, never failed on.
+#
+# Never on a pull request or a push: nothing here gates a merge. Only development's
+# runs file issues; a Run workflow on another branch prints what it would file. Jobs
+# state their permissions: only `replay-report` writes (issues), and only `plan` and
+# `differential` read other runs' artifacts.
+#
+# The weekly deep run (#2782) and the reach and throughput work (#2957, #2960) change
+# engine-fuzz.yml; this file is apart from it, and reads its `fuzz-corpus` artifact.
+on:
+  schedule:
+    - cron: "23 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      per-crate:
+        description: "Mutants sampled from each parser crate (30 at about 180 s fit a 100-minute box)"
+        type: string
+        default: "30"
+      crates:
+        description: "Parser crates to mutate, comma-separated (empty: all)"
+        type: string
+        default: ""
+      per-target:
+        description: "New corpus entries read from each language target"
+        type: string
+        default: "400"
+      replay-filter:
+        description: "The nextest filter of the replay (empty: the saved inputs of every target)"
+        type: string
+        default: ""
+      corpus-branch:
+        description: "The branch whose nightly corpus to read (empty: this branch's, else development's)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plan:
+    name: Weekly plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read # the nightly's fuzz-corpus artifacts (gh api)
+    outputs:
+      corpus-run: ${{ steps.corpora.outputs.corpus-run }}
+      previous-run: ${{ steps.corpora.outputs.previous-run }}
+      shard-count: ${{ steps.plan.outputs.shard-count }}
+      shards: ${{ steps.plan.outputs.shards }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE_BRANCH: ${{ inputs.corpus-branch || github.ref_name }}
+      PER_CRATE: ${{ inputs.per-crate || '30' }}
+      CRATES: ${{ inputs.crates }}
+      # `cargo mutants --list` reads the manifests only: the runner's stable cargo.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+        with:
+          tool: cargo-mutants@27.1.0
+          fallback: cargo-binstall
+      - name: The nightly's corpus and last week's
+        id: corpora
+        run: python3 scripts/ci/weekly_fuzz.py corpus-runs
+      - name: The sample and its shards
+        id: plan
+        run: python3 scripts/ci/weekly_fuzz.py mutants-plan --out replay-plan --per-crate "${PER_CRATE}" --crates "${CRATES}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: replay-plan
+          path: replay-plan/shards.json
+          retention-days: 14
+
+  # One shard of the sample, in a time box, judged by the replay (see the header). As
+  # the nightly's `mutants` shards: `timeout` interrupts cargo-mutants after
+  # MUTANTS_MINUTES and keeps what it tested; each test process runs under the
+  # address-space cap of nextest's `mutants` profile (a mutant that loops while it
+  # allocates fails its test and is caught). No compiler cache: `cap_lints`
+  # (.cargo/mutants.toml) changes RUSTFLAGS, so no family's copy would serve.
+  replay:
+    name: Replay mutants (shard ${{ matrix.shard }})
+    needs: plan
+    runs-on: ubuntu-latest
+    # The time box, the build and the baseline before it, the upload after.
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read # download-artifact of the nightly's corpus
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix: ${{ fromJSON(needs.plan.outputs.shards) }}
+    env:
+      RUSTFLAGS: "-Clink-arg=-fuse-ld=mold"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: always
+      INSTA_UPDATE: "no"
+      NEXTEST_TEST_THREADS: "8"
+      MUTANTS_MINUTES: "100"
+      MUTANTS_TEST_AS_MB: "2048"
+      SHARD: ${{ matrix.shard }}
+      # The corpus the replay reads besides the seeds: set only when there is one.
+      OPENTIDE_FUZZ_CORPUS: ${{ needs.plan.outputs.corpus-run != '' && format('{0}/fuzz-carried', github.workspace) || '' }}
+      # The replay's saved inputs: the random half (two seconds a target, seeded by
+      # time) is no fixed input, which a mutant is caught by or not.
+      REPLAY_FILTER: ${{ inputs.replay-filter || 'test(/_saved$/)' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+            /usr/share/swift /usr/local/julia* /opt/az
+          df -h /
+      - name: Install mold
+        run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: cargo-nextest@0.9.148,cargo-mutants@27.1.0
+      - name: The nightly's corpus
+        if: needs.plan.outputs.corpus-run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-corpus
+          path: fuzz-carried
+          run-id: ${{ needs.plan.outputs.corpus-run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: replay-plan
+          path: replay-plan
+      # cargo-mutants' own baseline runs the tests of the mutated crate, which has no
+      # `replay` (`--test-package` judges the mutants only), so it is skipped below and
+      # done here: a replay that fails on the unmutated tree would catch every mutant.
+      - name: Baseline, the replay on the unmutated tree
+        timeout-minutes: 15
+        run: cargo nextest run --package opentide-fuzz --locked --profile mutants --test replay -E "${REPLAY_FILTER}"
+      # The canary: one mutant the replay is known to catch (a replaced return in Kibana
+      # KQL's `debug_lex`, which the lexeme-tiling check of the replay fails on). If it survives,
+      # the replay is no judge in this run, and the shard fails before it spends its box.
+      - name: Canary, a mutant the replay must catch
+        # Its build and replay take about five minutes: a hang fails here, and the worst case
+        # (baseline 15, canary 20, box 100 and its kill 10: 145) stays under the job's 150.
+        timeout-minutes: 20
+        run: |
+          python3 scripts/ci/weekly_fuzz.py canary-args > "${RUNNER_TEMP}/canary.txt"
+          mapfile -t canary < "${RUNNER_TEMP}/canary.txt"
+          status=0
+          cargo mutants --in-place "${canary[@]}" --baseline skip --timeout 900 \
+            --caught --unviable --cargo-test-arg=--profile=mutants \
+            --output replay-canary -- --test replay -E "${REPLAY_FILTER}" || status=$?
+          case "${status}" in 0 | 2 | 3) ;; *) echo "::error::the canary: cargo mutants exited ${status}"; exit 1 ;; esac
+          python3 scripts/ci/weekly_fuzz.py canary-check --out replay-canary
+      # 0: all caught; 2: some missed; 3: some timed out; 124 and 137: the time box
+      # ended it. Anything else (a build failure, a usage error) fails the shard.
+      - name: The shard's mutants, time-boxed
+        run: |
+          mkdir -p replay-shard
+          status=0
+          python3 scripts/ci/weekly_fuzz.py mutants-args --plan replay-plan --shard "${SHARD}" \
+            > "${RUNNER_TEMP}/replay-scope.txt"
+          mapfile -t scope < "${RUNNER_TEMP}/replay-scope.txt"
+          # Without the step's output and summary files, as the nightly's shards
+          # (a line a test appends there fails the step; #2584).
+          env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY \
+            timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m" \
+            cargo mutants --in-place "${scope[@]}" --baseline skip --shuffle --timeout 900 \
+              --caught --unviable --cargo-test-arg=--profile=mutants \
+              --output replay-shard -- --test replay -E "${REPLAY_FILTER}" || status=$?
+          echo "${status}" > replay-shard/status
+          case "${status}" in
+            0 | 2 | 3) ;;
+            124 | 137) echo "::notice::The ${MUTANTS_MINUTES}-minute time box ended the shard: the report counts the mutants it did not reach." ;;
+            *) echo "::error::cargo mutants exited ${status}"; exit 1 ;;
+          esac
+      - name: Upload the outcomes
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: replay-shard-${{ matrix.shard }}
+          path: |
+            replay-shard/status
+            replay-shard/mutants.out/*.txt
+            replay-shard/mutants.out/*.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The shards' outcomes merged: the score, the survivors in the summary and, on
+  # development, one issue per crate with survivors that no issue labelled
+  # `fuzz-mutants` holds (open or closed: closing one as equivalent keeps it closed).
+  replay-report:
+    name: Replay mutation score
+    needs: [plan, replay]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Two reports at once (the schedule and a Run workflow) would both read the known
+    # keys before either files: one at a time.
+    concurrency:
+      group: replay-report-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write # an issue per crate with new survivors
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHARDS: ${{ needs.plan.outputs.shard-count }}
+      CORPUS_RUN: ${{ needs.plan.outputs.corpus-run }}
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The survivors' keys count every mutant of their files (`--list -f`).
+      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+        with:
+          tool: cargo-mutants@27.1.0
+          fallback: cargo-binstall
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: replay-plan
+          path: replay-plan
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: replay-shard-*
+          path: shards
+      - name: The score, and the issues for the new survivors
+        run: |
+          args=()
+          if [[ "${GITHUB_REF}" == "refs/heads/development" ]]; then
+            args+=(--file-issues)
+          else
+            args+=(--known)
+          fi
+          python3 scripts/ci/weekly_fuzz.py mutants-report --shards shards --shard-count "${SHARDS}" \
+            --plan replay-plan --head "${GITHUB_SHA}" --corpus-run "${CORPUS_RUN}" "${args[@]}"
+
+  # The week's new entries, rendered as the targets read them, and the last release's
+  # `validate query --json` against the current binary's on every one of them.
+  differential:
+    name: Differential against the last release
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read # the nightly's corpus and last week's (download-artifact)
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
+      GH_TOKEN: ${{ github.token }}
+      PER_TARGET: ${{ inputs.per-target || '400' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The engine builds as the nightly's fuzz job does: its cache family, restored here.
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: fuzz-smoke
+      - name: The nightly's corpus
+        if: needs.plan.outputs.corpus-run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-corpus
+          path: fuzz-corpus
+          run-id: ${{ needs.plan.outputs.corpus-run }}
+          github-token: ${{ github.token }}
+      - name: Last week's corpus
+        if: needs.plan.outputs.previous-run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-corpus
+          path: fuzz-corpus-previous
+          run-id: ${{ needs.plan.outputs.previous-run }}
+          github-token: ${{ github.token }}
+      - name: Build the renderer and the current opentide
+        run: cargo build -p opentide-fuzz --bin fuzz-render -p opentide-cli --bin opentide-cli
+      - name: The week's new entries
+        run: |
+          mkdir -p fuzz-corpus
+          args=()
+          if [[ -d fuzz-corpus-previous ]]; then
+            args+=(--previous fuzz-corpus-previous)
+          fi
+          python3 scripts/ci/weekly_fuzz.py new-entries --corpus fuzz-corpus --render target/debug/fuzz-render \
+            --out fuzz-feed --per-target "${PER_TARGET}" "${args[@]}"
+      - name: Upload the vendor feed
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-oracle-feed
+          path: fuzz-feed/feed
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: The last release, checked against its pinned SHA-256
+        run: python3 scripts/ci/weekly_fuzz.py release --out release-bin
+      - name: Compare the two
+        id: compare
+        run: |
+          python3 scripts/ci/weekly_fuzz.py compare --queries fuzz-feed/queries.jsonl \
+            --old release-bin/opentide-release --new target/debug/opentide-cli \
+            --tag "$(python3 -c 'import tomllib;print(tomllib.load(open("scripts/ci/last_release.toml","rb"))["tag"])')" \
+            --out release-differential/release-differential.json --jobs 4
+      - name: Upload the comparison and the queries
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-differential
+          path: |
+            release-differential/release-differential.json
+            fuzz-feed/queries.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # The vendor oracles of oracle.yml on the week's new entries (its `feed` input).
+  oracles:
+    name: Vendor oracles
+    needs: differential
+    permissions:
+      contents: read
+    uses: ./.github/workflows/oracle.yml
+    with:
+      feed: fuzz-oracle-feed
+
+  summary:
+    name: Weekly summary
+    needs: [differential, oracles]
+    if: always() && needs.differential.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: oracle-feed-reports-*
+          path: oracle-reports
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-oracle-feed
+          path: fuzz-oracle-feed
+      - name: The vendor oracles' disagreements
+        run: python3 scripts/ci/weekly_fuzz.py summary --reports oracle-reports --feed fuzz-oracle-feed
+
+  # One issue per oracle and signature of a disagreement, deduped by key (label
+  # `fuzz-differential`, state=all: a closed one is never filed again), at most three a run.
+  # The workflow does not fail on a disagreement: the summary and a `::warning::` each list it.
+  differential-report:
+    name: Differential issues
+    needs: [differential, oracles]
+    if: always() && needs.differential.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Two reports at once would both read the known keys before either files.
+    concurrency:
+      group: differential-report-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write # an issue per new signature of a disagreement
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: oracle-feed-reports-*
+          path: oracle-reports
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-oracle-feed
+          path: fuzz-oracle-feed
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-differential
+          path: release-differential
+      - name: Open the issues
+        run: |
+          mkdir -p oracle-reports
+          args=()
+          if [[ "${GITHUB_REF}" == "refs/heads/development" ]]; then
+            args+=(--file-issues)
+          else
+            args+=(--known)
+          fi
+          python3 scripts/ci/weekly_fuzz.py differential-report --reports oracle-reports \
+            --feed fuzz-oracle-feed --release-report release-differential/release-differential.json \
+            --queries release-differential/fuzz-feed/queries.jsonl "${args[@]}"

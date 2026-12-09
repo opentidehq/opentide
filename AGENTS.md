@@ -19,7 +19,7 @@
 | `bindings/python/` | The PyO3 binding compiled into the package as `opentide._native` | [`bindings/python/AGENTS.md`](bindings/python/AGENTS.md) |
 | `bindings/node/` | The npm package `@opentide/opentide`: the napi-rs binding of the facade, the SDK and the `opentide` bin for Node.js | [`bindings/node/AGENTS.md`](bindings/node/AGENTS.md) |
 | `xtask/` | `cargo xtask`: the layer check (`xtask/layers.toml`), the benchmarks (`bench`, budgets in `tests/bench/`), `codegen`, `cassettes`, `corpus` | [`xtask/AGENTS.md`](xtask/AGENTS.md) |
-| `highlights/`, `data/catalogs/`, `editors/`, `packages/`, `fuzz/`, `crates/testdata/`, `scripts/engine/` | What the engine compiles in, its hosts, fuzzing and tooling | [`crates/AGENTS.md`](crates/AGENTS.md) |
+| `highlights/`, `data/catalogs/`, `editors/`, `packages/`, `crates/testdata/`, `scripts/engine/` | What the engine compiles in, its hosts, fuzzing and tooling | [`crates/AGENTS.md`](crates/AGENTS.md) |
 | `docs/` | The site's four tabs (Usage, CLI, MCP, SDK); `docs/internal/` (with the ADRs, `docs/internal/adr/`) and `docs/engine/` for maintainers | [`docs/README.md`](docs/README.md) |
 | `.github/` | CI, CodeQL, release and Dependabot workflows | [`.github/AGENTS.md`](.github/AGENTS.md) |
 | `scripts/` | `ci-local.sh`, `codeql-local.sh`, `validate-docs.sh`, `ast_equivalence.py`, `build/` | this file, "Checks" |
@@ -47,6 +47,8 @@
 | Releases (the release train, `publish.yml`: PyPI, crates.io, npm, binaries), release candidates, `v*` tag, install pins, post-release skills review | [`.agents/skills/release-management/SKILL.md`](.agents/skills/release-management/SKILL.md) |
 | Building, linting, testing any Rust crate: toolchain, clippy, nextest, insta, command-line cases, xtask, worktrees and target pools | [`.agents/skills/rust/SKILL.md`](.agents/skills/rust/SKILL.md) |
 | Changing what a command prints or writes: the snapshot cases, `cases.toml`, `cargo insta review` | [`.agents/skills/golden/SKILL.md`](.agents/skills/golden/SKILL.md) |
+| Mutation testing with cargo-mutants: answering a `mutants` issue (kill, equivalent, gone), running it by hand, the nightly's plan, shards and report | [`.agents/skills/mutants/SKILL.md`](.agents/skills/mutants/SKILL.md) |
+| Formal verification with Verus: whether a function is in scope, proofs in place, `cargo xtask verify`, reviewing a verified module | [`.agents/skills/verus/SKILL.md`](.agents/skills/verus/SKILL.md) |
 | The engine's Rust crates, `Cargo.toml`, `Cargo.lock` | [`.agents/skills/rust-engine/SKILL.md`](.agents/skills/rust-engine/SKILL.md) |
 | The query parsers: lexers, grammars on `crates/opentide-parse`, `.ungram`, keyword tables | [`.agents/skills/parser/SKILL.md`](.agents/skills/parser/SKILL.md) |
 | The language server host (`crates/opentide-lsp`), `editors/` | [`.agents/skills/lsp-host/SKILL.md`](.agents/skills/lsp-host/SKILL.md) |
@@ -223,7 +225,11 @@ fails when this table, its counts or those pages disagree with the registry.
    level it is used (unit, CLI E2E, MCP). **Behaviour is held by unit and end-to-end tests;
    snapshots hold the `--json` contract, the files a command writes, exit codes and a small
    rendering set** ([`tests/golden/README.md`](tests/golden/README.md)). A new snapshot case runs
-   in json mode; it is not a place to pin wording.
+   in json mode; it is not a place to pin wording. New or changed Rust logic also passes
+   `cargo mutants --in-diff` before review, with its counts in the PR body
+   ([`mutants`](.agents/skills/mutants/SKILL.md) section 6); `PR gate` fails a pull
+   request that changes Rust without them (a step of the gate, no job of its own). A fuzz
+   generator's choices are `choose!` and `dispatch!`, held by a census test (section 6, habit 6).
 2. `scripts/ci-local.sh --full` passes.
 3. User-visible change → a changelog fragment, `changelog.d/<issue>-<slug>.<category>.md` (the
    engine's in `crates/changelog.d/`), written to
@@ -237,6 +243,13 @@ fails when this table, its counts or those pages disagree with the registry.
    rule types or query languages changed, or a CLI/MCP name that skills use renamed → a
    companion PR on [opentidehq/skills](https://github.com/opentidehq/skills) (platform skill,
    `coverage.json`), linked from this one ([review-checklist](.agents/skills/review-checklist/SKILL.md) item 7).
+6. A platform added, or its block or query language changed → its spec in
+   [opentidehq/specifications](https://github.com/opentidehq/specifications) first: a platform
+   RFC and `specs/platforms/<id>-1.0.md` (and `specs/languages/` for a new language), with the
+   fixtures and request goldens, merged before the platform ships
+   ([review-checklist](.agents/skills/review-checklist/SKILL.md) item 8). `cargo xtask
+   spec-fields` fails while a platform of the registry has no spec there (`datadog` shipped in
+   1.2.0 without one: specifications#115).
 
 ## Docs
 

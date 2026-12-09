@@ -96,6 +96,39 @@ enum Cmd {
     /// Generate src/opentide/_native/models.pyi and sdk.pyi from the
     /// extension's introspection data (UC-1.9, #815; UC-5.2b, #837)
     Stubs(xtask::stubs::StubsArgs),
+    /// Build and run the coverage-guided fuzzing engine: `fuzz build`, `fuzz run
+    /// TARGET`, `fuzz list` and `fuzz smoke` (ADR 0020, #2761)
+    ///
+    /// The engine is `crates/opentide-fuzz-engine`: LibAFL's core with the
+    /// SanitizerCoverage hooks written in Rust, on the pinned stable toolchain, with no
+    /// C compiler. `build` runs this binary as RUSTC_WORKSPACE_WRAPPER so that only
+    /// the crates under test are instrumented. Linux only.
+    Fuzz {
+        #[command(subcommand)]
+        command: xtask::fuzz::Cmd,
+    },
+    /// Check that the fuzz floors (`xtask/coverage.toml`'s `[fuzz.floor]`, `xtask/fuzz.toml`'s
+    /// `floor_inputs`) only rise against `--base`, unless the pull request is labelled
+    /// `fuzz-floor-lowered` with its reason in the body (#2891)
+    ///
+    /// The label and the body come from the environment (FUZZ_FLOOR_LABELS, a JSON list;
+    /// FUZZ_FLOOR_BODY). Exit status: 0 none lowered (or allowed), 1 one lowered, 2 could not run.
+    FuzzFloors(xtask::fuzz_floors::Args),
+    /// Prove the verified crates with Verus: the pin, the crates and the
+    /// Verus it runs are in xtask/verus.toml (#2588)
+    ///
+    /// Checks first that the pin, the root Cargo.toml and the crates'
+    /// `[package.metadata.verus]` agree, then runs `cargo verus focus` on the
+    /// crates, in the target directory's `verus/` (Verus compiles with its
+    /// own Rust release), and prints each crate's proving time. The driver
+    /// is the package xtask-verus (`cargo run -p xtask-verus` builds it
+    /// alone). `cargo-verus` and `verus` must be on PATH:
+    /// `export PATH="$(scripts/verus-install.sh):$PATH"`.
+    ///
+    /// Exit status: 0 every proof holds, 1 a proof failed, the pin
+    /// disagrees or a crate is past its budget, 2 usage error or Verus
+    /// could not run.
+    Verify(xtask_verus::VerifyArgs),
 }
 
 #[derive(Args)]
@@ -111,13 +144,49 @@ struct CheckLayersArgs {
 
 #[derive(Subcommand)]
 enum CoverageCmd {
-    /// Print a Markdown table of every crate's coverage and fail below a gate
+    /// Print a Markdown table of every crate's coverage and fail below a gate;
+    /// with `--fuzz`, of every crate's fuzz reach, against the floors and the
+    /// ratchet of `[fuzz]`
     Gate {
         /// The export of `cargo llvm-cov report --json --summary-only`
-        #[arg(long, value_name = "FILE")]
-        report: PathBuf,
+        #[arg(long, value_name = "FILE", required_unless_present = "fuzz")]
+        report: Option<PathBuf>,
+        /// A `reach.json` (`coverage fuzz`) instead of a coverage report
+        #[arg(long, value_name = "FILE", conflicts_with = "report")]
+        fuzz: Option<PathBuf>,
+        /// With `--fuzz`: the previous run's `reach.json`, for the ratchet
+        #[arg(long, value_name = "FILE", requires = "fuzz")]
+        previous: Option<PathBuf>,
         #[arg(long, value_name = "FILE")]
         policy: Option<PathBuf>,
+        #[arg(long, value_name = "FILE")]
+        metadata: Option<PathBuf>,
+    },
+    /// Replay the fuzz targets' saved inputs under cargo llvm-cov and write
+    /// `reach.json` and `reach-by-target/<target>.json` (#2763)
+    Fuzz {
+        /// Where the files go
+        #[arg(long, value_name = "DIR", default_value = "target/fuzz-reach")]
+        out: PathBuf,
+        /// A grown corpus, one folder a target (default: $OPENTIDE_FUZZ_CORPUS)
+        #[arg(long, value_name = "DIR", env = "OPENTIDE_FUZZ_CORPUS")]
+        corpus: Option<PathBuf>,
+        /// Measure these targets alone (default: every target of the replay)
+        #[arg(long, value_name = "NAME")]
+        target: Vec<String>,
+    },
+    /// Per crate, the files whose lines the test suite reaches and the fuzz
+    /// replay does not, as Markdown
+    Gaps {
+        /// The replay's `reach.json`
+        #[arg(long, value_name = "FILE")]
+        reach: PathBuf,
+        /// The test suite's `cargo llvm-cov report --lcov` (coverage.yml's `target/lcov.info`)
+        #[arg(long, value_name = "FILE")]
+        suite: PathBuf,
+        /// Files listed per crate
+        #[arg(long, value_name = "N", default_value_t = coverage::fuzz::TOP)]
+        top: usize,
         #[arg(long, value_name = "FILE")]
         metadata: Option<PathBuf>,
     },
@@ -126,6 +195,16 @@ enum CoverageCmd {
 fn main() -> ExitCode {
     // The benchmarks call this binary for their child processes; those modes are
     // not part of the command line.
+    // `cargo xtask fuzz build` makes this binary cargo's RUSTC_WORKSPACE_WRAPPER: cargo
+    // passes the compiler first, so the variable is read before any parsing.
+    if std::env::var_os(xtask::fuzz::wrapper::WRAPPER_VAR).is_some() {
+        let arguments: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        // Only a compiler call (`rustc` first): a variable left exported in a shell leaves
+        // the other commands alone.
+        if xtask::fuzz::wrapper::is_compiler_call(&arguments) {
+            return xtask::fuzz::wrapper::main(&arguments);
+        }
+    }
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if let [verb, rest @ ..] = raw.as_slice()
         && verb == "bench"
@@ -149,6 +228,9 @@ fn main() -> ExitCode {
         Cmd::Vocab { command } => xtask::vocab::main(&command),
         Cmd::SpecFields(args) => xtask::spec_fields::main(&args),
         Cmd::Stubs(args) => xtask::stubs::main(&args),
+        Cmd::Fuzz { command } => status("fuzz", xtask::fuzz::run(&command)),
+        Cmd::FuzzFloors(args) => verdict("fuzz-floors", xtask::fuzz_floors::run(&args)),
+        Cmd::Verify(args) => verdict("verify", xtask_verus::run(&args)),
     }
 }
 
@@ -298,21 +380,51 @@ fn repository_root() -> Result<PathBuf> {
     }
 }
 
-/// `coverage gate`: prints the report and returns whether every crate met
-/// its gate.
+/// `coverage gate`, `coverage fuzz` and `coverage gaps`. A gate prints its report
+/// and returns whether every crate met it.
 fn coverage_command(command: &CoverageCmd) -> Result<bool> {
-    let CoverageCmd::Gate {
-        report: report_file,
-        policy: policy_file,
-        metadata: metadata_file,
-    } = command;
+    match command {
+        CoverageCmd::Gate {
+            report,
+            fuzz,
+            previous,
+            policy,
+            metadata,
+        } => coverage_gate(
+            report.as_deref(),
+            fuzz.as_deref(),
+            previous.as_deref(),
+            policy.as_deref(),
+            metadata.as_deref(),
+        ),
+        CoverageCmd::Fuzz {
+            out,
+            corpus,
+            target,
+        } => coverage_fuzz(out, corpus.as_deref(), target),
+        CoverageCmd::Gaps {
+            reach,
+            suite,
+            top,
+            metadata,
+        } => coverage_gaps(reach, suite, *top, metadata.as_deref()),
+    }
+}
+
+fn coverage_gate(
+    report_file: Option<&Path>,
+    fuzz_file: Option<&Path>,
+    previous_file: Option<&Path>,
+    policy_file: Option<&Path>,
+    metadata_file: Option<&Path>,
+) -> Result<bool> {
     let metadata_text = match metadata_file {
         Some(path) => read(path)?,
         None => cargo_metadata()?,
     };
     let members = coverage::members(&metadata_text).context("parse the cargo metadata")?;
     let policy_file = match policy_file {
-        Some(path) => path.clone(),
+        Some(path) => path.to_path_buf(),
         None => Metadata::parse(&metadata_text)
             .context("parse the cargo metadata")?
             .workspace_root
@@ -334,11 +446,99 @@ fn coverage_command(command: &CoverageCmd) -> Result<bool> {
         );
         return Ok(false);
     }
+    if let Some(fuzz_file) = fuzz_file {
+        let Some(fuzz_policy) = &policy.fuzz else {
+            bail!(
+                "{} has no [fuzz] table to gate reach with",
+                policy_file.display()
+            );
+        };
+        let current = coverage::fuzz::Reach::parse(&read(fuzz_file)?)
+            .with_context(|| format!("read {}", fuzz_file.display()))?;
+        let previous = previous_file
+            .map(|path| {
+                coverage::fuzz::Reach::parse(&read(path)?)
+                    .with_context(|| format!("read {}", path.display()))
+            })
+            .transpose()?;
+        let report = coverage::fuzz::gate_reach(fuzz_policy, &current, previous.as_ref());
+        print!("{}", report.markdown());
+        return Ok(report.passed());
+    }
+    let report_file = report_file.context("pass --report FILE or --fuzz FILE")?;
     let files = coverage::files(&read(report_file)?)
         .with_context(|| format!("parse {} as llvm-cov's JSON export", report_file.display()))?;
     let report = coverage::gate(&policy, &members, &files);
     print!("{}", report.markdown());
     Ok(report.passed())
+}
+
+/// The workspace's root and members, from `cargo metadata` or a file.
+fn workspace(metadata_file: Option<&Path>) -> Result<(PathBuf, Vec<coverage::Member>)> {
+    let text = match metadata_file {
+        Some(path) => read(path)?,
+        None => cargo_metadata()?,
+    };
+    let root = Metadata::parse(&text)
+        .context("parse the cargo metadata")?
+        .workspace_root
+        .context("the metadata names no workspace_root")?;
+    Ok((
+        root,
+        coverage::members(&text).context("parse the cargo metadata")?,
+    ))
+}
+
+/// `coverage fuzz`: writes `reach.json` and the per-target maps; prints where.
+fn coverage_fuzz(out: &Path, corpus: Option<&Path>, targets: &[String]) -> Result<bool> {
+    let (root, members) = workspace(None)?;
+    let known: Vec<String> = opentide_fuzz::all()
+        .iter()
+        .map(|target| target.name.to_owned())
+        .collect();
+    for name in targets {
+        if !known.contains(name) {
+            bail!(
+                "no fuzz target called `{name}` (the targets: {})",
+                known.join(", ")
+            );
+        }
+    }
+    let targets = if targets.is_empty() {
+        known
+    } else {
+        targets.to_vec()
+    };
+    let out = std::path::absolute(out).with_context(|| format!("resolve {}", out.display()))?;
+    let args = coverage::fuzz::MeasureArgs {
+        out: out.clone(),
+        corpus: corpus.map(Path::to_path_buf),
+        targets,
+    };
+    let reach = coverage::fuzz::measure(&args, &root, &members)?;
+    println!(
+        "coverage fuzz: wrote {} and {} per-target maps under {}",
+        out.join("reach.json").display(),
+        args.targets.len(),
+        out.join("reach-by-target").display()
+    );
+    for (name, krate) in &reach.crates {
+        println!("  {name}: {} / {} lines", krate.reached, krate.lines);
+    }
+    Ok(true)
+}
+
+/// `coverage gaps`: the Markdown list of what the suite reaches and the replay
+/// does not.
+fn coverage_gaps(reach: &Path, suite: &Path, top: usize, metadata: Option<&Path>) -> Result<bool> {
+    let (root, members) = workspace(metadata)?;
+    let scope = coverage::fuzz::Scope::new(root, &members, &[coverage::fuzz::HARNESS]);
+    let reach = coverage::fuzz::Reach::parse(&read(reach)?)?;
+    let suite = coverage::fuzz::parse_lcov(&read(suite)?)
+        .with_context(|| format!("parse {} as lcov", suite.display()))?;
+    let gaps = coverage::fuzz::gaps(&scope, &reach, &suite, top)?;
+    print!("{}", coverage::fuzz::gaps_markdown(&gaps, top));
+    Ok(true)
 }
 
 fn read(path: &Path) -> Result<String> {

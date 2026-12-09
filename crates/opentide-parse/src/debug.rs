@@ -139,9 +139,9 @@ mod tests {
     #[test]
     fn expected_kinds_read_as_one_phrase() {
         let set = |kinds: &[u16]| {
-            kinds
-                .iter()
-                .fold(TokenSet::EMPTY, |s, &k| s.with(SyntaxKind(k)))
+            kinds.iter().fold(TokenSet::EMPTY, |s, &k| {
+                s.with(crate::TokenKind::new(SyntaxKind(k)).unwrap())
+            })
         };
         assert_eq!(describe_expected(set(&[]), describe), None);
         assert_eq!(describe_expected(set(&[0, 9]), describe), None);

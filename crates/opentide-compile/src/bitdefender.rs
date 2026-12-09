@@ -23,6 +23,15 @@ use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed;
+#[cfg(verus_keep_ghost)]
+use opentide_schema::objects::platform::bitdefender::{
+    cut_spec, normalise_spec, refused, replaced, replacement, trimmed_start,
+};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::char::is_white_space;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StrSliceExecFns;
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "bitdefender";
@@ -42,13 +51,6 @@ pub const DELETE: &str = "deleteCustomRule";
 
 /// The severity of a rule whose block and response name none: Medium.
 pub const DEFAULT_SEVERITY: i64 = 2;
-
-/// The longest description; a longer one is cut with a trailing `…`.
-pub const DESCRIPTION_LIMIT: usize = 1024;
-/// The longest tag.
-pub const TAG_LIMIT: usize = 128;
-/// The shortest tag.
-pub const TAG_MINIMUM: usize = 2;
 
 /// `bitdefender_target_unknown`: an alias the tenant's tables do not hold.
 pub const TARGET_UNKNOWN: &str = CompileCode::BitdefenderTargetUnknown.as_str();
@@ -160,17 +162,69 @@ pub fn strategy(cx: &Context<'_>, rule: &Rule) -> Result<StatusStrategy, Compile
     crate::deploy::strategy(cx, DISPLAY, &status)
 }
 
-/// Whitespace collapsed, normalised, cut at 1024 characters with a trailing
-/// `…` (`derive_description`).
-pub fn derive_description(description: &str) -> String {
-    let collapsed: Vec<&str> = description.split_whitespace().collect();
-    let text = normalise(&collapsed.join(" "));
-    if text.chars().count() <= DESCRIPTION_LIMIT {
+verus! {
+
+/// The longest description; a longer one is cut with a trailing `…`.
+pub const DESCRIPTION_LIMIT: usize = 1024;
+/// The longest tag.
+pub const TAG_LIMIT: usize = 128;
+/// The shortest tag.
+pub const TAG_MINIMUM: usize = 2;
+
+/// What [`describe`] writes for a text whose whitespace is already
+/// collapsed: normalised, and when longer than [`DESCRIPTION_LIMIT`]
+/// characters cut short of it with a trailing `…`.
+pub open spec fn description_spec(collapsed: Seq<char>) -> Seq<char> {
+    let text = normalise_spec(collapsed);
+    if text.len() <= DESCRIPTION_LIMIT {
+        text
+    } else {
+        cut_spec(text, DESCRIPTION_LIMIT - 1).push('\u{2026}')
+    }
+}
+
+/// A description GravityZone takes: none of `< > ' "`, no whitespace first,
+/// at most [`DESCRIPTION_LIMIT`] characters.
+pub open spec fn description_ok(text: Seq<char>) -> bool {
+    &&& text.len() <= DESCRIPTION_LIMIT
+    &&& forall|i: int| 0 <= i < text.len() ==> !refused(#[trigger] text[i])
+    &&& text.len() == 0 || !is_white_space(text[0])
+}
+
+/// `collapsed` normalised, cut at 1024 characters with a trailing `…`
+/// (`derive_description`'s kernel): `description_spec`, and whatever the text,
+/// a description GravityZone takes.
+pub fn describe(collapsed: &str) -> (r: String)
+    ensures
+        r@ == description_spec(collapsed@),
+        description_ok(r@),
+{
+    let text = normalise(collapsed);
+    if text.as_str().unicode_len() <= DESCRIPTION_LIMIT {
         return text;
     }
-    let mut cut = cut(&text, DESCRIPTION_LIMIT - 1);
-    cut.push('\u{2026}');
-    cut
+    let mut out = cut(&text, DESCRIPTION_LIMIT - 1);
+    out.push('\u{2026}');
+    proof {
+        assert(out@ == normalise_spec(collapsed@).take(DESCRIPTION_LIMIT - 1).push('\u{2026}'));
+        assert(out@[0] == text@[0]);
+        assert forall|i: int| 0 <= i < out@.len() implies !refused(#[trigger] out@[i]) by {
+            if i < out@.len() - 1 {
+                assert(out@[i] == text@[i]);
+            }
+        }
+    }
+    out
+}
+
+} // verus!
+
+/// Whitespace collapsed, normalised, cut at 1024 characters with a trailing
+/// `…` (`derive_description`). The collapse is `split_whitespace`'s and
+/// `join`'s; [`describe`], what follows, is proved for any collapsed text.
+pub fn derive_description(description: &str) -> String {
+    let collapsed: Vec<&str> = description.split_whitespace().collect();
+    describe(&collapsed.join(" "))
 }
 
 /// The block's `severity`, else `response.alert_severity`'s, else Medium
@@ -189,27 +243,284 @@ pub fn derive_severity(rule: &Rule, block: &BitdefenderConfig) -> i64 {
     alert_severity(&text.trim().to_lowercase()).unwrap_or(DEFAULT_SEVERITY)
 }
 
+verus! {
+
+/// The tag `candidate` is written as: normalised, cut at [`TAG_LIMIT`]
+/// characters.
+pub open spec fn tagged(candidate: Seq<char>) -> Seq<char> {
+    cut_spec(normalise_spec(candidate), TAG_LIMIT as int)
+}
+
+/// A tag GravityZone takes: none of `< > ' "`, no whitespace first, between
+/// [`TAG_MINIMUM`] and [`TAG_LIMIT`] characters.
+pub open spec fn tag_valid(tag: Seq<char>) -> bool {
+    &&& TAG_MINIMUM <= tag.len() <= TAG_LIMIT
+    &&& forall|i: int| 0 <= i < tag.len() ==> !refused(#[trigger] tag[i])
+    &&& !is_white_space(tag[0])
+}
+
+/// Whether `tags` holds a tag whose text is `text`.
+pub open spec fn holds_tag(tags: Seq<String>, text: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < tags.len() && (#[trigger] tags[i])@ == text
+}
+
+/// Whether `tags` holds `tag`.
+fn contains_tag(tags: &[String], tag: &String) -> (r: bool)
+    ensures
+        r == holds_tag(tags@, tag@),
+{
+    let mut i = 0;
+    while i < tags.len()
+        invariant
+            0 <= i <= tags@.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] tags@[j])@ != tag@,
+        decreases tags.len() - i,
+    {
+        if tags[i] == *tag {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a candidate of `candidates` makes the tag `tag`.
+pub open spec fn made_by(candidates: Seq<String>, tag: Seq<char>) -> bool {
+    exists|k: int| 0 <= k < candidates.len() && tag == tagged((#[trigger] candidates[k])@)
+}
+
+/// A candidate makes a tag, and so does the list that holds it.
+proof fn lemma_made_by_longer(candidates: Seq<String>, k: int, tag: Seq<char>)
+    requires
+        0 <= k < candidates.len(),
+        tag == tagged(candidates[k]@),
+    ensures
+        made_by(candidates, tag),
+{
+}
+
+/// A tag made from a prefix of the candidates is made from all of them.
+proof fn lemma_made_by_prefix(candidates: Seq<String>, k: int, tag: Seq<char>)
+    requires
+        0 <= k <= candidates.len(),
+        made_by(candidates.take(k), tag),
+    ensures
+        made_by(candidates, tag),
+{
+    let m = choose|m: int| 0 <= m < candidates.take(k).len() && tag == tagged(
+        (#[trigger] candidates.take(k)[m])@,
+    );
+    assert(candidates.take(k)[m] == candidates[m]);
+}
+
+/// The tags of `candidates` (`derive_tags`'s kernel): each candidate
+/// normalised and cut, kept when it has [`TAG_MINIMUM`] characters or more and
+/// is not already there. Every tag is one GravityZone takes, none is twice in
+/// the list, every candidate that makes a tag is among them, and every tag
+/// comes from a candidate.
+#[expect(
+    clippy::too_many_lines,
+    clippy::semicolon_if_nothing_returned,
+    reason = "the proof blocks are most of it, and Verus expands one to a statement"
+)]
+pub fn tags_of(candidates: &[String]) -> (tags: Vec<String>)
+    ensures
+        forall|i: int| 0 <= i < tags@.len() ==> tag_valid(#[trigger] tags@[i]@),
+        forall|i: int, j: int|
+            0 <= i < j < tags@.len() ==> (#[trigger] tags@[i])@ != (#[trigger] tags@[j])@,
+        forall|k: int|
+            0 <= k < candidates@.len() && tagged((#[trigger] candidates@[k])@).len()
+                >= TAG_MINIMUM ==> holds_tag(tags@, tagged(candidates@[k]@)),
+        forall|i: int|
+            0 <= i < tags@.len() ==> made_by(candidates@, (#[trigger] tags@[i])@),
+{
+    let mut tags: Vec<String> = Vec::new();
+    let mut k = 0;
+    while k < candidates.len()
+        invariant
+            0 <= k <= candidates@.len(),
+            forall|i: int| 0 <= i < tags@.len() ==> tag_valid(#[trigger] tags@[i]@),
+            forall|i: int, j: int|
+                0 <= i < j < tags@.len() ==> (#[trigger] tags@[i])@ != (#[trigger] tags@[j])@,
+            forall|m: int|
+                0 <= m < k && tagged((#[trigger] candidates@[m])@).len() >= TAG_MINIMUM
+                    ==> holds_tag(tags@, tagged(candidates@[m]@)),
+            forall|i: int|
+                0 <= i < tags@.len() ==> made_by(candidates@.take(k as int), (#[trigger] tags@[i])@),
+        decreases candidates.len() - k,
+    {
+        let normalised = normalise(&candidates[k]);
+        let tag = cut(&normalised, TAG_LIMIT);
+        let wide_enough = tag.as_str().unicode_len() >= TAG_MINIMUM;
+        let listed = contains_tag(&tags, &tag);
+        proof {
+            assert(tag@ == tagged(candidates@[k as int]@));
+            if tag@.len() > 0 {
+                assert(tag@[0] == normalised@[0]);
+            }
+            assert forall|j: int| 0 <= j < tag@.len() implies !refused(#[trigger] tag@[j]) by {
+                if normalised@.len() > TAG_LIMIT {
+                    assert(tag@ == normalised@.take(TAG_LIMIT as int));
+                }
+                assert(tag@[j] == normalised@[j]);
+            }
+            assert(candidates@.take(k as int + 1)[k as int] == candidates@[k as int]);
+            assert forall|i: int| 0 <= i < tags@.len() implies made_by(
+                candidates@.take(k as int + 1),
+                (#[trigger] tags@[i])@,
+            ) by {
+                assert(candidates@.take(k as int + 1).take(k as int) =~= candidates@.take(k as int));
+                lemma_made_by_prefix(candidates@.take(k as int + 1), k as int, tags@[i]@);
+            }
+        }
+        if wide_enough && !listed {
+            let ghost before = tags@;
+            tags.push(tag);
+            proof {
+                let after = tags@;
+                assert(after == before.push(tag));
+                assert forall|i: int| 0 <= i < after.len() implies tag_valid(
+                    #[trigger] after[i]@,
+                ) by {
+                    if i < before.len() {
+                        assert(after[i] == before[i]);
+                    }
+                }
+                assert forall|i: int, j: int| 0 <= i < j < after.len() implies (
+                #[trigger] after[i])@ != (#[trigger] after[j])@ by {
+                    if j < before.len() {
+                        assert(after[i] == before[i] && after[j] == before[j]);
+                    } else {
+                        assert(after[i] == before[i]);
+                        if after[i]@ == tag@ {
+                            assert(holds_tag(before, tag@));
+                        }
+                    }
+                }
+                assert forall|m: int|
+                    0 <= m < k + 1 && tagged((#[trigger] candidates@[m])@).len()
+                        >= TAG_MINIMUM implies holds_tag(after, tagged(candidates@[m]@)) by {
+                    if m < k {
+                        let i = choose|i: int|
+                            0 <= i < before.len() && (#[trigger] before[i])@ == tagged(candidates@[m]@);
+                        assert(after[i] == before[i]);
+                    } else {
+                        assert(after[before.len() as int] == tag);
+                    }
+                }
+                assert forall|i: int| 0 <= i < after.len() implies made_by(
+                    candidates@.take(k as int + 1),
+                    (#[trigger] after[i])@,
+                ) by {
+                    if i < before.len() {
+                        assert(after[i] == before[i]);
+                    } else {
+                        assert(after[i] == tag);
+                        lemma_made_by_longer(candidates@.take(k as int + 1), k as int, tag@);
+                    }
+                }
+            }
+        } else {
+            proof {
+                assert forall|m: int|
+                    0 <= m < k + 1 && tagged((#[trigger] candidates@[m])@).len()
+                        >= TAG_MINIMUM implies holds_tag(tags@, tagged(candidates@[m]@)) by {
+                    if m == k {
+                        assert(wide_enough && listed);
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    proof {
+        assert(candidates@.take(candidates@.len() as int) =~= candidates@);
+    }
+    tags
+}
+
+/// A text of two characters or more, neither refused nor whitespace first,
+/// makes a tag.
+proof fn lemma_tagged_wide(text: Seq<char>)
+    requires
+        text.len() >= TAG_MINIMUM,
+        !refused(text[0]),
+        !is_white_space(text[0]),
+    ensures
+        tagged(text).len() >= TAG_MINIMUM,
+{
+    let all = replaced(text);
+    assert(all[0] == replacement(text[0]));
+    assert(trimmed_start(all) == all);
+}
+
+/// The candidates `derive_tags` reads, in its order: `head` (the block's tags
+/// and the ATT&CK ids), `opentide`, `opentide:<uuid>`, then the tenant's tags,
+/// through [`tags_of`]. Besides what [`tags_of`] proves, `opentide` and
+/// `opentide:<uuid>` (as normalised and cut) are always among the tags.
+pub fn identity_tags_of(head: Vec<String>, uuid: &str, tenant_tags: &[String]) -> (tags: Vec<
+    String,
+>)
+    ensures
+        forall|i: int| 0 <= i < tags@.len() ==> tag_valid(#[trigger] tags@[i]@),
+        forall|i: int, j: int|
+            0 <= i < j < tags@.len() ==> (#[trigger] tags@[i])@ != (#[trigger] tags@[j])@,
+        holds_tag(tags@, tagged("opentide"@)),
+        holds_tag(tags@, tagged("opentide:"@ + uuid@)),
+{
+    let mut candidates = head;
+    let ghost at: int = candidates@.len() as int;
+    candidates.push("opentide".to_owned());
+    let mut own = "opentide:".to_owned();
+    own.push_str(uuid);
+    candidates.push(own);
+    proof {
+        reveal_strlit("opentide");
+        reveal_strlit("opentide:");
+        assert(candidates@[at]@ == "opentide"@);
+        assert(candidates@[at + 1]@ == "opentide:"@ + uuid@);
+    }
+    let mut i = 0;
+    while i < tenant_tags.len()
+        invariant
+            0 <= i <= tenant_tags@.len(),
+            candidates@.len() >= at + 2,
+            candidates@[at]@ == "opentide"@,
+            candidates@[at + 1]@ == "opentide:"@ + uuid@,
+        decreases tenant_tags.len() - i,
+    {
+        candidates.push(tenant_tags[i].clone());
+        i += 1;
+    }
+    proof {
+        reveal_strlit("opentide");
+        reveal_strlit("opentide:");
+        lemma_tagged_wide("opentide"@);
+        lemma_tagged_wide("opentide:"@ + uuid@);
+    }
+    let tags = tags_of(&candidates);
+    proof {
+        assert(tagged(candidates@[at]@).len() >= TAG_MINIMUM);
+        assert(tagged(candidates@[at + 1]@).len() >= TAG_MINIMUM);
+    }
+    tags
+}
+
+} // verus!
+
 /// Block, ATT&CK, `opentide`, `opentide:<uuid>` and tenant tags; normalised,
-/// cut at 128 characters, at least two long, unique (`derive_tags`).
+/// cut at 128 characters, at least two long, unique (`derive_tags`):
+/// [`identity_tags_of`] and [`tags_of`], proved, over the candidates in that
+/// order.
 pub fn derive_tags(
     cx: &Context<'_>,
     rule: &Rule,
     block: &BitdefenderConfig,
     tenant_tags: &[String],
 ) -> Vec<String> {
-    let mut candidates: Vec<String> = block.tags.clone().unwrap_or_default();
-    candidates.extend(crate::elastic::rule_techniques(cx, rule));
-    candidates.push("opentide".to_owned());
-    candidates.push(format!("opentide:{}", rule.uuid));
-    candidates.extend(tenant_tags.iter().cloned());
-    let mut tags: Vec<String> = Vec::new();
-    for candidate in candidates {
-        let tag = cut(&normalise(&candidate), TAG_LIMIT);
-        if tag.chars().count() >= TAG_MINIMUM && !tags.contains(&tag) {
-            tags.push(tag);
-        }
-    }
-    tags
+    let mut head: Vec<String> = block.tags.clone().unwrap_or_default();
+    head.extend(crate::elastic::rule_techniques(cx, rule));
+    identity_tags_of(head, &rule.uuid, tenant_tags)
 }
 
 fn scope(action: &ProcessAction) -> Json {

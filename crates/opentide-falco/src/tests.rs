@@ -476,7 +476,7 @@ fn a_list_expands_after_a_multi_byte_character() {
     let expand = |text: &str, name: &str| {
         let mut t = Expanded::new(text);
         resolve_list(&mut t, name, &["a".to_owned(), "b c".to_owned()]);
-        t.text
+        t.text().to_owned()
     };
     assert_eq!(expand("l é in (l)", "l"), "a, \"b c\" é in ( a, \"b c\" )");
     assert_eq!(expand("éx é (é)", "é"), "éx a, \"b c\" ( a, \"b c\" )");
@@ -609,7 +609,7 @@ mod event_code_tests {
                             .map(|m| m.condition.clone())
                     })?;
                     let expanded = expand_lists(&condition, self.ctx);
-                    let ast = crate::lower::parse_plain(&expanded.text).ok()?;
+                    let ast = crate::lower::parse_plain(expanded.text()).ok()?;
                     self.codes(&ast, negated, depth + 1)?
                 }
                 Expr::Binary {
@@ -700,7 +700,8 @@ mod event_code_tests {
                 all: Catalog::cached().all_codes.clone(),
             };
             for condition in conditions() {
-                let Ok(ast) = crate::lower::parse_plain(&expand_lists(&condition, ctx).text) else {
+                let Ok(ast) = crate::lower::parse_plain(expand_lists(&condition, ctx).text())
+                else {
                     continue;
                 };
                 for negated in [false, true] {
@@ -803,7 +804,7 @@ mod event_code_tests {
             .lists
             .insert("my_list".to_owned(), vec!["a".to_owned()]);
         let ast =
-            crate::lower::parse_plain(&expand_lists(condition, &block).text).expect("a condition");
+            crate::lower::parse_plain(expand_lists(condition, &block).text()).expect("a condition");
         let mut resolver = EventCodes::new(&block);
         let before = MACRO_PARSES.get();
         resolver.codes(&ast, false, 0);
@@ -870,4 +871,258 @@ mod event_code_tests {
         analyze_with(broken, &Context::default());
         assert_eq!(check::visits() - before, elements);
     }
+}
+
+/// Found proving the expansion's offsets (#2644): a list among another
+/// list's items expands after it, and the space Falco puts before its items
+/// took the start of the outer list's name as its end, behind the end of the
+/// byte before it. A span that ended there ended before the name it stands
+/// in.
+#[test]
+fn a_nested_list_keeps_its_offsets_in_order() {
+    let mut t = Expanded::new("x in (L1)");
+    resolve_list(&mut t, "L1", &["p".to_owned(), "L2".to_owned()]);
+    resolve_list(&mut t, "L2", &["q".to_owned()]);
+    assert_eq!(t.text(), "x in ( p, q )");
+    let at = |start: usize, end: usize| t.original(crate::expr::Span { start, end });
+    let ends: Vec<usize> = (0..t.text().len()).map(|i| at(i, i + 1).1).collect();
+    assert!(ends.is_sorted(), "{ends:?}");
+    // The space before `q` stands in `L1`, as the comma before it does.
+    assert_eq!(at(9, 10), (6, 8));
+    assert_eq!(at(0, 10), (0, 8));
+}
+
+/// List expansion is core's `falco::resolve_list` (#2644): the proof holds
+/// the kernel to a transcription of it over characters (`loader::resolve`);
+/// this holds that transcription to core's own function.
+#[test]
+fn list_expansion_is_cores_resolve_list() {
+    let lists: &[&[&str]] = &[
+        &[],
+        &["a"],
+        &["a", "b c"],
+        &["\"q r\"", "'s t'", "é ü"],
+        &["l"],
+    ];
+    let cases = [
+        ("x in (l)", "l"),
+        ("x in (l, m)", "l"),
+        ("x in (m, l)", "l"),
+        ("x in ( l , m )", "l"),
+        ("l", "l"),
+        ("l and l", "l"),
+        ("ll in (l)", "l"),
+        ("x=l", "l"),
+        ("x in (l,l,l)", "l"),
+        ("l é in (l)", "l"),
+        ("éx é (é)", "é"),
+        ("😀x (😀)", "😀"),
+        ("x in (\tl\n)", "l"),
+        ("x in (a, l)", "l"),
+        ("(l)", "l"),
+        ("x in (l)", ""),
+        ("", "l"),
+    ];
+    for &(text, name) in &cases {
+        for items in lists {
+            let items: Vec<String> = items.iter().map(|&i| i.to_owned()).collect();
+            let mut t = Expanded::new(text);
+            resolve_list(&mut t, name, &items);
+            assert_eq!(
+                t.text(),
+                opentide_core::falco::resolve_list(text, name, &items),
+                "{text:?} {name:?} {items:?}"
+            );
+            let ends: Vec<(usize, usize)> = (0..t.text().len())
+                .map(|i| {
+                    t.original(crate::expr::Span {
+                        start: i,
+                        end: i + 1,
+                    })
+                })
+                .collect();
+            assert!(
+                ends.iter().map(|&(s, _)| s).is_sorted(),
+                "{text:?} {ends:?}"
+            );
+            assert!(
+                ends.iter().map(|&(_, e)| e).is_sorted(),
+                "{text:?} {ends:?}"
+            );
+            assert!(ends.iter().all(|&(s, e)| s <= e && e <= text.len()));
+        }
+    }
+}
+
+/// `evt.num` starts at 1: `evt_num_invariant` decides each comparison it can
+/// (tautology `Some(true)`, unsatisfiable `Some(false)`) and says nothing
+/// (`None`) otherwise, for every operator and for `in`.
+#[test]
+fn evt_num_invariant_decides_each_operator() {
+    let invariant = |text: &str| match crate::lower::parse_plain(text).unwrap() {
+        expr::Expr::Binary {
+            left, op, right, ..
+        } => evt_num_invariant(&left, &op, &right),
+        other => panic!("{text}: not a comparison: {other:?}"),
+    };
+    for (text, want) in [
+        ("evt.num = 0", Some(false)),
+        ("evt.num == 0", Some(false)),
+        ("evt.num = 1", None),
+        ("evt.num != 0", Some(true)),
+        ("evt.num != 1", None),
+        ("evt.num < 1", Some(false)),
+        ("evt.num < 2", None),
+        ("evt.num <= 0", Some(false)),
+        ("evt.num <= 1", None),
+        ("evt.num > 0", Some(true)),
+        ("evt.num > 1", None),
+        ("evt.num >= 1", Some(true)),
+        ("evt.num >= 2", None),
+        // `in` is false for every event when each listed value's `=` is.
+        ("evt.num in (0)", Some(false)),
+        ("evt.num in (0, 0)", Some(false)),
+        ("evt.num in (0, 1)", None),
+        ("evt.num in (x)", None),
+        // Not a number, another operator, another field.
+        ("evt.num = x", None),
+        ("evt.num contains 0", None),
+        ("evt.type = 0", None),
+        ("evt.type in (0)", None),
+    ] {
+        assert_eq!(invariant(text), want, "{text}");
+    }
+}
+
+/// `check_position_names`: the macros a condition uses in check position, in
+/// order, after the context's lists are expanded; `None` for text that does
+/// not parse.
+#[test]
+fn check_position_names_are_the_macros_in_order() {
+    let mut ctx = Context::default();
+    ctx.lists.insert(
+        "shells".to_owned(),
+        vec!["sh".to_owned(), "bash".to_owned()],
+    );
+    assert_eq!(
+        check_position_names(
+            "spawned_process and not proc.name in (shells) and m2 or (m3)",
+            &ctx
+        ),
+        Some(vec![
+            "spawned_process".to_owned(),
+            "m2".to_owned(),
+            "m3".to_owned()
+        ])
+    );
+    assert_eq!(
+        check_position_names("proc.name = x", &ctx),
+        Some(Vec::new())
+    );
+    assert_eq!(check_position_names("m2 and (", &ctx), None);
+}
+
+/// A default macro of another source is undefined here (#2986): `kall` is a
+/// `k8s_audit` macro, so in a syscall rule it is unknown wherever it stands.
+#[test]
+fn a_default_macro_of_another_source_is_unknown() {
+    let unknown = |text: &str, ctx: &Context| {
+        codes_of(text, ctx).contains(&codes::FALCO_UNKNOWN_MACRO.to_string())
+    };
+    let ctx = Context::default();
+    for text in ["kall", "kall and evt.type=open", "not kall", "(kall)"] {
+        assert!(unknown(text, &ctx), "{text}");
+    }
+    // Defined: a syscall default macro, a field name, the macro in its own
+    // source, and a block macro of the same name.
+    assert!(!unknown("spawned_process", &ctx));
+    assert!(!unknown("evt.type=open and proc.name=x", &ctx));
+    let k8s = Context {
+        source: Some("k8s_audit".into()),
+        ..Context::default()
+    };
+    assert!(!unknown("kall", &k8s));
+    // A source the catalogue does not know is not judged.
+    let custom = Context {
+        source: Some("my_plugin".into()),
+        ..Context::default()
+    };
+    assert!(!unknown("spawned_process and kall", &custom));
+    let mut own = Context::default();
+    own.macros.insert("kall".into(), "evt.type=open".into());
+    assert!(!unknown("kall", &own));
+}
+
+fn macro_suggestion(text: &str, ctx: &Context) -> Option<String> {
+    analyze_with(text, ctx)
+        .diagnostics
+        .into_iter()
+        .find(|d| d.code == codes::FALCO_UNKNOWN_MACRO)
+        .and_then(|d| d.suggestion)
+}
+
+/// A typo of a macro the block defines is suggested that macro, whatever the
+/// default rules hold: the default names alone are not the candidates then.
+#[test]
+fn an_unknown_macro_is_suggested_the_blocks_own_macro() {
+    let ctx = Context {
+        macro_condition: true,
+        macros: BTreeMap::from([(
+            "zebra_crossing_check".to_owned(),
+            "proc.name = x".to_owned(),
+        )]),
+        ..Context::default()
+    };
+    assert_eq!(
+        macro_suggestion("zebra_crosing_check", &ctx).as_deref(),
+        Some("zebra_crossing_check")
+    );
+}
+
+/// With no macros of its own, a block's unknown macros are judged against the
+/// default names prepared once, not prepared again for each one.
+#[test]
+fn unknown_macros_prepare_the_default_macro_names_once() {
+    let ctx = Context {
+        macro_condition: true,
+        ..Context::default()
+    };
+    assert_eq!(
+        macro_suggestion("spawned_proces", &ctx).as_deref(),
+        Some("spawned_process")
+    );
+    let prepared = FIELD_SETS_PREPARED.get();
+    assert_eq!(
+        macro_suggestion("spawned_proces", &ctx).as_deref(),
+        Some("spawned_process")
+    );
+    assert_eq!(
+        macro_suggestion("shell_proces", &ctx).as_deref(),
+        Some("shell_procs")
+    );
+    assert_eq!(FIELD_SETS_PREPARED.get() - prepared, 0);
+}
+
+/// A tuning's condition that does not parse is refused where it stops in the
+/// tuning's own text: libsinsp reads it after the tuned rule's name, and the
+/// offset it gives is moved back over that prefix.
+#[test]
+fn a_tuning_that_does_not_parse_is_refused_at_its_own_text() {
+    let ctx = Context {
+        append: Some(true),
+        ..Context::default()
+    };
+    let text = "and proc.name = bash and = x";
+    let refusal = analyze_with(text, &ctx)
+        .diagnostics
+        .into_iter()
+        .find(|d| d.code == codes::FALCO_PARSE_ERROR)
+        .unwrap();
+    // The stray `=`: one character, at its place in the tuning's text.
+    let at = u32::try_from(text.rfind("= x").unwrap()).unwrap();
+    assert_eq!(
+        (refusal.range.start.character, refusal.range.end.character),
+        (at, at + 1)
+    );
+    assert_eq!(refusal.range.start.line, 0);
 }

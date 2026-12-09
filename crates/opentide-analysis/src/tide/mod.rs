@@ -21,8 +21,11 @@ mod microsoft_defender;
 mod microsoft_defender_nrt;
 mod microsoft_defender_schedule;
 mod outline;
+mod parts;
 mod placeholder;
 mod refs;
+mod repair;
+mod span_map;
 mod sysdig;
 #[expect(
     dead_code,
@@ -59,8 +62,10 @@ pub use outline::{
     LinkTarget, OutlineKind, OutlineNode, ReferenceLens, TideLink, attack_url, document_links,
     outline, reference_lens,
 };
+pub use parts::InjectionPart;
 pub use placeholder::is_placeholder_query;
 pub use refs::{ObjectRef, object_refs};
+pub use repair::repairs;
 pub use vocabs::{Vocab, VocabKey, bundled_vocabs, vocab_for_field};
 pub use yaml_path::{
     YamlCursor, document_schema_id, key_span, key_span_in, uuid_span, yaml_cursor,
@@ -174,19 +179,288 @@ pub struct InjectedQuery {
     /// rule): which field each region of `inner` comes from, and which
     /// regions deploy generates. Empty for a query read from one scalar.
     pub parts: Vec<InjectionPart>,
+    /// The YAML scalar style that holds the query: how a quick fix's text is
+    /// written into the file ([`host_suggestion`], #3125).
+    pub style: ScalarStyle,
+    /// Where that scalar is, which a fix's read-back re-reads; `None` for
+    /// text assembled from several scalars.
+    pub place: Option<ScalarPlace>,
 }
 
-/// A region of an assembled [`InjectedQuery`]'s text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InjectionPart {
-    /// Byte range in `inner`.
+/// The YAML scalar style a query is read from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScalarStyle {
+    /// A plain scalar (`query: a and b`).
+    Plain,
+    /// A single-quoted scalar, where `'` is written `''`.
+    SingleQuoted,
+    /// A double-quoted scalar, with YAML's backslash escapes.
+    DoubleQuoted,
+    /// A literal or folded block scalar (`|`, `>`).
+    Block,
+    /// Text assembled from several scalars (HarfangLab's decomposed YARA
+    /// rule), each of its own style.
+    Assembled,
+}
+
+impl ScalarStyle {
+    /// The style of the scalar that starts with `first`, as `scalar_at`
+    /// reads it.
+    #[must_use]
+    pub fn of(first: char) -> Self {
+        match first {
+            '"' => Self::DoubleQuoted,
+            '\'' => Self::SingleQuoted,
+            '|' | '>' => Self::Block,
+            _ => Self::Plain,
+        }
+    }
+}
+
+/// A query engine's suggestion as text to write into the scalar that holds
+/// the query, so that the file loads back with the suggestion in place
+/// (#3125): escaped for a double-quoted scalar (`double_quoted`, the YAML
+/// writer), `'` doubled for a single-quoted one, as it is in a block or plain
+/// scalar. `None` when no text of that style holds it: a line break outside
+/// a double-quoted scalar (a block's would need its indentation, a plain or
+/// single-quoted one folds), and in a plain scalar a `: ` or ` #` (they end
+/// the value), or an indicator at the scalar's start (`at_start`). Text from
+/// several scalars takes only what every style holds as it is.
+#[must_use]
+pub fn host_suggestion(style: ScalarStyle, text: &str, at_start: bool) -> Option<String> {
+    let line_break = text.contains(['\n', '\r']);
+    let plain_ok = || {
+        let ends_value = line_break
+            || text.contains(": ")
+            || text.contains(" #")
+            || text.contains("\t#")
+            || text.ends_with(':');
+        let indicator = at_start
+            && text.starts_with([
+                '"', '\'', '|', '>', '!', '&', '*', '#', '%', '@', '`', '{', '[', ',', '?', '-',
+            ]);
+        !(ends_value || indicator)
+    };
+    match style {
+        ScalarStyle::DoubleQuoted => {
+            let quoted = opentide_schema::node::double_quoted(text);
+            quoted
+                .strip_prefix('"')
+                .and_then(|body| body.strip_suffix('"'))
+                .map(str::to_owned)
+        }
+        ScalarStyle::SingleQuoted => (!line_break).then(|| text.replace('\'', "''")),
+        ScalarStyle::Block => (!line_break).then(|| text.to_owned()),
+        ScalarStyle::Plain => plain_ok().then(|| text.to_owned()),
+        ScalarStyle::Assembled => {
+            // Not one scalar to read back: only text every style holds as
+            // it is, with no `#` (a comment after a blank), no blank at its
+            // edges, and no character YAML refuses raw.
+            let raw = text
+                .chars()
+                .all(|c| !c.is_control() && !matches!(c, '\u{feff}' | '\u{fffe}' | '\u{ffff}'));
+            (plain_ok() && !text.contains(['"', '\\', '\'', '#']) && raw && text.trim() == text)
+                .then(|| text.to_owned())
+        }
+    }
+}
+
+/// Where a scalar is in a source: its first byte (after any tag or anchor),
+/// where it ends (`Scalar::end`), and the indentation of the mapping that
+/// holds it (`YamlKey::column`). What a fix's read-back re-reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScalarPlace {
+    /// The scalar's first byte: its quote, its block indicator, or its text.
     pub start: usize,
+    /// After its last byte.
     pub end: usize,
-    /// The YAML field the region comes from.
-    pub field_path: Vec<String>,
-    /// Text deploy writes (headers, generated meta): no field holds it, so
-    /// it gets no token, no cursor, and no finding of its own.
-    pub synthetic: bool,
+    /// The column of the key that holds it.
+    pub indent: usize,
+}
+
+impl ScalarPlace {
+    /// The place of the scalar that is the value of `key` in `source`.
+    pub(crate) fn of(source: &str, key: &yaml_scalar::YamlKey) -> Option<Self> {
+        let start = key.scalar?;
+        let scalar = yaml_scalar::scalar_at(source, start, key.column)?;
+        Some(Self {
+            start,
+            end: scalar.end(),
+            indent: key.column,
+        })
+    }
+}
+
+/// How many bytes the read-backs of one scalar's fixes may re-read: `FACTOR`
+/// times the scalar's length, and `SLACK` more, so that a query with many
+/// fixable findings costs time linear in its length (#3125, review of
+/// #3178). A fix past the budget is not offered; its finding stays.
+pub(crate) struct ReadBack {
+    left: usize,
+}
+
+impl ReadBack {
+    /// Times the scalar's length.
+    pub(crate) const FACTOR: usize = 8;
+    /// Bytes on top, so that a short scalar's few fixes all fit.
+    pub(crate) const SLACK: usize = 16 * 1024;
+
+    /// The budget of the fixes of the scalar at `place`.
+    pub(crate) fn of(place: ScalarPlace) -> Self {
+        let length = place.end.saturating_sub(place.start);
+        Self {
+            left: length
+                .saturating_mul(Self::FACTOR)
+                .saturating_add(Self::SLACK),
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The bytes every read-back of this thread has parsed: the work count
+    /// `the_read_back_is_linear_in_the_query` holds to its bound.
+    pub(crate) static READ_BACK_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether writing `written` over `span` of `source` leaves the scalar at
+/// `place` reading as `expected` (line breaks at either end aside, which the
+/// query reader trims), as deploy's loader reads it ([`yaml::parse`]). Only
+/// the edited scalar is re-read: its source, from its first byte to its
+/// end, as the value of a key at its key's column, which is how its lines
+/// are indented in the file. A fix that ends a plain scalar early (`#` after
+/// a blank), writes a character YAML refuses raw (BEL, U+FEFF), drops a
+/// blank at a scalar's edge, or breaks the scalar does not read back
+/// (#3125). The bytes re-read come out of `budget`; past it, `false`.
+pub(crate) fn reads_back(
+    source: &str,
+    (place, span): (ScalarPlace, ByteSpan),
+    written: &str,
+    expected: &str,
+    budget: &mut ReadBack,
+) -> bool {
+    if span.start < place.start || span.end > place.end {
+        return false;
+    }
+    let (Some(before), Some(after)) = (
+        source.get(place.start..span.start),
+        source.get(span.end..place.end),
+    ) else {
+        return false;
+    };
+    let length = before.len() + written.len() + after.len();
+    let Some(left) = budget.left.checked_sub(length) else {
+        return false;
+    };
+    budget.left = left;
+    #[cfg(test)]
+    READ_BACK_BYTES.with(|bytes| bytes.set(bytes.get() + length));
+    let indent = " ".repeat(place.indent);
+    let edited = format!("{indent}k: {before}{written}{after}\n");
+    let Some(root) = yaml::parse(&edited) else {
+        return false;
+    };
+    let breaks = ['\n', '\r'];
+    root.node()
+        .get("k")
+        .and_then(|node| node.as_str())
+        .is_some_and(|read| read.trim_matches(breaks) == expected.trim_matches(breaks))
+}
+
+/// A quick fix that writes `text` over `span` of `source`, inside the
+/// scalar of style `style` at `place` whose value becomes `expected`: the
+/// text to write ([`host_suggestion`]), or `None` when the edited scalar
+/// does not read back as `expected` ([`reads_back`]). `at_start`: the fix
+/// starts the scalar. Text assembled from several scalars (no `place`) is
+/// not one value to read back: [`host_suggestion`]'s own refusals hold
+/// there.
+pub(crate) fn yaml_fix(
+    source: &str,
+    (style, place): (ScalarStyle, Option<ScalarPlace>),
+    span: ByteSpan,
+    (text, expected): (&str, &str),
+    at_start: bool,
+    budget: &mut ReadBack,
+) -> Option<String> {
+    let written = host_suggestion(style, text, at_start)?;
+    if style == ScalarStyle::Assembled {
+        return Some(written);
+    }
+    reads_back(source, (place?, span), &written, expected, budget).then_some(written)
+}
+
+/// What the editor's quick fix replaces of a finding at `start..end` of a
+/// query's text (opentide-lsp's `suggestion_range`): for an unknown KQL
+/// operator or SPL command, whose finding is the whole stage, the word the
+/// stage starts with; otherwise the finding.
+fn edit_span(code: &str, inner: &str, start: usize, end: usize) -> (usize, usize) {
+    if code != opentide_core::codes::KQL_UNKNOWN_OPERATOR
+        && code != opentide_core::codes::SPL_UNKNOWN_COMMAND
+    {
+        return (start, end);
+    }
+    let word = inner
+        .get(start..)
+        .unwrap_or_default()
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
+        .next()
+        .unwrap_or_default();
+    if word.is_empty() {
+        (start, end)
+    } else {
+        (start, (start + word.len()).min(end))
+    }
+}
+
+/// The style of every scalar value of a source, by place: what a shown
+/// suggestion is read back through. Built once per file (one pass over
+/// its keys), so a file's findings show their fixes in linear time (#3125,
+/// review of #3178).
+pub struct ShownStyles(Vec<(ScalarPlace, ScalarStyle)>);
+
+impl ShownStyles {
+    /// The scalar values of `source`, in order.
+    #[must_use]
+    pub fn new(source: &str) -> Self {
+        let mut places: Vec<(ScalarPlace, ScalarStyle)> = yaml_scalar::mapping_keys(source)
+            .iter()
+            .filter_map(|key| {
+                let place = ScalarPlace::of(source, key)?;
+                let first = source.get(place.start..)?.chars().next()?;
+                Some((place, ScalarStyle::of(first)))
+            })
+            .collect();
+        places.sort_by_key(|(place, _)| place.start);
+        Self(places)
+    }
+
+    /// The text a suggestion shows (a code action's title, the CLI's
+    /// `try:`): the engine's text, not the text written for its YAML
+    /// scalar. `written` is a fix at `offset`; in a double-quoted scalar it
+    /// is read back through YAML's escapes, in a single-quoted one `''` is
+    /// `'`; elsewhere it is shown as it is.
+    #[must_use]
+    pub fn shown(&self, offset: usize, written: &str) -> String {
+        let at = self.0.partition_point(|(place, _)| place.start <= offset);
+        let style = at
+            .checked_sub(1)
+            .and_then(|i| self.0.get(i))
+            .filter(|(place, _)| offset <= place.end)
+            .map(|(_, style)| *style);
+        match style {
+            Some(ScalarStyle::DoubleQuoted) => yaml::parse(&format!("\"{written}\""))
+                .and_then(|root| root.node().as_str().map(str::to_owned))
+                .unwrap_or_else(|| written.to_owned()),
+            Some(ScalarStyle::SingleQuoted) => written.replace("''", "'"),
+            _ => written.to_owned(),
+        }
+    }
+}
+
+/// [`ShownStyles::shown`] for one fix of `source`.
+#[must_use]
+pub fn shown_suggestion(source: &str, offset: usize, written: &str) -> String {
+    ShownStyles::new(source).shown(offset, written)
 }
 
 impl InjectedQuery {
@@ -195,19 +469,15 @@ impl InjectedQuery {
     /// `é` maps onto its first two), else one past [`Self::host_map`]'s byte. `None` past the text's end.
     #[must_use]
     pub fn host_end(&self, inner: usize) -> Option<usize> {
-        Some(yaml_scalar::escape_end(
-            &self.escapes,
-            *self.host_map.get(inner)?,
-        ))
+        span_map::host_end(&self.host_map, &self.escapes, inner)
     }
 
-    /// The part holding inner byte `offset`, if the injection has parts.
+    /// The part holding inner byte `offset`, if the injection has parts: the
+    /// first that does, else, right after the text's end, the last written
+    /// part that ends there (`parts::part_at`, proved).
     #[must_use]
     pub fn part_at(&self, offset: usize) -> Option<&InjectionPart> {
-        self.parts
-            .iter()
-            .find(|p| offset >= p.start && offset < p.end)
-            .or_else(|| self.parts.iter().rfind(|p| p.end == offset && !p.synthetic))
+        parts::part_at(&self.parts, offset).and_then(|index| self.parts.get(index))
     }
 
     /// Whether inner byte `offset` is text deploy generates.
@@ -217,22 +487,11 @@ impl InjectedQuery {
     }
 
     /// The source spans the injection's own text covers: its parts that come
-    /// from the document, or its whole span.
+    /// from the document, or its whole span (`parts::host_spans`, proved
+    /// never to index out of bounds).
     #[must_use]
     pub fn host_spans(&self) -> Vec<ByteSpan> {
-        if self.parts.is_empty() {
-            return vec![self.host_span];
-        }
-        self.parts
-            .iter()
-            .filter(|p| !p.synthetic && p.end > p.start)
-            .map(|p| {
-                ByteSpan::new(
-                    self.host_map[p.start],
-                    self.host_end(p.end - 1).unwrap_or(self.host_span.end),
-                )
-            })
-            .collect()
+        parts::host_spans(&self.parts, &self.host_map, &self.escapes, self.host_span)
     }
 }
 
@@ -409,22 +668,13 @@ pub fn extract_injections(source: &str) -> Vec<InjectedQuery> {
 /// maps its character onto the escape's first bytes, so a span that starts
 /// on it starts at the escape, and one that ends on it ends after the whole
 /// escape ([`InjectedQuery::host_end`]), also after a query's last one.
+///
+/// Proved (`span_map::remap`, #2617): the span is never reversed, a span
+/// starting at or past the text's end starts right after its last byte's
+/// source, and on a well formed map (every scalar's, whose decoders and
+/// `query_map` are proved to make one) it is inside [`InjectedQuery::host_span`].
 pub fn remap_span(query: &InjectedQuery, inner: ByteSpan) -> ByteSpan {
-    let Some(last) = query.inner.len().checked_sub(1) else {
-        return query.host_span;
-    };
-    let Some(after_last) = query.host_end(last) else {
-        return query.host_span;
-    };
-    let start = query
-        .host_map
-        .get(inner.start)
-        .copied()
-        .unwrap_or(after_last);
-    let end = query
-        .host_end(inner.end.saturating_sub(1))
-        .unwrap_or(after_last);
-    ByteSpan::new(start, end.max(start))
+    span_map::remap(&query.host_map, &query.escapes, query.host_span, inner)
 }
 
 /// What the engine reads of a Tide object: the fields it shows (`name`,
@@ -1014,10 +1264,16 @@ fn analyze_injections(
             // One line table for the query: each finding's position is found in it, not by
             // scanning the query from its start (a long `in` list has a finding per element).
             let inner = opentide_core::LineIndex::new(&inj.inner);
+            // The read-backs of the query's fixes share one budget (#3125).
+            let mut budget = ReadBack::of(inj.place.unwrap_or(ScalarPlace {
+                start: 0,
+                end: 0,
+                indent: 0,
+            }));
             diagnostics.extend(
                 found
                     .into_iter()
-                    .map(|d| remap_diagnostic(&lines, &inner, &inj, d)),
+                    .map(|d| remap_diagnostic(source, (&lines, &inner), &inj, d, &mut budget)),
             );
             diagnostics.extend(extra);
             diagnostics.extend(folded::folded_comments(source, &inj, &query_tokens));
@@ -1051,8 +1307,15 @@ fn engine_findings(
     // the platform (the block's key, the hunt's `system`) names the
     // dialect.
     let rule = inj.field_path.first().map(String::as_str) == Some("configurations");
-    // Hunts have no tenants; only the rule block's ES|QL is targeted.
-    let stack = (rule && inj.language == LanguageId::Esql)
+    // Hunts have no tenants; only the rule block's ES|QL is targeted, and
+    // the Elastic block's Kibana KQL (its embedded `not` is text from 9.6,
+    // #3124; OpenSearch's dashboards run no Kibana).
+    let targeted = match inj.language {
+        LanguageId::Esql => true,
+        LanguageId::Kuery => inj.platform == "elastic",
+        _ => false,
+    };
+    let stack = (rule && targeted)
         .then(|| {
             elastic::stack_target(
                 configurations.and_then(|c| c.get("elastic")),
@@ -1169,10 +1432,11 @@ fn is_secops_section(inj: &InjectedQuery) -> bool {
 }
 
 fn remap_diagnostic(
-    lines: &opentide_core::LineIndex<'_>,
-    inner: &opentide_core::LineIndex<'_>,
+    source: &str,
+    (lines, inner): (&opentide_core::LineIndex<'_>, &opentide_core::LineIndex<'_>),
     inj: &InjectedQuery,
     mut d: Diagnostic,
+    budget: &mut ReadBack,
 ) -> Diagnostic {
     let start = inner.offset(d.range.start);
     // An empty finding (an error at the end of a query) stays empty: one
@@ -1188,6 +1452,22 @@ fn remap_diagnostic(
     }
     let span = remap_span(inj, ByteSpan::new(start, end));
     d.range = lines.range(span);
+    // The engine suggests query text; the file holds it in a YAML scalar:
+    // the fix is written for the scalar and kept only when the edited file
+    // reads back as the engine's fixed query (#3125).
+    d.suggestion = d.suggestion.and_then(|text| {
+        let (from, to) = edit_span(&d.code, &inj.inner, start, end);
+        let edit = remap_span(inj, ByteSpan::new(from, to));
+        let expected = format!("{}{text}{}", inj.inner.get(..from)?, inj.inner.get(to..)?);
+        yaml_fix(
+            source,
+            (inj.style, inj.place),
+            edit,
+            (&text, &expected),
+            edit.start == inj.host_span.start,
+            budget,
+        )
+    });
     if d.field_path.is_none() {
         d.field_path = Some(inj.field_path.clone());
     }
@@ -1211,10 +1491,37 @@ fn remap_token(
     })
 }
 
-fn overlaps(skip: &[ByteSpan], start: usize, end: usize) -> bool {
-    skip.iter().any(|s| start < s.end && end > s.start)
+/// `skip`, sorted, with the spans that overlap joined: what [`overlaps`]
+/// reads. A span that only touches another stays apart.
+fn merged(skip: &[ByteSpan]) -> Vec<ByteSpan> {
+    let mut out = skip.to_vec();
+    out.sort_by_key(|span| (span.start, span.end));
+    let mut kept = 0;
+    for read in 0..out.len() {
+        let span = out[read];
+        if kept > 0 && span.start < out[kept - 1].end {
+            out[kept - 1].end = out[kept - 1].end.max(span.end);
+        } else {
+            out[kept] = span;
+            kept += 1;
+        }
+    }
+    out.truncate(kept);
+    out
 }
 
+/// Whether `start..end` overlaps a span of `skip`, which is [`merged`]: the
+/// spans are in order and none overlaps the next, so the first one that ends
+/// after `start` is the only one that can (#3220).
+fn overlaps(skip: &[ByteSpan], start: usize, end: usize) -> bool {
+    let first = skip.partition_point(|span| span.end <= start);
+    skip.get(first).is_some_and(|span| span.start < end)
+}
+
+/// `spans` with `start..end` as `capture`, unless it is empty or overlaps a
+/// span of `skip` ([`merged`]) or one in `spans`. `spans` is kept in order
+/// and without overlaps, so only the spans on each side of `start..end` are
+/// read (#3220).
 fn push_span(
     spans: &mut Vec<(ByteSpan, &'static str)>,
     skip: &[ByteSpan],
@@ -1225,13 +1532,16 @@ fn push_span(
     if start >= end || overlaps(skip, start, end) {
         return;
     }
-    if spans
-        .iter()
-        .any(|(existing, _)| start < existing.end && end > existing.start)
-    {
+    let at = spans.partition_point(|(span, _)| span.start < start);
+    let before = at
+        .checked_sub(1)
+        .and_then(|i| spans.get(i))
+        .is_some_and(|(span, _)| start < span.end);
+    let after = spans.get(at).is_some_and(|(span, _)| end > span.start);
+    if before || after {
         return;
     }
-    spans.push((ByteSpan::new(start, end), capture));
+    spans.insert(at, (ByteSpan::new(start, end), capture));
 }
 
 fn lookup_field(schema: &str, path: &str) -> Option<&'static TideField> {
@@ -1471,6 +1781,7 @@ impl ItemScan<'_> {
 }
 
 fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<HighlightToken> {
+    let skip = &merged(skip);
     let schema = document_schema_id(source);
     let mut spans = Vec::new();
     let mut stack: Vec<(usize, String, bool)> = Vec::new();
@@ -1659,6 +1970,12 @@ pub fn index_object(path: &str, source: &str) -> Option<IndexedObject> {
 /// `source`. The language server indexes the parse `opentide-workspace`
 /// made of each file this way, not a second one.
 pub fn index_value(path: &str, source: &str, value: NodeRef) -> Option<IndexedObject> {
+    // The name's range is placed through the file's line table, not a scan of
+    // the file from its start (ADR 0014 §1, #2825).
+    opentide_core::with_line_index(source, || index_value_lines(path, source, value))
+}
+
+fn index_value_lines(path: &str, source: &str, value: NodeRef) -> Option<IndexedObject> {
     let root = value.node();
     let meta = root.get("metadata")?;
     let uuid = meta.get("uuid")?.as_str()?.to_string();
@@ -1729,6 +2046,54 @@ pub fn workspace_symbols<'a>(
 
 #[cfg(test)]
 mod tests {
+    use super::{ByteSpan, merged, overlaps, push_span};
+
+    /// #3220: `push_span` reads the neighbours of a span, not all of them;
+    /// it keeps what the scan of every span kept, whatever the order the
+    /// spans come in and whatever `skip` holds (empty, nested, touching).
+    #[test]
+    fn push_span_keeps_what_the_scan_of_every_span_kept() {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % below as u64).unwrap_or(0)
+        };
+        for _ in 0..2_000 {
+            let skip: Vec<ByteSpan> = (0..next(6))
+                .map(|_| {
+                    let start = next(40);
+                    ByteSpan::new(start, start + next(8))
+                })
+                .collect();
+            let joined = merged(&skip);
+            let mut fast: Vec<(ByteSpan, &'static str)> = Vec::new();
+            let mut slow: Vec<(ByteSpan, &'static str)> = Vec::new();
+            for _ in 0..next(30) {
+                let start = next(48);
+                let end = start + next(6);
+                push_span(&mut fast, &joined, start, end, "string");
+                let blocked = skip.iter().any(|s| start < s.end && end > s.start)
+                    || slow.iter().any(|(s, _)| start < s.end && end > s.start);
+                if start < end && !blocked {
+                    slow.push((ByteSpan::new(start, end), "string"));
+                }
+            }
+            slow.sort_by_key(|(span, _)| span.start);
+            assert_eq!(fast, slow, "skip {skip:?}");
+            for start in 0..50 {
+                for end in start..start + 4 {
+                    assert_eq!(
+                        overlaps(&joined, start, end),
+                        skip.iter().any(|s| start < s.end && end > s.start),
+                        "{start}..{end} in {skip:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn same_file_ignores_separators_and_drive_case() {
         assert!(super::same_file(

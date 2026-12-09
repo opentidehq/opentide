@@ -40,7 +40,7 @@ so a failure on a base branch names the pull request that brought it.
 | **PR gate** | `pull_request` into `development`, `train/*`, or the branch below a stacked pull request; `merge_group` (the merge queue, once enabled: below) | Linux only; only the jobs the change needs (below). Target: 5 min warm, 8 cold |
 | **Full** | `push` to `main`, `development`, `train/*`; Run workflow `scope: full` | The gate's jobs with every path filter on, Linux only. Target: 10 min |
 | **Release** | A pull request into `development` from `release/*`, or labelled `release`; Run workflow `scope: release` | Everything, plus every package on every target, an install smoke test of each on its OS, the publish dry run and the docs. The only pull requests that run macOS and Windows |
-| **Nightly** | `schedule` (on `development`'s copy); Run workflow `scope: nightly` | Everything, plus the nightly set (below). Never gates; a failure opens or updates one issue labelled `nightly-failure` |
+| **Nightly** | `schedule` (on `development`'s copy); Run workflow `scope: nightly` | Everything, plus the nightly set (below). Never gates; a failure opens or updates one issue labelled `nightly-failure`, and a pass on `development` closes it |
 
 **What a pull request's change affects.** The files it changes (`git diff base...head`) map to
 areas, first match wins; a file in a workspace crate marks that crate, and the **affected crates**
@@ -79,9 +79,12 @@ closed). Then:
   `editors/`),
   `gitlab-ci-lint` (opentide-cli's CI renderer and `setup` commands, the linters' installer, its
   test), `facade` (`crates/opentide/` and the sources, `Cargo.toml` and `build.rs` of the crates it re-exports from: the public API), `deny` (`Cargo.lock`, `deny.toml`, a
-  manifest, `vendor/`, `fuzz/`, `publishing/`), `docs` (`docs/`, the root guides), `website` (`docs/`, `crates/*/Cargo.toml`),
+  manifest, `vendor/`, `publishing/`), `docs` (`docs/`, the root guides), `website` (`docs/`, `crates/*/Cargo.toml`),
   `throughput` (any crate opentide-analysis is built from, the throughput bench,
   `tests/bench/instructions.toml`, `xtask throughput`),
+  `verify` (a file of a crate `xtask/verus.toml` lists or of a workspace crate it depends on, the
+  pin, `xtask/verus/`, `tests/bench/verus.toml`, `scripts/verus-install.sh`),
+  `fuzz` (`crates/opentide-fuzz-engine/`, `xtask/src/fuzz/`, `rust-toolchain.toml`: the fuzzing engine and what builds it),
   `licence` (`NOTICE` and `LICENSE`, which `release.py vendor` copies into every crate's package: `engine-lint` runs its licence scan alone, none of its lints);
 - a docs-only pull request runs `docs` and `website` alone; a skills-only one, `lint`'s skills step alone.
 
@@ -98,7 +101,7 @@ checked before the next pull request builds on it.
 | `engine-lint-variants` | Beside `engine-lint`, sccache family `engine-variants`: opentide-cli's clippy and its `no_terminal_prompts` test without the `terminal` feature; clippy on the WebAssembly targets (`build-wasm.sh clippy`) when `wasm` runs (alone when only `wasm` is on, e.g. a `build-wasm.sh`-only change); when opentide-schema is affected, clippy on it for `wasm32-unknown-unknown` (UC-1.1), and on the binding with its `stubs` feature (opentide-schema carries no PyO3, ADR 0018). One job until 2026-11: 10 to 13.5 min, the gate's longest |
 | `native` | opentide's wheel as a release builds it (`maturin build --locked --profile dev --compatibility linux`: a `linux` tag, installed on this runner image only), linked with mold, its own sccache family, uploaded for the Python jobs: when the Python job or GitLab CI lint's inputs change, every push and the nightly. A job of its own so that the Python jobs start after it, not after the tests (#1141: a push's `python` waited 8.4 min for the build). |
 | `stubs` | `cargo xtask stubs --check` on Python 3.11 (the abi3 floor): the committed `src/opentide/_native/models.pyi` and `sdk.pyi`, which `lint`'s ty reads, against the extension built with PyO3's introspection (UC-1.9, UC-5.2b). When the binding, opentide-schema, the facade, the stubs or `xtask stubs` change (`stubs`) and on every push and nightly. Its own job and sccache family `stubs`: inside `native` it held the Python jobs back 8 minutes (#1141) |
-| `wiring` | `cargo nextest run -p xtask --test language_wiring --test platform_docs`: every query language in every table it must be in (the add-language skill; `cargo xtask check-languages`' check, #2237), and the platform tables and lists of `AGENTS.md`, `docs/cli/new.md`, `docs/cli/query.md`, `docs/cli/setup.md`, `docs/cli/validate.md`, `docs/usage/installation.md` and `docs/usage/concepts/platforms.md` as the registry has them. When a file outside a crate that the test reads changes (`wiring` in `scripts/ci/changes.py`: the WASM smoke samples, `fuzz.sh`, `check-io-free.sh`, the npm client, `fuzz/`, the editors, the Python stub, the budgets, the corpora, the oracles README, the generated highlights, `docs/engine/LANGUAGE.md` and `THROUGHPUT.md`, and the seven pages above) and on every push and nightly; a crate's change runs it in `build`. Sccache family `wiring` |
+| `wiring` | `cargo nextest run -p xtask --test language_wiring --test platform_docs`: every query language in every table it must be in (the add-language skill; `cargo xtask check-languages`' check, #2237), and the platform tables and lists of `AGENTS.md`, `docs/cli/new.md`, `docs/cli/query.md`, `docs/cli/setup.md`, `docs/cli/validate.md`, `docs/usage/installation.md` and `docs/usage/concepts/platforms.md` as the registry has them. When a file outside a crate that the test reads changes (`wiring` in `scripts/ci/changes.py`: the WASM smoke samples, `check-io-free.sh`, the npm client, `xtask/fuzz.toml`, the editors, the Python stub, the budgets, the corpora, the oracles README, the generated highlights, `docs/engine/LANGUAGE.md` and `THROUGHPUT.md`, and the seven pages above) and on every push and nightly; a crate's change runs it in `build`. Sccache family `wiring` |
 | `build` | **The gate's one build of the tests, and the Rust tests** (with `native`, the only gate jobs that compile the workspace): the affected crates' tests, the binaries their tests run, xtask and the language server, linked with mold, one sccache family; then `xtask check-layers`, `xtask check-toml-values`, `xtask check-languages`, `xtask cassettes check`, `xtask codegen --check`, `opentide-lsp generate-highlights --check`, `xtask vocab sync --check` and `xtask spec-fields` against `opentidehq/specifications` when their inputs change (`changes`' `vocab` and `fields` outputs; on every push and nightly); then the tests, `cargo nextest run --profile ci -E <filter>`, where they were built, on eight threads (`NEXTEST_TEST_THREADS`: many wait on the processes they start); and the doctests (nextest runs none). Every path filter is `changes.py`'s (`CHECKS`, tested in `test_changes.py`): no job diffs the tree itself. Fails when a test leaves a file in the checkout (#931). On a pull request it also builds the **anchors** (`opentide-connectors`, `opentide-workspace`, `ANCHORS` in `changes.py`), whose tests run only when affected: their dev-dependencies turn on third-party features (tokio's `test-util`, getrandom's `std`) that the push's `--workspace` build resolves with, so every unit a pull request builds is one the push's cache holds (without them a leaf change missed it for every crate above tokio and getrandom). Its `RUSTC_WRAPPER` is [`scripts/ci/rustc-wrapper/sccache`](../scripts/ci/rustc-wrapper/sccache), sccache without `CARGO_PRIMARY_PACKAGE`: sccache keys a compile on every `CARGO_*` variable, and cargo sets that one only for the packages a command names, so a pull request missed the cache for every unaffected crate it compiled (opentide-schema, 48 s). Named `sccache`, so that the cc crate sends the build scripts' C compiles through it too; Python, not `sh`: a shell drops the variables whose names are no identifiers (`CARGO_BIN_EXE_opentide-lsp`). No test archive and no test partitions: shipping the archive (1.5 GB, 18 s to pack, 15-33 s to download and 41 s to extract per partition) cost more than the partitions saved (#1141). `--timings`: the `cargo-timings` artifact shows where the build went |
 | `python` | Python is the packaging layer: **one** job, one pytest run (`-n 4`) of the package's surface (the SDK, the models, the plugin API, the console script) and the E2E suite (CLI, MCP and LSP over stdio), Python **3.14** with the coverage gate, on `native`'s wheel (`uv sync --no-install-project`, then `uv pip install` of the wheel, its `_native` module copied into `src/opentide/` for the tests, which import from `src/`; `UV_NO_SYNC=1`: nothing compiles). No shards; the tests marked `full_set` run nightly; `tests/test_ci` runs in `lint` |
 | `gitlab-ci-lint` | The pipeline `opentide setup ci gitlab` renders, linted (glint, gitlab-ci-verify), installed by `scripts/install-gitlab-ci-linters.sh` at pinned SHA-256s. Not vendored (gitlab-ci-verify is GPL-3.0, both are tens of MB): without network, `.cache/gitlab-ci-linters` or `OPENTIDE_GITLAB_CI_LINTERS_MIRROR` (a URL or `file:///folder` of the release files) supplies them, and `ci-local.sh --full` skips the lint with a notice when neither does. A checksum mismatch always fails (#2301) |
@@ -109,8 +112,11 @@ checked before the next pull request builds on it.
 | `wasm` | Every WebAssembly artifact, one compiler cache (`wasm`): `build-wasm.sh browser wasi cli` (the browser module and the WASI language server, pure Rust, smoke-tested; wasi-sdk only for the command line's C, `ring`; the WASI command line the VS Code extension runs, its size held to the .vsix's 15 MiB), tenant commands through `@opentide/wasi-host` in the WASI module, the npm packs; when `packages/` changes (`ts_packages`) and on every push and nightly also the native language server and command line and the TypeScript client against the native, worker and WASI servers. The WebAssembly targets' clippy is `engine-lint-variants`'s |
 | `throughput` | `cargo xtask throughput --check`: each language's parse and full analysis, counted with callgrind (valgrind from apt) on the bench profile in the bench binary's own instructions (within 3%) and its allocator calls (within 2), held to `tests/bench/instructions.toml` (#1571, ADR 0014, `docs/engine/THROUGHPUT.md`). When a crate the analysis is built from is affected, or the bench, the budgets or the command change; every push. Uploads the callgrind profiles when it fails, and on a push to `development` the counts beside their budgets (`throughput-counts`, which the nightly's `throughput-drift` reads). Sccache family `throughput`. Counts the bench binary's own code (glibc and the loader left out). Pinned to `ubuntu-24.04`, the image its budgets are recorded on |
 | `textmate` | The TextMate grammars as VS Code reads them |
-| `deny` | `cargo deny check` against [`deny.toml`](../deny.toml) for the workspace, `fuzz/` and the `publishing/` placeholder crate ([`docs/internal/supply-chain.md`](../docs/internal/supply-chain.md)) |
-| `gate` (**`PR gate`**) | The one required check (below) |
+| `verify` | `cargo xtask verify`: the Verus proofs of the crates `xtask/verus.toml` lists (#2588, [`verus`](../.agents/skills/verus/SKILL.md), [`docs/internal/proofs.md`](../docs/internal/proofs.md)), with the Verus release it pins, installed from its prebuilt zip by `scripts/verus-install.sh` (checked against the pinned SHA-256) and kept by actions/cache under `verus-<release>-<sha256 prefix>`. It builds only the driver, the package `xtask-verus` (`cargo run -p xtask-verus`, #2716), never xtask and the workspace, and restores its target directory (the third-party crates compiled under Verus's Rust) from actions/cache under the pin and `Cargo.lock`, saved by a push with the workspace's own crates pruned (`scripts/ci/prune-proof-target.sh`, #2717). When a verified crate, a workspace crate below one, the pin, the command or the budgets change; every push. A pull request proves only the verified crates its change reaches (`verify_packages`, the `-p` list `changes.py` writes, in one `cargo verus focus` run that compiles their dependencies without proving them again); a change to the pin, the command or the budgets, and a push, prove every one, and the pin check runs every time. Each crate's proving time is printed, slowest first, and held to `tests/bench/verus.toml` (#2718): past twice its budget plus 30 s, the job fails |
+| `fuzz-smoke` | `cargo xtask fuzz smoke` ([ADR 0020](../docs/internal/adr/0020-fuzzing-engine.md), #2761): builds `crates/opentide-fuzz-engine` with SanitizerCoverage on the `opentide_*` crates (xtask is `RUSTC_WORKSPACE_WRAPPER`, or, under sccache, the outer `RUSTC_WRAPPER` that runs sccache itself: sccache cannot cache a call through cargo's workspace wrapper), then solves the built-in `magic` target from a fixed seed within 60 s and runs `kql` for 30 s without a crash. When the engine, `xtask/src/fuzz/` or `rust-toolchain.toml` change (the hooks and the wrapper's flags are rustc's interface); every push. sccache family `fuzz-smoke` |
+| `fuzz-pr-select`, `fuzz-pr` | The PR tier of the fuzzing (#2766, [ADR 0020](../docs/internal/adr/0020-fuzzing-engine.md); **in `PR gate`**: every pull request, and Run workflow with `fuzz-base`, a revision to diff against; a push, the merge queue and the nightly skip both jobs (a skipped need passes the gate), and `fuzz-pr` itself is skipped when the change reaches no fuzzed code. Measured (#2978): a shard takes 7.5-10 minutes (90th percentile 9.3) on a one-line change, 9.8-10.1 minutes end to end with the xtask cache warm; **a cold xtask cache takes 15-17 minutes once** (the selection job compiles xtask, 344-478 s, and saves it): `fuzz-smoke` saves the binary on every push to development, so the first pull request on a commit of development that has not finished its `fuzz-smoke` yet, or after a `Cargo.lock` or xtask change, is the one that pays, and a required check is allowed that slow once per lockfile change; `cargo xtask fuzz select`, `xtask/src/fuzz/select.rs` with its unit tests; `scripts/ci/pr_fuzz.py` keeps `classify` and `corpus-run`, tests `tests/test_ci/test_pr_fuzz.py`). `select` maps the diff to crates and the crates to the targets that exercise them (a target is selected when the nightly's reach map of it, `fuzz-reach`'s `reach-by-target/<target>.json` (#2889), holds a changed line of the diff, `git diff -U0` against the base; `xtask/fuzz.toml`'s `crates` are the fallback for a new file, a line no map holds, a target with no map and data, and a target with a map reaches the crates its map names, not what the dispatcher rule leaves; ties are rotated by the head, #2975): docs, tests and workflows select nothing; the harness (`crates/opentide-fuzz/src`, the engine, `xtask/src/fuzz`, `xtask/fuzz.toml`, `Cargo.lock`, the toolchain) or a crate or catalog directory no target or crate is known to read selects every target, for 30 seconds each, not held to the targeted run's time; `seeds/<t>` or `regressions/<t>` selects `t`; otherwise the targets whose maps hold the most changed lines first, then the ones that name a changed crate or depend on it. Budget: at most 8 targets, 8 runners, 2 cores x 2 min each, one target a runner (the rest are named in the summary and wait for the nightly); the engine is built with every crate instrumented, as the nightly's and `fuzz-smoke`'s are, so the restored compiler cache serves every crate the change does not touch (a narrowed list changed every other crate's flags and missed it), xtask's own binary is restored from the cache `fuzz-smoke` saves on development (the selection job saves it on a miss; the jobs run it, `OPENTIDE_XTASK` in the shard, instead of `cargo xtask`, which compiled it again for about 200 s a command), and each job's summary gives build and fuzz seconds apart. `fuzz-pr` builds the engine, runs the nightly's `shard` from the seeds, the regressions and the last night's `fuzz-corpus`, and `pr_fuzz.py classify` fails the job on a `panic` or `crash` that is not a `known.toml` class, not an open `area:fuzzing` issue's, and not one the base branch's own engine has: the nightly uploads its engine as `fuzz-engine` (7 days, the first shard), `fuzz-pr` downloads the newest of the base branch and `classify --baseline` replays each new crash's minimised input on it (`opentide-fuzz-engine probe`), reporting a crash it also has and failing on one it lacks, or on one it could not replay, or with no engine (#2976); a `timeout` or `out-of-memory` is a `::warning` and a line in the summary, never a failure here (the nightly files it); the input is the `fuzz-pr-triage-*` artifact; no corpus is kept or minimised (`"cmin": false` in the plan: `cmin` took 140-280 s after a short run), and nothing is committed. Read-only token, no secret: a fork runs the same and saves nothing. In `PR gate` since #2978, on this evidence: the selection replayed on the last 20 merged pull requests (12 select all 44 targets, 3 select 7-8, 5 none), and five live runs with all 44 targets selected, the worst case, on development's head: every shard passed, no new crash and no false alarm (the table is on the issue). `cargo xtask fuzz select --dry-run --paths <path[:lines]>...` prints a selection without running anything |
+| `deny` | `cargo deny check` against [`deny.toml`](../deny.toml) for the workspace and the `publishing/` placeholder crate ([`docs/internal/supply-chain.md`](../docs/internal/supply-chain.md)) |
+| `gate` (**`PR gate`**) | The one required check (below). On a pull request it also checks the mutants counts line (two steps, no job of its own: a checkout of `scripts/ci/pr_mutants.py` alone, then the script, a second or two): a pull request that changes Rust the mutation testing mutates (under `crates/`, `xtask/`, `bindings/`, outside test files and generated code) gives, in its description, the counts of its author's `--in-diff` run, cargo-mutants' summary as it prints it (`cargo mutants --in-diff: 22 caught, 0 missed`, in any order, at least one mutant tested), misses each with `equivalent: <reason>`, or `not needed: <reason>` (a move, tests only). Tests `tests/test_ci/test_pr_mutants.py`; the [`mutants`](../.agents/skills/mutants/SKILL.md) skill, section 6. It mutates nothing (the nightly does). It reads the description and the files through the API (`pull-requests: read`), so after an edit **Re-run failed jobs** re-runs the gate alone and reads the new text; the merge queue's run skips it |
 
 **The release tier** (a release pull request, `scope: release`, and the nightly): one job,
 `release`, which calls **the one release pipeline**,
@@ -157,8 +163,9 @@ through `validate` and the language server, ~4 min of debug binary, so not in `b
 budgeted Rust benchmarks and the language server's cold start, native and WASI, held to
 `tests/bench/lsp-cold-start.toml`), `throughput-drift` (`scripts/ci/throughput_drift.py`: an instruction count that stayed more than 1% off its budget in each of the last three counted pushes to `development`, the creep the gate's 3% lets through, #2507; it needs `actions: read`), `oracle` ([`oracle.yml`](workflows/oracle.yml): the vendor-parser
 oracles, with the Carbon Black Cloud tenant: `secrets: inherit` on both calls) and `fuzz`
-([`engine-fuzz.yml`](workflows/engine-fuzz.yml): every target for ten minutes, the nightly's one
-fuzz pass), and the mutation testing of the night's new code (`mutants-plan`, `mutants`,
+([`engine-fuzz.yml`](workflows/engine-fuzz.yml): every target on the Rust engine by class, the nightly's one
+fuzz pass: `plan`, a `fuzz` job per shard, `merge` for the corpus, `throughput` (inputs a second per target against its class's `floor_inputs` in `xtask/fuzz.toml`, #2890: a step-summary table and a warning per slow target, never a failure) and `report`, which opens one issue per
+new crash signature and alone holds `issues: write`; below), and the mutation testing of the night's new code (`mutants-plan`, `mutants`,
 `mutants-report`, [`scripts/ci/nightly_mutants.py`](../scripts/ci/nightly_mutants.py),
 [`docs/internal/test-strength.md`](../docs/internal/test-strength.md#every-night): cargo-mutants
 on the Rust lines changed since the commit the last night tested, in up to 16 time-boxed shards,
@@ -172,7 +179,9 @@ compiles) and `engine-release-consumers` (the engine assets in vscode-extension)
 every artifact is smoke-tested nightly (`release`'s `smoke` runs the npm local-registry test on
 the real tarballs). `nightly-report` waits for all of them and opens or comments on the one open
 issue labelled `nightly-failure` with the run's failing jobs, nested ones included (`Nightly /
-...`). nightly.yml, coverage.yml, bench.yml, oracle.yml and engine-fuzz.yml
+...`). A nightly on `development` with no failed, timed-out or cancelled job closes that issue,
+with a comment linking the run, when its title is still "Nightly CI failure" (an issue a person
+retitled to track something else stays open); a Run workflow on another branch never closes it. nightly.yml, coverage.yml, bench.yml, oracle.yml and engine-fuzz.yml
 have `workflow_call` and `workflow_dispatch` only: ci.yml runs them (ci.yml → nightly.yml →
 coverage.yml is three levels, within GitHub's limit; the `nightly` job's permissions, `contents`
 and `actions: read`, and `issues: write` for `mutants-report`, cap every job below it). The schedule runs `development`'s copy of the
@@ -192,8 +201,7 @@ Every Rust job in `ci.yml` sets Rust up with one composite action,
 (`rustup toolchain install` with no name, never floating `stable`), then its `targets` with
 `rustup target add` (that install drops `--target` and `--component` silently), its prebuilt
 `tools` (taiki-e/install-action) and, given a `cache` family, the compiler cache restored (below). `changes` alone
-uses the runner's stable cargo, for `cargo metadata --no-deps`. Only the fuzz jobs name a
-toolchain, the dated nightly `fuzz/NIGHTLY` pins. The npm addons are stricter
+uses the runner's stable cargo, for `cargo metadata --no-deps`. No job names another toolchain: the fuzzing engine builds on the pinned stable too. The npm addons are stricter
 (`release-pipeline.yml`'s `native`): `scripts/build/install-rust.sh` installs the pinned release by name with
 the minimal profile and names it in `RUSTUP_TOOLCHAIN`; the wheels' maturin-action installs
 `rust-toolchain.toml`'s release (in the manylinux container on Linux) and sets it as the
@@ -212,7 +220,7 @@ composite cannot see whether the job's steps passed; `rust-setup`'s `save` outpu
 policy below. sccache is
 content-addressed, so a copy a few days old still serves every crate that did not change; a key
 on the sources or `Cargo.lock` saved every family on each merge and evicted what pull requests
-restore. The families: `build` (the tests' build), `native` (the extension), `stubs` (the `stubs` job), `throughput` (the `throughput` job), `wiring` (the `wiring` job), `engine-check` (`engine-lint`) and `engine-variants` (`engine-lint-variants`), saved
+restore. The families: `build` (the tests' build), `native` (the extension), `stubs` (the `stubs` job), `throughput` (the `throughput` job), `wiring` (the `wiring` job), `fuzz-smoke` (the `fuzz-smoke` job), `engine-check` (`engine-lint`) and `engine-variants` (`engine-lint-variants`), saved
 from a push to each base branch and from Run workflow (a pull request reads its base branch's
 caches and `development`'s), and from a pull request only when it restored no copy of the family
 at all (`cache-matched-key` empty: its base has none yet, after a new family or a toolchain bump),
@@ -220,7 +228,7 @@ so its next push is warm; `wasm` (the `wasm` job's wasm32 compiles) under the sa
 the other `facade-*` jobs and the nightly's Linux Rust jobs restore it). The release pipeline restores none: it
 builds as a release does, and its critical path is macOS and Windows anyway. **Linux only**: macOS and Windows build cold (their
 caches crowded the Linux families out of the 10 GB GitHub keeps). **A pull request saves no
-cache** but that bootstrap copy. The one rust-cache left: `fuzz` (engine-fuzz.yml, saved by one cell of the scheduled run), plus coverage.yml's and
+cache** but that bootstrap copy. The only rust-caches left are coverage.yml's and
 oracle.yml's own. uv's cache (setup-uv) is keyed on `uv.lock`.
 
 **Coverage:** gate on Python **3.14** only (`COVERAGE_PYTHON`); the Code Quality upload is
@@ -306,9 +314,48 @@ trigger stays harmless.
   with a version runs it alone, which needs a publisher naming `npm-dist-tags.yml`.
 - [`nightly.yml`](workflows/nightly.yml): the nightly set (above), which ci.yml's `nightly` job
   calls; Run workflow runs it alone (its `features` input is changes.py's, which ci.yml passes).
-- [`engine-fuzz.yml`](workflows/engine-fuzz.yml) fuzzes every target (`seconds`, ten minutes by
-  default) with the corpus it keeps, and uploads what crashed; in the nightly (nightly.yml calls
-  it) and on demand, no schedule of its own.
+- [`engine-fuzz.yml`](workflows/engine-fuzz.yml) fuzzes every target on the engine
+  ([ADR 0020](../docs/internal/adr/0020-fuzzing-engine.md), "The nightly"), in the nightly
+  (nightly.yml calls it) and on demand (`minutes`, `targets`), no schedule of its own and never on a
+  pull request. Its `weekly` mode (`mode`, `week`, `history-minutes`; [`fuzz-weekly.yml`](workflows/fuzz-weekly.yml)
+  is the Sunday schedule that calls it, because what ci.yml calls has none, and a Run workflow here
+  takes `mode: weekly` too) plans the deep run of #2782 and times the bug history. `scripts/ci/nightly_fuzz.py` (tests: `tests/test_ci/test_nightly_fuzz.py`) holds the
+  logic; `xtask/fuzz.toml` gives each target its class.
+- [`engine-fuzz-weekly.yml`](workflows/engine-fuzz-weekly.yml) is what the week adds to the nightly's
+  fuzzing (#2783), on a schedule (Sunday) and on demand (`per-crate`, `crates`, `per-target`,
+  `replay-filter`), never on a pull request, and reads the nightly's `fuzz-corpus` artifact without
+  committing anything. **The replay's mutation score**: `plan` samples each parser crate's mutants (30
+  a crate, by the ISO week: 30 at about 180 s fill a shard's 100-minute box) and packs them into shards
+  as the nightly's are; each `replay` shard first runs a canary mutant the replay must catch, then
+  cargo-mutants over its sample (`--shuffle`), judged by `cargo nextest run -p opentide-fuzz --test replay` over the
+  corpus (`--test-package`, with a baseline of its own: cargo-mutants' would run the mutated crate's
+  tests); `replay-report` lists the survivors and, on development, files one issue per crate with new
+  survivors (at most 3 a run; label `fuzz-mutants`, in the nightly's format and with its dedupe keys). **The differentials**: `differential` renders the week's new corpus entries
+  (`fuzz-render`), compares `validate query --json` of the last release (pinned with its SHA-256 in
+  `scripts/ci/last_release.toml`) and of the current build, and feeds the vendor oracles: `oracles`
+  calls oracle.yml with its `feed` input, which runs only the oracles that read a feed (Kusto.Language,
+  the Elastic and Lucene parsers, YARA-X, Falco) and reports, never fails on, a disagreement; each is a `::warning::` and `differential-report` files one
+  issue per oracle and signature (label `fuzz-differential`, deduped by key, at most 3 a run). The signature is coarse (the language, the engine's verdict and codes, the
+  reference's verdict; not the query's words), so two different bugs that share one are a single issue, and
+  a closed one hides the later ones until its key changes. The two report jobs alone hold `issues: write`. A release
+  moves the pin (release-management, step 5). `scripts/ci/weekly_fuzz.py` holds the logic (tests:
+  `tests/test_ci/test_weekly_fuzz.py`); it reuses `nightly_mutants.py`'s shard packing, `mutants.out`
+  reader, survivor keys and issue format.
+
+  | Job | What | Permissions |
+  |---|---|---|
+  | `plan` | `nightly_fuzz.py plan`: packs the targets into shards of at most 75 minutes by class (`deep` 4 cores × 30 min, `structured` 4 × 20, `decoders` 2 × 10; the last two stop on a plateau), names the run of the newest `fuzz-corpus` artifact on the branch | `actions: read` |
+  | `fuzz` (a matrix of shards, 8 at a time, a time box from the plan) | `cargo xtask fuzz run` from the carried corpus, `cmin`, `triage --json`; a crash is a finding, not a failure; uploads the shard's corpus and triage (the engine's build restores the `fuzz-smoke` sccache family) | `actions: read` |
+  | `merge` | the next night's corpus: a target's from its shard, else the last night's; uploads `fuzz-corpus` (30 days). The grown corpus is never committed | `actions: read` |
+  | `reach` | after `merge`: `nightly_fuzz.py reach` replays the merged corpus under cargo llvm-cov on one runner (`cargo xtask coverage fuzz`, #2763), gates each crate's reach with `coverage gate --fuzz` (the floors and the ratchet of `xtask/coverage.toml`'s `[fuzz]`, the last night's `reach.json` as `--previous`; none the first night: the floors alone), puts the gate's table and a per-target summary (files, lines, crates) in the step summary, and uploads `reach.json` and `reach-by-target/` as `fuzz-reach` (30 days, also when the gate fails). A fall fails the job. It runs the corpus's inputs, so it holds no write token | `actions: read` |
+  | `report` | one issue per crash signature no open `area:fuzzing` issue holds (a hidden marker), labelled `area:fuzzing` and `bug`; files only on `development`, a Run workflow elsewhere prints what it would | `issues: write` |
+  | `history` (weekly mode; a matrix of the bugs, one per `crates/opentide-fuzz/history/*.patch`, held to them by `test_workflows.py`) | `scripts/ci/fuzz_history.py run`: the patch applied in a temporary worktree, its saved inputs removed, the engine built, `fuzz run` on 4 cores with seed 1 until the first crash file or 30 minutes; uploads the time | none beyond `contents: read` |
+  | `history-report` (weekly mode) | `fuzz_history.py report`: this week's times added to `history.json`, carried as the `fuzz-history` artifact (90 days; never committed), the times and the last week's in the summary, and one issue per bug not found (marker `<!-- fuzz-history: N -->` on the last line, one open issue per bug, a comment when it repeats; files only on `development`) | `actions: read`, `issues: write` |
+
+  The weekly plan (`nightly_fuzz.py plan --weekly`) takes the six `deep` targets of this week's row of
+  `xtask/fuzz.toml`'s `[weekly] rotation` (the weeks since the epoch, modulo the three rows: 4 cores × 4 hours, never
+  cut short) and `session`, `serve` and `mcp` (4 × 2 hours), a shard each, and shows the rotation in its summary. It uses the same
+  `fuzz`, `merge` and `report` jobs, so the corpus lineage is one. `classes.rs` holds the rotation to the `deep` class.
 - [`bench.yml`](workflows/bench.yml), in the nightly (nightly.yml calls it) and on demand (Run
   workflow on a branch measures a change): `cargo xtask bench` for the `rust` engine (the
   `opentide` binary, the language server, the workspace load; the `python` engine, the frozen
@@ -411,21 +458,21 @@ scripts/ci-local.sh --full     # + nextest ci, doctests, rustdoc, crate packages
                                #   smoke when their tools are installed: before push
 ```
 
-`--full` says which optional step it skipped and what to install for it. `FUZZ_SMOKE_SECONDS`
-(default 60; the nightly's engine-fuzz.yml runs 600) sets the fuzz smoke's time per target; `0` skips it.
+`--full` says which optional step it skipped and what to install for it. `FUZZ_SMOKE_SECONDS=0`
+skips the fuzz engine smoke.
 
 ## CodeQL, Dependabot
 
 **CodeQL:** Python, Rust and Actions via [`workflows/codeql.yml`](workflows/codeql.yml)
 (`/language:python`, `/language:rust`, `/language:actions`, `security-extended`; Rust with
 `build-mode: none`, no cargo build): each language on a pull request that changes its files
-(Python sources; `crates/`, `bindings/`, `xtask/`, `vendor/`, `fuzz/`, `Cargo.toml`, `Cargo.lock`,
+(Python sources; `crates/`, `bindings/`, `xtask/`, `vendor/`, `Cargo.toml`, `Cargo.lock`,
 `rust-toolchain.toml`, `.cargo/`; the workflows and actions; every language when `codeql.yml` changes), every language on every push to a base branch and nightly; not a required check. Code Quality may
 also run dynamic Python on push. Local Python: `scripts/codeql-local.sh`. Skill:
 [codeql](../.agents/skills/codeql/SKILL.md).
 
-**Dependabot:** weekly PRs for `uv` (test toolchain grouped), `github-actions` (SHA pins) and
-`pre-commit`. Merge procedure: [uv skill](../.agents/skills/uv/SKILL.md#dependency-upgrades-and-dependabot).
+**Dependabot:** weekly PRs for `uv` (test toolchain grouped), `github-actions` (SHA pins),
+`pre-commit` and `cargo` (minor and patch grouped; `opentide*` and `vstd` ignored). Merge procedure: [uv skill](../.agents/skills/uv/SKILL.md#dependency-upgrades-and-dependabot).
 
 ## Rules for workflow changes
 

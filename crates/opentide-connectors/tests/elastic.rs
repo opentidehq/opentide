@@ -1038,3 +1038,122 @@ fn a_gateway_503_that_clears_on_a_retry_deploys_the_rule() {
     assert_eq!(done.events[0].name, "elastic_rule_created");
     runtime.block_on(kibana.verify());
 }
+
+/// #2602: an `--index` of `..` (or one that climbs with `\`) would send the
+/// search, with the tenant's key, to `/_search` on every index or to another
+/// path; the request is refused before anything is sent.
+#[test]
+fn an_index_that_climbs_out_of_its_segment_sends_nothing() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(wiremock::MockServer::start());
+    let (tenant, http) = stand_tenant(&server.uri());
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let cx = opentide_connectors::connector::TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let inputs = fixture("elastic");
+    let window = window(inputs.get("query").unwrap().get("window").unwrap());
+    for index in ["..", "..\\_security\\user"] {
+        let mut request = QueryRequest::new("process where true", "eql", window);
+        request.index = vec![index.to_owned()];
+        let outcome = runtime.block_on(Elastic.run(cx, &request, &[]));
+        assert!(outcome.is_err(), "{index}: {outcome:?}");
+    }
+    let sent = runtime.block_on(server.received_requests()).unwrap();
+    let paths: Vec<String> = sent.iter().map(|r| r.url.path().to_owned()).collect();
+    // `\` is escaped (one segment, `..%5C_security%5Cuser`); `..` is refused.
+    assert!(
+        paths
+            .iter()
+            .all(|path| path == "/..%5C_security%5Cuser/_eql/search"),
+        "{paths:?}"
+    );
+}
+
+/// A rule on the data view `a/b?c#d` deployed to a stand-in whose setup ends
+/// with `extra` and that answers every call 404: the calls it was sent, as
+/// method, path and query.
+fn deployed_with_view(extra: &str) -> Vec<(String, String, Option<String>)> {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(wiremock::MockServer::start());
+    runtime.block_on(
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(404))
+            .mount(&server),
+    );
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{0}\"\nelasticsearch_url = \"{0}\"\nindex = [\"logs-*\"]\n{extra}",
+        server.uri()
+    ))
+    .unwrap();
+    let env = opentide_connectors::Environment::default();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        elastic::PLATFORM,
+        "lab",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &elastic::http_settings(std::time::Duration::from_secs(30)),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let cx = opentide_connectors::connector::TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let rule_id = "11111111-1111-4111-8111-111111111111";
+    let body = serde_json::json!({
+        "payload": {"rule_id": rule_id, "name": "On a view", "type": "query",
+                    "query": "process.name: cmd.exe", "data_view_id": "a/b?c#d"},
+        "block": {"type": "query", "data_view_id": "a/b?c#d"},
+    });
+    let request = DeployRequest::new(
+        rule_id.to_owned(),
+        Operation::Update,
+        serde_json::to_vec(&body).unwrap(),
+    );
+    let _outcome = runtime.block_on(Elastic.deploy(cx, &request));
+    runtime
+        .block_on(server.received_requests())
+        .unwrap()
+        .into_iter()
+        .map(|request| {
+            (
+                request.method.to_string(),
+                request.url.path().to_owned(),
+                request.url.query().map(str::to_owned),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_data_view_id_is_one_segment_of_the_path_it_is_asked_for_by() {
+    // #2662: the rule's `data_view_id` was written into the path as it was,
+    // so `a/b?c#d` asked for `data_view/a/b`, with a query.
+    let asked = deployed_with_view("");
+    let view = (
+        "GET".to_owned(),
+        "/api/data_views/data_view/a%2Fb%3Fc%23d".to_owned(),
+        None,
+    );
+    assert!(asked.contains(&view), "{asked:?}");
+}
+
+#[test]
+fn a_kibana_space_is_one_segment_of_the_path_it_is_asked_for_by() {
+    // #2662: `/s/<space>` wrote the space as it was, so `a/b?c#d` asked for
+    // `/s/a/b`, with a query, for every Kibana call.
+    let asked = deployed_with_view("space = \"a/b?c#d\"\n");
+    let view = (
+        "GET".to_owned(),
+        "/s/a%2Fb%3Fc%23d/api/data_views/data_view/a%2Fb%3Fc%23d".to_owned(),
+        None,
+    );
+    assert!(asked.contains(&view), "{asked:?}");
+}

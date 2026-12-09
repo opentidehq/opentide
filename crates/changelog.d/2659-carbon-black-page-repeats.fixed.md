@@ -1,0 +1,2 @@
+#### `opentide-connectors`
+- **Carbon Black Cloud's results stop on a page identical to the one before** ([#2659](https://github.com/opentidehq/opentide/issues/2659)). Its rows have no id, so a server that ignores `start` had the same rows held again for each read up to the limit; the repeat is now dropped and ends the read. `paging::Rows::page` takes whether the page repeats the one before and returns the rows to keep with whether to read on (proved with Verus: a repeat keeps nothing and stops the listing).

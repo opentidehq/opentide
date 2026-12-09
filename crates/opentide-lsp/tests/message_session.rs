@@ -1070,3 +1070,60 @@ fn a_keystroke_digests_no_supplied_object_again() {
     let after = digested(&mut session, 20);
     assert_eq!(after - before, 2, "{before} then {after}");
 }
+
+/// `textDocument/selectionRange` at the end of a text that ends in a line
+/// break answers a chain whose parents contain their children, for every
+/// query language the server reads (#2830).
+#[test]
+fn selection_range_at_the_end_of_the_text_nests_for_every_language() {
+    let cases = [
+        ("kql", "T\n"),
+        ("spl", "T\n"),
+        ("esql", "T\n"),
+        ("eql", "T\n"),
+        ("kuery", "T\n"),
+        ("lucene", "T\n"),
+        ("falco", "T\n"),
+        ("cql", "T\n"),
+        ("yara", "rule a { condition: true }\n"),
+        ("exabeam", "T\n"),
+        ("yaral", "T\r\n"),
+        ("datadog", "\n"),
+    ];
+    let mut session = start(json!({}));
+    for (extension, text) in cases {
+        let uri = format!("file:///w/fuzz.{extension}");
+        open(&mut session, &uri, extension, text);
+        let lines = text.split('\n').count() as u64 - 1;
+        let replies = send(
+            &mut session,
+            json!({
+                "id": 7,
+                "method": "textDocument/selectionRange",
+                "params": {
+                    "textDocument": { "uri": uri },
+                    "positions": [{ "line": lines, "character": 0 }],
+                },
+            }),
+        );
+        let mut chain = &replies[0]["result"][0];
+        assert!(chain.is_object(), "{extension}: {replies:?}");
+        assert_eq!(chain["range"]["start"]["line"], lines, "{extension}");
+        while !chain["parent"].is_null() {
+            let parent = &chain["parent"];
+            let (inner, outer) = (&chain["range"], &parent["range"]);
+            let key = |r: &Value, end: &str| {
+                (
+                    r[end]["line"].as_u64().unwrap(),
+                    r[end]["character"].as_u64().unwrap(),
+                )
+            };
+            assert!(
+                key(outer, "start") <= key(inner, "start")
+                    && key(inner, "end") <= key(outer, "end"),
+                "{extension}: parent {outer} does not contain {inner}"
+            );
+            chain = parent;
+        }
+    }
+}

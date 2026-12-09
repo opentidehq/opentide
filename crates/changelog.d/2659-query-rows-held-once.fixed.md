@@ -1,0 +1,2 @@
+#### `opentide-connectors`
+- **Datadog's and Carbon Black Cloud's query pagers hold each row once by its id** ([#2659](https://github.com/opentidehq/opentide/issues/2659)). Datadog's `run_query` keeps an event once by its top-level `id`, Carbon Black's process search a result once by its `process_guid`, through `paging::Seen` (proved with Verus: an id is new once); a repeated row is dropped and does not count towards the rows wanted. A row with no id is kept as before.

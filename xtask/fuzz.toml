@@ -1,0 +1,132 @@
+# The nightly's fuzz classes and each target's class (#2764, scripts/ci/nightly_fuzz.py,
+# .github/workflows/engine-fuzz.yml). A class says how a target of it runs: the cores
+# `cargo xtask fuzz run --cores` gets, the minutes of `--minutes`, and, when the run may stop
+# early, the minutes with no new corpus entry on any core after which it does (`--plateau-minutes`).
+# `floor_inputs` is the inputs a full run of the class should run (#2890): the nightly's summary
+# turns it into inputs a second over the class's time and lists a target below it as too slow
+# (a warning, not a failure).
+#
+# The floors are calibrated from a measurement, not the round numbers of #2764 (1 M, 1 M and 5 M
+# inputs), which kql (80 inputs a second), falco and the slowest structured targets would miss
+# every night. Source: a Run workflow of engine-fuzz.yml on ci/fuzz-nightly-throughput with every
+# target at `minutes` = 1, run 47636446247 (2026-12-06; ubuntu-latest, 4 cores for deep and
+# structured, 2 for decoders): each target's `fuzz_executions` / `fuzz_seconds`, the load of the
+# corpus left out. A class's floor is 50% of the rate where the class's typical targets start
+# (deep 218 inputs a second over its 30 minutes, structured 130 over 20, decoders 576 over 10),
+# rounded down. A target slower than that carries its own `floor_inputs`, 50% of its measured
+# rate over its class's minutes to two figures: kql, falco, cql, yara, exabeam, index, fix, lint
+# and mcp_protocol. A one-minute run is an estimate: the first nights' `fuzz-stats` are the next
+# measurement. A floor only rises (#2891): the PR gate (`cargo xtask fuzz-floors`, pull requests
+# only, against the base as of the event) fails a change that lowers one, so raise one from those
+# figures, not before. Deleting a target here deletes its floor with it, with no waiver: that is
+# how a target is retired. A target may carry its own `floor_inputs` under [target].
+# The planner packs a class's targets into shards of at most 75 minutes of wall time.
+#
+# Every target `cargo xtask fuzz list` names has an entry below, except `magic`, the engine's own
+# check (`cargo xtask fuzz smoke`): `crates/opentide-fuzz/tests/classes.rs` holds the two to each
+# other, so a PR that adds a target adds its class here.
+
+[class.deep]
+# The query languages' parsers and the editor requests over them: the deepest code, never cut short.
+cores = 4
+minutes = 30
+floor_inputs = 190_000
+
+[class.structured]
+# Targets that build typed objects, workspaces, sessions and answers from the bytes.
+cores = 4
+minutes = 20
+plateau_minutes = 5
+floor_inputs = 77_000
+
+[class.decoders]
+# Targets that decode one format: they plateau fast, so they run on fewer cores.
+cores = 2
+minutes = 10
+plateau_minutes = 3
+floor_inputs = 170_000
+
+# `crates` is the fallback of the PR tier (`cargo xtask fuzz select`, xtask/src/fuzz/select.rs, #2766,
+# #2977, #2975): the workspace crates a target exercises, from its harness module's own `opentide_*`
+# uses. The tier selects a target when the nightly's reach map of it (`fuzz-reach`'s
+# `reach-by-target/<target>.json`) holds a changed line, and falls back to these lists for a file
+# no map is hit by (a new file, a line nothing reaches), for a target with no map, and for data. A
+# fallback target is selected when a changed crate is one of them or one they depend on (the graph
+# `cargo metadata` gives), except below a dispatcher: `opentide-analysis`, `opentide-cli` and
+# `opentide-connectors` run many crates' code, so a target that names one reaches it and the other
+# crates it names, not everything under it. A target with a map reaches the crates its map's files
+# belong to instead, and the dispatcher rule does not apply to it. `deep = true` follows
+# everything (the command line's own targets run it all). A target with no `crates` is selected by
+# any fuzzed crate's change: fail open.
+
+[weekly]
+# The weekly deep run (#2782, `scripts/ci/nightly_fuzz.py plan --weekly`): a target, a runner of its
+# own. Each week fuzzes the `deep` targets of one row of `rotation` for `weekly.deep`'s time, never
+# cut short, and the `weekly.long` targets for theirs; the row is the weeks since the epoch,
+# modulo the rows, so every deep target comes round at least every three weeks (the five that
+# parse the most queries come round twice). `crates/opentide-fuzz/tests/classes.rs` holds the
+# rotation to the `deep` class: six targets a row, every deep target in some row.
+rotation = [
+    ["kql", "spl", "esql", "falco", "yara", "query_at"],
+    ["eql", "kuery", "lucene", "cql", "datadog", "kql"],
+    ["exabeam", "yaral", "spl", "esql", "eql", "lucene"],
+]
+
+[weekly.deep]
+cores = 4
+minutes = 240
+
+[weekly.long]
+targets = ["session", "serve", "mcp"]
+cores = 4
+minutes = 120
+
+[target]
+kql = { class = "deep", floor_inputs = 71_000, crates = ["opentide-kql", "opentide-analysis"] }
+spl = { class = "deep", crates = ["opentide-spl", "opentide-analysis"] }
+esql = { class = "deep", crates = ["opentide-esql", "opentide-analysis"] }
+eql = { class = "deep", crates = ["opentide-eql", "opentide-analysis"] }
+kuery = { class = "deep", crates = ["opentide-kuery", "opentide-analysis"] }
+lucene = { class = "deep", crates = ["opentide-lucene", "opentide-analysis"] }
+falco = { class = "deep", floor_inputs = 71_000, crates = ["opentide-falco", "opentide-analysis"] }
+cql = { class = "deep", floor_inputs = 75_000, crates = ["opentide-cql", "opentide-analysis"] }
+datadog = { class = "deep", crates = ["opentide-datadog", "opentide-analysis"] }
+exabeam = { class = "deep", floor_inputs = 51_000, crates = ["opentide-exabeam", "opentide-analysis"] }
+yara = { class = "deep", floor_inputs = 68_000, crates = ["opentide-yara", "opentide-analysis"] }
+yaral = { class = "deep", crates = ["opentide-yaral", "opentide-analysis"] }
+query_at = { class = "deep", crates = ["opentide-esql", "opentide-analysis"] }
+
+tide = { class = "structured", crates = ["opentide-analysis", "opentide-compile", "opentide-schema", "opentide-workspace"] }
+from_node = { class = "structured", crates = ["opentide-analysis", "opentide-compile", "opentide-schema", "opentide-workspace"] }
+config = { class = "structured", crates = ["opentide-analysis", "opentide-compile", "opentide-schema", "opentide-workspace"] }
+semantic = { class = "structured", crates = ["opentide-analysis", "opentide-compile", "opentide-schema", "opentide-workspace", "opentide-kql", "opentide-spl", "opentide-esql", "opentide-eql", "opentide-kuery", "opentide-lucene", "opentide-cql", "opentide-datadog", "opentide-exabeam", "opentide-falco", "opentide-yara", "opentide-yaral"] }
+revisions = { class = "structured", crates = ["opentide-core", "opentide-schema"] }
+config_resolve = { class = "structured", crates = ["opentide-core", "opentide-schema"] }
+vocabularies = { class = "structured", crates = ["opentide-core", "opentide-schema"] }
+state = { class = "structured", crates = ["opentide-schema", "opentide-workspace"] }
+promotion = { class = "structured", crates = ["opentide-compile", "opentide-schema"] }
+rewriters = { class = "structured", crates = ["opentide-analysis", "opentide-connectors", "opentide-kql"] }
+docs = { class = "structured", crates = ["opentide-analysis", "opentide-compile", "opentide-highlight", "opentide-schema", "opentide-workspace"] }
+session = { class = "structured", crates = ["opentide-lsp", "opentide-analysis"] }
+message_session = { class = "structured", crates = ["opentide-lsp", "opentide-analysis"] }
+cli = { class = "structured", crates = ["opentide-cli"], deep = true }
+# `serve`'s reach map (the nightly's `fuzz-reach`, as of #2975) held four crates: the command line,
+# the connectors, `compile` and `core`. `deep` would follow it into all 27.
+serve = { class = "structured", crates = ["opentide-cli", "opentide-connectors", "opentide-compile", "opentide-core"] }
+mcp = { class = "structured", crates = ["opentide-cli"], deep = true }
+extract = { class = "structured", crates = ["opentide-connectors", "opentide-core", "opentide-schema"] }
+share = { class = "structured", crates = ["opentide-connectors", "opentide-core", "opentide-schema"] }
+credentials = { class = "structured", crates = ["opentide-connectors", "opentide-compile", "opentide-core"] }
+answers = { class = "structured", crates = ["opentide-connectors", "opentide-core", "opentide-schema"] }
+lint = { class = "structured", floor_inputs = 29_000, crates = ["opentide-analysis", "opentide-schema", "opentide-workspace"] }
+fix = { class = "structured", floor_inputs = 23_000, crates = ["opentide-analysis", "opentide-schema", "opentide-workspace"] }
+index = { class = "structured", floor_inputs = 21_000, crates = ["opentide-analysis", "opentide-schema", "opentide-workspace"] }
+
+protocol = { class = "decoders", crates = ["opentide-lsp"] }
+framing = { class = "decoders", crates = ["opentide-lsp"] }
+jsonc = { class = "decoders", crates = ["opentide-cli", "opentide-core"] }
+redact = { class = "decoders", crates = ["opentide-cli", "opentide-cassette"] }
+mcp_framing = { class = "decoders", crates = ["opentide-cli", "opentide-connectors"] }
+mcp_protocol = { class = "decoders", floor_inputs = 58_000, crates = ["opentide-cli", "opentide-connectors"] }
+core = { class = "decoders", crates = ["opentide-core"] }
+catalogs = { class = "decoders", crates = ["opentide-analysis", "opentide-highlight"] }

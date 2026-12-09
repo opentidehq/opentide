@@ -20,7 +20,7 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 
 /// A rule with a valid block for every built-in platform (the semantic fuzz
-/// target's template, `fuzz/seeds/semantic/template.yaml`).
+/// target's template, `crates/opentide-fuzz/seeds/semantic/template.yaml`).
 fn template() -> Value {
     json!({
         "name": "Multi-byte template",

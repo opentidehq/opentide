@@ -12,7 +12,14 @@ use opentide_workspace::FileSystem;
 use crate::config::{Config, Strategies, Tenant as ConfigTenant};
 use crate::json::{Json, Object};
 use crate::rule::canonical_uuid;
-use crate::strategy::{RunStrategies, StatusError, StatusStrategy, Statuses, deploys};
+use crate::strategy::{
+    RunStrategies, StatusError, StatusStrategy, Statuses, contains, deploys, retiring,
+};
+#[cfg(verus_keep_ghost)]
+use crate::strategy::{deploys_spec, holds};
+use vstd::hash_map::StringHashMap;
+use vstd::hash_set::StringHashSet;
+use vstd::prelude::*;
 
 /// The platforms, in the order the plan visits a configuration's tables
 /// ([`opentide_schema::platforms::IDS`]).
@@ -46,13 +53,17 @@ pub struct Scope {
 /// component, split by depth. `folder`
 /// is the rules folder as the workspace spells it (`objects/rules`).
 pub fn local_scope(fs: &dyn FileSystem, rules: &Path, folder: &str) -> Scope {
-    let mut found: Vec<(Vec<String>, PathBuf)> = Vec::new();
-    walk(fs, rules, &mut Vec::new(), &mut found, 0);
-    found.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut found: Vec<Vec<String>> = Vec::new();
+    walk_folders(&Disk { fs, rules }, &mut Vec::new(), &mut found);
+    found.sort();
     let mut scope = Scope::default();
-    for (parts, path) in found {
+    for parts in found {
         if parts.len() == 1 {
-            scope.files.push(path);
+            scope.files.push(
+                parts
+                    .iter()
+                    .fold(rules.to_path_buf(), |path, name| path.join(name)),
+            );
         } else {
             scope.nested.push(format!("{folder}/{}", parts.join("/")));
         }
@@ -60,40 +71,883 @@ pub fn local_scope(fs: &dyn FileSystem, rules: &Path, folder: &str) -> Scope {
     scope
 }
 
-/// Folders deeper than this are not read: a link cycle ends here.
-const MAX_DEPTH: usize = 64;
-
-fn walk(
-    fs: &dyn FileSystem,
-    dir: &Path,
-    parts: &mut Vec<String>,
-    found: &mut Vec<(Vec<String>, PathBuf)>,
-    depth: usize,
-) {
-    if depth > MAX_DEPTH {
-        return;
-    }
-    let Ok(entries) = fs.read_dir(dir) else {
-        return;
-    };
-    for entry in entries {
-        let path = dir.join(&entry.name);
-        let name = entry.name.clone();
-        if fs.is_dir(&path) {
-            parts.push(name);
-            walk(fs, &path, parts, found, depth + 1);
-            parts.pop();
-        } else if fs.is_file(&path)
-            && Path::new(&name)
-                .extension()
-                .is_some_and(|ext| ext == "yaml" || ext == "yml")
-        {
-            let mut all = parts.clone();
-            all.push(name);
-            found.push((all, path));
-        }
+impl Disk<'_> {
+    /// The entries of the folder at `parts` ([`Folders::list`]).
+    fn entries(&self, parts: &[String]) -> Option<Vec<Listed>> {
+        let dir = parts
+            .iter()
+            .fold(self.rules.to_path_buf(), |path, name| path.join(name));
+        let entries = self.fs.read_dir(&dir).ok()?;
+        Some(
+            entries
+                .into_iter()
+                .map(|entry| {
+                    let path = dir.join(&entry.name);
+                    let kind = if self.fs.is_dir(&path) {
+                        // A linked folder is not read, as the workspace's own
+                        // walk does not (`discover`): two links to `.` would
+                        // make the walk read 2^depth folders (#2593).
+                        if entry.symlink {
+                            Kind::Link
+                        } else {
+                            Kind::Folder
+                        }
+                    } else if self.fs.is_file(&path)
+                        && Path::new(&entry.name)
+                            .extension()
+                            .is_some_and(|ext| ext == "yaml" || ext == "yml")
+                    {
+                        Kind::Yaml
+                    } else {
+                        Kind::Other
+                    };
+                    Listed {
+                        name: entry.name,
+                        kind,
+                    }
+                })
+                .collect(),
+        )
     }
 }
+
+verus! {
+
+/// Folders deeper than this are not read.
+pub const MAX_DEPTH: usize = 64;
+
+/// What a listing says an entry is (`local_scope`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A folder, not reached through a link: the walk lists it.
+    Folder,
+    /// A link to a folder: the walk does not follow it (#2593).
+    Link,
+    /// A `.yaml` or `.yml` file.
+    Yaml,
+    /// Anything else.
+    Other,
+}
+
+/// One entry of a listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    /// Its name.
+    pub name: String,
+    /// What it is.
+    pub kind: Kind,
+}
+
+/// The folders under `rules` as `walk_folders` lists them. What it reads
+/// is the file system, out of Verus's reach: trusted,
+/// docs/internal/proofs.md.
+#[verifier::external_body]
+struct Disk<'f> {
+    fs: &'f dyn FileSystem,
+    rules: &'f Path,
+}
+
+/// What `Disk::list` lists at `path`: not modelled.
+uninterp spec fn disk_listing(disk: &Disk<'_>, path: Seq<Seq<char>>) -> Option<Seq<Listed>>;
+
+impl Folders for Disk<'_> {
+    closed spec fn listing(&self, path: Seq<Seq<char>>) -> Option<Seq<Listed>> {
+        disk_listing(self, path)
+    }
+
+    /// Trusted: a function of the path (nothing changes the folders during
+    /// a walk; a folder changed meanwhile is read as it is then).
+    #[verifier::external_body]
+    fn list(&self, parts: &[String], Tracked(log): Tracked<&mut Seq<Seq<Seq<char>>>>) -> (r: Option<
+        Vec<Listed>,
+    >) {
+        self.entries(parts)
+    }
+}
+
+/// The folders a walk lists, by their path of names below the start.
+pub trait Folders {
+    /// The entries of the folder at `path`, `None` when it cannot be
+    /// listed: a function of the path.
+    spec fn listing(&self, path: Seq<Seq<char>>) -> Option<Seq<Listed>>;
+
+    /// The entries of the folder at `parts` (`listing`); `None` when it
+    /// cannot be listed. `log` (ghost, erased from builds) records the
+    /// folder listed.
+    fn list(&self, parts: &[String], Tracked(log): Tracked<&mut Seq<Seq<Seq<char>>>>) -> (r: Option<
+        Vec<Listed>,
+    >)
+        ensures
+            listed_as(r, self.listing(path(parts@))),
+            *final(log) == old(log).push(path(parts@)),
+    ;
+}
+
+/// Whether `r` is `listing`, its entries as a `Vec`.
+pub open spec fn listed_as(r: Option<Vec<Listed>>, listing: Option<Seq<Listed>>) -> bool {
+    match r {
+        Some(entries) => listing == Some(entries@),
+        None => listing is None,
+    }
+}
+
+/// The entries a walk reads of a listing: none when it cannot be listed.
+pub open spec fn entries_of(listing: Option<Seq<Listed>>) -> Seq<Listed> {
+    match listing {
+        Some(entries) => entries,
+        None => Seq::empty(),
+    }
+}
+
+/// What `folders` list of each of `listed`, in order (`entries_of`).
+pub open spec fn listings_of<F: Folders>(folders: &F, listed: Seq<Seq<Seq<char>>>) -> Seq<Seq<Listed>> {
+    listed.map_values(|q: Seq<Seq<char>>| entries_of(folders.listing(q)))
+}
+
+/// Whether entry `k` of `listing` is the first of its name there.
+pub open spec fn first_named(listing: Seq<Listed>, k: int) -> bool {
+    forall|j: int| 0 <= j < k ==> (#[trigger] listing[j]).name@ != listing[k].name@
+}
+
+/// Whether entry `k` of the listing of `listed[i]` is walked: as a
+/// `Folder` within `MAX_DEPTH` names, listed; as a `Yaml` file, found.
+pub open spec fn entry_walked(
+    listed: Seq<Seq<Seq<char>>>,
+    listings: Seq<Seq<Listed>>,
+    files: Seq<Seq<Seq<char>>>,
+    i: int,
+    k: int,
+) -> bool {
+    let q = listed[i].push(listings[i][k].name@);
+    &&& (listings[i][k].kind == Kind::Folder && listed[i].len() < MAX_DEPTH) ==> listed.contains(q)
+    &&& listings[i][k].kind == Kind::Yaml ==> files.contains(q)
+}
+
+/// Whether the walk left nothing out from `lo` on: of each listed folder's
+/// entries, each one the first of its name, a `Folder` within `MAX_DEPTH`
+/// is listed and a `Yaml` file found (`entry_walked`).
+pub open spec fn complete_from(
+    listed: Seq<Seq<Seq<char>>>,
+    listings: Seq<Seq<Listed>>,
+    files: Seq<Seq<Seq<char>>>,
+    lo: int,
+) -> bool {
+    forall|i: int, k: int|
+        lo <= i < listed.len() && 0 <= k < listings[i].len() && first_named(listings[i], k)
+            ==> #[trigger] entry_walked(listed, listings, files, i, k)
+}
+
+/// The folders a walk listed, as paths of names, and each one's listing.
+pub type FolderWalk = (Seq<Seq<Seq<char>>>, Seq<Seq<Listed>>);
+
+/// The path of names `parts` spells.
+pub open spec fn path(parts: Seq<String>) -> Seq<Seq<char>> {
+    parts.map_values(|name: String| name@)
+}
+
+/// The paths of `found`, each a list of names.
+pub open spec fn paths(found: Seq<Vec<String>>) -> Seq<Seq<Seq<char>>> {
+    found.map_values(|parts: Vec<String>| path(parts@))
+}
+
+/// Whether the path `q` is `start` or below it.
+pub open spec fn under(start: Seq<Seq<char>>, q: Seq<Seq<char>>) -> bool {
+    start.len() <= q.len() && q.subrange(0, start.len() as int) == start
+}
+
+/// Whether `listing` has an entry `name` of kind `kind`.
+pub open spec fn lists(listing: Seq<Listed>, name: Seq<char>, kind: Kind) -> bool {
+    exists|k: int| 0 <= k < listing.len() && (#[trigger] listing[k]).name@ == name && listing[k].kind == kind
+}
+
+/// Whether `q` is an entry of kind `kind` in the listing of a folder in
+/// `listed` (whose listing is `listings` at the same place).
+pub open spec fn from_listing(
+    listed: Seq<Seq<Seq<char>>>,
+    listings: Seq<Seq<Listed>>,
+    q: Seq<Seq<char>>,
+    kind: Kind,
+) -> bool {
+    exists|j: int|
+        0 <= j < listed.len() && #[trigger] listed[j] == q.drop_last() && lists(listings[j], q.last(), kind)
+}
+
+/// Whether `listed`, with `listings[i]` the listing of `listed[i]`, and
+/// `files` are a walk of the folders from `start`: each folder listed once
+/// and each file found once; every folder at most `MAX_DEPTH` names deep
+/// and, but `start`, a `Folder` entry of a folder listed (never a `Link`);
+/// every file a `Yaml` entry of a folder listed.
+pub open spec fn walked_from(
+    start: Seq<Seq<char>>,
+    listed: Seq<Seq<Seq<char>>>,
+    listings: Seq<Seq<Listed>>,
+    files: Seq<Seq<Seq<char>>>,
+) -> bool {
+    &&& listed.len() == listings.len()
+    &&& listed.no_duplicates()
+    &&& files.no_duplicates()
+    &&& forall|i: int|
+        0 <= i < listed.len() ==> under(start, #[trigger] listed[i]) && listed[i].len() <= MAX_DEPTH
+    &&& forall|i: int|
+        0 <= i < listed.len() && #[trigger] listed[i] != start ==> listed[i].len() > start.len()
+            && from_listing(listed, listings, listed[i], Kind::Folder)
+    &&& forall|i: int|
+        0 <= i < files.len() ==> under(start, #[trigger] files[i]) && files[i].len() > start.len()
+            && from_listing(listed, listings, files[i], Kind::Yaml)
+}
+
+/// Whether `q` is below `start` through its entry `name`.
+pub open spec fn through(start: Seq<Seq<char>>, q: Seq<Seq<char>>, name: Seq<char>) -> bool {
+    under(start, q) && q.len() > start.len() && q[start.len() as int] == name
+}
+
+/// A copy of `parts` with `name` after them.
+#[expect(clippy::ptr_arg, reason = "Verus specifies `String::clone`, which the copy of `name` needs")]
+fn joined(parts: &[String], name: &String) -> (r: Vec<String>)
+    ensures
+        r@ == parts@.push(*name),
+{
+    let mut all: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < parts.len()
+        invariant
+            0 <= i <= parts@.len(),
+            all@ == parts@.subrange(0, i as int),
+        decreases parts@.len() - i,
+    {
+        all.push(parts[i].clone());
+        i += 1;
+        assert(all@ =~= parts@.subrange(0, i as int));
+    }
+    all.push(name.clone());
+    assert(all@ =~= parts@.push(*name));
+    all
+}
+
+/// The path of `parts` with `name` after them.
+proof fn lemma_path_push(parts: Seq<String>, name: String)
+    ensures
+        path(parts.push(name)) == path(parts).push(name@),
+{
+    assert(path(parts.push(name)) =~= path(parts).push(name@));
+}
+
+/// A path below `start` and `name` is below `start` through `name`.
+proof fn lemma_through(start: Seq<Seq<char>>, name: Seq<char>, q: Seq<Seq<char>>)
+    requires
+        under(start.push(name), q),
+    ensures
+        through(start, q, name),
+{
+    let child = start.push(name);
+    assert(q.subrange(0, start.len() as int) =~= child.subrange(0, start.len() as int));
+    assert(child.subrange(0, start.len() as int) =~= start);
+    assert(q[start.len() as int] == q.subrange(0, child.len() as int)[start.len() as int]);
+}
+
+/// An entry of a listing in `listed` is one in any walk that extends it on
+/// either side.
+proof fn lemma_from_listing(
+    listed: Seq<Seq<Seq<char>>>,
+    listings: Seq<Seq<Listed>>,
+    more: Seq<Seq<Seq<char>>>,
+    more_listings: Seq<Seq<Listed>>,
+    q: Seq<Seq<char>>,
+    kind: Kind,
+)
+    requires
+        listed.len() == listings.len(),
+        more.len() == more_listings.len(),
+    ensures
+        from_listing(listed, listings, q, kind) ==> from_listing(listed + more, listings + more_listings, q, kind),
+        from_listing(more, more_listings, q, kind) ==> from_listing(listed + more, listings + more_listings, q, kind),
+{
+    let all = listed + more;
+    let all_listings = listings + more_listings;
+    if from_listing(listed, listings, q, kind) {
+        let j = choose|j: int|
+            0 <= j < listed.len() && #[trigger] listed[j] == q.drop_last() && lists(listings[j], q.last(), kind);
+        assert(all[j] == listed[j] && all_listings[j] == listings[j]);
+    }
+    if from_listing(more, more_listings, q, kind) {
+        let j = choose|j: int|
+            0 <= j < more.len() && #[trigger] more[j] == q.drop_last() && lists(more_listings[j], q.last(), kind);
+        assert(all[listed.len() + j] == more[j]);
+        assert(all_listings[listed.len() + j] == more_listings[j]);
+    }
+}
+
+/// What `a` holds, `a + b` holds; what `b` holds too.
+proof fn lemma_contains_concat<T>(a: Seq<T>, b: Seq<T>, x: T)
+    ensures
+        a.contains(x) ==> (a + b).contains(x),
+        b.contains(x) ==> (a + b).contains(x),
+{
+    if a.contains(x) {
+        let i = choose|i: int| 0 <= i < a.len() && a[i] == x;
+        assert((a + b)[i] == x);
+    }
+    if b.contains(x) {
+        let i = choose|i: int| 0 <= i < b.len() && b[i] == x;
+        assert((a + b)[a.len() + i] == x);
+    }
+}
+
+/// An entry walked stays walked when the walk goes on.
+proof fn lemma_walked_extend(
+    listed: Seq<Seq<Seq<char>>>,
+    listings: Seq<Seq<Listed>>,
+    files: Seq<Seq<Seq<char>>>,
+    more: Seq<Seq<Seq<char>>>,
+    more_listings: Seq<Seq<Listed>>,
+    more_files: Seq<Seq<Seq<char>>>,
+    i: int,
+    k: int,
+)
+    requires
+        listed.len() == listings.len(),
+        0 <= i < listed.len(),
+        entry_walked(listed, listings, files, i, k),
+    ensures
+        entry_walked(listed + more, listings + more_listings, files + more_files, i, k),
+{
+    assert((listed + more)[i] == listed[i]);
+    assert((listings + more_listings)[i] == listings[i]);
+    let q = listed[i].push(listings[i][k].name@);
+    lemma_contains_concat(listed, more, q);
+    lemma_contains_concat(files, more_files, q);
+}
+
+/// An entry a later part of the walk walked is walked in the whole.
+proof fn lemma_walked_shift(
+    listed: Seq<Seq<Seq<char>>>,
+    listings: Seq<Seq<Listed>>,
+    files: Seq<Seq<Seq<char>>>,
+    more: Seq<Seq<Seq<char>>>,
+    more_listings: Seq<Seq<Listed>>,
+    more_files: Seq<Seq<Seq<char>>>,
+    i: int,
+    k: int,
+)
+    requires
+        listed.len() == listings.len(),
+        more.len() == more_listings.len(),
+        0 <= i < more.len(),
+        entry_walked(more, more_listings, more_files, i, k),
+    ensures
+        entry_walked(listed + more, listings + more_listings, files + more_files, listed.len() + i, k),
+{
+    assert((listed + more)[listed.len() + i] == more[i]);
+    assert((listings + more_listings)[listed.len() + i] == more_listings[i]);
+    let q = more[i].push(more_listings[i][k].name@);
+    lemma_contains_concat(listed, more, q);
+    lemma_contains_concat(files, more_files, q);
+}
+
+/// The files under `parts` (each a list of names, appended to `found`): the
+/// `.yaml` and `.yml` files of each folder down to `MAX_DEPTH` names, links
+/// not followed.
+///
+/// Proved (#2653): what it lists and finds is `walked_from` the start: each
+/// folder listed once and each file found once (an entry whose name an
+/// earlier entry of the same listing has is skipped), a folder entered only
+/// as a `Folder` entry of a folder listed (never a `Link`) and never deeper
+/// than `MAX_DEPTH` names; each listing is what `folders` list there (one
+/// that cannot be listed has no entries); and nothing is left out
+/// (`complete_from`): of each listing's entries, the first of each name,
+/// every `Folder` within `MAX_DEPTH` names is listed and every `Yaml` file
+/// found. It ends (`decreases` the depth left).
+///
+/// The work bound (#2653): the folders it lists, in order, are the folders
+/// of the walk (`log`, a ghost record of each `Folders::list`), which has
+/// no duplicates: each folder is listed at most once.
+#[expect(clippy::too_many_lines, reason = "the proof's steps are most of its lines")]
+// The routing proofs in this module (#2937) give the solver more to read:
+// at the default rlimit this walk's proof runs out (seen on #3119).
+#[verifier::rlimit(20)]
+pub fn walk_folders_logged<F: Folders>(
+    folders: &F,
+    parts: &mut Vec<String>,
+    found: &mut Vec<Vec<String>>,
+    Tracked(log): Tracked<&mut Seq<Seq<Seq<char>>>>,
+) -> (walked: Ghost<FolderWalk>)
+    requires
+        old(parts)@.len() <= MAX_DEPTH,
+    ensures
+        *final(log) == *old(log) + walked@.0,
+        final(parts)@ == old(parts)@,
+        final(found)@.len() >= old(found)@.len(),
+        final(found)@.subrange(0, old(found)@.len() as int) == old(found)@,
+        walked_from(
+            path(old(parts)@),
+            walked@.0,
+            walked@.1,
+            paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
+        ),
+        walked@.1 == listings_of(folders, walked@.0),
+        walked@.0.len() > 0 && walked@.0[0] == path(old(parts)@),
+        complete_from(
+            walked@.0,
+            walked@.1,
+            paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
+            0,
+        ),
+    decreases MAX_DEPTH - old(parts)@.len(),
+{
+    let ghost start = path(parts@);
+    let ghost base = found@.len() as int;
+    let ghost first = found@;
+    let Some(entries) = folders.list(parts.as_slice(), Tracked(&mut *log)) else {
+        let ghost listed: Seq<Seq<Seq<char>>> = seq![start];
+        let ghost listings: Seq<Seq<Listed>> = seq![Seq::empty()];
+        proof {
+            assert(paths(found@.subrange(base, found@.len() as int)) =~= Seq::<Seq<Seq<char>>>::empty());
+            assert(found@.subrange(0, base) =~= found@);
+            assert(start.subrange(0, start.len() as int) =~= start);
+            assert(listed.no_duplicates());
+            assert(listings =~= listings_of(folders, listed));
+            assert(*log =~= *old(log) + listed);
+        }
+        return Ghost((listed, listings));
+    };
+    let ghost mut listed: Seq<Seq<Seq<char>>> = seq![start];
+    let ghost mut listings: Seq<Seq<Listed>> = seq![entries@];
+    let mut names = StringHashSet::new();
+    let mut k = 0;
+    proof {
+        assert(found@.subrange(0, base) =~= found@);
+        assert(paths(found@.subrange(base, found@.len() as int)) =~= Seq::<Seq<Seq<char>>>::empty());
+        assert(start.subrange(0, start.len() as int) =~= start);
+        assert(listed.no_duplicates());
+        assert(listings =~= listings_of(folders, listed));
+        assert(*log =~= *old(log) + listed);
+    }
+    while k < entries.len()
+        invariant
+            0 <= k <= entries@.len(),
+            path(parts@) == start,
+            parts@ == old(parts)@,
+            parts@.len() <= MAX_DEPTH,
+            found@.len() >= base,
+            base == first.len(),
+            found@.subrange(0, base) == first,
+            first == old(found)@,
+            names.well_formed(),
+            listed.len() > 0,
+            listed[0] == start,
+            listings[0] == entries@,
+            walked_from(start, listed, listings, paths(found@.subrange(base, found@.len() as int))),
+            forall|i: int|
+                #![trigger listed[i]]
+                1 <= i < listed.len() ==> listed[i].len() > start.len() && names@.contains(listed[i][start.len() as int]),
+            forall|i: int|
+                #![trigger found@[i]]
+                base <= i < found@.len() ==> path(found@[i]@).len() > start.len() && names@.contains(path(found@[i]@)[start.len() as int]),
+            listings == listings_of(folders, listed),
+            *log == *old(log) + listed,
+            forall|t: Seq<char>| #[trigger] names@.contains(t) <==> exists|j: int| 0 <= j < k && (#[trigger] entries@[j]).name@ == t,
+            complete_from(listed, listings, paths(found@.subrange(base, found@.len() as int)), 1),
+            forall|j: int|
+                0 <= j < k && first_named(entries@, j) ==> #[trigger] entry_walked(
+                    listed,
+                    listings,
+                    paths(found@.subrange(base, found@.len() as int)),
+                    0,
+                    j,
+                ),
+        decreases entries@.len() - k,
+    {
+        let entry = &entries[k];
+        let ghost old_names = names@;
+        let ghost old_found = found@;
+        let ghost old_listed = listed;
+        let ghost old_listings = listings;
+        let ghost name = entry.name@;
+        if names.contains(entry.name.as_str()) {
+            proof {
+                assert forall|i: int|
+                    #![trigger listed[i]]
+                    1 <= i < listed.len() implies listed[i].len() > start.len() && names@.contains(listed[i][start.len() as int]) by {
+                    assert(old_names.contains(listed[i][start.len() as int]));
+                }
+                assert forall|i: int|
+                    #![trigger found@[i]]
+                    base <= i < found@.len() implies path(found@[i]@).len() > start.len() && names@.contains(path(found@[i]@)[start.len() as int]) by {
+                    assert(old_names.contains(path(found@[i]@)[start.len() as int]));
+                }
+                assert(entries@[k as int].name@ == name);
+                assert(!first_named(entries@, k as int)) by {
+                    let j = choose|j: int| 0 <= j < k && (#[trigger] entries@[j]).name@ == name;
+                    assert(entries@[j].name@ == entries@[k as int].name@);
+                }
+                assert forall|t: Seq<char>|
+                    #[trigger] names@.contains(t) <==> exists|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t by {
+                    if exists|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t {
+                        let j = choose|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t;
+                        if j == k {
+                            assert(t == name);
+                        }
+                    }
+                    if names@.contains(t) {
+                        let j = choose|j: int| 0 <= j < k && (#[trigger] entries@[j]).name@ == t;
+                        assert(0 <= j < k + 1);
+                    }
+                }
+            };
+        } else {
+            names.insert(entry.name.clone());
+            proof {
+                assert(entries@[k as int].name@ == name);
+                assert(first_named(entries@, k as int)) by {
+                    assert forall|j: int| 0 <= j < k implies (#[trigger] entries@[j]).name@ != entries@[k as int].name@ by {
+                        if entries@[j].name@ == name {
+                            assert(old_names.contains(name));
+                        }
+                    }
+                }
+                assert forall|t: Seq<char>|
+                    #[trigger] names@.contains(t) <==> exists|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t by {
+                    if exists|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t {
+                        let j = choose|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t;
+                        if j < k {
+                            assert(old_names.contains(t));
+                        }
+                    }
+                    if names@.contains(t) && t != name {
+                        assert(old_names.contains(t));
+                        let j = choose|j: int| 0 <= j < k && (#[trigger] entries@[j]).name@ == t;
+                        assert(0 <= j < k + 1);
+                    }
+                    if t == name {
+                        assert(entries@[k as int].name@ == t);
+                    }
+                }
+            }
+            if matches!(entry.kind, Kind::Folder) && parts.len() < MAX_DEPTH {
+                let ghost old_parts = parts@;
+                parts.push(entry.name.clone());
+                proof {
+                    lemma_path_push(old_parts, entry.name);
+                }
+                let ghost before_log = *log;
+                let _child = walk_folders_logged(folders, parts, found, Tracked(&mut *log));
+                parts.pop();
+                proof {
+                    assert(parts@ =~= old_parts);
+                    let child_start = start.push(name);
+                    let sub = _child@.0;
+                    let sub_listings = _child@.1;
+                    let files = paths(found@.subrange(base, found@.len() as int));
+                    let old_files = paths(old_found.subrange(base, old_found.len() as int));
+                    let new_files = paths(found@.subrange(old_found.len() as int, found@.len() as int));
+                    assert(found@.subrange(base, found@.len() as int) =~= old_found.subrange(base, old_found.len() as int)
+                        + found@.subrange(old_found.len() as int, found@.len() as int));
+                    assert(files =~= old_files + new_files);
+                    assert(found@.subrange(0, base) =~= found@.subrange(0, old_found.len() as int).subrange(0, base));
+                    assert forall|i: int| 0 <= i < old_found.len() implies #[trigger] found@[i] == old_found[i] by {
+                        assert(found@[i] == found@.subrange(0, old_found.len() as int)[i]);
+                    }
+                    listed = old_listed + sub;
+                    listings = old_listings + sub_listings;
+                    assert(listings[0] == entries@);
+                    assert(listed[0] == start);
+                    assert(lists(entries@, name, Kind::Folder)) by {
+                        assert(entries@[k as int].name@ == name);
+                    }
+                    assert(child_start.drop_last() =~= start);
+                    // Each listed once.
+                    assert forall|i: int, j: int|
+                        0 <= i < listed.len() && 0 <= j < listed.len() && i != j implies listed[i] != listed[j] by {
+                        if i < old_listed.len() && j < old_listed.len() {
+                            assert(listed[i] == old_listed[i] && listed[j] == old_listed[j]);
+                        } else if i >= old_listed.len() && j >= old_listed.len() {
+                            assert(listed[i] == sub[i - old_listed.len()]);
+                            assert(listed[j] == sub[j - old_listed.len()]);
+                        } else {
+                            let a = if i < old_listed.len() { i } else { j };
+                            let b = if i < old_listed.len() { j } else { i };
+                            assert(listed[b] == sub[b - old_listed.len()]);
+                            lemma_through(start, name, sub[b - old_listed.len()]);
+                            assert(listed[a] == old_listed[a]);
+                            if a > 0 {
+                                assert(old_names.contains(old_listed[a][start.len() as int]));
+                            }
+                        }
+                    }
+                    // Each file once.
+                    assert forall|i: int, j: int|
+                        0 <= i < files.len() && 0 <= j < files.len() && i != j implies files[i] != files[j] by {
+                        if i < old_files.len() && j < old_files.len() {
+                            assert(files[i] == old_files[i] && files[j] == old_files[j]);
+                        } else if i >= old_files.len() && j >= old_files.len() {
+                            assert(files[i] == new_files[i - old_files.len()]);
+                            assert(files[j] == new_files[j - old_files.len()]);
+                        } else {
+                            let a = if i < old_files.len() { i } else { j };
+                            let b = if i < old_files.len() { j } else { i };
+                            assert(files[b] == new_files[b - old_files.len()]);
+                            lemma_through(start, name, new_files[b - old_files.len()]);
+                            assert(files[a] == old_files[a]);
+                            assert(old_files[a] == path(old_found[base + a]@));
+                            assert(old_names.contains(path(old_found[base + a]@)[start.len() as int]));
+                        }
+                    }
+                    assert forall|i: int|
+                        0 <= i < listed.len() implies under(start, #[trigger] listed[i]) && listed[i].len() <= MAX_DEPTH by {
+                        if i >= old_listed.len() {
+                            assert(listed[i] == sub[i - old_listed.len()]);
+                            lemma_through(start, name, sub[i - old_listed.len()]);
+                        } else {
+                            assert(listed[i] == old_listed[i]);
+                        }
+                    }
+                    assert forall|i: int|
+                        0 <= i < listed.len() && #[trigger] listed[i] != start implies listed[i].len() > start.len()
+                            && from_listing(listed, listings, listed[i], Kind::Folder) by {
+                        let q = listed[i];
+                        if i >= old_listed.len() {
+                            assert(q == sub[i - old_listed.len()]);
+                            lemma_through(start, name, q);
+                            if q == child_start {
+                                assert(listed[0] == q.drop_last());
+                            } else {
+                                lemma_from_listing(old_listed, old_listings, sub, sub_listings, q, Kind::Folder);
+                            }
+                        } else {
+                            assert(q == old_listed[i]);
+                            lemma_from_listing(old_listed, old_listings, sub, sub_listings, q, Kind::Folder);
+                        }
+                    }
+                    assert forall|i: int|
+                        0 <= i < files.len() implies under(start, #[trigger] files[i]) && files[i].len() > start.len()
+                            && from_listing(listed, listings, files[i], Kind::Yaml) by {
+                        if i >= old_files.len() {
+                            assert(files[i] == new_files[i - old_files.len()]);
+                            lemma_through(start, name, files[i]);
+                            lemma_from_listing(old_listed, old_listings, sub, sub_listings, files[i], Kind::Yaml);
+                        } else {
+                            assert(files[i] == old_files[i]);
+                            lemma_from_listing(old_listed, old_listings, sub, sub_listings, files[i], Kind::Yaml);
+                        }
+                    }
+                    assert forall|i: int|
+                        #![trigger listed[i]]
+                        1 <= i < listed.len() implies listed[i].len() > start.len() && names@.contains(listed[i][start.len() as int]) by {
+                        if i >= old_listed.len() {
+                            assert(listed[i] == sub[i - old_listed.len()]);
+                            lemma_through(start, name, listed[i]);
+                        } else {
+                            assert(listed[i] == old_listed[i]);
+                            assert(old_names.contains(old_listed[i][start.len() as int]));
+                        }
+                    }
+                    assert forall|i: int|
+                        #![trigger found@[i]]
+                        base <= i < found@.len() implies path(found@[i]@).len() > start.len() && names@.contains(path(found@[i]@)[start.len() as int]) by {
+                        if i >= old_found.len() {
+                            let n = i - old_found.len();
+                            assert(new_files[n] == path(found@[i]@));
+                            lemma_through(start, name, path(found@[i]@));
+                        } else {
+                            assert(found@[i] == old_found[i]);
+                            assert(old_names.contains(path(old_found[i]@)[start.len() as int]));
+                        }
+                    }
+                    // Each folder listed is in the log.
+                    assert(*log =~= *old(log) + listed);
+                    // What `folders` list, and nothing left out.
+                    assert(listings_of(folders, listed) =~= listings_of(folders, old_listed) + listings_of(folders, sub));
+                    assert forall|i: int, j: int|
+                        1 <= i < listed.len() && 0 <= j < listings[i].len() && first_named(listings[i], j) implies #[trigger] entry_walked(
+                        listed,
+                        listings,
+                        files,
+                        i,
+                        j,
+                    ) by {
+                        if i < old_listed.len() {
+                            assert(listings[i] == old_listings[i]);
+                            assert(entry_walked(old_listed, old_listings, old_files, i, j));
+                            lemma_walked_extend(old_listed, old_listings, old_files, sub, sub_listings, new_files, i, j);
+                        } else {
+                            let n = i - old_listed.len();
+                            assert(listings[i] == sub_listings[n]);
+                            assert(entry_walked(sub, sub_listings, new_files, n, j));
+                            lemma_walked_shift(old_listed, old_listings, old_files, sub, sub_listings, new_files, n, j);
+                        }
+                    }
+                    assert forall|j: int| 0 <= j < k + 1 && first_named(entries@, j) implies #[trigger] entry_walked(
+                        listed,
+                        listings,
+                        files,
+                        0,
+                        j,
+                    ) by {
+                        if j < k {
+                            assert(entry_walked(old_listed, old_listings, old_files, 0, j));
+                            lemma_walked_extend(old_listed, old_listings, old_files, sub, sub_listings, new_files, 0, j);
+                        } else {
+                            assert(listed[old_listed.len() as int] == sub[0]);
+                            assert(sub[0] == child_start);
+                            assert(listed.contains(child_start));
+                            assert(listings[0][j].name@ == name);
+                        }
+                    }
+                };
+            } else if matches!(entry.kind, Kind::Yaml) {
+                let all = joined(parts, &entry.name);
+                found.push(all);
+                proof {
+                    lemma_path_push(parts@, entry.name);
+                    let q = start.push(name);
+                    let files = paths(found@.subrange(base, found@.len() as int));
+                    let old_files = paths(old_found.subrange(base, old_found.len() as int));
+                    assert(found@.subrange(base, found@.len() as int) =~= old_found.subrange(base, old_found.len() as int).push(all));
+                    assert(files =~= old_files.push(q));
+                    assert(found@.subrange(0, base) =~= old_found.subrange(0, base));
+                    assert(q.subrange(0, start.len() as int) =~= start);
+                    assert(q.drop_last() =~= start);
+                    assert(through(start, q, name));
+                    assert(lists(entries@, name, Kind::Yaml)) by {
+                        assert(entries@[k as int].name@ == name);
+                    }
+                    assert(from_listing(listed, listings, q, Kind::Yaml)) by {
+                        assert(listed[0] == q.drop_last());
+                    }
+                    assert forall|i: int, j: int|
+                        0 <= i < files.len() && 0 <= j < files.len() && i != j implies files[i] != files[j] by {
+                        if i < old_files.len() && j < old_files.len() {
+                            assert(files[i] == old_files[i] && files[j] == old_files[j]);
+                        } else {
+                            let a = if i < old_files.len() { i } else { j };
+                            assert(files[a] == old_files[a]);
+                            assert(old_files[a] == path(old_found[base + a]@));
+                            assert(old_names.contains(path(old_found[base + a]@)[start.len() as int]));
+                        }
+                    }
+                    assert forall|i: int|
+                        0 <= i < files.len() implies under(start, #[trigger] files[i]) && files[i].len() > start.len()
+                            && from_listing(listed, listings, files[i], Kind::Yaml) by {
+                        if i < old_files.len() {
+                            assert(files[i] == old_files[i]);
+                        }
+                    }
+                    assert forall|i: int|
+                        #![trigger listed[i]]
+                        1 <= i < listed.len() implies listed[i].len() > start.len() && names@.contains(listed[i][start.len() as int]) by {
+                        assert(old_names.contains(listed[i][start.len() as int]));
+                    }
+                    assert forall|i: int|
+                        #![trigger found@[i]]
+                        base <= i < found@.len() implies path(found@[i]@).len() > start.len() && names@.contains(path(found@[i]@)[start.len() as int]) by {
+                        if i < old_found.len() {
+                            assert(found@[i] == old_found[i]);
+                            assert(old_names.contains(path(old_found[i]@)[start.len() as int]));
+                        } else {
+                            assert(found@[i] == all);
+                        }
+                    }
+                    // Nothing left out: the file is found.
+                    assert(old_files + seq![q] =~= files);
+                    assert forall|i: int, j: int|
+                        1 <= i < listed.len() && 0 <= j < listings[i].len() && first_named(listings[i], j) implies #[trigger] entry_walked(
+                        listed,
+                        listings,
+                        files,
+                        i,
+                        j,
+                    ) by {
+                        assert(entry_walked(listed, listings, old_files, i, j));
+                        lemma_contains_concat(old_files, seq![q], listed[i].push(listings[i][j].name@));
+                    }
+                    assert forall|j: int| 0 <= j < k + 1 && first_named(entries@, j) implies #[trigger] entry_walked(
+                        listed,
+                        listings,
+                        files,
+                        0,
+                        j,
+                    ) by {
+                        if j < k {
+                            assert(entry_walked(listed, listings, old_files, 0, j));
+                            lemma_contains_concat(old_files, seq![q], listed[0].push(listings[0][j].name@));
+                        } else {
+                            assert(files[old_files.len() as int] == q);
+                            assert(listings[0][j].name@ == name);
+                        }
+                    }
+                };
+            } else {
+                proof {
+                    assert forall|i: int|
+                        #![trigger listed[i]]
+                        1 <= i < listed.len() implies listed[i].len() > start.len() && names@.contains(listed[i][start.len() as int]) by {
+                        assert(old_names.contains(listed[i][start.len() as int]));
+                    }
+                    assert forall|i: int|
+                        #![trigger found@[i]]
+                        base <= i < found@.len() implies path(found@[i]@).len() > start.len() && names@.contains(path(found@[i]@)[start.len() as int]) by {
+                        assert(old_names.contains(path(found@[i]@)[start.len() as int]));
+                    }
+                    // A link, another file or a folder past `MAX_DEPTH`: none walked.
+                    assert(start.len() == parts@.len());
+                    assert(listings[0][k as int] == entries@[k as int]);
+                    assert(entry_walked(listed, listings, paths(found@.subrange(base, found@.len() as int)), 0, k as int));
+                };
+            }
+        }
+        k += 1;
+    }
+    proof {
+        let files = paths(found@.subrange(base, found@.len() as int));
+        assert forall|i: int, j: int|
+            0 <= i < listed.len() && 0 <= j < listings[i].len() && first_named(listings[i], j) implies #[trigger] entry_walked(
+            listed,
+            listings,
+            files,
+            i,
+            j,
+        ) by {
+            if i == 0 {
+                assert(listings[0] == entries@);
+            }
+        }
+    }
+    Ghost((listed, listings))
+}
+
+/// The files under `parts` (`walk_folders_logged`, its log of the folders
+/// listed dropped).
+pub fn walk_folders<F: Folders>(
+    folders: &F,
+    parts: &mut Vec<String>,
+    found: &mut Vec<Vec<String>>,
+) -> (walked: Ghost<FolderWalk>)
+    requires
+        old(parts)@.len() <= MAX_DEPTH,
+    ensures
+        final(parts)@ == old(parts)@,
+        final(found)@.len() >= old(found)@.len(),
+        final(found)@.subrange(0, old(found)@.len() as int) == old(found)@,
+        walked_from(
+            path(old(parts)@),
+            walked@.0,
+            walked@.1,
+            paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
+        ),
+        walked@.1 == listings_of(folders, walked@.0),
+        walked@.0.len() > 0 && walked@.0[0] == path(old(parts)@),
+        complete_from(
+            walked@.0,
+            walked@.1,
+            paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
+            0,
+        ),
+{
+    let tracked mut log: Seq<Seq<Seq<char>>> = Seq::tracked_empty();
+    walk_folders_logged(folders, parts, found, Tracked(&mut log))
+}
+
+} // verus!
 
 /// The warning for rule files in subfolders.
 pub fn nested_warning(nested: &[String], folder: &str) -> String {
@@ -354,30 +1208,26 @@ fn chosen_platforms(
     let mut chosen: Vec<String> = Vec::new();
     if let Some(Json::Object(configurations)) = data.get("configurations") {
         for (platform, block) in configurations {
-            let status = block
-                .get("status")
-                .filter(|status| status.is_filled())
-                .map(Json::to_text)
-                .ok_or_else(|| {
-                    // Logged with its fix (`platform_status_missing`),
-                    // then the plan fails.
-                    let detail = format!(
-                        "Rule {name:?} ({uuid}) has no 'status' in its {platform} \
+            let status = crate::deploy::status(block).ok_or_else(|| {
+                // Logged with its fix (`platform_status_missing`),
+                // then the plan fails.
+                let detail = format!(
+                    "Rule {name:?} ({uuid}) has no 'status' in its {platform} \
                          configuration block. Add a status, e.g. 'status: STAGING', then \
                          re-run 'opentide validate'."
-                    );
-                    tracing::error!(
-                        detail = detail.as_str(),
-                        system = platform.as_str(),
-                        rule = name,
-                        uuid = uuid,
-                        "platform_status_missing"
-                    );
-                    PlanError::Failed(format!(
-                        "{name:?} ({uuid}): configurations.{platform}.status is required for \
+                );
+                tracing::error!(
+                    detail = detail.as_str(),
+                    system = platform.as_str(),
+                    rule = name,
+                    uuid = uuid,
+                    "platform_status_missing"
+                );
+                PlanError::Failed(format!(
+                    "{name:?} ({uuid}): configurations.{platform}.status is required for \
                          deployment"
-                    ))
-                })?;
+                ))
+            })?;
             if !options.enabled.iter().any(|known| known == platform) {
                 // Logged whatever `log` says: every caller of the plan,
                 // a deploy too, gets the warning.
@@ -549,6 +1399,8 @@ pub fn select(
     Ok(selection)
 }
 
+verus! {
+
 /// A configured tenant as the plan reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tenant {
@@ -559,6 +1411,1120 @@ pub struct Tenant {
     /// `manual`: only rules that list the tenant under `tenants` reach it.
     pub manual: bool,
 }
+
+/// Whether a block's `tenants` list names `name`.
+pub open spec fn names(listed: Seq<String>, name: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < listed.len() && (#[trigger] listed[i])@ == name
+}
+
+/// Whether a block that lists `listed` selects a tenant named `name`: the
+/// block names it, or the block names none and the tenant is not `manual`
+/// (`deployment.toml`'s `tenants` and `manual`).
+pub open spec fn selects(name: Seq<char>, manual: bool, listed: Seq<String>) -> bool {
+    if listed.len() > 0 {
+        names(listed, name)
+    } else {
+        !manual
+    }
+}
+
+/// Whether `tenant` takes a rule of `rule` in a run of `runs`: it accepts
+/// one of the runs (`strategies`), and that run deploys the rule, or the
+/// run is `--wide`, which deploys any.
+pub open spec fn takes(tenant: Tenant, rule: StatusStrategy, runs: Seq<StatusStrategy>, wide: bool) -> bool {
+    exists|i: int|
+        0 <= i < runs.len() && holds(tenant.strategies@, #[trigger] runs[i]) && (wide
+            || deploys_spec(rule, runs[i]))
+}
+
+/// Whether a rule block that lists `listed`, of strategy `rule`, reaches
+/// `tenant` in a run of `runs`: the block selects it and it takes the rule.
+pub open spec fn reaches(
+    tenant: Tenant,
+    listed: Seq<String>,
+    rule: StatusStrategy,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    selects(tenant.name@, tenant.manual, listed) && takes(tenant, rule, runs, wide)
+}
+
+/// Whether `reached` is exactly the tenants a block reaches, in order, each
+/// once: strictly increasing indices of `tenants`, holding `i` exactly when
+/// the block reaches `tenants[i]`.
+pub open spec fn reaching_exactly(
+    reached: Seq<usize>,
+    tenants: Seq<Tenant>,
+    listed: Seq<String>,
+    rule: StatusStrategy,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    &&& forall|j: int, k: int| 0 <= j < k < reached.len() ==> reached[j] < reached[k]
+    &&& forall|j: int| 0 <= j < reached.len() ==> reached[j] < tenants.len()
+    &&& forall|i: int|
+        0 <= i < tenants.len() ==> (#[trigger] reaches(tenants[i], listed, rule, runs, wide) <==> exists|
+            j: int,
+        | 0 <= j < reached.len() && reached[j] == i)
+}
+
+impl Tenant {
+    /// Whether a run with `runs` deploys a `rule` rule here (`accepts`).
+    pub fn accepts(&self, rule: StatusStrategy, runs: &[StatusStrategy]) -> (r: bool)
+        ensures
+            r == takes(*self, rule, runs@, false),
+    {
+        self.takes(rule, runs, false)
+    }
+
+    /// Whether the tenant takes a `rule` rule in a run of `runs`
+    /// ([`Tenant::accepts`], or any rule it accepts a run of when `wide`).
+    pub fn takes(&self, rule: StatusStrategy, runs: &[StatusStrategy], wide: bool) -> (r: bool)
+        ensures
+            r == takes(*self, rule, runs@, wide),
+    {
+        let mut i = 0;
+        while i < runs.len()
+            invariant
+                0 <= i <= runs.len(),
+                forall|j: int|
+                    0 <= j < i ==> !(holds(self.strategies@, #[trigger] runs@[j]) && (wide
+                        || deploys_spec(rule, runs@[j]))),
+            decreases runs.len() - i,
+        {
+            if contains(&self.strategies, runs[i]) && (wide || deploys(rule, runs[i])) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+}
+
+/// Why a rule block does not select a tenant, or `None` when it does
+/// (`tenant_skip_reason`): a block that lists `tenants` selects only those;
+/// otherwise every tenant that is not `manual`. The planner and the
+/// documentation's Deployment section both read it here, so a page never
+/// says a rule reaches a tenant that deploy skips. Proved: `None` exactly
+/// when the block selects the tenant (`selects`).
+pub fn tenant_skip_reason(name: &str, manual: bool, listed: &[String]) -> (r: Option<&'static str>)
+    ensures
+        r is None <==> selects(name@, manual, listed@),
+{
+    if !listed.is_empty() {
+        let mut i = 0;
+        while i < listed.len()
+            invariant
+                0 <= i <= listed.len(),
+                forall|j: int| 0 <= j < i ==> (#[trigger] listed@[j])@ != name@,
+            decreases listed.len() - i,
+        {
+            if listed[i].as_str() == name {
+                return None;
+            }
+            i += 1;
+        }
+        return Some("not listed by the rule");
+    }
+    if manual {
+        Some("manual tenant: only rules that list it under tenants reach it")
+    } else {
+        None
+    }
+}
+
+/// The indices of the tenants a rule block that lists `listed`, of strategy
+/// `rule`, reaches in a run of `runs` (`rule_tenants`): proved to be
+/// exactly those (`reaching_exactly`), each once, in order.
+pub fn reaching(
+    tenants: &[Tenant],
+    listed: &[String],
+    rule: StatusStrategy,
+    runs: &[StatusStrategy],
+    wide: bool,
+) -> (r: Vec<usize>)
+    ensures
+        reaching_exactly(r@, tenants@, listed@, rule, runs@, wide),
+{
+    let mut reached: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i < tenants.len()
+        invariant
+            0 <= i <= tenants.len(),
+            forall|j: int, k: int| 0 <= j < k < reached@.len() ==> reached@[j] < reached@[k],
+            forall|j: int| 0 <= j < reached@.len() ==> reached@[j] < i,
+            forall|t: int|
+                0 <= t < i ==> (#[trigger] reaches(tenants@[t], listed@, rule, runs@, wide) <==> exists|
+                    j: int,
+                | 0 <= j < reached@.len() && reached@[j] == t),
+        decreases tenants.len() - i,
+    {
+        let tenant = &tenants[i];
+        if tenant_skip_reason(tenant.name.as_str(), tenant.manual, listed).is_none() && tenant.takes(
+            rule,
+            runs,
+            wide,
+        ) {
+            let ghost before = reached@;
+            reached.push(i);
+            proof {
+                assert forall|t: int|
+                    0 <= t < i + 1 implies (#[trigger] reaches(tenants@[t], listed@, rule, runs@, wide)
+                    <==> exists|j: int| 0 <= j < reached@.len() && reached@[j] == t) by {
+                    if t < i {
+                        if exists|j: int| 0 <= j < before.len() && before[j] == t {
+                            let j = choose|j: int| 0 <= j < before.len() && before[j] == t;
+                            assert(reached@[j] == t);
+                        }
+                        if exists|j: int| 0 <= j < reached@.len() && reached@[j] == t {
+                            let j = choose|j: int| 0 <= j < reached@.len() && reached@[j] == t;
+                            assert(j < before.len());
+                            assert(before[j] == t);
+                        }
+                    } else {
+                        assert(reached@[before.len() as int] == t);
+                    }
+                }
+            };
+        } else {
+            proof {
+                assert(forall|j: int| 0 <= j < reached@.len() ==> reached@[j] != i);
+            };
+        }
+        i += 1;
+    }
+    reached
+}
+
+/// How a planned rule reads for the routing: the tenants its block lists,
+/// and the strategy its status maps to; `None` when the routing cannot read
+/// it (the index does not hold it, or its status maps to no strategy).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleRead {
+    /// The block's `tenants`.
+    pub listed: Vec<String>,
+    /// The strategy the block's status maps to.
+    pub strategy: Option<StatusStrategy>,
+}
+
+/// Each planned rule's tenants, and the rules no tenant takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Routes {
+    /// For each rule, in order, the indices of the tenants it reaches.
+    pub reached: Vec<Vec<usize>>,
+    /// The rules, in order, that reach no tenant.
+    pub unrouted: Vec<usize>,
+}
+
+/// Whether `reached` routes the rule `read` as `deployment.toml` says: to
+/// exactly the tenants it reaches, each once, or, unread, to none.
+pub open spec fn routes_rule(
+    reached: Seq<usize>,
+    tenants: Seq<Tenant>,
+    read: RuleRead,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    match read.strategy {
+        Some(rule) => reaching_exactly(reached, tenants, read.listed@, rule, runs, wide),
+        None => reached.len() == 0,
+    }
+}
+
+/// Where the planned rules `reads` go (the deploy's `targets`): each rule
+/// to exactly the tenants it reaches, each once, or listed as unrouted, in
+/// order and once, when it reaches none or cannot be read. No rule is left
+/// out (#2618).
+pub fn route(
+    tenants: &[Tenant],
+    reads: &[RuleRead],
+    runs: &[StatusStrategy],
+    wide: bool,
+) -> (r: Routes)
+    ensures
+        r.reached@.len() == reads@.len(),
+        forall|k: int|
+            0 <= k < reads@.len() ==> routes_rule(
+                #[trigger] r.reached@[k]@,
+                tenants@,
+                reads@[k],
+                runs@,
+                wide,
+            ),
+        forall|j: int, k: int| 0 <= j < k < r.unrouted@.len() ==> r.unrouted@[j] < r.unrouted@[k],
+        forall|k: int|
+            0 <= k < reads@.len() ==> ((#[trigger] r.reached@[k]@).len() == 0 <==> exists|j: int|
+                0 <= j < r.unrouted@.len() && r.unrouted@[j] == k),
+        forall|j: int| 0 <= j < r.unrouted@.len() ==> r.unrouted@[j] < reads@.len(),
+{
+    let mut reached: Vec<Vec<usize>> = Vec::new();
+    let mut unrouted: Vec<usize> = Vec::new();
+    let mut k = 0;
+    while k < reads.len()
+        invariant
+            0 <= k <= reads@.len(),
+            reached@.len() == k,
+            forall|m: int|
+                0 <= m < k ==> routes_rule(#[trigger] reached@[m]@, tenants@, reads@[m], runs@, wide),
+            forall|j: int, l: int| 0 <= j < l < unrouted@.len() ==> unrouted@[j] < unrouted@[l],
+            forall|j: int| 0 <= j < unrouted@.len() ==> unrouted@[j] < k,
+            forall|m: int|
+                0 <= m < k ==> ((#[trigger] reached@[m]@).len() == 0 <==> exists|j: int|
+                    0 <= j < unrouted@.len() && unrouted@[j] == m),
+        decreases reads@.len() - k,
+    {
+        let read = &reads[k];
+        let these = match read.strategy {
+            Some(rule) => reaching(tenants, &read.listed, rule, runs, wide),
+            None => Vec::new(),
+        };
+        let ghost before = unrouted@;
+        let none = these.is_empty();
+        if none {
+            unrouted.push(k);
+        }
+        reached.push(these);
+        proof {
+            assert forall|m: int|
+                0 <= m < k + 1 implies ((#[trigger] reached@[m]@).len() == 0 <==> exists|j: int|
+                0 <= j < unrouted@.len() && unrouted@[j] == m) by {
+                if m < k {
+                    if exists|j: int| 0 <= j < before.len() && before[j] == m {
+                        let j = choose|j: int| 0 <= j < before.len() && before[j] == m;
+                        assert(unrouted@[j] == m);
+                    }
+                    if exists|j: int| 0 <= j < unrouted@.len() && unrouted@[j] == m {
+                        let j = choose|j: int| 0 <= j < unrouted@.len() && unrouted@[j] == m;
+                        assert(j < before.len());
+                        assert(before[j] == m);
+                    }
+                } else if none {
+                    assert(unrouted@[before.len() as int] == m);
+                } else {
+                    assert(forall|j: int| 0 <= j < unrouted@.len() ==> unrouted@[j] != m);
+                }
+            }
+        }
+        k += 1;
+    }
+    Routes { reached, unrouted }
+}
+
+/// Whether `v` holds `x`.
+pub open spec fn contains_index(v: Seq<usize>, x: int) -> bool {
+    exists|j: int| 0 <= j < v.len() && v[j] == x
+}
+
+/// Whether `v` is strictly increasing: in order, each value once.
+pub open spec fn increasing(v: Seq<usize>) -> bool {
+    forall|j: int, l: int| 0 <= j < l < v.len() ==> v[j] < v[l]
+}
+
+/// Whether the rule `read` reaches `tenants[t]` in a run of `runs`: the
+/// routing read it, and its block reaches that tenant.
+pub open spec fn rule_reaches(
+    tenants: Seq<Tenant>,
+    read: RuleRead,
+    t: int,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    &&& 0 <= t < tenants.len()
+    &&& match read.strategy {
+        Some(rule) => reaches(tenants[t], read.listed@, rule, runs, wide),
+        None => false,
+    }
+}
+
+/// Whether the rule `read` reaches no tenant of `tenants` in a run of `runs`.
+pub open spec fn reaches_none(
+    tenants: Seq<Tenant>,
+    read: RuleRead,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    forall|t: int| !#[trigger] rule_reaches(tenants, read, t, runs, wide)
+}
+
+/// The planned rules by tenant name ([`route_by_name`]): the shape of the
+/// deploy's and the dry run's targets before the tenants and rules are named.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ByTenant {
+    /// The tenants some rule reaches, as indices, each once, in the order
+    /// the rules first reach them (names one rule reaches first come in
+    /// that rule's tenant order, which the proof leaves open).
+    pub tenants: Vec<usize>,
+    /// For each of `tenants`, the rules that reach it, as indices, in order,
+    /// each once.
+    pub rules: Vec<Vec<usize>>,
+    /// The rules, in order, that reach no tenant.
+    pub unrouted: Vec<usize>,
+}
+
+/// Whether `v` holds `x` ([`contains_index`]).
+fn holds_index(v: &[usize], x: usize) -> (r: bool)
+    ensures
+        r == contains_index(v@, x as int),
+{
+    let mut i = 0;
+    while i < v.len()
+        invariant
+            0 <= i <= v@.len(),
+            forall|j: int| 0 <= j < i ==> v@[j] != x,
+        decreases v@.len() - i,
+    {
+        if v[i] == x {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The rules of `reached` (each rule's tenants) that reach the tenant `t`,
+/// in order, each once.
+fn rules_reaching(reached: &[Vec<usize>], t: usize) -> (r: Vec<usize>)
+    ensures
+        increasing(r@),
+        forall|j: int| 0 <= j < r@.len() ==> r@[j] < reached@.len(),
+        forall|k: int|
+            0 <= k < reached@.len() ==> (contains_index(r@, k) <==> contains_index(#[trigger] reached@[k]@, t as int)),
+{
+    let mut out: Vec<usize> = Vec::new();
+    let mut k = 0;
+    while k < reached.len()
+        invariant
+            0 <= k <= reached@.len(),
+            increasing(out@),
+            forall|j: int| 0 <= j < out@.len() ==> out@[j] < k,
+            forall|m: int| 0 <= m < k ==> (contains_index(out@, m) <==> contains_index(#[trigger] reached@[m]@, t as int)),
+        decreases reached@.len() - k,
+    {
+        let ghost before = out@;
+        let here = holds_index(reached[k].as_slice(), t);
+        if here {
+            out.push(k);
+        }
+        proof {
+            assert forall|m: int| 0 <= m < k + 1 implies (contains_index(out@, m) <==> contains_index(
+                #[trigger] reached@[m]@,
+                t as int,
+            )) by {
+                if contains_index(out@, m) {
+                    let j = choose|j: int| 0 <= j < out@.len() && out@[j] == m;
+                    if j < before.len() {
+                        assert(before[j] == m);
+                        assert(contains_index(before, m));
+                    }
+                }
+                if m < k && contains_index(before, m) {
+                    let j = choose|j: int| 0 <= j < before.len() && before[j] == m;
+                    assert(out@[j] == m);
+                }
+                if m == k && here {
+                    assert(out@[before.len() as int] == k);
+                }
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+/// Whether some rule before `m` names `x`.
+pub open spec fn named_before(reached: Seq<Vec<usize>>, x: int, m: int) -> bool {
+    exists|m2: int| 0 <= m2 < m && #[trigger] contains_index(reached[m2]@, x)
+}
+
+/// Whether some rule of `reached` names `x`.
+pub open spec fn named_by_some(reached: Seq<Vec<usize>>, x: int) -> bool {
+    exists|m: int| 0 <= m < reached.len() && #[trigger] contains_index(reached[m]@, x)
+}
+
+/// Whether `x` is named first no later than `y`: some rule names `x` before
+/// any rule names `y`.
+pub open spec fn first_no_later(reached: Seq<Vec<usize>>, x: int, y: int) -> bool {
+    exists|m: int|
+        0 <= m < reached.len() && #[trigger] contains_index(reached[m]@, x) && !named_before(
+            reached,
+            y,
+            m,
+        )
+}
+
+/// The tenants `reached` names, each once, in the order the rules first
+/// reach them (`first_no_later`), and only those; each below `bound` when
+/// every one `reached` names is.
+#[expect(clippy::too_many_lines, reason = "the proof's invariants and steps are most of its lines")]
+#[verifier::loop_isolation(false)]
+fn first_reached(reached: &[Vec<usize>], Ghost(bound): Ghost<int>) -> (r: Vec<usize>)
+    requires
+        forall|k: int, i: int|
+            0 <= k < reached@.len() && 0 <= i < reached@[k]@.len() ==> #[trigger] reached@[k]@[i]
+                < bound,
+    ensures
+        forall|a: int, b: int| 0 <= a < b < r@.len() ==> r@[a] != r@[b],
+        forall|k: int, i: int|
+            #![trigger reached@[k]@[i]]
+            0 <= k < reached@.len() && 0 <= i < reached@[k]@.len() ==> contains_index(
+                r@,
+                reached@[k]@[i] as int,
+            ),
+        forall|a: int| 0 <= a < r@.len() ==> #[trigger] r@[a] < bound,
+        forall|a: int| 0 <= a < r@.len() ==> #[trigger] named_by_some(reached@, r@[a] as int),
+        forall|a: int, b: int|
+            #![trigger r@[a], r@[b]]
+            0 <= a < b < r@.len() ==> first_no_later(reached@, r@[a] as int, r@[b] as int),
+{
+    let mut order: Vec<usize> = Vec::new();
+    // The rule at which each of `order` was first named, for the proof.
+    let ghost mut from: Seq<usize> = Seq::empty();
+    let ghost mut at: Seq<usize> = Seq::empty();
+    let mut k = 0;
+    while k < reached.len()
+        invariant
+            0 <= k <= reached@.len(),
+            forall|k2: int, i: int|
+                0 <= k2 < reached@.len() && 0 <= i < reached@[k2]@.len() ==> #[trigger] reached@[k2]@[i]
+                    < bound,
+            forall|a: int, b: int| 0 <= a < b < order@.len() ==> order@[a] != order@[b],
+            forall|m: int, i: int|
+                #![trigger reached@[m]@[i]]
+                0 <= m < k && 0 <= i < reached@[m]@.len() ==> contains_index(order@, reached@[m]@[i] as int),
+            forall|a: int| 0 <= a < order@.len() ==> #[trigger] order@[a] < bound,
+            from.len() == order@.len(),
+            at.len() == order@.len(),
+            forall|a: int|
+                #![trigger order@[a]]
+                #![trigger from[a]]
+                #![trigger at[a]]
+                0 <= a < order@.len() ==> 0 <= (from[a] as int) < k && (at[a] as int) < reached@[(
+                    from[a] as int)]@.len() && reached@[(from[a] as int)]@[(at[a] as int)] == order@[a],
+            forall|a: int, b: int|
+                #![trigger order@[a], order@[b]]
+                #![trigger from[a], order@[b]]
+                0 <= a < b < order@.len() ==> !named_before(reached@, order@[b] as int, (from[a] as int)),
+        decreases reached@.len() - k,
+    {
+        let these = reached[k].as_slice();
+        proof {
+            assert forall|a: int|
+                #![trigger order@[a]]
+                0 <= a < order@.len() implies 0 <= (from[a] as int) <= k && (at[a] as int)
+                < reached@[(from[a] as int)]@.len() && reached@[(from[a] as int)]@[(at[a] as int)]
+                == order@[a] by {
+                assert(0 <= (from[a] as int) < k);
+            }
+        }
+        let mut i = 0;
+        while i < these.len()
+            invariant
+                0 <= k < reached@.len(),
+                these@ == reached@[k as int]@,
+                0 <= i <= these@.len(),
+                forall|k2: int, i2: int|
+                    0 <= k2 < reached@.len() && 0 <= i2 < reached@[k2]@.len()
+                        ==> #[trigger] reached@[k2]@[i2] < bound,
+                forall|a: int, b: int| 0 <= a < b < order@.len() ==> order@[a] != order@[b],
+                forall|m: int, i2: int|
+                    #![trigger reached@[m]@[i2]]
+                    0 <= m < k && 0 <= i2 < reached@[m]@.len() ==> contains_index(
+                        order@,
+                        reached@[m]@[i2] as int,
+                    ),
+                forall|i2: int| 0 <= i2 < i ==> contains_index(order@, #[trigger] these@[i2] as int),
+                forall|a: int| 0 <= a < order@.len() ==> #[trigger] order@[a] < bound,
+                from.len() == order@.len(),
+                at.len() == order@.len(),
+                forall|a: int|
+                    #![trigger order@[a]]
+                    #![trigger from[a]]
+                    #![trigger at[a]]
+                    0 <= a < order@.len() ==> 0 <= (from[a] as int) <= k && (at[a] as int) < reached@[(
+                    from[a] as int)]@.len() && reached@[(from[a] as int)]@[(at[a] as int)] == order@[a],
+                forall|a: int, b: int|
+                    #![trigger order@[a], order@[b]]
+                    #![trigger from[a], order@[b]]
+                    0 <= a < b < order@.len() ==> !named_before(reached@, order@[b] as int, (from[a] as int)),
+            decreases these@.len() - i,
+        {
+            let t = these[i];
+            let ghost before = order@;
+            if !holds_index(order.as_slice(), t) {
+                order.push(t);
+                let ghost old_from = from;
+                let ghost old_at = at;
+                proof {
+                    from = from.push(k);
+                    at = at.push(i);
+                }
+                proof {
+                    assert(t < bound) by {
+                        assert(reached@[k as int]@[i as int] == t);
+                    }
+                    assert forall|x: int|
+                        #![trigger contains_index(before, x)]
+                        contains_index(before, x) implies contains_index(order@, x) by {
+                        let j = choose|j: int| 0 <= j < before.len() && before[j] == x;
+                        assert(order@[j] == x);
+                    }
+                    assert(contains_index(order@, t as int)) by {
+                        assert(order@[before.len() as int] == t);
+                    }
+                    assert(contains_index(reached@[k as int]@, t as int)) by {
+                        assert(reached@[k as int]@[i as int] == t);
+                    }
+                    // No rule before this one names `t`: it would be listed.
+                    assert forall|m2: int| 0 <= m2 < k implies !contains_index(
+                        #[trigger] reached@[m2]@,
+                        t as int,
+                    ) by {
+                        if contains_index(reached@[m2]@, t as int) {
+                            let i2 = choose|i2: int|
+                                0 <= i2 < reached@[m2]@.len() && reached@[m2]@[i2] == t;
+                            assert(contains_index(before, reached@[m2]@[i2] as int));
+                        }
+                    }
+                    assert forall|a: int|
+                        #![trigger order@[a]]
+                        0 <= a < order@.len() implies 0 <= (from[a] as int) <= k && contains_index(
+                        reached@[(from[a] as int)]@,
+                        order@[a] as int,
+                    ) by {
+                        if a < before.len() {
+                            assert(order@[a] == before[a]);
+                            assert(from[a] == old_from[a]);
+                            assert(at[a] == old_at[a]);
+                        }
+                    }
+                    assert forall|a: int, b: int|
+                        #![trigger order@[a], order@[b]]
+                        0 <= a < b < order@.len() implies !named_before(
+                        reached@,
+                        order@[b] as int,
+                        (from[a] as int),
+                    ) by {
+                        assert(order@[a] == before[a]);
+                        assert(from[a] == old_from[a]);
+                        if b == before.len() {
+                            if named_before(reached@, t as int, (from[a] as int)) {
+                                let m2 = choose|m2: int|
+                                    0 <= m2 < (from[a] as int) && #[trigger] contains_index(
+                                        reached@[m2]@,
+                                        t as int,
+                                    );
+                                assert(!contains_index(reached@[m2]@, t as int));
+                            }
+                        } else {
+                            assert(order@[b] == before[b]);
+                        }
+                    }
+                };
+            }
+            i += 1;
+        }
+        proof {
+            assert forall|m: int, i2: int|
+                #![trigger reached@[m]@[i2]]
+                0 <= m < k + 1 && 0 <= i2 < reached@[m]@.len() implies contains_index(
+                order@,
+                reached@[m]@[i2] as int,
+            ) by {
+                if m == k {
+                    assert(reached@[m]@[i2] == these@[i2]);
+                }
+            }
+        }
+        k += 1;
+    }
+    proof {
+        assert forall|a: int| 0 <= a < order@.len() implies #[trigger] named_by_some(
+            reached@,
+            order@[a] as int,
+        ) by {
+            let m = from[a] as int;
+            assert(reached@[m]@[(at[a] as int)] == order@[a]);
+            assert(contains_index(reached@[m]@, order@[a] as int));
+        }
+        assert forall|a: int, b: int|
+            #![trigger order@[a], order@[b]]
+            0 <= a < b < order@.len() implies first_no_later(
+            reached@,
+            order@[a] as int,
+            order@[b] as int,
+        ) by {
+            let m = from[a] as int;
+            assert(reached@[m]@[(at[a] as int)] == order@[a]);
+            assert(contains_index(reached@[m]@, order@[a] as int));
+            assert(!named_before(reached@, order@[b] as int, (from[a] as int)));
+        }
+    }
+    order
+}
+
+/// Each index in `reached[k]` is a tenant's, and it is there exactly when
+/// `reads[k]` reaches that tenant: [`route`]'s contract read per tenant.
+proof fn lemma_reached_per_tenant(
+    tenants: Seq<Tenant>,
+    reads: Seq<RuleRead>,
+    reached: Seq<Vec<usize>>,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+)
+    requires
+        reached.len() == reads.len(),
+        forall|k: int|
+            0 <= k < reads.len() ==> routes_rule(#[trigger] reached[k]@, tenants, reads[k], runs, wide),
+    ensures
+        forall|k: int, i: int|
+            0 <= k < reads.len() && 0 <= i < reached[k]@.len() ==> #[trigger] reached[k]@[i]
+                < tenants.len(),
+        forall|k: int, t: int|
+            0 <= k < reads.len() ==> (contains_index(reached[k]@, t) <==> #[trigger] rule_reaches(
+                tenants,
+                reads[k],
+                t,
+                runs,
+                wide,
+            )),
+{
+    assert forall|k: int, i: int|
+        0 <= k < reads.len() && 0 <= i < reached[k]@.len() implies #[trigger] reached[k]@[i]
+        < tenants.len() by {
+        assert(routes_rule(reached[k]@, tenants, reads[k], runs, wide));
+    }
+    assert forall|k: int, t: int| 0 <= k < reads.len() implies (contains_index(reached[k]@, t)
+        <==> #[trigger] rule_reaches(tenants, reads[k], t, runs, wide)) by {
+        assert(routes_rule(reached[k]@, tenants, reads[k], runs, wide));
+        match reads[k].strategy {
+            Some(rule) => {
+                if 0 <= t < tenants.len() {
+                    assert(reaches(tenants[t], reads[k].listed@, rule, runs, wide) <==> exists|
+                        j: int,
+                    | 0 <= j < reached[k]@.len() && reached[k]@[j] == t);
+                } else if contains_index(reached[k]@, t) {
+                    let j = choose|j: int| 0 <= j < reached[k]@.len() && reached[k]@[j] == t;
+                    assert(reached[k]@[j] < tenants.len());
+                }
+            },
+            None => {},
+        }
+    }
+}
+
+/// Whether tenants `a` and `b` have one name.
+pub open spec fn same_name(tenants: Seq<Tenant>, a: int, b: int) -> bool {
+    tenants[a].name@ == tenants[b].name@
+}
+
+/// Whether `r` is the first tenant named as `t` is.
+pub open spec fn is_rep(tenants: Seq<Tenant>, t: int, r: int) -> bool {
+    &&& 0 <= r <= t < tenants.len()
+    &&& same_name(tenants, r, t)
+    &&& forall|j: int| 0 <= j < r ==> !#[trigger] same_name(tenants, j, t)
+}
+
+/// Whether the rule `read` reaches a tenant named as `tenants[n]` is.
+pub open spec fn reaches_name(
+    tenants: Seq<Tenant>,
+    read: RuleRead,
+    n: int,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    exists|t: int| #[trigger] same_name(tenants, t, n) && rule_reaches(tenants, read, t, runs, wide)
+}
+
+/// Whether some rule of `reads` reaches the name of `x` before any rule
+/// reaches the name of `y`.
+pub open spec fn name_first_no_later(
+    tenants: Seq<Tenant>,
+    reads: Seq<RuleRead>,
+    x: int,
+    y: int,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    exists|k: int|
+        0 <= k < reads.len() && #[trigger] reaches_name(tenants, reads[k], x, runs, wide) && forall|
+            k2: int,
+        |
+            0 <= k2 < k ==> !#[trigger] reaches_name(tenants, reads[k2], y, runs, wide)
+}
+
+/// The first tenant named as `tenants[t]` is.
+fn first_of_name(tenants: &[Tenant], t: usize) -> (r: usize)
+    requires
+        t < tenants@.len(),
+    ensures
+        is_rep(tenants@, t as int, r as int),
+{
+    let mut j = 0;
+    while j < t
+        invariant
+            0 <= j <= t < tenants@.len(),
+            forall|i: int| 0 <= i < j ==> !#[trigger] same_name(tenants@, i, t as int),
+        decreases t - j,
+    {
+        if tenants[j].name.as_str() == tenants[t].name.as_str() {
+            return j;
+        }
+        j += 1;
+    }
+    t
+}
+
+/// Two tenants have one first-named tenant exactly when they have one name.
+proof fn lemma_rep(tenants: Seq<Tenant>, t: int, u: int, rt: int, ru: int)
+    requires
+        is_rep(tenants, t, rt),
+        is_rep(tenants, u, ru),
+    ensures
+        (rt == ru) == same_name(tenants, t, u),
+{
+    if same_name(tenants, t, u) {
+        if rt < ru {
+            assert(same_name(tenants, rt, u));
+        } else if ru < rt {
+            assert(same_name(tenants, ru, t));
+        }
+    }
+}
+
+/// Each rule's tenants, each replaced by the first tenant of its name.
+fn by_rep(reached: &[Vec<usize>], tenants: &[Tenant]) -> (r: Vec<Vec<usize>>)
+    requires
+        forall|k: int, i: int|
+            0 <= k < reached@.len() && 0 <= i < reached@[k]@.len() ==> #[trigger] reached@[k]@[i]
+                < tenants@.len(),
+    ensures
+        r@.len() == reached@.len(),
+        forall|k: int| 0 <= k < r@.len() ==> (#[trigger] r@[k])@.len() == reached@[k]@.len(),
+        forall|k: int, i: int|
+            #![trigger r@[k]@[i]]
+            0 <= k < r@.len() && 0 <= i < r@[k]@.len() ==> is_rep(
+                tenants@,
+                reached@[k]@[i] as int,
+                r@[k]@[i] as int,
+            ),
+{
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    let mut k = 0;
+    while k < reached.len()
+        invariant
+            0 <= k <= reached@.len(),
+            out@.len() == k,
+            forall|k2: int, i: int|
+                0 <= k2 < reached@.len() && 0 <= i < reached@[k2]@.len() ==> #[trigger] reached@[k2]@[i]
+                    < tenants@.len(),
+            forall|m: int| 0 <= m < k ==> (#[trigger] out@[m])@.len() == reached@[m]@.len(),
+            forall|m: int, i: int|
+                #![trigger out@[m]@[i]]
+                0 <= m < k && 0 <= i < out@[m]@.len() ==> is_rep(
+                    tenants@,
+                    reached@[m]@[i] as int,
+                    out@[m]@[i] as int,
+                ),
+        decreases reached@.len() - k,
+    {
+        let these = reached[k].as_slice();
+        let mut reps: Vec<usize> = Vec::new();
+        let mut i = 0;
+        while i < these.len()
+            invariant
+                0 <= k < reached@.len(),
+                these@ == reached@[k as int]@,
+                0 <= i <= these@.len(),
+                reps@.len() == i,
+                forall|k2: int, i2: int|
+                    0 <= k2 < reached@.len() && 0 <= i2 < reached@[k2]@.len()
+                        ==> #[trigger] reached@[k2]@[i2] < tenants@.len(),
+                forall|i2: int|
+                    0 <= i2 < i ==> is_rep(tenants@, these@[i2] as int, #[trigger] reps@[i2] as int),
+            decreases these@.len() - i,
+        {
+            proof {
+                assert(these@[i as int] == reached@[k as int]@[i as int]);
+            }
+            reps.push(first_of_name(tenants, these[i]));
+            i += 1;
+        }
+        let ghost before = out@;
+        out.push(reps);
+        proof {
+            assert forall|m: int, i2: int|
+                #![trigger out@[m]@[i2]]
+                0 <= m < k + 1 && 0 <= i2 < out@[m]@.len() implies is_rep(
+                tenants@,
+                reached@[m]@[i2] as int,
+                out@[m]@[i2] as int,
+            ) by {
+                if m < k {
+                    assert(out@[m] == before[m]);
+                } else {
+                    assert(out@[m]@ == reps@);
+                    assert(is_rep(tenants@, these@[i2] as int, reps@[i2] as int));
+                }
+            }
+            assert forall|m: int| 0 <= m < k + 1 implies (#[trigger] out@[m])@.len()
+                == reached@[m]@.len() by {
+                if m < k {
+                    assert(out@[m] == before[m]);
+                }
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+/// A rule names a first-named tenant `x` among its tenants' reps exactly
+/// when it reaches a tenant named as `x` is.
+proof fn lemma_rep_names(
+    tenants: Seq<Tenant>,
+    reads: Seq<RuleRead>,
+    reached: Seq<Vec<usize>>,
+    reps: Seq<Vec<usize>>,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+    k: int,
+    x: int,
+)
+    requires
+        0 <= k < reads.len(),
+        reached.len() == reads.len(),
+        reps.len() == reads.len(),
+        reps[k]@.len() == reached[k]@.len(),
+        is_rep(tenants, x, x),
+        forall|i: int|
+            0 <= i < reps[k]@.len() ==> is_rep(tenants, reached[k]@[i] as int, #[trigger] reps[k]@[i] as int),
+        forall|i: int| 0 <= i < reached[k]@.len() ==> #[trigger] reached[k]@[i] < tenants.len(),
+        forall|t: int|
+            (contains_index(reached[k]@, t) <==> #[trigger] rule_reaches(tenants, reads[k], t, runs, wide)),
+    ensures
+        contains_index(reps[k]@, x) <==> reaches_name(tenants, reads[k], x, runs, wide),
+{
+    if contains_index(reps[k]@, x) {
+        let i = choose|i: int| 0 <= i < reps[k]@.len() && reps[k]@[i] == x;
+        let t = reached[k]@[i] as int;
+        lemma_rep(tenants, t, x, x, x);
+        assert(contains_index(reached[k]@, t));
+        assert(rule_reaches(tenants, reads[k], t, runs, wide));
+        assert(same_name(tenants, t, x));
+    }
+    if reaches_name(tenants, reads[k], x, runs, wide) {
+        let t = choose|t: int| #[trigger] same_name(tenants, t, x) && rule_reaches(tenants, reads[k], t, runs, wide);
+        assert(contains_index(reached[k]@, t));
+        let i = choose|i: int| 0 <= i < reached[k]@.len() && reached[k]@[i] == t;
+        let r = reps[k]@[i] as int;
+        assert(is_rep(tenants, t, r));
+        lemma_rep(tenants, t, x, r, x);
+        assert(reps[k]@[i] == x);
+    }
+}
+
+/// Where the planned rules `reads` go, by tenant name ([`route`] grouped,
+/// #2937): each name some rule reaches, once (its first tenant's index), in
+/// the order the rules first reach them (ties, names one rule reaches first,
+/// in that rule's tenant order: not proved), with exactly the rules that reach a
+/// tenant of that name, in order, each once; every rule that reaches no
+/// tenant (or cannot be read) listed once, in order, in `unrouted`. No rule
+/// is left out: a rule is under each name it reaches, or unrouted.
+#[expect(clippy::too_many_lines, reason = "the proof's invariants and steps are most of its lines")]
+#[verifier::rlimit(40)]
+pub fn route_by_name(
+    tenants: &[Tenant],
+    reads: &[RuleRead],
+    runs: &[StatusStrategy],
+    wide: bool,
+) -> (r: ByTenant)
+    ensures
+        r.tenants@.len() == r.rules@.len(),
+        forall|a: int| 0 <= a < r.tenants@.len() ==> is_rep(tenants@, #[trigger] r.tenants@[a] as int, r.tenants@[a] as int),
+        forall|a: int, b: int|
+            #![trigger r.tenants@[a], r.tenants@[b]]
+            0 <= a < b < r.tenants@.len() ==> !same_name(tenants@, r.tenants@[a] as int, r.tenants@[b] as int),
+        forall|a: int, b: int|
+            #![trigger r.tenants@[a], r.tenants@[b]]
+            0 <= a < b < r.tenants@.len() ==> name_first_no_later(tenants@, reads@, r.tenants@[a] as int, r.tenants@[b] as int, runs@, wide),
+        forall|g: int| 0 <= g < r.rules@.len() ==> increasing(#[trigger] r.rules@[g]@),
+        forall|g: int, j: int|
+            0 <= g < r.rules@.len() && 0 <= j < r.rules@[g]@.len() ==> #[trigger] r.rules@[g]@[j]
+                < reads@.len(),
+        forall|g: int, k: int|
+            #![trigger r.rules@[g], reads@[k]]
+            0 <= g < r.rules@.len() && 0 <= k < reads@.len() ==> (contains_index(r.rules@[g]@, k)
+                <==> reaches_name(tenants@, reads@[k], r.tenants@[g] as int, runs@, wide)),
+        forall|k: int, t: int|
+            0 <= k < reads@.len() && #[trigger] rule_reaches(tenants@, reads@[k], t, runs@, wide)
+                ==> exists|g: int| 0 <= g < r.tenants@.len() && #[trigger] same_name(tenants@, r.tenants@[g] as int, t),
+        increasing(r.unrouted@),
+        forall|j: int| 0 <= j < r.unrouted@.len() ==> r.unrouted@[j] < reads@.len(),
+        forall|k: int|
+            #![trigger reads@[k]]
+            0 <= k < reads@.len() ==> (contains_index(r.unrouted@, k) <==> reaches_none(
+                tenants@,
+                reads@[k],
+                runs@,
+                wide,
+            )),
+{
+    let routes = route(tenants, reads, runs, wide);
+    let ghost reached = routes.reached@;
+    proof {
+        lemma_reached_per_tenant(tenants@, reads@, reached, runs@, wide);
+    }
+    let reps = by_rep(routes.reached.as_slice(), tenants);
+    let ghost rs = reps@;
+    proof {
+        assert forall|k: int, i: int|
+            0 <= k < rs.len() && 0 <= i < rs[k]@.len() implies #[trigger] rs[k]@[i] < tenants@.len() by {
+            assert(is_rep(tenants@, reached[k]@[i] as int, rs[k]@[i] as int));
+        }
+    }
+    let order = first_reached(reps.as_slice(), Ghost(tenants@.len() as int));
+    // The first-named tenants `order` holds, each its own first.
+    proof {
+        assert forall|a: int| 0 <= a < order@.len() implies is_rep(
+            tenants@,
+            #[trigger] order@[a] as int,
+            order@[a] as int,
+        ) by {
+            assert(named_by_some(rs, order@[a] as int));
+            let m = choose|m: int| 0 <= m < rs.len() && #[trigger] contains_index(rs[m]@, order@[a] as int);
+            let i = choose|i: int| 0 <= i < rs[m]@.len() && rs[m]@[i] == order@[a];
+            let t = reached[m]@[i] as int;
+            assert(is_rep(tenants@, t, rs[m]@[i] as int));
+            assert forall|j: int| 0 <= j < order@[a] implies !#[trigger] same_name(
+                tenants@,
+                j,
+                order@[a] as int,
+            ) by {
+                assert(!same_name(tenants@, j, t));
+            }
+        }
+        assert forall|k: int, x: int|
+            0 <= k < reads@.len() && is_rep(tenants@, x, x) implies (contains_index(rs[k]@, x)
+            <==> #[trigger] reaches_name(tenants@, reads@[k], x, runs@, wide)) by {
+            assert forall|i: int| 0 <= i < rs[k]@.len() implies is_rep(
+                tenants@,
+                reached[k]@[i] as int,
+                #[trigger] rs[k]@[i] as int,
+            ) by {}
+            assert forall|t: int| (contains_index(reached[k]@, t) <==> #[trigger] rule_reaches(
+                tenants@,
+                reads@[k],
+                t,
+                runs@,
+                wide,
+            )) by {
+                if contains_index(reached[k]@, t) {
+                    let i = choose|i: int| 0 <= i < reached[k]@.len() && reached[k]@[i] == t;
+                    assert(reached[k]@[i] < tenants@.len());
+                }
+            }
+            lemma_rep_names(tenants@, reads@, reached, rs, runs@, wide, k, x);
+        }
+    }
+    let mut rules: Vec<Vec<usize>> = Vec::new();
+    let mut g = 0;
+    while g < order.len()
+        invariant
+            0 <= g <= order@.len(),
+            rules@.len() == g,
+            rs == reps@,
+            rs.len() == reads@.len(),
+            forall|a: int| 0 <= a < g ==> increasing(#[trigger] rules@[a]@),
+            forall|a: int, j: int|
+                0 <= a < g && 0 <= j < rules@[a]@.len() ==> #[trigger] rules@[a]@[j] < reads@.len(),
+            forall|a: int, k: int|
+                #![trigger rules@[a], rs[k]]
+                0 <= a < g && 0 <= k < reads@.len() ==> (contains_index(rules@[a]@, k)
+                    <==> contains_index(rs[k]@, order@[a] as int)),
+        decreases order@.len() - g,
+    {
+        let these = rules_reaching(reps.as_slice(), order[g]);
+        let ghost old_rules = rules@;
+        rules.push(these);
+        proof {
+            assert forall|a: int, k: int|
+                #![trigger rules@[a], rs[k]]
+                0 <= a < g + 1 && 0 <= k < reads@.len() implies (contains_index(rules@[a]@, k)
+                <==> contains_index(rs[k]@, order@[a] as int)) by {
+                if a == g {
+                    assert(rules@[a] == these);
+                } else {
+                    assert(rules@[a] == old_rules[a]);
+                }
+            }
+        }
+        g += 1;
+    }
+    proof {
+        assert forall|g2: int, k: int|
+            #![trigger rules@[g2], reads@[k]]
+            0 <= g2 < rules@.len() && 0 <= k < reads@.len() implies (contains_index(rules@[g2]@, k)
+            <==> reaches_name(tenants@, reads@[k], order@[g2] as int, runs@, wide)) by {
+            assert(contains_index(rules@[g2]@, k) <==> contains_index(rs[k]@, order@[g2] as int));
+            assert(is_rep(tenants@, order@[g2] as int, order@[g2] as int));
+        }
+        assert forall|a: int, b: int|
+            #![trigger order@[a], order@[b]]
+            0 <= a < b < order@.len() implies !same_name(tenants@, order@[a] as int, order@[b] as int) by {
+            lemma_rep(tenants@, order@[a] as int, order@[b] as int, order@[a] as int, order@[b] as int);
+        }
+        assert forall|a: int, b: int|
+            #![trigger order@[a], order@[b]]
+            0 <= a < b < order@.len() implies name_first_no_later(tenants@, reads@, order@[a] as int, order@[b] as int, runs@, wide) by {
+            assert(first_no_later(rs, order@[a] as int, order@[b] as int));
+            let m = choose|m: int|
+                0 <= m < rs.len() && #[trigger] contains_index(rs[m]@, order@[a] as int) && !named_before(rs, order@[b] as int, m);
+            assert(is_rep(tenants@, order@[a] as int, order@[a] as int));
+            assert(is_rep(tenants@, order@[b] as int, order@[b] as int));
+            assert(reaches_name(tenants@, reads@[m], order@[a] as int, runs@, wide));
+            assert forall|k2: int| 0 <= k2 < m implies !#[trigger] reaches_name(tenants@, reads@[k2], order@[b] as int, runs@, wide) by {
+                if reaches_name(tenants@, reads@[k2], order@[b] as int, runs@, wide) {
+                    assert(contains_index(rs[k2]@, order@[b] as int));
+                }
+            }
+        }
+        assert forall|k: int, t: int|
+            0 <= k < reads@.len() && #[trigger] rule_reaches(tenants@, reads@[k], t, runs@, wide)
+                implies exists|g2: int| 0 <= g2 < order@.len() && #[trigger] same_name(tenants@, order@[g2] as int, t) by {
+            assert(contains_index(reached[k]@, t));
+            let i = choose|i: int| 0 <= i < reached[k]@.len() && reached[k]@[i] == t;
+            assert(is_rep(tenants@, t, rs[k]@[i] as int));
+            assert(contains_index(order@, rs[k]@[i] as int));
+            let g2 = choose|g2: int| 0 <= g2 < order@.len() && order@[g2] == rs[k]@[i];
+            assert(same_name(tenants@, order@[g2] as int, t));
+        }
+        assert forall|k: int|
+            #![trigger reads@[k]]
+            0 <= k < reads@.len() implies (contains_index(routes.unrouted@, k) <==> reaches_none(
+            tenants@,
+            reads@[k],
+            runs@,
+            wide,
+        )) by {
+            assert(reached[k]@.len() == 0 <==> exists|j: int|
+                0 <= j < routes.unrouted@.len() && routes.unrouted@[j] == k);
+            if reached[k]@.len() > 0 {
+                let t = reached[k]@[0] as int;
+                assert(contains_index(reached[k]@, t));
+                assert(rule_reaches(tenants@, reads@[k], t, runs@, wide));
+            } else {
+                assert forall|t: int| !#[trigger] rule_reaches(tenants@, reads@[k], t, runs@, wide) by {
+                    if rule_reaches(tenants@, reads@[k], t, runs@, wide) {
+                        assert(contains_index(reached[k]@, t));
+                    }
+                }
+            }
+        }
+    }
+    ByTenant { tenants: order, rules, unrouted: routes.unrouted }
+}
+
+} // verus!
 
 impl Tenant {
     /// The plan's view of a configured tenant: the strategies it names (a
@@ -589,30 +2555,17 @@ impl Tenant {
             manual: tenant.manual,
         }
     }
-
-    /// Whether a run with `runs` deploys a `rule` rule here (`accepts`).
-    pub fn accepts(&self, rule: StatusStrategy, runs: &[StatusStrategy]) -> bool {
-        runs.iter()
-            .filter(|run| self.strategies.contains(run))
-            .any(|run| deploys(rule, *run))
-    }
 }
 
-/// Why a rule block does not select a tenant, or `None` when it does
-/// (`tenant_skip_reason`): a block that lists `tenants` selects only those;
-/// otherwise every tenant that is not `manual`. The planner and the
-/// documentation's Deployment section both read it here, so a page never
-/// says a rule reaches a tenant that deploy skips.
-pub fn tenant_skip_reason(name: &str, manual: bool, listed: &[String]) -> Option<&'static str> {
-    if !listed.is_empty() {
-        return (!listed.iter().any(|item| item == name)).then_some("not listed by the rule");
-    }
-    manual.then_some("manual tenant: only rules that list it under tenants reach it")
+/// The tenants a rule block lists under `tenants`.
+pub fn listed_tenants(block: &Json) -> Vec<String> {
+    crate::deploy::strings(block.get("tenants"))
 }
 
 /// The tenants a rule's block reaches: those listed by
 /// the block when it lists any, else every tenant that is not `manual`, each
-/// when it accepts a run strategy that deploys the block's status.
+/// when it accepts a run strategy that deploys the block's status
+/// ([`reaching`], proved, #2618).
 pub fn rule_tenants<'t>(
     tenants: &'t [Tenant],
     block: &Json,
@@ -620,17 +2573,9 @@ pub fn rule_tenants<'t>(
     runs: &[StatusStrategy],
     wide: bool,
 ) -> Vec<&'t Tenant> {
-    let listed = crate::deploy::strings(block.get("tenants"));
-    tenants
-        .iter()
-        .filter(|tenant| tenant_skip_reason(&tenant.name, tenant.manual, &listed).is_none())
-        .filter(|tenant| {
-            if wide {
-                runs.iter().any(|run| tenant.strategies.contains(run))
-            } else {
-                tenant.accepts(strategy, runs)
-            }
-        })
+    reaching(tenants, &listed_tenants(block), strategy, runs, wide)
+        .into_iter()
+        .filter_map(|at| tenants.get(at))
         .collect()
 }
 
@@ -647,13 +2592,7 @@ pub fn unrouted_reason(
     runs: &[StatusStrategy],
     wide: bool,
 ) -> String {
-    let takes = |tenant: &&Tenant| {
-        if wide {
-            runs.iter().any(|run| tenant.strategies.contains(run))
-        } else {
-            tenant.accepts(strategy, runs)
-        }
-    };
+    let takes = |tenant: &&Tenant| tenant.takes(strategy, runs, wide);
     let strategy = strategy.name();
     let accepting: Vec<&Tenant> = tenants.iter().filter(takes).collect();
     let listed = matches!(block.get("tenants"), Some(Json::Array(items)) if !items.is_empty());
@@ -672,7 +2611,139 @@ pub fn unrouted_reason(
     }
 }
 
+/// Why a planned rule the workspace's index does not hold is not sent: the
+/// run routes a rule by the block the index reads (#2618).
+pub const UNREAD_REASON: &str = "not sent: the workspace index holds no rule with this uuid";
+
+/// Each platform's tenants and the rules each takes, in the deployment's
+/// order (`deploy`'s and the dry run's targets).
+pub type Targets = IndexMap<String, IndexMap<String, Vec<String>>>;
+
+/// A rule no tenant of a platform takes: (platform, uuid, reason).
+pub type Unrouted = Vec<(String, String, String)>;
+
+/// Why a rule reaches no tenant: the status the routing read (its block
+/// is read again for a rule that reaches none, so a run keeps no copy of
+/// every rule's block), or the reason it could not read them.
+enum Unread {
+    /// The rule's status on the platform and its strategy.
+    Block {
+        status: String,
+        strategy: StatusStrategy,
+    },
+    /// The index does not hold it, or its status maps to no strategy.
+    Reason(String),
+}
+
+/// Where the rules of `deployment` go, per platform but those of `skip`
+/// (the dry run reports tenantless platforms on their own): each rule to
+/// the tenants it reaches, or in the unrouted rules with why. The deploy
+/// sends and the dry run previews this one routing (#2936, #2937): a rule
+/// the index does not hold, or whose status names no strategy, reaches no
+/// tenant and is listed, never dropped (#2618), and the status is read as
+/// the plan selected it (a number is its text). Proved
+/// ([`route_by_name`]): every rule is under exactly the tenant names it
+/// reaches, each once and in the rules' order, or unrouted, once.
+pub fn targets(
+    workspace: &opentide_workspace::Workspace,
+    owned: &crate::Owned,
+    deployment: &IndexMap<String, Vec<String>>,
+    skip: &[&String],
+    runs: &[StatusStrategy],
+    wide: bool,
+) -> (Targets, Unrouted) {
+    let index = workspace.index();
+    let mut targets: Targets = IndexMap::new();
+    let mut unrouted: Unrouted = Vec::new();
+    for (platform, uuids) in deployment {
+        if skip.contains(&platform) {
+            continue;
+        }
+        let tenants: Vec<Tenant> = tenants(&owned.config, &PlatformKey::new(platform))
+            .iter()
+            .map(Tenant::from_config)
+            .collect();
+        // The rule's block on the platform; `None` when the index does not
+        // hold the rule.
+        let block_of = |uuid: &String| -> Option<Json> {
+            let rule = index.get("rule", uuid).and_then(|object| object.root())?;
+            Some(
+                Json::from_node(rule)
+                    .get("configurations")
+                    .and_then(|configurations| configurations.get(platform))
+                    .cloned()
+                    .unwrap_or(Json::Null),
+            )
+        };
+        let unread = |reason: String| {
+            let read = RuleRead {
+                listed: Vec::new(),
+                strategy: None,
+            };
+            (read, Unread::Reason(reason))
+        };
+        let read = |uuid: &String| -> (RuleRead, Unread) {
+            let Some(block) = block_of(uuid) else {
+                return unread(UNREAD_REASON.to_owned());
+            };
+            // The status as the plan read it (`select`): a number is its text.
+            let status = crate::deploy::status(&block).unwrap_or_default();
+            match owned.statuses.strategy(&status) {
+                Ok(strategy) => {
+                    let read = RuleRead {
+                        listed: listed_tenants(&block),
+                        strategy: Some(strategy),
+                    };
+                    (read, Unread::Block { status, strategy })
+                }
+                Err(error) => unread(format!("not sent: {error}")),
+            }
+        };
+        let (reads, why): (Vec<RuleRead>, Vec<Unread>) = uuids.iter().map(read).unzip();
+        // Proved (`route_by_name`): one entry a tenant name some rule
+        // reaches, in the order the rules first reach them, with exactly the
+        // rules that reach a tenant of that name, in order, each once; every
+        // other rule unrouted, once. Two tenants of one name (no check
+        // refuses them) share one entry.
+        let routes = route_by_name(&tenants, &reads, runs, wide);
+        let per_tenant: IndexMap<String, Vec<String>> = routes
+            .tenants
+            .iter()
+            .zip(&routes.rules)
+            .filter_map(|(&at, rules)| {
+                let named = rules
+                    .iter()
+                    .filter_map(|&k| uuids.get(k))
+                    .map(|uuid| canonical_uuid(uuid))
+                    .collect();
+                Some((tenants.get(at)?.name.clone(), named))
+            })
+            .collect();
+        let listed = routes
+            .unrouted
+            .iter()
+            .filter_map(|&at| Some((uuids.get(at)?, why.get(at)?)));
+        for (uuid, unread) in listed {
+            let reason = match unread {
+                Unread::Reason(reason) => reason.clone(),
+                Unread::Block { status, strategy } => {
+                    let block = block_of(uuid).unwrap_or(Json::Null);
+                    unrouted_reason(platform, &tenants, &block, status, *strategy, runs, wide)
+                }
+            };
+            unrouted.push((platform.clone(), canonical_uuid(uuid), reason));
+        }
+        targets.insert(platform.clone(), per_tenant);
+    }
+    (targets, unrouted)
+}
+
+verus! {
+
 /// One rule on one tenant (`PlannedChange`).
+// Its `action` is a `&'static str`, which Verus gives no `Clone` spec; no proof
+// clones a change.
+#[verifier::allow(autoderive_clone_without_spec)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     /// The platform.
@@ -693,6 +2764,8 @@ pub struct Change {
     /// `action` is `delete` and its `status` the one its file last had.
     pub retired: bool,
 }
+
+} // verus!
 
 /// The actions, in tally order, with their words in a plan.
 pub const ACTIONS: [(&str, &str); 5] = [
@@ -799,7 +2872,11 @@ pub fn state_ids(
     Some(found)
 }
 
-/// What a change does.
+/// What a change does: `delete` only for a status that maps to
+/// `DELETION` and `disable` only for one that maps to `DISABLEMENT`
+/// ([`action_of`], proved, #2618). `known` (the deployment state's id) is
+/// read only for a change that creates or updates on a tenant of a
+/// platform whose ids the state keeps.
 pub fn action(
     statuses: &Statuses,
     platform: &str,
@@ -807,25 +2884,85 @@ pub fn action(
     status: &str,
     known: &dyn Fn() -> Option<String>,
 ) -> &'static str {
-    match statuses.strategy(status) {
-        Ok(StatusStrategy::Deletion) => return "delete",
-        Ok(StatusStrategy::Disablement) => return "disable",
-        _ => {}
-    }
+    let strategy = statuses.strategy(status).ok();
     // A platform plugin records the ids its platform gives, as the built-in
     // platforms whose external id the deployment state keeps do (UC-4.5b).
-    if !opentide_workspace::state::stores_ids(platform) {
-        return "upsert";
-    }
-    if !has_tenant {
-        return "create";
-    }
-    if known().is_some() {
-        "update"
-    } else {
-        "create"
+    let stores_ids = opentide_workspace::state::stores_ids(platform);
+    let lookup = !strategy.is_some_and(retiring) && stores_ids && has_tenant;
+    action_of(
+        strategy,
+        stores_ids,
+        has_tenant,
+        lookup && known().is_some(),
+    )
+    .name()
+}
+
+verus! {
+
+/// What a change does on a platform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// `create`.
+    Create,
+    /// `update`.
+    Update,
+    /// `upsert`: create or update, on a platform whose ids the state does
+    /// not keep.
+    Upsert,
+    /// `disable`.
+    Disable,
+    /// `delete`.
+    Delete,
+}
+
+impl Action {
+    /// Its word in a plan (`ACTIONS`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Action::Create => "create",
+            Action::Update => "update",
+            Action::Upsert => "upsert",
+            Action::Disable => "disable",
+            Action::Delete => "delete",
+        }
     }
 }
+
+/// What a change of a rule whose status maps to `strategy` does, on a
+/// platform whose ids the state keeps (`stores_ids`) or not, on a tenant
+/// (`has_tenant`) or not, the state knowing its id (`known`) or not:
+/// `Delete` exactly under `DELETION`, `Disable` exactly under
+/// `DISABLEMENT`; otherwise `Upsert` where no id is kept, `Update` where
+/// the state knows the id on a tenant, else `Create`.
+pub fn action_of(strategy: Option<StatusStrategy>, stores_ids: bool, has_tenant: bool, known: bool) -> (r: Action)
+    ensures
+        (r == Action::Delete) == (strategy == Some(StatusStrategy::Deletion)),
+        (r == Action::Disable) == (strategy == Some(StatusStrategy::Disablement)),
+        strategy != Some(StatusStrategy::Deletion) && strategy != Some(StatusStrategy::Disablement)
+            ==> r == (if !stores_ids {
+            Action::Upsert
+        } else if has_tenant && known {
+            Action::Update
+        } else {
+            Action::Create
+        }),
+{
+    match strategy {
+        Some(StatusStrategy::Deletion) => return Action::Delete,
+        Some(StatusStrategy::Disablement) => return Action::Disable,
+        _ => {},
+    }
+    if !stores_ids {
+        Action::Upsert
+    } else if has_tenant && known {
+        Action::Update
+    } else {
+        Action::Create
+    }
+}
+
+} // verus!
 
 /// The environment variable that lets a deploy change more rules on one
 /// tenant than `max_changed_rules` allows, as `--allow-bulk` does.
@@ -843,6 +2980,8 @@ pub fn max_changed_rules(config: &Config) -> usize {
         .map_or(default, |limit| usize::try_from(limit).unwrap_or(default))
 }
 
+verus! {
+
 /// A tenant a deploy would change more rules on than `max_changed_rules`
 /// allows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -854,6 +2993,479 @@ pub struct Bulk {
     /// The rules the run would create, update, disable or delete there.
     pub changes: usize,
 }
+
+/// Whether `change` is one on the tenant `tenant` of `platform`.
+pub open spec fn on(change: Change, platform: Seq<char>, tenant: Seq<char>) -> bool {
+    &&& change.platform@ == platform
+    &&& change.tenant is Some
+    &&& change.tenant->Some_0@ == tenant
+}
+
+/// The platform and tenant a change is on (when it names a tenant).
+pub open spec fn key_of(change: Change) -> (Seq<char>, Seq<char>) {
+    (change.platform@, change.tenant->Some_0@)
+}
+
+/// The platform and tenant a `Bulk` row names.
+pub open spec fn bulk_key(row: Bulk) -> (Seq<char>, Seq<char>) {
+    (row.platform@, row.tenant@)
+}
+
+/// How many of `changes` are on the tenant `tenant` of `platform`.
+pub open spec fn changes_on(changes: Seq<Change>, platform: Seq<char>, tenant: Seq<char>) -> nat
+    decreases changes.len(),
+{
+    if changes.len() == 0 {
+        0
+    } else {
+        changes_on(changes.drop_last(), platform, tenant) + if on(changes.last(), platform, tenant) {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// No more changes on a tenant than changes, and none unless one is on it.
+proof fn lemma_changes_on(changes: Seq<Change>, platform: Seq<char>, tenant: Seq<char>)
+    ensures
+        changes_on(changes, platform, tenant) <= changes.len(),
+        changes_on(changes, platform, tenant) > 0 ==> exists|j: int|
+            0 <= j < changes.len() && on(#[trigger] changes[j], platform, tenant),
+    decreases changes.len(),
+{
+    if changes.len() > 0 {
+        let rest = changes.drop_last();
+        lemma_changes_on(rest, platform, tenant);
+        if changes_on(rest, platform, tenant) > 0 {
+            let j = choose|j: int| 0 <= j < rest.len() && on(#[trigger] rest[j], platform, tenant);
+            assert(changes[j] == rest[j]);
+        }
+        if on(changes.last(), platform, tenant) {
+            assert(changes[changes.len() - 1] == changes.last());
+        }
+    }
+}
+
+/// One more change counts on its own tenant only.
+proof fn lemma_changes_on_step(changes: Seq<Change>, i: int, platform: Seq<char>, tenant: Seq<char>)
+    requires
+        0 <= i < changes.len(),
+    ensures
+        changes_on(changes.take(i + 1), platform, tenant) == changes_on(changes.take(i), platform, tenant)
+            + if on(changes[i], platform, tenant) {
+            1nat
+        } else {
+            0nat
+        },
+{
+    assert(changes.take(i + 1).drop_last() =~= changes.take(i));
+    assert(changes.take(i + 1).last() == changes[i]);
+}
+
+/// Whether two changes are on the same tenant of the same platform.
+fn same_tenant(a: &Change, b: &Change) -> (r: bool)
+    requires
+        b.tenant is Some,
+    ensures
+        r == on(*a, b.platform@, b.tenant->Some_0@),
+{
+    match (&a.tenant, &b.tenant) {
+        (Some(x), Some(y)) => a.platform == b.platform && *x == *y,
+        _ => false,
+    }
+}
+
+/// The tenant of `firsts` that `changes[i]` is on, if any: `keys` are their
+/// platforms and tenants, and `candidates` every one of them whose tenant
+/// has `changes[i]`'s name (those of other names are not looked at).
+fn find_tenant(
+    changes: &[Change],
+    firsts: &[usize],
+    candidates: &[usize],
+    i: usize,
+    Ghost(keys): Ghost<Seq<(Seq<char>, Seq<char>)>>,
+) -> (r: Option<usize>)
+    requires
+        i < changes@.len(),
+        changes@[i as int].tenant is Some,
+        keys.len() == firsts@.len(),
+        forall|h: int|
+            0 <= h < firsts@.len() ==> #[trigger] firsts@[h] < changes@.len()
+                && changes@[firsts@[h] as int].tenant is Some && keys[h] == key_of(
+                changes@[firsts@[h] as int],
+            ),
+        forall|m: int| 0 <= m < candidates@.len() ==> #[trigger] candidates@[m] < firsts@.len(),
+        forall|h: int|
+            0 <= h < firsts@.len() && (#[trigger] keys[h]).1 == changes@[i as int].tenant->Some_0@
+                ==> candidates@.contains(h as usize),
+    ensures
+        r matches Some(g) ==> g < firsts@.len() && on(
+            changes@[i as int],
+            keys[g as int].0,
+            keys[g as int].1,
+        ),
+        r is None ==> forall|h: int|
+            0 <= h < firsts@.len() ==> !on(changes@[i as int], (#[trigger] keys[h]).0, keys[h].1),
+{
+    // A position in `firsts` fits a `usize`.
+    let _tenants = firsts.len();
+    let mut m = 0;
+    while m < candidates.len()
+        invariant
+            0 <= m <= candidates@.len(),
+            i < changes@.len(),
+            keys.len() == firsts@.len(),
+            forall|h: int|
+                0 <= h < firsts@.len() ==> #[trigger] firsts@[h] < changes@.len()
+                    && changes@[firsts@[h] as int].tenant is Some && keys[h] == key_of(
+                    changes@[firsts@[h] as int],
+                ),
+            firsts@.len() == _tenants,
+            forall|n: int| 0 <= n < candidates@.len() ==> #[trigger] candidates@[n] < firsts@.len(),
+            forall|h: int|
+                0 <= h < firsts@.len() && (#[trigger] keys[h]).1 == changes@[i as int].tenant->Some_0@
+                    ==> candidates@.contains(h as usize),
+            forall|n: int|
+                0 <= n < m ==> !on(
+                    changes@[i as int],
+                    keys[(#[trigger] candidates@[n]) as int].0,
+                    keys[candidates@[n] as int].1,
+                ),
+        decreases candidates@.len() - m,
+    {
+        let g = candidates[m];
+        if same_tenant(&changes[i], &changes[firsts[g]]) {
+            return Some(g);
+        }
+        m += 1;
+    }
+    proof {
+        assert forall|h: int| 0 <= h < firsts@.len() implies !on(changes@[i as int], (#[trigger] keys[h]).0, keys[h].1) by {
+            if on(changes@[i as int], keys[h].0, keys[h].1) {
+                assert(candidates@.contains(h as usize));
+                let n = choose|n: int| 0 <= n < candidates@.len() && candidates@[n] == h as usize;
+                assert(!on(changes@[i as int], keys[candidates@[n] as int].0, keys[candidates@[n] as int].1));
+            }
+        }
+    }
+    None
+}
+
+/// `named` with the tenant `h` of `firsts`, named `tenant`, noted: each
+/// name to the tenants of `firsts[..h + 1]` that have it.
+#[expect(clippy::ptr_arg, reason = "Verus specifies `String::clone`, which the key needs")]
+#[expect(
+    clippy::manual_unwrap_or_default,
+    reason = "with `unwrap_or_default` the folder walk's proof went past its rlimit"
+)]
+fn note_tenant(
+    named: &mut StringHashMap<Vec<usize>>,
+    tenant: &String,
+    h: usize,
+    Ghost(keys): Ghost<Seq<(Seq<char>, Seq<char>)>>,
+)
+    requires
+        old(named).well_formed(),
+        keys.len() == h + 1,
+        keys[h as int].1 == tenant@,
+        forall|t: Seq<char>, m: int|
+            old(named)@.contains_key(t) && 0 <= m < old(named)@[t]@.len() ==> #[trigger] old(named)@[t]@[m] < h,
+        forall|g: int|
+            0 <= g < h ==> old(named)@.contains_key((#[trigger] keys[g]).1) && old(named)@[keys[g].1]@.contains(
+                g as usize,
+            ),
+    ensures
+        final(named).well_formed(),
+        forall|t: Seq<char>, m: int|
+            final(named)@.contains_key(t) && 0 <= m < final(named)@[t]@.len() ==> #[trigger] final(named)@[t]@[m] < h
+                + 1,
+        forall|g: int|
+            0 <= g < h + 1 ==> final(named)@.contains_key((#[trigger] keys[g]).1) && final(named)@[keys[g].1]@.contains(
+                g as usize,
+            ),
+{
+    let ghost before = named@;
+    let mut list = match named.insert(tenant.clone(), Vec::new()) {
+        Some(list) => list,
+        None => Vec::new(),
+    };
+    let ghost old_list = list@;
+    list.push(h);
+    named.insert(tenant.clone(), list);
+    proof {
+        let t = tenant@;
+        assert(named@ =~= before.insert(t, list));
+        assert(before.contains_key(t) ==> old_list == before[t]@);
+        assert(!before.contains_key(t) ==> old_list.len() == 0);
+        assert(list@ == old_list.push(h));
+        assert forall|t2: Seq<char>, m: int|
+            named@.contains_key(t2) && 0 <= m < named@[t2]@.len() implies #[trigger] named@[t2]@[m] < h + 1 by {
+            if t2 == t {
+                if m < old_list.len() {
+                    assert(named@[t2]@[m] == before[t]@[m]);
+                }
+            } else {
+                assert(named@[t2] == before[t2]);
+            }
+        }
+        assert forall|g: int| 0 <= g < h + 1 implies named@.contains_key((#[trigger] keys[g]).1)
+            && named@[keys[g].1]@.contains(g as usize) by {
+            if g == h {
+                assert(list@[old_list.len() as int] == g as usize);
+            } else {
+                assert(before.contains_key(keys[g].1));
+                assert(before[keys[g].1]@.contains(g as usize));
+                if keys[g].1 == t {
+                    let m = choose|m: int| 0 <= m < old_list.len() && old_list[m] == g as usize;
+                    assert(list@[m] == g as usize);
+                } else {
+                    assert(named@[keys[g].1] == before[keys[g].1]);
+                }
+            }
+        }
+    };
+}
+
+/// The tenants `changes` changes more than `limit` rules on, in the order the
+/// plan reaches them: the dry run counts every row of the plan, as the real run
+/// does, which learns a rule fails only as it sends. A platform with no tenant
+/// has none to name. `limit` 0 allows any number.
+///
+/// Proved (#2618): it names exactly the tenants with more than `limit`
+/// changes, each once, with its count (`changes_on`); `limit` 0 names none.
+#[expect(clippy::too_many_lines, reason = "the proof's invariants and steps are most of its lines")]
+// The routing proofs beside it (#2937) give the solver more to read.
+#[verifier::rlimit(30)]
+pub fn bulk(changes: &[Change], limit: usize) -> (r: Vec<Bulk>)
+    ensures
+        limit == 0 ==> r@.len() == 0,
+        forall|k: int|
+            0 <= k < r@.len() ==> (#[trigger] r@[k]).changes == changes_on(
+                changes@,
+                r@[k].platform@,
+                r@[k].tenant@,
+            ) && r@[k].changes > limit,
+        forall|j: int, k: int|
+            0 <= j < k < r@.len() ==> bulk_key(#[trigger] r@[j]) != bulk_key(#[trigger] r@[k]),
+        limit > 0 ==> forall|i: int|
+            0 <= i < changes@.len() && (#[trigger] changes@[i]).tenant is Some && changes_on(
+                changes@,
+                changes@[i].platform@,
+                changes@[i].tenant->Some_0@,
+            ) > limit ==> exists|k: int|
+                0 <= k < r@.len() && bulk_key(#[trigger] r@[k]) == key_of(changes@[i]),
+{
+    let mut over: Vec<Bulk> = Vec::new();
+    if limit == 0 {
+        return over;
+    }
+    // The first change on each tenant, in order, and the changes on it so far.
+    let mut firsts: Vec<usize> = Vec::new();
+    let mut counts: Vec<usize> = Vec::new();
+    let ghost mut keys: Seq<(Seq<char>, Seq<char>)> = Seq::empty();
+    // Each tenant's name, to the tenants of `firsts` that have it (one per
+    // platform with a tenant of that name): a change is compared with
+    // those only, not with every tenant.
+    let mut named: StringHashMap<Vec<usize>> = StringHashMap::new();
+    let mut i = 0;
+    while i < changes.len()
+        invariant
+            0 <= i <= changes@.len(),
+            firsts@.len() == counts@.len(),
+            keys.len() == firsts@.len(),
+            forall|h: int|
+                0 <= h < firsts@.len() ==> #[trigger] firsts@[h] < changes@.len()
+                    && changes@[firsts@[h] as int].tenant is Some && keys[h] == key_of(
+                    changes@[firsts@[h] as int],
+                ),
+            forall|g: int, h: int| 0 <= g < h < keys.len() ==> #[trigger] keys[g] != #[trigger] keys[h],
+            forall|h: int|
+                0 <= h < counts@.len() ==> #[trigger] counts@[h] == changes_on(
+                    changes@.take(i as int),
+                    keys[h].0,
+                    keys[h].1,
+                ),
+            forall|j: int|
+                0 <= j < i && (#[trigger] changes@[j]).tenant is Some ==> exists|h: int|
+                    0 <= h < keys.len() && #[trigger] keys[h] == key_of(changes@[j]),
+            named.well_formed(),
+            forall|t: Seq<char>, m: int|
+                named@.contains_key(t) && 0 <= m < named@[t]@.len() ==> #[trigger] named@[t]@[m] < firsts@.len(),
+            forall|h: int|
+                0 <= h < firsts@.len() ==> named@.contains_key((#[trigger] keys[h]).1) && named@[keys[h].1]@.contains(
+                    h as usize,
+                ),
+        decreases changes@.len() - i,
+    {
+        let ghost old_counts = counts@;
+        let ghost old_keys = keys;
+        if let Some(tenant) = &changes[i].tenant {
+            let found = {
+                let none: Vec<usize> = Vec::new();
+                let candidates = match named.get(tenant.as_str()) {
+                    Some(candidates) => candidates,
+                    None => &none,
+                };
+                proof {
+                    assert forall|h: int|
+                        0 <= h < firsts@.len() && (#[trigger] keys[h]).1 == changes@[i as int].tenant->Some_0@
+                            implies candidates@.contains(h as usize) by {
+                        assert(named@.contains_key(keys[h].1));
+                    }
+                    assert forall|m: int| 0 <= m < candidates@.len() implies #[trigger] candidates@[m] < firsts@.len() by {
+                        assert(named@.contains_key(tenant@));
+                    }
+                }
+                find_tenant(changes, firsts.as_slice(), candidates.as_slice(), i, Ghost(keys))
+            };
+            match found {
+                Some(g) => {
+                    proof {
+                        lemma_changes_on(changes@.take(i as int), keys[g as int].0, keys[g as int].1);
+                    }
+                    counts.set(g, counts[g] + 1);
+                },
+                None => {
+                    proof {
+                        let key = key_of(changes@[i as int]);
+                        lemma_changes_on(changes@.take(i as int), key.0, key.1);
+                        if changes_on(changes@.take(i as int), key.0, key.1) > 0 {
+                            let j = choose|j: int|
+                                0 <= j < i && on(#[trigger] changes@.take(i as int)[j], key.0, key.1);
+                            assert(changes@.take(i as int)[j] == changes@[j]);
+                            let h = choose|h: int| 0 <= h < keys.len() && #[trigger] keys[h] == key_of(changes@[j]);
+                            assert(on(changes@[i as int], keys[h].0, keys[h].1));
+                        }
+                    }
+                    let h = firsts.len();
+                    firsts.push(i);
+                    counts.push(1);
+                    proof {
+                        keys = keys.push(key_of(changes@[i as int]));
+                    };
+                    note_tenant(&mut named, tenant, h, Ghost(keys));
+                },
+            }
+        }
+        proof {
+            assert forall|h: int|
+                0 <= h < counts@.len() implies #[trigger] counts@[h] == changes_on(
+                changes@.take(i + 1),
+                keys[h].0,
+                keys[h].1,
+            ) by {
+                lemma_changes_on_step(changes@, i as int, keys[h].0, keys[h].1);
+                if h < old_counts.len() {
+                    assert(keys[h] == old_keys[h]);
+                }
+            }
+            assert forall|j: int|
+                0 <= j < i + 1 && (#[trigger] changes@[j]).tenant is Some implies exists|h: int|
+                0 <= h < keys.len() && #[trigger] keys[h] == key_of(changes@[j]) by {
+                if j < i {
+                    let h = choose|h: int| 0 <= h < old_keys.len() && #[trigger] old_keys[h] == key_of(changes@[j]);
+                    assert(keys[h] == old_keys[h]);
+                } else if keys.len() == old_keys.len() + 1 {
+                    assert(keys[old_keys.len() as int] == key_of(changes@[j]));
+                } else {
+                    let g = choose|g: int| 0 <= g < keys.len() && on(changes@[i as int], #[trigger] keys[g].0, keys[g].1);
+                    assert(keys[g] == key_of(changes@[j]));
+                }
+            }
+        }
+        i += 1;
+    }
+    assert(changes@.take(changes@.len() as int) == changes@);
+    let ghost mut picked: Seq<int> = Seq::empty();
+    let mut g = 0;
+    while g < firsts.len()
+        invariant
+            0 < limit,
+            0 <= g <= firsts@.len(),
+            firsts@.len() == counts@.len(),
+            keys.len() == firsts@.len(),
+            forall|h: int|
+                0 <= h < firsts@.len() ==> #[trigger] firsts@[h] < changes@.len()
+                    && changes@[firsts@[h] as int].tenant is Some && keys[h] == key_of(
+                    changes@[firsts@[h] as int],
+                ),
+            forall|f: int, h: int| 0 <= f < h < keys.len() ==> #[trigger] keys[f] != #[trigger] keys[h],
+            forall|h: int|
+                0 <= h < counts@.len() ==> #[trigger] counts@[h] == changes_on(
+                    changes@,
+                    keys[h].0,
+                    keys[h].1,
+                ),
+            // `over` is the tenants of `firsts[..g]` over the limit, in order.
+            picked.len() == over@.len(),
+            forall|k: int|
+                0 <= k < over@.len() ==> 0 <= #[trigger] picked[k] < g && bulk_key(over@[k])
+                    == keys[picked[k]] && over@[k].changes == counts@[picked[k]]
+                    && over@[k].changes > limit,
+            forall|j: int, k: int| 0 <= j < k < over@.len() ==> #[trigger] picked[j] < #[trigger] picked[k],
+            forall|h: int|
+                0 <= h < g && #[trigger] counts@[h] > limit ==> exists|k: int|
+                    0 <= k < over@.len() && #[trigger] picked[k] == h,
+        decreases firsts@.len() - g,
+    {
+        if counts[g] > limit {
+            let first = &changes[firsts[g]];
+            let tenant = match &first.tenant {
+                Some(tenant) => tenant.clone(),
+                None => String::new(),
+            };
+            let ghost old_picked = picked;
+            over.push(Bulk { platform: first.platform.clone(), tenant, changes: counts[g] });
+            proof {
+                picked = picked.push(g as int);
+                assert forall|h: int|
+                    0 <= h < g + 1 && #[trigger] counts@[h] > limit implies exists|k: int|
+                    0 <= k < over@.len() && #[trigger] picked[k] == h by {
+                    if h < g {
+                        let k = choose|k: int| 0 <= k < old_picked.len() && #[trigger] old_picked[k] == h;
+                        assert(picked[k] == old_picked[k]);
+                    } else {
+                        assert(picked[old_picked.len() as int] == h);
+                    }
+                }
+            };
+        }
+        g += 1;
+    }
+    proof {
+        assert forall|i: int|
+            0 <= i < changes@.len() && (#[trigger] changes@[i]).tenant is Some && changes_on(
+                changes@,
+                changes@[i].platform@,
+                changes@[i].tenant->Some_0@,
+            ) > limit implies exists|k: int|
+            0 <= k < over@.len() && bulk_key(#[trigger] over@[k]) == key_of(changes@[i]) by {
+            let h = choose|h: int| 0 <= h < keys.len() && #[trigger] keys[h] == key_of(changes@[i]);
+            assert(counts@[h] > limit);
+            let k = choose|k: int| 0 <= k < over@.len() && #[trigger] picked[k] == h;
+            assert(bulk_key(over@[k]) == key_of(changes@[i]));
+        }
+        assert forall|j: int, k: int|
+            0 <= j < k < over@.len() implies bulk_key(#[trigger] over@[j]) != bulk_key(#[trigger] over@[k]) by {
+            assert(picked[j] < picked[k]);
+            assert(keys[picked[j]] != keys[picked[k]]);
+        }
+        assert forall|k: int|
+            0 <= k < over@.len() implies (#[trigger] over@[k]).changes == changes_on(
+            changes@,
+            over@[k].platform@,
+            over@[k].tenant@,
+        ) && over@[k].changes > limit by {
+            let h = picked[k];
+            assert(counts@[h] == changes_on(changes@, keys[h].0, keys[h].1));
+            assert(bulk_key(over@[k]) == keys[h]);
+        }
+    }
+    over
+}
+
+} // verus!
 
 impl Bulk {
     /// `{platform, tenant, changes}`.
@@ -867,33 +3479,6 @@ impl Bulk {
         );
         Json::Object(row)
     }
-}
-
-/// The tenants `changes` changes more than `limit` rules on, in the order the
-/// plan reaches them: the dry run counts every row of the plan, as the real run
-/// does, which learns a rule fails only as it sends. A platform with no tenant
-/// has none to name. `limit` 0 allows any number.
-pub fn bulk(changes: &[Change], limit: usize) -> Vec<Bulk> {
-    if limit == 0 {
-        return Vec::new();
-    }
-    let mut counts: IndexMap<(&str, &str), usize> = IndexMap::new();
-    for change in changes {
-        if let Some(tenant) = &change.tenant {
-            *counts
-                .entry((change.platform.as_str(), tenant.as_str()))
-                .or_default() += 1;
-        }
-    }
-    counts
-        .into_iter()
-        .filter(|(_, count)| *count > limit)
-        .map(|((platform, tenant), changes)| Bulk {
-            platform: platform.to_owned(),
-            tenant: tenant.to_owned(),
-            changes,
-        })
-        .collect()
 }
 
 /// The `bulk` of a result: the `limit` and each tenant over it.
@@ -1338,6 +3923,111 @@ mod tests {
         );
     }
 
+    /// The folder walk keeps `.yaml` and `.yml` files and nothing else: not
+    /// another extension, not a name without one.
+    #[test]
+    fn the_walk_lists_yaml_and_yml_files_only() {
+        let fs = opentide_workspace::MemoryFs::new();
+        for name in ["a.yaml", "b.yml", "c.txt", "d", "e.yaml.bak"] {
+            fs.write(format!("/ws/rules/{name}"), "name: x\n");
+        }
+        let rules = Path::new("/ws/rules");
+        let scope = local_scope(&fs, rules, "objects/rules");
+        assert_eq!(scope.files, [rules.join("a.yaml"), rules.join("b.yml")]);
+        assert!(scope.nested.is_empty());
+    }
+
+    fn statuses() -> Statuses {
+        Statuses(
+            vec![
+                ("STAGING".to_owned(), Preview),
+                ("RETIRED".to_owned(), Deletion),
+            ],
+            None,
+        )
+    }
+
+    /// `known` (the state's id) is read only for a change that creates or
+    /// updates on a tenant of a platform whose ids the state keeps; a change
+    /// that retires a rule, or one on a platform without ids or a tenant,
+    /// never reads it.
+    #[test]
+    fn the_state_is_asked_only_for_a_create_or_update_on_a_tenant() {
+        use std::cell::Cell;
+        let asked = Cell::new(0);
+        let known = || {
+            asked.set(asked.get() + 1);
+            Some("42".to_owned())
+        };
+        let statuses = statuses();
+        // Ids are kept (SentinelOne), a tenant, a live status: the id is read.
+        assert_eq!(
+            action(&statuses, "sentinel_one", true, "STAGING", &known),
+            "update"
+        );
+        assert_eq!(asked.replace(0), 1);
+        // No tenant: nothing to look up, so a create.
+        assert_eq!(
+            action(&statuses, "sentinel_one", false, "STAGING", &known),
+            "create"
+        );
+        assert_eq!(asked.replace(0), 0);
+        // Sentinel keeps no ids: an upsert, whatever the state holds.
+        assert_eq!(
+            action(&statuses, "sentinel", true, "STAGING", &known),
+            "upsert"
+        );
+        assert_eq!(asked.replace(0), 0);
+        assert_eq!(
+            action(&statuses, "sentinel", false, "STAGING", &known),
+            "upsert"
+        );
+        assert_eq!(asked.replace(0), 0);
+        // A retiring status deletes without reading the state.
+        assert_eq!(
+            action(&statuses, "sentinel_one", true, "RETIRED", &known),
+            "delete"
+        );
+        assert_eq!(asked.replace(0), 0);
+        assert_eq!(
+            action(&statuses, "sentinel", true, "RETIRED", &known),
+            "delete"
+        );
+        assert_eq!(asked.replace(0), 0);
+    }
+
+    /// The words of a plan's "not sent" line, one per reason (#1653).
+    #[test]
+    fn an_unrouted_rule_says_why_no_tenant_takes_it() {
+        let tenant =
+            |yaml: &str| Tenant::from_config(&ConfigTenant::from_json(&json(yaml)).unwrap());
+        let preview = tenant("{name: p, strategies: [preview]}");
+        let manual = tenant("{name: m, manual: true}");
+        let plain = json("{status: X}");
+        let listed = json("{status: X, tenants: [other]}");
+        let reason = |tenants: &[Tenant], block: &Json| {
+            unrouted_reason("splunk", tenants, block, "X", Release, &[Release], false)
+        };
+        assert_eq!(
+            reason(std::slice::from_ref(&preview), &plain),
+            "not sent: no splunk tenant takes its status X (RELEASE strategy)"
+        );
+        assert_eq!(
+            reason(&[], &listed),
+            "not sent: no splunk tenant takes its status X (RELEASE strategy)"
+        );
+        assert_eq!(
+            reason(std::slice::from_ref(&manual), &listed),
+            "not sent: its tenants list names no splunk tenant that takes its status X \
+             (RELEASE strategy)"
+        );
+        assert_eq!(
+            reason(std::slice::from_ref(&manual), &plain),
+            "not sent: the splunk tenants that take its status X (RELEASE strategy) are \
+             manual, and its tenants list does not name them"
+        );
+    }
+
     #[test]
     fn plan_messages_count_each_action() {
         let change = |action: &'static str, fails: bool| Change {
@@ -1506,5 +4196,53 @@ mod tests {
         let warning = nested_warning(&nested, "objects/rules");
         assert!(warning.starts_with("7 rule file(s) in subfolders of objects/rules"));
         assert!(warning.ends_with("objects/rules/x/4.yaml, +2 more"));
+    }
+
+    /// #2593: a linked folder under the rules folder is not read, so two
+    /// links to `.` read two folders, not 2^40 (the kernel's link limit).
+    /// The disk counts its listings and refuses past a thousand, so a walk
+    /// that follows links fails here instead of running for hours.
+    #[cfg(unix)]
+    #[test]
+    fn linked_folders_are_not_walked() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use opentide_workspace::fs::{DirEntry, EntryKind};
+
+        struct Counted(AtomicUsize);
+        impl FileSystem for Counted {
+            fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+                opentide_workspace::OsFs.read(path)
+            }
+            fn kind(&self, path: &Path) -> std::io::Result<EntryKind> {
+                opentide_workspace::OsFs.kind(path)
+            }
+            fn read_dir(&self, path: &Path) -> std::io::Result<Vec<DirEntry>> {
+                if self.0.fetch_add(1, Ordering::Relaxed) >= 1_000 {
+                    return Err(std::io::Error::other("too many listings"));
+                }
+                opentide_workspace::OsFs.read_dir(path)
+            }
+            fn resolve(&self, path: &Path) -> PathBuf {
+                opentide_workspace::OsFs.resolve(path)
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let rules = dir.path().join("objects/rules");
+        std::fs::create_dir_all(rules.join("sub")).unwrap();
+        std::fs::write(rules.join("a.yaml"), "name: a\n").unwrap();
+        std::fs::write(rules.join("sub/b.yaml"), "name: b\n").unwrap();
+        std::os::unix::fs::symlink(".", rules.join("one")).unwrap();
+        std::os::unix::fs::symlink(".", rules.join("two")).unwrap();
+        let fs = Counted(AtomicUsize::new(0));
+        let scope = local_scope(&fs, &rules, "objects/rules");
+        assert_eq!(
+            fs.0.load(Ordering::Relaxed),
+            2,
+            "the rules folder and sub are listed, the links are not"
+        );
+        assert_eq!(scope.files, [rules.join("a.yaml")]);
+        assert_eq!(scope.nested, ["objects/rules/sub/b.yaml"]);
     }
 }

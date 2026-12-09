@@ -31,6 +31,8 @@ fn corpus() -> Vec<PathBuf> {
 
 #[test]
 fn every_corpus_file_parses_losslessly() {
+    // No parse takes a repair: the grammar's events are one balanced root.
+    let repairs = opentide_parse::repairs();
     let files = corpus();
     assert!(files.len() > 200, "{} files", files.len());
     let (mut valid, mut broken) = (0, 0);
@@ -48,4 +50,5 @@ fn every_corpus_file_parses_losslessly() {
         }
     }
     assert!(valid > 150 && broken > 50, "{valid} valid, {broken} broken");
+    assert_eq!(opentide_parse::repairs(), repairs, "a parse took a repair");
 }

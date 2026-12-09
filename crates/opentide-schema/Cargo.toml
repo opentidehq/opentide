@@ -17,6 +17,8 @@ readme = "../COMPONENT.md"
 workspace = true
 
 [build-dependencies]
+# `src/vocab/version.rs`'s proofs (#2650), erased from the build script as from the crate.
+vstd.workspace = true
 opentide-dataset = { workspace = true, features = ["encode"] }
 opentide-core = { workspace = true, features = ["markdown"] }
 # The offers of the bundled vocabularies are worked out by build.rs from the same modules the crate
@@ -73,6 +75,8 @@ jiff = { workspace = true }
 # Exabeam's rule names compare as `str.casefold()` does (`exabeam_name_duplicate`):
 # full Unicode case folding, the crate the Exabeam connector matches names with.
 caseless.workspace = true
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 
 [dev-dependencies]
 # The Pydantic models' sentence-end pattern, with its look-ahead: the tests hold
@@ -81,3 +85,7 @@ fancy-regex.workspace = true
 insta.workspace = true
 strsim.workspace = true
 proptest.workspace = true
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

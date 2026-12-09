@@ -1,0 +1,13 @@
+diff --git a/crates/opentide-core/src/node/accounts.rs b/crates/opentide-core/src/node/accounts.rs
+index 1a2eb513d..c53cd555b 100644
+--- a/crates/opentide-core/src/node/accounts.rs
++++ b/crates/opentide-core/src/node/accounts.rs
+@@ -718,7 +718,7 @@ impl<F> Accounts<F> {
+                 == self.heaviest(),
+     {
+         let limit = self.limit();
+-        if self.root_size <= limit {
++        if self.root_size <= u64::MAX {
+             return None;
+         }
+         Some((limit, self.heaviest))

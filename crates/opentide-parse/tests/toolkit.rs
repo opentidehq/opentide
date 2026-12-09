@@ -13,7 +13,7 @@
 use logos::Logos;
 use opentide_parse::{
     ErrorKind, Event, Grammar, Input, Lexeme, MAX_TREE_DEPTH, Parser, SyntaxError, TREE_BUDGET,
-    TokenSet, build, debug_errors, debug_tree, lex,
+    build, debug_errors, debug_tree, lex, token_set,
 };
 use rowan::{SyntaxKind, TextRange, TextSize};
 use std::thread;
@@ -75,7 +75,7 @@ fn grammar(max_depth: u32) -> Grammar {
     Grammar {
         eof: EOF,
         error: ERROR,
-        trivia: TokenSet::new(&[WS]),
+        trivia: token_set![WS],
         max_depth,
     }
 }
@@ -111,7 +111,7 @@ fn items(p: &mut Parser<'_>) {
             p.bump();
             items(p);
             if !p.at(R) {
-                p.err_recover("missing `)`", TokenSet::new(&[R]));
+                p.err_recover("missing `)`", token_set![R]);
             }
             p.eat(R);
             m.complete(p, GROUP);
@@ -319,7 +319,13 @@ fn parse_with(source: &str, grammar: impl FnOnce(&mut Parser<'_>)) -> (String, V
     let input = Input::new(source, toy_lex(source), self::grammar(8));
     let mut p = Parser::new(&input);
     grammar(&mut p);
+    let repairs = opentide_parse::repairs();
     let parse = build(&input, p.finish());
+    assert_eq!(
+        opentide_parse::repairs(),
+        repairs,
+        "the toy grammar's events took a repair"
+    );
     let node = rowan::SyntaxNode::<Toy>::new_root(parse.green);
     assert_eq!(node.to_string(), source, "lossless");
     (debug_tree(&node, name), parse.errors)
@@ -376,11 +382,13 @@ fn a_node_can_be_preceded_again_after_an_abandon() {
     "#);
 }
 
+/// Preceding a node twice is a grammar's bug: never a panic, debug builds
+/// included. The second wrap is refused (a plain node opens instead) and
+/// counted; the tree stays one lossless root.
 #[test]
-#[cfg(debug_assertions)]
-#[should_panic(expected = "preceded twice")]
-fn preceding_a_node_twice_panics_in_debug_builds() {
-    let _ = parse_with("a", |p| {
+fn preceding_a_node_twice_is_counted_and_refused() {
+    let before = opentide_parse::repairs();
+    let (tree, errors) = parse_with("a", |p| {
         let root = p.start();
         let a = p.start();
         p.bump();
@@ -391,6 +399,15 @@ fn preceding_a_node_twice_panics_in_debug_builds() {
         outer.complete(p, PAIR);
         root.complete(p, ROOT);
     });
+    assert_eq!(opentide_parse::repairs(), before + 1);
+    assert!(errors.is_empty(), "{errors:?}");
+    insta::assert_snapshot!(tree, @r#"
+    ROOT@0..1
+      PAIR@0..1
+        GROUP@0..1
+          WORD@0..1 "a"
+        PAIR@1..1
+    "#);
 }
 
 /// A left-associative loop (`a b c …` as `((a b) c) …`, one `precede` per
@@ -572,6 +589,69 @@ fn a_grammar_reads_token_ranges_ahead_and_the_source() {
     root.complete(&mut p, ROOT);
     assert_eq!(p.nth_range(0), None, "at end of input");
     let _ = build(&input, p.finish());
+}
+
+/// The text of the token ahead, for a language's contextual keywords: trivia is
+/// skipped, `""` past the last token and once the parser has stalled.
+#[test]
+fn nth_text_reads_the_words_ahead_and_is_empty_past_them_and_once_stalled() {
+    let source = "ab (cd";
+    let input = Input::new(source, toy_lex(source), grammar(8));
+    let mut p = Parser::new(&input);
+    assert_eq!(p.nth_text(0), "ab");
+    assert_eq!(p.current_text(), "ab");
+    assert_eq!(p.nth_text(1), "(", "trivia is skipped");
+    assert_eq!(p.nth_text(2), "cd");
+    assert_eq!(p.nth_text(3), "", "past the last token");
+    p.bump();
+    assert_eq!(p.current_text(), "(");
+    let input = Input::new(source, toy_lex(source), grammar(8));
+    let mut p = Parser::with_fuel(&input, 3);
+    for _ in 0..10 {
+        let _ = p.at(WORD);
+    }
+    assert!(p.stalled());
+    assert_eq!(p.nth_text(0), "");
+    assert_eq!(p.nth_text(1), "");
+}
+
+/// `bump_as` consumes nothing at the end of the input: no token event is
+/// recorded for a token that is not there.
+#[test]
+fn bump_as_at_the_end_of_input_records_no_token() {
+    let source = "a";
+    let input = Input::new(source, toy_lex(source), grammar(8));
+    let mut p = Parser::new(&input);
+    p.bump_as(WORD);
+    assert!(p.at_eof());
+    p.bump_as(WORD);
+    p.bump_as(L);
+    let tokens = |events: &[Event]| {
+        events
+            .iter()
+            .filter(|e| matches!(e, Event::Token { .. }))
+            .count()
+    };
+    assert_eq!(tokens(&p.finish()), 1);
+}
+
+/// A parser prints its events and its open nodes (and not the rest of its state).
+#[test]
+fn a_parser_debug_prints_its_recorder() {
+    let source = "a";
+    let input = Input::new(source, toy_lex(source), grammar(8));
+    let mut p = Parser::new(&input);
+    let m = p.start();
+    p.bump();
+    m.complete(&mut p, ROOT);
+    let printed = format!("{p:?}");
+    assert!(printed.contains("rec: Recorder { events: ["), "{printed}");
+    assert!(printed.contains("Token { kind:"), "{printed}");
+    assert!(printed.contains("frames: ["), "{printed}");
+    assert!(
+        printed.contains("Recorder {") && printed.contains(".. }"),
+        "{printed}"
+    );
 }
 
 #[test]

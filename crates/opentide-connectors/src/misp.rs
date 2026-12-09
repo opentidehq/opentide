@@ -7,6 +7,7 @@
 //! recorded, never echoed, a fixed reason for every failure
 //! ([`MispCallError`]).
 
+use opentide_compile::path::seg;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -14,6 +15,7 @@ use std::time::Duration;
 use opentide_compile::json::{Json, Object};
 use tokio_util::sync::CancellationToken;
 
+use crate::paging::{Pages, Seen, Unique};
 use crate::{Environment, HttpClient, HttpSettings, TenantLabel};
 
 /// How long a request to the MISP instance may take.
@@ -21,7 +23,7 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// The events one search page asks for (`limit`); a shorter page is the last.
 pub const SEARCH_PAGE_SIZE: i64 = 100;
 /// The pages a search reads at most.
-const PAGE_CAP: i64 = 1000;
+const PAGE_CAP: usize = 1000;
 /// The `opentide` object template's UUID.
 pub const OPENTIDE_TEMPLATE_UUID: &str = "892fd46a-f69e-455c-8c4f-843a4b8f4295";
 /// The ATT&CK patterns' galaxy.
@@ -72,6 +74,15 @@ pub struct MispCallError {
     /// error, the cancellation), as the transport says it: never a body or
     /// a key. Not part of the reason the command reports.
     pub detail: Option<String>,
+}
+
+/// An event address no path segment can carry (empty, `.` or `..`): the
+/// request is refused and never sent.
+fn unsendable(error: opentide_compile::path::NotASegment) -> MispCallError {
+    MispCallError {
+        detail: Some(error.to_string()),
+        ..MispCallError::new(Kind::Rejected, "remote_rejected", None)
+    }
 }
 
 impl MispCallError {
@@ -287,7 +298,7 @@ impl MispClient {
         let mut builder = self
             .http
             .request(method, &url)
-            .header(http::header::AUTHORIZATION, &self.key)
+            .secret_header(http::header::AUTHORIZATION, &self.key)
             .header(http::header::USER_AGENT, &self.user_agent)
             .header(http::header::ACCEPT, "application/json")
             .header(http::header::CONTENT_TYPE, "application/json");
@@ -330,7 +341,10 @@ impl MispClient {
     fn view(&self, remote: &RemoteEvent) -> Result<Option<RemoteEvent>, MispCallError> {
         match self.request(
             crate::transport::Method::GET,
-            &format!("events/view/{}", remote.address()),
+            &format!(
+                "events/view/{}",
+                seg(&remote.address()).map_err(unsendable)?
+            ),
             None,
         ) {
             Ok(payload) => Ok(remote_event(&payload)),
@@ -340,10 +354,13 @@ impl MispClient {
     }
 
     fn load_clusters(&self, galaxy: &str) -> Result<Vec<GalaxyCluster>, MispCallError> {
-        let mut collected = Vec::new();
+        // The pager's steps are proved (`paging`): at most `PAGE_CAP` pages,
+        // and each cluster held once by its uuid.
+        let mut collected = Unique::new();
         let mut previous: Option<Vec<String>> = None;
-        let mut page = 1;
-        while page <= PAGE_CAP {
+        let mut pages = Pages::new(PAGE_CAP);
+        while pages.take() {
+            let page = i64::try_from(pages.page()).unwrap_or(i64::MAX);
             let body = Json::Object(
                 [
                     ("returnFormat", Json::Str("json".into())),
@@ -361,22 +378,26 @@ impl MispClient {
                 Some(&body),
             )?;
             let batch = event_nodes(&payload);
-            let mut identities = Vec::new();
-            for node in &batch {
-                if let Some(found) = cluster(node, galaxy) {
-                    identities.push(found.uuid.clone());
-                    collected.push(found);
-                }
+            let found: Vec<GalaxyCluster> = batch
+                .iter()
+                .filter_map(|node| cluster(node, galaxy))
+                .collect();
+            let identities: Vec<String> = found.iter().map(|found| found.uuid.clone()).collect();
+            // A server that ignores `page` answers the first page again: the
+            // repeat is checked before the page is kept, so no cluster is
+            // held twice (two would make each tag `cluster_ambiguous`).
+            if previous.as_ref() == Some(&identities) {
+                break;
             }
-            if i64::try_from(batch.len()).unwrap_or(i64::MAX) < SEARCH_PAGE_SIZE
-                || previous.as_ref() == Some(&identities)
-            {
+            for found in found {
+                (collected, _) = collected.keep(found.uuid.clone(), found);
+            }
+            if i64::try_from(batch.len()).unwrap_or(i64::MAX) < SEARCH_PAGE_SIZE {
                 break;
             }
             previous = Some(identities);
-            page += 1;
         }
-        Ok(collected)
+        Ok(collected.into_items())
     }
 }
 
@@ -413,10 +434,13 @@ impl Misp for MispClient {
 
     fn search_opentide_events(&self, object_uuid: &str) -> Result<Vec<RemoteEvent>, MispCallError> {
         let mut found = Vec::new();
-        let mut seen: Vec<String> = Vec::new();
+        // At most `PAGE_CAP` pages, each event viewed once by its uuid
+        // (`paging`, proved).
+        let mut seen = Seen::new();
         let mut previous: Option<Vec<String>> = None;
-        let mut page = 1;
-        while page <= PAGE_CAP {
+        let mut pages = Pages::new(PAGE_CAP);
+        while pages.take() {
+            let page = i64::try_from(pages.page()).unwrap_or(i64::MAX);
             let body = Json::Object(
                 [
                     ("returnFormat", Json::Str("json".into())),
@@ -441,10 +465,11 @@ impl Misp for MispClient {
                     continue;
                 };
                 identities.push(remote.event_uuid.clone());
-                if seen.contains(&remote.event_uuid) {
+                let fresh;
+                (seen, fresh) = seen.first_time(remote.event_uuid.clone());
+                if !fresh {
                     continue;
                 }
-                seen.push(remote.event_uuid.clone());
                 if let Some(full) = self.view(&remote)? {
                     found.push(full);
                 }
@@ -455,7 +480,6 @@ impl Misp for MispClient {
                 break;
             }
             previous = Some(identities);
-            page += 1;
         }
         Ok(found)
     }
@@ -469,7 +493,7 @@ impl Misp for MispClient {
     fn edit_event(&self, event_id: &str, event: &Json) -> Result<RemoteEvent, MispCallError> {
         let payload = self.request(
             crate::transport::Method::POST,
-            &format!("events/edit/{event_id}"),
+            &format!("events/edit/{}", seg(event_id).map_err(unsendable)?),
             Some(event),
         )?;
         remote_event(&payload)
@@ -479,7 +503,7 @@ impl Misp for MispClient {
     fn publish_event(&self, event_id: &str) -> Result<(), MispCallError> {
         self.request(
             crate::transport::Method::POST,
-            &format!("events/publish/{event_id}"),
+            &format!("events/publish/{}", seg(event_id).map_err(unsendable)?),
             None,
         )
         .map(|_| ())
@@ -488,7 +512,7 @@ impl Misp for MispClient {
     fn unpublish_event(&self, event_id: &str) -> Result<(), MispCallError> {
         self.request(
             crate::transport::Method::POST,
-            &format!("events/unpublish/{event_id}"),
+            &format!("events/unpublish/{}", seg(event_id).map_err(unsendable)?),
             None,
         )
         .map(|_| ())
@@ -497,7 +521,7 @@ impl Misp for MispClient {
     fn delete_event(&self, event_id: &str) -> Result<(), MispCallError> {
         match self.request(
             crate::transport::Method::DELETE,
-            &format!("events/{event_id}"),
+            &format!("events/{}", seg(event_id).map_err(unsendable)?),
             None,
         ) {
             Ok(_) => Ok(()),
@@ -867,6 +891,24 @@ fn flag(value: Option<&Json>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An event address that is no path segment is refused with the reason
+    /// the transport gives, kept as the detail (not part of the reason the
+    /// command reports) so the log says which address it was.
+    #[test]
+    fn an_unsendable_address_is_rejected_with_the_segment_error_as_detail() {
+        let refused = unsendable(seg("..").unwrap_err());
+        assert_eq!(refused.kind, Kind::Rejected);
+        assert_eq!(refused.reason, "remote_rejected");
+        assert_eq!(refused.status, None);
+        assert_eq!(
+            refused.detail.as_deref(),
+            Some(
+                "\"..\" cannot be one segment of a request's path: an empty name, `.` or `..` \
+                 would ask for another path"
+            )
+        );
+    }
 
     fn json(text: &str) -> Json {
         serde_json::from_str(text).unwrap()

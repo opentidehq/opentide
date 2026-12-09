@@ -116,6 +116,84 @@ fn an_invalid_escape_of_a_multi_byte_character_is_one_error_on_it() {
     }
 }
 
+/// #2591: `\u{D800}` and `\u{110000}` passed the check, but they are no character, so
+/// the string had no value and its regex checks were skipped. Elasticsearch refuses both.
+#[test]
+fn a_unicode_escape_that_is_no_character_is_an_error() {
+    for escape in [r"\u{D800}", r"\u{dfff}", r"\u{110000}", r"\u{FFFFFFFF}"] {
+        let src = format!(r#"process where a regex "x{escape}y""#);
+        let found = analyze(&src).diagnostics;
+        let errors: Vec<_> = found
+            .iter()
+            .filter(|d| d.code == codes::EQL_PARSE_ERROR)
+            .collect();
+        assert_eq!(errors.len(), 1, "{src}: {found:?}");
+        assert!(errors[0].message.contains(escape), "{}", errors[0].message);
+        let start = errors[0].range.start.character as usize;
+        let end = errors[0].range.end.character as usize;
+        assert_eq!(src.get(start..end), Some(escape));
+    }
+    for escape in [r"\u{D7FF}", r"\u{E000}", r"\u{10FFFF}", r"\u{41}"] {
+        let src = format!(r#"process where a == "x{escape}y""#);
+        assert_eq!(codes_of(&src), Vec::<String>::new(), "{src}");
+        assert!(crate::regex::string_value(&format!("\"{escape}\"")).is_some());
+    }
+}
+
+/// #2670: `string_value` decoded `\u{1}`, `\u{+41}`, nine digits and an unclosed `\u{41`,
+/// which the check refuses (and Elasticsearch with it), so the regex checks warned about a
+/// value the query cannot have. The decoder fails exactly when the check reports an error.
+#[test]
+fn a_malformed_unicode_escape_has_no_value() {
+    for escape in [r"\u{1}", r"\u{+41}", r"\u{000000041}", r"\u{41"] {
+        let src = format!(r#"process where a regex "^x{escape}""#);
+        assert_eq!(
+            codes_of(&src),
+            vec![codes::EQL_PARSE_ERROR.to_string()],
+            "{src}"
+        );
+        assert_eq!(
+            crate::regex::string_value(&format!("\"x{escape}\"")),
+            None,
+            "{escape}"
+        );
+    }
+}
+
+/// #2670: the escape kernels the check and the decoder share. A span ends past the whole
+/// escaped character, on a char boundary; a `\u{h}` decodes to the character `h` names.
+#[test]
+fn the_escape_kernels_read_whole_characters() {
+    for (t, end) in [
+        ("\"\\é\"", 4),
+        ("\"\\日\"", 5),
+        ("\"\\😀\"", 6),
+        ("\"\\x\"", 3),
+    ] {
+        assert_eq!(crate::builder::escaped_end(t, 1), end, "{t}");
+        assert!(t.is_char_boundary(end));
+    }
+    assert_eq!(crate::builder::escaped_end("\"x\"", 1), 3);
+    assert_eq!(crate::builder::escaped_end("\"x\"", 9), 3);
+    let token = br#""\u{1F600}x""#;
+    assert_eq!(
+        crate::builder::unicode_escape(token, 1),
+        Some((9, '\u{1F600}'))
+    );
+    for bad in [
+        &br#""\u{D800}""#[..],
+        br#""\u{110000}""#,
+        br#""\u{1}""#,
+        br#""\x""#,
+    ] {
+        assert_eq!(crate::builder::unicode_escape(bad, 1), None);
+    }
+    assert_eq!(
+        crate::regex::string_value(r#""a\u{E9}b\u{1F600}""#).as_deref(),
+        Some("aéb😀")
+    );
+}
+
 #[test]
 fn cidr_match_on_a_non_ip_ecs_field_is_a_hint() {
     let found = with_severity(r#"network where cidrMatch(host.name, "10.0.0.0/8")"#);
@@ -152,6 +230,54 @@ fn maxspan_units_follow_the_builder() {
     assert!(
         codes_of("sequence with maxspan=500ms [process where true] [file where true]").is_empty()
     );
+}
+
+/// The units the completion offers are the ones the proved kernel reads,
+/// each with its factor (`opentide_core::duration::maxspan_factor`).
+#[test]
+fn maxspan_units_are_the_kernels() {
+    for (name, factor) in MAXSPAN_UNITS {
+        assert_eq!(
+            opentide_core::duration::maxspan_factor(name),
+            Some(*factor),
+            "{name}"
+        );
+    }
+    for other in ["", "w", "M", "MS", "sec", "mss", "ms "] {
+        assert_eq!(
+            opentide_core::duration::maxspan_factor(other),
+            None,
+            "{other}"
+        );
+    }
+}
+
+/// A value `str::parse::<u64>` reads, the leading `+` and the bound
+/// included, is the one the kernel reads.
+#[test]
+fn maxspan_values_read_as_str_parse_does() {
+    for text in [
+        "",
+        "+",
+        "0",
+        "+0",
+        "00",
+        "7",
+        "+7",
+        "-7",
+        "1.5",
+        "18446744073709551615",
+        "18446744073709551616",
+        "99999999999999999999",
+        "1 ",
+        "٣",
+    ] {
+        assert_eq!(
+            opentide_core::duration::decimal_u64(text),
+            text.parse::<u64>().ok(),
+            "{text:?}"
+        );
+    }
 }
 
 #[test]
@@ -726,4 +852,143 @@ mod walk_tests {
             assert_eq!(visits() - before, elements, "{source:?}");
         }
     }
+}
+
+/// Sources made to make a scan read what it read before, once for each opener, read at most
+/// the proved bound (`scans::lex_reads_linear`: `(WORK_K + WORK_F) * len + WORK_D`, 21 bytes
+/// for each byte and 4096) and lex in time linear in their length (a rescan for each of
+/// 200 000 openers would not finish). The count is the scans' own (`scans::READS`), so a
+/// disabled memo or a wrong offset fails here, not on a clock. The lexemes tile the source.
+#[test]
+fn hostile_openers_lex_in_linear_time() {
+    let n = 200_000;
+    let sources = [
+        "?\"".repeat(n),
+        "?'x".repeat(n),
+        format!("?\"{}", "\\\"".repeat(n)),
+        "`".repeat(n),
+        format!("{}x", "``".repeat(n)),
+        "[1 ".repeat(n),
+        "[ ".repeat(n),
+        "/* ".repeat(n),
+        "/*/".repeat(n),
+        "/* /* ".repeat(n),
+        "\"\"\"".repeat(n),
+        "'\\".repeat(n),
+        "1e+".repeat(n),
+        ".5e".repeat(n),
+    ];
+    for source in sources {
+        crate::lexer::scans::READS.with(|reads| reads.set(0));
+        let lexemes = crate::lexer::lex(&source);
+        let reads = crate::lexer::scans::READS.with(std::cell::Cell::get);
+        let end = lexemes.last().map_or(0, |l| usize::from(l.range.end()));
+        assert_eq!(end, source.len(), "{:?}", source.get(..12));
+        assert!(
+            reads <= 21 * source.len() + 4096,
+            "{:?}: {reads} reads, {} bytes",
+            source.get(..12),
+            source.len()
+        );
+    }
+}
+
+/// The proved scans lex as the scans before them did (`lexer_as_before`): every source of up
+/// to five characters of an alphabet that holds each scan's openers, closers and escapes, and a
+/// pseudo-random set of longer ones.
+#[test]
+fn the_proved_scans_are_the_ones_before_them() {
+    let alphabet: Vec<char> = "\"'?`[]/*\\1e.+ \nx\r-0é".chars().collect();
+    let same = |source: &str| {
+        let now = crate::lexer::lex(source);
+        let before = crate::lexer_as_before::lex(source);
+        let spans = |lexemes: &[opentide_parse::Lexeme]| -> Vec<_> {
+            lexemes.iter().map(|l| (l.kind, l.range)).collect()
+        };
+        assert_eq!(spans(&now), spans(&before), "{source:?}");
+    };
+    let mut source = String::new();
+    let mut counters = vec![0_usize; 0];
+    for len in 0..=5_usize {
+        counters.clear();
+        counters.resize(len, 0);
+        loop {
+            source.clear();
+            source.extend(counters.iter().map(|&i| alphabet[i]));
+            same(&source);
+            let mut at = 0;
+            while at < len {
+                counters[at] += 1;
+                if counters[at] < alphabet.len() {
+                    break;
+                }
+                counters[at] = 0;
+                at += 1;
+            }
+            if at == len {
+                break;
+            }
+        }
+    }
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    for _ in 0..200_000 {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let len = usize::try_from(state >> 59).unwrap_or(0) + 6;
+        source.clear();
+        let mut bits = state;
+        for _ in 0..len {
+            bits = bits.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let index = usize::try_from((bits >> 33) % alphabet.len() as u64).unwrap_or(0);
+            source.push(alphabet[index]);
+        }
+        same(&source);
+    }
+}
+
+/// Whether `source` is told an `in` list mixes strings and numbers.
+fn mixes_in_list(source: &str) -> bool {
+    analyze(source)
+        .diagnostics
+        .iter()
+        .any(|d| d.code == codes::EQL_ARGUMENT_TYPE && d.message.contains("mixes strings"))
+}
+
+/// A sign on a number leaves it a number, and a sign on a string makes its
+/// type unknown; parentheses alone change neither.
+#[test]
+fn signs_and_parentheses_decide_the_type_an_in_list_value_has() {
+    assert!(mixes_in_list(r#"any where x in ("a", 1)"#));
+    // Parentheses keep a string a string.
+    assert!(mixes_in_list(r#"any where x in (("a"), 1)"#));
+    // A signed number is still a number.
+    assert!(mixes_in_list(r#"any where x in ("a", -1)"#));
+    // A signed string is not known to be a string.
+    assert!(!mixes_in_list(r#"any where x in (-"a", 1)"#));
+}
+
+/// A cached span is the span: the whole file for the root, trivia around the
+/// query included, and the first to the last visible token for every node
+/// below it.
+#[test]
+fn the_cached_span_of_a_node_is_its_span() {
+    let source = "  process where true  // note\n";
+    let parse = crate::parser::parse(source);
+    let root = crate::syntax::SyntaxNode::new_root(parse.green.clone());
+    let mut edges = crate::nav::Edges::default();
+    assert_eq!(
+        edges.span(&root),
+        opentide_core::ByteSpan::new(0, source.len())
+    );
+    let mut nodes = 0;
+    for node in root.descendants() {
+        assert_eq!(edges.span(&node), crate::nav::span(&node), "{node:?}");
+        nodes += 1;
+    }
+    assert!(nodes > 2, "{nodes}");
+    // A node below the root starts at its first token, not at the file's start.
+    let query = root.first_child().unwrap();
+    assert_eq!(edges.span(&query).start, 2);
+    assert_eq!(edges.span(&query).end, "  process where true".len());
 }

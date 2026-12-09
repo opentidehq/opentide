@@ -4,9 +4,10 @@
 
 ## Versions
 
-`[meta].version` is `0.3.3` (every generated grammar carries it, so a grammar change bumps the patch too) (0.3.0 added the embedded query regions in the Tide grammar, #171; 0.3.3 the Elastic ones, #1809). Policy:
+`[meta].version` is `0.3.4` (every generated grammar carries it, so a grammar change bumps the patch too) (0.3.0 added the embedded query regions in the Tide grammar, #171; 0.3.3 the Elastic ones, #1809; 0.3.4 the YAML scopes, #1809). Policy:
 
 - Renaming or removing a capture is a **major** break. Editors and the highlight zip key off the name. Do not rename.
+- Changing a capture's `tm` scope is a change consumers keyed on scopes see, so it bumps the version and needs a Breaking note in the changelog.
 - Adding a capture is a **minor**. Bump the patch or minor in `[meta].version` when you add one (`markdown.*` and `macro` were the 0.2.0 additions). Appending to `legend` is the compatible direction. Inserting in the middle changes semantic-token type indexes, which is a break for clients that cached the legend. Append.
 
 Every legend string has a `[captures."<name>"]` table with `tm`, `monaco`, and `helix`. Dotted names are quoted TOML keys (`[captures."operator.pipe"]`).
@@ -37,7 +38,7 @@ Commit the generated files. Do not hand-edit them. Editor repos copy the zip pro
 
 ## The Tide grammar's scopes
 
-A Tide construct's TextMate scope is generated, not hand-picked (`crates/opentide-highlight/src/tide_grammar.rs`): the base scope of the LSP token type of its capture (`lsp_token_type_index`, `LSP_TYPE_SCOPES`) plus a suffix, so a theme colours the grammar's text as it colours the server's token for it and nothing recolours when the tokens land. The `tm` of the `tide.*` and `markdown.*` captures in `spec.toml` is that same string (`crates/opentide-highlight/tests/tide_scopes.rs` checks it). A key's colon and a list dash have no semantic token (`lsp_capture_has_semantic_token`) and a YAML punctuation scope. `highlights/test/tide_alignment.test.mjs` holds the grammar to the `opentide-yaml` token-type scopes of the VS Code extension (copied to `highlights/test/fixtures/`), and `crates/opentide-analysis/tests/tide_alignment.rs` holds the fixture to the server.
+A Tide construct's TextMate scope is generated, not hand-picked (`crates/opentide-highlight/src/tide_grammar.rs`): the base scope of the LSP token type of its capture (`lsp_token_type_index`, `LSP_TYPE_SCOPES`) plus a suffix, so a theme colours the grammar's text as it colours the server's token for it and nothing recolours when the tokens land. Three types take the scopes of a YAML file instead, the ones the VS Code extension's `semanticTokenScopes` lists first, because themes such as GitHub, Dracula and Monokai leave `variable.other.property` and `string` plain: a key is `entity.name.tag.yaml.tide`, a plain value `string.unquoted.plain.out.yaml.tide` (a quoted value adds it to its quote scope, block text is `string.unquoted.block.yaml.tide`), an enumeration member `variable.other.enummember.tide support.constant.enum.tide`. The grammar's innermost scope is that first scope or under one of the type's. The `tm` of the `tide.*` and `markdown.*` captures in `spec.toml` is that same string (`crates/opentide-highlight/tests/tide_scopes.rs` checks it). A key's colon and a list dash have no semantic token (`lsp_capture_has_semantic_token`) and a YAML punctuation scope. `highlights/test/tide_alignment.test.mjs` holds the grammar to the `opentide-yaml` token-type scopes of the VS Code extension (copied to `highlights/test/fixtures/`), and `crates/opentide-analysis/tests/tide_alignment.rs` holds the fixture to the server.
 
 ## Captures
 

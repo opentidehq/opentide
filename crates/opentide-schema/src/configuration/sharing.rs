@@ -14,6 +14,7 @@ use regex::Regex;
 
 use super::Severity;
 use super::codes;
+use super::merge::Plan;
 use super::models::{MispIntegration, ObjectFamily, Redacted, is_table_array};
 use super::repr;
 use crate::from_node::{Context, FromNode};
@@ -336,14 +337,22 @@ fn reject_duplicate_names(
     duplicated
 }
 
+/// The `[[integration]]` blocks merged by `name`, layer over layer: the
+/// blocks in the order their names first appear, each block's keys in the
+/// order they first appear, a later layer's value of a key replacing the
+/// earlier one in its place. Both are the proved plan of a keyed merge
+/// (`merge::Plan`: `group_keys` and `chain_groups`), which
+/// `merge::fold::lemma_plan_is_the_fold` proves is the documented pairwise
+/// merge; with a value replacing the one before it, a key's merged value is
+/// its last (`lemma_replace_is_the_last`).
 fn merge_named<'n>(
     items: &[Located<'n>],
     integration: &str,
     issues: &mut Vec<SharingIssue>,
 ) -> Vec<Merged<'n>> {
-    let mut merged: Vec<(String, Merged<'n>)> = Vec::new();
-    for item in items {
-        let Some(name) = item.name() else {
+    let names: Vec<Option<&str>> = items.iter().map(Located::name).collect();
+    for (item, name) in items.iter().zip(&names) {
+        if name.is_none() {
             issues.push(SharingIssue {
                 integration: Some(integration.to_owned()),
                 field_name: Some("name".to_owned()),
@@ -353,36 +362,51 @@ fn merge_named<'n>(
                     format!("A [[{integration}]] block is missing name."),
                 )
             });
-            continue;
-        };
-        let position = match merged.iter().position(|(seen, _)| seen == name) {
-            Some(position) => position,
-            None => {
-                merged.push((
-                    name.to_owned(),
-                    Merged {
-                        raw: Vec::new(),
-                        provenance: BTreeMap::new(),
-                        occurrences: Vec::new(),
-                    },
-                ));
-                merged.len() - 1
-            }
-        };
-        let current = &mut merged[position].1;
-        current.occurrences.push((item.layer, item.index));
-        if let Value::Map(entries) = item.table.value() {
-            for entry in entries {
-                let key = entry.key.to_string();
-                match current.raw.iter_mut().find(|(seen, _)| *seen == key) {
-                    Some((_, value)) => *value = entry.value,
-                    None => current.raw.push((key.clone(), entry.value)),
-                }
-                current.provenance.insert(key, (item.layer, item.index));
-            }
         }
     }
-    merged.into_iter().map(|(_, merged)| merged).collect()
+    let bytes: Vec<Option<&[u8]>> = names.iter().map(|name| name.map(str::as_bytes)).collect();
+    let blocks = Plan::new(&bytes, 0);
+    let mut merged = Vec::with_capacity(blocks.count);
+    for block in 0..blocks.count {
+        let mut current = Merged {
+            raw: Vec::new(),
+            provenance: BTreeMap::new(),
+            occurrences: Vec::new(),
+        };
+        // The block's entries, layer by layer: each key with its value and
+        // the block it was set in.
+        let mut entries: Vec<(String, Node<'n>, (usize, usize))> = Vec::new();
+        for at in blocks.members(block) {
+            let Some(item) = items.get(at) else {
+                continue;
+            };
+            current.occurrences.push((item.layer, item.index));
+            if let Value::Map(table) = item.table.value() {
+                entries.extend(
+                    table.into_iter().map(|entry| {
+                        (entry.key.to_string(), entry.value, (item.layer, item.index))
+                    }),
+                );
+            }
+        }
+        let keys: Vec<Option<&[u8]>> = entries
+            .iter()
+            .map(|(key, ..)| Some(key.as_bytes()))
+            .collect();
+        let fields = Plan::new(&keys, 0);
+        for field in 0..fields.count {
+            let (Some(first), Some(last)) = (
+                fields.lead.get(field).and_then(|&at| entries.get(at)),
+                fields.members(field).last().and_then(|at| entries.get(at)),
+            ) else {
+                continue;
+            };
+            current.raw.push((first.0.clone(), last.1));
+            current.provenance.insert(first.0.clone(), last.2);
+        }
+        merged.push(current);
+    }
+    merged
 }
 
 /// The code of an invalid value, by its key (the spec checker's codes).
@@ -563,5 +587,78 @@ fn issue(
         field_name: Some(field.to_owned()),
         location: Some((layer, index)),
         occurrences: merged.occurrences.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::configuration::toml::parse;
+
+    /// Blocks merge by name across layers in the order their names first
+    /// appear, and a block's keys in the order they first appear, a later
+    /// layer's value replacing the earlier one in its place (#2626: the plan
+    /// `lemma_plan_is_the_fold` proves is the pairwise merge).
+    #[test]
+    fn blocks_merge_by_name_and_keys_keep_their_place() {
+        let layers = [
+            parse("[[misp]]\nname = \"a\"\nurl = \"u1\"\nmax_tlp = \"red\"\n[[misp]]\nname = \"b\"\nurl = \"v\"\n").unwrap(),
+            parse("[[misp]]\nurl = \"none\"\n[[misp]]\nname = \"c\"\n").unwrap(),
+            parse("[[misp]]\nmax_tlp = \"amber\"\nname = \"a\"\nenabled = false\n").unwrap(),
+        ];
+        let items: Vec<Located<'_>> = layers
+            .iter()
+            .enumerate()
+            .flat_map(|(layer, tree)| {
+                let Value::Seq(blocks) = tree.node().get("misp").unwrap().value() else {
+                    unreachable!()
+                };
+                blocks
+                    .into_iter()
+                    .enumerate()
+                    .map(move |(index, table)| Located {
+                        layer,
+                        index,
+                        table,
+                    })
+            })
+            .collect();
+        let mut issues = Vec::new();
+        let merged = merge_named(&items, "misp", &mut issues);
+        let summary: Vec<Vec<(String, String)>> = merged
+            .iter()
+            .map(|block| {
+                block
+                    .raw
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.to_string()))
+                    .collect()
+            })
+            .collect();
+        let pairs = |all: &[(&str, &str)]| -> Vec<(String, String)> {
+            all.iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        assert_eq!(
+            summary,
+            [
+                pairs(&[
+                    ("name", "a"),
+                    ("url", "u1"),
+                    ("max_tlp", "amber"),
+                    ("enabled", "false")
+                ]),
+                pairs(&[("name", "b"), ("url", "v")]),
+                pairs(&[("name", "c")]),
+            ]
+        );
+        assert_eq!(merged[0].occurrences, [(0, 0), (2, 0)]);
+        assert_eq!(merged[0].provenance["url"], (0, 0));
+        assert_eq!(merged[0].provenance["max_tlp"], (2, 0));
+        // The block with no name is left out, with its finding.
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code, codes::MISSING_FIELD);
+        assert_eq!(issues[0].location, Some((1, Some(0))));
     }
 }

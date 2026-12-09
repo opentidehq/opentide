@@ -1074,7 +1074,7 @@ pub(crate) fn block_strategy(
     cx: &opentide_compile::Context<'_>,
 ) -> Result<(CJson, StatusStrategy), String> {
     let block = rule.block(platform).cloned().unwrap_or(CJson::Null);
-    let status = block.get("status").map(Json::to_text).unwrap_or_default();
+    let status = opentide_compile::deploy::status(&block).unwrap_or_default();
     let strategy = cx.statuses.strategy(&status).map_err(|error| match error {
         strategy::StatusError::Invalid(message) => message,
         other @ strategy::StatusError::Unknown(_) => other.to_string(),

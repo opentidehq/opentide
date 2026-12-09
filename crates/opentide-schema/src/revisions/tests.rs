@@ -227,6 +227,12 @@ fn every_object_revision_has_a_struct_and_every_struct_a_revision() {
             .unwrap_or_else(|errors| panic!("{identifier}: {errors:#?}"));
         assert_eq!(object.schema_identifier(), *identifier);
         assert_eq!(object.revision().identifier, *identifier);
+        // The proofs' version of the object is its identifier's.
+        let id = object.revision().id();
+        assert_eq!(
+            object.version(),
+            crate::vocab::Version::new(id.major(), id.minor())
+        );
     }
 }
 
@@ -521,5 +527,58 @@ proptest! {
             }
             (expected, outcome) => prop_assert!(false, "{:?}: expected {:?}, got {:?}", written, expected, outcome),
         }
+    }
+}
+
+/// `newest` (the proved `newest_index` over the family's versions) is what
+/// sorting the family's revisions and taking the last gives, for every family
+/// the registry holds and for names it does not.
+#[test]
+fn newest_is_the_last_of_the_sorted_revisions() {
+    let mut families = families();
+    families.extend(["Rule", " rule ", "nope", ""].map(str::to_owned));
+    for family in families {
+        let sorted = revisions_of(&family).pop();
+        assert_eq!(newest(&family), sorted, "{family:?}");
+    }
+    assert_eq!(newest("rule").unwrap().identifier, "rule::1.1");
+    assert_eq!(newest("nope"), None);
+}
+
+/// The dispatch's table, the proved `route`, row for row.
+#[test]
+fn route_is_the_documented_table() {
+    use super::dispatch::{MetadataShape, Probe, Route, route};
+    let probe = |has_model, metadata, schema_missing, registered, in_family| Probe {
+        has_model,
+        metadata,
+        schema_missing,
+        registered,
+        in_family,
+    };
+    let mapping = MetadataShape::Mapping;
+    for (probe, expected) in [
+        (probe(false, mapping, false, true, true), Route::NoModel),
+        (
+            probe(true, MetadataShape::Absent, false, true, true),
+            Route::SchemaMissing,
+        ),
+        (
+            probe(true, MetadataShape::NotAMapping, false, true, true),
+            Route::MetadataNotAMapping,
+        ),
+        (probe(true, mapping, true, true, true), Route::SchemaMissing),
+        (probe(true, mapping, false, true, true), Route::Registered),
+        (probe(true, mapping, false, true, false), Route::OtherFamily),
+        (
+            probe(true, mapping, false, false, true),
+            Route::UnknownRevision,
+        ),
+        (
+            probe(true, mapping, false, false, false),
+            Route::UnknownIdentifier,
+        ),
+    ] {
+        assert_eq!(route(probe), expected, "{probe:?}");
     }
 }

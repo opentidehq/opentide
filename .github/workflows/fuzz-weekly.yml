@@ -1,0 +1,49 @@
+name: Fuzz weekly
+
+# The weekly deep run and the bug-history benchmark (#2782): engine-fuzz.yml in
+# its `weekly` mode. The schedule is here and not in engine-fuzz.yml because
+# ci.yml's nightly calls that workflow, and what the nightly calls has no
+# schedule of its own (tests/test_ci/test_workflows.py). Run workflow takes the
+# same short budgets as engine-fuzz.yml's. Never on a pull request or a push.
+on:
+  schedule:
+    # Sundays, after the night's own run (ci.yml's 01:11) has finished.
+    - cron: "23 6 * * 0"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Minutes per target, in place of the weekly run's (empty: 240, and 120 for session, serve and mcp)"
+        type: string
+        default: ""
+      targets:
+        description: "Targets to fuzz, comma-separated (empty: the week's)"
+        type: string
+        default: ""
+      week:
+        description: "The rotation's row to fuzz, counted from 0 (empty: this week's)"
+        type: string
+        default: ""
+      history-minutes:
+        description: "Minutes each fixed bug may take to be found (empty: 30)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  weekly:
+    name: Weekly fuzz
+    # The caller's permissions cap every job of engine-fuzz.yml: only its `report` and
+    # `history-report` write (issues).
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    uses: ./.github/workflows/engine-fuzz.yml
+    with:
+      mode: weekly
+      minutes: ${{ inputs.minutes }}
+      targets: ${{ inputs.targets }}
+      week: ${{ inputs.week }}
+      history-minutes: ${{ inputs.history-minutes }}

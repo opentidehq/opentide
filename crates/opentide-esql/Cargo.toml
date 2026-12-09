@@ -20,9 +20,13 @@ opentide-ecs.workspace = true
 opentide-lucene.workspace = true
 opentide-highlight.workspace = true
 opentide-parse.workspace = true
+# The Verus proofs' shared ghost specifications: erased from a normal build.
+opentide-spec.workspace = true
 serde.workspace = true
 logos.workspace = true
 rowan.workspace = true
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 
 [dev-dependencies]
 toml.workspace = true
@@ -33,3 +37,7 @@ opentide-dataset = { workspace = true, features = ["encode"] }
 # The catalogs are parsed once at build time (`build.rs`, #1743).
 serde.workspace = true
 toml.workspace = true
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

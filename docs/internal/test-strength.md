@@ -12,6 +12,16 @@ description: How strong the verifier is — Rust line coverage per crate with it
 Coverage says which code the tests run; mutation testing says whether they would notice that code
 changing. The parity dashboard said how far each command had come against the Python oracle.
 
+## Fuzz targets
+
+The fuzz targets are functions in [`crates/opentide-fuzz`](https://github.com/opentidehq/opentide/blob/development/crates/opentide-fuzz/README.md)
+(epic [#2759](https://github.com/opentidehq/opentide/issues/2759)). `cargo nextest run` replays every
+saved input of every target (the language corpora, hand-written seeds and the regressions fuzzing
+found) and runs two seconds of seeded random inputs for each, so a bug fuzzing found stays fixed on
+every pull request. The README lists the targets, how to add one, how to replay with
+`OPENTIDE_FUZZ_TARGET` and `OPENTIDE_FUZZ_CORPUS`, `known.toml` and each target's `FORMAT`.
+coverage.yml sets `ARBTEST_BUDGET_MS=0`: coverage does not move with random inputs.
+
 ## Coverage gates
 
 | | |
@@ -43,6 +53,13 @@ entry below the default (the gate never loosens), no entry for a crate that is n
 names the work item that creates it, and no exclude list (a member none of whose lines were
 measured fails).
 
+One declaration is not an exclusion: a `[[ghost]]` entry (`crate`, `reason`) names a crate that
+holds only Verus ghost code, which a normal build erases, so no run measures a line of it
+(`opentide-spec`, [#2584](https://github.com/opentidehq/opentide/issues/2584)). It passes only
+while the run measures no line of code for the crate and fails as soon as one is measured, so a
+crate that grows executable code must drop the entry and take a gate. An entry that also has a
+gate, is repeated, or names a non-member is a policy error.
+
 Locally:
 
 ```bash
@@ -60,6 +77,47 @@ A child process the tests start counts only when it exits normally: a killed pro
 profile. The language server's test client therefore ends its server with `exit` and waits for it
 (`crates/opentide-lsp/tests/common/mod.rs`); before that change the stdio tests' coverage was lost
 and `opentide-lsp` measured 66.8% instead of 91.8%.
+
+## Fuzz reach
+
+How deep the fuzz targets reach into each crate, as lines, measured the way the coverage gates
+are (epic [#2759](https://github.com/opentidehq/opentide/issues/2759), #2763). The nightly runs it
+(#2764); nothing here runs on a pull request.
+
+| Command | What it does |
+|---------|--------------|
+| `cargo xtask coverage fuzz [--out DIR] [--corpus DIR] [--target NAME ...]` | Replays `opentide-fuzz`'s saved inputs under `cargo llvm-cov nextest -p opentide-fuzz --test replay` with `ARBTEST_BUDGET_MS=0` (no random input: reach must not move between runs), with `OPENTIDE_FUZZ_CORPUS` set when `--corpus` (or the variable) names a folder. It runs once for each target (`OPENTIDE_FUZZ_TARGET`) on one instrumented build, then once for all, and writes `reach.json` and `reach-by-target/<target>.json` under `--out` (default `target/fuzz-reach`) |
+| `cargo xtask coverage gate --fuzz reach.json [--previous old.json]` | Holds the reach to the `[fuzz]` table of [`xtask/coverage.toml`](https://github.com/opentidehq/opentide/blob/development/xtask/coverage.toml) and prints the crates that fell |
+| `cargo xtask coverage gaps --reach reach.json --suite lcov.info [--top 20]` | Per crate, the files with most lines the test suite runs and the replay does not, as Markdown for the job summary |
+
+- **`reach.json`**: per workspace crate (the harness excluded), `lines`, `reached` and, per file,
+  its lines, its reached count and the reached lines as `[first, last]` ranges. The sums are those
+  of `cargo llvm-cov report --json --summary-only` for the run over all targets, which is the last
+  run, so its profiles are still where `cargo llvm-cov report -p <crate>` reads them: the figure
+  for a crate is that command's. The ranges come from the same run's `--lcov`, which counts
+  lines a little differently (a file's ranges need not hold exactly its `reached` lines).
+- **`reach-by-target/<target>.json`**: `{"version": 1, "target": "kql", "files": {"crates/opentide-kql/src/lib.rs": [[3, 4], [9, 9]]}}`:
+  the lines that target's inputs run, by path from the workspace root. Used by the pull request
+  tier (#2766) to choose the targets whose reach touches a diff.
+- **The gate**: `[fuzz] ratchet = 2` lets a crate's reach fall at most 2 points (of its share of
+  lines, compared exactly) below the previous `reach.json`; `[fuzz.floor]` gives each crate a floor
+  in percent that starts at the first measured value, rounded down, and only rises: raise it in
+  the change that raises the reach, never lower it. "Floors only rise" is a review rule: no check compares the table with the base
+  branch, so a pull request that lowers a floor is refused in review. A crate that has a floor, or was measured
+  before, and has no line measured now fails (the replay no longer reaches it).
+- **The gaps** are a set difference, per line: lines in the suite's `lcov.info` (coverage.yml
+  uploads it as `rust-coverage`) that ran, minus the lines `reach.json` says the replay ran. Files
+  under `tests/`, `benches/` and `examples/` and `tests.rs` files are left out; inline `mod tests`
+  lines cannot be told apart in LCOV and count.
+
+```bash
+cargo xtask coverage fuzz --out target/fuzz-reach
+cargo llvm-cov report -p opentide-kql --json --summary-only | jq '.data[0].totals.lines'   # reach.json's opentide-kql
+cargo xtask coverage gate --fuzz target/fuzz-reach/reach.json --previous old/reach.json
+```
+
+The grown corpus is never committed: the nightly carries it as a workflow artifact and passes it
+through `OPENTIDE_FUZZ_CORPUS` (`--corpus`).
 
 ## Mutation testing
 
@@ -296,12 +354,15 @@ file) and builds in `CARGO_TARGET_DIR`; `--cap-lints false` keeps the build's ow
 reuse a warm build; without them, cargo-mutants copies the tree and builds the workspace from
 scratch. A whole crate takes hours; `--shard k/n` splits it, `-f <file>` and `-F <regex>` narrow it.
 
+The `--in-diff` run is required before review for a pull request that adds or changes Rust logic,
+with its counts in the PR body ([`mutants`](../../.agents/skills/mutants/SKILL.md) section 6).
+
 ### Every night
 
 The nightly (`nightly.yml`'s `mutants-plan`, `mutants` and `mutants-report`, through
 [`scripts/ci/nightly_mutants.py`](../../scripts/ci/nightly_mutants.py)) runs cargo-mutants on the
 Rust lines that changed since the commit the last night tested, never on the whole workspace, and
-never on a pull request or a push: mutation testing costs runner-hours (about 30 s a mutant), and a
+never on a pull request or a push: mutation testing costs runner-hours (1 to 120 s a mutant), and a
 day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
 
 - **The window.** The report leaves the commit it tested as the `mutants-state` artifact (kept
@@ -310,11 +371,24 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   it was, and the next window covers both nights. A state that exists but cannot be read fails the
   plan rather than falling back. Without any state (the first night, or 90 days without a run),
   the base is the last commit a day before the head.
-- **Sharded, time-boxed, in parallel.** About 150 mutants a shard, at most 16 shards, 12 at once
-  (runners stay free for the rest of the nightly). Each shard runs `cargo mutants --in-place
-  --in-diff ... --shard k/n --shuffle` under `timeout --signal=INT` for 100 minutes, which keeps
-  what it tested; `--shuffle` makes that a random sample, not the start of the list. Generated
-  code (each grammar's `src/generated/`, the binding's models) is excluded in `.cargo/mutants.toml`.
+- **Sharded by cost, time-boxed, in parallel.** A mutant's cost depends on its package: about
+  5 s in `opentide-core`, 35 s in the analysis or the connectors, 77 s in `opentide-cli` (run
+  47460346599, whose shard 1 drew `opentide-cli` mutants by count and reached a sixth of them).
+  So the plan estimates each package's time from its seconds per mutant (the last report's
+  measurements in `mutants-state`'s `costs`, else the seeds in `nightly_mutants.py`, 40 s for a
+  package nothing measured) and cuts shards of at most 72 minutes of mutants: the 100-minute box,
+  less 15 for the build and the baseline, less 15% for the estimate's error. A package over that
+  gets shards of its own (`--package P --shard k/n`); the others share shards, largest first
+  (`--package A --package B`, which also keeps a slow package's build out of their baseline). At
+  most 16 shards, 12 at once (runners stay free for the rest of the nightly); past 16 the shards
+  grow evenly, and the plan's summary names the packages that need more. `shards.json` in the
+  plan's artifact holds each shard's packages and estimate; the report's summary sets each
+  estimate against the time the shard took, and the report folds the night's seconds per mutant
+  into `costs` (a package's earlier cost weighing as at most 100 mutants, so a change shows within
+  days). Each shard runs `cargo mutants --in-place --in-diff ... <its packages and part> --shuffle`
+  under `timeout --signal=INT` for 100 minutes, which keeps what it tested; `--shuffle` makes that
+  a random sample, not the start of the list. Generated code (each grammar's `src/generated/`, the
+  binding's models) is excluded in `.cargo/mutants.toml`.
 - **What the box did not reach is carried.** The state lists each file with a mutant the time
   box did not reach (a shard the build and baseline filled reaches none), with the base it was
   diffed from; the next night diffs that file from that base again, so its mutants come back. A
@@ -332,14 +406,84 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   their line (`git blame`, the squash merge's `(#N)`) into one issue per pull request, at most ten
   a night; more than 300 new survivors in a night become one issue, as a broken run is likelier
   than that many gaps. One report runs at a time.
+- **A runner shutdown is a memory or disk loss, not the time box.** "The runner has received a
+  shutdown signal" in a shard's log, with cargo-mutants' `ERROR interrupted`, is the runner's agent
+  dying (out of memory, out of disk), and the upload step never runs, so that shard's outcomes are
+  gone and the report leaves the base where it was (the window runs again the next night). It
+  happened in #844's run (shards 13 and 14) and on 2026-12-05 (run 47460346599, shard 9, 30
+  minutes in). The cause found: a mutant that loops while allocating. `run_of_tables ->
+  Some(0)` in `opentide-schema`'s `configuration/merge.rs` grows its test process by about 200 MB a
+  second, and with eight tests at once (`NEXTEST_TEST_THREADS`) the runner's 16 GB last seconds.
+  So each test process runs under an **address-space cap** (`MUTANTS_TEST_AS_MB`, 2048): the
+  shard passes `--cargo-test-arg=--profile=mutants`, and nextest's `mutants` profile
+  ([`.config/nextest.toml`](../../.config/nextest.toml)) wraps every test in
+  [`scripts/ci/mutants-test-wrapper.sh`](../../scripts/ci/mutants-test-wrapper.sh) (`prlimit --as`).
+  A runaway allocation fails, its test fails, and the mutant is **caught** in seconds. The cap
+  wraps the tests only, never cargo-mutants, cargo, rustc or the linker; the whole workspace's tests
+  (7,221) pass under it but one, `opentide-lucene`'s million-field long run (2.8 GB of address
+  space), which has a larger cap of its own in the profile. The baseline runs under the cap too,
+  so a test that needs more fails the baseline and with it the whole shard: run
+  `cargo nextest run --workspace --profile mutants` with `MUTANTS_TEST_AS_MB=2048` when a test
+  grows, and raise a cap only with the worst case, eight times it, in view of the runner's
+  memory. The shard also prints every outcome (`--caught --unviable`: a lost shard's log names
+  what it tested, and the mutant after the last line was the one in flight), a memory and disk
+  line every five minutes, and the free space before and after the same clean-up of the image
+  `coverage.yml` does.
 - **Never a nightly failure for a survivor.** cargo-mutants' missed (2) and timeout (3) exits and
   the time box's (124, or 137 for its kill) are a shard's success; only another exit (a build or
   baseline failure) fails it, and the nightly's report files that as any failure.
 - **Only development's nights file issues and move the base.** Run workflow (`scope: nightly`) on
   another branch tests and summarises, and files nothing.
 
-An issue's mutant is closed by a test that fails on it, or as equivalent with the reason
-(`#[mutants::skip]` or an `exclude_re` in `.cargo/mutants.toml` keeps a recurring one out).
+An issue's mutant is closed by a test that fails on it, or as equivalent with the reason (an
+`exclude_re` in `.cargo/mutants.toml` keeps a recurring one out; `#[mutants::skip]` does not compile
+here, as the workspace has no `mutants` dependency). The working loop is the
+[`mutants`](../../.agents/skills/mutants/SKILL.md) skill.
+
+### Every week: the replay's own score
+
+The nightly asks whether a package's unit tests notice a change. `engine-fuzz-weekly.yml` (#2783)
+asks the same of the fuzz replay alone: cargo-mutants mutates a sample of each parser crate (at most
+30 mutants a crate, drawn by the ISO week, `--shuffle`d, in shards packed as the nightly's, after a
+canary mutant the replay must catch) and judges each by
+`cargo nextest run -p opentide-fuzz --test replay` over the saved inputs and the nightly's corpus. A
+survivor is code the replay reaches without noticing a change, or does not reach. The report lists them
+and files one issue per crate with new survivors, labelled `fuzz-mutants` (the keys of the nightly's
+`mutants` issues are other gaps, so the two never hide each other); an issue is answered as a
+`mutants` one is, with an input or an oracle in the replay in place of a unit test. cargo-mutants'
+`--test-package` judges the mutants but not its baseline, so the workflow runs the replay on the
+unmutated tree first and skips the other (`--baseline skip`).
+
+### Where the survivors came from, and the two answers (2026-12-08)
+
+By 2026-12-08 the nightly had filed 771 survivors in its `mutants` issues. 433 (56%) were in
+`opentide-fuzz`, and 258 of those in its generators (`src/generate/`), where 136 were a deleted
+`match` arm or a guard set to `true` or `false`: a generator's choice between alternatives, which
+no test of its output notices, since without the arm the draw falls to the wildcard and still
+writes a valid query. The other half of the night's issues came from pull requests that had not
+run cargo-mutants on their diff, though the definition of done asked for it: none of the four
+behind #3240 to #3243 had.
+
+- **Generators: `choose!`, `dispatch!` and a census.** `crates/opentide-fuzz/src/generate/choose.rs`
+  makes a choice from the same bytes as the `match` it replaces and records, in test builds, which
+  alternative each site took and how each guard went. One census test per generator file draws a
+  range of seeds and fails on an alternative never taken, a guard never seen both holding and
+  failing, or a site never reached, naming the line: every choice of the file is held by one
+  deterministic test, where a shape test per arm held one. A test of the crate fails a file of
+  `generate/` that chooses without a census. cargo-mutants does not
+  mutate a macro's arguments, so an arm stays a `format!` or a call and any logic moves to a named
+  function, which is mutated as before. A conversion keeps the generator's output byte for byte
+  (a digest of a few thousand outputs per stack or dialect, before and after), so every saved seed
+  and regression replays as it did. `generate/query/esql.rs` was first: its 16 sites became
+  `choose!` and its command dispatch `dispatch!`, from 201 mutants to 154, none of them an arm or
+  a guard: 110 from the code as it was, and 44 new ones, a body replaced in each of the 22
+  functions its arms moved to, all 44 caught.
+- **Pull requests: the counts line, checked.** A step of `PR gate` itself
+  (`scripts/ci/pr_mutants.py`; a second or two, no job of its own, so pull requests pay no runner
+  for it) fails a pull request that changes Rust cargo-mutants mutates without
+  a `cargo mutants --in-diff: N caught, 0 missed` line (or misses each `equivalent:` with a reason,
+  or `not needed:` with one). It runs nothing; the review checks the line is true by running the
+  mutants of the diff's riskiest function. The nightly stays the backstop.
 
 ## Parity dashboard (retired)
 

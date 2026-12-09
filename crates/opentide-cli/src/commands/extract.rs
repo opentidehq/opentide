@@ -24,6 +24,7 @@ use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::extract::defender;
 use opentide_connectors::extract::elastic;
 use opentide_connectors::extract::plan;
+use opentide_connectors::paging::{MAX_PAGES, Pages, Seen};
 use opentide_connectors::{Environment, HttpClient, Tenant};
 use opentide_schema::platforms::PlatformKey;
 use tokio_util::sync::CancellationToken;
@@ -410,11 +411,23 @@ fn elastic_run(
     let destination = soft_canonicalize::soft_canonicalize(&destination).unwrap_or(destination);
     let connector = opentide_connectors::elastic::Elastic;
     let per_page: i64 = 100;
-    let mut page: i64 = 1;
     let mut total = 0usize;
-    let mut written: Vec<String> = Vec::new();
+    let mut written = plan::Names::default();
     let mut skipped = Skipped::new("elastic_import_rule_skipped");
+    // The rules already planned, by Kibana id: a server that ignores `page`
+    // answers the first page again, which would write each rule again under
+    // a suffixed name, page after page.
+    let mut seen = Seen::new();
+    // At most `MAX_PAGES` pages, fixed before the first request
+    // (`paging::Pages`, proved).
+    let mut pages = Pages::new(MAX_PAGES);
     loop {
+        if !pages.take() {
+            return Err(format!(
+                "Kibana still had rules after {MAX_PAGES} pages; the import is stopped there"
+            ));
+        }
+        let page = i64::try_from(pages.page()).unwrap_or(i64::MAX);
         let answer = block_on(async {
             let cancel = CancellationToken::new();
             let context = TenantContext {
@@ -432,15 +445,34 @@ fn elastic_run(
         if rules.is_empty() {
             break;
         }
-        let plan = plan::elastic_page(&rules, include_prebuilt, &mut written);
+        let full = rules.len() >= usize::try_from(per_page).unwrap_or(100);
+        // A rule without an id cannot be told from another: it is kept. A
+        // rule whose id was seen is not planned twice (`paging::Seen`).
+        let mut fresh: Vec<CJson> = Vec::with_capacity(rules.len());
+        for rule in rules {
+            let first = match rule.get("id").and_then(CJson::as_str) {
+                None => true,
+                Some(id) => {
+                    let first;
+                    (seen, first) = seen.first_time(id.to_owned());
+                    first
+                }
+            };
+            if first {
+                fresh.push(rule);
+            }
+        }
+        if fresh.is_empty() {
+            break;
+        }
+        let plan = plan::elastic_page(&fresh, include_prebuilt, &mut written);
         total += carry_out(plan.items, &mut skipped, &destination, &root, written_count)?;
         if let Some(failure) = plan.failed {
             return Err(failure);
         }
-        if rules.len() < usize::try_from(per_page).unwrap_or(100) {
+        if !full {
             break;
         }
-        page += 1;
     }
     Ok(Object::from([
         ("status".into(), Json::str("success")),
@@ -478,5 +510,79 @@ mod tests {
             report.outcome.exit_code,
             super::super::result::ExitCode::Success
         );
+    }
+
+    /// A Kibana that ignores `page` answers its first page (a full one) to
+    /// every request, five times, then fails: the import stops at the
+    /// repeat, with each rule written once (#2598).
+    #[test]
+    fn an_elastic_import_stops_at_a_page_it_has_seen() {
+        use wiremock::matchers::path_regex;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let rules: Vec<serde_json::Value> = (0..100)
+            .map(|number| {
+                serde_json::json!({
+                    "id": format!("saved-object-{number}"),
+                    "rule_id": format!("00000000-0000-4000-8000-{number:012}"),
+                    "name": format!("Rule {number}"),
+                    "description": "d", "severity": "low", "type": "query",
+                    "language": "kuery", "query": "x", "risk_score": 21,
+                })
+            })
+            .collect();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let server = runtime.block_on(MockServer::start());
+        runtime.block_on(async {
+            Mock::given(path_regex("/rules/_find$"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"page": 1, "perPage": 100, "total": 100, "data": rules}),
+                ))
+                .up_to_n_times(5)
+                .mount(&server)
+                .await;
+            Mock::given(path_regex("/rules/_find$"))
+                .respond_with(ResponseTemplate::new(500))
+                .mount(&server)
+                .await;
+        });
+        let scratch = tempfile::tempdir().unwrap();
+        let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
+        let platforms = ws.join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(
+            platforms.join("elastic.toml"),
+            format!(
+                "[platform]\nenabled = true\nname = \"Elastic Security\"\n\n[[tenants]]\n\
+                 name = \"soc\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nssl = false\n\
+                 url = \"{0}\"\nelasticsearch_url = \"{0}\"\napi_key = \"$ELASTIC_API_KEY\"\n\
+                 space = \"soc\"\n",
+                server.uri()
+            ),
+        )
+        .unwrap();
+        let home = scratch.path().join("home");
+        let env = Env::from_pairs([
+            ("ELASTIC_API_KEY", "stand-in-key"),
+            ("NO_PROXY", "*"),
+            ("HOME", home.to_str().unwrap()),
+        ]);
+        let report = elastic(
+            &Context {
+                repo: Some(ws.to_str().unwrap()),
+                env: &env,
+                cwd: &ws,
+                proxy: None,
+            },
+            "soc",
+            false,
+        );
+        let document = report.outcome.document(0);
+        assert!(report.outcome.ok(), "{document:?}");
+        assert_eq!(document.get("extracted_count"), Some(&Json::Int(100)));
+        let files = std::fs::read_dir(ws.join("Imported")).unwrap().count();
+        assert_eq!(files, 100);
+        let asked = runtime.block_on(server.received_requests()).unwrap().len();
+        assert_eq!(asked, 2);
     }
 }

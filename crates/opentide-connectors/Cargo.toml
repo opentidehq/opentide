@@ -20,9 +20,17 @@ workspace = true
 tracing.workspace = true
 # `$NAME` and `${NAME}` placeholders: the one parser the workspace's `info` uses.
 opentide-workspace.workspace = true
+# The ghost specs the proofs share (decimal digits).
+opentide-spec.workspace = true
 # Elastic's advisory codes (UC-4.2b) and Python's float `repr` in messages.
 opentide-core = { workspace = true, features = ["digest"] }
 opentide-schema.workspace = true
+# `cql_with_limit` reads the query's parse tree, not its text (#2813).
+opentide-cql.workspace = true
+opentide-esql.workspace = true
+opentide-spl.workspace = true
+# `kql_with_limit` reads a control command off the query's parse tree (#2798).
+opentide-kql.workspace = true
 # The request and answer types under the transport (src/transport.rs): reqwest's own.
 http = "1"
 # `no_proxy` read by the proxy matcher reqwest's own transport uses, so the
@@ -61,6 +69,8 @@ uuid = { workspace = true, features = ["v4", "v5"] }
 # rustls-pki-types reads (src/google_secops/auth/rs256.rs).
 ring = "0.17"
 rustls-pki-types = { version = "1.9", default-features = false, features = ["alloc"] }
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 
 # The native transport (src/transport.rs, `ReqwestTransport`): reqwest on rustls
 # and the system's certificates, on tokio's multi-thread runtime. Not on WASI,
@@ -95,3 +105,7 @@ tracing-subscriber.workspace = true
 # install ring's RS256 (google_secops/auth/tests.rs), so neither aws-lc nor
 # RustCrypto's RSA comes in with it. 10.3 fixes GHSA-h395-gr6q-cpjc.
 jsonwebtoken = { version = "12", default-features = false, features = ["use_pem"] }
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

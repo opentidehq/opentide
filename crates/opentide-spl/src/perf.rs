@@ -17,8 +17,8 @@
 
 use super::Catalog;
 use super::scan::{
-    Order, base_search, closing_bracket, command_word, count_nested_scan, cut, end_of_macro,
-    end_quoted, read_word, skip_comment, skip_hidden, skip_ws_and_comments, walk_pipelines,
+    HiddenRule, NoClose, Order, base_search, closing_bracket, command_word, count_nested_scan, cut,
+    quote_closes, read_word, skip_ws_and_comments, walk_pipelines,
 };
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes};
 use std::collections::HashSet;
@@ -65,7 +65,7 @@ fn walk_pipeline(
     walk_pipelines(
         source,
         (start, end),
-        skip_hidden,
+        HiddenRule::Scan,
         Order::StageFirst,
         |segments| base_search(source, segments, catalog),
         |base, index, (seg_start, seg_end)| {
@@ -206,17 +206,23 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
     let mut i = start;
     let mut brackets = 0i32;
     let mut out = Vec::new();
+    // The quote scans' memo, over this stage's window (`scan::quote_closes`, proved).
+    let mut no_close = NoClose::new(bytes, end);
     while i < end {
         if bytes[i].is_ascii_whitespace() {
             i += 1;
             continue;
         }
-        if let Some(next) = skip_comment(source, i, end) {
+        if let Some(next) = crate::hidden::comment_end_at(source, i, end) {
             i = next;
             continue;
         }
         if bytes[i] == b'`' {
-            let next = end_of_macro(bytes, i, end);
+            // A backtick that opens no macro is a stray character to the lexer: no term.
+            let Some(next) = crate::hidden::macro_end_at(source, i, end) else {
+                i += 1;
+                continue;
+            };
             if brackets == 0 {
                 out.push(Term {
                     start: i,
@@ -249,14 +255,14 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
         }
         if brackets > 0 {
             if bytes[i] == b'"' || bytes[i] == b'\'' {
-                i = end_quoted(bytes, i, end);
+                i = crate::hidden::quote_end_at(source, i, end);
             } else {
                 i += 1;
             }
             continue;
         }
-        if bytes[i] == b'"' || bytes[i] == b'\'' {
-            let next = end_quoted(bytes, i, end);
+        if (bytes[i] == b'"' || bytes[i] == b'\'') && quote_closes(bytes, i, &mut no_close) {
+            let next = crate::hidden::quote_end_at(source, i, end);
             out.push(Term {
                 start: i,
                 end: next,
@@ -270,6 +276,11 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
             continue;
         }
         let term_start = i;
+        // A quote that never closes is no string (the lexer reads it as a character of a
+        // word): it does not run to the end of the text, over the comments after it (#2803).
+        if matches!(bytes[i], b'"' | b'\'') {
+            i += 1;
+        }
         while i < end {
             let c = bytes[i];
             if c.is_ascii_whitespace()
@@ -283,8 +294,12 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
             i += 1;
         }
         // `field="value"` is one term.
-        if i < end && bytes[i - 1] == b'=' && (bytes[i] == b'"' || bytes[i] == b'\'') {
-            i = end_quoted(bytes, i, end);
+        if i < end
+            && bytes[i - 1] == b'='
+            && (bytes[i] == b'"' || bytes[i] == b'\'')
+            && quote_closes(bytes, i, &mut no_close)
+        {
+            i = crate::hidden::quote_end_at(source, i, end);
         }
         out.push(Term {
             start: term_start,
@@ -792,5 +807,179 @@ mod tests {
         assert_eq!(wildcards("é😀=*é process=\"*😀\""), 2);
         assert_eq!(wildcards("é😀=* process=\"*\" x=é*"), 0);
         assert_eq!(wildcards("index=é é*😀"), 0);
+    }
+
+    fn terms(src: &str) -> Vec<(&str, TermKind)> {
+        search_terms(src, 0, src.len())
+            .into_iter()
+            .map(|t| (cut(src, t.start, t.end), t.kind))
+            .collect()
+    }
+
+    #[test]
+    fn search_terms_reads_quoted_phrases_and_quoted_values() {
+        assert_eq!(terms("\"a b\""), [("\"a b\"", TermKind::Quoted)]);
+        assert_eq!(terms("'a b'"), [("'a b'", TermKind::Quoted)]);
+        assert_eq!(
+            terms("f=\"a b\" x"),
+            [("f=\"a b\"", TermKind::Word), ("x", TermKind::Word)]
+        );
+        assert_eq!(
+            terms("f='a b' x"),
+            [("f='a b'", TermKind::Word), ("x", TermKind::Word)]
+        );
+    }
+
+    /// `quote_closes` from `start` with a fresh memo over `..end`.
+    fn closes(text: &[u8], start: usize, end: usize) -> bool {
+        quote_closes(text, start, &mut NoClose::new(text, end))
+    }
+
+    #[test]
+    fn quote_closes_finds_the_closing_quote_before_end() {
+        assert!(closes(b"\"ab\"", 0, 4));
+        // The closing quote lies past `end`.
+        assert!(!closes(b"\"ab\"", 0, 3));
+        // An escaped quote does not close; the escape skips exactly one byte.
+        assert!(!closes(b"\"ab\\\"", 0, 5));
+        assert!(closes(b"\"ab\\x\"", 0, 6));
+        // A backslash takes no line feed (#2916): the string is unclosed there, as the lexer reads it.
+        assert!(!closes(b"\"a\\\n\" | x", 0, 9));
+        // A later quote of the kind past where that scan stopped is scanned again.
+        let text = b"\"a\\\n\"b\"";
+        let mut seen = NoClose::new(text, 7);
+        assert!(!quote_closes(text, 0, &mut seen));
+        assert!(quote_closes(text, 4, &mut seen));
+        // Single quotes are their own kind.
+        assert!(closes(b"'ab'", 0, 4));
+        assert!(!closes(b"'ab\"", 0, 4));
+        // A start at or past the window's end has no close.
+        assert!(!closes(b"\"ab\"", 3, 3));
+    }
+
+    #[test]
+    fn search_terms_splits_words_phrases_macros_and_subsearches() {
+        use TermKind::{Macro, Quoted, Word};
+        type Case = (&'static str, usize, &'static [(&'static str, TermKind)]);
+        let cases: &[Case] = &[
+            ("a  b", 4, &[("a", Word), ("b", Word)]),
+            ("[x y] z", 7, &[("z", Word)]),
+            ("[xy] z", 6, &[("z", Word)]),
+            ("] [a b] c", 9, &[("c", Word)]),
+            ("[x y", 4, &[]),
+            ("x [a \"b c\" d", 12, &[("x", Word)]),
+            ("[a [b] c", 8, &[]),
+            ("[a [b] c] d", 11, &[("d", Word)]),
+            ("[a b] c [d e] f", 15, &[("c", Word), ("f", Word)]),
+            ("[a \"x]\" b] c", 12, &[("c", Word)]),
+            ("[a ' b", 6, &[]),
+            ("[a `m` b] c", 11, &[("c", Word)]),
+            ("] x", 3, &[("x", Word)]),
+            ("(a,b|c)", 7, &[("a", Word), ("b", Word), ("c", Word)]),
+            ("\"abc def", 8, &[("\"abc", Word), ("def", Word)]),
+            ("x'y z", 5, &[("x", Word), ("'y", Word), ("z", Word)]),
+            ("f=", 2, &[("f=", Word)]),
+            ("f=\"a b", 6, &[("f=", Word), ("\"a", Word), ("b", Word)]),
+            ("f=\"a\" b", 7, &[("f=\"a\"", Word), ("b", Word)]),
+            ("f=\"a b\"", 5, &[("f=", Word), ("\"a", Word)]),
+            ("a\"b c\"", 6, &[("a", Word), ("\"b c\"", Quoted)]),
+            ("\"a\" \"b\"", 7, &[("\"a\"", Quoted), ("\"b\"", Quoted)]),
+            ("\"a b\" c", 4, &[("\"a", Word), ("b", Word)]),
+            ("`m` x", 5, &[("`m`", Macro), ("x", Word)]),
+            ("a `m` b", 7, &[("a", Word), ("`m`", Macro), ("b", Word)]),
+            ("`m", 2, &[("m", Word)]),
+            ("abcdef", 3, &[("abc", Word)]),
+            ("x [a] y", 5, &[("x", Word)]),
+        ];
+        for (src, end, want) in cases {
+            let got: Vec<_> = search_terms(src, 0, *end)
+                .into_iter()
+                .map(|t| (cut(src, t.start, t.end), t.kind))
+                .collect();
+            assert_eq!(&got, want, "{src:?} up to {end}");
+        }
+    }
+
+    #[test]
+    fn quote_closes_remembers_the_unclosed_quotes_of_each_kind() {
+        // An unclosed quote is remembered under its own kind: the starts its scan stepped over.
+        let mut seen = NoClose::new(b"\"ab", 3);
+        assert!(!quote_closes(b"\"ab", 0, &mut seen));
+        assert_eq!(seen.misses(), [(0, 3), (0, 0)]);
+        let mut seen = NoClose::new(b"'ab", 3);
+        assert!(!quote_closes(b"'ab", 0, &mut seen));
+        assert_eq!(seen.misses(), [(0, 0), (0, 3)]);
+        // A string cut by a backslash before a line feed is remembered up to the backslash.
+        let text = b"\"a\\\n\" b";
+        let mut seen = NoClose::new(text, text.len());
+        assert!(!quote_closes(text, 0, &mut seen));
+        assert_eq!(seen.misses()[0], (0, 2));
+        // A quote of the kind in a remembered miss is answered from the memo (here a memo that
+        // says so of a quote that closes: the answer is the memo's, so the scan was not run); the
+        // other kind is not affected.
+        let text = b"\"a \"b\" 'c'";
+        let mut lying = NoClose::with_misses(text, text.len(), (0, 10), (0, 0));
+        assert!(!quote_closes(text, 3, &mut lying));
+        assert!(quote_closes(text, 7, &mut lying));
+        // A quote at or past where it stopped, or before where it started, is scanned again.
+        assert!(quote_closes(
+            text,
+            3,
+            &mut NoClose::with_misses(text, text.len(), (0, 3), (0, 0))
+        ));
+        assert!(!quote_closes(
+            text,
+            3,
+            &mut NoClose::with_misses(text, text.len(), (3, 4), (0, 0))
+        ));
+        assert!(quote_closes(
+            text,
+            3,
+            &mut NoClose::with_misses(text, text.len(), (4, 10), (0, 0))
+        ));
+    }
+
+    /// Runs `f` on the whole of `src` as a stage of a walk, which is where a closed subsearch's
+    /// end is known (`closing_bracket`); outside a walk every `[` is scanned through.
+    #[cfg(debug_assertions)]
+    fn in_walk<T>(src: &str, f: impl Fn(usize, usize) -> T) -> T {
+        let mut out = None;
+        walk_pipelines(
+            src,
+            (0, src.len()),
+            HiddenRule::Scan,
+            Order::SubsearchesFirst,
+            |_| (),
+            |(), _, (start, end)| {
+                if (start, end) == (0, src.len()) {
+                    out = Some(f(start, end));
+                }
+            },
+        );
+        out.expect("the whole text is a stage")
+    }
+
+    /// A closed subsearch is jumped over, not scanned byte by byte; one that is not closed
+    /// before `end` is scanned (debug builds count the scans).
+    #[cfg(debug_assertions)]
+    #[test]
+    fn search_terms_jumps_over_a_closed_subsearch() {
+        let run = |src: &str, cut_at: Option<usize>| {
+            in_walk(src, |start, end| {
+                let before = crate::scan::nested_scans();
+                let terms: Vec<_> = search_terms(src, start, cut_at.unwrap_or(end))
+                    .into_iter()
+                    .map(|t| cut(src, t.start, t.end))
+                    .collect();
+                (terms.join(" "), crate::scan::nested_scans() - before)
+            })
+        };
+        assert_eq!(run("a [xy] z", None), ("a z".to_string(), 0));
+        assert_eq!(run("a [x y] z", None), ("a z".to_string(), 0));
+        assert_eq!(run("a [x [y] z] b", None), ("a b".to_string(), 0));
+        assert_eq!(run("] [a b] c", None), ("c".to_string(), 0));
+        // The `]` lies at the cut: the subsearch is not closed before it.
+        assert_eq!(run("a [xy] z", Some(5)), ("a".to_string(), 1));
+        assert_eq!(run("a [xy] z", Some(6)), ("a".to_string(), 0));
     }
 }

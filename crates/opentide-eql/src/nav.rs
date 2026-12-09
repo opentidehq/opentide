@@ -7,6 +7,7 @@ use crate::highlight::is_leaf;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_core::ByteSpan;
 use rowan::{NodeOrToken, TextRange};
+use std::collections::HashMap;
 
 /// A child the analysis sees: a node, or a token that is not trivia.
 fn visible(element: &rowan::SyntaxElement<crate::syntax::Lang>) -> bool {
@@ -25,33 +26,77 @@ fn own_token_range(node: &SyntaxNode) -> TextRange {
         .map_or_else(|| node.text_range(), |t| t.text_range())
 }
 
+/// One step of [`edge`]'s walk down from `node`: the child to go on from, or where the walk ends.
+enum Edge {
+    Down(SyntaxNode),
+    At(usize),
+}
+
+fn edge_step(node: &SyntaxNode, first: bool) -> Edge {
+    let at = |r: TextRange| usize::from(if first { r.start() } else { r.end() });
+    if is_leaf(node.kind()) {
+        return Edge::At(at(own_token_range(node)));
+    }
+    // The last child is found from the end: a run's node, or the error node a query too
+    // deep leaves, can hold thousands of children.
+    let child = if first {
+        node.children_with_tokens().find(visible)
+    } else {
+        std::iter::successors(node.last_child_or_token(), |c| c.prev_sibling_or_token())
+            .find(visible)
+    };
+    match child {
+        Some(NodeOrToken::Node(child)) => Edge::Down(child),
+        Some(NodeOrToken::Token(token)) => Edge::At(at(token.text_range())),
+        None => Edge::At(at(own_token_range(node))),
+    }
+}
+
 /// Where the first (`first`) or the last visible child of `node`, and so on down, starts or ends.
 fn edge(node: &SyntaxNode, first: bool) -> usize {
     let mut node = node.clone();
     loop {
-        if is_leaf(node.kind()) {
-            let r = own_token_range(&node);
-            return usize::from(if first { r.start() } else { r.end() });
+        match edge_step(&node, first) {
+            Edge::Down(child) => node = child,
+            Edge::At(at) => return at,
         }
-        // The last child is found from the end: a run's node, or the error node a query too
-        // deep leaves, can hold thousands of children.
-        let child = if first {
-            node.children_with_tokens().find(visible)
-        } else {
-            std::iter::successors(node.last_child_or_token(), |c| c.prev_sibling_or_token())
-                .find(visible)
+    }
+}
+
+/// The edges [`edge`] found, by node: every node a walk passed ends at the same place, so the
+/// span of a node below one already spanned is a lookup, not a walk of its own. `hover` spans
+/// one node at each level of a path, and the analysis one expression at each level of a nest
+/// the parser found a problem in; each was a walk down the rest of it: quadratic in the depth
+/// of a query nested to the parser's limit.
+#[derive(Default)]
+pub(crate) struct Edges(HashMap<(SyntaxNode, bool), usize>);
+
+impl Edges {
+    fn edge(&mut self, node: &SyntaxNode, first: bool) -> usize {
+        let mut path = Vec::new();
+        let mut current = node.clone();
+        let at = loop {
+            if let Some(&at) = self.0.get(&(current.clone(), first)) {
+                break at;
+            }
+            let step = edge_step(&current, first);
+            path.push(current);
+            match step {
+                Edge::Down(child) => current = child,
+                Edge::At(at) => break at,
+            }
         };
-        match child {
-            Some(NodeOrToken::Node(child)) => node = child,
-            Some(NodeOrToken::Token(token)) => {
-                let r = token.text_range();
-                return usize::from(if first { r.start() } else { r.end() });
-            }
-            None => {
-                let r = own_token_range(&node);
-                return usize::from(if first { r.start() } else { r.end() });
-            }
+        for passed in path {
+            self.0.insert((passed, first), at);
         }
+        at
+    }
+
+    pub(crate) fn span(&mut self, node: &SyntaxNode) -> ByteSpan {
+        if node.kind() == K::SOURCE_FILE {
+            return ByteSpan::new(0, usize::from(node.text_range().end()));
+        }
+        ByteSpan::new(self.edge(node, true), self.edge(node, false))
     }
 }
 
@@ -91,6 +136,7 @@ pub(crate) fn element_at<'a>(
     source: &'a str,
 ) -> (&'a str, Option<K>) {
     let mut node = root.clone();
+    let mut edges = Edges::default();
     loop {
         if node != *root && is_leaf(node.kind()) {
             return (text(&node, source), node.parent().map(|p| p.kind()));
@@ -108,7 +154,7 @@ pub(crate) fn element_at<'a>(
                 break;
             }
             let range = match &child {
-                NodeOrToken::Node(n) => span(n),
+                NodeOrToken::Node(n) => edges.span(n),
                 NodeOrToken::Token(t) if t.kind() != K::WHITESPACE => {
                     let r = t.text_range();
                     ByteSpan::new(usize::from(r.start()), usize::from(r.end()))

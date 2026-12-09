@@ -217,6 +217,19 @@ fn match_window() {
             codes::YARAL_MATCH_WINDOW,
         );
     }
+    // A duration too large for `u64` is over the limit, not an unreadable
+    // length (#2642).
+    let huge = analyze(&rule(
+        EVENTS,
+        &format!("  match:\n    $u over 99999999999999999999m\n{CONDITION}"),
+    ));
+    assert!(
+        huge.diagnostics
+            .iter()
+            .any(|d| d.code == codes::YARAL_MATCH_WINDOW && d.message.contains("is 1m to 14d")),
+        "{:?}",
+        huge.diagnostics
+    );
     for window in [
         "$u over 14d",
         "$u by 72h",
@@ -264,6 +277,11 @@ fn condition_shape() {
     assert_clean(&rule(
         two,
         &format!("{MATCHED}  condition:\n    $e and !$f\n"),
+    ));
+    // A count too large for `u64` bounds its event, as any count above zero (#2601).
+    assert_clean(&rule(
+        two,
+        &format!("{MATCHED}  condition:\n    #e >= 99999999999999999999 and !$f\n"),
     ));
     // `or` refused with an unbounded term.
     assert_code(
@@ -870,7 +888,8 @@ fn search_profile_1_1() {
     for ok in ["30d", "7d", "1w", "4w", "1mo", "day", "2 week", "month"] {
         assert!(tumbling(ok).is_empty(), "{ok}: {:?}", tumbling(ok));
     }
-    for bad in ["31d", "5w", "2mo", "2 month"] {
+    // A count too large for `u64` is past the limit, not one (#2601).
+    for bad in ["31d", "5w", "2mo", "2 month", "99999999999999999999 day"] {
         assert!(has(&tumbling(bad), codes::YARAL_MATCH_WINDOW), "{bad}");
     }
     let joined = "$a.metadata.event_type = \"USER_LOGIN\"\n$a.principal.hostname = $h\n$b.metadata.event_type = \"USER_LOGOUT\"\n$b.principal.hostname = $h\nmatch:\n  $h by 3d\n";

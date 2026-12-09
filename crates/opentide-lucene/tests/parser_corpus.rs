@@ -52,6 +52,8 @@ fn texts() -> Vec<String> {
 
 #[test]
 fn parses_is_the_parse_without_errors_over_the_corpus() {
+    // No parse takes a repair: the grammar's events are one balanced root.
+    let repairs = opentide_parse::repairs();
     let (mut accepted, mut rejected) = (0, 0);
     for source in texts() {
         let expected = opentide_lucene::parse_tree(&source) == 0;
@@ -66,4 +68,5 @@ fn parses_is_the_parse_without_errors_over_the_corpus() {
         accepted > 1_000 && rejected > 1_000,
         "{accepted} accepted, {rejected} rejected"
     );
+    assert_eq!(opentide_parse::repairs(), repairs, "a parse took a repair");
 }

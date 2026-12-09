@@ -310,19 +310,27 @@ fn every_request_equals_its_fixture() {
         );
         let state = run_state(&settings(&compiled.block), strategy(&compiled.status));
         assert_eq!(
-            deployment_request(&instance, RULE_ID, &state).to_json(),
+            deployment_request(&instance, RULE_ID, &state)
+                .unwrap()
+                .to_json(),
             fixture("deployment"),
             "{stem}"
         );
         assert_eq!(
-            deployment_request(&instance, RULE_ID, &RunState::disabled()).to_json(),
+            deployment_request(&instance, RULE_ID, &RunState::disabled())
+                .unwrap()
+                .to_json(),
             fixture("disable"),
             "{stem}"
         );
         assert_eq!(
             Json::Array(vec![
-                deployment_request(&instance, RULE_ID, &RunState::disabled()).to_json(),
-                archived_request(&instance, RULE_ID, true).to_json(),
+                deployment_request(&instance, RULE_ID, &RunState::disabled())
+                    .unwrap()
+                    .to_json(),
+                archived_request(&instance, RULE_ID, true)
+                    .unwrap()
+                    .to_json(),
             ]),
             fixture("archive"),
             "{stem}"
@@ -408,4 +416,59 @@ fn the_dry_run_compiles_for_each_tenant_with_its_modifiers() {
     assert!(error.contains("condition"), "{error}");
     assert!(error.ends_with("(tenant 'é😀')"), "{error}");
     assert_eq!(entry.get("api_request"), Some(&Json::Null));
+}
+
+/// A retiring rule's writes under the tenant's `deletion` setting: `delete`
+/// removes the rule with one `DELETE`; anything else (`archive`, or unset)
+/// disables it and archives it, and a rule with no recorded id sends nothing.
+#[test]
+fn a_removed_rule_is_deleted_or_archived_as_the_tenant_says() {
+    let text = std::fs::read_to_string(fixtures().join("rule-google-secops-process-1.0.yaml"))
+        .unwrap()
+        .replace("status: STAGING", "status: REMOVED");
+    let uuid = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("uuid: "))
+        .unwrap()
+        .to_owned();
+    let workspace = workspace(&text);
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .unwrap();
+    let index = workspace.index().clone();
+    let cx = owned.context(&index);
+    let object = index.get("rule", &uuid).unwrap();
+    let rule = Rule::new(object.root().unwrap(), None);
+    let methods = |deletion: Option<&str>, known: Option<&str>| -> Vec<String> {
+        let setup = deletion.map_or(String::new(), |value| format!(r#", "deletion": "{value}""#));
+        let table: Json = serde_json::from_str(&format!(
+            r#"{{"name": "t", "setup": {{"project": "p", "location": "eu", "instance": "i"{setup}}}}}"#
+        ))
+        .unwrap();
+        let tenant = opentide_compile::config::Tenant::from_json(&table).unwrap();
+        google_secops::compile(&cx, &rule, &tenant, known)
+            .unwrap()
+            .iter()
+            .map(|write| {
+                let json = write.to_json();
+                let method = json.get("method").and_then(Json::as_str).unwrap();
+                let url = json.get("url").and_then(Json::as_str).unwrap();
+                format!("{method} {}", url.rsplit('/').next().unwrap())
+            })
+            .collect()
+    };
+    assert_eq!(
+        methods(Some("delete"), Some(RULE_ID)),
+        [format!("DELETE {RULE_ID}")]
+    );
+    let archived = methods(Some("archive"), Some(RULE_ID));
+    assert_eq!(archived.len(), 2, "{archived:?}");
+    assert!(
+        archived.iter().all(|write| !write.starts_with("DELETE")),
+        "{archived:?}"
+    );
+    assert_eq!(methods(None, Some(RULE_ID)), archived);
+    assert!(methods(Some("delete"), None).is_empty());
 }

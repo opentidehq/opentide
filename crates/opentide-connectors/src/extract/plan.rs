@@ -7,7 +7,9 @@
 use opentide_compile::json::Json;
 
 use super::defender::{self, Addressed};
-use super::sentinel::{file_stem, flat_rule, render, unique_stem};
+use super::sentinel::{file_stem, flat_rule, render};
+pub use super::stem::Names;
+use super::stem::claim;
 use super::{need_text, rule_yaml, unwritable_reason};
 
 /// One thing an import does.
@@ -52,10 +54,19 @@ pub struct Plan {
     pub failed: Option<String>,
 }
 
+/// A rule left out because every file name tried is taken: `unique_stem`
+/// holds fewer names than the counters it tries, so no run meets this.
+fn no_free_name(name: String) -> Item {
+    Item::Skipped {
+        name,
+        reason: "no free file name".to_owned(),
+    }
+}
+
 /// The rules of a tenant of Sentinel, each as a file or a skip. *written* holds
 /// the (lowercased) stems of the files this run already planned, which a stem
 /// must not repeat; the files of this plan are added.
-pub fn sentinel(listed: &[Json], tenant: &str, written: &mut Vec<String>) -> Plan {
+pub fn sentinel(listed: &[Json], tenant: &str, written: &mut Names) -> Plan {
     let mut plan = Plan::default();
     for rule in listed.iter().map(flat_rule) {
         let Json::Object(rule) = rule else {
@@ -87,8 +98,10 @@ pub fn sentinel(listed: &[Json], tenant: &str, written: &mut Vec<String>) -> Pla
             continue;
         }
         let stem = file_stem(&field("display_name"), tenant, &field("name"));
-        let stem = unique_stem(stem, &field("name"), written);
-        written.push(stem.to_lowercase());
+        let Some(stem) = claim(&stem, &field("name"), written) else {
+            plan.items.push(no_free_name(display_name));
+            continue;
+        };
         plan.items.push(Item::File { stem, text });
     }
     plan
@@ -157,7 +170,7 @@ pub fn defender(listed: &[(String, Vec<(String, Json)>)]) -> Plan {
             ),
         });
     }
-    let mut written: Vec<String> = Vec::new();
+    let mut written = Names::default();
     for index in kept {
         let (id, copies) = &listed[index];
         let names: Vec<String> = copies.iter().map(|(name, _)| name.clone()).collect();
@@ -205,7 +218,7 @@ pub fn defender(listed: &[(String, Vec<(String, Json)>)]) -> Plan {
                 detail,
             });
         }
-        let (mut filename, body) = match defender::render(first, &uuid, &names) {
+        let (filename, body) = match defender::render(first, &uuid, &names) {
             Ok(rendered) => rendered,
             Err(error) => {
                 plan.items.push(Item::Skipped {
@@ -215,11 +228,10 @@ pub fn defender(listed: &[(String, Vec<(String, Json)>)]) -> Plan {
                 continue;
             }
         };
-        if written.contains(&filename.to_lowercase()) {
-            let short: String = uuid.chars().take(8).collect();
-            filename = format!("{filename} {short}");
-        }
-        written.push(filename.to_lowercase());
+        let Some(filename) = claim(&filename, &uuid, &mut written) else {
+            plan.items.push(no_free_name(shown.to_owned()));
+            continue;
+        };
         plan.items.push(Item::File {
             stem: filename,
             text: body,
@@ -231,7 +243,7 @@ pub fn defender(listed: &[(String, Vec<(String, Json)>)]) -> Plan {
 /// One page of an Elastic space's rules, as files or skips; the prebuilt ones
 /// only when *include_prebuilt*. *written* is as for [`sentinel()`]. A rule
 /// that cannot be written as YAML stops the plan ([`Plan::failed`]).
-pub fn elastic_page(rules: &[Json], include_prebuilt: bool, written: &mut Vec<String>) -> Plan {
+pub fn elastic_page(rules: &[Json], include_prebuilt: bool, written: &mut Names) -> Plan {
     use super::elastic;
     let mut plan = Plan::default();
     for rule in rules {
@@ -256,17 +268,15 @@ pub fn elastic_page(rules: &[Json], include_prebuilt: bool, written: &mut Vec<St
             plan.items.push(Item::Skipped { name, reason });
             continue;
         }
-        let mut stem = elastic::filename(&name);
-        if written.contains(&stem.to_lowercase()) {
-            let uuid = document
-                .get("metadata")
-                .and_then(|metadata| metadata.get("uuid"))
-                .map(Json::to_text)
-                .unwrap_or_default();
-            let short: String = uuid.chars().take(8).collect();
-            stem = format!("{stem} {short}");
-        }
-        written.push(stem.to_lowercase());
+        let uuid = document
+            .get("metadata")
+            .and_then(|metadata| metadata.get("uuid"))
+            .map(Json::to_text)
+            .unwrap_or_default();
+        let Some(stem) = claim(&elastic::filename(&name), &uuid, written) else {
+            plan.items.push(no_free_name(name));
+            continue;
+        };
         plan.items.push(Item::File { stem, text });
     }
     plan
@@ -318,5 +328,126 @@ mod tests {
             Item::Warning { event: "defender_import_new_uuid", rule, .. } if rule == "Portal"
         ));
         assert!(matches!(&plan.items[1], Item::Skipped { name, .. } if name == "Portal"));
+    }
+
+    /// The stems of a plan's files, in order.
+    fn stems(plan: &Plan) -> Vec<&str> {
+        plan.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::File { stem, .. } => Some(stem.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A Defender detection named *name* under the id *id*.
+    fn detection(id: &str, name: &str) -> Json {
+        serde_json::from_str(&format!(
+            r#"{{"id": "{id}", "displayName": "{name}", "description": "d", "status": "enabled",
+                "createdBy": "a@contoso.example", "createdDateTime": "2026-01-02T03:04:05Z",
+                "lastModifiedDateTime": "2026-01-02T03:04:05Z",
+                "queryCondition": {{"queryText": "DeviceProcessEvents"}},
+                "schedule": {{"frequency": "PT1H"}},
+                "detectionAction": {{"alertTemplate": {{"title": "t", "severity": "low"}}}}}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn defender_rules_whose_names_collide_with_a_suffixed_name_write_one_file_each() {
+        // #2599: `A`'s suffix ` 1234abcd` is the next rule's own name; the
+        // suffixed stem is checked again, so the three write three files.
+        let listed: Vec<(String, Vec<(String, Json)>)> = [
+            ("opentide-aaaaaaaa-0000-4000-8000-000000000001", "A"),
+            (
+                "opentide-bbbbbbbb-0000-4000-8000-000000000002",
+                "A 1234abcd",
+            ),
+            ("opentide-1234abcd-0000-4000-8000-000000000003", "A"),
+        ]
+        .into_iter()
+        .map(|(id, name)| (id.to_owned(), vec![("lab".to_owned(), detection(id, name))]))
+        .collect();
+        let plan = defender(&listed);
+        assert!(plan.failed.is_none(), "{plan:?}");
+        assert_eq!(stems(&plan), ["A", "A 1234abcd", "A 2"], "{plan:?}");
+    }
+
+    #[test]
+    fn imported_files_are_never_blank_or_hidden() {
+        // #2660: a rule with no name, or one that starts with a dot, wrote
+        // `.yaml` or `.hidden.yaml`, a hidden file.
+        let mut written = Names::default();
+        let page = elastic_page(
+            &[
+                kibana("aaaaaaaa-0000-4000-8000-000000000001", ""),
+                kibana("bbbbbbbb-0000-4000-8000-000000000002", ".hidden"),
+                kibana("cccccccc-0000-4000-8000-000000000003", "  "),
+            ],
+            false,
+            &mut written,
+        );
+        assert!(page.failed.is_none(), "{page:?}");
+        assert_eq!(
+            stems(&page),
+            ["rule", "hidden", "rule cccccccc"],
+            "{page:?}"
+        );
+        let listed: Vec<(String, Vec<(String, Json)>)> = [
+            ("opentide-aaaaaaaa-0000-4000-8000-000000000001", ""),
+            ("opentide-bbbbbbbb-0000-4000-8000-000000000002", ".dot"),
+        ]
+        .into_iter()
+        .map(|(id, name)| (id.to_owned(), vec![("lab".to_owned(), detection(id, name))]))
+        .collect();
+        let plan = defender(&listed);
+        assert_eq!(stems(&plan), ["rule", "dot"], "{plan:?}");
+        let rule: Json = serde_json::from_str(
+            r#"{"kind": "Scheduled", "name": "00000000-0000-4000-8044-0000000000aa",
+                "properties": {"displayName": ".x", "description": "D", "severity": "High",
+                "enabled": true, "query": "T", "queryFrequency": "PT1H", "queryPeriod": "PT1H",
+                "triggerOperator": "GreaterThan", "triggerThreshold": 0,
+                "incidentConfiguration": {"createIncident": true,
+                    "groupingConfiguration": {"enabled": false}},
+                "lastModifiedUtc": "2026-01-02T03:04:05Z"}}"#,
+        )
+        .unwrap();
+        let mut written = Names::default();
+        let plan = sentinel(&[rule.clone(), rule], "soc", &mut written);
+        assert!(plan.failed.is_none(), "{plan:?}");
+        assert_eq!(stems(&plan), ["x - soc", "x - soc 00000000"], "{plan:?}");
+    }
+
+    /// A Kibana rule named *name* under the rule id *id*.
+    fn kibana(id: &str, name: &str) -> Json {
+        serde_json::from_str(&format!(
+            r#"{{"rule_id": "{id}", "name": "{name}", "description": "d", "severity": "low",
+                "type": "query", "language": "kuery", "query": "x", "risk_score": 21}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn elastic_rules_whose_names_collide_with_a_suffixed_name_write_one_file_each() {
+        // #2599: as Defender's, across two pages of one run.
+        let mut written = Names::default();
+        let first = elastic_page(
+            &[
+                kibana("aaaaaaaa-0000-4000-8000-000000000001", "A"),
+                kibana("bbbbbbbb-0000-4000-8000-000000000002", "A 1234abcd"),
+            ],
+            false,
+            &mut written,
+        );
+        let second = elastic_page(
+            &[kibana("1234abcd-0000-4000-8000-000000000003", "A")],
+            false,
+            &mut written,
+        );
+        assert!(first.failed.is_none() && second.failed.is_none());
+        assert_eq!(stems(&first), ["A", "A 1234abcd"], "{first:?}");
+        assert_eq!(stems(&second), ["A 2"], "{second:?}");
+        assert_eq!(written.to_strings(), ["a", "a 1234abcd", "a 2"]);
     }
 }

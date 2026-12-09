@@ -36,6 +36,13 @@ WRITES = {
     # The cap on nightly.yml's jobs: only its `mutants-report` uses it.
     ("ci.yml", "nightly"): {"issues"},
     ("nightly.yml", "mutants-report"): {"issues"},
+    # The cap on engine-fuzz.yml's jobs: only its `report` uses it.
+    ("nightly.yml", "fuzz"): {"issues"},
+    ("fuzz-weekly.yml", "weekly"): {"issues"},
+    ("engine-fuzz.yml", "report"): {"issues"},
+    ("engine-fuzz-weekly.yml", "replay-report"): {"issues"},
+    ("engine-fuzz-weekly.yml", "differential-report"): {"issues"},
+    ("engine-fuzz.yml", "history-report"): {"issues"},
     ("codeql.yml", None): {"security-events"},
     ("rust-audit.yml", "issue"): {"issues"},
     ("vocab-upstream.yml", None): {"contents", "pull-requests"},  # opens its PR
@@ -88,13 +95,20 @@ def nightly_only(job: dict[str, Any]) -> bool:
 # --- The one required check ------------------------------------------------
 
 
+#: Jobs that run beside the gate, not in it: none (the PR fuzzing joined it in #2978, on the
+#: evidence in .github/AGENTS.md, "PR fuzzing").
+OUTSIDE_THE_GATE: set[str] = set()
+#: The PR fuzzing's jobs: in the gate, and held to the rules of a job a fork's pull request runs.
+PR_FUZZ_JOBS = {"fuzz-pr-select", "fuzz-pr"}
+
+
 def test_the_gate_needs_every_job_that_is_not_the_nightlys() -> None:
     jobs = ci_jobs()
     gated = set(jobs["gate"]["needs"])
     expected = {
         job_id
         for job_id, job in jobs.items()
-        if job_id not in {"gate", "nightly-report"} and not nightly_only(job)
+        if job_id not in {"gate", "nightly-report"} | OUTSIDE_THE_GATE and not nightly_only(job)
     }
     assert gated == expected, {"missing": expected - gated, "extra": gated - expected}
     assert jobs["gate"]["name"] == "PR gate"
@@ -245,6 +259,36 @@ def test_the_website_guard_runs_the_websites_one_check_on_this_runs_tree() -> No
     assert not (ROOT / "scripts" / "ci" / "website-sync.sh").exists()
 
 
+def test_the_deny_job_fails_on_an_exception_that_no_longer_matches() -> None:
+    """An `[advisories] ignore` entry removes itself (docs/internal/supply-chain.md): cargo-deny
+    reports an ignored advisory no crate matches as the lint `advisory-not-detected`, a warning
+    unless denied. The workspace run denies it, so the entry for libafl's bincode fails CI the day
+    a libafl release drops bincode. The placeholder crate's run reads the same deny.toml but never
+    has libafl, so it must not carry the flag."""
+    job = ci_jobs()["deny"]
+    commands = {
+        str(step["name"]): str(step["run"]).strip() for step in job["steps"] if "run" in step
+    }
+    workspace = commands["cargo deny (workspace)"]
+    assert "--manifest-path" not in workspace
+    assert re.search(r"\bcheck\b.* -D advisory-not-detected\b", workspace), workspace
+    placeholder = commands["cargo deny (publishing/ placeholder crate)"]
+    assert "--manifest-path publishing/placeholders/crates/opentide/Cargo.toml" in placeholder
+    assert "advisory-not-detected" not in placeholder
+    # The lint and the flag exist in the version CI pins (0.20.2): a pin moved to a release that
+    # renames the lint needs this test and the docs to follow.
+    tools = [
+        str((step.get("with") or {}).get("tools", ""))
+        for step in job["steps"]
+        if "rust-setup" in str(step.get("uses", ""))
+    ]
+    assert tools == ["cargo-deny@0.20.2"]
+    # Every exception is accepted risk or has an issue, and none is left without a way out.
+    deny = (ROOT / "deny.toml").read_text(encoding="utf-8")
+    assert "advisory-not-detected" in deny
+    assert "2786" not in deny
+
+
 # --- What no workflow does ---------------------------------------------------
 
 
@@ -376,6 +420,125 @@ def test_the_nightly_is_one_workflow() -> None:
     # is missed, so it waits for every nightly job and the gate.
     nightly = {job_id for job_id, job in jobs.items() if nightly_only(job)} - {"nightly-report"}
     assert nightly | {"gate"} <= set(jobs["nightly-report"]["needs"])
+    # A passing nightly on the base branch closes the open failure issue; one on another
+    # branch (a Run workflow) never does (#2584 stayed open after its last failure).
+    script = "\n".join(str(s.get("run", "")) for s in jobs["nightly-report"]["steps"])
+    passed = script.index('echo "The nightly passed."')
+    closing = script.index('gh issue close "${issue}" --reason completed')
+    assert passed < closing < script.index("exit 0", passed)
+    assert script.index('if [[ "${REF}" == "development" ]]', passed) < closing
+    assert script.index('select(.title == "Nightly CI failure")', passed) < closing
+
+
+def order_of(job: dict[Any, Any], name: str) -> int:
+    return [s.get("name", "") for s in job["steps"]].index(name)
+
+
+def test_the_weekly_fuzz_checks_run_on_a_schedule_only_and_write_issues_from_one_job() -> None:
+    """The replay's mutants and the differentials cost runner-hours: on a schedule or by hand,
+    never on a pull request or a push. The mutants are sharded by the plan and time-boxed like
+    the nightly's; the replay is the one judge, with its own baseline (cargo-mutants' would
+    run the mutated crate's tests); only the two report jobs write; the last release is the pinned
+    one and the vendor oracles are oracle.yml's, fed the week's entries."""
+    path = WORKFLOWS / "engine-fuzz-weekly.yml"
+    workflow = load(path)
+    assert set(triggers(workflow)) == {"schedule", "workflow_dispatch"}
+    jobs = workflow["jobs"]
+    assert {
+        j for j, job in jobs.items() if (job.get("permissions") or {}).get("issues") == "write"
+    } == {"replay-report", "differential-report"}
+    assert jobs["plan"]["permissions"] == {"contents": "read", "actions": "read"}
+    assert jobs["differential"]["permissions"] == {"contents": "read", "actions": "read"}
+    shards = jobs["replay"]
+    assert shards["strategy"]["matrix"] == "${{ fromJSON(needs.plan.outputs.shards) }}"
+    assert shards["strategy"]["fail-fast"] is False and shards["strategy"]["max-parallel"] <= 12
+    script = next(
+        str(s["run"]) for s in shards["steps"] if s.get("name") == "The shard's mutants, time-boxed"
+    )
+    assert 'timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m"' in script
+    # The tests run without the step's output files: a line a test appends there fails the
+    # step (run 47961310901, shard 14).
+    assert "env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY" in script
+    assert "weekly_fuzz.py mutants-args --plan replay-plan" in script and '"${scope[@]}"' in script
+    assert "--baseline skip" in script and "-- --test replay -E" in script
+    assert "--shuffle" in script
+    canary = next(s for s in shards["steps"] if str(s.get("name", "")).startswith("Canary"))
+    assert "canary-check" in canary["run"] and "canary-args" in canary["run"]
+    assert order_of(shards, canary["name"]) < order_of(shards, "The shard's mutants, time-boxed")
+    # A hung canary fails on its own limit, and the worst case of the shard fits its job.
+    assert canary["timeout-minutes"] <= 20
+    baseline_limit = next(
+        s["timeout-minutes"]
+        for s in shards["steps"]
+        if str(s.get("name", "")).startswith("Baseline")
+    )
+    assert (
+        baseline_limit + canary["timeout-minutes"] + int(shards["env"]["MUTANTS_MINUTES"]) + 10
+        <= (shards["timeout-minutes"])
+    )
+    assert "--cargo-test-arg=--profile=mutants" in script
+    baseline = next(s for s in shards["steps"] if str(s.get("name", "")).startswith("Baseline"))
+    assert "--package opentide-fuzz" in baseline["run"] and "--test replay" in baseline["run"]
+    order = [s.get("name", "") for s in shards["steps"]]
+    assert order.index(baseline["name"]) < order.index("The shard's mutants, time-boxed")
+    assert int(shards["env"]["MUTANTS_MINUTES"]) + 30 <= shards["timeout-minutes"]
+    planner = (ROOT / "scripts" / "ci" / "nightly_mutants.py").read_text(encoding="utf-8")
+    box = re.search(r"^BOX_MINUTES = (\d+)$", planner, re.MULTILINE)
+    assert box is not None and int(shards["env"]["MUTANTS_MINUTES"]) == int(box[1])
+    assert "0 | 2 | 3) ;;" in script and "124 | 137)" in script
+    # The corpus is read from the nightly's artifact and no job commits anything.
+    for job in jobs.values():
+        text = yaml.safe_dump(job)
+        assert "git push" not in text and "git commit" not in text
+    assert jobs["oracles"]["uses"] == "./.github/workflows/oracle.yml"
+    assert jobs["oracles"]["with"] == {"feed": "fuzz-oracle-feed"}
+    differential = "\n".join(str(s.get("run", "")) for s in jobs["differential"]["steps"])
+    assert "weekly_fuzz.py release" in differential and "weekly_fuzz.py compare" in differential
+    assert "--old release-bin/opentide-release" in differential
+    assert (ROOT / "scripts" / "ci" / "last_release.toml").is_file()
+
+
+def test_the_oracles_run_without_a_feed_as_they_always_did() -> None:
+    """oracle.yml's `feed` input narrows it to the oracles that read the week's entries and
+    leaves the rest of the jobs alone: with no feed, every job's condition is as it was."""
+    jobs = load(WORKFLOWS / "oracle.yml")["jobs"]
+    fed = {"kql", "falco", "yara", "elastic"}
+    for job_id, job in jobs.items():
+        condition = str(job.get("if", ""))
+        if job_id in fed:
+            assert "inputs.feed" not in condition, job_id
+        else:
+            assert "inputs.feed == ''" in condition, job_id
+    # The reports of the fed jobs are uploaded only for a feed.
+    for job_id in fed:
+        steps = jobs[job_id]["steps"]
+        uploads = [s for s in steps if str(s.get("name", "")) == "Upload the feed's report"]
+        assert len(uploads) == 1 and "inputs.feed != ''" in uploads[0]["if"], job_id
+
+
+def test_a_pull_request_gives_its_mutants_counts_and_the_gate_checks_them() -> None:
+    """scripts/ci/pr_mutants.py is a step of `gate`, not a job: a pull request pays no runner
+    for it. It reads the description and the files through the API, not the event, so after an
+    edit "Re-run failed jobs" re-runs the gate alone and reads the new text (no empty commit, no
+    close and reopen: the steward skill forbids both). On a pull request only: the merge queue's
+    run skips it, as the description is not its event's. It runs no mutants itself."""
+    jobs = load(WORKFLOWS / "ci.yml")["jobs"]
+    assert "mutants-line" not in jobs
+    gate = jobs["gate"]
+    assert gate["permissions"] == {"contents": "read", "pull-requests": "read"}
+    # The verdict on the needed jobs stays the first step, whatever follows.
+    assert gate["steps"][0]["name"] == "Every needed job passed"
+    fetch, check = gate["steps"][1:]
+    when = "${{ !cancelled() && github.event_name == 'pull_request' }}"
+    assert fetch["if"] == check["if"] == when
+    assert fetch["with"]["sparse-checkout"] == "scripts/ci/pr_mutants.py"
+    assert check["run"] == "python3 scripts/ci/pr_mutants.py"
+    assert check["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "REPO": "${{ github.repository }}",
+        "PR_NUMBER": "${{ github.event.pull_request.number }}",
+    }
+    assert "pull_request.body" not in str(gate)
 
 
 def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
@@ -383,7 +546,8 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
     and survivors never fail the nightly (only a shard's own error does)."""
     jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
     for path in ALL:
-        if path.name != "nightly.yml":
+        # The weekly replay's mutants (engine-fuzz-weekly.yml) have their own contract below.
+        if path.name not in ("nightly.yml", "engine-fuzz-weekly.yml"):
             assert "cargo mutants" not in path.read_text(encoding="utf-8"), path.name
     plan, shards, report = jobs["mutants-plan"], jobs["mutants"], jobs["mutants-report"]
     assert "nightly_mutants.py plan" in "\n".join(str(s.get("run", "")) for s in plan["steps"])
@@ -399,11 +563,37 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
         str(s["run"]) for s in shards["steps"] if "cargo mutants" in str(s.get("run", ""))
     )
     assert 'timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m"' in script
-    assert (
-        "--in-diff mutants-plan/mutants.diff" in script and '--shard "${SHARD}/${SHARDS}"' in script
-    )
+    # The tests run without the step's output files: a line a test appends there fails the
+    # step (run 47961310901, shard 14).
+    assert "env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY" in script
+    assert "--in-diff mutants-plan/mutants.diff" in script and '"${scope[@]}"' in script
     assert int(shards["env"]["MUTANTS_MINUTES"]) + 30 <= shards["timeout-minutes"]
+    # Each shard's packages and part come from the plan, which weighs them by cost against
+    # the same box (run 47460346599's shard 1 drew slow mutants by count and reached a sixth).
+    assert "nightly_mutants.py shard-args --plan mutants-plan" in script
+    planner = (ROOT / "scripts" / "ci" / "nightly_mutants.py").read_text(encoding="utf-8")
+    box = re.search(r"^BOX_MINUTES = (\d+)$", planner, re.MULTILINE)
+    assert box is not None and int(shards["env"]["MUTANTS_MINUTES"]) == int(box[1])
+    upload = next(s for s in plan["steps"] if s.get("name") == "Upload the plan")
+    assert {"mutants-plan/shards.json", "mutants-plan/costs.json"} <= set(
+        upload["with"]["path"].split()
+    )
     assert "0 | 2 | 3) ;;" in script and "124 | 137)" in script
+    # A mutant that loops while allocating must fail its test, not kill the runner (run
+    # 47460346599): the tests run under nextest's `mutants` profile and its address-space cap,
+    # and every outcome is in the log, which is what a lost shard leaves.
+    assert "--cargo-test-arg=--profile=mutants" in script
+    assert "--caught --unviable" in script
+    # An address-space cap, not a resident one: the tests' resident memory sits far below it
+    # (the whole workspace at 8 threads peaked at 3.7 GB, eight runaway mutants' tests at
+    # 5.4 GB), so its eight-fold sum may reach the runner's 16 GB, never pass it.
+    assert (
+        0
+        < int(shards["env"]["MUTANTS_TEST_AS_MB"]) * int(shards["env"]["NEXTEST_TEST_THREADS"])
+        <= 16 * 1024
+    )
+    nextest = (ROOT / ".config" / "nextest.toml").read_text(encoding="utf-8")
+    assert "[profile.mutants]" in nextest and 'run-wrapper = "mutants-cap"' in nextest
     assert shards["permissions"] == {"contents": "read"}
     # Every job checks out the run's own commit, never a job output (CodeQL's cache poisoning).
     for job in (plan, shards, report):
@@ -421,10 +611,97 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
     assert upload["if"].startswith("github.ref == 'refs/heads/development'")
 
 
-def test_the_fuzz_matrix_holds_every_target() -> None:
-    targets = {path.stem for path in (ROOT / "fuzz" / "fuzz_targets").glob("*.rs")}
-    matrix = load(WORKFLOWS / "engine-fuzz.yml")["jobs"]["fuzz"]["strategy"]["matrix"]["target"]
-    assert sorted(matrix) == sorted(targets)
+def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_job() -> None:
+    """Every target runs through the plan (xtask/fuzz.toml, held to the harness by a Rust test),
+    only `report` writes, and nothing in it runs on a pull request or a push."""
+    workflow = load(WORKFLOWS / "engine-fuzz.yml")
+    assert set(triggers(workflow)) == {"workflow_call", "workflow_dispatch"}
+    for on in ("workflow_call", "workflow_dispatch"):
+        assert {"minutes", "targets"} <= set(triggers(workflow)[on]["inputs"])
+    jobs = workflow["jobs"]
+    assert set(jobs) == {
+        "plan",
+        "fuzz",
+        "merge",
+        "throughput",
+        "reach",
+        "report",
+        "history",
+        "history-report",
+    }
+    # The throughput table only warns: it reads the shards' figures and writes nothing.
+    assert jobs["throughput"]["permissions"] == {"contents": "read"}
+    assert jobs["fuzz"]["strategy"]["matrix"] == "${{ fromJSON(needs.plan.outputs.shards) }}"
+    writers = {
+        job_id
+        for job_id, job in jobs.items()
+        if "write" in " ".join(map(str, (job.get("permissions") or {}).values()))
+    }
+    assert writers == {"report", "history-report"}
+    assert jobs["report"]["permissions"] == {"contents": "read", "issues": "write"}
+    assert jobs["history-report"]["permissions"] == {
+        "contents": "read",
+        "actions": "read",
+        "issues": "write",
+    }
+    assert jobs["history"]["permissions"] == {"contents": "read"}
+    # `reach` replays the corpus's inputs: it reads other runs' artifacts and writes nothing,
+    # and the gate fails the job (no `continue-on-error` on the step that runs it).
+    assert jobs["reach"]["permissions"] == {"contents": "read", "actions": "read"}
+    assert jobs["reach"]["needs"] == ["plan", "merge"]
+    gate = next(s for s in jobs["reach"]["steps"] if "nightly_fuzz.py reach" in s.get("run", ""))
+    assert "continue-on-error" not in gate
+    upload = next(s for s in jobs["reach"]["steps"] if s.get("with", {}).get("name") == "fuzz-reach"
+                  and "upload-artifact" in s["uses"])  # fmt: skip
+    assert upload["if"] == "always()" and upload["with"]["retention-days"] == 30
+    text = "\n".join(step for _, step in runs(WORKFLOWS / "engine-fuzz.yml"))
+    assert "--file-issues" in text and '"${GITHUB_REF}" == "refs/heads/development"' in text
+    # The caller's job caps every job here: it grants what they ask, and the nightly's
+    # report names the workflow among those that write.
+    caller = load(WORKFLOWS / "nightly.yml")["jobs"]["fuzz"]
+    assert caller["uses"] == "./.github/workflows/engine-fuzz.yml"
+    assert caller["permissions"] == {"contents": "read", "actions": "read", "issues": "write"}
+
+
+def test_the_weekly_run_has_a_schedule_and_one_history_job_per_patch() -> None:
+    """#2782: the weekly schedule is fuzz-weekly.yml's, the benchmark's matrix lists each
+    `history/<issue>.patch`, and the record is carried as an artifact, never committed."""
+    workflow = load(WORKFLOWS / "engine-fuzz.yml")
+    weekly = load(WORKFLOWS / "fuzz-weekly.yml")
+    assert set(triggers(weekly)) == {"schedule", "workflow_dispatch"}
+    assert len(triggers(weekly)["schedule"]) == 1
+    caller = weekly["jobs"]["weekly"]
+    assert caller["uses"] == "./.github/workflows/engine-fuzz.yml"
+    assert caller["with"]["mode"] == "weekly"
+    assert caller["permissions"] == {"contents": "read", "actions": "read", "issues": "write"}
+    assert set(triggers(weekly)["workflow_dispatch"]["inputs"]) == {
+        "minutes",
+        "targets",
+        "week",
+        "history-minutes",
+    }
+    for on in ("workflow_call", "workflow_dispatch"):
+        assert {"mode", "week", "history-minutes"} <= set(triggers(workflow)[on]["inputs"])
+    import tomllib
+
+    history = ROOT / "crates" / "opentide-fuzz" / "history"
+    hunted = sorted(tomllib.loads((history / "targets.toml").read_text(encoding="utf-8")))
+    matrix = workflow["jobs"]["history"]["strategy"]["matrix"]["issue"]
+    assert sorted(matrix) == hunted
+    assert set(hunted) <= {path.stem for path in history.glob("*.patch")}
+    for job in ("history", "history-report"):
+        assert workflow["jobs"][job]["if"].endswith("needs.plan.outputs.mode == 'weekly'")
+    text = "\n".join(step for _, step in runs(WORKFLOWS / "engine-fuzz.yml"))
+    assert "fuzz_history.py report" in text and "--file-issues" in text
+    assert not list((ROOT / "crates" / "opentide-fuzz").rglob("history.json"))
+
+
+def test_every_class_target_of_the_fuzz_config_is_planned() -> None:
+    import tomllib
+
+    config = tomllib.loads((ROOT / "xtask" / "fuzz.toml").read_text(encoding="utf-8"))
+    assert config["target"], "no targets"
+    assert {entry["class"] for entry in config["target"].values()} <= set(config["class"])
 
 
 # --- Publishing ---------------------------------------------------------------
@@ -481,3 +758,160 @@ def test_the_av_gates_clamav_job_scans_both_trees_and_extracts_first() -> None:
     assert runs_[extract].split()[-2:] == ["av-artifacts", "av-extracted"]
     assert runs_[scan].split()[-2:] == ["av-artifacts", "av-extracted"]
     assert (ROOT / "scripts" / "av" / "clamav-scan.sh").is_file()
+
+
+def test_the_pr_fuzzing_has_no_secret_and_no_write_and_is_in_the_gate() -> None:
+    """A fork's pull request runs it: a read-only token, no secret, no `pull_request_target`,
+    nothing saved to a cache. Both jobs run on a pull request only (#2766)."""
+    jobs = ci_jobs()
+    text = CI.read_text(encoding="utf-8")
+    for job_id in PR_FUZZ_JOBS:
+        job = jobs[job_id]
+        assert job_id in jobs["gate"]["needs"], "joined in #2978"
+        assert set(job["permissions"].values()) == {"read"}, job_id
+        assert "secrets." not in json.dumps(job), job_id
+        assert not any("sccache-save" in str(s.get("uses", "")) for s in job["steps"]), job_id
+        # A cache is saved from a pull request of this repository only: a fork restores.
+        for step in job["steps"]:
+            if "actions/cache/save" in str(step.get("uses", "")):
+                assert "head.repo.full_name == github.repository" in str(step["if"]), job_id
+    # Every pull request (#2978), or Run workflow with `fuzz-base`: never a push, the merge queue
+    # or the nightly (a skipped need passes the gate), and no label to ask for it.
+    gate = " ".join(str(jobs["fuzz-pr-select"]["if"]).split())
+    assert gate == (
+        "github.event_name == 'pull_request' "
+        "|| (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')"
+    )
+    assert "labels" not in gate
+    triggers = yaml.safe_load(CI.read_text(encoding="utf-8"))[True]
+    assert "labeled" in triggers["pull_request"]["types"]  # labelling starts the run
+    assert triggers["workflow_dispatch"]["inputs"]["fuzz-base"]["default"] == ""
+    # Nothing else runs it: no other job needs the selection, and `fuzz-pr` waits for it.
+    assert [j for j, job in jobs.items() if "fuzz-pr-select" in str(job.get("needs"))] == [
+        "fuzz-pr",
+        "gate",
+    ]
+    assert jobs["fuzz-pr"]["needs"] == "fuzz-pr-select"
+    assert "pull_request_target" not in text
+    # The build instruments every crate, as the nightly's and `fuzz-smoke`'s do (#2978): a narrowed
+    # list changes the compiler flags of every crate that leaves it, and the cache misses them all.
+    assert "OPENTIDE_FUZZ_INSTRUMENT" not in jobs["fuzz-pr"]["env"]
+    outputs = jobs["fuzz-pr-select"]["outputs"]
+    assert not {"instrument", "instrument-key"} & set(outputs)
+    # A crash that is new fails the job, after the shard ran.
+    runs = [str(s.get("run", "")) for s in jobs["fuzz-pr"]["steps"]]
+    assert any("pr_fuzz.py classify" in run for run in runs)
+
+
+def test_the_pr_fuzzing_diffs_the_pull_request_or_the_dispatchs_base() -> None:
+    """Never a hard-coded path: the select step reads the change from its base and head."""
+    steps = ci_jobs()["fuzz-pr-select"]["steps"]
+    select = next(s for s in steps if s.get("id") == "select")
+    # `${xtask}` is the restored binary, or `cargo xtask` on a cache miss (#2978).
+    assert '${xtask} fuzz select --base "${BASE_SHA}" --head "${HEAD_SHA}"' in select["run"]
+    assert "--paths" not in select["run"] and "TEMPORARY" not in select["run"]
+    assert select["env"]["BASE_SHA"] == (
+        "${{ github.event.pull_request.base.sha || inputs.fuzz-base }}"
+    )
+    assert select["env"]["HEAD_SHA"] == "${{ github.event.pull_request.head.sha || github.sha }}"
+
+
+def test_the_fuzz_floors_step_runs_on_pull_requests_with_the_label_and_body_from_the_event() -> (
+    None
+):
+    """#2891: the floors-only-rise check sits in the `wiring` job, reads the labels and the
+    description through the environment (never the shell text) and fetches the base."""
+    steps = load(WORKFLOWS / "ci.yml")["jobs"]["wiring"]["steps"]
+    step = next(s for s in steps if s.get("name") == "The fuzz floors only rise")
+    assert step["if"] == "github.event_name == 'pull_request'"
+    assert set(step["env"]) == {"BASE_SHA", "FUZZ_FLOOR_LABELS", "FUZZ_FLOOR_BODY"}
+    assert "${{" not in step["run"]
+    assert 'cargo xtask fuzz-floors --base "${BASE_SHA}"' in step["run"]
+
+
+def test_the_xtask_tests_that_read_every_crates_rust_run_on_any_rust_change() -> None:
+    """#3074: `unsafe_listing` reads the source of every crate, but a pull request tests only the
+    changed crates and their reverse dependencies, and xtask is not one of an engine crate's. A
+    new `unsafe` without its row in docs/internal/unsafe.md passed the gate and turned
+    development red. Every xtask test that walks the tree's `.rs` files runs in the `wiring` job,
+    which any `.rs` change starts (scripts/ci/changes.py)."""
+    walkers = sorted(
+        path.stem
+        for path in (ROOT / "xtask" / "tests").glob("*.rs")
+        if 'ext == "rs"' in path.read_text(encoding="utf-8")
+    )
+    assert "unsafe_listing" in walkers, "the test that bit (#3074) is found by this scan"
+    steps = load(CI)["jobs"]["wiring"]["steps"]
+    command = " ".join(s["run"] for s in steps if "cargo nextest run" in s.get("run", ""))
+    assert "-p xtask" in command
+    for name in walkers:
+        assert f"--test {name}" in command, f"xtask/tests/{name}.rs reads every crate's Rust"
+
+
+def test_the_xtask_binary_is_restored_by_its_sources_and_saved_from_development() -> None:
+    """#2978: `cargo xtask` compiles xtask first, about 200 s of every PR-tier job. A pull request
+    restores the binary `fuzz-smoke` saved on a push to development (the one cache a pull request
+    can read), keyed on what xtask is built from, and runs it directly; a miss builds as before,
+    and the selection job (which the shards wait for) saves it for them."""
+    jobs = ci_jobs()
+    keys = []
+    for job_id in ("fuzz-pr-select", "fuzz-pr", "fuzz-smoke"):
+        steps = {s.get("name"): s for s in jobs[job_id]["steps"]}
+        restore = steps["The xtask binary"]
+        assert restore["uses"].startswith("actions/cache/restore@")
+        assert restore["with"]["path"] == "target/debug/xtask"
+        keys.append(restore["with"]["key"])
+        if job_id != "fuzz-pr":
+            assert steps["Save the xtask binary"]["with"]["key"] == restore["with"]["key"]
+        else:
+            assert "Save the xtask binary" not in steps, "the selection job saves it, once"
+    assert len(set(keys)) == 1, "the jobs that save and the jobs that restore share the key"
+    for part in ("xtask/**", "Cargo.lock", "rust-toolchain.toml"):
+        assert part in keys[0], part
+    # A hit runs the binary; a miss falls back to `cargo xtask`.
+    build = next(s for s in jobs["fuzz-pr"]["steps"] if s.get("name") == "Build the engine")
+    assert (
+        "target/debug/xtask fuzz build" in build["run"] and "cargo xtask fuzz build" in build["run"]
+    )
+    assert build["env"]["XTASK_CACHED"] == "${{ steps.xtask-cache.outputs.cache-hit }}"
+    select = next(
+        s
+        for s in jobs["fuzz-pr-select"]["steps"]
+        if s.get("name") == "The targets this change reaches"
+    )
+    assert "xtask=target/debug/xtask" in select["run"] and 'xtask="cargo xtask"' in select["run"]
+    assert "${xtask} fuzz select" in select["run"]
+    assert select["env"]["XTASK_CACHED"] == "${{ steps.xtask-cache.outputs.cache-hit }}"
+    # Saved from development's pushes by the smoke job, and by a repository's own runs by the
+    # selection job: never from a fork's pull request.
+    smoke = next(s for s in jobs["fuzz-smoke"]["steps"] if s.get("name") == "Save the xtask binary")
+    assert "github.ref == 'refs/heads/development'" in smoke["if"]
+    assert "cache-hit != 'true'" in smoke["if"]
+    saved = next(
+        s for s in jobs["fuzz-pr-select"]["steps"] if s.get("name") == "Save the xtask binary"
+    )
+    assert "head.repo.full_name == github.repository" in saved["if"]
+    assert "cache-hit != 'true'" in saved["if"]
+
+
+def test_the_pr_tiers_shard_runs_the_built_xtask() -> None:
+    """#2978: the shard's `cargo xtask fuzz run` recompiled xtask (about 200 s) after the build
+    step had it: the step names the binary the build left in `target/debug/`."""
+    step = next(s for s in ci_jobs()["fuzz-pr"]["steps"] if s.get("name") == "Fuzz the shard")
+    from tests.test_ci.test_nightly_fuzz import nf
+
+    # The script reads the variable the workflow sets: the names must be the same string.
+    assert nf.XTASK_BINARY_VAR == "OPENTIDE_XTASK"
+    assert step["env"][nf.XTASK_BINARY_VAR] == "${{ github.workspace }}/target/debug/xtask"
+
+
+def test_the_pr_fuzzing_in_the_gate_passes_when_skipped_and_fails_otherwise() -> None:
+    """#2978: the gate takes a skipped need as a pass (a push, the merge queue, a change that
+    reaches no fuzzed code), and a failed or cancelled one as a failure."""
+    gate = ci_jobs()["gate"]
+    script = next(s["run"] for s in gate["steps"] if s.get("name") == "Every needed job passed")
+    assert 'not in ("success", "skipped")' in script
+    needs = gate["needs"]
+    assert "fuzz-pr-select" in needs and "fuzz-pr" in needs
+    # `fuzz-pr` runs only when the selection says so, so a clean change skips it.
+    assert ci_jobs()["fuzz-pr"]["if"] == "needs.fuzz-pr-select.outputs.any == 'true'"

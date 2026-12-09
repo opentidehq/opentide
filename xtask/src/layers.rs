@@ -973,18 +973,22 @@ mod tests {
     /// members (from `cargo metadata`). `cargo xtask check-layers` reads the
     /// real graph; this copy lets a unit test change it.
     const WORKSPACE: &Graph<'static> = &[
-        ("opentide-core", &[]),
+        // The Verus proofs' shared ghost specs (#2588): no workspace dependency.
+        ("opentide-spec", &[("vstd", None)]),
+        ("opentide-core", &[("opentide-spec", None), ("vstd", None)]),
         // The embedded datasets' container and decoder (#1743): no workspace dependency.
-        ("opentide-dataset", &[]),
-        ("opentide-parse", &[]),
+        ("opentide-dataset", &[("vstd", None)]),
+        ("opentide-parse", &[("opentide-spec", None), ("vstd", None)]),
         ("opentide-highlight", &[("opentide-core", None)]),
-        ("opentide-ecs", &[("opentide-core", None)]),
+        ("opentide-ecs", &[("opentide-core", None), ("vstd", None)]),
         (
             "opentide-kql",
             &[
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -993,6 +997,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1002,6 +1008,8 @@ mod tests {
                 ("opentide-ecs", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1012,6 +1020,7 @@ mod tests {
                 ("opentide-kuery", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1020,6 +1029,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1028,6 +1039,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1036,6 +1049,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1044,6 +1059,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1052,6 +1069,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1060,6 +1079,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1102,6 +1123,7 @@ mod tests {
                 ("opentide-ecs", None),
                 ("opentide-schema", None),
                 ("opentide-dataset", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1112,6 +1134,8 @@ mod tests {
                 ("opentide-highlight", None),
                 ("opentide-kql", None),
                 ("opentide-spl", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1128,23 +1152,49 @@ mod tests {
         ),
         (
             "xtask",
-            &[("opentide-schema", None), ("opentide-workspace", None)],
+            &[
+                ("opentide-schema", None),
+                ("opentide-workspace", None),
+                ("xtask-verus", None),
+            ],
         ),
+        ("xtask-verus", &[]),
+        ("opentide-fuzz", &[]),
+        ("opentide-fuzz-engine", &[]),
         (
             "opentide-schema",
-            &[("opentide-core", None), ("opentide-schema-derive", None)],
+            &[
+                ("opentide-core", None),
+                ("opentide-schema-derive", None),
+                ("vstd", None),
+            ],
         ),
         ("opentide-schema-derive", &[]),
-        ("opentide-cli", &[]),
-        ("opentide-cassette", &[]),
-        ("opentide-connectors", &[("opentide-workspace", None)]),
-        ("opentide-workspace", &[("opentide-schema", None)]),
+        ("opentide-cli", &[("vstd", None)]),
+        (
+            "opentide-cassette",
+            &[("opentide-core", None), ("vstd", None)],
+        ),
+        (
+            "opentide-connectors",
+            &[("opentide-workspace", None), ("vstd", None)],
+        ),
+        (
+            "opentide-workspace",
+            &[
+                ("opentide-schema", None),
+                ("opentide-spec", None),
+                ("vstd", None),
+            ],
+        ),
         (
             "opentide-compile",
             &[
                 ("opentide-core", None),
                 ("opentide-schema", None),
+                ("opentide-spec", None),
                 ("opentide-workspace", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1176,7 +1226,7 @@ mod tests {
     fn the_repository_table_places_todays_workspace() {
         let report = check(&table(REPOSITORY_TABLE), &metadata(WORKSPACE));
         assert_eq!(report.violations, []);
-        assert_eq!(report.crates, 31);
+        assert_eq!(report.crates, 35);
     }
 
     #[test]

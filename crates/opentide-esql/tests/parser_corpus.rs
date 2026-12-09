@@ -30,6 +30,8 @@ fn corpus() -> Vec<PathBuf> {
 
 #[test]
 fn every_corpus_file_parses_losslessly() {
+    // No parse takes a repair: the grammar's events are one balanced root.
+    let repairs = opentide_parse::repairs();
     let files = corpus();
     assert!(files.len() > 150, "{} files", files.len());
     for path in files {
@@ -43,4 +45,5 @@ fn every_corpus_file_parses_losslessly() {
             path.display()
         );
     }
+    assert_eq!(opentide_parse::repairs(), repairs, "a parse took a repair");
 }

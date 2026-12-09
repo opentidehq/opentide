@@ -1,0 +1,2 @@
+#### `opentide-connectors`
+- **`RetryPolicy::rate_limit_wait` and `wait_out` cap a rate limit's default wait at `MAX_BACKOFF`** ([#2629](https://github.com/opentidehq/opentide/issues/2629)). A rate-limited request with no usable `Retry-After` waited the policy's `base_delay` uncapped; it now waits at most 120 s, so every wait the policy gives is at most `MAX_BACKOFF` (proved with Verus: `wait_nanos`).

@@ -24,6 +24,16 @@ use rowan::{NodeOrToken, TextRange, TextSize};
 use std::collections::BTreeSet;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
+use vstd::prelude::*;
+
+verus! {
+
+/// The parser's input: `source`'s lexemes, which tile it (`lex`'s `ensures`).
+fn input(source: &str, grammar: Grammar) -> Input<'_> {
+    Input::new(source, lex(source), grammar)
+}
+
+} // verus!
 
 /// Nesting deeper than this is one error. libsinsp's own limit is 100
 /// frames of its descent ([`LIBSINSP_MAX_DEPTH`], a [`Refusal`]); the floor
@@ -188,7 +198,7 @@ pub(crate) fn parse_plain(source: &str) -> Parsed {
 /// formatter reads an output's `%` token (`parse_field_or_transformer`,
 /// partially): what follows it is left unread, plain tokens of the root.
 pub(crate) fn parse_operand(source: &str) -> Parsed {
-    let input = Input::new(source, lex(source), GRAMMAR);
+    let input = input(source, GRAMMAR);
     let mut p = P::new(&input, false);
     let m = p.start();
     // `parse_field_or_transformer`'s own frame.
@@ -216,7 +226,7 @@ pub(crate) fn parse_operand(source: &str) -> Parsed {
 fn parse_with(source: &str, fragments: bool) -> Parsed {
     #[cfg(test)]
     TREE_PARSES.set(TREE_PARSES.get() + 1);
-    let input = Input::new(source, lex(source), GRAMMAR);
+    let input = input(source, GRAMMAR);
     let mut p = P::new(&input, fragments);
     source_file(&mut p);
     let refusal = p.refusal.take();
@@ -732,7 +742,7 @@ fn check(p: &mut P<'_>) {
         _ => {
             let here = p.cursor();
             p.refuse(here, says::CHECK);
-            p.err_recover("expected a condition", K::set(&[K::RParen]));
+            p.err_recover("expected a condition", const { K::set(&[K::RParen]) });
         }
     }
     p.leave();
@@ -767,7 +777,7 @@ fn close(p: &mut P<'_>) {
     } else {
         let end = p.end;
         p.stray(end);
-        p.err_until(UNEXPECTED, K::set(&[K::RParen]));
+        p.err_until(UNEXPECTED, const { K::set(&[K::RParen]) });
         if p.eat(K::RParen) {
             return;
         }
@@ -1282,7 +1292,7 @@ fn list_item_rest(p: &mut P<'_>, first: bool, here: usize) {
                 says::STRING_ITEM
             },
         );
-        p.err_recover("expected a value", K::set(&[K::Comma, K::RParen]));
+        p.err_recover("expected a value", const { K::set(&[K::Comma, K::RParen]) });
     }
 }
 
@@ -1304,7 +1314,10 @@ enum Call {
 /// `val(` takes one field and makes a value transformer.
 fn call(p: &mut P<'_>, place: Call) {
     if !at(p, K::TransformerName) {
-        p.err_recover("expected a transformer", K::set(&[K::Comma, K::RParen]));
+        p.err_recover(
+            "expected a transformer",
+            const { K::set(&[K::Comma, K::RParen]) },
+        );
         return;
     }
     if !p.enter() {
@@ -1398,7 +1411,7 @@ fn transformer_argument(p: &mut P<'_>) {
             p.refuse(here, says::TRANSFORMER_ARGUMENT);
             p.err_recover(
                 "expected a transformer argument",
-                K::set(&[K::Comma, K::RParen]),
+                const { K::set(&[K::Comma, K::RParen]) },
             );
         }
     }
@@ -1428,7 +1441,10 @@ fn transformer_list(p: &mut P<'_>) {
                 _ => {
                     let here = p.cursor();
                     p.refuse(here, says::LIST_ARGUMENT);
-                    p.err_recover("expected a list item", K::set(&[K::Comma, K::RParen]));
+                    p.err_recover(
+                        "expected a list item",
+                        const { K::set(&[K::Comma, K::RParen]) },
+                    );
                 }
             }
             p.gate(says::CLOSE_LIST);

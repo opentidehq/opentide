@@ -764,6 +764,123 @@ fn names_are_escaped_where_they_become_markdown() {
     }
 }
 
+/// #2802: a rule page's Metadata table wrote `metadata.author`, the
+/// contributors and `metadata.organisation.name` as live Markdown and HTML:
+/// raw HTML, links, images and comments. They are text, as the names are, in
+/// every flavour; a name with a blank line stays in its heading (#2800).
+#[test]
+fn the_author_the_contributors_and_the_organisation_are_text_on_a_rule_page() {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    const AUTHOR: &str = "`` <img src=x onerror=alert(1)> ``";
+    const CONTRIBUTOR: &str = "<script>alert(2)</script> ![i](javascript:3)";
+    const ORGANISATION: &str = "[docs](javascript:alert(4)) <!-- c -->";
+    const NAME: &str = "`\n\n<img src=x onerror=alert(5)>`";
+    let quoted = opentide_schema::node::double_quoted;
+    let (_dir, workspace) = open_edited("tide-corpus", |ws| {
+        let file = ws.join("objects/rules/rule-0001-sentinel-kql.yaml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let text = text
+            .replacen("name: Sentinel KQL Rule", &format!("name: {}", quoted(NAME)), 1)
+            .replacen(
+                "  tlp: clear\n",
+                &format!(
+                    "  tlp: clear\n  author: {}\n  contributors:\n    - {}\n  organisation:\n    uuid: 00000000-0000-4000-8000-0000000000aa\n    name: {}\n",
+                    quoted(AUTHOR),
+                    quoted(CONTRIBUTOR),
+                    quoted(ORGANISATION)
+                ),
+                1,
+            );
+        std::fs::write(&file, text).unwrap();
+    });
+    for flavor in ["generic", "github", "gitlab", "azure-devops"] {
+        let written = render(&workspace, Some(flavor)).unwrap();
+        let mut metadata_rows = 0;
+        for (path, page) in &written {
+            // The pages' own HTML (`<br>`, `<details>`) stays; an attack's
+            // does not, and no link or image goes where an attack says.
+            for event in Parser::new_ext(&without_mermaid(page), Options::ENABLE_TABLES) {
+                // A page's own links hold a slug of a name, which may spell
+                // `onerror`: they go to a page, not to a script.
+                let (kind, text, attacks) = match &event {
+                    Event::Html(text) | Event::InlineHtml(text) => (
+                        "HTML",
+                        text.to_string(),
+                        ["onerror", "<script", "javascript:", "<!-- c"].as_slice(),
+                    ),
+                    Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
+                        ("a link", dest_url.to_string(), ["javascript:"].as_slice())
+                    }
+                    _ => continue,
+                };
+                assert!(
+                    !attacks.iter().any(|attack| text.contains(attack)),
+                    "{flavor}: {path} holds {kind} from the rule's text: {text:?}\n{page}"
+                );
+            }
+            metadata_rows += page
+                .lines()
+                .filter(|line| line.starts_with("| Author |") && line.contains("onerror"))
+                .count();
+        }
+        assert_eq!(metadata_rows, 1, "{flavor}: the author row, as text");
+    }
+}
+
+/// A signal's data requirements (a YAML block scalar, so several lines) and
+/// its entities are text on the page: they add no heading, list or fence
+/// (the rest of the page would be swallowed) and no HTML, in every flavour.
+#[test]
+fn a_signals_requirements_and_entities_are_text_on_a_page() {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    let (_dir, workspace) = open_edited("tide-corpus", |ws| {
+        let file = ws.join("objects/objectives/objective-0001-credential-access.yaml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("        - Host::Hostname\n"));
+        let text = text
+            .replacen(
+                "        - Host::Hostname\n",
+                "        - \"```` <img src=x onerror=alert(6)> ````\"\n",
+                1,
+            )
+            .replacen(
+                "        requirements: Security event logs",
+                "        requirements: \"need logs\\n\\n# Injected heading\\n\\n- a\\n\\n```\\nswallow\\n---\\n<b>x</b>\"",
+                1,
+            );
+        std::fs::write(&file, text).unwrap();
+    });
+    for flavor in ["generic", "github", "gitlab", "azure-devops"] {
+        let written = render(&workspace, Some(flavor)).unwrap();
+        let page = written
+            .values()
+            .find(|page| page.contains("**Data:**") && page.contains("Suspicious logon"))
+            .unwrap_or_else(|| panic!("{flavor}: no page with the signal"));
+        let mut in_block = false;
+        for event in Parser::new_ext(&without_mermaid(page), Options::ENABLE_TABLES) {
+            match &event {
+                Event::Html(text) | Event::InlineHtml(text) => assert!(
+                    !text.contains("onerror") && !text.contains("<b>"),
+                    "{flavor}: HTML from the signal's text: {text:?}\n{page}"
+                ),
+                Event::Start(Tag::Heading { .. } | Tag::CodeBlock(_) | Tag::List(_)) => {
+                    in_block = true;
+                }
+                Event::End(_) => in_block = false,
+                Event::Text(text) => assert!(
+                    !(in_block && (text.contains("Injected") || text.contains("swallow"))),
+                    "{flavor}: the signal's text starts a block: {text:?}\n{page}"
+                ),
+                _ => {}
+            }
+        }
+        assert!(
+            page.contains("need logs # Injected heading - a"),
+            "{flavor}:\n{page}"
+        );
+    }
+}
+
 /// Azure DevOps: wiki links from the wiki's root, a table of contents on
 /// the index pages, and Mermaid in `::: mermaid` blocks with `graph`.
 #[test]
@@ -1290,4 +1407,98 @@ fn cve_details_are_needed_with_retrieve_details_on() {
     // Without CVEs, nothing is needed.
     let (_dir, workspace) = open("tide-corpus");
     assert!(needed(&workspace, &Scope::ALL, None).is_empty());
+}
+
+/// The page written at `path`.
+fn page_at<'a>(written: &'a BTreeMap<String, String>, path: &str) -> &'a str {
+    written
+        .get(path)
+        .unwrap_or_else(|| panic!("no page {path}: {:?}", written.keys()))
+}
+
+/// A rule's playbook is in its overview and in its response table; a TLP
+/// value the vocabulary lacks is the object's own text, with no marking id.
+#[test]
+fn a_rules_playbook_and_an_unknown_tlp_are_shown_on_its_page() {
+    let (_dir, workspace) = open_edited("tide-corpus", |ws| {
+        let file = ws.join("objects/rules/rule-0001-sentinel-kql.yaml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let text = text
+            .replacen(
+                "  alert_severity: High\n",
+                "  alert_severity: High\n  playbook: PB-77\n",
+                1,
+            )
+            .replacen("  tlp: clear\n", "  tlp: bogus-tlp\n", 1);
+        std::fs::write(&file, text).unwrap();
+    });
+    let written = render(&workspace, Some("generic")).unwrap();
+    let page = page_at(&written, "docs/rules/sentinel-kql-rule.md");
+    assert_eq!(page.matches("| Playbook | PB-77 |").count(), 2, "{page}");
+    assert!(page.contains("| TLP | bogus-tlp |"), "{page}");
+}
+
+/// An actor's sighting replaces the vocabulary's description, and aliases
+/// past the fourth are counted.
+#[test]
+fn a_threats_actors_show_their_sighting_and_count_the_aliases_left_out() {
+    let (_dir, workspace) = open_edited("tide-corpus", |ws| {
+        let file = ws.join("objects/threats/threat-0001-simulated-actor.yaml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let text = text.replacen(
+            "    - name: att&ck::G0006\n",
+            "    - name: att&ck::G0006\n      sighting: Seen in the lab.\n    - name: att&ck::G0016\n",
+            1,
+        );
+        std::fs::write(&file, text).unwrap();
+    });
+    let written = render(&workspace, Some("generic")).unwrap();
+    let page = page_at(&written, "docs/threats/simulated-actor.md");
+    let rows: Vec<&str> = page
+        .lines()
+        .filter(|l| l.contains("| `att&ck::G000") || l.contains("| `att&ck::G001"))
+        .collect();
+    assert_eq!(rows.len(), 2, "{page}");
+    assert!(rows[0].ends_with("| Seen in the lab. |"), "{}", rows[0]);
+    assert!(!rows[0].contains("Chinese"), "{}", rows[0]);
+    assert!(
+        rows[1].contains("NobleBaron, Dark Halo and 10 more*"),
+        "{}",
+        rows[1]
+    );
+}
+
+/// Threat vectors with a kill-chain phase are listed by phase, each phase a
+/// heading of its own; the phases stay out of the page's contents line (the
+/// index is short, its headings are the page).
+#[test]
+fn the_threat_index_groups_by_phase_and_keeps_them_out_of_the_contents() {
+    let (_dir, workspace) = open_edited("tide-corpus", |ws| {
+        let file = ws.join("objects/threats/threat-0001-simulated-actor.yaml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        for (i, phase) in ["Alpha", "Beta", "Gamma", "Delta"].iter().enumerate() {
+            let copy = text
+                .replace("Simulated Actor", &format!("Actor {phase}"))
+                .replace(
+                    "uuid: 00000000-0000-4000-8001-000000000001",
+                    &format!("uuid: 00000000-0000-4000-8001-00000000010{i}"),
+                )
+                .replacen(
+                    "  mitre_attack:\n",
+                    &format!("  killchain:\n    - {phase}\n  mitre_attack:\n"),
+                    1,
+                );
+            std::fs::write(
+                ws.join(format!("objects/threats/threat-010{i}-{phase}.yaml")),
+                copy,
+            )
+            .unwrap();
+        }
+    });
+    let written = render(&workspace, Some("generic")).unwrap();
+    let index = page_at(&written, "docs/threats/README.md");
+    for phase in ["Alpha", "Beta", "Gamma", "Delta"] {
+        assert!(index.contains(&format!("## {phase}\n")), "{phase}: {index}");
+    }
+    assert!(!index.contains("On this page"), "{index}");
 }

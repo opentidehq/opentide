@@ -18,12 +18,14 @@ mod markdown;
 mod tide_grammar;
 mod tide_model;
 pub use tide_grammar::{
-    KEY_VALUE_SCOPE, LIST_DASH_SCOPE, LSP_TYPE_SCOPES, block_text_scope, capture_base_scope,
-    construct_captures, construct_scope, plain_value_scope,
+    BLOCK_TEXT_SCOPE, ENUM_MEMBER_SCOPE, ENUM_VALUE_SCOPE, KEY_SCOPE, KEY_VALUE_SCOPE,
+    LIST_DASH_SCOPE, LSP_TYPE_SCOPES, VALUE_SCOPE, block_text_scope, capture_base_scope,
+    construct_captures, construct_scope, plain_value_scope, quoted_value_scope,
 };
 mod tm_extras;
 
 use opentide_core::{ByteSpan, LanguageId, LineIndex, Range};
+use vstd::prelude::*;
 
 /// `text[start..end]`, a range this crate is given or computes: a token's
 /// bounds, a character's, or an ASCII byte's, so its ends are char
@@ -45,6 +47,7 @@ pub use markdown::highlight_markdown_line;
 use tide_model::Repr;
 pub use tide_model::{Choices, TideField, TideSchemaRoot};
 use tide_model::{StoredCatalog, TideFieldsFile};
+pub use tm_extras::builtins as function_names;
 
 pub fn spec_toml() -> &'static str {
     opentide_dataset::text!("highlights/spec.toml")
@@ -749,35 +752,218 @@ pub fn encode_lsp_semantic_tokens(tokens: &[HighlightToken]) -> Vec<u32> {
     )
 }
 
+/// Encodes the kept tokens, five `u32` each ([`Encoder::push`], proved).
+/// For tokens sorted by start, as every producer here sorts them
+/// ([`tokens_with`]), a client decoding the deltas gets back every start.
+/// Sorted by byte start is sorted by position: the position of an offset
+/// never moves back as the offset grows (`opentide_spec::lemma_position_monotone`).
 fn encode_semantic_tokens_with(
     tokens: &[HighlightToken],
     keep: impl Fn(&HighlightToken) -> bool,
     token_type: impl Fn(&HighlightToken) -> u32,
 ) -> Vec<u32> {
-    let mut data = Vec::with_capacity(tokens.len() * 5);
-    let mut prev_line = 0u32;
-    let mut prev_char = 0u32;
+    let mut encoder = Encoder::new(tokens.len() * 5);
     for token in tokens.iter().filter(|t| keep(t)) {
-        let line = token.range.start.line;
-        let character = token.range.start.character;
-        let delta_line = line.saturating_sub(prev_line);
+        encoder.push(
+            token.range.start.line,
+            token.range.start.character,
+            token.range.end.character,
+            token_type(token),
+        );
+    }
+    encoder.finish()
+}
+
+verus! {
+
+/// The starts a client reads back from LSP semantic-token `data`, five `u32`
+/// per token (delta line, delta start, length, type, modifiers): a token on
+/// the line of the token before it starts `delta start` columns after it;
+/// on a later line, at column `delta start`. The first is relative to
+/// line 0, column 0.
+pub open spec fn decode_starts(data: Seq<u32>) -> Seq<(int, int)>
+    decreases data.len(),
+{
+    if data.len() < 5 {
+        Seq::empty()
+    } else {
+        let n = data.len() - 5;
+        let before = decode_starts(data.take(n));
+        let prev = if before.len() == 0 {
+            (0int, 0int)
+        } else {
+            before.last()
+        };
+        let delta_line = data[n] as int;
+        let delta_char = data[n + 1] as int;
+        before.push(
+            (
+                prev.0 + delta_line,
+                if delta_line == 0 {
+                    prev.1 + delta_char
+                } else {
+                    delta_char
+                },
+            ),
+        )
+    }
+}
+
+/// Whether `a` is at or after `b`: a later line, or the same line and a
+/// column at or after.
+pub open spec fn at_or_after(a: (int, int), b: (int, int)) -> bool {
+    a.0 > b.0 || (a.0 == b.0 && a.1 >= b.1)
+}
+
+/// Whether `starts` are sorted: each at or after the one before.
+pub open spec fn sorted_starts(starts: Seq<(int, int)>) -> bool {
+    forall|i: int| 0 < i < starts.len() ==> at_or_after(#[trigger] starts[i], starts[i - 1])
+}
+
+/// The LSP encoding of semantic tokens, one token at a time, in the order
+/// a client reads them.
+#[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: only the proofs read it"))]
+pub(crate) struct Encoder {
+    data: Vec<u32>,
+    prev_line: u32,
+    prev_char: u32,
+    /// The start of each token pushed.
+    starts: Ghost<Seq<(int, int)>>,
+}
+
+impl Encoder {
+    /// The starts of the tokens pushed, in order.
+    pub closed spec fn starts(&self) -> Seq<(int, int)> {
+        self.starts@
+    }
+
+    /// The encoding so far.
+    pub closed spec fn data(&self) -> Seq<u32> {
+        self.data@
+    }
+
+    /// Five `u32` per token, each length at least 1, and the starts read
+    /// back whenever they were pushed in order.
+    pub closed spec fn inv(&self) -> bool {
+        let starts = self.starts@;
+        &&& self.data@.len() == 5 * starts.len()
+        &&& forall|i: int| 0 <= i < starts.len() ==> #[trigger] self.data@[5 * i + 2] >= 1
+        &&& (self.prev_line as int, self.prev_char as int) == if starts.len() == 0 {
+            (0int, 0int)
+        } else {
+            starts.last()
+        }
+        &&& sorted_starts(starts) ==> decode_starts(self.data@) == starts
+    }
+
+    /// No token yet, with room for `capacity` `u32`.
+    pub(crate) fn new(capacity: usize) -> (r: Self)
+        ensures
+            r.inv(),
+            r.starts() == Seq::<(int, int)>::empty(),
+    {
+        Self {
+            data: Vec::with_capacity(capacity),
+            prev_line: 0,
+            prev_char: 0,
+            starts: Ghost(Seq::empty()),
+        }
+    }
+
+    /// Adds the token that starts at `line`, `character` and ends at
+    /// `end_character`, of `token_type`. A token at or after the last one
+    /// gets its exact deltas (no subtraction saturates), and every token a
+    /// length of at least 1.
+    pub(crate) fn push(&mut self, line: u32, character: u32, end_character: u32, token_type: u32)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self).starts() == old(self).starts().push((line as int, character as int)),
+            final(self).data().len() == old(self).data().len() + 5,
+            final(self).data().take(old(self).data().len() as int) == old(self).data(),
+            final(self).data()[old(self).data().len() as int + 2] >= 1,
+            final(self).data()[old(self).data().len() as int + 3] == token_type,
+            final(self).data()[old(self).data().len() as int + 4] == 0,
+            ({
+                let prev = (old(self).prev_line as int, old(self).prev_char as int);
+                let n = old(self).data().len() as int;
+                at_or_after((line as int, character as int), prev) ==> {
+                    &&& final(self).data()[n] == line - prev.0
+                    &&& final(self).data()[n + 1] == if line == prev.0 {
+                        character - prev.1
+                    } else {
+                        character as int
+                    }
+                }
+            }),
+    {
+        let ghost old_data = self.data@;
+        let delta_line = line.saturating_sub(self.prev_line);
         let delta_char = if delta_line == 0 {
-            character.saturating_sub(prev_char)
+            character.saturating_sub(self.prev_char)
         } else {
             character
         };
-        let length = token
-            .range
-            .end
-            .character
-            .saturating_sub(token.range.start.character)
-            .max(1);
-        data.extend_from_slice(&[delta_line, delta_char, length, token_type(token), 0]);
-        prev_line = line;
-        prev_char = character;
+        let span = end_character.saturating_sub(character);
+        let length = if span == 0 {
+            1
+        } else {
+            span
+        };
+        self.data.push(delta_line);
+        self.data.push(delta_char);
+        self.data.push(length);
+        self.data.push(token_type);
+        self.data.push(0);
+        proof {
+            let n = old_data.len() as int;
+            let old_starts = self.starts@;
+            let x = (line as int, character as int);
+            self.starts@ = old_starts.push(x);
+            assert(self.data@.take(n) =~= old_data);
+            assert forall|i: int| 0 <= i < self.starts@.len() implies #[trigger] self.data@[5 * i
+                + 2] >= 1 by {
+                if i < old_starts.len() {
+                    assert(self.data@[5 * i + 2] == old_data[5 * i + 2]);
+                }
+            }
+            if sorted_starts(self.starts@) {
+                assert(sorted_starts(old_starts)) by {
+                    assert forall|i: int| 0 < i < old_starts.len() implies at_or_after(
+                        #[trigger] old_starts[i],
+                        old_starts[i - 1],
+                    ) by {
+                        assert(self.starts@[i] == old_starts[i]);
+                        assert(self.starts@[i - 1] == old_starts[i - 1]);
+                    }
+                }
+                if old_starts.len() > 0 {
+                    assert(self.starts@[old_starts.len() as int] == x);
+                    assert(at_or_after(x, old_starts.last()));
+                }
+                assert(self.data@.len() - 5 == n);
+                assert(decode_starts(self.data@) =~= self.starts@);
+            }
+        }
+        self.prev_line = line;
+        self.prev_char = character;
     }
-    data
+
+    /// The encoding.
+    pub(crate) fn finish(self) -> (r: Vec<u32>)
+        requires
+            self.inv(),
+        ensures
+            r@ == self.data(),
+            r@.len() == 5 * self.starts().len(),
+            sorted_starts(self.starts()) ==> decode_starts(r@) == self.starts(),
+    {
+        self.data
+    }
 }
+
+} // verus!
 
 /// High-contrast HTML for `opentide-lsp highlight --html` and tests.
 pub fn tokens_to_html(source: &str, tokens: &[HighlightToken]) -> String {
@@ -1062,6 +1248,14 @@ fn tm_literal_patterns(language: LanguageId, spec: &HighlightSpec) -> Vec<serde_
         .get("number")
         .map(|m| m.tm.as_str())
         .unwrap_or("constant.numeric");
+    // A quoted value of a rule also has the value scope, innermost.
+    let string_scope;
+    let string_tm = if language == LanguageId::TideYaml {
+        string_scope = tide_grammar::quoted_value_scope(string_tm);
+        string_scope.as_str()
+    } else {
+        string_tm
+    };
     if language == LanguageId::Kql {
         // KQL's literals as its lexer reads them: any string may be
         // obfuscated (`h` or `H` right before it), the multi-line ```` ``` ````
@@ -1327,12 +1521,16 @@ fn tide_elastic_queries(spec: &HighlightSpec) -> serde_json::Value {
         .map_or("comment", |m| m.tm.as_str())
         .to_string();
     let plain = tide_grammar::plain_value_scope();
+    let enum_member = tide_grammar::ENUM_MEMBER_SCOPE;
     // A line less indented than the `type` key ends its region; the `query`
     // block scalar ends at a line no more indented than the `query` key.
     let until_dedent = "^(?!\\1|\\s*$)";
     let until_block = "^(?!\\1\\s+\\S|\\s*$)";
+    // The selector's value is an enumeration member to the server, unless it
+    // is none of the field's values (`language: other`): a plain string.
     let region = |selector: &str,
                   values: &str,
+                  value_scope: &str,
                   language: Option<LanguageId>,
                   inner: Vec<serde_json::Value>| {
         let mut patterns = inner;
@@ -1356,7 +1554,7 @@ fn tide_elastic_queries(spec: &HighlightSpec) -> serde_json::Value {
                 "2": { "name": key },
                 "4": { "name": tide_grammar::KEY_VALUE_SCOPE },
                 "6": { "name": "string.quoted.yaml punctuation.definition.string.begin.yaml" },
-                "7": { "name": plain },
+                "7": { "name": value_scope },
                 "8": { "name": "string.quoted.yaml punctuation.definition.string.end.yaml" },
             },
             "end": until_dedent,
@@ -1366,12 +1564,15 @@ fn tide_elastic_queries(spec: &HighlightSpec) -> serde_json::Value {
     let languages: Vec<serde_json::Value> = ELASTIC_QUERY_LANGUAGES
         .iter()
         .filter(|(selector, _, _)| *selector == "language")
-        .map(|(selector, values, language)| region(selector, values, Some(*language), Vec::new()))
+        .map(|(selector, values, language)| {
+            region(selector, values, enum_member, Some(*language), Vec::new())
+        })
         .collect();
     // `language: <anything else>` after an event `type`: no language, as the server.
     let other_language = region(
         "language",
         r##"(?!(?:kuery|lucene)['"]?\s*(?:#.*)?$)[^\s'"#]+"##,
+        &plain,
         None,
         Vec::new(),
     );
@@ -1386,7 +1587,7 @@ fn tide_elastic_queries(spec: &HighlightSpec) -> serde_json::Value {
             } else {
                 Vec::new()
             };
-            region(selector, values, Some(*language), inner)
+            region(selector, values, enum_member, Some(*language), inner)
         })
         .collect();
     patterns.extend(languages);
@@ -1606,6 +1807,89 @@ pub fn generated_artifacts_stale_for(
 
 #[cfg(test)]
 mod tests {
+    /// The encoding reserves its five `u32` per token up front, so pushing never
+    /// reallocates: filtered to nothing, the buffer still holds the room.
+    #[test]
+    fn the_encoding_reserves_five_values_per_token() {
+        use opentide_core::{ByteSpan, Position, Range};
+        let tokens: Vec<super::HighlightToken> = (0u8..7)
+            .map(|i| super::HighlightToken {
+                span: ByteSpan::new(usize::from(i), usize::from(i) + 1),
+                range: Range::new(
+                    Position::new(0, u32::from(i)),
+                    Position::new(0, u32::from(i) + 1),
+                ),
+                capture: String::from("keyword"),
+                token_type: 3,
+            })
+            .collect();
+        let none = super::encode_semantic_tokens_with(&tokens, |_| false, |t| t.token_type);
+        assert!(none.is_empty());
+        assert!(none.capacity() >= 7 * 5, "capacity {}", none.capacity());
+        let all = super::encode_semantic_tokens_with(&tokens, |_| true, |t| t.token_type);
+        assert_eq!(all.len(), 7 * 5);
+        assert_eq!(&all[..10], [0, 0, 1, 3, 0, 0, 1, 1, 3, 0]);
+    }
+
+    /// #2949: tokens sorted by byte start are sorted by position
+    /// (`opentide_spec::lemma_position_monotone`, proved for `offset_to_position`'s
+    /// scan), so the proved encoder's input is in the order it requires and a
+    /// client reads back every start. Held here for the producer's own sort
+    /// and its line table: every span of every short text over one-, two-,
+    /// three- and four-byte characters and each line break, given in reverse.
+    #[test]
+    fn tokens_are_encoded_in_position_order() {
+        use opentide_core::ByteSpan;
+        let spec = super::HighlightSpec::load().unwrap();
+        let pieces = [
+            "a",
+            "\u{e9}",
+            "\u{20ac}",
+            "\u{1F600}",
+            "\n",
+            "\r\n",
+            "\r",
+            " ",
+        ];
+        let mut texts = vec![String::new()];
+        for _ in 0..4 {
+            texts = texts
+                .iter()
+                .flat_map(|prefix| pieces.iter().map(move |piece| format!("{prefix}{piece}")))
+                .collect();
+        }
+        for text in texts {
+            let bounds: Vec<usize> = (0..=text.len())
+                .filter(|at| text.is_char_boundary(*at))
+                .collect();
+            let mut spans = Vec::new();
+            for &start in &bounds {
+                for &end in bounds.iter().filter(|end| **end > start) {
+                    spans.push((ByteSpan::new(start, end), "keyword"));
+                }
+            }
+            spans.reverse();
+            let tokens = super::tokens_from_spans(&spec, &text, &spans).unwrap();
+            let starts: Vec<(u32, u32)> = tokens
+                .iter()
+                .map(|t| (t.range.start.line, t.range.start.character))
+                .collect();
+            assert!(starts.is_sorted(), "{text:?}: {starts:?}");
+            // The client's reading of the deltas.
+            let data = super::encode_semantic_tokens(&tokens);
+            let (mut line, mut character) = (0, 0);
+            let read: Vec<(u32, u32)> = data
+                .chunks(5)
+                .map(|t| {
+                    line += t[0];
+                    character = if t[0] == 0 { character + t[1] } else { t[1] };
+                    (line, character)
+                })
+                .collect();
+            assert_eq!(read, starts, "{text:?}");
+        }
+    }
+
     /// A place past the bundled table is no list, not a panic.
     #[test]
     fn a_place_past_the_bundled_table_reads_as_no_choices() {

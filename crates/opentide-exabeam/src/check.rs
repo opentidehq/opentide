@@ -25,10 +25,15 @@ use opentide_core::{ByteSpan, Diagnostic, LineIndex};
 use opentide_highlight::{HighlightSpec, tokens_in};
 use opentide_parse::ast::AstNode;
 use opentide_parse::walk_once;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{decimal, is_digit};
 use rowan::NodeOrToken;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Which use the query is checked for (exabeam-1.0, "Profiles").
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -246,9 +251,6 @@ pub fn is_reserved(word: &str) -> bool {
     RESERVED.contains(&word.to_lowercase().as_str())
 }
 
-/// Epoch milliseconds above this compare as this (the reference checker's cap).
-const EPOCH_MS_CAP: i128 = 100_000_000_000_000_000_000_000_000_000_000_000_000;
-
 /// A field name the catalogue is asked about once the whole query is read
 /// (an `AS` name later in the query does not count).
 struct FieldUse {
@@ -281,113 +283,799 @@ fn is_time_field(field: &str) -> bool {
     TIME_FIELDS.contains(&field.to_lowercase().as_str())
 }
 
-/// Ten or more digits: epoch milliseconds on a time field.
-fn is_epoch_ms(text: &str) -> bool {
-    text.len() >= 10 && text.bytes().all(|b| b.is_ascii_digit())
-}
+verus! {
 
-/// Epoch milliseconds, capped as the reference checker caps them.
-fn epoch_ms(text: &str) -> i128 {
-    let digits = text.trim_start_matches('0');
-    if digits.len() > 38 {
-        return EPOCH_MS_CAP;
+/// Epoch milliseconds above this compare as this (the reference checker's cap).
+pub(crate) const EPOCH_MS_CAP: i128 = 100_000_000_000_000_000_000_000_000_000_000_000_000;
+
+/// `n`, or [`EPOCH_MS_CAP`] above it.
+pub(crate) open spec fn capped(n: nat) -> int {
+    if n > EPOCH_MS_CAP {
+        EPOCH_MS_CAP as int
+    } else {
+        n as int
     }
-    digits.parse::<i128>().unwrap_or(0).min(EPOCH_MS_CAP)
 }
 
-/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
-/// `days_from_civil`), as the reference checker computes it.
-fn days_from_civil(y: i128, m: i128, d: i128) -> i128 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
+/// Whether bytes `from..to` of `b` are all ASCII digits, inside `b`.
+pub(crate) open spec fn digits_in(b: Seq<u8>, from: int, to: int) -> bool {
+    to <= b.len() && forall|j: int| from <= j < to ==> is_digit(#[trigger] b[j])
+}
+
+/// Where the run of ASCII digits from byte `i` of `b` ends.
+pub(crate) open spec fn run_end(b: Seq<u8>, i: int) -> int
+    decreases b.len() - i,
+{
+    if 0 <= i < b.len() && is_digit(b[i]) {
+        run_end(b, i + 1)
+    } else {
+        i
+    }
+}
+
+/// Where a datetime's zone starts: past the `.` at byte 19 and the digits
+/// after it, or 19 when byte 19 is no `.`.
+pub(crate) open spec fn zone_at(b: Seq<u8>) -> int {
+    if b.len() > 19 && b[19] == 46u8 {
+        run_end(b, 20)
+    } else {
+        19
+    }
+}
+
+/// `b` is a whole `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` datetime: the
+/// digits and separators at their places, a `.` followed by 1 to 3 digits
+/// or none, then `Z`, `+hh:mm`, `-hh:mm` or the end. The shape only, as the
+/// reference checker reads it: no field is range-checked (#2603).
+pub(crate) open spec fn datetime_shape(b: Seq<u8>) -> bool {
+    let i = zone_at(b);
+    &&& b.len() >= 19
+    &&& digits_in(b, 0, 4) && b[4] == 45u8 && digits_in(b, 5, 7) && b[7] == 45u8
+    &&& digits_in(b, 8, 10) && b[10] == 84u8 && digits_in(b, 11, 13) && b[13] == 58u8
+    &&& digits_in(b, 14, 16) && b[16] == 58u8 && digits_in(b, 17, 19)
+    &&& (b.len() > 19 && b[19] == 46u8 ==> 21 <= i <= 23)
+    &&& (i == b.len() || (b[i] == 90u8 && i + 1 == b.len()) || ((b[i] == 43u8 || b[i] == 45u8)
+        && b.len() == i + 6 && digits_in(b, i + 1, i + 3) && b[i + 3] == 58u8 && digits_in(
+        b,
+        i + 4,
+        i + 6,
+    )))
+}
+
+/// The number the digits at bytes `from..to` of `b` write.
+pub(crate) open spec fn number(b: Seq<u8>, from: int, to: int) -> int {
+    decimal(b.subrange(from, to)) as int
+}
+
+/// A datetime's milliseconds: its 1 to 3 fraction digits read as
+/// thousandths (`.5` is 500), 0 with no fraction.
+pub(crate) open spec fn millis(b: Seq<u8>) -> int {
+    if b.len() > 19 && b[19] == 46u8 {
+        let k = zone_at(b) - 20;
+        number(b, 20, zone_at(b)) * (if k == 1 {
+            100int
+        } else if k == 2 {
+            10int
+        } else {
+            1int
+        })
+    } else {
+        0
+    }
+}
+
+/// A datetime's zone offset in minutes east of UTC: `+hh:mm` and `-hh:mm`;
+/// 0 for `Z` and for none.
+pub(crate) open spec fn offset_minutes(b: Seq<u8>) -> int {
+    let i = zone_at(b);
+    if 0 <= i < b.len() && (b[i] == 43u8 || b[i] == 45u8) {
+        let m = number(b, i + 1, i + 3) * 60 + number(b, i + 4, i + 6);
+        if b[i] == 45u8 {
+            -m
+        } else {
+            m
+        }
+    } else {
+        0
+    }
+}
+
+/// Howard Hinnant's `days_from_civil` as the reference checker computes it,
+/// for any month and day (`2024-13-01` is `2025-01-01`): `/` here is
+/// Euclidean division, as `div_euclid`.
+pub(crate) open spec fn hinnant(y: int, m: int, d: int) -> int {
+    let y = if m <= 2 {
+        y - 1
+    } else {
+        y
+    };
+    let era = y / 400;
     let yoe = y - era * 400;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2).div_euclid(5) + d - 1;
-    let doe = yoe * 365 + yoe.div_euclid(4) - yoe.div_euclid(100) + doy;
+    let doy = (153 * (m + if m > 2 {
+        -3
+    } else {
+        9
+    }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
 }
 
-/// A `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` datetime as epoch milliseconds
-/// (no zone is UTC), or `None` when `text` is not one.
-fn datetime_ms(text: &str) -> Option<i128> {
-    if !is_datetime(text) {
-        return None;
-    }
-    let num = |r: std::ops::Range<usize>| {
-        text.get(r)
-            .and_then(|digits| digits.parse::<i128>().ok())
-            .unwrap_or(0)
-    };
-    let (y, mo, d, hh, mi, ss) = (
-        num(0..4),
-        num(5..7),
-        num(8..10),
-        num(11..13),
-        num(14..16),
-        num(17..19),
-    );
-    let mut i = 19;
-    let mut millis = 0;
-    if text.as_bytes().get(i) == Some(&b'.') {
-        let digits: String = text
-            .bytes()
-            .skip(i + 1)
-            .take_while(u8::is_ascii_digit)
-            .map(char::from)
-            .collect();
-        i += 1 + digits.len();
-        millis = format!("{digits:0<3}").parse::<i128>().unwrap_or(0);
-    }
-    let offset = match text.as_bytes().get(i) {
-        Some(sign @ (b'+' | b'-')) => {
-            let minutes = num(i + 1..i + 3) * 60 + num(i + 4..i + 6);
-            if *sign == b'-' { -minutes } else { minutes }
-        }
-        _ => 0,
-    };
-    Some(((((days_from_civil(y, mo, d) * 24 + hh) * 60 + mi - offset) * 60) + ss) * 1000 + millis)
+/// A leap year of the proleptic Gregorian calendar.
+pub(crate) open spec fn leap(y: int) -> bool {
+    y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
 }
 
-/// `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` as the whole text.
-fn is_datetime(text: &str) -> bool {
-    let b = text.as_bytes();
-    let digits =
-        |r: std::ops::Range<usize>| b.get(r).is_some_and(|s| s.iter().all(u8::is_ascii_digit));
-    if b.len() < 19
-        || !digits(0..4)
-        || b[4] != b'-'
-        || !digits(5..7)
-        || b[7] != b'-'
-        || !digits(8..10)
-        || b[10] != b'T'
-        || !digits(11..13)
-        || b[13] != b':'
-        || !digits(14..16)
-        || b[16] != b':'
-        || !digits(17..19)
+/// The days in year `y`.
+pub(crate) open spec fn year_days(y: int) -> int {
+    if leap(y) {
+        366
+    } else {
+        365
+    }
+}
+
+/// The days in month `m` of year `y`.
+pub(crate) open spec fn month_days(y: int, m: int) -> int {
+    if m == 2 {
+        if leap(y) {
+            29
+        } else {
+            28
+        }
+    } else if m == 4 || m == 6 || m == 9 || m == 11 {
+        30
+    } else {
+        31
+    }
+}
+
+/// The days from 0000-01-01 to the first day of year `y`: the years'
+/// lengths added up.
+pub(crate) open spec fn days_to_year(y: int) -> int
+    decreases y,
+{
+    if y <= 0 {
+        0
+    } else {
+        days_to_year(y - 1) + year_days(y - 1)
+    }
+}
+
+/// The days from the first day of year `y` to the first day of month `m`:
+/// the months' lengths added up.
+pub(crate) open spec fn days_to_month(y: int, m: int) -> int
+    decreases m,
+{
+    if m <= 1 {
+        0
+    } else {
+        days_to_month(y, m - 1) + month_days(y, m - 1)
+    }
+}
+
+/// The days since 1970-01-01 of `y-m-d`, counted plainly.
+pub(crate) open spec fn civil_days(y: int, m: int, d: int) -> int {
+    days_to_year(y) + days_to_month(y, m) + d - 1 - days_to_year(1970)
+}
+
+/// The instant in milliseconds since 1970 of a reading `days` after
+/// 1970-01-01 at `hh:mm:ss` and `ms` milliseconds, in a zone `offset`
+/// minutes east of UTC: the zone's offset taken off once.
+pub(crate) open spec fn instant_ms(
+    days: int,
+    hh: int,
+    mi: int,
+    ss: int,
+    ms: int,
+    offset: int,
+) -> int {
+    (((days * 24 + hh) * 60 + mi) * 60 + ss) * 1000 + ms - offset * 60_000
+}
+
+/// The value `datetime_ms` gives a datetime: its instant, its date's days
+/// counted as the reference checker counts them.
+pub(crate) open spec fn datetime_value(b: Seq<u8>) -> int {
+    instant_ms(
+        hinnant(number(b, 0, 4), number(b, 5, 7), number(b, 8, 10)),
+        number(b, 11, 13),
+        number(b, 14, 16),
+        number(b, 17, 19),
+        millis(b),
+        offset_minutes(b),
+    )
+}
+
+/// A date, a time of day and milliseconds: `(y, m, d, hh, mi, ss, ms)`.
+#[cfg(verus_keep_ghost)]
+pub(crate) type Reading = (int, int, int, int, int, int, int);
+
+/// A real UTC reading: a month 1 to 12, a day within it, a time within the
+/// day.
+pub(crate) open spec fn valid(r: Reading) -> bool {
+    &&& r.0 >= 0 && 1 <= r.1 <= 12 && 1 <= r.2 <= month_days(r.0, r.1)
+    &&& 0 <= r.3 < 24 && 0 <= r.4 < 60 && 0 <= r.5 < 60 && 0 <= r.6 < 1000
+}
+
+/// `a` comes before `b` on the calendar and the clock: field by field.
+pub(crate) open spec fn earlier(a: Reading, b: Reading) -> bool {
+    ||| a.0 < b.0
+    ||| a.0 == b.0 && a.1 < b.1
+    ||| a.0 == b.0 && a.1 == b.1 && a.2 < b.2
+    ||| a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 < b.3
+    ||| a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 < b.4
+    ||| a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 < b.5
+    ||| a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5 && a.6
+        < b.6
+}
+
+/// The UTC instant of a reading, its days counted plainly.
+pub(crate) open spec fn utc_ms(r: Reading) -> int {
+    instant_ms(civil_days(r.0, r.1, r.2), r.3, r.4, r.5, r.6, 0)
+}
+
+/// The leap years among years `0..y`, for `y >= 0`.
+spec fn leaps_before(y: int) -> int {
+    (y + 3) / 4 - (y + 99) / 100 + (y + 399) / 400
+}
+
+/// Past `y + d - 1`, one more crosses a multiple of `d` exactly when `d`
+/// divides `y`.
+proof fn lemma_div_step(y: int, d: int)
+    requires
+        y >= 0,
+        d > 0,
+    ensures
+        (y + d) / d == (y + d - 1) / d + if y % d == 0 {
+            1int
+        } else {
+            0int
+        },
+{
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(y, d);
+    vstd::arithmetic::div_mod::lemma_mod_bound(y, d);
+    let (q, r) = (y / d, y % d);
+    assert(y + d == (q + 1) * d + r) by (nonlinear_arith)
+        requires
+            y == d * q + r,
+    ;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(y + d, d, q + 1, r);
+    if r == 0 {
+        assert(y + d - 1 == q * d + (d - 1)) by (nonlinear_arith)
+            requires
+                y == d * q,
+        ;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(y + d - 1, d, q, d - 1);
+    } else {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+            y + d - 1,
+            d,
+            q + 1,
+            r - 1,
+        );
+    }
+}
+
+/// A multiple of `a * b` is a multiple of `a`.
+proof fn lemma_mod_factor(y: int, a: int, b: int)
+    requires
+        a > 0,
+        b > 0,
+        y % (a * b) == 0,
+    ensures
+        y % a == 0,
+{
+    assert(a * b > 0) by (nonlinear_arith)
+        requires
+            a > 0,
+            b > 0,
+    ;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(y, a * b);
+    let k = y / (a * b);
+    assert(y == (k * b) * a + 0) by (nonlinear_arith)
+        requires
+            y == (a * b) * k + 0,
+    ;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(y, a, k * b, 0);
+}
+
+/// One more year adds one leap year when it is one.
+proof fn lemma_leaps_step(y: int)
+    requires
+        y >= 0,
+    ensures
+        leaps_before(y + 1) == leaps_before(y) + if leap(y) {
+            1int
+        } else {
+            0int
+        },
+{
+    lemma_div_step(y, 4);
+    lemma_div_step(y, 100);
+    lemma_div_step(y, 400);
+    if y % 400 == 0 {
+        lemma_mod_factor(y, 100, 4);
+        lemma_mod_factor(y, 4, 100);
+    } else if y % 100 == 0 {
+        lemma_mod_factor(y, 4, 25);
+    }
+}
+
+/// The plain count of days before a year, in closed form.
+proof fn lemma_days_to_year(y: int)
+    requires
+        y >= 0,
+    ensures
+        days_to_year(y) == 365 * y + leaps_before(y),
+    decreases y,
+{
+    if y > 0 {
+        lemma_days_to_year(y - 1);
+        lemma_leaps_step(y - 1);
+    }
+}
+
+/// A later year starts no earlier.
+proof fn lemma_days_to_year_grows(y: int, z: int)
+    requires
+        0 <= y <= z,
+    ensures
+        days_to_year(y) <= days_to_year(z),
+    decreases z - y,
+{
+    if y < z {
+        lemma_days_to_year_grows(y, z - 1);
+    }
+}
+
+/// A later month of a year starts no earlier.
+proof fn lemma_days_to_month_grows(y: int, m: int, n: int)
+    requires
+        1 <= m <= n,
+    ensures
+        days_to_month(y, m) <= days_to_month(y, n),
+    decreases n - m,
+{
+    if m < n {
+        lemma_days_to_month_grows(y, m, n - 1);
+    }
+}
+
+/// The era and the year of the era, in Hinnant's formula, in closed form.
+proof fn lemma_eras(y: int)
+    requires
+        y >= -1,
+    ensures
+        ({
+            let era = y / 400;
+            let yoe = y - era * 400;
+            era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100
+        }) == 365 * y + y / 4 - y / 100 + y / 400,
+{
+    let era = y / 400;
+    let yoe = y - era * 400;
+    assert(0 <= yoe < 400);
+    assert(y / 4 == era * 100 + yoe / 4);
+    assert(y / 100 == era * 4 + yoe / 100);
+}
+
+/// Hinnant's count is the plain count for every month 1 to 12 (and any day
+/// of it: the day adds as an offset).
+pub(crate) proof fn lemma_hinnant_civil(y: int, m: int, d: int)
+    requires
+        y >= 0,
+        1 <= m <= 12,
+    ensures
+        hinnant(y, m, d) == civil_days(y, m, d),
+{
+    lemma_days_to_year(y);
+    lemma_days_to_year(1970);
+    assert(days_to_year(1970) == 719_528);
+    reveal_with_fuel(days_to_month, 13);
+    if m <= 2 {
+        lemma_eras(y - 1);
+        assert((y - 1) / 4 + 1 == (y + 3) / 4);
+        assert((y - 1) / 100 + 1 == (y + 99) / 100);
+        assert((y - 1) / 400 + 1 == (y + 399) / 400);
+    } else {
+        lemma_eras(y);
+        lemma_leaps_step(y);
+        assert(y / 4 + 1 == (y + 4) / 4);
+        assert(y / 100 + 1 == (y + 100) / 100);
+        assert(y / 400 + 1 == (y + 400) / 400);
+        if m == 3 {
+        } else if m == 4 {
+        } else if m == 5 {
+        } else if m == 6 {
+        } else if m == 7 {
+        } else if m == 8 {
+        } else if m == 9 {
+        } else if m == 10 {
+        } else if m == 11 {
+        } else {
+        }
+    }
+}
+
+/// A real date before another counts fewer days.
+proof fn lemma_civil_increasing(a: Reading, b: Reading)
+    requires
+        valid(a),
+        valid(b),
+        a.0 < b.0 || (a.0 == b.0 && a.1 < b.1) || (a.0 == b.0 && a.1 == b.1 && a.2 < b.2),
+    ensures
+        civil_days(a.0, a.1, a.2) < civil_days(b.0, b.1, b.2),
+{
+    let (y, m, d) = (a.0, a.1, a.2);
+    if a.0 < b.0 {
+        reveal_with_fuel(days_to_month, 13);
+        lemma_days_to_month_grows(y, m + 1, 13);
+        lemma_days_to_year_grows(y + 1, b.0);
+        lemma_days_to_month_grows(b.0, 1, b.1);
+    } else if a.1 < b.1 {
+        lemma_days_to_month_grows(y, m + 1, b.1);
+    }
+}
+
+/// The UTC instant is strictly increasing in the reading: a real reading
+/// before another, field by field, is an earlier instant.
+pub(crate) proof fn lemma_utc_increasing(a: Reading, b: Reading)
+    requires
+        valid(a),
+        valid(b),
+        earlier(a, b),
+    ensures
+        utc_ms(a) < utc_ms(b),
+{
+    let da = civil_days(a.0, a.1, a.2);
+    let db = civil_days(b.0, b.1, b.2);
+    if a.0 != b.0 || a.1 != b.1 || a.2 != b.2 {
+        lemma_civil_increasing(a, b);
+    }
+}
+
+/// The reading a datetime writes: its date, its time of day and its
+/// milliseconds, as written.
+pub(crate) open spec fn reading(b: Seq<u8>) -> Reading {
+    (
+        number(b, 0, 4),
+        number(b, 5, 7),
+        number(b, 8, 10),
+        number(b, 11, 13),
+        number(b, 14, 16),
+        number(b, 17, 19),
+        millis(b),
+    )
+}
+
+/// `datetime_ms` is strictly increasing: of two datetimes in one zone, both
+/// real readings, the one earlier on the calendar and the clock has the
+/// smaller value (`datetime_value`, which `datetime_ms` returns).
+pub(crate) proof fn lemma_datetime_increasing(a: Seq<u8>, b: Seq<u8>)
+    requires
+        valid(reading(a)),
+        valid(reading(b)),
+        offset_minutes(a) == offset_minutes(b),
+        earlier(reading(a), reading(b)),
+    ensures
+        datetime_value(a) < datetime_value(b),
+{
+    let (ra, rb) = (reading(a), reading(b));
+    lemma_hinnant_civil(ra.0, ra.1, ra.2);
+    lemma_hinnant_civil(rb.0, rb.1, rb.2);
+    lemma_utc_increasing(ra, rb);
+}
+
+/// Decimal digits are fewer than ten to their count.
+proof fn lemma_decimal_bound(s: Seq<u8>)
+    ensures
+        s.len() <= 4 ==> decimal(s) < [1nat, 10, 100, 1000, 10000][s.len() as int],
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_decimal_bound(s.drop_last());
+    }
+}
+
+/// Whether bytes `from..to` of `b` are all ASCII digits, inside `b`.
+fn all_digits(b: &[u8], from: usize, to: usize) -> (r: bool)
+    requires
+        from <= to,
+    ensures
+        r == digits_in(b@, from as int, to as int),
+{
+    if to > b.len() {
+        return false;
+    }
+    let mut j = from;
+    while j < to
+        invariant
+            from <= j <= to <= b@.len(),
+            forall|k: int| from <= k < j ==> is_digit(#[trigger] b@[k]),
+        decreases to - j,
     {
+        if b[j] < b'0' || b[j] > b'9' {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// Where the run of ASCII digits from byte `i` of `b` ends.
+fn run_end_at(b: &[u8], i: usize) -> (r: usize)
+    requires
+        i <= b@.len(),
+    ensures
+        r == run_end(b@, i as int),
+        i <= r <= b@.len(),
+        forall|k: int| i <= k < r ==> is_digit(#[trigger] b@[k]),
+{
+    let mut j = i;
+    while j < b.len() && b[j] >= b'0' && b[j] <= b'9'
+        invariant
+            i <= j <= b@.len(),
+            run_end(b@, j as int) == run_end(b@, i as int),
+            forall|k: int| i <= k < j ==> is_digit(#[trigger] b@[k]),
+        decreases b@.len() - j,
+    {
+        j += 1;
+    }
+    j
+}
+
+/// The number the 1 to 4 digits at bytes `from..to` of `b` write.
+fn number_at(b: &[u8], from: usize, to: usize) -> (r: u32)
+    requires
+        from <= to,
+        to - from <= 4,
+        digits_in(b@, from as int, to as int),
+    ensures
+        r == number(b@, from as int, to as int),
+        0 <= r < 10_000,
+        to - from <= 2 ==> r < 100,
+{
+    let mut v: u32 = 0;
+    let mut j = from;
+    proof {
+        assert(b@.subrange(from as int, from as int) =~= Seq::<u8>::empty());
+    }
+    while j < to
+        invariant
+            from <= j <= to <= b@.len(),
+            to - from <= 4,
+            digits_in(b@, from as int, to as int),
+            v == decimal(b@.subrange(from as int, j as int)),
+        decreases to - j,
+    {
+        proof {
+            let s = b@.subrange(from as int, j as int);
+            lemma_decimal_bound(s);
+            assert(b@.subrange(from as int, j + 1) =~= s.push(b@[j as int]));
+            opentide_spec::lemma_decimal_push(s, b@[j as int]);
+        }
+        v = v * 10 + u32::from(b[j] - b'0');
+        j += 1;
+    }
+    proof {
+        lemma_decimal_bound(b@.subrange(from as int, to as int));
+    }
+    v
+}
+
+/// The shape check of [`is_datetime`], over the bytes.
+fn datetime_shape_of(b: &[u8]) -> (r: bool)
+    ensures
+        r == datetime_shape(b@),
+{
+    if b.len() < 19 || !all_digits(b, 0, 4) || b[4] != b'-' || !all_digits(b, 5, 7) || b[7]
+        != b'-' || !all_digits(b, 8, 10) || b[10] != b'T' || !all_digits(b, 11, 13) || b[13]
+        != b':' || !all_digits(b, 14, 16) || b[16] != b':' || !all_digits(b, 17, 19) {
         return false;
     }
     let mut i = 19;
-    if b.get(i) == Some(&b'.') {
-        let start = i + 1;
-        let mut j = start;
-        while j < b.len() && b[j].is_ascii_digit() {
-            j += 1;
-        }
-        if j == start || j - start > 3 {
+    if i < b.len() && b[i] == b'.' {
+        let j = run_end_at(b, 20);
+        if j == 20 || j - 20 > 3 {
             return false;
         }
         i = j;
     }
-    match b.get(i) {
-        None => true,
-        Some(b'Z') => i + 1 == b.len(),
-        Some(b'+' | b'-') => {
-            b.len() == i + 6 && digits(i + 1..i + 3) && b[i + 3] == b':' && digits(i + 4..i + 6)
-        }
-        _ => false,
+    if i == b.len() {
+        true
+    } else if b[i] == b'Z' {
+        i + 1 == b.len()
+    } else if b[i] == b'+' || b[i] == b'-' {
+        b.len() == i + 6 && all_digits(b, i + 1, i + 3) && b[i + 3] == b':' && all_digits(
+            b,
+            i + 4,
+            i + 6,
+        )
+    } else {
+        false
     }
 }
+
+/// `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` as the whole text.
+///
+/// Proved (#2646): `datetime_shape` of the text's bytes.
+fn is_datetime(text: &str) -> (r: bool)
+    ensures
+        r == datetime_shape(text.spec_bytes()),
+{
+    datetime_shape_of(text.as_bytes())
+}
+
+/// Epoch milliseconds on a time field: ten or more ASCII digits, read as a
+/// number capped as the reference checker caps them; `None` for any other
+/// text.
+///
+/// Proved (#2646): the digits' exact value, capped at [`EPOCH_MS_CAP`]; no
+/// step overflows.
+fn epoch_ms(text: &str) -> (r: Option<i128>)
+    ensures
+        r is Some <==> text.spec_bytes().len() >= 10 && digits_in(
+            text.spec_bytes(),
+            0,
+            text.spec_bytes().len() as int,
+        ),
+        r matches Some(v) ==> v == capped(decimal(text.spec_bytes())),
+{
+    let b = text.as_bytes();
+    if b.len() < 10 {
+        return None;
+    }
+    let mut value: i128 = 0;
+    let mut i = 0;
+    proof {
+        assert(b@.take(0) =~= Seq::<u8>::empty());
+    }
+    while i < b.len()
+        invariant
+            b@ == text.spec_bytes(),
+            i <= b@.len(),
+            b@.len() >= 10,
+            forall|k: int| 0 <= k < i ==> is_digit(#[trigger] b@[k]),
+            value == capped(decimal(b@.take(i as int))),
+        decreases b@.len() - i,
+    {
+        if b[i] < b'0' || b[i] > b'9' {
+            proof {
+                assert(!is_digit(b@[i as int]));
+            }
+            return None;
+        }
+        proof {
+            assert(b@.take(i + 1) =~= b@.take(i as int).push(b@[i as int]));
+            opentide_spec::lemma_decimal_push(b@.take(i as int), b@[i as int]);
+        }
+        let digit = i128::from(b[i] - b'0');
+        value = if value > EPOCH_MS_CAP / 10 || value * 10 + digit > EPOCH_MS_CAP {
+            EPOCH_MS_CAP
+        } else {
+            value * 10 + digit
+        };
+        i += 1;
+    }
+    proof {
+        assert(b@.take(b@.len() as int) =~= b@);
+    }
+    Some(value)
+}
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
+/// `days_from_civil`), as the reference checker computes it, for the
+/// fields a datetime writes: four digits of year, two of month and day.
+///
+/// Proved (#2646): `hinnant`, with every division of a non-negative number
+/// (the year is shifted by one era, 400 years); for a month 1 to 12 it is
+/// `civil_days`, the plain count of days since 1970.
+fn days_from_civil(y: u32, m: u32, d: u32) -> (r: i64)
+    requires
+        y < 10_000,
+        m < 100,
+        d < 100,
+    ensures
+        r == hinnant(y as int, m as int, d as int),
+        1 <= m <= 12 ==> r == civil_days(y as int, m as int, d as int),
+        -800_000 <= r <= 4_000_000,
+{
+    // One era later, so the year is never negative (`y - 1` of year 0).
+    let shifted = if m <= 2 {
+        y + 399
+    } else {
+        y + 400
+    };
+    let era = shifted / 400;
+    let yoe = shifted % 400;
+    let month = if m > 2 {
+        m - 3
+    } else {
+        m + 9
+    };
+    let doy = (153 * month + 2) / 5 + d;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    proof {
+        let yy = if m <= 2 {
+            y - 1
+        } else {
+            y as int
+        };
+        assert(era == yy / 400 + 1);
+        assert(yoe == yy - (yy / 400) * 400);
+        if 1 <= m <= 12 {
+            lemma_hinnant_civil(y as int, m as int, d as int);
+        }
+    }
+    i64::from(era) * 146_097 + i64::from(doe) - 146_097 - 1 - 719_468
+}
+
+/// A `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` datetime as epoch milliseconds
+/// (no zone is UTC), or `None` when `text` is not one.
+///
+/// Proved (#2646): `Some` exactly for a `datetime_shape` (which guards every
+/// index read), and then `datetime_value`: for a month 1 to 12, the UTC
+/// instant with the days counted plainly and the zone taken off once:
+/// strictly increasing in a real reading within a zone
+/// (`lemma_datetime_increasing`). No step overflows.
+fn datetime_ms(text: &str) -> (r: Option<i128>)
+    ensures
+        r is Some <==> datetime_shape(text.spec_bytes()),
+        r matches Some(ms) ==> ms == datetime_value(text.spec_bytes()),
+        r matches Some(ms) ==> 1 <= number(text.spec_bytes(), 5, 7) <= 12 ==> ms == utc_ms(
+            (
+                number(text.spec_bytes(), 0, 4),
+                number(text.spec_bytes(), 5, 7),
+                number(text.spec_bytes(), 8, 10),
+                number(text.spec_bytes(), 11, 13),
+                number(text.spec_bytes(), 14, 16),
+                number(text.spec_bytes(), 17, 19),
+                millis(text.spec_bytes()),
+            ),
+        ) - offset_minutes(text.spec_bytes()) * 60_000,
+{
+    if !is_datetime(text) {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let (year, month, day) = (
+        number_at(bytes, 0, 4),
+        number_at(bytes, 5, 7),
+        number_at(bytes, 8, 10),
+    );
+    let hh = i64::from(number_at(bytes, 11, 13));
+    let mi = i64::from(number_at(bytes, 14, 16));
+    let ss = i64::from(number_at(bytes, 17, 19));
+    let mut zone = 19;
+    let mut millis: i64 = 0;
+    if zone < bytes.len() && bytes[zone] == b'.' {
+        let end = run_end_at(bytes, 20);
+        let scale = if end - 20 == 1 {
+            100
+        } else if end - 20 == 2 {
+            10
+        } else {
+            1
+        };
+        millis = i64::from(number_at(bytes, 20, end)) * scale;
+        zone = end;
+    }
+    let offset: i64 = if zone < bytes.len() && (bytes[zone] == b'+' || bytes[zone] == b'-') {
+        let minutes = i64::from(number_at(bytes, zone + 1, zone + 3)) * 60 + i64::from(
+            number_at(bytes, zone + 4, zone + 6),
+        );
+        if bytes[zone] == b'-' {
+            -minutes
+        } else {
+            minutes
+        }
+    } else {
+        0
+    };
+    let days = days_from_civil(year, month, day);
+    Some(i128::from(((((days * 24 + hh) * 60 + mi - offset) * 60) + ss) * 1000 + millis))
+}
+
+} // verus!
 
 /// An IP address: an IPv4 or IPv6 address, an IPv6 one with an optional,
 /// non-empty `%scope`.
@@ -460,10 +1148,6 @@ pub fn re2_refusal(pattern: &str) -> Option<String> {
     }
 }
 
-/// RE2's largest repetition count.
-const RE2_MAX_REPEAT: u32 = 1000;
-/// RE2's deepest nesting of groups.
-const RE2_MAX_DEPTH: u32 = 1000;
 /// RE2's ASCII classes, `[[:alpha:]]`.
 const POSIX_CLASSES: [&str; 14] = [
     "alnum", "alpha", "ascii", "blank", "cntrl", "digit", "graph", "lower", "print", "punct",
@@ -539,277 +1223,1041 @@ impl std::fmt::Display for Re2Refusal {
 /// - `\Q…\E` quotes its text in RE2;
 /// - RE2 refuses a repetition of a repetition (`a**`, `a{2}{3}`), a count
 ///   above 1000, and a flag other than `i`, `m`, `s`, `U`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "kept whole while #1612 moves the Exabeam checks onto the tree; split there"
-)]
+///
+/// The rewrite is `rewrite`'s, over the pattern's characters, which Verus
+/// proves (#2647); this reads the names a refusal quotes.
 fn re2_rewrite(pattern: &str) -> Result<String, Re2Refusal> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::with_capacity(pattern.len() + 8);
+    match rewrite(&chars, &mut out) {
+        Ok(()) => Ok(out),
+        Err(refused) => Err(refused.named(&chars)),
+    }
+}
+
+impl Refused {
+    /// The refusal, with the names it quotes read from `chars`.
+    fn named(self, chars: &[char]) -> Re2Refusal {
+        let name = |from: usize, to: usize| -> String {
+            chars.get(from..to).unwrap_or_default().iter().collect()
+        };
+        match self {
+            Self::TrailingBackslash => Re2Refusal::TrailingBackslash,
+            Self::QuoteInClass => Re2Refusal::QuoteInClass,
+            Self::BackReference => Re2Refusal::BackReference,
+            Self::MissingBrace => Re2Refusal::MissingBrace,
+            Self::PosixClass(from, to) => Re2Refusal::PosixClass(name(from, to)),
+            Self::PossessiveQuantifier => Re2Refusal::PossessiveQuantifier,
+            Self::BadRepetition(operator) => Re2Refusal::BadRepetition(operator),
+            Self::RepetitionTooLarge => Re2Refusal::RepetitionTooLarge,
+            Self::LookAround => Re2Refusal::LookAround,
+            Self::AtomicGroup => Re2Refusal::AtomicGroup,
+            Self::GroupName(from, to) => Re2Refusal::GroupName(name(from, to)),
+            Self::DuplicateGroupName(from, to) => Re2Refusal::DuplicateGroupName(name(from, to)),
+            Self::TooDeep => Re2Refusal::TooDeep,
+            Self::Flag(flag) => Re2Refusal::Flag(flag),
+        }
+    }
+}
+
+/// Whether `chars[from..to]` names one of RE2's ASCII classes
+/// (`POSIX_CLASSES`).
+fn posix_class(chars: &[char], from: usize, to: usize) -> bool {
+    chars.get(from..to).is_some_and(|name| {
+        POSIX_CLASSES
+            .iter()
+            .any(|class| class.chars().eq(name.iter().copied()))
+    })
+}
+
+verus! {
+
+/// RE2's largest repetition count.
+const RE2_MAX_REPEAT: u32 = 1000;
+
+/// RE2's deepest nesting of groups.
+const RE2_MAX_DEPTH: u32 = 1000;
+
+/// Why RE2 refuses a pattern, as `rewrite` finds it: a `Re2Refusal` with
+/// the span of the name it quotes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    TrailingBackslash,
+    QuoteInClass,
+    BackReference,
+    MissingBrace,
+    PosixClass(usize, usize),
+    PossessiveQuantifier,
+    BadRepetition(char),
+    RepetitionTooLarge,
+    LookAround,
+    AtomicGroup,
+    GroupName(usize, usize),
+    DuplicateGroupName(usize, usize),
+    TooDeep,
+    Flag(char),
+}
+
+/// Whether `chars[from..to]` names one of RE2's ASCII classes: a lookup in a
+/// table, uninterpreted in the proof of `rewrite` (its answer only picks a
+/// refusal).
+#[verifier::external_body]
+fn is_posix_class(chars: &[char], from: usize, to: usize) -> bool {
+    posix_class(chars, from, to)
+}
+
+/// The upper-case hex digit of `d`, below 16.
+pub open spec fn hex_digit(d: nat) -> char {
+    if d < 10 {
+        ((48 + d) as u8) as char
+    } else {
+        ((55 + d) as u8) as char
+    }
+}
+
+/// The upper-case hex digits of `v`, without leading zeros.
+pub open spec fn hex_digits(v: nat) -> Seq<char>
+    decreases v,
+{
+    if v < 16 {
+        seq![hex_digit(v)]
+    } else {
+        hex_digits(v / 16).push(hex_digit(v % 16))
+    }
+}
+
+/// `\x{H}`: the code point `v` as the `regex` crate reads it, `H` its
+/// upper-case hex digits.
+pub open spec fn hex(v: nat) -> Seq<char> {
+    seq!['\\', 'x', '{'] + hex_digits(v) + seq!['}']
+}
+
+/// An octal digit.
+pub open spec fn is_octal(c: char) -> bool {
+    matches!(c, '0'..='7')
+}
+
+/// The value of octal digits, the most significant first.
+pub open spec fn octal(digits: Seq<char>) -> nat
+    decreases digits.len(),
+{
+    if digits.len() == 0 {
+        0
+    } else {
+        octal(digits.drop_last()) * 8 + (digits.last() as u32 - 48) as nat
+    }
+}
+
+/// An octal escape: a backslash and one to three octal digits (`\012`).
+pub open spec fn is_octal_escape(piece: Seq<char>) -> bool {
+    &&& 2 <= piece.len() <= 4
+    &&& piece[0] == '\\'
+    &&& forall|k: int| 1 <= k < piece.len() ==> is_octal(#[trigger] piece[k])
+}
+
+/// What the rewrite writes for a piece of the pattern: the piece as written; a
+/// literal escaped with a backslash (`{` as `\{`) or as its code point (`]` as
+/// `\x{5D}`); an escaped character as its code point (`\.` as `\x{2E}`); an
+/// octal escape as the code point it names (`\012` as `\x{A}`); nothing for
+/// the `\Q` and `\E` that quote the characters between them (each written as
+/// its code point); and `(?P<n_` for the opening `(?<` or `(?P<` of a named
+/// group, whose name the `regex` crate wants to start with a letter.
+pub open spec fn renders(piece: Seq<char>, out: Seq<char>) -> bool {
+    ||| out == piece
+    ||| piece.len() == 1 && out == seq!['\\', piece[0]]
+    ||| piece.len() == 1 && out == hex(piece[0] as u32 as nat)
+    ||| piece.len() == 2 && piece[0] == '\\' && out == hex(piece[1] as u32 as nat)
+    ||| is_octal_escape(piece) && out == hex(octal(piece.drop_first()))
+    ||| (piece == seq!['\\', 'Q'] || piece == seq!['\\', 'E']) && out.len() == 0
+    ||| (piece == seq!['(', '?', '<'] || piece == seq!['(', '?', 'P', '<']) && out == seq![
+        '(',
+        '?',
+        'P',
+        '<',
+        'n',
+        '_',
+    ]
+}
+
+/// The pieces `ps`, one after the other.
+pub open spec fn concat(ps: Seq<Seq<char>>) -> Seq<char>
+    decreases ps.len(),
+{
+    if ps.len() == 0 {
+        Seq::empty()
+    } else {
+        concat(ps.drop_last()) + ps.last()
+    }
+}
+
+/// `out` is `pattern` rewritten piece by piece: the pieces `ps` make up the
+/// pattern, and `os`, what the rewrite writes for each, the output.
+pub open spec fn rewritten_by(
+    ps: Seq<Seq<char>>,
+    os: Seq<Seq<char>>,
+    pattern: Seq<char>,
+    out: Seq<char>,
+) -> bool {
+    &&& ps.len() == os.len()
+    &&& concat(ps) == pattern
+    &&& concat(os) == out
+    &&& forall|k: int| 0 <= k < ps.len() ==> renders(#[trigger] ps[k], os[k])
+}
+
+/// `out` is `pattern` rewritten, piece by piece (`renders`): every character
+/// of the pattern is kept, as itself, escaped, or as its code point, but for
+/// the syntax of `\Q`, `\E`, an octal escape and a named group's opening.
+pub open spec fn rewrites(pattern: Seq<char>, out: Seq<char>) -> bool {
+    exists|ps: Seq<Seq<char>>, os: Seq<Seq<char>>| #[trigger] rewritten_by(ps, os, pattern, out)
+}
+
+/// The empty pattern is the empty output.
+proof fn lemma_rewrites_empty()
+    ensures
+        rewrites(Seq::empty(), Seq::empty()),
+{
+    let ps = Seq::<Seq<char>>::empty();
+    assert(rewritten_by(ps, ps, Seq::empty(), Seq::empty()));
+}
+
+/// A rewritten pattern and one more piece, rendered.
+proof fn lemma_rewrites_step(pattern: Seq<char>, out: Seq<char>, piece: Seq<char>, o: Seq<char>)
+    requires
+        rewrites(pattern, out),
+        renders(piece, o),
+    ensures
+        rewrites(pattern + piece, out + o),
+{
+    let (ps, os) = choose|ps: Seq<Seq<char>>, os: Seq<Seq<char>>|
+        #[trigger] rewritten_by(ps, os, pattern, out);
+    let (ps2, os2) = (ps.push(piece), os.push(o));
+    assert(ps2.drop_last() =~= ps);
+    assert(os2.drop_last() =~= os);
+    assert forall|k: int| 0 <= k < ps2.len() implies renders(#[trigger] ps2[k], os2[k]) by {
+        if k < ps.len() {
+            assert(ps2[k] == ps[k] && os2[k] == os[k]);
+        }
+    }
+    assert(rewritten_by(ps2, os2, pattern + piece, out + o));
+}
+
+/// The rewrite of `chars[..i]` and the piece `chars[i..j]`, rendered as `o`.
+proof fn lemma_piece(chars: Seq<char>, i: int, j: int, out: Seq<char>, o: Seq<char>)
+    requires
+        0 <= i <= j <= chars.len(),
+        rewrites(chars.take(i), out),
+        renders(chars.subrange(i, j), o),
+    ensures
+        rewrites(chars.take(j), out + o),
+{
+    lemma_rewrites_step(chars.take(i), out, chars.subrange(i, j), o);
+    assert(chars.take(i) + chars.subrange(i, j) =~= chars.take(j));
+}
+
+/// The upper-case hex digit of `d`.
+#[expect(clippy::cast_possible_truncation, reason = "`d < 16`")]
+fn hex_digit_of(d: u32) -> (c: char)
+    requires
+        d < 16,
+    ensures
+        c == hex_digit(d as nat),
+{
+    let b: u8 = if d < 10 {
+        48 + d as u8
+    } else {
+        55 + d as u8
+    };
+    b as char
+}
+
+/// Appends the hex digits of `v`.
+fn push_hex_digits(out: &mut String, v: u32)
+    ensures
+        final(out)@ == old(out)@ + hex_digits(v as nat),
+    decreases v,
+{
+    if v >= 16 {
+        push_hex_digits(out, v / 16);
+    }
+    let ghost before = out@;
+    out.push(hex_digit_of(v % 16));
+    proof {
+        if v >= 16 {
+            assert(out@ =~= old(out)@ + hex_digits(v as nat));
+        } else {
+            assert(out@ =~= old(out)@ + hex_digits(v as nat));
+        }
+    };
+}
+
+/// Appends `\x{H}`, `v` in upper-case hex.
+fn push_hex(out: &mut String, v: u32)
+    ensures
+        final(out)@ == old(out)@ + hex(v as nat),
+{
+    out.push('\\');
+    out.push('x');
+    out.push('{');
+    push_hex_digits(out, v);
+    out.push('}');
+    assert(out@ =~= old(out)@ + hex(v as nat));
+}
+
+/// Appends `chars[from..to]`.
+fn push_chars(out: &mut String, chars: &[char], from: usize, to: usize)
+    requires
+        from <= to <= chars@.len(),
+    ensures
+        final(out)@ == old(out)@ + chars@.subrange(from as int, to as int),
+{
+    let mut k = from;
+    while k < to
+        invariant
+            from <= k <= to <= chars@.len(),
+            out@ == old(out)@ + chars@.subrange(from as int, k as int),
+        decreases to - k,
+    {
+        out.push(chars[k]);
+        k += 1;
+        assert(out@ =~= old(out)@ + chars@.subrange(from as int, k as int));
+    }
+}
+
+/// The first `c` at or after `from`.
+fn find_char(chars: &[char], from: usize, c: char) -> (r: Option<usize>)
+    ensures
+        r matches Some(at) ==> from <= at < chars@.len() && chars@[at as int] == c,
+{
+    let mut at = from;
+    while at < chars.len()
+        invariant
+            from <= at,
+        decreases chars@.len() - at,
+    {
+        if chars[at] == c {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// The first `:]` at or after `from`: where a POSIX class's name ends.
+fn find_posix_end(chars: &[char], from: usize) -> (r: Option<usize>)
+    ensures
+        r matches Some(at) ==> from <= at && at + 2 <= chars@.len(),
+{
+    let mut at = from;
+    while at < chars.len() && chars.len() - at >= 2
+        invariant
+            from <= at,
+        decreases chars@.len() - at,
+    {
+        if chars[at] == ':' && chars[at + 1] == ']' {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// Whether every character of `chars[from..to]` is an ASCII lower-case letter.
+fn all_lower(chars: &[char], from: usize, to: usize) -> bool
+    requires
+        to <= chars@.len(),
+{
+    let mut k = from;
+    while k < to
+        invariant
+            to <= chars@.len(),
+        decreases to - k,
+    {
+        if !chars[k].is_ascii_lowercase() {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Whether `chars[from..to]` is a name RE2 takes for a group: ASCII letters,
+/// digits and `_`, at least one.
+fn is_group_name(chars: &[char], from: usize, to: usize) -> bool
+    requires
+        to <= chars@.len(),
+{
+    if from >= to {
+        return false;
+    }
+    let mut k = from;
+    while k < to
+        invariant
+            to <= chars@.len(),
+        decreases to - k,
+    {
+        if !(chars[k].is_ascii_alphanumeric() || chars[k] == '_') {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Every name span in `names` lies inside a pattern of `len` characters.
+pub open spec fn names_within(names: Seq<(usize, usize)>, len: int) -> bool {
+    forall|n: int| 0 <= n < names.len() ==> #[trigger] names[n].0 <= names[n].1 <= len
+}
+
+/// Whether a group already took the name `chars[from..to]`.
+fn named_before(chars: &[char], names: &[(usize, usize)], from: usize, to: usize) -> bool
+    requires
+        from <= to <= chars@.len(),
+        names_within(names@, chars@.len() as int),
+{
+    let mut n = 0;
+    while n < names.len()
+        invariant
+            from <= to <= chars@.len(),
+            names_within(names@, chars@.len() as int),
+        decreases names@.len() - n,
+    {
+        let (a, b) = names[n];
+        if b - a == to - from {
+            let mut k = 0;
+            while k < to - from && chars[a + k] == chars[from + k]
+                invariant
+                    0 <= k <= to - from,
+                    b - a == to - from,
+                    a <= b <= chars@.len(),
+                    from <= to <= chars@.len(),
+                decreases to - from - k,
+            {
+                k += 1;
+            }
+            if k == to - from {
+                return true;
+            }
+        }
+        n += 1;
+    }
+    false
+}
+
+/// The first flag of `chars[from..to]` RE2 does not have (`i`, `m`, `s`, `U`,
+/// and `-` before the ones turned off).
+fn bad_flag(chars: &[char], from: usize, to: usize) -> Option<char>
+    requires
+        to <= chars@.len(),
+{
+    let mut k = from;
+    while k < to
+        invariant
+            to <= chars@.len(),
+        decreases to - k,
+    {
+        let f = chars[k];
+        if !(f == 'i' || f == 'm' || f == 's' || f == 'U' || f == '-') {
+            return Some(f);
+        }
+        k += 1;
+    }
+    None
+}
+
+/// The digits at `from`: where they end, and their value, `u32::MAX` past
+/// it; `None` for no digit.
+fn digits(chars: &[char], from: usize) -> (r: (usize, Option<u32>))
+    requires
+        from <= chars@.len(),
+    ensures
+        from <= r.0 <= chars@.len(),
+        r.1 is None <==> r.0 == from,
+{
+    let mut at = from;
+    let mut value: u32 = 0;
+    let mut over = false;
+    while at < chars.len() && chars[at].is_ascii_digit()
+        invariant
+            from <= at <= chars@.len(),
+        decreases chars@.len() - at,
+    {
+        let d = chars[at] as u32 - '0' as u32;
+        if !over {
+            if value > 429_496_729 || (value == 429_496_729 && d > 5) {
+                over = true;
+            } else {
+                value = value * 10 + d;
+            }
+        }
+        at += 1;
+    }
+    if at == from {
+        (at, None)
+    } else if over {
+        (at, Some(u32::MAX))
+    } else {
+        (at, Some(value))
+    }
+}
+
+/// `{n}`, `{n,}` or `{n,m}` at `at`: the index after `}` and the counts.
+fn repetition_at(chars: &[char], at: usize) -> (r: Option<(usize, u32, Option<u32>)>)
+    requires
+        at < chars@.len(),
+    ensures
+        r matches Some(found) ==> at < found.0 <= chars@.len(),
+{
+    let len = chars.len();
+    let (i, low) = digits(chars, at + 1);
+    let low = low?;
+    if i >= len {
+        return None;
+    }
+    let (i, high) = if chars[i] == '}' {
+        (i, Some(low))
+    } else if chars[i] == ',' {
+        if i + 1 < len && chars[i + 1] == '}' {
+            (i + 1, None)
+        } else {
+            let (j, high) = digits(chars, i + 1);
+            (j, Some(high?))
+        }
+    } else {
+        return None;
+    };
+    if i >= len || chars[i] != '}' {
+        return None;
+    }
+    Some((i + 1, low, high))
+}
+
+/// The value of the octal digits `chars[from..to]`, one to three of them.
+fn octal_value(chars: &[char], from: usize, to: usize) -> (v: u32)
+    requires
+        from < to <= chars@.len(),
+        to - from <= 3,
+        forall|k: int| from <= k < to ==> is_octal(#[trigger] chars@[k]),
+    ensures
+        v as nat == octal(chars@.subrange(from as int, to as int)),
+{
+    let mut v: u32 = 0;
+    let mut k = from;
+    while k < to
+        invariant
+            from <= k <= to <= chars@.len(),
+            to - from <= 3,
+            forall|m: int| from <= m < to ==> is_octal(#[trigger] chars@[m]),
+            v as nat == octal(chars@.subrange(from as int, k as int)),
+            k - from == 0 ==> v == 0,
+            k - from == 1 ==> v < 8,
+            k - from == 2 ==> v < 64,
+            k - from == 3 ==> v < 512,
+        decreases to - k,
+    {
+        let d = chars[k] as u32 - '0' as u32;
+        proof {
+            assert(is_octal(chars@[k as int]));
+            assert(chars@.subrange(from as int, k + 1).drop_last() =~= chars@.subrange(
+                from as int,
+                k as int,
+            ));
+        }
+        v = v * 8 + d;
+        k += 1;
+    }
+    v
+}
+
+/// What a step of `rewrite` needs of the pattern before `i` and the output:
+/// the one is the other rewritten.
+pub open spec fn done(chars: Seq<char>, i: int, out: Seq<char>) -> bool {
+    0 <= i <= chars.len() && rewrites(chars.take(i), out)
+}
+
+/// The escape that starts with the `\` at `i`, rewritten: the index after it,
+/// or why RE2 refuses it.
+fn escape(chars: &[char], i: usize, in_class: bool, out: &mut String) -> (r: Result<usize, Refused>)
+    requires
+        i < chars@.len(),
+        chars@[i as int] == '\\',
+        done(chars@, i as int, old(out)@),
+    ensures
+        r matches Ok(j) ==> i < j && done(chars@, j as int, final(out)@),
+{
+    let len = chars.len();
+    let ghost before = out@;
+    if i + 1 >= len {
+        return Err(Refused::TrailingBackslash);
+    }
+    let next = chars[i + 1];
+    if next == 'Q' && in_class {
+        return Err(Refused::QuoteInClass);
+    }
+    if next.is_ascii_digit() {
+        // RE2: `\0`, and `\1`-`\7` before another octal digit, are octal
+        // (up to three digits); any other digit is a back-reference.
+        if next == '0' || (next <= '7' && i + 2 < len && is_octal_char(chars[i + 2])) {
+            let mut j = i + 2;
+            while j - i < 4 && j < len && is_octal_char(chars[j])
+                invariant
+                    i + 2 <= j <= i + 4,
+                    j <= len == chars@.len(),
+                    forall|k: int| i + 1 <= k < j ==> is_octal(#[trigger] chars@[k]),
+                decreases i + 4 - j,
+            {
+                j += 1;
+            }
+            let code = octal_value(chars, i + 1, j);
+            push_hex(out, code);
+            proof {
+                let piece = chars@.subrange(i as int, j as int);
+                assert(piece.drop_first() =~= chars@.subrange(i + 1, j as int));
+                assert(is_octal_escape(piece));
+                lemma_piece(chars@, i as int, j as int, before, hex(code as nat));
+            }
+            return Ok(j);
+        }
+        return Err(Refused::BackReference);
+    }
+    if next == 'Q' {
+        // `\Q…\E` (or to the end): every character is literal.
+        proof {
+            assert(chars@.subrange(i as int, i + 2) =~= seq!['\\', 'Q']);
+            lemma_piece(chars@, i as int, i + 2, before, Seq::empty());
+            assert(before + Seq::empty() =~= before);
+        }
+        let mut j = i + 2;
+        while j < len && !(chars[j] == '\\' && j + 1 < len && chars[j + 1] == 'E')
+            invariant
+                len == chars@.len(),
+                i + 2 <= j <= len,
+                done(chars@, j as int, out@),
+            decreases len - j,
+        {
+            let ghost was = out@;
+            push_hex(out, chars[j] as u32);
+            proof {
+                lemma_piece(chars@, j as int, j + 1, was, hex(chars@[j as int] as u32 as nat));
+            }
+            j += 1;
+        }
+        if j < len {
+            proof {
+                assert(chars@.subrange(j as int, j + 2) =~= seq!['\\', 'E']);
+                lemma_piece(chars@, j as int, j + 2, out@, Seq::empty());
+                assert(out@ + Seq::empty() =~= out@);
+            }
+            return Ok(j + 2);
+        }
+        return Ok(len);
+    }
+    if (next == 'p' || next == 'P' || next == 'x') && i + 2 < len && chars[i + 2] == '{' {
+        // `\p{Greek}`, `\x{263a}`: the braces belong to the escape.
+        let Some(close) = find_char(chars, i + 3, '}') else {
+            return Err(Refused::MissingBrace);
+        };
+        push_chars(out, chars, i, close + 1);
+        proof {
+            lemma_piece(chars@, i as int, close + 1, before, chars@.subrange(i as int, close + 1));
+        }
+        return Ok(close + 1);
+    }
+    if next.is_ascii() && !next.is_ascii_alphanumeric() && next != '_' {
+        push_hex(out, next as u32);
+        proof {
+            lemma_piece(chars@, i as int, i + 2, before, hex(next as u32 as nat));
+        };
+    } else {
+        out.push(chars[i]);
+        out.push(next);
+        proof {
+            assert(out@ =~= before + chars@.subrange(i as int, i + 2));
+            lemma_piece(chars@, i as int, i + 2, before, chars@.subrange(i as int, i + 2));
+        };
+    }
+    Ok(i + 2)
+}
+
+/// The character at `i`, inside a character class, rewritten: the index
+/// after what it read, whether it closed the class, or why RE2 refuses it.
+fn class_item(chars: &[char], i: usize, out: &mut String) -> (r: Result<(usize, bool), Refused>)
+    requires
+        i < chars@.len(),
+        done(chars@, i as int, old(out)@),
+    ensures
+        r matches Ok(next) ==> i < next.0 && done(chars@, next.0 as int, final(out)@),
+{
+    let len = chars.len();
+    let c = chars[i];
+    let ghost before = out@;
+    if c == '[' && i + 1 < len && chars[i + 1] == ':' {
+        // A POSIX class `[:alpha:]` inside a class.
+        if let Some(end) = find_posix_end(chars, i + 2) {
+            let from = if end > i + 2 && chars[i + 2] == '^' {
+                i + 3
+            } else {
+                i + 2
+            };
+            if all_lower(chars, from, end) && !is_posix_class(chars, from, end) {
+                return Err(Refused::PosixClass(from, end));
+            }
+            push_chars(out, chars, i, end + 2);
+            proof {
+                lemma_piece(chars@, i as int, end + 2, before, chars@.subrange(i as int, end + 2));
+            }
+            return Ok((end + 2, false));
+        }
+        out.push('\\');
+        out.push('[');
+        proof {
+            assert(out@ =~= before + seq!['\\', chars@[i as int]]);
+            lemma_piece(chars@, i as int, i + 1, before, seq!['\\', chars@[i as int]]);
+        };
+    } else if c == '[' || c == '&' || c == '~' {
+        // A literal in RE2; nesting or a set operation (`&&`, `~~`) for the
+        // `regex` crate.
+        push_hex(out, c as u32);
+        proof {
+            lemma_piece(chars@, i as int, i + 1, before, hex(c as u32 as nat));
+        };
+    } else {
+        out.push(c);
+        proof {
+            assert(out@ =~= before + chars@.subrange(i as int, i + 1));
+            lemma_piece(chars@, i as int, i + 1, before, chars@.subrange(i as int, i + 1));
+        };
+    }
+    Ok((i + 1, c == ']'))
+}
+
+/// The group, or the flags, that `(?` opens at `i`, rewritten: the index after
+/// what it read, or why RE2 refuses it. A named group adds its name to
+/// `names`, and a group one to `depth`.
+#[expect(
+    clippy::too_many_lines,
+    clippy::collapsible_if,
+    reason = "one branch per kind of group, as RE2 reads them; Verus takes no let-chains"
+)]
+fn group(
+    chars: &[char],
+    i: usize,
+    names: &mut Vec<(usize, usize)>,
+    depth: &mut u32,
+    out: &mut String,
+) -> (r: Result<usize, Refused>)
+    requires
+        i + 1 < chars@.len(),
+        chars@[i as int] == '(',
+        chars@[i + 1] == '?',
+        *old(depth) <= RE2_MAX_DEPTH,
+        names_within(old(names)@, chars@.len() as int),
+        done(chars@, i as int, old(out)@),
+    ensures
+        r matches Ok(j) ==> i < j && done(chars@, j as int, final(out)@),
+        *final(depth) <= RE2_MAX_DEPTH,
+        names_within(final(names)@, chars@.len() as int),
+{
+    let len = chars.len();
+    let ghost before = out@;
+    let has_a0 = i + 2 < len;
+    let a0 = if has_a0 {
+        chars[i + 2]
+    } else {
+        '\0'
+    };
+    let has_a1 = len - i > 3;
+    let a1 = if has_a1 {
+        chars[i + 3]
+    } else {
+        '\0'
+    };
+    if has_a0 && (a0 == '=' || a0 == '!' || (a0 == '<' && has_a1 && (a1 == '=' || a1 == '!'))) {
+        return Err(Refused::LookAround);
+    }
+    if has_a0 && a0 == '>' {
+        return Err(Refused::AtomicGroup);
+    }
+    if has_a0 && (a0 == '<' || (a0 == 'P' && has_a1 && a1 == '<')) {
+        // A named group: RE2 takes `[A-Za-z0-9_]+`, once each; the `regex`
+        // crate wants a letter or `_` first, so it gets `n_`.
+        let start = if a0 == '<' {
+            i + 3
+        } else {
+            i + 4
+        };
+        let Some(close) = find_char(chars, start, '>') else {
+            return Err(Refused::GroupName(start, start));
+        };
+        if !is_group_name(chars, start, close) {
+            return Err(Refused::GroupName(start, close));
+        }
+        if named_before(chars, names, start, close) {
+            return Err(Refused::DuplicateGroupName(start, close));
+        }
+        out.push('(');
+        out.push('?');
+        out.push('P');
+        out.push('<');
+        out.push('n');
+        out.push('_');
+        proof {
+            let piece = chars@.subrange(i as int, start as int);
+            if a0 == '<' {
+                assert(piece =~= seq!['(', '?', '<']);
+            } else {
+                assert(piece =~= seq!['(', '?', 'P', '<']);
+            }
+            assert(out@ =~= before + seq!['(', '?', 'P', '<', 'n', '_']);
+            lemma_piece(chars@, i as int, start as int, before, seq!['(', '?', 'P', '<', 'n', '_']);
+        }
+        let ghost was = out@;
+        push_chars(out, chars, start, close + 1);
+        proof {
+            lemma_piece(chars@, start as int, close + 1, was, chars@.subrange(start as int, close + 1));
+        }
+        let ghost named = names@;
+        names.push((start, close));
+        proof {
+            assert forall|n: int| 0 <= n < names@.len() implies #[trigger] names@[n].0
+                <= names@[n].1 <= chars@.len() by {
+                assert(named.len() + 1 == names@.len());
+                if n < named.len() {
+                    assert(names@[n] == named[n]);
+                }
+            }
+            assert(names_within(names@, chars@.len() as int));
+        }
+        if *depth >= RE2_MAX_DEPTH {
+            return Err(Refused::TooDeep);
+        }
+        *depth += 1;
+        return Ok(close + 1);
+    }
+    // Flags: `(?i)`, `(?i-s:`; names and groups pass through.
+    let mut j = i + 2;
+    while j < len && (chars[j].is_ascii_alphabetic() || chars[j] == '-')
+        invariant
+            i + 2 <= j <= len == chars@.len(),
+            names_within(names@, chars@.len() as int),
+        decreases len - j,
+    {
+        j += 1;
+    }
+    if j > i + 2 && j < len && (chars[j] == ':' || chars[j] == ')') && chars[i + 2] != 'P' {
+        if let Some(bad) = bad_flag(chars, i + 2, j) {
+            return Err(Refused::Flag(bad));
+        }
+    }
+    if j < len && chars[j] == ')' {
+        // `(?i)`: flags from here on, not a group.
+        push_chars(out, chars, i, j + 1);
+        proof {
+            lemma_piece(chars@, i as int, j + 1, before, chars@.subrange(i as int, j + 1));
+        }
+        return Ok(j + 1);
+    }
+    if *depth >= RE2_MAX_DEPTH {
+        return Err(Refused::TooDeep);
+    }
+    *depth += 1;
+    out.push('(');
+    proof {
+        assert(out@ =~= before + chars@.subrange(i as int, i + 1));
+        lemma_piece(chars@, i as int, i + 1, before, chars@.subrange(i as int, i + 1));
+    }
+    Ok(i + 1)
+}
+
+/// `pattern` (its characters) as the `regex` crate's parser reads the same RE2
+/// syntax, written to `out`, or why RE2 refuses it: `re2_rewrite`'s kernel.
+///
+/// Proved (#2647): no pattern panics it: every index stays inside the
+/// pattern, every count fits, and the cursor only moves forward (over
+/// characters, so it is always on a char boundary of the text). When it
+/// takes the pattern, `out` is the pattern rewritten piece by piece
+/// (`rewrites`): every character is kept, as itself, escaped with a
+/// backslash, or as `\x{its code point}`, but for the syntax of `\Q` and `\E`,
+/// an octal escape (written as the code point it names) and a named group's
+/// `(?<` (written `(?P<n_`).
+#[expect(clippy::too_many_lines, reason = "one branch per character of RE2's syntax")]
+fn rewrite(chars: &[char], out: &mut String) -> (r: Result<(), Refused>)
+    requires
+        old(out)@.len() == 0,
+    ensures
+        r is Ok ==> rewrites(chars@, final(out)@),
+{
+    let len = chars.len();
     let mut i = 0;
-    let mut class_depth = 0usize;
+    let mut in_class = false;
     // The last item was a repetition operator (`*`, `+`, `?`, `{n,m}`).
     let mut repeated = false;
     let mut depth = 0u32;
-    let mut names: Vec<String> = Vec::new();
-    let escape = |c: char, out: &mut String| out.push_str(&format!("\\x{{{:X}}}", c as u32));
-    while i < chars.len() {
+    let mut names: Vec<(usize, usize)> = Vec::new();
+    proof {
+        lemma_rewrites_empty();
+        assert(chars@.take(0) =~= Seq::<char>::empty());
+        assert(out@ =~= Seq::<char>::empty());
+    }
+    while i < len
+        invariant
+            len == chars@.len(),
+            done(chars@, i as int, out@),
+            depth <= RE2_MAX_DEPTH,
+            names_within(names@, len as int),
+        decreases len - i,
+    {
         let c = chars[i];
+        let ghost before = out@;
         if c == '\\' {
-            let Some(&next) = chars.get(i + 1) else {
-                return Err(Re2Refusal::TrailingBackslash);
-            };
-            if next == 'Q' && class_depth > 0 {
-                return Err(Re2Refusal::QuoteInClass);
-            }
-            if next.is_ascii_digit() {
-                // RE2: `\0`, and `\1`-`\7` before another octal digit, are octal
-                // (up to three digits); any other digit is a back-reference.
-                let octal = |j: usize| chars.get(j).is_some_and(|c| ('0'..='7').contains(c));
-                if next == '0' || (next <= '7' && octal(i + 2)) {
-                    let mut j = i + 2;
-                    while j < i + 4 && octal(j) {
-                        j += 1;
-                    }
-                    let digits: String = chars[i + 1..j].iter().collect();
-                    let code = u32::from_str_radix(&digits, 8).unwrap_or(0);
-                    out.push_str(&format!("\\x{{{code:X}}}"));
-                    i = j;
-                    repeated = false;
-                    continue;
-                }
-                return Err(Re2Refusal::BackReference);
-            }
-            if next == 'Q' {
-                // `\Q…\E` (or to the end): every character is literal.
-                let mut j = i + 2;
-                while j < chars.len() && !(chars[j] == '\\' && chars.get(j + 1) == Some(&'E')) {
-                    escape(chars[j], &mut out);
-                    j += 1;
-                }
-                i = (j + 2).min(chars.len());
-                repeated = false;
-                continue;
-            }
-            if matches!(next, 'p' | 'P' | 'x') && chars.get(i + 2) == Some(&'{') {
-                // `\p{Greek}`, `\x{263a}`: the braces belong to the escape.
-                let Some(close) = (i + 3..chars.len()).find(|&j| chars[j] == '}') else {
-                    return Err(Re2Refusal::MissingBrace);
-                };
-                out.extend(&chars[i..=close]);
-                i = close + 1;
-                repeated = false;
-                continue;
-            }
-            if next.is_ascii() && !next.is_ascii_alphanumeric() && next != '_' {
-                escape(next, &mut out);
-            } else {
-                out.push(c);
-                out.push(next);
-            }
-            i += 2;
+            i = escape(chars, i, in_class, out)?;
             repeated = false;
             continue;
         }
-        if class_depth > 0 {
-            match c {
-                '[' if chars.get(i + 1) == Some(&':') => {
-                    // A POSIX class `[:alpha:]` inside a class.
-                    if let Some(end) = (i + 2..chars.len().saturating_sub(1))
-                        .find(|&j| chars[j] == ':' && chars[j + 1] == ']')
-                    {
-                        let name: String = chars[i + 2..end].iter().collect();
-                        let name = name.strip_prefix('^').unwrap_or(&name);
-                        if name.chars().all(|c| c.is_ascii_lowercase())
-                            && !POSIX_CLASSES.contains(&name)
-                        {
-                            return Err(Re2Refusal::PosixClass(name.to_owned()));
-                        }
-                        out.extend(&chars[i..end + 2]);
-                        i = end + 2;
-                        continue;
-                    }
-                    out.push_str("\\[");
-                }
-                // A literal in RE2; nesting or a set operation (`&&`, `~~`)
-                // for the `regex` crate.
-                '[' | '&' | '~' => escape(c, &mut out),
-                ']' => {
-                    class_depth -= 1;
-                    out.push(c);
-                }
-                _ => out.push(c),
-            }
-            i += 1;
+        if in_class {
+            let (next, closes) = class_item(chars, i, out)?;
+            i = next;
+            in_class = !closes;
             continue;
         }
-        match c {
-            '[' => {
-                class_depth = 1;
-                out.push(c);
-                i += 1;
-                // `[]` and `[^]` start with a literal `]`.
-                if chars.get(i) == Some(&'^') {
-                    out.push('^');
-                    i += 1;
-                }
-                if chars.get(i) == Some(&']') {
-                    out.push_str("\\]");
-                    i += 1;
-                }
-                repeated = false;
-                continue;
+        if c == '[' {
+            in_class = true;
+            out.push(c);
+            proof {
+                assert(out@ =~= before + chars@.subrange(i as int, i + 1));
+                lemma_piece(chars@, i as int, i + 1, before, chars@.subrange(i as int, i + 1));
             }
-            '*' | '+' | '?' => {
-                if repeated {
-                    if c == '+' {
-                        return Err(Re2Refusal::PossessiveQuantifier);
-                    }
-                    return Err(Re2Refusal::BadRepetition(c));
+            i += 1;
+            // `[]` and `[^]` start with a literal `]`.
+            if i < len && chars[i] == '^' {
+                let ghost was = out@;
+                out.push('^');
+                proof {
+                    assert(out@ =~= was + chars@.subrange(i as int, i + 1));
+                    lemma_piece(chars@, i as int, i + 1, was, chars@.subrange(i as int, i + 1));
                 }
-                out.push(c);
                 i += 1;
-                if chars.get(i) == Some(&'?') {
+            }
+            if i < len && chars[i] == ']' {
+                let ghost was = out@;
+                out.push('\\');
+                out.push(']');
+                proof {
+                    assert(out@ =~= was + seq!['\\', chars@[i as int]]);
+                    lemma_piece(chars@, i as int, i + 1, was, seq!['\\', chars@[i as int]]);
+                }
+                i += 1;
+            }
+            repeated = false;
+            continue;
+        }
+        if c == '*' || c == '+' || c == '?' {
+            if repeated {
+                if c == '+' {
+                    return Err(Refused::PossessiveQuantifier);
+                }
+                return Err(Refused::BadRepetition(c));
+            }
+            out.push(c);
+            proof {
+                assert(out@ =~= before + chars@.subrange(i as int, i + 1));
+                lemma_piece(chars@, i as int, i + 1, before, chars@.subrange(i as int, i + 1));
+            }
+            i += 1;
+            if i < len && chars[i] == '?' {
+                let ghost was = out@;
+                out.push('?');
+                proof {
+                    assert(out@ =~= was + chars@.subrange(i as int, i + 1));
+                    lemma_piece(chars@, i as int, i + 1, was, chars@.subrange(i as int, i + 1));
+                }
+                i += 1;
+            }
+            repeated = true;
+            continue;
+        }
+        if c == '(' && i + 1 < len && chars[i + 1] == '?' {
+            i = group(chars, i, &mut names, &mut depth, out)?;
+            repeated = false;
+            continue;
+        }
+        if c == '{' {
+            if let Some((end, low, high)) = repetition_at(chars, i) {
+                if repeated {
+                    return Err(Refused::BadRepetition('{'));
+                }
+                let too_high = match high {
+                    Some(h) => h > RE2_MAX_REPEAT,
+                    None => false,
+                };
+                if low > RE2_MAX_REPEAT || too_high {
+                    return Err(Refused::RepetitionTooLarge);
+                }
+                push_chars(out, chars, i, end);
+                proof {
+                    lemma_piece(chars@, i as int, end as int, before, chars@.subrange(i as int, end as int));
+                }
+                i = end;
+                if i < len && chars[i] == '?' {
+                    let ghost was = out@;
                     out.push('?');
+                    proof {
+                        assert(out@ =~= was + chars@.subrange(i as int, i + 1));
+                        lemma_piece(chars@, i as int, i + 1, was, chars@.subrange(i as int, i + 1));
+                    }
                     i += 1;
                 }
                 repeated = true;
                 continue;
             }
-            '{' => {
-                if let Some((end, low, high)) = repetition_at(&chars, i) {
-                    if repeated {
-                        return Err(Re2Refusal::BadRepetition('{'));
-                    }
-                    if low > RE2_MAX_REPEAT || high.is_some_and(|h| h > RE2_MAX_REPEAT) {
-                        return Err(Re2Refusal::RepetitionTooLarge);
-                    }
-                    out.extend(&chars[i..end]);
-                    i = end;
-                    if chars.get(i) == Some(&'?') {
-                        out.push('?');
-                        i += 1;
-                    }
-                    repeated = true;
-                    continue;
-                }
-                out.push_str("\\{");
-            }
+            out.push('\\');
+            out.push('{');
+            proof {
+                assert(out@ =~= before + seq!['\\', chars@[i as int]]);
+                lemma_piece(chars@, i as int, i + 1, before, seq!['\\', chars@[i as int]]);
+            };
+        } else if c == ']' || c == '}' {
             // Literals in RE2 outside a class.
-            ']' | '}' => escape(c, &mut out),
-            '(' if chars.get(i + 1) == Some(&'?') => {
-                let after: String = chars[i + 2..chars.len().min(i + 4)].iter().collect();
-                if after.starts_with(['=', '!']) || after == "<=" || after == "<!" {
-                    return Err(Re2Refusal::LookAround);
-                }
-                if after.starts_with('>') {
-                    return Err(Re2Refusal::AtomicGroup);
-                }
-                if after.starts_with('<') || after == "P<" {
-                    // A named group: RE2 takes `[A-Za-z0-9_]+`, once each; the
-                    // `regex` crate wants a letter or `_` first, so it gets `n_`.
-                    let start = i + if after.starts_with('<') { 3 } else { 4 };
-                    let close = (start..chars.len()).find(|&j| chars[j] == '>');
-                    let name: String =
-                        close.map_or(String::new(), |c| chars[start..c].iter().collect());
-                    if name.is_empty()
-                        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                    {
-                        return Err(Re2Refusal::GroupName(name));
-                    }
-                    if names.contains(&name) {
-                        return Err(Re2Refusal::DuplicateGroupName(name));
-                    }
-                    out.push_str(&format!("(?P<n_{name}>"));
-                    names.push(name);
-                    depth += 1;
-                    if depth > RE2_MAX_DEPTH {
-                        return Err(Re2Refusal::TooDeep);
-                    }
-                    i = close.map_or(chars.len(), |c| c + 1);
-                    repeated = false;
-                    continue;
-                }
-                // Flags: `(?i)`, `(?i-s:`; names and groups pass through.
-                let mut j = i + 2;
-                while j < chars.len() && (chars[j].is_ascii_alphabetic() || chars[j] == '-') {
-                    j += 1;
-                }
-                if j > i + 2
-                    && matches!(chars.get(j), Some(':' | ')'))
-                    && chars[i + 2] != 'P'
-                    && let Some(bad) = chars[i + 2..j]
-                        .iter()
-                        .find(|f| !matches!(f, 'i' | 'm' | 's' | 'U' | '-'))
-                {
-                    return Err(Re2Refusal::Flag(*bad));
-                }
-                if chars.get(j) == Some(&')') {
-                    // `(?i)`: flags from here on, not a group.
-                    out.extend(&chars[i..=j]);
-                    i = j + 1;
-                    repeated = false;
-                    continue;
+            push_hex(out, c as u32);
+            proof {
+                lemma_piece(chars@, i as int, i + 1, before, hex(c as u32 as nat));
+            };
+        } else {
+            if c == '(' {
+                if depth >= RE2_MAX_DEPTH {
+                    return Err(Refused::TooDeep);
                 }
                 depth += 1;
-                if depth > RE2_MAX_DEPTH {
-                    return Err(Re2Refusal::TooDeep);
-                }
-                out.push(c);
+            } else if c == ')' {
+                depth = if depth > 0 {
+                    depth - 1
+                } else {
+                    0
+                };
             }
-            '(' => {
-                depth += 1;
-                if depth > RE2_MAX_DEPTH {
-                    return Err(Re2Refusal::TooDeep);
-                }
-                out.push(c);
-            }
-            ')' => {
-                depth = depth.saturating_sub(1);
-                out.push(c);
-            }
-            _ => out.push(c),
+            out.push(c);
+            proof {
+                assert(out@ =~= before + chars@.subrange(i as int, i + 1));
+                lemma_piece(chars@, i as int, i + 1, before, chars@.subrange(i as int, i + 1));
+            };
         }
         repeated = false;
         i += 1;
     }
-    Ok(out)
+    proof {
+        assert(chars@.take(len as int) =~= chars@);
+    }
+    Ok(())
 }
 
-/// `{n}`, `{n,}` or `{n,m}` at `at`: the index after `}` and the counts.
-fn repetition_at(chars: &[char], at: usize) -> Option<(usize, u32, Option<u32>)> {
-    let mut i = at + 1;
-    let digits = |i: &mut usize| -> Option<u32> {
-        let start = *i;
-        while *i < chars.len() && chars[*i].is_ascii_digit() {
-            *i += 1;
-        }
-        (*i > start).then(|| {
-            chars[start..*i]
-                .iter()
-                .collect::<String>()
-                .parse()
-                .unwrap_or(u32::MAX)
-        })
-    };
-    let low = digits(&mut i)?;
-    let high = match chars.get(i)? {
-        '}' => Some(low),
-        ',' => {
-            i += 1;
-            if chars.get(i) == Some(&'}') {
-                None
-            } else {
-                Some(digits(&mut i)?)
-            }
-        }
-        _ => return None,
-    };
-    if chars.get(i) != Some(&'}') {
-        return None;
-    }
-    Some((i + 1, low, high))
+/// An octal digit.
+fn is_octal_char(c: char) -> (r: bool)
+    ensures
+        r == is_octal(c),
+{
+    matches!(c, '0'..='7')
 }
+
+} // verus!
 
 /// The parser's error on one line: its kind, without the pattern it repeats.
 fn re2_message(err: &regex_syntax::Error) -> String {
@@ -991,8 +2439,8 @@ impl Findings<'_> {
         for b in [lo, hi] {
             let kind = if b == "*" {
                 Bound::Open
-            } else if time_field && is_epoch_ms(b) {
-                Bound::Datetime(epoch_ms(b))
+            } else if time_field && let Some(ms) = epoch_ms(b) {
+                Bound::Datetime(ms)
             } else if is_number(b) {
                 Bound::Number(b.parse::<f64>().unwrap_or(f64::NAN))
             } else if let Some(ms) = datetime_ms(b) {
@@ -2548,6 +3996,57 @@ mod unit {
         strip_prefix_ignore_case, trailing_limit,
     };
 
+    /// Hinnant's `days_from_civil` as the code read before its proof
+    /// (#2646): the cross-check of the restructured kernel.
+    fn reference_days(y: i128, m: i128, d: i128) -> i128 {
+        let y = if m <= 2 { y - 1 } else { y };
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2).div_euclid(5) + d - 1;
+        let doe = yoe * 365 + yoe.div_euclid(4) - yoe.div_euclid(100) + doy;
+        era * 146_097 + doe - 719_468
+    }
+
+    #[test]
+    fn days_from_civil_is_the_reference_count() {
+        for y in [
+            0, 1, 3, 4, 99, 100, 101, 399, 400, 401, 1600, 1900, 1969, 1970, 2000, 2024, 2100, 9999,
+        ] {
+            for m in 0..100 {
+                for d in [0, 1, 15, 28, 29, 30, 31, 99] {
+                    assert_eq!(
+                        i128::from(days_from_civil(y, m, d)),
+                        reference_days(y.into(), m.into(), d.into()),
+                        "{y}-{m}-{d}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn datetimes_and_epochs() {
+        assert_eq!(datetime_ms("2000-03-01T00:00:00Z"), Some(951_868_800_000));
+        assert_eq!(
+            datetime_ms("0000-01-01T00:00:00Z"),
+            Some(-62_167_219_200_000)
+        );
+        // The shape alone, as the reference checker reads it (#2603).
+        assert_eq!(
+            datetime_ms("2024-13-01T00:00:00Z"),
+            datetime_ms("2025-01-01T00:00:00Z")
+        );
+        assert_eq!(datetime_ms("1970-01-01T01:00:00+01:00"), Some(0));
+        assert_eq!(datetime_ms("1970-01-01T00:00:00.12-00:30"), Some(1_800_120));
+        assert_eq!(datetime_ms("1970-01-01T00:00:00.1234Z"), None);
+        assert_eq!(epoch_ms("0000000000"), Some(0));
+        assert_eq!(epoch_ms("1700000000000"), Some(1_700_000_000_000));
+        assert_eq!(epoch_ms(&"9".repeat(60)), Some(EPOCH_MS_CAP));
+        assert_eq!(epoch_ms(&format!("{}1", "0".repeat(60))), Some(1));
+        assert_eq!(epoch_ms("123456789"), None);
+        assert_eq!(epoch_ms("12345678901x"), None);
+    }
+
     #[test]
     fn numbers_and_datetimes() {
         assert!(is_number("12"));
@@ -2557,6 +4056,373 @@ mod unit {
         assert!(is_datetime("2026-11-01T00:00:00Z"));
         assert!(is_datetime("2026-11-01T00:00:00.123+01:00"));
         assert!(!is_datetime("2026-11-01"));
+    }
+
+    /// `re2_rewrite` before its kernel was proved (#2647), kept to check the
+    /// kernel against.
+    #[expect(clippy::too_many_lines, reason = "the old code, kept whole")]
+    fn re2_rewrite_as_before(pattern: &str) -> Result<String, Re2Refusal> {
+        let chars: Vec<char> = pattern.chars().collect();
+        let mut out = String::with_capacity(pattern.len() + 8);
+        let mut i = 0;
+        let mut class_depth = 0usize;
+        // The last item was a repetition operator (`*`, `+`, `?`, `{n,m}`).
+        let mut repeated = false;
+        let mut depth = 0u32;
+        let mut names: Vec<String> = Vec::new();
+        let escape = |c: char, out: &mut String| out.push_str(&format!("\\x{{{:X}}}", c as u32));
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '\\' {
+                let Some(&next) = chars.get(i + 1) else {
+                    return Err(Re2Refusal::TrailingBackslash);
+                };
+                if next == 'Q' && class_depth > 0 {
+                    return Err(Re2Refusal::QuoteInClass);
+                }
+                if next.is_ascii_digit() {
+                    // RE2: `\0`, and `\1`-`\7` before another octal digit, are octal
+                    // (up to three digits); any other digit is a back-reference.
+                    let octal = |j: usize| chars.get(j).is_some_and(|c| ('0'..='7').contains(c));
+                    if next == '0' || (next <= '7' && octal(i + 2)) {
+                        let mut j = i + 2;
+                        while j < i + 4 && octal(j) {
+                            j += 1;
+                        }
+                        let digits: String = chars[i + 1..j].iter().collect();
+                        let code = u32::from_str_radix(&digits, 8).unwrap_or(0);
+                        out.push_str(&format!("\\x{{{code:X}}}"));
+                        i = j;
+                        repeated = false;
+                        continue;
+                    }
+                    return Err(Re2Refusal::BackReference);
+                }
+                if next == 'Q' {
+                    // `\Q…\E` (or to the end): every character is literal.
+                    let mut j = i + 2;
+                    while j < chars.len() && !(chars[j] == '\\' && chars.get(j + 1) == Some(&'E')) {
+                        escape(chars[j], &mut out);
+                        j += 1;
+                    }
+                    i = (j + 2).min(chars.len());
+                    repeated = false;
+                    continue;
+                }
+                if matches!(next, 'p' | 'P' | 'x') && chars.get(i + 2) == Some(&'{') {
+                    // `\p{Greek}`, `\x{263a}`: the braces belong to the escape.
+                    let Some(close) = (i + 3..chars.len()).find(|&j| chars[j] == '}') else {
+                        return Err(Re2Refusal::MissingBrace);
+                    };
+                    out.extend(&chars[i..=close]);
+                    i = close + 1;
+                    repeated = false;
+                    continue;
+                }
+                if next.is_ascii() && !next.is_ascii_alphanumeric() && next != '_' {
+                    escape(next, &mut out);
+                } else {
+                    out.push(c);
+                    out.push(next);
+                }
+                i += 2;
+                repeated = false;
+                continue;
+            }
+            if class_depth > 0 {
+                match c {
+                    '[' if chars.get(i + 1) == Some(&':') => {
+                        // A POSIX class `[:alpha:]` inside a class.
+                        if let Some(end) = (i + 2..chars.len().saturating_sub(1))
+                            .find(|&j| chars[j] == ':' && chars[j + 1] == ']')
+                        {
+                            let name: String = chars[i + 2..end].iter().collect();
+                            let name = name.strip_prefix('^').unwrap_or(&name);
+                            if name.chars().all(|c| c.is_ascii_lowercase())
+                                && !POSIX_CLASSES.contains(&name)
+                            {
+                                return Err(Re2Refusal::PosixClass(name.to_owned()));
+                            }
+                            out.extend(&chars[i..end + 2]);
+                            i = end + 2;
+                            continue;
+                        }
+                        out.push_str("\\[");
+                    }
+                    // A literal in RE2; nesting or a set operation (`&&`, `~~`)
+                    // for the `regex` crate.
+                    '[' | '&' | '~' => escape(c, &mut out),
+                    ']' => {
+                        class_depth -= 1;
+                        out.push(c);
+                    }
+                    _ => out.push(c),
+                }
+                i += 1;
+                continue;
+            }
+            match c {
+                '[' => {
+                    class_depth = 1;
+                    out.push(c);
+                    i += 1;
+                    // `[]` and `[^]` start with a literal `]`.
+                    if chars.get(i) == Some(&'^') {
+                        out.push('^');
+                        i += 1;
+                    }
+                    if chars.get(i) == Some(&']') {
+                        out.push_str("\\]");
+                        i += 1;
+                    }
+                    repeated = false;
+                    continue;
+                }
+                '*' | '+' | '?' => {
+                    if repeated {
+                        if c == '+' {
+                            return Err(Re2Refusal::PossessiveQuantifier);
+                        }
+                        return Err(Re2Refusal::BadRepetition(c));
+                    }
+                    out.push(c);
+                    i += 1;
+                    if chars.get(i) == Some(&'?') {
+                        out.push('?');
+                        i += 1;
+                    }
+                    repeated = true;
+                    continue;
+                }
+                '{' => {
+                    if let Some((end, low, high)) = repetition_at_as_before(&chars, i) {
+                        if repeated {
+                            return Err(Re2Refusal::BadRepetition('{'));
+                        }
+                        if low > RE2_MAX_REPEAT || high.is_some_and(|h| h > RE2_MAX_REPEAT) {
+                            return Err(Re2Refusal::RepetitionTooLarge);
+                        }
+                        out.extend(&chars[i..end]);
+                        i = end;
+                        if chars.get(i) == Some(&'?') {
+                            out.push('?');
+                            i += 1;
+                        }
+                        repeated = true;
+                        continue;
+                    }
+                    out.push_str("\\{");
+                }
+                // Literals in RE2 outside a class.
+                ']' | '}' => escape(c, &mut out),
+                '(' if chars.get(i + 1) == Some(&'?') => {
+                    let after: String = chars[i + 2..chars.len().min(i + 4)].iter().collect();
+                    if after.starts_with(['=', '!']) || after == "<=" || after == "<!" {
+                        return Err(Re2Refusal::LookAround);
+                    }
+                    if after.starts_with('>') {
+                        return Err(Re2Refusal::AtomicGroup);
+                    }
+                    if after.starts_with('<') || after == "P<" {
+                        // A named group: RE2 takes `[A-Za-z0-9_]+`, once each; the
+                        // `regex` crate wants a letter or `_` first, so it gets `n_`.
+                        let start = i + if after.starts_with('<') { 3 } else { 4 };
+                        let close = (start..chars.len()).find(|&j| chars[j] == '>');
+                        let name: String =
+                            close.map_or(String::new(), |c| chars[start..c].iter().collect());
+                        if name.is_empty()
+                            || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                        {
+                            return Err(Re2Refusal::GroupName(name));
+                        }
+                        if names.contains(&name) {
+                            return Err(Re2Refusal::DuplicateGroupName(name));
+                        }
+                        out.push_str(&format!("(?P<n_{name}>"));
+                        names.push(name);
+                        depth += 1;
+                        if depth > RE2_MAX_DEPTH {
+                            return Err(Re2Refusal::TooDeep);
+                        }
+                        i = close.map_or(chars.len(), |c| c + 1);
+                        repeated = false;
+                        continue;
+                    }
+                    // Flags: `(?i)`, `(?i-s:`; names and groups pass through.
+                    let mut j = i + 2;
+                    while j < chars.len() && (chars[j].is_ascii_alphabetic() || chars[j] == '-') {
+                        j += 1;
+                    }
+                    if j > i + 2
+                        && matches!(chars.get(j), Some(':' | ')'))
+                        && chars[i + 2] != 'P'
+                        && let Some(bad) = chars[i + 2..j]
+                            .iter()
+                            .find(|f| !matches!(f, 'i' | 'm' | 's' | 'U' | '-'))
+                    {
+                        return Err(Re2Refusal::Flag(*bad));
+                    }
+                    if chars.get(j) == Some(&')') {
+                        // `(?i)`: flags from here on, not a group.
+                        out.extend(&chars[i..=j]);
+                        i = j + 1;
+                        repeated = false;
+                        continue;
+                    }
+                    depth += 1;
+                    if depth > RE2_MAX_DEPTH {
+                        return Err(Re2Refusal::TooDeep);
+                    }
+                    out.push(c);
+                }
+                '(' => {
+                    depth += 1;
+                    if depth > RE2_MAX_DEPTH {
+                        return Err(Re2Refusal::TooDeep);
+                    }
+                    out.push(c);
+                }
+                ')' => {
+                    depth = depth.saturating_sub(1);
+                    out.push(c);
+                }
+                _ => out.push(c),
+            }
+            repeated = false;
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    /// `repetition_at` before its kernel was proved (#2647).
+    fn repetition_at_as_before(chars: &[char], at: usize) -> Option<(usize, u32, Option<u32>)> {
+        let mut i = at + 1;
+        let digits = |i: &mut usize| -> Option<u32> {
+            let start = *i;
+            while *i < chars.len() && chars[*i].is_ascii_digit() {
+                *i += 1;
+            }
+            (*i > start).then(|| {
+                chars[start..*i]
+                    .iter()
+                    .collect::<String>()
+                    .parse()
+                    .unwrap_or(u32::MAX)
+            })
+        };
+        let low = digits(&mut i)?;
+        let high = match chars.get(i)? {
+            '}' => Some(low),
+            ',' => {
+                i += 1;
+                if chars.get(i) == Some(&'}') {
+                    None
+                } else {
+                    Some(digits(&mut i)?)
+                }
+            }
+            _ => return None,
+        };
+        if chars.get(i) != Some(&'}') {
+            return None;
+        }
+        Some((i + 1, low, high))
+    }
+
+    #[test]
+    fn the_re2_kernel_rewrites_as_before() {
+        let alphabet = [
+            "\\",
+            "[",
+            "]",
+            "(",
+            ")",
+            "?",
+            "*",
+            "+",
+            "{",
+            "}",
+            ",",
+            "0",
+            "1",
+            "7",
+            "8",
+            "9",
+            "12",
+            "1001",
+            "99999999999",
+            ":",
+            "^",
+            "<",
+            ">",
+            "P",
+            "Q",
+            "E",
+            "x",
+            "p",
+            "=",
+            "!",
+            "a",
+            "i",
+            "U",
+            "z",
+            "-",
+            "_",
+            "&",
+            "~",
+            "'",
+            " ",
+            "\u{e9}",
+            "\u{1F600}",
+            "[:alpha:]",
+            "[:foo:]",
+            "(?P<",
+            "(?<",
+            "\\Q",
+            "\\E",
+            "\\x{",
+            "\\p{",
+        ];
+        let mut seed: u32 = 11;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as usize
+        };
+        let samples = [
+            "",
+            "a{2}{3}",
+            "(?P<x>a)(?<x>b)",
+            "[[:^alpha:]]",
+            "[]a]",
+            "[^]a]",
+            r"\Qa.b\E+",
+            r"\0\17\777\8",
+            "(?i-s:a)",
+            "(?x)a",
+            "a{1,1001}",
+            "\\",
+            r"\p{Greek",
+            "(?<=a)",
+        ];
+        for pattern in samples {
+            assert_eq!(
+                re2_rewrite(pattern),
+                re2_rewrite_as_before(pattern),
+                "{pattern:?}"
+            );
+        }
+        for _ in 0..20_000 {
+            let n = next() % 12;
+            let pattern: std::string::String =
+                (0..n).map(|_| alphabet[next() % alphabet.len()]).collect();
+            assert_eq!(
+                re2_rewrite(&pattern),
+                re2_rewrite_as_before(&pattern),
+                "{pattern:?}"
+            );
+        }
+        let deep = "(".repeat(1001);
+        assert_eq!(re2_rewrite(&deep), re2_rewrite_as_before(&deep));
     }
 
     #[test]

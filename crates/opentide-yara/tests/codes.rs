@@ -550,6 +550,29 @@ const RAW: &[(&str, &[(&str, Severity)])] = &[
         &[("yara_suspicious_expression", W)],
     ),
     ("rule a { condition: filesize > 0 }", &[]),
+    // `filesize` on the right: the comparison is swapped, then decided.
+    (
+        "rule a { condition: 0 <= filesize }",
+        &[("yara_suspicious_expression", W)],
+    ),
+    (
+        "rule a { condition: 0 > filesize }",
+        &[("yara_suspicious_expression", W)],
+    ),
+    ("rule a { condition: 1 <= filesize }", &[]),
+    // Folding `\\`, `%` and `~`: a constant comparison through each is invariant.
+    (
+        "rule a { condition: 7 \\ 2 == 3 }",
+        &[("yara_suspicious_expression", W)],
+    ),
+    (
+        "rule a { condition: 7 % 4 == 3 }",
+        &[("yara_suspicious_expression", W)],
+    ),
+    (
+        "rule a { condition: ~0 == -1 }",
+        &[("yara_suspicious_expression", W)],
+    ),
     // A negative number after an earlier `xor(a-b)` is a number, not a modifier.
     (
         "rule a { strings: $a = \"abcd\" xor(1-2) condition: $a and -99999999999999999999 }",
@@ -1254,5 +1277,42 @@ fn yara_x_syntax_is_refused_by_both_profiles() {
             );
             assert!(!always_warning("yara_x_only_syntax"));
         }
+    }
+}
+
+/// A constant comparison is folded to its value, not only to "constant": each
+/// operator of the folding (`~`, `\`, `%`, `&`, `|`, `^`) gives the value
+/// YARA-X's, so the warning says whether the comparison is always true or
+/// always false.
+#[test]
+fn constant_folding_gives_each_operators_value() {
+    for (condition, always) in [
+        ("~0 == -1", "true"),
+        ("~0 == 0", "false"),
+        ("7 \\ 2 == 3", "true"),
+        ("7 \\ 2 == 4", "false"),
+        ("7 % 4 == 3", "true"),
+        ("7 % 4 == 7", "false"),
+        ("6 & 3 == 2", "true"),
+        ("6 & 3 == 7", "false"),
+        ("6 | 3 == 7", "true"),
+        ("6 | 3 == 2", "false"),
+        ("6 ^ 3 == 5", "true"),
+        ("6 ^ 3 == 7", "false"),
+        ("0 <= filesize", "true"),
+        ("0 > filesize", "false"),
+    ] {
+        let source = format!("rule a {{ condition: {condition} }}");
+        let messages: Vec<String> = analyze_with(&source, &Context::default())
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == "yara_suspicious_expression")
+            .map(|d| d.message)
+            .collect();
+        assert_eq!(messages.len(), 1, "{condition}: {messages:?}");
+        assert!(
+            messages[0].contains(&format!("always {always}")),
+            "{condition}: {messages:?}"
+        );
     }
 }

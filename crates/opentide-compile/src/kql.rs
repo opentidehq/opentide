@@ -3,26 +3,10 @@
 //! after it.
 
 use indexmap::IndexMap;
+// The one KQL string writer, on KQL's escape table (#2920).
+use opentide_kql::kql_string;
 
 use crate::json::Json;
-
-/// `value` as a double-quoted KQL string literal (`kql_string`).
-pub fn kql_string(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
 
 /// A float as a KQL `real` literal: the shortest digits that read back, with
 /// a decimal point or an exponent so that KQL reads a real and not a long

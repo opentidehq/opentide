@@ -1,0 +1,5 @@
+- **A text of 4 GiB or more is refused with an error, not read with wrong positions** ([#2713](https://github.com/opentidehq/opentide/issues/2713)). The engine's offsets are 32-bit, so a longer text got clamped spans and no error. Every place text enters now checks its length once and refuses a text of `4294967295` bytes or more, never truncating it.
+  - **Command line and workspace**: a rule, query file or object of that size is unreadable (`opentide query --query-file` is a usage error, exit code 2, "the text is too large"); a query piped on stdin is refused the same way
+  - **MCP**: a text argument of that size is refused as an error result of the tool
+  - **Language server**: `didOpen` and `didChange` of that size show an error message and the document is not held
+  - **Python and WebAssembly**: `opentide.analysis.highlight` raises `ValueError`, and the WebAssembly `highlight` throws

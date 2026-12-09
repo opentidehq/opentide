@@ -1,0 +1,2 @@
+#### `opentide-esql`
+- **`output_columns` matches a `KEEP`, `DROP` or `RENAME` wildcard pattern in one pass** ([#2589](https://github.com/opentidehq/opentide/issues/2589)). Each `*` tried every split of the rest of the name, so `KEEP ************z` against a 30-character column took about 10^10 steps and never finished; the texts between the stars are now found left to right, as `opentide_core::datasets::glob_matches` finds them.

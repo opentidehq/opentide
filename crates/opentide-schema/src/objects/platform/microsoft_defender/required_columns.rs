@@ -196,6 +196,18 @@ pub fn missing_required_column_groups(query: &str, returned: &[&str]) -> Vec<Str
 /// (characters) kept (`query.runner.kql_code`). Kusto has no `/* */`
 /// comments, so those stay code.
 pub fn kql_code(query: &str) -> String {
+    blanked(query, true)
+}
+
+/// [`kql_code`] for a language that has the quotes and `//` comments but not
+/// Kusto's `~~~` multi-line string (PowerQuery: `~` is no quote there, and a
+/// `~~~` that was read as one swallowed what follows it, a stage included).
+pub fn quoted_code(query: &str) -> String {
+    blanked(query, false)
+}
+
+/// [`kql_code`], with the `~~~` string read as one or not (`tildes`).
+fn blanked(query: &str, tildes: bool) -> String {
     let chars: Vec<char> = query.chars().collect();
     let length = chars.len();
     let mut out = String::with_capacity(query.len());
@@ -213,7 +225,7 @@ pub fn kql_code(query: &str) -> String {
         }
         // A multi-line string (```…``` or ~~~…~~~) has no escapes and ends at
         // the next chord of the same kind (the Kusto grammar's `KqlTokens.g4`).
-        if (character == '`' || character == '~')
+        if (character == '`' || (tildes && character == '~'))
             && chars.get(index + 1) == Some(&character)
             && chars.get(index + 2) == Some(&character)
         {
@@ -350,5 +362,41 @@ mod tests {
             ),
             ["DeviceEvents", "ObservationÉ"]
         );
+    }
+
+    #[test]
+    fn quoted_code_blanks_comments_and_quotes_but_keeps_tilde_strings() {
+        // Kusto reads `~~~` as a string; PowerQuery does not.
+        assert_eq!(
+            quoted_code("a // c\nb \"s\" ~~~ x ~~~"),
+            "a     \nb     ~~~ x ~~~"
+        );
+        assert_eq!(kql_code("a ~~~ x ~~~ b"), "a           b");
+    }
+
+    #[test]
+    fn three_equal_non_quote_characters_are_code_in_both_readings() {
+        // Only backticks (and `~` for Kusto) open a multi-line string.
+        assert_eq!(kql_code("aaa bbb"), "aaa bbb");
+        assert_eq!(quoted_code("aaa bbb"), "aaa bbb");
+        assert_eq!(quoted_code("```x``` y"), "        y");
+        // A chord is three in a row: one character on, not the same one again.
+        assert_eq!(quoted_code("`x` y"), "`x` y");
+        assert_eq!(kql_code("`x` ~y~"), "`x` ~y~");
+    }
+
+    #[test]
+    fn string_literals_are_blanked_by_their_own_rules() {
+        let blank = |n: usize| " ".repeat(n);
+        // A quote at the very start of the query (no character before it).
+        assert_eq!(kql_code("\"ab\" x"), format!("{} x", blank(4)));
+        // A backslash escapes the quote in a plain string, not after `@`.
+        assert_eq!(kql_code("x \"a\\\"b\" c"), format!("x {} c", blank(6)));
+        assert_eq!(kql_code("@\"a\\\" c"), format!("@{} c", blank(4)));
+        // A doubled quote stays inside a verbatim string.
+        assert_eq!(kql_code("@\"a\"\"b\" c"), format!("@{} c", blank(6)));
+        // An unterminated string blanks the rest of the text.
+        assert_eq!(kql_code("a 'bc"), format!("a {}", blank(3)));
+        assert_eq!(kql_code("a 'b\\"), format!("a {}", blank(3)));
     }
 }

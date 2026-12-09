@@ -15,6 +15,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError, RwLock};
 
+use vstd::prelude::*;
+
 /// What a path names, after following symbolic links.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
@@ -203,9 +205,65 @@ pub fn case_only_rename(fs: &dyn WriteFs, src: &Path, dest: &Path) -> bool {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OsFs;
 
+/// The file at `path`, refused when it holds a text at or past the bound
+/// (`opentide_core::text_bound`, #2713): its length is read from the file
+/// before a byte is, so a 4 GiB file is never loaded, and a file that grows
+/// past the bound while it is read is refused too, never cut short.
+///
+/// Every read of a file that becomes text for a lexer, a parser or a
+/// position kernel (the workspace's, the command line's) goes through this.
+///
+/// # Errors
+///
+/// The file cannot be read, or its text is too large (`InvalidData`, whose
+/// source is [`opentide_core::text_bound::TextTooLarge`]).
+pub fn read_bounded(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+    read_bounded_within(path, opentide_core::text_bound::TEXT_LIMIT)
+}
+
+/// [`read_bounded`] with a lower bound `limit` (a file of `limit` bytes or
+/// more is refused): what a test passes to try the edge with a small file,
+/// where a 4 GiB one would reserve disk on some filesystems (#2713).
+fn read_bounded_within(path: impl AsRef<Path>, limit: u64) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path.as_ref())?;
+    let length = file.metadata()?.len();
+    check_within(length, limit)?;
+    let mut bytes = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
+    // One byte past the bound is read, so a file that grew is seen.
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    check_within(bytes.len() as u64, limit)?;
+    Ok(bytes)
+}
+
+/// [`check_file_len`], and `len` under `limit`.
+fn check_within(len: u64, limit: u64) -> io::Result<()> {
+    check_file_len(len)?;
+    if len >= limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            opentide_core::text_bound::TextTooLarge { len },
+        ));
+    }
+    Ok(())
+}
+
+/// `Ok` for a file of `len` bytes within the text bound, `InvalidData`
+/// naming the size and the limit otherwise: the decision of
+/// [`read_bounded`], on a length, so it is tried at the bound without a
+/// 4 GiB file.
+///
+/// # Errors
+///
+/// `len` is at or past the bound.
+pub fn check_file_len(len: u64) -> io::Result<()> {
+    opentide_core::text_bound::check_len(len)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
 impl FileSystem for OsFs {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        std::fs::read(path)
+        read_bounded(path)
     }
 
     fn shared(&self) -> bool {
@@ -556,16 +614,227 @@ fn settled<T>(mut look: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     look()
 }
 
-/// `path` with `.` and `..` folded away, lexically.
-pub fn normalise(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
+verus! {
+
+/// What a path component is, as `normalise` folds it (`Component`, without
+/// the text of a name).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A Windows prefix (`C:`): the start of the path, never folded away.
+    Prefix,
+    /// The root `/`: never folded away.
+    Root,
+    /// `.`: always dropped.
+    Cur,
+    /// `..`: drops the name before it, or nothing when none is.
+    Parent,
+    /// A file or folder name.
+    Normal,
+}
+
+/// The components kept of the first `n` of `kinds`, as indexes: a `.` is
+/// dropped, a `..` drops the last kept name (and nothing else: not a root or
+/// prefix, not when nothing is kept), anything else is kept.
+pub(crate) open spec fn kept(kinds: Seq<Kind>, n: int) -> Seq<int>
+    decreases n,
+{
+    if n <= 0 {
+        Seq::empty()
+    } else {
+        let before = kept(kinds, n - 1);
+        match kinds[n - 1] {
+            Kind::Cur => before,
+            Kind::Parent => if before.len() > 0 && kinds[before.last()] == Kind::Normal {
+                before.drop_last()
+            } else {
+                before
+            },
+            _ => before.push(n - 1),
+        }
+    }
+}
+
+/// Every index kept is of a prefix, a root or a name, and is below `n`, in
+/// order: the result has no `.` or `..`.
+proof fn lemma_kept_shape(kinds: Seq<Kind>, n: int)
+    requires
+        0 <= n <= kinds.len(),
+    ensures
+        forall|j: int|
+            0 <= j < kept(kinds, n).len() ==> 0 <= #[trigger] kept(kinds, n)[j] < n
+                && kinds[kept(kinds, n)[j]] != Kind::Cur
+                && kinds[kept(kinds, n)[j]] != Kind::Parent,
+        forall|j: int, k: int|
+            0 <= j < k < kept(kinds, n).len() ==> #[trigger] kept(kinds, n)[j] < #[trigger] kept(
+                kinds,
+                n,
+            )[k],
+    decreases n,
+{
+    if n > 0 {
+        lemma_kept_shape(kinds, n - 1);
+    }
+}
+
+/// Folding a list that has no `.` and no `..` keeps all of it: every index.
+proof fn lemma_kept_all(kinds: Seq<Kind>, n: int)
+    requires
+        0 <= n <= kinds.len(),
+        forall|i: int| 0 <= i < kinds.len() ==> kinds[i] != Kind::Cur && kinds[i] != Kind::Parent,
+    ensures
+        kept(kinds, n) == Seq::new(n as nat, |i: int| i),
+    decreases n,
+{
+    if n > 0 {
+        lemma_kept_all(kinds, n - 1);
+        assert(kept(kinds, n) =~= Seq::new(n as nat, |i: int| i));
+    }
+}
+
+/// The components `normalise` keeps, as indexes into its components.
+///
+/// A `.` is dropped and a `..` drops the last name kept, and nothing else.
+pub(crate) fn kept_components(kinds: &[Kind]) -> (r: Vec<usize>)
+    ensures
+        r.len() == kept(kinds@, kinds.len() as int).len(),
+        forall|j: int|
+            0 <= j < r.len() ==> #[trigger] r@[j] as int == kept(kinds@, kinds.len() as int)[j],
+        // No `.` and no `..`, each index once and in order.
+        forall|j: int|
+            0 <= j < r.len() ==> #[trigger] r@[j] < kinds.len() && kinds@[r@[j] as int] != Kind::Cur
+                && kinds@[r@[j] as int] != Kind::Parent,
+        forall|j: int, k: int| 0 <= j < k < r.len() ==> #[trigger] r@[j] < #[trigger] r@[k],
+{
+    let mut out: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    while i < kinds.len()
+        invariant
+            i <= kinds.len(),
+            out.len() == kept(kinds@, i as int).len(),
+            forall|j: int|
+                0 <= j < out.len() ==> #[trigger] out@[j] as int == kept(kinds@, i as int)[j],
+            forall|j: int| 0 <= j < out.len() ==> #[trigger] out@[j] < i,
+        decreases kinds.len() - i,
+    {
+        let ghost before = kept(kinds@, i as int);
+        let ghost old_out = out@;
+        let kind = kinds[i];
+        proof {
+            assert(kept(kinds@, i as int + 1) == match kinds@[i as int] {
+                Kind::Cur => before,
+                Kind::Parent => if before.len() > 0 && kinds@[before.last()] == Kind::Normal {
+                    before.drop_last()
+                } else {
+                    before
+                },
+                _ => before.push(i as int),
+            });
+        }
+        match kind {
+            Kind::Cur => {},
+            Kind::Parent => {
+                if out.is_empty() {
+                    proof {
+                        assert(before.len() == 0);
+                    };
+                } else {
+                    let top = out[out.len() - 1];
+                    proof {
+                        assert(top as int == before[before.len() - 1]);
+                        assert(before.last() == before[before.len() - 1]);
+                    }
+                    let top_is_name = matches!(kinds[top], Kind::Normal);
+                    if top_is_name {
+                        out.pop();
+                        proof {
+                            assert(out@ =~= old_out.drop_last());
+                            assert(before.drop_last().len() == out.len());
+                        };
+                    } else {
+                        proof {
+                            assert(!(before.len() > 0 && kinds@[before.last()] == Kind::Normal));
+                        };
+                    }
+                }
+            },
+            _ => {
+                out.push(i);
+                proof {
+                    assert(out@ =~= old_out.push(i));
+                };
+            },
+        }
+        proof {
+            let after = kept(kinds@, i as int + 1);
+            assert(after.len() == out.len());
+            assert forall|j: int| 0 <= j < out.len() implies #[trigger] out@[j] as int
+                == after[j] by {
+                match kinds@[i as int] {
+                    Kind::Cur => {},
+                    Kind::Parent => {
+                        if before.len() > 0 && kinds@[before.last()] == Kind::Normal {
+                            assert(after =~= before.drop_last());
+                            assert(out@[j] == old_out[j]);
+                        }
+                    },
+                    _ => {
+                        if j < old_out.len() {
+                            assert(out@[j] == old_out[j]);
+                        }
+                    },
+                }
             }
-            other => out.push(other),
+        }
+        i += 1;
+    }
+    proof {
+        lemma_kept_shape(kinds@, kinds.len() as int);
+    }
+    out
+}
+
+/// What `normalise` leaves has no `.` and no `..`, and normalising it again
+/// keeps all of it: the fold is idempotent.
+pub(crate) proof fn lemma_normalise_idempotent(kinds: Seq<Kind>)
+    ensures
+        ({
+            let out = kept(kinds, kinds.len() as int).map_values(|i: int| kinds[i]);
+            &&& forall|j: int| 0 <= j < out.len() ==> out[j] != Kind::Cur && out[j] != Kind::Parent
+            &&& kept(out, out.len() as int) == Seq::new(out.len(), |i: int| i)
+        }),
+{
+    lemma_kept_shape(kinds, kinds.len() as int);
+    let out = kept(kinds, kinds.len() as int).map_values(|i: int| kinds[i]);
+    assert forall|j: int| 0 <= j < out.len() implies out[j] != Kind::Cur && out[j]
+        != Kind::Parent by {
+        assert(out[j] == kinds[kept(kinds, kinds.len() as int)[j]]);
+    }
+    lemma_kept_all(out, out.len() as int);
+}
+
+} // verus!
+
+fn kind_of(component: Component<'_>) -> Kind {
+    match component {
+        Component::Prefix(_) => Kind::Prefix,
+        Component::RootDir => Kind::Root,
+        Component::CurDir => Kind::Cur,
+        Component::ParentDir => Kind::Parent,
+        Component::Normal(_) => Kind::Normal,
+    }
+}
+
+/// `path` with `.` and `..` folded away, lexically.
+///
+/// Proved (#2621, `kept_components`): the result has no `.` or `..`
+/// component, and normalising it again keeps every component.
+pub fn normalise(path: &Path) -> PathBuf {
+    let components: Vec<Component<'_>> = path.components().collect();
+    let kinds: Vec<Kind> = components.iter().copied().map(kind_of).collect();
+    let mut out = PathBuf::new();
+    for index in kept_components(&kinds) {
+        if let Some(component) = components.get(index) {
+            out.push(component);
         }
     }
     out
@@ -832,7 +1101,154 @@ impl FileSystem for MemoryFs {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+
+    #[test]
+    fn a_file_length_at_the_text_bound_is_refused_below_it_is_not() {
+        assert!(check_file_len(u64::from(u32::MAX) - 1).is_ok());
+        let error = check_file_len(u64::from(u32::MAX)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("too large"), "{error}");
+        assert!(check_file_len(u64::MAX).is_err());
+    }
+
+    /// A sparse file of `len` bytes: the length is in its metadata, nothing
+    /// is allocated, and the refusal comes before a byte is read. Unix only, as
+    /// its one test.
+    #[cfg(unix)]
+    fn sparse(dir: &Path, len: u64) -> PathBuf {
+        let path = dir.join("big.kql");
+        std::fs::File::create(&path)
+            .and_then(|file| file.set_len(len))
+            .expect("a sparse file");
+        path
+    }
+
+    #[test]
+    fn a_file_at_the_limit_is_refused_and_below_it_is_read_on_every_platform() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join("a.kql");
+        std::fs::write(&path, b"12345678").expect("written");
+        let error = read_bounded_within(&path, 8).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("too large"), "{error}");
+        assert_eq!(read_bounded_within(&path, 9).expect("read"), b"12345678");
+    }
+
+    /// Unix only: a sparse file costs no disk there, where NTFS may reserve
+    /// the 4 GiB (the test above holds the same decision on every platform).
+    #[cfg(unix)]
+    #[test]
+    fn a_file_of_four_gib_is_refused_before_it_is_read() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = sparse(dir.path(), u64::from(u32::MAX));
+        for error in [
+            read_bounded(&path).unwrap_err(),
+            OsFs.read(&path).unwrap_err(),
+        ] {
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(error.to_string().contains("4294967295"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_small_file_is_read_whole() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join("a.kql");
+        std::fs::write(&path, "T | take 1\n").expect("written");
+        assert_eq!(read_bounded(&path).expect("read"), b"T | take 1\n");
+        assert_eq!(
+            read_bounded(dir.path().join("missing")).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    /// `normalise` as it was written before its core became the proved
+    /// [`kept_components`]: pushes and pops on the path.
+    fn normalise_by_popping(path: &Path) -> PathBuf {
+        let mut out = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    out.pop();
+                }
+                other => out.push(other),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn normalise_folds_dots_and_never_leaves_one() {
+        for (path, expected) in [
+            ("a/./b", "a/b"),
+            ("a/../b", "b"),
+            ("../a", "a"),
+            ("a/b/../..", ""),
+            ("a/../..", ""),
+            ("/..", "/"),
+            ("/a/../..", "/"),
+            ("./a/", "a"),
+            (".", ""),
+            ("", ""),
+            ("/a//b/./c/..", "/a/b"),
+        ] {
+            assert_eq!(
+                normalise(Path::new(path)),
+                PathBuf::from(expected),
+                "{path}"
+            );
+        }
+    }
+
+    proptest! {
+        /// The same answer as the pops, no `.` or `..` left, and normalising
+        /// again changes nothing.
+        #[test]
+        fn normalise_is_what_it_was_and_idempotent(
+            segments in prop::collection::vec(
+                prop::sample::select(vec!["a", "b", "..", ".", "", "c.yaml", "/"]),
+                0..9,
+            ),
+        ) {
+            let path = PathBuf::from(segments.join("/"));
+            let once = normalise(&path);
+            prop_assert_eq!(&once, &normalise_by_popping(&path));
+            prop_assert!(once
+                .components()
+                .all(|c| !matches!(c, Component::CurDir | Component::ParentDir)));
+            prop_assert_eq!(normalise(&once), once);
+        }
+    }
+
+    #[cfg(windows)]
+    proptest! {
+        /// The same on Windows, with prefixes: a `..` never pops a prefix
+        /// or a root (the model's `kept`). No `/` inside a verbatim path,
+        /// where it is part of a name that `PathBuf::push` would take for a
+        /// root (docs/internal/proofs.md).
+        #[test]
+        fn normalise_is_what_it_was_and_idempotent_on_windows(
+            prefix in prop::sample::select(vec![
+                "", "C:", "C:\\", "\\\\?\\C:\\", "\\\\server\\share\\", "\\",
+            ]),
+            segments in prop::collection::vec(
+                prop::sample::select(vec!["a", "b", "..", ".", "", "c.yaml", "\\"]),
+                0..9,
+            ),
+        ) {
+            let path = PathBuf::from(format!("{prefix}{}", segments.join("\\")));
+            let once = normalise(&path);
+            prop_assert_eq!(&once, &normalise_by_popping(&path));
+            prop_assert!(once
+                .components()
+                .all(|c| !matches!(c, Component::CurDir | Component::ParentDir)));
+            prop_assert_eq!(normalise(&once), once);
+        }
+    }
 
     #[test]
     fn memory_fs_writes_lists_renames_and_removes() {
@@ -1090,11 +1506,27 @@ mod tests {
         let held = std::fs::File::open(&path).unwrap();
         // #1614: a regular file is replaced, not written in place: what a
         // reader holds open is the old file, whole.
-        write_atomically(&path, b"new").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        #[cfg(not(windows))]
+        {
+            write_atomically(&path, b"new").unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        }
+        // Windows refuses to replace a file another handle holds open, even
+        // one shared for deletion: the write waits out its retries and
+        // fails, and the file is the old one, whole.
+        #[cfg(windows)]
+        {
+            let error = write_atomically(&path, b"new").unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+            assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        }
         let mut old = String::new();
         std::io::Read::read_to_string(&mut &held, &mut old).unwrap();
         assert_eq!(old, "old");
+        // Once the reader lets go, the file is replaced on every platform.
+        drop(held);
+        write_atomically(&path, b"newer").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"newer");
     }
 
     /// #1614: a read-only target stays denied: the write fails, and at once,
@@ -1382,9 +1814,9 @@ mod tests {
             let walked = resolve_by_component(&std::path::absolute(&path).unwrap());
             assert_eq!(fs.resolve(&path), walked, "{}", path.display());
         }
-        let real = dunce::canonicalize(root.join("real/rules/r.yaml")).unwrap();
-        assert_eq!(fs.resolve(&root.join("twice/rules/l.yaml")), real);
-        assert_eq!(fs.resolve(&root.join("real/up/r.yaml")), real);
+        let target = dunce::canonicalize(root.join("real/rules/r.yaml")).unwrap();
+        assert_eq!(fs.resolve(&root.join("twice/rules/l.yaml")), target);
+        assert_eq!(fs.resolve(&root.join("real/up/r.yaml")), target);
     }
 
     /// A folder's entries say what each is without a call per entry, as

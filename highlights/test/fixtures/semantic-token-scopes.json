@@ -1,5 +1,5 @@
 {
-  "_comment": "The TextMate scopes each language-server token type maps to in opentide-yaml (semanticTokenScopes of the VS Code extension, contrib/highlighting.json of opentidehq/vscode-extension, copied here): a theme colours a token of the type like these scopes, so a grammar scope under one of them does not change colour when the server's token lands.",
+  "_comment": "The TextMate scopes each language-server token type maps to in opentide-yaml (semanticTokenScopes of the VS Code extension, contrib/highlighting.json of opentidehq/vscode-extension, copied here): a theme colours a token of the type like these scopes, so a grammar's innermost scope that is the first of them, or under one, does not change colour when the server's token lands. The first scope of property, string and enumMember is the YAML scope the grammar gives a key, a value and an enumeration member (tide_grammar.rs).",
   "scopes": {
     "namespace": [
       "entity.name.namespace"
@@ -33,10 +33,11 @@
       "entity.name.variable"
     ],
     "property": [
-      "variable.other.property.tide",
+      "entity.name.tag.yaml.tide",
       "variable.other.property"
     ],
     "enumMember": [
+      "support.constant.enum.tide",
       "variable.other.enummember.tide",
       "variable.other.enummember"
     ],
@@ -64,7 +65,7 @@
       "comment"
     ],
     "string": [
-      "string.unquoted.plain.tide",
+      "string.unquoted.plain.out.yaml.tide",
       "string"
     ],
     "number": [
@@ -75,7 +76,6 @@
       "variable.other.constant"
     ],
     "operator": [
-      "keyword.operator.key-value.tide",
       "keyword.operator"
     ],
     "decorator": [

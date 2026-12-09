@@ -8,7 +8,7 @@
 use logos::Logos;
 use opentide_parse::ast::AstNode;
 use opentide_parse::conformance::{Probe, Visits, assert_accessors, assert_conforms, check};
-use opentide_parse::{Grammar, Input, Parser, TokenSet, build, lex};
+use opentide_parse::{Grammar, Input, Parser, build, lex, token_set};
 
 #[path = "generated/ast.rs"]
 mod ast;
@@ -107,7 +107,7 @@ macro_rules! T {
 const GRAMMAR: Grammar = Grammar {
     eof: SyntaxKind::EOF.raw(),
     error: SyntaxKind::ERROR.raw(),
-    trivia: TokenSet::new(&[SyntaxKind::WS.raw()]),
+    trivia: token_set![SyntaxKind::WS.raw()],
     max_depth: 64,
 };
 

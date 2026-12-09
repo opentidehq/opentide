@@ -9,13 +9,14 @@
 //! holds, renaming it in those policies; disables it (out of the policies)
 //! or deletes it; creates again a recorded rule the tenant lost, or forgets
 //! one that was to be disabled. The rule id Sysdig gives is what deployment
-//! state records ([`StateChange`]). Sysdig has no live validation and no
+//! state records ([`IdChange`]). Sysdig has no live validation and no
 //! query runner (`supported: false`).
 //!
 //! The body is `opentide-compile`'s (`sysdig::compile_body`): the Falco rule
 //! with its block's macros and lists expanded into the condition, as Falco's
 //! loader expands them.
 
+use crate::segment::seg;
 use opentide_compile::Json;
 use opentide_compile::json::Object;
 use serde::Deserialize;
@@ -263,7 +264,7 @@ impl<'a> Client<'a> {
             .request(method, &format!("{base}{path}"))
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")
-            .header("Authorization", format!("Bearer {}", token.expose()));
+            .secret_header("Authorization", format!("Bearer {}", token.expose()));
         if let Some(body) = body {
             builder = builder.body(body);
         }
@@ -315,7 +316,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::GET,
-                &format!("{RULES}/{rule_id}"),
+                &format!("{RULES}/{}", seg(&self.cx.tenant.label, rule_id)?),
                 None,
             )
             .await?;
@@ -335,7 +336,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::PUT,
-                &format!("{RULES}/{rule_id}"),
+                &format!("{RULES}/{}", seg(&self.cx.tenant.label, rule_id)?),
                 Some(bytes),
             )
             .await?;
@@ -348,7 +349,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::DELETE,
-                &format!("{RULES}/{rule_id}"),
+                &format!("{RULES}/{}", seg(&self.cx.tenant.label, rule_id)?),
                 None,
             )
             .await?;
@@ -389,7 +390,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::PUT,
-                &format!("{POLICIES}/{id}"),
+                &format!("{POLICIES}/{}", seg(&self.cx.tenant.label, &id)?),
                 Some(bytes),
             )
             .await?;
@@ -430,16 +431,9 @@ pub struct RuleDeploy {
     pub recreate_refusal: Option<String>,
 }
 
-/// What deployment state makes of a deploy.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StateChange {
-    /// Nothing changes.
-    Keep,
-    /// Record the id the tenant gave the rule (`record_created`).
-    Record(String),
-    /// Forget the rule's id (`record_deleted`).
-    Forget,
-}
+/// What deployment state makes of a deploy: the one enum the by-id
+/// connectors share (#2939).
+pub use crate::deploy::outcome::IdChange;
 
 /// A warning a deploy raises.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -455,7 +449,7 @@ pub struct Warning {
 pub struct RuleOutcome {
     /// The deployment-state change, made whether a later request failed
     /// or not (the create is recorded before the policies are joined).
-    pub state: StateChange,
+    pub state: IdChange,
     /// Warnings raised.
     pub warnings: Vec<Warning>,
     /// The rule's failure (`sysdig_request_failed`).
@@ -471,7 +465,7 @@ pub async fn deploy_rule(
 ) -> Result<RuleOutcome, ConnectorError> {
     let client = Client::new(cx);
     let mut outcome = RuleOutcome {
-        state: StateChange::Keep,
+        state: IdChange::Keep,
         warnings: Vec::new(),
         failure: None,
     };
@@ -502,7 +496,7 @@ async fn run(
                 leave_policies(client, &rule.name, policies).await?;
             }
             client.delete_rule(rule_id).await??;
-            outcome.state = StateChange::Forget;
+            outcome.state = IdChange::Forget;
             return Ok(());
         }
         Action::Create => return create(client, rule, outcome).await,
@@ -514,7 +508,7 @@ async fn run(
     if rule.disable && rule.tuning {
         // A tuning cannot be disabled: it is removed, with its binding.
         client.delete_rule(rule_id).await??;
-        outcome.state = StateChange::Forget;
+        outcome.state = IdChange::Forget;
         return Ok(());
     }
     let mut body: Json = serde_json::from_slice(&rule.body).map_err(|error| ApiError {
@@ -552,13 +546,20 @@ async fn create(
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     let created = client.create_rule(&rule.body).await??;
-    let Some(id) = created.get("id").filter(|id| !id.is_null()) else {
+    // An id that is blank names no rule, as for the other by-id connectors
+    // (#2939).
+    let Some(id) = created
+        .get("id")
+        .filter(|id| !id.is_null())
+        .map(Json::to_text)
+        .filter(|id| !id.trim().is_empty())
+    else {
         return Err(Failure::Rule(ApiError {
             status: None,
             message: "create rule: the response carries no rule id".to_owned(),
         }));
     };
-    outcome.state = StateChange::Record(Json::to_text(id));
+    outcome.state = IdChange::Record(id);
     join_policies(client, &rule.name, policies(rule)).await
 }
 
@@ -574,7 +575,7 @@ async fn recreate(
             event: "sysdig_rule_missing",
             detail: "the recorded rule no longer exists on the tenant; its id is removed",
         });
-        outcome.state = StateChange::Forget;
+        outcome.state = IdChange::Forget;
         return Ok(());
     }
     outcome.warnings.push(Warning {
@@ -815,15 +816,12 @@ impl Deployer for Sysdig {
             };
             let outcome = deploy_rule(cx, &rule).await.map_err(tenant_failure)?;
             let recorded = match &outcome.state {
-                StateChange::Record(id) => Some(id.clone()),
-                StateChange::Keep | StateChange::Forget => None,
+                IdChange::Record(id) => Some(id.clone()),
+                IdChange::Keep | IdChange::Forget => None,
             };
-            let done = DeployOutcome::new(
-                match &outcome.state {
-                    StateChange::Record(id) => Some(id.clone()),
-                    StateChange::Keep => Some(request.rule_id.clone()),
-                    StateChange::Forget => None,
-                },
+            let done = DeployOutcome::with_id_change(
+                outcome.state.clone(),
+                &request.rule_id,
                 request.operation,
             )
             .with_warnings(

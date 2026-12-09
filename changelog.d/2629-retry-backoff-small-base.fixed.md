@@ -1,0 +1,1 @@
+- **A retry policy's backoff past 31 retries is `base_delay * 2^retry`** ([#2629](https://github.com/opentidehq/opentide/issues/2629)). `RetryPolicy::backoff` waited the longest backoff (120 s) whenever `2^retry` overflowed a `u32`, even for a zero `base_delay` (a policy that resends at once) or one of a few nanoseconds; it now doubles the base up to the cap.

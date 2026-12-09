@@ -42,6 +42,8 @@ pub mod platforms;
 mod revision;
 pub mod revisions;
 pub mod sample;
+/// opentide-core's, where every crate's proofs reach it (#2920).
+pub use opentide_core::std_specs;
 pub mod vocab;
 
 /// The SDK's error names, which the tests against the recorded reference tables

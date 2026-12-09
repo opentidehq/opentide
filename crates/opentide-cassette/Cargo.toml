@@ -15,6 +15,10 @@ description = "opentide's recorded-HTTP harness: cassettes, their redaction, a r
 workspace = true
 
 [dependencies]
+# `redact`: the masking kernel, proved (#2632).
+opentide-core.workspace = true
+# `redact`: which secrets each string of a body holds, in one scan (#3163).
+aho-corasick.workspace = true
 base64.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
@@ -25,9 +29,15 @@ reqwest.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "time", "sync", "macros", "net", "io-util"] }
 tokio-rustls.workspace = true
 url.workspace = true
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 wiremock.workspace = true
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

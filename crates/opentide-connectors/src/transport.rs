@@ -41,8 +41,8 @@ pub use http::{Method, StatusCode};
 /// search), and whether it may be sent again after an answer when that is
 /// not its method's (Sysdig's versioned `PUT`).
 ///
-/// Its `Debug` shows the URL without its query or credentials, each header
-/// name with a credential's value hidden, and the body's length only.
+/// Its `Debug` shows the URL without its query or credentials, the header
+/// names without their values, and the body's length only.
 #[derive(Clone)]
 pub struct Request {
     method: Method,
@@ -56,12 +56,20 @@ pub struct Request {
 
 /// The headers that carry a credential (#1142): marked sensitive when set,
 /// so no `Debug` and no HTTP/2 header table shows or keeps their value.
-const CREDENTIAL_HEADERS: [&str; 5] = [
+///
+/// A backstop: a connector marks its own credential header with
+/// [`RequestBuilder::secret_header`], whatever the platform calls it, and
+/// [`Credentials::of`](crate::answer::Credentials::of) masks every header
+/// marked so. This list catches a `header` call that names a credential
+/// header and forgets to say so (#2793: Datadog's `DD-API-KEY`).
+const CREDENTIAL_HEADERS: [&str; 7] = [
     "authorization",
     "proxy-authorization",
     "cookie",
     "x-auth-token",
     "x-api-key",
+    "dd-api-key",
+    "dd-application-key",
 ];
 
 /// Whether *name* carries a credential ([`CREDENTIAL_HEADERS`]).
@@ -69,30 +77,30 @@ pub(crate) fn is_credential_header(name: &HeaderName) -> bool {
     CREDENTIAL_HEADERS.contains(&name.as_str())
 }
 
+/// *url* as `Debug` output shows it: scheme, host, port and path only. The
+/// query (an API key or token passed as a parameter), the userinfo and the
+/// fragment are never printed (#2847).
+pub(crate) fn url_shown(url: &url::Url) -> String {
+    let mut shown = url.clone();
+    shown.set_query(None);
+    shown.set_fragment(None);
+    let _ = shown.set_username("");
+    let _ = shown.set_password(None);
+    shown.to_string()
+}
+
+/// *headers* as `Debug` output shows them: the names only, since a value may
+/// be a session, token or cookie whatever its name (#2847).
+fn header_names(headers: &HeaderMap) -> Vec<&str> {
+    headers.keys().map(HeaderName::as_str).collect()
+}
+
 impl std::fmt::Debug for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut url = self.url.clone();
-        url.set_query(None);
-        url.set_fragment(None);
-        let _ = url.set_username("");
-        let _ = url.set_password(None);
-        let headers: Vec<(&str, &dyn std::fmt::Debug)> = self
-            .headers
-            .iter()
-            .map(|(name, value)| {
-                let shown: &dyn std::fmt::Debug =
-                    if value.is_sensitive() || is_credential_header(name) {
-                        &"***"
-                    } else {
-                        value
-                    };
-                (name.as_str(), shown)
-            })
-            .collect();
         f.debug_struct("Request")
             .field("method", &self.method)
-            .field("url", &url.as_str())
-            .field("headers", &headers)
+            .field("url", &url_shown(&self.url))
+            .field("header_names", &header_names(&self.headers))
             .field("body_bytes", &self.body.as_ref().map(Vec::len))
             .field("timeout", &self.timeout)
             .field("idempotent", &self.idempotent)
@@ -230,6 +238,18 @@ pub struct RequestBuilder {
 
 impl RequestBuilder {
     pub(crate) fn new(method: Method, url: &str) -> Self {
+        // A `.` or `..` segment (`%2e` too) would send the request, with the
+        // tenant's credentials, to another path (#2602): proved in
+        // `opentide_compile::path`.
+        if opentide_compile::path::has_dot_segment(url.as_bytes()) {
+            return Self {
+                request: Err(
+                    "builder error: the URL's path has a `.` or `..` segment, which \
+                               would send the request to another path"
+                        .to_owned(),
+                ),
+            };
+        }
         Self {
             request: url::Url::parse(url)
                 .map_err(|error| format!("builder error: {error}"))
@@ -261,6 +281,30 @@ impl RequestBuilder {
             if is_credential_header(&name) {
                 value.set_sensitive(true);
             }
+            request.headers.append(name, value);
+            Ok(())
+        })
+    }
+
+    /// Adds a header whose value is a credential, whatever its name: the
+    /// value is marked sensitive, so its `Debug` is hidden and
+    /// [`Credentials::of`](crate::answer::Credentials::of) masks it in every
+    /// quote of an answer. A connector sends each credential it holds through
+    /// here, never through [`header`](Self::header) (#2793).
+    #[must_use]
+    pub fn secret_header<K, V>(self, name: K, value: V) -> Self
+    where
+        HeaderName: TryFrom<K>,
+        <HeaderName as TryFrom<K>>::Error: Into<http::Error>,
+        HeaderValue: TryFrom<V>,
+        <HeaderValue as TryFrom<V>>::Error: Into<http::Error>,
+    {
+        self.with(|request| {
+            let name = HeaderName::try_from(name)
+                .map_err(|error| format!("builder error: {}", error.into()))?;
+            let mut value = HeaderValue::try_from(value)
+                .map_err(|error| format!("builder error: {}", error.into()))?;
+            value.set_sensitive(true);
             request.headers.append(name, value);
             Ok(())
         })
@@ -333,7 +377,11 @@ impl RequestBuilder {
 
 /// An answer: its status, headers and URL, how long it took to come, and
 /// its body, read whole, or why it could not be.
-#[derive(Debug)]
+///
+/// Its `Debug` shows the status, the URL's scheme, host and path, the header
+/// names, the timings, and the body's length or the failure's kind: never the
+/// query, a header value or a byte of the body, which may be a key, a session
+/// or an access token (#2847).
 pub struct Response {
     status: StatusCode,
     headers: HeaderMap,
@@ -341,6 +389,23 @@ pub struct Response {
     elapsed: Duration,
     reading: Duration,
     body: Result<Vec<u8>, TransportFailure>,
+}
+
+impl std::fmt::Debug for Response {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut debug = f.debug_struct("Response");
+        debug
+            .field("status", &self.status)
+            .field("url", &url_shown(&self.url))
+            .field("header_names", &header_names(&self.headers))
+            .field("elapsed", &self.elapsed)
+            .field("reading", &self.reading);
+        match &self.body {
+            Ok(body) => debug.field("body_bytes", &body.len()),
+            Err(failure) => debug.field("body_failure", &failure.kind()),
+        };
+        debug.finish()
+    }
 }
 
 impl Response {
@@ -439,6 +504,21 @@ pub enum TransportFailure {
     },
     /// The run was cancelled.
     Cancelled,
+}
+
+impl TransportFailure {
+    /// Which way it failed, without the reason's text.
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Connect { .. } => "connect",
+            Self::Timeout => "timeout",
+            Self::Deadline { .. } => "deadline",
+            Self::CertificateRefused { .. } => "certificate refused",
+            Self::Unreachable { .. } => "unreachable",
+            Self::Answer { .. } => "answer",
+            Self::Cancelled => "cancelled",
+        }
+    }
 }
 
 /// The wire of one tenant.
@@ -677,6 +757,9 @@ pub fn body_too_large(size: impl fmt::Display, max_body: usize) -> TransportFail
 /// (#1936), with [`TransportFailure::Deadline`].
 pub const DEADLINE_READ_TIMEOUTS: u32 = 4;
 
+// The deadlines' arithmetic: total for every timeout, proved (#2663).
+pub use crate::deadline::{deadline_after, deadline_from};
+
 /// The native transport: reqwest on rustls.
 #[cfg(not(target_os = "wasi"))]
 #[derive(Debug)]
@@ -753,7 +836,7 @@ impl ReqwestTransport {
             // timeout has run, so a tenant that cannot be reached is reported
             // as one (a connect failure), never as a slow answer. The body's
             // reads are held to `timeout` each below.
-            .read_timeout(connect_timeout.saturating_add(settings.timeout))
+            .read_timeout(crate::deadline::sum(connect_timeout, settings.timeout))
             .redirect(redirect_policy())
             .no_proxy();
         for proxy in spec.proxies.proxies()? {
@@ -776,8 +859,10 @@ impl ReqwestTransport {
         let read = request
             .timeout()
             .map_or(self.read_timeout, |own| own.max(self.read_timeout));
-        self.connect_timeout
-            .saturating_add(read.saturating_mul(DEADLINE_READ_TIMEOUTS))
+        crate::deadline::sum(
+            self.connect_timeout,
+            crate::deadline::times(read, DEADLINE_READ_TIMEOUTS),
+        )
     }
 
     /// Which way *error* failed, as `HttpClient` used to read reqwest's.
@@ -843,13 +928,8 @@ impl Transport for ReqwestTransport {
     ) -> BoxFuture<'a, Result<Response, TransportFailure>> {
         Box::pin(async move {
             let started = Instant::now();
-            let now = tokio::time::Instant::now();
-            // A timeout too long for the clock has no deadline but the far
-            // future (tokio's own, 30 years).
             let limit = self.deadline(&request);
-            let deadline = now
-                .checked_add(limit)
-                .unwrap_or_else(|| now + Duration::from_hours(24 * 365 * 30));
+            let deadline = deadline_after(limit);
             let exchange = async {
                 let response =
                     tokio::time::timeout_at(deadline, self.client.execute(request.into_reqwest()))
@@ -884,6 +964,52 @@ impl Transport for ReqwestTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The model of `opentide_compile::path`'s proof against the `url`
+    /// crate: a segment appended to a path is one more segment of it; an
+    /// empty text, `.` and `..` are no segment, and the dots the transport
+    /// refuses.
+    #[test]
+    fn a_segment_is_one_more_segment_of_the_url_the_request_goes_to() {
+        use opentide_compile::path::seg;
+        const PIECES: [&str; 22] = [
+            "a", "Z", "0", ".", "..", "/", "\\", "?", "#", "%", "%2e", "%2E", " ", "\"", "<", "{",
+            "`", "é", "日", "😀", "\u{7f}", "\n",
+        ];
+        let mut seed: u64 = 0x2662;
+        let mut next = move |bound: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(seed >> 33).unwrap() % bound
+        };
+        let mut texts: Vec<String> = PIECES.iter().map(|piece| (*piece).to_owned()).collect();
+        for _ in 0..20_000 {
+            texts.push((0..next(8)).map(|_| PIECES[next(PIECES.len())]).collect());
+        }
+        for text in texts {
+            let Ok(written) = seg(&text).map(|segment| segment.to_string()) else {
+                // No segment carries them; written as their dots, the
+                // transport refuses them.
+                assert!(matches!(text.as_str(), "" | "." | ".."), "{text:?}");
+                for dots in ["%2E", "%2E%2E"] {
+                    let url = format!("https://tenant.invalid/api/v1/{dots}");
+                    assert!(RequestBuilder::new(Method::GET, &url).build().is_err());
+                }
+                continue;
+            };
+            let url = format!("https://tenant.invalid/api/v1/{written}");
+            let built = RequestBuilder::new(Method::GET, &url).build();
+            let parsed = url::Url::parse(&url).unwrap();
+            let segments: Vec<&str> = parsed.path_segments().unwrap().collect();
+            assert_eq!(segments, ["api", "v1", written.as_str()], "{text:?}");
+            assert!(
+                parsed.query().is_none() && parsed.fragment().is_none(),
+                "{text:?}"
+            );
+            assert!(built.is_ok(), "{text:?}");
+        }
+    }
 
     /// A server on a free local port that answers each connection with
     /// what *answer* writes on the open socket, after reading the request.
@@ -1109,9 +1235,11 @@ mod tests {
             assert!(!shown.contains(secret), "{secret} in {shown}");
         }
         assert!(
-            shown.contains("application/json") && shown.contains("https://tenant.example/api"),
+            shown.contains("accept") && shown.contains("https://tenant.example/api"),
             "{shown}"
         );
+        // Header values are never shown, whatever the header (#2847).
+        assert!(!shown.contains("application/json"), "{shown}");
     }
 
     /// A URL or header that does not parse is refused in words, with no URL
@@ -1137,6 +1265,52 @@ mod tests {
             let error = builder.timeout(Duration::from_secs(1)).build().unwrap_err();
             assert_eq!(error.to_string(), format!("builder error: {reason}"));
             assert_eq!(error.describe(), format!("builder error: {reason}"));
+        }
+    }
+
+    /// #2602: a `.` or `..` segment written into a path (a Splunk saved
+    /// search named `..`, an Elastic `--index ..`, a Kibana space `soc/..`,
+    /// `\` separating as `/` does) would reach another path once parsed: the
+    /// request is refused, whatever spelling of the dot, and nothing else is.
+    #[test]
+    fn a_dot_segment_in_the_path_is_refused() {
+        let base = "https://splunk.invalid:8089/servicesNS/nobody/search/saved/searches";
+        for url in [
+            format!("{base}/.."),
+            format!("{base}/."),
+            format!("{base}/../x"),
+            format!("{base}/%2e%2E"),
+            format!("{base}/.%2e/x"),
+            format!("{base}/a\\..\\..\\x"),
+            "https://kibana.invalid/s/soc/../api/detection_engine/rules".to_owned(),
+            "https://es.invalid:9200/../_search".to_owned(),
+        ] {
+            // Parsed, it would have gone elsewhere: the reason the check exists.
+            let written = url.split_once(".invalid").unwrap().1;
+            let written = written.trim_start_matches(|c: char| c == ':' || c.is_ascii_digit());
+            assert_ne!(url::Url::parse(&url).unwrap().path(), written, "{url}");
+            let error = RequestBuilder::new(Method::GET, &url).build().unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "builder error: the URL's path has a `.` or `..` segment, which would send \
+                 the request to another path",
+                "{url}"
+            );
+        }
+        for url in [
+            format!("{base}/..."),
+            format!("{base}/a..b"),
+            format!("{base}/a.b"),
+            format!("{base}/a%5C..%5Cx"),
+            format!("{base}/%252e%252e"),
+            format!("{base}?search=../x#.."),
+            "https://es.invalid:9200/logs-*,.alerts-*/_search".to_owned(),
+            "https://es.invalid".to_owned(),
+        ] {
+            assert!(
+                RequestBuilder::new(Method::GET, &url).build().is_ok(),
+                "{url}"
+            );
         }
     }
 

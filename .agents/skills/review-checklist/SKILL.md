@@ -1,6 +1,6 @@
 ---
 name: review-checklist
-description: opentide's correctness checklist for writing and reviewing code — the defect classes that have actually shipped here (HTTP timeouts and TLS, swallowed errors, exit codes and --json purity, file encodings and line endings, overwriting user files, YAML/KQL/Markdown built from strings, per-tenant settings, CI diff bases, stale caches; in Rust, panics on user input, unsafe, suppressions and layering; snapshot rules (what a snapshot may hold, reviewed diffs, no loosened net)) plus the definition of done for a change. Use before committing any fix or feature, when reviewing a diff or PR, and when touching the connectors (crates/opentide-connectors), the command line (crates/opentide-cli), the Python package (src/opentide) or anything else in the Rust workspace.
+description: opentide's correctness checklist for writing and reviewing code — the defect classes that have actually shipped here (HTTP timeouts and TLS, swallowed errors, exit codes and --json purity, file encodings and line endings, overwriting user files, YAML/KQL/Markdown built from strings, per-tenant settings, CI diff bases, stale caches; in Rust, panics on user input, unsafe, suppressions and layering; whether a function is in scope for formal verification with Verus; snapshot rules (what a snapshot may hold, reviewed diffs, no loosened net)) plus the definition of done for a change. Use before committing any fix or feature, when reviewing a diff or PR, and when touching the connectors (crates/opentide-connectors), the command line (crates/opentide-cli), the Python package (src/opentide) or anything else in the Rust workspace.
 ---
 
 # Review checklist — opentide
@@ -139,10 +139,47 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
 - [ ] **`Cargo.lock` changes only with a dependency change.** CI builds with `--locked`.
 - [ ] **No test was weakened to get green**: no new `#[ignore]`, no deleted test or loosened
       assertion, no `pytest.skip` / `xfail`, no retry.
+- [ ] **For new or changed Rust logic, the tests would notice the code changing**: each function's
+      exact result asserted, every arm and each side of a condition and boundary taken, every
+      oracle or checker seen to fail, in the package that holds the code, test tooling included
+      ([`mutants`](../mutants/SKILL.md) section 6 has the seven habits and why: #2872).
+- [ ] **The PR body has its mutation counts, from a run on this diff** for new or changed Rust
+      logic: `cargo mutants --in-diff` (narrowed with `-F` where slow), `0 missed` or each miss
+      with `equivalent:` and its reason. `PR gate` checks that the line is
+      there; the reviewer checks that it is true: **run it on the one function of the diff whose
+      breakage would cost most** (`cargo mutants -p <crate> -F '<fn>'`, minutes), and on any test
+      that only touches a line. A miss the author did not report is a finding, and the line is
+      re-run before merging.
+- [ ] **A fuzz generator's choices are `choose!` or `dispatch!`**, each arm a `format!` or a call
+      (a condition or a loop in a named function), and its file's census test still passes and
+      sees each guard both ways; a converted `match` comes with a before-and-after digest of the
+      output and a guarded arm only where no later arm but the last takes its draw
+      ([`mutants`](../mutants/SKILL.md) section 6, habit 6). No shape test per arm.
 - [ ] **Errors keep their meaning.** A public error is a typed enum mapped to a stable code, or in
       an engine crate an `opentide_core::Diagnostic` with its code; `anyhow` stays in binaries. A
       diagnostic code is a constant in `opentide_core::codes`, never a second string at the call
       site.
+
+## Formal verification (any Rust change)
+
+Some code earns a proof rather than more tests: [`verus`](../verus/SKILL.md) says which, and how.
+
+- [ ] **Is a changed function in scope for formal verification?** Apply the five rules in
+      [`verus`](../verus/SKILL.md) section 1 to every new or changed function that computes an
+      offset, a span, a bound, a count, an ordering, a routing decision or a round trip: an exact
+      spec, a costly and quiet failure, an input space beyond tests, within Verus's reach, a stable
+      spec. All five pass → the pull request proves it (once its module is verified), or links its
+      proof issue under the Verus epic (#2587), or opens one. One fails → nothing to do; a reviewer
+      who disagrees names the rule.
+- [ ] **A verified module stays verified.** `cargo xtask verify` is green; a changed `requires` or
+      `ensures` is reviewed as an API change and called out in the PR body; no new `admit`,
+      `assume`, `external_body` or `assume_specification` outside the trusted list in
+      `docs/internal/proofs.md`.
+- [ ] **Write the contract before you trust the code.** Stating the property for every input is
+      how fifteen bugs were found in code the tests passed (#2587): saturating arithmetic that
+      stops saturating (#2594), a depth cap that bounds depth but not work (#2593), a memo or cap
+      that drops the one reading that mattered (#2590), `from_str_radix` taking a sign (#2592).
+      When the contract fails on today's code, it is a bug: fix it with its regression test first.
 
 ## Snapshots (the command line's behaviour)
 
@@ -173,7 +210,9 @@ contract, the files a command writes, exit codes and a small rendering set; the 
 ## Definition of done
 
 1. A regression test that **fails without the fix** (prove it: stash the fix, run the test)
-   and passes with it, next to the existing tests for that module.
+   and passes with it, next to the existing tests for that module. New or changed Rust logic
+   also passes `cargo mutants --in-diff` with no unanswered survivor, its counts in the PR body
+   ([`mutants`](../mutants/SKILL.md) section 6).
 2. `scripts/ci-local.sh` green (`--full` before pushing anything that touches `src/` or tests).
    A Rust change also passes `cargo fmt --all --check`,
    `cargo clippy --workspace --all-targets -- -D warnings`, `cargo xtask check-layers`,
@@ -199,9 +238,19 @@ contract, the files a command writes, exit codes and a small rendering set; the 
    behaviour changing; a CLI command, flag or MCP tool/resource that skills name renamed or
    removed. A new platform needs a platform skill and a `coverage.json` entry
    ([process](https://github.com/opentidehq/skills/blob/main/AGENTS.md#keeping-skills-in-step-with-opentide)).
+8. A platform added, or a platform's block fields, deploy calls or query language changed → a
+   companion pull request on [opentidehq/specifications](https://github.com/opentidehq/specifications),
+   linked from this one: a platform RFC to its `platform-rfc` skill, `specs/platforms/<id>-1.0.md`
+   (and `specs/languages/<id>-1.0.md` for a new language), the fixtures and request goldens. It
+   merges first: specs are canonical and opentide implements them. An RFC written in this
+   repository's `docs/internal/` is a draft, not the spec; plan its move as a tracked issue, not
+   as a "phase 0" inside another one. `cargo xtask spec-fields` fails while any platform of the
+   registry has no spec with a row matching its model (`datadog` shipped in 1.2.0 without one,
+   opentidehq/specifications#115).
 
 ## Related
 
 - [`python-typing`](../python-typing/SKILL.md), [`ruff`](../ruff/SKILL.md) — the static bar
 - [`python-testing-patterns`](../python-testing-patterns/SKILL.md) — how to write the regression test
 - [`steward`](../steward/SKILL.md) — driving a PR to green
+- [`verus`](../verus/SKILL.md) — formal verification: scope, proofs in place, the verify job

@@ -305,7 +305,9 @@ fn find_objects_root(file: &Path) -> Option<PathBuf> {
 /// A document's text without its byte-order mark, which an editor neither
 /// shows nor counts as a column ([`opentide_core::strip_bom`]).
 fn read_document(path: &Path) -> std::io::Result<String> {
-    let text = std::fs::read_to_string(path)?;
+    let bytes = opentide_workspace::read_bounded(path)?;
+    let text = String::from_utf8(bytes)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     Ok(opentide_core::strip_bom(&text).to_string())
 }
 

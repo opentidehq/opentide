@@ -107,20 +107,18 @@ pub fn sentinel(duration: &str) -> Result<String, DurationError> {
 /// (#1982): a longer duration, however many digits it has, is an error. The
 /// error quotes the value.
 pub fn elastic_seconds(value: &str, allow_zero: bool) -> Result<u128, DurationError> {
-    let seconds = opentide_core::duration::duration_seconds(value, allow_zero).map_err(
-        |error| match error {
-            opentide_core::duration::DurationError::Format => {
-                DurationError::ElasticFormat(value.to_owned())
-            }
-            opentide_core::duration::DurationError::NotPositive => {
-                DurationError::ElasticNotPositive(value.to_owned())
-            }
-        },
-    )?;
-    if seconds > ELASTIC_MAX_SECONDS {
-        return Err(DurationError::ElasticTooLong(value.to_owned()));
-    }
-    Ok(seconds)
+    // Proved never past `ELASTIC_MAX_SECONDS` (opentide-core, #2607).
+    opentide_core::duration::elastic_seconds(value, allow_zero).map_err(|error| match error {
+        opentide_core::duration::DurationError::Format => {
+            DurationError::ElasticFormat(value.to_owned())
+        }
+        opentide_core::duration::DurationError::NotPositive => {
+            DurationError::ElasticNotPositive(value.to_owned())
+        }
+        opentide_core::duration::DurationError::TooLong => {
+            DurationError::ElasticTooLong(value.to_owned())
+        }
+    })
 }
 
 /// The units Elastic writes, largest first.

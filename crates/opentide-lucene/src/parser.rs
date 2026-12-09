@@ -9,6 +9,17 @@ use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
     Event, Grammar, Input, Marker, Parse, Parser, TokenSet, build, debug_errors, debug_tree,
 };
+use vstd::prelude::*;
+
+verus! {
+
+/// The parser's input: `source`'s lexemes, which tile it (`lex`'s `ensures`,
+/// #2944).
+fn input(source: &str, grammar: Grammar) -> Input<'_> {
+    Input::new(source, lex(source), grammar)
+}
+
+} // verus!
 
 /// Nesting (`(`) deeper than this is one error. The tree-sitter engine took
 /// 10 000 levels; the floor every language keeps is `deep_queries`'
@@ -81,10 +92,10 @@ fn with_events<R>(source: &str, f: impl FnOnce(&Input<'_>, Vec<Event>) -> R) -> 
     let grammar = Grammar {
         eof: K::Eof.raw(),
         error: K::Error.raw(),
-        trivia: K::set(&[K::Whitespace]),
+        trivia: const { K::set(&[K::Whitespace]) },
         max_depth: MAX_DEPTH,
     };
-    let input = Input::new(source, lex(source), grammar);
+    let input = input(source, grammar);
     let mut p = Parser::new(&input);
     let root = p.start();
     query(&mut p);

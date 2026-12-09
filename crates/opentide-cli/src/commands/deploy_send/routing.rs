@@ -6,7 +6,6 @@
 use std::path::Path;
 
 use indexmap::IndexMap;
-use opentide_compile::Json as CJson;
 use opentide_compile::plan::{self, SelectOptions};
 use opentide_compile::strategy::StatusStrategy;
 use opentide_schema::platforms::PlatformKey;
@@ -319,10 +318,11 @@ pub(super) fn tenantless(
 }
 
 /// Each platform's tenants and the rules each takes.
-pub(super) type Targets = IndexMap<String, IndexMap<String, Vec<String>>>;
+pub(super) type Targets = plan::Targets;
 
 /// Each platform's tenants, resolved before anything is sent, and the
-/// rules no tenant of a platform takes: (platform, uuid, reason).
+/// rules no tenant of a platform takes: (platform, uuid, reason). The
+/// routing is the dry run's too (`plan::targets`, #2937).
 pub(super) fn targets(
     args: &Args,
     cx: &Context<'_>,
@@ -330,14 +330,9 @@ pub(super) fn targets(
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
     deployment: &IndexMap<String, Vec<String>>,
-) -> (Targets, Vec<(String, String, String)>) {
-    let config = &owned.config;
-    let mut targets: Targets = IndexMap::new();
-    let mut unrouted: Vec<(String, String, String)> = Vec::new();
-    let index = workspace.index();
-    for (platform, uuids) in deployment {
-        let tables = plan::tenants(config, &PlatformKey::new(platform));
-        let configured: Vec<Configured> = tables
+) -> (Targets, plan::Unrouted) {
+    for platform in deployment.keys() {
+        let configured: Vec<Configured> = plan::tenants(&owned.config, &PlatformKey::new(platform))
             .iter()
             .map(|table| Configured {
                 name: table.name.clone(),
@@ -345,50 +340,8 @@ pub(super) fn targets(
             })
             .collect();
         log_unset(&configured, cx.env, "a deploy");
-        let tenants: Vec<plan::Tenant> = tables.iter().map(plan::Tenant::from_config).collect();
-        let mut per_tenant: IndexMap<String, Vec<String>> = IndexMap::new();
-        for uuid in uuids {
-            let Some(rule) = index.get("rule", uuid).and_then(|object| object.root()) else {
-                continue;
-            };
-            let block = CJson::from_node(rule)
-                .get("configurations")
-                .and_then(|configurations| configurations.get(platform))
-                .cloned()
-                .unwrap_or(CJson::Null);
-            let status = block
-                .get("status")
-                .and_then(CJson::as_str)
-                .unwrap_or_default();
-            let Ok(rule_strategy) = owned.statuses.strategy(status) else {
-                continue;
-            };
-            let routed = plan::rule_tenants(&tenants, &block, rule_strategy, runs, args.wide);
-            if routed.is_empty() {
-                unrouted.push((
-                    platform.clone(),
-                    opentide_compile::rule::canonical_uuid(uuid),
-                    plan::unrouted_reason(
-                        platform,
-                        &tenants,
-                        &block,
-                        status,
-                        rule_strategy,
-                        runs,
-                        args.wide,
-                    ),
-                ));
-            }
-            for tenant in routed {
-                per_tenant
-                    .entry(tenant.name.clone())
-                    .or_default()
-                    .push(opentide_compile::rule::canonical_uuid(uuid));
-            }
-        }
-        targets.insert(platform.clone(), per_tenant);
     }
-    (targets, unrouted)
+    plan::targets(workspace, owned, deployment, &[], runs, args.wide)
 }
 
 /// How many tenants the run reaches: those it sends rules to and those it

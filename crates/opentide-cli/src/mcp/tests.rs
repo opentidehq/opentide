@@ -654,14 +654,16 @@ fn a_blocking_client_gets_each_answer_before_its_next_read() {
             b"{\"jsonrpc\":\"2.0\",\"id\":5.0,\"method\":\"ping\"}\n".to_vec(),
             Some(json!(5)),
         ),
-        // Requests rmcp cannot read as one: refused without an id.
+        // An id that cannot be read (too large for an integer): refused with
+        // `id: null`.
         (
             b"{\"jsonrpc\":\"2.0\",\"id\":99999999999999999999,\"method\":\"ping\"}\n".to_vec(),
             Some(Value::Null),
         ),
+        // An invalid request with an id that can be read: refused with it (#2880).
         (
             line(json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": 5})),
-            Some(Value::Null),
+            Some(json!(6)),
         ),
         // A byte-order mark, which the transport skips.
         (
@@ -719,7 +721,7 @@ fn a_blocking_client_gets_each_answer_before_its_next_read() {
             json!(4),
             json!(5),
             Value::Null,
-            Value::Null,
+            json!(6),
             json!(7),
             json!(8),
             json!(9)
@@ -1869,4 +1871,230 @@ fn graph_refuses_an_unknown_detail() {
             format!("Error executing tool graph: {reason}")
         );
     }
+}
+
+/// What `Server::run` writes for the lines of `input`, one string a line.
+fn session_output(server: Server, input: &str) -> Vec<Value> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let input = input.to_owned();
+    let text = opentide_connectors::runtime::block_on(async move {
+        let (mut client_write, server_read) = tokio::io::duplex(1 << 16);
+        let (server_write, mut client_read) = tokio::io::duplex(1 << 16);
+        let serving = tokio::spawn(server.run(server_read, server_write));
+        let reading = tokio::spawn(async move {
+            let mut bytes = Vec::new();
+            let _read = client_read.read_to_end(&mut bytes).await;
+            bytes
+        });
+        client_write.write_all(input.as_bytes()).await.unwrap();
+        client_write.shutdown().await.unwrap();
+        drop(client_write);
+        serving.await.unwrap().unwrap();
+        String::from_utf8(reading.await.unwrap()).unwrap()
+    })
+    .unwrap();
+    text.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// A stream whose every write waits `DELAY` before it lands in `out`: the
+/// writer of a client that reads slowly.
+struct SlowWriter {
+    out: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl SlowWriter {
+    const DELAY: std::time::Duration = std::time::Duration::from_millis(300);
+}
+
+impl tokio::io::AsyncWrite for SlowWriter {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        let sleep = self
+            .sleep
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(Self::DELAY)));
+        std::task::ready!(sleep.as_mut().poll(cx));
+        self.sleep = None;
+        self.out.lock().unwrap().extend_from_slice(buf);
+        std::task::Poll::Ready(Ok(buf.len()))
+    }
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+/// #2974: the client's input ends right after its last request, and the
+/// answer is still written before `Server::run` returns, even when the stream
+/// is slow: `rmcp` closes the transport by dropping it, and the frames still
+/// queued must not be left to a task the process can end before it finishes.
+#[test]
+fn the_last_answer_is_written_before_run_returns_when_input_ends_after_it() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let initialize = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}},
+    });
+    let ping = json!({"jsonrpc": "2.0", "id": 2, "method": "ping"});
+    // The last line has no newline: the end of the input terminates it.
+    let input = format!("{initialize}\n{ping}");
+    let out = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let writer = SlowWriter {
+        out: std::sync::Arc::clone(&out),
+        sleep: None,
+    };
+    let server = server(&ws);
+    let started = std::time::Instant::now();
+    opentide_connectors::runtime::block_on(async move {
+        server
+            .run(std::io::Cursor::new(input.into_bytes()), writer)
+            .await
+    })
+    .unwrap()
+    .unwrap();
+    let text = String::from_utf8(out.lock().unwrap().clone()).unwrap();
+    let ids: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["id"].clone())
+        .collect();
+    assert_eq!(ids, [json!(1), json!(2)], "{text}");
+    // The wait is for what is queued, not for a timeout.
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
+/// #2880: the transport answers a line that is JSON but not a request with an
+/// error that has no `id`; JSON-RPC 2.0 requires the member, `null` when the
+/// id cannot be named; an id that can be read is echoed.
+#[test]
+fn an_invalid_request_is_answered_with_an_id_member() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let initialize = json!({
+        "jsonrpc": "2.0", "id": 0, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}},
+    });
+    let input = format!(
+        "{initialize}\n{}\n{}\n{}\n{}\n{}\n",
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": []}),
+        json!({"jsonrpc": "1.0", "id": 3, "method": "ping"}),
+        json!([]),
+        json!({"jsonrpc": "2.0", "id": 4, "method": "ping"}),
+    );
+    let out = session_output(server(&ws), &input);
+    // `initialize`, three answers to what is no request, and the ping's.
+    assert_eq!(out.len(), 5, "{out:?}");
+    // Each request with an id that can be read is answered with it; the line
+    // that is no request at all, with `null` (the member is always there).
+    let ids: Vec<&Value> = out
+        .iter()
+        .filter(|m| m["error"]["code"] == -32600)
+        .map(|m| m.as_object().unwrap().get("id").expect("no id member"))
+        .collect();
+    assert_eq!(ids, [&json!(2), &json!(3), &Value::Null], "{out:?}");
+    // The answers of the server's own keep the id of their request.
+    assert!(
+        out.iter().any(|m| m["id"] == 4 && m["result"].is_object()),
+        "{out:?}"
+    );
+}
+
+/// The levels and messages of the events logged while a closure runs.
+#[derive(Clone, Default)]
+struct Events(std::sync::Arc<std::sync::Mutex<Vec<(tracing::Level, String)>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Events {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        struct Message(String);
+        impl tracing::field::Visit for Message {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "message" {
+                    self.0 = format!("{value:?}");
+                }
+            }
+        }
+        let mut message = Message(String::new());
+        event.record(&mut message);
+        self.0
+            .lock()
+            .unwrap()
+            .push((*event.metadata().level(), message.0));
+    }
+}
+
+/// A stream that is closed: every write is refused.
+struct ClosedWriter;
+
+impl tokio::io::AsyncWrite for ClosedWriter {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        _: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::task::Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+    }
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+/// Frames a closed client never read are a debug note, not a warning: only a
+/// client that is still there and does not read (the drain's timeout) is one.
+#[test]
+fn frames_a_closed_client_did_not_read_are_logged_below_warn() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let initialize = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}},
+    });
+    let input = format!("{initialize}\n");
+    let events = Events::default();
+    let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(events.clone()));
+    let server = server(&ws);
+    tracing::dispatcher::with_default(&dispatch, || {
+        let _ = opentide_connectors::runtime::block_on(async move {
+            server
+                .run(std::io::Cursor::new(input.into_bytes()), ClosedWriter)
+                .await
+        });
+    });
+    let events = events.0.lock().unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|(level, message)| *level == tracing::Level::DEBUG
+                && message.contains("last frames were not written")),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .all(|(level, _)| *level != tracing::Level::WARN),
+        "{events:?}"
+    );
 }
