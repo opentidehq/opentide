@@ -4,19 +4,32 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
-# These must run as real subprocesses. `pytest-console-scripts` defaults to
-# `inprocess`, which loads the entry point as a function and therefore exercises the
-# same path as the in-process `CliRunner` tests. Only a real child process makes the
-# console script `__main__`, which is what surfaces import-time failures such as
-# multiprocessing `spawn` re-entering the entry point. A mark takes precedence over
-# both the ini setting and `--script-launch-mode`.
-pytestmark = [
-    pytest.mark.cli_smoke,
-    pytest.mark.script_launch_mode("subprocess"),
-]
+# Each test runs the installed console script as a real child process: only
+# that makes it `__main__`, which is what surfaces import-time failures such as
+# multiprocessing `spawn` re-entering the entry point.
+pytestmark = pytest.mark.cli_smoke
+
+
+def _run(argv: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    """The installed console script (beside this Python) run with *argv*."""
+    name, *args = argv
+    script = Path(sys.executable).parent / (f"{name}.exe" if sys.platform == "win32" else name)
+    assert script.is_file(), f"{script}: the console script is not installed (uv sync)"
+    return subprocess.run(
+        [str(script), *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=120,
+    )
 
 
 def _assert_populated_workspace(counts: dict[str, int]) -> None:
@@ -32,17 +45,17 @@ def _assert_populated_workspace(counts: dict[str, int]) -> None:
 # The full set only: golden compare runs `--help` (case `_root`) through the same console
 # script on every pull request, its output byte for byte.
 @pytest.mark.full_set
-def test_opentide_console_script_help(script_runner, tide_corpus_repo) -> None:
-    result = script_runner.run(["opentide", "--help"])
+def test_opentide_console_script_help(tide_corpus_repo) -> None:
+    result = _run(["opentide", "--help"])
     assert result.returncode == 0, result.stderr
     assert "validate" in result.stdout
 
 
-def test_opentide_console_script_version(script_runner) -> None:
+def test_opentide_console_script_version() -> None:
     """``--version`` is answered in ``main()`` before Typer loads; check it through the launcher."""
     from opentide import __version__
 
-    result = script_runner.run(["opentide", "--json", "--version"])
+    result = _run(["opentide", "--json", "--version"])
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == f"opentide {__version__}"
     assert result.stderr == ""
@@ -52,8 +65,8 @@ def test_opentide_console_script_version(script_runner) -> None:
 # through the same console script on every pull request, its output byte for
 # byte.
 @pytest.mark.full_set
-def test_opentide_console_script_json_is_single_document(script_runner, tide_corpus_repo) -> None:
-    result = script_runner.run(["opentide", "--json", "info"])
+def test_opentide_console_script_json_is_single_document(tide_corpus_repo) -> None:
+    result = _run(["opentide", "--json", "info"])
     assert result.returncode == 0, result.stderr
     payload = json.loads(result.stdout)
     assert payload["ok"] is True
@@ -87,7 +100,7 @@ def _terminal_env(colour_env: dict[str, str]) -> dict[str, str]:
     ],
 )
 def test_opentide_console_script_redirect_has_no_ansi(
-    script_runner, tide_corpus_repo, flags: list[str], colour_env: dict[str, str]
+    tide_corpus_repo, flags: list[str], colour_env: dict[str, str]
 ) -> None:
     """Asking for less colour must never put escapes into a pipe.
 
@@ -96,7 +109,7 @@ def test_opentide_console_script_redirect_has_no_ansi(
     ``FORCE_COLOR=0`` both wrote bold/italic SGR codes into redirected output.
     ``TERM=dumb`` hides that, so the child gets the terminal type a user has.
     """
-    result = script_runner.run(["opentide", *flags, "info"], env=_terminal_env(colour_env))
+    result = _run(["opentide", *flags, "info"], env=_terminal_env(colour_env))
     assert result.returncode == 0, result.stderr
     assert "platforms  " in result.stdout
     assert "\x1b[" not in result.stdout
@@ -118,7 +131,7 @@ def test_opentide_console_script_redirect_has_no_ansi(
     ],
 )
 def test_typer_help_in_a_pipe_honours_less_colour(
-    script_runner, tide_corpus_repo, argv: list[str], colour_env: dict[str, str]
+    tide_corpus_repo, argv: list[str], colour_env: dict[str, str]
 ) -> None:
     """Typer renders help itself and fixes ``FORCE_TERMINAL`` at import.
 
@@ -126,7 +139,7 @@ def test_typer_help_in_a_pipe_honours_less_colour(
     ``GITHUB_ACTIONS``, and root ``--help`` exits before any callback runs, so
     every documented ``--help`` sample in CI came back full of escapes.
     """
-    result = script_runner.run(["opentide", *argv], env=_terminal_env(colour_env))
+    result = _run(["opentide", *argv], env=_terminal_env(colour_env))
     assert result.returncode == 0, result.stderr
     assert "Usage" in result.stdout
     assert "\x1b[" not in result.stdout
@@ -141,7 +154,7 @@ def test_typer_help_in_a_pipe_honours_less_colour(
     ],
 )
 def test_no_color_holds_wherever_the_root_parser_stops(
-    script_runner, tide_corpus_repo, argv: list[str], returncode: int
+    tide_corpus_repo, argv: list[str], returncode: int
 ) -> None:
     """Click parses the root options, and exits on a bad one, before any callback.
 
@@ -149,16 +162,16 @@ def test_no_color_holds_wherever_the_root_parser_stops(
     it and every root-level usage error, even with ``FORCE_COLOR=1`` overridden.
     """
     env = _terminal_env({"GITHUB_ACTIONS": "true", "FORCE_COLOR": "1"})
-    result = script_runner.run(["opentide", *argv], env=env)
+    result = _run(["opentide", *argv], env=env)
     assert result.returncode == returncode, result.stderr
     assert "\x1b[" not in result.stdout
     assert "\x1b[" not in result.stderr
 
 
-def test_ci_help_has_no_colour_unless_forced(script_runner, tide_corpus_repo) -> None:
+def test_ci_help_has_no_colour_unless_forced(tide_corpus_repo) -> None:
     """CI is plain mode: Typer used to force a terminal for any ``GITHUB_ACTIONS``."""
     env = _terminal_env({"GITHUB_ACTIONS": "true"})
-    result = script_runner.run(["opentide", "validate", "--help"], env=env)
+    result = _run(["opentide", "validate", "--help"], env=env)
     assert result.returncode == 0, result.stderr
     assert "\x1b[" not in result.stdout
 
@@ -167,8 +180,8 @@ def test_ci_help_has_no_colour_unless_forced(script_runner, tide_corpus_repo) ->
 # fixtures through the same console script on every pull request, its output
 # byte for byte.
 @pytest.mark.full_set
-def test_opentide_console_script_validates_corpus(script_runner, tide_corpus_repo) -> None:
-    result = script_runner.run(["opentide", "--json", "validate", "--strict"])
+def test_opentide_console_script_validates_corpus(tide_corpus_repo) -> None:
+    result = _run(["opentide", "--json", "validate", "--strict"])
     assert result.returncode == 0, result.stderr
     payload = json.loads(result.stdout)
     assert payload["ok"] is True
