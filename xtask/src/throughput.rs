@@ -995,6 +995,37 @@ fn=(1)
     }
 
     #[test]
+    fn the_counts_the_nightly_flagged_on_2026_12_08_fail_the_pull_request_gate() {
+        // The drift check's table of job 147124278217 (change from budget, in
+        // percent, over a budget of 1_000_000): every one stayed in the gate
+        // when it merged, as a warning or inside 3%. Each fails it now.
+        let env = "valgrind-3.22.0, glibc 2.39, x86_64";
+        let pinned = tolerance_for(Some(env), env);
+        for (pass, change) in [
+            ("datadog parse_corpus", -51.68),
+            ("datadog analyze_corpus", -53.28),
+            ("exabeam parse_corpus", -46.30),
+            ("kuery analyze_corpus", -57.53),
+            ("cql parse_corpus", -24.68),
+            ("eql parse_corpus", -6.41),
+            ("yara parse_corpus", -2.43),
+            ("eql analyze_external", 1.39),
+            ("yaral parse_external", 1.98),
+        ] {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a test count"
+            )]
+            let count = (1_000_000.0 * (1.0 + change / 100.0)) as u64;
+            assert!(
+                judge("parse_corpus", count, 1_000_000, pinned).fails(),
+                "{pass} {change}%"
+            );
+        }
+    }
+
+    #[test]
     fn a_verdict_names_itself_in_the_table() {
         assert_eq!(Verdict::Within.mark(), "");
         assert_eq!(Verdict::Over.mark(), "**over**");
