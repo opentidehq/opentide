@@ -307,7 +307,8 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("fault.rs"),
-            || {
+            0x2f13_1468_fe06_1331,
+            |written| {
                 let mut state = 0x1926_u64;
                 for _ in 0..3_000 {
                     let data: Vec<u8> = (0..24)
@@ -325,7 +326,8 @@ mod tests {
                         ("l", Json::Array(vec![Json::str("y")])),
                         ("o", Json::object([("d", Json::Int(2))])),
                     ]);
-                    let _ = inject(&mut Draw::new(&mut Unstructured::new(&data)), &mut value);
+                    let fault = inject(&mut Draw::new(&mut Unstructured::new(&data)), &mut value);
+                    written.add(&(fault, &value));
                 }
             },
         );

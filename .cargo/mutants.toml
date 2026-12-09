@@ -27,7 +27,24 @@ cap_lints = true
 # the binding's generated models: regenerated whole when a grammar changes,
 # held by the generator's own checks (`codegen --check`, the conformance rules),
 # and nearly half of a language crate's mutants.
-exclude_globs = ["**/src/generated/**", "bindings/python/src/models/generated.rs"]
+#
+# The fuzz targets' oracles (opentide-fuzz's `targets/` and `oracles.rs`) are tests
+# themselves: each states what the engine under test must do. A mutant that
+# weakens one (a check replaced by `()`, a comparison loosened) changes nothing
+# while the engine is right, so only a test that plants a bug in the engine could
+# kill it; the tests written to the nightly's issues instead fed each check one
+# made-up observation. A third of the rows the nightly filed in its first six
+# weeks (about 150 of 460 in opentide-fuzz) were these. What keeps an oracle
+# honest is its review and the faults the fuzzer finds with it
+# (`docs/internal/test-strength.md`, "What is mutated"). The generators stay:
+# each census pins what its draws write (`generate/choose.rs`), so a mutant there
+# that changes a text fails it.
+exclude_globs = [
+    "**/src/generated/**",
+    "bindings/python/src/models/generated.rs",
+    "crates/opentide-fuzz/src/targets/**",
+    "crates/opentide-fuzz/src/oracles.rs",
+]
 # `paths::prefix_of` reads a Windows prefix, which std parses only on Windows (a Unix build has
 # none to read: `C:\a` is a file name there), so its mutants are unobservable on the Linux
 # nightly; `a_windows_path_has_its_prefix_read_by_std` holds it on Windows.

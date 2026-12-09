@@ -445,9 +445,10 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("spl.rs"),
-            || {
+            0x3029_c5ee_f9fd_c8b1,
+            |written| {
                 for bytes in buffers(1_500, 0x3164_0000_0003) {
-                    let _ = super::query(&mut Unstructured::new(&bytes));
+                    written.add(&super::query(&mut Unstructured::new(&bytes)));
                 }
             },
         );

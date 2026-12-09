@@ -203,10 +203,11 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("lucene.rs"),
-            || {
+            0xaf8d_1515_07e8_8010,
+            |written| {
                 for platform in ["", "elastic", "carbon_black_cloud", "graylog"] {
                     for bytes in buffers(2_000, 0x2771_0000_0003) {
-                        let _ = super::query(&mut Unstructured::new(&bytes), platform);
+                        written.add(&super::query(&mut Unstructured::new(&bytes), platform));
                     }
                 }
             },

@@ -229,7 +229,8 @@ fails when this table, its counts or those pages disagree with the registry.
    `cargo mutants --in-diff` before review, with its counts in the PR body
    ([`mutants`](.agents/skills/mutants/SKILL.md) section 6); `PR gate` fails a pull
    request that changes Rust without them (a step of the gate, no job of its own). A fuzz
-   generator's choices are `choose!` and `dispatch!`, held by a census test (section 6, habit 6).
+   generator's choices are `choose!` and `dispatch!`, held by a census test that pins a digest of
+   what they write (section 6, habit 6); the fuzz targets' oracles are not mutated (section 2).
 2. `scripts/ci-local.sh --full` passes.
 3. User-visible change → a changelog fragment, `changelog.d/<issue>-<slug>.<category>.md` (the
    engine's in `crates/changelog.d/`), written to
