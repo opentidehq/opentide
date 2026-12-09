@@ -566,14 +566,15 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("render.rs"),
-            || {
+            0x699c_e11a_919a_2b9b,
+            |written| {
                 let texts = Json::Array(vec![
                     Json::str("plain"),
                     Json::str("a: b"),
                     Json::str("it's"),
                 ]);
                 for seed in 0..400 {
-                    with_draw(&seeded(seed), |draw| yaml(draw, &texts));
+                    written.add(&with_draw(&seeded(seed), |draw| yaml(draw, &texts)));
                 }
             },
         );

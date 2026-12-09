@@ -143,9 +143,10 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("vocab.rs"),
-            || {
+            0xb1ce_e608_25a3_35e5,
+            |written| {
                 for first in 0..=255u8 {
-                    version_text_for(first);
+                    written.add(&version_text_for(first));
                 }
             },
         );

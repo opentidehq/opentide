@@ -294,11 +294,17 @@ mod ip_tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("fieldquery.rs"),
-            || {
+            0x8d71_72c5_677b_0685,
+            |written| {
                 for bytes in super::super::tests::buffers(3_000, 0x2771_0000_0001) {
-                    let _ = super::super::kuery::query(&mut Unstructured::new(&bytes));
-                    let _ = super::super::lucene::query(&mut Unstructured::new(&bytes), "");
-                    let _ = super::super::datadog::query(&mut Unstructured::new(&bytes));
+                    written.add(&super::super::kuery::query(&mut Unstructured::new(&bytes)));
+                    written.add(&super::super::lucene::query(
+                        &mut Unstructured::new(&bytes),
+                        "",
+                    ));
+                    written.add(&super::super::datadog::query(&mut Unstructured::new(
+                        &bytes,
+                    )));
                 }
             },
         );

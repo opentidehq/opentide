@@ -9,7 +9,7 @@ use crate::{AnalyzeResult, Dialect, carbon_black, cut, graylog, parser, regexp};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes};
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans, tokens_in};
 #[cfg(verus_keep_ghost)]
-use opentide_spec::{ascii_alnum, backslashes_before, starts_escape};
+use opentide_spec::{ascii_alnum, backslashes_before, splice, starts_escape};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -394,7 +394,11 @@ fn escapes(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
                     ),
                     cx.range(ByteSpan::new(at, at + 2)),
                 )
-                .with_suggestion(format!("\\\\{next}")),
+                .with_suggestion(
+                    // `dropped_fix` (proved, `lemma_dropped_fix_reads_back`):
+                    // the bytes that read back as `\` and the letter.
+                    dropped_fix(letter).iter().copied().map(char::from).collect::<String>(),
+                ),
             );
         }
         // A range bound is taken up to the next space, so `[a\ TO b]` leaves
@@ -571,6 +575,158 @@ fn is_alnum(c: u8) -> (r: bool)
         r == ascii_alnum(c),
 {
     (b'0' <= c && c <= b'9') || (b'A' <= c && c <= b'Z') || (b'a' <= c && c <= b'z')
+}
+
+/// The text the `escapes` quick fix writes over a dropped `\{letter}`: two
+/// backslashes and the letter.
+pub(crate) open spec fn dropped_fix_text(letter: u8) -> Seq<u8> {
+    seq![0x5cu8, 0x5cu8, letter]
+}
+
+/// The bytes of the quick fix for a dropped backslash before `letter`
+/// (`\\{letter}`): the call site `escapes` writes them as the suggestion.
+pub(crate) fn dropped_fix(letter: u8) -> (r: [u8; 3])
+    ensures
+        r@ == dropped_fix_text(letter),
+{
+    [b'\\', b'\\', letter]
+}
+
+/// An even run of backslashes ends just before `j` and before `a`, no
+/// matter how the text reads after `j`: the escapes read as pairs from `a`
+/// land on `j`, so the value up to `j` is the value of the text cut at `j`.
+proof fn lemma_value_split(t: Seq<u8>, a: int, j: int)
+    requires
+        0 <= a <= j <= t.len(),
+        backslashes_before(t, a) % 2 == 0,
+        backslashes_before(t, j) % 2 == 0,
+    ensures
+        crate::ecs::lucene_value_from(t, a) == crate::ecs::lucene_value_from(t.take(j), a) + crate::ecs::lucene_value_from(t, j),
+    decreases j - a,
+{
+    let c = t.take(j);
+    if a == j {
+        assert(crate::ecs::lucene_value_from(c, a) =~= Seq::<u8>::empty());
+        assert(Seq::<u8>::empty() + crate::ecs::lucene_value_from(t, j) =~= crate::ecs::lucene_value_from(t, j));
+    } else if t[a] != 92u8 {
+        assert(backslashes_before(t, a + 1) == 0);
+        lemma_value_split(t, a + 1, j);
+        assert(c[a] == t[a]);
+        assert(seq![t[a]] + (crate::ecs::lucene_value_from(c, a + 1) + crate::ecs::lucene_value_from(t, j)) =~= (seq![
+            t[a],
+        ] + crate::ecs::lucene_value_from(c, a + 1)) + crate::ecs::lucene_value_from(t, j));
+    } else {
+        // A `\` right before `j` would make its run odd: the pair fits.
+        assert(backslashes_before(t, a + 1) == backslashes_before(t, a) + 1);
+        assert(a + 1 < j);
+        if t[a + 1] == 92u8 {
+            assert(backslashes_before(t, a + 2) == backslashes_before(t, a + 1) + 1);
+        } else {
+            assert(backslashes_before(t, a + 2) == 0);
+        }
+        lemma_value_split(t, a + 2, j);
+        assert(c[a] == t[a] && c[a + 1] == t[a + 1]);
+        assert(seq![t[a + 1]] + (crate::ecs::lucene_value_from(c, a + 2) + crate::ecs::lucene_value_from(t, j))
+            =~= (seq![t[a + 1]] + crate::ecs::lucene_value_from(c, a + 2)) + crate::ecs::lucene_value_from(t, j));
+    }
+}
+
+/// The run of backslashes before `j` is the same in two texts that agree
+/// before `j`.
+proof fn lemma_run_prefix(t: Seq<u8>, u: Seq<u8>, j: int)
+    requires
+        0 <= j <= t.len(),
+        j <= u.len(),
+        forall|k: int| 0 <= k < j ==> #[trigger] t[k] == u[k],
+    ensures
+        backslashes_before(t, j) == backslashes_before(u, j),
+    decreases j,
+{
+    if j > 0 {
+        assert(t[j - 1] == u[j - 1]);
+        lemma_run_prefix(t, u, j - 1);
+    }
+}
+
+/// Two texts that agree from `i` and `k` on have the same value from there.
+proof fn lemma_value_shift(t: Seq<u8>, u: Seq<u8>, i: int, k: int)
+    requires
+        0 <= i,
+        0 <= k,
+        t.len() - i == u.len() - k,
+        forall|d: int| 0 <= d < t.len() - i ==> #[trigger] t[i + d] == u[k + d],
+    ensures
+        crate::ecs::lucene_value_from(t, i) == crate::ecs::lucene_value_from(u, k),
+    decreases t.len() - i,
+{
+    if i < t.len() {
+        assert(t[i + 0] == u[k + 0]);
+        if t[i] == 92u8 && i + 1 < t.len() {
+            assert(t[i + 1] == u[k + 1]);
+            assert forall|d: int| 0 <= d < t.len() - (i + 2) implies #[trigger] t[(i + 2) + d]
+                == u[(k + 2) + d] by {
+                assert(t[i + (d + 2)] == u[k + (d + 2)]);
+            }
+            lemma_value_shift(t, u, i + 2, k + 2);
+        } else if t[i] != 92u8 {
+            assert forall|d: int| 0 <= d < t.len() - (i + 1) implies #[trigger] t[(i + 1) + d]
+                == u[(k + 1) + d] by {
+                assert(t[i + (d + 1)] == u[k + (d + 1)]);
+            }
+            lemma_value_shift(t, u, i + 1, k + 1);
+        }
+    }
+}
+
+/// The fix reads back as what the author meant (#2926). `escapes` flags a
+/// phrase's `\x` (`flagged`: the `\` starts an escape, `x` an ASCII letter
+/// or digit other than `u`); Lucene drops the `\` (the text's value has `x`
+/// there), and the fix writes `\\x` over it (`dropped_fix_text`), which
+/// `lucene_value_from` reads as a backslash and `x`. Everything else in the
+/// phrase reads as it did: the value of the fixed text is the value of the
+/// text with a literal backslash put before that `x`.
+pub(crate) proof fn lemma_dropped_fix_reads_back(t: Seq<u8>, i: int, x: u8)
+    requires
+        flagged(t, i, true),
+        x == t[i + 1],
+        x != 0x75u8,
+    ensures
+        ({
+            let fixed = splice(t, i, i + 2, dropped_fix_text(x));
+            let before = crate::ecs::lucene_value_from(t.take(i), 0);
+            let after = crate::ecs::lucene_value_from(t, i + 2);
+            &&& crate::ecs::lucene_value_from(t, 0) == before + seq![x] + after
+            &&& crate::ecs::lucene_value_from(fixed, 0) == before + seq![0x5cu8, x] + after
+        }),
+{
+    let fixed = splice(t, i, i + 2, dropped_fix_text(x));
+    assert(ascii_alnum(x));
+    assert(x != 0x5cu8);
+    assert(starts_escape(t, i));
+    assert(fixed.len() == t.len() + 1);
+    assert(fixed[i] == 0x5cu8 && fixed[i + 1] == 0x5cu8 && fixed[i + 2] == x);
+    assert forall|k: int| 0 <= k < i implies #[trigger] t[k] == fixed[k] by {
+        assert(fixed[k] == t.take(i)[k]);
+    }
+    lemma_run_prefix(t, fixed, i);
+    assert(backslashes_before(t, 0) == 0);
+    assert(backslashes_before(fixed, 0) == 0);
+    lemma_value_split(t, 0, i);
+    lemma_value_split(fixed, 0, i);
+    assert(fixed.take(i) =~= t.take(i));
+    assert forall|d: int| 0 <= d < fixed.len() - (i + 3) implies #[trigger] fixed[(i + 3) + d]
+        == t[(i + 2) + d] by {
+        assert(fixed[(i + 3) + d] == t.skip(i + 2)[d]);
+    }
+    lemma_value_shift(fixed, t, i + 3, i + 2);
+    assert(crate::ecs::lucene_value_from(t, i) =~= seq![x] + crate::ecs::lucene_value_from(
+        t,
+        i + 2,
+    ));
+    assert(crate::ecs::lucene_value_from(fixed, i + 2) =~= seq![x]
+        + crate::ecs::lucene_value_from(fixed, i + 3));
+    assert(crate::ecs::lucene_value_from(fixed, i) =~= seq![0x5cu8]
+        + crate::ecs::lucene_value_from(fixed, i + 2));
 }
 
 } // verus!

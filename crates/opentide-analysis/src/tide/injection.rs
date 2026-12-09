@@ -933,6 +933,94 @@ objective:
         assert_eq!(d.suggestion.as_deref(), Some("where"));
     }
 
+    /// The editor's fix replaces the word an unknown KQL operator or SPL
+    /// command starts with: letters, digits, `_` and `-`, up to where the
+    /// finding ends, and the finding itself for any other code.
+    #[test]
+    fn a_fix_replaces_the_word_the_unknown_stage_starts_with() {
+        use super::super::edit_span;
+        let kql = codes::KQL_UNKNOWN_OPERATOR;
+        let spl = codes::SPL_UNKNOWN_COMMAND;
+        let inner = "x | foo-bar_1 y";
+        assert_eq!(edit_span(kql, inner, 4, 15), (4, 13));
+        assert_eq!(edit_span(spl, inner, 4, 15), (4, 13));
+        assert_eq!(edit_span(kql, "x | wher x == 1", 4, 15), (4, 8));
+        assert_eq!(edit_span(kql, "x | é_1-z+", 4, 12), (4, 10));
+        // The word stops at the finding's end, and a stage with no word
+        // keeps the finding.
+        assert_eq!(edit_span(kql, "x | foo-bar", 4, 7), (4, 7));
+        assert_eq!(edit_span(kql, "x | (y)", 4, 7), (4, 7));
+        assert_eq!(edit_span(kql, "x", 9, 12), (9, 12));
+        assert_eq!(edit_span(codes::KQL_PARSE_ERROR, inner, 4, 15), (4, 15));
+    }
+
+    /// A scalar's fixes may re-read `FACTOR` times its length and `SLACK`
+    /// bytes more, and each read-back takes the bytes it parsed
+    /// (`before + written + after`) out of what is left.
+    #[test]
+    fn a_read_back_takes_the_bytes_it_parsed_from_its_budget() {
+        use super::super::{ReadBack, ScalarPlace, reads_back};
+        let source = "q: pre post\n";
+        let key = crate::tide::yaml_scalar::mapping_keys(source)
+            .into_iter()
+            .find(|k| k.path_is(&["q"]))
+            .unwrap();
+        let place = ScalarPlace::of(source, &key).unwrap();
+        assert_eq!((place.start, place.end), (3, 11));
+        let mut budget = ReadBack::of(place);
+        assert_eq!(ReadBack::SLACK, 16_384);
+        assert_eq!(budget.left, 8 * 8 + 16_384);
+        let before = budget.left;
+        // `pre`, `-abc-`, `post`: 3 + 5 + 4 bytes.
+        let span = opentide_core::ByteSpan::new(6, 7);
+        assert!(reads_back(
+            source,
+            (place, span),
+            "-abc-",
+            "pre-abc-post",
+            &mut budget
+        ));
+        assert_eq!(before - budget.left, 12);
+        // Text past the slack is refused, with the budget left alone; text
+        // within it is read.
+        let mut budget = ReadBack::of(place);
+        let big = "a".repeat(10_000);
+        assert!(reads_back(
+            source,
+            (place, span),
+            &big,
+            &format!("pre{big}post"),
+            &mut budget
+        ));
+        let left = budget.left;
+        let too_big = "a".repeat(20_000);
+        assert!(!reads_back(
+            source,
+            (place, span),
+            &too_big,
+            &format!("pre{too_big}post"),
+            &mut budget
+        ));
+        assert_eq!(budget.left, left);
+    }
+
+    /// A fix that starts with a YAML indicator may go in the middle of a
+    /// plain scalar: only at the scalar's first byte would it change what
+    /// the scalar is. ES|QL's quoting of a reserved word starts with a
+    /// backtick.
+    #[test]
+    fn a_fix_with_an_indicator_goes_in_the_middle_of_a_plain_scalar() {
+        let source = format!(
+            "{HEAD}response:\n  procedure:\n    searches:\n      - purpose: x\n        system: elastic\n        language: esql\n        query: FROM logs-* METADATA _id | INLINE STATS BY\n"
+        );
+        let found = diagnostics(&source);
+        let d = found
+            .iter()
+            .find(|d| d.code == codes::ESQL_PARSE_ERROR && d.message.contains("keyword here"))
+            .unwrap_or_else(|| panic!("{found:?}"));
+        assert_eq!(d.suggestion.as_deref(), Some("`BY`"));
+    }
+
     /// #3125: a fix in a query inside a list item reads back too (the
     /// re-read scalar keeps its key's column).
     #[test]

@@ -2551,7 +2551,11 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: scripts/ci/pr_mutants.py
+          # The check, and cargo-mutants' settings: their `exclude_globs` say which
+          # Rust is never mutated, so needs no counts.
+          sparse-checkout: |
+            scripts/ci/pr_mutants.py
+            .cargo/mutants.toml
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: The description has the mutants counts, or says why none are needed

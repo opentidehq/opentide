@@ -203,13 +203,68 @@ pub mod census {
         TAKEN.with(|taken| taken.borrow_mut().take().unwrap_or_default())
     }
 
+    /// What a census's draws wrote, folded into one number: FNV-1a (64 bits)
+    /// over each text's length and bytes, the same on every platform and
+    /// toolchain. A census pins it, so that a change to what a generator writes
+    /// fails a test even where no test reads that text: a mutant (cargo-mutants
+    /// replacing a function's body, an operator, a condition) or an edit made by
+    /// mistake.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Written {
+        digest: u64,
+        texts: usize,
+    }
+
+    impl Default for Written {
+        fn default() -> Self {
+            Self {
+                digest: 0xcbf2_9ce4_8422_2325,
+                texts: 0,
+            }
+        }
+    }
+
+    impl Written {
+        /// Folds in what `value` is, as `{:?}` writes it: a string's text
+        /// (escaped), a generated workspace's every field.
+        pub fn add(&mut self, value: &impl std::fmt::Debug) {
+            let text = format!("{value:?}");
+            let length = u64::try_from(text.len()).unwrap_or(u64::MAX);
+            for byte in length.to_le_bytes().iter().chain(text.as_bytes()) {
+                self.digest ^= u64::from(*byte);
+                self.digest = self.digest.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            self.texts += 1;
+        }
+
+        /// The digest of everything added.
+        pub fn digest(self) -> u64 {
+            self.digest
+        }
+    }
+
+    /// The digest of what `draws` writes, for a test that pins its own.
+    pub fn written(draws: impl FnOnce(&mut Written)) -> u64 {
+        let mut written = Written::default();
+        draws(&mut written);
+        written.digest()
+    }
+
     /// Asserts that `draws` reached every `choose!` and `dispatch!` of `source`
     /// (the text of the file `file`, as `include_str!` reads it), took each of
-    /// their alternatives and saw each guard both hold and fail. The panic names
-    /// each alternative never taken, each guard seen one way only and each site
-    /// never reached, by line.
-    pub fn assert_every_alternative(file: &str, source: &str, draws: impl FnOnce()) {
-        let taken = take(draws);
+    /// their alternatives and saw each guard both hold and fail; then that what
+    /// it wrote (each text it hands to [`Written::add`]) has the digest
+    /// `pinned`. The panic names each alternative never taken, each guard seen
+    /// one way only and each site never reached, by line, or the digest the
+    /// draws wrote instead of the one pinned.
+    pub fn assert_every_alternative(
+        file: &str,
+        source: &str,
+        pinned: u64,
+        draws: impl FnOnce(&mut Written),
+    ) {
+        let mut written = Written::default();
+        let taken = take(|| draws(&mut written));
         let here: Vec<(&str, &Site)> = taken
             .iter()
             .filter_map(|(site, what)| Some((site.strip_prefix(file)?.strip_prefix(':')?, what)))
@@ -248,6 +303,19 @@ pub mod census {
             missing.is_empty(),
             "never taken over the census's draws:\n{}",
             missing.join("\n")
+        );
+        assert!(
+            written.texts > 0,
+            "{file}: the census's draws wrote nothing to pin"
+        );
+        assert!(
+            written.digest() == pinned,
+            "{file}: the census's draws wrote something else: digest {:#018x}, pinned {pinned:#018x}.\n\
+             The digest pins what the generator writes, so that a change no other test reads \
+             fails a test (a mutant, an edit made by mistake). If the change is meant, pin \
+             {:#018x} in this file's census.",
+            written.digest(),
+            written.digest()
         );
     }
 
@@ -463,9 +531,9 @@ mod tests {
         }
         let source = include_str!("choose.rs");
         let failure = std::panic::catch_unwind(|| {
-            census::assert_every_alternative(file!(), source, || {
+            census::assert_every_alternative(file!(), source, 0, |written| {
                 for bytes in every_byte() {
-                    two(&mut Draw::new(&mut Unstructured::new(&bytes)));
+                    written.add(&two(&mut Draw::new(&mut Unstructured::new(&bytes))));
                 }
             });
         })
@@ -490,16 +558,23 @@ mod tests {
         }
         let line = line!() - 2;
         let source = "\n".repeat(line as usize - 1) + "crate::choose!(";
+        let draws = |allows: &'static [bool]| {
+            move |written: &mut census::Written| {
+                for allow in allows {
+                    for bytes in every_byte() {
+                        written.add(&guarded(
+                            &mut Draw::new(&mut Unstructured::new(&bytes)),
+                            *allow,
+                        ));
+                    }
+                }
+            }
+        };
         let run = |allows: &'static [bool]| {
             let source = source.clone();
+            let pinned = census::written(draws(allows));
             std::panic::catch_unwind(move || {
-                census::assert_every_alternative(file!(), &source, || {
-                    for allow in allows {
-                        for bytes in every_byte() {
-                            guarded(&mut Draw::new(&mut Unstructured::new(&bytes)), *allow);
-                        }
-                    }
-                });
+                census::assert_every_alternative(file!(), &source, pinned, draws(allows));
             })
         };
         run(&[true, false]).expect("every alternative, the guard both ways");
@@ -531,15 +606,16 @@ mod tests {
         }
         let line = line!() - 2;
         let one = "\n".repeat(line as usize - 1) + "crate::choose!(";
-        let draws = || {
+        let draws = |written: &mut census::Written| {
             for bytes in every_byte() {
-                first(&mut Draw::new(&mut Unstructured::new(&bytes)));
+                written.add(&first(&mut Draw::new(&mut Unstructured::new(&bytes))));
             }
         };
-        census::assert_every_alternative(file!(), &one, draws);
+        let pinned = census::written(draws);
+        census::assert_every_alternative(file!(), &one, pinned, draws);
         let two = one.clone() + " choose!(";
         let failure = std::panic::catch_unwind(|| {
-            census::assert_every_alternative(file!(), &two, draws);
+            census::assert_every_alternative(file!(), &two, pinned, draws);
         })
         .expect_err("the second choice of the line is never reached");
         let message = failure
@@ -550,6 +626,82 @@ mod tests {
             message.contains(&format!(":{line}: 1 of 2 choose!/dispatch!")),
             "{message}"
         );
+    }
+
+    /// FNV-1a of `[3, 0, 0, 0, 0, 0, 0, 0]` and `"a"` (quotes included, as `{:?}` writes a string).
+    const DIGEST_OF_A: u64 = 0xd406_5cd3_7f0b_54af;
+    /// FNV-1a of `[1, 0, 0, 0, 0, 0, 0, 0]` and `7`.
+    const DIGEST_OF_7: u64 = 0x529a_1bdc_8ff5_16c9;
+
+    /// The digest is FNV-1a over each text's length (eight bytes, little
+    /// endian) and bytes, as `{:?}` writes it: these numbers are the same on
+    /// every platform, so a census pinned on Linux holds on Windows too.
+    #[test]
+    fn the_digest_of_what_is_written_is_fixed_and_tells_texts_apart() {
+        assert_eq!(census::written(|_| {}), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(census::written(|w| w.add(&"a")), DIGEST_OF_A);
+        assert_eq!(census::written(|w| w.add(&7u8)), DIGEST_OF_7);
+        // The order, the split between texts and their number all count.
+        let ab = census::written(|w| {
+            w.add(&"a");
+            w.add(&"b");
+        });
+        let ba = census::written(|w| {
+            w.add(&"b");
+            w.add(&"a");
+        });
+        let joined = census::written(|w| w.add(&"ab"));
+        assert_ne!(ab, ba);
+        assert_ne!(ab, joined);
+        assert_ne!(
+            DIGEST_OF_A,
+            census::written(|w| {
+                w.add(&"a");
+                w.add(&"");
+            })
+        );
+    }
+
+    /// A census whose draws write something else than it pins fails, and names
+    /// the digest to pin; one whose draws write nothing fails too.
+    #[test]
+    fn the_census_assertion_fails_on_a_digest_other_than_the_pinned_one() {
+        fn first(draw: &mut Draw<'_, '_>) -> u8 {
+            crate::choose!(*draw; 1 => 0, else 1 => 1)
+        }
+        let line = line!() - 2;
+        let source = "\n".repeat(line as usize - 1) + "crate::choose!(";
+        let draws = |written: &mut census::Written| {
+            for bytes in every_byte() {
+                written.add(&first(&mut Draw::new(&mut Unstructured::new(&bytes))));
+            }
+        };
+        let pinned = census::written(draws);
+        census::assert_every_alternative(file!(), &source, pinned, draws);
+        let message = |pinned: u64, draws: &dyn Fn(&mut census::Written)| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                census::assert_every_alternative(file!(), &source, pinned, draws);
+            }))
+            .expect_err("the census fails")
+            .downcast_ref::<String>()
+            .cloned()
+            .unwrap_or_default()
+        };
+        let other = message(pinned ^ 1, &draws);
+        assert!(
+            other.contains(&format!(
+                "digest {pinned:#018x}, pinned {:#018x}",
+                pinned ^ 1
+            )),
+            "{other}"
+        );
+        assert!(other.contains(&format!("pin {pinned:#018x}")), "{other}");
+        let nothing = message(census::written(|_| {}), &|_| {
+            for bytes in every_byte() {
+                first(&mut Draw::new(&mut Unstructured::new(&bytes)));
+            }
+        });
+        assert!(nothing.contains("wrote nothing to pin"), "{nothing}");
     }
 
     /// Every file of `generate/` that makes a choice runs a census over it.
