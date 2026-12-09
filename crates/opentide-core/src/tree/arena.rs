@@ -568,6 +568,10 @@ pub(crate) open spec fn written_text(bytes: Seq<u8>, rec: Rec) -> Seq<u8> {
 }
 
 /// A tree's three buffers, as the proofs see them.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(dead_code, reason = "only the proofs build one")
+)]
 pub(crate) struct Buf {
     pub(crate) recs: Seq<Rec>,
     pub(crate) kids: Seq<NodeId>,
@@ -627,6 +631,7 @@ pub(crate) open spec fn same_tree(s: Buf, id: NodeId, w: Buf, c: NodeId) -> bool
 }
 
 /// What `same_tree` says of a node still holds after the buffers grow.
+#[verifier::allow(assert_forall_implication)]
 pub(crate) proof fn lemma_same_tree_grows(s: Buf, id: NodeId, wa: Buf, wb: Buf, c: NodeId)
     requires
         wa.wf(),
@@ -970,6 +975,7 @@ impl Writer {
     }
 
     /// A scalar that is not text, with its written text (a range [`Self::push_text`] returned).
+    #[expect(clippy::bool_to_int_with_if, reason = "Verus reasons about the `if`, not `u64::from`")]
     pub(crate) fn bits(
         &mut self,
         bits: Bits,
@@ -1099,6 +1105,7 @@ impl Writer {
             final(self).count() == old(self).count(),
             final(self).stack() == old(self).stack().push(id),
             final(self).grew_from(old(self)),
+            final(self).buf() == old(self).buf(),
     {
         self.stack.push(id);
     }
@@ -1384,7 +1391,7 @@ proof fn lemma_frame_done(recs: Seq<Rec>, kids: Seq<NodeId>, f: Open)
 }
 
 /// Every copy `memo` holds is a copy of its source node: the same subtree.
-spec fn memo_same(memo: Seq<Option<NodeId>>, s: Buf, w: Buf) -> bool {
+pub(crate) open spec fn memo_same(memo: Seq<Option<NodeId>>, s: Buf, w: Buf) -> bool {
     forall|i: int|
         0 <= i < memo.len() ==> (#[trigger] memo[i]) is Some ==> same_tree(
             s,
@@ -1395,6 +1402,7 @@ spec fn memo_same(memo: Seq<Option<NodeId>>, s: Buf, w: Buf) -> bool {
 }
 
 /// `memo_same` still holds after the buffers grow.
+#[verifier::allow(assert_forall_implication)]
 proof fn lemma_memo_grows(memo: Seq<Option<NodeId>>, s: Buf, wa: Buf, wb: Buf)
     requires
         wa.wf(),
@@ -1441,6 +1449,7 @@ spec fn frame_ok(
     &&& f.next as int >= pend
     &&& end == f.base as int + f.next as int - pend
     &&& end <= stack.len()
+    &&& k + 1 < open.len() ==> open[k + 1].id == s.kids[first + f.next as int - 1]
     &&& forall|p: int|
         f.base <= p < end ==> same_tree(s, s.kids[first + (p - f.base)], w, #[trigger] stack[p])
 }
@@ -1622,6 +1631,7 @@ proof fn lemma_frames_open(s: Buf, w: Buf, stack: Seq<NodeId>, open: Seq<Open>, 
         f.base == stack.len(),
         f.next == 0,
         (f.id as int) < s.recs.len(),
+        open.len() > 0 ==> f.id == s.kids[frame_first(s, open.last()) + open.last().next - 1],
     ensures
         frames_ok(s, w, stack, open.push(f), 0),
 {
@@ -1695,6 +1705,7 @@ proof fn lemma_frames_close(
 }
 
 /// A collection whose children are all copied, and closed over them, is a copy of the source's.
+#[verifier::allow(assert_forall_implication)]
 proof fn lemma_close_tree(
     s: Buf,
     wa: Buf,
@@ -1752,6 +1763,7 @@ proof fn lemma_close_tree(
 }
 
 /// `remember` keeps `memo_same`, given the copy it adds is one.
+#[verifier::allow(assert_forall_implication)]
 proof fn lemma_memo_remember(
     old_memo: Seq<Option<NodeId>>,
     new_memo: Seq<Option<NodeId>>,
@@ -1935,14 +1947,18 @@ impl Writer {
             (root as int) < src.recs().len(),
             old(memo)@.len() == 0 || old(memo)@.len() == src.recs().len(),
             memo_below(old(memo)@, old(self).count()),
+            memo_same(old(memo)@, src.buf(), old(self).buf()),
         ensures
             final(self).wf(),
             final(self).grew_from(old(self)),
             r is Ok ==> (r->Ok_0 as int) < final(self).count(),
+            r is Ok ==> same_tree(src.buf(), root, final(self).buf(), r->Ok_0),
+            memo_same(final(memo)@, src.buf(), final(self).buf()),
     {
         proof {
             use_type_invariant(src);
         }
+        let ghost s = src.buf();
         let ghost recs = src.recs@;
         let ghost kids = src.kids@;
         let ghost bytes = encode_utf8(src.text@);
@@ -1955,10 +1971,17 @@ impl Writer {
                 nodes_wf(recs, kids, bytes),
                 recs == src.recs@,
                 kids == src.kids@,
+                s == src.buf(),
                 (current as int) < src.recs().len(),
                 memo@.len() == 0 || memo@.len() == src.recs().len(),
                 memo_below(memo@, self.count()),
+                memo_same(memo@, s, self.buf()),
                 forall|k: int| 0 <= k < open@.len() ==> frame_wf(recs, #[trigger] open@[k]),
+                frames_ok(s, self.buf(), self.stack(), open@, 1),
+                open@.len() == 0 ==> current == root,
+                open@.len() > 0 ==> open@[0].id == root,
+                open@.len() > 0 ==> current == s.kids[frame_first(s, open@.last())
+                    + open@.last().next - 1],
             decreases tree_size(recs, kids, current) + left_of(recs, kids, open@),
         {
             let ghost m0 = tree_size(recs, kids, current) + left_of(recs, kids, open@);
@@ -1973,6 +1996,7 @@ impl Writer {
             } else {
                 None
             };
+            let ghost mut fsrc = current;
             let mut finished = match known {
                 Some(copied) => Some(copied),
                 None => {
@@ -1982,40 +2006,90 @@ impl Writer {
                             let f = Open { id: current, next: 0, base };
                             assert(open@.push(f).drop_last() =~= open@);
                             assert(is_collection(kind_of(recs[current as int].meta)));
+                            lemma_frames_open(s, self.buf(), self.stack(), open@, f);
+                            if open@.len() > 0 {
+                                assert(open@.push(f)[0] == open@[0]);
+                            }
                         }
                         open.push(Open { id: current, next: 0, base });
                         None
                     } else {
-                        let copied = self.copy_scalar(src, current)?;
+                        let ghost w0 = self.buf();
+                        let ghost stack0 = self.stack();
+                        let res = self.copy_scalar(src, current);
+                        proof {
+                            lemma_memo_grows(memo@, s, w0, self.buf());
+                            lemma_frames_grows(s, w0, self.buf(), stack0, open@, 1);
+                        }
+                        let copied = res?;
                         if shared {
+                            let ghost old_memo = memo@;
                             remember(memo, src.len(), current, copied);
+                            proof {
+                                lemma_memo_remember(
+                                    old_memo,
+                                    memo@,
+                                    s,
+                                    self.buf(),
+                                    current,
+                                    copied,
+                                );
+                            };
                         }
                         Some(copied)
                     }
                 },
             };
+            proof {
+                if let Some(copied) = known {
+                    assert(memo@[current as int] == Some(copied));
+                    assert(current as int as NodeId == current);
+                }
+            }
             // Attach what is finished; close what has no child left; stop at the next child.
             loop
+                invariant_except_break
+                    frames_ok(s, self.buf(), self.stack(), open@, if finished is Some {
+                        1int
+                    } else {
+                        0int
+                    }),
+                    finished is Some ==> same_tree(s, fsrc, self.buf(), finished->Some_0),
+                    finished is Some && open@.len() == 0 ==> fsrc == root,
+                    finished is Some && open@.len() > 0 ==> fsrc == s.kids[frame_first(
+                        s,
+                        open@.last(),
+                    ) + open@.last().next - 1],
                 invariant
                     self.wf(),
                     self.grew_from(old(self)),
                     nodes_wf(recs, kids, bytes),
                     recs == src.recs@,
                     kids == src.kids@,
+                    s == src.buf(),
                     (current as int) < src.recs().len(),
                     memo@.len() == 0 || memo@.len() == src.recs().len(),
                     memo_below(memo@, self.count()),
+                    memo_same(memo@, s, self.buf()),
                     forall|k: int| 0 <= k < open@.len() ==> frame_wf(recs, #[trigger] open@[k]),
+                    open@.len() > 0 ==> open@[0].id == root,
                     finished is Some ==> (finished->Some_0 as int) < self.count(),
                     finished is None ==> open@.len() > 0,
                     left_of(recs, kids, open@) < m0,
                 ensures
+                    open@.len() > 0,
                     tree_size(recs, kids, current) + left_of(recs, kids, open@) < m0,
+                    frames_ok(s, self.buf(), self.stack(), open@, 1),
+                    open@.len() > 0 ==> current == s.kids[frame_first(s, open@.last())
+                        + open@.last().next - 1],
                 decreases left_of(recs, kids, open@), open@.len(),
             {
                 if let Some(id) = finished {
                     if open.len() == 0 {
                         return Ok(id);
+                    }
+                    proof {
+                        lemma_frames_push(s, self.buf(), self.stack(), open@, id, fsrc);
                     }
                     self.push_child(id);
                 }
@@ -2028,6 +2102,10 @@ impl Writer {
                     proof {
                         lemma_frame_step(recs, kids, bytes, top, child);
                         assert(open@.update(at as int, next).drop_last() =~= open@.drop_last());
+                        lemma_frames_take(s, self.buf(), self.stack(), open@);
+                        if at > 0 {
+                            assert(open@.update(at as int, next)[0] == open@[0]);
+                        }
                     }
                     open.set(at, Open { id: top.id, next: top.next + 1, base: top.base });
                     current = child;
@@ -2036,14 +2114,45 @@ impl Writer {
                 proof {
                     lemma_frame_done(recs, kids, top);
                 }
+                let ghost wa = self.buf();
+                let ghost stack_a = self.stack();
+                let ghost open_a = open@;
                 open.pop();
                 let rec = *src.rec(top.id);
-                let copied = self.close(rec.meta & KIND_MASK == MAP, top.base, rec.start, rec.end)?;
+                let res = self.close(rec.meta & KIND_MASK == MAP, top.base, rec.start, rec.end);
+                proof {
+                    lemma_memo_grows(memo@, s, wa, self.buf());
+                }
+                let copied = res?;
+                proof {
+                    assert(rec_wf(recs, kids, bytes, top.id as int));
+                    assert(open_a[at as int] == top);
+                    assert(frame_ok(s, wa, stack_a, open_a, at as int, 0));
+                    lemma_frames_close(s, wa, self.buf(), stack_a, open_a);
+                    lemma_close_tree(s, wa, self.buf(), stack_a, open_a, copied);
+                }
+                let ghost wb = self.buf();
                 if rec.meta & SHARED != 0 {
                     self.share(copied);
+                    proof {
+                        lemma_same_tree_grows(s, top.id, wb, self.buf(), copied);
+                        lemma_frames_grows(s, wb, self.buf(), self.stack(), open@, 1);
+                        lemma_memo_grows(memo@, s, wb, self.buf());
+                    }
+                    let ghost old_memo = memo@;
                     remember(memo, src.len(), top.id, copied);
+                    proof {
+                        lemma_memo_remember(old_memo, memo@, s, self.buf(), top.id, copied);
+                    };
                 }
                 finished = Some(copied);
+                proof {
+                    fsrc = top.id;
+                    if open@.len() > 0 {
+                        let k = open@.len() - 1;
+                        assert(frame_ok(s, wa, stack_a, open_a, k, 0));
+                    }
+                };
             }
         }
     }
