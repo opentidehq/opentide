@@ -356,7 +356,9 @@ mod tests {
     fn tenants_named(found: &[(String, Vec<String>, String)]) -> &str {
         assert_eq!(found.len(), 1, "{found:?}");
         let message = &found[0].2;
-        &message[message.rfind("(on ").unwrap_or(0)..]
+        message
+            .rsplit_once("(on ")
+            .map_or(message.as_str(), |(_, tail)| tail)
     }
 
     #[test]
@@ -370,7 +372,7 @@ mod tests {
         );
         assert_eq!(
             tenants_named(&found),
-            r#"(on tenants "lab", "prod", "manual", after modifier #1)"#
+            r#"tenants "lab", "prod", "manual", after modifier #1)"#
         );
     }
 
@@ -381,7 +383,7 @@ mod tests {
         let toml = format!("{TENANTS}\n{modifier}");
         assert_eq!(
             tenants_named(&findings_of(&toml, "STAGING", "    flags: [slow]\n")),
-            r#"(on tenants "lab", "prod", after modifier "slow")"#
+            r#"tenants "lab", "prod", after modifier "slow")"#
         );
         assert_eq!(findings_of(&toml, "STAGING", "    flags: [fast]\n"), []);
         assert_eq!(findings_of(&toml, "STAGING", ""), []);
