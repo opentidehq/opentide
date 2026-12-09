@@ -127,8 +127,33 @@ def test_the_labels_ci_reads_are_the_ones_a_label_event_runs_for() -> None:
     read |= set(re.findall(r'pub const LABEL: &str = "([\w-]+)"', floors))
     assert read == set(LABELS_CI_READS), read
     # The workflow's own expressions name exactly this list.
-    assert text.count(NOOP_LABEL_EVENT) == 5  # group, cancel, changes, gate name, gate if
+    assert (
+        text.count(NOOP_LABEL_EVENT) == 6
+    )  # group, cancel, changes, fuzz-pr-select, gate name, gate if
     assert ci_jobs()["changes"]["if"] == f"${{{{ !{NOOP_LABEL_EVENT} }}}}"
+
+
+def test_every_job_skips_for_a_label_event_ci_does_not_read() -> None:
+    """The run of such an event skips whole: each job needs `changes` (which skips), or says so."""
+    jobs = ci_jobs()
+
+    def skips(job_id: str) -> bool:
+        """True for `changes`, a job naming the event itself, or one needing a job that skips."""
+        if job_id == "changes" or NOOP_LABEL_EVENT in " ".join(
+            str(jobs[job_id].get("if", "")).split()
+        ):
+            return True
+        needs = jobs[job_id].get("needs") or []
+        needs = [needs] if isinstance(needs, str) else needs
+        return any(skips(n) for n in needs)
+
+    for job_id, job in jobs.items():
+        if job_id in {"changes", "gate"} or nightly_only(job):
+            continue
+        assert skips(job_id), (
+            f"{job_id} runs for a label event CI does not read: it needs a path to `changes`, or "
+            "`!` + NOOP_LABEL_EVENT in its `if`"
+        )
 
 
 def test_the_gate_needs_every_job_that_is_not_the_nightlys() -> None:
@@ -843,8 +868,9 @@ def test_the_pr_fuzzing_has_no_secret_and_no_write_and_is_in_the_gate() -> None:
     # or the nightly (a skipped need passes the gate), and no label to ask for it.
     gate = " ".join(str(jobs["fuzz-pr-select"]["if"]).split())
     assert gate == (
-        "github.event_name == 'pull_request' "
-        "|| (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')"
+        "(github.event_name == 'pull_request' "
+        "|| (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')) "
+        f"&& !{NOOP_LABEL_EVENT}"
     )
     assert "labels" not in gate
     triggers = yaml.safe_load(CI.read_text(encoding="utf-8"))[True]

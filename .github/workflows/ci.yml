@@ -1997,9 +1997,11 @@ jobs:
     name: Fuzz selection
     # Every pull request, or Run workflow with `fuzz-base` (#2978). A push, the merge queue and the
     # nightly skip it, and a skipped need passes `gate`.
+    # Not for a label CI does not read: this job needs no other, so it names that itself.
     if: >-
-      github.event_name == 'pull_request'
-      || (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')
+      (github.event_name == 'pull_request'
+      || (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != ''))
+      && !(github.event.action == 'labeled' && !contains(fromJSON('["release","semver-breaking","fuzz-floor-lowered"]'), github.event.label.name))
     runs-on: ubuntu-latest
     # xtask is restored from the cache, or built here on a miss (the compiler cache is restored,
     # never saved).
