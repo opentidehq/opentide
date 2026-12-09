@@ -13,7 +13,7 @@
 analyze_corpus = 5249050
 analyze_corpus_allocations = 13162
 analyze_external = 28542398
-analyze_external_allocations = 53483
+analyze_external_allocations = 53473
 parse_corpus = 2887340
 parse_corpus_allocations = 4461
 parse_external = 14963694
