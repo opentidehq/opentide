@@ -169,6 +169,23 @@ fn a_trailing_not_is_text_from_kibana_9_6() {
     );
 }
 
+/// `parse_memo_on` reads a trailing `not` as text only when asked: the
+/// default reading of a broken query is returned as it is (a mutant that
+/// parsed with the flag whenever the text had an error went unseen).
+#[test]
+fn the_trailing_not_reading_is_the_flags_alone() {
+    for source in ["a and not ", "not "] {
+        assert!(
+            !parser::parse_memo_on(source, false).1.errors.is_empty(),
+            "{source:?}"
+        );
+        assert!(
+            parser::parse_memo_on(source, true).1.errors.is_empty(),
+            "{source:?}"
+        );
+    }
+}
+
 /// OpenSearch Dashboards runs its own fork of Kibana's grammar: a stack
 /// does not lift its findings (#3253, review of #3244).
 #[test]
