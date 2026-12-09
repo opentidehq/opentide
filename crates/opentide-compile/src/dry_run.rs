@@ -6,6 +6,7 @@
 //! `--json` snapshot cases hold; the CLI wraps them in its envelope. Nothing
 //! is sent and nothing is written.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
@@ -16,7 +17,7 @@ use crate::config::Config;
 use crate::json::{Json, Object};
 use crate::plan::{self, Change, PlanError, Scope, SelectOptions};
 use crate::preview;
-use crate::rule::Rule;
+use crate::rule::{CompileError, Rule};
 use crate::strategy::{self, RunStrategies, StatusStrategy};
 use crate::{Context, Owned};
 
@@ -730,6 +731,11 @@ fn preview_deployment(
     let mut diagnostics: Vec<Json> = Vec::new();
     for (platform, uuids) in deployment {
         let key = PlatformKey::new(platform);
+        let clashes = if platform == crate::harfanglab::PLATFORM {
+            harfanglab_clashes(&cx, targets.get(platform))
+        } else {
+            HashMap::new()
+        };
         let mut entries = Vec::new();
         for uuid in uuids {
             let Some(object) = index.get("rule", uuid) else {
@@ -755,6 +761,10 @@ fn preview_deployment(
             let known =
                 |tenant: &str| plan::state_id(fs, &workspace_root, &canonical, platform, tenant);
             let entry = preview::preview_planned(&cx, &key, &rule, &tenants, &known);
+            // Two rules of one YARA name on a tenant refuse together (#3267).
+            let entry = clashes
+                .get(&rule.uuid)
+                .map_or(entry, |error| preview::failure(&rule, error));
             if entry.get("status").and_then(Json::as_str) == Some("failed") {
                 failing.push((platform.clone(), rule.uuid.clone()));
                 diagnostics.push(diagnostic(platform, &entry, workspace.root()));
@@ -772,6 +782,30 @@ fn preview_deployment(
         failing,
         diagnostics,
     }
+}
+
+/// Each rule of a tenant's HarfangLab rules that shares a YARA name with
+/// another of that tenant's (#3267), by uuid, with its error: one pass per
+/// tenant over the rules it receives.
+fn harfanglab_clashes(
+    cx: &Context<'_>,
+    tenants: Option<&IndexMap<String, Vec<String>>>,
+) -> HashMap<String, CompileError> {
+    let mut clashes = HashMap::new();
+    for ids in tenants.into_iter().flat_map(IndexMap::values) {
+        let rules: Vec<Rule> = ids
+            .iter()
+            .filter_map(|id| {
+                let object = cx.index.get("rule", id)?;
+                Some(Rule::new(
+                    object.root()?,
+                    Some(object.path.to_string_lossy().into_owned()),
+                ))
+            })
+            .collect();
+        clashes.extend(crate::harfanglab::yara_name_clashes(cx, &rules));
+    }
+    clashes
 }
 
 /// Each (platform, tenant) the rules are routed to.
