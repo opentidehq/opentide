@@ -198,10 +198,7 @@ fn parse_error(tree: &Tree, err: &opentide_parse::SyntaxError, source: &str) -> 
         .find(|n| n.kind() == K::Error && usize::from(n.text_range().start()) >= end);
     let span = node.map_or(point(end), |n| {
         let r = n.text_range();
-        ByteSpan::new(
-            usize::from(r.start()),
-            usize::from(r.end()).max(usize::from(r.start()) + 1),
-        )
+        ByteSpan::new(usize::from(r.start()), usize::from(r.end()))
     });
     // The nesting limit: the parser's own words, never the query it stopped on
     // (the error node holds the rest of it).
@@ -224,10 +221,11 @@ fn parse_error(tree: &Tree, err: &opentide_parse::SyntaxError, source: &str) -> 
 fn unclosed_at(tree: &Tree, source: &str, at: usize) -> Option<(String, ByteSpan)> {
     let offset = rowan::TextSize::from(u32::try_from(at).ok()?);
     let token = tree.root.token_at_offset(offset).right_biased()?;
-    if token.kind() != K::ErrorToken || token.text_range().start() != offset {
+    if token.kind() != K::ErrorToken {
         return None;
     }
-    let span = ByteSpan::new(at, source.len().max(at + 1));
+    // The error token is a byte at `at` (one `"` or `/`), so `at < source.len()`.
+    let span = ByteSpan::new(at, source.len());
     if token.text() == "\"" {
         return Some((
             "Lucene syntax error: a quoted phrase is never closed".into(),
