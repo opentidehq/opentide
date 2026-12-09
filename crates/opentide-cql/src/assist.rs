@@ -391,6 +391,12 @@ fn name_before(lhs: &str) -> &str {
     unquote(crate::cut(lhs, start, lhs.len()))
 }
 
+/// Whether a parameter's value is a function call or a subquery, where function names are
+/// completed.
+fn takes_functions(p: &Parameter) -> bool {
+    p.query || p.ty.contains("function")
+}
+
 /// Completion at byte `offset` of `source`.
 pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
     let Some(before) = source.get(..offset.min(source.len())) else {
@@ -428,7 +434,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
                         .map(|v| CompletionItem::new(v.clone(), "enum"))
                         .collect();
                 }
-                if p.query || p.ty.contains("function") {
+                if takes_functions(p) {
                     return function_items(catalog).collect();
                 }
                 if p.ty == "boolean" {
@@ -949,6 +955,21 @@ mod tests {
         assert_eq!(at("zzz_unknown="), Vec::<String>::new());
         // An operator that is not `=` offers no values.
         assert_ne!(at("#repo=="), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_parameter_takes_functions_for_a_subquery_or_a_function_type() {
+        let mut p = parameter("p");
+        assert!(!takes_functions(&p));
+        p.ty = "integer".to_owned();
+        assert!(!takes_functions(&p));
+        p.query = true;
+        assert!(takes_functions(&p));
+        p.query = false;
+        for ty in ["function", "array<function>"] {
+            p.ty = ty.to_owned();
+            assert!(takes_functions(&p), "{ty}");
+        }
     }
 
     #[test]
