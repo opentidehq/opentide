@@ -3370,7 +3370,7 @@ impl<'a> LineIndex<'a> {
     }
 
     /// The position of byte `offset`: [`offset_to_position`]'s result, by
-    /// binary search ([`LineTable::position_of`]).
+    /// binary search (`LineTable::position_of`).
     ///
     /// Proved: for a text within the 4 GiB bound, `position_placed`.
     #[expect(
