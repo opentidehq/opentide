@@ -212,6 +212,23 @@ mod tests {
         }
     }
 
+    /// A `'` inside a word opens no string: the `)` after `don't` has no
+    /// `(`, and a string read from that quote would hide it. At a token start
+    /// the quote does open one, which hides the `)` the same way.
+    #[test]
+    fn a_quote_inside_a_word_opens_no_string() {
+        assert_eq!(
+            found("index=a msg=don't )"),
+            Some((18, "unbalanced parentheses: this ')' has no matching '('"))
+        );
+        assert_eq!(
+            found("index=a (don't"),
+            Some((8, "unbalanced parentheses: this '(' is never closed"))
+        );
+        assert_eq!(found("index=a x='a )' b"), None);
+        assert_eq!(found("index=a 'a )' b"), None);
+    }
+
     #[test]
     fn the_syntax_error_names_the_parenthesis() {
         for (src, at, text) in [
