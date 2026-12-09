@@ -471,6 +471,73 @@ impl Nodes {
     }
 }
 
+/// Two records are the same but for the shared bit: the payload, the marks, the written text's
+/// place, and the kind and written length in `meta`.
+pub(crate) open spec fn same_core(a: Rec, b: Rec) -> bool {
+    &&& a.payload == b.payload
+    &&& a.start == b.start
+    &&& a.end == b.end
+    &&& a.written == b.written
+    &&& kind_of(a.meta) == kind_of(b.meta)
+    &&& written_len(a.meta) == written_len(b.meta)
+}
+
+/// The buffers `b` are the buffers `a` with more written after: every record is the same but
+/// for its shared bit, and the children and the text are `a`'s followed by more. What a node
+/// reads, in `a`, it reads the same in `b`.
+pub(crate) open spec fn grows(
+    ar: Seq<Rec>,
+    ak: Seq<NodeId>,
+    ab: Seq<u8>,
+    br: Seq<Rec>,
+    bk: Seq<NodeId>,
+    bb: Seq<u8>,
+) -> bool {
+    &&& ar.len() <= br.len()
+    &&& forall|i: int| 0 <= i < ar.len() ==> same_core(#[trigger] ar[i], br[i])
+    &&& ak.len() <= bk.len()
+    &&& forall|i: int| 0 <= i < ak.len() ==> (#[trigger] ak[i]) == bk[i]
+    &&& ab.len() <= bb.len()
+    &&& forall|i: int| 0 <= i < ab.len() ==> (#[trigger] ab[i]) == bb[i]
+}
+
+/// `grows` is reflexive.
+pub(crate) proof fn lemma_grows_refl(r: Seq<Rec>, k: Seq<NodeId>, b: Seq<u8>)
+    ensures
+        grows(r, k, b, r, k, b),
+{
+}
+
+/// `grows` is transitive.
+pub(crate) proof fn lemma_grows_trans(
+    ar: Seq<Rec>,
+    ak: Seq<NodeId>,
+    ab: Seq<u8>,
+    br: Seq<Rec>,
+    bk: Seq<NodeId>,
+    bb: Seq<u8>,
+    cr: Seq<Rec>,
+    ck: Seq<NodeId>,
+    cb: Seq<u8>,
+)
+    requires
+        grows(ar, ak, ab, br, bk, bb),
+        grows(br, bk, bb, cr, ck, cb),
+    ensures
+        grows(ar, ak, ab, cr, ck, cb),
+{
+    assert forall|i: int| 0 <= i < ar.len() implies same_core(#[trigger] ar[i], cr[i]) by {
+        assert(same_core(ar[i], br[i]));
+        assert(same_core(br[i], cr[i]));
+    }
+    assert forall|i: int| 0 <= i < ak.len() implies (#[trigger] ak[i]) == ck[i] by {
+        assert(ak[i] == bk[i]);
+    }
+    assert forall|i: int| 0 <= i < ab.len() implies (#[trigger] ab[i]) == cb[i] by {
+        assert(ab[i] == bb[i]);
+    }
+}
+
 /// A scalar's value as its record holds it, when it is not text.
 #[derive(Clone, Copy)]
 pub(crate) enum Bits {
@@ -513,6 +580,23 @@ impl Writer {
     /// The records.
     pub(crate) closed spec fn recs(&self) -> Seq<Rec> {
         self.recs@
+    }
+
+    /// The children buffer.
+    pub(crate) closed spec fn kids(&self) -> Seq<NodeId> {
+        self.kids@
+    }
+
+    /// What this writer wrote, `before` had written already, unchanged but for shared bits.
+    pub(crate) closed spec fn grew_from(&self, before: &Writer) -> bool {
+        grows(
+            before.recs@,
+            before.kids@,
+            encode_utf8(before.text@),
+            self.recs@,
+            self.kids@,
+            encode_utf8(self.text@),
+        )
     }
 
     /// The children of the collections open, on the scratch stack.
@@ -560,6 +644,7 @@ impl Writer {
             final(self).wf(),
             final(self).count() == old(self).count(),
             final(self).recs() == old(self).recs(),
+            final(self).grew_from(old(self)),
             forall|range: (u32, u32)| #[trigger] old(self).text_at(range) ==> final(self).text_at(range),
             r is Ok ==> final(self).text_at(r->Ok_0) && final(self).bytes().subrange(
                 r->Ok_0.0 as int,
@@ -583,6 +668,10 @@ impl Writer {
             assert(len == encode_utf8(text@).len());
             assert(bytes == encode_utf8(before) + encode_utf8(text@));
             assert(bytes.subrange(offset as int, offset + len) =~= encode_utf8(text@));
+            assert forall|i: int| 0 <= i < encode_utf8(before).len() implies (
+            #[trigger] encode_utf8(before)[i]) == bytes[i] by {
+                assert(bytes[i] == (encode_utf8(before) + encode_utf8(text@))[i]);
+            }
             assert forall|id: int| 0 <= id < self.recs@.len() implies #[trigger] rec_wf(
                 self.recs@,
                 self.kids@,
@@ -665,6 +754,7 @@ impl Writer {
             final(self).kids@ == old(self).kids@,
             final(self).text@ == old(self).text@,
             final(self).stack@ == old(self).stack@,
+            final(self).grew_from(old(self)),
             r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
             r is Err ==> final(self).recs() == old(self).recs(),
     {
@@ -715,6 +805,7 @@ impl Writer {
             written matches Some(range) ==> old(self).text_at(range),
         ensures
             final(self).wf(),
+            final(self).grew_from(old(self)),
             r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
             r is Err ==> final(self).count() == old(self).count(),
             forall|range: (u32, u32)| #[trigger] old(self).text_at(range) ==> final(self).text_at(range),
@@ -744,6 +835,7 @@ impl Writer {
             written matches Some(range) ==> old(self).text_at(range),
         ensures
             final(self).wf(),
+            final(self).grew_from(old(self)),
             r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
             r is Err ==> final(self).count() == old(self).count(),
             forall|range: (u32, u32)| #[trigger] old(self).text_at(range) ==> final(self).text_at(range),
@@ -767,6 +859,7 @@ impl Writer {
             old(self).text_at(range),
         ensures
             final(self).wf(),
+            final(self).grew_from(old(self)),
             r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
             r is Err ==> final(self).count() == old(self).count(),
     {
@@ -802,6 +895,7 @@ impl Writer {
             final(self).wf(),
             final(self).count() == old(self).count(),
             final(self).stack() == old(self).stack().push(id),
+            final(self).grew_from(old(self)),
     {
         self.stack.push(id);
     }
@@ -812,6 +906,7 @@ impl Writer {
             old(self).wf(),
         ensures
             final(self).wf(),
+            final(self).grew_from(old(self)),
             final(self).count() == old(self).count(),
     {
         self.stack.pop();
@@ -827,6 +922,7 @@ impl Writer {
             old(self).wf(),
         ensures
             final(self).wf(),
+            final(self).grew_from(old(self)),
             r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
             r is Err ==> final(self).count() == old(self).count(),
     {
@@ -882,6 +978,7 @@ impl Writer {
             old(self).wf(),
         ensures
             final(self).wf(),
+            final(self).grew_from(old(self)),
             final(self).count() == old(self).count(),
     {
         if (id as usize) < self.recs.len() {
@@ -1104,6 +1201,7 @@ impl Writer {
         ensures
             final(self).wf(),
             final(self).count() >= old(self).count(),
+            final(self).grew_from(old(self)),
             r is Ok ==> (r->Ok_0 as int) < final(self).count(),
     {
         let rec = *src.rec(id);
@@ -1153,6 +1251,7 @@ impl Writer {
             memo_below(old(memo)@, old(self).count()),
         ensures
             final(self).wf(),
+            final(self).grew_from(old(self)),
             r is Ok ==> (r->Ok_0 as int) < final(self).count(),
     {
         proof {
@@ -1166,6 +1265,7 @@ impl Writer {
         loop
             invariant
                 self.wf(),
+                self.grew_from(old(self)),
                 nodes_wf(recs, kids, bytes),
                 recs == src.recs@,
                 kids == src.kids@,
@@ -1212,6 +1312,7 @@ impl Writer {
             loop
                 invariant
                     self.wf(),
+                    self.grew_from(old(self)),
                     nodes_wf(recs, kids, bytes),
                     recs == src.recs@,
                     kids == src.kids@,
