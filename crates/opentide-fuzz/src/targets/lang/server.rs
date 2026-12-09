@@ -126,40 +126,46 @@ fn extension(language: LanguageId) -> &'static str {
 }
 
 /// The LSP position of byte `offset` of `text`: the line, and the column in
-/// UTF-16 units. Counted here, not by `opentide_core`, whose conversion counts
-/// as a scan from the text's start.
+/// UTF-16 units, lines ended as LSP 3.17 ends them (`\n`, `\r\n`, a lone `\r`);
+/// an offset between a `\r` and its `\n` reads as the start of the break.
+/// Counted here, not by `opentide_core`, whose conversion counts as a scan
+/// from the text's start.
 #[must_use]
 pub fn position_at(text: &str, offset: usize) -> Position {
-    let before = text.get(..offset).unwrap_or(text);
-    let line = before.matches('\n').count();
-    let start = before.rfind('\n').map_or(0, |i| i + 1);
+    let mut end = offset.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let before = text.get(..end).unwrap_or_default();
+    if before.ends_with('\r') && text.get(end..).is_some_and(|rest| rest.starts_with('\n')) {
+        end -= 1;
+    }
+    let before = text.get(..end).unwrap_or_default();
+    let ranges = crate::oracles::lsp_line_ranges(before);
+    let (start, last) = ranges.last().copied().unwrap_or_default();
     let character: usize = before
-        .get(start..)
+        .get(start..last)
         .unwrap_or_default()
         .chars()
         .map(char::len_utf16)
         .sum();
     Position {
-        line: u32::try_from(line).unwrap_or(u32::MAX),
+        line: u32::try_from(ranges.len() - 1).unwrap_or(u32::MAX),
         character: u32::try_from(character).unwrap_or(u32::MAX),
     }
 }
 
 /// The byte offset of an LSP position that lies in `text`, or `None`.
 fn offset_of(text: &str, position: Position) -> Option<usize> {
-    let mut start = 0usize;
-    for _ in 0..position.line {
-        start += text.get(start..)?.find('\n')? + 1;
-    }
-    let line = text.get(start..)?.split('\n').next()?;
+    let (start, end) = *crate::oracles::lsp_line_ranges(text).get(position.line as usize)?;
     let mut units = 0u32;
-    for (at, ch) in line.char_indices() {
+    for (at, ch) in text.get(start..end)?.char_indices() {
         if units == position.character {
             return Some(start + at);
         }
         units += u32::try_from(ch.len_utf16()).ok()?;
     }
-    (units == position.character).then_some(start + line.len())
+    (units == position.character).then_some(end)
 }
 
 /// A request message.
@@ -593,9 +599,19 @@ mod tests {
                 character: 1
             }
         );
-        for offset in [0, 1, 5, 6, 7, 8, text.len()] {
+        for offset in [0, 1, 5, 6, 8, text.len()] {
             assert_eq!(offset_of(text, position_at(text, offset)), Some(offset));
         }
+        // Between a `\r` and its `\n` is no position: it reads as the `\r`'s.
+        assert_eq!(position_at(text, 7), position_at(text, 6));
+        // A lone `\r` ends a line.
+        assert_eq!(
+            position_at("a\rb", 3),
+            Position {
+                line: 1,
+                character: 1
+            }
+        );
         assert_eq!(
             offset_of(
                 text,
