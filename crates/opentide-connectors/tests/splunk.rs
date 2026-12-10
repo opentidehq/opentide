@@ -480,12 +480,31 @@ fn splunk_query_sends_the_documented_requests() {
     ));
 }
 
+/// `splunk/validate` with its gateway's 504 to the parser answered on every
+/// send: the parser only reads the query, so it is sent again three times
+/// (#3425), on the standard policy with its waits shortened.
+fn validate_retried() -> Replayed {
+    let mut cassette = support::cassette("splunk/validate");
+    let gateway = cassette.interactions.pop().unwrap();
+    assert_eq!(gateway.response.status, 504);
+    cassette
+        .interactions
+        .extend(std::iter::repeat_n(gateway, 4));
+    let mut settings = splunk::http_settings(Duration::from_secs(120));
+    assert_eq!(
+        settings.retry,
+        opentide_connectors::retry::RetryPolicy::standard()
+    );
+    settings.retry.base_delay = Duration::from_millis(1);
+    Replayed::start_with(cassette, splunk::PLATFORM, SETUP, "SPLUNK_TOKEN", &settings)
+}
+
 #[test]
 fn splunk_validate_parses_without_a_search() {
     let inputs = fixture("splunk");
     let validate = inputs.get("validate").unwrap();
     let window = window(validate.get("window").unwrap());
-    let tenant = replay("splunk/validate");
+    let tenant = validate_retried();
     let connector = Splunk::new();
     let outcomes = block_on(async {
         let mut outcomes = Vec::new();

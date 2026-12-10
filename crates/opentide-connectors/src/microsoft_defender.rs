@@ -184,11 +184,17 @@ impl MicrosoftDefender {
                 SCOPE,
                 || crate::entra::sign_in(cx, CREDENTIALS, SCOPE),
                 |token| {
-                    let builder = cx
+                    let mut builder = cx
                         .http
                         .request(method.clone(), url)
                         .secret_header("Authorization", format!("Bearer {}", token.expose()))
                         .header("Content-Type", "application/json");
+                    if url == HUNTING_QUERY_ENDPOINT {
+                        // A hunting query only reads: a 408, a 429 or a
+                        // gateway's 502, 503 or 504 is sent again,
+                        // `Retry-After` honoured (`crate::retry`, #3425).
+                        builder = builder.idempotent();
+                    }
                     match &bytes {
                         Some(bytes) => builder.body(bytes.clone()),
                         None => builder,
@@ -304,31 +310,7 @@ impl MicrosoftDefender {
             .await
             .map_err(|error| error.into_connector(tenant))?;
         if answer.status != 200 {
-            let mut message = format!(
-                "Graph refused the hunting query on {tenant} (HTTP {})",
-                answer.status
-            );
-            if answer.status == 403 {
-                message.push_str(": the app registration needs ThreatHunting.Read.All");
-            }
-            let detail = answer
-                .not_json_detail()
-                .unwrap_or_else(|| error_message(&answer));
-            if answer.status == 403 {
-                // The app registration's permission, not the query: the
-                // tenant's failure (#1658, E8).
-                return Err(ConnectorError::authentication(
-                    PLATFORM,
-                    tenant,
-                    format!("{message}: {detail}"),
-                ));
-            }
-            return Err(ConnectorError::refused(
-                PLATFORM,
-                tenant,
-                message,
-                Some(detail),
-            ));
+            return Err(hunting_failure(&answer, tenant));
         }
         let Some((columns, rows)) = result_of(&answer) else {
             return Err(ConnectorError::refused(
@@ -373,6 +355,48 @@ impl MicrosoftDefender {
             warnings: Vec::new(),
         })
     }
+}
+
+/// A hunting query answered with *answer*, not a 200, as an error that
+/// names the status and Graph's `error.code` (#3425): a 403 is the app
+/// registration's permission, not the query (the tenant's failure, #1658,
+/// E8); a 5xx, a 408 or a 429 still there after the retries says nothing
+/// about the query ([`crate::error::is_inconclusive`]); any other status is a
+/// refusal of the query.
+fn hunting_failure(answer: &Answer, tenant: &str) -> ConnectorError {
+    let status = answer.status;
+    let code = answer
+        .error_code()
+        .map(|code| format!(" ({code})"))
+        .unwrap_or_default();
+    let detail = answer
+        .not_json_detail()
+        .unwrap_or_else(|| error_message(answer));
+    if status == 403 {
+        return ConnectorError::authentication(
+            PLATFORM,
+            tenant,
+            format!(
+                "Graph refused the hunting query with HTTP 403{code} on {tenant}: the app \
+                 registration needs ThreatHunting.Read.All: {detail}"
+            ),
+        );
+    }
+    if crate::error::is_inconclusive(status) {
+        return ConnectorError::inconclusive(
+            PLATFORM,
+            tenant,
+            status,
+            format!("Graph answered the hunting query with HTTP {status}{code} on {tenant}"),
+            Some(detail),
+        );
+    }
+    ConnectorError::refused(
+        PLATFORM,
+        tenant,
+        format!("Graph refused the hunting query with HTTP {status}{code} on {tenant}"),
+        Some(detail),
+    )
 }
 
 /// *body* as `requests`' `json=` writes it.
@@ -1505,6 +1529,64 @@ mod tests {
         let mut answer = answer_to_bearer(body);
         answer.status = status;
         answer
+    }
+
+    /// A hunting query's failure names the status and `error.code`
+    /// (#3425): a 403 is the tenant's, a 5xx, a 408 or a 429 inconclusive,
+    /// any other status a refusal of the query.
+    #[test]
+    fn a_failed_hunting_query_is_named_by_its_status_and_code() {
+        let failure = |status: u16, body: &str| hunting_failure(&answered(status, body), "lab");
+        let unavailable = r#"{"error":{"code":"ServiceUnavailable","message":"Try later"}}"#;
+        match failure(503, unavailable) {
+            ConnectorError::Inconclusive {
+                message,
+                status,
+                detail,
+                ..
+            } => assert_eq!(
+                (message.as_str(), status, detail.as_deref()),
+                (
+                    "Graph answered the hunting query with HTTP 503 (ServiceUnavailable) on lab",
+                    503,
+                    Some("Try later")
+                )
+            ),
+            other => panic!("{other:?}"),
+        }
+        let syntax = r#"{"error":{"code":"BadRequest","message":"Syntax error near 'whre'"}}"#;
+        assert_eq!(
+            failure(400, syntax).text(),
+            "Graph refused the hunting query with HTTP 400 (BadRequest) on lab: Syntax error \
+             near 'whre'"
+        );
+        assert!(matches!(
+            failure(400, syntax),
+            ConnectorError::Refused { .. }
+        ));
+        match failure(403, r#"{"error":{"code":"Forbidden","message":"no"}}"#) {
+            ConnectorError::Authentication { message, .. } => assert_eq!(
+                message,
+                "Graph refused the hunting query with HTTP 403 (Forbidden) on lab: the app \
+                 registration needs ThreatHunting.Read.All: no"
+            ),
+            other => panic!("{other:?}"),
+        }
+        for (status, inconclusive) in [
+            (404, false),
+            (407, false),
+            (408, true),
+            (429, true),
+            (499, false),
+            (500, true),
+            (599, true),
+        ] {
+            assert_eq!(
+                matches!(failure(status, "{}"), ConnectorError::Inconclusive { .. }),
+                inconclusive,
+                "{status}"
+            );
+        }
     }
 
     /// What the list reads of a page: the rules of `value` when it is a list,

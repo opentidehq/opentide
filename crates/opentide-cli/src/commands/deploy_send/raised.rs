@@ -152,7 +152,8 @@ pub(super) fn raised(error: &ConnectorError) -> Raised {
         // `DeployError::from` must say what it fails.
         ConnectorError::Answer { .. }
         | ConnectorError::Refused { .. }
-        | ConnectorError::QueryTimedOut { .. } => Stops::Rule,
+        | ConnectorError::QueryTimedOut { .. }
+        | ConnectorError::Inconclusive { .. } => Stops::Rule,
     };
     described(error).stopping(stops)
 }

@@ -1521,8 +1521,8 @@ fn overlaps(skip: &[ByteSpan], start: usize, end: usize) -> bool {
 
 /// `spans` with `start..end` as `capture`, unless it is empty or overlaps a
 /// span of `skip` ([`merged`]) or one in `spans`. `spans` is kept in order
-/// and without overlaps, so only the spans on each side of `start..end` are
-/// read (#3220).
+/// and without overlaps, so only the first span that ends after `start` can
+/// overlap `start..end` (#3220).
 fn push_span(
     spans: &mut Vec<(ByteSpan, &'static str)>,
     skip: &[ByteSpan],
@@ -1533,13 +1533,8 @@ fn push_span(
     if start >= end || overlaps(skip, start, end) {
         return;
     }
-    let at = spans.partition_point(|(span, _)| span.start < start);
-    let before = at
-        .checked_sub(1)
-        .and_then(|i| spans.get(i))
-        .is_some_and(|(span, _)| start < span.end);
-    let after = spans.get(at).is_some_and(|(span, _)| end > span.start);
-    if before || after {
+    let at = spans.partition_point(|(span, _)| span.end <= start);
+    if spans.get(at).is_some_and(|(span, _)| span.start < end) {
         return;
     }
     spans.insert(at, (ByteSpan::new(start, end), capture));
@@ -2095,6 +2090,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn push_span_takes_a_span_that_touches_its_neighbours() {
+        let mut spans = vec![(ByteSpan::new(0, 2), "a"), (ByteSpan::new(8, 10), "c")];
+        push_span(&mut spans, &[], 2, 8, "b");
+        assert_eq!(
+            spans,
+            [
+                (ByteSpan::new(0, 2), "a"),
+                (ByteSpan::new(2, 8), "b"),
+                (ByteSpan::new(8, 10), "c")
+            ]
+        );
+        push_span(&mut spans, &[], 1, 3, "x");
+        push_span(&mut spans, &[], 7, 9, "x");
+        push_span(&mut spans, &[], 2, 8, "x");
+        push_span(&mut spans, &[], 3, 3, "x");
+        assert_eq!(spans.len(), 3);
     }
 
     #[test]

@@ -663,6 +663,9 @@ fn record_result(
             }
             | ConnectorError::QueryTimedOut {
                 message, detail, ..
+            }
+            | ConnectorError::Inconclusive {
+                message, detail, ..
             },
         ) => {
             outcome.error = Some(message);

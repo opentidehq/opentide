@@ -38,12 +38,41 @@ fn replay(scenario: &str) -> Replayed {
     )
 }
 
+/// *cassette* replayed on the standard retry policy, its waits shortened.
+fn replay_with(cassette: opentide_cassette::Cassette) -> Replayed {
+    let mut settings = microsoft_defender::http_settings();
+    assert_eq!(
+        settings.retry,
+        opentide_connectors::retry::RetryPolicy::standard()
+    );
+    settings.retry.base_delay = std::time::Duration::from_millis(1);
+    Replayed::start_with(
+        cassette,
+        microsoft_defender::PLATFORM,
+        SETUP,
+        "DEFENDER_CLIENT_SECRET",
+        &settings,
+    )
+}
+
+/// `defender/query` with its gateway's 502 answered on every send: a
+/// hunting query only reads, so it is sent again three times (#3425).
+fn query_retried() -> Replayed {
+    let mut cassette = support::cassette("defender/query");
+    let gateway = cassette.interactions.pop().unwrap();
+    assert_eq!(gateway.response.status, 502);
+    cassette
+        .interactions
+        .extend(std::iter::repeat_n(gateway, 4));
+    replay_with(cassette)
+}
+
 #[test]
 fn defender_query_sends_the_documented_requests() {
     let inputs = fixture("defender");
     let query = inputs.get("query").unwrap();
     let window = window(query.get("window").unwrap());
-    let tenant = replay("defender/query");
+    let tenant = query_retried();
     let connector = MicrosoftDefender::new();
     let outcomes = block_on(async {
         let mut outcomes = Vec::new();
@@ -82,27 +111,71 @@ fn defender_query_sends_the_documented_requests() {
     );
     // The 403 is the app registration's, not the query's: an
     // authentication failure, which `validate query --live` reports as the
-    // tenant's (#1658, E8); the others are the query's refusals.
-    let refusals: Vec<String> = outcomes[1..]
+    // tenant's (#1658, E8); the 400 is the query's refusal; the gateway's 502,
+    // still there after the retries, says nothing about the query (#3425).
+    let failures: Vec<String> = outcomes[1..]
         .iter()
         .map(|outcome| match outcome {
             Err(refused @ ConnectorError::Refused { .. }) => refused.text(),
             Err(ConnectorError::Authentication { message, .. }) => format!("auth: {message}"),
+            Err(answer @ ConnectorError::Inconclusive { status, .. }) => {
+                format!("inconclusive {status}: {}", answer.text())
+            }
             other => panic!("{other:?}"),
         })
         .collect();
+    // The cassette redacts Graph's `error.code`: the replay answers the
+    // bearer's own value, which the error masks.
     assert_eq!(
-        refusals,
+        failures,
         [
-            "Graph refused the hunting query on replayed (HTTP 400): Syntax error near 'whre'",
-            "auth: Graph refused the hunting query on replayed (HTTP 403): the app registration \
-             needs ThreatHunting.Read.All: Insufficient privileges to complete the operation.",
-            "Graph refused the hunting query on replayed (HTTP 502): HTTP 502 with an HTML page \
-             titled \"502 Bad Gateway\": HTTP 502 Bad Gateway is what a gateway or proxy in front \
-             of the tenant answers when the tenant does not answer it in time, so the url and \
-             port are not at fault when other requests to the same address succeed",
+            "Graph refused the hunting query with HTTP 400 (***) on replayed: Syntax error near \
+             'whre'",
+            "auth: Graph refused the hunting query with HTTP 403 (***) on replayed: the app \
+             registration needs ThreatHunting.Read.All: Insufficient privileges to complete the \
+             operation.",
+            "inconclusive 502: Graph answered the hunting query with HTTP 502 on replayed: HTTP \
+             502 with an HTML page titled \"502 Bad Gateway\": HTTP 502 Bad Gateway is what a \
+             gateway or proxy in front of the tenant answers when the tenant does not answer it \
+             in time, so the url and port are not at fault when other requests to the same \
+             address succeed",
         ]
     );
+}
+
+/// A hunting query Graph answers with a 503 and then a 200 is sent again
+/// once and passes (#3425).
+#[test]
+fn defender_a_transient_answer_to_a_hunting_query_is_sent_again() {
+    let full = support::cassette("defender/query");
+    let mut unavailable = full.interactions[1].clone();
+    unavailable.response.status = 503;
+    unavailable.response.body =
+        Body::Text(r#"{"error":{"code":"ServiceUnavailable","message":"Try later"}}"#.into());
+    let cassette = opentide_cassette::Cassette::new(
+        &full.scenario,
+        full.recorded_from.clone(),
+        vec![
+            full.interactions[0].clone(),
+            unavailable,
+            full.interactions[1].clone(),
+        ],
+    );
+    let tenant = replay_with(cassette);
+    let inputs = fixture("defender");
+    let query = inputs.get("query").unwrap();
+    let window = window(query.get("window").unwrap());
+    let first = &items(query.get("queries").unwrap())[0];
+    let mut request = QueryRequest::new(text(first.get("text").unwrap()), "kql", window);
+    request.limit = 1;
+    let outcome = block_on(async {
+        MicrosoftDefender::new()
+            .run(tenant.cx(), &request, window.end)
+            .await
+    })
+    .unwrap();
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(outcome.unwrap().rows.len(), 1);
 }
 
 #[test]

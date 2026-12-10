@@ -9,7 +9,10 @@
 //! checked as a whole: its advisories, its Elasticsearch checks and a preview
 //! of the rule deploy would create. A refusal fails that query, a query that
 //! gets no answer in time fails itself, and three in a row (or a tenant that
-//! answers nothing) report the tenant unreachable.
+//! answers nothing) report the tenant unreachable. An answer that says
+//! nothing about the query (a server error, or a rate limit still there after
+//! the retries) leaves it unverified: a run with no other failure exits 2,
+//! as a check that could not run (#3425).
 //!
 //! Nothing here writes to the workspace. The run's result is a
 //! [`CommandResult`] ([`Live::result`]): its own keys in a fixed order,
@@ -50,6 +53,9 @@ pub const UNREACHABLE_AFTER_TIMEOUTS: usize = 3;
 pub const QUERY_CHECK_TIMEOUT: &str = "query_check_timeout";
 /// The code of a query a tenant refused as invalid.
 pub const QUERY_REJECTED: &str = "query_rejected";
+/// The code of a check whose answer says nothing about the query: a server
+/// error, or a 408 or 429 still there after the retries (#3425).
+pub const QUERY_UNVERIFIED: &str = "query_unverified";
 /// The code of a setup whose credentials are unset (the connectors').
 pub const CREDENTIAL_UNSET: &str = "credential_unset";
 /// The code of a tenant that cannot be reached (the connectors').
@@ -846,6 +852,7 @@ fn stopped_result(
     if let Some(rejected) = rejected_json(platform, report) {
         result.data.insert("rejected".into(), rejected);
     }
+    push_unverified(&mut result, report);
     if !refused.is_empty() {
         result
             .data
@@ -883,11 +890,7 @@ fn refused_result(
     }
     if !report.checks.is_empty() {
         extra.insert("queries_validated".into(), Json::from(report.checks.len()));
-        let rejected = report
-            .checks
-            .iter()
-            .filter(|check| !check.errors.is_empty())
-            .count();
+        let rejected = report.checks.iter().filter(|check| check.fails()).count();
         extra.insert("queries_rejected".into(), Json::from(rejected));
     }
     if let Some(rejected) = rejected_json(platform, report) {
@@ -896,7 +899,7 @@ fn refused_result(
     let timed_out: Vec<&RuleCheck> = report
         .checks
         .iter()
-        .filter(|check| check.code.is_some())
+        .filter(|check| check.code == Some(QUERY_CHECK_TIMEOUT))
         .collect();
     if !timed_out.is_empty() {
         extra.insert("check_timeout".into(), Json::Float(timeout));
@@ -905,6 +908,7 @@ fn refused_result(
             Json::Array(timed_out.iter().map(|check| check.to_json()).collect()),
         );
     }
+    push_unverified(&mut result, report);
     if report.checks.iter().any(|check| !check.warnings.is_empty()) {
         result.warnings = vec![format!("Query validation reported warnings for {platform}")];
     }
@@ -912,26 +916,36 @@ fn refused_result(
 }
 
 /// The result of a check every tenant answered: passed, or failed with the
-/// rejected queries; the checks that timed out, and the warnings.
+/// rejected queries; the checks that timed out, and the warnings. A run
+/// whose only failures are unverified checks exits 2 (`query_unverified`):
+/// it could not tell whether those queries run; a rejection or a timeout
+/// still exits 1 (#3425).
 fn checked_result(
     platform: &str,
     report: &CheckReport,
     reach: &Reach<'_>,
     timeout: f64,
 ) -> CommandResult {
-    let failed_any = report.checks.iter().any(|check| !check.errors.is_empty());
+    let failed_any = report.checks.iter().any(RuleCheck::fails);
+    let unverified = report
+        .checks
+        .iter()
+        .filter(|check| check.is_unverified())
+        .count();
     let warned = report.checks.iter().any(|check| !check.warnings.is_empty());
     let queries = reach.queries();
     let tenants = plural(reach.tenants.len(), "tenant", "tenants");
     let mut message = if failed_any {
         format!("Queries rejected on {platform} · {queries} checked on {tenants}")
+    } else if unverified > 0 {
+        format!("Queries unverified on {platform} · {queries} checked on {tenants}")
     } else {
         format!("{} valid on {tenants}", plural(queries, "query", "queries"))
     };
     let timed_out: Vec<&RuleCheck> = report
         .checks
         .iter()
-        .filter(|check| check.code.is_some())
+        .filter(|check| check.code == Some(QUERY_CHECK_TIMEOUT))
         .collect();
     if !timed_out.is_empty() {
         message.push_str(&format!(
@@ -940,17 +954,19 @@ fn checked_result(
             timeout
         ));
     }
+    if unverified > 0 {
+        message.push_str(&format!(" · {unverified} unverified"));
+    }
+    let (status, exit) = if failed_any {
+        (Status::Failed, ExitCode::Failure)
+    } else if unverified > 0 {
+        (Status::Failed, ExitCode::Usage)
+    } else {
+        (Status::Passed, ExitCode::Success)
+    };
     let mut result = CommandResult {
-        status: if failed_any {
-            Status::Failed
-        } else {
-            Status::Passed
-        },
-        exit: if failed_any {
-            ExitCode::Failure
-        } else {
-            ExitCode::Success
-        },
+        status,
+        exit,
         summary: Object::from([
             ("queries".into(), Json::from(queries)),
             ("tenants".into(), Json::from(reach.tenants.len())),
@@ -969,7 +985,13 @@ fn checked_result(
             .code
             .get_or_insert_with(|| QUERY_REJECTED.to_owned());
     }
-    if failed_any {
+    if push_unverified(&mut result, report) {
+        result
+            .failure
+            .code
+            .get_or_insert_with(|| QUERY_UNVERIFIED.to_owned());
+    }
+    if failed_any || unverified > 0 {
         result.data.insert("error".into(), Json::str(&message));
     }
     if warned {
@@ -977,6 +999,33 @@ fn checked_result(
     }
     result.message = Some(message);
     result
+}
+
+/// `unverified`, the checks whose answer said nothing about the query, and
+/// the advice, unless the result already gives one; whether there were any.
+fn push_unverified(result: &mut CommandResult, report: &CheckReport) -> bool {
+    let unverified: Vec<Json> = report
+        .checks
+        .iter()
+        .filter(|check| check.is_unverified())
+        .map(RuleCheck::to_json)
+        .collect();
+    if unverified.is_empty() {
+        return false;
+    }
+    result
+        .data
+        .insert("unverified".into(), Json::Array(unverified));
+    if !result.data.contains_key("advice") {
+        result.data.insert(
+            "advice".into(),
+            Json::str(
+                "the tenant answered with a server error or a rate limit, which says nothing \
+                 about the query: run the check again",
+            ),
+        );
+    }
+    true
 }
 
 /// A `query_rejected` finding for each query a tenant refused, on the rule's
@@ -1045,12 +1094,8 @@ fn push_timed_out(
              queries cheaper"
         )),
     );
-    let rejected = report
-        .checks
-        .iter()
-        .filter(|check| !check.errors.is_empty())
-        .count();
-    if timed_out.len() == rejected {
+    let failed = report.checks.iter().filter(|check| check.fails()).count();
+    if timed_out.len() == failed {
         result.failure.code = Some(QUERY_CHECK_TIMEOUT.to_owned());
     }
 }
@@ -1218,6 +1263,8 @@ impl RuleCheck {
                 "status".to_owned(),
                 Json::str(if self.errors.is_empty() {
                     "passed"
+                } else if self.is_unverified() {
+                    "unverified"
                 } else {
                     "failed"
                 }),
@@ -1244,6 +1291,17 @@ impl RuleCheck {
     /// want of an answer.
     fn is_rejected(&self) -> bool {
         !self.errors.is_empty() && self.code.is_none()
+    }
+
+    /// Whether the tenant's answer said nothing about the query (#3425).
+    fn is_unverified(&self) -> bool {
+        self.code == Some(QUERY_UNVERIFIED)
+    }
+
+    /// Whether the check failed the run (exit 1): the query was rejected or
+    /// got no answer in time. An unverified check does not.
+    fn fails(&self) -> bool {
+        !self.errors.is_empty() && !self.is_unverified()
     }
 
     /// The entry of `rejected`: the check, with where the rule is, on which
@@ -1428,9 +1486,9 @@ impl Streak {
 
     /// The streak after *found*, what a query of the tenant got, and whether
     /// it stops the tenant's check: a gateway or a read that timed out
-    /// counts toward the streak, an answer (a refusal or a search that ran
-    /// out of time included) ends it, and any other connector error stops
-    /// the check. Logs nothing: [`Asked::outcome`] reports the query.
+    /// counts toward the streak, an answer (a refusal, an inconclusive
+    /// answer or a search that ran out of time included) ends it, and any
+    /// other connector error stops the check. Logs nothing: [`Asked::outcome`] reports the query.
     fn step(
         &mut self,
         found: &Result<LiveCheck, ConnectorError>,
@@ -1438,7 +1496,12 @@ impl Streak {
         tenant: &str,
     ) -> Result<(), Early> {
         match found {
-            Ok(_) | Err(ConnectorError::QueryTimedOut { .. } | ConnectorError::Refused { .. }) => {
+            Ok(_)
+            | Err(
+                ConnectorError::QueryTimedOut { .. }
+                | ConnectorError::Refused { .. }
+                | ConnectorError::Inconclusive { .. },
+            ) => {
                 self.answered();
                 Ok(())
             }
@@ -2021,6 +2084,9 @@ impl Asked<'_> {
             Err(refused @ ConnectorError::Refused { .. }) => {
                 rejected(platform, rule, tenant, label.clone(), &refused.text())
             }
+            Err(answer @ ConnectorError::Inconclusive { .. }) => {
+                unverified(platform, rule, tenant, label.clone(), &answer.text())
+            }
             Err(ConnectorError::Timeout {
                 address, seconds, ..
             }) => timed_out(&read_timeout_text(&address, seconds)),
@@ -2528,6 +2594,36 @@ fn rejected(
         errors: vec![error.to_owned()],
         warnings: Vec::new(),
         code: None,
+    }
+}
+
+/// A check the tenant answered with what says nothing about the query
+/// (`unverified`, #3425): logged as a warning, not a rejection.
+fn unverified(
+    platform: &str,
+    rule: &opentide_compile::Rule,
+    tenant: &str,
+    label: Option<String>,
+    error: &str,
+) -> RuleCheck {
+    tracing::warn!(
+        detail = format!(
+            "{} ({}) on {platform} tenant {tenant}",
+            rule.name, rule.uuid
+        )
+        .as_str(),
+        reason = error,
+        "query_unverified"
+    );
+    RuleCheck {
+        rule: rule.uuid.clone(),
+        place: Place::of(rule, platform),
+        name: rule.name.clone(),
+        tenant: tenant.to_owned(),
+        label,
+        errors: vec![error.to_owned()],
+        warnings: Vec::new(),
+        code: Some(QUERY_UNVERIFIED),
     }
 }
 

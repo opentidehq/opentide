@@ -213,7 +213,7 @@ except OpentideError as error:
     print(error.code, error.detail)  # tenant_refused Syntax error at 3
 ```
 
-The other codes are `tenant_unreachable`, `tenant_timeout`, `query_timed_out`, `authentication_failed`, `tenant_gateway`, `tenant_answer_invalid`, `tenant_setup_invalid`, `credential_unset`, `connector_crashed`, `interrupted` and `runtime_unavailable`; [the Rust SDK](./rust.md#query-check-and-deploy-on-tenants) has the same operations.
+The other codes are `tenant_unreachable`, `tenant_timeout`, `query_timed_out`, `query_inconclusive`, `authentication_failed`, `tenant_gateway`, `tenant_answer_invalid`, `tenant_setup_invalid`, `credential_unset`, `connector_crashed`, `interrupted` and `runtime_unavailable`; [the Rust SDK](./rust.md#query-check-and-deploy-on-tenants) has the same operations.
 
 ## Asynchronous use
 
