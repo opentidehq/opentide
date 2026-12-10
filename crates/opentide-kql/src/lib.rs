@@ -3062,6 +3062,37 @@ mod tests {
     /// `typeof(…)` takes Kusto's type names only, in their own case: any
     /// other is an error, with the lower-case name when only the case differs
     /// (#3441). Kusto's semantic check (12.4.1, KS160) rejects each.
+    /// A `datatable` or `externaldata` is an argument for a function's
+    /// tabular parameter, as Kusto takes it (#3462); a pipe or another
+    /// source there Kusto rejects, and so does the parser.
+    #[test]
+    fn a_tabular_literal_is_a_function_argument() {
+        let errors = |query: &str| {
+            analyze(query, Dialect::Sentinel)
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.severity == opentide_core::Severity::Error)
+                .map(|d| d.code)
+                .collect::<Vec<_>>()
+        };
+        for query in [
+            "let f = (T:(A:long)) { T | where A > 0 }; f(datatable(A:long)[1])",
+            "let f = (T:(*)) { T | take 1 }; f(datatable(A:long, B:string)[1, 'x'])",
+            "let f = (T:(*), n:long) { T | take n }; f(datatable(A:long)[1], 2)",
+            "let f = (T:(*)) { T | take 1 }; f(externaldata(A:long)[\"https://example.com/a.csv\"])",
+            "let f = (T:(*)) { T | take 1 }; \
+             f(externaldata(A:long)[\"https://example.com/a.csv\"] with (format = \"csv\"))",
+        ] {
+            assert_eq!(errors(query), Vec::<String>::new(), "{query}");
+        }
+        for query in [
+            "let f = (T:(A:long)) { T | where A > 0 }; f(datatable(A:long)[1] | where A > 0)",
+            "let f = (T:(*)) { T | take 1 }; f(print A = 1)",
+        ] {
+            assert_eq!(errors(query), [codes::KQL_PARSE_ERROR], "{query}");
+        }
+    }
+
     #[test]
     fn typeof_takes_kustos_type_names_in_their_own_case() {
         for (query, word, meant) in [
