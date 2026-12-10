@@ -171,7 +171,7 @@ fn also_defined(also: &[String]) -> String {
 
 fn field_hover(name: &str, ctx: &Context) -> Option<String> {
     let catalog = Catalog::cached();
-    let field = match catalog.lookup(name, ctx.source()) {
+    let field = match catalog.lookup(name, &ctx.field_source()) {
         Lookup::Known(f) | Lookup::OtherSource(f) => f,
         Lookup::Unknown => return None,
     };
@@ -182,7 +182,12 @@ fn field_hover(name: &str, ctx: &Context) -> Option<String> {
         } else if field.sources.iter().any(|s| s == "*") {
             "every source".to_string()
         } else {
-            field.sources.join(", ")
+            field
+                .sources
+                .iter()
+                .map(|s| crate::catalog::display_source(s))
+                .collect::<Vec<_>>()
+                .join(", ")
         };
     Some(format!(
         "**`{}`** `{}`\n\n{}\n\nSource: {sources} ({})",
@@ -463,7 +468,7 @@ fn resolve_field<'c>(toks: &[Tok], at: Option<usize>, ctx: &Context) -> Option<&
         return None;
     };
     let name = w.split('[').next().unwrap_or(w);
-    match Catalog::cached().lookup(name, ctx.source()) {
+    match Catalog::cached().lookup(name, &ctx.field_source()) {
         Lookup::Known(f) => Some(f),
         _ => None,
     }
@@ -493,7 +498,8 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
     let mut items = Vec::new();
     match spot(&toks) {
         Spot::Check => {
-            items.extend(catalog.fields_for(ctx.source()).map(field_item));
+            let key = ctx.field_source();
+            items.extend(catalog.fields_for(&key).map(field_item));
             for (name, condition) in &ctx.macros {
                 let mut item = CompletionItem::new(name.clone(), "macro");
                 item.detail = Some("macro (this block)".into());
@@ -572,8 +578,9 @@ pub fn output_completions(text: &str, offset: usize, ctx: &Context) -> Vec<Compl
     if !(head.ends_with('%') || head.ends_with("%(")) {
         return Vec::new();
     }
+    let key = ctx.field_source();
     Catalog::cached()
-        .fields_for(ctx.source())
+        .fields_for(&key)
         .filter(|f| !f.filter_only && f.name.starts_with(prefix))
         .map(field_item)
         .collect()

@@ -71,7 +71,19 @@ SOURCES: list[tuple[str, str | None, str]] = [
         "AWS CloudTrail events, as Sysdig Secure names the source "
         "(the upstream cloudtrail plugin's aws_cloudtrail).",
     ),
+    (
+        "syscall",
+        "syscall",
+        "Linux system calls, as a Sysdig agent captures them: libsinsp's fields and "
+        "the agent's own (proc.hash.*, fd.hash.*, dns.*, fim.*, syslog.*).",
+    ),
 ]
+
+# Sources whose Sysdig profile extends the upstream fields instead of replacing
+# them: the agent runs libsinsp, whose fields it accepts though its field
+# reference leaves some out (`evt.dir`, `k8s.*`), and adds its own. The engine
+# applies the profile to a Sysdig block only, so plain Falco stays strict.
+EXTENDS = {"syscall"}
 
 # The tenant's type names, as libsinsp's (the Falco catalogue's `type`), and
 # the kind the engine checks values with.
@@ -86,6 +98,9 @@ TYPES: dict[str, tuple[str, str]] = {
     "uint16": ("UINT16", "number"),
     "ipaddr": ("IPADDR", "ip"),
     "ipnet": ("IPNET", "ip"),
+    "reltime": ("RELTIME", "number"),
+    "abstime": ("ABSTIME", "number"),
+    "fspath": ("FSPATH", "string"),
 }
 
 
@@ -136,7 +151,9 @@ def owning_class(name: str, upstream_rows: list[dict], base: str | None) -> str:
     best, best_len = "sysdig", 0
     parts = name.split(".")
     for row in upstream_rows:
-        if base is None or base not in row["sources"]:
+        # libsinsp's own classes are read by scanners of their own, which
+        # never see a row added to them: only a plugin's class is shared.
+        if base is None or base not in row["sources"] or row["origin"] != "plugin":
             continue
         other = row["name"].split(".")
         shared = 0
@@ -149,22 +166,28 @@ def owning_class(name: str, upstream_rows: list[dict], base: str | None) -> str:
     return best
 
 
-def field_row(name: str, sources: list[str], tenant_type: str | None, klass: str) -> str:
-    """A Falco catalogue row for a field only Sysdig has."""
-    field_type, kind = TYPES.get((tenant_type or "string").lower(), ("CHARBUF", "string"))
+def field_row(name: str, sources: list[str], entry: dict, klass: str) -> str:
+    """A Falco catalogue row for a field only Sysdig has, with the type, list and
+    argument the tenant gives (a string with no argument when it gives none).
+
+    An argument the tenant marks required is written `allowed`: Sysdig's own
+    rules name `dns.response.domain` with no index, and the agent runs them."""
+    field_type, kind = TYPES.get(str(entry.get("type") or "string").lower(), ("CHARBUF", "string"))
+    argument = entry.get("argument") or {}
+    arg_types = argument.get("type") or []
     quoted = ", ".join(toml_str(s) for s in sources)
     return (
         "[[fields]]\n"
         f"name = {toml_str(name)}\n"
         f"type = {toml_str(field_type)}\n"
-        "list = false\n"
+        f"list = {'true' if entry.get('isList') else 'false'}\n"
         f"kind = {toml_str(kind)}\n"
         f"class = {toml_str(klass)}\n"
         'origin = "sysdig"\n'
         f"sources = [{quoted}]\n"
-        'arg = "none"\n'
-        "arg_index = false\n"
-        "arg_key = false\n"
+        f"arg = {toml_str('allowed' if argument else 'none')}\n"
+        f"arg_index = {'true' if 'INDEX' in arg_types else 'false'}\n"
+        f"arg_key = {'true' if 'KEY' in arg_types else 'false'}\n"
         "no_rhs = false\n"
         "no_transformer = false\n"
         "filter_only = false\n"
@@ -185,13 +208,15 @@ def render(cache: Path) -> str:
         "# its row there.",
         "",
     ]
-    extra: dict[str, tuple[list[str], str | None, str]] = {}
+    extra: dict[str, tuple[list[str], dict, str]] = {}
     for name, base, description in SOURCES:
         entries = served(cache, name)
         out.append("[[sources]]")
         out.append(f"name = {toml_str(name)}")
         if base:
             out.append(f"upstream = {toml_str(base)}")
+        if name in EXTENDS:
+            out.append("extends = true")
         out.append(f"description = {toml_str(description)}")
         counts = f"{raw_count(cache, name)} entries served, {len(entries)} distinct names"
         provenance = f"GET {ENDPOINT}{name} ({REGION}, {RETRIEVED}): {counts}"
@@ -203,11 +228,11 @@ def render(cache: Path) -> str:
         for entry in entries:
             if entry["name"] not in upstream:
                 klass = owning_class(entry["name"], upstream_rows, base)
-                sources, _, _ = extra.setdefault(entry["name"], ([], entry.get("type"), klass))
+                sources, _, _ = extra.setdefault(entry["name"], ([], entry, klass))
                 sources.append(name)
     for field in sorted(extra):
-        sources, tenant_type, klass = extra[field]
-        out.append(field_row(field, sources, tenant_type, klass))
+        sources, entry, klass = extra[field]
+        out.append(field_row(field, sources, entry, klass))
     return "\n".join(out).rstrip("\n") + "\n"
 
 

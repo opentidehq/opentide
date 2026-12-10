@@ -1179,7 +1179,9 @@ fn the_hover_names_the_source_of_the_field() {
         source_line("ct.time exists", "awscloudtrail").starts_with("Source: aws_cloudtrail ("),
         "an unserved field: the plugin's own"
     );
-    assert!(source_line("ct.name exists", "aws_cloudtrail").starts_with("Source: aws_cloudtrail ("));
+    assert!(
+        source_line("ct.name exists", "aws_cloudtrail").starts_with("Source: aws_cloudtrail (")
+    );
     assert!(source_line("proc.name exists", "syscall").starts_with("Source: syscall ("));
     assert!(source_line("evt.num exists", "syscall").starts_with("Source: every source ("));
 }
@@ -1199,6 +1201,122 @@ fn a_field_of_another_source_names_that_source() {
         .find(|d| d.code == opentide_core::codes::FALCO_UNKNOWN_FIELD)
         .map(|d| d.message.clone())
         .unwrap_or_default();
-    assert!(message.contains("is a field of the `k8s_audit` source"), "{message}");
+    assert!(
+        message.contains("is a field of the `k8s_audit` source"),
+        "{message}"
+    );
     assert!(!message.contains("Sysdig serves"), "{message}");
+}
+
+/// The codes and severities of a condition under a context.
+fn levels(text: &str, ctx: &crate::Context) -> Vec<(String, opentide_core::Severity)> {
+    crate::analyze_with(text, ctx)
+        .diagnostics
+        .into_iter()
+        .map(|d| (d.code, d.severity))
+        .collect()
+}
+
+fn sysdig_ctx() -> crate::Context {
+    crate::Context {
+        sysdig: true,
+        ..crate::Context::default()
+    }
+}
+
+/// #3454 part 1 (E1): a Sysdig block's `syscall` condition knows the agent's
+/// own fields and event types, and a tenant list in a value list; plain Falco
+/// still refuses all three.
+#[test]
+fn the_sysdig_syscall_profile_extends_libsinsp_and_falco_stays_strict() {
+    use opentide_core::Severity;
+    let plain = crate::Context::default();
+    let sysdig = sysdig_ctx();
+    for text in [
+        "evt.type = execve and proc.hash.sha256 = abc",
+        "evt.type = connect and dns.response.domain[0] = example.com",
+        "evt.type = execve and fd.hash.has_match = true",
+        "evt.type = connect and connect.domains intersects (a, b)",
+    ] {
+        assert!(
+            levels(text, &sysdig)
+                .iter()
+                .all(|(_, s)| *s != Severity::Error),
+            "{text}: {:?}",
+            levels(text, &sysdig)
+        );
+        assert!(
+            levels(text, &plain)
+                .iter()
+                .any(|(c, s)| c == codes::FALCO_UNKNOWN_FIELD && *s == Severity::Error),
+            "plain Falco: {text}"
+        );
+    }
+    // The agent's event types are a warning under Sysdig, Falco's refusal
+    // otherwise.
+    let dns = "evt.type = dns and proc.name = x";
+    assert!(levels(dns, &sysdig).contains(&(codes::FALCO_UNKNOWN_EVENT.into(), Severity::Warning)));
+    assert!(levels(dns, &plain).contains(&(codes::FALCO_UNKNOWN_EVENT.into(), Severity::Error)));
+    // A tenant list in a value list is not an IP address under Sysdig.
+    let listed = "evt.type = connect and fd.sip in (c2_server_ip_list)";
+    assert!(
+        !levels(listed, &sysdig)
+            .iter()
+            .any(|(c, _)| c == codes::FALCO_VALUE_TYPE),
+        "{:?}",
+        levels(listed, &sysdig)
+    );
+    assert!(
+        levels(listed, &plain)
+            .iter()
+            .any(|(c, _)| c == codes::FALCO_VALUE_TYPE)
+    );
+}
+
+/// Under the Sysdig profile a typo, a value the field's type cannot hold, and
+/// a wrong argument are still refused.
+#[test]
+fn the_sysdig_profile_still_refuses_what_is_wrong() {
+    use opentide_core::Severity;
+    let sysdig = sysdig_ctx();
+    let error = |text: &str, code: &str| {
+        assert!(
+            levels(text, &sysdig).contains(&(code.into(), Severity::Error)),
+            "{text}: {:?}",
+            levels(text, &sysdig)
+        );
+    };
+    error(
+        "evt.type = execve and proc.hsh.sha256 = abc",
+        codes::FALCO_UNKNOWN_FIELD,
+    );
+    error(
+        "evt.type = connect and dns.response.domian = x",
+        codes::FALCO_UNKNOWN_FIELD,
+    );
+    error(
+        "evt.type = connect and fd.sip in (10.0.0.300)",
+        codes::FALCO_VALUE_TYPE,
+    );
+    error(
+        "evt.type = connect and fd.sip = c2_server_ip_list",
+        codes::FALCO_VALUE_TYPE,
+    );
+    error(
+        "evt.type = connect and dns.server_ip = nope",
+        codes::FALCO_VALUE_TYPE,
+    );
+    error(
+        "evt.type = connect and dns.result = maybe",
+        codes::FALCO_VALUE_TYPE,
+    );
+    error(
+        "evt.type = execve and proc.hash.sha256[1] = abc",
+        codes::FALCO_FIELD_ARGUMENT,
+    );
+    // A misspelt event type is still reported, as the warning.
+    assert!(
+        levels("evt.type = execv", &sysdig)
+            .contains(&(codes::FALCO_UNKNOWN_EVENT.into(), Severity::Warning))
+    );
 }

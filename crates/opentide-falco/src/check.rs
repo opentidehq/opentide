@@ -224,7 +224,8 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     };
 
     let catalog = Catalog::cached();
-    let mut compiler = compile::Compiler::new(catalog, ctx.source());
+    let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
+    compiler.sysdig = ctx.sysdig;
     compiler.condition(ast);
     for f in compiler.findings {
         let mut d = match f.level {
@@ -348,22 +349,23 @@ pub(crate) fn unknown_field_finding(
     span: expr::Span,
 ) -> compile::Finding {
     let catalog = Catalog::cached();
+    let shown = crate::catalog::display_source(source);
     let message = match catalog.lookup(name, source) {
         // A Sysdig source's fields are the ones its tenant serves, whatever
         // the upstream plugin of the same events has.
-        Lookup::OtherSource(_) if catalog.sysdig.contains_key(source) => {
-            format!("`{name}` is not a field Sysdig serves for the `{source}` source")
+        Lookup::OtherSource(_) if catalog.sysdig.get(source).is_some_and(|s| !s.extends) => {
+            format!("`{name}` is not a field Sysdig serves for the `{shown}` source")
         }
         Lookup::OtherSource(field) => format!(
-            "`{name}` is a field of the {} source, not of `{source}`",
+            "`{name}` is a field of the {} source, not of `{shown}`",
             field
                 .sources
                 .iter()
-                .map(|s| format!("`{s}`"))
+                .map(|s| format!("`{}`", crate::catalog::display_source(s)))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        _ => format!("`{name}` is not a Falco field of the `{source}` source"),
+        _ => format!("`{name}` is not a Falco field of the `{shown}` source"),
     };
     compile::Finding {
         code: codes::FALCO_UNKNOWN_FIELD,
@@ -528,7 +530,8 @@ pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
         let mut chosen: Option<usize> = None;
         let mut first_failure: Option<(expr::Expr, Vec<compile::Finding>)> = None;
         for (expr, consumed) in compile::output_prefixes(rest) {
-            let mut compiler = compile::Compiler::new(catalog, ctx.source());
+            let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
+            compiler.sysdig = ctx.sysdig;
             let ok = compiler.output_token(&expr);
             if ok {
                 for f in compiler

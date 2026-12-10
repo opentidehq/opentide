@@ -115,11 +115,30 @@ pub struct Context {
     /// The block's list names in block order (Falco's load order for them).
     /// Empty: `lists` in name order.
     pub list_order: Vec<String>,
+    /// The condition is a Sysdig block's (sysdig-1.1): its fields are the
+    /// Sysdig agent's profile of the source where one extends it
+    /// ([`Context::field_source`]), an unknown event type is a warning, and
+    /// a bare name in a value list may be a tenant list. `false`: plain
+    /// Falco (a raw `.falco` file).
+    pub sysdig: bool,
 }
 
 impl Context {
     pub fn source(&self) -> &str {
         self.source.as_deref().unwrap_or(DEFAULT_SOURCE)
+    }
+
+    /// The catalogue key a field is resolved against: a Sysdig block's
+    /// profile of its source when one extends it (`syscall+sysdig`),
+    /// otherwise the source.
+    pub fn field_source(&self) -> std::borrow::Cow<'_, str> {
+        if self.sysdig {
+            let key = catalog::sysdig_key(self.source());
+            if Catalog::cached().sysdig.contains_key(&key) {
+                return std::borrow::Cow::Owned(key);
+            }
+        }
+        std::borrow::Cow::Borrowed(self.source())
     }
 
     /// The block defines the macro, or the default rules do for this source: a

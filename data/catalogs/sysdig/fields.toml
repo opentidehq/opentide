@@ -106,6 +106,335 @@ fields = [
   "s3.uri",
 ]
 
+[[sources]]
+name = "syscall"
+upstream = "syscall"
+extends = true
+description = "Linux system calls, as a Sysdig agent captures them: libsinsp's fields and the agent's own (proc.hash.*, fd.hash.*, dns.*, fim.*, syslog.*)."
+provenance = "GET /api/settings/falco/filters?eventSource=syscall (Sysdig Secure SaaS, EU3, 2026-12-10): 302 entries served, 302 distinct names"
+fields = [
+  "connect.domains",
+  "container.cni.json",
+  "container.duration",
+  "container.full_id",
+  "container.healthcheck",
+  "container.host_ipc",
+  "container.host_network",
+  "container.host_pid",
+  "container.id",
+  "container.image",
+  "container.image.digest",
+  "container.image.id",
+  "container.image.repository",
+  "container.image.tag",
+  "container.ip",
+  "container.label",
+  "container.labels",
+  "container.liveness_probe",
+  "container.mount",
+  "container.mount.dest",
+  "container.mount.mode",
+  "container.mount.propagation",
+  "container.mount.rdwr",
+  "container.mount.source",
+  "container.mounts",
+  "container.name",
+  "container.privileged",
+  "container.readiness_probe",
+  "container.start_ts",
+  "container.type",
+  "dns.domain",
+  "dns.query.class",
+  "dns.query.domain",
+  "dns.query.domains",
+  "dns.query.length",
+  "dns.query.lengths",
+  "dns.query.type",
+  "dns.query_class",
+  "dns.query_type",
+  "dns.response.class",
+  "dns.response.cname",
+  "dns.response.cnames",
+  "dns.response.domain",
+  "dns.response.domains",
+  "dns.response.ip",
+  "dns.response.ips",
+  "dns.response.srv",
+  "dns.response.srvs",
+  "dns.response.ttl",
+  "dns.response.txt",
+  "dns.response.txts",
+  "dns.response.type",
+  "dns.response.value",
+  "dns.response.values",
+  "dns.result",
+  "dns.server_ip",
+  "dns.success",
+  "dns.truncated",
+  "dns.type",
+  "evt.abspath",
+  "evt.arg",
+  "evt.args",
+  "evt.around",
+  "evt.asynctype",
+  "evt.buffer",
+  "evt.buflen",
+  "evt.category",
+  "evt.count",
+  "evt.count.error",
+  "evt.count.error.file",
+  "evt.count.error.memory",
+  "evt.count.error.net",
+  "evt.count.error.other",
+  "evt.count.exit",
+  "evt.cpu",
+  "evt.datetime",
+  "evt.datetime.s",
+  "evt.deltatime",
+  "evt.deltatime.ns",
+  "evt.deltatime.s",
+  "evt.failed",
+  "evt.hostname",
+  "evt.info",
+  "evt.io_dir",
+  "evt.is_async",
+  "evt.is_io",
+  "evt.is_io_read",
+  "evt.is_io_write",
+  "evt.is_open_create",
+  "evt.is_open_exec",
+  "evt.is_open_read",
+  "evt.is_open_write",
+  "evt.is_syslog",
+  "evt.is_wait",
+  "evt.num",
+  "evt.plugininfo",
+  "evt.pluginname",
+  "evt.rawarg",
+  "evt.rawres",
+  "evt.rawtime",
+  "evt.rawtime.ns",
+  "evt.rawtime.s",
+  "evt.reltime",
+  "evt.reltime.ns",
+  "evt.reltime.s",
+  "evt.res",
+  "evt.source",
+  "evt.time",
+  "evt.time.iso8601",
+  "evt.time.s",
+  "evt.type",
+  "evt.type.is",
+  "fd.cip",
+  "fd.cip.name",
+  "fd.cnet",
+  "fd.connected",
+  "fd.containerdirectory",
+  "fd.containername",
+  "fd.cport",
+  "fd.cproto",
+  "fd.dev",
+  "fd.dev.major",
+  "fd.dev.minor",
+  "fd.directory",
+  "fd.filename",
+  "fd.hash.category",
+  "fd.hash.has_match",
+  "fd.hash.num",
+  "fd.hash.sha256",
+  "fd.ino",
+  "fd.ip",
+  "fd.is_lower_layer",
+  "fd.is_server",
+  "fd.is_upper_layer",
+  "fd.l4proto",
+  "fd.lip",
+  "fd.lip.name",
+  "fd.lnet",
+  "fd.lport",
+  "fd.lproto",
+  "fd.name",
+  "fd.name_changed",
+  "fd.nameraw",
+  "fd.net",
+  "fd.num",
+  "fd.port",
+  "fd.proto",
+  "fd.rip",
+  "fd.rip.name",
+  "fd.rnet",
+  "fd.rport",
+  "fd.rproto",
+  "fd.sip",
+  "fd.sip.name",
+  "fd.snet",
+  "fd.sockfamily",
+  "fd.sport",
+  "fd.sproto",
+  "fd.type",
+  "fd.typechar",
+  "fd.types",
+  "fd.uid",
+  "fdlist.cips",
+  "fdlist.cports",
+  "fdlist.names",
+  "fdlist.nums",
+  "fdlist.sips",
+  "fdlist.sports",
+  "fim.filename",
+  "fim.new_hash.sha256",
+  "fim.old_hash.sha256",
+  "fim.path",
+  "fim.type",
+  "fs.path.name",
+  "fs.path.nameraw",
+  "fs.path.source",
+  "fs.path.sourceraw",
+  "fs.path.target",
+  "fs.path.targetraw",
+  "group.gid",
+  "group.name",
+  "jevt.obj",
+  "jevt.rawtime",
+  "jevt.value",
+  "json.obj",
+  "json.rawtime",
+  "json.value",
+  "k8s.ns.name",
+  "k8s.pod.cni.json",
+  "k8s.pod.full_sandbox_id",
+  "k8s.pod.id",
+  "k8s.pod.ip",
+  "k8s.pod.label",
+  "k8s.pod.labels",
+  "k8s.pod.name",
+  "k8s.pod.sandbox_id",
+  "k8s.pod.uid",
+  "proc.aargs",
+  "proc.acmdline",
+  "proc.aenv",
+  "proc.aexe",
+  "proc.aexepath",
+  "proc.aname",
+  "proc.apid",
+  "proc.args",
+  "proc.cmdlenargs",
+  "proc.cmdline",
+  "proc.cmdnargs",
+  "proc.cwd",
+  "proc.duration",
+  "proc.env",
+  "proc.exe",
+  "proc.exe_ino",
+  "proc.exe_ino.ctime",
+  "proc.exe_ino.ctime_duration_pidns_start",
+  "proc.exe_ino.ctime_duration_proc_start",
+  "proc.exe_ino.mtime",
+  "proc.exeline",
+  "proc.exepath",
+  "proc.fdlimit",
+  "proc.fdopencount",
+  "proc.fdusage",
+  "proc.hash.category",
+  "proc.hash.has_match",
+  "proc.hash.sha256",
+  "proc.is_container_healthcheck",
+  "proc.is_container_liveness_probe",
+  "proc.is_container_readiness_probe",
+  "proc.is_exe_from_memfd",
+  "proc.is_exe_lower_layer",
+  "proc.is_exe_upper_layer",
+  "proc.is_exe_writable",
+  "proc.is_pgid_leader",
+  "proc.is_sid_leader",
+  "proc.is_vpgid_leader",
+  "proc.loginshellid",
+  "proc.name",
+  "proc.nchilds",
+  "proc.nthreads",
+  "proc.pcmdline",
+  "proc.pexe",
+  "proc.pexepath",
+  "proc.pgid",
+  "proc.pgid.exe",
+  "proc.pgid.exepath",
+  "proc.pgid.name",
+  "proc.pid",
+  "proc.pid.ts",
+  "proc.pidns_init_start_ts",
+  "proc.pname",
+  "proc.ppid",
+  "proc.ppid.duration",
+  "proc.ppid.ts",
+  "proc.pvpid",
+  "proc.sid",
+  "proc.sid.exe",
+  "proc.sid.exepath",
+  "proc.sname",
+  "proc.stderr.name",
+  "proc.stderr.type",
+  "proc.stdin.name",
+  "proc.stdin.type",
+  "proc.stdout.name",
+  "proc.stdout.type",
+  "proc.tty",
+  "proc.vmrss",
+  "proc.vmsize",
+  "proc.vmswap",
+  "proc.vpgid",
+  "proc.vpgid.exe",
+  "proc.vpgid.exepath",
+  "proc.vpgid.name",
+  "proc.vpid",
+  "syscall.type",
+  "syslog.facility",
+  "syslog.facility.str",
+  "syslog.message",
+  "syslog.severity",
+  "syslog.severity.str",
+  "thread.cap_effective",
+  "thread.cap_inheritable",
+  "thread.cap_permitted",
+  "thread.cgroup",
+  "thread.cgroups",
+  "thread.cpu",
+  "thread.cpu.system",
+  "thread.cpu.user",
+  "thread.exectime",
+  "thread.ismain",
+  "thread.pfmajor",
+  "thread.pfminor",
+  "thread.tid",
+  "thread.totexectime",
+  "thread.vmrss",
+  "thread.vmsize",
+  "thread.vtid",
+  "user.homedir",
+  "user.loginname",
+  "user.loginuid",
+  "user.name",
+  "user.shell",
+  "user.uid",
+]
+
+[[fields]]
+name = "connect.domains"
+type = "CHARBUF"
+list = true
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
 [[fields]]
 name = "ct.db"
 type = "CHARBUF"
@@ -150,6 +479,834 @@ kind = "string"
 class = "cloudtrail"
 origin = "sysdig"
 sources = ["awscloudtrail"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.domain"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.query.class"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "allowed"
+arg_index = true
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.query.domain"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "allowed"
+arg_index = true
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.query.domains"
+type = "CHARBUF"
+list = true
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.query.length"
+type = "UINT64"
+list = false
+kind = "number"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "allowed"
+arg_index = true
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.query.lengths"
+type = "UINT64"
+list = false
+kind = "number"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.query.type"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "allowed"
+arg_index = true
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.query_class"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.query_type"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.response.class"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "allowed"
+arg_index = true
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.response.cname"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "allowed"
+arg_index = true
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.response.cnames"
+type = "CHARBUF"
+list = true
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.response.domain"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "allowed"
+arg_index = true
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.response.domains"
+type = "CHARBUF"
+list = true
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.response.ip"
+type = "IPADDR"
+list = false
+kind = "ip"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "allowed"
+arg_index = true
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.response.ips"
+type = "IPADDR"
+list = true
+kind = "ip"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.response.srv"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "allowed"
+arg_index = true
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.response.srvs"
+type = "CHARBUF"
+list = true
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.response.ttl"
+type = "UINT64"
+list = false
+kind = "number"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "allowed"
+arg_index = true
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.response.txt"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "allowed"
+arg_index = true
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.response.txts"
+type = "CHARBUF"
+list = true
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.response.type"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "allowed"
+arg_index = true
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.response.value"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "allowed"
+arg_index = true
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.response.values"
+type = "CHARBUF"
+list = true
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.result"
+type = "UINT64"
+list = false
+kind = "number"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.server_ip"
+type = "IPADDR"
+list = false
+kind = "ip"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.success"
+type = "BOOL"
+list = false
+kind = "bool"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.truncated"
+type = "BOOL"
+list = false
+kind = "bool"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "dns.type"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "fd.hash.category"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "fd.hash.has_match"
+type = "BOOL"
+list = false
+kind = "bool"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "fd.hash.num"
+type = "UINT64"
+list = false
+kind = "number"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "fd.hash.sha256"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "fim.filename"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "fim.new_hash.sha256"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "fim.old_hash.sha256"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "fim.path"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "fim.type"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "proc.hash.category"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "container"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "proc.hash.has_match"
+type = "BOOL"
+list = false
+kind = "bool"
+class = "container"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "proc.hash.sha256"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "container"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "syslog.facility"
+type = "UINT32"
+list = false
+kind = "number"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "syslog.facility.str"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "syslog.message"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "syslog.severity"
+type = "UINT32"
+list = false
+kind = "number"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "syslog.severity.str"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["syscall"]
 arg = "none"
 arg_index = false
 arg_key = false
