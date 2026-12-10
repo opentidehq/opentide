@@ -15536,8 +15536,8 @@ kql_parse_error error 0:27-0:29 KQL syntax error: expected `)`; 'datetime(' star
 47..48 operator
 49..55 function
 55..56 punctuation.bracket
-56..59 variable
-59..60 punctuation.bracket
+56..61 variable
+61..62 punctuation.bracket
 == oracles/kql/union_function_calls.kql
 0..3 keyword
 4..5 variable

@@ -3059,6 +3059,72 @@ mod tests {
         );
     }
 
+    /// `typeof(…)` takes Kusto's type names only, in their own case: any
+    /// other is an error, with the lower-case name when only the case differs
+    /// (#3441). Kusto's semantic check (12.4.1, KS160) rejects each.
+    #[test]
+    fn typeof_takes_kustos_type_names_in_their_own_case() {
+        for (query, word, meant) in [
+            ("print x = typeof(STRING)", "STRING", Some("string")),
+            ("print x = typeof(Int)", "Int", Some("int")),
+            ("print x = typeof(Dynamic)", "Dynamic", Some("dynamic")),
+            ("print x = typeof(foo)", "foo", None),
+            (
+                "print d = dynamic([1]) | mv-expand d to typeof(LONG)",
+                "LONG",
+                Some("long"),
+            ),
+            (
+                "print d = dynamic([1]) | mv-expand d to typeof(foo)",
+                "foo",
+                None,
+            ),
+        ] {
+            let found = analyze(query, Dialect::Sentinel).diagnostics;
+            assert_eq!(
+                found
+                    .iter()
+                    .map(|d| (d.code.as_str(), d.suggestion.as_deref()))
+                    .collect::<Vec<_>>(),
+                [(codes::KQL_PARSE_ERROR, meant)],
+                "{query}: {found:?}"
+            );
+            assert!(
+                found[0]
+                    .message
+                    .starts_with(&format!("`{word}` is not a type")),
+                "{query}: {}",
+                found[0].message
+            );
+        }
+        for name in [
+            "string", "int", "long", "int64", "int8", "int16", "int32", "float", "double", "real",
+            "decimal", "bool", "boolean", "date", "datetime", "time", "timespan", "guid",
+            "uniqueid", "dynamic", "uint", "ulong",
+        ] {
+            for query in [
+                format!("print x = typeof({name})"),
+                format!("print d = dynamic([1]) | mv-expand d to typeof({name})"),
+            ] {
+                let found = analyze(&query, Dialect::Sentinel).diagnostics;
+                assert!(found.is_empty(), "{query}: {found:?}");
+            }
+        }
+        // A type a column or parameter declares is the parser's to check: its
+        // syntax error alone, not `typeof`'s finding joined to it.
+        for (query, word) in [
+            ("datatable(a:LONG)[1]", "LONG"),
+            ("let f = (x:Long) { x }; print f(1)", "Long"),
+        ] {
+            let found = analyze(query, Dialect::Sentinel).diagnostics;
+            assert_eq!(
+                found.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+                [format!("KQL syntax error: `{word}` is not a type")],
+                "{query}"
+            );
+        }
+    }
+
     /// No two of a catalog's names differ only in case, so a name it has is
     /// never also another's in another case: the `*_in_other_case` lookups
     /// (#3405) are `None` for every name it has, and the exact-case indexes

@@ -82,6 +82,7 @@ pub(crate) fn analyze(source: &str, catalog: &Catalog) -> Analysis {
     let lets = let_names(nodes);
     functions(nodes, &lines, catalog, &lets, &mut diagnostics);
     scalar_operators(nodes, &lines, catalog, &mut diagnostics);
+    type_names(nodes, &lines, &mut diagnostics);
     let _ = tables(&walked, &lines, catalog, &lets, &mut diagnostics);
     // What the later passes need of the nodes, taken now, so that the nodes
     // are freed before the column pass.
@@ -743,6 +744,58 @@ fn scalar_operators(
                     .with_suggestion(replacement.clone()),
                 );
             }
+        }
+    }
+}
+
+/// The type names `typeof(…)` takes, in a call (`typeof(long)`) and after
+/// `mv-expand … to` (`to typeof(string)`): Kusto's semantic check rejects any
+/// other (KS160), its case included (`typeof(STRING)`, #3441). Its parser
+/// takes any name there, so the parser does too. The parser checks a type a
+/// column or parameter declares ([`crate::parser::reserved::is_type`]): a
+/// second finding there would join its syntax error's message.
+fn type_names(nodes: &[SyntaxNode], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
+    for node in nodes {
+        let names: Vec<SyntaxToken> = match node.kind() {
+            K::FUNCTION_CALL
+                if ast::FunctionCall::cast(node.clone())
+                    .and_then(|c| c.name())
+                    .is_some_and(|n| n.text() == "typeof") =>
+            {
+                node.children()
+                    .filter(|a| a.kind() == K::NAME_REF)
+                    .filter_map(|a| a.first_token())
+                    .collect()
+            }
+            // `to typeof(string)`: a type a column or parameter declares the
+            // parser checks already, against fewer names.
+            K::TYPE if node.parent().is_some_and(|p| p.kind() == K::MV_EXPAND_ITEM) => node
+                .children_with_tokens()
+                .filter_map(NodeOrToken::into_token)
+                .filter(|t| t.kind() == K::IDENT)
+                .collect(),
+            _ => continue,
+        };
+        for name in names {
+            let text = name.text();
+            if text == "dynamic" || crate::parser::reserved::is_type(text, true) {
+                continue;
+            }
+            let lower = text.to_ascii_lowercase();
+            let mut d = Diagnostic::error(
+                codes::KQL_PARSE_ERROR,
+                format!("`{text}` is not a type"),
+                range_of(lines, name.text_range()),
+            );
+            if lower == "dynamic" || crate::parser::reserved::is_type(&lower, true) {
+                d = in_other_case(
+                    codes::KQL_PARSE_ERROR,
+                    format!("`{text}` is not a type"),
+                    &lower,
+                    range_of(lines, name.text_range()),
+                );
+            }
+            out.push(d);
         }
     }
 }
