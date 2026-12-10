@@ -1922,7 +1922,7 @@ exit: 0
     },
     {
       "code": "sysdig_source",
-      "meaning": "`source` is not an event source name (`[a-z][a-z0-9_]*`)."
+      "meaning": "Retired in opentide 1.3.0; `sysdig_source_unknown`, at the block's `source`, with the source to write (sysdig-1.1)."
     },
     {
       "code": "sysdig_source_managed_only",

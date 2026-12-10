@@ -80,6 +80,10 @@ pub const OBJECTS: &[(&str, &str)] = &[
 pub const PLATFORMS: &[(&str, &str)] = &[
     ("sysdig-constraint-priority", "sysdig_priority"),
     ("sysdig-constraint-source", "sysdig_source_unknown"),
+    (
+        "sysdig-constraint-source-managed",
+        "sysdig_source_managed_only",
+    ),
     ("sysdig-constraint-rule-shape", "sysdig_rule_shape"),
     ("sysdig-constraint-tuning-keys", "sysdig_tuning_keys"),
     (
