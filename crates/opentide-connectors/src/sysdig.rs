@@ -11,7 +11,7 @@
 //! The rule id Sysdig gives is what deployment state records ([`IdChange`]).
 //! Sysdig has no live validation and no query runner (`supported: false`).
 //!
-//! Writes follow RFC 0028's write safety (#3450), what the tenant was seen
+//! Writes follow sysdig-1.1's write safety (RFC 0028, #3450), what the tenant was seen
 //! to do on 10 December 2026:
 //!
 //! - Sysdig applies a policy `PUT` that names a stale `version` (a lost
@@ -23,7 +23,10 @@
 //!   or the rule fails with [`RULE_WRITE_DROPPED`] (a `409` too).
 //! - A `429` was not executed, so it is sent again whatever its method, after
 //!   `Retry-After`, else `X-RateLimit-Reset`, else 5 s, up to three times,
-//!   then [`RATE_LIMITED`]. No other answer is sent again.
+//!   then [`RATE_LIMITED`]. A `GET` or a `DELETE` a gateway answered (`502`,
+//!   `503`, `504`) is sent again too; a `POST` or a `PUT` never is.
+//! - A rule that, after the same normalisation, is the one compiled is sent
+//!   no `PUT` (sysdig-1.1, Unchanged rules).
 //! - The policies are listed at most once per tenant run ([`PolicyIndex`],
 //!   the run's [`TenantState`]); every later read is by id.
 //!
@@ -80,7 +83,8 @@ const EPOCH_RESET: u64 = 1_000_000_000;
 /// How a Sysdig tenant is reached: 30 s, and a request is sent again by the
 /// transport only when it never left (no connection was made): every request
 /// is marked not idempotent (`Client::fetch`), so no answer is retried there.
-/// A `429` is waited out by the client itself, whatever the method.
+/// The client itself waits out a `429`, whatever the method, and resends a
+/// `GET` or a `DELETE` a gateway answered (`502`, `503`, `504`).
 pub fn http_defaults() -> HttpSettings {
     HttpSettings {
         timeout: REQUEST_TIMEOUT,
@@ -423,8 +427,10 @@ impl<'a> Client<'a> {
     }
 
     /// Sends *method* to *path* with *body*, waiting out a `429` whatever the
-    /// method ([`MAX_RATE_LIMITED`] resends, then [`RATE_LIMITED`]); a 401 or
-    /// 403 refuses the tenant. *action* names the request in a failure.
+    /// method (then [`RATE_LIMITED`]), and resending a `GET` or a `DELETE`
+    /// answered `502`, `503` or `504` (sysdig-1.1, Failure handling); at most
+    /// [`MAX_RATE_LIMITED`] resends in all. A 401 or 403 refuses the tenant.
+    /// *action* names the request in a failure.
     async fn send(
         &self,
         method: &crate::transport::Method,
@@ -432,32 +438,51 @@ impl<'a> Client<'a> {
         body: Option<&[u8]>,
         action: &str,
     ) -> Result<Answer, Failure> {
+        let gateway_retried = matches!(
+            *method,
+            crate::transport::Method::GET | crate::transport::Method::DELETE
+        );
         // The sends are `Resends::next`'s, proved: at most
-        // `MAX_RATE_LIMITED + 1`, a resend only after a rate limit's refusal,
-        // every wait at most `MAX_BACKOFF`.
-        let mut sends =
-            RetryPolicy::rate_limited(MAX_RATE_LIMITED, DEFAULT_RATE_LIMIT_WAIT).resends(false);
+        // `MAX_RATE_LIMITED + 1`, a resend only after a rate limit's refusal
+        // or, for a `GET` or a `DELETE`, a gateway's answer; every wait at
+        // most `MAX_BACKOFF`.
+        let mut sends = RetryPolicy {
+            max_retries: MAX_RATE_LIMITED,
+            ..RetryPolicy::standard()
+        }
+        .resends(gateway_retried);
         let mut last = None;
         loop {
             match sends.next(last.take()) {
                 Step::Send { .. } => {
                     let reply = self.fetch(method.clone(), path, body).await?;
-                    if reply.answer.status != 429 {
+                    let status = reply.answer.status;
+                    let ended = if status == 429 {
+                        let wait = rate_limit_wait(
+                            reply.retry_after.as_deref(),
+                            reply.reset.as_deref(),
+                            jiff::Timestamp::now(),
+                        )
+                        .unwrap_or(crate::deadline::nanos(DEFAULT_RATE_LIMIT_WAIT));
+                        Ended::RateLimited {
+                            retry_after: Some(wait),
+                        }
+                    } else if gateway_retried && matches!(status, 502..=504) {
+                        Ended::Answer {
+                            status,
+                            retry_after: None,
+                        }
+                    } else {
                         return Ok(self.judged(reply.answer)?);
-                    }
-                    let wait = rate_limit_wait(
-                        reply.retry_after.as_deref(),
-                        reply.reset.as_deref(),
-                        jiff::Timestamp::now(),
-                    );
-                    last = Some((Ended::RateLimited { retry_after: wait }, reply));
+                    };
+                    last = Some((ended, reply));
                 }
                 Step::Wait(wait) => {
                     self.clock
                         .sleep(crate::deadline::duration(wait), self.cx.cancel)
                         .await?;
                 }
-                Step::Stop(reply) => {
+                Step::Stop(reply) if reply.answer.status == 429 => {
                     return Err(Failure::Rule(ApiError {
                         code: RATE_LIMITED,
                         status: Some(reply.answer.status),
@@ -468,6 +493,7 @@ impl<'a> Client<'a> {
                         ),
                     }));
                 }
+                Step::Stop(reply) => return Ok(self.judged(reply.answer)?),
             }
         }
     }
@@ -501,8 +527,9 @@ impl<'a> Client<'a> {
         let mut request = self.request(method, path, body)?;
         // A rule's `PUT` carries the `version` the tenant held, and a policy's
         // sends back the policy as it was read: a second copy after the tenant
-        // applied the first names a stale version. A `429` is the client's
-        // to wait out (`send`), and no other answer is sent again (RFC 0028).
+        // applied the first names a stale version. A `429`, and a gateway's
+        // answer to a `GET` or a `DELETE`, are the client's to send again
+        // (`send`): the transport resends only a request that never left.
         request.set_idempotent(false);
         let credentials = crate::answer::Credentials::of(&request);
         let started = std::time::Instant::now();
@@ -794,9 +821,9 @@ impl<'a> Client<'a> {
 }
 
 /// Why a rule `PUT`'s *answer* shows the update *sent* was not applied, or
-/// `None` when it was: its `version` must be higher than the one sent, and
-/// it must carry the `name`, `description`, `tags` and `details` sent
-/// ([`differs`]).
+/// `None` when it was (sysdig-1.1, Write safety): its `version` must be
+/// higher than the one sent, and it must hold the rule sent, after the
+/// normalisation [`changed`] applies.
 fn dropped(sent: &Json, answer: &Json) -> Option<String> {
     if let Some(version) = sent.get("version").and_then(Json::as_i64) {
         match answer.get("version").and_then(Json::as_i64) {
@@ -809,12 +836,7 @@ fn dropped(sent: &Json, answer: &Json) -> Option<String> {
             None => return Some(format!("no version, for the version {version} sent")),
         }
     }
-    let mut fields = Vec::new();
-    for key in ["name", "description", "tags", "details"] {
-        if let Some(value) = sent.get(key) {
-            differs(key, value, answer.get(key), &mut fields);
-        }
-    }
+    let fields = changed(sent, answer);
     let (last, rest) = fields.split_last()?;
     Some(if rest.is_empty() {
         format!("its {last} is not the one sent")
@@ -823,31 +845,140 @@ fn dropped(sent: &Json, answer: &Json) -> Option<String> {
     })
 }
 
-/// Pushes to *fields* each place where *answer* lacks what *sent* holds
-/// there: every member of an object sent is compared, members the tenant
-/// adds are not; an empty list or `null` sent matches one left out (Sysdig
-/// drops a condition's empty `components`); `priority` is compared without
-/// case.
-fn differs(at: &str, sent: &Json, answer: Option<&Json>, fields: &mut Vec<String>) {
-    match (sent, answer) {
-        (Json::Object(sent), Some(Json::Object(answer))) => {
-            for (key, value) in sent {
-                differs(&format!("{at}.{key}"), value, answer.get(key), fields);
-            }
-        }
-        (Json::Null, None) => {}
-        (Json::Array(items), None) if items.is_empty() => {}
-        (Json::Str(sent), Some(Json::Str(answer))) if at.ends_with(".priority") => {
-            if !sent.eq_ignore_ascii_case(answer) {
-                fields.push(at.to_owned());
-            }
-        }
-        (sent, answer) => {
-            if answer != Some(sent) {
-                fields.push(at.to_owned());
-            }
+/// The fields where the rule *held* differs from the rule *sent*, after
+/// sysdig-1.1's normalisation (Write safety), which the write check and the
+/// unchanged rule share: `name`, `description`, `details.condition.condition`
+/// and `details.output` as text, trailing white space ignored; `tags` as a
+/// set; `details.append` and `details.ruleType` as sent; `details.source`
+/// absent as `syscall`; `details.priority` without case, `info` as
+/// `informational`; `details.exceptions` absent as none, each by name, with
+/// Falco's default `comps` and `values`; `details.minimumEngineVersion` absent
+/// as unset. A key *sent* leaves out is not compared, nor is what the tenant
+/// adds (`id`, `version`, `origin`, `details.description`, a condition's
+/// `components`, ...).
+fn changed(sent: &Json, held: &Json) -> Vec<&'static str> {
+    let mut fields = Vec::new();
+    for (key, field) in [("name", "name"), ("description", "description")] {
+        if sent.get(key).is_some() && text(sent.get(key)) != text(held.get(key)) {
+            fields.push(field);
         }
     }
+    if let Some(tags) = sent.get("tags")
+        && !same_set(tags, held.get("tags"))
+    {
+        fields.push("tags");
+    }
+    let Some(details) = sent.get("details") else {
+        return fields;
+    };
+    let held = held.get("details");
+    let at = |key: &str| held.and_then(|details| details.get(key));
+    for (key, field) in [
+        ("append", "details.append"),
+        ("ruleType", "details.ruleType"),
+    ] {
+        if let Some(value) = details.get(key)
+            && at(key) != Some(value)
+        {
+            fields.push(field);
+        }
+    }
+    if let Some(source) = details.get("source")
+        && source_named(Some(source)) != source_named(at("source"))
+    {
+        fields.push("details.source");
+    }
+    if let Some(condition) = details.get("condition") {
+        let held = at("condition").and_then(|held| held.get("condition"));
+        if condition.get("condition").is_some() && text(condition.get("condition")) != text(held) {
+            fields.push("details.condition.condition");
+        }
+    }
+    if details.get("output").is_some() && text(details.get("output")) != text(at("output")) {
+        fields.push("details.output");
+    }
+    if let Some(priority) = details.get("priority")
+        && priority_of(Some(priority)) != priority_of(at("priority"))
+    {
+        fields.push("details.priority");
+    }
+    if let Some(exceptions) = details.get("exceptions")
+        && exceptions_of(Some(exceptions)) != exceptions_of(at("exceptions"))
+    {
+        fields.push("details.exceptions");
+    }
+    if let Some(version) = details.get("minimumEngineVersion")
+        && set(Some(version)) != set(at("minimumEngineVersion"))
+    {
+        fields.push("details.minimumEngineVersion");
+    }
+    fields
+}
+
+/// A text field, trailing white space ignored.
+fn text(value: Option<&Json>) -> Option<&str> {
+    value.and_then(Json::as_str).map(str::trim_end)
+}
+
+/// A rule's source: absent (or not text) is `syscall`.
+fn source_named(value: Option<&Json>) -> &str {
+    value.and_then(Json::as_str).unwrap_or("syscall")
+}
+
+/// A value, `null` read as absent.
+fn set(value: Option<&Json>) -> Option<&Json> {
+    value.filter(|value| !value.is_null())
+}
+
+/// Whether *held* holds the same items as the list *sent*, in any order.
+fn same_set(sent: &Json, held: Option<&Json>) -> bool {
+    let items = |value: Option<&Json>| match value {
+        Some(Json::Array(items)) => items.clone(),
+        _ => Vec::new(),
+    };
+    let (sent, held) = (items(Some(sent)), items(held));
+    sent.iter().all(|item| held.contains(item)) && held.iter().all(|item| sent.contains(item))
+}
+
+/// A priority, lower case, `info` read as `informational`.
+fn priority_of(value: Option<&Json>) -> Option<String> {
+    let priority = value.and_then(Json::as_str)?.trim().to_ascii_lowercase();
+    Some(if priority == "info" {
+        "informational".to_owned()
+    } else {
+        priority
+    })
+}
+
+/// A rule's exceptions by name, each with Falco's defaults filled in: `comps`
+/// `=` for each of a list of `fields` (`in` for a single field), `values`
+/// none. Absent is none.
+fn exceptions_of(value: Option<&Json>) -> Vec<(Json, Json, Json, Json)> {
+    let Some(Json::Array(exceptions)) = value else {
+        return Vec::new();
+    };
+    let mut normal: Vec<(Json, Json, Json, Json)> = exceptions
+        .iter()
+        .map(|exception| {
+            let fields = exception.get("fields").cloned().unwrap_or(Json::Null);
+            let comps = match exception.get("comps").filter(|comps| !comps.is_null()) {
+                Some(comps) => comps.clone(),
+                None => match &fields {
+                    Json::Array(fields) => Json::Array(vec![Json::from("="); fields.len()]),
+                    _ => Json::from("in"),
+                },
+            };
+            let values = exception
+                .get("values")
+                .filter(|values| !values.is_null())
+                .cloned()
+                .unwrap_or(Json::Array(Vec::new()));
+            let name = exception.get("name").cloned().unwrap_or(Json::Null);
+            (name, fields, comps, values)
+        })
+        .collect();
+    normal.sort_by_key(|(name, ..)| name.to_text());
+    normal
 }
 
 /// What a deploy does to the rule on the tenant.
@@ -991,7 +1122,11 @@ async fn run(
             object.insert("version".into(), version.clone());
         }
     }
-    client.update_rule(rule_id, &body).await?;
+    // An unchanged rule is sent no `PUT` (sysdig-1.1, Unchanged rules); its
+    // policies are still reconciled.
+    if !changed(&body, &remote).is_empty() {
+        client.update_rule(rule_id, &body).await?;
+    }
     if let Some(Json::Str(old_name)) = remote.get("name")
         && *old_name != rule.name
     {
@@ -1487,23 +1622,27 @@ mod tests {
         );
     }
 
-    /// A rule `PUT`'s answer: a higher `version`, and what was sent, in the
-    /// tenant's form (members it adds, an empty list it drops, a priority in
-    /// another case).
+    /// A rule `PUT`'s answer: a higher `version`, and what was sent, after
+    /// sysdig-1.1's normalisation (what the tenant adds, a dropped empty
+    /// `components`, a `syscall` source left out, a priority in upper case).
     #[test]
     fn a_rule_answer_is_checked_for_its_version_and_what_was_sent() {
         let sent = json(
-            r#"{"id":42,"version":7,"name":"r","description":"d","tags":[],
-                "details":{"ruleType":"FALCO","append":false,"output":"o","priority":"NOTICE",
-                "condition":{"condition":"c","components":[]},"exceptions":null}}"#,
+            r#"{"id":42,"version":7,"name":"r","description":"d","tags":["a","b"],
+                "details":{"ruleType":"FALCO","append":false,"source":"syscall","output":"o",
+                "priority":"notice","condition":{"condition":"c","components":[]},
+                "exceptions":[{"name":"e","fields":["proc.name"],"values":[["x"]]}],
+                "minimumEngineVersion":null}}"#,
         );
         let taken = json(
-            r#"{"id":42,"version":8,"name":"r","description":"d","tags":[],"origin":"Secure UI",
-                "details":{"ruleType":"FALCO","append":false,"output":"o","priority":"notice",
-                "condition":{"condition":"c"},"description":"d"}}"#,
+            r#"{"id":42,"version":8,"name":"r ","description":"d","tags":["b","a"],
+                "origin":"Secure UI","details":{"ruleType":"FALCO","append":false,
+                "output":"o\n","priority":"NOTICE","condition":{"condition":"c"},
+                "description":"d","exceptions":[{"name":"e","fields":["proc.name"],
+                "comps":["="],"values":[["x"]]}]}}"#,
         );
         assert_eq!(dropped(&sent, &taken), None);
-        let with = |path: &[&str], value: Json| {
+        let with = |path: &[&str], value: Option<Json>| {
             let mut answer = taken.clone();
             let mut at = &mut answer;
             for key in &path[..path.len() - 1] {
@@ -1511,59 +1650,127 @@ mod tests {
                 at = object.get_mut(*key).unwrap();
             }
             let Json::Object(object) = at else { panic!() };
-            object.insert(path[path.len() - 1].into(), value);
+            match value {
+                Some(value) => {
+                    object.insert(path[path.len() - 1].into(), value);
+                }
+                None => {
+                    object.shift_remove(path[path.len() - 1]);
+                }
+            }
             answer
         };
         assert_eq!(
-            dropped(&sent, &with(&["version"], Json::Int(7))).as_deref(),
+            dropped(&sent, &with(&["version"], Some(Json::Int(7)))).as_deref(),
             Some("version 7, not higher than the version 7 sent")
         );
         assert_eq!(
-            dropped(&sent, &with(&["version"], Json::Null)).as_deref(),
+            dropped(&sent, &with(&["version"], None)).as_deref(),
             Some("no version, for the version 7 sent")
         );
+        for (path, value, field) in [
+            (&["name"][..], Some("old".into()), "name"),
+            (&["description"][..], None, "description"),
+            (&["tags"][..], Some(json(r#"["a"]"#)), "tags"),
+            (
+                &["details", "append"][..],
+                Some(Json::Bool(true)),
+                "details.append",
+            ),
+            (&["details", "ruleType"][..], None, "details.ruleType"),
+            (
+                &["details", "source"][..],
+                Some("k8s_audit".into()),
+                "details.source",
+            ),
+            (
+                &["details", "condition", "condition"][..],
+                Some("c2".into()),
+                "details.condition.condition",
+            ),
+            (
+                &["details", "output"][..],
+                Some("p".into()),
+                "details.output",
+            ),
+            (
+                &["details", "priority"][..],
+                Some("WARNING".into()),
+                "details.priority",
+            ),
+            (&["details", "exceptions"][..], None, "details.exceptions"),
+            (
+                &["details", "minimumEngineVersion"][..],
+                Some(Json::Int(3)),
+                "details.minimumEngineVersion",
+            ),
+        ] {
+            assert_eq!(
+                dropped(&sent, &with(path, value)),
+                Some(format!("its {field} is not the one sent")),
+                "{field}"
+            );
+        }
         assert_eq!(
-            dropped(&sent, &with(&["name"], "old".into())).as_deref(),
-            Some("its name is not the one sent")
-        );
-        assert_eq!(
-            dropped(&sent, &with(&["details", "priority"], "WARNING".into())).as_deref(),
-            Some("its details.priority is not the one sent")
-        );
-        assert_eq!(
-            dropped(
-                &sent,
-                &with(&["details", "condition", "components"], json("[1]"))
-            )
-            .as_deref(),
-            Some("its details.condition.components is not the one sent")
-        );
-        assert_eq!(
-            dropped(&sent, &with(&["details", "exceptions"], json("[]"))).as_deref(),
-            Some("its details.exceptions is not the one sent")
-        );
-        let both = with(&["description"], "x".into());
-        let Json::Object(mut both) = both else {
-            panic!()
-        };
-        both.insert("tags".into(), json(r#"["t"]"#));
-        both.shift_remove("details");
-        assert_eq!(
-            dropped(&sent, &Json::Object(both)).as_deref(),
-            Some("its description, tags and details are not the ones sent")
-        );
-        // A `priority` outside `details` is compared as sent.
-        let top = json(r#"{"priority":"NOTICE"}"#);
-        assert_eq!(
-            dropped(&top, &json(r#"{"priority":"notice"}"#)).as_deref(),
-            None,
-            "only name, description, tags and details are compared"
-        );
-        // No version sent: none asked of the answer.
-        assert_eq!(
-            dropped(&json(r#"{"name":"r"}"#), &json(r#"{"name":"r"}"#)),
+            dropped(&sent, &with(&["details", "source"], Some("syscall".into()))),
             None
         );
+        let mut both = with(&["description"], Some("x".into()));
+        if let Json::Object(object) = &mut both {
+            object.insert("tags".into(), json("[]"));
+        }
+        assert_eq!(
+            dropped(&sent, &both).as_deref(),
+            Some("its description and tags are not the ones sent")
+        );
+        // Not compared: what the tenant adds, and what the body leaves out.
+        assert_eq!(
+            dropped(&json(r#"{"name":"r"}"#), &json(r#"{"name":"r","x":1}"#)),
+            None
+        );
+    }
+
+    /// The normalisations one at a time: a priority `info` is
+    /// `informational`; an exception's absent `comps` is `=` for each of a
+    /// list of fields and `in` for one field, its absent `values` none, and
+    /// exceptions compare by name in any order; no exceptions is none.
+    #[test]
+    fn the_normalisation_reads_priorities_and_exceptions_as_falco_does() {
+        assert_eq!(
+            priority_of(Some(&"INFO".into())),
+            Some("informational".to_owned())
+        );
+        assert_eq!(
+            priority_of(Some(&" Notice ".into())),
+            Some("notice".to_owned())
+        );
+        assert_eq!(priority_of(None), None);
+        let one = |text: &str| exceptions_of(Some(&json(text)));
+        assert_eq!(
+            one(r#"[{"name":"e","fields":["a","b"]}]"#),
+            one(r#"[{"name":"e","fields":["a","b"],"comps":["=","="],"values":[]}]"#)
+        );
+        assert_eq!(
+            one(r#"[{"name":"e","fields":"a","comps":null,"values":null}]"#),
+            one(r#"[{"name":"e","fields":"a","comps":"in","values":[]}]"#)
+        );
+        assert_ne!(
+            one(r#"[{"name":"e","fields":["a"]}]"#),
+            one(r#"[{"name":"e","fields":["a"],"comps":["in"]}]"#)
+        );
+        assert_eq!(
+            one(r#"[{"name":"b","fields":["x"]},{"name":"a","fields":["y"]}]"#),
+            one(r#"[{"name":"a","fields":["y"]},{"name":"b","fields":["x"]}]"#)
+        );
+        assert_eq!(exceptions_of(None), Vec::new());
+        assert_eq!(one("[]"), Vec::new());
+        assert_eq!(one("{}"), Vec::new());
+        assert!(same_set(&json(r#"["a","a"]"#), Some(&json(r#"["a"]"#))));
+        assert!(!same_set(&json(r#"["a"]"#), Some(&json(r#"["a","b"]"#))));
+        assert!(!same_set(&json(r#"["a"]"#), None));
+        assert_eq!(source_named(None), "syscall");
+        assert_eq!(set(Some(&Json::Null)), None);
+        assert_eq!(text(Some(&"a \n".into())), Some("a"));
     }
 
     /// A join adds `{ruleName, enabled: true}` to `rules`, a leave drops the

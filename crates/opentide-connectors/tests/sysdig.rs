@@ -899,6 +899,8 @@ struct Held {
     stale_rules: u32,
     /// `429`s to answer first: the method, how many, and their headers.
     limits: Vec<Limit>,
+    /// `503`s to answer first: the method, and how many.
+    gateway: Vec<(&'static str, u32)>,
 }
 
 impl Stand {
@@ -974,6 +976,14 @@ impl wiremock::Respond for Stand {
                 answer = answer.insert_header(*name, value.as_str());
             }
             return answer;
+        }
+        if let Some(gateway) = held
+            .gateway
+            .iter_mut()
+            .find(|(method, left)| *method == verb && *left > 0)
+        {
+            gateway.1 -= 1;
+            return ResponseTemplate::new(503).set_body_string("Service Unavailable");
         }
         let path = request.url.path();
         let body = || request.body_json::<serde_json::Value>().unwrap();
@@ -1304,9 +1314,10 @@ fn sysdig_a_rule_update_the_tenant_drops_is_reported() {
     assert_eq!(error.failure.status, Some(200));
     assert_eq!(
         error.failure.message,
-        "update rule 42: the tenant answered HTTP 200 without the update (its description, tags \
-         and details are not the ones sent): the rule changed on the tenant since it was read; \
-         deploy again"
+        "update rule 42: the tenant answered HTTP 200 without the update (its description, tags, \
+         details.append, details.ruleType, details.condition.condition, details.output and \
+         details.priority are not the ones sent): the rule changed on the tenant since it was \
+         read; deploy again"
     );
     assert_eq!(
         sent(&requests),
@@ -1434,4 +1445,58 @@ fn sysdig_a_tenant_run_lists_the_policies_once() {
         stand.rule_names(),
         serde_json::json!(["Sysdig Falco Rule (renamed)"])
     );
+}
+
+/// An unchanged rule, held in the tenant's own form (no `source` for
+/// `syscall`, an upper-case priority, no empty `components`), is sent no
+/// `PUT`; its policies are still reconciled.
+#[test]
+fn sysdig_an_unchanged_rule_is_sent_no_put() {
+    let stand = Stand::new(&["Other rule"]);
+    let mut held = stored(serde_json::from_slice(&compiled("STAGING", None).1).unwrap());
+    held["id"] = 42.into();
+    held["version"] = 7.into();
+    held["details"].as_object_mut().unwrap().remove("source");
+    let priority = held["details"]["priority"].as_str().unwrap().to_uppercase();
+    held["details"]["priority"] = priority.into();
+    stand.arm(|state| {
+        state.rules.insert(42, held);
+    });
+    let (outcomes, requests, _) = run_on(&stand, vec![update_of("STAGING", None)]);
+    assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
+    assert_eq!(
+        sent(&requests),
+        [
+            "GET /api/secure/rules/42",
+            "GET /api/v2/policies",
+            "GET /api/v2/policies/7",
+            "PUT /api/v2/policies/7",
+            "GET /api/v2/policies/7",
+        ]
+    );
+}
+
+/// A gateway's `503` to a `GET` is sent again after the standard backoff; a
+/// `POST` is sent once, and its `503` fails the rule.
+#[test]
+fn sysdig_a_gateway_answer_resends_a_get_and_never_a_post() {
+    let stand = Stand::new(&["Other rule"]);
+    stand.hold_rule(42, 7);
+    stand.arm(|held| held.gateway = vec![("GET", 1)]);
+    let (outcomes, requests, slept) = run_on(&stand, vec![update_of("STAGING", None)]);
+    assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
+    assert_eq!(
+        sent(&requests)[..2],
+        ["GET /api/secure/rules/42", "GET /api/secure/rules/42"]
+    );
+    assert_eq!(slept, [std::time::Duration::from_millis(500)]);
+
+    let stand = Stand::new(&["Other rule"]);
+    stand.arm(|held| held.gateway = vec![("POST", 1)]);
+    let (outcomes, requests, slept) = run_on(&stand, vec![create()]);
+    let error = outcomes[0].as_ref().unwrap_err();
+    assert_eq!(error.failure.code, sysdig::REQUEST_FAILED);
+    assert_eq!(error.failure.status, Some(503));
+    assert_eq!(sent(&requests), ["POST /api/secure/rules"]);
+    assert!(slept.is_empty());
 }
