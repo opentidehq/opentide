@@ -16,12 +16,16 @@ The line, anywhere in the description:
 
 The counts are cargo-mutants' own summary, pasted as it prints them: in any
 order, `missed` 0 when absent, timeouts counted with the caught. At least one
-mutant was tested. A missed mutant gets a test, or the word `equivalent` with
-the reason on the line (and, for one the nightly would file again, an
-`exclude_re` in `.cargo/mutants.toml`). `not needed` takes a reason of 10
+mutant was tested. A missed mutant gets a test, or is removed with the redundant
+code it mutates. A mutant the description calls `equivalent`, on the line or
+anywhere else, needs an `exclude_re` in `.cargo/mutants.toml` in the same pull
+request: the nightly mutates the code again and files every survivor, so a claim
+in a description holds nothing (#3354 and #3385 called theirs equivalent and
+counted `0 missed`; the next night filed them as #3420 and #3421). `not needed` takes a reason of 10
 characters or more: a change to tests only, a move or rename proven with
 `ast_equivalence.py`, or comments and docs. A line whose command ran the unit tests
-only (`-- --lib`) fails: the nightly runs every test of the package.
+only (`-- --lib`) passes with `0 missed` (its tests are a subset of the package's) and fails
+with a miss, which only every test of the package can show.
 
 Only Rust that cargo-mutants mutates counts: code under `crates/`, `xtask/` and
 `bindings/`, outside test files (`tests/`, `benches/`, `examples/`, a `tests.rs`)
@@ -76,6 +80,13 @@ TIMEOUTS = re.compile(r"(\d+)\s+timeouts?\b", re.IGNORECASE)
 LIB_ONLY = re.compile(r"(?:^|[\s`'\"])--\s+(?:[^\s:]+\s+)*?--lib\b")
 NOT_NEEDED = re.compile(r"^not needed\s*[:—-]\s*(?P<reason>.*)$", re.IGNORECASE)
 EQUIVALENT = re.compile(r"equivalent\s*[:—-]\s*(?P<reason>.{10,})", re.IGNORECASE)
+#: A mutant called equivalent, anywhere in the description ("equivalents" and
+#: "equivalence" are other words).
+CLAIM = re.compile(r"\bequivalent\b", re.IGNORECASE)
+#: A claim denied: "no equivalent", "not called equivalent", "never equivalent".
+DENIED = re.compile(r"\b(?:no|not|never|none|nor|nothing)\b(?:\W+\w+){0,3}?\W+$", re.IGNORECASE)
+#: Where an `exclude_re` keeps a mutant out of the nightly.
+SETTINGS = ".cargo/mutants.toml"
 
 #: The fewest characters a reason has.
 MIN_REASON = 10
@@ -166,10 +177,29 @@ def split_line(line: str) -> tuple[str, str] | None:
     return None
 
 
-def judge(body: str, files: Sequence[str]) -> Verdict:
-    """Whether `body` answers for the Rust in `files` (the mutated ones)."""
+def claims_equivalent(body: str) -> bool:
+    """Whether `body` calls a mutant equivalent, other than to deny it."""
+    return any(
+        not DENIED.search(line[: match.start()])
+        for line in body.splitlines()
+        for match in CLAIM.finditer(line)
+    )
+
+
+def judge(body: str, files: Sequence[str], excludes: bool = False) -> Verdict:
+    """Whether `body` answers for the Rust in `files` (the mutated ones); `excludes`:
+    the pull request changes `.cargo/mutants.toml`."""
     if not files:
         return Verdict(True, "No Rust that cargo-mutants mutates changed.")
+    if claims_equivalent(body) and not excludes:
+        return Verdict(
+            False,
+            "The description calls a mutant equivalent, and this pull request adds no "
+            f"`exclude_re` to `{SETTINGS}`: the nightly mutates the code again and files it "
+            "(#3420, #3421). Remove the redundant code the mutant changes (the mutants skill: "
+            "an equivalent mutant is redundant code), or, where it cannot go, add the "
+            "`exclude_re` with its reason; then re-run this job.",
+        )
     split = [pair for pair in map(split_line, body.splitlines()) if pair is not None]
     lines = [(verdict, LIB_ONLY.search(command) is not None) for command, verdict in split]
     if not lines:
@@ -257,8 +287,9 @@ def main(run: Callable[..., str] = gh) -> int:
     """Judge the pull request ``REPO``#``PR_NUMBER``."""
     repo, number = os.environ["REPO"], os.environ["PR_NUMBER"]
     try:
-        files = mutated(changed_files(repo, number, run))
-        verdict = judge(description(repo, number, run) if files else "", files)
+        changed = changed_files(repo, number, run)
+        files = mutated(changed)
+        verdict = judge(description(repo, number, run) if files else "", files, SETTINGS in changed)
     except subprocess.CalledProcessError as error:
         detail = (error.stderr or "").strip().splitlines()
         print(
