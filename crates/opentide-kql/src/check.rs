@@ -10,7 +10,7 @@ use crate::syntax::SyntaxElement;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::syntax_util::{is_operator, legacy_kind, span, text, token_at};
 use crate::{
-    Catalog, CatalogRef, Hir, HirOp, TYPED_LITERAL_TYPES, ast, check_table_named,
+    Catalog, CatalogRef, Hir, HirOp, TYPED_LITERAL_TYPES, ast, check_table_named, declares_exactly,
     overlay_catalog_captures, perf, schema,
 };
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes, suggest};
@@ -489,21 +489,25 @@ fn operators(
                     .map(|t| t.text().to_owned())
                     .unwrap_or_default();
                 if catalog.operator(&name).is_some() {
-                } else if let Some(meant) = catalog.operator_in_other_case(&name) {
+                    continue;
+                }
+                // The word a fix replaces: `Project-Away`, whose name the
+                // lexer reads as `Project` (its hyphenated keywords are lower
+                // case), is replaced whole, so it is the word looked up.
+                let word = hyphenated_word(node, &name);
+                let range = range_of(lines, node.text_range());
+                let what = format!("unknown tabular operator '{word}'");
+                if let Some(meant) = catalog.operator_in_other_case(&word) {
                     out.push(in_other_case(
                         codes::KQL_UNKNOWN_OPERATOR,
-                        format!("unknown tabular operator '{name}'"),
+                        what,
                         meant,
-                        range_of(lines, node.text_range()),
+                        range,
                     ));
                 } else {
-                    let mut d = Diagnostic::error(
-                        codes::KQL_UNKNOWN_OPERATOR,
-                        format!("unknown tabular operator '{name}'"),
-                        range_of(lines, node.text_range()),
-                    );
+                    let mut d = Diagnostic::error(codes::KQL_UNKNOWN_OPERATOR, what, range);
                     if let Some(s) =
-                        suggest::closest(&name, catalog.operators.iter().map(|o| o.name.as_str()))
+                        suggest::closest(&word, catalog.operators.iter().map(|o| o.name.as_str()))
                     {
                         d = d.with_suggestion(s);
                     }
@@ -518,6 +522,21 @@ fn operators(
             _ => {}
         }
     }
+}
+
+/// The operator word an unknown operator `node` starts with: its `name`,
+/// with the `-part`s written directly after it (`Project-Away`), as an
+/// editor's fix replaces it.
+fn hyphenated_word(node: &SyntaxNode, name: &str) -> String {
+    let text = node.text().to_string();
+    let Some(rest) = text.trim_start().strip_prefix(name) else {
+        return name.to_owned();
+    };
+    let tail = rest
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .next()
+        .unwrap_or_default();
+    format!("{name}{}", tail.trim_end_matches('-'))
 }
 
 /// An error for a built-in name written in another case (`WHERE`,
@@ -632,7 +651,7 @@ fn functions(
         } else if function.is_none() && catalog.unavailable_function(&name).is_some() {
             // A workspace can save a function of its own under the name, declared as a
             // log source like any workspace function: then the call is that one's.
-            if !declares_function(catalog, &name) {
+            if !declares_exactly(catalog, &name) {
                 out.push(Diagnostic::warning(
                     codes::KQL_FUNCTION_UNAVAILABLE,
                     format!(
@@ -644,7 +663,7 @@ fn functions(
             }
         } else if function.is_none()
             && catalog.operator(&name).is_none()
-            && !declares_function(catalog, &name)
+            && !declares_exactly(catalog, &name)
         {
             unknown_function(&name, name_range, catalog, out);
         }
@@ -690,17 +709,6 @@ fn unknown_function(name: &str, name_range: Range, catalog: &Catalog, out: &mut 
             .with_suggestion(suggestion),
         );
     }
-}
-
-/// Whether the workspace declares a log source of exactly the name `name`, as
-/// it declares a function it saved (in `visibility.toml`): then a call of
-/// `name` is that function's. Only the exact name counts: a pattern
-/// (`Device*`) declares tables.
-fn declares_function(catalog: &Catalog, name: &str) -> bool {
-    opentide_core::datasets::current()
-        .names(catalog.profile.platform())
-        .iter()
-        .any(|declared| declared == name)
 }
 
 /// The legacy spellings of scalar operators (`containscs`, `notcontains`).

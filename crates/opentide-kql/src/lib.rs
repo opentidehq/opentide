@@ -387,8 +387,8 @@ struct Lazy {
 }
 
 /// What reading a catalog builds once and keeps on it, shared by every
-/// thread: the lower-cased name indexes of its operators, functions, scalar
-/// operators and plugins ([`Catalog::by_name`]), the schemas of its tables
+/// thread: the name indexes of its operators, functions, scalar operators
+/// and plugins ([`Catalog::by_name`]), the schemas of its tables
 /// and ASIM parsers (`schema::table_schema`), its table names prepared for
 /// [`Catalog::suggest_table`] and the names of its hand-written columns.
 /// Each is built on first
@@ -1001,18 +1001,18 @@ impl Catalog {
     /// [`Catalog::function_in_other_case`]. Only a name a query can write
     /// bare is offered, as for [`Catalog::suggest_table`].
     fn source_in_other_case(&self, name: &str) -> Option<&str> {
-        let parsers = (self.profile == Dialect::Sentinel)
-            .then(|| catalog::asim().parsers.keys().map(String::as_str))
-            .into_iter()
-            .flatten();
-        other_case(
-            name,
-            self.tables
-                .iter()
-                .map(|t| t.name.as_str())
-                .filter(|t| is_bare_identifier(t))
-                .chain(parsers),
-        )
+        // The tables through their lower-cased index: an unknown table is
+        // looked up for every reference to it.
+        let table = self
+            .table_by_lower(&name.to_ascii_lowercase())
+            .and_then(|i| self.tables.get(i))
+            .map(|t| t.name.as_str())
+            .filter(|t| *t != name && is_bare_identifier(t));
+        table.or_else(|| {
+            let parsers = (self.profile == Dialect::Sentinel)
+                .then(|| catalog::asim().parsers.keys().map(String::as_str));
+            other_case(name, parsers.into_iter().flatten())
+        })
     }
 
     pub fn table(&self, name: &str) -> Option<&TableRow> {
@@ -1562,9 +1562,9 @@ fn check_table_named(
 }
 
 /// Whether `table` is a catalog table or ASIM parser written in another
-/// case, reported unless the workspace declares `table` exactly: KQL's names
-/// are case-sensitive, so Kusto finds no such table, whatever case the name
-/// starts with (#3405).
+/// case, reported unless the workspace declares `table` exactly (a pattern,
+/// `Sec*`, declares no name of its own): KQL's names are case-sensitive, so
+/// Kusto finds no such table, whatever case the name starts with (#3405).
 fn table_in_other_case(
     table: &str,
     range: Range,
@@ -1574,8 +1574,7 @@ fn table_in_other_case(
     let Some(meant) = catalog.source_in_other_case(table) else {
         return false;
     };
-    let platform = catalog.profile.platform();
-    if opentide_core::datasets::current().status(platform, table) != Declaration::Declared {
+    if !declares_exactly(catalog, table) {
         out.push(
             Diagnostic::error(
                 codes::KQL_TABLE_MISSPELT,
@@ -1614,6 +1613,17 @@ fn is_bound_or_known_function(
 fn misspelt_edits(name: &str) -> usize {
     let length = name.chars().count();
     (if length <= 7 { 1 } else { 2 }).min(suggest::max_edits(length))
+}
+
+/// Whether the workspace declares a log source of exactly the name `name`
+/// for the catalog's platform, in `visibility.toml`: a function it saved or a
+/// table it holds by that name. Only the exact name counts: a pattern
+/// (`Device*`) declares tables, not a name of its own.
+pub(crate) fn declares_exactly(catalog: &Catalog, name: &str) -> bool {
+    opentide_core::datasets::current()
+        .names(catalog.profile.platform())
+        .iter()
+        .any(|declared| declared == name)
 }
 
 /// The first of `candidates` that is `name` once ASCII case is ignored but is
@@ -3049,8 +3059,6 @@ mod tests {
         );
     }
 
-    /// A Sentinel table that is a near miss of a known one is a typo: an error
-    /// under `kql_table_misspelt`, which suggests the table.
     /// No two of a catalog's names differ only in case, so a name it has is
     /// never also another's in another case: the `*_in_other_case` lookups
     /// (#3405) are `None` for every name it has, and the exact-case indexes
@@ -3249,26 +3257,128 @@ mod tests {
             // The query's own names, whatever their case.
             "let ToLower = (s:string) { s }; print x = ToLower('A')",
             "let securityevent = SecurityEvent; securityevent | take 1",
+            // Another database's table, and a fuzzy union's, are not checked.
+            "database('d').securityevent | take 1",
+            "union isfuzzy=true securityevent, SecurityEvent",
+            // A lower-case name the catalog does not have in any case may be a
+            // workspace function (#149).
+            "myfunction | take 1",
         ] {
             let found = analyze(query, Dialect::Sentinel).diagnostics;
             assert!(found.is_empty(), "{query}: {found:?}");
         }
-        // A function or table the workspace declares by exactly that name is
-        // its own: a function it saved, a table it holds.
-        let toml = ["ToLower", "securityevent"]
-            .map(|n| format!("[[logsources]]\nname = \"{n}\"\nsystem = \"sentinel\"\n"))
-            .concat();
-        let declared = opentide_core::datasets::DeclaredDatasets::from_visibility(&toml).unwrap();
-        let _scope = opentide_core::datasets::scope_thread(Some(declared));
-        for query in ["print x = ToLower('A')", "securityevent | take 1"] {
+        // Defender's own functions, and its operators and functions in a table's
+        // place, are not tables (with declarations, a lower-case name is checked).
+        let defender = |name: &str| {
+            opentide_core::datasets::DeclaredDatasets::from_visibility(&format!(
+                "[[logsources]]\nname = \"{name}\"\nsystem = \"microsoft_defender\"\n"
+            ))
+            .unwrap()
+        };
+        let _scope = opentide_core::datasets::scope_thread(Some(defender("DeviceEvents")));
+        for query in [
+            "DeviceFromIP | take 1",
+            "union filter, DeviceEvents | take 1",
+            "DeviceEvents | invoke FileProfile()",
+        ] {
+            let found = analyze(query, Dialect::Defender).diagnostics;
+            assert!(found.is_empty(), "{query}: {found:?}");
+        }
+        let found = analyze("DeviceEvents | invoke fileprofile()", Dialect::Defender).diagnostics;
+        assert_eq!(
+            found
+                .iter()
+                .map(|d| d.suggestion.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("FileProfile")]
+        );
+    }
+
+    /// A name the workspace declares by exactly that name is its own: a
+    /// function it saved (not a near typo of a built-in either), a table it
+    /// holds. A pattern declares no name of its own.
+    #[test]
+    fn a_name_the_workspace_declares_exactly_is_its_own() {
+        let declared = |names: &[&str]| {
+            let toml = names
+                .iter()
+                .map(|n| format!("[[logsources]]\nname = \"{n}\"\nsystem = \"sentinel\"\n"))
+                .collect::<String>();
+            opentide_core::datasets::DeclaredDatasets::from_visibility(&toml).unwrap()
+        };
+        let queries = [
+            "print x = ToLower('A')",
+            "print x = tolowr('A')",
+            "securityevent | take 1",
+        ];
+        {
+            let _scope = opentide_core::datasets::scope_thread(Some(declared(&[
+                "ToLower",
+                "tolowr",
+                "securityevent",
+            ])));
+            for query in queries {
+                let found = analyze(query, Dialect::Sentinel).diagnostics;
+                assert!(found.is_empty(), "{query}: {found:?}");
+            }
+        }
+        let _scope = opentide_core::datasets::scope_thread(Some(declared(&["Sec*", "*"])));
+        for (query, meant) in queries
+            .into_iter()
+            .zip(["tolower", "tolower", "SecurityEvent"])
+        {
             let found = analyze(query, Dialect::Sentinel).diagnostics;
             assert!(
-                found.iter().all(|d| d.suggestion.is_none()),
+                found.iter().any(|d| d.suggestion.as_deref() == Some(meant)),
                 "{query}: {found:?}"
             );
         }
     }
 
+    /// A hyphenated operator in another case is replaced whole: `Project-Away`,
+    /// whose name the lexer reads as `Project`, is `project-away`, never
+    /// `project`, which would change what the stage does.
+    #[test]
+    fn a_hyphenated_operator_in_another_case_is_fixed_whole() {
+        for (query, word, meant) in [
+            (
+                "SecurityEvent | Project-Away Account",
+                "Project-Away",
+                Some("project-away"),
+            ),
+            (
+                "SecurityEvent | Parse-Where Account with * 'a' x",
+                "Parse-Where",
+                Some("parse-where"),
+            ),
+            (
+                "SecurityEvent | Top-Nested 3 of Account by count()",
+                "Top-Nested",
+                Some("top-nested"),
+            ),
+            (
+                "SecurityEvent | MV-Expand Account",
+                "MV-Expand",
+                Some("mv-expand"),
+            ),
+        ] {
+            let found = analyze(query, Dialect::Sentinel).diagnostics;
+            let d = found
+                .iter()
+                .find(|d| d.code == codes::KQL_UNKNOWN_OPERATOR)
+                .unwrap_or_else(|| panic!("{query}: {found:?}"));
+            assert_eq!(d.suggestion.as_deref(), meant, "{query}");
+            assert!(
+                d.message
+                    .starts_with(&format!("unknown tabular operator '{word}'")),
+                "{query}: {}",
+                d.message
+            );
+        }
+    }
+
+    /// A Sentinel table that is a near miss of a known one is a typo: an error
+    /// under `kql_table_misspelt`, which suggests the table.
     #[test]
     fn near_miss_table_is_a_misspelt_error() {
         for (query, want) in [

@@ -116,7 +116,7 @@ Suggestions the KQL, SPL, YARA-L, Exabeam and Tide engines attach (and the comma
 
 | Code | Range | Suggestion |
 | --- | --- | --- |
-| `kql_unknown_operator` | the pipe stage: the operator and its arguments (the quick fix replaces the operator alone, [#887](https://github.com/opentidehq/opentide/issues/887)) | the catalog operator of the same name in another case (`WHERE` → `where`: KQL is case-sensitive, [#3405](https://github.com/opentidehq/opentide/issues/3405)), else a catalog operator, by the shared rule |
+| `kql_unknown_operator` | the pipe stage: the operator and its arguments (the quick fix replaces the operator alone, [#887](https://github.com/opentidehq/opentide/issues/887)) | the catalog operator of the same name in another case (`WHERE` → `where`, `Project-Away` → `project-away` as a whole word: KQL is case-sensitive, [#3405](https://github.com/opentidehq/opentide/issues/3405)), else a catalog operator, by the shared rule |
 | `kql_unknown_function` (scalar) | the function name | the catalog function, aggregation or typed-literal type of the same name in another case (`ToLower` → `tolower`, `DATETIME` → `datetime`), else a non-deprecated catalog function within Levenshtein distance 1–2, chosen by the shared rule. No diagnostic when nothing is that close, or when the workspace declares the name |
 | `kql_unknown_function` (evaluate plugin) | the plugin name | the catalog plugin of the same name in another case (`BAG_UNPACK` → `bag_unpack`), else a catalog plugin, by the shared rule |
 | `kql_deprecated_function`, `kql_deprecated_operator` | the function name, the operator | the replacement the catalog names |

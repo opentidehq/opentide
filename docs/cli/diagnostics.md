@@ -6457,7 +6457,7 @@ A KQL table is not one the engine knows or the workspace declares, but is a near
 
 Severity: error. Reported by the analysis engine in a KQL query under `sentinel`, at the table's name: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; an editor running `opentide lsp start` shows it too. It never applies to a `_CL` table, to a `let` binding or a function the engine knows, or to a name further from every known table than the bound: those are `kql_unknown_table`, a warning, because a Sentinel workspace holds tables and functions no catalog lists (`Sysmon` is a parser function two edits from `Syslog`, so it is not reported here). A match that differs only in case, `_`, `-` or spaces counts as no edit at all, so `SIGNINLOGS` is reported. Under `microsoft_defender` an unknown table is already an error, `kql_unknown_table`, with the same suggestion.
 
-KQL names are case-sensitive ([#3405](https://github.com/opentidehq/opentide/issues/3405)). A catalog table or ASIM parser written in another case is this error under every dialect, with the exact name as the suggestion. That holds even when the name starts with a lowercase letter (`securityevent`, `_im_networksession`), which is otherwise left alone as a possible workspace function. A `let` binding of that name, or a log source the workspace declares by exactly that name, is not reported.
+KQL names are case-sensitive ([#3405](https://github.com/opentidehq/opentide/issues/3405)). A catalog table or ASIM parser written in another case is this error under every dialect, with the exact name as the suggestion. That includes names that start with a lowercase letter (`securityevent`, `_im_networksession`). Without `visibility.toml`, other lowercase names are left alone, because they may be workspace functions. A `let` binding of that name is not reported, nor is a log source the workspace declares by exactly that name (a pattern such as `Sec*` does not count). If a workspace saves a function whose name is a catalog table's in another case, declare it in `visibility.toml`.
 
 The nearest table comes from the tables the workspace declares in visibility.toml first, then from the engine's catalog. Only a name a query can write bare (`[A-Za-z_][A-Za-z0-9_]*`) is suggested: a declared display name such as `Azure Activity` is never offered.
 
@@ -6550,8 +6550,6 @@ The KQL function is not in the Kusto function catalog.
 
 Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
-A call of a built-in function, aggregation, typed literal or `evaluate` plugin written in another case (`ToLower`, `TAKE_ANY`, `DATETIME(…)`, `BAG_UNPACK`) is this error, with the exact name as the suggestion: KQL names are case-sensitive, and Kusto rejects the call ([#3405](https://github.com/opentidehq/opentide/issues/3405)). A function the query declares with `let`, or one the workspace declares by exactly that name in visibility.toml, is not reported.
-
 ### Example
 
 ```text
@@ -6567,8 +6565,6 @@ Change the query where the frame points, then run `opentide validate query` (`--
 The KQL tabular operator is not one Kusto knows.
 
 Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-An operator written in another case (`| WHERE`, `| Take`) is this error, with the exact name as the suggestion: KQL names are case-sensitive ([#3405](https://github.com/opentidehq/opentide/issues/3405)).
 
 ### Example
 
