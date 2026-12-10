@@ -67,6 +67,12 @@ pub enum Verdict {
     /// Nested deeper than [`MAX_DEPTH`] levels: past what this checker
     /// reads (Lucene's own parser has no limit of its own but the stack).
     TooDeep,
+    /// Building or determinizing it needs more work than this checker spends
+    /// on one regexp (`WORK_BUDGET`): no verdict on its complexity. Lucene
+    /// itself refuses most such regexps as too complex, or takes seconds on
+    /// them, but not all: an intersection with a short literal can be cheap
+    /// for Lucene and still exceed the budget here (#2899).
+    Unchecked,
 }
 
 /// The deepest expression the checker reads, in levels of operators: each
@@ -281,33 +287,7 @@ fn find_problems(body: &str) -> Vec<Problem> {
             syntax: true,
         }];
     }
-    let mut out = Vec::new();
-    let rejected9 = es9 == Verdict::TooComplex;
-    let rejected8 = matches!(es8, Verdict::TooComplex | Verdict::TooLarge);
-    let cause = if es8 == Verdict::TooLarge && !rejected9 {
-        "its matches can be longer than Lucene 9's 1000-state recursion limit"
-    } else {
-        "determinizing it needs more work than `max_determinized_states` (10000) allows; narrow bounded repeats such as `.{1,128}`"
-    };
-    match (rejected8, rejected9) {
-        (true, true) => out.push(Problem {
-            severity: Severity::Error,
-            at: None,
-            message: format!("Elasticsearch cannot compile this regular expression: {cause}"),
-            syntax: false,
-        }),
-        (true, false) | (false, true) => out.push(Problem {
-            severity: Severity::Warning,
-            at: None,
-            message: format!(
-                "Elasticsearch {} cannot compile this regular expression ({cause}); {} accepts it",
-                if rejected9 { "9.x" } else { "8.19" },
-                if rejected9 { "8.19" } else { "9.x" },
-            ),
-            syntax: false,
-        }),
-        (false, false) => {}
-    }
+    let mut out: Vec<Problem> = complexity_problem(&es8, &es9).into_iter().collect();
     // Elasticsearch's default `index.max_regex_length`.
     if body.encode_utf16().count() > 1000 {
         out.push(Problem {
@@ -320,13 +300,76 @@ fn find_problems(body: &str) -> Vec<Problem> {
     out
 }
 
-/// The compile verdict, or `None` when the construction is too large (or
-/// uses `<n-m>`) to evaluate here.
+/// The finding for the complexity verdicts of the two stacks, if any.
+fn complexity_problem(es8: &Verdict, es9: &Verdict) -> Option<Problem> {
+    use opentide_core::Severity;
+    let rejected9 = *es9 == Verdict::TooComplex;
+    let rejected8 = matches!(es8, Verdict::TooComplex | Verdict::TooLarge);
+    let cause = if *es8 == Verdict::TooLarge && !rejected9 {
+        "its matches can be longer than Lucene 9's 1000-state recursion limit"
+    } else {
+        "determinizing it needs more work than `max_determinized_states` (10000) allows; narrow bounded repeats such as `.{1,128}`"
+    };
+    // 9.x's check ran out of `WORK_BUDGET` (#2899). Lucene 10 refuses most such
+    // regexps, or takes seconds on them, so this is a finding rather than
+    // nothing; but not all, so it says the regexp was not checked rather than
+    // that it is refused. An 8.19 check that runs out stays silent: Lucene 9's
+    // minimizing runs out on long bodies it accepts, such as `.{10000,}`.
+    let unchecked9 = *es9 == Verdict::Unchecked;
+    let too_large_to_check = "too large for opentide to check against 9.x's `max_determinized_states` (10000); nested repetitions such as `((a+)+)+` and intersections (`&`) double the work at each level";
+    match (rejected8, rejected9) {
+        (true, false) if unchecked9 => Some(Problem {
+            severity: Severity::Warning,
+            at: None,
+            message: format!(
+                "Elasticsearch 8.19 cannot compile this regular expression ({cause}); it is {too_large_to_check}"
+            ),
+            syntax: false,
+        }),
+        (false, false) if unchecked9 => Some(Problem {
+            severity: Severity::Warning,
+            at: None,
+            message: format!(
+                "Elasticsearch 9.x may refuse this regular expression as too complex: it is {too_large_to_check}"
+            ),
+            syntax: false,
+        }),
+        (true, true) => Some(Problem {
+            severity: Severity::Error,
+            at: None,
+            message: format!("Elasticsearch cannot compile this regular expression: {cause}"),
+            syntax: false,
+        }),
+        (true, false) | (false, true) => Some(Problem {
+            severity: Severity::Warning,
+            at: None,
+            message: format!(
+                "Elasticsearch {} cannot compile this regular expression ({cause}); {}",
+                if rejected9 { "9.x" } else { "8.19" },
+                match (rejected9, es8) {
+                    // 8.19's check ran out of `WORK_BUDGET`: not an acceptance.
+                    (true, Verdict::Unchecked) => "8.19 is too large for opentide to check",
+                    (true, _) => "8.19 accepts it",
+                    (false, _) => "9.x accepts it",
+                },
+            ),
+            syntax: false,
+        }),
+        (false, false) => None,
+    }
+}
+
+/// The compile verdict: `Unchecked` when the construction ran out of
+/// `WORK_BUDGET`, `None` when it is too large to build (`MAX_STATES`) or uses
+/// `<n-m>`.
 fn too_complex(re: &Re, stack: Stack, total: &mut u64) -> Option<Verdict> {
     // The work this check has done, against `WORK_BUDGET`; the caller's total
     // gets it when the check is over.
     let mut work = 0u64;
-    let verdict = too_complex_with(re, stack, &mut work);
+    let verdict = match too_complex_with(re, stack, &mut work) {
+        None if over_budget(work) => Some(Verdict::Unchecked),
+        verdict => verdict,
+    };
     spend(total, work);
     verdict
 }

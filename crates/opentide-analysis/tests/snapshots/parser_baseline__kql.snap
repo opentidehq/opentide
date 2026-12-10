@@ -11608,7 +11608,7 @@ kql_control_command_unsupported error 0:0-0:12 KQL control command '.show' is no
 10..17 property
 19..25 type
 25..26 punctuation.delimiter
-27..32 function.builtin
+27..32 variable
 34..38 type
 38..39 punctuation.bracket
 40..41 punctuation.bracket
@@ -13460,7 +13460,7 @@ kql_parse_error error 0:25-0:35 KQL syntax error: expected `where`
 15..23 variable
 24..34 keyword
 34..35 operator
-35..40 function.builtin
+35..40 variable
 41..48 keyword
 48..49 operator
 49..53 boolean
@@ -13640,7 +13640,7 @@ kql_parse_error error 0:8-0:9 KQL syntax error: unexpected input after the query
 kql_parse_error error 0:22-0:32 KQL syntax error: expected `where`
 5..15 keyword
 15..16 operator
-16..21 function.builtin
+16..21 variable
 22..32 string
 33..40 keyword
 41..48 property
@@ -14116,7 +14116,7 @@ kql_parse_error error 0:79-0:91 KQL syntax error: unexpected input after the que
 170..171 operator
 172..182 constant
 182..183 punctuation.delimiter
-184..187 function.builtin
+184..187 variable
 188..189 operator
 190..208 number
 208..209 punctuation.delimiter
@@ -14614,7 +14614,7 @@ kql_parse_error error 0:32-0:39 KQL syntax error: expected a name
 26..35 string
 == oracles/kql/print_assignment.kql
 0..5 keyword
-6..9 function.builtin
+6..9 variable
 10..11 operator
 12..15 function.builtin
 15..16 punctuation.bracket
