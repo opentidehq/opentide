@@ -753,3 +753,114 @@ pub(super) fn result_line(
     }
     line
 }
+
+#[cfg(test)]
+mod settle_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn change(uuid: &str, action: &'static str) -> Change {
+        Change {
+            platform: "splunk".into(),
+            tenant: Some("lab".into()),
+            uuid: uuid.into(),
+            name: format!("Rule {uuid}"),
+            status: "STAGING".into(),
+            action,
+            fails: false,
+            retired: false,
+        }
+    }
+
+    fn lines(sink: &Sink) -> Lines {
+        Lines {
+            sink: Arc::new(Mutex::new(sink.clone())),
+            console: crate::render::outcome::Console {
+                colour: crate::render::text::Colour::None,
+                width: None,
+            },
+            silent: true,
+            quiet: false,
+            progress: true,
+            terminal: false,
+            live: None,
+        }
+    }
+
+    fn events(sink: &Sink) -> Vec<Json> {
+        String::from_utf8(sink.0.lock().unwrap().clone())
+            .unwrap()
+            .lines()
+            .map(|line| Json::parse(line).unwrap())
+            .collect()
+    }
+
+    /// A platform deployed as a whole reports no rule: each planned rule is
+    /// a deployed row, with its `rule` event (#3455).
+    #[test]
+    fn a_platform_that_reports_no_rule_has_a_deployed_row_and_event_per_rule() {
+        let sink = Sink::default();
+        let lines = lines(&sink);
+        let plan = LogPlan::new(&[change("a", "upsert"), change("b", "delete")]);
+        let mut log = DeployLog::new(&lines, &plan);
+        log.settle("splunk");
+        let rows: Vec<(&str, Option<&str>)> = log
+            .results
+            .iter()
+            .map(|result| (result.status, result.action.as_deref()))
+            .collect();
+        assert_eq!(
+            rows,
+            [("deployed", Some("upsert")), ("deployed", Some("delete"))]
+        );
+        let events = events(&sink);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].get("id").and_then(Json::as_str), Some("a"));
+        assert_eq!(
+            events[1].get("action").and_then(Json::as_str),
+            Some("delete")
+        );
+        assert_eq!(events[1].get("tenant").and_then(Json::as_str), Some("lab"));
+    }
+
+    /// After a failed rule, the rules the platform did not report are not
+    /// attempted; without one, they are skipped: each with its event.
+    #[test]
+    fn the_rules_a_platform_did_not_report_are_unreached_with_their_events() {
+        for (status, unreached) in [("failed", "not_attempted"), ("deployed", "skipped")] {
+            let sink = Sink::default();
+            let lines = lines(&sink);
+            let plan = LogPlan::new(&[change("a", "create"), change("b", "create")]);
+            let mut log = DeployLog::new(&lines, &plan);
+            let mut first = RuleResult::new("splunk", Some("lab"), "a", "Rule a");
+            if status == "failed" {
+                first.fail("refused");
+            }
+            log.finished(first);
+            log.settle("splunk");
+            assert_eq!(log.results.len(), 2);
+            assert_eq!(log.results[1].status, unreached);
+            let events = events(&sink);
+            assert_eq!(events.len(), 2, "{status}");
+            assert_eq!(
+                events[1].get("status").and_then(Json::as_str),
+                Some(unreached)
+            );
+            assert!(events[1].get("reason").and_then(Json::as_str).is_some());
+        }
+    }
+}

@@ -978,6 +978,28 @@ mod tests {
             Applied::of(&done(Some("1"), Operation::Update)),
             Applied::Updated
         );
+        // An upsert reads as what the tenant did, from its events: a
+        // Sentinel or Defender rule updated, a Sentinel rule created.
+        for event in [
+            crate::sentinel::RULE_UPDATED,
+            crate::microsoft_defender::RULE_UPDATED,
+        ] {
+            let updated = done(Some("1"), Operation::Update)
+                .with_events(vec![crate::connector::DeployEvent::new(event)]);
+            assert_eq!(
+                created_or_updated(&updated),
+                Some(Applied::Updated),
+                "{event}"
+            );
+        }
+        let created = done(Some("1"), Operation::Update).with_events(vec![
+            crate::connector::DeployEvent::new(crate::sentinel::RULE_CREATED),
+        ]);
+        assert_eq!(created_or_updated(&created), Some(Applied::Created));
+        assert_eq!(
+            created_or_updated(&done(Some("1"), Operation::Update)),
+            None
+        );
     }
 
     #[test]
