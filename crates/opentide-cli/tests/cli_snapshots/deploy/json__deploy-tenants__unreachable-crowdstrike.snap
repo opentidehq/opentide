@@ -122,10 +122,10 @@ exit: 1
 
 ━━━ stderr · json, 1 lines
 {
-  "error": "Cannot reach crowdstrike tenant '***' at https://api.eu-1.crowdstrike.com: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)",
+  "error": "Cannot reach crowdstrike tenant 'lab' at https://api.eu-1.crowdstrike.com: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)",
   "event": "tenant_deployment_failed",
   "level": "critical",
   "platform": "crowdstrike",
-  "tenant": "***",
+  "tenant": "lab",
   "timestamp": "0000-00-00 00:00:00"
 }

@@ -1,0 +1,25 @@
+name: Datadog ordered condition
+metadata:
+  uuid: 00000000-0000-4000-8051-000000000005
+  schema: rule::1.0
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: Detection Engineering
+description: A Datadog rule whose condition orders two conditions with THEN (#3414).
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: PRODUCTION
+    queries:
+      - name: failed
+        query: source:okta @evt.outcome:FAILURE
+        group_by: ["@usr.email"]
+      - name: success
+        query: source:okta @evt.outcome:SUCCESS
+        group_by: ["@usr.email"]
+    detection:
+      window: 15m
+    cases:
+      - condition: (failed > 4 || failed > success) THEN success > 0

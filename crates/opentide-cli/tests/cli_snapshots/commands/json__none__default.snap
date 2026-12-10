@@ -5926,8 +5926,24 @@ exit: 0
               "type": "null"
             }
           ],
-          "description": "The plan's action; an Elastic `upsert` reads `create` or `update` once sent, and a rule the tenant already held reads `unchanged`.",
+          "description": "The plan's action; an Elastic `upsert` reads `create` or `update` once sent, a Datadog `update` whose rule the tenant had lost, created again, reads `create`, and a rule the tenant already held reads `unchanged`.",
           "title": "Action"
+        },
+        "changed": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The rule's properties on the tenant an update changed because they differed from the compiled rule, as the platform names them (Datadog: name, isEnabled, queries, cases, options, message, tags, groupSignalsBy, hasExtendedTitle) (#3415); absent when the platform does not say",
+          "title": "Changed"
         },
         "error": {
           "anyOf": [
@@ -11326,7 +11342,7 @@ exit: 0
           "flags": [
             "--index"
           ],
-          "help": "Elastic index pattern, CrowdStrike repository or Graylog stream alias (repeatable)",
+          "help": "Elastic index pattern, CrowdStrike repository, Graylog stream alias or Datadog log index (repeatable)",
           "is_flag": false,
           "multiple": true,
           "name": "index",

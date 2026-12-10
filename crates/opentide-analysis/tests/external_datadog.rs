@@ -72,7 +72,9 @@ fn published_queries_raise_only_the_listed_errors() {
             );
         }
     }
-    assert_eq!(rejected, 4);
+    // The four of the RFC (§11.2), the five `*:term` docs examples a rule refuses and the RUM
+    // example with a second `:` in a value (#3412).
+    assert_eq!(rejected, 10);
 }
 
 #[test]

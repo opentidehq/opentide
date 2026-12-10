@@ -1,0 +1,1 @@
+1. If a Datadog `anomaly` rule sets `detection.window`, remove it or write `30m`: other values no longer validate. Datadog already held 30 minutes for the rule; deploy then stops updating it on every run.

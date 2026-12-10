@@ -36,6 +36,9 @@ pub(super) struct RuleResult {
     pub(super) removed: Vec<String>,
     /// A rule whose file is gone, retired by `--prune` (#1713).
     pub(super) retired: bool,
+    /// The properties an update changed, where the platform says (Datadog's
+    /// drift comparison, #3415).
+    pub(super) changed: Vec<String>,
     started: Instant,
 }
 
@@ -53,6 +56,7 @@ impl RuleResult {
             reason: None,
             removed: Vec::new(),
             retired: false,
+            changed: Vec::new(),
             started: Instant::now(),
         }
     }
@@ -102,6 +106,13 @@ impl RuleResult {
         // Only a rule whose file is gone says so (#1713).
         if self.retired {
             members.push(("retired", Json::Bool(true)));
+        }
+        // Only an update that names what it changed says so (#3415).
+        if !self.changed.is_empty() {
+            members.push((
+                "changed",
+                Json::Array(self.changed.iter().map(Json::str).collect()),
+            ));
         }
         Json::object(members)
     }
@@ -214,7 +225,7 @@ pub(super) fn outcome_message(results: &[RuleResult], seconds: f64, failed: bool
         parts.push(done.join(", "));
     } else {
         parts.push(format!(
-            "Deployed {} to {}",
+            "Applied {} to {}",
             plural(rules.len(), "rule", None),
             plural(tenants.len(), "tenant", None)
         ));

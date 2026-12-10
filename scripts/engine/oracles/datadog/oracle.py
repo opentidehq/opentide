@@ -18,7 +18,8 @@ Corpus:
 - ``crates/testdata/corpus/datadog/*`` (the ``#`` tag line removed, as corpus_gate.rs does).
 
 Ours rejects a query when ``opentide-lsp analyze --language datadog`` reports an error-severity
-``datadog_*`` diagnostic (profile ``search``: the profiles differ only in warnings). VRL rejects it
+``datadog_*`` diagnostic, under profile ``search`` (Logs Search: it takes ``*:term``, which a
+rule's profile refuses, and refuses an open range bound, which a rule's takes). VRL rejects it
 when ``queryroot`` does not parse the whole text. A query where they differ fails unless a
 ``[[datadog]]`` entry of ``crates/testdata/oracles/exceptions.toml`` lists it in ``paths``, and a
 listed path that agrees fails as stale.

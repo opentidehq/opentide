@@ -304,7 +304,7 @@ impl AndExpr {
     }
 }
 
-/// `NotExpr = ('-' | '+' | 'not') operand:Expr`
+/// `NotExpr = ('-' | '+' | '!' | 'not') operand:Expr`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NotExpr {
     syntax: SyntaxNode,
@@ -327,6 +327,7 @@ impl NotExpr {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("minus_token", self.minus_token(), &[T![-] as u16]);
         probe.token("plus_token", self.plus_token(), &[T![+] as u16]);
+        probe.token("bang_token", self.bang_token(), &[T![!] as u16]);
         probe.token("not_token", self.not_token(), &[T![not] as u16]);
         probe.node(
             "operand",
@@ -353,6 +354,10 @@ impl NotExpr {
     /// The token child.
     pub fn plus_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![+])
+    }
+    /// The token child.
+    pub fn bang_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![!])
     }
     /// The token child.
     pub fn not_token(&self) -> Option<SyntaxToken> {
@@ -1564,7 +1569,7 @@ impl ValueAndExpr {
     }
 }
 
-/// `ValueNotExpr = ('-' | 'not') operand:ValueExpr`
+/// `ValueNotExpr = ('-' | '!' | 'not') operand:ValueExpr`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ValueNotExpr {
     syntax: SyntaxNode,
@@ -1586,6 +1591,7 @@ impl AstNode for ValueNotExpr {
 impl ValueNotExpr {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("minus_token", self.minus_token(), &[T![-] as u16]);
+        probe.token("bang_token", self.bang_token(), &[T![!] as u16]);
         probe.token("not_token", self.not_token(), &[T![not] as u16]);
         probe.node(
             "operand",
@@ -1605,6 +1611,10 @@ impl ValueNotExpr {
     /// The token child.
     pub fn minus_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![-])
+    }
+    /// The token child.
+    pub fn bang_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![!])
     }
     /// The token child.
     pub fn not_token(&self) -> Option<SyntaxToken> {
@@ -2128,11 +2138,12 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::NOT_EXPR as u16,
         name: "NotExpr",
-        text: "('-' | '+' | 'not') operand:Expr",
+        text: "('-' | '+' | '!' | 'not') operand:Expr",
         rule: Rule::Seq(&[
             Rule::Alt(&[
                 Rule::Kind(T![-] as u16),
                 Rule::Kind(T![+] as u16),
+                Rule::Kind(T![!] as u16),
                 Rule::Kind(T![not] as u16),
             ]),
             Rule::Alt(&[
@@ -2442,9 +2453,13 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::VALUE_NOT_EXPR as u16,
         name: "ValueNotExpr",
-        text: "('-' | 'not') operand:ValueExpr",
+        text: "('-' | '!' | 'not') operand:ValueExpr",
         rule: Rule::Seq(&[
-            Rule::Alt(&[Rule::Kind(T![-] as u16), Rule::Kind(T![not] as u16)]),
+            Rule::Alt(&[
+                Rule::Kind(T![-] as u16),
+                Rule::Kind(T![!] as u16),
+                Rule::Kind(T![not] as u16),
+            ]),
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::VALUE_OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::VALUE_AND_EXPR as u16),

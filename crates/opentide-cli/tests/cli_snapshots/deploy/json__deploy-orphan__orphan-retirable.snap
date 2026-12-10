@@ -52,6 +52,7 @@ exit: 0
     "skipped": 2
   },
   "warnings": [
+    "--all left out 2 platform blocks whose status maps to DISABLEMENT or DELETION, so their rules are not disabled or deleted on the tenants; --keep-deprecated includes them",
     "1 rule deployed earlier has no rule file any more and is not retired from 1 tenant: 00000000-0000-4000-8047-000000000099; a --strategy RELEASE run with --prune retires it"
   ]
 }

@@ -1,0 +1,2 @@
+- **`validate query --platform datadog --live --file hunt.datadog` checks the search on Logs Search** ([#3416](https://github.com/opentidehq/opentide/issues/3416)). Each `.datadog` file is sent to `POST /api/v2/logs/events/search` over the last minute with `page.limit: 1`, on every Datadog tenant: a `400` fails the file with Datadog's reasons (`query_rejected`, at line 1). Through 1.2 `--live` refused a query file.
+- **`query --help` names a Datadog log index under `--index`** ([#3416](https://github.com/opentidehq/opentide/issues/3416)).
