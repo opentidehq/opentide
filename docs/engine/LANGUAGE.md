@@ -64,6 +64,14 @@ SQL is out of scope. There is no `opentide-sql`. (Exabeam's SQL-like advanced op
 
 Control commands are parsed so the engine can reject them. They are not valid detections.
 
+Names are case-sensitive, as in Kusto ([#3405](https://github.com/opentidehq/opentide/issues/3405)). The catalog matches an operator, function, aggregation, plugin, table or ASIM parser by its exact name. A name that matches one only when case is ignored is an error, and the exact spelling is its suggestion:
+
+- `| WHERE` is `kql_unknown_operator`.
+- `ToLower(…)`, `TAKE_ANY(…)`, `DATETIME(…)` and `evaluate BAG_UNPACK(…)` are `kql_unknown_function`.
+- `securityevent` and `_im_networksession` are `kql_table_misspelt`.
+
+A name the query binds with `let`, or that the workspace declares exactly in `visibility.toml`, is not reported.
+
 ## SPL
 
 | id | grammar rule | fixture ids | capture |
@@ -246,7 +254,7 @@ Language id `lucene` (`.lucene`). Elastic's `query_string` syntax: `AND`, `OR`, 
 
 Engine checks below the grammar (Elastic dialect unless noted):
 
-- `lucene_regexp`: the body of `/regexp/` is Lucene's own regular-expression grammar. A body Lucene's `RegExp` rejects (`\b`, `\n`, an unclosed `"` or `<`, `(a|)`) is an error; so is one whose determinization exceeds `max_determinized_states` (10000) on both Elasticsearch 8.19 (Lucene 9) and 9.x (Lucene 10). When only one stack rejects it, it is a warning naming that stack. `(?:`, `(?i)`, `^`, and `$` are literal text in Lucene (warning), and a body over the default `index.max_regex_length` (1000) is a warning. On an index whose `query_string` is lenient (the default when `index.query.default_field` is `*`), Elasticsearch turns a rejected regexp into a clause that matches nothing instead of failing the search; either way the clause never matches.
+- `lucene_regexp`: the body of `/regexp/` is Lucene's own regular-expression grammar. A body Lucene's `RegExp` rejects (`\b`, `\n`, an unclosed `"` or `<`, `(a|)`) is an error; so is one whose determinization exceeds `max_determinized_states` (10000) on both Elasticsearch 8.19 (Lucene 9) and 9.x (Lucene 10). When only one stack rejects it, it is a warning naming that stack. A body too large for opentide to check against 9.x's limit (the check stops at a fixed amount of work, as for nested repetitions such as `((a+)+)+` from 15 levels) is a warning that 9.x may refuse it; one only 8.19's check cannot finish gets no finding. `(?:`, `(?i)`, `^`, and `$` are literal text in Lucene (warning), and a body over the default `index.max_regex_length` (1000) is a warning. On an index whose `query_string` is lenient (the default when `index.query.default_field` is `*`), Elasticsearch turns a rejected regexp into a clause that matches nothing instead of failing the search; either way the clause never matches.
 - `lucene_fuzzy`: Elasticsearch reads `term~N` as a fuzziness and accepts only `0`, `1`, `2`, `AUTO`, or a bare `~` (error otherwise, including `~3` and `~0.5`, which Lucene alone would clamp or read as a similarity). Phrase slop (`"a b"~5`) is not checked.
 - `lucene_range_operator` (warning): `f:> 10` searches `f` for `>`; the value must follow the operator (`f:>10`).
 - `lucene_unescaped_slash` (warning): `a/b/c` or `path:/var/log` reads `/b/` or `/var/` as a regexp. An unclosed `/` is a `lucene_parse_error` that says so.

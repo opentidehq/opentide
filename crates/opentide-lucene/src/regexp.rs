@@ -67,6 +67,12 @@ pub enum Verdict {
     /// Nested deeper than [`MAX_DEPTH`] levels: past what this checker
     /// reads (Lucene's own parser has no limit of its own but the stack).
     TooDeep,
+    /// Building or determinizing it needs more work than this checker spends
+    /// on one regexp (`WORK_BUDGET`): no verdict on its complexity. Lucene
+    /// itself refuses most such regexps as too complex, or takes seconds on
+    /// them, but not all: an intersection with a short literal can be cheap
+    /// for Lucene and still exceed the budget here (#2899).
+    Unchecked,
 }
 
 /// The deepest expression the checker reads, in levels of operators: each
@@ -281,33 +287,7 @@ fn find_problems(body: &str) -> Vec<Problem> {
             syntax: true,
         }];
     }
-    let mut out = Vec::new();
-    let rejected9 = es9 == Verdict::TooComplex;
-    let rejected8 = matches!(es8, Verdict::TooComplex | Verdict::TooLarge);
-    let cause = if es8 == Verdict::TooLarge && !rejected9 {
-        "its matches can be longer than Lucene 9's 1000-state recursion limit"
-    } else {
-        "determinizing it needs more work than `max_determinized_states` (10000) allows; narrow bounded repeats such as `.{1,128}`"
-    };
-    match (rejected8, rejected9) {
-        (true, true) => out.push(Problem {
-            severity: Severity::Error,
-            at: None,
-            message: format!("Elasticsearch cannot compile this regular expression: {cause}"),
-            syntax: false,
-        }),
-        (true, false) | (false, true) => out.push(Problem {
-            severity: Severity::Warning,
-            at: None,
-            message: format!(
-                "Elasticsearch {} cannot compile this regular expression ({cause}); {} accepts it",
-                if rejected9 { "9.x" } else { "8.19" },
-                if rejected9 { "8.19" } else { "9.x" },
-            ),
-            syntax: false,
-        }),
-        (false, false) => {}
-    }
+    let mut out: Vec<Problem> = complexity_problem(&es8, &es9).into_iter().collect();
     // Elasticsearch's default `index.max_regex_length`.
     if body.encode_utf16().count() > 1000 {
         out.push(Problem {
@@ -320,13 +300,76 @@ fn find_problems(body: &str) -> Vec<Problem> {
     out
 }
 
-/// The compile verdict, or `None` when the construction is too large (or
-/// uses `<n-m>`) to evaluate here.
+/// The finding for the complexity verdicts of the two stacks, if any.
+fn complexity_problem(es8: &Verdict, es9: &Verdict) -> Option<Problem> {
+    use opentide_core::Severity;
+    let rejected9 = *es9 == Verdict::TooComplex;
+    let rejected8 = matches!(es8, Verdict::TooComplex | Verdict::TooLarge);
+    let cause = if *es8 == Verdict::TooLarge && !rejected9 {
+        "its matches can be longer than Lucene 9's 1000-state recursion limit"
+    } else {
+        "determinizing it needs more work than `max_determinized_states` (10000) allows; narrow bounded repeats such as `.{1,128}`"
+    };
+    // 9.x's check ran out of `WORK_BUDGET` (#2899). Lucene 10 refuses most such
+    // regexps, or takes seconds on them, so this is a finding rather than
+    // nothing; but not all, so it says the regexp was not checked rather than
+    // that it is refused. An 8.19 check that runs out stays silent: Lucene 9's
+    // minimizing runs out on long bodies it accepts, such as `.{10000,}`.
+    let unchecked9 = *es9 == Verdict::Unchecked;
+    let too_large_to_check = "too large for opentide to check against 9.x's `max_determinized_states` (10000); nested repetitions such as `((a+)+)+` and intersections (`&`) double the work at each level";
+    match (rejected8, rejected9) {
+        (true, false) if unchecked9 => Some(Problem {
+            severity: Severity::Warning,
+            at: None,
+            message: format!(
+                "Elasticsearch 8.19 cannot compile this regular expression ({cause}); it is {too_large_to_check}"
+            ),
+            syntax: false,
+        }),
+        (false, false) if unchecked9 => Some(Problem {
+            severity: Severity::Warning,
+            at: None,
+            message: format!(
+                "Elasticsearch 9.x may refuse this regular expression as too complex: it is {too_large_to_check}"
+            ),
+            syntax: false,
+        }),
+        (true, true) => Some(Problem {
+            severity: Severity::Error,
+            at: None,
+            message: format!("Elasticsearch cannot compile this regular expression: {cause}"),
+            syntax: false,
+        }),
+        (true, false) | (false, true) => Some(Problem {
+            severity: Severity::Warning,
+            at: None,
+            message: format!(
+                "Elasticsearch {} cannot compile this regular expression ({cause}); {}",
+                if rejected9 { "9.x" } else { "8.19" },
+                match (rejected9, es8) {
+                    // 8.19's check ran out of `WORK_BUDGET`: not an acceptance.
+                    (true, Verdict::Unchecked) => "8.19 is too large for opentide to check",
+                    (true, _) => "8.19 accepts it",
+                    (false, _) => "9.x accepts it",
+                },
+            ),
+            syntax: false,
+        }),
+        (false, false) => None,
+    }
+}
+
+/// The compile verdict: `Unchecked` when the construction ran out of
+/// `WORK_BUDGET`, `None` when it is too large to build (`MAX_STATES`) or uses
+/// `<n-m>`.
 fn too_complex(re: &Re, stack: Stack, total: &mut u64) -> Option<Verdict> {
     // The work this check has done, against `WORK_BUDGET`; the caller's total
     // gets it when the check is over.
     let mut work = 0u64;
-    let verdict = too_complex_with(re, stack, &mut work);
+    let verdict = match too_complex_with(re, stack, &mut work) {
+        None if over_budget(work) => Some(Verdict::Unchecked),
+        verdict => verdict,
+    };
     spend(total, work);
     verdict
 }
@@ -4011,7 +4054,14 @@ fn end_points(a: &Automaton, set: &[usize], points: &mut Vec<Point>)
     }
 }
 
-/// `points` sorted, which orders them by code point.
+/// `points` sorted by code point alone. [`apply`] reads only the points of one
+/// code point together, and their order among themselves changes nothing: a
+/// close (`max + 1`) follows its open (`min`) at a strictly later code point,
+/// because every `edge` has `min <= max`, so a count never goes below zero
+/// within a code point and ends the same in any order. So the destinations and
+/// signs are not compared: with few distinct code points, as a set's
+/// transitions usually have, the sort's partitions put equal keys aside at once
+/// instead of ordering every destination (#3351).
 fn sort_points(points: &mut [Point], Ghost(n): Ghost<int>)
     requires
         points_ok(old(points)@, n),
@@ -4022,7 +4072,11 @@ fn sort_points(points: &mut [Point], Ghost(n): Ghost<int>)
     broadcast use vstd::laws_cmp::group_laws_cmp, vstd::seq_lib::group_to_multiset_ensures;
 
     let ghost before = points@;
-    points.sort_unstable();
+    let key = |p: &Point| -> (k: u64)
+        ensures
+            k == p.0,
+        { p.0 };
+    points.sort_unstable_by_key(key);
     proof {
         assert forall|k: int| 0 <= k < points@.len() implies point_ok(#[trigger] points@[k], n) by {
             assert(points@.contains(points@[k]));
@@ -4031,7 +4085,10 @@ fn sort_points(points: &mut [Point], Ghost(n): Ghost<int>)
         }
         assert forall|k: int, l: int| #![trigger points@[k], points@[l]] 0 <= k < l < points@.len()
             implies points@[k].0 <= points@[l].0 by {
-            assert(vstd::std_specs::slice::cmp_le(points@[k], points@[l]));
+            let (x, y) = (points@[k], points@[l]);
+            assert(key.ensures((&x,), x.0));
+            assert(key.ensures((&y,), y.0));
+            assert(vstd::std_specs::slice::key_le(key, x, y));
         }
     };
 }
@@ -5087,6 +5144,66 @@ mod tests {
     fn collapse_matches_elasticsearch() {
         assert_eq!(collapse_quantifiers("a+?b**c?+"), "a*b*c*");
         assert_eq!(collapse_quantifiers("[+*]\"**\"a\\++"), "[+*]\"**\"a\\++");
+    }
+
+    /// Every order of `items`.
+    fn permutations(items: &[Point]) -> Vec<Vec<Point>> {
+        if items.len() <= 1 {
+            return vec![items.to_vec()];
+        }
+        let mut all = Vec::new();
+        for (i, first) in items.iter().enumerate() {
+            let mut rest = items.to_vec();
+            rest.remove(i);
+            for mut tail in permutations(&rest) {
+                tail.insert(0, *first);
+                all.push(tail);
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn the_points_of_one_code_point_apply_alike_in_any_order() {
+        // #3351: `sort_points` orders by code point alone, so the points of one
+        // code point reach `apply` in any order. Destinations 0, 1 and 3 are
+        // open (1 and 3 twice) from code point 5; at 9, 0 closes and opens
+        // again, 1 closes once, 3 closes twice (2 to 0), 2 opens: every order
+        // leaves the same counts and open set.
+        let opened = [(5, 0, 1), (5, 1, 1), (5, 1, 1), (5, 3, 1), (5, 3, 1)];
+        let at_nine = [
+            (9, 0, -1),
+            (9, 0, 1),
+            (9, 1, -1),
+            (9, 2, 1),
+            (9, 3, -1),
+            (9, 3, -1),
+        ];
+        for order in permutations(&at_nine) {
+            let points: Vec<Point> = opened.iter().copied().chain(order).collect();
+            let (mut counts, mut open) = (vec![0u32; 4], Vec::new());
+            let next = apply(&points, 0, &mut counts, &mut open);
+            assert_eq!(next, opened.len());
+            assert_eq!(apply(&points, next, &mut counts, &mut open), points.len());
+            assert_eq!(
+                (counts, open),
+                (vec![1, 1, 1, 0], vec![0, 1, 2]),
+                "{points:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_intersection_of_any_strings_keeps_its_verdict_and_its_work() {
+        // #3351: the nightly's 2 s timeout on `query_at`. Sorting the end points
+        // by code point alone made this check about 2.3 times faster; the
+        // verdicts and the work counted are what they were.
+        let body = "(@i).ai+++++++*********.......+&i@@@@@.:********+&i@@K@@.:*";
+        assert_eq!(
+            check_counted(body, Stack::Es9),
+            (Verdict::TooComplex, 6_451_580)
+        );
+        assert_eq!(check_counted(body, Stack::Es8), (Verdict::Ok, 39_540));
     }
 
     #[test]

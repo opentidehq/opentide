@@ -289,16 +289,18 @@ fn mask_strings(json: &str, secrets: &[&str]) -> String {
     let bytes = json.as_bytes();
     let mut gap = 0;
     let mut at = 0;
-    while at < bytes.len() {
-        if bytes.get(at) != Some(&b'"') {
+    while let Some(&byte) = bytes.get(at) {
+        if byte != b'"' {
             at += 1;
             continue;
         }
         out.push_str(&mask(json.get(gap..at).unwrap_or("")));
         let start = at;
         at += 1;
-        while at < bytes.len() && bytes.get(at) != Some(&b'"') {
-            at += if bytes.get(at) == Some(&b'\\') { 2 } else { 1 };
+        while let Some(&byte) = bytes.get(at)
+            && byte != b'"'
+        {
+            at += if byte == b'\\' { 2 } else { 1 };
         }
         at = (at + 1).min(bytes.len());
         let literal = json.get(start..at).unwrap_or("");
@@ -433,8 +435,10 @@ fn unparsed_secret_values(text: &str, out: &mut Vec<String>) {
             b'"' => {
                 let start = at;
                 at += 1;
-                while at < bytes.len() && bytes.get(at) != Some(&b'"') {
-                    at += if bytes.get(at) == Some(&b'\\') { 2 } else { 1 };
+                while let Some(&byte) = bytes.get(at)
+                    && byte != b'"'
+                {
+                    at += if byte == b'\\' { 2 } else { 1 };
                 }
                 at = (at + 1).min(bytes.len());
                 let literal = text.get(start..at).unwrap_or("");
@@ -566,8 +570,10 @@ fn mask_secret_scalars(text: &str) -> String {
             b'"' => {
                 let start = at;
                 at += 1;
-                while at < bytes.len() && bytes.get(at) != Some(&b'"') {
-                    at += if bytes.get(at) == Some(&b'\\') { 2 } else { 1 };
+                while let Some(&byte) = bytes.get(at)
+                    && byte != b'"'
+                {
+                    at += if byte == b'\\' { 2 } else { 1 };
                 }
                 at = (at + 1).min(bytes.len());
                 let rest = text.get(at..).unwrap_or("");
@@ -678,6 +684,23 @@ fn decode(name: &str) -> String {
 mod tests {
     use super::{REDACTED, Redaction};
     use std::cell::Cell;
+
+    /// The secret values `unparsed_secret_values` reads from `text`.
+    fn unparsed(text: &str) -> Vec<String> {
+        let mut values = Vec::new();
+        super::unparsed_secret_values(text, &mut values);
+        values
+    }
+
+    /// A secret key's scalar value is not read here (it is masked as a
+    /// scalar): the comma after it ends the key's hold, so a string that
+    /// follows with no key of its own is not taken for its value.
+    #[test]
+    fn a_comma_ends_a_secret_keys_hold_on_the_next_string() {
+        assert_eq!(unparsed(r#"{"token": "s3cret"}"#), ["s3cret"]);
+        assert_eq!(unparsed(r#"{"token": 1, "stray"}"#), Vec::<String>::new());
+        assert_eq!(unparsed(r#"{"token": 1 "stray"}"#), ["stray"]);
+    }
 
     thread_local! {
         /// How many secrets the kernel was handed, over its calls on this

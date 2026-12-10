@@ -1379,6 +1379,41 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
+    /// A deploy's outcomes are equal when each of what the SDK sees is:
+    /// one field that differs, the others equal, makes them unequal; the
+    /// crate's own `id_change` note does not.
+    #[test]
+    fn outcomes_are_equal_field_by_field_and_ignore_the_id_change() {
+        use super::{DeployEvent, DeployOutcome, DeployWarning, Operation};
+        let base = || {
+            let mut outcome = DeployOutcome::new(Some("id-1".to_owned()), Operation::Update);
+            outcome.warnings = vec![DeployWarning::new("code", "message")];
+            outcome.events = vec![DeployEvent::new("event")];
+            outcome
+        };
+        assert_eq!(base(), base());
+
+        let mut other_id = base();
+        other_id.remote_id = Some("id-2".to_owned());
+        assert_ne!(base(), other_id);
+
+        let mut other_operation = base();
+        other_operation.operation = Operation::Delete;
+        assert_ne!(base(), other_operation);
+
+        let mut other_warnings = base();
+        other_warnings.warnings = Vec::new();
+        assert_ne!(base(), other_warnings);
+
+        let mut other_events = base();
+        other_events.events = Vec::new();
+        assert_ne!(base(), other_events);
+
+        let mut noted = base();
+        noted.id_change = Some(crate::deploy::outcome::IdChange::Forget);
+        assert_eq!(base(), noted);
+    }
+
     /// #2947: whole seconds, truncated toward zero, at least one; a window
     /// across the epoch keeps every second (the old sum of differences
     /// gave 2 for `-1.5 s` to `1.5 s`).

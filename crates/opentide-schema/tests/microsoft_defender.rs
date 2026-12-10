@@ -1002,6 +1002,52 @@ fn modelled() -> BTreeSet<String> {
     out
 }
 
+/// #3426: every property a tenant answers a `GET` with is modelled or
+/// listed, `contentProvenance` (which the docs do not list) included. The
+/// stored rule is the spec's fixture (microsoft-defender-1.3).
+#[test]
+fn every_property_a_tenant_returns_is_modelled_or_listed() {
+    let stored: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(fixtures().join("rule-microsoft-defender.get.api.json")).unwrap(),
+    )
+    .unwrap();
+    let modelled = modelled();
+    let types = [
+        ("", "detectionRule"),
+        ("schedule", "ruleSchedule"),
+        ("queryCondition", "queryCondition"),
+        ("detectionAction", "detectionAction"),
+        ("detectionAction.alertTemplate", "alertTemplate"),
+        ("detectionAction.organizationalScope", "organizationalScope"),
+        (
+            "detectionAction.incidentConfiguration",
+            "incidentConfiguration",
+        ),
+        ("detectionAction.automatedActions", "automatedActionSet"),
+        (
+            "detectionAction.alertTemplate.entityMappings",
+            "entityMappingConfiguration",
+        ),
+    ];
+    let mut checked = 0;
+    for (path, type_name) in types {
+        let mut node = &stored["body"];
+        for part in path.split('.').filter(|part| !part.is_empty()) {
+            node = &node[part];
+        }
+        for property in node.as_object().unwrap().keys() {
+            let key = format!("{type_name}.{property}");
+            assert!(
+                modelled.contains(&key) || NOT_MODELLED.iter().any(|(name, _)| *name == key),
+                "{key} is neither modelled nor listed"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 30, "{checked}");
+    assert!(NOT_MODELLED.contains(&("detectionRule.contentProvenance", NotModelled::Undocumented)));
+}
+
 #[test]
 fn every_graph_beta_property_is_modelled_or_listed_with_its_reason() {
     let snapshot: serde_json::Value = serde_json::from_str(
@@ -1033,15 +1079,20 @@ fn every_graph_beta_property_is_modelled_or_listed_with_its_reason() {
                         NotModelled::SetByDeploy => {
                             assert!(!deprecated && !read_only, "{key}: {marks}");
                         }
+                        NotModelled::Undocumented => {
+                            panic!("{key} is documented now: give it its reason");
+                        }
                     }
                 }
             }
         }
     }
-    // Nothing modelled or listed is missing from the snapshot.
+    // Nothing modelled or listed is missing from the snapshot, but a
+    // property only a tenant returns.
     for key in modelled.iter().chain(
         NOT_MODELLED
             .iter()
+            .filter(|(_, reason)| *reason != NotModelled::Undocumented)
             .map(|(key, _)| (*key).to_owned())
             .collect::<Vec<_>>()
             .iter(),

@@ -1,0 +1,122 @@
+//! A regexp whose check runs out of its work budget is reported as not checked,
+//! not as accepted (#2899).
+//!
+//! Lucene 10.5.2 (`RegExp(s, ALL | DEPRECATED_COMPLEMENT)`, then
+//! `Operations.determinize(a, 10000)`, the jar `scripts/engine/oracles/oracle.py`
+//! pins) on `{n × "("}a{n × "+)"}`: OK at 13 levels, too complex from 14. The
+//! check agrees up to 14; from 15 its construction runs out of `WORK_BUDGET`.
+
+use opentide_core::Severity;
+use opentide_lucene::regexp::{Stack, Verdict, check, elasticsearch_problems};
+
+/// `levels` repetitions nested in each other: `((a+)+)+` for 3.
+fn nest(levels: usize) -> String {
+    format!("{}a{}", "(".repeat(levels), "+)".repeat(levels))
+}
+
+#[test]
+fn a_nest_of_repetitions_is_checked_up_to_its_budget_and_not_checked_past_it() {
+    assert_eq!(check(&nest(13), Stack::Es9), Verdict::Ok);
+    assert_eq!(check(&nest(14), Stack::Es9), Verdict::TooComplex);
+    assert_eq!(check(&nest(15), Stack::Es9), Verdict::Unchecked);
+}
+
+#[test]
+fn a_regexp_too_large_to_check_against_9x_is_a_warning_not_nothing() {
+    assert_eq!(elasticsearch_problems(&nest(13)), []);
+    let problems = elasticsearch_problems(&nest(15));
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    let problem = &problems[0];
+    assert_eq!(problem.severity, Severity::Warning);
+    assert_eq!(problem.at, None);
+    assert!(!problem.syntax);
+    assert!(
+        problem
+            .message
+            .starts_with("Elasticsearch 9.x may refuse this regular expression as too complex: it is too large for opentide to check"),
+        "{}",
+        problem.message
+    );
+}
+
+#[test]
+fn a_regexp_8_19_refuses_and_9x_cannot_be_checked_on_says_both() {
+    // Lucene 10.5.2: too complex (7 s).
+    let body = "(((~(x)){4,27}){2,12}){3,35}";
+    assert_eq!(check(body, Stack::Es9), Verdict::Unchecked);
+    assert_eq!(check(body, Stack::Es8), Verdict::TooComplex);
+    let problems = elasticsearch_problems(body);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].severity, Severity::Warning);
+    assert!(
+        problems[0]
+            .message
+            .starts_with("Elasticsearch 8.19 cannot compile this regular expression (")
+            && problems[0].message.contains(
+                "(determinizing it needs more work than `max_determinized_states` (10000) allows;"
+            )
+            && problems[0]
+                .message
+                .contains("it is too large for opentide to check against 9.x"),
+        "{}",
+        problems[0].message
+    );
+}
+
+#[test]
+fn a_regexp_only_8_19_cannot_check_stays_silent() {
+    // Lucene 9's minimizing runs out of the budget on a long repeat that 9.x
+    // checks and accepts: no finding, as before.
+    assert_eq!(check(".{10000,}", Stack::Es8), Verdict::Unchecked);
+    assert_eq!(check(".{10000,}", Stack::Es9), Verdict::Ok);
+    assert_eq!(elasticsearch_problems(".{10000,}"), []);
+}
+
+#[test]
+fn a_regexp_only_8_19_refuses_by_its_length_says_9x_accepts_it() {
+    // 1001 states in a row: past Lucene 9's recursion limit, checked by 9.x.
+    let body = "(.{1,1001})?";
+    assert_eq!(check(body, Stack::Es8), Verdict::TooLarge);
+    assert_eq!(check(body, Stack::Es9), Verdict::Ok);
+    let problems = elasticsearch_problems(body);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].severity, Severity::Warning);
+    assert_eq!(
+        problems[0].message,
+        "Elasticsearch 8.19 cannot compile this regular expression (its matches can be longer than Lucene 9's 1000-state recursion limit); 9.x accepts it"
+    );
+}
+
+#[test]
+fn a_regexp_longer_than_1000_units_is_past_the_default_max_regex_length() {
+    let length_problems = |body: &str| {
+        elasticsearch_problems(body)
+            .into_iter()
+            .filter(|p| p.message.contains("`index.max_regex_length` (1000)"))
+            .count()
+    };
+    assert_eq!(length_problems(&"a".repeat(999)), 0);
+    assert_eq!(length_problems(&"a".repeat(1000)), 0);
+    assert_eq!(length_problems(&"a".repeat(1001)), 1);
+    // UTF-16 code units, as Java counts: `😀` is two.
+    assert_eq!(length_problems(&format!("{}😀", "a".repeat(998))), 0);
+    assert_eq!(length_problems(&format!("{}😀", "a".repeat(999))), 1);
+}
+
+#[test]
+fn a_regexp_9x_refuses_and_8_19_cannot_be_checked_on_claims_no_acceptance() {
+    // `[ab]*a[ab]{14}` needs 2^15 deterministic states; `.{10000,}` runs
+    // Lucene 9's minimizing out of the budget.
+    let body = "[ab]*a[ab]{14}.{10000,}";
+    assert_eq!(check(body, Stack::Es9), Verdict::TooComplex);
+    assert_eq!(check(body, Stack::Es8), Verdict::Unchecked);
+    let problems = elasticsearch_problems(body);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].severity, Severity::Warning);
+    let message = &problems[0].message;
+    assert!(
+        message.starts_with("Elasticsearch 9.x cannot compile this regular expression (")
+            && message.ends_with("); 8.19 is too large for opentide to check"),
+        "{message}"
+    );
+}

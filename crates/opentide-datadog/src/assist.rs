@@ -406,6 +406,14 @@ mod tests {
         assert_eq!(source_values(r#""nginx"#), vec!["nginx"]);
     }
 
+    /// A nested group's `)` lowers the depth by one, so the key's own `)` ends the walk: the
+    /// value after the group is not the key's.
+    #[test]
+    fn a_nested_source_group_closes_before_the_next_value() {
+        assert_eq!(source_values("((nginx)) apache"), vec!["nginx"]);
+        assert_eq!(source_values("(a (b (c)) d) e"), vec!["a", "b", "c", "d"]);
+    }
+
     #[test]
     fn completion_in_a_source_group_and_the_nits_of_named_sources() {
         let names = |q: &str| completions(q, q.len()).iter().any(|i| i.label == "nginx");
