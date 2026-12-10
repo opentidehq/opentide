@@ -451,7 +451,9 @@ class Plan:
         )
         # The instruction counts change with any crate the analysis is built
         # from: opentide-analysis is in the reverse closure of each of them.
-        out["throughput"] = _bool("throughput" in self.checks or any(crate in crates for crate in THROUGHPUT_CRATES))
+        out["throughput"] = _bool(
+            "throughput" in self.checks or any(crate in crates for crate in THROUGHPUT_CRATES)
+        )
         return out
 
 
