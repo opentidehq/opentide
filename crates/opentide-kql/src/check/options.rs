@@ -330,18 +330,21 @@ fn expected(values: &[String]) -> String {
 /// (`3Dchart` is two tokens and one word).
 fn chart(node: &SyntaxNode, query: &Query<'_>, out: &mut Vec<Diagnostic>) {
     let mut at = node.text_range().start();
-    let mut after_render = false;
     let mut range: Option<TextRange> = None;
-    for child in node.green().children() {
+    let mut children = node.green().children();
+    // The node starts with `render` (`render_operator`).
+    if let Some(render) = children.next() {
+        at += render.text_len();
+    }
+    for child in children {
         let len = child.text_len();
         let kind = <Lang as rowan::Language>::kind_from_raw(child.kind());
-        if after_render && kind == K::IDENT {
+        if kind == K::IDENT {
             let here = TextRange::at(at, len);
             range = Some(range.map_or(here, |r| r.cover(here)));
-        } else if after_render && kind != K::WHITESPACE {
+        } else if kind != K::WHITESPACE {
             break;
         }
-        after_render |= kind == K::RENDER_KW;
         at += len;
     }
     let Some(range) = range else {
