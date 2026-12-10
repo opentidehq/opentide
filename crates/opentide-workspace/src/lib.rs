@@ -29,6 +29,7 @@
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
+pub mod catalogs;
 pub mod catalogue;
 pub mod config;
 pub mod coverage;

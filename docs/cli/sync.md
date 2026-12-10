@@ -1,0 +1,103 @@
+---
+title: opentide sync
+description: Read a tenant's catalogue into the workspace — for Sysdig Secure, its runtime policies, macros, lists and rule names, as a sorted snapshot under .opentide/catalogs/.
+---
+
+# opentide sync
+
+Reads what a platform's tenant holds into the workspace, so validation and the editor can use it
+without a connection. `sync` only reads the tenant: every request is a `GET`.
+
+```bash
+opentide sync sysdig
+opentide sync sysdig --tenant prod
+opentide --json sync sysdig --check
+```
+
+## `sync sysdig`
+
+For each Sysdig Secure tenant of `.opentide/configurations/platforms/sysdig.toml`, or only those
+named with `--tenant` (repeatable), `sync sysdig` writes a snapshot to
+`.opentide/catalogs/sysdig/<tenant>/`:
+
+| File | Holds | Sorted by |
+|------|-------|-----------|
+| `policies.json` | Each runtime policy: `id`, `name`, `type`, `enabled`, `origin`, `templateId` (above `0` for a policy Sysdig manages), `ruleNames` | type, name, id |
+| `macros.json` | Each definition of each Falco macro: `id`, `name`, `condition`, `origin` (the publisher: `Sysdig`, or `Secure UI` for the tenant's own), `version`, `append` | name, id |
+| `lists.json` | Each definition of each Falco list: `id`, `name`, `items` (in the tenant's order), `origin`, `version`, `append` | name, id |
+| `rules.json` | Each rule: `id`, `name`, `source`, `origin`. Never a rule's condition | name, id |
+| `meta.json` | `synced_at` (when a sync last changed the snapshot, UTC), `url`, `counts` | |
+
+A name the tenant `append`s to has one entry per definition. Policy names are unique only within a
+policy type, so a policy is identified by its `id`.
+
+The files are written as the same tenant always gives the same bytes: sorted, two spaces of
+indentation, one newline at the end. A file is written only when its text changes, and `meta.json`
+only when a data file, the tenant's URL or the counts changed. A sync of a tenant that did not
+change writes nothing, so commit the snapshot and a later sync shows what changed on the tenant
+as a git diff.
+
+The snapshot is your tenant's data, written into your own workspace. It holds the conditions of
+the macros the tenant serves you, Sysdig's published ones included: keep it in a private
+repository as you would the tenant's configuration.
+
+### Requests and rate limits
+
+A tenant with Sysdig's catalogue takes about 1,300 requests: the policies, three summaries, and
+one request per macro and per list for its definitions (Sysdig's endpoint takes one name at a
+time). Sysdig allows 1,000 requests a window per token, so `sync` paces itself to 900 a minute,
+six at a time, and waits out a `429` (the `Retry-After` it gives, else the 5 s Sysdig asks) or a
+gateway's `502`, `503` or `504` before it sends the same `GET` again, up to 30 times. A tenant with
+Sysdig's full catalogue syncs in about 80 seconds.
+
+A tenant that refuses the token, cannot be reached, stays rate limited or answers a request with
+an error fails, and its snapshot is left as it was: nothing of a partial read is written. The
+other tenants of the run are still synced.
+
+### `--check`
+
+`--check` reads the tenants and writes nothing. It exits `1` with `failure.code`
+`sysdig_snapshot_drift` when a tenant's snapshot is missing or differs from the tenant, and lists
+the files that would change; run it in CI to know when to sync again.
+
+### Exit codes
+
+| Exit | When |
+|------|------|
+| `0` | Every tenant synced, or under `--check` every snapshot matches |
+| `1` | A tenant failed (`sysdig_sync_failed`), or `--check` found a difference (`sysdig_snapshot_drift`) |
+| `2` | No workspace, no Sysdig tenant configured, or a `--tenant` that names none (`usage_invalid_value`, with the closest name as `suggestion`) |
+
+### JSON
+
+`--json` adds `platform` (`sysdig`), `check`, and `tenants`, one row per tenant: `tenant`,
+`folder` (relative to the workspace), `status` (`changed`, `unchanged`, `drift` under `--check`,
+or `failed`), `counts` (`policies`, `macros`, `lists`, `rules`; `null` when the tenant could not
+be read), `changed` (the files written, or that `--check` found different, in the order written),
+`requests` (the `GET`s sent), `seconds` and `error`. `summary` counts `tenants`, `changed`,
+`unchanged`, `failed` and `requests`.
+
+```json illustrative
+{
+  "command": "sync sysdig",
+  "status": "completed",
+  "message": "Synced 1 tenant: 1 changed, 0 unchanged",
+  "platform": "sysdig",
+  "check": false,
+  "tenants": [
+    {
+      "tenant": "prod",
+      "folder": ".opentide/catalogs/sysdig/prod",
+      "status": "changed",
+      "counts": { "policies": 46, "macros": 905, "lists": 385, "rules": 1302 },
+      "changed": ["policies.json", "meta.json"],
+      "requests": 1294,
+      "seconds": 88.4,
+      "error": null
+    }
+  ],
+  "summary": { "tenants": 1, "changed": 1, "unchanged": 0, "failed": 0, "requests": 1294 }
+}
+```
+
+See [Platforms](../usage/concepts/platforms.md) for what a Sysdig block deploys.
