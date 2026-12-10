@@ -323,16 +323,9 @@ enum Edit<'n> {
     Join(&'n str),
     /// Take the rule out.
     Leave(&'n str),
-    /// Name the rule *new* where it is named *old*.
-    Rename {
-        /// The name the policy holds.
-        old: &'n str,
-        /// The name it is to hold.
-        new: &'n str,
-    },
 }
 
-impl Edit<'_> {
+impl<'n> Edit<'n> {
     /// *names* changed, or `None` when they already are as the edit wants.
     fn apply(self, names: &[Json]) -> Option<Vec<Json>> {
         let holds = |rule: &str| names.iter().any(|name| name.as_str() == Some(rule));
@@ -352,20 +345,14 @@ impl Edit<'_> {
                     .cloned()
                     .collect()
             }),
-            Edit::Rename { old, new } => holds(old).then(|| {
-                let mut renamed: Vec<Json> = Vec::new();
-                for name in names {
-                    let name = if name.as_str() == Some(old) {
-                        new.into()
-                    } else {
-                        name.clone()
-                    };
-                    if !renamed.contains(&name) {
-                        renamed.push(name);
-                    }
-                }
-                renamed
-            }),
+        }
+    }
+
+    /// The rule a join adds.
+    fn joined(self) -> Option<&'n str> {
+        match self {
+            Edit::Join(rule) => Some(rule),
+            Edit::Leave(_) => None,
         }
     }
 
@@ -374,7 +361,6 @@ impl Edit<'_> {
         match self {
             Edit::Join(rule) => format!("adding rule '{rule}'"),
             Edit::Leave(rule) => format!("removing rule '{rule}'"),
-            Edit::Rename { old, new } => format!("renaming rule '{old}' to '{new}'"),
         }
     }
 }
@@ -792,7 +778,7 @@ impl<'a> Client<'a> {
                 return Ok(());
             };
             match self
-                .update_policy(id, &with_rule_names(&policy, names))
+                .update_policy(id, &with_rule_names(&policy, names, edit.joined()))
                 .await?
             {
                 Put::Stale => seen = Some("the tenant refused the version read (HTTP 409)"),
@@ -850,17 +836,25 @@ fn dropped(sent: &Json, answer: &Json) -> Option<String> {
 /// and `details.output` as text, trailing white space ignored; `tags` as a
 /// set; `details.append` and `details.ruleType` as sent; `details.source`
 /// absent as `syscall`; `details.priority` without case, `info` as
-/// `informational`; `details.exceptions` absent as none, each by name, with
-/// Falco's default `comps` and `values`; `details.minimumEngineVersion` absent
-/// as unset. A key *sent* leaves out is not compared, nor is what the tenant
-/// adds (`id`, `version`, `origin`, `details.description`, a condition's
+/// `informational`; `description` absent as empty; `details.exceptions`
+/// absent as none, each by name, with Falco's default `comps` and `values`;
+/// `details.minimumEngineVersion` absent as unset. The exceptions and the
+/// engine version are always compared, since the body leaves them out when
+/// unset (specifications#138); any other key *sent* leaves out (a tuning's
+/// `output`, `priority` and `source`) is not, nor is what the tenant adds
+/// (`id`, `version`, `origin`, `details.description`, a condition's
 /// `components`, ...).
 fn changed(sent: &Json, held: &Json) -> Vec<&'static str> {
     let mut fields = Vec::new();
-    for (key, field) in [("name", "name"), ("description", "description")] {
-        if sent.get(key).is_some() && text(sent.get(key)) != text(held.get(key)) {
-            fields.push(field);
-        }
+    if sent.get("name").is_some() && text(sent.get("name")) != text(held.get("name")) {
+        fields.push("name");
+    }
+    // A tuning sends an empty description, which Sysdig may keep as none.
+    if sent.get("description").is_some()
+        && text(sent.get("description")).unwrap_or_default()
+            != text(held.get("description")).unwrap_or_default()
+    {
+        fields.push("description");
     }
     if let Some(tags) = sent.get("tags")
         && !same_set(tags, held.get("tags"))
@@ -901,14 +895,13 @@ fn changed(sent: &Json, held: &Json) -> Vec<&'static str> {
     {
         fields.push("details.priority");
     }
-    if let Some(exceptions) = details.get("exceptions")
-        && exceptions_of(Some(exceptions)) != exceptions_of(at("exceptions"))
-    {
+    // Always compared, for a rule and a tuning alike: the body leaves both
+    // out when unset, and a rule that dropped its last exception or its
+    // engine version must still be sent (specifications#138).
+    if exceptions_of(details.get("exceptions")) != exceptions_of(at("exceptions")) {
         fields.push("details.exceptions");
     }
-    if let Some(version) = details.get("minimumEngineVersion")
-        && set(Some(version)) != set(at("minimumEngineVersion"))
-    {
+    if set(details.get("minimumEngineVersion")) != set(at("minimumEngineVersion")) {
         fields.push("details.minimumEngineVersion");
     }
     fields
@@ -1121,23 +1114,27 @@ async fn run(
             object.insert("version".into(), version.clone());
         }
     }
+    // Sysdig keeps a rule's name on update (a `PUT` with a new name answers
+    // `200` and keeps the old one), so a rename is a replacement, which #3449
+    // makes. Until then it fails here, before any write.
+    if let Some(held) = remote.get("name").and_then(Json::as_str)
+        && held != rule.name
+    {
+        return Err(ApiError::request(
+            None,
+            format!(
+                "update rule {rule_id}: the block names the rule '{}', the tenant holds it as \
+                 '{held}'; Sysdig keeps a rule's name on update, so a rename needs a \
+                 replacement, which opentide does not make yet (#3449); nothing was changed",
+                rule.name
+            ),
+        )
+        .into());
+    }
     // An unchanged rule is sent no `PUT` (sysdig-1.1, Unchanged rules); its
     // policies are still reconciled.
     if !changed(&body, &remote).is_empty() {
         client.update_rule(rule_id, &body).await?;
-    }
-    if let Some(Json::Str(old_name)) = remote.get("name")
-        && *old_name != rule.name
-    {
-        edit_policies(
-            client,
-            policies,
-            Edit::Rename {
-                old: old_name,
-                new: &rule.name,
-            },
-        )
-        .await?;
     }
     let edit = if rule.disable {
         Edit::Leave(&rule.name)
@@ -1260,24 +1257,24 @@ fn rule_names(policy: &Object) -> Vec<Json> {
 }
 
 /// *policy* with *names* as its rule names, in their place, and its `rules`
-/// (`[{ruleName, enabled}]`) kept in step when it has them (sysdig-1.1): an
-/// entry of a name kept stays as it was, a name added is `enabled: true`, a
-/// name gone is dropped. Every other property, `version` included, is sent as
-/// read.
-fn with_rule_names(policy: &Object, names: Vec<Json>) -> Object {
+/// (`[{ruleName, enabled}]`) kept in step when it has them (sysdig-1.1): the
+/// rule *joined* is `{ruleName, enabled: true}`, whatever entry it had; an
+/// entry of another name kept stays as it was; a name gone is dropped. Every
+/// other property, `version` included, is sent as read.
+fn with_rule_names(policy: &Object, names: Vec<Json>, joined: Option<&str>) -> Object {
     let mut updated = policy.clone();
     if let Some(Json::Array(rules)) = policy.get("rules") {
         let entry = |name: &Json| {
-            rules
+            let held = rules
                 .iter()
                 .find(|rule| rule.get("ruleName") == Some(name))
-                .cloned()
-                .unwrap_or_else(|| {
-                    let mut added = Object::new();
-                    added.insert("ruleName".into(), name.clone());
-                    added.insert("enabled".into(), Json::Bool(true));
-                    Json::Object(added)
-                })
+                .filter(|_| name.as_str() != joined);
+            held.cloned().unwrap_or_else(|| {
+                let mut added = Object::new();
+                added.insert("ruleName".into(), name.clone());
+                added.insert("enabled".into(), Json::Bool(true));
+                Json::Object(added)
+            })
         };
         updated.insert(
             "rules".into(),
@@ -1604,21 +1601,10 @@ mod tests {
         assert_eq!(Edit::Join("c").apply(&held), Some(names(&["a", "b", "c"])));
         assert_eq!(Edit::Leave("c").apply(&held), None);
         assert_eq!(Edit::Leave("a").apply(&held), Some(names(&["b"])));
-        assert_eq!(Edit::Rename { old: "c", new: "d" }.apply(&held), None);
-        assert_eq!(
-            Edit::Rename { old: "a", new: "d" }.apply(&held),
-            Some(names(&["d", "b"]))
-        );
-        assert_eq!(
-            Edit::Rename { old: "a", new: "b" }.apply(&held),
-            Some(names(&["b"]))
-        );
+        assert_eq!(Edit::Join("a").joined(), Some("a"));
+        assert_eq!(Edit::Leave("a").joined(), None);
         assert_eq!(Edit::Join("a").describe(), "adding rule 'a'");
         assert_eq!(Edit::Leave("a").describe(), "removing rule 'a'");
-        assert_eq!(
-            Edit::Rename { old: "a", new: "b" }.describe(),
-            "renaming rule 'a' to 'b'"
-        );
     }
 
     /// A rule `PUT`'s answer: a higher `version`, and what was sent, after
@@ -1669,7 +1655,7 @@ mod tests {
         );
         for (path, value, field) in [
             (&["name"][..], Some("old".into()), "name"),
-            (&["description"][..], None, "description"),
+            (&["description"][..], Some("x".into()), "description"),
             (&["tags"][..], Some(json(r#"["a"]"#)), "tags"),
             (
                 &["details", "append"][..],
@@ -1729,6 +1715,40 @@ mod tests {
         );
     }
 
+    /// An empty description sent is the tenant's none; exceptions and the
+    /// engine version are compared though the body leaves them out
+    /// (specifications#138).
+    #[test]
+    fn exceptions_and_the_engine_version_are_compared_when_left_out() {
+        assert_eq!(dropped(&json(r#"{"description":""}"#), &json("{}")), None);
+        // Exceptions and the engine version are compared though the body
+        // leaves them out (specifications#138): the tenant must hold none.
+        let bare = json(r#"{"details":{"ruleType":"FALCO"}}"#);
+        let held = |details: &str| {
+            json(&format!(
+                r#"{{"details":{{"ruleType":"FALCO",{details}}}}}"#
+            ))
+        };
+        assert_eq!(
+            changed(
+                &bare,
+                &held(r#""exceptions":[{"name":"e","fields":["a"]}]"#)
+            ),
+            ["details.exceptions"]
+        );
+        assert_eq!(
+            changed(&bare, &held(r#""minimumEngineVersion":17"#)),
+            ["details.minimumEngineVersion"]
+        );
+        assert_eq!(
+            changed(
+                &bare,
+                &held(r#""exceptions":[],"minimumEngineVersion":null"#)
+            ),
+            Vec::<&str>::new()
+        );
+    }
+
     /// The normalisations one at a time: a priority `info` is
     /// `informational`; an exception's absent `comps` is `=` for each of a
     /// list of fields and `in` for one field, its absent `values` none, and
@@ -1784,17 +1804,25 @@ mod tests {
             panic!()
         };
         assert_eq!(
-            Json::Object(with_rule_names(&policy, names(&["a", "c"]))),
+            Json::Object(with_rule_names(&policy, names(&["a", "c"]), None)),
             json(
                 r#"{"id":7,"version":2,"ruleNames":["a","c"],
                     "rules":[{"ruleName":"a","enabled":false},{"ruleName":"c","enabled":true}]}"#
+            )
+        );
+        // The rule joined is enabled, whatever entry the policy kept for it.
+        assert_eq!(
+            Json::Object(with_rule_names(&policy, names(&["a", "b"]), Some("a"))),
+            json(
+                r#"{"id":7,"version":2,"ruleNames":["a","b"],
+                    "rules":[{"ruleName":"a","enabled":true},{"ruleName":"b","enabled":true}]}"#
             )
         );
         let Json::Object(bare) = json(r#"{"id":7,"ruleNames":["a"]}"#) else {
             panic!()
         };
         assert_eq!(
-            Json::Object(with_rule_names(&bare, names(&["b"]))),
+            Json::Object(with_rule_names(&bare, names(&["b"]), Some("b"))),
             json(r#"{"id":7,"ruleNames":["b"]}"#)
         );
     }

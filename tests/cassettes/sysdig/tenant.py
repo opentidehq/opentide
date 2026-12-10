@@ -85,7 +85,9 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("version") != RULES[rule_id]["version"]:
                     self._answer(409, {"message": "version conflict"})
                     return
-                RULES[rule_id] = {**body, "version": body["version"] + 1}
+                # Sysdig keeps a rule's name on update.
+                name = RULES[rule_id]["name"]
+                RULES[rule_id] = {**body, "name": name, "version": body["version"] + 1}
                 self._answer(200, RULES[rule_id])
                 return
             if method == "DELETE":

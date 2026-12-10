@@ -90,6 +90,25 @@ fn step(action: Action, status: &str, name: Option<&str>, policies: &[&str]) -> 
     }
 }
 
+/// A rename's outcome: nothing recorded, the rename refused (#3449).
+fn assert_renaming_fails(outcome: RuleOutcome) {
+    assert_eq!(outcome.state, IdChange::Keep);
+    let message = outcome.failure.unwrap().message;
+    assert!(
+        message.contains("a rename needs a replacement"),
+        "{message}"
+    );
+}
+
+/// *rule* with its `details.output` changed, so its update is sent.
+fn changed_output(mut rule: RuleDeploy) -> RuleDeploy {
+    let mut body: serde_json::Value = serde_json::from_slice(&rule.body).unwrap();
+    let output = format!("{} (updated)", body["details"]["output"].as_str().unwrap());
+    body["details"]["output"] = output.into();
+    rule.body = serde_json::to_vec(&body).unwrap();
+    rule
+}
+
 fn update(id: &str) -> Action {
     Action::Update(id.to_owned())
 }
@@ -123,19 +142,24 @@ fn sysdig_deploy_sends_the_documented_requests() {
         deploy(step(Action::Create, "STAGING", None, &[POLICY])).unwrap(),
         ok(IdChange::Record("42".to_owned()))
     );
-    // Updated with the version the tenant holds; already in the policy.
+    // Updated (its output changed) with the version the tenant holds;
+    // already in the policy.
     assert_eq!(
-        deploy(step(update("42"), "STAGING", None, &[POLICY])).unwrap(),
+        deploy(changed_output(step(
+            update("42"),
+            "STAGING",
+            None,
+            &[POLICY]
+        )))
+        .unwrap(),
         ok(IdChange::Keep)
     );
-    // Renamed: the policy names it anew.
-    assert_eq!(
-        deploy(step(update("42"), "STAGING", renamed, &[POLICY])).unwrap(),
-        ok(IdChange::Keep)
-    );
+    // Renamed: Sysdig keeps a rule's name on update, so the rule fails
+    // before any write until #3449 makes a rename a replacement.
+    assert_renaming_fails(deploy(step(update("42"), "STAGING", renamed, &[POLICY])).unwrap());
     // Disabled: out of the policy.
     assert_eq!(
-        deploy(step(update("42"), "DISABLED", renamed, &[POLICY])).unwrap(),
+        deploy(step(update("42"), "DISABLED", None, &[POLICY])).unwrap(),
         ok(IdChange::Keep)
     );
     // Deleted: forgotten.
@@ -143,7 +167,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
         deploy(step(
             Action::Delete("42".to_owned()),
             "REMOVED",
-            renamed,
+            None,
             &[POLICY]
         ))
         .unwrap(),
@@ -959,6 +983,36 @@ fn stored(mut rule: serde_json::Value) -> serde_json::Value {
     rule
 }
 
+impl Held {
+    /// A policy `PUT`, as the tenant takes it: applied whatever its
+    /// `version` (none is `400`), unless a `409` or another writer is armed.
+    fn put_policy(&mut self, sent: serde_json::Value) -> wiremock::ResponseTemplate {
+        use wiremock::ResponseTemplate;
+        let held = self;
+        if sent.get("version").is_none() {
+            return ResponseTemplate::new(400).set_body_string(
+                r#"{"message":"The field 'version' must not be null when updating a policy"}"#,
+            );
+        }
+        if held.stale_policies > 0 {
+            held.stale_policies -= 1;
+            return ResponseTemplate::new(409).set_body_string(r#"{"message":"stale"}"#);
+        }
+        let before = held.policy["ruleNames"].clone();
+        let version = held.policy["version"].as_i64().unwrap() + 1;
+        held.policy = sent;
+        held.policy["version"] = version.into();
+        let answer = held.policy.clone();
+        if held.undone > 0 {
+            // Another writer's stale `PUT` lands right after.
+            held.undone -= 1;
+            held.policy["ruleNames"] = before;
+            held.policy["version"] = (version + 1).into();
+        }
+        ResponseTemplate::new(200).set_body_json(answer)
+    }
+}
+
 impl wiremock::Respond for Stand {
     fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
         use wiremock::ResponseTemplate;
@@ -1025,7 +1079,9 @@ impl wiremock::Respond for Stand {
                         ResponseTemplate::new(200).set_body_json(kept)
                     }
                     _ => {
+                        // Sysdig keeps a rule's name on update.
                         let mut taken = stored(body());
+                        taken["name"] = rule["name"].clone();
                         taken["version"] = (rule["version"].as_i64().unwrap() + 1).into();
                         held.rules.insert(id, taken.clone());
                         ResponseTemplate::new(200).set_body_json(taken)
@@ -1038,30 +1094,7 @@ impl wiremock::Respond for Stand {
             ("GET", "/api/v2/policies/7", _) => {
                 ResponseTemplate::new(200).set_body_json(held.policy.clone())
             }
-            ("PUT", "/api/v2/policies/7", _) => {
-                let sent = body();
-                if sent.get("version").is_none() {
-                    return ResponseTemplate::new(400).set_body_string(
-                        r#"{"message":"The field 'version' must not be null when updating a policy"}"#,
-                    );
-                }
-                if held.stale_policies > 0 {
-                    held.stale_policies -= 1;
-                    return ResponseTemplate::new(409).set_body_string(r#"{"message":"stale"}"#);
-                }
-                let before = held.policy["ruleNames"].clone();
-                let version = held.policy["version"].as_i64().unwrap() + 1;
-                held.policy = sent;
-                held.policy["version"] = version.into();
-                let answer = held.policy.clone();
-                if held.undone > 0 {
-                    // Another writer's stale `PUT` lands right after.
-                    held.undone -= 1;
-                    held.policy["ruleNames"] = before;
-                    held.policy["version"] = (version + 1).into();
-                }
-                ResponseTemplate::new(200).set_body_json(answer)
-            }
+            ("PUT", "/api/v2/policies/7", _) => held.put_policy(body()),
             _ => ResponseTemplate::new(404).set_body_string(r#"{"message":"no route"}"#),
         }
     }
@@ -1392,18 +1425,17 @@ fn sysdig_a_request_still_rate_limited_after_three_resends_fails() {
 }
 
 /// B11: the policies are listed once for a tenant run, whatever its rules
-/// do (a create, a rename, a disable); every later read is by id. A request
+/// do (a create, an update, a disable); every later read is by id. A request
 /// without the run's state lists once for its own rule.
 #[test]
 fn sysdig_a_tenant_run_lists_the_policies_once() {
     let stand = Stand::new(&["Other rule"]);
-    let renamed = Some("Sysdig Falco Rule (renamed)");
     let (outcomes, requests, _) = run_on(
         &stand,
         vec![
             create(),
-            update_of("STAGING", renamed),
-            update_of("DISABLED", renamed),
+            update_of("STAGING", None),
+            update_of("DISABLED", None),
         ],
     );
     for outcome in &outcomes {
@@ -1416,8 +1448,8 @@ fn sysdig_a_tenant_run_lists_the_policies_once() {
     assert_eq!(listings, 1, "{:#?}", sent(&requests));
     assert_eq!(stand.rule_names(), serde_json::json!(["Other rule"]));
 
-    // Without the run's state: one listing for the rename and the join.
-    let stand = Stand::new(&["Sysdig Falco Rule"]);
+    // Without the run's state: one listing for the rule.
+    let stand = Stand::new(&[]);
     stand.hold_rule(42, 7);
     let (outcome, requests) = {
         let (rt, server) = stand.serve();
@@ -1429,7 +1461,7 @@ fn sysdig_a_tenant_run_lists_the_policies_once() {
             cancel: &cancel,
         };
         let platform = sysdig::Sysdig::default();
-        let request = update_of("STAGING", renamed);
+        let request = update_of("DISABLED", None);
         let outcome = block_on(platform.deployer().unwrap().deploy(cx, &request)).unwrap();
         (outcome, rt.block_on(server.received_requests()).unwrap())
     };
@@ -1441,10 +1473,7 @@ fn sysdig_a_tenant_run_lists_the_policies_once() {
             .count(),
         1
     );
-    assert_eq!(
-        stand.rule_names(),
-        serde_json::json!(["Sysdig Falco Rule (renamed)"])
-    );
+    assert_eq!(stand.rule_names(), serde_json::json!([]));
 }
 
 /// An unchanged rule, held in the tenant's own form (no `source` for
@@ -1535,4 +1564,76 @@ fn sysdig_a_client_prints_its_tenant() {
         "{printed}"
     );
     assert!(!printed.contains(TOKEN.1), "{printed}");
+}
+
+/// Specifications#138: a rule that dropped its last exception, or its
+/// `minimum_engine_version`, is not unchanged though the body leaves both
+/// out: the tenant's suppressing exception must not stay.
+#[test]
+fn sysdig_a_rule_that_dropped_its_exception_or_engine_version_is_updated() {
+    for extra in [
+        serde_json::json!({"exceptions": [{"name": "allow_bash", "fields": ["proc.name"], "comps": ["="], "values": [["bash"]]}]}),
+        serde_json::json!({"minimumEngineVersion": 17}),
+    ] {
+        let stand = Stand::new(&["Sysdig Falco Rule"]);
+        let mut held = stored(serde_json::from_slice(&compiled("STAGING", None).1).unwrap());
+        held["id"] = 42.into();
+        held["version"] = 7.into();
+        for (key, value) in extra.as_object().unwrap() {
+            held["details"][key] = value.clone();
+        }
+        stand.arm(|state| {
+            state.rules.insert(42, held);
+        });
+        let (outcomes, requests, _) = run_on(&stand, vec![update_of("STAGING", None)]);
+        assert!(outcomes[0].is_ok(), "{extra}: {:?}", outcomes[0]);
+        assert!(
+            sent(&requests).contains(&"PUT /api/secure/rules/42".to_owned()),
+            "{extra}: {:#?}",
+            sent(&requests)
+        );
+    }
+}
+
+/// A rename fails before any write until #3449 makes it a replacement: Sysdig
+/// keeps a rule's name on update, and no policy is changed.
+#[test]
+fn sysdig_a_rename_fails_before_any_write() {
+    let stand = Stand::new(&["Sysdig Falco Rule"]);
+    stand.hold_rule(42, 7);
+    let (outcomes, requests, _) = run_on(
+        &stand,
+        vec![update_of("STAGING", Some("Sysdig Falco Rule (renamed)"))],
+    );
+    let error = outcomes[0].as_ref().unwrap_err();
+    assert_eq!(error.failure.code, sysdig::REQUEST_FAILED);
+    assert_eq!(
+        error.failure.message,
+        "update rule 42: the block names the rule 'Sysdig Falco Rule (renamed)', the tenant \
+         holds it as 'Sysdig Falco Rule'; Sysdig keeps a rule's name on update, so a rename \
+         needs a replacement, which opentide does not make yet (#3449); nothing was changed"
+    );
+    assert_eq!(sent(&requests), ["GET /api/secure/rules/42"]);
+    assert_eq!(stand.rule_names(), serde_json::json!(["Sysdig Falco Rule"]));
+}
+
+/// A join writes the rule into `rules` as `{ruleName, enabled: true}`.
+#[test]
+fn sysdig_a_join_enables_the_rule_in_the_policy() {
+    let stand = Stand::new(&["Other rule"]);
+    stand.arm(|held| {
+        held.policy["rules"] = serde_json::json!([
+            {"ruleName": "Other rule", "enabled": false},
+            {"ruleName": "Sysdig Falco Rule", "enabled": false}
+        ]);
+    });
+    let (outcomes, _, _) = run_on(&stand, vec![create()]);
+    assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
+    assert_eq!(
+        stand.0.lock().unwrap().policy["rules"],
+        serde_json::json!([
+            {"ruleName": "Other rule", "enabled": false},
+            {"ruleName": "Sysdig Falco Rule", "enabled": true}
+        ])
+    );
 }

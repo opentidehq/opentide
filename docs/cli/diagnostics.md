@@ -9080,7 +9080,7 @@ Remove the item, or name the other list you meant. To extend a list with another
 
 A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.0`). Sysdig applies a policy update that names a version older than the policy's (a lost update), so deploy reads each policy by id just before it writes it, with the version it read, and reads it back after. When the read-back lacks the rule's join or leave, or Sysdig answers `409`, deploy reads, writes and reads back once more, then fails the rule. A rule created before the failure keeps its id in deployment state.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.0`). Sysdig applies a policy update that names a version older than the policy's (a lost update), so deploy reads each policy by id just before it writes it, with the version it read, and reads it back after. When the read-back lacks the rule's join or leave, or Sysdig answers `409`, deploy reads, writes and reads back once more, then fails the rule. The read-back confirms only deploy's own edit: an edit someone else made between deploy's read and its write can still be lost, and the short gap between the two is what keeps that unlikely. A rule created before the failure keeps its id in deployment state.
 
 ### Example
 

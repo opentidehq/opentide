@@ -7,8 +7,9 @@
 //! `crates/opentide-connectors/tests/sysdig.rs` compiles it, goes through
 //! [`deploy_rule`] on one tenant, `sysdig-tenant.invalid` with the token in
 //! `SYSDIG_SECURE_API_TOKEN`, in the ten steps of the test: created (and
-//! added to the tenant's runtime policy), updated, renamed, disabled (taken
-//! out of the policy), deleted; a recorded rule the tenant no longer holds
+//! added to the tenant's runtime policy), updated (its output changed), a
+//! rename refused before any write (#3449), disabled (taken out of the
+//! policy), deleted; a recorded rule the tenant no longer holds
 //! created again, or forgotten when it is to be disabled; then a policy the
 //! tenant does not have, a rule the tenant will not compile, and a token the
 //! tenant refuses. Each step is a rule of its own, which lists the policies
@@ -96,6 +97,18 @@ fn step(
     })
 }
 
+/// *rule* with its `details.output` changed, so its update is sent.
+fn changed_output(mut rule: RuleDeploy) -> Result<RuleDeploy, Failed> {
+    let mut body: serde_json::Value = serde_json::from_slice(&rule.body)?;
+    let output = format!(
+        "{} (updated)",
+        body["details"]["output"].as_str().ok_or("no output")?
+    );
+    body["details"]["output"] = output.into();
+    rule.body = serde_json::to_vec(&body)?;
+    Ok(rule)
+}
+
 fn main() -> Result<(), Failed> {
     let env = Environment::process();
     let setup: opentide_core::json::Object = toml::from_str(SETUP)?;
@@ -118,15 +131,10 @@ fn main() -> Result<(), Failed> {
     let renamed = Some("Sysdig Falco Rule (renamed)");
     let steps = [
         step(Action::Create, "STAGING", None, &[POLICY])?,
-        step(update("42"), "STAGING", None, &[POLICY])?,
+        changed_output(step(update("42"), "STAGING", None, &[POLICY])?)?,
         step(update("42"), "STAGING", renamed, &[POLICY])?,
-        step(update("42"), "DISABLED", renamed, &[POLICY])?,
-        step(
-            Action::Delete("42".to_owned()),
-            "REMOVED",
-            renamed,
-            &[POLICY],
-        )?,
+        step(update("42"), "DISABLED", None, &[POLICY])?,
+        step(Action::Delete("42".to_owned()), "REMOVED", None, &[POLICY])?,
         step(update("42"), "STAGING", None, &[POLICY])?,
         step(update("99"), "DISABLED", None, &[POLICY])?,
         step(Action::Create, "STAGING", None, &[POLICY, "No such policy"])?,
