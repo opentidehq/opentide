@@ -246,10 +246,51 @@ nesting floors and the precedence ladder in `crates/opentide-analysis/tests/deep
 recursed once per multi-byte character of a repeated class, and a run of byte-order marks
 overflowed a 1 MB stack before the change.
 
+### Against a live organisation
+
+`crates/testdata/oracles/datadog/` holds 69 probes that `scripts/engine/oracles/datadog/live.py`
+sent to a Datadog organisation on datadoghq.eu in December 2026 (#1918): each as the query of a
+threshold rule to `POST /rules/test`, with the events of `events.json`, and to Logs Search.
+`expected.tsv` records the two verdicts and which events the rule matched.
+`tests/live_verdicts.rs` holds the engine to them with no organisation: an error under `rule`
+exactly where Cloud SIEM refuses the rule, an error under `search` exactly where Logs Search
+refuses the query, except one silent never-match reported on purpose and the disagreements it
+lists with their issues (#3411, #3412, #3418).
+
+What the probes settle:
+
+- AND, written or implied, binds tighter than OR, in rules and in Logs Search:
+  `@pa:y OR @pb:y AND @pc:y` is `@pa:y OR (@pb:y AND @pc:y)`. `NOT a OR b` is `(NOT a) OR b`.
+- `&&`, `||` and `!` are operators; lower-case `and`, `or` and `not` are words. `a&&b` without
+  spaces is a 400.
+- Both APIs refuse a second unescaped `:` in a value. Rules refuse `*:term`; Logs Search takes it.
+  Logs Search refuses an open bound (`[443 TO *]`); rules take it.
+- In a rule, these are taken but never match:
+  - duration units (`@duration:>1s`);
+  - a CIDR written as a value;
+  - `#tag`;
+  - `/regex/`;
+  - `@attr>N` without `:`;
+  - a dotted key without `@`;
+  - a wildcard inside a phrase (`"*New-Object*"` matches only the literal `*`).
+- A space after `:` is ignored (`@user: alice` matches `alice`). Attribute and tag values are
+  case-sensitive; free text is not.
+
+`tests/tenant_rules.rs` (ignored) runs the engine over a dump of an organisation's rules, which
+`scripts/engine/oracles/datadog/tenant_rules.py fetch` writes outside the repository. Datadog's
+content is proprietary, so it is measured, never vendored. On the 1,061 rules of the
+December 2026 organisation (1,656 log queries), profile `rule` reports 6 false errors on 4
+queries, `!` and `<` in a wildcard (#3411), and these warnings:
+- 14 `datadog_unknown_attribute`;
+- 10 `datadog_wildcard_in_phrase`;
+- 6 `datadog_mixed_boolean`;
+- 1 `datadog_unescaped_colon`;
+- 1 `datadog_calculated_field_in_rule`.
+
+Each warning is a clause the probes show never matches as written.
+
 ## Open
 
-- **Precedence** (RFC open question 2): a tenant probe (`POST /rules/test`) settles whether Cloud
-  SIEM binds AND tighter than OR, and whether `&&`, `||` and `!` are operators.
-- **What each accepted-but-undocumented form does** (RFC open question 6): `*:term`, `_exists_`,
-  open or mixed range bounds, an unescaped `:` and a space after `:` in rule queries.
 - **The language id** (RFC open question 1): `datadog`, as the draft picks.
+- **The diagnostics the probes settle** (#3411, #3412, #3417, #3418): messages that still call the
+  precedence unverified, and the forms above that should be errors.
