@@ -6348,6 +6348,13 @@ fn a_defender_rule_another_rule_blocks_fails_with_its_code() {
         text(gone, "reason").as_deref(),
         Some("no rule opentide-00000000-0000-4000-8047-0000000000d5 on the tenant")
     );
+    // #3404: a rule changed on the tenant is read, then updated; one the
+    // tenant holds as sent is read and not written.
+    let changed = row("00000000-0000-4000-8047-0000000000d2");
+    assert_eq!(text(changed, "action").as_deref(), Some("update"));
+    let held_as_sent = row("00000000-0000-4000-8047-0000000000d8");
+    assert_eq!(text(held_as_sent, "action").as_deref(), Some("unchanged"));
+    assert_eq!(text(held_as_sent, "status").as_deref(), Some("deployed"));
     // A refusal with no code of its own keeps its message as it was.
     let refused = row("00000000-0000-4000-8047-0000000000d6");
     assert!(
@@ -6527,12 +6534,14 @@ fn a_defender_dry_run_shows_the_requests_the_tenant_receives() {
         "golden/deploy-defender-continues",
         "DEFENDER_CLIENT_SECRET",
     );
-    // Defender's dry run shows each rule's first request: the PATCH of its
-    // rule id, `opentide-<uuid>` (an upsert or a disablement), or the DELETE
-    // of a deletion. What
-    // follows on the tenant's answer (a POST after a 404, one more PATCH
-    // after a 409) is not planned, so each planned write is the first
-    // request the tenant received at its URL.
+    // Defender's dry run shows each rule's write: the PATCH of its rule id,
+    // `opentide-<uuid>` (an upsert or a disablement), or the DELETE of a
+    // deletion. A real run reads the rule first (#3404) and sends that
+    // PATCH only when the tenant's rule differs; what follows on the
+    // tenant's answer (a POST after a 404, one more PATCH after a 409) is
+    // not planned. So each planned write is the first write the tenant
+    // received at its URL, unless the rule was created (d1), absent (d4)
+    // or held as sent (d8).
     let at = |write: &Json, key: &str| write.get(key).cloned().unwrap_or(Json::Null);
     assert_eq!(
         planned
@@ -6540,7 +6549,7 @@ fn a_defender_dry_run_shows_the_requests_the_tenant_receives() {
             .map(|write| at(write, "method"))
             .collect::<Vec<_>>(),
         [
-            "PATCH", "PATCH", "PATCH", "PATCH", "DELETE", "PATCH", "PATCH"
+            "PATCH", "PATCH", "PATCH", "PATCH", "DELETE", "PATCH", "PATCH", "PATCH"
         ]
         .map(Json::str)
     );
@@ -6548,7 +6557,7 @@ fn a_defender_dry_run_shows_the_requests_the_tenant_receives() {
     // id; each request names `opentide-<uuid>`.
     for (write, number) in planned
         .iter()
-        .zip(["d1", "d2", "d3", "d4", "d5", "d6", "d7"])
+        .zip(["d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8"])
     {
         assert_eq!(
             write.get("url").and_then(Json::as_str),
@@ -6561,6 +6570,7 @@ fn a_defender_dry_run_shows_the_requests_the_tenant_receives() {
             )
         );
     }
+    let mut unwritten = Vec::new();
     for write in &planned {
         let shown = write.to_compact();
         let text = |key: &str| write.get(key).and_then(Json::as_str).unwrap_or_default();
@@ -6568,7 +6578,14 @@ fn a_defender_dry_run_shows_the_requests_the_tenant_receives() {
             .iter()
             .find(|(_, url, _)| same_url(text("url"), url))
         else {
-            panic!("the tenant never received {shown}")
+            unwritten.push(
+                text("url")
+                    .rsplit('-')
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned(),
+            );
+            continue;
         };
         assert_eq!(text("method"), method.as_str(), "{shown}");
         assert!(
@@ -6577,6 +6594,7 @@ fn a_defender_dry_run_shows_the_requests_the_tenant_receives() {
             String::from_utf8_lossy(body)
         );
     }
+    assert_eq!(unwritten, ["0000000000d1", "0000000000d4", "0000000000d8"]);
 }
 
 #[test]

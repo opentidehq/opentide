@@ -210,15 +210,16 @@ fn sentinel_query_sends_the_documented_requests() {
             other => panic!("{other:?}"),
         })
         .collect();
-    // The 403's code is redacted in the cassette ("code" names a secret): the
+    // The codes are redacted in the cassette ("code" names a secret): the
     // recorder wrote the bearer's own replay value, so the error masks it.
+    // Each message names the status and the code (#3425).
     assert_eq!(
         refusals,
         [
-            "Log Analytics refused the query on replayed: Query could not be parsed at 'whre' on \
-             line [1,22]",
-            "Log Analytics refused the query on replayed: ***: The provided credentials \
-             have insufficient access to perform the requested operation",
+            "Log Analytics refused the query with HTTP 400 (***) on replayed: Query could not be \
+             parsed at 'whre' on line [1,22]",
+            "Log Analytics refused the query with HTTP 403 (***) on replayed: The provided \
+             credentials have insufficient access to perform the requested operation",
         ]
     );
 }

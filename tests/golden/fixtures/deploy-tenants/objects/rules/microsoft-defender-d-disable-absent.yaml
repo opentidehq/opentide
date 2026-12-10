@@ -7,7 +7,7 @@ metadata:
   modified: 2026-01-02
   tlp: clear
 description: |
-  A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; to disable, but the tenant has no rule with its uuid: microsoft_defender_rule_absent, nothing created.
+  A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; to disable, but the tenant has no rule with its rule id (GET 404): microsoft_defender_rule_absent, nothing written.
 response:
   alert_severity: High
 configurations:

@@ -610,6 +610,19 @@ impl Object {
         Object(Box::new(IndexMap::with_capacity(capacity)))
     }
 
+    /// Two objects with the same members are the same object. Trusted
+    /// (docs/internal/proofs.md): to every proof an object is its members, the
+    /// view above, which is all its `PartialEq` compares; the map's hasher and
+    /// capacity are nothing a proof or a caller reads.
+    #[verifier::external_body]
+    pub proof fn axiom_members(a: Object, b: Object)
+        requires
+            a@ == b@,
+        ensures
+            a == b,
+    {
+    }
+
     /// How many members. Trusted adapter: `IndexMap::len`.
     #[verifier::external_body]
     pub(crate) fn count(&self) -> (r: usize)
@@ -813,6 +826,19 @@ impl Members {
             lemma_inserted(self.entries@);
         }
         self.object
+    }
+}
+
+impl Json {
+    /// A copy of the value. Trusted adapter (docs/internal/proofs.md): the
+    /// derived `Clone`, which copies every member of every object and element
+    /// of every array.
+    #[verifier::external_body]
+    pub fn copied(&self) -> (r: Json)
+        ensures
+            r == *self,
+    {
+        self.clone()
     }
 }
 

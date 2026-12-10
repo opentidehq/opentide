@@ -531,7 +531,7 @@ opentide therefore does not guess: a `403` from either platform fails only that 
 
 ### Rejected queries
 
-A tenant that refuses a query as invalid (a Splunk parser error, a Log Analytics syntax error) fails that query's check, and the other rules are still checked. The reason is logged on stderr as `query_rejected`, and the run exits `1` with `failure.code` `query_rejected` ([`opentide explain query_rejected`](./diagnostics.md#query_rejected)). `--json` lists each rejected check under `rejected`: the `rule` uuid and `name`, the `platform` and `tenant`, the rule's `file` and the `line` of its `query` key (`null` when the rule has no file), and the platform's own `message` (`errors` holds the same text as a list). A check that got no answer is under `timed_out` instead, and when every failed check is one, `failure.code` is `query_check_timeout`.
+A tenant that refuses a query as invalid (a Splunk parser error, a Log Analytics syntax error) fails that query's check, and the other rules are still checked. The reason is logged on stderr as `query_rejected`, and the run exits `1` with `failure.code` `query_rejected` ([`opentide explain query_rejected`](./diagnostics.md#query_rejected)). `--json` lists each rejected check under `rejected`: the `rule` uuid and `name`, the `platform` and `tenant`, the rule's `file` and the `line` of its `query` key (`null` when the rule has no file), and the platform's own `message` (`errors` holds the same text as a list). A check that got no answer is under `timed_out` instead, and when every failed check is one, `failure.code` is `query_check_timeout`. A check the tenant answered with a server error or a rate limit is under `unverified` ([Server errors and rate limits](#server-errors-and-rate-limits)). Only a `4xx` about the query, or an answer that carries a query error, is a rejection.
 
 In CI each rejected query is also an annotation on its rule file, `::error file=rules/example.yaml,line=14::` on GitHub Actions and the equivalent on Azure Pipelines, and a row of the job summary (`Rule`, `Tenant`, `Reason`). The annotation carries the platform's message, not the tenant's name. The sample is illustrative:
 
@@ -597,6 +597,36 @@ A query that gets no answer in that time fails its own check, and the other rule
 A tenant that answers none of three queries in a row is reported unreachable, and the run stops there as for any unreachable tenant (above): `message` says `3 queries in a row got no answer within the 120s check timeout`, and `advice` names `--check-timeout` first, in case the tenant is up and only slow. A connect timeout, a DNS, TLS or proxy failure is reported unreachable at once. A tenant that answered none of its requests, every one timing out, is reported unreachable after its last rule even with fewer than three timeouts: a connection that opens but never completes its TLS handshake, behind a proxy or a load balancer, looks like a read timeout. Through 0.20.1 one read timeout reported the tenant unreachable (`Cannot reach splunk tenant … The read operation timed out`) and left every later rule unchecked.
 
 Splunk's gateway page names its status: `Splunk at https://splunk.example.com:443 answered with an HTML page (HTTP 504), not its REST API (page title: '504 Gateway Time-out'). HTTP 504 Gateway Timeout is what a gateway or proxy in front of the tenant answers when the tenant does not answer it in time, …`. Only an HTML page answered with another status, quickly, still points at the tenant's `url` and `port`. Every platform reports the status and the page title of an answer that is not JSON, instead of a JSON parse error.
+
+### Server errors and rate limits
+
+A server error (HTTP `5xx`), or a `408` or `429` still there after the retries, says nothing about the query. That check is **unverified**: neither a pass nor a rejection. It is logged on stderr as `query_unverified`, and the other rules are still checked. The message names the status and, on Sentinel and Defender, the platform's `error.code`: `Log Analytics answered HTTP 503 (ServiceUnavailable) on <tenant>: Unexpected Error`.
+
+A run whose only failures are unverified checks exits `2`, like a check that could not run, with `failure.code` `query_unverified` ([`opentide explain query_unverified`](./diagnostics.md#query_unverified)). A rejected query or a timeout wins: the run exits `1` with `query_rejected` or `query_check_timeout`, and `unverified` still lists the unverified checks. `--json` lists each under `unverified`, with `status` `unverified`, `code` `query_unverified` and the message in `errors`, beside an `advice` line when the run has no other. Rerun the check: nothing in the rule is at fault.
+
+The checks that only read a query are sent again on a `408`, a `429` or a gateway's `502`, `503` or `504`, up to three times, honouring `Retry-After`: a Log Analytics query (Sentinel), an advanced hunting query (Defender), the Splunk parser, Carbon Black Cloud's search validation, Graylog's query check, and Elastic's Elasticsearch searches. A `500` is not sent again, and neither is a request that timed out. Through 1.2.0 a query `POST` was sent once, and any answer other than `200` from Log Analytics, Graph, the Splunk parser or Graylog counted as a rejection (exit `1`).
+
+```json illustrative
+{
+  "platform": "sentinel",
+  "mode": "live",
+  "status": "failed",
+  "message": "Queries unverified on sentinel · 2 checked on 1 tenant · 1 unverified",
+  "unverified": [
+    {
+      "rule": "00000000-0000-4000-8000-000000000042",
+      "name": "Rare parent process",
+      "tenant": "lab",
+      "status": "unverified",
+      "errors": ["Log Analytics answered HTTP 503 (ServiceUnavailable) on lab: Unexpected Error"],
+      "warnings": [],
+      "code": "query_unverified"
+    }
+  ],
+  "advice": "the tenant answered with a server error or a rate limit, which says nothing about the query: run the check again",
+  "failure": { "code": "query_unverified" }
+}
+```
 
 ### Which rules are checked
 
