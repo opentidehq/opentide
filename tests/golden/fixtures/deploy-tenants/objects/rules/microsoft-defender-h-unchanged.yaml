@@ -1,0 +1,25 @@
+name: Defender unchanged rule
+metadata:
+  uuid: 00000000-0000-4000-8047-0000000000d8
+  schema: rule::1.0
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+description: |
+  A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds it as the body has it, in Graph's own form (P1D for 24 hours, empty kinds dropped, the members Graph writes): a GET, and nothing written.
+response:
+  alert_severity: High
+configurations:
+  microsoft_defender:
+    status: STAGING
+    query: |
+      DeviceProcessEvents
+      | take 1
+    schedule:
+      frequency: 24H
+    alert:
+      title: Defender unchanged rule
+    entities:
+      hosts:
+        - device_id: DeviceId

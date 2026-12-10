@@ -13,12 +13,16 @@
 //! Deploy keeps no deployment state ([`MicrosoftDefender::deploy`]): the
 //! rule id is `opentide-` and the rule's lowercase canonical uuid
 //! ([`opentide_compile::microsoft_defender::rule_id_of`]), since Graph
-//! refuses an id that begins with a digit. An active status sends
-//! `PATCH {base}/{id}`, and on a `404` `POST {base}` with `id`; a `409` on
-//! that `POST` (a concurrent create) is followed by one more `PATCH`, and
-//! when that one finds no rule either, the `409` was another rule holding
-//! the name ([`RULE_CONFLICT`]). A DISABLEMENT is a `PATCH` with
-//! `status: disabled`, and a `404` there creates nothing ([`RULE_ABSENT`]).
+//! refuses an id that begins with a digit. Deploy reads before it writes
+//! (microsoft-defender-1.3, #3404): `GET {base}/{id}` first. A rule the
+//! tenant already holds as the body has it ([`changes`]) is not written
+//! ([`RULE_UNCHANGED`]); any other stored rule gets `PATCH {base}/{id}`,
+//! and the update names the paths that differed. A `404` on the `GET` (or
+//! on that `PATCH`) leads to `POST {base}` with `id`; a `409` on that `POST`
+//! (a concurrent create) is followed by one more `PATCH`, and when that one
+//! finds no rule either, the `409` was another rule holding the name
+//! ([`RULE_CONFLICT`]). A DISABLEMENT reads the same way and writes
+//! `status: disabled`; a `404` there creates nothing ([`RULE_ABSENT`]).
 //! A DELETION is a `DELETE`, whose `404` is the rule already gone.
 
 use std::sync::Arc;
@@ -29,8 +33,8 @@ use serde::Deserialize;
 use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, DeployOutcome, DeployRequest, DeployWarning, Deployer, LiveCheck, LiveValidator,
-    Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest, QueryRunner, Row,
-    TenantContext, kql_with_limit, probe_verdict, utc_z,
+    Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest, QueryRunner,
+    RULE_UNCHANGED, Row, TenantContext, kql_with_limit, probe_verdict, utc_z,
 };
 use crate::entra::{CredentialNames, FederationNames};
 use crate::error::ConnectorError;
@@ -599,9 +603,11 @@ impl Prober for MicrosoftDefender {
     }
 }
 
-/// The event of a rule created after its `PATCH` found none.
+/// The event of a rule created after its `GET` (or `PATCH`) found none.
 pub const RULE_CREATED: &str = "microsoft_defender_rule_created";
-/// The event of a rule updated in place, disabled included.
+/// The event of a rule updated in place, disabled included. After a read,
+/// its field `changed` names where the stored rule differed ([`changes`]).
+/// A rule the tenant already holds is [`RULE_UNCHANGED`] instead.
 pub const RULE_UPDATED: &str = "microsoft_defender_rule_updated";
 /// The event of a rule deleted.
 pub const RULE_DELETED: &str = "microsoft_defender_rule_deleted";
@@ -618,11 +624,14 @@ pub const RULE_CONFLICT: &str = "microsoft_defender_rule_conflict";
 /// What one rule's deploy did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sent {
-    /// Created: `POST` after a `404` on `PATCH`.
+    /// Created: `POST` after a `404` on the `GET` or the `PATCH`.
     Created,
     /// Updated: `PATCH`, the first or the one after a `409` on the `POST`.
     Updated,
-    /// A DISABLEMENT's `PATCH` answered `404`: nothing to disable.
+    /// Nothing written: the tenant already holds the rule as the body has
+    /// it ([`changes`]).
+    Unchanged,
+    /// A DISABLEMENT found no rule (`404`): nothing to disable.
     Absent,
     /// Deleted: `DELETE` answered `2xx`.
     Deleted,
@@ -634,9 +643,209 @@ impl Sent {
         match self {
             Self::Created => RULE_CREATED,
             Self::Updated => RULE_UPDATED,
+            Self::Unchanged => RULE_UNCHANGED,
             Self::Absent => RULE_ABSENT,
             Self::Deleted => RULE_DELETED,
         }
+    }
+}
+
+/// What one rule's deploy did, and where the stored rule differed from the
+/// body when that was read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deployed {
+    /// The calls' result.
+    pub sent: Sent,
+    /// The paths where the stored rule differed, in Graph's names
+    /// ([`changes`]). Empty when no stored rule was compared: a create, a
+    /// delete, or the `PATCH` after a `409` (a rule another run created).
+    pub changed: Vec<String>,
+}
+
+impl Deployed {
+    /// *sent*, with no stored rule compared.
+    const fn just(sent: Sent) -> Self {
+        Self {
+            sent,
+            changed: Vec::new(),
+        }
+    }
+}
+
+/// The members of a stored rule Graph writes itself, by path: never a
+/// difference when the body does not send them (microsoft-defender-1.3,
+/// Stored rule comparison, item 2). `detectorId`, `isEnabled`,
+/// `lastRunDetails`, `category` and `mitreTechniques` are deprecated;
+/// `contentProvenance` is not in the beta docs (#3426); Graph derives
+/// `period` from the frequency and mirrors `entityMappings` into
+/// `impactedAssets`; and a lookback the body does not send is the one Graph
+/// fixes for the frequency.
+const SERVER_MEMBERS: [&str; 16] = [
+    "id",
+    "createdBy",
+    "createdDateTime",
+    "lastModifiedBy",
+    "lastModifiedDateTime",
+    "detectorId",
+    "isEnabled",
+    "lastRunDetails",
+    "contentProvenance",
+    "schedule.period",
+    "schedule.nextRunDateTime",
+    "schedule.lookback",
+    "queryCondition.lastModifiedDateTime",
+    "detectionAction.alertTemplate.impactedAssets",
+    "detectionAction.alertTemplate.category",
+    "detectionAction.alertTemplate.mitreTechniques",
+];
+
+/// The members Graph answers in its own form of a duration (`P1D` for the
+/// `PT24H` opentide sends, `PT0S` for near real time), compared by their
+/// seconds.
+const DURATIONS: [&str; 2] = ["schedule.frequency", "schedule.lookback"];
+
+/// The objects whose members a difference is named by: the rule's, and
+/// those of its `queryCondition`, `schedule`, `detectionAction` and
+/// `alertTemplate`. A value below them (an entity mapping, an automated
+/// action, the scope's device groups) is named by the member that holds it,
+/// `detectionAction.alertTemplate.entityMappings`, as the spec's example
+/// does: one name per key of the block.
+const NAMED: [&str; 5] = [
+    "",
+    "queryCondition",
+    "schedule",
+    "detectionAction",
+    "detectionAction.alertTemplate",
+];
+
+/// Where the stored rule *held* (the `GET {base}/{id}` answer) differs from
+/// *sent* (the update body), as dotted paths in Graph's names, in the body's
+/// order then the stored rule's; empty when the tenant holds the rule as the
+/// body has it (microsoft-defender-1.3, Stored rule comparison):
+///
+/// 1. every member sent has the same value stored (a list the same items in
+///    order, a number by its value, a duration by its seconds), and a
+///    member the stored rule lacks matches an empty value sent (`null`,
+///    `false`, `""`, `[]`, `{}`);
+/// 2. every member stored that the body does not send is empty or is one
+///    Graph writes itself (`SERVER_MEMBERS`).
+///
+/// What cannot be read is a difference, never a skipped write: a stored rule
+/// that is not an object (an empty answer, a page) names every member the
+/// body sends. (A body with no member would write nothing either.)
+pub fn changes(held: &Json, sent: &Json) -> Vec<String> {
+    let Some(sent) = sent.as_object() else {
+        // The compiled body is always an object; anything else is not
+        // compared, and the write sends it as it is.
+        return vec![String::new()];
+    };
+    let mut changed = Vec::new();
+    match held.as_object() {
+        Some(held) => differences("", sent, held, &mut changed),
+        None => changed.extend(sent.keys().cloned()),
+    }
+    changed
+}
+
+/// `path.key`, or `key` at the rule.
+fn joined(path: &str, key: &str) -> String {
+    if path.is_empty() {
+        key.to_owned()
+    } else {
+        format!("{path}.{key}")
+    }
+}
+
+/// The members of the object at *path* that differ, into *changed*: those of
+/// a [`NAMED`] object one by one, any other value whole.
+fn differences(path: &str, sent: &Object, held: &Object, changed: &mut Vec<String>) {
+    for (key, value) in sent {
+        let at = joined(path, key);
+        let same = match held.get(key) {
+            Some(Json::Object(have)) if NAMED.contains(&at.as_str()) => {
+                if let Json::Object(value) = value {
+                    differences(&at, value, have, changed);
+                    continue;
+                }
+                false
+            }
+            Some(have) if DURATIONS.contains(&at.as_str()) => same_duration(value, have),
+            Some(have) => same(value, have),
+            None => is_empty(value),
+        };
+        if !same {
+            changed.push(at);
+        }
+    }
+    for (key, have) in held {
+        let at = joined(path, key);
+        if !sent.contains_key(key) && !SERVER_MEMBERS.contains(&at.as_str()) && !is_empty(have) {
+            changed.push(at);
+        }
+    }
+}
+
+/// Two durations, by their seconds: `P1D` is `PT24H`. One that does not read
+/// as a duration is a difference.
+fn same_duration(sent: &Json, held: &Json) -> bool {
+    let seconds = |value: &Json| {
+        value
+            .as_str()
+            .and_then(|text| opentide_compile::duration::sentinel_seconds(text).ok())
+    };
+    match (seconds(sent), seconds(held)) {
+        (Some(sent), Some(held)) => sent == held,
+        _ => false,
+    }
+}
+
+/// Whether the value sent is the one stored: the same scalar (a number by
+/// its value, `5` and `5.0` alike), the same items in the same order, an
+/// object whose members are the same (a member missing on one side matches
+/// an empty value on the other), or both empty.
+fn same(sent: &Json, held: &Json) -> bool {
+    match (sent, held) {
+        (Json::Object(sent), Json::Object(held)) => {
+            sent.iter().all(|(key, value)| match held.get(key) {
+                Some(have) => same(value, have),
+                None => is_empty(value),
+            }) && held
+                .iter()
+                .all(|(key, have)| sent.contains_key(key) || is_empty(have))
+        }
+        (Json::Array(sent), Json::Array(held)) => {
+            sent.len() == held.len() && sent.iter().zip(held).all(|(sent, held)| same(sent, held))
+        }
+        _ => match (number(sent), number(held)) {
+            (Some(sent), Some(held)) => sent == held,
+            _ => sent == held || (is_empty(sent) && is_empty(held)),
+        },
+    }
+}
+
+/// A number as text, `73.0` as `73`, so `73` and `73.0` are one value.
+fn number(value: &Json) -> Option<String> {
+    match value {
+        Json::Int(_) | Json::UInt(_) | Json::Float(_) => {
+            let text = value.to_compact();
+            Some(text.strip_suffix(".0").map_or(text.clone(), str::to_owned))
+        }
+        _ => None,
+    }
+}
+
+/// Whether a value is what Graph answers for a member nobody set: `null`,
+/// `false`, an empty string or list, or an object whose members are all
+/// empty. The last is read through nested objects, as the comparison is: an
+/// update sends `automatedActions` with every kind `[]`, and a tenant that
+/// drops the empty kinds can drop the object that held them.
+fn is_empty(value: &Json) -> bool {
+    match value {
+        Json::Null | Json::Bool(false) => true,
+        Json::Str(text) => text.is_empty(),
+        Json::Array(items) => items.is_empty(),
+        Json::Object(members) => members.values().all(is_empty),
+        _ => false,
     }
 }
 
@@ -683,19 +892,45 @@ impl MicrosoftDefender {
             .map_err(|error| error.into_connector(&cx.tenant.label.tenant).into())
     }
 
-    /// An active status (microsoft-defender-1.0, Deploy): `PATCH
-    /// {base}/{id}` with *body*; on `404`, `POST {base}` with the body and
-    /// `id`; a `409` on that `POST` (the rule was created meanwhile) gets one
-    /// more `PATCH`, never another `POST`. When that `PATCH` answers `404`
-    /// too, no rule has the id and the `409` was another rule's display
-    /// name: [`RULE_CONFLICT`]. *id* is the Defender rule id
+    /// The rule *id* as the tenant stores it: `GET {base}/{id}` (a `GET`, so
+    /// the retry policy sends it again after a transient answer). `None` on
+    /// `404`, the only signal that the rule is absent; a `200` whose body is
+    /// not JSON is `Json::Null`, which [`changes`] reads as a difference.
+    /// Any other answer fails the rule on the tenant, and nothing is written
+    /// (microsoft-defender-1.3, Deploy).
+    async fn stored(
+        &self,
+        cx: TenantContext<'_>,
+        id: &str,
+        url: &str,
+    ) -> Result<Option<Json>, crate::connector::DeployError> {
+        let answer = self
+            .send(cx, crate::transport::Method::GET, url, None)
+            .await?;
+        match answer.status {
+            200 => Ok(Some(answer.json().unwrap_or_default())),
+            404 => Ok(None),
+            _ => Err(Self::refused(cx, "read", id, &answer)),
+        }
+    }
+
+    /// An active status (microsoft-defender-1.3, Deploy): `GET {base}/{id}`
+    /// first. A rule the tenant holds as *body* has it is
+    /// [`Sent::Unchanged`], and nothing is written; any other stored rule
+    /// gets `PATCH {base}/{id}` with *body*, and the outcome names where it
+    /// differed. A `404` on the `GET`, or on that `PATCH` (the rule was
+    /// deleted between the two), leads to `POST {base}` with the body and
+    /// `id`; a `409` on that `POST` (the rule was created meanwhile) gets
+    /// one more `PATCH`, never another `POST`. When that `PATCH` answers
+    /// `404` too, no rule has the id and the `409` was another rule's
+    /// display name: [`RULE_CONFLICT`]. *id* is the Defender rule id
     /// ([`opentide_compile::microsoft_defender::rule_id_of`]).
     pub async fn upsert(
         &self,
         cx: TenantContext<'_>,
         id: &str,
         body: &Json,
-    ) -> Result<Sent, crate::connector::DeployError> {
+    ) -> Result<Deployed, crate::connector::DeployError> {
         self.upsert_with(cx, id, body, body).await
     }
 
@@ -708,22 +943,31 @@ impl MicrosoftDefender {
         id: &str,
         body: &Json,
         create_shape: &Json,
-    ) -> Result<Sent, crate::connector::DeployError> {
+    ) -> Result<Deployed, crate::connector::DeployError> {
         use crate::transport::Method;
         let url = opentide_compile::microsoft_defender::rule_url(id);
-        let answer = self.send(cx, Method::PATCH, &url, Some(body)).await?;
-        if succeeded(answer.status) {
-            return Ok(Sent::Updated);
-        }
-        if answer.status != 404 {
-            return Err(Self::refused(cx, "update", id, &answer));
+        if let Some(held) = self.stored(cx, id, &url).await? {
+            let changed = changes(&held, body);
+            if changed.is_empty() {
+                return Ok(Deployed::just(Sent::Unchanged));
+            }
+            let answer = self.send(cx, Method::PATCH, &url, Some(body)).await?;
+            if succeeded(answer.status) {
+                return Ok(Deployed {
+                    sent: Sent::Updated,
+                    changed,
+                });
+            }
+            if answer.status != 404 {
+                return Err(Self::refused(cx, "update", id, &answer));
+            }
         }
         let create = opentide_compile::microsoft_defender::create_body(id, create_shape);
         let answer = self
             .send(cx, Method::POST, DETECTION_RULES_ENDPOINT, Some(&create))
             .await?;
         if succeeded(answer.status) {
-            return Ok(Sent::Created);
+            return Ok(Deployed::just(Sent::Created));
         }
         if answer.status != 409 {
             return Err(Self::refused(cx, "create", id, &answer));
@@ -731,7 +975,7 @@ impl MicrosoftDefender {
         let conflict = answer;
         let answer = self.send(cx, Method::PATCH, &url, Some(body)).await?;
         if succeeded(answer.status) {
-            return Ok(Sent::Updated);
+            return Ok(Deployed::just(Sent::Updated));
         }
         if answer.status == 404 {
             return Err(Self::conflict(cx, id, &conflict));
@@ -765,21 +1009,33 @@ impl MicrosoftDefender {
         )
     }
 
-    /// A DISABLEMENT: `PATCH {base}/{id}` with *body* (`status: disabled`);
-    /// a `404` creates nothing and is [`Sent::Absent`].
+    /// A DISABLEMENT: `GET {base}/{id}`, then, unless the tenant holds the
+    /// rule as *body* (`status: disabled`) has it ([`Sent::Unchanged`]),
+    /// `PATCH {base}/{id}` with *body*. A `404` on either creates nothing and
+    /// is [`Sent::Absent`].
     pub async fn disable(
         &self,
         cx: TenantContext<'_>,
         id: &str,
         body: &Json,
-    ) -> Result<Sent, crate::connector::DeployError> {
+    ) -> Result<Deployed, crate::connector::DeployError> {
         let url = opentide_compile::microsoft_defender::rule_url(id);
+        let Some(held) = self.stored(cx, id, &url).await? else {
+            return Ok(Deployed::just(Sent::Absent));
+        };
+        let changed = changes(&held, body);
+        if changed.is_empty() {
+            return Ok(Deployed::just(Sent::Unchanged));
+        }
         let answer = self
             .send(cx, crate::transport::Method::PATCH, &url, Some(body))
             .await?;
         match answer.status {
-            status if succeeded(status) => Ok(Sent::Updated),
-            404 => Ok(Sent::Absent),
+            status if succeeded(status) => Ok(Deployed {
+                sent: Sent::Updated,
+                changed,
+            }),
+            404 => Ok(Deployed::just(Sent::Absent)),
             _ => Err(Self::refused(cx, "disable", id, &answer)),
         }
     }
@@ -790,13 +1046,13 @@ impl MicrosoftDefender {
         &self,
         cx: TenantContext<'_>,
         id: &str,
-    ) -> Result<Sent, crate::connector::DeployError> {
+    ) -> Result<Deployed, crate::connector::DeployError> {
         let url = opentide_compile::microsoft_defender::rule_url(id);
         let answer = self
             .send(cx, crate::transport::Method::DELETE, &url, None)
             .await?;
         if succeeded(answer.status) {
-            return Ok(Sent::Deleted);
+            return Ok(Deployed::just(Sent::Deleted));
         }
         Err(Self::refused(cx, "delete", id, &answer))
     }
@@ -842,7 +1098,7 @@ impl Deployer for MicrosoftDefender {
                     .into()
                 })
             };
-            let sent = match request.operation {
+            let Deployed { sent, changed } = match request.operation {
                 Operation::Create | Operation::Update => {
                     let update = body()?;
                     // A request built without a create body creates from the update's.
@@ -868,17 +1124,22 @@ impl Deployer for MicrosoftDefender {
                     format!("rule {id} is not on tenant '{tenant}': nothing to disable"),
                 ));
             }
+            let mut event =
+                crate::connector::DeployEvent::new(sent.event()).with_field("rule_id", id.clone());
+            if !changed.is_empty() {
+                // What the write replaced (microsoft-defender-1.3, Deploy):
+                // a change made on the tenant is seen before it is gone.
+                event = event.with_field("changed", changed.join(", "));
+            }
             Ok(DeployOutcome {
                 id_change: None,
-                events: vec![
-                    crate::connector::DeployEvent::new(sent.event())
-                        .with_field("rule_id", id.clone()),
-                ],
-                remote_id: matches!(sent, Sent::Created | Sent::Updated).then_some(id),
+                events: vec![event],
+                remote_id: matches!(sent, Sent::Created | Sent::Updated | Sent::Unchanged)
+                    .then_some(id),
                 operation: match sent {
                     Sent::Created => Operation::Create,
                     Sent::Deleted => Operation::Delete,
-                    Sent::Updated | Sent::Absent => request.operation,
+                    Sent::Updated | Sent::Unchanged | Sent::Absent => request.operation,
                 },
                 warnings,
             })
@@ -938,6 +1199,330 @@ impl Platform for MicrosoftDefender {
 mod tests {
     use super::*;
     use crate::answer::answer_to_bearer;
+
+    /// The `body` of a fixture under `tests/fixtures/microsoft_defender/`.
+    fn golden(name: &str) -> Json {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/microsoft_defender")
+            .join(name);
+        let text = std::fs::read_to_string(path).unwrap();
+        Json::parse(&text).unwrap().get("body").unwrap().clone()
+    }
+
+    /// The update golden's body, and the same rule as Graph stores it.
+    fn update_and_stored() -> (Json, Json) {
+        (
+            golden("rule-microsoft-defender.update.api.json"),
+            golden("rule-microsoft-defender.get.api.json"),
+        )
+    }
+
+    /// *value* at the dotted *path* of *rule*, set (`Some`) or removed.
+    fn edit(rule: &mut Json, path: &str, value: Option<Json>) {
+        let (parent, key) = path.rsplit_once('.').unwrap_or(("", path));
+        let mut at = rule;
+        for step in parent.split('.').filter(|step| !step.is_empty()) {
+            at = at.get_mut(step).unwrap();
+        }
+        let object = at.as_object_mut().unwrap();
+        match value {
+            Some(value) => {
+                object.insert(key.to_owned(), value);
+            }
+            None => {
+                object.shift_remove(key);
+            }
+        }
+    }
+
+    /// The spec's acceptance test (#3404): the fixture rule as Graph stores
+    /// it, with every member Graph writes itself, its own duration forms and
+    /// the empty kinds dropped, is the update golden's body.
+    #[test]
+    fn the_stored_fixture_rule_is_the_update_golden() {
+        let (sent, held) = update_and_stored();
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+    }
+
+    /// Graph stores 24 hours as `P1D` and near real time as `PT0S`: a
+    /// duration is compared by its seconds, both ways.
+    #[test]
+    fn a_duration_is_compared_by_its_seconds() {
+        let (mut sent, mut held) = update_and_stored();
+        for (ours, graphs) in [("PT24H", "P1D"), ("PT0H", "PT0S"), ("PT1H", "PT60M")] {
+            edit(&mut sent, "schedule.frequency", Some(Json::str(ours)));
+            edit(&mut held, "schedule.frequency", Some(Json::str(graphs)));
+            edit(&mut sent, "schedule.lookback", Some(Json::str(graphs)));
+            edit(&mut held, "schedule.lookback", Some(Json::str(ours)));
+            assert_eq!(changes(&held, &sent), Vec::<String>::new(), "{ours}");
+        }
+        // A different duration, or one that does not read as a duration
+        // (even the same text), is a difference.
+        edit(&mut held, "schedule.frequency", Some(Json::str("PT3H")));
+        edit(&mut sent, "schedule.lookback", Some(Json::str("4 hours")));
+        edit(&mut held, "schedule.lookback", Some(Json::str("4 hours")));
+        assert_eq!(
+            changes(&held, &sent),
+            ["schedule.frequency", "schedule.lookback"]
+        );
+        // A duration is read only where the rule has one.
+        edit(&mut sent, "schedule.lookback", Some(Json::str("PT4H")));
+        edit(&mut held, "schedule.lookback", Some(Json::str("PT4H")));
+        edit(&mut sent, "displayName", Some(Json::str("PT24H")));
+        edit(&mut held, "displayName", Some(Json::str("P1D")));
+        assert_eq!(changes(&held, &sent), ["displayName", "schedule.frequency"]);
+    }
+
+    /// A drift is named by its path in Graph's names; below the alert
+    /// template a value is named whole, as the spec's example does.
+    #[test]
+    fn a_drift_names_its_paths() {
+        let (sent, mut held) = update_and_stored();
+        edit(&mut held, "schedule.frequency", Some(Json::str("PT3H")));
+        let mappings = held
+            .get_mut("detectionAction")
+            .and_then(|action| action.get_mut("alertTemplate"))
+            .and_then(|template| template.get_mut("entityMappings"))
+            .and_then(|mappings| mappings.get_mut("hosts"))
+            .unwrap();
+        let Json::Array(hosts) = mappings else {
+            panic!("hosts is a list")
+        };
+        hosts[0]
+            .as_object_mut()
+            .unwrap()
+            .insert("nameColumn".into(), Json::str("HostName"));
+        assert_eq!(
+            changes(&held, &sent).join(", "),
+            "schedule.frequency, detectionAction.alertTemplate.entityMappings"
+        );
+        // A member below the alert template that the body sends and Graph
+        // dropped is named, as a list in another order is.
+        let (sent, mut held) = update_and_stored();
+        edit(
+            &mut held,
+            "detectionAction.automatedActions.isolateDevices",
+            None,
+        );
+        edit(
+            &mut held,
+            "detectionAction.alertTemplate.tactics",
+            Some(Json::Array(Vec::new())),
+        );
+        edit(&mut held, "queryCondition.queryText", Some(Json::str("x")));
+        assert_eq!(
+            changes(&held, &sent),
+            [
+                "queryCondition.queryText",
+                "detectionAction.alertTemplate.tactics",
+                "detectionAction.automatedActions",
+            ]
+        );
+    }
+
+    /// A member stored that the body does not send is a difference unless it
+    /// is empty or one Graph writes itself; the lookback Graph fixes is one
+    /// only when the body sends none.
+    #[test]
+    fn a_member_the_body_does_not_send_is_a_difference_unless_graph_writes_it() {
+        let (mut sent, mut held) = update_and_stored();
+        edit(&mut sent, "schedule.lookback", None);
+        edit(&mut held, "schedule.lookback", Some(Json::str("PT12H")));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+        edit(&mut sent, "schedule.lookback", Some(Json::str("PT4H")));
+        assert_eq!(changes(&held, &sent), ["schedule.lookback"]);
+        let (sent, mut held) = update_and_stored();
+        for (path, value) in [
+            ("id", Json::str("x")),
+            ("createdBy", Json::str("x")),
+            ("createdDateTime", Json::str("x")),
+            ("lastModifiedBy", Json::str("x")),
+            ("lastModifiedDateTime", Json::str("x")),
+            ("detectorId", Json::str("x")),
+            ("isEnabled", Json::Bool(true)),
+            ("lastRunDetails", Json::str("x")),
+            ("contentProvenance", Json::str("x")),
+            ("schedule.period", Json::str("1H")),
+            ("schedule.nextRunDateTime", Json::str("x")),
+            ("queryCondition.lastModifiedDateTime", Json::str("x")),
+            (
+                "detectionAction.alertTemplate.impactedAssets",
+                Json::str("x"),
+            ),
+            ("detectionAction.alertTemplate.category", Json::str("x")),
+            (
+                "detectionAction.alertTemplate.mitreTechniques",
+                Json::str("x"),
+            ),
+            // Empty members of any kind.
+            ("emptyText", Json::str("")),
+            ("emptyFalse", Json::Bool(false)),
+            ("emptyNull", Json::Null),
+            ("schedule.emptyList", Json::Array(Vec::new())),
+            ("schedule.emptyObject", Json::Object(Object::new())),
+        ] {
+            edit(&mut held, path, Some(value));
+            assert_eq!(changes(&held, &sent), Vec::<String>::new(), "{path}");
+        }
+        // A server member's name elsewhere is no server member, and a
+        // member set on the tenant only is named.
+        for path in [
+            "schedule.id",
+            "queryCondition.period",
+            "detectionAction.isEnabled",
+            "detectionAction.alertTemplate.lastModifiedBy",
+            "detectionAction.automatedActions.impactedAssets",
+            "status2",
+        ] {
+            let (sent, mut held) = update_and_stored();
+            edit(&mut held, path, Some(Json::Bool(true)));
+            let named = if path.starts_with("detectionAction.automatedActions") {
+                "detectionAction.automatedActions"
+            } else {
+                path
+            };
+            assert_eq!(changes(&held, &sent), [named], "{path}");
+        }
+        // Below a named object, a member stored only is a difference too.
+        edit(
+            &mut held,
+            "detectionAction.alertTemplate.customDetails.Extra",
+            Some(Json::str("Column")),
+        );
+        assert_eq!(
+            changes(&held, &sent),
+            ["detectionAction.alertTemplate.customDetails"]
+        );
+    }
+
+    /// A member the stored rule lacks matches an empty value sent, and only
+    /// an empty one; empty values match each other whatever their kind.
+    #[test]
+    fn a_missing_member_is_an_empty_value() {
+        let (mut sent, mut held) = update_and_stored();
+        for (path, value) in [
+            ("schedule.none", Json::Null),
+            ("schedule.no", Json::Bool(false)),
+            ("schedule.blank", Json::str("")),
+            ("schedule.list", Json::Array(Vec::new())),
+            ("schedule.object", Json::Object(Object::new())),
+        ] {
+            edit(&mut sent, path, Some(value));
+        }
+        edit(
+            &mut held,
+            "detectionAction.alertTemplate.customDetails",
+            Some(Json::Null),
+        );
+        edit(
+            &mut sent,
+            "detectionAction.alertTemplate.customDetails",
+            Some(Json::Object(Object::new())),
+        );
+        // An object of empty members is empty too, through nested objects.
+        let nested = Json::object([(
+            "kinds",
+            Json::object([
+                ("none", Json::Array(Vec::new())),
+                ("off", Json::Bool(false)),
+            ]),
+        )]);
+        edit(&mut sent, "schedule.nested", Some(nested.clone()));
+        edit(&mut held, "schedule.storedOnly", Some(nested));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+        edit(&mut sent, "schedule.yes", Some(Json::Bool(true)));
+        edit(&mut sent, "schedule.zero", Some(Json::Int(0)));
+        assert_eq!(changes(&held, &sent), ["schedule.yes", "schedule.zero"]);
+    }
+
+    /// A list is the same items in the same order, each compared as a
+    /// value is: an item Graph stores without a member sent empty, or with a
+    /// number in another form, is the same item.
+    #[test]
+    fn a_list_is_compared_item_by_item() {
+        let (mut sent, mut held) = update_and_stored();
+        let item = |extra: Option<(&str, Json)>| {
+            let mut members = vec![("deviceIdColumn", Json::str("DeviceId"))];
+            members.extend(extra);
+            Json::Array(vec![Json::object(members), Json::Int(5)])
+        };
+        let path = "detectionAction.alertTemplate.entityMappings.hosts";
+        edit(
+            &mut sent,
+            path,
+            Some(item(Some(("nameColumn", Json::Null)))),
+        );
+        let mut stored = item(None);
+        if let Json::Array(items) = &mut stored {
+            items[1] = Json::Float(5.0);
+        }
+        edit(&mut held, path, Some(stored));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+        // Another order, or another length, is a difference.
+        let mut reversed = item(None);
+        if let Json::Array(items) = &mut reversed {
+            items.reverse();
+        }
+        edit(&mut held, path, Some(reversed));
+        assert_eq!(
+            changes(&held, &sent),
+            ["detectionAction.alertTemplate.entityMappings"]
+        );
+        edit(&mut held, path, Some(Json::Array(vec![Json::Int(5)])));
+        assert_eq!(
+            changes(&held, &sent),
+            ["detectionAction.alertTemplate.entityMappings"]
+        );
+    }
+
+    /// A number is compared by its value; other scalars by theirs.
+    #[test]
+    fn a_number_is_compared_by_its_value() {
+        let (mut sent, mut held) = update_and_stored();
+        edit(&mut sent, "schedule.count", Some(Json::Int(5)));
+        edit(&mut held, "schedule.count", Some(Json::Float(5.0)));
+        edit(&mut sent, "schedule.big", Some(Json::UInt(u64::MAX)));
+        edit(&mut held, "schedule.big", Some(Json::UInt(u64::MAX)));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+        edit(&mut held, "schedule.count", Some(Json::Float(5.5)));
+        edit(
+            &mut held,
+            "schedule.big",
+            Some(Json::str("18446744073709551615")),
+        );
+        assert_eq!(changes(&held, &sent), ["schedule.count", "schedule.big"]);
+        // Inside a value named whole too.
+        let (sent, mut held) = update_and_stored();
+        edit(
+            &mut held,
+            "detectionAction.incidentConfiguration.isExcludedFromIncidentCorrelation",
+            Some(Json::Bool(false)),
+        );
+        assert_eq!(
+            changes(&held, &sent),
+            ["detectionAction.incidentConfiguration"]
+        );
+    }
+
+    /// What cannot be read is a difference, never a skipped write.
+    #[test]
+    fn a_stored_rule_that_cannot_be_read_differs_everywhere() {
+        let (sent, _) = update_and_stored();
+        let every: Vec<String> = sent.as_object().unwrap().keys().cloned().collect();
+        for held in [Json::Null, Json::str("<html>"), Json::Array(Vec::new())] {
+            assert_eq!(changes(&held, &sent), every);
+        }
+        // A named object stored as something else is named.
+        let (sent, mut held) = update_and_stored();
+        edit(&mut held, "schedule", Some(Json::str("PT1H")));
+        assert_eq!(changes(&held, &sent), ["schedule"]);
+        let (mut sent, held) = update_and_stored();
+        edit(&mut sent, "schedule", Some(Json::str("PT1H")));
+        assert_eq!(changes(&held, &sent), ["schedule"]);
+        // A body that is not an object is always written.
+        assert_eq!(changes(&held, &Json::Null), [""]);
+        assert_eq!(changes(&Json::Null, &Json::Null), [""]);
+    }
 
     /// An answer with `body`, status `status`.
     fn answered(status: u16, body: &str) -> Answer {

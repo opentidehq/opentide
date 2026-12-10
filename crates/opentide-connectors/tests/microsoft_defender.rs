@@ -3,10 +3,12 @@
 //! whose every request must be the Python client's, in order; and the Graph
 //! beta deploy (`golden/deploy-defender-continues`, recorded from the Rust
 //! command line against `tests/cassettes/defender/tenant.py`), replayed
-//! through the connector: `PATCH` then `POST` on a `404`, one more `PATCH`
-//! after a `409`, a DISABLEMENT's `404` creating nothing, a DELETE's `404`
-//! and a refusal, every rule addressed as `opentide-<uuid>` (#1886); and a
-//! `409` whose `PATCH` finds no rule, another rule holding the name.
+//! through the connector: a `GET` before every write (#3404), a `POST` on
+//! its `404`, a `PATCH` naming what differed, nothing written for a rule
+//! the tenant holds, one more `PATCH` after a `409`, a DISABLEMENT's `404`
+//! creating nothing, a DELETE's `404` and a refusal, every rule addressed as
+//! `opentide-<uuid>` (#1886); and a `409` whose `PATCH` finds no rule,
+//! another rule holding the name.
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
@@ -438,30 +440,60 @@ fn rule_id(number: &str) -> String {
     opentide_compile::microsoft_defender::rule_id_of(&rule(number))
 }
 
-/// RFC 0021's deploy, replayed through the connector from the golden
-/// deploy's cassette: every call is the one the command line made, and
-/// each answer reads as microsoft-defender-1.0 says.
-#[test]
-fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
-    use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
-    use opentide_connectors::microsoft_defender::{RULE_ABSENT, Sent};
-    let cassette = support::cassette("golden/deploy-defender-continues");
-    let bodies: Vec<Json> = ["d1", "d2", "d3", "d4", "d6", "d7"]
-        .iter()
-        .map(|number| recorded_body(&cassette, &rule(number)))
-        .collect();
-    let post_bodies: Vec<Json> = ["d1", "d2", "d3", "d4", "d6", "d7"]
-        .iter()
-        .enumerate()
-        .map(|(at, number)| posted(&cassette, number).unwrap_or_else(|| bodies[at].clone()))
-        .collect();
+/// The update and create bodies of the golden deploy's rules d1, d2, d3,
+/// d4, d6 and d7, and its tenant without d8's read. The rules the tenant
+/// holds were written with these bodies (their `PATCH`); one it lacks is
+/// only read (`GET` 404), so any body serves. The last rule, d8, which the
+/// tenant holds as sent, is read by the command line's tests: its body is
+/// compiled there.
+fn golden_deploy() -> (Vec<Json>, Vec<Json>, Replayed) {
+    let mut cassette = support::cassette("golden/deploy-defender-continues");
+    let patched = |number: &str| recorded_body(&cassette, &rule(number));
+    let created = posted(&cassette, "d1").unwrap();
+    let bodies: Vec<Json> = vec![
+        created.clone(),
+        patched("d2"),
+        patched("d3"),
+        patched("d2"),
+        patched("d6"),
+        patched("d7"),
+    ];
+    let post_bodies: Vec<Json> = vec![
+        created,
+        patched("d2"),
+        posted(&cassette, "d3").unwrap(),
+        patched("d2"),
+        patched("d6"),
+        posted(&cassette, "d7").unwrap(),
+    ];
+    let last = cassette.interactions.pop().unwrap();
+    assert!(
+        last.request.url.ends_with(&rule_id("d8")),
+        "{}",
+        last.request.url
+    );
     let tenant = Replayed::start_with(
-        cassette,
+        opentide_cassette::Cassette::new(
+            &cassette.scenario,
+            cassette.recorded_from.clone(),
+            cassette.interactions,
+        ),
         microsoft_defender::PLATFORM,
         GOLDEN_SETUP,
         "DEFENDER_CLIENT_SECRET",
         &microsoft_defender::http_settings(),
     );
+    (bodies, post_bodies, tenant)
+}
+
+/// RFC 0021's deploy, replayed through the connector from the golden
+/// deploy's cassette: every call is the one the command line made, and
+/// each answer reads as microsoft-defender-1.3 says.
+#[test]
+fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
+    use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
+    use opentide_connectors::microsoft_defender::{RULE_ABSENT, Sent};
+    let (bodies, post_bodies, tenant) = golden_deploy();
     let connector = MicrosoftDefender::new();
     let cx = tenant.cx();
     let request = |id: &str, operation: Operation, body: &Json, create: &Json| {
@@ -472,7 +504,7 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
             .with_create_body(create.to_compact().into_bytes())
     };
     block_on(async {
-        // PATCH 404, then POST with `opentide-<uuid>` as id: created.
+        // GET 404, then POST with `opentide-<uuid>` as id: created.
         let created = connector
             .deploy(
                 cx,
@@ -487,23 +519,36 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
             created.events[0].fields,
             [("rule_id".to_owned(), rule_id("d1"))]
         );
-        // PATCH 200: updated, in one call.
+        // GET (changed on the tenant), PATCH 200: updated, naming what
+        // differed.
+        let updated = connector
+            .deploy(
+                cx,
+                &request(&rule("d2"), Operation::Update, &bodies[1], &post_bodies[1]),
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.operation, Operation::Update);
+        assert_eq!(updated.events[0].name, "microsoft_defender_rule_updated");
         assert_eq!(
-            connector
-                .upsert_with(cx, &rule_id("d2"), &bodies[1], &post_bodies[1])
-                .await
-                .unwrap(),
-            Sent::Updated
+            updated.events[0].fields,
+            [
+                ("rule_id".to_owned(), rule_id("d2")),
+                (
+                    "changed".to_owned(),
+                    "schedule.frequency, detectionAction.alertTemplate.entityMappings".to_owned()
+                )
+            ]
         );
-        // PATCH 404, POST 409 (created meanwhile), PATCH 200: updated.
-        assert_eq!(
-            connector
-                .upsert_with(cx, &rule_id("d3"), &bodies[2], &post_bodies[2])
-                .await
-                .unwrap(),
-            Sent::Updated
-        );
-        // A DISABLEMENT's PATCH 404: nothing created, a warning.
+        // GET 404, POST 409 (created meanwhile), PATCH 200: updated, with
+        // no stored rule read to compare.
+        let raced = connector
+            .upsert_with(cx, &rule_id("d3"), &bodies[2], &post_bodies[2])
+            .await
+            .unwrap();
+        assert_eq!(raced.sent, Sent::Updated);
+        assert!(raced.changed.is_empty());
+        // A DISABLEMENT's GET 404: nothing written, a warning.
         let absent = connector
             .deploy(
                 cx,
@@ -520,7 +565,8 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
             .await
             .unwrap_err();
         assert_eq!(gone.failure.status, Some(404));
-        // A refusal fails the rule, with Graph's message.
+        // GET (an earlier query), then a refusal: the rule fails, with
+        // Graph's message.
         let refused = connector
             .upsert_with(cx, &rule_id("d6"), &bodies[4], &post_bodies[4])
             .await
@@ -534,8 +580,8 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
                 .contains("The query is not valid for a custom detection."),
             "{refused:?}"
         );
-        // PATCH 404, POST 409, PATCH 404: a rule 1.0.0 left under the
-        // bare uuid holds the alert title (#1886).
+        // GET 404, POST 409, PATCH 404: a rule 1.0.0 left under the bare
+        // uuid holds the alert title (#1886).
         let held = connector
             .deploy(
                 cx,
@@ -552,18 +598,21 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
 }
 
 /// The create body is `id` first, then the update body without its reset
-/// values (#1891): the `POST` the golden deploy recorded is the `PATCH`
-/// before it with the id, `opentide-<uuid>` (#1886), and without them.
+/// values (#1891): the `POST` the golden deploy recorded for the rule
+/// another run created meanwhile is the `PATCH` after it with the id,
+/// `opentide-<uuid>` (#1886), and without them.
 #[test]
 fn microsoft_defender_creates_with_the_opentide_rule_id() {
     let cassette = support::cassette("golden/deploy-defender-continues");
-    let patch = recorded_body(&cassette, &rule("d1"));
+    let patch = recorded_body(&cassette, &rule("d3"));
     let post = cassette
         .interactions
         .iter()
         .find(|interaction| {
             interaction.request.method == "POST"
                 && interaction.request.url.ends_with("detectionRules")
+                && String::from_utf8_lossy(&interaction.request.body.bytes())
+                    .contains(&rule_id("d3"))
         })
         .unwrap();
     let post: Json = serde_json::from_slice(&post.request.body.bytes()).unwrap();
@@ -578,13 +627,13 @@ fn microsoft_defender_creates_with_the_opentide_rule_id() {
     assert_eq!(
         post,
         opentide_compile::microsoft_defender::create_body(
-            &rule_id("d1"),
-            &posted(&cassette, "d1").unwrap()
+            &rule_id("d3"),
+            &posted(&cassette, "d3").unwrap()
         )
     );
     assert_eq!(
         post.get("id").and_then(Json::as_str),
-        Some("opentide-00000000-0000-4000-8047-0000000000d1")
+        Some("opentide-00000000-0000-4000-8047-0000000000d3")
     );
     assert_eq!(
         post.as_object().unwrap().keys().next().map(String::as_str),
@@ -593,7 +642,7 @@ fn microsoft_defender_creates_with_the_opentide_rule_id() {
 }
 
 /// #1886: a create Graph refuses with `409` while no rule has the id (the
-/// `PATCH` after it answers `404` again) is another rule holding the
+/// `PATCH` after it answers `404`, as the `GET` before it did) is another rule holding the
 /// display name or alert title, one an earlier opentide release or a person
 /// created: `microsoft_defender_rule_conflict`, which says to delete it (or
 /// rename both its name and its alert title).
@@ -613,8 +662,11 @@ fn microsoft_defender_a_name_held_by_another_rule_is_a_conflict() {
             .unwrap()
             .clone()
     };
-    // d3's PATCH 404 and POST 409, then a PATCH that finds no rule either.
-    let patch = find("PATCH", 404);
+    // d3's GET 404 and POST 409, then a PATCH that finds no rule either.
+    let read = find("GET", 404);
+    let mut patch = find("PATCH", 200);
+    patch.response.status = 404;
+    patch.response.body = Body::Text(String::new());
     let mut post = find("POST", 409);
     post.response.headers = vec![("content-type".into(), "application/json".into())];
     post.response.body = Body::Text(
@@ -624,7 +676,7 @@ fn microsoft_defender_a_name_held_by_another_rule_is_a_conflict() {
     let cassette = opentide_cassette::Cassette::new(
         &recorded.scenario,
         recorded.recorded_from.clone(),
-        vec![recorded.interactions[0].clone(), patch.clone(), post, patch],
+        vec![recorded.interactions[0].clone(), read, post, patch],
     );
     let body = recorded_body(&recorded, &rule_id("d3"));
     let tenant = Replayed::start_with(
@@ -658,4 +710,405 @@ fn microsoft_defender_a_name_held_by_another_rule_is_a_conflict() {
     ] {
         assert!(message.contains(said), "{said}: {message}");
     }
+}
+
+/// The fixture rule of the spec: its update body, and the rule as Graph
+/// stores it (`rule-microsoft-defender.get.api.json`).
+const FIXTURE_ID: &str = "opentide-00000000-0000-4000-8003-0000000000d0";
+
+/// The `body` of a fixture under `tests/fixtures/microsoft_defender/`.
+fn golden(name: &str) -> Json {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/microsoft_defender")
+        .join(name);
+    let text = std::fs::read_to_string(path).unwrap();
+    Json::parse(&text).unwrap().get("body").unwrap().clone()
+}
+
+/// The recorded interaction of *method* on the golden deploy's rule
+/// *number* answered *status*: the shape (headers, URL form) of the
+/// requests the connector sends.
+fn recorded(method: &str, number: &str, status: u16) -> opentide_cassette::cassette::Interaction {
+    let id = if method == "POST" {
+        String::new()
+    } else {
+        rule_id(number)
+    };
+    support::cassette("golden/deploy-defender-continues")
+        .interactions
+        .into_iter()
+        .find(|interaction| {
+            interaction.request.method == method
+                && interaction.request.url.ends_with(&id)
+                && interaction.response.status == status
+        })
+        .unwrap_or_else(|| panic!("no {method} {number} answered {status}"))
+}
+
+/// One call of a deploy of the fixture rule and Graph's answer.
+enum Call {
+    /// `GET {base}/{id}`, answered *status* with *body* (text).
+    Get(u16, String),
+    /// `PATCH {base}/{id}` with *body*, answered *status*.
+    Patch(Json, u16),
+    /// `POST {base}` with the create of *body*, answered `201`.
+    Post(Json),
+}
+
+/// A tenant answering the sign-in, then *calls* on the fixture rule.
+fn fixture_tenant(calls: Vec<Call>) -> Replayed {
+    let full = support::cassette("golden/deploy-defender-continues");
+    let url = opentide_compile::microsoft_defender::rule_url(FIXTURE_ID);
+    let mut interactions = vec![full.interactions[0].clone()];
+    for call in calls {
+        let mut interaction;
+        match call {
+            Call::Get(status, body) => {
+                interaction = recorded("GET", "d2", 200);
+                interaction.request.url.clone_from(&url);
+                interaction.response.status = status;
+                interaction.response.body = Body::Text(body);
+            }
+            Call::Patch(body, status) => {
+                interaction = recorded("PATCH", "d2", 200);
+                interaction.request.url.clone_from(&url);
+                interaction.request.body = Body::Text(body.to_compact());
+                interaction.response.status = status;
+                if status == 404 {
+                    interaction.response.body = Body::Text(String::new());
+                }
+            }
+            Call::Post(body) => {
+                interaction = recorded("POST", "d1", 201);
+                let create = opentide_compile::microsoft_defender::create_body(FIXTURE_ID, &body);
+                interaction.request.body = Body::Text(create.to_compact());
+                interaction.response.body = Body::Text(create.to_compact());
+            }
+        }
+        interactions.push(interaction);
+    }
+    Replayed::start_with(
+        opentide_cassette::Cassette::new(&full.scenario, full.recorded_from, interactions),
+        microsoft_defender::PLATFORM,
+        GOLDEN_SETUP,
+        "DEFENDER_CLIENT_SECRET",
+        &microsoft_defender::http_settings(),
+    )
+}
+
+/// The deploy of the fixture rule with *body* as *operation*, against
+/// *calls*: its outcome, and the methods the tenant received after the
+/// sign-in.
+fn deploy_fixture(
+    operation: opentide_connectors::connector::Operation,
+    body: &Json,
+    calls: Vec<Call>,
+) -> (
+    Result<
+        opentide_connectors::connector::DeployOutcome,
+        opentide_connectors::connector::DeployError,
+    >,
+    Vec<String>,
+) {
+    use opentide_connectors::connector::{DeployRequest, Deployer};
+    let tenant = fixture_tenant(calls);
+    let request = DeployRequest::new(
+        "00000000-0000-4000-8003-0000000000d0",
+        operation,
+        body.to_compact().into_bytes(),
+    );
+    let done =
+        block_on(async { MicrosoftDefender::new().deploy(tenant.cx(), &request).await }).unwrap();
+    assert_eq!(tenant.verify(), Vec::new());
+    let methods = tenant
+        .proxy
+        .requests()
+        .into_iter()
+        .skip(1)
+        .map(|request| request.method)
+        .collect();
+    (done, methods)
+}
+
+/// The stored fixture rule with *edit* applied.
+fn stored(edit: impl Fn(&mut serde_json::Value)) -> String {
+    let mut rule: serde_json::Value =
+        serde_json::from_str(&golden("rule-microsoft-defender.get.api.json").to_compact()).unwrap();
+    edit(&mut rule);
+    rule.to_string()
+}
+
+/// The fields of the deploy's one event.
+fn event(done: &opentide_connectors::connector::DeployOutcome) -> (&str, Vec<(&str, &str)>) {
+    assert_eq!(done.events.len(), 1, "{done:?}");
+    let event = &done.events[0];
+    (
+        event.name.as_str(),
+        event
+            .fields
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect(),
+    )
+}
+
+fn update() -> Json {
+    golden("rule-microsoft-defender.update.api.json")
+}
+
+/// #3404's acceptance test: the fixture rule as Graph stores it (server
+/// members, the empty kinds dropped) is the update golden's body, so the
+/// deploy reads it and writes nothing.
+#[test]
+fn microsoft_defender_a_rule_the_tenant_holds_is_unchanged_and_not_written() {
+    use opentide_connectors::connector::Operation;
+    let (done, methods) = deploy_fixture(
+        Operation::Update,
+        &update(),
+        vec![Call::Get(200, stored(|_| {}))],
+    );
+    let done = done.unwrap();
+    assert!(done.unchanged(), "{done:?}");
+    assert_eq!(
+        event(&done),
+        ("rule_unchanged", vec![("rule_id", FIXTURE_ID)])
+    );
+    assert_eq!(done.remote_id.as_deref(), Some(FIXTURE_ID));
+    assert_eq!(done.operation, Operation::Update);
+    assert_eq!(methods, ["GET"]);
+}
+
+/// Graph stores 24 hours as `P1D`: the `PT24H` deploy sends is the same.
+/// A lookback the body does not send is the one Graph fixes, not a drift.
+#[test]
+fn microsoft_defender_graphs_forms_are_not_a_drift() {
+    use opentide_connectors::connector::Operation;
+    let mut body = update();
+    let schedule = body.get_mut("schedule").unwrap().as_object_mut().unwrap();
+    schedule.insert("frequency".into(), Json::str("PT24H"));
+    schedule.shift_remove("lookback");
+    let held = stored(|rule| {
+        rule["schedule"]["frequency"] = "P1D".into();
+        rule["schedule"]["period"] = "24H".into();
+        rule["schedule"]["lookback"] = "P30D".into();
+    });
+    let (done, methods) = deploy_fixture(Operation::Update, &body, vec![Call::Get(200, held)]);
+    assert!(done.unwrap().unchanged());
+    assert_eq!(methods, ["GET"]);
+}
+
+/// A rule changed on the tenant is written, and the update names the paths
+/// that differed, in Graph's names.
+#[test]
+fn microsoft_defender_a_drift_is_written_and_named() {
+    use opentide_connectors::connector::Operation;
+    let held = stored(|rule| {
+        rule["schedule"]["frequency"] = "PT3H".into();
+        rule["detectionAction"]["alertTemplate"]["entityMappings"]["hosts"][0]["nameColumn"] =
+            "HostName".into();
+    });
+    let (done, methods) = deploy_fixture(
+        Operation::Update,
+        &update(),
+        vec![Call::Get(200, held), Call::Patch(update(), 200)],
+    );
+    let done = done.unwrap();
+    assert_eq!(
+        event(&done),
+        (
+            "microsoft_defender_rule_updated",
+            vec![
+                ("rule_id", FIXTURE_ID),
+                (
+                    "changed",
+                    "schedule.frequency, detectionAction.alertTemplate.entityMappings"
+                ),
+            ]
+        )
+    );
+    assert_eq!(done.remote_id.as_deref(), Some(FIXTURE_ID));
+    assert_eq!(methods, ["GET", "PATCH"]);
+}
+
+/// A member the tenant holds that the body does not send, and Graph does
+/// not write itself, is a difference: the rule is written.
+#[test]
+fn microsoft_defender_a_member_set_on_the_tenant_only_is_a_drift() {
+    use opentide_connectors::connector::Operation;
+    let held = stored(|rule| {
+        rule["detectionAction"]["alertTemplate"]["customDetails"]["Analyst"] =
+            "InitiatingProcessAccountName".into();
+        rule["displayNote"] = "set in the portal".into();
+    });
+    let (done, methods) = deploy_fixture(
+        Operation::Update,
+        &update(),
+        vec![Call::Get(200, held), Call::Patch(update(), 200)],
+    );
+    let done = done.unwrap();
+    assert_eq!(
+        event(&done).1[1],
+        (
+            "changed",
+            "detectionAction.alertTemplate.customDetails, displayNote"
+        )
+    );
+    assert_eq!(methods, ["GET", "PATCH"]);
+}
+
+/// A stored rule the comparison cannot read (a `200` that is not JSON) is
+/// written, never skipped.
+#[test]
+fn microsoft_defender_a_stored_rule_that_cannot_be_read_is_written() {
+    use opentide_connectors::connector::Operation;
+    let (done, methods) = deploy_fixture(
+        Operation::Update,
+        &update(),
+        vec![
+            Call::Get(200, "<html>a gateway</html>".into()),
+            Call::Patch(update(), 200),
+        ],
+    );
+    assert_eq!(event(&done.unwrap()).0, "microsoft_defender_rule_updated");
+    assert_eq!(methods, ["GET", "PATCH"]);
+}
+
+/// A `404` on the `GET` is the absent rule: the `POST` creates it, with no
+/// `PATCH` before.
+#[test]
+fn microsoft_defender_a_rule_the_get_does_not_find_is_created() {
+    use opentide_connectors::connector::Operation;
+    let (done, methods) = deploy_fixture(
+        Operation::Update,
+        &update(),
+        vec![Call::Get(404, String::new()), Call::Post(update())],
+    );
+    let done = done.unwrap();
+    assert_eq!(
+        event(&done),
+        (
+            "microsoft_defender_rule_created",
+            vec![("rule_id", FIXTURE_ID)]
+        )
+    );
+    assert_eq!(done.operation, Operation::Create);
+    assert_eq!(methods, ["GET", "POST"]);
+}
+
+/// A rule deleted between the `GET` and the `PATCH` (`404`) is created.
+#[test]
+fn microsoft_defender_a_rule_deleted_after_the_get_is_created() {
+    use opentide_connectors::connector::Operation;
+    let held = stored(|rule| rule["displayName"] = "Renamed".into());
+    let (done, methods) = deploy_fixture(
+        Operation::Update,
+        &update(),
+        vec![
+            Call::Get(200, held),
+            Call::Patch(update(), 404),
+            Call::Post(update()),
+        ],
+    );
+    let done = done.unwrap();
+    assert_eq!(event(&done).0, "microsoft_defender_rule_created");
+    assert_eq!(done.operation, Operation::Create);
+    assert_eq!(methods, ["GET", "PATCH", "POST"]);
+}
+
+/// A `GET` answered other than `200` or `404` fails the rule and writes
+/// nothing: a transient `503` after the retry policy's three resends, a
+/// `500` at once (not transient), a `403`.
+#[test]
+fn microsoft_defender_a_failed_read_fails_the_rule_and_writes_nothing() {
+    use opentide_connectors::connector::Operation;
+    let refusal = r#"{"error":{"code":"x","message":"Graph is down."}}"#.to_owned();
+    for (status, sends) in [(503, 4), (500, 1), (403, 1)] {
+        let calls = (0..sends)
+            .map(|_| Call::Get(status, refusal.clone()))
+            .collect();
+        let (done, methods) = deploy_fixture(Operation::Update, &update(), calls);
+        let failed = done.unwrap_err();
+        assert_eq!(failed.failure.status, Some(status));
+        assert_eq!(failed.failure.code, "tenant_refused");
+        assert!(
+            failed.failure.message.starts_with(&format!(
+                "Graph refused to read detection rule {FIXTURE_ID}"
+            )),
+            "{failed:?}"
+        );
+        assert_eq!(methods, vec!["GET"; sends], "{status}");
+    }
+    // A throttled read that then answers is retried, and read.
+    let (done, methods) = deploy_fixture(
+        Operation::Update,
+        &update(),
+        vec![
+            Call::Get(429, String::new()),
+            Call::Get(200, stored(|_| {})),
+        ],
+    );
+    assert!(done.unwrap().unchanged());
+    assert_eq!(methods, ["GET", "GET"]);
+}
+
+/// A DISABLEMENT reads first: a rule the tenant lacks is absent and nothing
+/// is written; one it holds disabled is unchanged; one it holds enabled is
+/// disabled, the update naming `status`.
+#[test]
+fn microsoft_defender_a_disablement_reads_before_it_writes() {
+    use opentide_connectors::connector::Operation;
+    use opentide_connectors::microsoft_defender::RULE_ABSENT;
+    let disabled = golden("rule-microsoft-defender.disable.api.json");
+    let (done, methods) = deploy_fixture(
+        Operation::Disable,
+        &disabled,
+        vec![Call::Get(404, String::new())],
+    );
+    let done = done.unwrap();
+    assert_eq!(event(&done).0, RULE_ABSENT);
+    assert_eq!(done.warnings[0].code, RULE_ABSENT);
+    assert_eq!(done.remote_id, None);
+    assert_eq!(methods, ["GET"]);
+
+    let held = stored(|rule| {
+        rule["status"] = "disabled".into();
+        rule["isEnabled"] = false.into();
+    });
+    let (done, methods) = deploy_fixture(Operation::Disable, &disabled, vec![Call::Get(200, held)]);
+    let done = done.unwrap();
+    assert!(done.unchanged(), "{done:?}");
+    assert!(done.warnings.is_empty());
+    assert_eq!(done.operation, Operation::Disable);
+    assert_eq!(methods, ["GET"]);
+
+    let (done, methods) = deploy_fixture(
+        Operation::Disable,
+        &disabled,
+        vec![
+            Call::Get(200, stored(|_| {})),
+            Call::Patch(disabled.clone(), 200),
+        ],
+    );
+    let done = done.unwrap();
+    assert_eq!(
+        event(&done),
+        (
+            "microsoft_defender_rule_updated",
+            vec![("rule_id", FIXTURE_ID), ("changed", "status")]
+        )
+    );
+    assert_eq!(done.operation, Operation::Disable);
+    assert_eq!(methods, ["GET", "PATCH"]);
+
+    // Deleted between the read and the write: absent, nothing created.
+    let (done, methods) = deploy_fixture(
+        Operation::Disable,
+        &disabled,
+        vec![
+            Call::Get(200, stored(|_| {})),
+            Call::Patch(disabled.clone(), 404),
+        ],
+    );
+    assert_eq!(event(&done.unwrap()).0, RULE_ABSENT);
+    assert_eq!(methods, ["GET", "PATCH"]);
 }

@@ -249,9 +249,11 @@ fn sentinel_log_analytics_signs_in_again_once_after_a_401() {
     assert_eq!(sent(&tenant).len(), 4, "no third sign-in, no loop");
 }
 
-/// The golden deploy's cassette, and the index of its update of rule
-/// `opentide-...0000d2` (its Defender rule id, #1886): a `PATCH` the
-/// stand-in answered 200.
+/// The golden deploy's cassette, and the index of its read of rule
+/// `opentide-...0000d2` (its Defender rule id, #1886): the `GET` a deploy
+/// sends before it writes (#3404), which the stand-in answered 200; and the
+/// rule it answered, which, as a body, the tenant holds: an `upsert` of it
+/// sends that `GET` alone.
 const DEFENDER_DEPLOY: &str = "golden/deploy-defender-continues";
 const DEFENDER_RULE: &str = "opentide-00000000-0000-4000-8047-0000000000d2";
 
@@ -261,17 +263,17 @@ fn defender_update() -> (usize, Json) {
         .interactions
         .iter()
         .position(|interaction| {
-            interaction.request.method == "PATCH"
+            interaction.request.method == "GET"
                 && interaction.request.url.ends_with(DEFENDER_RULE)
                 && interaction.response.status == 200
         })
         .unwrap();
-    let body = serde_json::from_slice(&recorded.interactions[index].request.body.bytes()).unwrap();
+    let body = serde_json::from_slice(&recorded.interactions[index].response.body.bytes()).unwrap();
     (index, body)
 }
 
-/// Defender's Graph `PATCH` of a rule it holds (the golden deploy's update;
-/// interaction 0 is the sign-in).
+/// Defender's Graph `GET` of a rule it holds (the golden deploy's read before
+/// its update; interaction 0 is the sign-in).
 #[test]
 fn defender_graph_signs_in_again_once_after_a_401() {
     let (index, rule) = defender_update();
@@ -282,7 +284,7 @@ fn defender_graph_signs_in_again_once_after_a_401() {
             .await
     })
     .unwrap();
-    assert_eq!(updated.unwrap(), microsoft_defender::Sent::Updated);
+    assert_eq!(updated.unwrap().sent, microsoft_defender::Sent::Unchanged);
     assert_signed_in_twice_and_resent_once(&tenant);
 
     let tenant = defender_tenant(refused_once(DEFENDER_DEPLOY, 0, index, true));
@@ -329,7 +331,7 @@ fn clock() -> (Clock, Arc<Mutex<Instant>>) {
 fn defender_renews_its_token_five_minutes_before_it_expires() {
     let (index, rule) = defender_update();
     let recorded = cassette(DEFENDER_DEPLOY);
-    let (token, patch) = (
+    let (token, read) = (
         recorded.interactions[0].clone(),
         recorded.interactions[index].clone(),
     );
@@ -345,7 +347,7 @@ fn defender_renews_its_token_five_minutes_before_it_expires() {
     let replay = Cassette::new(
         DEFENDER_DEPLOY,
         vec![],
-        vec![token.clone(), patch.clone(), patch.clone(), token, patch],
+        vec![token.clone(), read.clone(), read.clone(), token, read],
     );
     let tenant = defender_tenant(replay);
     let (now, at) = clock();

@@ -7,7 +7,7 @@ metadata:
   modified: 2026-01-02
   tlp: clear
 description: |
-  A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; another run creates it between this run's PATCH (404) and POST (409): one more PATCH updates it.
+  A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; another run creates it between this run's GET (404) and POST (409): one more PATCH updates it.
 response:
   alert_severity: High
 configurations:

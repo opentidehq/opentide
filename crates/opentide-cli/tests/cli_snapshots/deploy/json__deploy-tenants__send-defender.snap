@@ -63,6 +63,14 @@ exit: 1
       "status": "STAGING",
       "tenant": "lab",
       "uuid": "00000000-0000-4000-8047-0000000000d7"
+    },
+    {
+      "action": "upsert",
+      "name": "Defender unchanged rule",
+      "platform": "microsoft_defender",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d8"
     }
   ],
   "command": "deploy",
@@ -96,7 +104,7 @@ exit: 1
       "tenant": "lab"
     }
   ],
-  "message": "Deployment failed · 1 created, 2 updated, 2 skipped, 2 failed, 0 not attempted · <SECONDS>",
+  "message": "Deployment failed · 1 created, 2 updated, 1 unchanged, 2 skipped, 2 failed, 0 not attempted · <SECONDS>",
   "next_actions": [],
   "ok": false,
   "plan": {
@@ -107,7 +115,8 @@ exit: 1
       "00000000-0000-4000-8047-0000000000d4",
       "00000000-0000-4000-8047-0000000000d5",
       "00000000-0000-4000-8047-0000000000d6",
-      "00000000-0000-4000-8047-0000000000d7"
+      "00000000-0000-4000-8047-0000000000d7",
+      "00000000-0000-4000-8047-0000000000d8"
     ]
   },
   "results": [
@@ -187,6 +196,17 @@ exit: 1
       "seconds": 0.0,
       "status": "failed",
       "tenant": "lab"
+    },
+    {
+      "action": "unchanged",
+      "error": null,
+      "id": "00000000-0000-4000-8047-0000000000d8",
+      "name": "Defender unchanged rule",
+      "platform": "microsoft_defender",
+      "reason": null,
+      "seconds": 0.0,
+      "status": "deployed",
+      "tenant": "lab"
     }
   ],
   "schema_version": 1,
@@ -205,7 +225,7 @@ exit: 1
     "seconds": 0.0,
     "skipped": 2,
     "tenants": 1,
-    "unchanged": 0,
+    "unchanged": 1,
     "update": 2,
     "upsert": 0
   },
