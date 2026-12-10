@@ -1343,8 +1343,19 @@ pub(crate) fn unknown_column(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{Column, Columns, Schema, Source, merge_union};
+    use super::{Column, Columns, Known, Schema, Source, merge_union};
     use std::sync::Arc;
+
+    /// `print`'s items read one empty schema, shared: no allocation for each
+    /// `print` (#3442).
+    #[test]
+    fn prints_share_one_empty_input() {
+        let (a, b) = (Schema::print_input(), Schema::print_input());
+        assert!(Arc::ptr_eq(&a.columns, &b.columns));
+        assert!(a.columns.is_empty());
+        assert_eq!(a.known, Known::Closed);
+        assert_eq!(a.source, Source::Print);
+    }
 
     /// A workspace's catalog with declared columns keeps the schemas it
     /// builds, as a bundled catalog does: the second lookup of a table shares
