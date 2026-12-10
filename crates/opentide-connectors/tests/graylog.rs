@@ -723,6 +723,54 @@ fn the_query_runner_searches_messages() {
     assert_eq!(outcome.rows[0]["source"], Json::Str("host-1".to_owned()));
 }
 
+/// A search only reads, so Graylog's 503 to it is sent again, and the next
+/// answer is the search's (#3425).
+#[test]
+fn a_search_answered_503_is_sent_again() {
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        Mock::given(method("GET"))
+            .and(path("/api/system"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"version": "7.1.12"})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/search/messages"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/search/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .with_priority(2)
+            .mount(&server)
+            .await;
+    });
+    let mut settings = http_defaults();
+    settings.retry.base_delay = std::time::Duration::from_millis(1);
+    let (tenant, http) = tenant_with(&server.uri(), &settings);
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let request = QueryRequest::new("EventID:1", "lucene", window());
+    let outcome = runtime.block_on(Graylog::new().run(cx, &request)).unwrap();
+    assert!(outcome.rows.is_empty());
+    let searches = runtime
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == "/api/search/messages")
+        .count();
+    assert_eq!(searches, 2);
+}
+
 #[test]
 fn before_7_2_a_search_asks_for_the_fields_the_query_names() {
     let (runtime, server) = server();

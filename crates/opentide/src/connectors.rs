@@ -823,10 +823,12 @@ mod tests {
             };
             assert_eq!((on, at), (&platform, &tenant));
             // An empty detail is none.
-            assert_eq!(
-                detail.as_deref(),
-                (code == "query_timed_out").then_some("narrow the window")
-            );
+            let kept = match code {
+                "query_timed_out" => Some("narrow the window"),
+                "query_inconclusive" => Some("busy"),
+                _ => None,
+            };
+            assert_eq!(detail.as_deref(), kept, "{code}");
         }
         let cancelled = Error::from(ConnectorError::Cancelled);
         assert_eq!(cancelled.code(), "interrupted");
