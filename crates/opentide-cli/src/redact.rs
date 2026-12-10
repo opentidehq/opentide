@@ -839,4 +839,46 @@ mod tests {
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// Names alone, with no identifier, are redacted too, and shown by the
+    /// log lines' redactor.
+    #[test]
+    fn names_alone_are_redacted() {
+        let redactor = Redactor::new(Vec::<String>::new(), Vec::<String>::new())
+            .with_names(["contoso-prod".to_owned()]);
+        assert_eq!(
+            redactor.redact("tenant contoso-prod failed"),
+            "tenant *** failed"
+        );
+        assert_eq!(
+            redactor
+                .showing_names()
+                .redact("tenant contoso-prod failed"),
+            "tenant contoso-prod failed"
+        );
+    }
+
+    /// A number identifies a tenant only inside a tenant and under a key
+    /// that identifies one: a tenant's other numbers, and an identifying key
+    /// outside the tenants, stay readable.
+    #[test]
+    fn a_number_identifies_only_a_tenant_s_identifying_key() {
+        let dir = std::env::temp_dir().join(format!(
+            "opentide-cli-redact-numbers-{}",
+            std::process::id()
+        ));
+        let platforms = dir.join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(
+            platforms.join("splunk.toml"),
+            "org_id = 4242424\n\n[[tenants]]\nname = \"lab\"\nretries = 777\naccount_id = 1234567890\n",
+        )
+        .unwrap();
+        let redactor = workspace_redactor(std::slice::from_ref(&dir), &Env::default());
+        assert_eq!(
+            redactor.redact("4242424 777 1234567890 lab"),
+            "4242424 777 *** ***"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

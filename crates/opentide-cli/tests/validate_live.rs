@@ -2036,6 +2036,11 @@ fn datadog_query_files_are_checked_as_searches_on_logs_search() {
     assert_eq!(live.findings.len(), 1);
     assert_eq!(live.findings[0].line, Some(1));
     assert_eq!(live.findings[0].path.as_deref(), Some("bad.datadog"));
+    // A rejected search fails the step, though no tenant refused the check.
+    assert_eq!(
+        live.step.as_ref().unwrap().status,
+        opentide_cli::render::progress::StepStatus::Failed
+    );
     // The good one alone passes.
     rt.block_on(server.reset());
     rt.block_on(
@@ -2049,6 +2054,10 @@ fn datadog_query_files_are_checked_as_searches_on_logs_search() {
     );
     let good = datadog_files(ws.path(), &["good.datadog"]);
     assert_eq!(good.result.exit, ExitCode::Success, "{:?}", good.result);
+    assert_eq!(
+        good.step.as_ref().unwrap().status,
+        opentide_cli::render::progress::StepStatus::Ok
+    );
     assert_eq!(
         &value(&good, "message"),
         &Json::str("1 query valid on 1 tenant")

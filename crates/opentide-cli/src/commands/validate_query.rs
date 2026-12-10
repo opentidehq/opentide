@@ -1698,6 +1698,11 @@ mod tests {
         assert!(!problem.is_empty());
         assert_eq!(format!("{problem} (os error {code})"), error.to_string());
         assert_eq!(os_problem(&std::io::Error::other("gone")), "gone");
+        // The live check of a query file says it in the same words.
+        assert_eq!(
+            read_problem(&std::io::Error::other("fichier absent (os error 2)")),
+            "fichier absent"
+        );
         // #1946: words in any script before the suffix.
         assert_eq!(
             os_problem(&std::io::Error::other("fichier é😀 absent (os error 2)")),

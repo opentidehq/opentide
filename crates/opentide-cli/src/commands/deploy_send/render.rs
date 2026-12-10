@@ -893,4 +893,20 @@ mod tests {
         assert!(rendering_of("graylog").raiser.is_none());
         assert!(rendering_of("sentinel_one").raiser.is_some());
     }
+
+    /// `changed` lists each property the update events name, trimmed, with
+    /// the empty entries of a comma-separated list left out; other fields
+    /// and an outcome without events list nothing.
+    #[test]
+    fn changed_lists_the_properties_the_events_name() {
+        use opentide_connectors::connector::{DeployEvent, Operation};
+        let done = DeployOutcome::new(Some("abc".to_owned()), Operation::Update).with_events(vec![
+            DeployEvent::new("datadog_rule_updated")
+                .with_field("id", "abc")
+                .with_field("changed", "queries, cases,,message"),
+            DeployEvent::new("other").with_field("changed", " tags "),
+        ]);
+        assert_eq!(changed_of(&done), ["queries", "cases", "message", "tags"]);
+        assert!(changed_of(&DeployOutcome::new(None, Operation::Create)).is_empty());
+    }
 }
