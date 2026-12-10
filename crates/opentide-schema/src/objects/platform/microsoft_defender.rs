@@ -605,7 +605,7 @@ pub enum NotModelled {
 /// Every writable property of the Graph beta API the block does not model,
 /// as `type.property`, and why (microsoft-defender-1.0, Beta properties not
 /// modelled). Every other property of the API's types is a key of the block.
-/// An [`NotModelled::Undocumented`] row is a property a tenant answers with
+/// A [`NotModelled::Undocumented`] row is a property a tenant answers with
 /// that the reference does not list yet.
 pub const NOT_MODELLED: [(&str, NotModelled); 27] = [
     ("detectionRule.id", NotModelled::SetByDeploy),
