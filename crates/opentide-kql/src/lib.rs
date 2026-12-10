@@ -3303,7 +3303,8 @@ mod tests {
             let toml = names
                 .iter()
                 .map(|n| format!("[[logsources]]\nname = \"{n}\"\nsystem = \"sentinel\"\n"))
-                .collect::<String>();
+                .collect::<Vec<_>>()
+                .concat();
             opentide_core::datasets::DeclaredDatasets::from_visibility(&toml).unwrap()
         };
         let queries = [
