@@ -1,21 +1,22 @@
-//! A Sysdig Secure tenant's snapshot (#3452): what `opentide sync sysdig`
-//! reads from the tenant and writes into the workspace, at
-//! `.opentide/catalogs/sysdig/<tenant>/`, for validation, the editor and the
-//! SDKs to read as data.
+//! A Sysdig Secure tenant's snapshot (#3452, sysdig-1.1 "Tenant snapshot"):
+//! what `opentide sync sysdig` reads from the tenant and writes into the
+//! workspace, at `.opentide/catalogs/sysdig/<tenant>/`, for validation, the
+//! editor and the SDKs to read as data.
 //!
-//! Five files, each written as [`Snapshot::files`] writes it: sorted, two
-//! spaces of indentation, one newline at the end, so that the same tenant
-//! gives the same bytes and a sync after Sysdig changed shows that change as
-//! a git diff:
+//! Five files, each UTF-8 JSON as [`Snapshot::files`] writes it: sorted keys
+//! (each type's fields are declared in that order), two spaces of
+//! indentation, one newline at the end, so that the same tenant gives the
+//! same bytes and a sync after Sysdig changed shows that change as a git
+//! diff:
 //!
-//! - `policies.json`: the runtime policies ([`Policy`]), by type, name, id;
-//! - `macros.json` and `lists.json`: every definition of each macro
-//!   ([`Macro`]) and list ([`List`]), by name, id; a name the tenant
-//!   `append`s to has one entry per definition;
-//! - `rules.json`: the rules' names, ids, sources and publishers ([`Rule`]),
-//!   by name, id; never a rule's condition;
-//! - `meta.json`: when the snapshot last changed, the tenant's URL and the
-//!   counts ([`Meta`]).
+//! - `meta.json`: the tenant, its URL and when the snapshot was taken
+//!   ([`Meta`]);
+//! - `policies.json`: the runtime policies ([`Policy`]), by id;
+//! - `rules.json`: one entry per rule name ([`Rule`]): its source, the ids of
+//!   every rule of that name and those among them that are tunings, by
+//!   name; never a rule's condition;
+//! - `macros.json` and `lists.json`: one entry per macro ([`Macro`]) and
+//!   list ([`List`]), by name.
 //!
 //! The snapshot holds what the tenant serves to the user's own workspace:
 //! it is never bundled with opentide.
@@ -31,144 +32,132 @@ use crate::root::OPENTIDE_DIR;
 pub const FOLDER: &str = "catalogs/sysdig";
 
 /// The data files, in the order a sync writes and a check compares them.
-pub const DATA_FILES: [&str; 4] = ["policies.json", "macros.json", "lists.json", "rules.json"];
+pub const DATA_FILES: [&str; 4] = ["policies.json", "rules.json", "macros.json", "lists.json"];
 
-/// The file that says when the snapshot last changed.
+/// The file that names the tenant and says when the snapshot was taken.
 pub const META_FILE: &str = "meta.json";
 
-/// A runtime policy.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The source a rule has when Sysdig names none: Falco's system calls.
+pub const DEFAULT_SOURCE: &str = "syscall";
+
+/// A runtime policy. Its fields are declared in the order of their keys.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Policy {
+    /// Whether it is enabled.
+    pub enabled: bool,
     /// The policy's id: what a rule's block names.
     pub id: i64,
+    /// Whether Sysdig manages it (its `isDefault` is true or its
+    /// `templateId` is not 0): it cannot take custom rules.
+    pub managed: bool,
     /// Its name, unique only within its type.
     pub name: String,
     /// Its type: the event source family it holds rules of (`falco`,
     /// `awscloudtrail`, `k8s_audit`, ...).
     #[serde(rename = "type")]
     pub kind: String,
-    /// Whether it is enabled.
-    pub enabled: bool,
-    /// Who made it: `Sysdig`, or `Secure UI` for the tenant's own.
-    pub origin: String,
-    /// The Sysdig template it comes from; above 0 for a policy Sysdig
-    /// manages ([`Policy::managed`]).
-    #[serde(rename = "templateId")]
-    pub template_id: i64,
-    /// The rules it holds, sorted.
-    #[serde(rename = "ruleNames")]
-    pub rule_names: Vec<String>,
 }
 
-impl Policy {
-    /// Whether Sysdig manages the policy (it comes from a template).
-    #[must_use]
-    pub fn managed(&self) -> bool {
-        self.template_id > 0
-    }
-}
-
-/// One definition of a Falco macro.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Macro {
-    /// The definition's id.
-    pub id: i64,
-    /// The macro's name.
-    pub name: String,
-    /// Its condition, as the tenant serves it.
-    pub condition: String,
-    /// Who published it: `Sysdig`, or `Secure UI` for the tenant's own.
-    pub origin: String,
-    /// The published version, as Sysdig names it (`versionId`).
-    pub version: String,
-    /// Whether it appends to an earlier definition of the name.
-    pub append: bool,
-}
-
-/// One definition of a Falco list.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct List {
-    /// The definition's id.
-    pub id: i64,
-    /// The list's name.
-    pub name: String,
-    /// Its items, in the tenant's order.
-    pub items: Vec<String>,
-    /// Who published it.
-    pub origin: String,
-    /// The published version (`versionId`).
-    pub version: String,
-    /// Whether it appends to an earlier definition of the name.
-    pub append: bool,
-}
-
-/// A rule the tenant has: its name and where it comes from, not its
-/// condition.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The rules of one name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Rule {
-    /// The rule's id.
-    pub id: i64,
-    /// Its name.
+    /// The ids of every rule of the name, sorted.
+    pub ids: Vec<i64>,
+    /// The name.
     pub name: String,
-    /// Its event source (`syscall`, `awscloudtrail`, ...).
+    /// Its event source ([`DEFAULT_SOURCE`] when Sysdig names none).
     pub source: String,
-    /// Who published it.
-    pub origin: String,
+    /// The ids among [`ids`](Self::ids) that are tunings (`append: true`):
+    /// they share their base rule's name, which is no clash. Sorted.
+    pub tunings: Vec<i64>,
+}
+
+/// A Falco macro.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Macro {
+    /// Its condition: a definition's, with those that append to it after
+    /// it, as Falco joins them.
+    pub condition: String,
+    /// The name.
+    pub name: String,
+}
+
+/// A Falco list.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct List {
+    /// Its items, in the tenant's order, those of an appending definition
+    /// after them.
+    pub items: Vec<String>,
+    /// The name.
+    pub name: String,
+}
+
+/// `meta.json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Meta {
+    /// When the snapshot was taken (RFC 3339, UTC): the sync that last
+    /// changed it.
+    pub taken: String,
+    /// The tenant's name in the workspace.
+    pub tenant: String,
+    /// The tenant's URL.
+    pub url: String,
+}
+
+impl Meta {
+    /// The `meta.json` of `tenant`'s snapshot, at `url`, taken at `taken`.
+    #[must_use]
+    pub fn new(taken: String, tenant: String, url: String) -> Self {
+        Self { taken, tenant, url }
+    }
 }
 
 /// How many of each a snapshot holds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Counts {
     /// Policies.
     pub policies: usize,
-    /// Macro definitions.
-    pub macros: usize,
-    /// List definitions.
-    pub lists: usize,
-    /// Rules.
+    /// Rule names.
     pub rules: usize,
-}
-
-/// `meta.json`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Meta {
-    /// When a sync last changed the data files (RFC 3339, UTC).
-    pub synced_at: String,
-    /// The tenant's URL.
-    pub url: String,
-    /// The counts.
-    pub counts: Counts,
+    /// Macros.
+    pub macros: usize,
+    /// Lists.
+    pub lists: usize,
 }
 
 /// A tenant's snapshot.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Snapshot {
     /// The runtime policies.
     pub policies: Vec<Policy>,
-    /// The macros' definitions.
-    pub macros: Vec<Macro>,
-    /// The lists' definitions.
-    pub lists: Vec<List>,
-    /// The rules.
+    /// The rules, one per name.
     pub rules: Vec<Rule>,
+    /// The macros.
+    pub macros: Vec<Macro>,
+    /// The lists.
+    pub lists: Vec<List>,
 }
 
 impl Snapshot {
-    /// The snapshot in its order: policies by type, name and id (and each
-    /// policy's rule names sorted); macros, lists and rules by name and id.
+    /// The snapshot in its order: policies by id; rules, macros and lists
+    /// by name (each rule's ids and tunings sorted).
     #[must_use]
     pub fn sorted(mut self) -> Self {
-        for policy in &mut self.policies {
-            policy.rule_names.sort();
+        self.policies.sort_by_key(|policy| policy.id);
+        for rule in &mut self.rules {
+            rule.ids.sort_unstable();
+            rule.tunings.sort_unstable();
         }
-        self.policies
-            .sort_by(|a, b| (&a.kind, &a.name, a.id).cmp(&(&b.kind, &b.name, b.id)));
-        self.macros
-            .sort_by(|a, b| (&a.name, a.id).cmp(&(&b.name, b.id)));
-        self.lists
-            .sort_by(|a, b| (&a.name, a.id).cmp(&(&b.name, b.id)));
-        self.rules
-            .sort_by(|a, b| (&a.name, a.id).cmp(&(&b.name, b.id)));
+        self.rules.sort_by(|a, b| a.name.cmp(&b.name));
+        self.macros.sort_by(|a, b| a.name.cmp(&b.name));
+        self.lists.sort_by(|a, b| a.name.cmp(&b.name));
         self
     }
 
@@ -177,9 +166,9 @@ impl Snapshot {
     pub fn counts(&self) -> Counts {
         Counts {
             policies: self.policies.len(),
+            rules: self.rules.len(),
             macros: self.macros.len(),
             lists: self.lists.len(),
-            rules: self.rules.len(),
         }
     }
 
@@ -190,9 +179,9 @@ impl Snapshot {
         let sorted = self.clone().sorted();
         vec![
             (DATA_FILES[0], text(&sorted.policies)),
-            (DATA_FILES[1], text(&sorted.macros)),
-            (DATA_FILES[2], text(&sorted.lists)),
-            (DATA_FILES[3], text(&sorted.rules)),
+            (DATA_FILES[1], text(&sorted.rules)),
+            (DATA_FILES[2], text(&sorted.macros)),
+            (DATA_FILES[3], text(&sorted.lists)),
         ]
     }
 
@@ -207,6 +196,12 @@ impl Snapshot {
     #[must_use]
     pub fn policy(&self, id: i64) -> Option<&Policy> {
         self.policies.iter().find(|policy| policy.id == id)
+    }
+
+    /// The rules of this name.
+    #[must_use]
+    pub fn rule(&self, name: &str) -> Option<&Rule> {
+        self.rules.iter().find(|rule| rule.name == name)
     }
 }
 
@@ -326,14 +321,12 @@ pub fn read(
         message: "missing: run opentide sync sysdig again".to_owned(),
     };
     let snapshot = Snapshot {
-        policies: read_file(fs, root, tenant, DATA_FILES[0])?
-            .ok_or_else(|| required(DATA_FILES[0]))?,
-        macros: read_file(fs, root, tenant, DATA_FILES[1])?
-            .ok_or_else(|| required(DATA_FILES[1]))?,
-        lists: read_file(fs, root, tenant, DATA_FILES[2])?
-            .ok_or_else(|| required(DATA_FILES[2]))?,
-        rules: read_file(fs, root, tenant, DATA_FILES[3])?
-            .ok_or_else(|| required(DATA_FILES[3]))?,
+        policies: read_file(fs, root, tenant, "policies.json")?
+            .ok_or_else(|| required("policies.json"))?,
+        rules: read_file(fs, root, tenant, "rules.json")?.ok_or_else(|| required("rules.json"))?,
+        macros: read_file(fs, root, tenant, "macros.json")?
+            .ok_or_else(|| required("macros.json"))?,
+        lists: read_file(fs, root, tenant, "lists.json")?.ok_or_else(|| required("lists.json"))?,
     };
     Ok(Some((snapshot, meta)))
 }
@@ -343,87 +336,66 @@ mod tests {
     use super::*;
     use crate::MemoryFs;
 
-    fn policy(id: i64, name: &str, kind: &str, template_id: i64, rules: &[&str]) -> Policy {
+    fn policy(id: i64, name: &str, kind: &str, managed: bool) -> Policy {
         Policy {
+            enabled: true,
             id,
+            managed,
             name: name.to_owned(),
             kind: kind.to_owned(),
-            enabled: true,
-            origin: "Secure UI".to_owned(),
-            template_id,
-            rule_names: rules.iter().map(|rule| (*rule).to_owned()).collect(),
         }
     }
 
-    fn rule(id: i64, name: &str) -> Rule {
+    fn rule(name: &str, ids: &[i64], tunings: &[i64]) -> Rule {
         Rule {
-            id,
+            ids: ids.to_vec(),
             name: name.to_owned(),
-            source: "syscall".to_owned(),
-            origin: "Secure UI".to_owned(),
+            source: DEFAULT_SOURCE.to_owned(),
+            tunings: tunings.to_vec(),
         }
     }
 
     fn snapshot() -> Snapshot {
         Snapshot {
             policies: vec![
-                policy(3, "Zeta", "falco", 0, &["b", "a"]),
-                policy(2, "Alpha", "okta", 7, &[]),
-                policy(1, "Zeta", "falco", 0, &[]),
-                policy(4, "Beta", "falco", 0, &[]),
+                policy(3, "Zeta", "falco", false),
+                policy(2, "Alpha", "okta", true),
+                policy(10, "Beta", "falco", false),
             ],
+            rules: vec![rule("b", &[9, 4], &[9]), rule("a", &[7], &[])],
             macros: vec![
                 Macro {
-                    id: 9,
-                    name: "m".into(),
-                    condition: "x".into(),
-                    origin: "Sysdig".into(),
-                    version: "1.0".into(),
-                    append: false,
+                    condition: "y".into(),
+                    name: "z".into(),
                 },
                 Macro {
-                    id: 2,
+                    condition: "x".into(),
                     name: "m".into(),
-                    condition: "y".into(),
-                    origin: "Secure UI".into(),
-                    version: String::new(),
-                    append: true,
                 },
             ],
             lists: vec![List {
-                id: 5,
-                name: "l".into(),
                 items: vec!["z".into(), "a".into()],
-                origin: "Sysdig".into(),
-                version: "1.0".into(),
-                append: false,
+                name: "l".into(),
             }],
-            rules: vec![rule(8, "b"), rule(7, "a"), rule(6, "b")],
         }
     }
 
     #[test]
-    fn a_snapshot_sorts_by_type_name_and_id_and_keeps_list_items_in_order() {
+    fn policies_sort_by_id_and_the_rest_by_name() {
         let sorted = snapshot().sorted();
-        let policies: Vec<(i64, &str)> = sorted
-            .policies
-            .iter()
-            .map(|policy| (policy.id, policy.kind.as_str()))
-            .collect();
-        assert_eq!(
-            policies,
-            [(4, "falco"), (1, "falco"), (3, "falco"), (2, "okta")]
-        );
-        assert_eq!(sorted.policies[2].rule_names, ["a", "b"]);
-        let macros: Vec<i64> = sorted.macros.iter().map(|m| m.id).collect();
-        assert_eq!(macros, [2, 9]);
-        let rules: Vec<i64> = sorted.rules.iter().map(|r| r.id).collect();
-        assert_eq!(rules, [7, 6, 8]);
+        let ids: Vec<i64> = sorted.policies.iter().map(|policy| policy.id).collect();
+        assert_eq!(ids, [2, 3, 10]);
+        let names: Vec<&str> = sorted.rules.iter().map(|rule| rule.name.as_str()).collect();
+        assert_eq!(names, ["a", "b"]);
+        assert_eq!(sorted.rules[1].ids, [4, 9]);
+        let macros: Vec<&str> = sorted.macros.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(macros, ["m", "z"]);
+        // A list keeps the tenant's order of its items.
         assert_eq!(sorted.lists[0].items, ["z", "a"]);
     }
 
     #[test]
-    fn the_files_are_the_same_bytes_whatever_the_order_given() {
+    fn the_files_have_sorted_keys_and_the_same_bytes_whatever_the_order_given() {
         let mut shuffled = snapshot();
         shuffled.policies.reverse();
         shuffled.rules.reverse();
@@ -433,18 +405,37 @@ mod tests {
         let names: Vec<&str> = files.iter().map(|(name, _)| *name).collect();
         assert_eq!(names, DATA_FILES);
         let (_, policies) = &files[0];
-        assert!(policies.ends_with("]\n"), "{policies}");
-        assert!(policies.contains("\n  {\n    \"id\": 4,\n"), "{policies}");
-        assert!(policies.contains("\"type\": \"falco\""), "{policies}");
-        assert!(policies.contains("\"templateId\": 0"), "{policies}");
-        assert!(policies.contains("\"ruleNames\": ["), "{policies}");
-    }
-
-    #[test]
-    fn a_policy_from_a_template_is_managed() {
-        assert!(policy(1, "p", "falco", 1, &[]).managed());
-        assert!(!policy(1, "p", "falco", 0, &[]).managed());
-        assert!(!policy(1, "p", "falco", -1, &[]).managed());
+        assert!(policies.ends_with("}\n]\n"), "{policies}");
+        assert!(
+            policies.starts_with(
+                "[\n  {\n    \"enabled\": true,\n    \"id\": 2,\n    \"managed\": true,\n    \
+                 \"name\": \"Alpha\",\n    \"type\": \"okta\"\n  },"
+            ),
+            "{policies}"
+        );
+        let (_, rules) = &files[1];
+        assert!(
+            rules.contains(
+                "\"ids\": [\n      4,\n      9\n    ],\n    \"name\": \"b\",\n    \
+                 \"source\": \"syscall\",\n    \"tunings\": [\n      9\n    ]"
+            ),
+            "{rules}"
+        );
+        // Every object's keys are sorted, the meta's too.
+        let meta = text(&Meta::new("t".into(), "eu3".into(), "u".into()));
+        assert_eq!(
+            meta,
+            "{\n  \"taken\": \"t\",\n  \"tenant\": \"eu3\",\n  \"url\": \"u\"\n}\n"
+        );
+        for (_, text) in &files {
+            let value: serde_json::Value = serde_json::from_str(text).unwrap();
+            for item in value.as_array().unwrap() {
+                let keys: Vec<&String> = item.as_object().unwrap().keys().collect();
+                let mut sorted = keys.clone();
+                sorted.sort();
+                assert_eq!(keys, sorted);
+            }
+        }
     }
 
     #[test]
@@ -453,16 +444,21 @@ mod tests {
         assert_eq!(
             snapshot.counts(),
             Counts {
-                policies: 4,
+                policies: 3,
+                rules: 2,
                 macros: 2,
                 lists: 1,
-                rules: 3
             }
         );
-        assert_eq!(snapshot.policies_of("falco").count(), 3);
+        assert_eq!(snapshot.policies_of("falco").count(), 2);
         assert_eq!(snapshot.policies_of("okta").count(), 1);
         assert_eq!(snapshot.policy(2).map(|p| p.name.as_str()), Some("Alpha"));
         assert!(snapshot.policy(99).is_none());
+        assert_eq!(
+            snapshot.rule("b").map(|rule| rule.tunings.clone()),
+            Some(vec![9])
+        );
+        assert!(snapshot.rule("c").is_none());
     }
 
     #[test]
@@ -477,21 +473,16 @@ mod tests {
 
     fn written(snapshot: &Snapshot, tenant: &str) -> MemoryFs {
         let root = Path::new("/ws");
-        let mut files: Vec<(PathBuf, String)> = snapshot
-            .files()
-            .into_iter()
-            .map(|(name, text)| (folder(root, tenant).join(name), text))
-            .collect();
-        let meta = Meta {
-            synced_at: "2026-12-10T00:00:00Z".into(),
-            url: "https://sysdig.invalid".into(),
-            counts: snapshot.counts(),
-        };
-        files.push((folder(root, tenant).join(META_FILE), text(&meta)));
         let fs = MemoryFs::new();
-        for (path, text) in files {
-            fs.write(path, text);
+        for (name, text) in snapshot.files() {
+            fs.write(folder(root, tenant).join(name), text);
         }
+        let meta = Meta::new(
+            "2026-12-10T00:00:00Z".into(),
+            tenant.into(),
+            "https://sysdig.invalid".into(),
+        );
+        fs.write(folder(root, tenant).join(META_FILE), text(&meta));
         fs
     }
 
@@ -501,7 +492,7 @@ mod tests {
         let root = Path::new("/ws");
         let (read_back, meta) = read(&fs, root, "eu3").unwrap().unwrap();
         assert_eq!(read_back, snapshot().sorted());
-        assert_eq!(meta.counts.rules, 3);
+        assert_eq!(meta.tenant, "eu3");
         assert_eq!(meta.url, "https://sysdig.invalid");
         assert_eq!(tenants(&fs, root), ["eu3"]);
         assert_eq!(read(&fs, root, "other").unwrap(), None);
@@ -514,11 +505,7 @@ mod tests {
     #[test]
     fn a_missing_or_broken_data_file_is_an_error_naming_it() {
         let root = Path::new("/ws");
-        let meta = text(&Meta {
-            synced_at: String::new(),
-            url: String::new(),
-            counts: Counts::default(),
-        });
+        let meta = text(&Meta::default());
         let fs = MemoryFs::new();
         fs.write(folder(root, "eu3").join(META_FILE), meta.clone());
         let error = read(&fs, root, "eu3").unwrap_err();

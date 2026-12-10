@@ -3,8 +3,8 @@
 //! ([`opentide_connectors::sysdig_catalog`]) and written into the workspace
 //! as its snapshot ([`opentide_workspace::catalogs::sysdig`]).
 //!
-//! A file is written only when its text changes, and `meta.json` only when
-//! a data file, the tenant's URL or the counts changed: a sync of a tenant
+//! A file is written only when its text changes, and `meta.json` (its
+//! `taken`) only when a data file, the tenant's name or its URL changed: a sync of a tenant
 //! that did not change writes nothing, so the snapshot's git history is the
 //! tenant's. `--check` writes nothing and fails (`sysdig_snapshot_drift`)
 //! when a file would change. A tenant whose read fails keeps its snapshot
@@ -113,9 +113,9 @@ impl TenantSync {
         let counts = self.counts.map_or(Json::Null, |counts| {
             Json::object([
                 ("policies", Json::from(counts.policies)),
+                ("rules", Json::from(counts.rules)),
                 ("macros", Json::from(counts.macros)),
                 ("lists", Json::from(counts.lists)),
-                ("rules", Json::from(counts.rules)),
             ])
         });
         Json::object([
@@ -152,7 +152,7 @@ fn holds(path: &Path, text: &str) -> bool {
 
 /// The files of `snapshot` (and its `meta`) that differ from what `folder`
 /// holds, by name, in the order they are written; `meta.json` is listed
-/// when a data file changed, or when its URL or counts did.
+/// when a data file changed, or when its tenant or URL did.
 fn differing(folder: &Path, files: &[(&'static str, String)], meta: &Meta) -> Vec<String> {
     let mut changed: Vec<String> = files
         .iter()
@@ -162,7 +162,7 @@ fn differing(folder: &Path, files: &[(&'static str, String)], meta: &Meta) -> Ve
     let kept: Option<Meta> = std::fs::read(folder.join(META_FILE))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    let meta_differs = kept.is_none_or(|kept| kept.url != meta.url || kept.counts != meta.counts);
+    let meta_differs = kept.is_none_or(|kept| kept.url != meta.url || kept.tenant != meta.tenant);
     if !changed.is_empty() || meta_differs {
         changed.push(META_FILE.to_owned());
     }
@@ -311,11 +311,11 @@ fn run_tenant(
     let counts = read.counts();
     synced.counts = Some(counts);
     let files = read.files();
-    let meta = Meta {
-        synced_at: cx.now.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    let meta = Meta::new(
+        cx.now.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        configured.name.clone(),
         url,
-        counts,
-    };
+    );
     synced.changed = differing(folder, &files, &meta);
     if synced.changed.is_empty() {
         return Ok(());
@@ -493,9 +493,9 @@ fn line(tenant: &TenantSync, check: bool) -> Text {
     let mut parts: Vec<String> = Vec::new();
     if let Some(counts) = tenant.counts {
         parts.push(plural(counts.policies, "policy", Some("policies")));
+        parts.push(plural(counts.rules, "rule name", None));
         parts.push(plural(counts.macros, "macro", None));
         parts.push(plural(counts.lists, "list", None));
-        parts.push(plural(counts.rules, "rule", None));
     }
     match (&tenant.came, check) {
         (Came::Failed(error), _) => parts.push(format!("failed: {error}")),

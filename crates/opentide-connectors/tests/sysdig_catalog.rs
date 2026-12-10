@@ -106,8 +106,9 @@ impl Stand {
             .await;
     }
 
-    /// A synthetic tenant: two policies, two rules, two macros (one with an
-    /// appended definition), one list.
+    /// A synthetic tenant: three policies (a custom one, one from a
+    /// template, a default one), two rule names (one a base rule and its
+    /// tuning), two macros (one with an appended definition), one list.
     async fn catalogue(&self) {
         self.on(
             sysdig_catalog::POLICIES,
@@ -117,13 +118,15 @@ impl Stand {
                  "rules": [], "version": 3},
                 {"id": 10, "name": "Managed", "type": "awscloudtrail", "enabled": false,
                  "origin": "Sysdig", "templateId": 7, "ruleNames": []},
+                {"id": 15, "name": "Default", "type": "falco", "enabled": true,
+                 "origin": "Sysdig", "templateId": 0, "isDefault": true, "ruleNames": []},
             ]),
         )
         .await;
         self.on(
             sysdig_catalog::RULES,
             serde_json::json!([
-                {"ids": [2], "name": "b rule", "source": "syscall", "ruleType": "FALCO",
+                {"ids": [3, 2], "name": "b rule", "ruleType": "FALCO",
                  "publishedBys": [{"origin": "Secure UI", "versionId": ""}]},
                 {"ids": [1], "name": "a rule", "source": "awscloudtrail",
                  "publishedBys": [{"origin": "Sysdig", "versionId": "1.0.0"}]},
@@ -163,6 +166,16 @@ impl Stand {
                  "versionId": "1.2.0", "condition": {"condition": "container.id != host"}}]),
         )
         .await;
+        // The one name with two rules: its base rule and a tuning.
+        self.group(
+            sysdig_catalog::RULE_GROUPS,
+            "b rule",
+            serde_json::json!([
+                {"id": 2, "name": "b rule", "details": {"append": false, "ruleType": "FALCO"}},
+                {"id": 3, "name": "b rule", "details": {"append": true, "ruleType": "FALCO"}},
+            ]),
+        )
+        .await;
         self.group(
             sysdig_catalog::LIST_GROUPS,
             "shells",
@@ -190,58 +203,62 @@ async fn a_read_gets_every_part_sorted_with_get_requests_only() {
         .await
         .unwrap();
 
-    let policies: Vec<(i64, &str, bool)> = snapshot
+    // By id; managed from a template or the default flag.
+    let policies: Vec<(i64, &str, bool, bool)> = snapshot
         .policies
         .iter()
-        .map(|policy| (policy.id, policy.kind.as_str(), policy.managed()))
+        .map(|policy| {
+            (
+                policy.id,
+                policy.kind.as_str(),
+                policy.managed,
+                policy.enabled,
+            )
+        })
         .collect();
     assert_eq!(
         policies,
-        [(10, "awscloudtrail", true), (20, "falco", false)]
+        [
+            (10, "awscloudtrail", true, false),
+            (15, "falco", true, true),
+            (20, "falco", false, true)
+        ]
     );
-    assert_eq!(snapshot.policies[1].rule_names, ["a rule", "b rule"]);
-    assert_eq!(snapshot.policies[1].origin, "Secure UI");
 
-    let rules: Vec<(i64, &str, &str, &str)> = snapshot
+    // One entry per name: its ids, its tunings, its source (syscall when
+    // Sysdig names none).
+    let rules: Vec<(&str, Vec<i64>, Vec<i64>, &str)> = snapshot
         .rules
         .iter()
         .map(|rule| {
             (
-                rule.id,
                 rule.name.as_str(),
+                rule.ids.clone(),
+                rule.tunings.clone(),
                 rule.source.as_str(),
-                rule.origin.as_str(),
             )
         })
         .collect();
     assert_eq!(
         rules,
         [
-            (1, "a rule", "awscloudtrail", "Sysdig"),
-            (2, "b rule", "syscall", "Secure UI")
+            ("a rule", vec![1], vec![], "awscloudtrail"),
+            ("b rule", vec![2, 3], vec![3], "syscall")
         ]
     );
 
-    // Every definition of each name asked for, and only those.
-    let macros: Vec<(i64, &str, &str, &str, bool)> = snapshot
+    // One entry per macro, an appended definition after its base; only the
+    // name asked for.
+    let macros: Vec<(&str, &str)> = snapshot
         .macros
         .iter()
-        .map(|m| {
-            (
-                m.id,
-                m.name.as_str(),
-                m.condition.as_str(),
-                m.version.as_str(),
-                m.append,
-            )
-        })
+        .map(|m| (m.name.as_str(), m.condition.as_str()))
         .collect();
     assert_eq!(
         macros,
         [
-            (4, "container", "container.id != host", "1.2.0", false),
-            (5, "spawned", "evt.type = execve", "1.2.0", false),
-            (6, "spawned", "and proc.name != x", "", true),
+            ("container", "container.id != host"),
+            ("spawned", "evt.type = execve and proc.name != x"),
         ]
     );
     assert_eq!(snapshot.lists.len(), 1);
@@ -253,14 +270,59 @@ async fn a_read_gets_every_part_sorted_with_get_requests_only() {
             .iter()
             .all(|request| request.method.as_str() == "GET")
     );
-    // The policies, three summaries, two macros and one list: no more.
-    assert_eq!(requests.len(), 7);
+    // The policies, three summaries, one rule name's group, two macros and
+    // one list: no more. A rule name with one id needs no group.
+    assert_eq!(requests.len(), 8);
+    let groups: Vec<String> = requests
+        .iter()
+        .filter(|request| request.url.path() == sysdig_catalog::RULE_GROUPS)
+        .map(|request| request.url.query().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(groups, ["name=b+rule"]);
     let heard = heard.into_inner().unwrap();
     assert!(heard.contains(&("macros".to_owned(), 2, 2)), "{heard:?}");
     assert!(heard.contains(&("lists".to_owned(), 1, 1)), "{heard:?}");
+    assert!(heard.contains(&("rules".to_owned(), 1, 1)), "{heard:?}");
     assert!(heard.contains(&("policies".to_owned(), 1, 1)), "{heard:?}");
     // Nothing was waited for.
     assert!(stand.clock.slept.lock().unwrap().is_empty());
+}
+
+/// The tenant's `X-Ratelimit-*` headers pace the read: once no more than
+/// the reserve remains in its window, the next request waits for the
+/// reset.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tenants_rate_limit_headers_pace_the_read() {
+    let stand = Stand::start().await;
+    let reset = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 20;
+    Mock::given(method("GET"))
+        .and(path(sysdig_catalog::POLICIES))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!([]))
+                .insert_header("X-Ratelimit-Limit", "1000")
+                .insert_header("X-Ratelimit-Remaining", "3")
+                .insert_header("X-Ratelimit-Reset", reset.to_string().as_str()),
+        )
+        .mount(&stand.server)
+        .await;
+    stand.on(sysdig_catalog::RULES, serde_json::json!([])).await;
+    stand
+        .on(sysdig_catalog::MACROS, serde_json::json!([]))
+        .await;
+    stand.on(sysdig_catalog::LISTS, serde_json::json!([])).await;
+    sysdig_catalog::read(stand.cx(), &stand.pacer(900), &quiet)
+        .await
+        .unwrap();
+    let slept = stand.clock.slept.lock().unwrap().clone();
+    assert_eq!(slept.len(), 1, "{slept:?}");
+    // Until the reset and a second (the test's clock may tick once).
+    let waited = slept[0].as_secs();
+    assert!((20..=21).contains(&waited), "{slept:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -306,7 +368,7 @@ async fn a_rate_limited_request_is_waited_out_and_sent_again() {
         .await
         .unwrap();
     assert_eq!(snapshot.lists.len(), 1);
-    assert_eq!(snapshot.macros.len(), 3);
+    assert_eq!(snapshot.macros.len(), 2);
     let mut slept = stand.clock.slept.lock().unwrap().clone();
     slept.sort();
     assert_eq!(slept, [Duration::from_secs(2), Duration::from_secs(5)]);
@@ -316,7 +378,7 @@ async fn a_rate_limited_request_is_waited_out_and_sent_again() {
 async fn the_requests_are_paced_to_the_window() {
     let stand = Stand::start().await;
     stand.catalogue().await;
-    // Four calls a window: the seven requests wait for a second window.
+    // Four calls a window: the eight requests wait for a second window.
     sysdig_catalog::read(stand.cx(), &stand.pacer(4), &quiet)
         .await
         .unwrap();

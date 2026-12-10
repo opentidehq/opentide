@@ -1,35 +1,42 @@
 //! A Sysdig Secure tenant's catalogue, read for `opentide sync sysdig`
-//! (#3452): its runtime policies, rules, macros and lists, as
-//! [`opentide_workspace::catalogs::sysdig::Snapshot`] holds them.
+//! (#3452, sysdig-1.1 "Tenant snapshot"): its runtime policies, rule names,
+//! macros and lists, as [`opentide_workspace::catalogs::sysdig::Snapshot`]
+//! holds them.
 //!
 //! Read only: every request is a `GET`.
 //!
 //! - `/api/v2/policies`: the policies (a list, or a list wrapped in
 //!   `policies` or `data`);
-//! - `/api/secure/rules/summaries`: each rule's name, ids, source and
-//!   publisher; never a condition;
+//! - `/api/secure/rules/summaries`: each rule name's ids and source; then
+//!   `/api/secure/rules/groups?name=<name>` for a name with more than one
+//!   id, to tell its tunings (`details.append: true`) from its base rule. A
+//!   name with one id is its own base rule: a tuning shares the name of the
+//!   rule it tunes, so it never stands alone;
 //! - `/api/secure/falco/macros/summaries` and
 //!   `/api/secure/falco/lists/summaries`: the names, then
-//!   `.../groups?name=<name>` once per name for every definition's
-//!   condition or items (the endpoint takes one name per request).
+//!   `.../groups?name=<name>` once per name for its definitions (the
+//!   endpoint takes one name per request).
 //!
 //! Sysdig answers each listing whole: none of them pages (EU3, December
-//! 2026: 46 policies, 1,302 rules, 905 macros and 385 lists, each in one
-//! answer).
+//! 2026: 46 policies, 1,302 rule names, 905 macros and 385 lists, each in
+//! one answer).
 //!
 //! A tenant with Sysdig's catalogue takes about 1,300 requests, more than
-//! the 1,000 its rate limit allows in a window, so the requests are paced
-//! ([`PACED_CALLS`] in any [`PACE_WINDOW`], on the caller's [`Pacer`]) and
-//! [`WORKERS`] are in flight at once. A `429`, or a gateway's `502`, `503`
-//! or `504`, is waited out ([`RATE_LIMIT`]: the answer's `Retry-After`, else
-//! the 5 s Sysdig's `429` asks) and the same `GET` sent again. Any other
-//! failure fails the read: a snapshot is all of the tenant or nothing.
+//! the 1,000 its rate limit allows in a window. The requests are paced by
+//! the tenant's own `X-Ratelimit-Remaining` and `X-Ratelimit-Reset`: once
+//! no more than [`RESERVE`] requests remain, the next waits for the reset. A
+//! [`Pacer`] ([`PACED_CALLS`] in any [`PACE_WINDOW`]) bounds a tenant that
+//! sends no such headers, and [`WORKERS`] requests are in flight at once. A
+//! `429`, or a gateway's `502`, `503` or `504`, is waited out
+//! ([`RATE_LIMIT`]: the answer's `Retry-After`, else the 5 s Sysdig's `429`
+//! asks) and the same `GET` sent again. Any other failure fails the read: a
+//! snapshot is all of the tenant or nothing.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use opentide_workspace::catalogs::sysdig::{List, Macro, Policy, Rule, Snapshot};
+use opentide_workspace::catalogs::sysdig::{DEFAULT_SOURCE, List, Macro, Policy, Rule, Snapshot};
 use serde::Deserialize;
 
 use crate::answer::Answer;
@@ -37,14 +44,18 @@ use crate::connector::TenantContext;
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::Pacer;
-use crate::retry::{Attempt, RetryPolicy};
+use crate::retry::{Attempt, MAX_BACKOFF, RetryPolicy};
 use crate::sysdig::PLATFORM;
 
-/// Requests in any [`PACE_WINDOW`]: below the tenant's 1,000, leaving room
-/// for whatever else uses the token.
+/// Requests in any [`PACE_WINDOW`] for a tenant that sends no rate-limit
+/// headers: below Sysdig's 1,000.
 pub const PACED_CALLS: usize = 900;
 /// The window of [`PACED_CALLS`].
 pub const PACE_WINDOW: Duration = Duration::from_secs(60);
+/// The requests left in the tenant's window (`X-Ratelimit-Remaining`) at or
+/// below which the next waits for its reset: one for each worker in flight,
+/// and one for whatever else uses the token.
+pub const RESERVE: u64 = 7;
 /// The wait after a `429` that names no `Retry-After` (Sysdig's answer says
 /// "retry in 5 seconds").
 pub const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(5);
@@ -62,6 +73,8 @@ const PACE_KEY: u64 = 0;
 pub const POLICIES: &str = "/api/v2/policies";
 /// The rules' summaries.
 pub const RULES: &str = "/api/secure/rules/summaries";
+/// One rule name's rules (`?name=`).
+pub const RULE_GROUPS: &str = "/api/secure/rules/groups";
 /// The macros' summaries.
 pub const MACROS: &str = "/api/secure/falco/macros/summaries";
 /// The lists' summaries.
@@ -102,13 +115,6 @@ pub struct Progress<'p> {
     pub total: usize,
 }
 
-/// A summary's publisher.
-#[derive(Clone, Debug, Default, Deserialize)]
-struct Publisher {
-    #[serde(default)]
-    origin: Option<String>,
-}
-
 /// One entry of a summaries listing.
 #[derive(Clone, Debug, Default, Deserialize)]
 struct Summary {
@@ -118,8 +124,6 @@ struct Summary {
     name: String,
     #[serde(default)]
     source: Option<String>,
-    #[serde(default, rename = "publishedBys")]
-    published_bys: Vec<Publisher>,
 }
 
 /// A policy as `/api/v2/policies` lists it.
@@ -132,12 +136,10 @@ struct PolicyIn {
     kind: String,
     #[serde(default)]
     enabled: bool,
-    #[serde(default)]
-    origin: Option<String>,
     #[serde(default, rename = "templateId")]
     template_id: Option<i64>,
-    #[serde(default, rename = "ruleNames")]
-    rule_names: Vec<String>,
+    #[serde(default, rename = "isDefault")]
+    is_default: Option<bool>,
 }
 
 /// A listing of policies: a list, or one wrapped in `policies` or `data`.
@@ -163,22 +165,82 @@ struct ItemsIn {
     items: Vec<String>,
 }
 
-/// One definition of a macro or a list, as `groups?name=` answers it.
+#[derive(Clone, Debug, Default, Deserialize)]
+struct DetailsIn {
+    #[serde(default)]
+    append: bool,
+}
+
+/// One definition of a rule, a macro or a list, as `groups?name=` answers
+/// it: a rule's `append` is in its `details`, a macro's or list's beside its
+/// id.
 #[derive(Clone, Debug, Deserialize)]
 struct Definition {
     id: i64,
     #[serde(default)]
     name: String,
     #[serde(default)]
-    origin: Option<String>,
-    #[serde(default, rename = "versionId")]
-    version_id: Option<String>,
-    #[serde(default)]
     append: bool,
+    #[serde(default)]
+    details: Option<DetailsIn>,
     #[serde(default)]
     condition: Option<ConditionIn>,
     #[serde(default)]
     items: Option<ItemsIn>,
+}
+
+impl Definition {
+    fn appends(&self) -> bool {
+        self.append || self.details.as_ref().is_some_and(|details| details.append)
+    }
+}
+
+/// The tenant's window as its last answer gave it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Window {
+    /// `X-Ratelimit-Remaining`, less the requests sent since.
+    remaining: Option<u64>,
+    /// `X-Ratelimit-Reset`: when the window resets, in seconds since the
+    /// Unix epoch.
+    reset: Option<u64>,
+}
+
+impl Window {
+    /// How long to wait before the next request, at `now` (seconds since
+    /// the epoch): until the reset, plus a second, when no more than
+    /// [`RESERVE`] requests remain; at most [`MAX_BACKOFF`]. One sent
+    /// request is counted off.
+    fn take(&mut self, now: u64) -> Option<Duration> {
+        if let (Some(remaining), Some(reset)) = (self.remaining, self.reset)
+            && remaining <= RESERVE
+        {
+            // Waited for once: the next answer says where the window is.
+            *self = Self::default();
+            if reset >= now {
+                return Some(Duration::from_secs(reset - now + 1).min(MAX_BACKOFF));
+            }
+            return None;
+        }
+        self.remaining = self.remaining.map(|remaining| remaining.saturating_sub(1));
+        None
+    }
+
+    /// The window an answer's headers give, when it gives both.
+    fn heard(&mut self, remaining: Option<&str>, reset: Option<&str>) {
+        let number = |value: Option<&str>| value.and_then(|value| value.trim().parse::<u64>().ok());
+        if let (Some(remaining), Some(reset)) = (number(remaining), number(reset)) {
+            self.remaining = Some(remaining);
+            self.reset = Some(reset);
+        }
+    }
+}
+
+/// Seconds since the Unix epoch, by the system's clock (what
+/// `X-Ratelimit-Reset` counts in).
+fn epoch_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
 }
 
 /// The reader of one tenant.
@@ -186,6 +248,7 @@ struct Reader<'a> {
     cx: TenantContext<'a>,
     base: String,
     pacer: &'a Pacer,
+    window: Mutex<Window>,
 }
 
 impl Reader<'_> {
@@ -200,6 +263,20 @@ impl Reader<'_> {
             message,
             detail,
         }
+    }
+
+    /// Waits as the tenant's window and the pacer ask, then counts the
+    /// request off.
+    async fn paced(&self) -> Result<(), ConnectorError> {
+        let wait = self
+            .window
+            .lock()
+            .ok()
+            .and_then(|mut window| window.take(epoch_now()));
+        if let Some(wait) = wait {
+            self.pacer.clock().sleep(wait, self.cx.cancel).await?;
+        }
+        self.pacer.wait(PACE_KEY, self.cx.cancel).await
     }
 
     /// One paced `GET` of `path` with `query`, a rate limit waited out; the
@@ -225,7 +302,7 @@ impl Reader<'_> {
         }
         let answered = RATE_LIMIT
             .wait_out(self.pacer.clock(), self.cx.cancel, || async {
-                self.pacer.wait(PACE_KEY, self.cx.cancel).await?;
+                self.paced().await?;
                 let (answer, retry_after) = self.fetch(url.as_str()).await?;
                 Ok::<_, ConnectorError>(if matches!(answer.status, 429 | 502 | 503 | 504) {
                     Attempt::RateLimited(retry_after)
@@ -267,7 +344,8 @@ impl Reader<'_> {
         })
     }
 
-    /// One `GET`: the answer and its `Retry-After`.
+    /// One `GET`: the answer and its `Retry-After`; the window its
+    /// rate-limit headers give is kept.
     async fn fetch(&self, url: &str) -> Result<(Answer, Option<String>), ConnectorError> {
         let token = self.cx.tenant.secret("api_token")?;
         let request = self
@@ -286,15 +364,21 @@ impl Reader<'_> {
         let credentials = crate::answer::Credentials::of(&request);
         let started = std::time::Instant::now();
         let response = self.cx.http.send(request, self.cx.cancel).await?;
-        let header = |name: crate::transport::HeaderName| {
+        let header = |name: &str| {
             response
                 .headers()
                 .get(name)
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned)
         };
-        let retry_after = header(crate::transport::header::RETRY_AFTER);
-        let content_type = header(crate::transport::header::CONTENT_TYPE);
+        if let Ok(mut window) = self.window.lock() {
+            window.heard(
+                header("x-ratelimit-remaining").as_deref(),
+                header("x-ratelimit-reset").as_deref(),
+            );
+        }
+        let retry_after = header("retry-after");
+        let content_type = header("content-type");
         let status = response.status().as_u16();
         let body = self.cx.http.bytes(response, self.cx.cancel).await?;
         Ok((
@@ -303,19 +387,20 @@ impl Reader<'_> {
         ))
     }
 
-    /// Each of `names`' definitions at `path`, [`WORKERS`] requests at a
-    /// time; the first failure stops the others.
+    /// Each of `names`' definitions at `path` (only those of the name asked
+    /// for), by name in `names`' order, [`WORKERS`] requests at a time; the
+    /// first failure stops the others.
     async fn definitions(
         &self,
         path: &str,
         names: &[String],
         part: &str,
         progress: &(dyn Fn(Progress<'_>) + Sync),
-    ) -> Result<Vec<Definition>, ConnectorError> {
+    ) -> Result<Vec<(String, Vec<Definition>)>, ConnectorError> {
         let next = AtomicUsize::new(0);
         let done = AtomicUsize::new(0);
         let stop = AtomicBool::new(false);
-        let found: Mutex<Vec<Definition>> = Mutex::new(Vec::new());
+        let found: Mutex<Vec<(usize, Vec<Definition>)>> = Mutex::new(Vec::new());
         let failed: Mutex<Option<ConnectorError>> = Mutex::new(None);
         let worker = || async {
             while !stop.load(Ordering::SeqCst) {
@@ -330,12 +415,12 @@ impl Reader<'_> {
                     Ok(definitions) => {
                         // Only the name asked for: the endpoint is not
                         // documented to match it exactly.
-                        let mut kept: Vec<Definition> = definitions
+                        let kept: Vec<Definition> = definitions
                             .into_iter()
                             .filter(|definition| definition.name == *name)
                             .collect();
                         if let Ok(mut found) = found.lock() {
-                            found.append(&mut kept);
+                            found.push((index, kept));
                         }
                         let count = done.fetch_add(1, Ordering::SeqCst) + 1;
                         progress(Progress {
@@ -358,7 +443,14 @@ impl Reader<'_> {
         if let Some(error) = failed.into_inner().ok().flatten() {
             return Err(error);
         }
-        Ok(found.into_inner().unwrap_or_default())
+        let mut found = found.into_inner().unwrap_or_default();
+        found.sort_by_key(|(index, _)| *index);
+        Ok(found
+            .into_iter()
+            .filter_map(|(index, definitions)| {
+                names.get(index).map(|name| (name.clone(), definitions))
+            })
+            .collect())
     }
 }
 
@@ -374,61 +466,76 @@ fn names(summaries: &[Summary]) -> Vec<String> {
     names
 }
 
-/// The rules of the rules' summaries: one per id, with the publisher of the
-/// same position, else the first.
-fn rules(summaries: Vec<Summary>) -> Vec<Rule> {
-    let mut out = Vec::new();
-    for summary in summaries {
-        for (index, id) in summary.ids.iter().enumerate() {
-            let origin = summary
-                .published_bys
-                .get(index)
-                .or_else(|| summary.published_bys.first())
-                .and_then(|publisher| publisher.origin.clone())
-                .unwrap_or_default();
-            out.push(Rule {
-                id: *id,
-                name: summary.name.clone(),
-                source: summary.source.clone().unwrap_or_default(),
-                origin,
-            });
+/// The rule names of the rules' summaries, each once with every id of the
+/// name and the first source Sysdig gives it ([`DEFAULT_SOURCE`] when none).
+fn rules(summaries: &[Summary]) -> Vec<Rule> {
+    let mut out: Vec<Rule> = Vec::new();
+    for summary in summaries.iter().filter(|summary| !summary.name.is_empty()) {
+        let source = summary.source.clone().filter(|source| !source.is_empty());
+        if let Some(rule) = out.iter_mut().find(|rule| rule.name == summary.name) {
+            rule.ids.extend(&summary.ids);
+            if rule.source.is_empty() {
+                rule.source = source.unwrap_or_default();
+            }
+            continue;
         }
+        let mut rule = Rule::default();
+        rule.name.clone_from(&summary.name);
+        rule.ids.clone_from(&summary.ids);
+        rule.source = source.unwrap_or_default();
+        out.push(rule);
+    }
+    for rule in &mut out {
+        if rule.source.is_empty() {
+            DEFAULT_SOURCE.clone_into(&mut rule.source);
+        }
+        rule.ids.sort_unstable();
+        rule.ids.dedup();
     }
     out
 }
 
-fn policy(policy: PolicyIn) -> Policy {
-    Policy {
-        id: policy.id,
-        name: policy.name,
-        kind: policy.kind,
-        enabled: policy.enabled,
-        origin: policy.origin.unwrap_or_default(),
-        template_id: policy.template_id.unwrap_or_default(),
-        rule_names: policy.rule_names,
-    }
+/// `definitions` in the order Falco reads them: those that define the name
+/// first, then those that append to it, each by id.
+fn in_order(mut definitions: Vec<Definition>) -> Vec<Definition> {
+    definitions.sort_by_key(|definition| (definition.appends(), definition.id));
+    definitions
 }
 
-fn macro_of(definition: Definition) -> Macro {
-    Macro {
-        id: definition.id,
-        name: definition.name,
-        condition: definition.condition.unwrap_or_default().condition,
-        origin: definition.origin.unwrap_or_default(),
-        version: definition.version_id.unwrap_or_default(),
-        append: definition.append,
-    }
+fn policy(read: PolicyIn) -> Policy {
+    let mut policy = Policy::default();
+    policy.id = read.id;
+    policy.name = read.name;
+    policy.kind = read.kind;
+    policy.enabled = read.enabled;
+    policy.managed = read.is_default.unwrap_or(false) || read.template_id.is_some_and(|id| id != 0);
+    policy
 }
 
-fn list_of(definition: Definition) -> List {
-    List {
-        id: definition.id,
-        name: definition.name,
-        items: definition.items.unwrap_or_default().items,
-        origin: definition.origin.unwrap_or_default(),
-        version: definition.version_id.unwrap_or_default(),
-        append: definition.append,
-    }
+/// A macro of its definitions: their conditions joined as Falco appends
+/// them.
+fn macro_of(name: String, definitions: Vec<Definition>) -> Macro {
+    let mut read = Macro::default();
+    read.condition = in_order(definitions)
+        .into_iter()
+        .filter_map(|definition| definition.condition.map(|condition| condition.condition))
+        .filter(|condition| !condition.trim().is_empty())
+        .collect::<Vec<String>>()
+        .join(" ");
+    read.name = name;
+    read
+}
+
+/// A list of its definitions: their items, an appending definition's after
+/// those it appends to.
+fn list_of(name: String, definitions: Vec<Definition>) -> List {
+    let mut list = List::default();
+    list.items = in_order(definitions)
+        .into_iter()
+        .flat_map(|definition| definition.items.unwrap_or_default().items)
+        .collect();
+    list.name = name;
+    list
 }
 
 /// The tenant's catalogue, read on `pacer` ([`pacer`] for a run), sorted as
@@ -452,7 +559,12 @@ pub async fn read(
         .trim()
         .trim_end_matches('/')
         .to_owned();
-    let reader = Reader { cx, base, pacer };
+    let reader = Reader {
+        cx,
+        base,
+        pacer,
+        window: Mutex::new(Window::default()),
+    };
     let one = |part: &str| {
         progress(Progress {
             part,
@@ -464,7 +576,24 @@ pub async fn read(
         Policies::List(policies) | Policies::Wrapped { policies } => policies,
     };
     one("policies");
-    let rule_summaries: Vec<Summary> = reader.get(RULES, &[]).await?;
+    let mut rules = rules(&reader.get::<Vec<Summary>>(RULES, &[]).await?);
+    let shared: Vec<String> = rules
+        .iter()
+        .filter(|rule| rule.ids.len() > 1)
+        .map(|rule| rule.name.clone())
+        .collect();
+    for (name, definitions) in reader
+        .definitions(RULE_GROUPS, &shared, "rules", progress)
+        .await?
+    {
+        if let Some(rule) = rules.iter_mut().find(|rule| rule.name == name) {
+            rule.tunings = definitions
+                .iter()
+                .filter(|definition| definition.appends() && rule.ids.contains(&definition.id))
+                .map(|definition| definition.id)
+                .collect();
+        }
+    }
     one("rules");
     let macro_names = names(&reader.get::<Vec<Summary>>(MACROS, &[]).await?);
     let list_names = names(&reader.get::<Vec<Summary>>(LISTS, &[]).await?);
@@ -474,86 +603,159 @@ pub async fn read(
     let lists = reader
         .definitions(LIST_GROUPS, &list_names, "lists", progress)
         .await?;
-    Ok(Snapshot {
-        policies: policies.into_iter().map(policy).collect(),
-        macros: macros.into_iter().map(macro_of).collect(),
-        lists: lists.into_iter().map(list_of).collect(),
-        rules: rules(rule_summaries),
-    }
-    .sorted())
+    let mut snapshot = Snapshot::default();
+    snapshot.policies = policies.into_iter().map(policy).collect();
+    snapshot.rules = rules;
+    snapshot.macros = macros
+        .into_iter()
+        .map(|(name, definitions)| macro_of(name, definitions))
+        .collect();
+    snapshot.lists = lists
+        .into_iter()
+        .map(|(name, definitions)| list_of(name, definitions))
+        .collect();
+    Ok(snapshot.sorted())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn summary(name: &str, ids: &[i64], origins: &[&str]) -> Summary {
+    fn summary(name: &str, ids: &[i64], source: Option<&str>) -> Summary {
         Summary {
             ids: ids.to_vec(),
             name: name.to_owned(),
-            source: Some("syscall".to_owned()),
-            published_bys: origins
-                .iter()
-                .map(|origin| Publisher {
-                    origin: Some((*origin).to_owned()),
-                })
-                .collect(),
+            source: source.map(str::to_owned),
         }
+    }
+
+    fn definition(json: &str) -> Definition {
+        serde_json::from_str(json).unwrap()
     }
 
     #[test]
     fn names_are_each_once_sorted_and_never_blank() {
         let listed = [
-            summary("b", &[1], &[]),
-            summary("a", &[2], &[]),
-            summary("b", &[3], &[]),
-            summary("", &[4], &[]),
+            summary("b", &[1], None),
+            summary("a", &[2], None),
+            summary("b", &[3], None),
+            summary("", &[4], None),
         ];
         assert_eq!(names(&listed), ["a", "b"]);
     }
 
     #[test]
-    fn a_rule_with_several_ids_is_a_rule_per_id_with_its_publisher() {
-        let found = rules(vec![
-            summary("r", &[7, 8], &["Sysdig", "Secure UI"]),
-            summary("s", &[9, 10], &["Sysdig"]),
-            summary("t", &[11], &[]),
+    fn a_rule_name_holds_every_id_and_its_source_else_syscall() {
+        let found = rules(&[
+            summary("r", &[8, 7], Some("k8s_audit")),
+            summary("s", &[9], None),
+            summary("r", &[7, 10], None),
+            summary("t", &[11], Some("")),
+            summary("", &[12], Some("okta")),
         ]);
-        let shown: Vec<(i64, &str, &str)> = found
+        let shown: Vec<(&str, Vec<i64>, &str)> = found
             .iter()
-            .map(|rule| (rule.id, rule.name.as_str(), rule.origin.as_str()))
+            .map(|rule| (rule.name.as_str(), rule.ids.clone(), rule.source.as_str()))
             .collect();
         assert_eq!(
             shown,
             [
-                (7, "r", "Sysdig"),
-                (8, "r", "Secure UI"),
-                (9, "s", "Sysdig"),
-                (10, "s", "Sysdig"),
-                (11, "t", ""),
+                ("r", vec![7, 8, 10], "k8s_audit"),
+                ("s", vec![9], "syscall"),
+                ("t", vec![11], "syscall"),
             ]
         );
-        assert!(found.iter().all(|rule| rule.source == "syscall"));
+        assert!(found.iter().all(|rule| rule.tunings.is_empty()));
     }
 
     #[test]
-    fn a_definition_without_its_body_reads_as_empty() {
-        let definition: Definition = serde_json::from_str(r#"{"id": 3, "name": "m"}"#).unwrap();
-        let read = macro_of(definition.clone());
-        assert_eq!((read.condition.as_str(), read.version.as_str()), ("", ""));
-        assert!(!read.append);
-        assert!(list_of(definition).items.is_empty());
+    fn a_name_whose_first_entry_has_no_source_takes_a_later_one() {
+        let found = rules(&[summary("r", &[1], None), summary("r", &[2], Some("okta"))]);
+        assert_eq!(found[0].source, "okta");
     }
 
     #[test]
-    fn a_policy_without_a_template_or_an_origin_is_the_tenants() {
-        let read: PolicyIn =
-            serde_json::from_str(r#"{"id": 1, "name": "p", "type": "falco", "templateId": null}"#)
-                .unwrap();
-        let read = policy(read);
-        assert_eq!(read.template_id, 0);
-        assert_eq!(read.origin, "");
-        assert!(!read.enabled);
-        assert!(!read.managed());
+    fn definitions_join_as_falco_appends_them() {
+        let read = macro_of(
+            "m".into(),
+            vec![
+                definition(
+                    r#"{"id": 9, "name": "m", "append": true, "condition": {"condition": "and b"}}"#,
+                ),
+                definition(
+                    r#"{"id": 5, "name": "m", "append": true, "condition": {"condition": "and a"}}"#,
+                ),
+                definition(r#"{"id": 7, "name": "m", "condition": {"condition": "x"}}"#),
+                definition(r#"{"id": 8, "name": "m", "condition": {"condition": " "}}"#),
+            ],
+        );
+        assert_eq!(read.condition, "x and a and b");
+        assert_eq!(read.name, "m");
+        let list = list_of(
+            "l".into(),
+            vec![
+                definition(r#"{"id": 2, "name": "l", "append": true, "items": {"items": ["c"]}}"#),
+                definition(r#"{"id": 1, "name": "l", "items": {"items": ["b", "a"]}}"#),
+            ],
+        );
+        assert_eq!(list.items, ["b", "a", "c"]);
+        let empty = list_of("e".into(), vec![definition(r#"{"id": 3, "name": "e"}"#)]);
+        assert!(empty.items.is_empty());
+    }
+
+    #[test]
+    fn a_rule_appends_in_its_details() {
+        assert!(definition(r#"{"id": 1, "details": {"append": true}}"#).appends());
+        assert!(definition(r#"{"id": 1, "append": true}"#).appends());
+        assert!(!definition(r#"{"id": 1, "details": {"append": false}}"#).appends());
+        assert!(!definition(r#"{"id": 1}"#).appends());
+    }
+
+    #[test]
+    fn a_policy_is_managed_by_its_template_or_its_default_flag() {
+        let read = |json: &str| policy(serde_json::from_str(json).unwrap());
+        assert!(read(r#"{"id": 1, "templateId": 7}"#).managed);
+        assert!(read(r#"{"id": 1, "templateId": -1}"#).managed);
+        assert!(read(r#"{"id": 1, "templateId": 0, "isDefault": true}"#).managed);
+        assert!(!read(r#"{"id": 1, "templateId": 0, "isDefault": false}"#).managed);
+        let custom = read(r#"{"id": 1, "name": "p", "type": "falco", "templateId": null}"#);
+        assert!(!custom.managed);
+        assert!(!custom.enabled);
+        assert_eq!((custom.name.as_str(), custom.kind.as_str()), ("p", "falco"));
+    }
+
+    #[test]
+    fn the_window_waits_for_its_reset_once_the_reserve_is_reached() {
+        let mut window = Window::default();
+        // No headers yet: no wait.
+        assert_eq!(window.take(100), None);
+        window.heard(Some("9"), Some("130"));
+        // 9, then 8 remain: above the reserve.
+        assert_eq!(window.take(100), None);
+        assert_eq!(window.take(100), None);
+        assert_eq!(window.remaining, Some(RESERVE));
+        // At the reserve: until the reset, and a second.
+        assert_eq!(window.take(100), Some(Duration::from_secs(31)));
+        // Waited once: nothing more until an answer says where it is.
+        assert_eq!(window.take(100), None);
+        // A reset already past waits for nothing; a far one at most the cap.
+        window.heard(Some("0"), Some("50"));
+        assert_eq!(window.take(100), None);
+        window.heard(Some("0"), Some("100000"));
+        assert_eq!(window.take(100), Some(MAX_BACKOFF));
+        window.heard(Some("3"), Some("100"));
+        assert_eq!(window.take(100), Some(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_window_needs_both_headers_as_numbers() {
+        let mut window = Window::default();
+        window.heard(Some("3"), None);
+        window.heard(None, Some("100"));
+        window.heard(Some("x"), Some("100"));
+        window.heard(Some("3"), Some("soon"));
+        assert!(window.remaining.is_none() && window.reset.is_none());
+        window.heard(Some(" 3 "), Some("100"));
+        assert_eq!((window.remaining, window.reset), (Some(3), Some(100)));
     }
 }

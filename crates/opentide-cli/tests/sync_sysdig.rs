@@ -183,11 +183,11 @@ fn a_sync_writes_the_snapshot_and_a_second_writes_nothing() {
     );
     assert_eq!(
         row1.get("changed").unwrap().to_compact(),
-        r#"["policies.json","macros.json","lists.json","rules.json","meta.json"]"#
+        r#"["policies.json","rules.json","macros.json","lists.json","meta.json"]"#
     );
     assert_eq!(
         row1.get("counts").unwrap().to_compact(),
-        r#"{"policies":2,"macros":1,"lists":1,"rules":1}"#
+        r#"{"policies":2,"rules":1,"macros":1,"lists":1}"#
     );
     assert_eq!(row1.get("requests").and_then(Json::as_u64), Some(6));
     // Read-only: only GETs reached the tenant.
@@ -199,10 +199,13 @@ fn a_sync_writes_the_snapshot_and_a_second_writes_nothing() {
     );
     assert!(!out.contains(TOKEN) && !err.contains(TOKEN));
 
-    // The files: sorted by type, name and id, two spaces, one newline.
+    // The files (sysdig-1.1): policies by id, keys sorted, two spaces, one
+    // newline.
     let policies = read(ws.path(), "eu3", "policies.json");
     assert!(
-        policies.starts_with("[\n  {\n    \"id\": 20,\n"),
+        policies.starts_with(
+            "[\n  {\n    \"enabled\": true,\n    \"id\": 10,\n    \"managed\": true,\n"
+        ),
         "{policies}"
     );
     assert!(policies.ends_with("}\n]\n"), "{policies}");
@@ -214,7 +217,8 @@ fn a_sync_writes_the_snapshot_and_a_second_writes_nothing() {
         meta.contains(&format!("\"url\": \"{}\"", server.uri())),
         "{meta}"
     );
-    assert!(meta.contains("\"rules\": 1"), "{meta}");
+    assert!(meta.contains("\"tenant\": \"eu3\""), "{meta}");
+    assert!(meta.contains("\"taken\": \""), "{meta}");
 
     // The same tenant again: nothing changes, nothing is written.
     let before: Vec<_> = ["policies.json", "meta.json"]
@@ -407,8 +411,8 @@ fn the_text_output_has_a_line_per_tenant() {
         .unwrap_or_else(|| panic!("no tenant line in {out}"));
     assert!(
         line.contains(
-            "2 policies · 1 macro · 1 list · 1 rule · changed: policies.json, macros.json, \
-             lists.json, rules.json, meta.json · "
+            "2 policies · 1 rule name · 1 macro · 1 list · changed: policies.json, rules.json, \
+             macros.json, lists.json, meta.json · "
         ),
         "{line}"
     );
