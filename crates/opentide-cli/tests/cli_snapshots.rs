@@ -117,7 +117,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
     // Offline, and against tenants served from cassettes.
     // The commands that read a tenant: `query`, `validate query --live` and
     // `sync sysdig` (#3452).
-    ("query", &["query", "validate.query", "sync.sysdig"], 81),
+    ("query", &["query", "validate.query", "sync.sysdig"], 82),
     // The MISP destinations served from cassettes.
     (
         "share",

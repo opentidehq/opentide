@@ -1337,16 +1337,27 @@ env = { ELASTIC_API_KEY = "golden-stand-in-credential" }
 
 # ---- sync ----
 
-# #3452: `sync sysdig` without a cassette (none is recorded for it): no
-# workspace, no Sysdig tenant, an unknown --tenant, a token unset, and the
-# stand-in tenant unreachable, which
-# fails the run and writes no snapshot, with or without --check. The success
-# paths are crates/opentide-cli/tests/sync_sysdig.rs's, on a stand-in tenant.
+# #3452: `sync sysdig`. A sync from the stand-in tenant (the
+# `golden/sync-sysdig` cassette), then, without a cassette: no workspace, no
+# Sysdig tenant, an unknown --tenant, a token unset, and the stand-in tenant
+# unreachable, which fails the run and writes no snapshot, with or without
+# --check. The other paths (a second sync writing nothing, --check on drift)
+# are crates/opentide-cli/tests/sync_sysdig.rs's.
 [[case]]
 command = "sync sysdig"
 variant = "no-tenants"
 args = ["sync", "sysdig"]
 fixtures = ["empty", "none"]
+
+# The success path, from the `golden/sync-sysdig` cassette: the snapshot's
+# files as written and the --json document.
+[[case]]
+command = "sync sysdig"
+variant = "synced"
+args = ["sync", "sysdig"]
+fixtures = ["deploy-tenants"]
+env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential" }
+cassette = "golden/sync-sysdig"
 
 [[case]]
 command = "sync sysdig"
