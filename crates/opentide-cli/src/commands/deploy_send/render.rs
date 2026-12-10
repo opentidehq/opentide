@@ -9,7 +9,9 @@
 //! [`rendering`], not a copy of the rendering.
 
 use opentide_connectors::ConnectorError;
-use opentide_connectors::connector::{DeployError, DeployOutcome, DeployScope, DeployWarning};
+use opentide_connectors::connector::{
+    DeployError, DeployOutcome, DeployScope, DeployWarning, Operation,
+};
 use opentide_connectors::deploy::driver::Driven;
 use opentide_connectors::deploy::outcome::{Applied, RuleOutcome, created_or_updated};
 use opentide_connectors::tenant_codes;
@@ -141,6 +143,10 @@ pub(super) enum RowText {
     /// leading where it has one of its own ([`coded_failure`]): one row.
     Raised,
 }
+
+/// Why a planned update reads `create`: the tenant had lost the recorded
+/// rule, and the deploy created it again (#3455).
+pub(super) const RECREATED: &str = "recreated: missing on tenant";
 
 /// The default: what Bitdefender's and Sysdig's senders did.
 const BASE: Rendering = Rendering {
@@ -376,8 +382,14 @@ impl Sender<'_, '_> {
                     }
                     // A planned update the tenant answered by creating the
                     // rule again, its recorded one gone (Datadog's
-                    // `datadog_rule_recreated`, #3415): what was done.
-                    Applied::Created => result.action = Some("create".to_owned()),
+                    // `datadog_rule_recreated`, #3415; Sysdig's, #3455): what
+                    // was done, and why.
+                    Applied::Created => {
+                        if done.operation != Operation::Create {
+                            result.note(RECREATED);
+                        }
+                        result.action = Some("create".to_owned());
+                    }
                     _ => {}
                 }
                 result.changed = changed_of(&done);
