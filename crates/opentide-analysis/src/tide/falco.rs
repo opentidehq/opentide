@@ -128,7 +128,7 @@ pub(crate) fn tuning_diagnostics(source: &str, block: Node<'_>) -> Vec<Diagnosti
             (style, Some(place)),
             span,
             (&near, &near),
-            span.start == place.start,
+            true,
             &mut crate::tide::ReadBack::of(place),
         )
     {
@@ -238,4 +238,29 @@ pub(crate) fn exception_diagnostics(source: &str, block: Node<'_>) -> Vec<Diagno
             d.with_field_path(path.iter().map(|p| p.to_string()).collect())
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::value_span;
+
+    const PATH: [&str; 3] = ["configurations", "sysdig", "append_to_rule"];
+
+    #[test]
+    fn a_value_span_is_the_scalar_that_holds_the_text() {
+        let source = "configurations:\n  sysdig:\n    append_to_rule: \"Terminal shell\"\n";
+        let (span, _, place) = value_span(source, &PATH, "Terminal shell").expect("the value");
+        assert_eq!(&source[span.start..span.end], "Terminal shell");
+        assert_eq!(&source[place.start..place.end], "\"Terminal shell\"");
+    }
+
+    #[test]
+    fn a_value_span_is_none_for_other_text_and_for_an_empty_value() {
+        let source = "configurations:\n  sysdig:\n    append_to_rule: Terminal shell\n";
+        assert!(value_span(source, &PATH, "Terminal shell").is_some());
+        assert!(value_span(source, &PATH, "Other rule").is_none());
+        assert!(value_span(source, &PATH, "").is_none());
+        let empty = "configurations:\n  sysdig:\n    append_to_rule: \"\"\n";
+        assert!(value_span(empty, &PATH, "").is_none());
+    }
 }

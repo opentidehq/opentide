@@ -1036,6 +1036,26 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_runs_to_the_end_of_the_region() {
+        // No line break after the comment: it ends where the region does,
+        // which is before the source's end.
+        assert_eq!(skip_separation(b"a # c", 1, 5), 5);
+        assert_eq!(skip_separation(b"a # c\nb", 1, 5), 5);
+        assert_eq!(skip_separation(b"a # c\nb", 1, 7), 6);
+        assert_eq!(skip_separation(b"a #c\r\n b", 1, 8), 7);
+    }
+
+    #[test]
+    fn a_plain_flow_item_stops_at_the_end_of_its_region() {
+        // `end` cuts the text inside the item: the byte at `end` is not read.
+        let source = "[ab cd]";
+        let items = flow_items(source, 0, 1, 3);
+        assert_eq!(items, [("ab".to_owned(), vec![1, 2], 1, true)]);
+        let items = flow_items(source, 0, 1, 2);
+        assert_eq!(items, [("a".to_owned(), vec![1], 1, true)]);
+    }
+
+    #[test]
     fn rule_names_follow_deploy() {
         assert_eq!(derived_rule_name("Cmd String-Exec"), "cmd_string_exec");
         assert_eq!(derived_rule_name("2024 Loader"), "rule_2024_loader");

@@ -420,10 +420,9 @@ fn key_items(keys: &[(&str, &str, &str)], existing: &dyn Fn(&str) -> bool) -> Ve
 fn item_field(source: &str, offset: usize) -> Option<String> {
     let offset = offset.min(source.len());
     // The lines are LSP 3.17's (`\n`, `\r\n`, a lone `\r`), each with where it
-    // starts, without the empty line after a final break.
+    // starts.
     let lines: Vec<(usize, &str)> = opentide_core::text::line_bounds(source)
         .into_iter()
-        .filter(|&(start, end)| !(start == end && end == source.len()))
         .filter_map(|(start, end)| Some((start, source.get(start..end)?)))
         .collect();
     let here = lines
@@ -735,6 +734,40 @@ mod tests {
             .into_iter()
             .map(|item| item.label)
             .collect()
+    }
+
+    #[test]
+    fn the_field_of_an_item_is_read_at_any_line_of_it_and_after_a_final_break() {
+        for source in [
+            "- field: a\n  op: x\n",
+            "- field: a\r\n  op: x\r\n",
+            "- field: a\r  op: x\r",
+            "- field: a\n\n  op: x\n\n",
+        ] {
+            for offset in [0, 3, source.len() - 1, source.len(), source.len() + 5] {
+                assert_eq!(
+                    item_field(source, offset).as_deref(),
+                    Some("a"),
+                    "{source:?} at {offset}"
+                );
+            }
+        }
+        // The item ends at the next line that is no deeper than its dash; a
+        // blank line does not end it; the field is at most two columns in.
+        assert_eq!(item_field("- op: x\n- field: b\n", 3), None);
+        assert_eq!(item_field("- op: x\n  field: a\n", 0).as_deref(), Some("a"));
+        assert_eq!(
+            item_field("- op: x\n\n  field: a\n", 0).as_deref(),
+            Some("a")
+        );
+        assert_eq!(item_field("- op: x\n   field: a\n", 0), None);
+        assert_eq!(
+            item_field("- op: x\n- field: b\n", 12).as_deref(),
+            Some("b")
+        );
+        assert_eq!(item_field("", 0), None);
+        assert_eq!(item_field("\n", 1), None);
+        assert_eq!(item_field("- op: x\n", 8), None);
     }
 
     #[test]
