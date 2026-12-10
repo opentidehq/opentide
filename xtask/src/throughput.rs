@@ -133,8 +133,15 @@ pub fn main(args: &ThroughputArgs) -> ExitCode {
 }
 
 /// Counts, then records or checks: true when the counts are recorded or
-/// within their budgets.
+/// within their budgets. A check with no budgets file stops before counting,
+/// which takes minutes.
 fn run(args: &ThroughputArgs, profiles: &Path, run_command: Run) -> Result<bool> {
+    if !args.record && !args.budgets.exists() {
+        bail!(
+            "no budgets at {}: record them with `cargo xtask throughput --record`",
+            args.budgets.display()
+        );
+    }
     let counts = counts(args, profiles, run_command)?;
     let environment = environment();
     if args.record {
@@ -1422,5 +1429,27 @@ fn=(1)
         // Recorded from two runs, the highest (110): one run's 100 is 9% under.
         assert!(run(&ask(true, 2), &profiles, &|c| fake.run(c)).expect("record"));
         assert!(!run(&ask(false, 1), &profiles, &|c| fake.run(c)).expect("check"));
+    }
+
+    #[test]
+    fn a_check_without_budgets_stops_before_counting_and_exits_2() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("none.toml");
+        let ask = ThroughputArgs {
+            budgets: missing.clone(),
+            ..args(&["modifiers"], false)
+        };
+        // Nothing is built or run: the runner is never called.
+        let error = run(&ask, dir.path(), &|_| panic!("counted"))
+            .expect_err("no budgets")
+            .to_string();
+        assert_eq!(
+            error,
+            format!(
+                "no budgets at {}: record them with `cargo xtask throughput --record`",
+                missing.display()
+            )
+        );
+        assert_eq!(main(&ask), ExitCode::from(2));
     }
 }
