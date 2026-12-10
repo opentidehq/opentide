@@ -114,11 +114,11 @@ exit: 0
 }
 
 ━━━ stderr
-{"event":"rule","platform":"sysdig","tenant":"lab","id":"00000000-0000-4000-8047-000000000031","status":"deployed","action":"create","external_id":"42"}
+{"event":"rule","platform":"sysdig","tenant":"lab","id":"00000000-0000-4000-8047-000000000031","status":"deployed","action":"create","reason":null,"error":null,"external_id":"42"}
 {"uuid":"00000000-0000-4000-8047-000000000032","tenant":"lab","detail":"the recorded rule no longer exists on the tenant; creating it again","event":"sysdig_rule_recreated","level":"warning","timestamp":"0000-00-00 00:00:00"}
-{"event":"rule","platform":"sysdig","tenant":"lab","id":"00000000-0000-4000-8047-000000000032","status":"deployed","action":"create","external_id":"43"}
+{"event":"rule","platform":"sysdig","tenant":"lab","id":"00000000-0000-4000-8047-000000000032","status":"deployed","action":"create","reason":"recreated: missing on tenant","error":null,"external_id":"43"}
 {"uuid":"00000000-0000-4000-8047-000000000033","tenant":"lab","detail":"the recorded rule no longer exists on the tenant; its id is removed","event":"sysdig_rule_missing","level":"warning","timestamp":"0000-00-00 00:00:00"}
-{"event":"rule","platform":"sysdig","tenant":"lab","id":"00000000-0000-4000-8047-000000000033","status":"deployed","action":"disable"}
+{"event":"rule","platform":"sysdig","tenant":"lab","id":"00000000-0000-4000-8047-000000000033","status":"deployed","action":"disable","reason":null,"error":null}
 {"event":"progress","step":"sysdig","done":1,"total":1}
 
 ━━━ ws/.opentide/states/deployment/00000000-0000-4000-8047-000000000031.json · created 0644

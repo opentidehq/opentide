@@ -554,9 +554,10 @@ pub fn created_or_updated(done: &DeployOutcome) -> Option<Applied> {
             "elastic_rule_updated" | "elastic_rule_recreated" => Some(Applied::Updated),
             sentinel::RULE_CREATED | microsoft_defender::RULE_CREATED => Some(Applied::Created),
             sentinel::RULE_UPDATED | microsoft_defender::RULE_UPDATED => Some(Applied::Updated),
-            // An update whose rule the tenant had lost, created again
-            // (`datadog_rule_recreated`, #3415; `sysdig_rule_recreated`,
-            // #3455).
+            // An update whose rule the tenant had lost, created again: the
+            // created rule's event, which a recreate raises after its
+            // `datadog_rule_recreated` (#3415) or `sysdig_rule_recreated`
+            // (#3455) warning.
             crate::datadog::RULE_CREATED | crate::sysdig::RULE_CREATED => Some(Applied::Created),
             _ => None,
         })

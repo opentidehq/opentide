@@ -1800,6 +1800,159 @@ fn each_rule_and_its_recorded_id_reach_stderr_before_the_next_rule_is_sent() {
     assert!(!err.contains("\"event\":\"rule\""), "{err}");
 }
 
+/// A Sysdig rule created, then refused its runtime policies, keeps its
+/// recorded id, and its failed row in the plain log says it: the id is in
+/// no warning any more (#3455, the review of #3463).
+#[test]
+fn a_failed_rule_whose_id_was_recorded_names_it_on_its_row() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/secure/rules"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(r#"{"id": 4343}"#))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(wiremock::ResponseTemplate::new(500).set_body_string("down"))
+            .mount(&server)
+            .await;
+    });
+    let uuid = "00000000-0000-4000-8099-000000000088";
+    let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
+                 spawned_process and container\n    tags: [container]\n";
+    let ws = workspace(
+        "sysdig",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"managed\"]\n",
+            server.uri()
+        ),
+        &[("a.yaml", rule("Created rule", uuid, "Created.", block))],
+    );
+    let (code, _, err) = cli(
+        ws.path(),
+        &[
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--strategy",
+            "RELEASE",
+            "--all",
+        ],
+        &[("SYSDIG_SECURE_API_TOKEN", "token".to_owned())],
+    );
+    rt.block_on(server.verify());
+    assert_eq!(code, 1, "{err}");
+    assert!(shard_of(ws.path(), uuid).contains("\"lab\": \"4343\""));
+    let row = err
+        .lines()
+        .find(|line| line.contains("✗ failed") && line.contains("Created rule"))
+        .unwrap_or_else(|| panic!("no failed row in {err}"));
+    assert!(row.contains("id 4343 · sysdig_request_failed: "), "{row}");
+}
+
+/// Under `OPENTIDE_PROGRESS=json` every row of `results` has its `rule`
+/// event, the rules not attempted after their tenant failed included, each
+/// with the `status`, `action`, `reason` and `error` its row has.
+#[test]
+fn every_row_of_the_results_has_its_rule_event() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/secure/rules"))
+            .respond_with(wiremock::ResponseTemplate::new(401).set_body_string("no"))
+            .mount(&server),
+    );
+    let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
+                 spawned_process and container\n    tags: [container]\n";
+    let ws = workspace(
+        "sysdig",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+            server.uri()
+        ),
+        &[
+            (
+                "a.yaml",
+                rule(
+                    "First rule",
+                    "00000000-0000-4000-8099-000000000089",
+                    "A.",
+                    block,
+                ),
+            ),
+            (
+                "b.yaml",
+                rule(
+                    "Second rule",
+                    "00000000-0000-4000-8099-00000000008a",
+                    "B.",
+                    block,
+                ),
+            ),
+        ],
+    );
+    let (_, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--strategy",
+            "RELEASE",
+            "--all",
+        ],
+        &[
+            ("SYSDIG_SECURE_API_TOKEN", "token".to_owned()),
+            ("OPENTIDE_PROGRESS", "json".to_owned()),
+        ],
+    );
+    let document = Json::parse(&out).unwrap();
+    let Some(Json::Array(results)) = document.get("results") else {
+        panic!("{out}")
+    };
+    let events: Vec<Json> = err
+        .lines()
+        .filter(|line| line.starts_with("{\"event\":\"rule\""))
+        .map(|line| Json::parse(line).unwrap())
+        .collect();
+    assert_eq!(events.len(), results.len(), "{err}");
+    for row in results {
+        let id = row.get("id").and_then(Json::as_str);
+        let event = events
+            .iter()
+            .find(|event| event.get("id").and_then(Json::as_str) == id)
+            .unwrap_or_else(|| panic!("no event for {id:?} in {err}"));
+        for key in ["status", "action", "reason", "error"] {
+            assert_eq!(event.get(key), row.get(key), "{key}: {event:?} {row:?}");
+        }
+    }
+    let statuses: Vec<Option<&str>> = events
+        .iter()
+        .map(|event| event.get("status").and_then(Json::as_str))
+        .collect();
+    // The tenant refused the token: both rules are reported, unreached, with
+    // the reason their rows give.
+    assert_eq!(statuses, [Some("not_attempted"), Some("not_attempted")]);
+    assert!(
+        events
+            .iter()
+            .all(|event| event.get("reason").and_then(Json::as_str).is_some())
+    );
+}
+
 /// An Exabeam tenant on `server`, its token answered, and the environment
 /// with its credentials.
 fn exabeam_stand(server: &wiremock::MockServer, rt: &tokio::runtime::Runtime) -> (String, Env) {

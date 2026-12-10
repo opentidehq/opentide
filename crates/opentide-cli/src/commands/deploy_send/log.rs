@@ -369,10 +369,11 @@ impl<'l> DeployLog<'l> {
         self.results.push(result);
     }
 
-    /// The finished rule's `rule` event under `OPENTIDE_PROGRESS=json`, in
-    /// every mode: the line a `--json` run writes as each rule finishes, so
-    /// a CI log keeps the vendor id recorded even when the job is killed
-    /// before its document (#3455).
+    /// A rule's `rule` event under `OPENTIDE_PROGRESS=json`, in every mode,
+    /// for every row the run reports (sent, skipped, not attempted, or
+    /// deployed by a platform's engine as a whole): the line a `--json` run
+    /// writes as each rule finishes, so a CI log keeps the vendor id
+    /// recorded even when the job is killed before its document (#3455).
     fn event(&self, result: &RuleResult) {
         if !self.lines.progress {
             return;
@@ -385,6 +386,8 @@ impl<'l> DeployLog<'l> {
             ("id", Json::str(&result.id)),
             ("status", Json::str(result.status)),
             ("action", text(&result.action)),
+            ("reason", text(&result.reason)),
+            ("error", text(&result.error)),
         ];
         if let Some(id) = &result.external_id {
             members.push(("external_id", Json::str(id)));
@@ -483,6 +486,9 @@ impl<'l> DeployLog<'l> {
                     added.push(result);
                 }
             }
+            for result in &added {
+                self.event(result);
+            }
             self.results.extend(added);
             return;
         }
@@ -558,6 +564,7 @@ impl<'l> DeployLog<'l> {
             }
         }
         for result in missing {
+            self.event(&result);
             self.print(&result);
             self.results.push(result);
         }
@@ -701,6 +708,11 @@ pub(super) fn result_line(
     line.push_str("  ");
     if failed {
         let mut detail = result.error.clone().unwrap_or_else(|| "failed".to_owned());
+        // A rule created before a later step failed keeps its recorded id:
+        // the row says it, as a CI log must keep it (#3455).
+        if let Some(id) = &result.external_id {
+            detail = format!("id {id} {} {detail}", glyphs::SEPARATOR);
+        }
         if let Some(width) = width {
             let lead = line.as_plain().chars().count();
             let mut pieces: Vec<String> =

@@ -144,11 +144,11 @@ pub(super) enum RowText {
     Raised,
 }
 
-/// The default: what Bitdefender's and Sysdig's senders did.
-/// Why a planned update or disable reads `create`: the tenant had lost the
-/// recorded rule, and the deploy created it again (#3455).
+/// Why a planned update reads `create`: the tenant had lost the recorded
+/// rule, and the deploy created it again (#3455).
 pub(super) const RECREATED: &str = "recreated: missing on tenant";
 
+/// The default: what Bitdefender's and Sysdig's senders did.
 const BASE: Rendering = Rendering {
     said_is_not_warned: false,
     quiet_warnings: &[],

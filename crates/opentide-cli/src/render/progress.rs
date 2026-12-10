@@ -7,13 +7,15 @@
 //! `--quiet` print none.
 //!
 //! With `OPENTIDE_PROGRESS=json`, `generate`, a workspace `validate`, `query`
-//! across tenants and `deploy --dry-run` also write one JSON object per line
-//! on stderr as they go (`docs/cli/json-output.md`; vscode-extension
-//! `CONTRACTS.md`, plan §3 invariant 4):
+//! across tenants and `deploy` (and its `--dry-run`) also write one JSON
+//! object per line on stderr as they go (`docs/cli/json-output.md`;
+//! vscode-extension `CONTRACTS.md`, plan §3 invariant 4). `deploy` writes a
+//! `rule` event for each rule's row, with the vendor id it recorded (#3455):
 //!
 //! ```text
 //! {"event":"progress","step":"schemas","done":3,"total":6}
 //! {"event":"tenant","platform":"sentinel","tenant":"prod","status":"ok","rows":120,"elapsed_ms":1800}
+//! {"event":"rule","platform":"sysdig","tenant":"lab","id":"…","status":"deployed","action":"create","reason":null,"error":null,"external_id":"42"}
 //! ```
 
 use super::glyphs;
