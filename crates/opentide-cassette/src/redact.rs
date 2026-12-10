@@ -685,6 +685,23 @@ mod tests {
     use super::{REDACTED, Redaction};
     use std::cell::Cell;
 
+    /// The secret values `unparsed_secret_values` reads from `text`.
+    fn unparsed(text: &str) -> Vec<String> {
+        let mut values = Vec::new();
+        super::unparsed_secret_values(text, &mut values);
+        values
+    }
+
+    /// A secret key's scalar value is not read here (it is masked as a
+    /// scalar): the comma after it ends the key's hold, so a string that
+    /// follows with no key of its own is not taken for its value.
+    #[test]
+    fn a_comma_ends_a_secret_keys_hold_on_the_next_string() {
+        assert_eq!(unparsed(r#"{"token": "s3cret"}"#), ["s3cret"]);
+        assert_eq!(unparsed(r#"{"token": 1, "stray"}"#), Vec::<String>::new());
+        assert_eq!(unparsed(r#"{"token": 1 "stray"}"#), ["stray"]);
+    }
+
     thread_local! {
         /// How many secrets the kernel was handed, over its calls on this
         /// thread ([`super::kernel`]).
