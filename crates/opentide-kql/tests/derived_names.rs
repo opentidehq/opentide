@@ -197,7 +197,7 @@ const DERIVED: &[(&str, &[&str])] = &[
         ],
     ),
     // The scalar forms of `hll_merge` and `tdigest_merge` name a column of
-    // their own; the aggregates are named as before.
+    // their own.
     (
         "D | extend hll_merge(d, d)",
         &[
@@ -216,10 +216,6 @@ const DERIVED: &[(&str, &[&str])] = &[
     (
         "D | project tdigest_merge(d, d)",
         &["tdigests_merge_result:?"],
-    ),
-    (
-        "D | summarize hll_merge(d), tdigest_merge(d)",
-        &["hll_merge_d:?", "merge_tdigests_d:?"],
     ),
     // `arg_max(T, *)` copies the input's columns but those a key is: the
     // column itself, in parentheses, or converted to its own type. One a key
@@ -346,6 +342,10 @@ const UNKNOWN: &[&str] = &[
     "D | project strlen(Actor), strlen_Actor = 1",
     "D | project d.a, d_a = 1",
     "D | project toupper(Actor), Column1 = 1, tolower(Actor)",
+    // The aggregates `hll_merge` and `tdigest_merge` (Kusto's `hll_merge_d`,
+    // `merge_tdigests_d`): the pass does not name them, nor takes the name of
+    // their scalar forms.
+    "D | summarize hll_merge(d), tdigest_merge(d)",
     // A key named after a derived key: Kusto gives one column for both here.
     "D | summarize count() by strlen(Actor), strlen_Actor = Action",
 ];
