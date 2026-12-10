@@ -1411,6 +1411,46 @@ mod tests {
         assert_eq!(changes(&held, &sent), ["schedule.yes", "schedule.zero"]);
     }
 
+    /// A list is the same items in the same order, each compared as a
+    /// value is: an item Graph stores without a member sent empty, or with a
+    /// number in another form, is the same item.
+    #[test]
+    fn a_list_is_compared_item_by_item() {
+        let (mut sent, mut held) = update_and_stored();
+        let item = |extra: Option<(&str, Json)>| {
+            let mut members = vec![("deviceIdColumn", Json::str("DeviceId"))];
+            members.extend(extra);
+            Json::Array(vec![Json::object(members), Json::Int(5)])
+        };
+        let path = "detectionAction.alertTemplate.entityMappings.hosts";
+        edit(
+            &mut sent,
+            path,
+            Some(item(Some(("nameColumn", Json::Null)))),
+        );
+        let mut stored = item(None);
+        if let Json::Array(items) = &mut stored {
+            items[1] = Json::Float(5.0);
+        }
+        edit(&mut held, path, Some(stored));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+        // Another order, or another length, is a difference.
+        let mut reversed = item(None);
+        if let Json::Array(items) = &mut reversed {
+            items.reverse();
+        }
+        edit(&mut held, path, Some(reversed));
+        assert_eq!(
+            changes(&held, &sent),
+            ["detectionAction.alertTemplate.entityMappings"]
+        );
+        edit(&mut held, path, Some(Json::Array(vec![Json::Int(5)])));
+        assert_eq!(
+            changes(&held, &sent),
+            ["detectionAction.alertTemplate.entityMappings"]
+        );
+    }
+
     /// A number is compared by its value; other scalars by theirs.
     #[test]
     fn a_number_is_compared_by_its_value() {
