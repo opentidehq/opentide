@@ -79,6 +79,7 @@ use raised::{
 };
 use reading::{promote, promotion_warnings, scope, strategies};
 use render::At;
+pub(crate) use routing::dry_run_deprecated_note;
 use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
 use sending::{header, log_unrouted, send_all, sender};
 use tenant::{Outgoing, Prep};
@@ -1589,7 +1590,7 @@ mod tests {
         ];
         assert_eq!(
             outcome_message(&results, 1.25, false),
-            "Deployed 2 rules to 1 tenant · 1 created, 1 created or updated · 1 failed, 1 not attempted · 1.2s"
+            "Applied 2 rules to 1 tenant · 1 created, 1 created or updated · 1 failed, 1 not attempted · 1.2s"
         );
         assert_eq!(
             outcome_message(&results, 1.0, true),

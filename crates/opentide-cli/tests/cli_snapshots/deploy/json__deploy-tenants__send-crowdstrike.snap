@@ -41,7 +41,7 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "Deployed 3 rules to 1 tenant · 1 created, 1 updated, 1 deleted · 0 failed, 0 not attempted · <SECONDS>",
+  "message": "Applied 3 rules to 1 tenant · 1 created, 1 updated, 1 deleted · 0 failed, 0 not attempted · <SECONDS>",
   "next_actions": [],
   "ok": true,
   "plan": {
@@ -114,7 +114,7 @@ exit: 0
   "external_id": "cs-rule-1",
   "level": "warning",
   "platform": "crowdstrike",
-  "tenant": "***",
+  "tenant": "lab",
   "timestamp": "0000-00-00 00:00:00",
   "uuid": "00000000-0000-4000-8047-000000000021"
 }

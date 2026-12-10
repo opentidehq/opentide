@@ -887,7 +887,13 @@ fn framework_redaction_fuzzed_secrets_never_reach_output_logs_or_crash_logs() {
             ("stderr", &result.stderr),
             ("crash log", &crash_log),
         ] {
-            for value in [&secret, &password, &tenant, &host] {
+            // The log lines on stderr name the tenant (#3415); the output and
+            // the crash log do not.
+            let tenant = (name != "stderr").then_some(&tenant);
+            for value in [Some(&secret), Some(&password), tenant, Some(&host)]
+                .into_iter()
+                .flatten()
+            {
                 // As written, and as JSON or `{:?}` escapes it.
                 let escaped = value.escape_debug().to_string();
                 assert!(
@@ -1098,12 +1104,30 @@ fn framework_redaction_is_wired_to_every_source() {
         &[("OPENTIDE_REPO_ROOT", repo_root.as_str())],
         false,
         |_, _, _| {
-            tracing::warn!(tenant = "tenant-acme-prod", "deploy_failed");
+            tracing::warn!(
+                tenant = "tenant-acme-prod",
+                detail = "no answer from splunk.example",
+                "deploy_failed"
+            );
             Ok(0)
         },
     );
-    assert!(tenant.stderr.contains("tenant: ***"), "{}", tenant.stderr);
-    assert!(!tenant.stderr.contains("acme"), "{}", tenant.stderr);
+    // Its hosts are hidden; a log line names the tenant (#3415).
+    assert!(
+        tenant.stderr.contains("no answer from ***"),
+        "{}",
+        tenant.stderr
+    );
+    assert!(
+        !tenant.stderr.contains("splunk.example"),
+        "{}",
+        tenant.stderr
+    );
+    assert!(
+        tenant.stderr.contains("tenant: tenant-acme-prod"),
+        "{}",
+        tenant.stderr
+    );
     let _ = std::fs::remove_dir_all(&workspace);
 }
 

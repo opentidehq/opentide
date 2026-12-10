@@ -847,7 +847,8 @@ fn run_with(
             json_lines: mode == Mode::Json || env.boolean("OPENTIDE_LOG_JSON").unwrap_or(false),
         },
         host.log_sink.clone(),
-        redactor.clone(),
+        // The log lines name the tenants (#3415); crash logs do not.
+        redactor.showing_names(),
         log_clock,
     );
     let result = tracing::subscriber::with_default(logging::subscriber(layer), || {

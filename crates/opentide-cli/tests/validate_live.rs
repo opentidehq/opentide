@@ -1791,7 +1791,7 @@ fn datadog_query_files_are_checked_as_searches_on_logs_search() {
 }
 
 /// A key Datadog refuses on the search fails the tenant, not the file, with
-/// what a 403 means on Datadog; a file that is not there is a usage
+/// what a 403 means on Datadog (#3415); a file that is not there is a usage
 /// error before any request.
 #[test]
 fn a_datadog_tenant_refusing_the_search_fails_the_tenant() {
@@ -1820,6 +1820,11 @@ fn a_datadog_tenant_refusing_the_search_fails_the_tenant() {
     assert!(
         message.contains(opentide_connectors::datadog::FORBIDDEN_HINT),
         "{message}"
+    );
+    assert!(
+        value(&live, "advice").to_text().contains("logs_read_data"),
+        "{:?}",
+        live.result
     );
     assert!(!has(&live, "rejected"));
     let missing = datadog_files(ws.path(), &["gone.datadog"]);

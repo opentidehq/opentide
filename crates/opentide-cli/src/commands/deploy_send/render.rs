@@ -308,6 +308,20 @@ pub(super) const fn rendering(platform: PlatformId) -> Rendering {
     }
 }
 
+/// The properties an update changed, as its event names them (Datadog's
+/// `changed`, a comma-separated list): what the result's `changed` lists.
+fn changed_of(done: &DeployOutcome) -> Vec<String> {
+    done.events
+        .iter()
+        .flat_map(|event| event.fields.iter())
+        .filter(|(key, _)| key == "changed")
+        .flat_map(|(_, value)| value.split(','))
+        .map(str::trim)
+        .filter(|property| !property.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Where a rule's outcome is rendered.
 pub(super) struct At<'a> {
     /// The platform's name: a built-in's id, or a plugin's.
@@ -360,8 +374,13 @@ impl Sender<'_, '_> {
                             None => {}
                         }
                     }
+                    // A planned update the tenant answered by creating the
+                    // rule again, its recorded one gone (Datadog's
+                    // `datadog_rule_recreated`, #3415): what was done.
+                    Applied::Created => result.action = Some("create".to_owned()),
                     _ => {}
                 }
+                result.changed = changed_of(&done);
                 self.render_effect(&mut result, (platform, at.tenant), effect, &no_id);
                 log.finished(result);
                 Ok(false)
