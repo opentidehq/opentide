@@ -16,7 +16,7 @@
 //! and the status, exit code and failure the envelope takes from it.
 //!
 //! `.datadog` query files are checked as searches on the Datadog tenants'
-//! Logs Search ([`searches`], #3416).
+//! Logs Search (`searches`, #3416).
 
 use std::path::Path;
 use std::time::{Duration, Instant};
