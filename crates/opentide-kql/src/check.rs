@@ -2408,11 +2408,43 @@ fn tables(
                             .is_some_and(|names| names.contains(name))
                     })
             };
+            // Only a binding in scope here: a `let` before this statement,
+            // at its level or one that holds it, or a parameter of a
+            // function around it (#3442).
+            let at = node.text_range().start();
+            let bound_in_other_case = |name: &str| {
+                let same = |bound: &str| bound.eq_ignore_ascii_case(name);
+                // The walk's parents: `parent()` makes a node each call.
+                // A `let` with none is at the top, whose scope is the rest.
+                nodes
+                    .iter()
+                    .enumerate()
+                    .filter(|&(j, n)| {
+                        n.kind() == K::LET_STATEMENT
+                            && n.text_range().end() <= at
+                            && walk
+                                .parent(j)
+                                .and_then(|p| nodes.get(p))
+                                .is_none_or(|p| p.text_range().contains(at))
+                    })
+                    .find_map(|(_, n)| {
+                        with_ast(n, |s: ast::LetStatement| s.name())
+                            .flatten()
+                            .filter(|t| same(t.text()))
+                            .map(|t| t.text().to_owned())
+                    })
+                    .or_else(|| {
+                        over.iter().find_map(|&j| {
+                            params.get(j)?.as_ref()?.iter().find(|p| same(p)).cloned()
+                        })
+                    })
+            };
             check_table_named(
                 crate::schema::unquote_name(name.text()),
                 range_of(lines, node.text_range()),
                 catalog,
                 binds,
+                bound_in_other_case,
                 out,
             );
         }
