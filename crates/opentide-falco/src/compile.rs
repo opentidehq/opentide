@@ -1562,6 +1562,33 @@ pub fn output_prefixes(rest: &str) -> Vec<(Expr, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
+    /// A plugin source resolves names through `gen_event` and the classes
+    /// of its own plugin and Sysdig fields, each once: a Sysdig source's
+    /// classes include Sysdig's own (`ct.targetaccountid`), and never one
+    /// whose fields belong to another source (#3446).
+    #[test]
+    fn a_source_has_its_own_classes_once() {
+        let catalog = Catalog::cached();
+        for source in ["awscloudtrail", "aws_cloudtrail", "k8s_audit", "okta"] {
+            let classes = classes_for(catalog, source);
+            assert_eq!(classes.first().map(String::as_str), Some("gen_event"));
+            let unique: BTreeSet<&String> = classes.iter().collect();
+            assert_eq!(unique.len(), classes.len(), "{source}: {classes:?}");
+            for class in &classes[1..] {
+                assert!(
+                    catalog
+                        .fields
+                        .iter()
+                        .any(|f| &f.class == class && catalog.applies(f, source)),
+                    "{source}: {class} has no field of the source"
+                );
+            }
+        }
+        assert!(classes_for(catalog, "awscloudtrail").contains(&"sysdig".to_owned()));
+        assert!(!classes_for(catalog, "aws_cloudtrail").contains(&"sysdig".to_owned()));
+    }
 
     /// A source's classes and fields, kept from their first use, are what a
     /// scan gives: for every source the catalog lists, and one it does not.

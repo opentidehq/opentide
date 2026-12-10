@@ -247,6 +247,13 @@ mod tests {
     }
 
     #[test]
+    fn alias_names_the_source_to_write() {
+        assert_eq!(alias("aws_cloudtrail"), Some("awscloudtrail"));
+        assert_eq!(alias("awscloudtrail"), None);
+        assert_eq!(alias("k8s_audit"), None);
+    }
+
+    #[test]
     fn judge_tells_custom_managed_and_unknown_apart() {
         assert_eq!(judge("syscall"), Verdict::Custom(&SOURCES[0]));
         assert!(matches!(judge("guardduty"), Verdict::Custom(s) if s.name == "guardduty"));

@@ -849,7 +849,6 @@ fn sysdig_shape_and_tuning_cases() -> Vec<(&'static str, Json)> {
             "sysdig_priority",
             merged(&r, &json!({"priority": "SEVERE"})),
         ),
-        ("sysdig_source", merged(&r, &json!({"source": "K8s-Audit"}))),
         (
             "sysdig_exception_shape",
             merged(&r, &json!({"exceptions": [{"name": "", "fields": "a"}]})),
@@ -1043,9 +1042,13 @@ fn sysdig_source_is_one_sysdig_runs() {
     );
     assert!(!error.context.contains_key("suggestion"));
 
-    // A name the shape refuses is `sysdig_source` alone.
+    // A malformed name is unknown too (sysdig-1.1 retires `sysdig_source`),
+    // with the source it spells.
     let shape = merged(&r, &json!({"source": "K8s-Audit"}));
-    assert!(sysdig::source_issue(json_node(&shape).node()).is_none());
+    let issue = sysdig::source_issue(json_node(&shape).node()).unwrap();
+    assert_eq!(issue.code, "sysdig_source_unknown");
+    assert_eq!(issue.suggestion, Some("k8s_audit"));
+    assert!(sysdig::block_codes(json_node(&shape).node()).is_empty());
     // A block without `status` is left to the missing field.
     assert!(sysdig::source_issue(json_node(&json!({"source": "x"})).node()).is_none());
 

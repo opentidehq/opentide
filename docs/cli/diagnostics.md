@@ -490,7 +490,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_list_self_reference`](#sysdig_list_self_reference) | A block list names itself as one of its items, so its own name stays in the expanded condition. |
 | [`sysdig_priority`](#sysdig_priority) | `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively. |
 | [`sysdig_rule_shape`](#sysdig_rule_shape) | A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both. |
-| [`sysdig_source`](#sysdig_source) | `source` is not an event source name (`[a-z][a-z0-9_]*`). |
+| [`sysdig_source`](#sysdig_source) | Retired in opentide 1.3.0; `sysdig_source_unknown`, at the block's `source`, with the source to write (sysdig-1.1). |
 | [`sysdig_source_managed_only`](#sysdig_source_managed_only) | The Sysdig block's `source` is one only Sysdig-managed policies hold. |
 | [`sysdig_source_unknown`](#sysdig_source_unknown) | The Sysdig block's `source` is not an event source Sysdig runs. |
 | [`sysdig_tuning_keys`](#sysdig_tuning_keys) | A tuning (`append_to_rule`) inherits `output`, `priority`, `policies`, `source`, and `name` from the rule it tunes, so it must not set them. |
@@ -9109,19 +9109,21 @@ Change the file where the frame points, then run `opentide validate` again.
 
 ## sysdig_source
 
-`source` is not an event source name (`[a-z][a-z0-9_]*`).
+Retired in opentide 1.3.0; `sysdig_source_unknown`, at the block's `source`, with the source to write (sysdig-1.1).
 
-Named by `opentide validate`: the Sysdig block's model check reports a `schema_validation` finding on the object whose message lists the codes it broke (`SysdigConfig validation failed with code(s): ...`), and an editor running `opentide lsp start` shows that finding. The analysis engine reported it a second time until UC-2.6; `opentide validate` is the one authority for the block's constraints.
+Severity: error, while it was reported. The Sysdig block's `source` was not an event source name (`[a-z][a-z0-9_]*`).
+
+Until opentide 1.3.0, `opentide validate` named it in the Sysdig block's `schema_validation` finding (`SysdigConfig validation failed with code(s): ...`). sysdig-1.1 names the sources Sysdig runs, so any other value, malformed or not, is `sysdig_source_unknown` at `configurations.sysdig.source`, with the closest source suggested (`K8s-Audit`: `k8s_audit`). No command reports `sysdig_source` now.
 
 ### Example
 
 ```text
-opentide validate
+opentide explain sysdig_source_unknown
 ```
 
 ### How to fix
 
-Change the file where the frame points, then run `opentide validate` again.
+Nothing to fix: no command reports this code any more. A suppression list or SARIF baseline that names it can drop it.
 
 ## sysdig_source_managed_only
 
@@ -9146,7 +9148,7 @@ Write the rule against a source a custom rule may name, usually `syscall` (its p
 
 The Sysdig block's `source` is not an event source Sysdig runs.
 
-Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at `configurations.sysdig.source`, and shown by an editor running `opentide lsp start`. Sysdig runs these sources: `syscall` (the default), `awscloudtrail`, `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`, `guardduty` and `windows`. The commonest case is `aws_cloudtrail`, the upstream Falco plugin's name: Sysdig accepts a rule of that source with `200`, but never validates nor runs it, hides it from its rule summaries, and refuses to join it to an `awscloudtrail` policy, so the deploy that follows fails too. When the name is that alias or a near miss of a source, the finding suggests the source; `opentide validate --fix` rewrites `aws_cloudtrail` to `awscloudtrail`.
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at `configurations.sysdig.source`, and shown by an editor running `opentide lsp start`. Sysdig runs these sources: `syscall` (the default), `awscloudtrail`, `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`, `guardduty` and `windows`. The commonest case is `aws_cloudtrail`, the upstream Falco plugin's name: Sysdig accepts a rule of that source with `200`, but never validates nor runs it, hides it from its rule summaries, and refuses to join it to an `awscloudtrail` policy, so the deploy that follows fails too. A malformed name (`K8s-Audit`) is the same finding: since sysdig-1.1 it replaces `sysdig_source`, which only checked the name's shape. When the name is that alias or a near miss of a source, the finding suggests the source; `opentide validate --fix` rewrites `aws_cloudtrail` to `awscloudtrail`. Another suggestion (`K8s-Audit` to `k8s_audit`) is offered as a fix to review, not applied.
 
 ### Example
 

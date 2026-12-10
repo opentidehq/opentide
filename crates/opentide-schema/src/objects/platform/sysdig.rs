@@ -12,7 +12,7 @@ use garde::Validate;
 use opentide_core::falco::{
     EXPANSION_LIMIT, LIST_OPERATORS, TUNING_FORBIDDEN, definition_name_ok, flatten_lists, is_blank,
     is_exception_operator, is_list_comparison, is_modified_operator, list_inside, normalize_comp,
-    priority_ok, source_ok, upsert, value_passes,
+    priority_ok, upsert, value_passes,
 };
 use opentide_core::sysdig::{self, Verdict};
 use schemars::JsonSchema;
@@ -154,12 +154,7 @@ pub fn garde_minimum_engine_version(value: &Option<i64>, _pins: &Pins) -> garde:
 
 fn garde_block(block: &SysdigConfig, _pins: &Pins) -> garde::Result {
     crate::objects::platform::garde_named("SysdigConfig", block)?;
-    match block
-        .source
-        .as_deref()
-        .filter(|name| source_ok(name))
-        .and_then(source_issue_of)
-    {
+    match block.source.as_deref().and_then(source_issue_of) {
         Some(issue) => Err(garde::Error::new(format!(
             "{}: source: {}",
             issue.code, issue.message
@@ -190,8 +185,8 @@ fn raw_block(node: Node<'_>, cx: &mut Context) -> bool {
     converts
 }
 
-/// A block's `source` that is a well-formed name (`sysdig_source` passes)
-/// but not one a custom Sysdig rule may name ([`opentide_core::sysdig`]).
+/// A block's `source` that is not one a custom Sysdig rule may name
+/// ([`opentide_core::sysdig`], sysdig-1.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceIssue {
     /// `sysdig_source_unknown` or `sysdig_source_managed_only`.
@@ -205,16 +200,15 @@ pub struct SourceIssue {
 
 /// The [`SourceIssue`] of a raw block, judged as [`block_codes`] judges the
 /// block (a mapping with a `status`, within the budget); `None` when the
-/// block names no `source`, a source Sysdig runs, or a name `sysdig_source`
-/// already refuses.
+/// block names no `source` or a source a custom rule may name. A malformed
+/// name (`K8s-Audit`) is unknown too, with its closest source suggested.
 pub fn source_issue(raw: Node<'_>) -> Option<SourceIssue> {
     if !is_map(Some(raw)) || !present(get(Some(raw), "status")) || !super::within_budget(raw) {
         return None;
     }
     let name = get(Some(raw), "source")
         .filter(|node| present(Some(*node)))?
-        .as_str()
-        .filter(|name| source_ok(name))?;
+        .as_str()?;
     source_issue_of(name)
 }
 
@@ -222,7 +216,8 @@ pub fn source_issue(raw: Node<'_>) -> Option<SourceIssue> {
 /// besides the named check's.
 pub const CONSTRAINT_CODES: [&str; 2] = ["sysdig_source_unknown", "sysdig_source_managed_only"];
 
-/// The [`SourceIssue`] of a source name that `sysdig_source` accepts.
+/// The [`SourceIssue`] of a source name, `None` for one a custom rule may
+/// name.
 pub fn source_issue_of(name: &str) -> Option<SourceIssue> {
     match sysdig::judge(name) {
         Verdict::Custom(_) => None,
@@ -740,11 +735,6 @@ pub fn block_codes(raw: Node<'_>) -> BTreeSet<&'static str> {
         && !priority.as_str().is_some_and(priority_ok)
     {
         codes.insert("sysdig_priority");
-    }
-    if let Some(source) = field("source").filter(|node| present(Some(*node)))
-        && !source.as_str().is_some_and(source_ok)
-    {
-        codes.insert("sysdig_source");
     }
     let exceptions = field("exceptions").filter(|node| present(Some(*node)));
     if let Some(exceptions) = exceptions {
