@@ -122,7 +122,7 @@ struct Count {
 
 /// Runs `cargo xtask throughput`.
 pub fn main(args: &ThroughputArgs) -> ExitCode {
-    match run(args) {
+    match run(args, Path::new(PROFILES), &output) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(error) => {
@@ -132,8 +132,10 @@ pub fn main(args: &ThroughputArgs) -> ExitCode {
     }
 }
 
-fn run(args: &ThroughputArgs) -> Result<bool> {
-    let counts = counts(args, Path::new(PROFILES), &output)?;
+/// Counts, then records or checks: true when the counts are recorded or
+/// within their budgets.
+fn run(args: &ThroughputArgs, profiles: &Path, run_command: Run) -> Result<bool> {
+    let counts = counts(args, profiles, run_command)?;
     let environment = environment();
     if args.record {
         record(args, &counts, &environment)?;
@@ -1399,5 +1401,26 @@ fn=(1)
             }),
             "1000"
         );
+    }
+
+    #[test]
+    fn a_record_is_then_within_its_budgets_and_a_check_finds_a_change() {
+        let fake = Fake::new();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let budgets = dir.path().join("instructions.toml");
+        let profiles = dir.path().join("profiles");
+        let ask = |record: bool, runs: usize| ThroughputArgs {
+            budgets: budgets.clone(),
+            runs,
+            ..args(&["modifiers"], record)
+        };
+        // Recorded from one run: 100 instructions, then checked against it.
+        assert!(run(&ask(true, 1), &profiles, &|c| fake.run(c)).expect("record"));
+        let written = std::fs::read_to_string(&budgets).expect("budgets");
+        assert!(written.contains("[modifiers]\ndeploy-plan = 100\ndeploy-plan_allocations = 3\n"));
+        assert!(run(&ask(false, 1), &profiles, &|c| fake.run(c)).expect("check"));
+        // Recorded from two runs, the highest (110): one run's 100 is 9% under.
+        assert!(run(&ask(true, 2), &profiles, &|c| fake.run(c)).expect("record"));
+        assert!(!run(&ask(false, 1), &profiles, &|c| fake.run(c)).expect("check"));
     }
 }
