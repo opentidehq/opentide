@@ -3977,6 +3977,14 @@ mod tests {
             "render chart types complete after the operator, got {:?}",
             items.iter().map(|i| &i.label).collect::<Vec<_>>()
         );
+        // `render`'s `with (…)` properties are not options after it (#3439).
+        assert!(
+            !items
+                .iter()
+                .any(|i| i.label == "title=" || i.label == "title"),
+            "a `with` property completes after render: {:?}",
+            items.iter().map(|i| &i.label).collect::<Vec<_>>()
+        );
         assert!(
             !render.trim_end().ends_with("kind="),
             "this fixture must not depend on kind="
