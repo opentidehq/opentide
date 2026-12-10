@@ -597,12 +597,17 @@ pub enum NotModelled {
     ReadOnly,
     /// Graph deprecated it; deploy never sends it.
     Deprecated,
+    /// A tenant returns it, but the Graph beta reference does not list it;
+    /// deploy never sends it, and a drift check ignores it (#3426).
+    Undocumented,
 }
 
 /// Every writable property of the Graph beta API the block does not model,
 /// as `type.property`, and why (microsoft-defender-1.0, Beta properties not
 /// modelled). Every other property of the API's types is a key of the block.
-pub const NOT_MODELLED: [(&str, NotModelled); 26] = [
+/// An [`NotModelled::Undocumented`] row is a property a tenant answers with
+/// that the reference does not list yet.
+pub const NOT_MODELLED: [(&str, NotModelled); 27] = [
     ("detectionRule.id", NotModelled::SetByDeploy),
     ("detectionRule.displayName", NotModelled::SetByDeploy),
     ("detectionRule.description", NotModelled::SetByDeploy),
@@ -614,6 +619,7 @@ pub const NOT_MODELLED: [(&str, NotModelled); 26] = [
     ("detectionRule.detectorId", NotModelled::Deprecated),
     ("detectionRule.isEnabled", NotModelled::Deprecated),
     ("detectionRule.lastRunDetails", NotModelled::Deprecated),
+    ("detectionRule.contentProvenance", NotModelled::Undocumented),
     ("queryCondition.queryText", NotModelled::SetByDeploy),
     (
         "queryCondition.lastModifiedDateTime",
