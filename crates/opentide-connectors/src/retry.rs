@@ -14,13 +14,28 @@
 //!   idempotent request: by default a `GET`, `HEAD`, `OPTIONS`, `PUT` or
 //!   `DELETE`. A `PUT` that replaces a resource it names by id (a watchlist,
 //!   a report) and a `DELETE` leave the tenant as the first copy did. A
-//!   connector marks a request that is not idempotent whatever its method
+//!   connector marks a request idempotent or not whatever its method
 //!   ([`Request::set_idempotent`](crate::transport::Request::set_idempotent)):
 //!   Sysdig's `PUT`s send back the tenant's object with the `version` it
 //!   held, so a second copy after the tenant applied the first names a stale
-//!   version. `POST` and `PATCH` create rules, start searches and run
-//!   JSON-RPC calls: the tenant may have acted on a request it answered with
-//!   a 502, so they are sent once, and the answer is the caller's to read.
+//!   version, and are not. `POST` and `PATCH` create rules, start search
+//!   jobs and run JSON-RPC calls: the tenant may have acted on a request it
+//!   answered with a 502, so they are sent once, and the answer is the
+//!   caller's to read.
+//! - A `POST` that only reads a query and answers it in the same call
+//!   creates nothing on the tenant, so a second copy leaves it as the first
+//!   did, and the connector marks it idempotent (#3425): a Log Analytics
+//!   query (Sentinel, `/v1/workspaces/{id}/query`), a Graph advanced hunting
+//!   query (Microsoft Defender, `/security/runHuntingQuery`), Splunk's search
+//!   parser (`search/v2/parser`), Carbon Black Cloud's `search_validation`,
+//!   Graylog's query check and search (`/api/search/validate`,
+//!   `/api/search/messages`), and the searches and checks Elastic sends to
+//!   Elasticsearch (`_query`, `_search`, `_eql/search`). Entra ID's token
+//!   `POST` is marked the same way: issuing a token changes nothing. A
+//!   `POST` that starts a search job (Splunk's `search/jobs`, Carbon Black
+//!   Cloud's `search_jobs`, CrowdStrike's query jobs, a SentinelOne
+//!   PowerQuery) leaves a job on the tenant, and is still sent once. A deploy
+//!   write never is marked.
 //! - Any other answer, a 500 included, is returned at once: a server error
 //!   that is not a gateway's or a rate limit's does not go away on its own.
 //! - A request sent and not answered within the tenant's timeout is not

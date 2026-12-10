@@ -171,12 +171,12 @@ pub enum ConnectorError {
         /// The status the gateway answered.
         status: u16,
     },
-    /// The tenant answered a request that only reads (a query) with a
-    /// status that says nothing about the request ([`inconclusive`]): a
-    /// server error (5xx), or a 408 or 429 still there after the retries.
-    /// Neither a refusal of the query nor proof that it runs (#3425).
+    /// The tenant answered a query with a status that says nothing about the
+    /// query ([`is_inconclusive`]): a server error (5xx), or a 408 or 429 still
+    /// there after the retries. Neither a refusal of the query nor proof
+    /// that it runs: `validate query --live` reports it unverified (#3425).
     #[error("{message}")]
-    ServerError {
+    Inconclusive {
         /// The platform's identifier.
         platform: String,
         /// The tenant's name.
@@ -222,15 +222,15 @@ impl ConnectorError {
     }
 
     /// An answer of *status* to a query of the tenant *tenant* of *platform*
-    /// that says nothing about the query (a [`ConnectorError::ServerError`]).
-    pub fn server_error(
+    /// that says nothing about the query (a [`ConnectorError::Inconclusive`]).
+    pub fn inconclusive(
         platform: &str,
         tenant: &str,
         status: u16,
         message: impl Into<String>,
         detail: Option<String>,
     ) -> Self {
-        Self::ServerError {
+        Self::Inconclusive {
             platform: platform.to_owned(),
             tenant: tenant.to_owned(),
             message: message.into(),
@@ -262,7 +262,7 @@ impl ConnectorError {
                 detail: Some(detail),
                 ..
             }
-            | Self::ServerError {
+            | Self::Inconclusive {
                 message,
                 detail: Some(detail),
                 ..
@@ -288,10 +288,11 @@ impl ConnectorError {
     }
 }
 
-/// Whether an answer of *status* to a request that only reads says nothing
-/// about the request: a server error (500 to 599), a request timeout (408)
-/// or a rate limit (429). Any other 4xx is about the request itself.
-pub fn inconclusive(status: u16) -> bool {
+/// Whether an answer of *status* to a query says nothing about the query: a
+/// server error (500 to 599), a request timeout (408) or a rate limit (429),
+/// the last two still there after the retries ([`crate::retry`]). Any other
+/// 4xx is about the request itself (#3425).
+pub fn is_inconclusive(status: u16) -> bool {
     (500..=599).contains(&status) || status == 408 || status == 429
 }
 
@@ -364,19 +365,21 @@ pub fn from_reqwest(
 mod tests {
     use super::*;
 
+    /// Each side of each bound: 408 and 429 are the only 4xx that say
+    /// nothing about the query, and every 5xx is a server's.
     #[test]
     fn a_server_error_a_timeout_or_a_rate_limit_is_inconclusive() {
         for status in [408, 429, 500, 502, 503, 504, 599] {
-            assert!(inconclusive(status), "{status}");
+            assert!(is_inconclusive(status), "{status}");
         }
         for status in [200, 400, 401, 403, 404, 407, 409, 428, 430, 499, 600] {
-            assert!(!inconclusive(status), "{status}");
+            assert!(!is_inconclusive(status), "{status}");
         }
     }
 
     #[test]
-    fn a_server_errors_text_carries_the_platforms_message() {
-        let error = ConnectorError::server_error(
+    fn an_inconclusive_answers_text_carries_the_platforms_message() {
+        let error = ConnectorError::inconclusive(
             "sentinel",
             "lab",
             503,
@@ -393,7 +396,7 @@ mod tests {
         );
         assert_eq!(error.failure_code(), COMMAND_FAILED);
         assert!(!error.is_unreachable());
-        let ConnectorError::ServerError {
+        let ConnectorError::Inconclusive {
             platform,
             tenant,
             status,
@@ -402,8 +405,14 @@ mod tests {
         else {
             panic!("{error:?}")
         };
-        assert_eq!((platform.as_str(), tenant.as_str(), *status), ("sentinel", "lab", 503));
-        let bare = ConnectorError::server_error("sentinel", "lab", 500, "HTTP 500", Some(String::new()));
+        assert_eq!(
+            (platform.as_str(), tenant.as_str(), *status),
+            ("sentinel", "lab", 503)
+        );
+        let bare =
+            ConnectorError::inconclusive("sentinel", "lab", 500, "HTTP 500", Some(String::new()));
         assert_eq!(bare.text(), "HTTP 500");
+        let none = ConnectorError::inconclusive("sentinel", "lab", 500, "HTTP 500", None);
+        assert_eq!(none.text(), "HTTP 500");
     }
 }

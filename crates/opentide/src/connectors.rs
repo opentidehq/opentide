@@ -675,6 +675,12 @@ impl From<ConnectorError> for Error {
                 detail,
                 ..
             } => ("query_timed_out", platform, tenant, detail),
+            ConnectorError::Inconclusive {
+                platform,
+                tenant,
+                detail,
+                ..
+            } => ("query_inconclusive", platform, tenant, detail),
             ConnectorError::Gateway {
                 platform, tenant, ..
             } => ("tenant_gateway", platform, tenant, None),
@@ -702,7 +708,7 @@ mod tests {
     }
 
     /// One error of each kind with its code.
-    fn connector_error_cases(platform: &str, tenant: &str) -> [(ConnectorError, &'static str); 10] {
+    fn connector_error_cases(platform: &str, tenant: &str) -> [(ConnectorError, &'static str); 11] {
         let (platform, tenant) = (platform.to_owned(), tenant.to_owned());
         [
             (
@@ -775,6 +781,16 @@ mod tests {
                     timeout: Duration::from_secs(5),
                 },
                 "query_timed_out",
+            ),
+            (
+                ConnectorError::inconclusive(
+                    &platform,
+                    &tenant,
+                    503,
+                    "HTTP 503 on prod",
+                    Some("busy".into()),
+                ),
+                "query_inconclusive",
             ),
             (
                 ConnectorError::authentication(&platform, &tenant, "bad token"),

@@ -536,7 +536,8 @@ impl<'a> Client<'a> {
             .basic_auth(token.expose(), Some("token"));
         if path == VALIDATE_PATH || path == MESSAGES_PATH {
             // A query's check or search writes nothing (`HttpClient::writes_taken`),
-            // so a 429 or a gateway's 502, 503 or 504 is sent again (#3425).
+            // so a 408, a 429 or a gateway's 502, 503 or 504 is sent again
+            // (`crate::retry`, #3425).
             builder = builder.read_only().idempotent();
         }
         if let Some(timeout) = timeout {
@@ -1175,11 +1176,23 @@ impl Rows {
     }
 }
 
-fn refused(cx: TenantContext<'_>, error: &ApiError) -> ConnectorError {
+/// A query's check or search Graylog answered with *error*: a server error,
+/// or a 408 or 429 still there after the retries, says nothing about the
+/// query ([`ConnectorError::Inconclusive`], #3425); any other is a refusal.
+fn refused(tenant: &str, error: &ApiError) -> ConnectorError {
+    if crate::error::is_inconclusive(error.status) {
+        return ConnectorError::inconclusive(
+            PLATFORM,
+            tenant,
+            error.status,
+            format!("Graylog answered HTTP {} on {tenant}", error.status),
+            Some(error.detail()),
+        );
+    }
     ConnectorError::Refused {
         platform: PLATFORM.to_owned(),
-        tenant: cx.tenant.label.tenant.clone(),
-        message: format!("Graylog refused the query on {}", cx.tenant.label.tenant),
+        tenant: tenant.to_owned(),
+        message: format!("Graylog refused the query on {tenant}"),
         detail: Some(error.detail()),
     }
 }
@@ -1560,7 +1573,7 @@ impl LiveValidator for Graylog {
             let verdict = client
                 .validate_query(&Json::Object(body), Some(request.timeout))
                 .await?
-                .map_err(|error| refused(cx, &error))?;
+                .map_err(|error| refused(&cx.tenant.label.tenant, &error))?;
             let Verdict { errors, warnings } = verdict;
             if !errors.is_empty() {
                 return Err(ConnectorError::Refused {
@@ -1619,7 +1632,7 @@ impl QueryRunner for Graylog {
             let version = client
                 .version()
                 .await?
-                .map_err(|error| refused(cx, &error))?;
+                .map_err(|error| refused(&cx.tenant.label.tenant, &error))?;
             if let Some(fields) = requested_fields(&request.text, version) {
                 body.insert(
                     "fields".into(),
@@ -1629,7 +1642,7 @@ impl QueryRunner for Graylog {
             let Rows { columns, rows } = client
                 .search_messages(&Json::Object(body), Some(request.timeout))
                 .await?
-                .map_err(|error| refused(cx, &error))?;
+                .map_err(|error| refused(&cx.tenant.label.tenant, &error))?;
             let truncated = rows.len() > request.limit;
             Ok(QueryOutcome {
                 columns,
@@ -1693,6 +1706,48 @@ mod tests {
             r#"{"entity": {"title": "t"}, "share_request": {}}"#,
         );
         assert_eq!(definition_of(&wrapped).unwrap().len(), 1);
+    }
+
+    /// A query Graylog answered with a server error, or a 408 or 429 still
+    /// there after the retries, is inconclusive; any other status refuses it
+    /// (#3425).
+    #[test]
+    fn a_server_error_to_a_query_is_inconclusive() {
+        let error = |status| ApiError {
+            method: "POST".into(),
+            path: VALIDATE_PATH.into(),
+            status,
+            message: "busy".into(),
+            errors: Vec::new(),
+        };
+        let unavailable = refused("lab", &error(503));
+        assert_eq!(unavailable.text(), "Graylog answered HTTP 503 on lab: busy");
+        assert!(
+            matches!(
+                unavailable,
+                ConnectorError::Inconclusive { status: 503, .. }
+            ),
+            "{unavailable:?}"
+        );
+        let bad = refused("lab", &error(400));
+        assert_eq!(bad.text(), "Graylog refused the query on lab: busy");
+        assert!(matches!(bad, ConnectorError::Refused { .. }), "{bad:?}");
+        for (status, inconclusive) in [
+            (407, false),
+            (408, true),
+            (429, true),
+            (499, false),
+            (500, true),
+        ] {
+            assert_eq!(
+                matches!(
+                    refused("lab", &error(status)),
+                    ConnectorError::Inconclusive { .. }
+                ),
+                inconclusive,
+                "{status}"
+            );
+        }
     }
 
     #[test]

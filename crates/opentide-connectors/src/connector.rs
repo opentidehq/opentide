@@ -611,9 +611,8 @@ impl From<ConnectorError> for DeployError {
     fn from(error: ConnectorError) -> Self {
         let (code, scope) = deploy_code(&error);
         let status = match &error {
-            ConnectorError::Gateway { status, .. } | ConnectorError::ServerError { status, .. } => {
-                Some(*status)
-            }
+            ConnectorError::Gateway { status, .. }
+            | ConnectorError::Inconclusive { status, .. } => Some(*status),
             _ => None,
         };
         Self {
@@ -702,7 +701,7 @@ fn deploy_code(error: &ConnectorError) -> (&'static str, DeployScope) {
         ConnectorError::Authentication { .. } => ("authentication_failed", Tenant),
         ConnectorError::QueryTimedOut { .. } => ("query_timed_out", Rule),
         ConnectorError::Gateway { .. } => ("tenant_gateway", Tenant),
-        ConnectorError::ServerError { .. } => ("tenant_server_error", Rule),
+        ConnectorError::Inconclusive { .. } => ("query_inconclusive", Rule),
         ConnectorError::Cancelled => ("interrupted", Tenant),
         ConnectorError::NetworkUnavailable { .. } => ("network_unavailable", Tenant),
     }
@@ -754,7 +753,7 @@ fn located(error: &ConnectorError) -> Vec<(String, String)> {
             detail,
             ..
         }
-        | ConnectorError::ServerError {
+        | ConnectorError::Inconclusive {
             platform,
             tenant,
             detail,
@@ -1529,7 +1528,7 @@ mod tests {
             (gateway.failure.code, gateway.failure.status),
             ("tenant_gateway", Some(502))
         );
-        let server: DeployError = ConnectorError::server_error(
+        let server: DeployError = ConnectorError::inconclusive(
             "sentinel",
             "soc",
             503,
@@ -1540,7 +1539,7 @@ mod tests {
         assert_eq!(server.scope, DeployScope::Rule);
         assert_eq!(
             (server.failure.code, server.failure.status),
-            ("tenant_server_error", Some(503))
+            ("query_inconclusive", Some(503))
         );
         assert_eq!(
             server.failure.fields,

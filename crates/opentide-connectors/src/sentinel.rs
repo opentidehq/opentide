@@ -380,8 +380,9 @@ impl Sentinel {
                     .header("Content-Type", "application/json")
                     .header("Prefer", format!("wait={wait}"))
                     .body(bytes.clone())
-                    // A query only reads: a 429 or a gateway's 502, 503 or
-                    // 504 is sent again, `Retry-After` honoured (#3425).
+                    // A query only reads: a 408, a 429 or a gateway's 502,
+                    // 503 or 504 is sent again, `Retry-After` honoured
+                    // (`crate::retry`, #3425).
                     .idempotent()
             })
             .await?;
@@ -761,30 +762,40 @@ fn filled_member(member: &Member) -> Option<&Json> {
     member.get().filter(|value| value.is_filled())
 }
 
-/// A query answered with *answer*, not a 200: a status that says nothing
-/// about the query ([`crate::error::inconclusive`]: 5xx, 408, 429) is a
-/// [`ConnectorError::ServerError`], any other a refusal of the query. Both
-/// name the status and Log Analytics' `error.code`, and carry its own message.
+/// A query answered with *answer*, not a 200 (#3425): a status that says
+/// nothing about the query ([`crate::error::is_inconclusive`]: 5xx, 408,
+/// 429) is [`ConnectorError::Inconclusive`], any other a refusal of the
+/// query. Both name the status and Log Analytics' `error.code`, and carry its
+/// own message without that code again.
 fn query_failure(answer: &Answer, tenant: &str) -> ConnectorError {
     let status = answer.status;
-    let code = answer
-        .error_code()
+    let code = answer.error_code();
+    let named = code
+        .as_deref()
         .map(|code| format!(" ({code})"))
         .unwrap_or_default();
-    let detail = Some(inner_message(answer));
-    if crate::error::inconclusive(status) {
-        ConnectorError::server_error(
+    let said = inner_message(answer);
+    let detail = match code {
+        Some(code) if said == code => None,
+        Some(code) => Some(
+            said.strip_prefix(&format!("{code}: "))
+                .map_or_else(|| said.clone(), str::to_owned),
+        ),
+        None => Some(said),
+    };
+    if crate::error::is_inconclusive(status) {
+        ConnectorError::inconclusive(
             PLATFORM,
             tenant,
             status,
-            format!("Log Analytics answered HTTP {status}{code} on {tenant}"),
+            format!("Log Analytics answered HTTP {status}{named} on {tenant}"),
             detail,
         )
     } else {
         ConnectorError::refused(
             PLATFORM,
             tenant,
-            format!("Log Analytics refused the query on {tenant} with HTTP {status}{code}"),
+            format!("Log Analytics refused the query with HTTP {status}{named} on {tenant}"),
             detail,
         )
     }
@@ -1288,6 +1299,87 @@ mod tests {
         ] {
             assert_eq!(error(body), (String::new(), body.into()), "{body}");
         }
+    }
+
+    /// A query's failure names the status and `error.code` (#3425): a 5xx, a
+    /// 408 or a 429 is inconclusive, any other status a refusal; the
+    /// detail is Log Analytics' own message without the code again.
+    #[test]
+    fn a_failed_query_is_inconclusive_or_refused_by_its_status() {
+        let failure = |status: u16, body: &str| match query_failure(&answered(status, body), "lab")
+        {
+            ConnectorError::Inconclusive {
+                message,
+                status: kept,
+                detail,
+                ..
+            } => {
+                assert_eq!(kept, status);
+                ("inconclusive", message, detail)
+            }
+            ConnectorError::Refused {
+                message, detail, ..
+            } => ("refused", message, detail),
+            other => panic!("{other:?}"),
+        };
+        let unavailable = r#"{"error":{"code":"ServiceUnavailable","message":"Unexpected Error"}}"#;
+        assert_eq!(
+            failure(503, unavailable),
+            (
+                "inconclusive",
+                "Log Analytics answered HTTP 503 (ServiceUnavailable) on lab".to_owned(),
+                Some("Unexpected Error".to_owned())
+            )
+        );
+        let semantic = r#"{"error":{"code":"BadArgumentError","message":"The request had some invalid properties","innererror":{"code":"SemanticError","message":"'whre' is not a function"}}}"#;
+        assert_eq!(
+            failure(400, semantic),
+            (
+                "refused",
+                "Log Analytics refused the query with HTTP 400 (BadArgumentError) on lab"
+                    .to_owned(),
+                Some("'whre' is not a function".to_owned())
+            )
+        );
+        assert_eq!(
+            failure(429, "throttled"),
+            (
+                "inconclusive",
+                "Log Analytics answered HTTP 429 on lab".to_owned(),
+                Some("Log Analytics answered HTTP 429 Too Many Requests".to_owned())
+            )
+        );
+        assert_eq!(
+            failure(500, r#"{"error":{"code":"InternalServerError"}}"#),
+            (
+                "inconclusive",
+                "Log Analytics answered HTTP 500 (InternalServerError) on lab".to_owned(),
+                None
+            )
+        );
+        assert_eq!(
+            failure(408, r#"{"error":{"code":"c","message":"m","target":"t"}}"#),
+            (
+                "inconclusive",
+                "Log Analytics answered HTTP 408 (c) on lab".to_owned(),
+                Some("m (target: t)".to_owned())
+            )
+        );
+        // A message that does not start with the code is kept whole.
+        assert_eq!(
+            failure(
+                404,
+                r#"{"error":{"code":"NotFound","innererror":{"message":"no workspace"}}}"#
+            ),
+            (
+                "refused",
+                "Log Analytics refused the query with HTTP 404 (NotFound) on lab".to_owned(),
+                Some("no workspace".to_owned())
+            )
+        );
+        assert_eq!(failure(407, "").0, "refused");
+        assert_eq!(failure(499, "").0, "refused");
+        assert_eq!(failure(599, "").0, "inconclusive");
     }
 
     /// The message of a Log Analytics error: the KQL parser's, the

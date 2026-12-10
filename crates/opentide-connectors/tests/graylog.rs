@@ -872,6 +872,64 @@ fn the_live_check_fails_on_an_error_verdict() {
     assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
 }
 
+/// A query check only reads, so Graylog's 503 is sent again and the next
+/// answer is the check's; a 503 on every send leaves it inconclusive, not
+/// refused (#3425).
+#[test]
+fn the_live_check_sends_a_transient_answer_again() {
+    let run = |answers: &[u16]| {
+        let (runtime, server) = server();
+        runtime.block_on(async {
+            for (at, status) in answers.iter().enumerate() {
+                let template = if *status == 200 {
+                    ok_verdict()
+                } else {
+                    ResponseTemplate::new(*status)
+                        .set_body_json(serde_json::json!({"message": "busy"}))
+                };
+                Mock::given(method("POST"))
+                    .and(path("/api/search/validate"))
+                    .respond_with(template)
+                    .up_to_n_times(1)
+                    .with_priority(u8::try_from(at + 1).unwrap())
+                    .mount(&server)
+                    .await;
+            }
+        });
+        let mut settings = http_defaults();
+        assert_eq!(
+            settings.retry,
+            opentide_connectors::retry::RetryPolicy::standard()
+        );
+        settings.retry.base_delay = std::time::Duration::from_millis(1);
+        let (tenant, http) = tenant_with(&server.uri(), &settings);
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let request = QueryRequest::new("EventID:1", "lucene", window());
+        let found = runtime.block_on(Graylog::new().validate(cx, &request));
+        let sent = runtime.block_on(server.received_requests()).unwrap().len();
+        (found, sent)
+    };
+    let (found, sent) = run(&[503, 200]);
+    assert!(found.unwrap().errors.is_empty());
+    assert_eq!(sent, 2);
+    let (found, sent) = run(&[503, 503, 503, 503]);
+    let error = found.unwrap_err();
+    assert_eq!(
+        error.text(),
+        "Graylog answered HTTP 503 on graylog-prod: busy"
+    );
+    assert!(
+        matches!(error, ConnectorError::Inconclusive { status: 503, .. }),
+        "{error:?}"
+    );
+    assert_eq!(sent, 4);
+}
+
 /// Sends `body` through the platform's [`Deployer`] (`operation`, the id
 /// `rule_id`) to a tenant whose `GET /api/system` answers `system`: the
 /// outcome and the requests sent.

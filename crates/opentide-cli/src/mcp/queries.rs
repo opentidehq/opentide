@@ -258,11 +258,15 @@ fn with_verdict(mut result: Json, summary: Option<&Json>) -> Json {
     // A check that got no answer is listed in `timed_out` (a read timeout, a gateway's
     // 502, 503 or 504, a search still running at the deadline), and counts as a
     // rejection in `status`: the tenant did not say a query is invalid, so there is
-    // no verdict, and the call failed.
-    let no_answer = result
-        .get("timed_out")
-        .and_then(Json::as_array)
-        .is_some_and(|timed_out| !timed_out.is_empty());
+    // no verdict, and the call failed. A check whose answer said nothing about the
+    // query (a server error, a rate limit) is listed in `unverified`: no verdict
+    // either (#3425).
+    let no_answer = ["timed_out", "unverified"].iter().any(|key| {
+        result
+            .get(key)
+            .and_then(Json::as_array)
+            .is_some_and(|checks| !checks.is_empty())
+    });
     let passed = match result.get("status").and_then(Json::as_str) {
         Some("passed") => Some(true),
         Some("failed") => Some(false),
@@ -673,16 +677,30 @@ mod tests {
         };
         assert_eq!(with_timeout(true), None);
         assert_eq!(with_timeout(false), None);
-        // An empty `timed_out` is not one.
-        let mut empty = doc("failed");
-        empty
-            .as_object_mut()
-            .unwrap()
-            .insert("timed_out".to_owned(), Json::Array(Vec::new()));
-        assert_eq!(
-            with_verdict(empty, Some(&counted)).get("valid"),
-            Some(&Json::Bool(false))
+        // A check whose answer said nothing about the query (`unverified`): no
+        // verdict (#3425).
+        let mut unverified = doc("failed");
+        unverified.as_object_mut().unwrap().insert(
+            "unverified".to_owned(),
+            Json::Array(vec![Json::object([(
+                "code",
+                Json::str("query_unverified"),
+            )])]),
         );
+        assert_eq!(with_verdict(unverified, Some(&counted)).get("valid"), None);
+        // An empty `timed_out` or `unverified` is not one.
+        for key in ["timed_out", "unverified"] {
+            let mut empty = doc("failed");
+            empty
+                .as_object_mut()
+                .unwrap()
+                .insert(key.to_owned(), Json::Array(Vec::new()));
+            assert_eq!(
+                with_verdict(empty, Some(&counted)).get("valid"),
+                Some(&Json::Bool(false)),
+                "{key}"
+            );
+        }
     }
 
     use crate::env::Env;

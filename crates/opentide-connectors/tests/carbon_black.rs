@@ -220,6 +220,42 @@ fn carbon_black_validate_asks_search_validation() {
     }
 }
 
+/// A query's validation only reads it, so a 503 is sent again and the next
+/// answer is the check's (#3425).
+#[test]
+fn carbon_black_a_transient_answer_to_a_validation_is_sent_again() {
+    let full = support::cassette("carbon_black/validate");
+    let mut unavailable = full.interactions[0].clone();
+    unavailable.response.status = 503;
+    unavailable.response.body = opentide_cassette::cassette::Body::Text("{}".into());
+    let cassette = opentide_cassette::Cassette::new(
+        &full.scenario,
+        full.recorded_from.clone(),
+        vec![unavailable, full.interactions[0].clone()],
+    );
+    let mut settings = carbon_black::http_settings(Duration::from_secs(120));
+    assert_eq!(
+        settings.retry,
+        opentide_connectors::retry::RetryPolicy::standard()
+    );
+    settings.retry.base_delay = Duration::from_millis(1);
+    let tenant = Replayed::start_with(
+        cassette,
+        carbon_black::PLATFORM,
+        SETUP,
+        "CBC_TOKEN",
+        &settings,
+    );
+    let inputs = fixture("carbon_black");
+    let validate = inputs.get("validate").unwrap();
+    let window = window(validate.get("window").unwrap());
+    let query = &items(validate.get("queries").unwrap())[0];
+    let request = QueryRequest::new(text(query), "lucene", window).for_check();
+    let outcome = block_on(async { CarbonBlack.check(tenant.cx(), &request).await }).unwrap();
+    assert_eq!(tenant.verify(), Vec::new());
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
 /// The same steps through the `Deployer`, as `opentide deploy` sends them:
 /// the report's fields as the body, a retirement as a delete, the request's
 /// clock as the report's timestamp. The requests are the recording's, and a
