@@ -430,6 +430,41 @@ fn an_awscloudtrail_field_typo_is_reported() {
     );
 }
 
+/// #3446 review: each field only Sysdig has for `awscloudtrail` is known in a
+/// condition (where libsinsp's class order would let the plugin's shorter
+/// `ct.request` swallow `ct.request.rolename`), in an exception's `fields`
+/// and in `output`; the plugin's `ct.time`, which Sysdig does not serve, is
+/// refused with Sysdig's name for the source.
+#[test]
+fn the_sysdig_only_awscloudtrail_fields_are_known_everywhere() {
+    let file = "console-login-without-mfa.yaml";
+    let base = rule(file);
+    for field in ["ct.request.rolename", "ct.targetaccountid", "ct.db"] {
+        let text = base
+            .replacen(
+                "ct.name=\"ConsoleLogin\"",
+                &format!("ct.name=\"ConsoleLogin\" and {field} startswith adm"),
+                1,
+            )
+            .replacen(
+                "AWS region=%ct.region)",
+                &format!("AWS region=%ct.region, x=%{field})\n    exceptions:\n    - name: e\n      fields: [{field}]\n      comps: [=]\n      values: [[adm]]"),
+                1,
+            );
+        assert!(text.contains(&format!("fields: [{field}]")), "{text}");
+        let found = falco_codes(&format!("objects/rules/{file}"), &text);
+        assert!(found.is_empty(), "{field}: {found:?}");
+    }
+    let text = base.replacen("ct.name=", "ct.time exists and ct.name=", 1);
+    let found = falco_codes(&format!("objects/rules/{file}"), &text);
+    assert!(
+        found
+            .iter()
+            .any(|(c, a)| c == codes::FALCO_UNKNOWN_FIELD && a == "ct.time"),
+        "{found:?}"
+    );
+}
+
 #[test]
 fn hover_and_completion_inside_the_injected_condition() {
     let host = MemoryWorkspace::default();

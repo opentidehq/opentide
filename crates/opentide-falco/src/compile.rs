@@ -1586,8 +1586,21 @@ mod tests {
                 );
             }
         }
-        assert!(classes_for(catalog, "awscloudtrail").contains(&"sysdig".to_owned()));
-        assert!(!classes_for(catalog, "aws_cloudtrail").contains(&"sysdig".to_owned()));
+        // A Sysdig-only field resolves, though the plugin's `ct.request`
+        // is a prefix of it in the same class; under the plugin's source it
+        // is not a field.
+        for name in ["ct.request.rolename", "ct.targetaccountid", "ct.db"] {
+            assert!(
+                resolve(catalog, "awscloudtrail", name, None).is_ok(),
+                "{name}"
+            );
+            assert!(
+                resolve(catalog, "aws_cloudtrail", name, None).is_err(),
+                "{name}"
+            );
+        }
+        assert!(resolve(catalog, "awscloudtrail", "ct.request", None).is_ok());
+        assert!(resolve(catalog, "awscloudtrail", "ct.time", None).is_err());
     }
 
     /// A source's classes and fields, kept from their first use, are what a

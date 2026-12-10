@@ -8,7 +8,7 @@
 name = "awscloudtrail"
 upstream = "aws_cloudtrail"
 description = "AWS CloudTrail events, as Sysdig Secure names the source (the upstream cloudtrail plugin's aws_cloudtrail)."
-provenance = "GET /api/settings/falco/filters?eventSource=awscloudtrail (Sysdig Secure SaaS, EU3, 2026-12-10)"
+provenance = "GET /api/settings/falco/filters?eventSource=awscloudtrail (Sysdig Secure SaaS, EU3, 2026-12-10): 96 entries served, 94 distinct names"
 fields = [
   "ct.addendum.originaleventid",
   "ct.addendum.originalrequestid",
@@ -111,7 +111,7 @@ name = "ct.db"
 type = "CHARBUF"
 list = false
 kind = "string"
-class = "sysdig"
+class = "cloudtrail"
 origin = "sysdig"
 sources = ["awscloudtrail"]
 arg = "none"
@@ -129,7 +129,7 @@ name = "ct.request.rolename"
 type = "CHARBUF"
 list = false
 kind = "string"
-class = "sysdig"
+class = "cloudtrail"
 origin = "sysdig"
 sources = ["awscloudtrail"]
 arg = "none"
@@ -147,7 +147,7 @@ name = "ct.targetaccountid"
 type = "CHARBUF"
 list = false
 kind = "string"
-class = "sysdig"
+class = "cloudtrail"
 origin = "sysdig"
 sources = ["awscloudtrail"]
 arg = "none"

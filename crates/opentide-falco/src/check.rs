@@ -349,6 +349,11 @@ pub(crate) fn unknown_field_finding(
 ) -> compile::Finding {
     let catalog = Catalog::cached();
     let message = match catalog.lookup(name, source) {
+        // A Sysdig source's fields are the ones its tenant serves, whatever
+        // the upstream plugin of the same events has.
+        Lookup::OtherSource(_) if catalog.sysdig.contains_key(source) => {
+            format!("`{name}` is not a field Sysdig serves for the `{source}` source")
+        }
         Lookup::OtherSource(field) => format!(
             "`{name}` is a field of the {} source, not of `{source}`",
             field

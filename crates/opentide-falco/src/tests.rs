@@ -1126,3 +1126,30 @@ fn a_tuning_that_does_not_parse_is_refused_at_its_own_text() {
     );
     assert_eq!(refusal.range.start.line, 0);
 }
+
+/// #3446 review: under a Sysdig source, a field of the upstream plugin that
+/// Sysdig does not serve names Sysdig's source, not the plugin's.
+#[test]
+fn a_field_sysdig_does_not_serve_names_sysdigs_source() {
+    let ctx = crate::Context {
+        source: Some("awscloudtrail".into()),
+        ..crate::Context::default()
+    };
+    let result = crate::analyze_with("ct.time exists", &ctx);
+    let messages: Vec<&str> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == opentide_core::codes::FALCO_UNKNOWN_FIELD)
+        .map(|d| d.message.as_str())
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("is not a field Sysdig serves for the `awscloudtrail` source")),
+        "{messages:?}"
+    );
+    assert!(
+        !messages.iter().any(|m| m.contains("aws_cloudtrail")),
+        "{messages:?}"
+    );
+}

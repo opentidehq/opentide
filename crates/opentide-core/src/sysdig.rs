@@ -125,9 +125,9 @@ pub const SOURCES: [Source; 11] = [
     },
 ];
 
-/// Sysdig's runtime policy types that hold Falco rules: each source's
-/// [`Source::policy_type`], and the two types with no rule source of their
-/// own.
+/// Sysdig's runtime policy types: each source's [`Source::policy_type`], and
+/// `awscloudtrail_stateful` and `malware`, which a tenant has but which hold
+/// no custom Falco rule. A rule joins only a [`TARGET_POLICY_TYPES`] one.
 pub const POLICY_TYPES: [&str; 12] = [
     "falco",
     "awscloudtrail",
@@ -142,6 +142,26 @@ pub const POLICY_TYPES: [&str; 12] = [
     "okta",
     "windows",
 ];
+
+/// The policy types a custom rule may join (sysdig-1.1): [`POLICY_TYPES`]
+/// less `awscloudtrail_stateful` and `malware`.
+pub const TARGET_POLICY_TYPES: [&str; 10] = [
+    "falco",
+    "awscloudtrail",
+    "azure_platformlogs",
+    "azure_entra",
+    "gcp_auditlog",
+    "github",
+    "guardduty",
+    "k8s_audit",
+    "okta",
+    "windows",
+];
+
+/// Whether a custom rule may join a policy of `policy_type`.
+pub fn is_target(policy_type: &str) -> bool {
+    TARGET_POLICY_TYPES.contains(&policy_type)
+}
 
 /// Names Sysdig accepts but does not run, and the source to write instead:
 /// `aws_cloudtrail` is the upstream Falco plugin's name for `awscloudtrail`.
@@ -244,6 +264,24 @@ mod tests {
         assert_eq!(policy_type("awscloudtrail_stateful"), None, "a type only");
         assert_eq!(policy_type("malware"), None, "a type only");
         assert_eq!(policy_type("Syscall"), None, "compared as written");
+    }
+
+    #[test]
+    fn target_policy_types_are_the_sources_and_no_other() {
+        for source in &SOURCES {
+            assert!(is_target(source.policy_type), "{}", source.name);
+        }
+        assert!(!is_target("awscloudtrail_stateful"));
+        assert!(!is_target("malware"));
+        assert!(!is_target("aws_cloudtrail"));
+        for policy_type in TARGET_POLICY_TYPES {
+            assert!(POLICY_TYPES.contains(&policy_type), "{policy_type}");
+            assert!(
+                SOURCES.iter().any(|s| s.policy_type == policy_type),
+                "{policy_type} holds a source's rules"
+            );
+        }
+        assert_eq!(POLICY_TYPES.len(), TARGET_POLICY_TYPES.len() + 2);
     }
 
     #[test]

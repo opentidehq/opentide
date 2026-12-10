@@ -1064,6 +1064,20 @@ fn sysdig_source_is_one_sysdig_runs() {
     }
 }
 
+/// A tuning must not set `source` at all: it is `sysdig_tuning_keys`, and no
+/// source is suggested for a key the block must drop (#3446 review).
+#[test]
+fn sysdig_a_tuning_source_is_only_a_tuning_key() {
+    let block = merged(
+        &tuning(),
+        &json!({"condition": "and x", "source": "aws_cloudtrail"}),
+    );
+    assert!(sysdig::source_issue(json_node(&block).node()).is_none());
+    let found = errors("sysdig", &block);
+    assert!(found.contains("sysdig_tuning_keys"), "{found}");
+    assert!(!found.contains("sysdig_source_unknown"), "{found}");
+}
+
 /// A block built in memory (the SDK's) is judged the same way.
 #[test]
 fn sysdig_source_in_memory_is_judged_too() {

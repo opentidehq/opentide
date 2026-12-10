@@ -154,7 +154,8 @@ pub fn garde_minimum_engine_version(value: &Option<i64>, _pins: &Pins) -> garde:
 
 fn garde_block(block: &SysdigConfig, _pins: &Pins) -> garde::Result {
     crate::objects::platform::garde_named("SysdigConfig", block)?;
-    match block.source.as_deref().and_then(source_issue_of) {
+    let source = block.source.as_deref().filter(|_| !block.is_tuning());
+    match source.and_then(source_issue_of) {
         Some(issue) => Err(garde::Error::new(format!(
             "{}: source: {}",
             issue.code, issue.message
@@ -200,10 +201,16 @@ pub struct SourceIssue {
 
 /// The [`SourceIssue`] of a raw block, judged as [`block_codes`] judges the
 /// block (a mapping with a `status`, within the budget); `None` when the
-/// block names no `source` or a source a custom rule may name. A malformed
-/// name (`K8s-Audit`) is unknown too, with its closest source suggested.
+/// block names no `source` or a source a custom rule may name, or tunes a
+/// rule (`append_to_rule`): a tuning must not set `source` at all
+/// (`sysdig_tuning_keys`), so suggesting another value would be wrong. A
+/// malformed name (`K8s-Audit`) is unknown too, with its closest source
+/// suggested.
 pub fn source_issue(raw: Node<'_>) -> Option<SourceIssue> {
     if !is_map(Some(raw)) || !present(get(Some(raw), "status")) || !super::within_budget(raw) {
+        return None;
+    }
+    if get(Some(raw), "append_to_rule").is_some_and(|node| present(Some(node))) {
         return None;
     }
     let name = get(Some(raw), "source")

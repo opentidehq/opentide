@@ -74,7 +74,11 @@ pub(crate) fn source_diagnostics(source: &str, block: Node<'_>) -> Vec<Diagnosti
     let Some(name) = block.get("source").and_then(|s| s.as_str()) else {
         return Vec::new();
     };
-    if Catalog::cached().source(name).is_some() || opentide_core::sysdig::source(name).is_none() {
+    // A source no custom rule may name (`observation`) is the model's
+    // `sysdig_source_managed_only`, and needs no word about its fields.
+    if Catalog::cached().source(name).is_some()
+        || !opentide_core::sysdig::source(name).is_some_and(|s| s.custom_rules)
+    {
         return Vec::new();
     }
     let path = ["configurations", "sysdig", "source"];
