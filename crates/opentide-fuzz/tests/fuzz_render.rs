@@ -23,11 +23,13 @@ fn fuzz_render(arguments: &[&Path], stdin: &str) -> Result<Output> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    // A usage error ends the process before it reads: a broken pipe is not a failure here.
     child
         .stdin
         .take()
         .ok_or("no standard input")?
-        .write_all(stdin.as_bytes())?;
+        .write_all(stdin.as_bytes())
+        .ok();
     Ok(child.wait_with_output()?)
 }
 
