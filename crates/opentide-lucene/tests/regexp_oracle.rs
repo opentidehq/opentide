@@ -56,6 +56,7 @@ fn regexp_verdicts_match_lucene() {
             Verdict::TooComplex => "COMPLEX",
             Verdict::TooLarge => "DEPTH",
             Verdict::TooDeep => "TOO_DEEP_TO_CHECK",
+            Verdict::Unchecked => "UNCHECKED",
         }
         .to_string();
         if got != expected && mismatches.len() < 40 {
