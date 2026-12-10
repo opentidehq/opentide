@@ -363,6 +363,28 @@ const CASES: &[(&str, &str)] = &[
         "`ycolumns` is given twice: an option is given once",
     ),
     ("T | reduce kind=source by A with kind=source", ""),
+    // A list with commas: the KQL oracle (scripts/engine/oracles) reports a
+    // second one, another option between them or not; not `externaldata`'s.
+    (
+        "T | reduce by A with threshold=0.1, threshold=0.2",
+        "`threshold` is given twice: an option is given once",
+    ),
+    (
+        "T | reduce by A with threshold=0.1, characters=\".\", threshold=0.2",
+        "`threshold` is given twice: an option is given once",
+    ),
+    (
+        "T | parse-kv A as (a:string) with (pair_delimiter=',', pair_delimiter=';')",
+        "`pair_delimiter` is given twice: an option is given once",
+    ),
+    (
+        "T | parse-kv A as (a:string) with (pair_delimiter=',', kv_delimiter='=', pair_delimiter=';')",
+        "`pair_delimiter` is given twice: an option is given once",
+    ),
+    (
+        "externaldata(A:long)[\"https://example.com/a.csv\"] with (format=\"csv\", format=\"json\")",
+        "",
+    ),
     (
         "T | evaluate hint.remote=auto hint.remote=auto bag_unpack(d)",
         "`hint.remote` is given twice: an option is given once",

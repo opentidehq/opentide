@@ -138,7 +138,9 @@ pub(super) fn check(
         let Some(name) = first_token(green, start) else {
             continue;
         };
-        if parent.kind() != K::TOP_OPERATOR && name.1 != "hint.shufflekey" {
+        if !matches!(parent.kind(), K::TOP_OPERATOR | K::EXTERNALDATA_EXPRESSION)
+            && name.1 != "hint.shufflekey"
+        {
             given_twice(node, &parent, name, &query, out);
         }
         if property {
@@ -152,8 +154,10 @@ pub(super) fn check(
 /// An error when the options just before `node`, in the same list of
 /// `parent`, name its option (`name`) already: Kusto takes each once
 /// (KS180), but `hint.shufflekey`, which may name several columns, and
-/// `render`'s properties too. `top` Kusto does not hold to it, nor two
-/// lists of one operator (`reduce kind=source by x with kind=source`).
+/// `render`'s properties too. A comma between two is no break (`reduce by x
+/// with threshold=0.1, threshold=0.2`). `top` and `externaldata` Kusto does
+/// not hold to it, nor two lists of one operator (`reduce kind=source by x
+/// with kind=source`).
 fn given_twice(
     node: &SyntaxNode,
     parent: &SyntaxNode,
@@ -167,7 +171,7 @@ fn given_twice(
         match sibling {
             NodeOrToken::Token(t) => {
                 let kind = <Lang as rowan::Language>::kind_from_raw(t.kind());
-                if !(matches!(kind, K::WHITESPACE | K::COMMENT) || property && kind == K::COMMA) {
+                if !matches!(kind, K::WHITESPACE | K::COMMENT | K::COMMA) {
                     given = false;
                 }
             }
