@@ -368,6 +368,17 @@ fn argument(p: &mut P<'_>) {
         p.bump();
         expr(p);
         p.done(m, K::NAMED_ARGUMENT);
+    } else if matches!(
+        p.current(),
+        K::DATATABLE_KW | K::EXTERNALDATA_KW | K::EXTERNAL_DATA_KW
+    ) {
+        // A tabular literal, for a function's tabular parameter: Kusto takes
+        // `datatable` and `externaldata` there, no other tabular expression
+        // (#3462).
+        if p.enter() {
+            tabular::tabular_literal(p);
+            p.exit();
+        }
     } else {
         expr(p);
     }

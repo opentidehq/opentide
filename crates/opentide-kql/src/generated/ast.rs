@@ -2364,6 +2364,8 @@ impl FunctionCall {
             "arguments",
             self.arguments(),
             &[
+                SyntaxKind::DATATABLE_EXPRESSION as u16,
+                SyntaxKind::EXTERNALDATA_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::STAR_ARG as u16,
@@ -9803,6 +9805,8 @@ impl ArgumentList {
             "arguments",
             self.arguments(),
             &[
+                SyntaxKind::DATATABLE_EXPRESSION as u16,
+                SyntaxKind::EXTERNALDATA_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::STAR_ARG as u16,
@@ -9847,13 +9851,17 @@ impl ArgumentList {
     }
 }
 
-/// `Argument = NamedArgument | StarArg | Expr`
+/// `Argument = NamedArgument | StarArg | DatatableExpression | ExternaldataExpression | Expr`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Argument {
     /// A `NamedArgument`.
     NamedArgument(NamedArgument),
     /// A `StarArg`.
     StarArg(StarArg),
+    /// A `DatatableExpression`.
+    DatatableExpression(DatatableExpression),
+    /// A `ExternaldataExpression`.
+    ExternaldataExpression(ExternaldataExpression),
     /// A `Expr`.
     Expr(Expr),
 }
@@ -9861,12 +9869,22 @@ pub enum Argument {
 impl AstNode for Argument {
     type Language = Lang;
     fn can_cast(kind: SyntaxKind) -> bool {
-        NamedArgument::can_cast(kind) || StarArg::can_cast(kind) || Expr::can_cast(kind)
+        NamedArgument::can_cast(kind)
+            || StarArg::can_cast(kind)
+            || DatatableExpression::can_cast(kind)
+            || ExternaldataExpression::can_cast(kind)
+            || Expr::can_cast(kind)
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         let node = match syntax.kind() {
             SyntaxKind::NAMED_ARGUMENT => Self::NamedArgument(NamedArgument { syntax }),
             SyntaxKind::STAR_ARG => Self::StarArg(StarArg { syntax }),
+            SyntaxKind::DATATABLE_EXPRESSION => {
+                Self::DatatableExpression(DatatableExpression { syntax })
+            }
+            SyntaxKind::EXTERNALDATA_EXPRESSION => {
+                Self::ExternaldataExpression(ExternaldataExpression { syntax })
+            }
             _ => return Expr::cast(syntax.clone()).map(Self::Expr),
         };
         Some(node)
@@ -9875,6 +9893,8 @@ impl AstNode for Argument {
         match self {
             Self::NamedArgument(it) => it.syntax(),
             Self::StarArg(it) => it.syntax(),
+            Self::DatatableExpression(it) => it.syntax(),
+            Self::ExternaldataExpression(it) => it.syntax(),
             Self::Expr(it) => it.syntax(),
         }
     }
@@ -9889,6 +9909,18 @@ impl From<NamedArgument> for Argument {
 impl From<StarArg> for Argument {
     fn from(node: StarArg) -> Self {
         Self::StarArg(node)
+    }
+}
+
+impl From<DatatableExpression> for Argument {
+    fn from(node: DatatableExpression) -> Self {
+        Self::DatatableExpression(node)
+    }
+}
+
+impl From<ExternaldataExpression> for Argument {
+    fn from(node: ExternaldataExpression) -> Self {
+        Self::ExternaldataExpression(node)
     }
 }
 
@@ -12286,6 +12318,8 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::NAMED_ARGUMENT as u16),
                     Rule::Kind(SyntaxKind::STAR_ARG as u16),
+                    Rule::Kind(SyntaxKind::DATATABLE_EXPRESSION as u16),
+                    Rule::Kind(SyntaxKind::EXTERNALDATA_EXPRESSION as u16),
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -12313,6 +12347,8 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::NAMED_ARGUMENT as u16),
                         Rule::Kind(SyntaxKind::STAR_ARG as u16),
+                        Rule::Kind(SyntaxKind::DATATABLE_EXPRESSION as u16),
+                        Rule::Kind(SyntaxKind::EXTERNALDATA_EXPRESSION as u16),
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -15952,6 +15988,8 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::NAMED_ARGUMENT as u16),
                     Rule::Kind(SyntaxKind::STAR_ARG as u16),
+                    Rule::Kind(SyntaxKind::DATATABLE_EXPRESSION as u16),
+                    Rule::Kind(SyntaxKind::EXTERNALDATA_EXPRESSION as u16),
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -15979,6 +16017,8 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::NAMED_ARGUMENT as u16),
                         Rule::Kind(SyntaxKind::STAR_ARG as u16),
+                        Rule::Kind(SyntaxKind::DATATABLE_EXPRESSION as u16),
+                        Rule::Kind(SyntaxKind::EXTERNALDATA_EXPRESSION as u16),
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),

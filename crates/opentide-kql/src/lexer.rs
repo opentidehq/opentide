@@ -2162,8 +2162,9 @@ pub(crate) mod tests {
                 (K::NUMBER, "1"),
                 (K::DOT_DOT, ".."),
                 (K::NUMBER, "3"),
-                (K::NUMBER, "2"),
-                (K::DOT, "."),
+                // Kusto reads `2.x` as the real `2.` and then the name `x` (#3464,
+                // checked with the KQL oracle in scripts/engine/oracles).
+                (K::NUMBER, "2."),
                 (K::IDENT, "x"),
             ]
         );

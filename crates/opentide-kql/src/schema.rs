@@ -424,6 +424,18 @@ impl Schema {
         }
     }
 
+    /// What `print`'s items read: no column (#3442). One for the process,
+    /// shared: a schema made for each `print` cost an allocation each.
+    pub(crate) fn print_input() -> Self {
+        static NONE: std::sync::LazyLock<Arc<Columns>> = std::sync::LazyLock::new(Arc::default);
+        Self {
+            columns: Arc::clone(&NONE),
+            known: Known::Closed,
+            source: Source::Print,
+            ..Self::open()
+        }
+    }
+
     pub fn column(&self, name: &str) -> Option<&Column> {
         self.columns.get(name).map(|c| &**c)
     }
@@ -1242,10 +1254,15 @@ pub(crate) fn resolve_column(name: &str, schemas: &[&Schema]) -> Option<Column> 
 }
 
 /// `kql_unknown_column` at `range` for a name [`resolve_column`] did not find;
-/// `None` where the pass cannot say it is not a column.
+/// `None` where the pass cannot say it is not a column. `bound` is a `let`
+/// name or parameter in scope that is `name` in another case: KQL's names
+/// are case-sensitive, so a name that matches a column or a binding only once
+/// case is ignored is an error wherever the columns are known, whole or
+/// documented (#3442).
 pub(crate) fn unknown_column(
     name: &str,
     schemas: &[&Schema],
+    bound: Option<&str>,
     range: opentide_core::Range,
 ) -> Option<Diagnostic> {
     // A join key must be on both sides; report against the first that lacks it.
@@ -1285,17 +1302,37 @@ pub(crate) fn unknown_column(
         }),
     )
     .map(str::to_string);
+    // A column in another case, else a binding in another case.
+    let in_other_case = suggestion
+        .as_deref()
+        .filter(|s| s.eq_ignore_ascii_case(name))
+        .or(bound);
     let report = match schema.known {
         Known::Closed => true,
+        // A documented table is not complete: a binding in another case is
+        // no evidence that the name is not one of its columns.
         Known::Typos => suggestion.is_some(),
         Known::Open => false,
     };
     if !report {
         return None;
     }
-    let message = match schema.reshaped_by {
+    let mut message = match schema.reshaped_by {
         Some(op) => format!("'{name}' is not a column after `{}`", operator_keyword(op)),
+        // `print`'s own items read no table.
+        None if schema.source == Source::Print && schema.columns.is_empty() => {
+            format!("'{name}' is not a `let` name or a function, and `print` reads no table")
+        }
         None => format!("'{name}' is not a column of {}", schema.describe_source()),
+    };
+    let suggestion = match in_other_case {
+        Some(meant) => {
+            message.push_str(&format!(
+                "; KQL names are case-sensitive: did you mean '{meant}'?"
+            ));
+            Some(meant.to_string())
+        }
+        None => suggestion,
     };
     let mut d = Diagnostic::error(codes::KQL_UNKNOWN_COLUMN, message, range);
     if let Some(s) = suggestion {
@@ -1306,8 +1343,19 @@ pub(crate) fn unknown_column(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{Column, Columns, Schema, Source, merge_union};
+    use super::{Column, Columns, Known, Schema, Source, merge_union};
     use std::sync::Arc;
+
+    /// `print`'s items read one empty schema, shared: no allocation for each
+    /// `print` (#3442).
+    #[test]
+    fn prints_share_one_empty_input() {
+        let (a, b) = (Schema::print_input(), Schema::print_input());
+        assert!(Arc::ptr_eq(&a.columns, &b.columns));
+        assert!(a.columns.is_empty());
+        assert_eq!(a.known, Known::Closed);
+        assert_eq!(a.source, Source::Print);
+    }
 
     /// A workspace's catalog with declared columns keeps the schemas it
     /// builds, as a bundled catalog does: the second lookup of a table shares
