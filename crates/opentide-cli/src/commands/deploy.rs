@@ -125,6 +125,9 @@ pub struct Context<'a> {
     /// `--debug` or `OPENTIDE_DEBUG`: the push's deploy promotes every rule
     /// file, and so does the preview.
     pub debug: bool,
+    /// `--proxy`: the reads of a dry run with credentials go through it
+    /// (`deploy_read`).
+    pub proxy: Option<&'a str>,
 }
 
 /// A dry run's result, as every mode prints it.
@@ -346,11 +349,25 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
             );
         }
     }
-    with_retirements(&mut result, args, cx, &workspace, &owned);
-    with_bulk(&mut result, args, cx, &owned);
+    finish(&mut result, args, cx, &workspace, &owned);
     // The index is large on a heavy workspace (see `app::release`).
     crate::app::release(workspace);
     result
+}
+
+/// The plan's last steps: the retirements (#1713), the bulk guard, and,
+/// with a Microsoft Defender tenant's credentials, what each Defender rule's
+/// write would do, read and never written (#3437).
+fn finish(
+    dry: &mut DryRun,
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &opentide_workspace::Workspace,
+    owned: &Owned,
+) {
+    with_retirements(dry, args, cx, workspace, owned);
+    with_bulk(dry, args, cx, owned);
+    super::deploy_read::with_stored(dry, cx, owned);
 }
 
 /// The tenants the plan changes more rules on than `max_changed_rules`
@@ -829,6 +846,9 @@ fn row_style(action: &str) -> (&'static str, &'static str, Style) {
             AnsiColor::Magenta.on_default().bold(),
         ),
         "delete" => ("×", "delete", AnsiColor::Red.on_default().bold()),
+        // A dry run that read the tenant (#3437).
+        "unchanged" => (glyphs::OK, "unchanged", Style::new().dimmed()),
+        "absent" => (glyphs::SKIP, "absent", Style::new().dimmed()),
         _ => (
             "+",
             "create or update",
@@ -886,7 +906,9 @@ fn plan_header(result: &Json, summary: &Object) -> Text {
 /// One change as the cells of its row: action, name, short UUID, status.
 fn plan_row(row: &Json) -> Vec<Text> {
     let (bold, dim) = (Style::new().bold(), Style::new().dimmed());
-    let (mut glyph, mut label, mut style) = row_style(&json_text(row.get("action")));
+    // A rule a dry run read (#3437) shows what a real run would do.
+    let action = row.get("outcome").or_else(|| row.get("action"));
+    let (mut glyph, mut label, mut style) = row_style(&json_text(action));
     if row.get("fails") == Some(&Json::Bool(true)) {
         // Its frame prints below; the row must not promise a create.
         (glyph, label, style) = (
@@ -900,7 +922,7 @@ fn plan_row(row: &Json) -> Vec<Text> {
         Some(Json::Str(name)) if !name.is_empty() => name.clone(),
         _ => uuid.clone(),
     };
-    let status = match row.get("status") {
+    let mut status = match row.get("status") {
         // A rule whose file is gone (#1713).
         _ if row.get("retired") == Some(&Json::Bool(true)) => "rule file deleted".to_owned(),
         Some(Json::Str(status)) if !status.is_empty() => {
@@ -908,6 +930,14 @@ fn plan_row(row: &Json) -> Vec<Text> {
         }
         _ => String::new(),
     };
+    // What a write would replace on the tenant (#3437).
+    if let Some(Json::Array(paths)) = row.get("changed") {
+        let paths: Vec<String> = paths.iter().map(|path| json_text(Some(path))).collect();
+        if !status.is_empty() {
+            status.push_str(&format!(" {} ", glyphs::SEPARATOR));
+        }
+        status.push_str(&format!("changes {}", paths.join(", ")));
+    }
     vec![
         Text::styled(&format!("{glyph} {label}"), &style),
         Text::styled(&name, &bold),
