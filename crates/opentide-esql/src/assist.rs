@@ -333,7 +333,6 @@ fn columns_in(source: &str) -> Vec<String> {
 /// reads `/*` as operators), so it lexes the text with `*/` added; a `/*`
 /// past where the tokens stopped is the string's or the name's text.
 fn code_tokens(before: &str) -> Option<Vec<(K, usize)>> {
-    let line = before.rfind(['\n', '\r']).map_or(0, |i| i + 1);
     let mut out = Vec::new();
     let mut cut = before.len();
     let lexemes = crate::lexer::lex(before);
@@ -341,7 +340,14 @@ fn code_tokens(before: &str) -> Option<Vec<(K, usize)>> {
         let kind = <crate::syntax::Lang as rowan::Language>::kind_from_raw(lexeme.kind);
         let start = usize::from(lexeme.range.start());
         let byte = before.as_bytes()[start];
-        if kind == K::ERROR_TOKEN && ((byte == b'"' && start >= line) || byte == b'`') {
+        // A `"` error token holds the cursor only on the cursor's line: no line break after it.
+        if kind == K::ERROR_TOKEN
+            && ((byte == b'"'
+                && before
+                    .get(start..)
+                    .is_some_and(|t| !t.contains(['\n', '\r'])))
+                || byte == b'`')
+        {
             cut = start;
             break;
         }
@@ -349,19 +355,17 @@ fn code_tokens(before: &str) -> Option<Vec<(K, usize)>> {
             out.push((kind, start));
         }
     }
-    let comment_at_end = |lexemes: &[opentide_parse::Lexeme], len: usize, opener: &str| {
-        lexemes.last().is_some_and(|last| {
+    // The text the tokens cover: a comment is read only there, since one past a string or a
+    // name the lexer left open is that text's.
+    let head = before.get(..cut).unwrap_or(before);
+    let comment_at_end = |text: &str, opener: &str| {
+        crate::lexer::lex(text).last().is_some_and(|last| {
             let start = usize::from(last.range.start());
             <crate::syntax::Lang as rowan::Language>::kind_from_raw(last.kind) == K::COMMENT
-                && usize::from(last.range.end()) == len
-                && start < cut
-                && before.get(start..).is_some_and(|t| t.starts_with(opener))
+                && text.get(start..).is_some_and(|t| t.starts_with(opener))
         })
     };
-    let closed = format!("{before}*/");
-    if comment_at_end(&lexemes, before.len(), "//")
-        || comment_at_end(&crate::lexer::lex(&closed), closed.len(), "/*")
-    {
+    if comment_at_end(head, "//") || comment_at_end(&format!("{head}*/"), "/*") {
         return None;
     }
     Some(out)
@@ -554,5 +558,30 @@ mod tests {
         assert_eq!(last_pipe(src), src.rfind('|'));
         // On the cursor's own line it still holds the cursor.
         assert_eq!(last_pipe("FROM a | WHERE x == \"| "), Some(7));
+    }
+
+    /// A `"` on an earlier line, left open by its line break, holds nothing; the pipe after a
+    /// quote on a line of its own is still found, wherever the line starts.
+    #[test]
+    fn an_open_quote_holds_only_the_cursors_line() {
+        let src = "FROM a | WHERE x == \"b\n  | EVAL y = \"z | ";
+        assert_eq!(last_pipe(src), Some(src.find("| EVAL").unwrap()));
+        let src = "FROM a\n| WHERE x == \"b\n| ";
+        assert_eq!(last_pipe(src), src.rfind('|'));
+    }
+
+    /// A comment holds the cursor when it runs to it, and only when it starts before a string
+    /// the tokens stopped at.
+    #[test]
+    fn a_comment_at_the_cursor_holds_it() {
+        assert_eq!(last_pipe("FROM a | // x"), None);
+        assert_eq!(last_pipe("FROM a | /* x"), None);
+        // A block comment closed before the cursor holds nothing, nor does a line comment
+        // ended by its break.
+        assert_eq!(last_pipe("FROM a | /* x */"), Some(7));
+        assert_eq!(last_pipe("FROM a | // x\n"), Some(7));
+        assert_eq!(last_pipe("FROM a | /* x */ b"), Some(7));
+        assert_eq!(last_pipe("FROM a | \"b /* x"), Some(7));
+        assert_eq!(last_pipe("FROM a | /* \"b"), None);
     }
 }

@@ -299,3 +299,18 @@ pub(crate) fn token_at(
         last.filter(|t| t.text_range().end() == offset)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::string_token_value;
+
+    /// A verbatim string's doubled quote is one quote, and no other character is dropped.
+    #[test]
+    fn a_verbatim_string_reads_its_doubled_quote_as_one() {
+        assert_eq!(string_token_value(r#"@"a""b""#), r#"a"b"#);
+        assert_eq!(string_token_value("@'a''b'"), "a'b");
+        assert_eq!(string_token_value(r#"@"ab""#), "ab");
+        assert_eq!(string_token_value(r#"@"a'b""#), "a'b");
+        assert_eq!(string_token_value(r#"@"""""#), r#"""#);
+    }
+}
