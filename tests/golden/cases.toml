@@ -2215,6 +2215,18 @@ normalise = ["live-frames"]
 env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential" }
 cassette = "golden/deploy-sysdig"
 
+# #3455: under OPENTIDE_PROGRESS=json a deploy writes a `rule` event per
+# finished rule on stderr, with the vendor id it recorded: the line a --json
+# run's CI log keeps when the job is killed before the document.
+[[case]]
+command = "deploy"
+variant = "send-sysdig-progress"
+args = ["deploy", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-tenants"]
+normalise = ["live-frames"]
+env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential", OPENTIDE_PROGRESS = "json" }
+cassette = "golden/deploy-sysdig"
+
 [[case]]
 command = "deploy"
 variant = "send-elastic"
