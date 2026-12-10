@@ -1878,14 +1878,9 @@ impl<'a> Pass<'a> {
         if found.is_some() || !self.diagnose {
             return;
         }
-        // `print`'s own items read no table: a name there the workspace
-        // declares, by that name, is its function, called without
-        // parentheses.
-        if schemas
-            .iter()
-            .all(|s| s.source == Source::Print && s.columns.is_empty())
-            && crate::declares_exactly(self.catalog, name)
-        {
+        // A name the workspace declares, by that name, may be its function,
+        // called without parentheses.
+        if crate::declares_exactly(self.catalog, name) {
             return;
         }
         let bound = scope.in_other_case(name);

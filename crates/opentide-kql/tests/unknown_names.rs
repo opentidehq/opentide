@@ -197,6 +197,11 @@ fn the_messages_say_what_the_name_is_not() {
              KQL names are case-sensitive: did you mean 'EventID'?"
         )
     );
+    // After `print`, its columns: the name is no column of them.
+    assert_eq!(
+        message("print x = 1 | where y == 1").as_deref(),
+        Some("'y' is not a column of the print")
+    );
     assert_eq!(
         message("let T = datatable(A:long)[1]; t | take 1").as_deref(),
         Some(
@@ -207,7 +212,7 @@ fn the_messages_say_what_the_name_is_not() {
 }
 
 /// A name the workspace declares, by that name, in `visibility.toml` is its
-/// own: in `print`, a function it saved, called without parentheses; as a
+/// own: in an expression, a function it saved, called without parentheses; as a
 /// table, its table or function, whatever binding is in another case. A
 /// pattern names tables: a table there, but no function (#3442's review).
 #[test]
@@ -234,6 +239,9 @@ fn a_name_the_workspace_declares_is_its_own() {
     assert_eq!(errors(&["GetThreshold"], "print GetThreshold"), none);
     assert_eq!(errors(&["Get*"], "print GetThreshold"), unknown);
     assert_eq!(errors(&["SecurityEvent"], "print GetThreshold"), unknown);
+    let after = "print x = 1 | where GetThreshold > 0";
+    assert_eq!(errors(&["GetThreshold"], after), none);
+    assert_eq!(errors(&["SecurityEvent"], after), unknown);
     let table = "let logons = SecurityEvent; Logons | take 1";
     assert_eq!(errors(&["Logons"], table), none);
     assert_eq!(errors(&["Log*"], table), none);
