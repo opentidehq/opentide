@@ -69,8 +69,12 @@ enum Token {
     #[regex(r"hint\.[A-Za-z_][A-Za-z0-9_]*")]
     HintName,
     /// A decimal, or a hexadecimal integer (`0x1F`, `0X1f`: an `int` or a
-    /// `long`, as Kusto reads it). Kusto also takes a bare `0x`.
-    #[regex(r"[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?")]
+    /// `long`, as Kusto reads it). Kusto also takes a bare `0x`, and a real
+    /// with no digit after its dot (`1.`, `1.e3`, #3464). A number that runs
+    /// into a range's `..` (`1..3`) is read with it, and [`fix_up`] cuts the
+    /// `..` off: logos cannot look past the dot.
+    #[regex(r"[0-9]+(\.[0-9]*)?([eE][+-]?[0-9]+)?")]
+    #[regex(r"[0-9]+\.\.")]
     #[regex(r"0[xX][0-9A-Fa-f]*")]
     Number,
     #[regex(
@@ -1136,6 +1140,13 @@ fn is_trivia(l: &Lexeme) -> bool {
     matches!(K::from_raw(l.kind), K::WHITESPACE | K::COMMENT)
 }
 
+/// Whether `l` is a number. Trusted to return; the tiling holds whatever it
+/// answers.
+#[verifier::external_body]
+fn is_number(l: &Lexeme) -> bool {
+    K::from_raw(l.kind) == K::NUMBER
+}
+
 /// `l`'s kind. Trusted to return.
 #[verifier::external_body]
 fn kind_of_lexeme(l: &Lexeme) -> rowan::SyntaxKind {
@@ -1211,6 +1222,8 @@ fn made_kind(made: Made) -> rowan::SyntaxKind {
         Made::Dot => K::DOT,
         Made::Minus => K::MINUS,
         Made::Ident => K::IDENT,
+        Made::Number => K::NUMBER,
+        Made::DotDot => K::DOT_DOT,
     }
     .raw()
 }
@@ -1225,6 +1238,10 @@ pub enum Made {
     Minus,
     /// A name.
     Ident,
+    /// A number cut off a range's `..`.
+    Number,
+    /// The `..` cut off a number.
+    DotDot,
 }
 
 /// The spans of `ls`, in order.
@@ -1478,6 +1495,18 @@ fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> (r: (Ve
                         read = read + more;
                     }
                     previous = Some(last);
+                } else if is_number(&l) && end - start >= 3 && b[end - 1] == b'.' && b[end - 2]
+                    == b'.' {
+                    // `1..3`: the number the lexer read with the range's `..`
+                    // (#3464), cut in two. Its last two bytes read again.
+                    count_fix_reads(2);
+                    proof {
+                        read = read + 2;
+                        lemma_ascii_char(bs, end - 2);
+                    }
+                    push_new(&mut out, made_kind(Made::Number), start, end - 2, Ghost(bs));
+                    push_new(&mut out, made_kind(Made::DotDot), end - 2, end, Ghost(bs));
+                    previous = Some(made_kind(Made::DotDot));
                 } else {
                     push(&mut out, l, Ghost(bs), Ghost(pos));
                     previous = Some(kind_of_lexeme(&l));
@@ -1695,6 +1724,20 @@ pub(crate) mod tests {
                 }
                 _ => Vec::new(),
             };
+            // `1..3`: the number and the range's `..` read with it (#3464).
+            if kind == K::NUMBER && text.len() >= 3 && text.ends_with("..") {
+                let cut = lexeme.range.end() - TextSize::from(2);
+                out.push(Lexeme {
+                    kind: K::NUMBER.raw(),
+                    range: TextRange::new(lexeme.range.start(), cut),
+                });
+                out.push(Lexeme {
+                    kind: K::DOT_DOT.raw(),
+                    range: TextRange::new(cut, lexeme.range.end()),
+                });
+                previous = Some(K::DOT_DOT);
+                continue;
+            }
             if split_at.is_empty() {
                 out.push(*lexeme);
                 previous = Some(kind);
@@ -1772,6 +1815,7 @@ pub(crate) mod tests {
             " ",
             "x-",
             "é",
+            "1",
         ];
         let mut all = vec![String::new()];
         let mut frontier = vec![String::new()];
@@ -2075,6 +2119,30 @@ pub(crate) mod tests {
                 (K::TIMESPAN, "10min"),
                 (K::TIMESPAN, "3d"),
                 (K::IDENT, "x"),
+            ]
+        );
+        // A real with no digit after its dot, as Kusto reads one; a range's
+        // `..` stays one, after a number too (#3464).
+        assert_eq!(
+            kinds("1. 1.e3 2.E-1 1..3 (1 .. 3) 1.5. .5 1.h"),
+            vec![
+                (K::NUMBER, "1."),
+                (K::NUMBER, "1.e3"),
+                (K::NUMBER, "2.E-1"),
+                (K::NUMBER, "1"),
+                (K::DOT_DOT, ".."),
+                (K::NUMBER, "3"),
+                (K::L_PAREN, "("),
+                (K::NUMBER, "1"),
+                (K::DOT_DOT, ".."),
+                (K::NUMBER, "3"),
+                (K::R_PAREN, ")"),
+                (K::NUMBER, "1.5"),
+                (K::DOT, "."),
+                (K::DOT, "."),
+                (K::NUMBER, "5"),
+                (K::NUMBER, "1."),
+                (K::IDENT, "h"),
             ]
         );
         assert_eq!(

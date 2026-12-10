@@ -3062,6 +3062,32 @@ mod tests {
     /// `typeof(…)` takes Kusto's type names only, in their own case: any
     /// other is an error, with the lower-case name when only the case differs
     /// (#3441). Kusto's semantic check (12.4.1, KS160) rejects each.
+    /// A real with no digit after its dot (`1.`, `1.e3`) is a number, as
+    /// Kusto reads it, and a range's `..` after a number is still one (#3464);
+    /// a dot with no digit before it, or an exponent with none after, is not.
+    #[test]
+    fn a_real_may_end_in_its_dot() {
+        let errors = |query: &str| {
+            analyze(query, Dialect::Sentinel)
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.severity == opentide_core::Severity::Error)
+                .map(|d| d.code)
+                .collect::<Vec<_>>()
+        };
+        for query in [
+            "print a = 1., b = 1.e3, c = 2.E-1 | where a between (1..10) and b between (1. .. 1000.)",
+            "let T = datatable(A:real)[1., 2.]; T | where A in (1., 2.) and A > 0.",
+            "SigninLogs | make-graph UserPrincipalName --> IPAddress \
+             | graph-match (a)-[e*1..3]->(b) project a",
+        ] {
+            assert_eq!(errors(query), Vec::<String>::new(), "{query}");
+        }
+        for query in ["print a = .5", "print a = 1.0e"] {
+            assert!(!errors(query).is_empty(), "{query}");
+        }
+    }
+
     #[test]
     fn typeof_takes_kustos_type_names_in_their_own_case() {
         for (query, word, meant) in [
