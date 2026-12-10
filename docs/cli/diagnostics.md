@@ -87,23 +87,23 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_calculated_field_in_rule`](#datadog_calculated_field_in_rule) | A detection rule's query names a calculated field (`#name`): real-time detection rules have none. |
 | [`datadog_cidr`](#datadog_cidr) | A Datadog `CIDR()` call does not name an `@attribute` first, has no block, or has an argument that is not an IPv4 or IPv6 CIDR block. |
 | [`datadog_concurrent_modification`](#datadog_concurrent_modification) | The Datadog rule changed between deploy's read and its update. |
-| [`datadog_condition`](#datadog_condition) | A case's condition does not parse, names an unknown query, or does not suit the method. |
-| [`datadog_condition_mixed`](#datadog_condition_mixed) | A condition mixes `&&` and `||`, whose precedence Datadog does not document. |
+| [`datadog_condition`](#datadog_condition) | A case's condition does not parse, names an unknown query, does not suit the method or the window, or a query is in no condition. |
+| [`datadog_condition_mixed`](#datadog_condition_mixed) | A condition mixes `&&` and `||` without parentheses, and Datadog does not document their precedence in a condition. |
 | [`datadog_create_unconfirmed`](#datadog_create_unconfirmed) | A Datadog create got no answer, or a server error, so it may or may not have happened. |
 | [`datadog_curly_quote`](#datadog_curly_quote) | A Datadog search holds a curly quote, which is not a quote: the words around it are searched as separate terms. |
 | [`datadog_detached_operator`](#datadog_detached_operator) | A Datadog exclusion `-` is followed by a space. |
-| [`datadog_detection_option`](#datadog_detection_option) | A `detection` key the method does not take, or `new_value` without `forget_after`. |
+| [`datadog_detection_option`](#datadog_detection_option) | A `detection` key the method does not take, or a `new_value` setting Datadog refuses. |
 | [`datadog_duration`](#datadog_duration) | A duration is not one of the values its key accepts. |
 | [`datadog_full_text_in_rule`](#datadog_full_text_in_rule) | A detection rule's query searches every attribute with `*:term`, which Datadog documents for monitors, dashboards and notebooks, not for detection rules. |
 | [`datadog_lowercase_operator`](#datadog_lowercase_operator) | A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator. |
-| [`datadog_measure`](#datadog_measure) | A query sets more than one measure, or `new_value` does not match the method. |
+| [`datadog_measure`](#datadog_measure) | A query sets more than one measure, or a measure does not match the method. |
 | [`datadog_message_template`](#datadog_message_template) | A Datadog signal `message` holds a tag that is a conditional or a helper by its form, which Datadog's notification pages do not list. |
 | [`datadog_method_unsupported`](#datadog_method_unsupported) | `detection.method` is not a detection method of `platform::datadog::1.0`. |
 | [`datadog_mixed_boolean`](#datadog_mixed_boolean) | A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, as VRL reads it (unverified on Cloud SIEM). |
 | [`datadog_notification_alias`](#datadog_notification_alias) | A case's `notify` names an alias the tenant does not define. |
 | [`datadog_parse_error`](#datadog_parse_error) | The Datadog search does not parse: an unbalanced bracket, a dangling operator, an empty group, a field with no value, two modifiers in a row, or an unclosed phrase. |
 | [`datadog_pipelines_only`](#datadog_pipelines_only) | A Datadog search uses Observability Pipelines syntax (`_exists_:`, `_missing_:`, a quoted field name), which log search does not read the same way. |
-| [`datadog_query_name`](#datadog_query_name) | A query name is not `[a-z][a-z0-9_]*`, is a duplicate, or is set on a `new_value` query. |
+| [`datadog_query_name`](#datadog_query_name) | A query name is not `[a-z][a-z0-9_]*`, or is a duplicate. |
 | [`datadog_range`](#datadog_range) | A Datadog range is malformed (a missing bound, a lower-case `to`), or mixes an inclusive and an exclusive bound. |
 | [`datadog_rate_limited`](#datadog_rate_limited) | Datadog's rate limit held after the waits a deploy allows. |
 | [`datadog_regex`](#datadog_regex) | A Datadog search term holds `~` or `^`: the search syntax has no regular expression, fuzzy or boost operator. |
@@ -116,14 +116,14 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_signal_group_by`](#datadog_signal_group_by) | A `signal.group_by` field is in no query's `group_by`. |
 | [`datadog_site`](#datadog_site) | A tenant's `site` is not a Datadog site, and no `api_url` is set. |
 | [`datadog_symbol_operator`](#datadog_symbol_operator) | `&&` or `||` stands between Datadog search clauses: Datadog's docs list them as characters to escape; write AND or OR. |
-| [`datadog_tag`](#datadog_tag) | A tag Datadog would refuse or rewrite. |
+| [`datadog_tag`](#datadog_tag) | A tag Datadog would refuse. |
 | [`datadog_tenant_unauthorized`](#datadog_tenant_unauthorized) | Datadog refused the tenant's API or application key. |
 | [`datadog_tenant_unreachable`](#datadog_tenant_unreachable) | The Datadog tenant did not answer. |
 | [`datadog_unescaped_colon`](#datadog_unescaped_colon) | A Datadog search value holds an unescaped `:`, which Datadog's docs say to escape. |
 | [`datadog_unescaped_special`](#datadog_unescaped_special) | A Datadog search term holds an unescaped `!`, `<` or `>`, or a value starts with an unescaped `-`, which Datadog reads as an exclusion: escape it with `\`. |
 | [`datadog_unknown_attribute`](#datadog_unknown_attribute) | A Datadog search field is a dotted bare key, searched as a tag, where an `@attribute` was probably meant. |
 | [`datadog_wildcard_in_phrase`](#datadog_wildcard_in_phrase) | A `*` or `?` touches a word inside a quoted phrase, where it is punctuation, not a wildcard. |
-| [`datadog_window_order`](#datadog_window_order) | `detection.window` is longer than `signal.keep_alive` or `signal.max_duration`. |
+| [`datadog_window_order`](#datadog_window_order) | The signal durations do not fit the window: `detection.window` is longer than `signal.keep_alive` or `signal.max_duration`, `signal.keep_alive` is longer than `signal.max_duration`, or a threshold window of `0` keeps a signal open. |
 | [`defender_output_columns`](#defender_output_columns) | A Defender custom detection must return the columns Defender requires. |
 | [`deploy_bulk_refused`](#deploy_bulk_refused) | `deploy` would change more rules on a tenant than `max_changed_rules` allows, and was not asked to. |
 | [`deployment_state_platform`](#deployment_state_platform) | A deployment state shard names a platform that stores no external ids. |
@@ -1913,9 +1913,11 @@ Deploy again. If the rule keeps changing, find what else edits it (the UI, Terra
 
 ## datadog_condition
 
-A case's condition does not parse, names an unknown query, or does not suit the method.
+A case's condition does not parse, names an unknown query, does not suit the method or the window, or a query is in no condition.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A condition compares query names with numbers, joined by `&&` or `||`: `failed > 10 && success > 0`. The query name comes first (Datadog allows `a > 3`, not `3 < a`). `threshold` and `anomaly` cases need a condition. Under `anomaly` the number is a percentile between 0 and 1 (`a > 0.995`), and `<` and `<=` are documented for threshold rules only. Parentheses and `==` are not documented.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A condition compares query names with numbers or with other queries (`>`, `>=`, `<`, `<=`), joined by `&&` or `||` and grouped by parentheses: `(failed > 10 || denied > 10) && success > 0`. One upper-case `THEN` orders two conditions: `failed > 4 THEN success > 0`. The query name comes first (Datadog allows `a > 3`, not `3 < a`). Datadog refuses `=`, `==`, `!=`, `!`, `and`, a lower-case `then`, a second `THEN`, signs and exponents, and `THEN` when `detection.window` is `0`.
+
+Each method has its own rule. `threshold` cases need a condition, and compare with whole numbers (Datadog refuses `a > 0.5`). `anomaly` cases may have none; a condition compares with a percentile, `0.95`, `0.99`, `0.995` or `0.999`, using `>` or `>=`. `new_value` cases take none. Every query is used by at least one condition, on either side of a comparison: Datadog refuses a rule with a query no case uses (reported at the query).
 
 ### Example
 
@@ -1931,13 +1933,13 @@ configurations:
 
 ### How to fix
 
-Put the query name first (`failed > 3`), name a query the block has, and under `anomaly` compare with a fraction.
+Put the query name first (`failed > 3`), name a query the block has, use every query in some case, and under `anomaly` compare with one of the four percentiles.
 
 ## datadog_condition_mixed
 
-A condition mixes `&&` and `||`, whose precedence Datadog does not document.
+A condition mixes `&&` and `||` without parentheses, and Datadog does not document their precedence in a condition.
 
-Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `datadog` block (`platform::datadog::1.0`). Datadog documents both operators but not which binds tighter, so `a > 1 || b > 1 && c > 1` may not mean what it reads as. It is an advisory: the rule validates and deploys.
+Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `datadog` block (`platform::datadog::1.0`). Datadog documents both operators but not which binds tighter in a case condition, so `a > 1 || b > 1 && c > 1` may not mean what it reads as. Parentheses settle it: `(a > 1 || b > 1) && c > 1` is not reported, nor are two sides of `THEN` that each keep to one operator. It is an advisory: the rule validates and deploys.
 
 ### Example
 
@@ -1950,7 +1952,7 @@ configurations:
 
 ### How to fix
 
-Split the condition into two cases, which Datadog tests in order, or keep to one operator.
+Add parentheses (`a > 1 || (b > 1 && c > 1)`), split the condition into two cases, which Datadog tests in order, or keep to one operator.
 
 ## datadog_create_unconfirmed
 
@@ -2006,9 +2008,11 @@ Remove the space: `-@login_type:k`.
 
 ## datadog_detection_option
 
-A `detection` key the method does not take, or `new_value` without `forget_after`.
+A `detection` key the method does not take, or a `new_value` setting Datadog refuses.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). `learning` goes with `new_value`, `anomaly` and `impossible_travel`; `forget_after` with `new_value`, where it is required; `bucket` and `tolerance` (a whole number, 1 to 5) with `anomaly`; `detect_ip_transitions` with `impossible_travel`. `threshold` takes only `method` and `window`.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). `learning` goes with `new_value`, `anomaly` and `impossible_travel`; `forget_after` and `learning_threshold` with `new_value`; `bucket` and `tolerance` (a whole number, 1 to 5) with `anomaly`; `baseline_user_locations` and `detect_ip_transitions` with `impossible_travel`. `threshold` takes only `method` and `window`.
+
+A `new_value` rule has no `window` (Datadog refuses one), needs `forget_after`, at least as long as `learning`, and learns either for a duration (`learning`) or until a value is seen a number of times (`learning_threshold`, `0` or `1`), not both. An `impossible_travel` rule with `baseline_user_locations: false` sets no `learning`, which is the baseline's duration.
 
 ### Example
 
@@ -2016,19 +2020,20 @@ Severity: error. Reported by `opentide validate` on a `datadog` block (`platform
 configurations:
   datadog:
     detection:
-      method: threshold
-      bucket: 5m
+      method: new_value
+      window: 5m
+      forget_after: 7d
 ```
 
 ### How to fix
 
-Remove the key, or use the method it belongs to. A `new_value` rule needs `forget_after`.
+Remove the key, or use the method it belongs to. A `new_value` rule needs `forget_after`, no shorter than `learning`.
 
 ## datadog_duration
 
 A duration is not one of the values its key accepts.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). `detection.window`, `signal.keep_alive` and `signal.max_duration` take `0`, `1m`, `5m`, `10m`, `15m`, `30m`, `1h`, `2h`, `3h`, `6h`, `12h` or `1d`. `detection.bucket` takes `5m`, `10m`, `15m`, `30m`, `1h` or `3h`. `detection.learning` takes `0d` to `30d` under `new_value`, `1h`, `6h`, `12h`, `1d`, `2d`, `7d` or `14d` under `anomaly`, and `1d` to `30d` under `impossible_travel`. `detection.forget_after` takes `1d` to `30d`. Datadog's API takes only these values.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). `detection.window`, `signal.keep_alive` and `signal.max_duration` take `0`, `1m`, `5m`, `10m`, `15m`, `30m`, `1h`, `2h`, `3h`, `6h`, `12h` or `1d`. Under `anomaly`, `detection.window` is `30m` only (its default): Datadog stores 30 minutes on every anomaly rule, whatever is sent, so another value would never match what the tenant holds. `detection.bucket` takes `5m`, `10m`, `15m`, `30m`, `1h` or `3h`. `detection.learning` takes `0d` to `30d` under `new_value`, `1h`, `6h`, `12h`, `1d`, `2d`, `7d` or `14d` under `anomaly`, and `1d` to `30d` under `impossible_travel`. `detection.forget_after` takes `1d` to `30d`. Datadog's API takes only these values.
 
 ### Example
 
@@ -2041,7 +2046,7 @@ configurations:
 
 ### How to fix
 
-Pick the nearest value the key takes: `5m` or `10m` here.
+Pick the nearest value the key takes: `5m` or `10m` here. Under `anomaly`, remove `window` or write `30m`.
 
 ## datadog_full_text_in_rule
 
@@ -2081,9 +2086,9 @@ Write the operator in upper case: `@login_type:(k OR n OR E)`.
 
 ## datadog_measure
 
-A query sets more than one measure, or `new_value` does not match the method.
+A query sets more than one measure, or a measure does not match the method.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A query sets at most one of `count_distinct`, `sum`, `max` and `new_value`; with none it counts events. `new_value` lists one to five fields and goes with `method: new_value`, and every query of a `new_value` rule sets it. An `impossible_travel` query takes no measure: it measures the distance between logins itself.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A query sets at most one of `count_distinct`, `sum`, `max` and `new_value`; with none it counts events. `new_value` lists one to five fields and goes with `method: new_value`, and every query of a `new_value` rule sets it. An `impossible_travel` query takes no measure: it measures the distance between the locations of its `location` field (`@network.client.geoip` by default), and `location` goes with `impossible_travel` only.
 
 ### Example
 
@@ -2098,7 +2103,7 @@ configurations:
 
 ### How to fix
 
-Keep one measure per query, and set `new_value` only under `method: new_value`.
+Keep one measure per query, set `new_value` only under `method: new_value`, and `location` only under `method: impossible_travel`.
 
 ## datadog_message_template
 
@@ -2215,9 +2220,9 @@ Write the log search form: `service:*`, `service.status:disabled` (as a tag) or 
 
 ## datadog_query_name
 
-A query name is not `[a-z][a-z0-9_]*`, is a duplicate, or is set on a `new_value` query.
+A query name is not `[a-z][a-z0-9_]*`, or is a duplicate.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). Conditions call queries by name. An unnamed query is called `a`, `b`, … by its position, so a query named `a` after an unnamed first query clashes with it. A `new_value` query takes no name: Datadog's own provider calls the two not compatible.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). Conditions call queries by name. An unnamed query is called `a`, `b`, … by its position, so a query named `a` after an unnamed first query clashes with it. A `new_value` query may be named, as Datadog's own are; it is sent without a name when it has none.
 
 ### Example
 
@@ -2445,21 +2450,21 @@ Write the operator: `source:okta AND @evt.outcome:FAILURE`.
 
 ## datadog_tag
 
-A tag Datadog would refuse or rewrite.
+A tag Datadog would refuse.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). Also reported by `opentide deploy` for a tenant's `tags`. A tag starts with a lower-case letter, holds only `a-z`, `0-9`, `_`, `-`, `:`, `.` and `/`, and is at most 200 characters. Datadog lowers upper case and replaces other characters, so the rule it holds would differ from the one opentide compiled.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). Also reported by `opentide deploy` for a tenant's `tags`. A tag starts with a letter or a digit, holds only ASCII letters, digits, `_`, `-`, `:`, `.` and `/`, does not end with `:`, and is at most 200 characters. Datadog refuses any other (`a b`, `env:`, `:x`, `é:x`). Upper case is allowed: Datadog keeps a rule tag as written (`Team:SecOps`), and only signals show it in lower case.
 
 ### Example
 
 ```yaml
 configurations:
   datadog:
-    tags: ["Team:Identity"]
+    tags: ["team identity"]
 ```
 
 ### How to fix
 
-Write the tag in lower case with the allowed characters: `team:identity`.
+Write the tag with the allowed characters, and give a `key:` its value: `team:identity`.
 
 ## datadog_tenant_unauthorized
 
@@ -2568,9 +2573,9 @@ Take the wildcard out of the quotes, escaping any space: `*mimikatz*`, `*my\ tes
 
 ## datadog_window_order
 
-`detection.window` is longer than `signal.keep_alive` or `signal.max_duration`.
+The signal durations do not fit the window: `detection.window` is longer than `signal.keep_alive` or `signal.max_duration`, `signal.keep_alive` is longer than `signal.max_duration`, or a threshold window of `0` keeps a signal open.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A signal would close before the window its cases are tested over ends. `keep_alive` defaults to `1h` and `max_duration` to `1d`, so a window of `2h` or more needs a longer `keep_alive`.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A signal would close before the window its cases are tested over ends, and Datadog refuses each of these. `keep_alive` defaults to `1h` and `max_duration` to `1d`, so a window of `2h` or more needs a longer `keep_alive`. An `anomaly` window is `30m`. A `new_value` rule has no window, so only the order of `keep_alive` and `max_duration` is checked there (`0` and `0`, as on Datadog's own rules, is fine). A `threshold` rule with `window: 0` needs `keep_alive: 0` and `max_duration: 0`.
 
 ### Example
 
@@ -2585,7 +2590,7 @@ configurations:
 
 ### How to fix
 
-Make `signal.keep_alive` and `signal.max_duration` at least as long as `detection.window`, or shorten the window.
+Make `signal.keep_alive` and `signal.max_duration` at least as long as `detection.window`, and `max_duration` at least `keep_alive`, or shorten the window.
 
 ## defender_output_columns
 

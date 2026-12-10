@@ -21,7 +21,6 @@ configurations:
         group_by: ["@userIdentity.arn"]
     detection:
       method: anomaly
-      window: 15m
       bucket: 15m
       learning: 7d
     cases:
