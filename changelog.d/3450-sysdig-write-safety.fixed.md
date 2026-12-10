@@ -1,0 +1,5 @@
+- **Sysdig deploys no longer lose a policy edit or report a dropped rule update** ([#3450](https://github.com/opentidehq/opentide/issues/3450)). Sysdig applies a policy update that names an old version and answers `200` to a rule update that names one while dropping it.
+  - Each runtime policy is read by id just before deploy writes it and read back after; a join or leave that did not hold is tried once more, then fails with `sysdig_policy_write_conflict`.
+  - A rule update must come back with a higher version and the body sent, compared as sysdig-1.1 normalises a rule, or the rule fails with `sysdig_rule_write_dropped` instead of reading `updated`. A rule the tenant already holds as compiled is sent no update.
+  - A `429` is sent again on every method, a create and a policy update included, after `Retry-After`, else `X-RateLimit-Reset`, else 5 seconds, three times at most (`sysdig_rate_limited`).
+  - The tenant's policies are listed once per run, not up to three times per rule: the listing takes about 13 seconds on a tenant with 46 policies.
