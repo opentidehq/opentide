@@ -9,16 +9,16 @@ exit: 2
 {
   "command": "migrate",
   "duration_ms": 0,
-  "error": "'opentide migrate' requires a subcommand but one was not provided [subcommands: vocab-scope]",
+  "error": "'opentide migrate' requires a subcommand but one was not provided [subcommands: vocab-scope, sysdig]",
   "exit_code": 2,
   "failure": {
     "argument": null,
     "code": "usage_error",
     "crash_log": null,
-    "message": "'opentide migrate' requires a subcommand but one was not provided [subcommands: vocab-scope]",
+    "message": "'opentide migrate' requires a subcommand but one was not provided [subcommands: vocab-scope, sysdig]",
     "suggestion": null
   },
-  "message": "'opentide migrate' requires a subcommand but one was not provided [subcommands: vocab-scope]",
+  "message": "'opentide migrate' requires a subcommand but one was not provided [subcommands: vocab-scope, sysdig]",
   "next_actions": [],
   "ok": false,
   "schema_version": 1,

@@ -305,10 +305,11 @@ pub fn tenant_state() -> TenantState {
     TenantState::of(PolicyIndex::default())
 }
 
-/// What a listed policy is kept as: its `id`, `name` and `type`.
+/// What a listed policy is kept as: its `id`, `name` and `type`, and
+/// whether Sysdig manages it (`isDefault`, `templateId`).
 fn summary(policy: &Object) -> Object {
     let mut kept = Object::new();
-    for key in ["id", "name", "type"] {
+    for key in ["id", "name", "type", "isDefault", "templateId"] {
         if let Some(value) = policy.get(key) {
             kept.insert(key.into(), value.clone());
         }
@@ -1290,7 +1291,7 @@ async fn named(client: &Client<'_>, names: &[String]) -> Result<Vec<(String, Str
     }
     Ok(wanted
         .iter()
-        .filter_map(|policy| find(policy))
+        .filter_map(find)
         .map(|policy| {
             (
                 policy.get("id").map(Json::to_text).unwrap_or_default(),
@@ -1351,6 +1352,53 @@ fn with_rule_names(policy: &Object, names: Vec<Json>, joined: Option<&str>) -> O
     }
     updated.insert("ruleNames".into(), Json::Array(names));
     updated
+}
+
+/// A runtime policy as [`list_policies`] gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicySummary {
+    /// Its Sysdig id.
+    pub id: i64,
+    /// Its name; names are unique only per type.
+    pub name: String,
+    /// Its policy type (`falco`, `awscloudtrail`, ...).
+    pub kind: String,
+    /// Whether Sysdig manages it (`isDefault`, or a `templateId` other than
+    /// 0): it cannot take a custom rule (sysdig-1.1, Preflight).
+    pub managed: bool,
+}
+
+/// The tenant's runtime policies, listed once (`GET /api/v2/policies`):
+/// what `opentide migrate sysdig --live` resolves policy names against. It
+/// writes nothing.
+///
+/// # Errors
+///
+/// The tenant's failure (a refused token, an unreachable tenant), or the
+/// listing's (`sysdig_request_failed`, `sysdig_rate_limited`).
+pub async fn list_policies(cx: TenantContext<'_>) -> Result<Vec<PolicySummary>, DeployError> {
+    let index = PolicyIndex::default();
+    let client = Client::new(cx, &index);
+    let listed = match client.listed_policies().await {
+        Ok(listed) => listed,
+        Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
+        Err(Failure::Rule(error)) => return Err(rule_failure(error, &cx.tenant.label.tenant)),
+    };
+    Ok(listed
+        .iter()
+        .filter_map(|policy| {
+            Some(PolicySummary {
+                id: policy.get("id").and_then(Json::as_i64)?,
+                name: policy.get("name").map(Json::to_text).unwrap_or_default(),
+                kind: policy.get("type").map(Json::to_text).unwrap_or_default(),
+                managed: policy.get("isDefault").is_some_and(Json::is_true)
+                    || policy
+                        .get("templateId")
+                        .and_then(Json::as_i64)
+                        .is_some_and(|template| template != 0),
+            })
+        })
+        .collect())
 }
 
 /// The platform: a deployer. No live validator and no query runner.
@@ -1962,6 +2010,15 @@ mod tests {
         assert_eq!(
             Json::Object(summary(&policy)),
             json(r#"{"id":7,"name":"p","type":"falco"}"#)
+        );
+        let Json::Object(managed) =
+            json(r#"{"id":8,"name":"m","type":"falco","isDefault":true,"templateId":3,"x":1}"#)
+        else {
+            panic!()
+        };
+        assert_eq!(
+            Json::Object(summary(&managed)),
+            json(r#"{"id":8,"name":"m","type":"falco","isDefault":true,"templateId":3}"#)
         );
     }
 

@@ -12,6 +12,7 @@ Usage: opentide migrate <COMMAND>
 
 Commands:
   vocab-scope  Re-prefix stage-scoped vocabulary values
+  sysdig       Rewrite Sysdig blocks for sysdig-1.1 (policy ids)
 
 Options:
       --help

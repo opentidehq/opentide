@@ -1,0 +1,3 @@
+- **A Sysdig block names its policies by id, under `platform::sysdig::1.1`** ([#3447](https://github.com/opentidehq/opentide/issues/3447)). Sysdig policy names are unique only per type, and deploy matched them by name alone. A block's `policies` is now a non-empty list of distinct Sysdig policy ids, which replaces the tenant's policies for that rule.
+  - A name is refused with `sysdig_policy_name`, an empty list with `sysdig_policy_required`, and any other item that is no positive id, or an id named twice, with `sysdig_policy_id`.
+  - A block that still declares `platform::sysdig::1.0` is read under 1.1's rules, so these refusals apply to it too; templates and new rules write `platform::sysdig::1.1`.

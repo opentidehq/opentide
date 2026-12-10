@@ -1,0 +1,1 @@
+1. If a Sysdig block names its `policies` (`policies: [opentide managed detections]`), run `opentide migrate sysdig --live --apply`: it resolves each name to its policy id on the block's tenants, keeps the name as a comment, and sets the block's `schema` to `platform::sysdig::1.1`. A name it cannot resolve on every tenant to one id is left for you, with the reason.

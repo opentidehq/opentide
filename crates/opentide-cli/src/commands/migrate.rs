@@ -138,7 +138,7 @@ fn scope_indexes<'a>(
 
 /// A file's bytes parsed as a document, keeping repeated keys; the error is
 /// the reason it is unreadable.
-fn read_document(path: &Path) -> (Option<char>, Result<node::Document, String>) {
+pub(super) fn read_document(path: &Path) -> (Option<char>, Result<node::Document, String>) {
     let bytes = opentide_workspace::read_bounded(path);
     let bom = bytes
         .as_ref()
@@ -188,7 +188,7 @@ fn tally(
 
 /// A file read in the first pass: its path, relative path, byte order mark
 /// and document.
-type Loaded = (PathBuf, String, Option<char>, node::Document);
+pub(super) type Loaded = (PathBuf, String, Option<char>, node::Document);
 
 /// The fields with values to rewrite, and the rewrites.
 fn rewrites_of<'a>(
@@ -306,7 +306,7 @@ fn migrate(root: &Path, fields: &[&ScopedField], apply: bool) -> Result<Migratio
 
 /// Every `*.yaml` file under `dir`, at any depth; a link to a folder is not
 /// entered.
-fn collect_yaml(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(super) fn collect_yaml(dir: &Path, out: &mut Vec<PathBuf>) {
     out.extend(
         walkdir::WalkDir::new(dir)
             .min_depth(1)
@@ -317,7 +317,7 @@ fn collect_yaml(dir: &Path, out: &mut Vec<PathBuf>) {
     );
 }
 
-fn relative(path: &Path, root: &Path) -> String {
+pub(super) fn relative(path: &Path, root: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
         .components()
@@ -326,7 +326,7 @@ fn relative(path: &Path, root: &Path) -> String {
         .join("/")
 }
 
-fn int(count: usize) -> Json {
+pub(super) fn int(count: usize) -> Json {
     Json::Int(i64::try_from(count).unwrap_or(i64::MAX))
 }
 
@@ -457,7 +457,7 @@ fn report(migration: &Migration, args: &Args) -> Report {
 
 /// The run found what it could not do: `issues`, with its exit code and
 /// failure, and the document still `ok`.
-fn issues(report: &mut Report, message: String, exit: ExitCode, code: &str) {
+pub(super) fn issues(report: &mut Report, message: String, exit: ExitCode, code: &str) {
     report.outcome.status = Status::Issues;
     report.outcome.message.clone_from(&message);
     report.outcome.exit_code = exit;

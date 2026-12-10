@@ -30,6 +30,7 @@ pub(crate) mod lint;
 pub(crate) mod lsp;
 pub(crate) mod migrate;
 pub(crate) mod migrate_state;
+pub(crate) mod migrate_sysdig;
 pub(crate) mod new;
 pub(crate) mod plugin;
 pub(crate) mod promotion_preview;

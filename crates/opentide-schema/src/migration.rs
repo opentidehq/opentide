@@ -595,6 +595,7 @@ fn schema_entry(builder: &mut Builder, schema_id: &str) {
         .scalar(Scalar::Str(schema_id));
 }
 
+pub mod sysdig;
 pub mod vocab_scope;
 
 #[cfg(test)]

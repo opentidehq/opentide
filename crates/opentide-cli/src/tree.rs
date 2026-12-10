@@ -641,6 +641,23 @@ pub struct MigrateVocabScopeArgs {
     pub force: bool,
 }
 
+/// `opentide migrate sysdig`.
+#[derive(Debug, Args)]
+pub struct MigrateSysdigArgs {
+    #[arg(long = "apply", help = "Rewrite the objects (default: dry-run report)")]
+    pub apply: bool,
+    #[arg(
+        long = "live",
+        help = "Resolve policy names to ids on the Sysdig tenants (reads only)"
+    )]
+    pub live: bool,
+    #[arg(
+        long = "force",
+        help = "Exit 0 even when policy names are left unresolved"
+    )]
+    pub force: bool,
+}
+
 /// `opentide doctor`.
 #[derive(Debug, Args)]
 pub struct DoctorArgs {
@@ -2004,6 +2021,13 @@ pub enum MigrateCommand {
         after_help = "Examples:\n  $ opentide migrate vocab-scope\n  $ opentide migrate vocab-scope --apply"
     )]
     VocabScope(MigrateVocabScopeArgs),
+    #[command(
+        name = "sysdig",
+        about = "Rewrite Sysdig blocks for sysdig-1.1 (policy ids)",
+        long_about = "Rewrite the rules' Sysdig blocks for sysdig-1.1: `schema` 1.0 becomes 1.1,\n`source: aws_cloudtrail` becomes `awscloudtrail`, and with --live each policy\nname becomes its Sysdig policy id, the name kept as a comment. A name is\nresolved by name and by the policy type of the block's source on every tenant\nthe block deploys to; a name with no match, two matches, or different ids on\ntwo tenants leaves the file unchanged. Never writes to a tenant. Exits 2 when\nanything is left for a human.",
+        after_help = "Examples:\n  $ opentide migrate sysdig\n  $ opentide migrate sysdig --live\n  $ opentide migrate sysdig --live --apply"
+    )]
+    Sysdig(MigrateSysdigArgs),
 }
 
 /// The subcommands of `opentide setup`.
