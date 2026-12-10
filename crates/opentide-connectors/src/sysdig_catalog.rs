@@ -87,13 +87,12 @@ pub const LIST_GROUPS: &str = "/api/secure/falco/lists/groups";
 /// The connect timeout and the read timeout of each request.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How the tenant is reached for a sync: 30 s, and no transport retries:
-/// the reader waits out a rate limit itself ([`RATE_LIMIT`]), so the two
-/// never stack.
+/// How the tenant is reached for a sync: 30 s, and the default's lack of
+/// transport retries: the reader waits out a rate limit itself
+/// ([`RATE_LIMIT`]), so the two never stack.
 pub fn http_settings() -> HttpSettings {
     HttpSettings {
         timeout: REQUEST_TIMEOUT,
-        retry: RetryPolicy::none(),
         ..HttpSettings::default()
     }
 }
@@ -631,6 +630,16 @@ mod tests {
 
     fn definition(json: &str) -> Definition {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_sync_waits_30_s_and_leaves_its_retries_to_the_rate_limit() {
+        let settings = http_settings();
+        assert_eq!(settings.timeout, Duration::from_secs(30));
+        // No transport retry: a 429 is waited out by RATE_LIMIT alone, so
+        // the two never stack.
+        assert_eq!(settings.retry, RetryPolicy::none());
+        assert_ne!(HttpSettings::default().timeout, settings.timeout);
     }
 
     #[test]
