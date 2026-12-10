@@ -186,7 +186,7 @@ pub fn read(modifiers: &Json, scope: Scope<'_>) -> (Vec<Modifier>, Vec<Finding>)
 /// before); a prefix or suffix on a value that is not a string, which the
 /// model refuses on any block [`read`] accepted the edit for, leaves the
 /// block as it is and is returned, so the caller reports it rather than send
-/// a value no one wrote. Each edit is [`edit::apply_edit`], whose laws are
+/// a value no one wrote. Each edit is `edit::apply_edit`, whose laws are
 /// proved (#3401).
 pub fn apply(block: &mut Object, edits: &[Edit]) -> Vec<Vec<String>> {
     let mut refused = Vec::new();
