@@ -410,6 +410,7 @@ fn a_query_answered_503_then_200_passes_after_one_retry() {
     );
     assert_eq!(live.result.exit, ExitCode::Success);
     assert!(!has(&live, "unverified"));
+    assert!(!has(&live, "error"));
 }
 
 /// A server error says nothing about the query: the check is unverified,
@@ -424,6 +425,10 @@ fn a_server_error_on_every_send_leaves_the_queries_unverified() {
     );
     assert_eq!(live.result.exit, ExitCode::Usage);
     assert_eq!(failure_code(&live), Some("query_unverified"));
+    assert_eq!(
+        &value(&live, "error"),
+        &Json::str("Queries unverified on sentinel · 2 checked on 1 tenant · 2 unverified")
+    );
     let unverified = list(&live, "unverified");
     assert_eq!(unverified.len(), 2);
     assert_eq!(
