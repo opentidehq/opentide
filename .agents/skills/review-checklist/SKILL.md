@@ -158,7 +158,9 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
       guard a later `get` repeats, a clamp applied twice, an `i + 1` whose value does not matter)
       before accepting the verdict. A comment in the code explaining an equivalent mutant is a
       finding: it holds nothing, and the nightly files the mutant again when the line changes
-      ([`mutants`](../mutants/SKILL.md) section 5, "Equivalent mutants"; #3315 → #3367).
+      ([`mutants`](../mutants/SKILL.md) section 5, "Equivalent mutants"; #3315 → #3367). `PR
+      gate` fails a description that calls a mutant equivalent without an `exclude_re` in the
+      same pull request (#3385 → #3421); a count that leaves mutants out is a finding.
 - [ ] **A fuzz generator's choices are `choose!` or `dispatch!`**, each arm a `format!` or a call
       (a condition or a loop in a named function), and its file's census test still passes and
       sees each guard both ways, with its pinned digest unchanged unless the PR says the
