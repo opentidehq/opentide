@@ -6,8 +6,9 @@ port (printed on the first line of stdout) and routes
 ``FakeSysdig`` in ``tests/test_platforms/test_sysdig_deployer.py`` does:
 custom Falco rules at ``/api/secure/rules`` (ids from 42, a version that an
 update must carry and that it bumps) and runtime policies at
-``/api/v2/policies``. Rule 401 is one the token may not read. Standard library
-only; deterministic answers.
+``/api/v2/policies``, listed or read by id (#3450), whose update must carry a
+``version`` (``400`` without one, as the live tenant answers). Rule 401 is one
+the token may not read. Standard library only; deterministic answers.
 """
 
 from __future__ import annotations
@@ -84,7 +85,9 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("version") != RULES[rule_id]["version"]:
                     self._answer(409, {"message": "version conflict"})
                     return
-                RULES[rule_id] = {**body, "version": body["version"] + 1}
+                # Sysdig keeps a rule's name on update.
+                name = RULES[rule_id]["name"]
+                RULES[rule_id] = {**body, "name": name, "version": body["version"] + 1}
                 self._answer(200, RULES[rule_id])
                 return
             if method == "DELETE":
@@ -94,7 +97,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/v2/policies" and method == "GET":
             self._answer(200, POLICIES)
             return
+        if path.startswith("/api/v2/policies/") and method == "GET":
+            policy_id = int(parts[-1])
+            for policy in POLICIES:
+                if policy["id"] == policy_id:
+                    self._answer(200, policy)
+                    return
+            self._answer(404, {"message": "not found"})
+            return
         if path.startswith("/api/v2/policies/") and method == "PUT":
+            if body.get("version") is None:
+                refusal = "The field 'version' must not be null when updating a policy"
+                self._answer(400, {"message": refusal})
+                return
             policy_id = int(parts[-1])
             for index, policy in enumerate(POLICIES):
                 if policy["id"] == policy_id:

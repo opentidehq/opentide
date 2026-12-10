@@ -2,7 +2,7 @@
 //! deploy the rules of `--platform sysdig`.
 
 use opentide_compile::Json as CJson;
-use opentide_connectors::connector::DeployFailure;
+use opentide_connectors::connector::{DeployFailure, TenantState};
 use opentide_schema::platforms::PlatformId;
 
 use super::{
@@ -33,6 +33,9 @@ impl Sender<'_, '_> {
         let Some(connection) = self.open_or_fail(PLATFORM, batch, log, deployer)? else {
             return Ok(());
         };
+        // The run's policy listing: the tenant's policies are listed once,
+        // when a rule first needs them, and read by id after (#3450).
+        let state = opentide_connectors::sysdig::tenant_state();
         let tenant_policies: Vec<String> =
             match opentide_compile::deploy::setup(&batch.table, "policies") {
                 Some(CJson::Array(items)) => items.iter().map(Json::to_text).collect(),
@@ -47,19 +50,21 @@ impl Sender<'_, '_> {
             log,
             false,
             &mut |sender, _, log, (rule, action)| {
-                sender.sysdig_prepare(batch, rule, action, &tenant_policies, log)
+                sender.sysdig_prepare(batch, rule, action, &tenant_policies, &state, log)
             },
         )
     }
 
     /// One Sysdig rule's request: compiled for the tenant, with its runtime
-    /// policies. The rule is reported when it has none.
+    /// policies and the run's *state* (its one policy listing). The rule is
+    /// reported when it has none.
     fn sysdig_prepare(
         &mut self,
         batch: &Batch,
         rule: &opentide_compile::Rule,
         action: &Planned,
         tenant_policies: &[String],
+        state: &TenantState,
         log: &mut DeployLog<'_>,
     ) -> Result<Prep, Raised> {
         const PLATFORM: &str = PlatformId::Sysdig.as_str();
@@ -88,6 +93,7 @@ impl Sender<'_, '_> {
         };
         let refusal = self.recreate_refusal(&rule.uuid, PLATFORM, &tenant);
         let (_, stored) = operation_of(action, strategy);
+        let request = request.with_state(state.clone());
         let request = match &refusal {
             Some(refusal) => {
                 request.refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()))
