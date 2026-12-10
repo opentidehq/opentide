@@ -146,6 +146,10 @@ const CASES: &[(&str, &str)] = &[
     ("T | summarize hint.num_partitions=+2 count() by A", ""),
     ("T | summarize hint.num_partitions=0x10 count() by A", ""),
     (
+        "T | summarize hint.num_partitions=0x count() by A",
+        "`summarize hint.num_partitions` takes a whole number, not `0x`",
+    ),
+    (
         "T | summarize hint.num_partitions=- 3 count() by A",
         "KQL syntax error: expected an option value",
     ),
