@@ -988,7 +988,7 @@ class DatadogCase:
     @property
     def name(self, /) -> str | None:
         """
-        The case's name.
+        The case's name. Required, and unique, when the block has more than one case.
         """
     @property
     def notify(self, /) -> list[str] | None:
