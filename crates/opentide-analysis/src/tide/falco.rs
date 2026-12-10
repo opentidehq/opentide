@@ -251,7 +251,10 @@ mod tests {
         let source = "configurations:\n  sysdig:\n    append_to_rule: \"Terminal shell\"\n";
         let (span, _, place) = value_span(source, &PATH, "Terminal shell").expect("the value");
         assert_eq!(source.get(span.start..span.end), Some("Terminal shell"));
-        assert_eq!(source.get(place.start..place.end), Some("\"Terminal shell\""));
+        assert_eq!(
+            source.get(place.start..place.end),
+            Some("\"Terminal shell\"")
+        );
     }
 
     #[test]
