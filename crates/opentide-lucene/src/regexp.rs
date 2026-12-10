@@ -4011,7 +4011,12 @@ fn end_points(a: &Automaton, set: &[usize], points: &mut Vec<Point>)
     }
 }
 
-/// `points` sorted, which orders them by code point.
+/// `points` sorted by code point alone. [`apply`] reads only the points of one
+/// code point together, and their order among themselves changes nothing (a
+/// close follows its open at an earlier code point), so the destinations and
+/// signs are not compared: with few distinct code points, as a set's
+/// transitions usually have, the sort's partitions put equal keys aside at once
+/// instead of ordering every destination (#3351).
 fn sort_points(points: &mut [Point], Ghost(n): Ghost<int>)
     requires
         points_ok(old(points)@, n),
@@ -4022,7 +4027,11 @@ fn sort_points(points: &mut [Point], Ghost(n): Ghost<int>)
     broadcast use vstd::laws_cmp::group_laws_cmp, vstd::seq_lib::group_to_multiset_ensures;
 
     let ghost before = points@;
-    points.sort_unstable();
+    let key = |p: &Point| -> (k: u64)
+        ensures
+            k == p.0,
+        { p.0 };
+    points.sort_unstable_by_key(key);
     proof {
         assert forall|k: int| 0 <= k < points@.len() implies point_ok(#[trigger] points@[k], n) by {
             assert(points@.contains(points@[k]));
@@ -4031,7 +4040,10 @@ fn sort_points(points: &mut [Point], Ghost(n): Ghost<int>)
         }
         assert forall|k: int, l: int| #![trigger points@[k], points@[l]] 0 <= k < l < points@.len()
             implies points@[k].0 <= points@[l].0 by {
-            assert(vstd::std_specs::slice::cmp_le(points@[k], points@[l]));
+            let (x, y) = (points@[k], points@[l]);
+            assert(key.ensures((&x,), x.0));
+            assert(key.ensures((&y,), y.0));
+            assert(vstd::std_specs::slice::key_le(key, x, y));
         }
     };
 }
@@ -5087,6 +5099,57 @@ mod tests {
     fn collapse_matches_elasticsearch() {
         assert_eq!(collapse_quantifiers("a+?b**c?+"), "a*b*c*");
         assert_eq!(collapse_quantifiers("[+*]\"**\"a\\++"), "[+*]\"**\"a\\++");
+    }
+
+    /// Every order of `items`.
+    fn permutations(items: &[Point]) -> Vec<Vec<Point>> {
+        if items.len() <= 1 {
+            return vec![items.to_vec()];
+        }
+        let mut all = Vec::new();
+        for (i, first) in items.iter().enumerate() {
+            let mut rest = items.to_vec();
+            rest.remove(i);
+            for mut tail in permutations(&rest) {
+                tail.insert(0, *first);
+                all.push(tail);
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn the_points_of_one_code_point_apply_alike_in_any_order() {
+        // #3351: `sort_points` orders by code point alone, so the points of one
+        // code point reach `apply` in any order. Destinations 0 and 1 are open
+        // (1 twice) from code point 5; at 9, 0 closes and opens again, 1 closes
+        // once, 2 opens: every order leaves the same counts and open set.
+        let opened = [(5, 0, 1), (5, 1, 1), (5, 1, 1)];
+        let at_nine = [(9, 0, -1), (9, 0, 1), (9, 1, -1), (9, 2, 1)];
+        let mut seen = None;
+        for order in permutations(&at_nine) {
+            let points: Vec<Point> = opened.iter().copied().chain(order).collect();
+            let (mut counts, mut open) = (vec![0u32; 3], Vec::new());
+            let next = apply(&points, 0, &mut counts, &mut open);
+            assert_eq!(next, opened.len());
+            assert_eq!(apply(&points, next, &mut counts, &mut open), points.len());
+            let got = (counts, open);
+            assert_eq!(got, (vec![1, 1, 1], vec![0, 1, 2]), "{points:?}");
+            assert!(seen.replace(got.clone()).is_none_or(|before| before == got));
+        }
+    }
+
+    #[test]
+    fn an_intersection_of_any_strings_keeps_its_verdict_and_its_work() {
+        // #3351: the nightly's 2 s timeout on `query_at`. Sorting the end points
+        // by code point alone made this check about 2.3 times faster; the
+        // verdicts and the work counted are what they were.
+        let body = "(@i).ai+++++++*********.......+&i@@@@@.:*******+&i@@K@@.:*";
+        assert_eq!(
+            check_counted(body, Stack::Es9),
+            (Verdict::TooComplex, 6_451_580)
+        );
+        assert_eq!(check_counted(body, Stack::Es8), (Verdict::Ok, 39_490));
     }
 
     #[test]
