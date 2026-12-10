@@ -8870,11 +8870,11 @@
       "additionalProperties": false,
       "properties": {
         "allowed": {
-          "description": "The actions this rule may trigger, of the tenant's actions_enabled: its default_actions included. Unset: every one; []: none. A [[modifiers]] entry sets it to narrow a rule's actions by status, flag or tenant.",
+          "description": "The actions of the tenant's actions_enabled (its default_actions included) this rule may trigger. Unset: every one. []: none. A name the tenant does not enable is ignored. A modifier sets it to narrow a rule's actions by status, flag or tenant.",
           "items": {
             "type": "string"
           },
-          "markdownDescription": "The actions this rule may trigger, of the tenant's `actions_enabled`: its\n`default_actions` included. Unset: every one; `[]`: none. A `[[modifiers]]` entry\nsets it to narrow a rule's actions by status, flag or tenant.",
+          "markdownDescription": "The actions of the tenant's `actions_enabled` (its `default_actions` included) this\nrule may trigger. Unset: every one. `[]`: none. A name the tenant does not enable is\nignored. A modifier sets it to narrow a rule's actions by status, flag or tenant.",
           "type": [
             "array",
             "null"

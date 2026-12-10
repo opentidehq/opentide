@@ -323,9 +323,14 @@ cargo mutants --in-diff: 20 mutants tested in 3m: 20 caught
 cargo mutants --in-diff: not needed: a move, proven with scripts/ast_equivalence.py
 ```
 
-A miss with `equivalent:` in a pull request's own run is in no issue, so the nightly files it
-the next time the code changes: remove the code (section 5, "Gone (removed here)"), or, where no
-simpler form exists, give it its `exclude_re` in the same pull request.
+A mutant a pull request's own run calls equivalent is in no issue, so the nightly files it the
+next time the code changes: remove the code (section 5, "Gone (removed here)"), or, where no
+simpler form exists, give it its `exclude_re` in the same pull request. `PR gate` fails a
+description that calls a mutant equivalent, on the line or anywhere else, when the pull request
+leaves `.cargo/mutants.toml` alone: #3354 put its three on the line, #3385 left its three out of
+the count and wrote `0 missed`, and the next night filed both again (#3420, #3421). Leaving a
+mutant out of the count is the same as calling it caught: the count is every mutant the run
+tested.
 
 What the run must cover, or the nightly finds what it skipped:
 

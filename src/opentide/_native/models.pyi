@@ -9879,9 +9879,9 @@ class SplunkActions:
     @property
     def allowed(self, /) -> list[str] | None:
         """
-        The actions this rule may trigger, of the tenant's `actions_enabled`: its
-        `default_actions` included. Unset: every one; `[]`: none. A `[[modifiers]]` entry
-        sets it to narrow a rule's actions by status, flag or tenant.
+        The actions of the tenant's `actions_enabled` (its `default_actions` included) this
+        rule may trigger. Unset: every one. `[]`: none. A name the tenant does not enable is
+        ignored. A modifier sets it to narrow a rule's actions by status, flag or tenant.
         """
     @property
     def email(self, /) -> SplunkEmail | None:
