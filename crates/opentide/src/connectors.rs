@@ -675,6 +675,12 @@ impl From<ConnectorError> for Error {
                 detail,
                 ..
             } => ("query_timed_out", platform, tenant, detail),
+            ConnectorError::Inconclusive {
+                platform,
+                tenant,
+                detail,
+                ..
+            } => ("query_inconclusive", platform, tenant, detail),
             ConnectorError::Gateway {
                 platform, tenant, ..
             } => ("tenant_gateway", platform, tenant, None),
@@ -702,7 +708,7 @@ mod tests {
     }
 
     /// One error of each kind with its code.
-    fn connector_error_cases(platform: &str, tenant: &str) -> [(ConnectorError, &'static str); 10] {
+    fn connector_error_cases(platform: &str, tenant: &str) -> [(ConnectorError, &'static str); 11] {
         let (platform, tenant) = (platform.to_owned(), tenant.to_owned());
         [
             (
@@ -777,6 +783,16 @@ mod tests {
                 "query_timed_out",
             ),
             (
+                ConnectorError::inconclusive(
+                    &platform,
+                    &tenant,
+                    503,
+                    "HTTP 503 on prod",
+                    Some("busy".into()),
+                ),
+                "query_inconclusive",
+            ),
+            (
                 ConnectorError::authentication(&platform, &tenant, "bad token"),
                 "authentication_failed",
             ),
@@ -807,10 +823,12 @@ mod tests {
             };
             assert_eq!((on, at), (&platform, &tenant));
             // An empty detail is none.
-            assert_eq!(
-                detail.as_deref(),
-                (code == "query_timed_out").then_some("narrow the window")
-            );
+            let kept = match code {
+                "query_timed_out" => Some("narrow the window"),
+                "query_inconclusive" => Some("busy"),
+                _ => None,
+            };
+            assert_eq!(detail.as_deref(), kept, "{code}");
         }
         let cancelled = Error::from(ConnectorError::Cancelled);
         assert_eq!(cancelled.code(), "interrupted");

@@ -445,6 +445,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`query_folded_comment`](#query_folded_comment) | A `//` comment in a query that YAML folds into one line comments out the lines after it. |
 | [`query_position_needs_platform`](#query_position_needs_platform) | A query on its own is to be checked as a rule's query, but no platform says whose rule block it is. |
 | [`query_rejected`](#query_rejected) | `validate query --live` failed because a tenant refused a rule's query as invalid. |
+| [`query_unverified`](#query_unverified) | `validate query --live` could not verify a query, because the tenant answered its check with a server error or a rate limit. |
 | [`recommended_field_missing`](#recommended_field_missing) | A field the templates ask for is missing; `opentide validate` accepts the object without it. |
 | [`reference_not_found`](#reference_not_found) | `--objective` or `--threat` names a UUID that no object in the catalogue carries. |
 | [`retired_configuration_file`](#retired_configuration_file) | A file or folder under `.opentide/configurations/` that opentide does not read. |
@@ -8193,7 +8194,7 @@ Install Python 3.11 or later and reinstall opentide with it (`uv tool install op
 
 Exit 1, as `failure.code` when every failed check timed out; as the `code` of each entry under `timed_out` otherwise. Only that rule's check fails: the other rules are still checked. A tenant is reported unreachable only after 3 queries in a row get no answer.
 
-A read timeout, a gateway or proxy's HTTP 502, 503 or 504 page, or a SentinelOne PowerQuery still running at the deadline all count. The default timeout is 120 seconds.
+A read timeout, a gateway or proxy's HTTP 502, 503 or 504 page, or a SentinelOne PowerQuery still running at the deadline all count. The default timeout is 120 seconds. An API's own server error or rate limit is not a timeout: see `query_unverified`.
 
 ### Example
 
@@ -8264,7 +8265,7 @@ Name the platform whose rule block the query is for (`.with_platform(Some("exabe
 
 `validate query --live` failed because a tenant refused a rule's query as invalid.
 
-Exit 1. As `failure.code` when at least one query was rejected and the run did not fail only on timeouts. When a tenant also fails the run, the code is that tenant's. A tenant that refuses the check itself (`authentication_failed`) does not stop the run: its remaining queries are not sent, the next tenant is checked, and `rejected` lists every query any tenant refused as invalid. A tenant that cannot be reached (`tenant_unreachable`) or whose credential is unset (`credential_unset`) stops it, and `rejected` lists the queries refused before it. Each rejected check is an entry of `rejected` in `--json`, with the rule's `file` and the `line` of its query, the `platform`, the `tenant` and the platform's own `message`. In CI the same rejections are annotations on the rule file (`::error file=…,line=…::` on GitHub Actions) and rows of the job summary. A check that got no answer is not a rejection: see `query_check_timeout`.
+Exit 1. As `failure.code` when at least one query was rejected and the run did not fail only on timeouts. When a tenant also fails the run, the code is that tenant's. A tenant that refuses the check itself (`authentication_failed`) does not stop the run: its remaining queries are not sent, the next tenant is checked, and `rejected` lists every query any tenant refused as invalid. A tenant that cannot be reached (`tenant_unreachable`) or whose credential is unset (`credential_unset`) stops it, and `rejected` lists the queries refused before it. Each rejected check is an entry of `rejected` in `--json`, with the rule's `file` and the `line` of its query, the `platform`, the `tenant` and the platform's own `message`. In CI the same rejections are annotations on the rule file (`::error file=…,line=…::` on GitHub Actions) and rows of the job summary. A check that got no answer is not a rejection: see `query_check_timeout`. Nor is a server error or a rate limit, which says nothing about the query: see `query_unverified`. Only a 4xx about the query, or an answer that carries a query error, is a rejection.
 
 The other rules are still checked, so one run lists every rejected query.
 
@@ -8279,6 +8280,26 @@ A Splunk rule whose search the tenant refused, trimmed to the keys that say so (
 ### How to fix
 
 Read `message` for what the platform refused, edit the query at `file` and `line`, and run the check again. `opentide validate query --file <rule>` checks the query's syntax without a tenant.
+
+## query_unverified
+
+`validate query --live` could not verify a query, because the tenant answered its check with a server error or a rate limit.
+
+Exit 2, as `failure.code` when no query was rejected and no check timed out; as the `code` of each entry under `unverified` otherwise. A server error (HTTP 5xx), or a 408 or 429 still there after the retries, says nothing about the query, so it is neither a pass nor a rejection. A rejected query wins: a run with both exits 1 with `query_rejected`. The other rules are still checked, and the check counts as an answer, so it never reports the tenant unreachable.
+
+A query check that only reads (a Log Analytics query, a Defender advanced hunting query, the Splunk parser, Carbon Black Cloud's search validation, Graylog's query check, Elastic's searches) is sent again on a 408, a 429 or a gateway's 502, 503 or 504, up to three times, honouring `Retry-After`. A 500 is not sent again. A gateway or proxy's HTML page after a slow request is a timeout, not this: see `query_check_timeout`.
+
+### Example
+
+A Sentinel run where Log Analytics answered one query with HTTP 503 four times, trimmed to the keys that say so (illustrative: it needs a tenant):
+
+```json illustrative
+{"status": "failed", "exit_code": 2, "message": "Queries unverified on sentinel · 585 checked on 3 tenants · 1 unverified", "unverified": [{"rule": "…", "name": "…", "tenant": "…", "status": "unverified", "code": "query_unverified", "errors": ["Log Analytics answered HTTP 503 (ServiceUnavailable) on …: Unexpected Error"]}], "failure": {"code": "query_unverified", "message": "…"}}
+```
+
+### How to fix
+
+Nothing in the rule: run the check again later. When the tenant keeps answering 429, it is rate limiting the run: check fewer rules at once (`--uuid`, `--file`) or ask the platform for a higher limit.
 
 ## recommended_field_missing
 

@@ -374,6 +374,18 @@ impl Answer {
         part
     }
 
+    /// The `error.code` of a Microsoft error body (Graph, Log Analytics:
+    /// `{"error": {"code": "ServiceUnavailable", ...}}`), the request's
+    /// credentials masked; `None` when there is no such string or it is
+    /// blank.
+    pub fn error_code(&self) -> Option<String> {
+        let code = self.json()?.get("error")?.get("code")?.clone();
+        match self.quoted(&code) {
+            Json::Str(code) if !code.trim().is_empty() => Some(code),
+            _ => None,
+        }
+    }
+
     /// The body as text, invalid UTF-8 replaced (`response.text`), the
     /// request's credentials masked.
     pub fn text(&self) -> String {
@@ -692,6 +704,38 @@ mod tests {
         let credentials = Credentials::of(&request_with("authorization", &format!("Basic {pair}")));
         let masked = credentials.mask(b"pass:word-1234 a-user-name".to_vec());
         assert_eq!(String::from_utf8(masked).unwrap(), "*** ***");
+    }
+
+    /// `error.code` is read from a Microsoft error body, masked; anything
+    /// else (no code, a blank or non-string one, a body that is not JSON) is
+    /// none.
+    #[test]
+    fn the_error_code_is_read_and_masked() {
+        let credentials =
+            Credentials::of(&request_with("authorization", "Bearer abcdefgh12345678"));
+        let code = |body: &str| {
+            Answer::new(
+                503,
+                Some("application/json".into()),
+                body.as_bytes().to_vec(),
+                Duration::ZERO,
+                &credentials,
+            )
+            .error_code()
+        };
+        assert_eq!(
+            code(r#"{"error":{"code":"ServiceUnavailable","message":"Unexpected Error"}}"#),
+            Some("ServiceUnavailable".to_owned())
+        );
+        assert_eq!(
+            code(r#"{"error":{"code":"x abcdefgh12345678"}}"#),
+            Some("x ***".to_owned())
+        );
+        assert_eq!(code(r#"{"error":{"code":"  "}}"#), None);
+        assert_eq!(code(r#"{"error":{"code":7}}"#), None);
+        assert_eq!(code(r#"{"error":{"message":"no code"}}"#), None);
+        assert_eq!(code(r#"{"code":"NotNested"}"#), None);
+        assert_eq!(code("<html>503</html>"), None);
     }
 
     /// A field an error copies out of the JSON (a message, a list entry, a
