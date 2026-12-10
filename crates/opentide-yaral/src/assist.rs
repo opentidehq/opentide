@@ -462,10 +462,10 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
     // lexer's context reads it: after no operand), and both stop at a line
     // break; so the rest of the cursor's line from the first such token is its
     // text, not code. One pass back over the cursor's line.
-    let line = crate::cut(source, 0, offset)
+    let from = crate::cut(source, 0, offset)
         .rfind('\n')
-        .map_or(0, |n| n + 1);
-    let from = lexemes.partition_point(|l| bounds(l).0 < line).min(before);
+        .map_or(0, |n| lexemes.partition_point(|l| bounds(l).1 <= n))
+        .min(before);
     let mut operand = from
         .checked_sub(1)
         .and_then(|k| {
@@ -831,6 +831,10 @@ mod tests {
             // The walk to the cut, and the walk back to the call's `(`: two steps a lexeme, and
             // a few more on the cursor's line.
             assert!(
+                steps >= lexemes,
+                "{steps} steps for {lexemes} lexemes: none counted"
+            );
+            assert!(
                 steps <= 2 * lexemes + 16,
                 "{steps} steps for {lexemes} lexemes"
             );
@@ -846,5 +850,14 @@ mod tests {
         assert!(completions(src, inside).is_empty());
         assert_eq!(hover(src, inside), None);
         assert!(signature_help(src, inside).is_none());
+    }
+
+    /// A string left open on an earlier line ends at its line break and holds nothing on the
+    /// next line: its commas and the call's are counted as code.
+    #[test]
+    fn an_open_string_ending_at_the_line_break_does_not_hold_the_next_line() {
+        let source = "rule r {\n  events:\n    re.replace($e.x, \"a\n  b, ";
+        let help = signature_help(source, source.len()).expect("help");
+        assert_eq!(help.active_parameter, 2);
     }
 }
