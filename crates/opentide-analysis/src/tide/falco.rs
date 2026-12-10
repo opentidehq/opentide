@@ -250,8 +250,8 @@ mod tests {
     fn a_value_span_is_the_scalar_that_holds_the_text() {
         let source = "configurations:\n  sysdig:\n    append_to_rule: \"Terminal shell\"\n";
         let (span, _, place) = value_span(source, &PATH, "Terminal shell").expect("the value");
-        assert_eq!(&source[span.start..span.end], "Terminal shell");
-        assert_eq!(&source[place.start..place.end], "\"Terminal shell\"");
+        assert_eq!(source.get(span.start..span.end), Some("Terminal shell"));
+        assert_eq!(source.get(place.start..place.end), Some("\"Terminal shell\""));
     }
 
     #[test]
