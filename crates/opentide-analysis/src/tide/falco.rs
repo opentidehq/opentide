@@ -28,8 +28,10 @@ pub(crate) fn context_for(block: Option<Node<'_>>, field_path: &[String]) -> Con
         return Context::default();
     };
     let text = |v: Option<Node<'_>>| v.and_then(|v| v.as_str()).map(str::to_string);
+    // A Sysdig block's condition (sysdig-1.1).
     let mut ctx = Context {
         source: text(block.get("source")).filter(|s| !s.trim().is_empty()),
+        sysdig: true,
         ..Context::default()
     };
     if let Some(macros) = block.get("macros").and_then(|m| m.as_sequence()) {

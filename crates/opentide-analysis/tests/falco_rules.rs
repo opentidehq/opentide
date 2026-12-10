@@ -465,6 +465,58 @@ fn the_sysdig_only_awscloudtrail_fields_are_known_everywhere() {
     );
 }
 
+/// A Sysdig block's condition is judged as Sysdig's (`Context::sysdig`): a
+/// field of the CloudTrail events in a `syscall` rule names the source as a
+/// Sysdig rule writes it, `awscloudtrail`, not the plugin's `aws_cloudtrail`.
+#[test]
+fn a_sysdig_block_names_sources_as_sysdig_does() {
+    let file = "contact-k8s-api-server-from-container.yaml";
+    let path = format!("objects/rules/{file}");
+    let text = rule(file).replacen(
+        "evt.type=connect and",
+        "evt.type=connect and ct.name = x and",
+        1,
+    );
+    let host = MemoryWorkspace {
+        files: vec![(path.clone(), text.clone())],
+    };
+    let messages: Vec<String> = analyze(
+        &host,
+        AnalyzeRequest {
+            uri: path,
+            language: LanguageId::TideYaml,
+            text,
+        },
+    )
+    .diagnostics
+    .into_iter()
+    .filter(|d| d.code == codes::FALCO_UNKNOWN_FIELD)
+    .map(|d| d.message)
+    .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("is a field of the `awscloudtrail` source")),
+        "{messages:?}"
+    );
+}
+
+/// #3468 review: a source only Sysdig-managed policies hold gets no word
+/// about its fields (the model's `sysdig_source_managed_only` covers it),
+/// while a custom source with no catalogue still does.
+#[test]
+fn falco_unknown_source_skips_a_managed_source() {
+    let file = "attach-or-exec-into-a-pod.yaml";
+    let unknown = |to: &str| {
+        let text = rule(file).replacen("source: k8s_audit", to, 1);
+        falco_codes(&format!("objects/rules/{file}"), &text)
+            .iter()
+            .any(|(c, _)| c == codes::FALCO_UNKNOWN_SOURCE)
+    };
+    assert!(!unknown("source: observation"));
+    assert!(unknown("source: guardduty"));
+}
+
 #[test]
 fn hover_and_completion_inside_the_injected_condition() {
     let host = MemoryWorkspace::default();
