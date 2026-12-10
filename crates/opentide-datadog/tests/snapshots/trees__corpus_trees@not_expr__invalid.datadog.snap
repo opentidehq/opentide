@@ -15,4 +15,4 @@ QUERY@0..20
       COLON@14..15 ":"
       TERM@15..20
         WORD@15..20 "debug"
-3..4: two modifiers in a row: `-`, `+` and `NOT` do not stack (write one, or group)
+3..4: two modifiers in a row: `-`, `+`, `!` and `NOT` do not stack (write one, or group)

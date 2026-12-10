@@ -20,39 +20,24 @@ use opentide_datadog::{Profile, findings};
 use std::fs;
 use std::path::PathBuf;
 
-/// Where the engine and Datadog disagree: (probe, profile, why).
-const EXCEPTIONS: &[(&str, &str, &str)] = &[
-    // Datadog refuses `*:` in a rule (`The syntax *: is not supported here`): a warning only.
-    ("star_field_number.datadog", "rule", STAR_FIELD),
-    ("star_field_term.datadog", "rule", STAR_FIELD),
-    // A second unescaped `:` in a value is a 400 on both APIs: a warning only.
-    ("colon_in_value.datadog", "rule", UNESCAPED_COLON),
-    ("colon_in_value.datadog", "search", UNESCAPED_COLON),
-    ("colon_twice.datadog", "rule", UNESCAPED_COLON),
-    ("colon_twice.datadog", "search", UNESCAPED_COLON),
-    ("symbol_and_unspaced.datadog", "rule", UNESCAPED_COLON),
-    ("symbol_and_unspaced.datadog", "search", UNESCAPED_COLON),
-    // `!` is NOT on both APIs (`symbol_not.datadog` matches the negation): a false error.
-    ("symbol_not.datadog", "rule", BANG),
-    ("symbol_not.datadog", "search", BANG),
-    ("symbol_not_attribute_phrase.datadog", "rule", BANG),
-    ("symbol_not_attribute_phrase.datadog", "search", BANG),
-    // `<` inside a wildcard term is taken and matched: a false error.
-    ("wildcard_less_than.datadog", "rule", LESS_THAN),
-    ("wildcard_less_than.datadog", "search", LESS_THAN),
-    // Logs Search refuses an open bound (`incomplete range query`), rules take it.
-    ("range_open_upper.datadog", "search", OPEN_RANGE),
+/// Where the engine and Datadog disagree: (probe, profile, why). None since #3411, #3412 and
+/// #3418; a new disagreement is listed here with its issue until it is fixed.
+const EXCEPTIONS: &[(&str, &str, &str)] = &[];
+
+/// Taken by Datadog, yet the query never matches what it says: the engine reports an error on
+/// purpose, with a message that says so. A comparison with no colon never matches (#3411); a
+/// `!` inside a term is NOT of what follows (`@a:foo!bar` is `@a:foo` without `bar`).
+const SILENT: &[(&str, &str)] = &[
+    (
+        "comparison_no_colon.datadog",
+        "datadog_comparison_without_colon",
+    ),
+    (
+        "comparison_no_colon_tag.datadog",
+        "datadog_comparison_without_colon",
+    ),
+    ("bang_inside_term.datadog", "datadog_unescaped_special"),
 ];
-
-const STAR_FIELD: &str = "#3412: `*:term` is refused in a rule";
-const UNESCAPED_COLON: &str = "#3412: a second unescaped `:` is a syntax error";
-const BANG: &str = "#3411: `!` is NOT";
-const LESS_THAN: &str = "#3411: `<` inside a wildcard term is a literal";
-const OPEN_RANGE: &str = "#3418: Logs Search refuses `[n TO *]`";
-
-/// Taken by Datadog, yet no event ever matches: the engine reports an error on purpose
-/// (#3411 asks for a message that says so).
-const SILENT: &[(&str, &str)] = &[("comparison_no_colon.datadog", "datadog_unescaped_special")];
 
 /// The finding a probe must get: Datadog takes the query, yet as written it never matches
 /// what it reads as (`matched` in `expected.tsv`).
@@ -65,6 +50,10 @@ const CODES: &[(&str, &str)] = &[
     ("phrase_star_suffix.datadog", "datadog_wildcard_in_phrase"),
     ("curly_quotes.datadog", "datadog_curly_quote"),
     ("hash_tag.datadog", "datadog_calculated_field_in_rule"),
+    (
+        "hash_tag_wildcard.datadog",
+        "datadog_calculated_field_in_rule",
+    ),
     ("attribute_without_at.datadog", "datadog_unknown_attribute"),
     (
         "implicit_and_in_value_group.datadog",
@@ -72,6 +61,19 @@ const CODES: &[(&str, &str)] = &[
     ),
     ("or_then_and.datadog", "datadog_mixed_boolean"),
     ("lowercase_and.datadog", "datadog_lowercase_operator"),
+    // The never-matches #3417 added findings for.
+    ("duration_unit_s.datadog", "datadog_duration_in_rule"),
+    ("duration_unit_ms.datadog", "datadog_duration_in_rule"),
+    ("cidr_as_value.datadog", "datadog_cidr_as_value"),
+    ("slash_regex.datadog", "datadog_slash_regex"),
+    ("value_or_full_text.datadog", "datadog_or_free_text"),
+    ("range_duration_units.datadog", "datadog_duration_in_rule"),
+    // `&&` or `||` touching a term: taken, but not the operator it looks like everywhere.
+    ("symbol_and_glued_value.datadog", "datadog_symbol_operator"),
+    (
+        "symbol_or_glued_free_text.datadog",
+        "datadog_symbol_operator",
+    ),
 ];
 
 fn root() -> PathBuf {

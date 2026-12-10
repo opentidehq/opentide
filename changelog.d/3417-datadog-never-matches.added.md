@@ -1,0 +1,5 @@
+- **Warnings on Datadog rule queries that Datadog accepts but never matches** ([#3417](https://github.com/opentidehq/opentide/issues/3417)). Each was recorded on a live organisation's `/rules/test`.
+  - `datadog_duration_in_rule`: a duration unit in a rule's comparison or range (`@duration:>1s`). The Log Explorer converts the unit, a rule does not. Write the attribute's own unit (`@duration:>1000000000`).
+  - `datadog_cidr_as_value`: a CIDR block written as a value (`@ip:10.0.0.0/8`), which is compared as text. Write `CIDR(@ip, 10.0.0.0/8)`.
+  - `datadog_slash_regex`: a value written as a regular expression (`@x:/ab+c/`). The search syntax has none, so it is searched as that literal text.
+  - `datadog_or_free_text`: a bare word after `OR` right after a field clause (`@evt.name:StopLogging OR DeleteTrail`), which is free text, not a value of the field. Write `@evt.name:(StopLogging OR DeleteTrail)`.
