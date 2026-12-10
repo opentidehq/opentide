@@ -21,13 +21,13 @@ use super::{
     merge_union, mismatch_message, primary_type, reshaped, resolve_column, source_schema,
     type_mismatch, unknown_column, unquote_name,
 };
-use crate::Catalog;
 use crate::ast;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::syntax_util::{
     legacy_kind, literal_kind, name, simple_call, simple_ident, simple_primary, span, string_value,
     text, token_span,
 };
+use crate::{Catalog, ColumnName};
 use foldhash::{HashMap, HashMapExt, HashSet};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 use opentide_parse::ast::{AstChildren, AstNode};
@@ -1317,23 +1317,22 @@ impl<'a> Pass<'a> {
             })
         };
         let prefix = row.column_prefix.as_deref().unwrap_or(function);
-        match row.column.as_deref() {
+        match row.column {
             None => Some(Derived::Generated),
-            Some("argument") => named(argument()?),
-            Some("only_argument") if only => named(argument()?),
-            Some("only_argument") => Some(Derived::Generated),
-            Some("name_and_argument" | "prefix_and_argument") => {
+            Some(ColumnName::Argument) => named(argument()?),
+            Some(ColumnName::OnlyArgument) if only => named(argument()?),
+            Some(ColumnName::OnlyArgument) => Some(Derived::Generated),
+            Some(ColumnName::NameAndArgument | ColumnName::PrefixAndArgument) => {
                 Some(Derived::Named(format!("{prefix}_{}", argument()?)))
             }
-            Some("prefix") => Some(Derived::Named(prefix.to_string())),
-            Some("argument_value") => {
+            Some(ColumnName::Prefix) => Some(Derived::Named(prefix.to_string())),
+            Some(ColumnName::ArgumentValue) => {
                 let Some(ast::Argument::Expr(expr)) = first else {
                     return None;
                 };
                 let name = string_value(expr.syntax())?;
                 Some(Derived::Named(input.column(&name)?.name.clone()))
             }
-            Some(_) => None,
         }
     }
 

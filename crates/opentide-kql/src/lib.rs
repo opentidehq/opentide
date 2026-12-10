@@ -60,8 +60,8 @@ pub use assist::{completions, hover, signature_help};
 use assist::{innermost_call, parameters_from_signature, text_after_operator, word_at};
 use rows_model::TypeRow;
 pub use rows_model::{
-    ColumnRow, FunctionRow, OperatorOption, OperatorRow, ParamRow, PluginRow, ScalarOperatorRow,
-    TableRow,
+    ColumnName, ColumnRow, FunctionRow, OperatorOption, OperatorRow, ParamRow, PluginRow,
+    ScalarOperatorRow, TableRow,
 };
 
 #[cfg(test)]

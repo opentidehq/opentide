@@ -56,10 +56,31 @@ pub struct FunctionRow {
     /// name when it is the only one; `argument_value`, the first argument's
     /// string value (`column_ifexists("A", 0)`). `None`: `Column1` (#3445).
     #[serde(default)]
-    pub column: Option<String>,
+    pub column: Option<ColumnName>,
     /// The prefix of `prefix_and_argument` and `prefix` ([`Self::column`]).
     #[serde(default)]
     pub column_prefix: Option<String>,
+}
+
+/// How Kusto names the column of a call left unnamed ([`FunctionRow::column`],
+/// #3445). A word, not a string, so that the catalog's rows hold no
+/// allocation for it and a misspelt one fails the build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColumnName {
+    /// The first argument's name: `tostring(A)` is `A`.
+    Argument,
+    /// The function's name and the first argument's: `strlen(A)` is `strlen_A`.
+    NameAndArgument,
+    /// [`FunctionRow::column_prefix`] and the first argument's name:
+    /// `gettype(A)` is `type_A`.
+    PrefixAndArgument,
+    /// [`FunctionRow::column_prefix`] alone.
+    Prefix,
+    /// The argument's name when it is the only one; otherwise `ColumnN`.
+    OnlyArgument,
+    /// The first argument's string value: `column_ifexists("A", 0)` is `A`.
+    ArgumentValue,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
