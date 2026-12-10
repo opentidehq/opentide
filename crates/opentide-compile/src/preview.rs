@@ -1265,6 +1265,18 @@ mod tests {
         }
     }
 
+    /// The tenant a run that reaches none compiles for is named for the
+    /// preview and holds a placeholder for each key the requests read.
+    #[test]
+    fn the_unreached_tenant_is_the_preview_tenant_with_placeholders() {
+        let tenant = unreached_tenant(PlatformId::Splunk);
+        assert_eq!(tenant.name, PREVIEW_TENANT);
+        assert_eq!(
+            tenant.setup.to_compact(),
+            r#"{"url":"<tenant:url>","port":"<tenant:port>","app":"<tenant:app>"}"#
+        );
+    }
+
     /// Only a deployer that reads the tenant's `setup` has keys, and each key
     /// is named once: Defender's requests carry no `setup` value, the one
     /// deployer without.

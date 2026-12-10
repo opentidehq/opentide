@@ -204,3 +204,45 @@ fn a_platform_that_keeps_no_id_shows_the_rule_to_disable_as_compiled() {
     assert!(bodies["basic"].to_compact().contains("\"soc\""));
     assert!(!bodies["full"].to_compact().contains("\"soc\""));
 }
+
+/// A Sentinel rule, to preview on one tenant, on two, and on none.
+const SENTINEL_RULE: &str = "name: Rule\nmetadata:\n  uuid: 11111111-2222-4333-8444-555555555555\n  \
+    schema: rule::1.0\ndescription: d\nresponse:\n  alert_severity: High\nconfigurations:\n  sentinel:\n    status: STAGING\n    \
+    query: SecurityEvent\n    scheduling:\n      frequency: PT1H\n      lookback: PT1H\n    \
+    alert:\n      create_incident: true\n    grouping:\n      event: SingleAlert\n      \
+    alert:\n        enabled: false\n";
+
+/// Two Sentinel tenants.
+const SENTINEL_TENANTS: &str = "[platform]\nenabled = true\n\n\
+    [[tenants]]\nname = \"eu\"\n[tenants.setup]\nssl = true\nresource_group = \"soc-rg\"\n\
+    workspace_name = \"eu-workspace\"\nworkspace_id = \"11111111-2222-4333-8444-555555555555\"\n\
+    azure_tenant_id = \"contoso\"\nazure_subscription_id = \"sub-0001\"\n\
+    azure_client_id = \"app\"\nazure_client_secret = \"secret\"\n\n\
+    [[tenants]]\nname = \"us\"\n[tenants.setup]\nssl = true\nresource_group = \"soc-rg\"\n\
+    workspace_name = \"us-workspace\"\nworkspace_id = \"11111111-2222-4333-8444-666666666666\"\n\
+    azure_tenant_id = \"contoso\"\nazure_subscription_id = \"sub-0001\"\n\
+    azure_client_id = \"app\"\nazure_client_secret = \"secret\"\n";
+
+#[test]
+fn a_sentinel_rule_has_the_body_each_tenant_receives() {
+    let ws = workspace("sentinel", SENTINEL_TENANTS, SENTINEL_RULE);
+    let shown = entry(&ws, "sentinel", &["eu", "us"], &[]);
+    assert_eq!(shown.get("tenant").and_then(Json::as_str), Some("eu"));
+    let bodies = bodies(&shown);
+    assert_eq!(bodies.keys().collect::<Vec<_>>(), ["eu", "us"]);
+    assert_eq!(
+        shown.get("api_request").unwrap().to_compact(),
+        bodies["eu"].to_compact()
+    );
+    let body = r#"{"kind":"Scheduled","properties":{"enabled":true,"query":"SecurityEvent","suppressionEnabled":false,"suppressionDuration":"PT01H00M00S","queryFrequency":"PT01H00M00S","queryPeriod":"PT01H00M00S","alertDetailsOverride":{},"eventGroupingSettings":{"aggregationKind":"SingleAlert"},"incidentConfiguration":{"createIncident":true,"groupingConfiguration":{"enabled":false,"lookbackDuration":"PT01H00M00S","reopenClosedIncident":false,"matchingMethod":"AllEntities"}},"severity":"High","displayName":"Rule","description":"d"}}"#;
+    assert_eq!(bodies["eu"].to_compact(), body);
+    assert_eq!(bodies["us"].to_compact(), body);
+}
+
+#[test]
+fn a_sentinel_rule_on_no_tenant_is_compiled_for_the_preview_tenant() {
+    let ws = workspace("sentinel", SENTINEL_TENANTS, SENTINEL_RULE);
+    let shown = entry(&ws, "sentinel", &[], &[]);
+    assert!(shown.get("bodies").is_none(), "{shown:?}");
+    assert!(shown.get("api_request").is_some(), "{shown:?}");
+}
