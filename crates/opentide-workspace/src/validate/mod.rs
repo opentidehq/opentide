@@ -3305,6 +3305,11 @@ mod tests {
         ("datadog_calculated_field_in_rule", "engine"),
         ("datadog_pipelines_only", "engine"),
         ("datadog_unknown_attribute", "engine"),
+        ("datadog_comparison_without_colon", "engine"),
+        ("datadog_duration_in_rule", "engine"),
+        ("datadog_cidr_as_value", "engine"),
+        ("datadog_slash_regex", "engine"),
+        ("datadog_or_free_text", "engine"),
         // Named checks that report their codes inside one
         // `schema_validation` finding (`<Model> validation failed with
         // code(s): ...`), which the `schema` check fails on.

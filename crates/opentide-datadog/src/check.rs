@@ -8,6 +8,7 @@
 
 use crate::ast;
 use crate::highlight::capture;
+use crate::lexer::is_number;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_core::{ByteSpan, Severity, codes};
 use opentide_highlight::Capture;
@@ -15,12 +16,16 @@ use opentide_parse::ast::AstNode;
 use opentide_parse::{Ancestors, walk_once};
 use rowan::{NodeOrToken, TextRange};
 
-/// Where a query runs (RFC §6.1).
+/// Where a query runs (RFC §6.1). Cloud SIEM rules and Logs Search do not take the same syntax
+/// (the probes of #1918): each profile follows its API.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Profile {
-    /// A detection rule's `queries[].query`: `*:term` and `#name` are warnings.
+    /// A detection rule's `queries[].query`: `*:term` is an error (Datadog refuses it in a
+    /// rule), and the forms a rule takes but never matches are warnings (`#name`, a duration
+    /// unit in a comparison, a CIDR block written as a value).
     Rule,
-    /// A `.datadog` file, a hunt search, `opentide query`: everything the syntax allows.
+    /// A `.datadog` file, a hunt search, `opentide query`: Logs Search, which takes `*:term` and
+    /// refuses an open range bound (`[443 TO *]`).
     #[default]
     Search,
 }
@@ -38,9 +43,12 @@ pub struct Finding {
     pub span: ByteSpan,
 }
 
-/// The note every finding that depends on the precedence carries (RFC §6.5, §14).
-const PRECEDENCE_NOTE: &str =
-    "AND binds tighter than OR, as VRL reads it; unverified on Cloud SIEM (RFC open question 2)";
+/// The precedence every finding that depends on it states (RFC §6.5): settled on rules and
+/// Logs Search alike by the probes of #1918.
+const PRECEDENCE_NOTE: &str = "AND, written or implied, binds tighter than OR";
+
+/// The comparison operators.
+const COMPARE: [K; 4] = [K::GT, K::GT_EQ, K::LT, K::LT_EQ];
 
 /// Walks `root` once: the findings of the checks for `profile`, and each token's highlight
 /// capture handed to `highlight` in document order.
@@ -55,6 +63,7 @@ pub(crate) fn walk(
         profile,
         findings: Vec::new(),
         term: TermFlags::default(),
+        tags_field: false,
         curly_open: false,
     };
     let mut ancestors: Ancestors<K> = Ancestors::default();
@@ -81,12 +90,28 @@ pub(crate) fn walk(
     w.findings
 }
 
-/// The checks that fire once per term, whatever the number of pieces that set them off.
+/// The checks that fire once per term, whatever the number of pieces that set them off, and
+/// what the term holds that changes how its pieces read.
 #[derive(Debug, Default, Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent once-per-term flags, reset together when a term starts"
+)]
 struct TermFlags {
     special: bool,
     regex: bool,
     colon: bool,
+    /// `&&` or `||` touching a word was reported in this term.
+    glued_reported: bool,
+    /// The term holds a `*` or `?`.
+    wildcard: bool,
+    /// The term is a value of a value group (`env:(a OR b)`).
+    group: bool,
+    /// The term starts with `!` (`@a:!x`): only a value can, a clause's `!` being NOT.
+    bang_first: bool,
+    /// The term holds `&&` or `||` touching a word (`y&&@pb:y`): the colon it leaves in the
+    /// value is what Datadog refuses, and that error says to put spaces around it.
+    glued: bool,
 }
 
 struct Walker<'s> {
@@ -94,6 +119,10 @@ struct Walker<'s> {
     profile: Profile,
     findings: Vec<Finding>,
     term: TermFlags,
+    /// Whether the last field clause entered is `tags`: its value group may name a tag
+    /// (`tags:(env:prod)`), which Datadog refuses for any other field. A value group holds no
+    /// field clause, so the flag holds for every term of the group.
+    tags_field: bool,
     /// Whether a left curly quote is open: its closing quote is the same mistake, reported once.
     curly_open: bool,
 }
@@ -117,13 +146,16 @@ impl Walker<'_> {
     /// The checks of a node, as the walk enters it. `parent` is the kind of the node above.
     fn node(&mut self, node: &SyntaxNode, parent: Option<K>) {
         match node.kind() {
-            K::OR_EXPR => with_ast(node, |n: ast::OrExpr| {
-                let and = n.exprs().find_map(|e| match e {
-                    ast::Expr::AndExpr(and) => Some(and.syntax().clone()),
-                    _ => None,
+            K::OR_EXPR => {
+                with_ast(node, |n: ast::OrExpr| {
+                    let and = n.exprs().find_map(|e| match e {
+                        ast::Expr::AndExpr(and) => Some(and.syntax().clone()),
+                        _ => None,
+                    });
+                    self.mixed_boolean(n.syntax(), and);
                 });
-                self.mixed_boolean(n.syntax(), and);
-            }),
+                self.or_free_text(node);
+            }
             K::VALUE_OR_EXPR => with_ast(node, |n: ast::ValueOrExpr| {
                 let and = n.value_exprs().find_map(|e| match e {
                     ast::ValueExpr::ValueAndExpr(and) => Some(and.syntax().clone()),
@@ -145,6 +177,22 @@ impl Walker<'_> {
                 if parent == Some(K::FIELD_CLAUSE) {
                     with_ast(node, |n: ast::Term| self.leading_minus(&n));
                 }
+                self.term_node(node, parent);
+            }
+            K::COMPARISON if self.profile == Profile::Rule => self.duration_in_rule(node),
+            K::FIELD_CLAUSE => {
+                // The field is the clause's first node: read off the green tree, no cursor.
+                let mut at = usize::from(node.text_range().start());
+                let mut field = None;
+                for child in node.green().children() {
+                    let len = usize::from(child.text_len());
+                    if child.as_node().is_some() {
+                        field = self.source.get(at..at + len);
+                        break;
+                    }
+                    at += len;
+                }
+                self.tags_field = field == Some("tags");
             }
             K::TAG_KEY => with_ast(node, |n: ast::TagKey| self.tag_key(&n, parent)),
             K::QUOTED_FIELD => self.push(
@@ -157,23 +205,29 @@ impl Walker<'_> {
             ),
             K::ALL_ATTRIBUTES if self.profile == Profile::Rule => self.push(
                 codes::DATADOG_FULL_TEXT_IN_RULE,
-                Severity::Warning,
-                "`*:term` searches every attribute; Datadog documents it for monitor, dashboard \
-                 and notebook queries, not for detection rules: name the attribute"
+                Severity::Error,
+                "`*:term` searches every attribute, which Datadog refuses in a detection rule \
+                 (`The syntax *: is not supported here`; Logs Search takes it): name the attribute"
                     .into(),
                 span(trimmed(node)),
             ),
             K::CALCULATED_FIELD if self.profile == Profile::Rule => self.push(
                 codes::DATADOG_CALCULATED_FIELD_IN_RULE,
                 Severity::Warning,
-                "a calculated field (`#name`) exists in the Log Explorer only: a real-time \
-                 detection rule has none"
+                "a calculated field (`#name`) exists in the Log Explorer only: in a real-time \
+                 detection rule the clause never matches (for a tag, write it without `#`: \
+                 `env:prod`)"
                     .into(),
                 span(trimmed(node)),
             ),
             K::CIDR_CALL => with_ast(node, |n: ast::CidrCall| self.cidr_call(&n)),
             K::CIDR_BLOCK => with_ast(node, |n: ast::CidrBlock| self.cidr_block(&n)),
-            K::RANGE => with_ast(node, |n: ast::Range| self.range(&n)),
+            K::RANGE => {
+                with_ast(node, |n: ast::Range| self.range(&n));
+                if self.profile == Profile::Rule {
+                    self.duration_in_rule(node);
+                }
+            }
             _ => {}
         }
     }
@@ -212,15 +266,25 @@ impl Walker<'_> {
     /// The checks of a token. `parent` is the kind of the node that holds it.
     fn token(&mut self, token: &SyntaxToken, parent: K) {
         match token.kind() {
-            K::BANG | K::LT | K::LT_EQ | K::GT | K::GT_EQ if parent == K::TERM => {
+            // `<` and `>` inside a term are literal characters (`@q:*<script*` matches
+            // `a=<script>x`, `@a:a<b` matches `a<b`): only at the start of a value are they a
+            // comparison (#3411).
+            K::BANG if parent == K::TERM => {
                 if !std::mem::replace(&mut self.term.special, true) {
+                    let message = if self.term.bang_first {
+                        // `@a:!x`: refused by both APIs (`no viable alternative`).
+                        "a value cannot start with an unescaped `!`, which Datadog refuses: put \
+                         it before the field to negate the clause (`!@a:x`), or escape it \
+                         (`\\!`) to search for it"
+                    } else {
+                        "an unescaped `!` inside a term: Datadog reads it as NOT of what \
+                         follows (`@a:foo!bar` is `@a:foo` without `bar`), so the term never \
+                         matches its own text; escape it with `\\`, or quote the value"
+                    };
                     self.push(
                         codes::DATADOG_UNESCAPED_SPECIAL,
                         Severity::Error,
-                        format!(
-                            "an unescaped `{}` in a term: escape it with `\\`, or quote the value",
-                            token.text()
-                        ),
+                        message.into(),
                         span(token.text_range()),
                     );
                 }
@@ -239,29 +303,19 @@ impl Walker<'_> {
                     );
                 }
             }
-            K::COLON if parent == K::TERM => {
-                if !std::mem::replace(&mut self.term.colon, true) {
-                    self.push(
-                        codes::DATADOG_UNESCAPED_COLON,
-                        Severity::Warning,
-                        "an unescaped `:` in a value: Datadog's docs say to escape it (`\\:`)"
-                            .into(),
-                        span(token.text_range()),
-                    );
-                }
-            }
-            K::AMP_AMP | K::PIPE_PIPE => {
-                let word = if token.kind() == K::AMP_AMP {
-                    "AND"
-                } else {
-                    "OR"
+            K::COLON if parent == K::TERM => self.colon_in_term(token),
+            K::AMP_AMP | K::PIPE_PIPE | K::BANG => {
+                let word = match token.kind() {
+                    K::AMP_AMP => "`AND`",
+                    K::PIPE_PIPE => "`OR`",
+                    _ => "`NOT` or `-`",
                 };
                 self.push(
                     codes::DATADOG_SYMBOL_OPERATOR,
                     Severity::Warning,
                     format!(
-                        "`{}` between clauses: Datadog's docs list it among the characters to \
-                         escape, not the operators; write `{word}`",
+                        "`{}` is read as an operator, but Datadog's docs list it among the \
+                         characters to escape, not the operators: write {word}",
                         token.text()
                     ),
                     span(token.text_range()),
@@ -286,15 +340,19 @@ impl Walker<'_> {
                     self.push(
                         codes::DATADOG_WILDCARD_IN_PHRASE,
                         Severity::Warning,
-                        "a `*` or `?` inside quotes is punctuation, not a wildcard: \
-                         `\"*test*\"` searches for the word `test`; take the wildcard out of the \
-                         quotes, escaping spaces (`*my\\ test*`)"
+                        "a `*` or `?` inside quotes is a literal character, not a wildcard: \
+                         `\"*test*\"` matches only text holding the `*` itself, so it never \
+                         matches what it seems to; take the wildcard out of the quotes, escaping \
+                         spaces (`*my\\ test*`)"
                             .into(),
                         span(token.text_range()),
                     );
                 }
             }
-            K::WORD => self.curly_quotes(token),
+            K::WORD => {
+                self.curly_quotes(token);
+                self.glued_operator(token, parent);
+            }
             _ => {}
         }
     }
@@ -440,18 +498,26 @@ impl Walker<'_> {
         }
     }
 
-    /// A lower-case `to`, and an inclusive bound with an exclusive one.
+    /// A lower-case `to`, an inclusive bound with an exclusive one, and, in a Logs Search, an
+    /// open bound.
     ///
-    /// The brackets and the `TO` are read in one pass over the range's tokens rather than
-    /// through `Range`'s five token accessors: each accessor is a pass of its own, and rowan
-    /// makes a cursor for each element a pass meets (2,696 more allocator calls on Datadog's
-    /// published queries, over the throughput budget, ADR 0014).
+    /// The brackets, the bounds and the `TO` are read in one pass over the range's children
+    /// rather than through `Range`'s seven accessors: each accessor is a pass of its own, and
+    /// rowan makes a cursor for each element a pass meets (2,696 more allocator calls on
+    /// Datadog's published queries, over the throughput budget, ADR 0014).
     fn range(&mut self, range: &ast::Range) {
         let mut open = None;
         let mut close = None;
+        let mut bounds: [Option<TextRange>; 2] = [None, None];
         for element in range.syntax().children_with_tokens() {
-            let NodeOrToken::Token(token) = element else {
-                continue;
+            let token = match element {
+                NodeOrToken::Node(bound) => {
+                    if let Some(slot) = bounds.iter_mut().find(|b| b.is_none()) {
+                        *slot = Some(bound.text_range());
+                    }
+                    continue;
+                }
+                NodeOrToken::Token(token) => token,
             };
             match token.kind() {
                 K::L_BRACK | K::L_BRACE => open = Some(token.kind()),
@@ -483,6 +549,263 @@ impl Walker<'_> {
                     .into(),
                 span(trimmed(range.syntax())),
             );
+        }
+        if self.profile == Profile::Search {
+            let [lower, upper] = bounds.map(|b| b.map(|r| self.text(r)));
+            if let Some(message) = open_range(lower, upper, open, close) {
+                self.push(
+                    codes::DATADOG_RANGE,
+                    Severity::Error,
+                    message,
+                    span(trimmed(range.syntax())),
+                );
+            }
+        }
+    }
+
+    /// The checks of a term as a whole, read off its green children: no cursor per piece, as
+    /// [`Walker::range`] says why.
+    fn term_node(&mut self, node: &SyntaxNode, parent: Option<K>) {
+        let mut pieces = 0_usize;
+        let mut first = None;
+        let mut second = None;
+        let mut third = None;
+        let mut first_len = 0;
+        let mut comparisons = 0;
+        let mut colon = false;
+        for child in node.green().children() {
+            let NodeOrToken::Token(token) = child else {
+                continue;
+            };
+            let kind = K::from_raw(token.kind());
+            match pieces {
+                0 => {
+                    first = Some(kind);
+                    first_len = token.text().len();
+                }
+                1 => second = Some(kind),
+                2 => third = Some((kind, token.text())),
+                _ => {}
+            }
+            pieces += 1;
+            self.term.wildcard |= matches!(kind, K::STAR | K::QUESTION);
+            self.term.glued |= kind == K::WORD && has_glued_operator(token.text());
+            colon |= kind == K::COLON;
+            comparisons += usize::from(COMPARE.contains(&kind));
+        }
+        self.term.bang_first = first == Some(K::BANG);
+        self.term.group = matches!(
+            parent,
+            Some(K::VALUE_GROUP | K::VALUE_AND_EXPR | K::VALUE_OR_EXPR | K::VALUE_NOT_EXPR)
+        );
+        // The colon error stands for the operator that left the colon in the value.
+        self.term.glued_reported |= self.term.glued && colon;
+        let range = node.text_range();
+        // Read in place, off the source the walker borrows (not off `self`).
+        let source = self.source;
+        let text = source
+            .get(usize::from(range.start())..usize::from(range.end()))
+            .unwrap_or("");
+        match parent {
+            Some(
+                K::FIELD_CLAUSE
+                | K::VALUE_GROUP
+                | K::VALUE_AND_EXPR
+                | K::VALUE_OR_EXPR
+                | K::VALUE_NOT_EXPR,
+            ) => self.value_term(node, parent, text, pieces == 1 && first == Some(K::WORD)),
+            Some(K::COMPARISON) => {}
+            _ => {
+                // `@port>400`: a field, a comparison, a value, with no colon.
+                let compared = second.is_some_and(|k| COMPARE.contains(&k))
+                    && first == Some(K::WORD)
+                    && comparisons == 1
+                    && !self.term.wildcard
+                    && (text.starts_with('@')
+                        || pieces == 3 && third.is_some_and(|(k, t)| k == K::WORD && is_number(t)));
+                if compared && pieces >= 3 {
+                    let (name, rest) = text.split_at_checked(first_len).unwrap_or((text, ""));
+                    let message = format!(
+                        "`{}` has no `:` before its comparison: Datadog accepts it but never \
+                         matches it; write `{}:{}`",
+                        shorten(text),
+                        shorten(name),
+                        shorten(rest)
+                    );
+                    self.term.special = true;
+                    self.push(
+                        codes::DATADOG_COMPARISON_WITHOUT_COLON,
+                        Severity::Error,
+                        message,
+                        span(range),
+                    );
+                }
+            }
+        }
+    }
+
+    /// The checks of a term that is a field's value: a CIDR block written as one (profile
+    /// `rule`), and a regular expression written between slashes. `word` says the term is one
+    /// word.
+    fn value_term(&mut self, node: &SyntaxNode, parent: Option<K>, text: &str, word: bool) {
+        if self.profile == Profile::Rule && word && text.contains('/') && is_cidr_block(text) {
+            // The field, when the term is its whole value: the text before the clause's colon.
+            let field = (parent == Some(K::FIELD_CLAUSE))
+                .then(|| node.parent())
+                .flatten()
+                .and_then(ast::FieldClause::cast)
+                .and_then(|clause| clause.field())
+                .map(|field| shorten(self.text(trimmed(field.syntax()))))
+                .unwrap_or_else(|| "@attribute".to_owned());
+            let block = shorten(text);
+            self.push(
+                codes::DATADOG_CIDR_AS_VALUE,
+                Severity::Warning,
+                format!(
+                    "`{block}` as a value is compared as text: in a detection rule it never \
+                     matches an address; write `CIDR({field}, {block})`"
+                ),
+                span(node.text_range()),
+            );
+        }
+        if slash_regex(text) {
+            self.push(
+                codes::DATADOG_SLASH_REGEX,
+                Severity::Warning,
+                format!(
+                    "`{}` is not a regular expression: the search syntax has none, so it is \
+                     searched as this literal text, slashes included; use wildcards (`*`, `?`) \
+                     or list the values",
+                    shorten(text)
+                ),
+                span(node.text_range()),
+            );
+        }
+    }
+
+    /// An unescaped `:` in a term: Datadog refuses it in a value (`@m:a:b`), and in a value
+    /// group, where it names another field, for any field but `tags` (`tags:(env:prod)`). Once
+    /// per term.
+    fn colon_in_term(&mut self, token: &SyntaxToken) {
+        if self.term.group && self.tags_field || std::mem::replace(&mut self.term.colon, true) {
+            return;
+        }
+        let message = if self.term.glued {
+            "an unescaped `:` in a value, which Datadog refuses: the `&&` or `||` before it touches \
+             the terms, so the field clause after it is read as part of the value; put spaces \
+             around the operator (`@a:x && @b:y`)"
+        } else if self.term.group {
+            "a `:` in a value group names another field, which Datadog refuses (`illegal field \
+             re-specification`; only `tags:(key:value)` may): escape it (`\\:`) to search for \
+             the colon"
+        } else {
+            "an unescaped `:` in a value, which Datadog refuses (only a field's `:` stands \
+             unescaped): escape it (`\\:`)"
+        };
+        self.push(
+            codes::DATADOG_UNESCAPED_COLON,
+            Severity::Error,
+            message.into(),
+            span(token.text_range()),
+        );
+    }
+
+    /// `&&` or `||` touching a word (`a&&b`, `@pa:y&&x`): Datadog takes it, but reads `&&` as
+    /// AND only between free-text words and `||` never as OR. Once per term; a term whose
+    /// colon this leaves in a value gets that error instead.
+    fn glued_operator(&mut self, token: &SyntaxToken, parent: K) {
+        let text = token.text();
+        if !has_glued_operator(text)
+            || parent == K::TERM && std::mem::replace(&mut self.term.glued_reported, true)
+        {
+            return;
+        }
+        let word = shorten(text);
+        let message = if text.contains("&&") {
+            format!(
+                "`&&` touches a term (`{word}`): Datadog reads it as AND between free-text words \
+                 (`a&&b`) but as part of a field's value (`@pa:y&&x` matches only `y&&x`); put \
+                 spaces around it (`a AND b`), or escape it (`\\&\\&`) to search for it"
+            )
+        } else {
+            format!(
+                "`||` touches a term (`{word}`), where Datadog does not read it as OR (`a||b` \
+                 does not match `a`): put spaces around it (`a OR b`), or escape it (`\\|\\|`) \
+                 to search for it"
+            )
+        };
+        self.push(
+            codes::DATADOG_SYMBOL_OPERATOR,
+            Severity::Warning,
+            message,
+            span(token.text_range()),
+        );
+    }
+
+    /// A comparison (`@duration:>1s`) or a range (`@duration:[1s TO 5s]`) with a duration
+    /// unit, in profile `rule`: a rule never matches it, where Log Explorer converts the unit.
+    /// `node` is the comparison or the range.
+    fn duration_in_rule(&mut self, node: &SyntaxNode) {
+        let unit = node
+            .green()
+            .children()
+            .any(|child| child.into_node().is_some_and(has_duration_unit));
+        if unit {
+            let range = node.text_range();
+            self.push(
+                codes::DATADOG_DURATION_IN_RULE,
+                Severity::Warning,
+                format!(
+                    "`{}`: a detection rule never matches a comparison or a range with a \
+                     duration unit (Log Explorer converts the unit, a rule does not); write the \
+                     number in the attribute's own unit (`@duration` is in nanoseconds: \
+                     `>1000000000` for one second)",
+                    shorten(self.text(range))
+                ),
+                span(range),
+            );
+        }
+    }
+
+    /// `@a:x OR y`: a bare word right after a field clause is free text, not a value of the
+    /// field. Once per OR, on the first such word. Read off the green children, as
+    /// [`Walker::term_node`] is.
+    fn or_free_text(&mut self, node: &SyntaxNode) {
+        let mut at = usize::from(node.text_range().start());
+        // The previous operand, when it is a field clause with a term or phrase as its value:
+        // the field's and the value's ranges.
+        let mut clause: Option<(TextRange, TextRange)> = None;
+        for child in node.green().children() {
+            let len = usize::from(child.text_len());
+            let here = TextRange::new(text_size(at), text_size(at + len));
+            at += len;
+            let NodeOrToken::Node(operand) = child else {
+                continue;
+            };
+            let kind = K::from_raw(operand.kind());
+            if kind == K::TERM
+                && is_bare_word(operand)
+                && let Some((field, value)) = clause
+            {
+                let (field, value, word) = (
+                    shorten(self.text(field)),
+                    shorten(self.text(value)),
+                    shorten(self.text(here)),
+                );
+                self.push(
+                    codes::DATADOG_OR_FREE_TEXT,
+                    Severity::Warning,
+                    format!(
+                        "`{word}` after `OR` is free text, not a value of `{field}`: OR does \
+                         not carry the field over; write `{field}:({value} OR {word})`"
+                    ),
+                    span(here),
+                );
+                return;
+            }
+            clause = (kind == K::FIELD_CLAUSE)
+                .then(|| clause_parts(operand, here.start()))
+                .flatten();
         }
     }
 }
@@ -534,6 +857,104 @@ fn lowercase_operator(term: &ast::Term) -> Option<String> {
         .iter()
         .any(|op| text.eq_ignore_ascii_case(op));
     (is_operator && text != text.to_ascii_uppercase()).then(|| text.to_owned())
+}
+
+/// The field's and the value's ranges of a field clause starting at `start`, when its value
+/// is a term or a phrase.
+fn clause_parts(
+    clause: &rowan::GreenNodeData,
+    start: rowan::TextSize,
+) -> Option<(TextRange, TextRange)> {
+    let mut at = start;
+    let mut field = None;
+    let mut value = None;
+    for child in clause.children() {
+        let here = TextRange::at(at, child.text_len());
+        at = here.end();
+        if let NodeOrToken::Node(node) = child {
+            let kind = K::from_raw(node.kind());
+            if field.is_none() {
+                field = Some(here);
+            } else {
+                value = matches!(kind, K::TERM | K::PHRASE).then_some(here);
+            }
+        }
+    }
+    Some((field?, value?))
+}
+
+/// Whether a term is one word or number: no wildcard, escape or other piece.
+fn is_bare_word(term: &rowan::GreenNodeData) -> bool {
+    let mut pieces = term.children();
+    matches!(
+        (pieces.next(), pieces.next()),
+        (Some(NodeOrToken::Token(t)), None)
+            if matches!(K::from_raw(t.kind()), K::WORD | K::NUMBER)
+    )
+}
+
+/// A byte offset as a rowan offset (a query is far below 4 GiB; a longer one saturates).
+fn text_size(offset: usize) -> rowan::TextSize {
+    rowan::TextSize::from(u32::try_from(offset).unwrap_or(u32::MAX))
+}
+
+/// Whether a term or a range bound is a number with a duration unit (`1s`, `-100ms`): the
+/// parser reads a number only where it is the whole value, so a unit ends the number's text.
+fn has_duration_unit(node: &rowan::GreenNodeData) -> bool {
+    node.children().any(|piece| {
+        piece.into_token().is_some_and(|t| {
+            K::from_raw(t.kind()) == K::NUMBER && t.text().ends_with(|c: char| c.is_alphabetic())
+        })
+    })
+}
+
+/// Whether a word holds `&&` or `||`: an operator that touches a term.
+fn has_glued_operator(text: &str) -> bool {
+    text.contains("&&") || text.contains("||")
+}
+
+/// Whether a value is a regular expression between slashes (`/ab+c/`): it starts and ends with
+/// `/` and holds a character a pattern uses that a path does not (`+ | $`, a `\d`-like class,
+/// `.*`), so `/var/log/` is not one.
+fn slash_regex(text: &str) -> bool {
+    let Some(inner) = text
+        .strip_prefix('/')
+        .and_then(|t| t.strip_suffix('/'))
+        .filter(|t| !t.is_empty())
+    else {
+        return false;
+    };
+    inner.contains(['+', '|', '$'])
+        || [".*", ".+", ".?", "\\d", "\\w", "\\s", "\\b", "\\."]
+            .iter()
+            .any(|p| inner.contains(p))
+}
+
+/// The message for an open bound (`*`) of a range in a Logs Search, which refuses it
+/// (`incomplete range query`), with the comparison to write instead.
+fn open_range(
+    lower: Option<&str>,
+    upper: Option<&str>,
+    open: Option<K>,
+    close: Option<K>,
+) -> Option<String> {
+    const REFUSED: &str = "Logs Search refuses an open range bound (`incomplete range query`; a \
+         detection rule takes it)";
+    let (lower, upper) = (lower?, upper?);
+    match (lower == "*", upper == "*") {
+        (false, false) => None,
+        (true, true) => Some(format!(
+            "{REFUSED}: to match any value, write `@attribute:*`"
+        )),
+        (false, true) => {
+            let op = if open == Some(K::L_BRACE) { ">" } else { ">=" };
+            Some(format!("{REFUSED}: write `{op}{}` instead", shorten(lower)))
+        }
+        (true, false) => {
+            let op = if close == Some(K::R_BRACE) { "<" } else { "<=" };
+            Some(format!("{REFUSED}: write `{op}{}` instead", shorten(upper)))
+        }
+    }
 }
 
 /// Whether a key holds a `.` that no backslash escapes.

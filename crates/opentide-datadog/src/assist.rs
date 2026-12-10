@@ -14,17 +14,18 @@ const SEARCH_SYNTAX: &str = "https://docs.datadoghq.com/logs/explorer/search_syn
 pub const KEYWORDS: [(&str, &str); 5] = [
     (
         "AND",
-        "Both sides match. Juxtaposition is AND too (`a b`). AND binds tighter than OR, as VRL \
-         reads it (unverified on Cloud SIEM).",
+        "Both sides match. Juxtaposition is AND too (`a b`). AND binds tighter than OR, in \
+         detection rules and in Logs Search.",
     ),
     ("OR", "Either side matches."),
     (
         "NOT",
-        "The clause after it does not match; `-` before a clause is the same exclusion.",
+        "The clause after it does not match; `-` or `!` against a clause is the same exclusion.",
     ),
     (
         "TO",
-        "Separates a range's bounds: `[400 TO 499]` (inclusive), `{200 TO 299}` (exclusive).",
+        "Separates a range's bounds: `[400 TO 499]` (inclusive), `{200 TO 299}` (exclusive). A \
+         detection rule takes `*` for an open end; Logs Search refuses it.",
     ),
     (
         "CIDR",
