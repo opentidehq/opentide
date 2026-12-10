@@ -465,6 +465,22 @@ fn the_sysdig_only_awscloudtrail_fields_are_known_everywhere() {
     );
 }
 
+/// #3468 review: a source only Sysdig-managed policies hold gets no word
+/// about its fields (the model's `sysdig_source_managed_only` covers it),
+/// while a custom source with no catalogue still does.
+#[test]
+fn falco_unknown_source_skips_a_managed_source() {
+    let file = "attach-or-exec-into-a-pod.yaml";
+    let unknown = |to: &str| {
+        let text = rule(file).replacen("source: k8s_audit", to, 1);
+        falco_codes(&format!("objects/rules/{file}"), &text)
+            .iter()
+            .any(|(c, _)| c == codes::FALCO_UNKNOWN_SOURCE)
+    };
+    assert!(!unknown("source: observation"));
+    assert!(unknown("source: guardduty"));
+}
+
 #[test]
 fn hover_and_completion_inside_the_injected_condition() {
     let host = MemoryWorkspace::default();

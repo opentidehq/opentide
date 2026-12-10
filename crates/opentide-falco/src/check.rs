@@ -225,6 +225,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
 
     let catalog = Catalog::cached();
     let mut compiler = compile::Compiler::new(catalog, ctx.source());
+    compiler.sysdig = ctx.sysdig;
     compiler.condition(ast);
     for f in compiler.findings {
         let mut d = match f.level {
@@ -345,19 +346,19 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
 pub(crate) fn unknown_field_finding(
     name: &str,
     source: &str,
+    sysdig: bool,
     span: expr::Span,
 ) -> compile::Finding {
     let catalog = Catalog::cached();
     let message = match catalog.lookup(name, source) {
-        // A Sysdig source's fields are the ones its tenant serves, whatever
-        // the upstream plugin of the same events has.
-        Lookup::OtherSource(_) if catalog.sysdig.contains_key(source) => {
+        // A field of the upstream plugin of a Sysdig source's own events that
+        // the tenant does not serve (`ct.time` for `awscloudtrail`).
+        Lookup::OtherSource(field) if serves_upstream(catalog, source, field) => {
             format!("`{name}` is not a field Sysdig serves for the `{source}` source")
         }
         Lookup::OtherSource(field) => format!(
             "`{name}` is a field of the {} source, not of `{source}`",
-            field
-                .sources
+            field_sources(field, sysdig)
                 .iter()
                 .map(|s| format!("`{s}`"))
                 .collect::<Vec<_>>()
@@ -372,6 +373,33 @@ pub(crate) fn unknown_field_finding(
         span,
         suggestion: field_near_miss(catalog, name, source),
     }
+}
+
+/// Whether `field` is one of the upstream plugin's fields for the events a
+/// Sysdig source names (`ct.time` and `awscloudtrail`'s `aws_cloudtrail`).
+pub(crate) fn serves_upstream(catalog: &Catalog, source: &str, field: &crate::Field) -> bool {
+    catalog
+        .sysdig
+        .get(source)
+        .and_then(|sysdig| sysdig.upstream.as_deref())
+        .is_some_and(|upstream| field.applies_to(upstream))
+}
+
+/// The sources a field is of, as a rule writes them: under a Sysdig block,
+/// Sysdig's name for an upstream source (`awscloudtrail` for
+/// `aws_cloudtrail`).
+pub(crate) fn field_sources(field: &crate::Field, sysdig: bool) -> Vec<&str> {
+    field
+        .sources
+        .iter()
+        .map(|source| {
+            if sysdig {
+                opentide_core::sysdig::alias(source).unwrap_or(source)
+            } else {
+                source.as_str()
+            }
+        })
+        .collect()
 }
 
 /// A source's field names, prepared once for suggestions ([`near_miss`]).
@@ -529,6 +557,7 @@ pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
         let mut first_failure: Option<(expr::Expr, Vec<compile::Finding>)> = None;
         for (expr, consumed) in compile::output_prefixes(rest) {
             let mut compiler = compile::Compiler::new(catalog, ctx.source());
+            compiler.sysdig = ctx.sysdig;
             let ok = compiler.output_token(&expr);
             if ok {
                 for f in compiler

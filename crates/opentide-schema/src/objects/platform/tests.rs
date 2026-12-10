@@ -1098,6 +1098,20 @@ fn sysdig_source_in_memory_is_judged_too() {
     assert!(error.contains("sysdig_source_managed_only"), "{error}");
     config.source = Some("awscloudtrail".to_owned());
     assert!(config.validate_with(&Pins::default()).is_ok());
+    // A tuning's source is `sysdig_tuning_keys`' alone, not a source finding.
+    let PlatformConfig::Sysdig(mut tuned) =
+        valid("sysdig", &merged(&tuning(), &json!({"condition": "and x"})))
+    else {
+        unreachable!()
+    };
+    tuned.source = Some(String::new());
+    assert!(tuned.validate_with(&Pins::default()).is_ok());
+    tuned.source = Some("aws_cloudtrail".to_owned());
+    let error = tuned
+        .validate_with(&Pins::default())
+        .unwrap_err()
+        .to_string();
+    assert!(!error.contains("sysdig_source_unknown"), "{error}");
 }
 
 #[test]

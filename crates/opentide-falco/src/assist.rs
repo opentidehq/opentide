@@ -175,14 +175,21 @@ fn field_hover(name: &str, ctx: &Context) -> Option<String> {
         Lookup::Known(f) | Lookup::OtherSource(f) => f,
         Lookup::Unknown => return None,
     };
+    let catalog_ref: &Catalog = catalog;
     let sources =
         if catalog.sysdig.contains_key(ctx.source()) && catalog.applies(field, ctx.source()) {
             // Sysdig's name for the source, which the block writes.
             ctx.source().to_string()
+        } else if crate::check::serves_upstream(catalog_ref, ctx.source(), field) {
+            format!(
+                "{} (Sysdig does not serve it for `{}`)",
+                field.sources.join(", "),
+                ctx.source()
+            )
         } else if field.sources.iter().any(|s| s == "*") {
             "every source".to_string()
         } else {
-            field.sources.join(", ")
+            crate::check::field_sources(field, ctx.sysdig).join(", ")
         };
     Some(format!(
         "**`{}`** `{}`\n\n{}\n\nSource: {sources} ({})",

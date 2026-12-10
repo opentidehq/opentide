@@ -853,6 +853,8 @@ pub struct Compiler<'c> {
     pub source: String,
     /// Report fields of the condition (false for a source the catalogue lacks).
     pub check_fields: bool,
+    /// A Sysdig block's condition: findings name sources as Sysdig does.
+    pub sysdig: bool,
     pub findings: Vec<Finding>,
 }
 
@@ -862,6 +864,7 @@ impl<'c> Compiler<'c> {
             catalog,
             source: source.to_string(),
             check_fields: catalog.source(source).is_some(),
+            sysdig: false,
             findings: Vec::new(),
         }
     }
@@ -1215,7 +1218,8 @@ impl<'c> Compiler<'c> {
                 None
             }
             Err(FieldError::Unknown) => {
-                let f = crate::check::unknown_field_finding(name, &self.source, name_span);
+                let f =
+                    crate::check::unknown_field_finding(name, &self.source, self.sysdig, name_span);
                 self.findings.push(f);
                 None
             }
