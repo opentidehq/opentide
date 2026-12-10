@@ -1057,6 +1057,19 @@ mod tests {
     }
 
     #[test]
+    fn a_flow_sequence_ends_at_its_closing_bracket() {
+        assert_eq!(flow_items("[]", 0, 1, 2), []);
+        assert_eq!(
+            flow_items("[a,]", 0, 1, 4),
+            [("a".to_owned(), vec![1], 1, true)]
+        );
+        assert_eq!(
+            flow_items("[a, ]x", 0, 1, 6),
+            [("a".to_owned(), vec![1], 1, true)]
+        );
+    }
+
+    #[test]
     fn a_nested_item_and_blanks_after_a_break_stop_at_the_end_of_the_region() {
         let items = flow_items("[[ab]]", 0, 1, 3);
         assert_eq!(items, [(String::new(), Vec::new(), 1, false)]);
