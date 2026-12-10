@@ -4,7 +4,8 @@
 //! as its snapshot ([`opentide_workspace::catalogs::sysdig`]).
 //!
 //! A file is written only when its text changes, and `meta.json` (its
-//! `taken`) only when a data file, the tenant's name or its URL changed: a sync of a tenant
+//! `taken`) only when a data file changed (sysdig-1.1, as
+//! opentidehq/specifications#136 amended it): a sync of a tenant
 //! that did not change writes nothing, so the snapshot's git history is the
 //! tenant's. `--check` writes nothing and fails (`sysdig_snapshot_drift`)
 //! when a file would change. A tenant whose read fails keeps its snapshot
@@ -150,10 +151,12 @@ fn holds(path: &Path, text: &str) -> bool {
     std::fs::read_to_string(path).is_ok_and(|kept| kept.replace("\r\n", "\n") == text)
 }
 
-/// The files of `snapshot` (and its `meta`) that differ from what `folder`
-/// holds, by name, in the order they are written; `meta.json` is listed
-/// when a data file changed, or when its tenant or URL did.
-fn differing(folder: &Path, files: &[(&'static str, String)], meta: &Meta) -> Vec<String> {
+/// The files of `snapshot` that differ from what `folder` holds, by name,
+/// in the order they are written, then `meta.json` when one of them does
+/// (sysdig-1.1, opentidehq/specifications#136: a sync of an unchanged
+/// tenant writes nothing, `taken` included), or when `meta.json` is missing
+/// or unreadable: without it the workspace has no snapshot of the tenant.
+fn differing(folder: &Path, files: &[(&'static str, String)]) -> Vec<String> {
     let mut changed: Vec<String> = files
         .iter()
         .filter(|(name, text)| !holds(&folder.join(name), text))
@@ -162,8 +165,7 @@ fn differing(folder: &Path, files: &[(&'static str, String)], meta: &Meta) -> Ve
     let kept: Option<Meta> = std::fs::read(folder.join(META_FILE))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    let meta_differs = kept.is_none_or(|kept| kept.url != meta.url || kept.tenant != meta.tenant);
-    if !changed.is_empty() || meta_differs {
+    if !changed.is_empty() || kept.is_none() {
         changed.push(META_FILE.to_owned());
     }
     changed
@@ -316,7 +318,7 @@ fn run_tenant(
         configured.name.clone(),
         url,
     );
-    synced.changed = differing(folder, &files, &meta);
+    synced.changed = differing(folder, &files);
     if synced.changed.is_empty() {
         return Ok(());
     }

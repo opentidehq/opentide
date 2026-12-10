@@ -488,3 +488,42 @@ fn tenants_whose_names_differ_only_by_case_do_not_share_a_folder() {
     );
     assert!(folder(ws.path(), "Prod").join("meta.json").is_file());
 }
+
+/// `meta.json` is written only when another file changed (sysdig-1.1,
+/// opentidehq/specifications#136): the same catalogue under another URL
+/// writes nothing, and a deleted `meta.json` is written back, as without it
+/// the workspace has no snapshot.
+#[test]
+fn meta_is_written_only_with_another_file_or_when_missing() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+    rt.block_on(tenant(&server, true));
+    let ws = workspace(&["eu3"], &server.uri());
+    assert_eq!(cli(ws.path(), &["sync", "sysdig"]).0, 0);
+    let meta = read(ws.path(), "eu3", "meta.json");
+
+    // The same tenant reached by another URL (a trailing slash, another
+    // spelling of the host): the data is the same, nothing is written.
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let moved = server.uri().replace("127.0.0.1", "localhost");
+    std::fs::write(&config, text.replace(&server.uri(), &moved)).unwrap();
+    let (code, out, _) = cli(ws.path(), &["--json", "sync", "sysdig"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        row(&document(&out)).get("changed").unwrap().to_compact(),
+        "[]"
+    );
+    assert_eq!(read(ws.path(), "eu3", "meta.json"), meta);
+
+    std::fs::remove_file(folder(ws.path(), "eu3").join("meta.json")).unwrap();
+    let (code, out, _) = cli(ws.path(), &["--json", "sync", "sysdig"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        row(&document(&out)).get("changed").unwrap().to_compact(),
+        r#"["meta.json"]"#
+    );
+    assert!(read(ws.path(), "eu3", "meta.json").contains(&moved));
+}

@@ -34,8 +34,8 @@ specifies. Policy names are unique only within a policy type, so a policy is ide
 
 The files are written so that the same tenant always gives the same bytes: sorted, keys in
 alphabetical order, two spaces of indentation, one newline at the end. A file is written only when
-its text changes, and `meta.json` only when a data file, the tenant's name or its URL changed. A
-sync of a tenant that did not change writes nothing, `taken` included, so commit the snapshot and
+its text changes, and `meta.json` only when another file changed (or when it is missing). A sync
+of a tenant that did not change writes nothing, `taken` included, so commit the snapshot and
 a later sync shows what changed on the tenant as a git diff.
 
 The snapshot is your tenant's data, written into your own workspace. It holds the conditions of
