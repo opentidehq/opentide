@@ -144,6 +144,13 @@ pub struct OperatorOption {
     /// When set, values complete inside `operator(` at this zero-based argument.
     #[serde(default)]
     pub parameter_index: Option<u32>,
+    /// An `enum` option's values compare ignoring case (`hint.strategy`), as
+    /// Kusto compares them.
+    #[serde(default)]
+    pub ignore_case: bool,
+    /// An `enum` option takes a number too (`hint.concurrency=4`).
+    #[serde(default)]
+    pub numbers: bool,
 }
 
 /// A profile's hand-written tables and columns: [`Catalog::with_profile`](super::Catalog::with_profile)
