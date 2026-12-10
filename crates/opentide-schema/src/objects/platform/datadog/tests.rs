@@ -353,6 +353,15 @@ fn measures() {
         vec![("datadog_measure", at(&["queries", "0"]))],
         "method: new_value without new_value"
     );
+    assert_eq!(
+        findings(&json!({
+            "queries": [{"query": "x", "new_value": ["@a", "@b", "@c", "@d", "@e"]}],
+            "detection": {"method": "new_value", "forget_after": "7d"},
+            "cases": [{}],
+        })),
+        vec![],
+        "five fields, the most new_value lists"
+    );
     for fields in [json!([]), json!(["@a", "@b", "@c", "@d", "@e", "@f"])] {
         assert_eq!(
             findings(&json!({
@@ -801,6 +810,35 @@ fn anomaly_window_is_thirty_minutes() {
 /// maxSignalDuration, and a threshold window of 0 with both at 0.
 #[test]
 fn signal_durations_in_order() {
+    // Each key out of order is its own finding, and a default is named as one.
+    let messages: Vec<(Vec<String>, String)> = block_findings(
+        json_node(&block(&json!({
+            "detection": {"window": "1h"},
+            "signal": {"keep_alive": "10m", "max_duration": "30m"},
+        })))
+        .node(),
+    )
+    .into_iter()
+    .map(|finding| (finding.field_path(), finding.message))
+    .collect();
+    assert_eq!(
+        messages
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>(),
+        [
+            at(&["signal", "keep_alive"]),
+            at(&["signal", "max_duration"])
+        ]
+    );
+    assert!(messages[0].1.contains("10m"), "{}", messages[0].1);
+    let defaulted =
+        block_findings(json_node(&block(&json!({"signal": {"max_duration": "30m"}}))).node());
+    assert!(
+        defaulted[0].message.contains("1h (the default)"),
+        "{}",
+        defaulted[0].message
+    );
     assert_eq!(
         findings(&json!({"signal": {"keep_alive": "6h", "max_duration": "3h"}})),
         vec![("datadog_window_order", at(&["signal", "max_duration"]))]
