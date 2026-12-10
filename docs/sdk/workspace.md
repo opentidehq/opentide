@@ -101,6 +101,20 @@ print(f"{coverage['count']} rules cover {coverage['technique']}")
 
 A tenant in `info()["platforms"]` names the environment variables it reads and whether each is set in this process, never their values; `info(environment={...})` looks them up in that environment instead, as `Connection.open` takes one.
 
+## Read a Sysdig tenant's snapshot
+
+`sysdig_tenants` lists the tenants that [`opentide sync sysdig`](../cli/sync.md) wrote a snapshot of, and `sysdig_snapshot` returns one, as the sync wrote it (sysdig-1.1): `meta` (`tenant`, `url`, `taken`), `policies` (`id`, `name`, `type`, `managed`, `enabled`), `rules` (per name: `ids`, `tunings`, `source`), `macros` (`name`, `condition`) and `lists` (`name`, `items`). It is `None` for a tenant without one. A file that is not what a sync writes raises `OpentideError` `sysdig_snapshot_invalid`.
+
+```python
+from opentide import Workspace
+
+ws = Workspace.open(".")
+for tenant in ws.sysdig_tenants():
+    snapshot = ws.sysdig_snapshot(tenant)
+    custom = [policy for policy in snapshot["policies"] if not policy["managed"]]
+    print(f"{tenant}: {len(custom)} custom policies, {len(snapshot['rules'])} rule names")
+```
+
 ## Plan a deploy
 
 `deploy_plan` is `opentide deploy --dry-run`: the rules the strategies select (`RELEASE` when you name none), the tenants each reaches and the requests a real run would send (each rule's `api_request`, as [`deploy --dry-run`](../cli/deploy.md#payloads) shows it). Nothing is sent and nothing is written. Without `uuids` or `files` it plans every rule file (`--all`); `platform` plans for one platform (a name that is neither a built-in platform nor a loaded plugin's raises `usage_invalid_choice`), and `keep_deprecated` is `--keep-deprecated` (`True`) or `--drop-deprecated` (`False`). `environment` is where the tenants' `$NAME` credentials are looked up to say which are unset, as `Connection.open` takes one; without it, the process's.

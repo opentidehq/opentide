@@ -19,6 +19,7 @@ Read-only resources registered on the opentide MCP server. Each is a JSON docume
 | `opentide://objectives` | All objectives |
 | `opentide://objectives/{uuid}` | Single objective body |
 | `opentide://schemas/{object_type}` | JSON Schema for `rule`, `threat`, or `objective` |
+| `opentide://catalogs/sysdig/{tenant}` | A Sysdig tenant's snapshot, as [`opentide sync sysdig`](../cli/sync.md) wrote it: `meta`, `policies`, `rules`, `macros` and `lists`; an `error` naming the command when the workspace has none |
 | `opentide://templates/{object_type}` | The YAML template of an object family or revision (`rule`, `rule::1.0`); `systems`, every configured platform's block template |
 | `opentide://vocabularies` | Vocabulary index: `{name: {metadata, entry_count, uri}}` — entries are **not** inlined |
 | `opentide://vocabularies/{+name}` | Named vocabulary: `{metadata, entries}`. `{+name}` keeps the `&` in `att&ck` literal |

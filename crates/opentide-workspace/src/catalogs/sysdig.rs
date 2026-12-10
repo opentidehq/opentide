@@ -132,7 +132,7 @@ pub struct Counts {
 }
 
 /// A tenant's snapshot.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Snapshot {
     /// The runtime policies.

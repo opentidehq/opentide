@@ -286,6 +286,21 @@ impl Workspace {
         to_json(&py.detach(|| self.inner.coverage(&technique)))
     }
 
+    /// The tenants with a Sysdig snapshot in the workspace
+    /// (`.opentide/catalogs/sysdig/<tenant>/`), sorted.
+    fn sysdig_tenants(&self, py: Python<'_>) -> Vec<String> {
+        py.detach(|| self.inner.sysdig_tenants())
+    }
+
+    /// *tenant*'s Sysdig snapshot as JSON (`meta`, `policies`, `rules`,
+    /// `macros`, `lists`), `None` when the workspace has none.
+    fn sysdig_snapshot(&self, py: Python<'_>, tenant: String) -> PyResult<Option<String>> {
+        py.detach(|| self.inner.sysdig_snapshot(&tenant))
+            .map_err(|error| from_facade(&error))?
+            .map(|snapshot| to_json(&snapshot))
+            .transpose()
+    }
+
     /// The tenants the workspace configures for *platform*, in file order;
     /// empty when it configures none. A *platform* that is neither built in
     /// nor a loaded plugin's is refused (`usage_invalid_choice`).

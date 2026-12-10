@@ -33,8 +33,9 @@ const FIXED: [(&str, bool); 6] = [
 
 /// The resource templates: the URI's prefix, whether the variable is a
 /// reserved expansion (`{+name}`), and whether it needs the workspace.
-const TEMPLATES: [(&str, bool, bool); 6] = [
+const TEMPLATES: [(&str, bool, bool); 7] = [
     ("opentide://rules/", false, true),
+    ("opentide://catalogs/sysdig/", false, true),
     ("opentide://threats/", false, true),
     ("opentide://objectives/", false, true),
     ("opentide://schemas/", false, false),
@@ -151,6 +152,7 @@ fn templated(
         "opentide://objectives/" => Ok(one(&open()?, "objective", "Objective", value)),
         "opentide://schemas/" => Ok(schema(&open()?, value)),
         "opentide://templates/" => Ok(template(&open()?, value)),
+        "opentide://catalogs/sysdig/" => Ok(sysdig_snapshot(&open()?, value)),
         _ => {
             let objects = workspace(context).ok();
             Ok(vocabulary(objects.as_ref(), value))
@@ -181,6 +183,30 @@ fn one(workspace: &Workspace, family: &str, noun: &str, uuid: &str) -> Json {
     match get_object(workspace.index(), uuid) {
         Some(found) if found.family == family => found.body.map_or(Json::Null, node_json),
         _ => Json::object([("error", Json::Str(format!("{noun} {uuid} not found")))]),
+    }
+}
+
+/// `tenant`'s Sysdig snapshot (#3452), as `opentide sync sysdig` wrote it:
+/// `meta`, `policies`, `rules`, `macros` and `lists`; an `error` when the
+/// workspace has none or a file is not what a sync writes.
+fn sysdig_snapshot(workspace: &Workspace, tenant: &str) -> Json {
+    use opentide_workspace::catalogs::sysdig::read;
+    let error = |message: String| Json::object([("error", Json::Str(message))]);
+    match read(workspace.fs().as_ref(), workspace.root(), tenant) {
+        Ok(Some((snapshot, meta))) => {
+            let members = serde_json::json!({
+                "meta": meta,
+                "policies": snapshot.policies,
+                "rules": snapshot.rules,
+                "macros": snapshot.macros,
+                "lists": snapshot.lists,
+            });
+            Json::parse(&members.to_string()).unwrap_or(Json::Null)
+        }
+        Ok(None) => error(format!(
+            "no Sysdig snapshot of tenant {tenant}: run opentide sync sysdig --tenant {tenant}"
+        )),
+        Err(failed) => error(failed.to_string()),
     }
 }
 
