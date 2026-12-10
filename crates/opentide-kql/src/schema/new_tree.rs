@@ -686,7 +686,7 @@ impl<'a> Pass<'a> {
         // `print` reads no table: a name in it is a `let` name, a parameter
         // or a function, never a column, not even one an item before it
         // makes (`print a = 1, b = a + 1` is an error in Kusto, #3442).
-        let no_input = Schema::closed(Vec::new(), Source::Print);
+        let no_input = Schema::print_input();
         let node_span = span(node.syntax());
         for (index, item) in slots::<ast::ColumnItem>(node.syntax()).enumerate() {
             match self.column_item(item.syntax(), &no_input, scope, node_span, None) {

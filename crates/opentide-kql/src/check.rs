@@ -2414,14 +2414,20 @@ fn tables(
             let at = node.text_range().start();
             let bound_in_other_case = |name: &str| {
                 let same = |bound: &str| bound.eq_ignore_ascii_case(name);
+                // The walk's parents: `parent()` makes a node each call.
+                // A `let` with none is at the top, whose scope is the rest.
                 nodes
                     .iter()
-                    .filter(|n| {
+                    .enumerate()
+                    .filter(|&(j, n)| {
                         n.kind() == K::LET_STATEMENT
                             && n.text_range().end() <= at
-                            && n.parent().is_some_and(|p| p.text_range().contains(at))
+                            && walk
+                                .parent(j)
+                                .and_then(|p| nodes.get(p))
+                                .is_none_or(|p| p.text_range().contains(at))
                     })
-                    .find_map(|n| {
+                    .find_map(|(_, n)| {
                         with_ast(n, |s: ast::LetStatement| s.name())
                             .flatten()
                             .filter(|t| same(t.text()))

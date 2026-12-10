@@ -424,6 +424,18 @@ impl Schema {
         }
     }
 
+    /// What `print`'s items read: no column (#3442). One for the process,
+    /// shared: a schema made for each `print` cost an allocation each.
+    pub(crate) fn print_input() -> Self {
+        static NONE: std::sync::LazyLock<Arc<Columns>> = std::sync::LazyLock::new(Arc::default);
+        Self {
+            columns: Arc::clone(&NONE),
+            known: Known::Closed,
+            source: Source::Print,
+            ..Self::open()
+        }
+    }
+
     pub fn column(&self, name: &str) -> Option<&Column> {
         self.columns.get(name).map(|c| &**c)
     }
