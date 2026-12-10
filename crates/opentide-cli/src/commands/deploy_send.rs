@@ -199,7 +199,7 @@ impl std::fmt::Debug for Lines {
 }
 
 impl Lines {
-    fn write(&self, text: &str) {
+    pub(crate) fn write(&self, text: &str) {
         let mut sink = self
             .sink
             .lock()

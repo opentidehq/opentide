@@ -1671,6 +1671,135 @@ fn sysdig_reports_a_lost_rule_created_again_as_a_create_with_its_reason_and_id()
     rt.block_on(server.verify());
 }
 
+/// One deploy of two new Sysdig rules for
+/// [`each_rule_and_its_recorded_id_reach_stderr_before_the_next_rule_is_sent`]:
+/// stdout, stderr, and what stderr held when the second create reached the
+/// tenant.
+fn two_sysdig_creates(argv: &[&str], progress: bool) -> (String, String, String) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use wiremock::matchers::{method, path};
+    let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
+                 spawned_process and container\n    tags: [container]\n";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let stderr = Buffer::default();
+    let seen: Arc<Mutex<Option<String>>> = Arc::default();
+    let calls = Arc::new(AtomicUsize::new(0));
+    {
+        let (stderr, seen, calls) = (stderr.clone(), Arc::clone(&seen), Arc::clone(&calls));
+        rt.block_on(
+            wiremock::Mock::given(method("POST"))
+                .and(path("/api/secure/rules"))
+                .respond_with(move |_: &wiremock::Request| {
+                    let call = calls.fetch_add(1, Ordering::SeqCst) + 1;
+                    if call == 2 {
+                        *seen.lock().unwrap() = Some(stderr.text());
+                    }
+                    wiremock::ResponseTemplate::new(201)
+                        .set_body_string(format!("{{\"id\": {}}}", 40 + call))
+                })
+                .expect(2)
+                .mount(&server),
+        );
+    }
+    let ws = workspace(
+        "sysdig",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+            server.uri()
+        ),
+        &[
+            (
+                "a.yaml",
+                rule(
+                    "First rule",
+                    "00000000-0000-4000-8099-000000000086",
+                    "A.",
+                    block,
+                ),
+            ),
+            (
+                "b.yaml",
+                rule(
+                    "Second rule",
+                    "00000000-0000-4000-8099-000000000087",
+                    "B.",
+                    block,
+                ),
+            ),
+        ],
+    );
+    let mut env = vec![("SYSDIG_SECURE_API_TOKEN", "token".to_owned())];
+    if progress {
+        env.push(("OPENTIDE_PROGRESS", "json".to_owned()));
+    }
+    let (code, out, err) = cli_into(ws.path(), argv, &env, &stderr);
+    rt.block_on(server.verify());
+    assert_eq!(code, 0, "{out}{err}");
+    let seen = seen.lock().unwrap().clone().unwrap();
+    (out, err, seen)
+}
+
+/// Each rule's row, and under `OPENTIDE_PROGRESS=json` its `rule` event,
+/// is on stderr as soon as the rule finishes, with the vendor id it
+/// recorded: a CI job killed during the next rule still has the id in its
+/// log (#3455, docs/usage/workflows/ci-cd.md). The stand-in tenant reads
+/// what stderr holds when the second rule's create reaches it.
+#[test]
+fn each_rule_and_its_recorded_id_reach_stderr_before_the_next_rule_is_sent() {
+    let run = two_sysdig_creates;
+    let deploy = [
+        "deploy",
+        "--platform",
+        "sysdig",
+        "--strategy",
+        "PREVIEW",
+        "--strategy",
+        "RELEASE",
+        "--all",
+    ];
+
+    // Plain: the first row, with its id, before the second create.
+    let (_, err, seen) = run(&deploy, false);
+    let first = seen
+        .lines()
+        .find(|line| line.contains("✓ created") && line.contains("id 41"))
+        .unwrap_or_else(|| panic!("no first row in what stderr held: {seen}"));
+    assert!(!first.contains("id 42"), "{first}");
+    assert!(err.contains("id 42"), "{err}");
+
+    // --json: the document comes at the end, so the line that carries the
+    // id as the rule finishes is its `rule` event.
+    let mut json = vec!["--json"];
+    json.extend(deploy);
+    let (out, _, seen) = run(&json, true);
+    let event = seen
+        .lines()
+        .find(|line| line.starts_with("{\"event\":\"rule\""))
+        .unwrap_or_else(|| panic!("no rule event in what stderr held: {seen}"));
+    let event = Json::parse(event).unwrap();
+    assert_eq!(event.get("external_id").and_then(Json::as_str), Some("41"));
+    assert_eq!(event.get("status").and_then(Json::as_str), Some("deployed"));
+    assert_eq!(event.get("action").and_then(Json::as_str), Some("create"));
+    assert_eq!(event.get("tenant").and_then(Json::as_str), Some("lab"));
+    assert_eq!(event.get("platform").and_then(Json::as_str), Some("sysdig"));
+    // stdout is still the one document, with both ids.
+    let document = Json::parse(&out).unwrap();
+    let Some(Json::Array(results)) = document.get("results") else {
+        panic!("{out}")
+    };
+    let ids: Vec<Option<&str>> = results
+        .iter()
+        .map(|row| row.get("external_id").and_then(Json::as_str))
+        .collect();
+    assert_eq!(ids, [Some("41"), Some("42")]);
+
+    // Without OPENTIDE_PROGRESS, a --json run writes no event.
+    let (_, err, _) = run(&json, false);
+    assert!(!err.contains("\"event\":\"rule\""), "{err}");
+}
+
 /// An Exabeam tenant on `server`, its token answered, and the environment
 /// with its credentials.
 fn exabeam_stand(server: &wiremock::MockServer, rt: &tokio::runtime::Runtime) -> (String, Env) {
@@ -2324,9 +2453,20 @@ fn assert_tenant_stopped(sent: &Sent, tenant: &str) {
 /// Runs `opentide <argv>` on the command line, in `ws`, with `env`: the
 /// exit code, stdout and stderr.
 fn cli(ws: &Path, argv: &[&str], env: &[(&str, String)]) -> (i32, String, String) {
+    cli_into(ws, argv, env, &Buffer::default())
+}
+
+/// [`cli`] writing its stderr into `stderr`, which a stand-in tenant can
+/// read while the run goes on.
+fn cli_into(
+    ws: &Path,
+    argv: &[&str],
+    env: &[(&str, String)],
+    stderr: &Buffer,
+) -> (i32, String, String) {
     use opentide_cli::logging::Sink;
     use opentide_cli::{Host, run as run_cli};
-    let stderr = Buffer::default();
+    let stderr = stderr.clone();
     let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
     let host = Host {
         version: "0.28.1".into(),

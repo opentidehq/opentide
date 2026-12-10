@@ -88,10 +88,7 @@ exit: 0
   }
 }
 
-━━━ stderr · json, 1 lines
-{
-  "done": 1,
-  "event": "progress",
-  "step": "splunk",
-  "total": 1
-}
+━━━ stderr
+{"event":"rule","platform":"splunk","tenant":"lab","id":"00000000-0000-4000-8047-000000000041","status":"deployed","action":"upsert"}
+{"event":"rule","platform":"splunk","tenant":"lab","id":"00000000-0000-4000-8047-000000000042","status":"deployed","action":"delete"}
+{"event":"progress","step":"splunk","done":1,"total":1}

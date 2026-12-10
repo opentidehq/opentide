@@ -364,8 +364,33 @@ impl<'l> DeployLog<'l> {
                 &result.id,
             ));
         }
+        self.event(&result);
         self.print(&result);
         self.results.push(result);
+    }
+
+    /// The finished rule's `rule` event under `OPENTIDE_PROGRESS=json`, in
+    /// every mode: the line a `--json` run writes as each rule finishes, so
+    /// a CI log keeps the vendor id recorded even when the job is killed
+    /// before its document (#3455).
+    fn event(&self, result: &RuleResult) {
+        if !self.lines.progress {
+            return;
+        }
+        let text = |value: &Option<String>| value.as_ref().map_or(Json::Null, Json::str);
+        let mut members = vec![
+            ("event", Json::str("rule")),
+            ("platform", Json::str(&result.platform)),
+            ("tenant", text(&result.tenant)),
+            ("id", Json::str(&result.id)),
+            ("status", Json::str(result.status)),
+            ("action", text(&result.action)),
+        ];
+        if let Some(id) = &result.external_id {
+            members.push(("external_id", Json::str(id)));
+        }
+        self.lines
+            .write(&crate::render::progress::event_line(&Json::object(members)));
     }
 
     /// The plan's action for a rule on a tenant (else on its platform).
