@@ -4,7 +4,8 @@
   "body": {
     "name": "Splunk 2.0 minimal block",
     "search": "index=main sourcetype=WinEventLog EventCode=4688",
-    "description": "Smallest Splunk 2.0 block: an unscheduled saved search.\n\nopentide rule 00000000-0000-4000-8003-000000000027",
+    "description": "Smallest Splunk 2.0 block: an unscheduled saved search.",
+    "action.opentide.param.rule_id": "00000000-0000-4000-8003-000000000027",
     "disabled": "0",
     "is_scheduled": "0",
     "cron_schedule": "",

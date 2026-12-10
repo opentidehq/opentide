@@ -30,8 +30,10 @@ def param(
     required: bool = False,
     scope: str = "search",
     verified: str = "live",
+    since: str | None = None,
+    encode: Any = None,
 ) -> dict[str, Any]:
-    """One alert-action parameter of the catalog."""
+    """One alert-action parameter of the catalog; `since` is the first Splunk version with it."""
     return {
         "type": kind,
         "default": default,
@@ -39,8 +41,36 @@ def param(
         "required": required,
         "scope": scope,
         "verified": verified,
+        "since": since,
+        "encode": encode,
     }
 
+
+STATUS = {
+    "unassigned": "0",
+    "new": "1",
+    "in progress": "2",
+    "pending": "3",
+    "resolved": "4",
+    "closed": "5",
+}
+RISK_OBJECT_TYPES = ["system", "user", "other"]
+
+
+def compact(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+# The typed notable and risk values (RFC 0026, Enterprise Security): YAML structures in the
+# block, Splunk's JSON or codes on the wire.
+ENCODE = {
+    "status": lambda v: STATUS[v],
+    "drilldowns": lambda v: compact(v),
+    "profiles": lambda v: compact({f"profile://{name}": {} for name in v}),
+    "artifacts": lambda v: compact(v),
+    "next_steps": lambda v: compact({"version": 1, "data": v}),
+    "risk": lambda v: compact(v),
+}
 
 CATALOG: dict[str, dict[str, Any]] = {
     # Splunk 10.6.2.5 and 9.4.18: alert_actions.conf.spec and alerts/alert_actions [live]
@@ -64,8 +94,17 @@ CATALOG: dict[str, dict[str, Any]] = {
             "sendcsv": param(BOOL, False),
             "sendpdf": param(BOOL, False),
             "sendpng": param(BOOL, False),
-            "from": param(STRING, scope="server"),
-            "mailserver": param(STRING, scope="server"),
+            "sendresults": param(BOOL, False),
+            "allow_empty_attachment": param(BOOL, True),
+            "format": param(STRING, "table", ["table", "raw", "csv"]),
+            "from": param(STRING, "splunk", scope="server"),
+            "mailserver": param(STRING, "localhost", scope="server"),
+            "use_ssl": param(BOOL, False, scope="server"),
+            "use_tls": param(BOOL, False, scope="server"),
+            "auth_username": param(STRING, scope="server"),
+            "oauth_client_id": param(STRING, scope="server", since="10.6"),
+            "oauth_scope": param(STRING, scope="server", since="10.6"),
+            "oauth_url": param(STRING, scope="server", since="10.6"),
         },
     },
     "webhook": {
@@ -80,7 +119,7 @@ CATALOG: dict[str, dict[str, Any]] = {
         "custom": True,
         "label": "Log Event",
         "params": {
-            "event": param(STRING, required=True),
+            "event": param(STRING, required=True),  # listed by alert_actions from 10.6
             "host": param(STRING),
             "source": param(STRING, "alert:$name$"),
             "sourcetype": param(STRING, "generic_single_line"),
@@ -99,7 +138,55 @@ CATALOG: dict[str, dict[str, Any]] = {
             "_name": param(STRING, "summary"),
             "_type": param(STRING, "event", ["event", "metric"]),
             "inline": param(BOOL, True),
+            "_metric_dims": param(LIST),
+            "force_realtime_schedule": param(BOOL, False),
         },
+    },
+    "summary_metric_index": {
+        "custom": False,
+        "label": "Log to metrics index",
+        "params": {"_name": param(STRING, "summary"), "inline": param(BOOL, True)},
+    },
+    "populate_lookup": {
+        "custom": False,
+        "label": "Populate a lookup table",
+        "params": {"dest": param(STRING, required=True)},
+    },
+    "rss": {"custom": False, "label": "Add to RSS", "params": {}},
+    "outputtelemetry": {
+        "custom": True,
+        "label": "Output results to telemetry endpoint",
+        "params": {
+            "input": param(STRING, required=True),
+            "component": param(STRING, required=True),
+            "type": param(STRING, "event", ["event", "aggregate"]),
+            "anonymous": param(BOOL, True),
+            "license": param(BOOL, False),
+            "support": param(BOOL, True),
+            "optinrequired": param(INT, 1),
+        },
+    },
+    "ssg_mobile_alert": {
+        "custom": True,
+        "label": "Send to Splunk Mobile",
+        "params": {
+            "alert_description": param(STRING, "$description$"),
+            "alert_severity": param(INT, 0, [0, 1, 2, 3, 4, 5]),
+            "recipient_users": param(JSON, {}),
+            "notification_type": param(STRING, '""'),
+            "alert_id": param(STRING, "$id$"),
+            "alert_time": param(STRING, "$trigger_time$"),
+            "app_name": param(STRING, "$app$"),
+            "owner": param(STRING, "$owner$"),
+            "results_link": param(STRING, "$results_link$"),
+            "previous_subscribers": param(JSON, {}),
+        },
+    },
+    "studio_snapshot": {
+        "custom": True,
+        "label": "Dashboard Studio Snapshot",
+        "since": "10.6",
+        "params": {},
     },
     "script": {
         "custom": False,
@@ -127,16 +214,20 @@ CATALOG: dict[str, dict[str, Any]] = {
                 verified=ES,
             ),
             "default_owner": param(STRING, verified=ES),
-            "default_status": param(STRING, verified=ES),
+            "default_status": param(
+                "status", "", list(STATUS), verified=ES, encode=ENCODE["status"]
+            ),
             "nes_fields": param(LIST, verified=ES),
+            "drilldown_searches": param(
+                "drilldowns", "", verified=ES, since="ES 8.3", encode=ENCODE["drilldowns"]
+            ),
             "drilldown_name": param(STRING, verified=ES),
             "drilldown_search": param(STRING, verified=ES),
             "drilldown_earliest_offset": param(STRING, verified=ES),
             "drilldown_latest_offset": param(STRING, verified=ES),
-            "drilldown_searches": param(JSON, [], verified=ES),
-            "investigation_profiles": param(JSON, {}, verified=ES),
-            "extract_artifacts": param(JSON, {}, verified=ES),
-            "next_steps": param(JSON, {}, verified=ES),
+            "investigation_profiles": param("profiles", "", verified=ES, encode=ENCODE["profiles"]),
+            "extract_artifacts": param("artifacts", "", verified=ES, encode=ENCODE["artifacts"]),
+            "next_steps": param("next_steps", "", verified=ES, encode=ENCODE["next_steps"]),
             "recommended_actions": param(LIST, verified=ES),
         },
     },
@@ -146,11 +237,19 @@ CATALOG: dict[str, dict[str, Any]] = {
         "label": "Risk analysis",
         "params": {
             "_risk_message": param(STRING, verified=ES),
-            "_risk": param(JSON, [], verified=ES),
+            "_risk": param("risk", "", verified=ES, encode=ENCODE["risk"]),
             "_risk_score": param(INT, 0, verified=ES),
             "verbose": param(BOOL, False, verified=ES),
         },
     },
+}
+# Settings every action has, at action.<name>.<key> whether custom or not (alert_actions.conf.spec).
+# Their defaults differ per action and per site, so they are written only when the block sets them.
+COMMON: dict[str, dict[str, Any]] = {
+    "maxresults": param(INT, scope="server"),
+    "maxtime": param(STRING, scope="server"),
+    "ttl": param(STRING, scope="server"),
+    "track_alert": param(BOOL, scope="server"),
 }
 # A workspace's splunk.toml [[actions]] (the complete fixture declares one).
 DECLARED: dict[str, dict[str, Any]] = {
@@ -194,11 +293,12 @@ ES_DEFAULTS = {
     "action.correlationsearch.enabled": "0",
     "action.correlationsearch.label": "",
     "action.correlationsearch.detection_type": "",
+    "action.correlationsearch.metadata": "",
     "action.correlationsearch.annotations": "",
 }
 SEVERITY = {"info": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
 DIGEST = {"once": "1", "each_result": "0"}
-MARKER = "opentide rule "
+IDENTITY = "action.opentide.param.rule_id"  # the rule UUID, an undeclared action parameter (V15)
 
 
 def text(value: Any, kind: str = STRING) -> str:
@@ -231,18 +331,25 @@ def action_settings(
     """An action's parameters: each search-scope one at its value or default, and a
     server-scope one only when written."""
     entry = catalog[name]
-    whole = {key for key, spec in entry["params"].items() if spec["type"] == JSON}
+    whole = {key for key, spec in entry["params"].items() if spec["type"] == JSON or spec["encode"]}
     written = flatten(params or {}, whole)
     stem = f"action.{name}.param." if entry["custom"] else f"action.{name}."
     out: dict[str, str] = {}
     for key, spec in entry["params"].items():
         if spec["scope"] != "search" and key not in written:
             continue
-        out[stem + key] = text(written.get(key, spec["default"]), spec["type"])
+        if key in written and spec["encode"]:
+            out[stem + key] = spec["encode"](written[key])
+        else:
+            out[stem + key] = text(written.get(key, spec["default"]), spec["type"])
+    for key, spec in COMMON.items():
+        if key in written:
+            out[f"action.{name}.{key}"] = text(written[key], spec["type"])
     return out
 
 
 ES_SUFFIX = " - Rule"
+DETECTION_TYPE = {"event": "ebd", "finding": "fbd"}
 
 
 def compile_block(rule: dict[str, Any], tenant: dict[str, Any]) -> tuple[str, dict[str, str]]:
@@ -250,22 +357,20 @@ def compile_block(rule: dict[str, Any], tenant: dict[str, Any]) -> tuple[str, di
     b = rule["configurations"]["splunk"]
     assert b.get("schema") == "platform::splunk::2.0"
     catalog = {**CATALOG, **DECLARED}
-    form = dict(SAVED_SEARCH_DEFAULTS)
-    if tenant.get("enterprise_security"):
-        form.update(ES_DEFAULTS)
     name = (b.get("name") or rule["name"]).strip()
     written = name
     if "enterprise_security" in b and not name.endswith(ES_SUFFIX):
         name += ES_SUFFIX  # ES lists only correlation searches named "... - Rule" (E2, E3)
-    form["search"] = b["query"].strip()
-    description = (b.get("description") or rule.get("description") or "").strip()
-    form["description"] = (
-        f"{description}\n\n{MARKER}{rule['metadata']['uuid']}"
-        if description
-        else MARKER + rule["metadata"]["uuid"]
-    )
-    # The lab marks DISABLEMENT with the status `DISABLED`; opentide reads the status strategy.
-    form["disabled"] = "1" if b.get("status") == "DISABLED" else "0"
+    form = {
+        "search": b["query"].strip(),
+        "description": (b.get("description") or rule.get("description") or "").strip(),
+        IDENTITY: rule["metadata"]["uuid"],
+        # The lab marks DISABLEMENT with the status `DISABLED`; opentide reads the status strategy.
+        "disabled": "1" if b.get("status") == "DISABLED" else "0",
+        **SAVED_SEARCH_DEFAULTS,
+    }
+    if tenant.get("enterprise_security"):
+        form.update(ES_DEFAULTS)
     if "run_as" in b:
         form["dispatchAs"] = b["run_as"]
     s = b.get("schedule")
@@ -297,7 +402,6 @@ def compile_block(rule: dict[str, Any], tenant: dict[str, Any]) -> tuple[str, di
         ("comparator", "alert_comparator"),
         ("threshold", "alert_threshold"),
         ("condition", "alert_condition"),
-        ("expires", "alert.expires"),
     ]:
         if key in t:
             form[conf] = text(t[key])
@@ -317,6 +421,8 @@ def compile_block(rule: dict[str, Any], tenant: dict[str, Any]) -> tuple[str, di
             form["alert.track"] = "1"
             if params and "severity" in params:
                 form["alert.severity"] = str(SEVERITY[params["severity"]])
+            if params and "expires" in params:  # honoured only with alert.track (conf spec)
+                form["alert.expires"] = params["expires"]
             continue
         names.append(action)
         form.update(action_settings(action, params, catalog))
@@ -325,8 +431,14 @@ def compile_block(rule: dict[str, Any], tenant: dict[str, Any]) -> tuple[str, di
     if es is not None:
         form["action.correlationsearch.enabled"] = "1"
         form["action.correlationsearch.label"] = es.get("label") or written
-        if "detection_type" in es:
-            form["action.correlationsearch.detection_type"] = es["detection_type"]
+        # ES 8: event-based is `ebd` [contentctl]; `fbd` is unconfirmed (no source shows it).
+        form["action.correlationsearch.detection_type"] = DETECTION_TYPE[es.get("type", "event")]
+        form["action.correlationsearch.metadata"] = compact(
+            {
+                "detection_id": rule["metadata"]["uuid"],
+                "detection_version": str(rule["metadata"]["version"]),
+            }
+        )
         if "annotations" in es:
             form["action.correlationsearch.annotations"] = text(es["annotations"], "json")
     for key, value in (b.get("advanced") or {}).items():

@@ -26,4 +26,12 @@ uv run python scripts/splunk_lab/experiments.py https://127.0.0.1:8089 --passwor
 uv run python scripts/splunk_lab/verify.py https://127.0.0.1:8089 --password <admin password>
 ```
 
+```bash
+uv run python scripts/splunk_lab/identity.py https://127.0.0.1:8089 --password <admin password>
+```
+
+`identity.py` runs V15 to V17 (the rule's UUID in `action.opentide.param.rule_id`). Offline,
+`uv run python scripts/splunk_lab/goldens.py --check` checks that `goldens/` is what the reference
+mapping sends for `fixtures/`, and `catalog_doc.py` prints the RFC's Appendix C from the catalog.
+
 For a Splunk in Docker, add `--container <name>` so the scripts read its conf files with `docker exec`.

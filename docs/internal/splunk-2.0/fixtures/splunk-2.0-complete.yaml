@@ -43,7 +43,6 @@ configurations:
       comparator: greater than             # alert_comparator: greater than | less than | equal to | not equal to | drops by | rises by
       threshold: 0                         # alert_threshold
       mode: each_result                    # alert.digest_mode: once (1) | each_result (0)
-      expires: 24h                         # alert.expires
       throttle:                            # present: alert.suppress = 1
         period: 1h                         # alert.suppress.period
         fields: [dest, user]               # alert.suppress.fields, comma-joined
@@ -51,31 +50,25 @@ configurations:
     actions:                               # `actions` = the keys below, in order
       triggered_alerts:                    # alert.track = 1 ("Add to Triggered Alerts")
         severity: high                     # alert.severity: info 1 | low 2 | medium 3 | high 4 | critical 5
+        expires: 24h                       # alert.expires: how long it stays listed
       notable:                             # ES: action.notable.param.*
         rule_title: "LSASS read on $dest$ by $process_name$"
         rule_description: "$process_name$ read LSASS memory on $dest$ as $user$."
         security_domain: endpoint
         severity: high
         default_owner: soc-tier1
-        default_status: "1"
+        default_status: new                # unassigned | new | in progress | pending | resolved | closed (0 to 5)
         nes_fields: [dest, user]
-        drilldown_name: "Process activity on $dest$"
-        drilldown_search: '| from datamodel:Endpoint.Processes | search dest="$dest$"'
-        drilldown_earliest_offset: $info_min_time$
-        drilldown_latest_offset: $info_max_time$
-        drilldown_searches:
+        drilldown_searches:                # ES 8.3+; a list, written as Splunk's JSON
           - name: "Process activity on $dest$"
             search: '| from datamodel:Endpoint.Processes | search dest="$dest$"'
             earliest_offset: $info_min_time$
             latest_offset: $info_max_time$
-        investigation_profiles:
-          profile://lateral_movement: {}
-        extract_artifacts:
+        investigation_profiles: [lateral_movement]   # ES: Investigation type; {"profile://lateral_movement":{}}
+        extract_artifacts:                 # asset | identity | file | url: field lists
           asset: [dest]
           identity: [user]
-        next_steps:
-          version: 1
-          data: "Isolate $dest$ if the process is not approved."
+        next_steps: "Isolate $dest$ if the process is not approved. [[action|risk]]"
         recommended_actions: [risk]
       risk:                                # ES: action.risk.param.*
         _risk_message: "$process_name$ read LSASS memory on $dest$"
@@ -116,7 +109,7 @@ configurations:
         priority: high
     enterprise_security:                   # present: action.correlationsearch.enabled = 1 (ES only)
       label: "LSASS Memory Read"           # action.correlationsearch.label, the name ES lists; else name
-      detection_type: ebd                  # action.correlationsearch.detection_type (ES 8)
+      type: event                          # event | finding: action.correlationsearch.detection_type ebd | fbd (ES 8)
       annotations:                         # action.correlationsearch.annotations, JSON
         mitre_attack: [T1003.001]
         kill_chain_phases: [Exploitation]
