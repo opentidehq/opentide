@@ -1443,7 +1443,7 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
     );
     // Rule 42 is gone (404); the token may not read rule 401 (403), which
     // stops the tenant: rule 402 is never sent.
-    let (proxy, env, _ca) = replay("sysdig/deploy", &[17, 25], "SYSDIG_SECURE_API_TOKEN");
+    let (proxy, env, _ca) = replay("sysdig/deploy", &[24, 34], "SYSDIG_SECURE_API_TOKEN");
     let (sent, _) = deploy(
         ws.path(),
         "sysdig",
@@ -3355,9 +3355,26 @@ fn a_sysdig_deploy_sends_the_body_its_dry_run_shows() {
             ))
             .mount(&server)
             .await;
+        // The policy is read by id before its write and after (#3450): it
+        // holds what the write sent.
+        let policy = std::sync::Arc::new(std::sync::Mutex::new(serde_json::json!(
+            {"id": 7, "name": "Blöck 😀", "version": 1, "ruleNames": []}
+        )));
+        let read = std::sync::Arc::clone(&policy);
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies/7"))
+            .respond_with(move |_: &wiremock::Request| {
+                wiremock::ResponseTemplate::new(200).set_body_json(read.lock().unwrap().clone())
+            })
+            .mount(&server)
+            .await;
         wiremock::Mock::given(method("PUT"))
             .and(path("/api/v2/policies/7"))
-            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("{}"))
+            .respond_with(move |request: &wiremock::Request| {
+                let sent: serde_json::Value = request.body_json().unwrap();
+                *policy.lock().unwrap() = sent.clone();
+                wiremock::ResponseTemplate::new(200).set_body_json(sent)
+            })
             .expect(1)
             .mount(&server)
             .await;
