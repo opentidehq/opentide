@@ -127,7 +127,7 @@ fn each_invalid_fixture_fails_with_its_code() {
 fn each_finding_is_its_own_error_at_its_path() {
     let raw = block(&json!({
         "detection": {"window": "7m"},
-        "tags": ["Team:x"],
+        "tags": ["team x"],
         "cases": [{"condition": "a > 5", "severity": "urgent"}],
     }));
     let mut cx = Context::new();
@@ -175,7 +175,7 @@ fn method_unsupported() {
 
 #[test]
 fn durations() {
-    for window in ["0", "1m", "5m", "1h", "12h", "1d"] {
+    for window in ["1m", "5m", "1h", "12h", "1d"] {
         assert_eq!(
             codes(&json!({
                 "detection": {"window": window},
@@ -185,7 +185,13 @@ fn durations() {
             "{window}"
         );
     }
-    assert_eq!(codes(&json!({"detection": {"window": 0}})), BTreeSet::new());
+    assert_eq!(
+        codes(&json!({
+            "detection": {"window": 0},
+            "signal": {"keep_alive": "0", "max_duration": 0},
+        })),
+        BTreeSet::new()
+    );
     for window in [
         json!("7m"),
         json!("2d"),
@@ -203,7 +209,7 @@ fn durations() {
     let new_value = |learning: &str| {
         json!({
             "queries": [{"query": "x", "new_value": ["@a"]}],
-            "detection": {"method": "new_value", "learning": learning, "forget_after": "7d"},
+            "detection": {"method": "new_value", "learning": learning, "forget_after": "30d"},
             "cases": [{}],
         })
     };
@@ -219,7 +225,7 @@ fn durations() {
     let anomaly = |learning: &str| {
         json!({
             "detection": {"method": "anomaly", "learning": learning},
-            "cases": [{"condition": "a > 0.9"}],
+            "cases": [{"condition": "a > 0.99"}],
         })
     };
     assert_eq!(codes(&anomaly("14d")), BTreeSet::new());
@@ -240,7 +246,7 @@ fn durations() {
     assert_eq!(
         findings(&json!({
             "detection": {"method": "anomaly", "bucket": "2h"},
-            "cases": [{"condition": "a > 0.9"}],
+            "cases": [{"condition": "a > 0.99"}],
         })),
         vec![("datadog_duration", at(&["detection", "bucket"]))]
     );
@@ -305,13 +311,14 @@ fn query_names() {
         })),
         vec![("datadog_query_name", at(&["queries", "1", "name"]))]
     );
+    // #3414: Datadog's own new_value rules name their queries.
     assert_eq!(
         findings(&json!({
             "queries": [{"name": "n", "query": "x", "new_value": ["@a"]}],
             "detection": {"method": "new_value", "forget_after": "7d"},
             "cases": [{}],
         })),
-        vec![("datadog_query_name", at(&["queries", "0", "name"]))]
+        vec![]
     );
     assert_eq!(
         super::query_names(
@@ -345,6 +352,15 @@ fn measures() {
         })),
         vec![("datadog_measure", at(&["queries", "0"]))],
         "method: new_value without new_value"
+    );
+    assert_eq!(
+        findings(&json!({
+            "queries": [{"query": "x", "new_value": ["@a", "@b", "@c", "@d", "@e"]}],
+            "detection": {"method": "new_value", "forget_after": "7d"},
+            "cases": [{}],
+        })),
+        vec![],
+        "five fields, the most new_value lists"
     );
     for fields in [json!([]), json!(["@a", "@b", "@c", "@d", "@e", "@f"])] {
         assert_eq!(
@@ -389,7 +405,7 @@ fn detection_options() {
     assert_eq!(
         findings(&json!({
             "detection": {"method": "anomaly", "tolerance": 6},
-            "cases": [{"condition": "a > 0.9"}],
+            "cases": [{"condition": "a > 0.99"}],
         })),
         vec![("datadog_detection_option", at(&["detection", "tolerance"]))]
     );
@@ -431,8 +447,27 @@ fn conditions() {
         vec![("datadog_condition", at(&["cases", "0"]))],
         "threshold needs a condition"
     );
+    // #3409: an anomaly case may have none (Datadog's partner rules).
+    assert_eq!(
+        codes(&json!({"detection": {"method": "anomaly"}, "cases": [{"severity": "high"}]})),
+        BTreeSet::new()
+    );
     let anomaly = |condition: &str| json!({"detection": {"method": "anomaly"}, "cases": [{"condition": condition}]});
-    assert_eq!(codes(&anomaly("a > 0.995")), BTreeSet::new());
+    for percentile in ["0.95", "0.99", "0.995", "0.999", "0.9950"] {
+        assert_eq!(
+            codes(&anomaly(&format!("a > {percentile}"))),
+            BTreeSet::new(),
+            "{percentile}"
+        );
+    }
+    // #3409: Datadog takes only these four ("Anomaly detection percentile is invalid").
+    for other in ["a > 0.9", "a > 0.5", "a >= 0.996", "a > a"] {
+        assert_eq!(
+            findings(&anomaly(other)),
+            vec![("datadog_condition", at(&["cases", "0", "condition"]))],
+            "{other}"
+        );
+    }
     assert_eq!(
         codes(&anomaly("a > 5")),
         BTreeSet::from(["datadog_condition"])
@@ -456,18 +491,39 @@ fn conditions() {
     assert_eq!(codes(&case("a > 1 || a > 2 && a > 3")), BTreeSet::new());
 }
 
+/// #3413: Datadog keeps a rule tag's case and takes a leading digit
+/// (`Team:SecOps`, `1abc`, `technique:T1098-account-manipulation`); it refuses
+/// `a b`, `env:`, `:x`, `é:x` and a tag over 200 characters.
 #[test]
 fn tags() {
-    for good in ["team:identity", "env:prod", "a", "x/y.z-w_v:1"] {
+    let longest = format!("a{}", "b".repeat(199));
+    for good in [
+        "team:identity",
+        "env:prod",
+        "a",
+        "x/y.z-w_v:1",
+        "Team:SecOps",
+        "Team",
+        "1abc",
+        "technique:T1098-account-manipulation",
+        "team:a/b.c-d_e",
+        "a::b",
+        longest.as_str(),
+    ] {
         assert_eq!(codes(&json!({"tags": [good]})), BTreeSet::new(), "{good}");
     }
     let long = format!("a{}", "b".repeat(200));
     for bad in [
-        "Team:Identity",
-        "1team",
         ":x",
         "team identity",
+        "a b",
+        "env:",
         "équipe",
+        "é:x",
+        "team:é",
+        "",
+        "-x",
+        "a@b",
         long.as_str(),
     ] {
         assert_eq!(
@@ -585,5 +641,461 @@ fn block_advisories_carry_each_platform_s_own() {
     assert_eq!(
         found[0].field_path,
         at(&["configurations", "datadog", "cases", "0", "condition"])
+    );
+}
+
+/// #3408: a new_value rule has no window (Datadog refuses one), its signal
+/// keys may be 0 as on Datadog's own rules, and its forget_after is at least
+/// its learning.
+#[test]
+fn new_value_has_no_window() {
+    let new_value = |detection: Json, signal: Json| {
+        json!({
+            "queries": [{"query": "x", "new_value": ["@a"]}],
+            "detection": detection,
+            "signal": signal,
+            "cases": [{}],
+        })
+    };
+    let detection = json!({"method": "new_value", "forget_after": "7d"});
+    assert_eq!(
+        codes(&new_value(
+            detection.clone(),
+            json!({"keep_alive": 0, "max_duration": "0"})
+        )),
+        BTreeSet::new(),
+        "Datadog's own new_value rules keep 0 and 0"
+    );
+    assert_eq!(
+        codes(&new_value(
+            detection.clone(),
+            json!({"keep_alive": "5m", "max_duration": "15m"})
+        )),
+        BTreeSet::new()
+    );
+    for window in [json!("5m"), json!(0), json!("7m")] {
+        assert_eq!(
+            findings(&new_value(
+                json!({"method": "new_value", "forget_after": "7d", "window": window}),
+                json!({}),
+            )),
+            vec![("datadog_detection_option", at(&["detection", "window"]))],
+            "{window}"
+        );
+    }
+    // forget_after >= learning; equal is fine; learning's default (1d) never breaks it.
+    assert_eq!(
+        findings(&new_value(
+            json!({"method": "new_value", "learning": "14d", "forget_after": "7d"}),
+            json!({}),
+        )),
+        vec![(
+            "datadog_detection_option",
+            at(&["detection", "forget_after"])
+        )]
+    );
+    assert_eq!(
+        codes(&new_value(
+            json!({"method": "new_value", "learning": "7d", "forget_after": "7d"}),
+            json!({}),
+        )),
+        BTreeSet::new()
+    );
+    assert_eq!(
+        findings(&new_value(
+            json!({"method": "new_value", "forget_after": "31d"}),
+            json!({}),
+        )),
+        vec![("datadog_duration", at(&["detection", "forget_after"]))]
+    );
+    // A condition on a new_value case: "This detection method requires a case without a condition".
+    assert_eq!(
+        findings(&json!({
+            "queries": [{"query": "x", "new_value": ["@a"]}],
+            "detection": detection,
+            "cases": [{"condition": "a > 0"}],
+        })),
+        vec![("datadog_condition", at(&["cases", "0", "condition"]))]
+    );
+}
+
+/// #3414: learningMethod threshold, 0 or 1, instead of a learning duration.
+#[test]
+fn new_value_learning_threshold() {
+    let new_value = |detection: Json| {
+        json!({
+            "queries": [{"query": "x", "new_value": ["@a"]}],
+            "detection": detection,
+            "cases": [{}],
+        })
+    };
+    for threshold in [0, 1] {
+        assert_eq!(
+            codes(&new_value(json!({
+                "method": "new_value", "forget_after": "30d", "learning_threshold": threshold,
+            }))),
+            BTreeSet::new()
+        );
+    }
+    for bad in [json!(2), json!(-1), json!("0"), json!(true)] {
+        assert_eq!(
+            findings(&new_value(json!({
+                "method": "new_value", "forget_after": "30d", "learning_threshold": bad,
+            }))),
+            vec![(
+                "datadog_detection_option",
+                at(&["detection", "learning_threshold"])
+            )],
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        findings(&new_value(json!({
+            "method": "new_value", "forget_after": "30d", "learning": "7d", "learning_threshold": 0,
+        }))),
+        vec![(
+            "datadog_detection_option",
+            at(&["detection", "learning_threshold"])
+        )]
+    );
+    assert_eq!(
+        findings(&json!({"detection": {"learning_threshold": 0}})),
+        vec![(
+            "datadog_detection_option",
+            at(&["detection", "learning_threshold"])
+        )],
+        "threshold rules take no learning_threshold"
+    );
+}
+
+/// #3409: Datadog stores 30 minutes on every anomaly rule, so that is the
+/// one window an anomaly block takes, and its default.
+#[test]
+fn anomaly_window_is_thirty_minutes() {
+    let anomaly = |window: Json| {
+        json!({
+            "detection": {"method": "anomaly", "window": window},
+            "cases": [{"condition": "a > 0.99"}],
+        })
+    };
+    assert_eq!(codes(&anomaly(json!("30m"))), BTreeSet::new());
+    assert_eq!(
+        codes(&json!({"detection": {"method": "anomaly"}, "cases": [{"condition": "a > 0.99"}]})),
+        BTreeSet::new()
+    );
+    for window in [json!("5m"), json!("15m"), json!("1h"), json!(0)] {
+        assert_eq!(
+            findings(&anomaly(window.clone())),
+            vec![("datadog_duration", at(&["detection", "window"]))],
+            "{window}"
+        );
+    }
+    assert_eq!(
+        findings(&anomaly(json!("7m"))),
+        vec![("datadog_duration", at(&["detection", "window"]))],
+        "one finding for a window that is no window at all"
+    );
+    // The order check uses 30m: a keep_alive of 15m is shorter.
+    assert_eq!(
+        findings(&json!({
+            "detection": {"method": "anomaly"},
+            "cases": [{"condition": "a > 0.99"}],
+            "signal": {"keep_alive": "15m"},
+        })),
+        vec![("datadog_window_order", at(&["signal", "keep_alive"]))]
+    );
+}
+
+/// What Datadog refuses about signal durations (#1918): keepAlive at most
+/// maxSignalDuration, and a threshold window of 0 with both at 0.
+#[test]
+fn signal_durations_in_order() {
+    // Each key out of order is its own finding, and a default is named as one.
+    let messages: Vec<(Vec<String>, String)> = block_findings(
+        json_node(&block(&json!({
+            "detection": {"window": "1h"},
+            "signal": {"keep_alive": "10m", "max_duration": "30m"},
+        })))
+        .node(),
+    )
+    .into_iter()
+    .map(|finding| (finding.field_path(), finding.message))
+    .collect();
+    assert_eq!(
+        messages
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>(),
+        [
+            at(&["signal", "keep_alive"]),
+            at(&["signal", "max_duration"])
+        ]
+    );
+    assert!(messages[0].1.contains("10m"), "{}", messages[0].1);
+    let defaulted =
+        block_findings(json_node(&block(&json!({"signal": {"max_duration": "30m"}}))).node());
+    assert!(
+        defaulted[0].message.contains("1h (the default)"),
+        "{}",
+        defaulted[0].message
+    );
+    assert_eq!(
+        findings(&json!({"signal": {"keep_alive": "6h", "max_duration": "3h"}})),
+        vec![("datadog_window_order", at(&["signal", "max_duration"]))]
+    );
+    assert_eq!(
+        findings(&json!({"signal": {"max_duration": "30m"}})),
+        vec![("datadog_window_order", at(&["signal", "max_duration"]))],
+        "one finding where the window and keep_alive both outlast max_duration"
+    );
+    assert_eq!(
+        findings(&json!({"signal": {"keep_alive": "1d", "max_duration": "1d"}})),
+        vec![]
+    );
+    assert_eq!(
+        findings(&json!({"signal": {"keep_alive": "12h"}, "detection": {"window": "1m"}})),
+        vec![],
+        "12h fits in the default max_duration of 1d"
+    );
+    assert_eq!(
+        findings(
+            &json!({"signal": {"keep_alive": "1d", "max_duration": "12h"}, "detection": {"window": "1m"}})
+        ),
+        vec![("datadog_window_order", at(&["signal", "max_duration"]))]
+    );
+    assert_eq!(
+        findings(
+            &json!({"detection": {"window": 0}, "signal": {"keep_alive": 0, "max_duration": 0}})
+        ),
+        vec![]
+    );
+    assert_eq!(
+        findings(&json!({"detection": {"window": "0"}})),
+        vec![("datadog_window_order", at(&["detection", "window"]))],
+        "the defaults, 1h and 1d, are not 0"
+    );
+    assert_eq!(
+        findings(
+            &json!({"detection": {"window": 0}, "signal": {"keep_alive": 0, "max_duration": "1h"}})
+        ),
+        vec![("datadog_window_order", at(&["signal", "max_duration"]))]
+    );
+    // Impossible travel keeps signals open with a window of 0 (Datadog's own rules).
+    assert_eq!(
+        codes(&json!({
+            "detection": {"method": "impossible_travel", "window": 0},
+            "cases": [{}],
+            "signal": {"keep_alive": "6h"},
+        })),
+        BTreeSet::new()
+    );
+}
+
+/// #3413, #3414: parentheses, a query on the right, THEN, and what Datadog
+/// refuses that the grammar takes.
+#[test]
+fn conditions_datadog_takes_and_refuses() {
+    let two = |condition: &str| {
+        json!({
+            "queries": [{"query": "x"}, {"query": "y"}],
+            "cases": [{"condition": condition}],
+        })
+    };
+    for good in [
+        "(a > 1 || b > 1) && a > 2",
+        "a > b",
+        "a>1&&b>1",
+        "a > 4 THEN b > 0",
+        "a > 4 THEN b > 0 && a > 5",
+        "(a > 4) THEN (b > 0)",
+    ] {
+        assert_eq!(codes(&two(good)), BTreeSet::new(), "{good}");
+    }
+    for bad in [
+        "a > 0.5 && b > 1",
+        "a >= 1.5 && b > 1",
+        "a > 1 then b > 1",
+        "a > 1 THEN b > 1 THEN a > 2",
+        "a == 1 && b > 1",
+        "a != 1 && b > 1",
+        "a > 1 AND b > 1",
+        "!(a > 0) && b > 1",
+        "a > c && b > 1",
+    ] {
+        assert_eq!(
+            findings(&two(bad)),
+            vec![("datadog_condition", at(&["cases", "0", "condition"]))],
+            "{bad}"
+        );
+    }
+    // THEN when the window is 0: "the roll-up window is 0".
+    let then_at_zero = json!({
+        "queries": [{"query": "x"}, {"query": "y"}],
+        "detection": {"window": 0},
+        "signal": {"keep_alive": 0, "max_duration": 0},
+        "cases": [{"condition": "a > 4 THEN b > 0"}],
+    });
+    assert_eq!(
+        findings(&then_at_zero),
+        vec![("datadog_condition", at(&["cases", "0", "condition"]))]
+    );
+}
+
+/// "Query b must be used at least once in a case" (#1918).
+#[test]
+fn every_query_is_used_by_a_condition() {
+    assert_eq!(
+        findings(&json!({
+            "queries": [{"query": "x"}, {"query": "y"}, {"name": "third", "query": "z"}],
+            "cases": [{"name": "one", "condition": "a > 1"}],
+        })),
+        vec![
+            ("datadog_condition", at(&["queries", "1"])),
+            ("datadog_condition", at(&["queries", "2", "name"])),
+        ]
+    );
+    // A query used by any case, on either side, counts.
+    assert_eq!(
+        codes(&json!({
+            "queries": [{"query": "x"}, {"query": "y"}, {"query": "z"}],
+            "cases": [{"name": "one", "condition": "a > 1"}, {"name": "two", "condition": "c > b"}],
+        })),
+        BTreeSet::new()
+    );
+    // A condition that does not parse says nothing of what is used.
+    assert_eq!(
+        findings(&json!({
+            "queries": [{"query": "x"}, {"query": "y"}],
+            "cases": [{"condition": "a > 1 &&"}],
+        })),
+        vec![("datadog_condition", at(&["cases", "0", "condition"]))]
+    );
+    // An anomaly rule without conditions uses no query by name.
+    assert_eq!(
+        codes(&json!({"detection": {"method": "anomaly"}, "cases": [{}]})),
+        BTreeSet::new()
+    );
+}
+
+/// #3414: impossible travel's field, and a location baseline without a duration.
+#[test]
+fn impossible_travel_location_and_baseline() {
+    let travel = |query: Json, detection: Json| {
+        let mut detection = detection;
+        detection["method"] = json!("impossible_travel");
+        json!({"queries": [query], "detection": detection, "cases": [{}]})
+    };
+    for location in ["@network.client.ip", "@network.client.geoip.as.domain"] {
+        assert_eq!(
+            codes(&travel(
+                json!({"query": "x", "location": location}),
+                json!({})
+            )),
+            BTreeSet::new()
+        );
+    }
+    for bad in [json!(""), json!("  "), json!(["@a"])] {
+        assert!(
+            findings(&travel(json!({"query": "x", "location": bad}), json!({})))
+                .iter()
+                .any(|found| found == &("datadog_measure", at(&["queries", "0", "location"]))),
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        findings(&json!({"queries": [{"query": "x", "location": "@a"}]})),
+        vec![("datadog_measure", at(&["queries", "0", "location"]))],
+        "location goes with impossible_travel"
+    );
+    for detection in [
+        json!({"baseline_user_locations": true}),
+        json!({"baseline_user_locations": true, "learning": "7d"}),
+        json!({"baseline_user_locations": false}),
+        json!({"learning": "30d", "detect_ip_transitions": true}),
+    ] {
+        assert_eq!(
+            codes(&travel(json!({"query": "x"}), detection.clone())),
+            BTreeSet::new(),
+            "{detection}"
+        );
+    }
+    assert_eq!(
+        findings(&travel(
+            json!({"query": "x"}),
+            json!({"baseline_user_locations": false, "learning": "7d"}),
+        )),
+        vec![("datadog_detection_option", at(&["detection", "learning"]))]
+    );
+    assert_eq!(
+        findings(&json!({"detection": {"baseline_user_locations": true}})),
+        vec![(
+            "datadog_detection_option",
+            at(&["detection", "baseline_user_locations"])
+        )]
+    );
+}
+
+/// #3413: the mixed-operator advisory does not fire where parentheses order
+/// `&&` and `||`, nor across THEN.
+#[test]
+fn the_mixed_advisory_respects_parentheses() {
+    let rule = json!({"configurations": {"datadog": block(&json!({
+        "queries": [{"query": "a"}, {"query": "b"}, {"query": "c"}],
+        "cases": [
+            {"name": "x", "condition": "(a > 1 || b > 1) && c > 1"},
+            {"name": "y", "condition": "a > 1 || b > 1 THEN c > 1 && a > 2"},
+            {"name": "z", "condition": "(a > 1 || b > 1 && c > 1)"},
+        ],
+    }))}});
+    let found = advisories(json_node(&rule).node());
+    let paths: Vec<_> = found
+        .iter()
+        .map(|advisory| advisory.field_path.clone())
+        .collect();
+    assert_eq!(
+        paths,
+        vec![at(&[
+            "configurations",
+            "datadog",
+            "cases",
+            "2",
+            "condition"
+        ])]
+    );
+}
+
+/// The model reads the new keys.
+#[test]
+fn the_new_keys_are_part_of_the_model() {
+    let raw = block(&json!({
+        "queries": [{"query": "x", "location": "@network.client.ip"}],
+        "detection": {"method": "impossible_travel", "baseline_user_locations": true},
+        "cases": [{}],
+    }));
+    let mut cx = Context::new();
+    let model = DatadogConfig::from_node(json_node(&raw).node(), &mut cx).unwrap();
+    assert_eq!(
+        model.queries[0].location.as_deref(),
+        Some("@network.client.ip")
+    );
+    assert_eq!(
+        model
+            .detection
+            .and_then(|detection| detection.baseline_user_locations),
+        Some(true)
+    );
+    let raw = block(&json!({
+        "queries": [{"name": "seen", "query": "x", "new_value": ["@a"]}],
+        "detection": {"method": "new_value", "learning_threshold": 1, "forget_after": "7d"},
+        "cases": [{}],
+    }));
+    let mut cx = Context::new();
+    let model = DatadogConfig::from_node(json_node(&raw).node(), &mut cx).unwrap();
+    assert_eq!(cx.into_errors(), Vec::new());
+    assert_eq!(
+        model
+            .detection
+            .and_then(|detection| detection.learning_threshold),
+        Some(1)
     );
 }

@@ -16,7 +16,11 @@
 //! Facts the RFC marks unverified stay as it marks them: the anomaly
 //! defaults are sent only when the block sets them, `detect_ip_transitions`
 //! is sent only when `true`, and the upper bound of `queries` (10) is left to
-//! Datadog's own validation (open question 5).
+//! Datadog's own validation (open question 5). What a live organisation
+//! answered (#1918) settles the rest: tags keep their case, a `new_value`
+//! rule has no window, an `anomaly` rule's window is always stored as 30
+//! minutes, and a condition takes parentheses, a query on the right of a
+//! comparison and one `THEN`.
 
 pub mod condition;
 
@@ -78,12 +82,26 @@ pub const ANOMALY_LEARNING: [(&str, i64); 7] = [
 /// The most days `learning` (`new_value`, `impossible_travel`) and
 /// `forget_after` take.
 pub const MAX_DAYS: i64 = 30;
+/// `detection.learning_threshold`'s values (`newValueOptions.learningThreshold`,
+/// "Authorized values are [0, 1]").
+pub const LEARNING_THRESHOLDS: [i64; 2] = [0, 1];
+/// The percentiles an anomaly case compares with ("Allowed values: [0.95,
+/// 0.99, 0.995, 0.999]").
+pub const ANOMALY_PERCENTILES: [&str; 4] = ["0.95", "0.99", "0.995", "0.999"];
+/// The window Datadog stores on every anomaly rule, whatever is sent, and so
+/// the one `detection.window` an `anomaly` block takes.
+pub const ANOMALY_WINDOW: &str = "30m";
+/// The field impossible travel compares the locations of, by default
+/// (`queries[].location`).
+pub const DEFAULT_LOCATION: &str = "@network.client.geoip";
 /// `detection.tolerance`'s range (`anomalyDetectionOptions.detectionTolerance`).
 pub const TOLERANCE: (i64, i64) = (1, 5);
 /// The most fields a `new_value` lists.
 pub const NEW_VALUE_FIELDS: usize = 5;
 /// The most characters a Datadog tag has.
 pub const TAG_LIMIT: usize = 200;
+/// The characters a tag holds besides ASCII letters and digits.
+pub const TAG_PUNCTUATION: &str = "_-:./";
 
 /// The detection methods of 1.0, as written.
 pub const METHODS: [&str; 4] = ["threshold", "new_value", "anomaly", "impossible_travel"];
@@ -97,22 +115,35 @@ pub const MEASURES: [&str; 4] = ["count_distinct", "sum", "max", "new_value"];
 /// everyone's).
 pub const METHOD_KEYS: [(&str, &[&str]); 4] = [
     ("threshold", &[]),
-    ("new_value", &["learning", "forget_after"]),
+    (
+        "new_value",
+        &["learning", "learning_threshold", "forget_after"],
+    ),
     ("anomaly", &["learning", "bucket", "tolerance"]),
-    ("impossible_travel", &["learning", "detect_ip_transitions"]),
+    (
+        "impossible_travel",
+        &[
+            "learning",
+            "baseline_user_locations",
+            "detect_ip_transitions",
+        ],
+    ),
 ];
 /// Every method-specific `detection` key.
-const METHOD_OPTIONS: [&str; 5] = [
+const METHOD_OPTIONS: [&str; 7] = [
     "learning",
+    "learning_threshold",
     "forget_after",
     "bucket",
     "tolerance",
+    "baseline_user_locations",
     "detect_ip_transitions",
 ];
 
 /// The default `detection.method`.
 pub const DEFAULT_METHOD: &str = "threshold";
-/// The default `detection.window`.
+/// The default `detection.window` (`anomaly`'s is [`ANOMALY_WINDOW`];
+/// `new_value` has none).
 pub const DEFAULT_WINDOW: &str = "5m";
 /// The default `signal.keep_alive`.
 pub const DEFAULT_KEEP_ALIVE: &str = "1h";
@@ -130,20 +161,22 @@ pub const CODE_MESSAGES: [(&str, &str); 10] = [
     ("datadog_duration", "not a duration this key accepts"),
     (
         "datadog_window_order",
-        "detection.window is not longer than signal.keep_alive or signal.max_duration",
+        "detection.window is not longer than signal.keep_alive, signal.keep_alive not longer \
+         than signal.max_duration, and a threshold window of 0 keeps neither open",
     ),
     (
         "datadog_query_name",
-        "a query name is [a-z][a-z0-9_]*, unique in the block, and not set on a new_value query",
+        "a query name is [a-z][a-z0-9_]* and unique in the block",
     ),
     (
         "datadog_measure",
         "a query sets at most one of count_distinct, sum, max and new_value; new_value goes \
-         with method: new_value, one to five fields",
+         with method: new_value, one to five fields; location with method: impossible_travel",
     ),
     (
         "datadog_detection_option",
-        "a detection key the method does not take, or new_value without forget_after",
+        "a detection key the method does not take, a window on new_value, new_value without \
+         forget_after or with forget_after shorter than learning, learning_threshold not 0 or 1",
     ),
     (
         "datadog_signal_group_by",
@@ -151,7 +184,8 @@ pub const CODE_MESSAGES: [(&str, &str); 10] = [
     ),
     (
         "datadog_condition",
-        "the condition does not parse, names an unknown query, or does not suit the method",
+        "the condition does not parse, names an unknown query, does not suit the method or \
+         the window, or leaves a query unused",
     ),
     (
         "datadog_severity",
@@ -159,8 +193,8 @@ pub const CODE_MESSAGES: [(&str, &str); 10] = [
     ),
     (
         "datadog_tag",
-        "a tag is lower case, starts with a letter, holds only a-z 0-9 _ - : . /, and is at \
-         most 200 characters",
+        "a tag starts with a letter or a digit, holds only ASCII letters, digits and _ - : . /, \
+         does not end with :, and is at most 200 characters",
     ),
 ];
 
@@ -288,7 +322,7 @@ model! {
         #[from_node(with = "crate::objects::platform::query_text")]
         pub query: String,
         /// What conditions call the query: `[a-z][a-z0-9_]*`, unique in the block. Default: `a`, `b`, …
-        /// by position. Not allowed on a `new_value` query.
+        /// by position; a `new_value` query has none unless it is set.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub name: Option<String>,
         /// `logs`, `audit`, `events`, or `signals` (security signals). Default: `logs`.
@@ -314,6 +348,10 @@ model! {
         /// `method: new_value` only: one to five fields whose unseen values trigger.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub new_value: Option<Vec<String>>,
+        /// `method: impossible_travel` only: the field whose geolocation is compared between two
+        /// events of a user. Default: `@network.client.geoip`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub location: Option<String>,
     }
 }
 
@@ -325,7 +363,8 @@ model! {
         #[schemars(schema_with = "crate::objects::platform::optional_literal::<DatadogMethod>")]
         pub method: Option<DatadogMethod>,
         /// The sliding window the cases are tested over: `0`, `1m`, `5m`, `10m`, `15m`, `30m`, `1h`,
-        /// `2h`, `3h`, `6h`, `12h`, or `1d`. Default: `5m`.
+        /// `2h`, `3h`, `6h`, `12h`, or `1d`. Default: `5m`. `anomaly`: `30m` only, the window Datadog
+        /// stores. Not set with `new_value`, which has no window.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(schema_with = "window_schema")]
         #[from_node(with = "duration_text")]
@@ -335,7 +374,13 @@ model! {
         /// a baseline of each user's locations.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub learning: Option<String>,
-        /// `new_value` only, required: a learned value unseen for this long is new again, `1d` to `30d`.
+        /// `new_value` only, instead of `learning`: learn until a value has been seen this many times,
+        /// `0` or `1`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(extend("examples" = [0]))]
+        pub learning_threshold: Option<i64>,
+        /// `new_value` only, required: a learned value unseen for this long is new again, `1d` to `30d`,
+        /// at least `learning`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub forget_after: Option<String>,
         /// `anomaly` only: the time bucket the baseline is computed on: `5m`, `10m`, `15m`, `30m`, `1h`,
@@ -345,6 +390,10 @@ model! {
         /// `anomaly` only: how far above the baseline counts as anomalous, 1 to 5.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub tolerance: Option<i64>,
+        /// `impossible_travel` only: learn each user's usual locations first. Default: `true` when
+        /// `learning` is set (its duration), else `false`; `true` alone takes Datadog's duration.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub baseline_user_locations: Option<bool>,
         /// `impossible_travel` only: detect transitions between IP addresses of the same user.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub detect_ip_transitions: Option<bool>,
@@ -354,9 +403,10 @@ model! {
 model! {
     /// When a match becomes a signal (`DatadogCase`).
     DatadogCase = "DatadogCase" {
-        /// Comparisons of query names with numbers, joined by `&&` or `||`: `failed > 10 && success > 0`.
-        /// Required with `threshold` and `anomaly`; under `anomaly`, the number is a percentile between 0
-        /// and 1.
+        /// Comparisons of query names with whole numbers or other queries, joined by `&&` or `||`, grouped
+        /// by parentheses, two conditions ordered by `THEN`: `failed > 10 && success > 0`. Required with
+        /// `threshold`; under `anomaly`, the number is a percentile (0.95, 0.99, 0.995, or 0.999); none
+        /// with `new_value`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(extend("tide.template.required" = true))]
         pub condition: Option<String>,
@@ -481,7 +531,8 @@ platform_block! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(extend("tide.template.multiline" = true))]
         pub message: Option<String>,
-        /// Datadog tags, added to the derived ones: lower case, such as `team:identity`.
+        /// Datadog tags, added to the derived ones, such as `team:identity`. Datadog keeps their case on the
+        /// rule; signals show them in lower case.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub tags: Option<Vec<String>>,
     }
@@ -623,7 +674,10 @@ pub fn query_names(block: Node<'_>) -> Vec<String> {
         .collect()
 }
 
-/// Why a tag would be refused or rewritten by Datadog, if it would.
+/// Why Datadog would refuse a tag, if it would (#1918's probes: `Team:SecOps`
+/// and `1abc` are kept as written; `a b`, `env:`, `:x`, `é:x` and a tag over
+/// 200 characters are refused). Case is kept on the rule: only signals show a
+/// tag in lower case.
 pub fn tag_problem(tag: &str) -> Option<String> {
     let count = tag.chars().count();
     if count > TAG_LIMIT {
@@ -632,26 +686,26 @@ pub fn tag_problem(tag: &str) -> Option<String> {
             repr::quote(&tag.chars().take(24).collect::<String>())
         ));
     }
-    if !tag.starts_with(|ch: char| ch.is_ascii_lowercase()) {
+    if !tag.starts_with(|ch: char| ch.is_ascii_alphanumeric()) {
         return Some(format!(
-            "{} does not start with a lower-case letter",
-            repr::quote(tag)
-        ));
-    }
-    if tag.chars().any(|ch| ch.is_uppercase()) {
-        return Some(format!(
-            "{} has upper case, which Datadog lowers: write it in lower case",
+            "{} does not start with a letter or a digit",
             repr::quote(tag)
         ));
     }
     if let Some(bad) = tag
         .chars()
-        .find(|ch| !(ch.is_ascii_lowercase() || ch.is_ascii_digit() || "_-:./".contains(*ch)))
+        .find(|ch| !(ch.is_ascii_alphanumeric() || TAG_PUNCTUATION.contains(*ch)))
     {
         return Some(format!(
-            "{} holds {}, which Datadog rewrites: use a-z, 0-9, _, -, :, . or /",
+            "{} holds {}, which Datadog refuses: use letters, digits, _, -, :, . or /",
             repr::quote(tag),
             repr::quote(&bad.to_string())
+        ));
+    }
+    if tag.ends_with(':') {
+        return Some(format!(
+            "{} ends with :, which Datadog refuses: give it a value or drop the colon",
+            repr::quote(tag)
         ));
     }
     None
@@ -667,7 +721,6 @@ fn query_findings(block: Node<'_>, method: Option<&str>) -> Vec<Finding> {
         if !matches!(query.value(), Value::Map(_)) {
             continue;
         }
-        let new_value = field(query, "new_value");
         if let Some(name) = field(query, "name") {
             let name_path = path(&at, "name");
             match text(Some(name)) {
@@ -681,11 +734,6 @@ fn query_findings(block: Node<'_>, method: Option<&str>) -> Vec<Finding> {
                         ),
                     ));
                 }
-                Some(_) if new_value.is_some() => findings.push(Finding::new(
-                    "datadog_query_name",
-                    name_path.clone(),
-                    "a new_value query takes no name: remove it",
-                )),
                 _ => {}
             }
         }
@@ -705,57 +753,92 @@ fn query_findings(block: Node<'_>, method: Option<&str>) -> Vec<Finding> {
                 ),
             ));
         }
-        let measures: Vec<&str> = MEASURES
-            .iter()
-            .copied()
-            .filter(|measure| field(query, measure).is_some())
-            .collect();
-        if measures.len() > 1 {
-            findings.push(Finding::new(
-                "datadog_measure",
-                path(&at, measures[1]),
-                format!(
-                    "a query sets at most one measure; this one sets {}",
-                    measures.join(" and ")
-                ),
-            ));
+        measure_findings(query, &at, method, &mut findings);
+    }
+    findings
+}
+
+/// The checks of a query's measure: at most one, the one its method takes,
+/// and `location` only under impossible_travel.
+fn measure_findings(
+    query: Node<'_>,
+    at: &[PathSegment],
+    method: Option<&str>,
+    findings: &mut Vec<Finding>,
+) {
+    let new_value = field(query, "new_value");
+    let measures: Vec<&str> = MEASURES
+        .iter()
+        .copied()
+        .filter(|measure| field(query, measure).is_some())
+        .collect();
+    if measures.len() > 1 {
+        findings.push(Finding::new(
+            "datadog_measure",
+            path(at, measures[1]),
+            format!(
+                "a query sets at most one measure; this one sets {}",
+                measures.join(" and ")
+            ),
+        ));
+    }
+    match (method, new_value) {
+        (Some("new_value"), None) => findings.push(Finding::new(
+            "datadog_measure",
+            at.to_vec(),
+            "method: new_value: every query lists the fields whose new values trigger in \
+             new_value",
+        )),
+        (Some(method), Some(_)) if method != "new_value" => findings.push(Finding::new(
+            "datadog_measure",
+            path(at, "new_value"),
+            format!("new_value goes with method: new_value, not {method}"),
+        )),
+        (_, Some(fields)) => {
+            let count = items(Some(fields)).len();
+            if fields.items().is_none() || count == 0 || count > NEW_VALUE_FIELDS {
+                findings.push(Finding::new(
+                    "datadog_measure",
+                    path(at, "new_value"),
+                    format!("new_value lists one to {NEW_VALUE_FIELDS} fields"),
+                ));
+            }
         }
-        match (method, new_value) {
-            (Some("new_value"), None) => findings.push(Finding::new(
+        _ => {}
+    }
+    if method == Some("impossible_travel")
+        && let Some(measure) = measures.first()
+    {
+        findings.push(Finding::new(
+            "datadog_measure",
+            path(at, measure),
+            format!(
+                "impossible_travel measures the distance between the locations of its \
+                 location field ({DEFAULT_LOCATION} by default): remove the measure"
+            ),
+        ));
+    }
+    if let Some(location) = field(query, "location") {
+        match method {
+            Some(method) if method != "impossible_travel" => findings.push(Finding::new(
                 "datadog_measure",
-                at.clone(),
-                "method: new_value: every query lists the fields whose new values trigger in \
-                 new_value",
+                path(at, "location"),
+                format!("location goes with method: impossible_travel, not {method}"),
             )),
-            (Some(method), Some(_)) if method != "new_value" => findings.push(Finding::new(
-                "datadog_measure",
-                path(&at, "new_value"),
-                format!("new_value goes with method: new_value, not {method}"),
-            )),
-            (_, Some(fields)) => {
-                let count = items(Some(fields)).len();
-                if fields.items().is_none() || count == 0 || count > NEW_VALUE_FIELDS {
-                    findings.push(Finding::new(
-                        "datadog_measure",
-                        path(&at, "new_value"),
-                        format!("new_value lists one to {NEW_VALUE_FIELDS} fields"),
-                    ));
-                }
+            Some(_) if text(Some(location)).is_none_or(|field| field.trim().is_empty()) => {
+                findings.push(Finding::new(
+                    "datadog_measure",
+                    path(at, "location"),
+                    format!(
+                        "location is the field whose geolocation is compared, such as \
+                         {DEFAULT_LOCATION}, not {}",
+                        repr::node(location)
+                    ),
+                ));
             }
             _ => {}
         }
-        if method == Some("impossible_travel")
-            && let Some(measure) = measures.first()
-        {
-            findings.push(Finding::new(
-                "datadog_measure",
-                path(&at, measure),
-                "impossible_travel measures the distance between logins itself \
-                 (@network.client.geoip): remove the measure",
-            ));
-        }
     }
-    findings
 }
 
 /// A finding for a duration that is not one its key accepts.
@@ -790,9 +873,15 @@ fn window_key(
     seconds
 }
 
+/// The days a `<n>d` text stands for, when it is one (any number of days).
+fn day_count(node: Option<Node<'_>>) -> Option<i64> {
+    text(node).and_then(|value| days(value, 0))
+}
+
 /// The findings of the method's own `detection` settings: `learning` in the
-/// unit its method takes, `forget_after` (required with `new_value`), and
-/// anomaly's `bucket` and `tolerance`.
+/// unit its method takes, `new_value`'s `forget_after` (required, at least
+/// `learning`) and `learning_threshold`, anomaly's `bucket` and `tolerance`,
+/// and impossible travel's baseline.
 fn method_option_findings(
     detection: Node<'_>,
     at: &[PathSegment],
@@ -828,56 +917,159 @@ fn method_option_findings(
             ));
         }
     }
-    if method == "new_value" {
-        match field(detection, "forget_after") {
-            None => findings.push(Finding::new(
-                "datadog_detection_option",
-                at.to_vec(),
-                "method: new_value needs forget_after: how long a learned value stays known, 1d \
-                 to 30d",
-            )),
-            Some(forget) => {
-                if text(Some(forget))
-                    .and_then(|value| days(value, 1))
-                    .is_none()
-                {
-                    findings.push(duration_finding(
-                        path(at, "forget_after"),
-                        format!(
-                            "forget_after is 1d to 30d, in whole days, not {}",
-                            repr::node(forget)
-                        ),
-                    ));
-                }
+    match method {
+        "new_value" => new_value_option_findings(detection, at, findings),
+        "anomaly" => anomaly_option_findings(detection, at, findings),
+        "impossible_travel" => {
+            if let Some(learning) = field(detection, "learning")
+                && matches!(
+                    field(detection, "baseline_user_locations").map(Node::value),
+                    Some(Value::Bool(false))
+                )
+            {
+                findings.push(Finding::new(
+                    "datadog_detection_option",
+                    path(at, "learning"),
+                    format!(
+                        "learning, {}, is how long the location baseline learns, and \
+                         baseline_user_locations: false turns the baseline off: remove one",
+                        repr::node(learning)
+                    ),
+                ));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `new_value`'s `forget_after` (required, `1d` to `30d`, at least `learning`)
+/// and `learning_threshold` (`0` or `1`, instead of `learning`).
+fn new_value_option_findings(detection: Node<'_>, at: &[PathSegment], findings: &mut Vec<Finding>) {
+    match field(detection, "forget_after") {
+        None => findings.push(Finding::new(
+            "datadog_detection_option",
+            at.to_vec(),
+            "method: new_value needs forget_after: how long a learned value stays known, 1d \
+             to 30d",
+        )),
+        Some(forget) => {
+            if text(Some(forget))
+                .and_then(|value| days(value, 1))
+                .is_none()
+            {
+                findings.push(duration_finding(
+                    path(at, "forget_after"),
+                    format!(
+                        "forget_after is 1d to 30d, in whole days, not {}",
+                        repr::node(forget)
+                    ),
+                ));
+            } else if let Some(learning) = day_count(field(detection, "learning"))
+                && let Some(forget_days) = day_count(Some(forget))
+                && forget_days < learning
+            {
+                findings.push(Finding::new(
+                    "datadog_detection_option",
+                    path(at, "forget_after"),
+                    format!(
+                        "forget_after, {forget_days}d, is shorter than learning, {learning}d: \
+                         Datadog forgets a value no sooner than it learns it"
+                    ),
+                ));
             }
         }
     }
-    if method == "anomaly" {
-        if let Some(bucket) = field(detection, "bucket")
-            && text(Some(bucket)).and_then(bucket_seconds).is_none()
-        {
-            findings.push(duration_finding(
-                path(at, "bucket"),
-                format!(
-                    "bucket is 5m, 10m, 15m, 30m, 1h or 3h, not {}",
-                    repr::node(bucket)
-                ),
-            ));
-        }
-        if let Some(tolerance) = field(detection, "tolerance")
-            && !matches!(tolerance.value(), Value::Int(value) if (TOLERANCE.0..=TOLERANCE.1).contains(&value))
-        {
+    if let Some(threshold) = field(detection, "learning_threshold") {
+        if !matches!(threshold.value(), Value::Int(value) if LEARNING_THRESHOLDS.contains(&value)) {
             findings.push(Finding::new(
                 "datadog_detection_option",
-                path(at, "tolerance"),
+                path(at, "learning_threshold"),
                 format!(
-                    "tolerance is a whole number, {} to {}, not {}",
-                    TOLERANCE.0,
-                    TOLERANCE.1,
-                    repr::node(tolerance)
+                    "learning_threshold is 0 or 1, the values Datadog takes, not {}",
+                    repr::node(threshold)
                 ),
             ));
+        } else if field(detection, "learning").is_some() {
+            findings.push(Finding::new(
+                "datadog_detection_option",
+                path(at, "learning_threshold"),
+                "method: new_value learns for a duration (learning) or until a value is seen \
+                 a number of times (learning_threshold), not both: remove one",
+            ));
         }
+    }
+}
+
+/// `anomaly`'s `bucket` and `tolerance`.
+fn anomaly_option_findings(detection: Node<'_>, at: &[PathSegment], findings: &mut Vec<Finding>) {
+    if let Some(bucket) = field(detection, "bucket")
+        && text(Some(bucket)).and_then(bucket_seconds).is_none()
+    {
+        findings.push(duration_finding(
+            path(at, "bucket"),
+            format!(
+                "bucket is 5m, 10m, 15m, 30m, 1h or 3h, not {}",
+                repr::node(bucket)
+            ),
+        ));
+    }
+    if let Some(tolerance) = field(detection, "tolerance")
+        && !matches!(tolerance.value(), Value::Int(value) if (TOLERANCE.0..=TOLERANCE.1).contains(&value))
+    {
+        findings.push(Finding::new(
+            "datadog_detection_option",
+            path(at, "tolerance"),
+            format!(
+                "tolerance is a whole number, {} to {}, not {}",
+                TOLERANCE.0,
+                TOLERANCE.1,
+                repr::node(tolerance)
+            ),
+        ));
+    }
+}
+
+/// The window the cases are tested over, as Datadog holds it: `None` for a
+/// `new_value` rule, which has none, and 30 minutes for an `anomaly` rule,
+/// whatever it sets. A window `method` does not take is a finding.
+fn method_window(
+    detection: Node<'_>,
+    at: &[PathSegment],
+    method: Option<&str>,
+    findings: &mut Vec<Finding>,
+) -> Option<i64> {
+    let written = field(detection, "window");
+    match (method, written) {
+        (Some("new_value"), Some(window)) => {
+            findings.push(Finding::new(
+                "datadog_detection_option",
+                path(at, "window"),
+                format!(
+                    "method: new_value has no window, and Datadog refuses one on a new value \
+                     rule: remove window ({})",
+                    repr::node(window)
+                ),
+            ));
+            None
+        }
+        (Some("new_value"), None) => None,
+        (Some("anomaly"), Some(window)) => {
+            let seconds = window_key(detection, at, "window", findings);
+            if seconds.is_some() && seconds != window_seconds(ANOMALY_WINDOW) {
+                findings.push(duration_finding(
+                    path(at, "window"),
+                    format!(
+                        "under anomaly, window is {ANOMALY_WINDOW}, not {}: Datadog stores 30 \
+                         minutes on every anomaly rule, whatever is sent",
+                        repr::node(window)
+                    ),
+                ));
+            }
+            window_seconds(ANOMALY_WINDOW)
+        }
+        (Some("anomaly"), None) => window_seconds(ANOMALY_WINDOW),
+        (_, Some(_)) => window_key(detection, at, "window", findings),
+        (_, None) => window_seconds(DEFAULT_WINDOW),
     }
 }
 
@@ -903,11 +1095,7 @@ fn detection_findings(block: Node<'_>, method: Option<&str>) -> (Vec<Finding>, O
             ),
         ));
     }
-    let window = if field(detection, "window").is_some() {
-        window_key(detection, &at, "window", &mut findings)
-    } else {
-        window_seconds(DEFAULT_WINDOW)
-    };
+    let window = method_window(detection, &at, method, &mut findings);
     let Some(method) = method else {
         return (findings, window);
     };
@@ -935,7 +1123,21 @@ fn detection_findings(block: Node<'_>, method: Option<&str>) -> (Vec<Finding>, O
     (findings, window)
 }
 
-fn signal_findings(block: Node<'_>, window: Option<i64>) -> Vec<Finding> {
+/// A signal key's text as written, or its default with a note.
+fn signal_shown(written: Option<&str>, name: &str) -> String {
+    written.map_or_else(
+        || {
+            if name == "keep_alive" {
+                format!("{DEFAULT_KEEP_ALIVE} (the default)")
+            } else {
+                format!("{DEFAULT_MAX_DURATION} (the default)")
+            }
+        },
+        str::to_owned,
+    )
+}
+
+fn signal_findings(block: Node<'_>, window: Option<i64>, method: Option<&str>) -> Vec<Finding> {
     let at = vec![key("signal")];
     let mut findings = Vec::new();
     let signal = field(block, "signal").filter(|node| matches!(node.value(), Value::Map(_)));
@@ -951,40 +1153,81 @@ fn signal_findings(block: Node<'_>, window: Option<i64>) -> Vec<Finding> {
         }
         _ => window_seconds(DEFAULT_MAX_DURATION),
     };
-    if let Some(window) = window {
+    let written = |name: &str| signal.and_then(|signal| window_text(field(signal, name)));
+    let order_path = |name: &str| {
+        if written(name).is_some() {
+            path(&at, name)
+        } else {
+            vec![key("detection"), key("window")]
+        }
+    };
+    let push = |findings: &mut Vec<Finding>, at: Vec<PathSegment>, message: String| {
+        if !findings
+            .iter()
+            .any(|finding| finding.code == "datadog_window_order" && finding.path == at)
+        {
+            findings.push(Finding::new("datadog_window_order", at, message));
+        }
+    };
+    if method == Some("threshold") && window == Some(0) {
+        // "Keep alive must be 0 when the roll-up window is 0" (#1918).
+        for (name, seconds) in [("keep_alive", keep_alive), ("max_duration", max_duration)] {
+            if seconds.is_some_and(|seconds| seconds != 0) {
+                push(
+                    &mut findings,
+                    order_path(name),
+                    format!(
+                        "a threshold window of 0 keeps no signal open: signal.{name} is 0 with \
+                         it, not {}",
+                        signal_shown(written(name), name)
+                    ),
+                );
+            }
+        }
+    } else if let Some(window) = window {
         for (name, seconds) in [("keep_alive", keep_alive), ("max_duration", max_duration)] {
             if let Some(seconds) = seconds
                 && seconds < window
             {
-                let written = signal.and_then(|signal| window_text(field(signal, name)));
-                let shown = written.map_or_else(
-                    || {
-                        if name == "keep_alive" {
-                            format!("{DEFAULT_KEEP_ALIVE} (the default)")
-                        } else {
-                            format!("{DEFAULT_MAX_DURATION} (the default)")
-                        }
-                    },
-                    str::to_owned,
-                );
-                findings.push(Finding::new(
-                    "datadog_window_order",
-                    if written.is_some() {
-                        path(&at, name)
-                    } else {
-                        vec![key("detection"), key("window")]
-                    },
+                push(
+                    &mut findings,
+                    order_path(name),
                     format!(
-                        "detection.window is longer than signal.{name}, {shown}: a signal \
-                         would close before its window ends"
+                        "detection.window is longer than signal.{name}, {}: a signal would close \
+                         before its window ends",
+                        signal_shown(written(name), name)
                     ),
-                ));
+                );
             }
         }
     }
-    if let Some(signal) = signal
-        && let Some(group_by) = field(signal, "group_by")
+    if let (Some(keep_alive), Some(max_duration)) = (keep_alive, max_duration)
+        && max_duration < keep_alive
     {
+        let at = if written("max_duration").is_some() || written("keep_alive").is_none() {
+            path(&at, "max_duration")
+        } else {
+            path(&at, "keep_alive")
+        };
+        push(
+            &mut findings,
+            at,
+            format!(
+                "signal.max_duration, {}, is shorter than signal.keep_alive, {}: Datadog refuses it",
+                signal_shown(written("max_duration"), "max_duration"),
+                signal_shown(written("keep_alive"), "keep_alive")
+            ),
+        );
+    }
+    if let Some(signal) = signal {
+        group_by_findings(block, signal, &mut findings);
+    }
+    findings
+}
+
+/// The fields `signal.group_by` names must be among the queries' group_by.
+fn group_by_findings(block: Node<'_>, signal: Node<'_>, findings: &mut Vec<Finding>) {
+    if let Some(group_by) = field(signal, "group_by") {
         let grouped: BTreeSet<&str> = items(field(block, "queries"))
             .iter()
             .flat_map(|query| strings(table_field(Some(query), "group_by")))
@@ -1005,12 +1248,102 @@ fn signal_findings(block: Node<'_>, window: Option<i64>) -> Vec<Finding> {
             }
         }
     }
-    findings
 }
 
-fn case_findings(block: Node<'_>, method: Option<&str>) -> Vec<Finding> {
+/// Whether `value` is one of [`ANOMALY_PERCENTILES`].
+fn anomaly_percentile(value: f64) -> bool {
+    ANOMALY_PERCENTILES.iter().any(|percentile| {
+        percentile
+            .parse::<f64>()
+            .is_ok_and(|percentile| (percentile - value).abs() < 1e-9)
+    })
+}
+
+/// The findings of one parsed condition's comparisons under `method`;
+/// whether every name it reads is a query's.
+fn comparison_findings(
+    parsed: &condition::Condition,
+    names: &[String],
+    method: Option<&str>,
+    at: &[PathSegment],
+    findings: &mut Vec<Finding>,
+) -> bool {
+    let mut known_names = true;
+    for comparison in &parsed.comparisons {
+        for name in comparison.names() {
+            if !names.iter().any(|known| known == name) {
+                known_names = false;
+                findings.push(Finding::new(
+                    "datadog_condition",
+                    at.to_vec(),
+                    format!(
+                        "{} names no query: the queries are {}",
+                        repr::quote(name),
+                        names.join(", ")
+                    ),
+                ));
+            }
+        }
+        let number = match &comparison.right {
+            condition::Operand::Number { text, value } => Some((text.as_str(), *value)),
+            condition::Operand::Query(_) => None,
+        };
+        match method {
+            Some("anomaly") => {
+                if matches!(comparison.op, "<" | "<=") {
+                    findings.push(Finding::new(
+                        "datadog_condition",
+                        at.to_vec(),
+                        format!(
+                            "{} is documented for threshold rules only: an anomaly condition \
+                             takes > or >=",
+                            comparison.op
+                        ),
+                    ));
+                }
+                if !number.is_some_and(|(_, value)| anomaly_percentile(value)) {
+                    let shown = match &comparison.right {
+                        condition::Operand::Number { text, .. } => text.clone(),
+                        condition::Operand::Query(name) => format!("the query {name}"),
+                    };
+                    findings.push(Finding::new(
+                        "datadog_condition",
+                        at.to_vec(),
+                        format!(
+                            "under anomaly, {} is compared with a percentile, {}, not {shown}",
+                            comparison.query,
+                            ANOMALY_PERCENTILES.join(", ")
+                        ),
+                    ));
+                }
+            }
+            Some("threshold") => {
+                if let Some((text, _)) = number
+                    && text.contains('.')
+                {
+                    findings.push(Finding::new(
+                        "datadog_condition",
+                        at.to_vec(),
+                        format!(
+                            "under threshold, {} is compared with a whole number: Datadog \
+                             refuses {text}",
+                            comparison.query
+                        ),
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    known_names
+}
+
+fn case_findings(block: Node<'_>, method: Option<&str>, window: Option<i64>) -> Vec<Finding> {
     let names = query_names(block);
     let mut findings = Vec::new();
+    let mut used: BTreeSet<String> = BTreeSet::new();
+    let mut every_condition_read = true;
+    let mut any_condition = false;
     for (index, case) in items(field(block, "cases")).iter().enumerate() {
         let at = vec![key("cases"), PathSegment::Index(index)];
         if !matches!(case.value(), Value::Map(_)) {
@@ -1031,16 +1364,27 @@ fn case_findings(block: Node<'_>, method: Option<&str>) -> Vec<Finding> {
         }
         let condition_path = path(&at, "condition");
         let Some(written) = field(case, "condition") else {
-            if let Some(method @ ("threshold" | "anomaly")) = method {
+            if method == Some("threshold") {
                 findings.push(Finding::new(
                     "datadog_condition",
                     at.clone(),
-                    format!("method: {method} needs a condition on every case, such as a > 5"),
+                    "method: threshold needs a condition on every case, such as a > 5",
                 ));
             }
             continue;
         };
+        if method == Some("new_value") {
+            findings.push(Finding::new(
+                "datadog_condition",
+                condition_path,
+                "method: new_value takes no condition, and Datadog refuses one: a new value is \
+                 the signal; remove it",
+            ));
+            continue;
+        }
+        any_condition = true;
         let Some(source) = text(Some(written)) else {
+            every_condition_read = false;
             findings.push(Finding::new(
                 "datadog_condition",
                 condition_path,
@@ -1051,6 +1395,7 @@ fn case_findings(block: Node<'_>, method: Option<&str>) -> Vec<Finding> {
         let parsed = match condition::parse(source) {
             Ok(parsed) => parsed,
             Err(error) => {
+                every_condition_read = false;
                 findings.push(Finding::new(
                     "datadog_condition",
                     condition_path,
@@ -1059,45 +1404,57 @@ fn case_findings(block: Node<'_>, method: Option<&str>) -> Vec<Finding> {
                 continue;
             }
         };
-        for comparison in &parsed.comparisons {
-            if !names.contains(&comparison.query) {
-                findings.push(Finding::new(
-                    "datadog_condition",
-                    condition_path.clone(),
-                    format!(
-                        "{} names no query: the queries are {}",
-                        repr::quote(&comparison.query),
-                        names.join(", ")
-                    ),
-                ));
-            }
-            if method == Some("anomaly") {
-                if matches!(comparison.op, "<" | "<=") {
-                    findings.push(Finding::new(
-                        "datadog_condition",
-                        condition_path.clone(),
-                        format!(
-                            "{} is documented for threshold rules only: an anomaly condition \
-                             takes > or >=",
-                            comparison.op
-                        ),
-                    ));
-                }
-                if !(comparison.value > 0.0 && comparison.value < 1.0) {
-                    findings.push(Finding::new(
-                        "datadog_condition",
-                        condition_path.clone(),
-                        format!(
-                            "under anomaly, {} is a percentile between 0 and 1 (such as 0.995), \
-                             not {}",
-                            comparison.query, comparison.number
-                        ),
-                    ));
-                }
-            }
+        // A condition that names an unknown query (a typo, most often) says
+        // nothing sure of what is used.
+        every_condition_read &=
+            comparison_findings(&parsed, &names, method, &condition_path, &mut findings);
+        if parsed.has_then() && window == Some(0) {
+            findings.push(Finding::new(
+                "datadog_condition",
+                condition_path.clone(),
+                "THEN orders two conditions within the window, and Datadog refuses it when \
+                 detection.window is 0",
+            ));
         }
+        used.extend(
+            parsed
+                .comparisons
+                .iter()
+                .flat_map(|comparison| comparison.names().map(str::to_owned)),
+        );
+    }
+    if any_condition && every_condition_read && matches!(method, Some("threshold" | "anomaly")) {
+        unused_query_findings(block, &names, &used, &mut findings);
     }
     findings
+}
+
+/// Datadog requires every query in at least one case's condition: a
+/// finding on each query no condition names.
+fn unused_query_findings(
+    block: Node<'_>,
+    names: &[String],
+    used: &BTreeSet<String>,
+    findings: &mut Vec<Finding>,
+) {
+    for (index, (query, name)) in items(field(block, "queries")).iter().zip(names).enumerate() {
+        if !used.contains(name) {
+            let at = vec![key("queries"), PathSegment::Index(index)];
+            findings.push(Finding::new(
+                "datadog_condition",
+                if table_field(Some(query), "name").is_some() {
+                    path(&at, "name")
+                } else {
+                    at
+                },
+                format!(
+                    "no case's condition uses the query {}: Datadog requires every query in \
+                     at least one condition",
+                    repr::quote(name)
+                ),
+            ));
+        }
+    }
 }
 
 fn tag_findings(block: Node<'_>) -> Vec<Finding> {
@@ -1131,8 +1488,8 @@ pub fn block_findings(block: Node<'_>) -> Vec<Finding> {
     let method = method_of(block);
     let (mut findings, window) = detection_findings(block, method);
     findings.extend(query_findings(block, method));
-    findings.extend(case_findings(block, method));
-    findings.extend(signal_findings(block, window));
+    findings.extend(case_findings(block, method, window));
+    findings.extend(signal_findings(block, window, method));
     findings.extend(tag_findings(block));
     findings
 }

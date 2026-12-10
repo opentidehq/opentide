@@ -318,11 +318,11 @@ exit: 0
     },
     {
       "code": "datadog_condition",
-      "meaning": "A case's condition does not parse, names an unknown query, or does not suit the method."
+      "meaning": "A case's condition does not parse, names an unknown query, does not suit the method or the window, or a query is in no condition."
     },
     {
       "code": "datadog_condition_mixed",
-      "meaning": "A condition mixes `&&` and `||`, whose precedence Datadog does not document."
+      "meaning": "A condition mixes `&&` and `||` without parentheses, and Datadog does not document their precedence in a condition."
     },
     {
       "code": "datadog_create_unconfirmed",
@@ -338,7 +338,7 @@ exit: 0
     },
     {
       "code": "datadog_detection_option",
-      "meaning": "A `detection` key the method does not take, or `new_value` without `forget_after`."
+      "meaning": "A `detection` key the method does not take, or a `new_value` setting Datadog refuses."
     },
     {
       "code": "datadog_duration",
@@ -358,7 +358,7 @@ exit: 0
     },
     {
       "code": "datadog_measure",
-      "meaning": "A query sets more than one measure, or `new_value` does not match the method."
+      "meaning": "A query sets more than one measure, or a measure does not match the method."
     },
     {
       "code": "datadog_message_template",
@@ -390,7 +390,7 @@ exit: 0
     },
     {
       "code": "datadog_query_name",
-      "meaning": "A query name is not `[a-z][a-z0-9_]*`, is a duplicate, or is set on a `new_value` query."
+      "meaning": "A query name is not `[a-z][a-z0-9_]*`, or is a duplicate."
     },
     {
       "code": "datadog_range",
@@ -446,7 +446,7 @@ exit: 0
     },
     {
       "code": "datadog_tag",
-      "meaning": "A tag Datadog would refuse or rewrite."
+      "meaning": "A tag Datadog would refuse."
     },
     {
       "code": "datadog_tenant_unauthorized",
@@ -474,7 +474,7 @@ exit: 0
     },
     {
       "code": "datadog_window_order",
-      "meaning": "`detection.window` is longer than `signal.keep_alive` or `signal.max_duration`."
+      "meaning": "The signal durations do not fit the window: `detection.window` is longer than `signal.keep_alive` or `signal.max_duration`, `signal.keep_alive` is longer than `signal.max_duration`, or a threshold window of `0` keeps a signal open."
     },
     {
       "code": "defender_output_columns",

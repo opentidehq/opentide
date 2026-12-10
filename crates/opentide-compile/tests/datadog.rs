@@ -256,7 +256,7 @@ fn the_shared_compile_leaves_the_tenant_out_of_a_rule_to_disable() {
 fn a_block_tag_a_modifier_could_have_written_is_checked_as_sent() {
     let text = block_rule(
         "    queries:\n      - query: source:x\n    cases:\n      - condition: a > 1\n    tags: \
-         [\"Upper:Case\"]\n",
+         [\"upper case\"]\n",
         "",
     );
     let error = with_rule(&text, |cx, rule| {
@@ -266,8 +266,36 @@ fn a_block_tag_a_modifier_could_have_written_is_checked_as_sent() {
 }
 
 #[test]
-fn a_tenant_tag_datadog_would_rewrite_fails() {
+fn a_tenant_tag_datadog_would_refuse_fails() {
     let text = fixture("rule-datadog-minimal-1.0.yaml");
+    for bad in ["managed by:opentide", "env:", "équipe:x"] {
+        let tenant = opentide_compile::config::Tenant::from_json(
+            &serde_json::from_value(serde_json::json!({
+                "name": "t", "setup": {"tags": [bad]},
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let error = with_rule(&text, |cx, rule| {
+            compile_rule(cx, rule, StatusStrategy::Release, Some(&tenant)).unwrap_err()
+        });
+        assert_eq!(
+            error.code,
+            opentide_compile::CompileCode::DatadogTag,
+            "{bad}"
+        );
+    }
+}
+
+/// #3413: Datadog keeps a rule tag's case, so a block's or a tenant's tag in
+/// upper case is sent as written.
+#[test]
+fn tags_keep_their_case() {
+    let text = block_rule(
+        "    queries:\n      - query: source:x\n    cases:\n      - condition: a > 1\n    tags: \
+         [\"Team:SecOps\", \"technique:T1098-account-manipulation\", \"1abc\"]\n",
+        "",
+    );
     let tenant = opentide_compile::config::Tenant::from_json(
         &serde_json::from_value(serde_json::json!({
             "name": "t", "setup": {"tags": ["Managed-By:opentide"]},
@@ -275,10 +303,22 @@ fn a_tenant_tag_datadog_would_rewrite_fails() {
         .unwrap(),
     )
     .unwrap();
-    let error = with_rule(&text, |cx, rule| {
-        compile_rule(cx, rule, StatusStrategy::Release, Some(&tenant)).unwrap_err()
-    });
-    assert_eq!(error.code, opentide_compile::CompileCode::DatadogTag);
+    let value = json(&body(&text, StatusStrategy::Release, Some(&tenant)));
+    let tags: Vec<&str> = value["tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    assert_eq!(
+        tags[..3],
+        [
+            "Team:SecOps",
+            "technique:T1098-account-manipulation",
+            "1abc"
+        ]
+    );
+    assert_eq!(tags.last(), Some(&"Managed-By:opentide"));
 }
 
 /// The minimal block (RFC §5.1): the defaults fill the rest.
@@ -351,6 +391,10 @@ fn each_method_s_options_are_in_the_unit_their_property_takes() {
     );
     assert_eq!(new_value["options"]["detectionMethod"], "new_value");
     assert_eq!(
+        new_value["options"]["evaluationWindow"], 0,
+        "#3408: Datadog refuses a new value rule's window, and its own store 0"
+    );
+    assert_eq!(
         new_value["options"]["newValueOptions"],
         serde_json::json!({"forgetAfter": 30, "learningMethod": "duration", "learningDuration": 7})
     );
@@ -379,7 +423,10 @@ fn each_method_s_options_are_in_the_unit_their_property_takes() {
         None,
     ));
     assert_eq!(anomaly["options"]["detectionMethod"], "anomaly_detection");
-    assert_eq!(anomaly["options"]["evaluationWindow"], 900);
+    assert_eq!(
+        anomaly["options"]["evaluationWindow"], 1800,
+        "#3409: the window Datadog stores on every anomaly rule"
+    );
     assert_eq!(
         anomaly["options"]["anomalyDetectionOptions"],
         serde_json::json!({"bucketDuration": 900, "learningDuration": 168}),
@@ -397,6 +444,136 @@ fn each_method_s_options_are_in_the_unit_their_property_takes() {
         serde_json::json!(["@usr.email"])
     );
     assert!(distinct["queries"][0].get("metrics").is_none());
+}
+
+/// #3408, #3414: a new_value rule sends window 0 and no window in its message,
+/// names a query when the block names it, and learns until a count with
+/// `learning_threshold`.
+#[test]
+fn new_value_windows_names_and_threshold_learning() {
+    let text = block_rule(
+        "    queries:\n      - name: seen\n        query: source:x\n        new_value: \
+         ['@usr.id']\n    detection:\n      method: new_value\n      learning_threshold: \
+         1\n      forget_after: 7d\n    signal:\n      keep_alive: 0\n      max_duration: \
+         0\n    cases:\n      - severity: low\n",
+        "",
+    );
+    let value = json(&body(&text, StatusStrategy::Release, None));
+    assert_eq!(value["queries"][0]["name"], "seen");
+    assert_eq!(
+        value["options"],
+        serde_json::json!({
+            "detectionMethod": "new_value", "evaluationWindow": 0, "keepAlive": 0,
+            "maxSignalDuration": 0, "decreaseCriticalityBasedOnEnv": false,
+            "newValueOptions": {"forgetAfter": 7, "learningMethod": "threshold", "learningThreshold": 1},
+        })
+    );
+    let message = value["message"].as_str().unwrap();
+    assert!(
+        message.contains("- Detection method: new_value.\n"),
+        "{message}"
+    );
+    // What validate refuses, the compile refuses rather than send.
+    for (detection, says) in [
+        (
+            "      window: 5m\n      forget_after: 7d\n",
+            "has no window",
+        ),
+        (
+            "      learning: 1d\n      learning_threshold: 0\n      forget_after: 7d\n",
+            "not both",
+        ),
+    ] {
+        let text = block_rule(
+            &format!(
+                "    queries:\n      - query: source:x\n        new_value: ['@usr.id']\n    \
+                 detection:\n      method: new_value\n{detection}    cases:\n      - \
+                 severity: low\n"
+            ),
+            "",
+        );
+        let error = with_rule(&text, |cx, rule| {
+            compile_rule(cx, rule, StatusStrategy::Release, None).unwrap_err()
+        });
+        assert!(error.reason.contains(says), "{}", error.reason);
+    }
+}
+
+/// #3409: an anomaly window other than 30m is refused, and a case may have no
+/// condition.
+#[test]
+fn anomaly_windows_and_cases() {
+    let text = |window: &str| {
+        block_rule(
+            &format!(
+                "    queries:\n      - query: source:x\n    detection:\n      method: \
+                 anomaly\n{window}    cases:\n      - severity: high\n"
+            ),
+            "",
+        )
+    };
+    let value = json(&body(
+        &text("      window: 30m\n"),
+        StatusStrategy::Release,
+        None,
+    ));
+    assert_eq!(value["options"]["evaluationWindow"], 1800);
+    assert!(value["cases"][0].get("condition").is_none());
+    let message = value["message"].as_str().unwrap();
+    assert!(message.contains("over a 30m window"), "{message}");
+    let error = with_rule(&text("      window: 1h\n"), |cx, rule| {
+        compile_rule(cx, rule, StatusStrategy::Release, None).unwrap_err()
+    });
+    assert!(error.reason.contains("30m"), "{}", error.reason);
+}
+
+/// #3414: impossible travel on another field, and a baseline with Datadog's
+/// own duration.
+#[test]
+fn impossible_travel_location_and_baseline() {
+    let text = block_rule(
+        "    queries:\n      - query: source:x\n        location: '@network.client.ip'\n    \
+         detection:\n      method: impossible_travel\n      window: 0\n      \
+         baseline_user_locations: true\n    cases:\n      - severity: high\n",
+        "",
+    );
+    let value = json(&body(&text, StatusStrategy::Release, None));
+    assert_eq!(
+        value["queries"][0]["metrics"],
+        serde_json::json!(["@network.client.ip"])
+    );
+    assert_eq!(value["options"]["evaluationWindow"], 0);
+    assert_eq!(
+        value["options"]["impossibleTravelOptions"],
+        serde_json::json!({"baselineUserLocations": true})
+    );
+    let off = block_rule(
+        "    queries:\n      - query: source:x\n    detection:\n      method: \
+         impossible_travel\n      baseline_user_locations: false\n      learning: 7d\n    \
+         cases:\n      - severity: high\n",
+        "",
+    );
+    let error = with_rule(&off, |cx, rule| {
+        compile_rule(cx, rule, StatusStrategy::Release, None).unwrap_err()
+    });
+    assert!(error.reason.contains("baseline"), "{}", error.reason);
+}
+
+/// #3414: a THEN condition, parentheses and a query on the right are sent as
+/// written.
+#[test]
+fn conditions_are_sent_as_written() {
+    let text = block_rule(
+        "    queries:\n      - name: failed\n        query: source:x\n      - name: \
+         success\n        query: source:y\n    cases:\n      - name: then\n        \
+         condition: ' failed > 4 THEN (success > 0 || success > failed) '\n",
+        "",
+    );
+    let value = json(&body(&text, StatusStrategy::Release, None));
+    assert_eq!(
+        value["cases"][0]["condition"],
+        "failed > 4 THEN (success > 0 || success > failed)"
+    );
 }
 
 #[test]

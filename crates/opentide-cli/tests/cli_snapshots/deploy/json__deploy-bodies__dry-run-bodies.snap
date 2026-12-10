@@ -34,6 +34,22 @@ exit: 0
     },
     {
       "action": "create",
+      "name": "Datadog new value",
+      "platform": "datadog",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000004"
+    },
+    {
+      "action": "create",
+      "name": "Datadog ordered condition",
+      "platform": "datadog",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000005"
+    },
+    {
+      "action": "create",
       "name": "Datadog differs by tenant",
       "platform": "datadog",
       "status": "PRODUCTION",
@@ -55,6 +71,22 @@ exit: 0
       "status": "REMOVED",
       "tenant": "us",
       "uuid": "00000000-0000-4000-8051-000000000003"
+    },
+    {
+      "action": "create",
+      "name": "Datadog new value",
+      "platform": "datadog",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000004"
+    },
+    {
+      "action": "create",
+      "name": "Datadog ordered condition",
+      "platform": "datadog",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000005"
     }
   ],
   "command": "deploy",
@@ -65,7 +97,7 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "Plan: 2 to create, 0 to update, 2 to disable, 2 to delete",
+  "message": "Plan: 6 to create, 0 to update, 2 to disable, 2 to delete",
   "next_actions": [],
   "ok": true,
   "payloads": {
@@ -242,6 +274,338 @@ exit: 0
         "name": "Datadog removed",
         "tenant": "eu",
         "uuid": "00000000-0000-4000-8051-000000000003"
+      },
+      {
+        "api_request": {
+          "body": {
+            "cases": [
+              {
+                "name": "",
+                "notifications": [],
+                "status": "medium"
+              }
+            ],
+            "hasExtendedTitle": false,
+            "isEnabled": true,
+            "message": "## Goal\nA Datadog new value rule, which has no window (#3408), with a named query and a tag in upper case.\n\n## Strategy\n- Query `logins` searches logs: `source:okta @evt.name:user.session.start`\n- Detection method: new_value.\n- A case.",
+            "name": "Datadog new value",
+            "options": {
+              "decreaseCriticalityBasedOnEnv": false,
+              "detectionMethod": "new_value",
+              "evaluationWindow": 0,
+              "keepAlive": 0,
+              "maxSignalDuration": 0,
+              "newValueOptions": {
+                "forgetAfter": 30,
+                "learningMethod": "threshold",
+                "learningThreshold": 0
+              }
+            },
+            "queries": [
+              {
+                "aggregation": "new_value",
+                "dataSource": "logs",
+                "distinctFields": [],
+                "groupByFields": [
+                  "@usr.email"
+                ],
+                "metrics": [
+                  "@network.client.geoip.country.name"
+                ],
+                "name": "logins",
+                "query": "source:okta @evt.name:user.session.start"
+              }
+            ],
+            "tags": [
+              "Team:SecOps",
+              "source:okta",
+              "security:attack",
+              "opentide_uuid:00000000-0000-4000-8051-000000000004",
+              "region:eu"
+            ],
+            "type": "log_detection"
+          },
+          "method": "POST",
+          "path": "/api/v2/security_monitoring/rules"
+        },
+        "bodies": {
+          "eu": {
+            "body": {
+              "cases": [
+                {
+                  "name": "",
+                  "notifications": [],
+                  "status": "medium"
+                }
+              ],
+              "hasExtendedTitle": false,
+              "isEnabled": true,
+              "message": "## Goal\nA Datadog new value rule, which has no window (#3408), with a named query and a tag in upper case.\n\n## Strategy\n- Query `logins` searches logs: `source:okta @evt.name:user.session.start`\n- Detection method: new_value.\n- A case.",
+              "name": "Datadog new value",
+              "options": {
+                "decreaseCriticalityBasedOnEnv": false,
+                "detectionMethod": "new_value",
+                "evaluationWindow": 0,
+                "keepAlive": 0,
+                "maxSignalDuration": 0,
+                "newValueOptions": {
+                  "forgetAfter": 30,
+                  "learningMethod": "threshold",
+                  "learningThreshold": 0
+                }
+              },
+              "queries": [
+                {
+                  "aggregation": "new_value",
+                  "dataSource": "logs",
+                  "distinctFields": [],
+                  "groupByFields": [
+                    "@usr.email"
+                  ],
+                  "metrics": [
+                    "@network.client.geoip.country.name"
+                  ],
+                  "name": "logins",
+                  "query": "source:okta @evt.name:user.session.start"
+                }
+              ],
+              "tags": [
+                "Team:SecOps",
+                "source:okta",
+                "security:attack",
+                "opentide_uuid:00000000-0000-4000-8051-000000000004",
+                "region:eu"
+              ],
+              "type": "log_detection"
+            },
+            "method": "POST",
+            "path": "/api/v2/security_monitoring/rules"
+          },
+          "us": {
+            "body": {
+              "cases": [
+                {
+                  "name": "",
+                  "notifications": [],
+                  "status": "medium"
+                }
+              ],
+              "hasExtendedTitle": false,
+              "isEnabled": true,
+              "message": "## Goal\nA Datadog new value rule, which has no window (#3408), with a named query and a tag in upper case.\n\n## Strategy\n- Query `logins` searches logs: `source:okta @evt.name:user.session.start`\n- Detection method: new_value.\n- A case.",
+              "name": "Datadog new value",
+              "options": {
+                "decreaseCriticalityBasedOnEnv": false,
+                "detectionMethod": "new_value",
+                "evaluationWindow": 0,
+                "keepAlive": 0,
+                "maxSignalDuration": 0,
+                "newValueOptions": {
+                  "forgetAfter": 30,
+                  "learningMethod": "threshold",
+                  "learningThreshold": 0
+                }
+              },
+              "queries": [
+                {
+                  "aggregation": "new_value",
+                  "dataSource": "logs",
+                  "distinctFields": [],
+                  "groupByFields": [
+                    "@usr.email"
+                  ],
+                  "metrics": [
+                    "@network.client.geoip.country.name"
+                  ],
+                  "name": "logins",
+                  "query": "source:okta @evt.name:user.session.start"
+                }
+              ],
+              "tags": [
+                "Team:SecOps",
+                "source:okta",
+                "security:attack",
+                "opentide_uuid:00000000-0000-4000-8051-000000000004",
+                "region:us"
+              ],
+              "type": "log_detection"
+            },
+            "method": "POST",
+            "path": "/api/v2/security_monitoring/rules"
+          }
+        },
+        "name": "Datadog new value",
+        "tenant": "eu",
+        "uuid": "00000000-0000-4000-8051-000000000004"
+      },
+      {
+        "api_request": {
+          "body": {
+            "cases": [
+              {
+                "condition": "(failed > 4 || failed > success) THEN success > 0",
+                "name": "",
+                "notifications": [],
+                "status": "info"
+              }
+            ],
+            "hasExtendedTitle": false,
+            "isEnabled": true,
+            "message": "## Goal\nA Datadog rule whose condition orders two conditions with THEN (#3414).\n\n## Strategy\n- Query `failed` searches logs: `source:okta @evt.outcome:FAILURE`\n- Query `success` searches logs: `source:okta @evt.outcome:SUCCESS`\n- Detection method: threshold, over a 15m window.\n- A case: `(failed > 4 || failed > success) THEN success > 0`",
+            "name": "Datadog ordered condition",
+            "options": {
+              "decreaseCriticalityBasedOnEnv": false,
+              "detectionMethod": "threshold",
+              "evaluationWindow": 900,
+              "keepAlive": 3600,
+              "maxSignalDuration": 86400
+            },
+            "queries": [
+              {
+                "aggregation": "count",
+                "dataSource": "logs",
+                "distinctFields": [],
+                "groupByFields": [
+                  "@usr.email"
+                ],
+                "name": "failed",
+                "query": "source:okta @evt.outcome:FAILURE"
+              },
+              {
+                "aggregation": "count",
+                "dataSource": "logs",
+                "distinctFields": [],
+                "groupByFields": [
+                  "@usr.email"
+                ],
+                "name": "success",
+                "query": "source:okta @evt.outcome:SUCCESS"
+              }
+            ],
+            "tags": [
+              "source:okta",
+              "security:attack",
+              "opentide_uuid:00000000-0000-4000-8051-000000000005",
+              "region:eu"
+            ],
+            "type": "log_detection"
+          },
+          "method": "POST",
+          "path": "/api/v2/security_monitoring/rules"
+        },
+        "bodies": {
+          "eu": {
+            "body": {
+              "cases": [
+                {
+                  "condition": "(failed > 4 || failed > success) THEN success > 0",
+                  "name": "",
+                  "notifications": [],
+                  "status": "info"
+                }
+              ],
+              "hasExtendedTitle": false,
+              "isEnabled": true,
+              "message": "## Goal\nA Datadog rule whose condition orders two conditions with THEN (#3414).\n\n## Strategy\n- Query `failed` searches logs: `source:okta @evt.outcome:FAILURE`\n- Query `success` searches logs: `source:okta @evt.outcome:SUCCESS`\n- Detection method: threshold, over a 15m window.\n- A case: `(failed > 4 || failed > success) THEN success > 0`",
+              "name": "Datadog ordered condition",
+              "options": {
+                "decreaseCriticalityBasedOnEnv": false,
+                "detectionMethod": "threshold",
+                "evaluationWindow": 900,
+                "keepAlive": 3600,
+                "maxSignalDuration": 86400
+              },
+              "queries": [
+                {
+                  "aggregation": "count",
+                  "dataSource": "logs",
+                  "distinctFields": [],
+                  "groupByFields": [
+                    "@usr.email"
+                  ],
+                  "name": "failed",
+                  "query": "source:okta @evt.outcome:FAILURE"
+                },
+                {
+                  "aggregation": "count",
+                  "dataSource": "logs",
+                  "distinctFields": [],
+                  "groupByFields": [
+                    "@usr.email"
+                  ],
+                  "name": "success",
+                  "query": "source:okta @evt.outcome:SUCCESS"
+                }
+              ],
+              "tags": [
+                "source:okta",
+                "security:attack",
+                "opentide_uuid:00000000-0000-4000-8051-000000000005",
+                "region:eu"
+              ],
+              "type": "log_detection"
+            },
+            "method": "POST",
+            "path": "/api/v2/security_monitoring/rules"
+          },
+          "us": {
+            "body": {
+              "cases": [
+                {
+                  "condition": "(failed > 4 || failed > success) THEN success > 0",
+                  "name": "",
+                  "notifications": [],
+                  "status": "info"
+                }
+              ],
+              "hasExtendedTitle": false,
+              "isEnabled": true,
+              "message": "## Goal\nA Datadog rule whose condition orders two conditions with THEN (#3414).\n\n## Strategy\n- Query `failed` searches logs: `source:okta @evt.outcome:FAILURE`\n- Query `success` searches logs: `source:okta @evt.outcome:SUCCESS`\n- Detection method: threshold, over a 15m window.\n- A case: `(failed > 4 || failed > success) THEN success > 0`",
+              "name": "Datadog ordered condition",
+              "options": {
+                "decreaseCriticalityBasedOnEnv": false,
+                "detectionMethod": "threshold",
+                "evaluationWindow": 900,
+                "keepAlive": 3600,
+                "maxSignalDuration": 86400
+              },
+              "queries": [
+                {
+                  "aggregation": "count",
+                  "dataSource": "logs",
+                  "distinctFields": [],
+                  "groupByFields": [
+                    "@usr.email"
+                  ],
+                  "name": "failed",
+                  "query": "source:okta @evt.outcome:FAILURE"
+                },
+                {
+                  "aggregation": "count",
+                  "dataSource": "logs",
+                  "distinctFields": [],
+                  "groupByFields": [
+                    "@usr.email"
+                  ],
+                  "name": "success",
+                  "query": "source:okta @evt.outcome:SUCCESS"
+                }
+              ],
+              "tags": [
+                "source:okta",
+                "security:attack",
+                "opentide_uuid:00000000-0000-4000-8051-000000000005",
+                "region:us"
+              ],
+              "type": "log_detection"
+            },
+            "method": "POST",
+            "path": "/api/v2/security_monitoring/rules"
+          }
+        },
+        "name": "Datadog ordered condition",
+        "tenant": "eu",
+        "uuid": "00000000-0000-4000-8051-000000000005"
       }
     ]
   },
@@ -249,7 +613,9 @@ exit: 0
     "datadog": [
       "00000000-0000-4000-8051-000000000001",
       "00000000-0000-4000-8051-000000000002",
-      "00000000-0000-4000-8051-000000000003"
+      "00000000-0000-4000-8051-000000000003",
+      "00000000-0000-4000-8051-000000000004",
+      "00000000-0000-4000-8051-000000000005"
     ]
   },
   "schema_version": 1,
@@ -258,7 +624,7 @@ exit: 0
     "RELEASE"
   ],
   "summary": {
-    "create": 2,
+    "create": 6,
     "delete": 2,
     "disable": 2,
     "platforms": 1,
@@ -271,12 +637,16 @@ exit: 0
       "eu": [
         "00000000-0000-4000-8051-000000000001",
         "00000000-0000-4000-8051-000000000002",
-        "00000000-0000-4000-8051-000000000003"
+        "00000000-0000-4000-8051-000000000003",
+        "00000000-0000-4000-8051-000000000004",
+        "00000000-0000-4000-8051-000000000005"
       ],
       "us": [
         "00000000-0000-4000-8051-000000000001",
         "00000000-0000-4000-8051-000000000002",
-        "00000000-0000-4000-8051-000000000003"
+        "00000000-0000-4000-8051-000000000003",
+        "00000000-0000-4000-8051-000000000004",
+        "00000000-0000-4000-8051-000000000005"
       ]
     }
   },
