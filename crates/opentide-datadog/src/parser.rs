@@ -2,7 +2,7 @@
 //! (docs/internal/rfc-datadog-cloud-siem.md, §6.3).
 //!
 //! Precedence: a modifier binds tightest, then AND (written or implied), then OR, the same
-//! inside a value group (VRL's reading; unverified on Cloud SIEM, RFC open question 2). Runs of
+//! inside a value group, as rules and Logs Search read it (the probes of #1918). Runs of
 //! AND and runs of OR are each one flat node. Every rule that recurses (a group) calls
 //! [`Parser::enter`].
 //!
@@ -28,7 +28,9 @@ pub(crate) const EMPTY_GROUP: &str = "an empty group: put a clause between the p
 pub(crate) const EXPECTED_CLAUSE: &str = "expected a search term after the operator";
 pub(crate) const EXPECTED_MODIFIED: &str = "expected a search term after the modifier";
 pub(crate) const TWO_MODIFIERS: &str =
-    "two modifiers in a row: `-`, `+` and `NOT` do not stack (write one, or group)";
+    "two modifiers in a row: `-`, `+`, `!` and `NOT` do not stack (write one, or group)";
+pub(crate) const DETACHED_BANG: &str =
+    "a space after `!`, which Datadog refuses: write `!` against what it negates, or use `NOT`";
 pub(crate) const EXPECTED_VALUE: &str = "expected a value after `:`";
 pub(crate) const EXPECTED_COMPARED: &str =
     "expected a number or a term right after the comparison operator";
@@ -170,11 +172,13 @@ fn and_at(p: &Parser<'_>) -> Option<K> {
     }
 }
 
-/// A modifier at the current token: `-`, `NOT`, and at the top level `+` (in a value group a
-/// leading `+` is part of the value, as Datadog's docs write `@process.args:+x`).
+/// A modifier at the current token: `-`, `!`, `NOT`, and at the top level `+` (in a value group
+/// a leading `+` is part of the value, as Datadog's docs write `@process.args:+x`). `!` is NOT
+/// in rules and in Logs Search alike (`!@pa:y` matches the events without `pa:y`, #3411).
 fn modifier_at(p: &Parser<'_>, value: bool) -> Option<K> {
     match kind(p, 0) {
         K::MINUS => Some(K::MINUS),
+        K::BANG => Some(K::BANG),
         K::PLUS if !value => Some(K::PLUS),
         K::WORD if p.nth_text(0) == "NOT" => Some(K::NOT_KW),
         _ => None,
@@ -261,8 +265,13 @@ fn unary(p: &mut Parser<'_>, value: bool) {
         return;
     };
     let m = p.start();
+    // `!` touches what it negates: Datadog refuses `! @a:b` (rules and Logs Search, #1918).
+    let detached = op == K::BANG && p.nth_range(1).is_some() && !touches(p, 0);
     p.bump_as(op.raw());
-    // Modifiers do not stack (`--a`, `NOT NOT a`, `-NOT a`): one error, and the extra ones are
+    if detached {
+        err(p, DETACHED_BANG);
+    }
+    // Modifiers do not stack (`--a`, `NOT NOT a`, `-NOT a`, `!-a`): one error, and the extra ones are
     // read as if they were not there, so the operand still parses for the highlight.
     if modifier_at(p, value).is_some() {
         err(p, TWO_MODIFIERS);

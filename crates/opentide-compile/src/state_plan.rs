@@ -174,7 +174,11 @@ impl Settings<'_> {
                      exists, it must be removed by hand.",
                     tenant.trim(),
                     shard.path.display(),
-                    strategy.name().to_lowercase()
+                    if matches!(strategy, StatusStrategy::Deletion) {
+                        "delete"
+                    } else {
+                        "disable"
+                    }
                 ),
             });
         }

@@ -34,6 +34,7 @@ fn sample(token: &str) -> &'static str {
         "CIDR" | "(" | ")" | "," => "CIDR(@ip, 10.0.0.0/8, fc00::/7)",
         ">" | ">=" | "<" | "<=" => "@a:>1 @b:>=2 @c:<3 @d:<=4",
         "-" | "*" | "?" => "-@a:* b?c",
+        "!" => "!@a:b",
         other => panic!("no sample for the table token `{other}`"),
     }
 }
@@ -59,7 +60,7 @@ fn only_table_tokens_are_keywords_operators_or_punctuation() {
     let table = keywords(LanguageId::Datadog).expect("datadog has a KEYWORDS table");
     for source in [
         "(source:okta OR -@a:*) AND NOT @b:[1 TO 5} CIDR(@ip, 10.0.0.0/8) @c:>=1 d?e*",
-        "env:(a OR b) @x:(>=400 <500) *:* *:hi #calc:>1 \"p\" a && b || c",
+        "env:(a OR b) @x:(>=400 <500) *:* *:hi #calc:>1 \"p\" a && b || c !d @e:(!f)",
     ] {
         for (text, capture) in captures(source) {
             let listed = ["keyword", "operator", "function.builtin"].contains(&capture.as_str())

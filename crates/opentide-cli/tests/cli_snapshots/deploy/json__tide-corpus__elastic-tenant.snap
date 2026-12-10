@@ -81,4 +81,4 @@ exit: 1
 
 ━━━ stderr
 {"detail":"Unset configuration variables: $ELASTIC_API_KEY","advice":"Set those environment variables before a deploy.","event":"environment_variable_missing","level":"critical","timestamp":"0000-00-00 00:00:00"}
-{"platform":"elastic","tenant":"***","error":"elastic tenant '***' setup: api_key names the environment variable ELASTIC_API_KEY, which is unset","event":"tenant_deployment_failed","level":"critical","timestamp":"0000-00-00 00:00:00"}
+{"platform":"elastic","tenant":"staging","error":"elastic tenant 'staging' setup: api_key names the environment variable ELASTIC_API_KEY, which is unset","event":"tenant_deployment_failed","level":"critical","timestamp":"0000-00-00 00:00:00"}

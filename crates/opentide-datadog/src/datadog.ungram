@@ -7,7 +7,7 @@
 // grammar reads them (upper case only, but for a range's `to`, whose lower-case spelling is a
 // check's error rather than a parse error); `&&` and `||` are words read as operators.
 //
-// Precedence: a modifier (`-`, `+`, `NOT`) binds tightest, then AND (written or implied), then
+// Precedence: a modifier (`-`, `+`, `!`, `NOT`) binds tightest, then AND (written or implied), then
 // OR, and the same inside a value group. A run of ANDs and a run of ORs is each one flat node,
 // so a 20,000-term chain is not 20,000 levels deep.
 
@@ -23,8 +23,8 @@ OrExpr = Expr (('or' | '||') Expr)*
 // `a b AND c`: juxtaposition is AND. One node.
 AndExpr = Expr (('and' | '&&')? Expr)*
 
-// One modifier, never two: `-a`, `+a`, `NOT a`, `NOT(a)`.
-NotExpr = ('-' | '+' | 'not') operand:Expr
+// One modifier, never two: `-a`, `+a`, `!a`, `NOT a`, `NOT(a)`.
+NotExpr = ('-' | '+' | '!' | 'not') operand:Expr
 
 Group = '(' Expr ')'
 
@@ -67,10 +67,11 @@ ValueOrExpr = ValueExpr (('or' | '||') ValueExpr)*
 
 ValueAndExpr = ValueExpr (('and' | '&&')? ValueExpr)*
 
-ValueNotExpr = ('-' | 'not') operand:ValueExpr
+ValueNotExpr = ('-' | '!' | 'not') operand:ValueExpr
 
 // The pieces of a term touch: `web*`, `a?b`, `waiting\ un*`, `system:serviceaccount:x`. A
-// character the syntax refuses unescaped (`! < > ~ ^`) is still a piece: a check reports it.
+// character the syntax refuses unescaped (`! < > ~ ^`) is still a piece: a check reports it
+// (`< > <= >=` inside a wildcard term are literal: `*<script*`).
 Term =
   ( 'word' | 'number' | 'escape' | '*' | '?' | ':' | ',' | '-' | '+' | '=' | '!' | '~' | '^'
   | '<' | '<=' | '>' | '>=' | 'phrase' | 'unclosed_phrase' )*

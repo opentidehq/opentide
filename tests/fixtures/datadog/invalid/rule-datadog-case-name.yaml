@@ -1,0 +1,23 @@
+# two cases, one without a name, which Datadog refuses (#1918)
+# Expected constraint code: datadog_case_name.
+name: Datadog unnamed case
+metadata:
+  uuid: 00000000-0000-4000-8004-000000000105
+  schema: rule::1.0
+  version: 1
+  created: "2026-12-10"
+  modified: "2026-12-10"
+  tlp: clear
+  author: Detection Engineering
+description: |
+  two cases, one without a name.
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: STAGING
+    queries:
+      - query: source:okta @evt.outcome:FAILURE
+    cases:
+      - name: many failures
+        condition: a > 5
+      - condition: a > 50
