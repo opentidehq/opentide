@@ -181,17 +181,14 @@ impl Walker<'_> {
             }
             K::COMPARISON if self.profile == Profile::Rule => self.duration_in_rule(node),
             K::FIELD_CLAUSE => {
-                // The field is the clause's first node: read off the green tree, no cursor.
-                let mut at = usize::from(node.text_range().start());
-                let mut field = None;
-                for child in node.green().children() {
+                // The field is the clause's first child: read off the green tree, no cursor.
+                let start = usize::from(node.text_range().start());
+                let field = node.green().children().next().and_then(|child| {
                     let len = usize::from(child.text_len());
-                    if child.as_node().is_some() {
-                        field = self.source.get(at..at + len);
-                        break;
-                    }
-                    at += len;
-                }
+                    child
+                        .as_node()
+                        .and_then(|_| self.source.get(start..start + len))
+                });
                 self.tags_field = field == Some("tags");
             }
             K::TAG_KEY => with_ast(node, |n: ast::TagKey| self.tag_key(&n, parent)),
@@ -613,7 +610,7 @@ impl Walker<'_> {
                 | K::VALUE_AND_EXPR
                 | K::VALUE_OR_EXPR
                 | K::VALUE_NOT_EXPR,
-            ) => self.value_term(node, parent, text, pieces == 1 && first == Some(K::WORD)),
+            ) => self.value_term(node, parent, text, !self.term.wildcard && !colon),
             Some(K::COMPARISON) => {}
             _ => {
                 // `@port>400`: a field, a comparison, a value, with no colon.
@@ -645,10 +642,14 @@ impl Walker<'_> {
     }
 
     /// The checks of a term that is a field's value: a CIDR block written as one (profile
-    /// `rule`), and a regular expression written between slashes. `word` says the term is one
-    /// word.
-    fn value_term(&mut self, node: &SyntaxNode, parent: Option<K>, text: &str, word: bool) {
-        if self.profile == Profile::Rule && word && text.contains('/') && is_cidr_block(text) {
+    /// `rule`), and a regular expression written between slashes. `plain` says the term holds
+    /// no wildcard and no unescaped `:` (an error of its own), so its text without escapes is
+    /// what Datadog compares (`fc00\:\:/7` is `fc00::/7`).
+    fn value_term(&mut self, node: &SyntaxNode, parent: Option<K>, text: &str, plain: bool) {
+        let block = (self.profile == Profile::Rule && plain && text.contains('/'))
+            .then(|| text.replace('\\', ""))
+            .filter(|block| is_cidr_block(block));
+        if let Some(block) = block {
             // The field, when the term is its whole value: the text before the clause's colon.
             let field = (parent == Some(K::FIELD_CLAUSE))
                 .then(|| node.parent())
@@ -657,7 +658,7 @@ impl Walker<'_> {
                 .and_then(|clause| clause.field())
                 .map(|field| shorten(self.text(trimmed(field.syntax()))))
                 .unwrap_or_else(|| "@attribute".to_owned());
-            let block = shorten(text);
+            let block = shorten(&block);
             self.push(
                 codes::DATADOG_CIDR_AS_VALUE,
                 Severity::Warning,

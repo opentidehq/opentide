@@ -406,6 +406,10 @@ fn symbol_operator() {
         message.contains("read as an operator") && message.contains("`AND`"),
         "{message}"
     );
+    let message = &findings("a || b", Profile::Rule)[0].message;
+    assert!(message.contains("write `OR`"), "{message}");
+    let message = &findings("!a", Profile::Rule)[0].message;
+    assert!(message.contains("write `NOT` or `-`"), "{message}");
 }
 
 #[test]
@@ -617,7 +621,8 @@ fn a_comparison_without_its_colon() {
         }
     }
     // Not a field compared to a value: the character stays an unescaped special.
-    for query in ["a<b>c", "x>y", "@a>", "@q>*x"] {
+    // A comparison's value is not a field compared to a value either (`@a:>x>5`).
+    for query in ["a<b>c", "x>y", "@a>", "@q>*x", "@a:>x>5", "@a:<@b>5"] {
         assert!(
             !codes_of(query, Profile::Rule).contains(&codes::DATADOG_COMPARISON_WITHOUT_COLON),
             "{query}"
@@ -771,6 +776,16 @@ fn a_cidr_block_as_a_value_in_a_rule() {
     let found = findings("@ip:(10.0.0.0/8 OR 1.2.3.4)", Profile::Rule);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].message.contains("`CIDR(@attribute, 10.0.0.0/8)`"));
+    // An IPv6 block's colons are escaped in a value: the block is what is compared.
+    let found = findings(r"@ip:fc00\:\:/7", Profile::Rule);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].message.contains("`CIDR(@ip, fc00::/7)`"),
+        "{found:?}"
+    );
+    // Unescaped, the colons are the error; a wildcard makes it a pattern, not a block.
+    assert_eq!(rule("@ip:fc00::/7"), vec![codes::DATADOG_UNESCAPED_COLON]);
+    assert!(rule("@ip:10.0.0.0/8*").is_empty());
     for clean in [
         "@ip:10.0.0.1",
         "@ip:10.1.*",
@@ -895,6 +910,18 @@ fn the_highlight_has_the_captures_of_the_rfc() {
     assert_eq!(capture_of("FAILURE").as_deref(), Some("string"));
     assert_eq!(capture_of("w*").as_deref(), Some("string"));
     let _ = K::QUERY;
+    // `-`, `+` and `!` are operators as modifiers only: a bound's sign is not one.
+    let source = "!a -b @x:[-5 TO 5]";
+    let tokens = crate::highlight(spec, source);
+    let capture_at = |start: usize| {
+        tokens
+            .iter()
+            .find(|t| t.span.start == start)
+            .map(|t| spec.legend[t.token_type as usize].clone())
+    };
+    assert_eq!(capture_at(0).as_deref(), Some("operator"));
+    assert_eq!(capture_at(3).as_deref(), Some("operator"));
+    assert_ne!(capture_at(10).as_deref(), Some("operator"));
 }
 
 // ---- Regressions from the adversarial review -----------------------------------------------
