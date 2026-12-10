@@ -1,5 +1,6 @@
 ---
 source: crates/opentide-cli/tests/common/snapshot.rs
+assertion_line: 1248
 description: deploy/json/deploy-tenants/unreachable-sentinel-one
 ---
 args: opentide --json deploy --platform sentinel_one --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
@@ -79,7 +80,7 @@ exit: 1
       "id": "00000000-0000-4000-8047-000000000013",
       "name": "SentinelOne disable rule never deployed",
       "platform": "sentinel_one",
-      "reason": "rule 00000000-0000-4000-8047-000000000013 has no sentinel_one id for tenant \"lab\" in <WS>/.opentide/states/deployment/00000000-0000-4000-8047-000000000013.json, so nothing is known to exist on that tenant and there is nothing to disablement. If a remote copy exists, it must be removed by hand.",
+      "reason": "rule 00000000-0000-4000-8047-000000000013 has no sentinel_one id for tenant \"lab\" in <WS>/.opentide/states/deployment/00000000-0000-4000-8047-000000000013.json, so nothing is known to exist on that tenant and there is nothing to disable. If a remote copy exists, it must be removed by hand.",
       "seconds": 0.0,
       "status": "skipped",
       "tenant": "lab"
@@ -144,5 +145,5 @@ exit: 1
 }
 
 ━━━ stderr
-{"detail":"rule 00000000-0000-4000-8047-000000000013 has no sentinel_one id for tenant \"***\" in <WS>/.opentide/states/deployment/00000000-0000-4000-8047-000000000013.json, so nothing is known to exist on that tenant and there is nothing to disablement. If a remote copy exists, it must be removed by hand.","code":"external_id_missing","uuid":"00000000-0000-4000-8047-000000000013","platform":"sentinel_one","tenant":"***","event":"external_id_missing","level":"warning","timestamp":"0000-00-00 00:00:00"}
-{"platform":"sentinel_one","tenant":"***","error":"Cannot reach sentinel_one tenant '***' at ***: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)","event":"tenant_deployment_failed","level":"critical","timestamp":"0000-00-00 00:00:00"}
+{"detail":"rule 00000000-0000-4000-8047-000000000013 has no sentinel_one id for tenant \"lab\" in <WS>/.opentide/states/deployment/00000000-0000-4000-8047-000000000013.json, so nothing is known to exist on that tenant and there is nothing to disable. If a remote copy exists, it must be removed by hand.","code":"external_id_missing","uuid":"00000000-0000-4000-8047-000000000013","platform":"sentinel_one","tenant":"lab","event":"external_id_missing","level":"warning","timestamp":"0000-00-00 00:00:00"}
+{"platform":"sentinel_one","tenant":"lab","error":"Cannot reach sentinel_one tenant 'lab' at ***: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)","event":"tenant_deployment_failed","level":"critical","timestamp":"0000-00-00 00:00:00"}

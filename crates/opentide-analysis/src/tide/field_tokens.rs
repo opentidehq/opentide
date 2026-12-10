@@ -162,6 +162,7 @@ fn datadog_capture(class: datadog::condition::TokenClass) -> Capture {
         C::QueryName | C::BadName => Capture::VARIABLE,
         C::Number => Capture::NUMBER,
         C::Comparison | C::Logic => Capture::OPERATOR,
+        C::Paren => Capture::BRACKET,
     }
 }
 

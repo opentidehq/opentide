@@ -2121,7 +2121,7 @@ py_model! {
     rule = ;
     fields {
         query: String = "The Datadog search syntax, profile `rule`. Multiline in YAML.",
-        name: Option<String> = "What conditions call the query: `[a-z][a-z0-9_]*`, unique in the block. Default: `a`, `b`, …\nby position. Not allowed on a `new_value` query.",
+        name: Option<String> = "What conditions call the query: `[a-z][a-z0-9_]*`, unique in the block. Default: `a`, `b`, …\nby position; a `new_value` query has none unless it is set.",
         from_: Option<schema::objects::platform::datadog::DatadogSource> = "`logs`, `audit`, `events`, or `signals` (security signals). Default: `logs`.",
         group_by: Option<Vec<String>> = "Matches are counted per distinct combination of these fields' values.",
         keep_missing_groups: Option<bool> = "Keep an event that lacks a `group_by` value, grouped as `N/A`, instead of dropping it.\nDefault: `false`.",
@@ -2129,6 +2129,7 @@ py_model! {
         sum: Option<String> = "The cases compare this numeric field's sum.",
         max: Option<String> = "The cases compare this numeric field's maximum.",
         new_value: Option<Vec<String>> = "`method: new_value` only: one to five fields whose unseen values trigger.",
+        location: Option<String> = "`method: impossible_travel` only: the field whose geolocation is compared between two\nevents of a user. Default: `@network.client.geoip`.",
     }
 }
 
@@ -2139,11 +2140,13 @@ py_model! {
     rule = ;
     fields {
         method: Option<schema::objects::platform::datadog::DatadogMethod> = "`threshold`, `new_value`, `anomaly`, or `impossible_travel`. Default: `threshold`.",
-        window: Option<String> = "The sliding window the cases are tested over: `0`, `1m`, `5m`, `10m`, `15m`, `30m`, `1h`,\n`2h`, `3h`, `6h`, `12h`, or `1d`. Default: `5m`.",
+        window: Option<String> = "The sliding window the cases are tested over: `0`, `1m`, `5m`, `10m`, `15m`, `30m`, `1h`,\n`2h`, `3h`, `6h`, `12h`, or `1d`. Default: `5m`. `anomaly`: `30m` only, the window Datadog\nstores. Not set with `new_value`, which has no window.",
         learning: Option<String> = "How long Datadog learns what is normal. `new_value`: `0d` to `30d` (default `1d`).\n`anomaly`: `1h`, `6h`, `12h`, `1d`, `2d`, `7d`, or `14d`. `impossible_travel`: `1d` to `30d`,\na baseline of each user's locations.",
-        forget_after: Option<String> = "`new_value` only, required: a learned value unseen for this long is new again, `1d` to `30d`.",
+        learning_threshold: Option<i64> = "`new_value` only, instead of `learning`: learn until a value has been seen this many times,\n`0` or `1`.",
+        forget_after: Option<String> = "`new_value` only, required: a learned value unseen for this long is new again, `1d` to `30d`,\nat least `learning`.",
         bucket: Option<String> = "`anomaly` only: the time bucket the baseline is computed on: `5m`, `10m`, `15m`, `30m`, `1h`,\nor `3h`.",
         tolerance: Option<i64> = "`anomaly` only: how far above the baseline counts as anomalous, 1 to 5.",
+        baseline_user_locations: Option<bool> = "`impossible_travel` only: learn each user's usual locations first. Default: `true` when\n`learning` is set (its duration), else `false`; `true` alone takes Datadog's duration.",
         detect_ip_transitions: Option<bool> = "`impossible_travel` only: detect transitions between IP addresses of the same user.",
     }
 }
@@ -2154,8 +2157,8 @@ py_model! {
     schema_alias = ;
     rule = ;
     fields {
-        condition: Option<String> = "Comparisons of query names with numbers, joined by `&&` or `||`: `failed > 10 && success > 0`.\nRequired with `threshold` and `anomaly`; under `anomaly`, the number is a percentile between 0\nand 1.",
-        name: Option<String> = "The case's name.",
+        condition: Option<String> = "Comparisons of query names with whole numbers or other queries, joined by `&&` or `||`, grouped\nby parentheses, two conditions ordered by `THEN`: `failed > 10 && success > 0`. Required with\n`threshold`; under `anomaly`, the number is a percentile (0.95, 0.99, 0.995, or 0.999); none\nwith `new_value`.",
+        name: Option<String> = "The case's name. Required, and unique, when the block has more than one case.",
         severity: Option<schema::objects::platform::datadog::DatadogSeverity> = "`info`, `low`, `medium`, `high`, or `critical`. Default: from `response.alert_severity`, else\n`info`.",
         notify: Option<Vec<String>> = "Tenant notification aliases or raw `@handles`. Left out in a `PREVIEW` deploy.",
     }
@@ -2193,7 +2196,7 @@ py_model! {
         cases: Vec<schema::objects::platform::datadog::DatadogCase> = "One or more cases, tested in order: the first that matches creates or updates the signal.",
         signal: Option<schema::objects::platform::datadog::DatadogSignal> = "What happens to the signal: grouping, how long it stays open, how it reads.",
         message: Option<String> = "The signal's message: Markdown with Datadog template variables. Default: derived from the\nrule's description and response.",
-        tags: Option<Vec<String>> = "Datadog tags, added to the derived ones: lower case, such as `team:identity`.",
+        tags: Option<Vec<String>> = "Datadog tags, added to the derived ones, such as `team:identity`. Datadog keeps their case on the\nrule; signals show them in lower case.",
     }
 }
 

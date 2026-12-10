@@ -84,10 +84,10 @@ exit: 1
 
 ━━━ stderr · json, 1 lines
 {
-  "error": "Cannot reach splunk tenant '***' at https://***:8089: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)",
+  "error": "Cannot reach splunk tenant 'lab' at https://***:8089: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)",
   "event": "tenant_deployment_failed",
   "level": "critical",
   "platform": "splunk",
-  "tenant": "***",
+  "tenant": "lab",
   "timestamp": "0000-00-00 00:00:00"
 }

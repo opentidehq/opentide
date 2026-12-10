@@ -1,6 +1,9 @@
 # The queries of published.jsonl that the engine refuses with an error, each with its reason
 # (docs/internal/rfc-datadog-cloud-siem.md, §11.2: "the five queries the prototype rejects";
-# the fifth, `models.litellm[.]cloud`, is a Security Labs query, measured but not vendored).
+# the fifth, `models.litellm[.]cloud`, is a Security Labs query, measured but not vendored),
+# then, from #3412, the queries Datadog itself refuses in a detection rule: `*:term` (Cloud SIEM
+# answers `The syntax *: is not supported here`) and a second unescaped `:` in a value (both APIs
+# answer 400; probe comparison_colon_in_value). Every query runs under profile `rule`.
 # crates/opentide-datadog/tests/published.rs fails on an error not listed here, and on an entry
 # whose query no longer gets its code.
 
@@ -23,3 +26,38 @@ reason = "Observability Pipelines only, as `message:*!*`."
 query = "@session.view.count :> 3 OR @session.time_spent :> 15000000000"
 code = "datadog_parse_error"
 reason = "A RUM retention-filter docs example written `field :> n`: a space before the colon makes the field a free-text term, and `:` cannot start a clause. Log search reads `@session.view.count:>3`."
+
+# `*:term` in the Log Explorer's search syntax page and the BYOC troubleshooting page: Logs Search
+# takes it, but a detection rule refuses it (`The syntax *: is not supported here`, probes
+# star_field_term and star_field_number of crates/testdata/oracles/datadog/, #3412), and this
+# test reads every query but a pipelines example as a rule's.
+
+[[rejected]]
+query = "*:hello"
+code = "datadog_full_text_in_rule"
+reason = "A Log Explorer search syntax docs example: Logs Search takes `*:term`; a detection rule refuses it (#3412)."
+
+[[rejected]]
+query = "*:hello*"
+code = "datadog_full_text_in_rule"
+reason = "A Log Explorer search syntax docs example: Logs Search takes `*:term`; a detection rule refuses it (#3412)."
+
+[[rejected]]
+query = "*:\"hello world\""
+code = "datadog_full_text_in_rule"
+reason = "A Log Explorer search syntax docs example: Logs Search takes `*:term`; a detection rule refuses it (#3412)."
+
+[[rejected]]
+query = "*:search_term"
+code = "datadog_full_text_in_rule"
+reason = "A Log Explorer search syntax docs example: Logs Search takes `*:term`; a detection rule refuses it (#3412)."
+
+[[rejected]]
+query = "*:*abcd*"
+code = "datadog_full_text_in_rule"
+reason = "A BYOC Logs troubleshooting docs example, a Logs Search: a detection rule refuses `*:term` (#3412)."
+
+[[rejected]]
+query = "@http.url:https:\\/\\/*"
+code = "datadog_unescaped_colon"
+reason = "A RUM Explorer docs example with an unescaped `:` in a value. Rules and Logs Search both refuse a second unescaped `:` in a value (probes colon_in_value and colon_twice, #3412); whether the RUM Explorer takes it is not measured."

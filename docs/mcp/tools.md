@@ -403,7 +403,7 @@ Checks a query offline with the analysis engine, the same engine as `opentide va
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `query` | string | | The query to check offline. The live check reads catalogue rules, not this string |
+| `query` | string | | The query to check offline. The live check reads catalogue rules, not this string: on Datadog, `opentide validate query --platform datadog --live --file <file>.datadog` checks a search on the tenants' Logs Search, which this tool does not |
 | `platform` | string | | Platform key: picks the language and the product's checks (Defender tables for `microsoft_defender`, the Carbon Black dialect for `carbon_black_cloud`, Graylog's Lucene for `graylog`, CQL for `crowdstrike`, Falco for `sysdig`, YARA under the HarfangLab or Bitdefender profile for `harfanglab` and `bitdefender`, the Exabeam Query Language for `exabeam`, YARA-L for `google_secops`). The query is checked as `position` says it will sit |
 | `live` | boolean | `false` | `true` calls the tenant |
 | `language` | string | `""` | Empty: the platform's language. Elastic, the one platform with several: `esql`, `eql`, `kuery` (the default) or `lucene` |

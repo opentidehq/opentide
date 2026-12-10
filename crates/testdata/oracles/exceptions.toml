@@ -210,10 +210,11 @@ paths = [
 # src/datadog/search/grammar.pest), the Observability Pipelines dialect.
 # scripts/engine/oracles/datadog/oracle.py compares accept-or-reject verdicts
 # on Datadog's published queries (published.jsonl#<line>) and the corpus.
-# docs/internal/rfc-datadog-cloud-siem.md, section 11.2, expects 14
+# docs/internal/rfc-datadog-cloud-siem.md, section 11.2, expected 14
 # disagreements on the 3,229 queries it measured, each a query Datadog
-# publishes that VRL refuses; 12 of them are in the vendored set (the two
-# blog posts with an unescaped `:` are measured, not vendored).
+# publishes that VRL refuses; 12 of them are in the vendored set. Since a
+# second unescaped `:` in a value is an error (#3412: both Datadog APIs
+# refuse it), the RUM docs example that held one agrees with VRL: 11 remain.
 # ---------------------------------------------------------------------------
 
 [[datadog]]
@@ -228,7 +229,7 @@ paths = [
 
 [[datadog]]
 id = "datadog-full-text-search"
-reason = "Datadog's search syntax page documents `*:term`, a search of every attribute; VRL has only `*:*`. The engine accepts it, and warns in a detection rule's query (datadog_full_text_in_rule)."
+reason = "Datadog's search syntax page documents `*:term`, a search of every attribute; VRL has only `*:*`. The engine accepts it in a search (Logs Search takes it), and refuses it in a detection rule's query (datadog_full_text_in_rule, an error: Cloud SIEM answers `The syntax *: is not supported here`, #3412); the oracle reads every query under profile `search`."
 paths = [
   "crates/testdata/conformance/external/datadog/published.jsonl#224",
   "crates/testdata/conformance/external/datadog/published.jsonl#225",
@@ -244,11 +245,6 @@ paths = [
   "crates/testdata/conformance/external/datadog/published.jsonl#133",
   "crates/testdata/conformance/external/datadog/published.jsonl#478",
 ]
-
-[[datadog]]
-id = "datadog-unescaped-colon"
-reason = "A RUM docs example with an unescaped `:` in a value (`@http.url:https:\\/\\/*`). VRL refuses a term holding `:`; Datadog's docs say to escape it but its own content does not always, so the engine warns (datadog_unescaped_colon) rather than refuses."
-paths = ["crates/testdata/conformance/external/datadog/published.jsonl#423"]
 
 [[datadog]]
 id = "datadog-pipelines-forms"
@@ -271,3 +267,8 @@ paths = [
 id = "datadog-stacked-modifiers"
 reason = "VRL accepts `NOT NOT a` (and `-NOT a`); the engine refuses stacked modifiers, as VRL refuses `--a`, and no published query uses them (RFC 6.3)."
 paths = ["crates/testdata/corpus/datadog/not_expr__invalid.datadog"]
+
+[[datadog]]
+id = "datadog-open-range-search"
+reason = "VRL accepts an open range bound (`[2024-01-01T00:00:00 TO *]`). The oracle reads every query under profile `search`, Logs Search, which refuses it (`Found incomplete range query`, probes range_open_upper and range_open_lower, #3418), so the engine does too; a detection rule takes it, and profile `rule` accepts it."
+paths = ["crates/testdata/corpus/datadog/range_bound__valid.datadog"]

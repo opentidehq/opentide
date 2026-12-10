@@ -1772,6 +1772,108 @@ fn datadog_records_a_created_rule_and_leaves_an_unchanged_one_alone() {
     );
 }
 
+/// A Datadog rule the tenant lost is created again (#3415): its row says
+/// `create`, what was done, not the `update` the run planned, and the new
+/// id is recorded.
+#[test]
+fn datadog_creates_again_a_lost_rule_and_its_row_says_create() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, env) = datadog_stand(&server);
+    let uuid = "00000000-0000-4000-8099-0000000000d7";
+    let ws = stated(
+        "datadog",
+        &setup,
+        &[("a.yaml", uuid, DATADOG_BLOCK.to_owned(), "gone-id")],
+    );
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/security_monitoring/rules/gone-id"))
+            .respond_with(wiremock::ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules"))
+            .respond_with(|request: &wiremock::Request| {
+                let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                stored["id"] = "new-id".into();
+                stored["version"] = 1.into();
+                wiremock::ResponseTemplate::new(200).set_body_json(stored)
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+    let (sent, _) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    assert_eq!(
+        results[0].get("action").and_then(Json::as_str),
+        Some("create"),
+        "{results:?}"
+    );
+    let state = std::fs::read_to_string(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{uuid}.json")),
+    )
+    .unwrap();
+    assert!(state.contains("\"lab\": \"new-id\""), "{state}");
+}
+
+/// `--all` names the blocks it leaves out whose status maps to DISABLEMENT
+/// or DELETION (#3415); `--all --drop-deprecated` leaves them out as asked
+/// and says nothing of them.
+#[test]
+fn only_a_bare_all_notes_the_deprecated_blocks_it_leaves_out() {
+    let ws = workspace(
+        "sentinel",
+        "soc",
+        SENTINEL_SETUP,
+        &[(
+            "removed.yaml",
+            rule(
+                "Removed",
+                "00000000-0000-4000-8099-0000000000d8",
+                "Removed.",
+                SENTINEL_BLOCK,
+            ),
+        )],
+    );
+    let env = Env::from_pairs([("GITHUB_ACTIONS", "true")]);
+    let noted = |keep_deprecated: Option<bool>| {
+        let args = Args {
+            strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+            all: true,
+            platform: Some("sentinel".to_owned()),
+            keep_deprecated,
+            ..Args::default()
+        };
+        let (sent, _) = deploy_with(ws.path(), &args, &env, &Registry::new(), 0);
+        sent.result
+            .warnings
+            .iter()
+            .filter(|warning| warning.starts_with("--all left out "))
+            .count()
+    };
+    assert_eq!(noted(None), 1);
+    assert_eq!(noted(Some(false)), 0);
+}
+
 /// An Exabeam rule the tenant lost, while git ignores deployment state: it
 /// is not created again, the run warns that it was missing and fails the
 /// rule with the state's refusal.
@@ -4055,7 +4157,7 @@ fn elastic_stops_a_tenant_refusing_the_key() {
         "{err}"
     );
     assert!(
-        err.contains("error: Elastic tenant deployment failed · tenant: *** · error: Tenant *** auth error: HTTP 401"),
+        err.contains("error: Elastic tenant deployment failed · tenant: lab · error: Tenant lab auth error: HTTP 401"),
         "{err}"
     );
 }

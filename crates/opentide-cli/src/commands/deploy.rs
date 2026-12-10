@@ -241,6 +241,25 @@ fn owned_of(workspace: &opentide_workspace::Workspace) -> Result<Owned, Box<DryR
     .map_err(|error| Box::new(failed_with(error.code(), error.to_string())))
 }
 
+/// The note of a dry run with `--all` on the platform blocks it leaves out
+/// whose status maps to `DISABLEMENT` or `DELETION` (#3415), as the deploy's
+/// own note; none after a failure.
+fn deprecated_note(
+    mut result: DryRun,
+    workspace: &opentide_workspace::Workspace,
+    owned: &opentide_compile::Owned,
+    args: &Args,
+) -> DryRun {
+    if result.outcome.status != Status::Failed {
+        result
+            .warnings
+            .extend(super::deploy_send::dry_run_deprecated_note(
+                workspace, owned, args,
+            ));
+    }
+    result
+}
+
 /// Runs `deploy --dry-run`.
 pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
     if let Some(refused) = refusal(args) {
@@ -319,7 +338,7 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
     let is_set = |name: &str| cx.env.get(name).is_some();
     let outcome = dry_run::run(&workspace, &owned, &request, &changed, &is_set);
     let at_root = root::is_workspace_root(&OsFs, workspace.root());
-    let mut result = from_outcome(outcome, at_root);
+    let mut result = deprecated_note(from_outcome(outcome, at_root), &workspace, &owned, args);
     if let Some(message) = stops {
         result.warnings.insert(
             0,

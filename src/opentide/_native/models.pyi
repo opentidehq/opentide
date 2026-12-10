@@ -947,9 +947,10 @@ class DatadogCase:
     @property
     def condition(self, /) -> str | None:
         """
-        Comparisons of query names with numbers, joined by `&&` or `||`: `failed > 10 && success > 0`.
-        Required with `threshold` and `anomaly`; under `anomaly`, the number is a percentile between 0
-        and 1.
+        Comparisons of query names with whole numbers or other queries, joined by `&&` or `||`, grouped
+        by parentheses, two conditions ordered by `THEN`: `failed > 10 && success > 0`. Required with
+        `threshold`; under `anomaly`, the number is a percentile (0.95, 0.99, 0.995, or 0.999); none
+        with `new_value`.
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DatadogCase:
         """
@@ -987,7 +988,7 @@ class DatadogCase:
     @property
     def name(self, /) -> str | None:
         """
-        The case's name.
+        The case's name. Required, and unique, when the block has more than one case.
         """
     @property
     def notify(self, /) -> list[str] | None:
@@ -1120,7 +1121,8 @@ class DatadogConfig:
     @property
     def tags(self, /) -> list[str] | None:
         """
-        Datadog tags, added to the derived ones: lower case, such as `team:identity`.
+        Datadog tags, added to the derived ones, such as `team:identity`. Datadog keeps their case on the
+        rule; signals show them in lower case.
         """
     @property
     def tenants(self, /) -> list[str] | None:
@@ -1143,6 +1145,12 @@ class DatadogDetection:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
+    def baseline_user_locations(self, /) -> bool | None:
+        """
+        `impossible_travel` only: learn each user's usual locations first. Default: `true` when
+        `learning` is set (its duration), else `false`; `true` alone takes Datadog's duration.
+        """
+    @property
     def bucket(self, /) -> str | None:
         """
         `anomaly` only: the time bucket the baseline is computed on: `5m`, `10m`, `15m`, `30m`, `1h`,
@@ -1156,7 +1164,8 @@ class DatadogDetection:
     @property
     def forget_after(self, /) -> str | None:
         """
-        `new_value` only, required: a learned value unseen for this long is new again, `1d` to `30d`.
+        `new_value` only, required: a learned value unseen for this long is new again, `1d` to `30d`,
+        at least `learning`.
         """
     @property
     def learning(self, /) -> str | None:
@@ -1164,6 +1173,12 @@ class DatadogDetection:
         How long Datadog learns what is normal. `new_value`: `0d` to `30d` (default `1d`).
         `anomaly`: `1h`, `6h`, `12h`, `1d`, `2d`, `7d`, or `14d`. `impossible_travel`: `1d` to `30d`,
         a baseline of each user's locations.
+        """
+    @property
+    def learning_threshold(self, /) -> int | None:
+        """
+        `new_value` only, instead of `learning`: learn until a value has been seen this many times,
+        `0` or `1`.
         """
     @property
     def method(self, /) -> str | None:
@@ -1212,7 +1227,8 @@ class DatadogDetection:
     def window(self, /) -> str | None:
         """
         The sliding window the cases are tested over: `0`, `1m`, `5m`, `10m`, `15m`, `30m`, `1h`,
-        `2h`, `3h`, `6h`, `12h`, or `1d`. Default: `5m`.
+        `2h`, `3h`, `6h`, `12h`, or `1d`. Default: `5m`. `anomaly`: `30m` only, the window Datadog
+        stores. Not set with `new_value`, which has no window.
         """
 
 @final
@@ -1249,6 +1265,12 @@ class DatadogQuery:
         """
         Keep an event that lacks a `group_by` value, grouped as `N/A`, instead of dropping it.
         Default: `false`.
+        """
+    @property
+    def location(self, /) -> str | None:
+        """
+        `method: impossible_travel` only: the field whose geolocation is compared between two
+        events of a user. Default: `@network.client.geoip`.
         """
     @property
     def max(self, /) -> str | None:
@@ -1292,7 +1314,7 @@ class DatadogQuery:
     def name(self, /) -> str | None:
         """
         What conditions call the query: `[a-z][a-z0-9_]*`, unique in the block. Default: `a`, `b`, …
-        by position. Not allowed on a `new_value` query.
+        by position; a `new_value` query has none unless it is set.
         """
     @property
     def new_value(self, /) -> list[str] | None:

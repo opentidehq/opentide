@@ -308,6 +308,20 @@ pub(super) const fn rendering(platform: PlatformId) -> Rendering {
     }
 }
 
+/// The properties an update changed, as its event names them (Datadog's
+/// `changed`, a comma-separated list): what the result's `changed` lists.
+fn changed_of(done: &DeployOutcome) -> Vec<String> {
+    done.events
+        .iter()
+        .flat_map(|event| event.fields.iter())
+        .filter(|(key, _)| key == "changed")
+        .flat_map(|(_, value)| value.split(','))
+        .map(str::trim)
+        .filter(|property| !property.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Where a rule's outcome is rendered.
 pub(super) struct At<'a> {
     /// The platform's name: a built-in's id, or a plugin's.
@@ -360,8 +374,13 @@ impl Sender<'_, '_> {
                             None => {}
                         }
                     }
+                    // A planned update the tenant answered by creating the
+                    // rule again, its recorded one gone (Datadog's
+                    // `datadog_rule_recreated`, #3415): what was done.
+                    Applied::Created => result.action = Some("create".to_owned()),
                     _ => {}
                 }
+                result.changed = changed_of(&done);
                 self.render_effect(&mut result, (platform, at.tenant), effect, &no_id);
                 log.finished(result);
                 Ok(false)
@@ -873,5 +892,21 @@ mod tests {
         // A built-in platform's is its own, never the plugin's.
         assert!(rendering_of("graylog").raiser.is_none());
         assert!(rendering_of("sentinel_one").raiser.is_some());
+    }
+
+    /// `changed` lists each property the update events name, trimmed, with
+    /// the empty entries of a comma-separated list left out; other fields
+    /// and an outcome without events list nothing.
+    #[test]
+    fn changed_lists_the_properties_the_events_name() {
+        use opentide_connectors::connector::{DeployEvent, Operation};
+        let done = DeployOutcome::new(Some("abc".to_owned()), Operation::Update).with_events(vec![
+            DeployEvent::new("datadog_rule_updated")
+                .with_field("id", "abc")
+                .with_field("changed", "queries, cases,,message"),
+            DeployEvent::new("other").with_field("changed", " tags "),
+        ]);
+        assert_eq!(changed_of(&done), ["queries", "cases", "message", "tags"]);
+        assert!(changed_of(&DeployOutcome::new(None, Operation::Create)).is_empty());
     }
 }

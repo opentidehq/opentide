@@ -1,6 +1,6 @@
-# tag in upper case
+# tag with a space, which Datadog refuses (upper case is kept, #3413)
 # Expected constraint code: datadog_tag.
-name: Datadog tag in upper case
+name: Datadog tag with a space
 metadata:
   uuid: 00000000-0000-4000-8004-000000000104
   schema: rule::1.0
@@ -10,7 +10,7 @@ metadata:
   tlp: clear
   author: Detection Engineering
 description: |
-  tag in upper case.
+  tag with a space.
 configurations:
   datadog:
     schema: platform::datadog::1.0
@@ -19,4 +19,4 @@ configurations:
       - query: source:okta @evt.outcome:FAILURE
     cases:
       - condition: a > 5
-    tags: ["Team:Identity"]
+    tags: ["team identity"]

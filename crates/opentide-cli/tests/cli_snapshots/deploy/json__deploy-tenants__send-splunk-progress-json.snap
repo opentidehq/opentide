@@ -33,7 +33,7 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "Deployed 2 rules to 1 tenant · 1 created or updated, 1 deleted · 0 failed, 0 not attempted · <SECONDS>",
+  "message": "Applied 2 rules to 1 tenant · 1 created or updated, 1 deleted · 0 failed, 0 not attempted · <SECONDS>",
   "next_actions": [],
   "ok": true,
   "plan": {

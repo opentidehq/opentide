@@ -133,6 +133,10 @@ exit: 1
     },
     {
       "action": "update",
+      "changed": [
+        "schedule.frequency",
+        "detectionAction.alertTemplate.entityMappings"
+      ],
       "error": null,
       "id": "00000000-0000-4000-8047-0000000000d2",
       "name": "Defender update rule",
@@ -236,7 +240,7 @@ exit: 1
 
 ━━━ stderr · json, 1 lines
 {
-  "detail": "rule opentide-00000000-0000-4000-8047-0000000000d4 is not on tenant '***': nothing to disable",
+  "detail": "rule opentide-00000000-0000-4000-8047-0000000000d4 is not on tenant 'lab': nothing to disable",
   "event": "microsoft_defender_rule_absent",
   "level": "warning",
   "timestamp": "0000-00-00 00:00:00"
