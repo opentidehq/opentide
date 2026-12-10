@@ -991,6 +991,98 @@ fn sysdig_each_constraint_reports_its_code() {
     }
 }
 
+/// #3446: a source Sysdig does not run is refused at `source`, with the
+/// source to write; one only Sysdig-managed policies hold is refused too.
+/// Neither is a named-check code, so a block whose only fault it is converts.
+#[test]
+fn sysdig_source_is_one_sysdig_runs() {
+    let r = rule();
+    let upstream = merged(&r, &json!({"source": "aws_cloudtrail"}));
+    let found = errors("sysdig", &upstream);
+    assert!(
+        found.starts_with("source: ") && found.contains("`awscloudtrail`"),
+        "{found}"
+    );
+    let issue = sysdig::source_issue(json_node(&upstream).node()).unwrap();
+    assert_eq!(issue.code, "sysdig_source_unknown");
+    assert_eq!(issue.suggestion, Some("awscloudtrail"));
+    assert!(sysdig::block_codes(json_node(&upstream).node()).is_empty());
+    let errors_of = |block: &Json| match parse_platform_config("sysdig", json_node(block).node()) {
+        Err(ParseError::Invalid(errors)) => errors,
+        other => panic!("{block}: {other:?}"),
+    };
+    let [error] = errors_of(&upstream).try_into().unwrap();
+    assert_eq!(
+        error.kind,
+        crate::ErrorKind::Constraint("sysdig_source_unknown")
+    );
+    assert_eq!(error.field_path(), ["source"]);
+    assert_eq!(error.input.as_deref(), Some("aws_cloudtrail"));
+    assert_eq!(
+        error.context.get("suggestion").map(String::as_str),
+        Some("awscloudtrail")
+    );
+
+    let typo = merged(&r, &json!({"source": "gcp_auditlogs"}));
+    let issue = sysdig::source_issue(json_node(&typo).node()).unwrap();
+    assert_eq!(issue.suggestion, Some("gcp_auditlog"));
+    let plugin = merged(&r, &json!({"source": "my_plugin"}));
+    let issue = sysdig::source_issue(json_node(&plugin).node()).unwrap();
+    assert_eq!(issue.suggestion, None);
+    assert!(
+        issue.message.contains("`awscloudtrail`"),
+        "{}",
+        issue.message
+    );
+
+    let managed = merged(&r, &json!({"source": "observation"}));
+    let [error] = errors_of(&managed).try_into().unwrap();
+    assert_eq!(
+        error.kind,
+        crate::ErrorKind::Constraint("sysdig_source_managed_only")
+    );
+    assert!(!error.context.contains_key("suggestion"));
+
+    // A name the shape refuses is `sysdig_source` alone.
+    let shape = merged(&r, &json!({"source": "K8s-Audit"}));
+    assert!(sysdig::source_issue(json_node(&shape).node()).is_none());
+    // A block without `status` is left to the missing field.
+    assert!(sysdig::source_issue(json_node(&json!({"source": "x"})).node()).is_none());
+
+    for source in opentide_core::sysdig::SOURCES
+        .iter()
+        .filter(|s| s.custom_rules)
+    {
+        let block = merged(&r, &json!({"source": source.name}));
+        let PlatformConfig::Sysdig(config) = valid("sysdig", &block) else {
+            unreachable!()
+        };
+        assert!(config.validate_with(&Pins::default()).is_ok(), "{block}");
+    }
+}
+
+/// A block built in memory (the SDK's) is judged the same way.
+#[test]
+fn sysdig_source_in_memory_is_judged_too() {
+    let PlatformConfig::Sysdig(mut config) = valid("sysdig", &rule()) else {
+        unreachable!()
+    };
+    config.source = Some("aws_cloudtrail".to_owned());
+    let error = config
+        .validate_with(&Pins::default())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("sysdig_source_unknown"), "{error}");
+    config.source = Some("observation".to_owned());
+    let error = config
+        .validate_with(&Pins::default())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("sysdig_source_managed_only"), "{error}");
+    config.source = Some("awscloudtrail".to_owned());
+    assert!(config.validate_with(&Pins::default()).is_ok());
+}
+
 #[test]
 fn sysdig_valid_blocks_pass() {
     let (r, t) = (rule(), tuning());

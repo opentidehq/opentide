@@ -153,6 +153,8 @@ const LANGUAGE_CRATES: &[(&str, &str)] = &[
     ("falco", "opentide-falco"),
     ("kql", "opentide-kql"),
     ("spl", "opentide-spl"),
+    // Sysdig's field catalogue: the Falco engine's build script reads it with Falco's.
+    ("sysdig", "opentide-falco"),
     ("yara", "opentide-yara"),
     ("yaral", "opentide-yaral"),
 ];

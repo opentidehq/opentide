@@ -742,13 +742,22 @@ fn schema_issue(error: &SchemaError, subject: &Subject<'_>, graph: &Graph<'_>) -
             }
         }
     }
+    // A model constraint that names the value to write instead
+    // (`sysdig_source_unknown`): with the written value, the fix
+    // `validate --fix` applies.
+    if suggestion.is_none()
+        && let Some(named) = error.context.get("suggestion")
+    {
+        suggestion = Some(named.clone());
+        context_value = context_value.or_else(|| error.input.clone());
+    }
     let mut diagnostic = Diagnostic::error(code, error.message.clone())
         .object(subject.uuid, subject.family)
         .file(subject.path)
         .at(field_path)
         .suggest(suggestion);
     if let Some(value) = context_value
-        && diagnostic.code == "invalid_ref"
+        && (diagnostic.code == "invalid_ref" || error.context.contains_key("suggestion"))
     {
         diagnostic = diagnostic.with("value", value);
     }

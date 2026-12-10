@@ -491,6 +491,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_priority`](#sysdig_priority) | `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively. |
 | [`sysdig_rule_shape`](#sysdig_rule_shape) | A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both. |
 | [`sysdig_source`](#sysdig_source) | `source` is not an event source name (`[a-z][a-z0-9_]*`). |
+| [`sysdig_source_managed_only`](#sysdig_source_managed_only) | The Sysdig block's `source` is one only Sysdig-managed policies hold. |
+| [`sysdig_source_unknown`](#sysdig_source_unknown) | The Sysdig block's `source` is not an event source Sysdig runs. |
 | [`sysdig_tuning_keys`](#sysdig_tuning_keys) | A tuning (`append_to_rule`) inherits `output`, `priority`, `policies`, `source`, and `name` from the rule it tunes, so it must not set them. |
 | [`technique_not_enterprise`](#technique_not_enterprise) | The ATT&CK technique is not in the Enterprise matrix that Elastic maps. |
 | [`template_missing`](#template_missing) | `opentide new` found no generated template or schema for the object type it was asked for. |
@@ -9120,6 +9122,51 @@ opentide validate
 ### How to fix
 
 Change the file where the frame points, then run `opentide validate` again.
+
+## sysdig_source_managed_only
+
+The Sysdig block's `source` is one only Sysdig-managed policies hold.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at `configurations.sysdig.source`, and shown by an editor running `opentide lsp start`. Sysdig's `observation` rules (`obs.occurs`, `obs.link`) belong to the policies Sysdig maintains; Sysdig refuses to create or change a custom rule of that source (`400 Rules with a source=observation can not be created in or modified by individual updates`), so the deploy would fail.
+
+### Example
+
+```yaml
+configurations:
+  sysdig:
+    source: observation
+    condition: obs.occurs["..."]
+```
+
+### How to fix
+
+Write the rule against a source a custom rule may name, usually `syscall` (its process, file and network fields), and leave Sysdig's managed `observation` rules to Sysdig.
+
+## sysdig_source_unknown
+
+The Sysdig block's `source` is not an event source Sysdig runs.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at `configurations.sysdig.source`, and shown by an editor running `opentide lsp start`. Sysdig runs these sources: `syscall` (the default), `awscloudtrail`, `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`, `guardduty` and `windows`. The commonest case is `aws_cloudtrail`, the upstream Falco plugin's name: Sysdig accepts a rule of that source with `200`, but never validates nor runs it, hides it from its rule summaries, and refuses to join it to an `awscloudtrail` policy, so the deploy that follows fails too. When the name is that alias or a near miss of a source, the finding suggests the source; `opentide validate --fix` rewrites `aws_cloudtrail` to `awscloudtrail`.
+
+### Example
+
+```yaml
+configurations:
+  sysdig:
+    source: aws_cloudtrail   # the upstream plugin's name; Sysdig never runs it
+    condition: ct.name = "DeleteTrail"
+```
+
+### How to fix
+
+Write the source as Sysdig names it, or run `opentide validate --fix`:
+
+```yaml
+configurations:
+  sysdig:
+    source: awscloudtrail
+    condition: ct.name = "DeleteTrail"
+```
 
 ## sysdig_tuning_keys
 

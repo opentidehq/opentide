@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Generate the Sysdig field catalogue (data/catalogs/sysdig/fields.toml).
+
+Sysdig Secure runs Falco rules over event sources of its own naming
+(``opentide_core::sysdig``): ``awscloudtrail`` where the upstream plugin says
+``aws_cloudtrail``, and sources upstream Falco has no plugin for. A tenant
+serves its own field reference for each source::
+
+    GET https://<region>/api/settings/falco/filters?eventSource=<source>
+
+which returns ``[{name, description, ...}]``: every field a rule of that source
+may name (with ``type`` and ``operators`` for agent sources). That list is the
+catalogue's primary input. The script keeps the names only, and the types where
+the tenant gives one; Sysdig's descriptions are not copied (the field rows the
+upstream Falco catalogue already has keep libsinsp's and the plugins' text).
+
+It writes ``data/catalogs/sysdig/fields.toml``:
+
+- one ``[[sources]]`` row per Sysdig source: its name, the upstream Falco
+  source whose field tables give the shared fields' types (``upstream``), the
+  provenance, and ``fields``, every name the tenant serves for it;
+- one ``[[fields]]`` row per name no upstream field has (``ct.targetaccountid``),
+  in the Falco catalogue's row shape, so the engine checks it like any other
+  field: a string, with no argument, unless the tenant gives its type.
+
+A name the tenant serves that the upstream catalogue has keeps the upstream row
+(its type, argument rule and description). An upstream field the tenant does
+not serve for the source (``ct.time``, ``s3.bytes.in``) is not one of the
+source's fields: Sysdig refuses a rule that names it.
+
+Usage:
+    python scripts/engine/sync_sysdig_catalog.py --cache <dir> [--fetch] [--check]
+
+``--fetch`` reads the tenant (``SYSDIG_URL``, default the EU3 region; the token
+from ``SYSDIG_SECURE_API_TOKEN``, or none behind a proxy that injects it) into
+``<dir>/<source>.json`` first; without it the script reads only the cache.
+``--check`` compares and writes nothing. The cache is the tenant's response, with
+Sysdig's descriptions: keep it outside the repository.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import tomllib
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+OUT = ROOT / "data" / "catalogs" / "sysdig" / "fields.toml"
+FALCO_FIELDS = ROOT / "data" / "catalogs" / "falco" / "fields.toml"
+
+DEFAULT_URL = "https://app.eu3.sysdig.com"
+ENDPOINT = "/api/settings/falco/filters?eventSource="
+# The region and date the committed catalogue was read on. Change them with the
+# cache they describe.
+REGION = "Sysdig Secure SaaS, EU3"
+RETRIEVED = "2026-12-10"
+
+# The Sysdig sources the catalogue covers, each with the upstream Falco source
+# whose field tables it shares (None: no upstream plugin) and a description
+# written here. Sources Sysdig runs that are not listed here are not checked
+# field by field yet (`falco_unknown_source`).
+SOURCES: list[tuple[str, str | None, str]] = [
+    (
+        "awscloudtrail",
+        "aws_cloudtrail",
+        "AWS CloudTrail events, as Sysdig Secure names the source "
+        "(the upstream cloudtrail plugin's aws_cloudtrail).",
+    ),
+]
+
+# The tenant's type names, as libsinsp's (the Falco catalogue's `type`), and
+# the kind the engine checks values with.
+TYPES: dict[str, tuple[str, str]] = {
+    "string": ("CHARBUF", "string"),
+    "charbuf": ("CHARBUF", "string"),
+    "bool": ("BOOL", "bool"),
+    "uint64": ("UINT64", "number"),
+    "int64": ("INT64", "number"),
+    "uint32": ("UINT32", "number"),
+    "int32": ("INT32", "number"),
+    "uint16": ("UINT16", "number"),
+    "ipaddr": ("IPADDR", "ip"),
+    "ipnet": ("IPNET", "ip"),
+}
+
+
+def fetch(cache: Path, url: str) -> None:
+    """Read every source's field reference into the cache."""
+    token = os.environ.get("SYSDIG_SECURE_API_TOKEN", "proxy-injected")
+    cache.mkdir(parents=True, exist_ok=True)
+    for name, _, _ in SOURCES:
+        request = urllib.request.Request(
+            url.rstrip("/") + ENDPOINT + urllib.parse.quote(name),
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 -- the tenant's https URL
+            body = json.load(response)
+        (cache / f"{name}.json").write_text(json.dumps(body, indent=1), encoding="utf-8")
+
+
+def served(cache: Path, source: str) -> list[dict]:
+    """The tenant's entries for a source, each name once, in name order."""
+    entries = json.loads((cache / f"{source}.json").read_text(encoding="utf-8"))
+    if not isinstance(entries, list) or not entries:
+        raise SystemExit(f"{source}: the cached field reference is empty or not a list")
+    by_name: dict[str, dict] = {}
+    for entry in entries:
+        name = entry.get("name")
+        if not isinstance(name, str) or not name or name != name.strip():
+            raise SystemExit(f"{source}: a field without a usable name: {entry!r}")
+        by_name.setdefault(name, entry)
+    return [by_name[name] for name in sorted(by_name)]
+
+
+def toml_str(value: str) -> str:
+    # JSON string escapes are valid TOML basic-string escapes.
+    return json.dumps(value, ensure_ascii=False)
+
+
+def field_row(name: str, sources: list[str], tenant_type: str | None) -> str:
+    """A Falco catalogue row for a field only Sysdig has."""
+    field_type, kind = TYPES.get((tenant_type or "string").lower(), ("CHARBUF", "string"))
+    quoted = ", ".join(toml_str(s) for s in sources)
+    return (
+        "[[fields]]\n"
+        f"name = {toml_str(name)}\n"
+        f"type = {toml_str(field_type)}\n"
+        "list = false\n"
+        f"kind = {toml_str(kind)}\n"
+        'class = "sysdig"\n'
+        'origin = "sysdig"\n'
+        f"sources = [{quoted}]\n"
+        'arg = "none"\n'
+        "arg_index = false\n"
+        "arg_key = false\n"
+        "no_rhs = false\n"
+        "no_transformer = false\n"
+        "filter_only = false\n"
+        "print_only = false\n"
+        "deprecated = false\n"
+        'description = ""\n'
+    )
+
+
+def render(cache: Path) -> str:
+    upstream = {row["name"] for row in tomllib.loads(FALCO_FIELDS.read_text(encoding="utf-8"))["fields"]}
+    out = [
+        "# Generated by scripts/engine/sync_sysdig_catalog.py. Do not edit.",
+        f"# Source: GET {ENDPOINT}<source>, {REGION}, read {RETRIEVED}.",
+        "# Field names and types are facts about Sysdig Secure; no Sysdig description is",
+        "# copied. A field the upstream Falco catalogue (data/catalogs/falco/) has keeps",
+        "# its row there.",
+        "",
+    ]
+    extra: dict[str, tuple[list[str], str | None]] = {}
+    for name, base, description in SOURCES:
+        entries = served(cache, name)
+        out.append("[[sources]]")
+        out.append(f"name = {toml_str(name)}")
+        if base:
+            out.append(f"upstream = {toml_str(base)}")
+        out.append(f"description = {toml_str(description)}")
+        out.append(f"provenance = {toml_str(f'GET {ENDPOINT}{name} ({REGION}, {RETRIEVED})')}")
+        out.append("fields = [")
+        out.extend(f"  {toml_str(entry['name'])}," for entry in entries)
+        out.append("]")
+        out.append("")
+        for entry in entries:
+            if entry["name"] not in upstream:
+                sources, kind = extra.setdefault(entry["name"], ([], entry.get("type")))
+                sources.append(name)
+    for field in sorted(extra):
+        sources, tenant_type = extra[field]
+        out.append(field_row(field, sources, tenant_type))
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--cache", type=Path, required=True, help="the tenant's responses")
+    parser.add_argument("--fetch", action="store_true", help="read the tenant into the cache first")
+    parser.add_argument("--check", action="store_true", help="exit 1 when the file would change")
+    args = parser.parse_args()
+    if args.fetch:
+        fetch(args.cache, os.environ.get("SYSDIG_URL", DEFAULT_URL))
+    text = render(args.cache)
+    if args.check:
+        if not OUT.is_file() or OUT.read_text(encoding="utf-8") != text:
+            print(f"stale: {OUT.relative_to(ROOT)}", file=sys.stderr)
+            return 1
+        return 0
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(text, encoding="utf-8", newline="\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

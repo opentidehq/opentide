@@ -65,27 +65,25 @@ pub(crate) fn context_for(block: Option<Node<'_>>, field_path: &[String]) -> Con
     ctx
 }
 
-/// `falco_unknown_source` on the block's `source` when no Falco plugin the
-/// engine knows defines it: its fields are then not checked.
+/// `falco_unknown_source` on the block's `source` when it is a source Sysdig
+/// runs (`opentide_core::sysdig`) that the engine has no field catalogue for:
+/// its fields are then not checked. A source Sysdig does not run is the
+/// model's `sysdig_source_unknown`, an error `validate` reports, so it is not
+/// reported a second time here.
 pub(crate) fn source_diagnostics(source: &str, block: Node<'_>) -> Vec<Diagnostic> {
     let Some(name) = block.get("source").and_then(|s| s.as_str()) else {
         return Vec::new();
     };
-    if Catalog::cached().source(name).is_some() {
+    if Catalog::cached().source(name).is_some() || opentide_core::sysdig::source(name).is_none() {
         return Vec::new();
     }
     let path = ["configurations", "sysdig", "source"];
-    let known: Vec<String> = Catalog::cached()
-        .sources
-        .iter()
-        .map(|s| format!("`{}`", s.name))
-        .collect();
     vec![
         Diagnostic::warning(
             codes::FALCO_UNKNOWN_SOURCE,
             format!(
-                "`{name}` is not an event source the engine knows ({}); its fields are not checked",
-                known.join(", ")
+                "`{name}` is a Sysdig source the engine has no field catalogue for yet; its \
+                 fields are not checked"
             ),
             crate::tide::elastic::path_range(source, &path),
         )

@@ -11101,8 +11101,10 @@ class SysdigConfig:
     @property
     def source(self, /) -> str | None:
         """
-        Falco event source: `syscall` (the default), `k8s_audit`, `aws_cloudtrail`,
-        `gcp_auditlog`, `azure_platformlogs`, `okta`, `github`, or another plugin's source.
+        Event source, as Sysdig names it: `syscall` (the default), `awscloudtrail`,
+        `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`,
+        `guardduty` or `windows`. Not the upstream plugin's `aws_cloudtrail`, which Sysdig
+        never runs, nor `observation`, which only Sysdig-managed policies hold.
         """
     @property
     def status(self, /) -> str:

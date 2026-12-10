@@ -1925,6 +1925,14 @@ exit: 0
       "meaning": "`source` is not an event source name (`[a-z][a-z0-9_]*`)."
     },
     {
+      "code": "sysdig_source_managed_only",
+      "meaning": "The Sysdig block's `source` is one only Sysdig-managed policies hold."
+    },
+    {
+      "code": "sysdig_source_unknown",
+      "meaning": "The Sysdig block's `source` is not an event source Sysdig runs."
+    },
+    {
       "code": "sysdig_tuning_keys",
       "meaning": "A tuning (`append_to_rule`) inherits `output`, `priority`, `policies`, `source`, and `name` from the rule it tunes, so it must not set them."
     },
@@ -2261,13 +2269,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "562 diagnostic codes",
+  "message": "564 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 562
+    "codes": 564
   }
 }
 

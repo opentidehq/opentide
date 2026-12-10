@@ -386,7 +386,10 @@ fn classes_for(catalog: &Catalog, source: &str) -> Vec<String> {
     let plugin_classes = || {
         let mut seen: Vec<String> = Vec::new();
         for f in &catalog.fields {
-            if f.origin == "plugin" && f.applies_to(source) && !seen.contains(&f.class) {
+            if matches!(f.origin.as_str(), "plugin" | "sysdig")
+                && catalog.applies(f, source)
+                && !seen.contains(&f.class)
+            {
                 seen.push(f.class.clone());
             }
         }
@@ -443,7 +446,7 @@ fn scan_classes(catalog: &Catalog, source: &str) -> Classes {
                 .fields
                 .iter()
                 .enumerate()
-                .filter(|(_, f)| f.class == class && f.applies_to(source))
+                .filter(|(_, f)| f.class == class && catalog.applies(f, source))
                 .map(|(i, _)| i)
                 .collect();
             (class, fields)

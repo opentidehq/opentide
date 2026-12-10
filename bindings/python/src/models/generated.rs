@@ -1848,7 +1848,7 @@ py_model! {
         contributors: Option<Vec<String>> = "Platform contributors.",
         condition: Option<String> = "Falco condition. Required for a new rule. With `append_to_rule`, the text appended to the\ntuned rule's condition, usually starting with `and not`. Multiline; deploy joins lines with\nsingle spaces.",
         append_to_rule: Option<String> = "Name of an existing Falco or Sysdig rule this block tunes.",
-        source: Option<String> = "Falco event source: `syscall` (the default), `k8s_audit`, `aws_cloudtrail`,\n`gcp_auditlog`, `azure_platformlogs`, `okta`, `github`, or another plugin's source.",
+        source: Option<String> = "Event source, as Sysdig names it: `syscall` (the default), `awscloudtrail`,\n`azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`,\n`guardduty` or `windows`. Not the upstream plugin's `aws_cloudtrail`, which Sysdig\nnever runs, nor `observation`, which only Sysdig-managed policies hold.",
         output: Option<String> = "Falco output template, with `%field` references. Derived from the event source when\nomitted.",
         priority: Option<String> = "Falco priority: `EMERGENCY`, `ALERT`, `CRITICAL`, `ERROR`, `WARNING`, `NOTICE`,\n`INFORMATIONAL`, or `DEBUG`. Derived from `response.alert_severity` when omitted.",
         tags: Option<Vec<String>> = "Extra Falco tags. Deploy adds the derived ATT&CK, maturity, and tenant tags.",

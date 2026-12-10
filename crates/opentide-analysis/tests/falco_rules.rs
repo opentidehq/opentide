@@ -110,7 +110,7 @@ fn the_converted_rules_cover_the_sources_and_a_tuning() {
     assert!(all.len() >= 9, "{}", all.len());
     for needle in [
         "source: k8s_audit",
-        "source: aws_cloudtrail",
+        "source: awscloudtrail",
         "append_to_rule:",
         "macros:",
         "lists:",
@@ -390,11 +390,11 @@ fn faults_are_reported_where_they_are_written() {
             codes::FALCO_VALUE_TYPE,
             "abc",
         ),
-        // An event source no plugin defines.
+        // A source Sysdig runs that the engine has no field catalogue for.
         (
             "attach-or-exec-into-a-pod.yaml",
             "source: k8s_audit",
-            "source: k8s_audits",
+            "source: windows",
             codes::FALCO_UNKNOWN_SOURCE,
             "source",
         ),
@@ -409,6 +409,25 @@ fn faults_are_reported_where_they_are_written() {
             "{file}: expected {code} on `{at}`, got {found:?}"
         );
     }
+}
+
+/// #3446: an `awscloudtrail` rule's fields are the ones Sysdig serves for
+/// it, so a typo is reported where it is written.
+#[test]
+fn an_awscloudtrail_field_typo_is_reported() {
+    let file = "console-login-without-mfa.yaml";
+    let text = rule(file).replacen("ct.user.identitytype", "ct.user.identitytyp", 1);
+    let found = falco_codes(&format!("objects/rules/{file}"), &text);
+    assert!(
+        found
+            .iter()
+            .any(|(c, a)| c == codes::FALCO_UNKNOWN_FIELD && a == "ct.user.identitytyp"),
+        "{found:?}"
+    );
+    assert!(
+        falco_codes(&format!("objects/rules/{file}"), &rule(file)).is_empty(),
+        "the rule as written is clean"
+    );
 }
 
 #[test]
