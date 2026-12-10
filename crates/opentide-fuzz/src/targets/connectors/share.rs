@@ -168,7 +168,7 @@ fn misp_answer(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 /// disk (`write_atomically` syncs the file), and a run saves once or twice: on
 /// a runner's disk a flush can wait seconds while other processes write, which
 /// ended a run of a 2-byte input past the engine's 2 s timeout (#3352). A flush
-/// in memory returns at once; what the oracles check is the same.
+/// in memory returns at once; the round trips the target checks are the same.
 fn scratch() -> std::io::Result<tempfile::TempDir> {
     let memory = std::path::Path::new(MEMORY);
     if memory.is_dir()
