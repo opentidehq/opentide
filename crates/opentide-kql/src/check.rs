@@ -488,7 +488,15 @@ fn operators(
                     .flatten()
                     .map(|t| t.text().to_owned())
                     .unwrap_or_default();
-                if catalog.operator(&name).is_none() {
+                if catalog.operator(&name).is_some() {
+                } else if let Some(meant) = catalog.operator_in_other_case(&name) {
+                    out.push(in_other_case(
+                        codes::KQL_UNKNOWN_OPERATOR,
+                        format!("unknown tabular operator '{name}'"),
+                        meant,
+                        range_of(lines, node.text_range()),
+                    ));
+                } else {
                     let mut d = Diagnostic::error(
                         codes::KQL_UNKNOWN_OPERATOR,
                         format!("unknown tabular operator '{name}'"),
@@ -510,6 +518,18 @@ fn operators(
             _ => {}
         }
     }
+}
+
+/// An error for a built-in name written in another case (`WHERE`,
+/// `ToLower`): KQL's names are case-sensitive, so Kusto does not find it
+/// (#3405). `meant` is the name's own spelling, offered as the fix.
+fn in_other_case(code: &'static str, what: String, meant: &str, range: Range) -> Diagnostic {
+    Diagnostic::error(
+        code,
+        format!("{what}; KQL names are case-sensitive: did you mean '{meant}'?"),
+        range,
+    )
+    .with_suggestion(meant.to_string())
 }
 
 /// Names bound by `let` or `declare query_parameters` anywhere in the query.
@@ -579,7 +599,15 @@ fn functions(
                 range_of(lines, node.text_range()),
             ));
         } else if is_plugin {
-            if catalog.plugin(&name).is_none() {
+            if catalog.plugin(&name).is_some() {
+            } else if let Some(meant) = catalog.plugin_in_other_case(&name) {
+                out.push(in_other_case(
+                    codes::KQL_UNKNOWN_FUNCTION,
+                    format!("unknown evaluate plugin '{name}'"),
+                    meant,
+                    name_range,
+                ));
+            } else {
                 let mut d = Diagnostic::error(
                     codes::KQL_UNKNOWN_FUNCTION,
                     format!("unknown evaluate plugin '{name}'"),
@@ -603,12 +631,8 @@ fn functions(
             );
         } else if function.is_none() && catalog.unavailable_function(&name).is_some() {
             // A workspace can save a function of its own under the name, declared as a
-            // log source like any workspace function: then the call is that one's. Only
-            // the exact name counts: a pattern (`Device*`) declares tables.
-            let declared = opentide_core::datasets::current()
-                .names("sentinel")
-                .contains(&name);
-            if !declared {
+            // log source like any workspace function: then the call is that one's.
+            if !declares_function(catalog, &name) {
                 out.push(Diagnostic::warning(
                     codes::KQL_FUNCTION_UNAVAILABLE,
                     format!(
@@ -618,34 +642,65 @@ fn functions(
                     name_range,
                 ));
             }
-        } else if function.is_none() && catalog.operator(&name).is_none() {
-            // Only a likely typo of a known function: within two edits. The
-            // distance is at least the difference in length, and at least the
-            // characters one has that the other lacks: a name too far by
-            // either is not measured.
-            let length = name.chars().count();
-            if let Some(suggestion) = suggest::best(
-                &name,
-                catalog
-                    .functions
-                    .iter()
-                    .filter(|f| f.deprecated.is_none())
-                    .map(|f| f.name.as_str())
-                    .filter(|f| f.chars().count().abs_diff(length) <= 2)
-                    .filter(|f| suggest::bag_distance(f, &name).is_none_or(|d| d <= 2))
-                    .filter(|f| (1..=2).contains(&strsim::levenshtein(f, &name))),
-            ) {
-                out.push(
-                    Diagnostic::error(
-                        codes::KQL_UNKNOWN_FUNCTION,
-                        format!("unknown function '{name}'"),
-                        name_range,
-                    )
-                    .with_suggestion(suggestion),
-                );
-            }
+        } else if function.is_none()
+            && catalog.operator(&name).is_none()
+            && !declares_function(catalog, &name)
+        {
+            unknown_function(&name, name_range, catalog, out);
         }
     }
+}
+
+/// A call of `name`, which is neither a function the catalog has, an operator,
+/// nor a function the workspace declares: an error when it is a built-in in
+/// another case, or a likely typo of one.
+fn unknown_function(name: &str, name_range: Range, catalog: &Catalog, out: &mut Vec<Diagnostic>) {
+    // A built-in written in another case (`ToLower`, `TAKE_ANY`, `DATETIME(`):
+    // KQL's names are case-sensitive (#3405).
+    if let Some(meant) = catalog.function_in_other_case(name) {
+        out.push(in_other_case(
+            codes::KQL_UNKNOWN_FUNCTION,
+            format!("unknown function '{name}'"),
+            meant,
+            name_range,
+        ));
+        return;
+    }
+    // Only a likely typo of a known function: within two edits. The distance
+    // is at least the difference in length, and at least the characters one
+    // has that the other lacks: a name too far by either is not measured.
+    let length = name.chars().count();
+    if let Some(suggestion) = suggest::best(
+        name,
+        catalog
+            .functions
+            .iter()
+            .filter(|f| f.deprecated.is_none())
+            .map(|f| f.name.as_str())
+            .filter(|f| f.chars().count().abs_diff(length) <= 2)
+            .filter(|f| suggest::bag_distance(f, name).is_none_or(|d| d <= 2))
+            .filter(|f| (1..=2).contains(&strsim::levenshtein(f, name))),
+    ) {
+        out.push(
+            Diagnostic::error(
+                codes::KQL_UNKNOWN_FUNCTION,
+                format!("unknown function '{name}'"),
+                name_range,
+            )
+            .with_suggestion(suggestion),
+        );
+    }
+}
+
+/// Whether the workspace declares a log source of exactly the name `name`, as
+/// it declares a function it saved (in `visibility.toml`): then a call of
+/// `name` is that function's. Only the exact name counts: a pattern
+/// (`Device*`) declares tables.
+fn declares_function(catalog: &Catalog, name: &str) -> bool {
+    opentide_core::datasets::current()
+        .names(catalog.profile.platform())
+        .iter()
+        .any(|declared| declared == name)
 }
 
 /// The legacy spellings of scalar operators (`containscs`, `notcontains`).

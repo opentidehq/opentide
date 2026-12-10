@@ -64,6 +64,14 @@ SQL is out of scope. There is no `opentide-sql`. (Exabeam's SQL-like advanced op
 
 Control commands are parsed so the engine can reject them. They are not valid detections.
 
+Names are case-sensitive, as in Kusto ([#3405](https://github.com/opentidehq/opentide/issues/3405)). The catalog matches an operator, function, aggregation, plugin, table or ASIM parser by its exact name. A name that matches one only when case is ignored is an error, and the exact spelling is its suggestion:
+
+- `| WHERE` is `kql_unknown_operator`.
+- `ToLower(…)`, `TAKE_ANY(…)`, `DATETIME(…)` and `evaluate BAG_UNPACK(…)` are `kql_unknown_function`.
+- `securityevent` and `_im_networksession` are `kql_table_misspelt`.
+
+A name the query binds with `let`, or that the workspace declares exactly in `visibility.toml`, is not reported.
+
 ## SPL
 
 | id | grammar rule | fixture ids | capture |
