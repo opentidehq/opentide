@@ -190,6 +190,22 @@ impl<'p> Scope<'p> {
                 || s.functions.contains_key(name)
         })
     }
+
+    /// A name this scope binds that is `name` in another case, innermost
+    /// first: KQL's names are case-sensitive, so `name` is not it (#3442).
+    fn in_other_case(&self, name: &str) -> Option<&str> {
+        let same = |bound: &&String| bound.eq_ignore_ascii_case(name);
+        // The least of the names a map holds: its order is not the same
+        // from one run to the next.
+        self.layers().find_map(|s| {
+            s.scalars
+                .iter()
+                .find(same)
+                .or_else(|| s.tabular.keys().filter(same).min())
+                .or_else(|| s.functions.keys().filter(same).min())
+                .map(String::as_str)
+        })
+    }
 }
 
 /// The name Kusto gives an unnamed expression ([`Pass::derived_name`]).
@@ -687,9 +703,13 @@ impl<'a> Pass<'a> {
 
     fn print(&mut self, node: &ast::PrintOperator, scope: &Scope) -> Schema {
         let mut schema = Schema::closed(Vec::new(), Source::Print);
+        // `print` reads no table: a name in it is a `let` name, a parameter
+        // or a function, never a column, not even one an item before it
+        // makes (`print a = 1, b = a + 1` is an error in Kusto, #3442).
+        let no_input = Schema::print_input();
         let node_span = span(node.syntax());
         for (index, item) in slots::<ast::ColumnItem>(node.syntax()).enumerate() {
-            match self.column_item(item.syntax(), &Schema::open(), scope, node_span, None) {
+            match self.column_item(item.syntax(), &no_input, scope, node_span, None) {
                 Item::Named(names, type_name) => {
                     for name in names {
                         schema.set(Column::new(name, type_name.clone()));
@@ -2065,7 +2085,13 @@ impl<'a> Pass<'a> {
         if found.is_some() || !self.diagnose {
             return;
         }
-        if let Some(d) = unknown_column(name, &schemas, self.lines.range(name_span)) {
+        // A name the workspace declares, by that name, may be its function,
+        // called without parentheses.
+        if crate::declares_exactly(self.catalog, name) {
+            return;
+        }
+        let bound = scope.in_other_case(name);
+        if let Some(d) = unknown_column(name, &schemas, bound, self.lines.range(name_span)) {
             self.out.diagnostics.push(d);
         }
     }

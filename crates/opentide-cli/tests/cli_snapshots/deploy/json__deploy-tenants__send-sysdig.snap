@@ -41,7 +41,7 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "Applied 3 rules to 1 tenant · 1 created, 1 updated, 1 disabled · 0 failed, 0 not attempted · <SECONDS>",
+  "message": "Applied 3 rules to 1 tenant · 2 created, 1 disabled · 0 failed, 0 not attempted · <SECONDS>",
   "next_actions": [],
   "ok": true,
   "plan": {
@@ -55,6 +55,7 @@ exit: 0
     {
       "action": "create",
       "error": null,
+      "external_id": "42",
       "id": "00000000-0000-4000-8047-000000000031",
       "name": "Sysdig create rule",
       "platform": "sysdig",
@@ -64,12 +65,13 @@ exit: 0
       "tenant": "lab"
     },
     {
-      "action": "update",
+      "action": "create",
       "error": null,
+      "external_id": "43",
       "id": "00000000-0000-4000-8047-000000000032",
       "name": "Sysdig rule the tenant lost",
       "platform": "sysdig",
-      "reason": null,
+      "reason": "recreated: missing on tenant",
       "seconds": 0.0,
       "status": "deployed",
       "tenant": "lab"
@@ -93,7 +95,7 @@ exit: 0
     "RELEASE"
   ],
   "summary": {
-    "create": 1,
+    "create": 2,
     "delete": 0,
     "disable": 1,
     "failed": 0,
@@ -103,7 +105,7 @@ exit: 0
     "skipped": 0,
     "tenants": 1,
     "unchanged": 0,
-    "update": 1,
+    "update": 0,
     "upsert": 0
   },
   "warnings": [
@@ -112,9 +114,7 @@ exit: 0
 }
 
 ━━━ stderr
-{"uuid":"00000000-0000-4000-8047-000000000031","platform":"sysdig","tenant":"lab","external_id":"42","event":"external_id_recorded","level":"warning","timestamp":"0000-00-00 00:00:00"}
 {"uuid":"00000000-0000-4000-8047-000000000032","tenant":"lab","detail":"the recorded rule no longer exists on the tenant; creating it again","event":"sysdig_rule_recreated","level":"warning","timestamp":"0000-00-00 00:00:00"}
-{"uuid":"00000000-0000-4000-8047-000000000032","platform":"sysdig","tenant":"lab","external_id":"43","event":"external_id_recorded","level":"warning","timestamp":"0000-00-00 00:00:00"}
 {"uuid":"00000000-0000-4000-8047-000000000033","tenant":"lab","detail":"the recorded rule no longer exists on the tenant; its id is removed","event":"sysdig_rule_missing","level":"warning","timestamp":"0000-00-00 00:00:00"}
 
 ━━━ ws/.opentide/states/deployment/00000000-0000-4000-8047-000000000031.json · created 0644
