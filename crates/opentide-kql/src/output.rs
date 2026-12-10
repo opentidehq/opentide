@@ -387,9 +387,10 @@ mod tests {
             "DeviceEvents | project DeviceId | evaluate pivot(DeviceId)",
             // A function no `let` binds.
             "MyFunction() | where x == 1",
-            // A column whose generated name the pass does not model.
-            "DeviceEvents | project tolower(DeviceName)",
-            "DeviceEvents | extend tolower(DeviceName)",
+            // A column whose name the pass cannot say: a function the
+            // catalog does not have.
+            "DeviceEvents | project MyFunction(DeviceName)",
+            "DeviceEvents | extend MyFunction(DeviceName)",
             // A union with an unknown leg.
             "union DeviceEvents, Unknown_CL | project-away DeviceId",
             // make-series.

@@ -175,7 +175,7 @@ fn a_list_of_several_items_leaves_the_columns_it_names() {
         "SigninLogs | summarize count(), dcount(AppId) by UserPrincipalName | where count_ > dcount_AppId",
         "SigninLogs | summarize arg_max(TimeGenerated, *) by UserPrincipalName, AppId | where IPAddress == 'x'",
         "SigninLogs | extend a = 1, b = a + 1 | where b == 2 and AppId == 'x'",
-        "SigninLogs | project UserPrincipalName, tolower(AppId) | where Whatever == 1",
+        "SigninLogs | project UserPrincipalName, tolower(AppId) | where Column1 == 'x'",
     ] {
         let found = column_errors(query);
         assert!(found.is_empty(), "{query}: {found:?}");

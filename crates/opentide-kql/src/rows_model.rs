@@ -48,6 +48,18 @@ pub struct FunctionRow {
     /// `data/catalogs/kql/defender/functions.toml`); `None` for Kusto's, which every dialect has.
     #[serde(default)]
     pub profile: Option<String>,
+    /// How Kusto names the column of a call left unnamed (`extend
+    /// tostring(A)`, `summarize by strlen(A)`): `argument`, its first
+    /// argument's name (`A`); `name_and_argument`, the function's name and
+    /// it (`strlen_A`); `prefix_and_argument`, [`Self::column_prefix`] and it
+    /// (`type_A`); `prefix`, the prefix alone; `only_argument`, the argument's
+    /// name when it is the only one; `argument_value`, the first argument's
+    /// string value (`column_ifexists("A", 0)`). `None`: `Column1` (#3445).
+    #[serde(default)]
+    pub column: Option<String>,
+    /// The prefix of `prefix_and_argument` and `prefix` ([`Self::column`]).
+    #[serde(default)]
+    pub column_prefix: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

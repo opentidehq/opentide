@@ -9,6 +9,7 @@ signature = "tobool(value)"
 docs = "Convert inputs to boolean (signed 8-bit) representation."
 citation = "https://learn.microsoft.com/kusto/query/tobool-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -21,6 +22,7 @@ signature = "toboolean(value)"
 docs = "Convert inputs to boolean (signed 8-bit) representation."
 citation = "https://learn.microsoft.com/kusto/query/tobool-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -33,6 +35,7 @@ signature = "todatetime(value)"
 docs = "Converts the input to a datetime scalar value."
 citation = "https://learn.microsoft.com/kusto/query/todatetime-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -45,6 +48,7 @@ signature = "todecimal(value)"
 docs = "Converts the input to a decimal number representation."
 citation = "https://learn.microsoft.com/kusto/query/todecimal-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -57,6 +61,7 @@ signature = "todouble(Expr)"
 docs = "Converts the input expression to a value of type real."
 citation = "https://learn.microsoft.com/kusto/query/toreal-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -69,6 +74,7 @@ signature = "toreal(Expr)"
 docs = "Converts the input expression to a value of type real."
 citation = "https://learn.microsoft.com/kusto/query/toreal-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -81,6 +87,7 @@ signature = "toguid(value)"
 docs = "Converts a string to a guid scalar."
 citation = "https://learn.microsoft.com/kusto/query/toguid-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -93,6 +100,7 @@ signature = "toint(value)"
 docs = "Converts the input to an integer value (signed 32-bit) number representation."
 citation = "https://learn.microsoft.com/kusto/query/toint-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -105,6 +113,7 @@ signature = "tolong(value)"
 docs = "Converts the input value to a long (signed 64-bit) number representation."
 citation = "https://learn.microsoft.com/kusto/query/tolong-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -117,6 +126,7 @@ signature = "tostring(value)"
 docs = "Converts the input to a string representation."
 citation = "https://learn.microsoft.com/kusto/query/tostring-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -129,6 +139,7 @@ signature = "totimespan(value)"
 docs = "Converts the input to a timespan scalar value."
 citation = "https://learn.microsoft.com/kusto/query/totimespan-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -141,6 +152,7 @@ signature = "todynamic(json)"
 docs = "Interprets a string as a JSON value and returns the value as dynamic."
 citation = "https://learn.microsoft.com/kusto/query/parse-json-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "json"
@@ -153,6 +165,7 @@ signature = "parse_json(json)"
 docs = "Interprets a string as a JSON value and returns the value as dynamic."
 citation = "https://learn.microsoft.com/kusto/query/parse-json-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "json"
@@ -368,6 +381,7 @@ signature = "startofday(date [, offset])"
 docs = "Returns the start of the day containing the date, shifted by an offset, if provided."
 citation = "https://learn.microsoft.com/kusto/query/startofday-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "date"
@@ -504,6 +518,7 @@ signature = "make_datetime(year, month, day)"
 docs = "Creates a datetime scalar value between the specified date and time."
 citation = "https://learn.microsoft.com/kusto/query/make-datetime-function"
 kind = "scalar"
+column = "only_argument"
 
 [[functions.parameters]]
 name = "year"
@@ -541,6 +556,7 @@ signature = "make_timespan(hour, minute)"
 docs = "Creates a timespan scalar value from the specified time period."
 citation = "https://learn.microsoft.com/kusto/query/make-timespan-function"
 kind = "scalar"
+column = "only_argument"
 
 [[functions.parameters]]
 name = "day"
@@ -568,6 +584,7 @@ signature = "format_datetime(date, format)"
 docs = "Formats a datetime according to the provided format."
 citation = "https://learn.microsoft.com/kusto/query/format-datetime-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "date"
@@ -585,6 +602,7 @@ signature = "format_timespan(timespan, format)"
 docs = "Formats a timespan according to the provided format."
 citation = "https://learn.microsoft.com/kusto/query/format-timespan-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "timespan"
@@ -650,6 +668,7 @@ signature = "bin(value, roundTo)"
 docs = "Rounds values down to an integer multiple of a given bin size."
 citation = "https://learn.microsoft.com/kusto/query/bin-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -667,6 +686,7 @@ signature = "floor(value, roundTo)"
 docs = "Rounds values down to an integer multiple of a given bin size."
 citation = "https://learn.microsoft.com/kusto/query/bin-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -684,6 +704,7 @@ signature = "bin_at(value, bin_size, fixed_point)"
 docs = "Returns the value rounded down to the nearest bin size, which is aligned to a fixed reference point."
 citation = "https://learn.microsoft.com/kusto/query/bin-at-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -706,6 +727,7 @@ signature = "bin_auto(value)"
 docs = "Rounds values down to a fixed-size bin, with control over the bin size and starting point provided by a query property."
 citation = "https://learn.microsoft.com/kusto/query/bin-auto-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -718,6 +740,7 @@ signature = "ceiling(number)"
 docs = "Calculates the smallest integer greater than, or equal to, the specified numeric expression."
 citation = "https://learn.microsoft.com/kusto/query/ceiling-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "number"
@@ -904,6 +927,7 @@ signature = "column_ifexists(columnName, defaultValue)"
 docs = "Displays the column, if the column exists."
 citation = "https://learn.microsoft.com/kusto/query/column-ifexists-function"
 kind = "scalar"
+column = "argument_value"
 
 [[functions.parameters]]
 name = "columnName"
@@ -967,6 +991,7 @@ signature = "strlen(source)"
 docs = "Returns the length, in characters, of the input string."
 citation = "https://learn.microsoft.com/kusto/query/strlen-function"
 kind = "scalar"
+column = "name_and_argument"
 
 [[functions.parameters]]
 name = "source"
@@ -1001,6 +1026,7 @@ signature = "split(source, delimiter [, requestedIndex])"
 docs = "The split() function takes a string and splits it into substrings based on a specified delimiter, returning the substrings in an array."
 citation = "https://learn.microsoft.com/kusto/query/split-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "source"
@@ -1138,6 +1164,7 @@ signature = "parsejson(json)"
 docs = "Interprets a string as a JSON value and returns the value as dynamic."
 citation = "https://learn.microsoft.com/kusto/query/parse-json-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "json"
@@ -1150,6 +1177,7 @@ signature = "parse_csv(csv_text)"
 docs = "Splits a given string representing a single record of comma-separated values and returns a string array with these values."
 citation = "https://learn.microsoft.com/kusto/query/parse-csv-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "csv_text"
@@ -1268,6 +1296,7 @@ signature = "parse_xml(xml)"
 docs = "Interprets a string as an XML value, converts the value to a JSON, and returns the value as dynamic."
 citation = "https://learn.microsoft.com/kusto/query/parse-xml-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "xml"
@@ -1619,6 +1648,7 @@ signature = "tohex(value, [, minLength])"
 docs = "Converts input to a hexadecimal string."
 citation = "https://learn.microsoft.com/kusto/query/tohex-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -2215,6 +2245,8 @@ signature = "repeat(value, count)"
 docs = "Generates a dynamic array containing a series comprised of repeated numbers."
 citation = "https://learn.microsoft.com/kusto/query/repeat-function"
 kind = "scalar"
+column = "prefix_and_argument"
+column_prefix = "repeat"
 
 [[functions.parameters]]
 name = "value"
@@ -2336,6 +2368,8 @@ signature = "treepath(object)"
 docs = "Enumerates all the path expressions that identify leaves in a dynamic object."
 citation = "https://learn.microsoft.com/kusto/query/treepath-function"
 kind = "scalar"
+column = "prefix_and_argument"
+column_prefix = "tree"
 
 [[functions.parameters]]
 name = "object"
@@ -2801,6 +2835,7 @@ signature = "binary_and(value1, value2)"
 docs = "Performs a bitwise AND operation on two values."
 citation = "https://learn.microsoft.com/kusto/query/binary-and-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value1"
@@ -2818,6 +2853,7 @@ signature = "binary_or(value1, value2)"
 docs = "Performs a bitwise or operation on two values."
 citation = "https://learn.microsoft.com/kusto/query/binary-or-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value1"
@@ -2835,6 +2871,7 @@ signature = "binary_xor(value1, value2)"
 docs = "Performs a bitwise xor operation on two values."
 citation = "https://learn.microsoft.com/kusto/query/binary-xor-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value1"
@@ -2852,6 +2889,7 @@ signature = "binary_not(value)"
 docs = "Performs a bitwise negation operation on a given value."
 citation = "https://learn.microsoft.com/kusto/query/binary-not-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -2864,6 +2902,7 @@ signature = "binary_shift_left(value, shift)"
 docs = "Performs a binary shift left operation on a pair of numbers."
 citation = "https://learn.microsoft.com/kusto/query/binary-shift-left-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -2881,6 +2920,7 @@ signature = "binary_shift_right(value, shift)"
 docs = "Performs a binary shift right operation on a pair of numbers."
 citation = "https://learn.microsoft.com/kusto/query/binary-shift-right-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -2898,6 +2938,7 @@ signature = "bitset_count_ones(value)"
 docs = "Performs a bitwise operation on the binary representation of a number."
 citation = "https://learn.microsoft.com/kusto/query/bitset-count-ones-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "value"
@@ -2910,6 +2951,7 @@ signature = "abs(x)"
 docs = "Calculates the absolute value of the input."
 citation = "https://learn.microsoft.com/kusto/query/abs-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "x"
@@ -2922,6 +2964,7 @@ signature = "sqrt(number)"
 docs = "Returns the square root of the input."
 citation = "https://learn.microsoft.com/kusto/query/sqrt-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "number"
@@ -2934,6 +2977,7 @@ signature = "pow(base, exponent)"
 docs = "Returns a result of raising to power."
 citation = "https://learn.microsoft.com/kusto/query/pow-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "base"
@@ -2951,6 +2995,7 @@ signature = "exp(x)"
 docs = "The base-e exponential function of x, which is e raised to the power x: e^x."
 citation = "https://learn.microsoft.com/kusto/query/exp-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "x"
@@ -2963,6 +3008,7 @@ signature = "exp2(x)"
 docs = "The base-2 exponential function of x, which is 2 raised to the power x: 2^x."
 citation = "https://learn.microsoft.com/kusto/query/exp2-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "x"
@@ -2975,6 +3021,7 @@ signature = "exp10(x)"
 docs = "The base-10 exponential function of x, which is 10 raised to the power x: 10^x."
 citation = "https://learn.microsoft.com/kusto/query/exp10-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "x"
@@ -2987,6 +3034,7 @@ signature = "log(number)"
 docs = "The natural logarithm is the base-e logarithm: the inverse of the natural exponential function (exp)."
 citation = "https://learn.microsoft.com/kusto/query/log-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "number"
@@ -2999,6 +3047,7 @@ signature = "log2(number)"
 docs = "The logarithm is the base-2 logarithm: the inverse of the exponential function (exp) with base 2."
 citation = "https://learn.microsoft.com/kusto/query/log2-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "number"
@@ -3011,6 +3060,7 @@ signature = "log10(number)"
 docs = "log10() returns the common (base-10) logarithm of the input."
 citation = "https://learn.microsoft.com/kusto/query/log10-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "number"
@@ -3023,6 +3073,7 @@ signature = "loggamma(number)"
 docs = "Computes log of the absolute value of the gamma function."
 citation = "https://learn.microsoft.com/kusto/query/loggamma-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "number"
@@ -3035,6 +3086,7 @@ signature = "gamma(number)"
 docs = "Computes the gamma function for the provided number."
 citation = "https://learn.microsoft.com/kusto/query/gamma-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "number"
@@ -3047,6 +3099,7 @@ signature = "sin(number)"
 docs = "Returns the sine function value of the specified angle."
 citation = "https://learn.microsoft.com/kusto/query/sin-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "number"
@@ -3059,6 +3112,7 @@ signature = "cos(number)"
 docs = "Performs a cosine operation on the input value."
 citation = "https://learn.microsoft.com/kusto/query/cos-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "number"
@@ -3071,6 +3125,7 @@ signature = "tan(x)"
 docs = "Returns the tangent value of the specified number."
 citation = "https://learn.microsoft.com/kusto/query/tan-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "x"
@@ -3095,6 +3150,7 @@ signature = "asin(x)"
 docs = "Calculates the angle whose sine is the specified number, or the arc sine."
 citation = "https://learn.microsoft.com/kusto/query/asin-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "x"
@@ -3107,6 +3163,7 @@ signature = "acos(x)"
 docs = "Calculates the angle whose cosine is the specified number."
 citation = "https://learn.microsoft.com/kusto/query/acos-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "x"
@@ -3119,6 +3176,7 @@ signature = "atan(x)"
 docs = "Returns the angle whose tangent is the specified number."
 citation = "https://learn.microsoft.com/kusto/query/atan-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "x"
@@ -3131,6 +3189,7 @@ signature = "atan2(y, x)"
 docs = "Calculates the angle, in radians, between the positive x-axis and the ray from the origin to the point (y, x)."
 citation = "https://learn.microsoft.com/kusto/query/atan2-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "y"
@@ -3191,6 +3250,7 @@ signature = "round(number [, precision])"
 docs = "Returns the rounded number to the specified precision."
 citation = "https://learn.microsoft.com/kusto/query/round-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "number"
@@ -3208,6 +3268,7 @@ signature = "rand(N)"
 docs = "Returns a random number."
 citation = "https://learn.microsoft.com/kusto/query/rand-function"
 kind = "scalar"
+column = "argument"
 
 [[functions]]
 name = "isfinite"
@@ -3251,6 +3312,7 @@ signature = "erf(x)"
 docs = "Returns the error function of the input."
 citation = "https://learn.microsoft.com/kusto/query/erf-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "x"
@@ -3263,6 +3325,7 @@ signature = "erfc(x)"
 docs = "Provides the complementary error function of the input."
 citation = "https://learn.microsoft.com/kusto/query/erfc-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "x"
@@ -3541,6 +3604,8 @@ signature = "gettype(value)"
 docs = "Returns the runtime type of its single argument."
 citation = "https://learn.microsoft.com/kusto/query/gettype-function"
 kind = "scalar"
+column = "prefix_and_argument"
+column_prefix = "type"
 
 [[functions.parameters]]
 name = "value"
@@ -3553,6 +3618,8 @@ signature = "ingestion_time()"
 docs = "Returns the approximate datetime in UTC format indicating when the current record was ingested."
 citation = "https://learn.microsoft.com/kusto/query/ingestion-time-function"
 kind = "scalar"
+column = "prefix"
+column_prefix = "$IngestionTime"
 
 [[functions]]
 name = "estimate_data_size"
@@ -3692,6 +3759,7 @@ signature = "dcount_hll(hll)"
 docs = "Calculates the distinct count from results generated by hll or hll_merge."
 citation = "https://learn.microsoft.com/kusto/query/dcount-hll-function"
 kind = "scalar"
+column = "name_and_argument"
 
 [[functions.parameters]]
 name = "hll"
@@ -3716,6 +3784,7 @@ signature = "percentile_tdigest(expr, percentile [, typeLiteral])"
 docs = "Calculates the percentile result from the tdigest results (which was generated by tdigest() or tdigest_merge())."
 citation = "https://learn.microsoft.com/kusto/query/percentile-tdigest-function"
 kind = "scalar"
+column = "name_and_argument"
 
 [[functions.parameters]]
 name = "expr"
@@ -3738,6 +3807,8 @@ signature = "percentiles_array_tdigest(tdigest, percentile1 [, percentile2, ...]
 docs = "Calculates the percentile result from the tdigest results (which was generated by tdigest() or tdigest_merge())."
 citation = "https://learn.microsoft.com/kusto/query/percentile-array-tdigest-function"
 kind = "scalar"
+column = "prefix_and_argument"
+column_prefix = "percentile_tdigest"
 
 [[functions.parameters]]
 name = "tdigest"
@@ -4973,6 +5044,7 @@ signature = "series_fill_backward(series[, missing_value_placeholder])"
 docs = "Performs a backward fill interpolation of missing values in a series."
 citation = "https://learn.microsoft.com/kusto/query/series-fill-backward-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "series"
@@ -4990,6 +5062,7 @@ signature = "series_fill_const(series, constant_value, [missing_value_placeholde
 docs = "Replaces missing values in a series with a specified constant value."
 citation = "https://learn.microsoft.com/kusto/query/series-fill-const-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "series"
@@ -5012,6 +5085,7 @@ signature = "series_fill_forward(series, [missing_value_placeholder])"
 docs = "Performs a forward fill interpolation of missing values in a series."
 citation = "https://learn.microsoft.com/kusto/query/series-fill-forward-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "series"
@@ -5029,6 +5103,7 @@ signature = "series_fill_linear(series, [missing_value_placeholder [, fill_edges
 docs = "Linearly interpolates missing values in a series."
 citation = "https://learn.microsoft.com/kusto/query/series-fill-linear-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "series"
@@ -5056,6 +5131,7 @@ signature = "series_fir(series, filter [, normalize[, center]])"
 docs = "Applies a Finite Impulse Response (FIR) filter on a series."
 citation = "https://learn.microsoft.com/kusto/query/series-fir-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "series"
@@ -5206,6 +5282,7 @@ signature = "series_iir(series, numerators, denominators)"
 docs = "Applies an Infinite Impulse Response filter on a series."
 citation = "https://learn.microsoft.com/kusto/query/series-iir-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "series"
@@ -5300,6 +5377,7 @@ signature = "series_outliers(series [, kind] [, ignore_val] [, min_percentile] [
 docs = "Scores anomaly points in a series."
 citation = "https://learn.microsoft.com/kusto/query/series-outliers-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "series"
@@ -6622,6 +6700,7 @@ signature = "format_bytes(size [, precision [, units]])"
 docs = "Formats a number as a string representing data size in bytes."
 citation = "https://learn.microsoft.com/kusto/query/format-bytes-function"
 kind = "scalar"
+column = "argument"
 
 [[functions.parameters]]
 name = "size"
@@ -6810,6 +6889,7 @@ signature = "string_size(source)"
 docs = "Returns the size, in bytes, of the input string."
 citation = "https://learn.microsoft.com/kusto/query/string-size-function"
 kind = "scalar"
+column = "name_and_argument"
 
 [[functions.parameters]]
 name = "source"
@@ -7080,6 +7160,7 @@ signature = "columnifexists(columnName, defaultValue)"
 docs = "Deprecated alias of column_ifexists(). Displays the column, if the column exists."
 citation = "https://learn.microsoft.com/kusto/query/column-ifexists-function"
 kind = "scalar"
+column = "argument_value"
 deprecated = "column_ifexists"
 
 [[functions.parameters]]
@@ -7171,6 +7252,7 @@ signature = "toobject(json)"
 docs = "Deprecated alias of todynamic(). Interprets a string as a JSON value and returns the value as dynamic."
 citation = "https://learn.microsoft.com/kusto/query/parse-json-function"
 kind = "scalar"
+column = "argument"
 deprecated = "todynamic"
 
 [[functions.parameters]]
@@ -7184,6 +7266,7 @@ signature = "totime(value)"
 docs = "Deprecated alias of totimespan(). Converts the input to a timespan scalar value."
 citation = "https://learn.microsoft.com/kusto/query/totimespan-function"
 kind = "scalar"
+column = "argument"
 deprecated = "totimespan"
 
 [[functions.parameters]]

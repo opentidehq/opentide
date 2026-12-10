@@ -191,6 +191,23 @@ impl<'p> Scope<'p> {
     }
 }
 
+/// The name Kusto gives an unnamed expression ([`Pass::derived_name`]).
+enum Derived {
+    /// A name of its own: `A`, `strlen_A`, `d_a`.
+    Named(String),
+    /// None of its own: the operator's next `ColumnN`.
+    Generated,
+}
+
+impl Derived {
+    fn named(self) -> Option<String> {
+        match self {
+            Derived::Named(name) => Some(name),
+            Derived::Generated => None,
+        }
+    }
+}
+
 struct Pass<'a> {
     source: &'a str,
     catalog: &'a Catalog,
@@ -977,6 +994,7 @@ impl<'a> Pass<'a> {
         let op_span = made_by.span;
         let mut out = input.clone();
         let mut defined = Defined::default();
+        let mut generated = 0;
         for item in slots::<ast::ColumnItem>(op.syntax()) {
             let item = item.syntax();
             match self.column_item(item, &input, scope, op_span, Some(&defined)) {
@@ -992,7 +1010,22 @@ impl<'a> Pass<'a> {
                     }
                 }
                 Item::Unnamed(Some(_)) => {}
-                Item::Unnamed(None) => out.make_open(),
+                // A derived name replaces the column it names (`extend
+                // tostring(N)` makes `N` a string); one this `extend` made, or
+                // a `ColumnN` the input has, Kusto renames.
+                Item::Unnamed(None) => match self.derived_column(item, &input, &mut generated) {
+                    Some((column, made_up))
+                        if !(defined.contains(&column.name)
+                            || made_up && out.has(&column.name)) =>
+                    {
+                        defined.insert(column.name.clone());
+                        out.set(Column {
+                            made_by: Some(made_by),
+                            ..column
+                        });
+                    }
+                    _ => out.make_open(),
+                },
             }
         }
         out
@@ -1114,6 +1147,7 @@ impl<'a> Pass<'a> {
     ) -> Vec<Column> {
         let op_span = made_by.span;
         let mut by_columns = Vec::new();
+        let mut generated = 0;
         for item in by_items {
             match self.column_item(item.syntax(), ctx_input, scope, op_span, None) {
                 Item::Named(names, type_name) => {
@@ -1125,35 +1159,144 @@ impl<'a> Pass<'a> {
                     }
                 }
                 Item::Unnamed(Some(column)) => by_columns.push(column),
+                // A key of a name another has already is suffixed where the
+                // columns are put together (`bin(T, 1h), T` gives `T, T1`).
                 Item::Unnamed(None) => {
-                    let kept = simple_call(item.syntax())
-                        .and_then(ast::FunctionCall::cast)
-                        .and_then(|c| {
-                            let name = c.name()?;
-                            if !matches!(
-                                name.text(),
-                                "bin" | "floor" | "bin_at" | "startofday" | "startofhour"
-                            ) {
-                                return None;
-                            }
-                            let first = c.arguments().next()?;
-                            simple_ident(first.syntax()).map(|n| self.text(&n).to_string())
-                        });
-                    match kept {
-                        Some(name) => {
-                            let type_name =
-                                ctx_input.column(&name).and_then(|c| c.type_name.clone());
-                            by_columns.push(Column {
-                                made_by: Some(made_by),
-                                ..Column::new(name, type_name)
-                            });
-                        }
+                    match self.derived_column(item.syntax(), ctx_input, &mut generated) {
+                        Some((column, _)) => by_columns.push(Column {
+                            made_by: Some(made_by),
+                            ..column
+                        }),
                         None => out.make_open(),
                     }
                 }
             }
         }
         by_columns
+    }
+
+    /// The column Kusto makes of an unnamed expression (`tostring(A)`,
+    /// `strlen(A)`, `d.a`, `N + 1`): its name ([`Self::derived_name`]) and
+    /// its type, and whether the name is a generated `ColumnN`. `generated`
+    /// counts the `Column1`, `Column2` … names the operator has given so
+    /// far. `None` where the pass cannot say.
+    fn derived_column(
+        &self,
+        expr: &SyntaxNode,
+        input: &Schema,
+        generated: &mut usize,
+    ) -> Option<(Column, bool)> {
+        let (name, made_up) = match self.derived_name(expr, input)? {
+            Derived::Named(name) => (name, false),
+            Derived::Generated => {
+                *generated += 1;
+                (format!("Column{generated}"), true)
+            }
+        };
+        // The expression's own type, inside its parentheses; `bin`, `floor`,
+        // `bin_at` and `startofday` keep their argument's.
+        let mut expr = expr.clone();
+        while let Some(inner) = ast::ParenExpr::cast(expr.clone()).and_then(|p| p.expr()) {
+            expr = inner.syntax().clone();
+        }
+        let expr = &expr;
+        let type_name = self.type_of(expr, input).or_else(|| {
+            let call = ast::FunctionCall::cast(simple_call(expr)?)?;
+            let keeps = matches!(
+                call.name()?.text(),
+                "bin" | "floor" | "bin_at" | "startofday"
+            );
+            let first = simple_ident(call.arguments().next()?.syntax())?;
+            input
+                .column(self.text(&first))
+                .filter(|_| keeps)?
+                .type_name
+                .clone()
+        });
+        Some((Column::new(name, type_name), made_up))
+    }
+
+    /// The name Kusto gives an unnamed expression, as the KQL oracle names it
+    /// (#3445): a column's own; `(e)`'s, `e`'s; `d.a` and `d['a']`, `d_a`;
+    /// `d[0]`, `d_0`; a call's as its catalog row's `column` says
+    /// (`tostring(A)` is `A`, `strlen(A)` `strlen_A`, `gettype(A)` `type_A`);
+    /// any other expression, or a call whose row says nothing, a generated
+    /// `ColumnN`. `None` where the pass cannot say: a name that is no column
+    /// of `input`, a function the catalog does not have, `toscalar`.
+    fn derived_name(&self, expr: &SyntaxNode, input: &Schema) -> Option<Derived> {
+        Some(match ast::Expr::cast(expr.clone())? {
+            ast::Expr::NameRef(_) => {
+                let name = self.text(expr);
+                Derived::Named(input.column(name)?.name.clone())
+            }
+            ast::Expr::ParenExpr(paren) => return self.derived_name(paren.expr()?.syntax(), input),
+            ast::Expr::MemberExpr(member) => {
+                let object = self.derived_name(member.object()?.syntax(), input)?;
+                Derived::Named(format!(
+                    "{}_{}",
+                    object.named()?,
+                    self.token(&member.member()?)
+                ))
+            }
+            ast::Expr::IndexExpr(index) => {
+                let object = self.derived_name(index.object()?.syntax(), input)?;
+                let key = index.index()?;
+                let key = string_value(key.syntax()).or_else(|| {
+                    (literal_kind(key.syntax()) == Some(K::NUMBER))
+                        .then(|| self.text(key.syntax()).to_string())
+                })?;
+                Derived::Named(format!("{}_{key}", object.named()?))
+            }
+            ast::Expr::FunctionCall(call) => return self.call_name(&call, input),
+            ast::Expr::MemberCallExpr(_) | ast::Expr::ToscalarExpr(_) | ast::Expr::StarExpr(_) => {
+                return None;
+            }
+            _ => Derived::Generated,
+        })
+    }
+
+    /// [`Self::derived_name`] of a call, by its catalog row's `column`.
+    fn call_name(&self, call: &ast::FunctionCall, input: &Schema) -> Option<Derived> {
+        let function = self.token(&call.name()?);
+        let row = self.catalog.function(function)?;
+        let mut arguments = call.arguments();
+        let first = arguments.next();
+        let only = arguments.next().is_none();
+        // The first argument's name: empty when it has none of its own.
+        let argument = || match first.as_ref() {
+            Some(ast::Argument::Expr(expr)) => match self.derived_name(expr.syntax(), input)? {
+                Derived::Named(name) => Some(name),
+                Derived::Generated => Some(String::new()),
+            },
+            Some(_) => None,
+            None => Some(String::new()),
+        };
+        let named = |name: String| {
+            Some(if name.is_empty() {
+                Derived::Generated
+            } else {
+                Derived::Named(name)
+            })
+        };
+        let prefix = row.column_prefix.as_deref().unwrap_or(function);
+        match row.column.as_deref() {
+            None => Some(Derived::Generated),
+            Some("argument") => named(argument()?),
+            Some("only_argument") if only => named(argument()?),
+            Some("only_argument") => Some(Derived::Generated),
+            Some("name_and_argument" | "prefix_and_argument") => {
+                Some(Derived::Named(format!("{prefix}_{}", argument()?)))
+            }
+            Some("prefix") => Some(Derived::Named(prefix.to_string())),
+            Some("argument_value") => {
+                let Some(ast::Argument::Expr(expr)) = first else {
+                    return None;
+                };
+                let name = string_value(expr.syntax())?;
+                Some(Derived::Named(input.column(&name)?.name.clone()))
+            }
+            Some(_) => None,
+        }
     }
 
     /// The names and the patterns an operator's column list holds
@@ -1272,6 +1415,7 @@ impl<'a> Pass<'a> {
             ..input.clone()
         };
         let mut defined = Defined::default();
+        let mut generated = 0;
         for item in slots::<ast::ColumnItem>(op.syntax()) {
             let item = item.syntax();
             match self.column_item(item, &input, scope, op_span, Some(&defined)) {
@@ -1292,8 +1436,24 @@ impl<'a> Pass<'a> {
                         out.set(column);
                     }
                 }
-                Item::Unnamed(Some(column)) => out.set(column),
-                Item::Unnamed(None) => out.make_open(),
+                // Two columns of one name: Kusto renames the second (`N`,
+                // `N1`) or rejects it, in ways the pass does not follow.
+                Item::Unnamed(Some(column)) => {
+                    if out.has(&column.name) {
+                        out.make_open();
+                    }
+                    out.set(column);
+                }
+                Item::Unnamed(None) => match self.derived_column(item, &input, &mut generated) {
+                    Some((column, _)) if !out.has(&column.name) => {
+                        defined.insert(column.name.clone());
+                        out.set(Column {
+                            made_by: Some(made_by),
+                            ..column
+                        });
+                    }
+                    _ => out.make_open(),
+                },
             }
         }
         out
