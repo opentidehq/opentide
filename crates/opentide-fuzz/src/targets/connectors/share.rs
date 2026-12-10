@@ -163,11 +163,30 @@ fn misp_answer(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     Ok(())
 }
 
+/// Where a run's ledger goes: a folder of its own in memory (`/dev/shm`) where
+/// there is one, else in the temporary folder. Saving a ledger flushes it to
+/// disk (`write_atomically` syncs the file), and a run saves once or twice: on
+/// a runner's disk a flush can wait seconds while other processes write, which
+/// ended a run of a 2-byte input past the engine's 2 s timeout (#3352). A flush
+/// in memory returns at once; what the oracles check is the same.
+fn scratch() -> std::io::Result<tempfile::TempDir> {
+    let memory = std::path::Path::new(MEMORY);
+    if memory.is_dir()
+        && let Ok(dir) = tempfile::tempdir_in(memory)
+    {
+        return Ok(dir);
+    }
+    tempfile::tempdir()
+}
+
+/// The memory-backed folder Linux mounts for every process.
+const MEMORY: &str = "/dev/shm";
+
 /// A `sharing.jsonl` of any bytes loads, saves and loads as the same ledger,
 /// and saving it again writes the same bytes.
 fn ledger_file(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let bytes = rest(u);
-    let Ok(dir) = tempfile::tempdir() else {
+    let Ok(dir) = scratch() else {
         return Ok(());
     };
     let path = ledger::path(dir.path());
@@ -215,7 +234,7 @@ fn read_back(path: &std::path::Path) -> Vec<u8> {
 
 /// Records put, saved and loaded: the last record of a key is what comes back.
 fn ledger_records(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    let Ok(dir) = tempfile::tempdir() else {
+    let Ok(dir) = scratch() else {
         return Ok(());
     };
     let path = ledger::path(dir.path());
@@ -389,6 +408,17 @@ mod tests {
         // Not an object: a string (kind 4).
         let other = payload(&mut Unstructured::new(&[2, 4, 0, 0, 0, 0])).expect("payload");
         assert!(matches!(other, Json::Str(_)), "{other:?}");
+    }
+
+    #[test]
+    fn a_ledger_is_saved_in_memory_where_there_is_memory_to_save_it_in() {
+        // #3352: on a runner's disk a ledger's flush can wait past the 2 s timeout.
+        let dir = scratch().expect("a scratch folder");
+        let memory = std::path::Path::new(MEMORY);
+        if memory.is_dir() && tempfile::tempdir_in(memory).is_ok() {
+            assert!(dir.path().starts_with(memory), "{}", dir.path().display());
+        }
+        assert!(dir.path().is_dir());
     }
 
     #[test]
