@@ -96,6 +96,11 @@ toml.workspace = true
 # The ghost specs the proofs share (splices, sorted disjoint spans).
 opentide-spec.workspace = true
 
+# A deploy plan's modifiers (#3401): `cargo xtask throughput` counts it.
+[[bench]]
+name = "modifiers"
+harness = false
+
 [dev-dependencies]
 # The pages' escapers, held against a Markdown parser (#2800-#2802).
 proptest.workspace = true
