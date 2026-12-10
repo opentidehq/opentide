@@ -259,6 +259,17 @@ mod tests {
     }
 
     #[test]
+    fn a_duplicate_key_is_named_unless_its_text_would_break_the_message() {
+        let plain = parse("a = 1\na = 2\n").unwrap_err();
+        assert_eq!(plain.message, "duplicate key `a`");
+        let quoted = parse("\"a b\" = 1\n\"a b\" = 2\n").unwrap_err();
+        assert_eq!(quoted.message, "duplicate key `\"a b\"`");
+        // A backtick in the key would close the message's own quoting.
+        let tick = parse("\"a`b\" = 1\n\"a`b\" = 2\n").unwrap_err();
+        assert_eq!(tick.message, "duplicate key");
+    }
+
+    #[test]
     fn a_syntax_error_has_a_message_and_a_position() {
         let error = parse("x = = 1\n").unwrap_err();
         assert!(!error.message.is_empty());

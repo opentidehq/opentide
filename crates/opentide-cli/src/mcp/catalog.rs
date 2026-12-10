@@ -978,6 +978,26 @@ mod tests {
         assert_eq!(block_statuses(object.root().unwrap()), ["1", "DESIGN"]);
     }
 
+    /// The runs a rule's block deploys on: a block's status over the rule's,
+    /// each as the deployment configuration maps it; a status it does not
+    /// define runs `PREVIEW`, and an inert one nothing.
+    #[test]
+    fn a_block_is_deployed_by_the_runs_its_status_maps_to() {
+        let rule = "name: R\nmetadata: {uuid: 55555555-5555-4555-8555-555555555555, schema: rule::1.0}\nstatus: PRODUCTION\nconfigurations:\n  sentinel: {status: STAGING}\n  splunk: {status: DESIGN}\n  elastic: {status: NOPE}\n  datadog: {}\n";
+        let ws = index(&[("objects/rules/r.yaml", rule)]);
+        let object = ws
+            .index()
+            .get("rule", "55555555-5555-4555-8555-555555555555")
+            .unwrap();
+        let body = object.root().unwrap();
+        let runs = |platform| run_strategies(&ws, body, platform);
+        assert_eq!(runs("sentinel"), ["PREVIEW"]);
+        assert_eq!(runs("splunk"), Vec::<&str>::new());
+        assert_eq!(runs("elastic"), ["PREVIEW"]);
+        assert_eq!(runs("datadog"), ["RELEASE"]);
+        assert_eq!(runs("graylog"), ["RELEASE"]);
+    }
+
     fn none() -> Filters {
         Filters {
             family: String::new(),
