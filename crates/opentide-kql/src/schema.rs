@@ -1006,11 +1006,14 @@ pub(crate) enum AggArg {
 }
 
 /// The columns an unnamed aggregate `name(args)` makes (lower-case `name`), as
-/// Kusto names them; `None` when the naming is not modelled.
+/// Kusto names them; `None` when the naming is not modelled. `by_sources` are
+/// the input's columns that the `by` keys only name (`by K`, `by A = K`,
+/// `by tostring(K)`), which a `*` does not copy.
 pub(crate) fn aggregate_columns_for(
     name: &str,
     args: &[AggArg],
     input: &Schema,
+    by_sources: &[String],
 ) -> Option<Vec<Column>> {
     let first = || match args.first() {
         Some(AggArg::Name(name)) => Some(name.clone()),
@@ -1033,43 +1036,74 @@ pub(crate) fn aggregate_columns_for(
         }
         "make_set" | "make_set_if" => one(format!("set_{}", first()?), Some("dynamic".into())),
         "make_list" | "make_list_if" => one(format!("list_{}", first()?), Some("dynamic".into())),
-        // `take_any(A, B, C)` returns a column for each argument, named as
-        // its column: the reference's `take_any(*)` "behaves as if the
-        // expressions are all columns of the input", and the KQL oracle gives
-        // `A, B, C` (#3379). A computed argument's name is not modelled.
-        // `take_any()`, which Kusto rejects, returns none.
-        "take_any" => args
-            .iter()
-            .map(|arg| match arg {
-                AggArg::Name(column) => Some(Column::new(column.clone(), typed(column))),
-                AggArg::Star | AggArg::Other => None,
-            })
-            .collect(),
-        "arg_max" | "arg_min" => {
-            let mut out = Vec::new();
-            for arg in args {
-                let column = match arg {
-                    AggArg::Star => {
-                        for column in input.columns.iter() {
-                            if !out.iter().any(|c: &Column| c.name == column.name) {
-                                out.push(Column::new(
-                                    column.name.clone(),
-                                    column.type_name.clone(),
-                                ));
-                            }
-                        }
-                        continue;
-                    }
-                    AggArg::Name(name) => name.clone(),
-                    AggArg::Other => return None,
-                };
-                let type_name = typed(&column);
-                out.push(Column::new(column, type_name));
-            }
-            Some(out)
+        // `take_anyif(A, P)` returns `A`; the deprecated `anyif(A, P)`,
+        // `anyif_A` (the KQL oracle, #3402).
+        "take_anyif" => {
+            let column = first()?;
+            let type_name = typed(&column);
+            one(column, type_name)
         }
+        "anyif" => {
+            let column = first()?;
+            let type_name = typed(&column);
+            one(format!("anyif_{column}"), type_name)
+        }
+        "take_any" | "any" | "arg_max" | "arg_min" => per_argument(name, args, input, by_sources),
         _ => None,
     }
+}
+
+/// The columns of an aggregate that returns one for each argument: `take_any`,
+/// the deprecated `any` (each named `any_A`), `arg_max` and `arg_min`. A `*`
+/// is every column of the input. With one, the columns are each named once,
+/// and those the `by` keys only name are left out, except `arg_max`'s first:
+/// `take_any(*) by Actor` returns `Actor, Action, ...`, but `arg_max(Actor,
+/// *) by Actor` returns `Actor, Actor1, Action, ...`, and without a `*`
+/// `take_any(Actor) by Actor` returns `Actor, Actor1`. A key that computes
+/// its column leaves out none: `by bin(UserAgent, 1)` keeps a `UserAgent1`.
+/// Each case was checked against the KQL oracle (#3379, #3402). A computed
+/// argument's name is not modelled; `take_any()`, which Kusto rejects,
+/// returns none.
+fn per_argument(
+    name: &str,
+    args: &[AggArg],
+    input: &Schema,
+    by_sources: &[String],
+) -> Option<Vec<Column>> {
+    let mut out: Vec<Column> = Vec::new();
+    let mut star = false;
+    for arg in args {
+        match arg {
+            AggArg::Star => {
+                star = true;
+                // The input names each column once: only those before the
+                // `*` can repeat one.
+                let before = out.len();
+                for column in input.columns.iter() {
+                    if !out[..before].iter().any(|c| c.name == column.name) {
+                        out.push(Column::new(column.name.clone(), column.type_name.clone()));
+                    }
+                }
+            }
+            AggArg::Name(column) => {
+                if !(star && out.iter().any(|c| &c.name == column)) {
+                    let type_name = input.column(column).and_then(|c| c.type_name.clone());
+                    out.push(Column::new(column.clone(), type_name));
+                }
+            }
+            AggArg::Other => return None,
+        }
+    }
+    if star {
+        let mut kept = matches!(name, "arg_max" | "arg_min");
+        out.retain(|c| std::mem::take(&mut kept) || !by_sources.contains(&c.name));
+    }
+    if name == "any" {
+        for column in &mut out {
+            column.name = format!("any_{}", column.name);
+        }
+    }
+    Some(out)
 }
 
 /// A plain expression, as [`primary_type`] reads it.
