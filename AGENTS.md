@@ -156,10 +156,11 @@ change affects, on Linux: the changed crates and their reverse dependencies buil
 nextest archive and the `_native` extension) and tested from that build, the Python suite and E2E
 when the command line or Python changed, each specialised job (Node, WASI, GitLab CI
 lint, the facade's semver checks, cargo deny, docs) when its paths changed; one required check,
-`PR gate`. A push to a base branch runs every job on Linux; a release pull request adds every
-package and its install on each OS, and Python 3.11 to 3.13 and 3.15; the nightly (`nightly.yml`)
-adds the workspace's tests on macOS and Windows, coverage, benchmarks, every fuzz target for ten
-minutes (`engine-fuzz.yml`), lsp parity and the vendor-parser oracles, and never gates. Nothing compares
+`PR gate`. A push to a base branch runs every job on Linux. One workflow per cadence: a release
+pull request also runs `release-check.yml`, every package and its install on each OS, and Python
+3.11 to 3.13 and 3.15; the nightly (`nightly.yml`, its own schedule) adds the workspace's tests on
+macOS and Windows, coverage, benchmarks, every fuzz target for ten minutes (`engine-fuzz.yml`), lsp
+parity, the vendor-parser oracles and the release check, and never gates. Nothing compares
 with the retired Python CLI: the command line is held by its snapshots (`tests/golden/README.md`).
 The test profiles are in [`.config/nextest.toml`](.config/nextest.toml); CI's jobs are in
 [`.github/AGENTS.md`](.github/AGENTS.md).

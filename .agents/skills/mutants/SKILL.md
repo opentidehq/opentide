@@ -160,7 +160,7 @@ the full contract. In short:
    runner that died) leaves the base where it was, so the next night tests the whole window again.
    Files the box did not reach are carried for 7 days.
 
-Only `development`'s nights file issues and move the base: a `scope: nightly` run on another branch
+Only `development`'s nights file issues and move the base: a Run workflow of nightly.yml on another branch
 files nothing. A night with more than 300 new survivors files them as one issue.
 
 **A shard that dies is not a time-box problem.** `The runner has received a shutdown signal` well

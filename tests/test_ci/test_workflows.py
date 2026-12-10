@@ -26,15 +26,11 @@ PUBLISH = WORKFLOWS / "publish.yml"
 ALL = sorted(WORKFLOWS.glob("*.yml"))
 COMPOSITES = sorted((ROOT / ".github" / "actions").glob("*/action.yml"))
 
-NIGHTLY = "needs.changes.outputs.mode == 'nightly'"
-
 #: The jobs that may hold each write permission (workflow, job). Every other
 #: permission is read, at the workflow or the job.
 WRITES = {
     ("ci.yml", "python"): {"checks", "code-quality"},  # test report, coverage upload
-    ("ci.yml", "nightly-report"): {"issues"},
-    # The cap on nightly.yml's jobs: only its `mutants-report` uses it.
-    ("ci.yml", "nightly"): {"issues"},
+    ("nightly.yml", "report"): {"issues"},  # the nightly-failure issue
     ("nightly.yml", "mutants-report"): {"issues"},
     # The cap on engine-fuzz.yml's jobs: only its `report` uses it.
     ("nightly.yml", "fuzz"): {"issues"},
@@ -85,11 +81,6 @@ def runs(path: Path) -> list[tuple[str, str]]:
 
 def ci_jobs() -> dict[str, Any]:
     return load(CI)["jobs"]
-
-
-def nightly_only(job: dict[str, Any]) -> bool:
-    """The nightly's, whether or not it runs after a failed need (`always() && …`)."""
-    return str(job.get("if", "")).strip() in {NIGHTLY, f"always() && {NIGHTLY}"}
 
 
 # --- The one required check ------------------------------------------------
@@ -147,8 +138,8 @@ def test_every_job_skips_for_a_label_event_ci_does_not_read() -> None:
         needs = [needs] if isinstance(needs, str) else needs
         return any(skips(n) for n in needs)
 
-    for job_id, job in jobs.items():
-        if job_id in {"changes", "gate"} or nightly_only(job):
+    for job_id in jobs:
+        if job_id in {"changes", "gate"}:
             continue
         assert skips(job_id), (
             f"{job_id} runs for a label event CI does not read: it needs a path to `changes`, or "
@@ -156,14 +147,10 @@ def test_every_job_skips_for_a_label_event_ci_does_not_read() -> None:
         )
 
 
-def test_the_gate_needs_every_job_that_is_not_the_nightlys() -> None:
+def test_the_gate_needs_every_job() -> None:
     jobs = ci_jobs()
     gated = set(jobs["gate"]["needs"])
-    expected = {
-        job_id
-        for job_id, job in jobs.items()
-        if job_id not in {"gate", "nightly-report"} | OUTSIDE_THE_GATE and not nightly_only(job)
-    }
+    expected = set(jobs) - {"gate"} - OUTSIDE_THE_GATE
     assert gated == expected, {"missing": expected - gated, "extra": gated - expected}
     # The required check's name; a label-only run renames its (skipped) gate.
     assert jobs["gate"]["name"].endswith("|| 'PR gate' }}")
@@ -238,8 +225,7 @@ def test_the_gates_jobs_run_on_linux_and_only_the_build_compiles() -> None:
     """A pull request's jobs run on Linux; `build` builds and runs the Rust tests and
     `native` builds the wheel the Python jobs install: no other job compiles again."""
     for job_id, job in ci_jobs().items():
-        release_or_nightly = "release" in str(job.get("if", "")) or nightly_only(job)
-        if not release_or_nightly and "runs-on" in job:
+        if "runs-on" in job:
             assert job["runs-on"] == PINNED_RUNNERS.get(job_id, "ubuntu-latest"), job_id
     compiles = re.compile(
         r"\bcargo (?:build|test|nextest run)\b|\bmaturin\b|\buv (?:sync|build)\b(?!.*--no-install)"
@@ -490,28 +476,85 @@ def called_workflows(name: str) -> set[str]:
     return called
 
 
-def test_the_nightly_is_one_workflow() -> None:
-    """What ci.yml's nightly calls, nightly.yml and below, has no schedule of its own:
-    a failure there is the nightly's, which `nightly-report` files."""
-    called = called_workflows("ci.yml")
-    assert {"nightly.yml", "coverage.yml", "bench.yml", "oracle.yml", "engine-fuzz.yml"} <= called
+def test_each_workflow_has_one_cadence_and_ci_calls_none() -> None:
+    """ci.yml is a change's checks (pull request, merge queue, push) and calls no workflow:
+    a called workflow's jobs are drawn in every run's graph, skipped or not. The nightly and
+    the release check are workflows of their own; what they call has no schedule of its own,
+    so a failure there is the nightly's, which its `report` files."""
+    assert called_workflows("ci.yml") == set()
+    assert set(triggers(load(CI))) == {"push", "pull_request", "merge_group", "workflow_dispatch"}
+    assert set(triggers(load(WORKFLOWS / "nightly.yml"))) == {"schedule", "workflow_dispatch"}
+    called = called_workflows("nightly.yml")
+    assert {
+        "coverage.yml",
+        "bench.yml",
+        "oracle.yml",
+        "engine-fuzz.yml",
+        "release-check.yml",
+        "release-pipeline.yml",
+    } <= called
     for name in called:
-        assert set(triggers(load(WORKFLOWS / name))) <= {"workflow_call", "workflow_dispatch"}
-    jobs = ci_jobs()
-    assert jobs["nightly"]["uses"] == "./.github/workflows/nightly.yml"
-    assert nightly_only(jobs["nightly"])
-    # nightly-report reads the run's failed jobs: one still running when it starts
-    # is missed, so it waits for every nightly job and the gate.
-    nightly = {job_id for job_id, job in jobs.items() if nightly_only(job)} - {"nightly-report"}
-    assert nightly | {"gate"} <= set(jobs["nightly-report"]["needs"])
+        on = set(triggers(load(WORKFLOWS / name)))
+        assert "workflow_call" in on and not on & {"schedule", "push", "merge_group"}, name
+    # The release check runs on a release pull request, on demand and in the nightly: no schedule.
+    assert "schedule" not in triggers(load(WORKFLOWS / "release-check.yml"))
+
+
+def test_the_nightly_report_waits_for_every_job_and_closes_its_issue_on_a_pass() -> None:
+    jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
+    report = jobs["report"]
+    # It reads the run's failed jobs: one still running when it starts is missed.
+    assert set(report["needs"]) == set(jobs) - {"report"}
+    assert report["if"] == "always()"
+    # The jobs that take the packages' artifacts run whatever else in them failed.
+    for job_id in ("cli-windows-smoke", "engine-release-consumers"):
+        assert jobs[job_id]["needs"] == "packages", job_id
+        assert jobs[job_id]["if"] == "${{ !cancelled() }}", job_id
+    assert jobs["packages"]["uses"] == "./.github/workflows/release-check.yml"
+    assert jobs["packages"]["with"]["av-gate"] is False
     # A passing nightly on the base branch closes the open failure issue; one on another
     # branch (a Run workflow) never does (#2584 stayed open after its last failure).
-    script = "\n".join(str(s.get("run", "")) for s in jobs["nightly-report"]["steps"])
+    script = "\n".join(str(s.get("run", "")) for s in report["steps"])
     passed = script.index('echo "The nightly passed."')
     closing = script.index('gh issue close "${issue}" --reason completed')
     assert passed < closing < script.index("exit 0", passed)
     assert script.index('if [[ "${REF}" == "development" ]]', passed) < closing
     assert script.index('select(.title == "Nightly CI failure")', passed) < closing
+    # The engine tests build with a push's features (changes.py), not an input to forget.
+    steps = jobs["engine-test-os"]["steps"]
+    assert any("scripts/ci/changes.py --features" in str(s.get("run", "")) for s in steps)
+
+
+def test_the_release_check_runs_on_release_pull_requests_only() -> None:
+    """A release pull request (a release/* branch into development, or the `release` label,
+    which ci.yml's changes.py reads too) builds every package; any other pull request skips
+    the run whole, and a label other than `release` neither runs nor cancels it."""
+    workflow = load(WORKFLOWS / "release-check.yml")
+    on = triggers(workflow)
+    assert "labeled" in on["pull_request"]["types"]
+    jobs = workflow["jobs"]
+    condition = " ".join(str(jobs["release"]["if"]).split())
+    assert condition.startswith("github.event_name != 'pull_request' ||")
+    assert "contains(github.event.pull_request.labels.*.name, 'release')" in condition
+    assert "startsWith(github.head_ref, 'release/')" in condition
+    assert "github.event.label.name == 'release'" in condition
+    assert "release" in LABELS_CI_READS
+    noop = "!(github.event.action == 'labeled' && github.event.label.name != 'release')"
+    assert noop in workflow["concurrency"]["group"]
+    assert workflow["concurrency"]["cancel-in-progress"] == (
+        f"${{{{ github.event_name == 'pull_request' && {noop} }}}}"
+    )
+    assert jobs["release"]["uses"] == "./.github/workflows/release-pipeline.yml"
+    # The antivirus gate: a release pull request's and Run workflow's, not the nightly's.
+    assert jobs["release"]["with"]["av-gate"] == (
+        "${{ github.event_name == 'pull_request' || inputs.av-gate }}"
+    )
+    # The Python matrix runs on the pipeline's wheel: nothing else builds one.
+    matrix = jobs["python-matrix"]
+    assert matrix["needs"] == "release"
+    assert matrix["if"] == "${{ !cancelled() && needs.release.result != 'skipped' }}"
+    downloads = [s for s in matrix["steps"] if "download-artifact" in str(s.get("uses", ""))]
+    assert [s["with"]["name"] for s in downloads] == ["wheels-linux-x64"]
 
 
 def order_of(job: dict[Any, Any], name: str) -> int:

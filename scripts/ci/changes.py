@@ -3,25 +3,27 @@
 A pull request is checked where it changed: the files it touches map to the
 jobs that test them, and a change in a workspace crate to that crate and every
 crate that depends on it (its reverse dependencies, read from ``cargo
-metadata``). A push to a base branch, the nightly and Run workflow check
-everything. A file this script does not know marks everything: an unknown
-path fails open, never closed.
+metadata``). A push to a base branch and Run workflow check everything. A
+file this script does not know marks everything: an unknown path fails open,
+never closed.
 
 Usage (ci.yml sets the environment)::
 
     python scripts/ci/changes.py              # writes to $GITHUB_OUTPUT
     python scripts/ci/changes.py --explain    # the same, printed, for a person
+    python scripts/ci/changes.py --features   # the workspace's test features alone
+                                              # (nightly.yml's engine tests)
 
 Environment:
 
 - ``EVENT``: the event that started the run (``pull_request``, ``merge_group``, ``push``,
-  ``schedule``, ``workflow_dispatch``);
-- ``SCOPE``: Run workflow's ``scope`` input (``full``, ``nightly``, ``release``);
+  ``workflow_dispatch``);
 - ``BASE_SHA`` and ``HEAD_SHA``: a pull request's base and head commits (a merge group's: the
   base branch's tip and the group's commit, which holds the pull requests queued ahead);
 - ``BASE_REF``, ``HEAD_REF`` and ``LABELS`` (a JSON list of label names): a
   pull request's base and head branches and labels, which say whether it is a
-  release pull request.
+  release pull request (which checks everything here; its packages are
+  release-check.yml's).
 
 The standard library only: the job runs it before anything is installed.
 """
@@ -400,7 +402,6 @@ class Plan:
     """What a run checks."""
 
     mode: str
-    release: bool = False
     areas: set[str] = field(default_factory=set)
     crates: set[str] = field(default_factory=set)
     checks: set[str] = field(default_factory=set)
@@ -419,7 +420,6 @@ class Plan:
         python = "python" in self.areas
         out = {
             "mode": self.mode,
-            "release": _bool(self.release),
             "crates": " ".join(crates),
             # What the build compiles (the affected crates and the anchors)
             # and the nextest filter of the tests it runs (the affected crates').
@@ -645,11 +645,10 @@ def plan_run(env: Mapping[str, str], metadata: Mapping[str, Any]) -> Plan:
     dirs, rdeps = workspace_graph(metadata)
     members = list(dirs)
     event = env.get("EVENT", "")
-    scope = env.get("SCOPE", "") or "full"
     if event in ("pull_request", "merge_group"):
         # toJSON of a missing list is `null`; a merge group has no labels, and its base ref is
         # the full `refs/heads/<branch>`. The queue runs the gate on the group: a release pull
-        # request ran its own release tier before it was queued.
+        # request ran its packages' check (release-check.yml) before it was queued.
         labels = json.loads(env.get("LABELS", "[]") or "[]") or []
         base_ref = env.get("BASE_REF", "").removeprefix("refs/heads/")
         release = is_release_pr(base_ref, env.get("HEAD_REF", ""), labels)
@@ -661,19 +660,28 @@ def plan_run(env: Mapping[str, str], metadata: Mapping[str, Any]) -> Plan:
         else:
             plan = plan_for_paths(paths, dirs, rdeps)
         if release:
-            # A release pull request checks everything, then the packages.
+            # A release pull request checks everything here; release-check.yml
+            # builds and smoke-tests its packages on every OS.
             plan = everything(plan, members, "a release pull request: everything runs")
-        plan.release = release
         return plan
-    if event == "schedule" or (event == "workflow_dispatch" and scope == "nightly"):
-        return everything(Plan(mode="nightly"), members, f"{event}: the nightly")
-    plan = everything(Plan(mode="full"), members, f"{event}: everything, Linux")
-    plan.release = event == "workflow_dispatch" and scope == "release"
-    return plan
+    return everything(Plan(mode="full"), members, f"{event}: everything, Linux")
+
+
+def all_features(metadata: Mapping[str, Any]) -> str:
+    """The test features of the whole workspace (a full run's `features` output)."""
+    dirs, _ = workspace_graph(metadata)
+    return _features(dirs)
 
 
 def main(argv: list[str]) -> int:
     metadata = cargo_metadata()
+    if "--features" in argv:
+        line = f"features={all_features(metadata)}"
+        print(line)
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        return 0
     plan = plan_run(os.environ, metadata)
     dirs, _ = workspace_graph(metadata)
     outputs = plan.outputs(dirs)

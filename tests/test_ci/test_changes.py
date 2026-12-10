@@ -1,8 +1,8 @@
 """scripts/ci/changes.py: what a CI run checks (ci.yml's `changes` job).
 
 A pull request is checked where it changed; shared configuration and any path
-no rule knows mark everything (fail open); a push, Run workflow and the
-nightly mark everything. The workspace is synthetic (cargo metadata's shape).
+no rule knows mark everything (fail open); a push and Run workflow mark
+everything. The workspace is synthetic (cargo metadata's shape).
 """
 
 from __future__ import annotations
@@ -465,7 +465,6 @@ def test_a_merge_group_is_checked_where_it_changed_like_a_pull_request(
     result: Any = changes.plan_run(env, metadata())
     assert seen == [("aaa", "bbb")]
     assert result.mode == "pr"
-    assert result.release is False
     dirs, _ = changes.workspace_graph(metadata())
     assert on(result.outputs(dirs)) == {"docs", "website"}
 
@@ -488,21 +487,21 @@ def test_a_merge_group_whose_change_git_cannot_read_checks_everything(
     assert set(result.crates) == set(MEMBERS)
 
 
-@pytest.mark.parametrize(
-    ("event", "scope", "mode"),
-    [
-        ("push", "", "full"),
-        ("schedule", "", "nightly"),
-        ("workflow_dispatch", "nightly", "nightly"),
-    ],
-)
-def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: str) -> None:
-    result: Any = changes.plan_run({"EVENT": event, "SCOPE": scope}, metadata())
-    assert result.mode == mode
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
+def test_pushes_and_run_workflow_check_everything(event: str) -> None:
+    result: Any = changes.plan_run({"EVENT": event}, metadata())
+    assert result.mode == "full"
     assert set(result.crates) == set(MEMBERS)
     dirs, _ = changes.workspace_graph(metadata())
     outputs = result.outputs(dirs)
     assert {outputs[check] for check in changes.CHECKS} == {"true"}
+
+
+def test_the_nightlys_features_are_a_full_runs() -> None:
+    """nightly.yml's engine tests build with what a push's `build` builds with."""
+    full: Any = changes.plan_run({"EVENT": "push"}, metadata())
+    dirs, _ = changes.workspace_graph(metadata())
+    assert changes.all_features(metadata()) == full.outputs(dirs)["features"]
 
 
 @pytest.mark.parametrize(
@@ -693,7 +692,7 @@ def test_a_release_pull_request_proves_every_verified_crate(
         "LABELS": "[]",
     }
     result: Any = changes.plan_run(env, metadata())
-    assert result.release is True
+    assert set(result.crates) == set(MEMBERS)
     dirs, _ = changes.workspace_graph(metadata())
     outputs = result.outputs(dirs)
     assert outputs["verify"] == "true"
