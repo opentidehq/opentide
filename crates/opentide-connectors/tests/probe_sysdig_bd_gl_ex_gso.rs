@@ -84,7 +84,7 @@ fn sysdig_probe(url: &str) -> impl std::future::Future<Output = Result<(), Deplo
     let env = Environment::default().with("SYSDIG_TEST_TOKEN", SECRET);
     async move {
         probe(
-            &sysdig::Sysdig,
+            &sysdig::Sysdig::default(),
             "soc",
             &setup,
             &env,
@@ -145,7 +145,7 @@ fn sysdig_with_an_unset_variable_sends_nothing() {
             server.uri()
         );
         let result = probe(
-            &sysdig::Sysdig,
+            &sysdig::Sysdig::default(),
             "soc",
             &setup,
             &Environment::default(),
