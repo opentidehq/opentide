@@ -5646,24 +5646,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         ],
         "type": "value_error",
         "yaml_line": 11
-      },
-      {
-        "ctx": {},
-        "field_path": [
-          "configurations",
-          "sysdig",
-          "source"
-        ],
-        "input": "",
-        "msg": "`` is not an event source Sysdig runs (one of `syscall`, `awscloudtrail`, `azure_platformlogs`, `gcp_auditlog`, `k8s_audit`, `windows`, `okta`, `azure_entra`, `github`, `guardduty`)",
-        "span": [
-          18,
-          5,
-          11,
-          true
-        ],
-        "type": "sysdig_source_unknown",
-        "yaml_line": 17
       }
     ]
   },
