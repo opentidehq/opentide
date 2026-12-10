@@ -7,3 +7,4 @@
     - a `by` key named after an earlier key.
   - **`arg_max(T, *)`** leaves out a `by` key's column only when the key is the column, in parentheses or not, or a conversion of the bare column to its own type (`tostring(S)` of a string, `tolong(N)` of a long). `tostring(N)` of a long, `tostring((S))` and `tostring(tostring(S))` keep the column, renamed (`N1`), as the KQL oracle gives; the pass dropped them before (#3402).
   - `hll_merge`, `tdigest_merge` and `merge_tdigest` name their scalar forms' column (`hll_merged_result`, `tdigests_merge_result`).
+  - `todecimal`, `toguid`, `totime` and `toobject` have the types Kusto gives them (`decimal`, `guid`, `timespan`, `dynamic`). The pass left them untyped, so `arg_max(T, *) by todecimal(M)` of a decimal `M` kept a copy of `M` that Kusto does not.

@@ -112,6 +112,11 @@ const DERIVED: &[(&str, &[&str])] = &[
         "D | summarize count() by make_timespan(1, 2)",
         &["Column1:?", "count_:long"],
     ),
+    // Only a one-argument call is named after its argument.
+    (
+        "D | summarize count() by make_timespan(N, 2)",
+        &["Column1:?", "count_:long"],
+    ),
     // A name two keys share is suffixed.
     (
         "D | summarize count() by bin(T, 1h), floor(N, 2), round(N)",
@@ -314,6 +319,71 @@ const DERIVED: &[(&str, &[&str])] = &[
             "Action:string",
             "N:long",
             "d1:dynamic",
+        ],
+    ),
+    // The type of each conversion, as Kusto types it.
+    (
+        "D | project a = todecimal(N), b = toguid(Actor), c = totime(N), e = toobject(Actor)",
+        &["a:decimal", "b:guid", "c:timespan", "e:dynamic"],
+    ),
+    // A key that converts a column to its own type is that column: Kusto copies
+    // no second one into `arg_max(T, *)`, for any of the conversions.
+    (
+        "D | project T, I = toint(N) | summarize arg_max(T, *) by toint(I)",
+        &["I:int", "T:datetime"],
+    ),
+    (
+        "D | project T, R = todouble(N) | summarize arg_max(T, *) by toreal(R)",
+        &["R:real", "T:datetime"],
+    ),
+    (
+        "D | project T, R = todouble(N) | summarize arg_max(T, *) by todouble(R)",
+        &["R:real", "T:datetime"],
+    ),
+    (
+        "D | project T, M = todecimal(N) | summarize arg_max(T, *) by todecimal(M)",
+        &["M:decimal", "T:datetime"],
+    ),
+    (
+        "D | project T, B = tobool(N) | summarize arg_max(T, *) by tobool(B)",
+        &["B:bool", "T:datetime"],
+    ),
+    // Kusto reports `toguid` of a guid (KS141), and names the columns so.
+    (
+        "D | project T, G = toguid(Actor) | summarize arg_max(T, *) by toguid(G)",
+        &["G:guid", "T:datetime"],
+    ),
+    (
+        "D | project T, S = totimespan(N) | summarize arg_max(T, *) by totimespan(S)",
+        &["S:timespan", "T:datetime"],
+    ),
+    (
+        "D | project T, S = totimespan(N) | summarize arg_max(T, *) by totime(S)",
+        &["S:timespan", "T:datetime"],
+    ),
+    (
+        "D | project T, S = totimespan(N) | summarize arg_max(T, *) by toint(S)",
+        &["S:int", "T:datetime", "S1:timespan"],
+    ),
+    (
+        "D | summarize arg_max(N, *) by todatetime(T)",
+        &[
+            "T:datetime",
+            "N:long",
+            "Actor:string",
+            "Action:string",
+            "d:dynamic",
+        ],
+    ),
+    // Kusto rejects a dynamic key (KS116), and names the columns so.
+    (
+        "D | summarize arg_max(T, *) by todynamic(d)",
+        &[
+            "d:dynamic",
+            "T:datetime",
+            "Actor:string",
+            "Action:string",
+            "N:long",
         ],
     ),
 ];

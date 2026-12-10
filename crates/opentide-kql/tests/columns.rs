@@ -918,6 +918,43 @@ fn the_pass_says_which_operator_made_the_columns_a_predicate_reads() {
     );
 }
 
+/// A column an operator names itself, as Kusto names it (#3445), is made by
+/// that operator, as a column it names explicitly is.
+#[test]
+fn the_pass_says_which_operator_made_a_column_it_named() {
+    for (src, made_by) in [
+        (
+            "SigninLogs | extend strlen(AppId) | where strlen_AppId > 1",
+            "extend",
+        ),
+        (
+            "SigninLogs | project strlen(AppId) | where strlen_AppId > 1",
+            "project",
+        ),
+        (
+            "SigninLogs | summarize count() by strlen(AppId) | where strlen_AppId > 1",
+            "summarize",
+        ),
+    ] {
+        let analysis = columns(src, Dialect::Sentinel);
+        let filter = src.find("where").unwrap();
+        let span = opentide_core::ByteSpan::new(filter, src.len());
+        let reads: Vec<_> = analysis
+            .reads(span)
+            .map(|r| {
+                (
+                    r.name.clone(),
+                    r.column
+                        .as_ref()
+                        .and_then(|c| c.made_by)
+                        .map(|m| m.keyword()),
+                )
+            })
+            .collect();
+        assert_eq!(reads, vec![("strlen_AppId".into(), Some(made_by))], "{src}");
+    }
+}
+
 #[test]
 fn operators_kusto_does_not_define_for_a_type_are_errors() {
     // Each verified against the KQL oracle (scripts/engine/oracles): KS106 or KS107.
