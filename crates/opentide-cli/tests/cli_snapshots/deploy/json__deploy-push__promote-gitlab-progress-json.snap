@@ -84,5 +84,5 @@ exit: 1
 
 ━━━ stderr
 {"event":"progress","step":"status promotion","done":1,"total":1}
-{"platform":"splunk","tenant":"***","error":"Cannot reach splunk tenant '***' at https://***:8089: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)","event":"tenant_deployment_failed","level":"critical","timestamp":"0000-00-00 00:00:00"}
+{"platform":"splunk","tenant":"lab","error":"Cannot reach splunk tenant 'lab' at https://***:8089: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)","event":"tenant_deployment_failed","level":"critical","timestamp":"0000-00-00 00:00:00"}
 {"event":"progress","step":"splunk","done":1,"total":1}

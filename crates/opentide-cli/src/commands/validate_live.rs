@@ -14,9 +14,14 @@
 //! Nothing here writes to the workspace. The run's result is a
 //! [`CommandResult`] ([`Live::result`]): its own keys in a fixed order,
 //! and the status, exit code and failure the envelope takes from it.
+//!
+//! `.datadog` query files are checked as searches on the Datadog tenants'
+//! Logs Search ([`searches`], #3416).
 
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+mod searches;
 
 use super::interrupt::watched;
 use indexmap::IndexMap;
@@ -480,6 +485,9 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
         Ok(owned) => owned,
         Err(result) => return Live::of(*result),
     };
+    if super::validate_query::live_searches(args) {
+        return searches::run(args, &owned.config, cx);
+    }
     let runs = match run_strategies(args, platform, &owned) {
         Ok(runs) => runs,
         Err(result) => return Live::of(*result),
@@ -1338,15 +1346,28 @@ impl Refused {
         result.data.insert("host".into(), Json::str(&self.host));
         result.data.insert(
             "advice".into(),
-            Json::str(format!(
-                "check the credentials of the '{}' tenant in {} (the environment variables its \
-                 setup names) and the account's rights on the tenant",
-                self.tenant,
-                config_path(platform)
-            )),
+            Json::str(refused_advice(platform, &self.tenant)),
         );
         result
     }
+}
+
+/// What to check on a tenant that refused the check: on Datadog, what a
+/// `403` means with valid keys (#3415); elsewhere the credentials and the
+/// account's rights.
+fn refused_advice(platform: &str, tenant: &str) -> String {
+    if platform == opentide_connectors::datadog::PLATFORM {
+        return format!(
+            "{} ('{tenant}' in {})",
+            super::doctor::DATADOG_KEYS_FIX,
+            config_path(platform)
+        );
+    }
+    format!(
+        "check the credentials of the '{tenant}' tenant in {} (the environment variables its \
+         setup names) and the account's rights on the tenant",
+        config_path(platform)
+    )
 }
 
 /// Why the check stopped before it finished.
@@ -3010,6 +3031,26 @@ fn tenant_names(batches: &[Batch]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_datadog_tenant_is_advised_on_its_scopes_and_cloud_siem() {
+        let advice = refused_advice("datadog", "eu");
+        assert!(
+            advice.contains("security_monitoring_rules_write"),
+            "{advice}"
+        );
+        assert!(advice.contains("Cloud SIEM is activated"), "{advice}");
+        assert!(
+            advice.ends_with("('eu' in .opentide/configurations/platforms/datadog.toml)"),
+            "{advice}"
+        );
+        assert_eq!(
+            refused_advice("splunk", "eu"),
+            "check the credentials of the 'eu' tenant in \
+             .opentide/configurations/platforms/splunk.toml (the environment variables its setup \
+             names) and the account's rights on the tenant"
+        );
+    }
 
     fn rule(yaml: &str) -> opentide_compile::Rule {
         let document = opentide_schema::node::load(yaml).unwrap();

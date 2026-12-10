@@ -1500,9 +1500,10 @@ impl Doctor<'_> {
                     failed.failure.code, failed.failure.message
                 ),
             )
-            .fix(format!(
-                "check the tenant's address, the credentials of {} and the network or --proxy",
-                tenant.name
+            .fix(connectivity_fix(
+                platform,
+                &tenant.name,
+                failed.failure.code,
             )),
         }
     }
@@ -2279,8 +2280,50 @@ pub(crate) fn on_path(name: &str, path: &str, cwd: &std::path::Path) -> Option<s
         .find(|found| found.is_file())
 }
 
+/// What fixes a tenant `doctor --live` could not reach, by the failure's
+/// code: a Datadog tenant that refused its keys names what Datadog checks
+/// (#3415: with valid keys, a `403` is a missing scope or Cloud SIEM not
+/// activated); any other, the address, the credentials and the network.
+fn connectivity_fix(platform: &str, tenant: &str, code: &str) -> String {
+    if platform == opentide_connectors::datadog::PLATFORM && code == "authentication_failed" {
+        return format!("{DATADOG_KEYS_FIX} ({tenant})");
+    }
+    format!("check the tenant's address, the credentials of {tenant} and the network or --proxy")
+}
+
+/// What to check on a Datadog tenant that refused its keys.
+pub(crate) const DATADOG_KEYS_FIX: &str = "check the tenant's API key and application key: \
+     both belong to the organisation of the tenant's site, the application key has the scopes \
+     security_monitoring_rules_read, security_monitoring_rules_write and logs_read_data, and \
+     Cloud SIEM is activated in the organisation (Security > Cloud SIEM in Datadog)";
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_datadog_tenant_that_refused_its_keys_is_told_the_scopes() {
+        let fix = super::connectivity_fix("datadog", "eu", "authentication_failed");
+        for scope in [
+            "security_monitoring_rules_read",
+            "security_monitoring_rules_write",
+            "logs_read_data",
+            "Cloud SIEM is activated",
+            "(eu)",
+        ] {
+            assert!(fix.contains(scope), "{fix}");
+        }
+        // Not reached at all, or another platform: the generic fix.
+        let generic =
+            "check the tenant's address, the credentials of eu and the network or --proxy";
+        assert_eq!(
+            super::connectivity_fix("datadog", "eu", "tenant_unreachable"),
+            generic
+        );
+        assert_eq!(
+            super::connectivity_fix("sentinel", "eu", "authentication_failed"),
+            generic
+        );
+    }
+
     use super::*;
 
     #[test]

@@ -202,10 +202,10 @@ exit: 1
 
 ━━━ stderr · json, 1 lines
 {
-  "error": "Cannot reach microsoft_defender tenant '***' at https://login.microsoftonline.com: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)",
+  "error": "Cannot reach microsoft_defender tenant 'lab' at https://login.microsoftonline.com: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)",
   "event": "tenant_deployment_failed",
   "level": "critical",
   "platform": "microsoft_defender",
-  "tenant": "***",
+  "tenant": "lab",
   "timestamp": "0000-00-00 00:00:00"
 }

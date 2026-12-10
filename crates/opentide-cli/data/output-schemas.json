@@ -6459,7 +6459,7 @@
               "type": "null"
             }
           ],
-          "description": "The plan's action; an Elastic `upsert` reads `create` or `update` once sent, and a rule the tenant already held reads `unchanged`.",
+          "description": "The plan's action; an Elastic `upsert` reads `create` or `update` once sent, a Datadog `update` whose rule the tenant had lost, created again, reads `create`, and a rule the tenant already held reads `unchanged`.",
           "title": "Action"
         },
         "status": {
@@ -6522,6 +6522,22 @@
           "default": null,
           "description": "true for a rule whose file is gone, retired by --prune (#1713); absent otherwise",
           "title": "Retired"
+        },
+        "changed": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The rule's properties on the tenant an update changed because they differed from the compiled rule, as the platform names them (Datadog: name, isEnabled, queries, cases, options, message, tags, groupSignalsBy, hasExtendedTitle) (#3415); absent when the platform does not say",
+          "title": "Changed"
         }
       },
       "required": [

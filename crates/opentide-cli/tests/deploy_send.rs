@@ -4055,7 +4055,7 @@ fn elastic_stops_a_tenant_refusing_the_key() {
         "{err}"
     );
     assert!(
-        err.contains("error: Elastic tenant deployment failed · tenant: *** · error: Tenant *** auth error: HTTP 401"),
+        err.contains("error: Elastic tenant deployment failed · tenant: lab · error: Tenant lab auth error: HTTP 401"),
         "{err}"
     );
 }
