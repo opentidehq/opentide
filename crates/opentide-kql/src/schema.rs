@@ -1208,10 +1208,15 @@ pub(crate) fn resolve_column(name: &str, schemas: &[&Schema]) -> Option<Column> 
 }
 
 /// `kql_unknown_column` at `range` for a name [`resolve_column`] did not find;
-/// `None` where the pass cannot say it is not a column.
+/// `None` where the pass cannot say it is not a column. `bound` is a `let`
+/// name or parameter in scope that is `name` in another case: KQL's names
+/// are case-sensitive, so a name that matches a column or a binding only once
+/// case is ignored is an error wherever the columns are known, whole or
+/// documented (#3442).
 pub(crate) fn unknown_column(
     name: &str,
     schemas: &[&Schema],
+    bound: Option<&str>,
     range: opentide_core::Range,
 ) -> Option<Diagnostic> {
     // A join key must be on both sides; report against the first that lacks it.
@@ -1251,17 +1256,37 @@ pub(crate) fn unknown_column(
         }),
     )
     .map(str::to_string);
+    // A column in another case, else a binding in another case.
+    let in_other_case = suggestion
+        .as_deref()
+        .filter(|s| s.eq_ignore_ascii_case(name))
+        .or(bound);
     let report = match schema.known {
         Known::Closed => true,
+        // A documented table is not complete: a binding in another case is
+        // no evidence that the name is not one of its columns.
         Known::Typos => suggestion.is_some(),
         Known::Open => false,
     };
     if !report {
         return None;
     }
-    let message = match schema.reshaped_by {
+    let mut message = match schema.reshaped_by {
         Some(op) => format!("'{name}' is not a column after `{}`", operator_keyword(op)),
+        // `print`'s own items read no table.
+        None if schema.source == Source::Print && schema.columns.is_empty() => {
+            format!("'{name}' is not a `let` name or a function, and `print` reads no table")
+        }
         None => format!("'{name}' is not a column of {}", schema.describe_source()),
+    };
+    let suggestion = match in_other_case {
+        Some(meant) => {
+            message.push_str(&format!(
+                "; KQL names are case-sensitive: did you mean '{meant}'?"
+            ));
+            Some(meant.to_string())
+        }
+        None => suggestion,
     };
     let mut d = Diagnostic::error(codes::KQL_UNKNOWN_COLUMN, message, range);
     if let Some(s) = suggestion {

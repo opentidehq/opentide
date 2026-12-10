@@ -1431,6 +1431,7 @@ fn check_table_named(
     range: Range,
     catalog: &Catalog,
     binds: impl Fn(&str) -> bool,
+    bound_in_other_case: impl Fn(&str) -> Option<String>,
     out: &mut Vec<Diagnostic>,
 ) {
     if is_bound_or_known_function(table, catalog, &binds) {
@@ -1446,6 +1447,7 @@ fn check_table_named(
     // so every name is checked whatever its case.
     if !known
         && (table_in_other_case(table, range, catalog, out)
+            || let_in_other_case(table, range, catalog, bound_in_other_case, out)
             || (!datasets.declares(platform)
                 && table.starts_with(|c: char| c.is_ascii_lowercase())
                 && !table.ends_with("_CL")))
@@ -1559,6 +1561,44 @@ fn check_table_named(
         d = d.with_suggestion(s);
     }
     out.push(d);
+}
+
+/// Whether `table` is a `let` name or tabular parameter in another case
+/// (`bound_in_other_case` finds the one in scope), reported unless the
+/// workspace declares `table`, by a pattern too: KQL's names are
+/// case-sensitive, so Kusto finds no such table (KS204, #3442). Asked after
+/// [`table_in_other_case`], which takes a catalog table in another case, and,
+/// like it, before the lower-case name a workspace without declarations may
+/// hold as a function: a binding in scope in another case is evidence of a
+/// typo.
+fn let_in_other_case(
+    table: &str,
+    range: Range,
+    catalog: &Catalog,
+    bound_in_other_case: impl Fn(&str) -> Option<String>,
+    out: &mut Vec<Diagnostic>,
+) -> bool {
+    let Some(meant) = bound_in_other_case(table) else {
+        return false;
+    };
+    // A name the workspace declares, by a pattern too, may be its own table
+    // or function: the binding is then no evidence of a typo.
+    let declared = opentide_core::datasets::current().status(catalog.profile.platform(), table)
+        == Declaration::Declared;
+    if !declared {
+        out.push(
+            Diagnostic::error(
+                codes::KQL_TABLE_MISSPELT,
+                format!(
+                    "'{table}' is not a table or a `let` name; KQL names are \
+                     case-sensitive: did you mean '{meant}'?"
+                ),
+                range,
+            )
+            .with_suggestion(meant),
+        );
+    }
+    true
 }
 
 /// Whether `table` is a catalog table or ASIM parser written in another
