@@ -326,6 +326,20 @@ const DERIVED: &[(&str, &[&str])] = &[
         "D | project a = todecimal(N), b = toguid(Actor), c = totime(N), e = toobject(Actor)",
         &["a:decimal", "b:guid", "c:timespan", "e:dynamic"],
     ),
+    // Kusto's averages and spreads are reals.
+    (
+        "D | summarize avg(N), avgif(N, true), stdev(N), variance(N)",
+        &[
+            "avg_N:real",
+            "avgif_N:real",
+            "stdev_N:real",
+            "variance_N:real",
+        ],
+    ),
+    (
+        "D | summarize a = avg(N), b = avgif(N, true), c = stdev(N), e = variance(N)",
+        &["a:real", "b:real", "c:real", "e:real"],
+    ),
     // A key that converts a column to its own type is that column: Kusto copies
     // no second one into `arg_max(T, *)`, for any of the conversions.
     (
