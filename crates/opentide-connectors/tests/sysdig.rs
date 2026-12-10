@@ -1500,3 +1500,39 @@ fn sysdig_a_gateway_answer_resends_a_get_and_never_a_post() {
     assert_eq!(sent(&requests), ["POST /api/secure/rules"]);
     assert!(slept.is_empty());
 }
+
+/// A gateway that keeps answering `503` to a `GET`: three resends, then the
+/// rule fails with the gateway's answer, not as rate limited.
+#[test]
+fn sysdig_a_read_a_gateway_keeps_refusing_fails_as_the_request() {
+    let stand = Stand::new(&["Other rule"]);
+    stand.hold_rule(42, 7);
+    stand.arm(|held| held.gateway = vec![("GET", 4)]);
+    let (outcomes, requests, slept) = run_on(&stand, vec![update_of("STAGING", None)]);
+    let error = outcomes[0].as_ref().unwrap_err();
+    assert_eq!(error.failure.code, sysdig::REQUEST_FAILED);
+    assert_eq!(error.failure.status, Some(503));
+    assert_eq!(requests.len(), 4);
+    assert_eq!(slept.len(), 3);
+}
+
+/// A client prints its tenant and its policy listing, never its token.
+#[test]
+fn sysdig_a_client_prints_its_tenant() {
+    let stand = Stand::new(&[]);
+    let (_rt, server) = stand.serve();
+    let (tenant, http) = local(&server);
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let index = sysdig::PolicyIndex::default();
+    let printed = format!("{:?}", sysdig::Client::new(cx, &index));
+    assert!(
+        printed.starts_with("Client { tenant: \"staging\", policies: PolicyIndex"),
+        "{printed}"
+    );
+    assert!(!printed.contains(TOKEN.1), "{printed}");
+}

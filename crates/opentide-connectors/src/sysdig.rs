@@ -69,7 +69,8 @@ const POLICIES: &str = "/api/v2/policies";
 /// with retries, a whole request can take longer.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Resends of a request the tenant refused for its rate limit.
+/// Resends of a request the tenant refused for its rate limit, or a gateway
+/// answered: the standard policy's (`Client::send`).
 pub const MAX_RATE_LIMITED: u32 = 3;
 
 /// The wait before resending a rate-limited request that names none: Sysdig's
@@ -446,11 +447,7 @@ impl<'a> Client<'a> {
         // `MAX_RATE_LIMITED + 1`, a resend only after a rate limit's refusal
         // or, for a `GET` or a `DELETE`, a gateway's answer; every wait at
         // most `MAX_BACKOFF`.
-        let mut sends = RetryPolicy {
-            max_retries: MAX_RATE_LIMITED,
-            ..RetryPolicy::standard()
-        }
-        .resends(gateway_retried);
+        let mut sends = RetryPolicy::standard().resends(gateway_retried);
         let mut last = None;
         loop {
             match sends.next(last.take()) {
@@ -467,7 +464,9 @@ impl<'a> Client<'a> {
                         Ended::RateLimited {
                             retry_after: Some(wait),
                         }
-                    } else if gateway_retried && matches!(status, 502..=504) {
+                    } else if matches!(status, 502..=504) {
+                        // Resent only for a `GET` or a `DELETE`: `Resends`
+                        // stops a `POST` or a `PUT` here.
                         Ended::Answer {
                             status,
                             retry_after: None,
@@ -1798,6 +1797,12 @@ mod tests {
             Json::Object(with_rule_names(&bare, names(&["b"]))),
             json(r#"{"id":7,"ruleNames":["b"]}"#)
         );
+    }
+
+    #[test]
+    fn the_resends_are_the_standard_policys_and_the_platform_prints_its_name() {
+        assert_eq!(RetryPolicy::standard().max_retries, MAX_RATE_LIMITED);
+        assert_eq!(format!("{:?}", Sysdig::default()), "Sysdig { .. }");
     }
 
     #[test]
