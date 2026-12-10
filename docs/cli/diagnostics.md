@@ -488,8 +488,11 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_exception_shape`](#sysdig_exception_shape) | An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`). |
 | [`sysdig_list_in_value`](#sysdig_list_in_value) | A block list name appears in an exception value where Falco's expansion would not produce a value list. |
 | [`sysdig_list_self_reference`](#sysdig_list_self_reference) | A block list names itself as one of its items, so its own name stays in the expanded condition. |
+| [`sysdig_policy_write_conflict`](#sysdig_policy_write_conflict) | A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either. |
 | [`sysdig_priority`](#sysdig_priority) | `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively. |
+| [`sysdig_rate_limited`](#sysdig_rate_limited) | Sysdig's rate limit held after the waits a deploy allows. |
 | [`sysdig_rule_shape`](#sysdig_rule_shape) | A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both. |
+| [`sysdig_rule_write_dropped`](#sysdig_rule_write_dropped) | Sysdig answered a rule update without applying it. |
 | [`sysdig_source`](#sysdig_source) | Retired in opentide 1.3.0; `sysdig_source_unknown`, at the block's `source`, with the source to write (sysdig-1.1). |
 | [`sysdig_source_managed_only`](#sysdig_source_managed_only) | The Sysdig block's `source` is one only Sysdig-managed policies hold. |
 | [`sysdig_source_unknown`](#sysdig_source_unknown) | The Sysdig block's `source` is not an event source Sysdig runs. |
@@ -9075,6 +9078,22 @@ Remove the item, or name the other list you meant. To extend a list with another
         items: [bash, zsh, more_shells]   # deploys as proc.name in ( bash, zsh, fish, ksh )
 ```
 
+## sysdig_policy_write_conflict
+
+A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.0`). Sysdig applies a policy update that names a version older than the policy's (a lost update), so deploy reads each policy by id just before it writes it, with the version it read, and reads it back after. When the read-back lacks the rule's join or leave, or Sysdig answers `409`, deploy reads, writes and reads back once more, then fails the rule. The read-back confirms only deploy's own edit: an edit someone else made between deploy's read and its write can still be lost, and the short gap between the two is what keeps that unlikely. A rule created before the failure keeps its id in deployment state.
+
+### Example
+
+```text illustrative
+sysdig_policy_write_conflict: update policy 'opentide managed detections': adding rule 'Shell in container' did not hold after a retry (the policy read back without it): the policy is being changed on the tenant meanwhile; deploy again
+```
+
+### How to fix
+
+Something else is editing the policy at the same time: someone in the Sysdig Secure console, Terraform, or another deploy. Wait for it to finish, then deploy again; the next deploy joins or leaves the policy where this one did not.
+
 ## sysdig_priority
 
 `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively.
@@ -9091,6 +9110,22 @@ opentide validate
 
 Change the file where the frame points, then run `opentide validate` again.
 
+## sysdig_rate_limited
+
+Sysdig's rate limit held after the waits a deploy allows.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.0`). Sysdig answers `429` when a token has spent its requests for the window (the `X-Ratelimit-*` headers). A rate-limited request was not executed, so it is sent again whatever its method, a create or a policy update included, after the seconds its `Retry-After` gives, else until its `X-RateLimit-Reset`, else after 5 seconds, at most three times and never more than 120 seconds at once. The rule fails; the next rule is tried.
+
+### Example
+
+```text illustrative
+sysdig_rate_limited: create rule: still rate limited after 3 retries: Too many requests, retry in 5 seconds
+```
+
+### How to fix
+
+Deploy again later, or deploy fewer rules in one run. Other clients that share the token (Terraform, scripts) spend the same limit.
+
 ## sysdig_rule_shape
 
 A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both.
@@ -9106,6 +9141,22 @@ opentide validate
 ### How to fix
 
 Change the file where the frame points, then run `opentide validate` again.
+
+## sysdig_rule_write_dropped
+
+Sysdig answered a rule update without applying it.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.0`). Deploy reads the rule and sends the update with the version it read. Sysdig answers `200` to an update whose version is no longer the rule's and keeps the rule as it was, so deploy checks the answer: it must carry a higher version and the rule sent, compared as sysdig-1.1 normalises it: text with trailing white space ignored, `tags` as a set, a missing `source` as `syscall`, `priority` without case, exceptions with Falco's defaults, and Sysdig's own additions left out. An answer without them, or a `409`, fails the rule rather than report it updated. Sysdig also keeps a rule's name: an update that renames a rule is reported here.
+
+### Example
+
+```text illustrative
+sysdig_rule_write_dropped: update rule 10188574: the tenant answered HTTP 200 without the update (its details.output is not the one sent): the rule changed on the tenant since it was read; deploy again
+```
+
+### How to fix
+
+Deploy again: the next deploy reads the rule's current version. If it keeps failing, something else changes the rule between the read and the write (the console, Terraform, another deploy); stop it first. A renamed block's rule is kept under its old name on Sysdig.
 
 ## sysdig_source
 
