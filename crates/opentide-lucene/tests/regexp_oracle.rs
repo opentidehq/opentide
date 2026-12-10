@@ -3,7 +3,9 @@
 //! Set `OPENTIDE_LUCENE_REGEXP_VERDICTS` to a file of `VERDICT<TAB>body`
 //! lines, where `VERDICT` is what Lucene (with Elasticsearch's flags and work
 //! limit) said about the body: `OK`, `SYNTAX ...`, `COMPLEX ...`, or (Lucene 9's
-//! recursion limit) `DEPTH ...`. Bodies
+//! recursion limit) `DEPTH ...`. The check's own `UNCHECKED` (its work budget
+//! ran out, #2899) has no Lucene counterpart, so every such body counts as a
+//! disagreement: expected, and listed in the matrix's `UNCHECKED` column. Bodies
 //! use `\t`, `\n`, and `\\` escapes so a line holds any string.
 //! `OPENTIDE_LUCENE_REGEXP_STACK=8` compares with Lucene 9.12 (Elasticsearch
 //! 8.19) instead of Lucene 10 (Elasticsearch 9.x). The test

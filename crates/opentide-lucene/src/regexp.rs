@@ -344,9 +344,14 @@ fn complexity_problem(es8: &Verdict, es9: &Verdict) -> Option<Problem> {
             severity: Severity::Warning,
             at: None,
             message: format!(
-                "Elasticsearch {} cannot compile this regular expression ({cause}); {} accepts it",
+                "Elasticsearch {} cannot compile this regular expression ({cause}); {}",
                 if rejected9 { "9.x" } else { "8.19" },
-                if rejected9 { "8.19" } else { "9.x" },
+                match (rejected9, es8) {
+                    // 8.19's check ran out of `WORK_BUDGET`: not an acceptance.
+                    (true, Verdict::Unchecked) => "8.19 is too large for opentide to check",
+                    (true, _) => "8.19 accepts it",
+                    (false, _) => "9.x accepts it",
+                },
             ),
             syntax: false,
         }),

@@ -102,3 +102,21 @@ fn a_regexp_longer_than_1000_units_is_past_the_default_max_regex_length() {
     assert_eq!(length_problems(&format!("{}😀", "a".repeat(998))), 0);
     assert_eq!(length_problems(&format!("{}😀", "a".repeat(999))), 1);
 }
+
+#[test]
+fn a_regexp_9x_refuses_and_8_19_cannot_be_checked_on_claims_no_acceptance() {
+    // `[ab]*a[ab]{14}` needs 2^15 deterministic states; `.{10000,}` runs
+    // Lucene 9's minimizing out of the budget.
+    let body = "[ab]*a[ab]{14}.{10000,}";
+    assert_eq!(check(body, Stack::Es9), Verdict::TooComplex);
+    assert_eq!(check(body, Stack::Es8), Verdict::Unchecked);
+    let problems = elasticsearch_problems(body);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].severity, Severity::Warning);
+    let message = &problems[0].message;
+    assert!(
+        message.starts_with("Elasticsearch 9.x cannot compile this regular expression (")
+            && message.ends_with("); 8.19 is too large for opentide to check"),
+        "{message}"
+    );
+}
