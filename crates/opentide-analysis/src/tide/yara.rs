@@ -353,7 +353,7 @@ fn flow_items(
                 let mut text = String::new();
                 let mut map = Vec::new();
                 let mut breaks: Vec<usize> = Vec::new();
-                'lines: while at < end {
+                'lines: loop {
                     let line_start = at;
                     while at < end
                         && !matches!(bytes[at], b',' | b']')
