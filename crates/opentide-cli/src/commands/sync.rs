@@ -512,3 +512,42 @@ fn line(tenant: &TenantSync, check: bool) -> Text {
     text.push_str(&parts.join(" · "));
     text
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn synced(came: Came, seconds: f64) -> TenantSync {
+        TenantSync {
+            tenant: "eu3".into(),
+            folder: ".opentide/catalogs/sysdig/eu3".into(),
+            came,
+            counts: None,
+            changed: Vec::new(),
+            requests: 3,
+            seconds,
+        }
+    }
+
+    #[test]
+    fn a_row_rounds_its_seconds_to_the_millisecond() {
+        let row = synced(Came::Unchanged, 1.234_56).row(false);
+        assert_eq!(row.get("seconds"), Some(&Json::Float(1.235)));
+        let row = synced(Came::Unchanged, 80.6).row(false);
+        assert_eq!(row.get("seconds"), Some(&Json::Float(80.6)));
+        assert_eq!(row.get("requests").and_then(Json::as_u64), Some(3));
+    }
+
+    #[test]
+    fn a_refusal_says_the_tenants_words_when_it_gave_some() {
+        let refused = |detail: Option<&str>| ConnectorError::Refused {
+            platform: "sysdig".into(),
+            tenant: "eu3".into(),
+            message: "GET /x: HTTP 500".into(),
+            detail: detail.map(str::to_owned),
+        };
+        assert_eq!(describe(&refused(Some(" down "))), "GET /x: HTTP 500: down");
+        assert_eq!(describe(&refused(Some("  "))), "GET /x: HTTP 500");
+        assert_eq!(describe(&refused(None)), "GET /x: HTTP 500");
+    }
+}

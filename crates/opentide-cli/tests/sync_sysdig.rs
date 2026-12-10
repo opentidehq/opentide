@@ -527,3 +527,74 @@ fn meta_is_written_only_with_another_file_or_when_missing() {
     );
     assert!(read(ws.path(), "eu3", "meta.json").contains(&moved));
 }
+
+/// A sync writes only the files that changed: the others keep their bytes
+/// and their times.
+#[test]
+fn a_sync_writes_only_the_files_that_changed() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+    rt.block_on(tenant(&server, true));
+    let ws = workspace(&["eu3"], &server.uri());
+    assert_eq!(cli(ws.path(), &["sync", "sysdig"]).0, 0);
+    let time = |file: &str| {
+        std::fs::metadata(folder(ws.path(), "eu3").join(file))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    let kept = ["rules.json", "macros.json", "lists.json"].map(time);
+    let policies = time("policies.json");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    rt.block_on(tenant(&server, false));
+    let (code, out, _) = cli(ws.path(), &["--json", "sync", "sysdig"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        row(&document(&out)).get("changed").unwrap().to_compact(),
+        r#"["policies.json","meta.json"]"#
+    );
+    assert_eq!(["rules.json", "macros.json", "lists.json"].map(time), kept);
+    assert_ne!(time("policies.json"), policies);
+}
+
+/// `--check` over two tenants, one of which drifted: the failure and the
+/// next step name that one only.
+#[test]
+fn check_names_only_the_tenants_that_drifted() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (prod, lab) = rt.block_on(async {
+        let prod = MockServer::start().await;
+        let lab = MockServer::start().await;
+        tenant(&prod, true).await;
+        tenant(&lab, true).await;
+        (prod, lab)
+    });
+    let ws = workspace(&["prod"], &prod.uri());
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "\n[[tenants]]\nname = \"lab\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\n\
+         url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+        lab.uri()
+    ));
+    std::fs::write(&config, text).unwrap();
+    assert_eq!(cli(ws.path(), &["sync", "sysdig"]).0, 0);
+    rt.block_on(tenant(&lab, false));
+    let (code, out, _) = cli(ws.path(), &["--json", "sync", "sysdig", "--check"]);
+    assert_eq!(code, 1, "{out}");
+    let checked = document(&out);
+    assert_eq!(
+        checked.get("message").and_then(Json::as_str),
+        Some("The Sysdig snapshot of lab differs from the tenant: run opentide sync sysdig")
+    );
+    let Some(Json::Array(next)) = checked.get("next_actions") else {
+        panic!("{out}")
+    };
+    let commands: Vec<Option<&str>> = next
+        .iter()
+        .map(|action| action.get("command").and_then(Json::as_str))
+        .collect();
+    assert_eq!(commands, [Some("opentide --json sync sysdig --tenant lab")]);
+}

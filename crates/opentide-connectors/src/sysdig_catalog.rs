@@ -199,8 +199,9 @@ impl Definition {
 struct Window {
     /// `X-Ratelimit-Remaining`, less the requests sent since.
     remaining: Option<u64>,
-    /// `X-Ratelimit-Reset`: when the window resets, in seconds since the
-    /// Unix epoch.
+    /// When the window resets, in seconds since the Unix epoch, as
+    /// `X-Ratelimit-Reset` said it when heard (read as Sysdig's own client
+    /// reads it: [`crate::sysdig::reset_wait`]).
     reset: Option<u64>,
 }
 
@@ -224,22 +225,33 @@ impl Window {
         None
     }
 
-    /// The window an answer's headers give, when it gives both.
-    fn heard(&mut self, remaining: Option<&str>, reset: Option<&str>) {
-        let number = |value: Option<&str>| value.and_then(|value| value.trim().parse::<u64>().ok());
-        if let (Some(remaining), Some(reset)) = (number(remaining), number(reset)) {
+    /// The window an answer's headers give at `now`, when it gives both.
+    fn heard(&mut self, remaining: Option<&str>, reset: Option<&str>, now: jiff::Timestamp) {
+        let remaining = remaining.and_then(|value| value.trim().parse::<u64>().ok());
+        let reset = reset.and_then(|value| crate::sysdig::reset_wait(value, now));
+        if let (Some(remaining), Some(reset)) = (remaining, reset) {
             self.remaining = Some(remaining);
-            self.reset = Some(reset);
+            self.reset = Some(epoch(now).saturating_add(reset.as_secs()));
         }
     }
 }
 
-/// Seconds since the Unix epoch, by the system's clock (what
-/// `X-Ratelimit-Reset` counts in).
-fn epoch_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
+/// `now` in seconds since the Unix epoch (0 before it).
+fn epoch(now: jiff::Timestamp) -> u64 {
+    u64::try_from(now.as_second()).unwrap_or(0)
+}
+
+/// The `Retry-After` a rate-limited answer is waited out by, in whole
+/// seconds: its own, else its `X-RateLimit-Reset`, as Sysdig's own client
+/// reads them ([`crate::sysdig::rate_limit_wait`]); `None` when neither
+/// reads, so [`RATE_LIMIT`]'s 5 s is waited.
+fn rate_limited(
+    retry_after: Option<&str>,
+    reset: Option<&str>,
+    now: jiff::Timestamp,
+) -> Option<String> {
+    crate::sysdig::rate_limit_wait(retry_after, reset, now)
+        .map(|nanos| nanos.div_ceil(1_000_000_000).to_string())
 }
 
 /// The reader of one tenant.
@@ -271,7 +283,7 @@ impl Reader<'_> {
             .window
             .lock()
             .ok()
-            .and_then(|mut window| window.take(epoch_now()));
+            .and_then(|mut window| window.take(epoch(jiff::Timestamp::now())));
         if let Some(wait) = wait {
             self.pacer.clock().sleep(wait, self.cx.cancel).await?;
         }
@@ -302,11 +314,15 @@ impl Reader<'_> {
         let answered = RATE_LIMIT
             .wait_out(self.pacer.clock(), self.cx.cancel, || async {
                 self.paced().await?;
-                let (answer, retry_after) = self.fetch(url.as_str()).await?;
-                Ok::<_, ConnectorError>(if matches!(answer.status, 429 | 502 | 503 | 504) {
-                    Attempt::RateLimited(retry_after)
-                } else {
-                    Attempt::Done(answer)
+                let (answer, retry_after, reset) = self.fetch(url.as_str()).await?;
+                Ok::<_, ConnectorError>(match answer.status {
+                    429 => Attempt::RateLimited(rate_limited(
+                        retry_after.as_deref(),
+                        reset.as_deref(),
+                        jiff::Timestamp::now(),
+                    )),
+                    502..=504 => Attempt::RateLimited(retry_after),
+                    _ => Attempt::Done(answer),
                 })
             })
             .await?;
@@ -343,9 +359,12 @@ impl Reader<'_> {
         })
     }
 
-    /// One `GET`: the answer and its `Retry-After`; the window its
-    /// rate-limit headers give is kept.
-    async fn fetch(&self, url: &str) -> Result<(Answer, Option<String>), ConnectorError> {
+    /// One `GET`: the answer, its `Retry-After` and its
+    /// `X-RateLimit-Reset`; the window its rate-limit headers give is kept.
+    async fn fetch(
+        &self,
+        url: &str,
+    ) -> Result<(Answer, Option<String>, Option<String>), ConnectorError> {
         let token = self.cx.tenant.secret("api_token")?;
         let request = self
             .cx
@@ -370,10 +389,12 @@ impl Reader<'_> {
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned)
         };
+        let reset = header("x-ratelimit-reset");
         if let Ok(mut window) = self.window.lock() {
             window.heard(
                 header("x-ratelimit-remaining").as_deref(),
-                header("x-ratelimit-reset").as_deref(),
+                reset.as_deref(),
+                jiff::Timestamp::now(),
             );
         }
         let retry_after = header("retry-after");
@@ -383,6 +404,7 @@ impl Reader<'_> {
         Ok((
             Answer::new(status, content_type, body, started.elapsed(), &credentials),
             retry_after,
+            reset,
         ))
     }
 
@@ -733,38 +755,69 @@ mod tests {
         assert_eq!((custom.name.as_str(), custom.kind.as_str()), ("p", "falco"));
     }
 
+    /// The epoch second the window tests count from: a Unix time, as
+    /// Sysdig sends its reset.
+    const NOW: u64 = 1_800_000_000;
+
+    fn at(second: u64) -> jiff::Timestamp {
+        jiff::Timestamp::from_second(i64::try_from(second).unwrap()).unwrap()
+    }
+
     #[test]
     fn the_window_waits_for_its_reset_once_the_reserve_is_reached() {
         let mut window = Window::default();
         // No headers yet: no wait.
-        assert_eq!(window.take(100), None);
-        window.heard(Some("9"), Some("130"));
+        assert_eq!(window.take(NOW), None);
+        window.heard(Some("9"), Some(&(NOW + 30).to_string()), at(NOW));
         // 9, then 8 remain: above the reserve.
-        assert_eq!(window.take(100), None);
-        assert_eq!(window.take(100), None);
+        assert_eq!(window.take(NOW), None);
+        assert_eq!(window.take(NOW), None);
         assert_eq!(window.remaining, Some(RESERVE));
         // At the reserve: until the reset, and a second.
-        assert_eq!(window.take(100), Some(Duration::from_secs(31)));
+        assert_eq!(window.take(NOW), Some(Duration::from_secs(31)));
         // Waited once: nothing more until an answer says where it is.
-        assert_eq!(window.take(100), None);
+        assert_eq!(window.take(NOW), None);
         // A reset already past waits for nothing; a far one at most the cap.
-        window.heard(Some("0"), Some("50"));
-        assert_eq!(window.take(100), None);
-        window.heard(Some("0"), Some("100000"));
-        assert_eq!(window.take(100), Some(MAX_BACKOFF));
-        window.heard(Some("3"), Some("100"));
-        assert_eq!(window.take(100), Some(Duration::from_secs(1)));
+        window.heard(Some("0"), Some(&(NOW - 50).to_string()), at(NOW));
+        assert_eq!(window.take(NOW), Some(Duration::from_secs(1)));
+        window.heard(Some("0"), Some(&(NOW + 100_000).to_string()), at(NOW));
+        assert_eq!(window.take(NOW), Some(MAX_BACKOFF));
+        // A small reset counts seconds from now, as Sysdig's client reads it.
+        window.heard(Some("3"), Some("20"), at(NOW));
+        assert_eq!(window.take(NOW), Some(Duration::from_secs(21)));
+        // A reset that has passed by the time of the next request.
+        window.heard(Some("3"), Some("20"), at(NOW));
+        assert_eq!(window.take(NOW + 40), None);
     }
 
     #[test]
     fn a_window_needs_both_headers_as_numbers() {
         let mut window = Window::default();
-        window.heard(Some("3"), None);
-        window.heard(None, Some("100"));
-        window.heard(Some("x"), Some("100"));
-        window.heard(Some("3"), Some("soon"));
+        window.heard(Some("3"), None, at(NOW));
+        window.heard(None, Some("100"), at(NOW));
+        window.heard(Some("x"), Some("100"), at(NOW));
+        window.heard(Some("3"), Some("soon"), at(NOW));
         assert!(window.remaining.is_none() && window.reset.is_none());
-        window.heard(Some(" 3 "), Some("100"));
-        assert_eq!((window.remaining, window.reset), (Some(3), Some(100)));
+        window.heard(Some(" 3 "), Some("100"), at(NOW));
+        assert_eq!((window.remaining, window.reset), (Some(3), Some(NOW + 100)));
+    }
+
+    #[test]
+    fn a_rate_limit_waits_its_retry_after_then_its_reset_in_whole_seconds() {
+        assert_eq!(
+            rate_limited(Some("2"), Some("9"), at(NOW)),
+            Some("2".to_owned())
+        );
+        assert_eq!(
+            rate_limited(Some("x"), Some("9"), at(NOW)),
+            Some("9".to_owned())
+        );
+        assert_eq!(
+            rate_limited(None, Some(&(NOW + 7).to_string()), at(NOW)),
+            Some("7".to_owned())
+        );
+        // Neither reads: the policy's own 5 s.
+        assert_eq!(rate_limited(None, Some("x"), at(NOW)), None);
+        assert_eq!(rate_limited(None, None, at(NOW)), None);
     }
 }

@@ -503,6 +503,30 @@ mod tests {
     }
 
     #[test]
+    fn only_a_folder_a_tenant_can_name_is_a_tenant() {
+        let root = Path::new("/ws");
+        let fs = written(&snapshot(), "eu3");
+        let base = root.join(OPENTIDE_DIR).join(FOLDER);
+        fs.write(base.join("README.md"), "not a tenant");
+        fs.create_dir(base.join(".hidden"));
+        fs.create_dir(base.join("lab"));
+        assert_eq!(tenants(&fs, root), ["eu3", "lab"]);
+    }
+
+    #[test]
+    fn a_meta_that_cannot_be_read_is_an_error_not_no_snapshot() {
+        let root = Path::new("/ws");
+        let fs = MemoryFs::new();
+        // A folder where meta.json should be: read fails, and not as
+        // NotFound.
+        fs.create_dir(folder(root, "eu3").join(META_FILE));
+        assert!(matches!(
+            read(&fs, root, "eu3"),
+            Err(SnapshotError::Read { .. })
+        ));
+    }
+
+    #[test]
     fn a_missing_or_broken_data_file_is_an_error_naming_it() {
         let root = Path::new("/ws");
         let meta = text(&Meta::default());
