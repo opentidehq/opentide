@@ -13,6 +13,10 @@
 //!   `.../groups?name=<name>` once per name for every definition's
 //!   condition or items (the endpoint takes one name per request).
 //!
+//! Sysdig answers each listing whole: none of them pages (EU3, December
+//! 2026: 46 policies, 1,302 rules, 905 macros and 385 lists, each in one
+//! answer).
+//!
 //! A tenant with Sysdig's catalogue takes about 1,300 requests, more than
 //! the 1,000 its rate limit allows in a window, so the requests are paced
 //! ([`PACED_CALLS`] in any [`PACE_WINDOW`], on the caller's [`Pacer`]) and

@@ -423,3 +423,64 @@ fn a_workspace_without_sysdig_tenants_is_refused() {
     assert_eq!(code, 2, "{out}");
     assert!(out.contains("sysdig has no tenants configured"), "{out}");
 }
+
+/// A snapshot checked out with CRLF line endings (`core.autocrlf`) is the
+/// same snapshot: nothing is written, and `--check` passes.
+#[test]
+fn crlf_line_endings_are_no_change() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+    rt.block_on(tenant(&server, true));
+    let ws = workspace(&["eu3"], &server.uri());
+    assert_eq!(cli(ws.path(), &["sync", "sysdig"]).0, 0);
+    for file in [
+        "policies.json",
+        "macros.json",
+        "lists.json",
+        "rules.json",
+        "meta.json",
+    ] {
+        let path = folder(ws.path(), "eu3").join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace('\n', "\r\n")).unwrap();
+    }
+    let (code, out, _) = cli(ws.path(), &["--json", "sync", "sysdig", "--check"]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out, _) = cli(ws.path(), &["--json", "sync", "sysdig"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        row(&document(&out)).get("changed").unwrap().to_compact(),
+        "[]"
+    );
+    assert!(read(ws.path(), "eu3", "meta.json").contains("\r\n"));
+}
+
+/// Two tenants whose names differ only by case would share a folder on
+/// macOS and Windows: the second fails, the first is synced.
+#[test]
+fn tenants_whose_names_differ_only_by_case_do_not_share_a_folder() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+    rt.block_on(tenant(&server, true));
+    let ws = workspace(&["Prod", "prod"], &server.uri());
+    let (code, out, _) = cli(ws.path(), &["--json", "sync", "sysdig"]);
+    assert_eq!(code, 1, "{out}");
+    let document = document(&out);
+    let Some(Json::Array(rows)) = document.get("tenants") else {
+        panic!("{out}")
+    };
+    assert_eq!(
+        rows[0].get("status").and_then(Json::as_str),
+        Some("changed")
+    );
+    assert_eq!(rows[1].get("status").and_then(Json::as_str), Some("failed"));
+    assert!(
+        rows[1]
+            .get("error")
+            .and_then(Json::as_str)
+            .unwrap()
+            .contains("only by case"),
+        "{out}"
+    );
+    assert!(folder(ws.path(), "Prod").join("meta.json").is_file());
+}

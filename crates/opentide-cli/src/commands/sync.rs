@@ -143,15 +143,20 @@ impl TenantSync {
     }
 }
 
+/// Whether the file at `path` holds `text`, its line endings aside: a
+/// checkout with `core.autocrlf` gives the files back with CRLF, which is
+/// no change of the tenant's.
+fn holds(path: &Path, text: &str) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|kept| kept.replace("\r\n", "\n") == text)
+}
+
 /// The files of `snapshot` (and its `meta`) that differ from what `folder`
 /// holds, by name, in the order they are written; `meta.json` is listed
 /// when a data file changed, or when its URL or counts did.
 fn differing(folder: &Path, files: &[(&'static str, String)], meta: &Meta) -> Vec<String> {
     let mut changed: Vec<String> = files
         .iter()
-        .filter(|(name, text)| {
-            std::fs::read_to_string(folder.join(name)).ok().as_deref() != Some(text.as_str())
-        })
+        .filter(|(name, text)| !holds(&folder.join(name), text))
         .map(|(name, _)| (*name).to_owned())
         .collect();
     let kept: Option<Meta> = std::fs::read(folder.join(META_FILE))
@@ -373,10 +378,31 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
         .collect();
     log_unset(&owned, cx.env, "a sync");
     let environment = Environment::from_pairs(cx.env.iter());
-    let synced: Vec<TenantSync> = owned
-        .iter()
-        .map(|tenant| sync_tenant(tenant, &root, &environment, args, cx))
-        .collect();
+    let mut folders: Vec<String> = Vec::new();
+    let mut synced: Vec<TenantSync> = Vec::new();
+    for tenant in &owned {
+        // Two names that differ only by case are one folder on macOS and
+        // Windows: the second would write over the first's snapshot.
+        let folded = tenant.name.to_lowercase();
+        if folders.contains(&folded) {
+            synced.push(TenantSync {
+                tenant: tenant.name.clone(),
+                folder: format!(".opentide/{}/{}", snapshot::FOLDER, tenant.name),
+                came: Came::Failed(format!(
+                    "another tenant's name differs from {:?} only by case, so their snapshots \
+                     would share a folder: rename one of them",
+                    tenant.name
+                )),
+                counts: None,
+                changed: Vec::new(),
+                requests: 0,
+                seconds: 0.0,
+            });
+            continue;
+        }
+        folders.push(folded);
+        synced.push(sync_tenant(tenant, &root, &environment, args, cx));
+    }
     report(args, cx, &synced)
 }
 
