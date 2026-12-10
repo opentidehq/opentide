@@ -456,9 +456,9 @@ fn a_rule_without_a_block_fails() {
     }
 }
 
-/// A dry run's entry lists the runtime policies the block names, beside its
-/// body: a deploy takes them before the tenant's. A block that names none
-/// lists none.
+/// A dry run's entry lists the Sysdig policy ids the block names, beside its
+/// body (sysdig-1.1): a deploy takes them instead of the tenant's. A block
+/// that names none lists none.
 #[test]
 fn the_preview_lists_the_blocks_own_policies() {
     let entry = |block: &str| {
@@ -474,10 +474,11 @@ fn the_preview_lists_the_blocks_own_policies() {
         let rule = Rule::new(object.root().unwrap(), None);
         preview::preview(&cx, &PlatformKey::new("sysdig"), &rule)
     };
-    let named = entry("    status: STAGING\n    condition: proc.name = x\n    policies: [a, b]\n");
+    let named =
+        entry("    status: STAGING\n    condition: proc.name = x\n    policies: [101, 102]\n");
     assert_eq!(
         named.get("policies").map(Json::to_compact).as_deref(),
-        Some(r#"["a","b"]"#)
+        Some("[101,102]")
     );
     let unnamed = entry("    status: STAGING\n    condition: proc.name = x\n");
     assert!(
@@ -487,11 +488,10 @@ fn the_preview_lists_the_blocks_own_policies() {
     );
 }
 
-/// `policies: []` names no policy, which is not the same as naming none: the
-/// block's list, empty, replaces the tenant's (`block_policies` is
-/// `Some([])`, and a deploy joins no policy), and a dry run lists it.
+/// A block's ids are read as written (`block_policies`), and a dry run lists
+/// them; `policies: []` is refused (`sysdig_policy_required`, sysdig-1.1).
 #[test]
-fn an_empty_policies_list_replaces_the_tenants_policies_with_none() {
+fn the_blocks_policy_ids_are_read_as_written() {
     let policies = |block: &str| {
         let workspace = workspace(block);
         let index = workspace.index().clone();
