@@ -1154,6 +1154,16 @@ fn print_operator(p: &mut P<'_>) {
     p.done(m, K::PRINT_OPERATOR);
 }
 
+/// `datatable (…) […]` or `externaldata (…) […]`, at its keyword: a
+/// function's argument ([`super::expr`]).
+pub(super) fn tabular_literal(p: &mut P<'_>) {
+    if p.at(K::DATATABLE_KW) {
+        datatable(p);
+    } else {
+        externaldata(p);
+    }
+}
+
 /// `datatable (a: string, b: int) [ "x", 1 ]`
 fn datatable(p: &mut P<'_>) {
     let m = p.start();

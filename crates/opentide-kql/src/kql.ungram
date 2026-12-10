@@ -427,7 +427,8 @@ ArgumentList = '(' (Argument (',' Argument)*)? ')'
 IndexExpr = object:Expr '.'? '[' index:Expr ']'
 
 FunctionCall = name:'ident' '(' (Argument (',' Argument)*)? ')'
-Argument = NamedArgument | StarArg | Expr
+// `f(datatable(a: long)[1])`: a tabular literal is an argument of its own.
+Argument = NamedArgument | StarArg | DatatableExpression | ExternaldataExpression | Expr
 // `_Im_NetworkSession(starttime = ago(1d))`.
 NamedArgument = name:'ident' '=' value:Expr
 StarArg = '*'

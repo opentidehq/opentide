@@ -1913,12 +1913,24 @@ exit: 0
       "meaning": "A block list names itself as one of its items, so its own name stays in the expanded condition."
     },
     {
+      "code": "sysdig_policy_write_conflict",
+      "meaning": "A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either."
+    },
+    {
       "code": "sysdig_priority",
       "meaning": "`priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively."
     },
     {
+      "code": "sysdig_rate_limited",
+      "meaning": "Sysdig's rate limit held after the waits a deploy allows."
+    },
+    {
       "code": "sysdig_rule_shape",
       "meaning": "A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both."
+    },
+    {
+      "code": "sysdig_rule_write_dropped",
+      "meaning": "Sysdig answered a rule update without applying it."
     },
     {
       "code": "sysdig_source",
@@ -2261,13 +2273,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "562 diagnostic codes",
+  "message": "565 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 562
+    "codes": 565
   }
 }
 
