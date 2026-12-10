@@ -371,7 +371,20 @@ fn distinct_operator(p: &mut P<'_>) -> K {
 /// `render` and its legacy properties.
 fn render_operator(p: &mut P<'_>) -> K {
     p.bump();
-    p.expect_name();
+    // `3Dchart`, Kusto's one chart type that starts with a digit, is the
+    // number `3` and the word `Dchart` to the lexer (#3440): both are the
+    // chart's name. Lower-case `3dchart`, a timespan then `chart`, Kusto
+    // rejects too.
+    if p.current() == K::NUMBER
+        && p.nth_text(0) == "3"
+        && p.nth_text(1) == "Dchart"
+        && p.tokens_touch(0, 1)
+    {
+        p.bump_as(K::IDENT);
+        p.bump_as(K::IDENT);
+    } else {
+        p.expect_name();
+    }
     // The legacy properties before `with`: `render barchart kind=stacked`.
     // Kusto reads `kind` and `accumulate` as an option value,
     // `title` as a primary expression with no operator after it.
