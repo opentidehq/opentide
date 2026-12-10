@@ -488,9 +488,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_exception_shape`](#sysdig_exception_shape) | An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`). |
 | [`sysdig_list_in_value`](#sysdig_list_in_value) | A block list name appears in an exception value where Falco's expansion would not produce a value list. |
 | [`sysdig_list_self_reference`](#sysdig_list_self_reference) | A block list names itself as one of its items, so its own name stays in the expanded condition. |
-| [`sysdig_policy_id`](#sysdig_policy_id) | An item of `policies` is not a Sysdig policy id (an integer of at least 1), or an id is named twice. |
-| [`sysdig_policy_name`](#sysdig_policy_name) | A Sysdig policy is given by name (the sysdig-1.0 form): a policy is named by its integer id, and `opentide migrate sysdig` resolves names to ids. |
-| [`sysdig_policy_required`](#sysdig_policy_required) | A new Sysdig rule joins no policy: `policies` is empty, or neither the block nor the tenant names one; Sysdig runs only the rules a policy holds. |
+| [`sysdig_policy_id`](#sysdig_policy_id) | An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice. |
+| [`sysdig_policy_name`](#sysdig_policy_name) | A Sysdig policy is given by its name, where sysdig-1.1 names a policy by its integer id. |
+| [`sysdig_policy_required`](#sysdig_policy_required) | A new Sysdig rule joins no runtime policy. |
 | [`sysdig_policy_write_conflict`](#sysdig_policy_write_conflict) | A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either. |
 | [`sysdig_priority`](#sysdig_priority) | `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively. |
 | [`sysdig_rate_limited`](#sysdig_rate_limited) | Sysdig's rate limit held after the waits a deploy allows. |
@@ -9083,51 +9083,63 @@ Remove the item, or name the other list you meant. To extend a list with another
 
 ## sysdig_policy_id
 
-An item of `policies` is not a Sysdig policy id (an integer of at least 1), or an id is named twice.
+An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice.
 
-Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at the item of `configurations.sysdig.policies`, and shown by an editor running `opentide lsp start`. A Sysdig policy id is an integer of at least 1; a boolean, a fraction, zero or a negative number is none, and an id named twice joins the rule to the policy once.
 
 ### Example
 
-```text
-opentide validate
+```yaml
+configurations:
+  sysdig:
+    status: STAGING
+    condition: spawned_process and container and proc.name = sh
+    policies: [101, 101, 0]
 ```
 
 ### How to fix
 
-Change the file where the frame points, then run `opentide validate` again.
+Name each policy once, by its Sysdig id: `policies: [101]`.
 
 ## sysdig_policy_name
 
-A Sysdig policy is given by name (the sysdig-1.0 form): a policy is named by its integer id, and `opentide migrate sysdig` resolves names to ids.
+A Sysdig policy is given by its name, where sysdig-1.1 names a policy by its integer id.
 
-Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at the item of `configurations.sysdig.policies` that is a name, and shown by an editor running `opentide lsp start`. Sysdig policy names are unique only per policy type, and deploy matched them by name alone, so sysdig-1.1 names each policy by its Sysdig id. A block that still declares `platform::sysdig::1.0` is read under 1.1's rules, so it reports this too. `opentide deploy` also refuses, before any write, a policy id given as text that is not plain decimal digits of at least 1 (`0`, `-1`, `007`, ` 7`).
 
 ### Example
 
-```text
-opentide validate
+```yaml
+configurations:
+  sysdig:
+    status: STAGING
+    condition: spawned_process and container and proc.name = sh
+    policies: [opentide runtime detections]   # a name
 ```
 
 ### How to fix
 
-Change the file where the frame points, then run `opentide validate` again.
+Run `opentide migrate sysdig --live --apply`: it resolves each name to its id on the block's tenants, by name and by the policy type of the block's source, and keeps the name as a comment (`- 101  # opentide runtime detections`). Or write the id yourself: Sysdig Secure shows it in the policy's URL.
 
 ## sysdig_policy_required
 
-A new Sysdig rule joins no policy: `policies` is empty, or neither the block nor the tenant names one; Sysdig runs only the rules a policy holds.
+A new Sysdig rule joins no runtime policy.
 
-Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`) whose `configurations.sysdig.policies` is an empty list, and shown by an editor running `opentide lsp start`. Sysdig runs only the rules a policy holds, so a rule in no policy never alerts. A block's `policies` replaces the tenant's, so an empty list does not mean "the tenant's": leave `policies` out to take them. A tuning (`append_to_rule`) joins no policy and is exempt.
 
 ### Example
 
-```text
-opentide validate
+```yaml
+configurations:
+  sysdig:
+    status: STAGING
+    condition: spawned_process and container and proc.name = sh
+    policies: []
 ```
 
 ### How to fix
 
-Change the file where the frame points, then run `opentide validate` again.
+Name at least one Sysdig policy id (`policies: [101]`), or leave `policies` out so the rule joins the tenant's policies.
 
 ## sysdig_policy_write_conflict
 

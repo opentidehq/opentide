@@ -1914,15 +1914,15 @@ exit: 0
     },
     {
       "code": "sysdig_policy_id",
-      "meaning": "An item of `policies` is not a Sysdig policy id (an integer of at least 1), or an id is named twice."
+      "meaning": "An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice."
     },
     {
       "code": "sysdig_policy_name",
-      "meaning": "A Sysdig policy is given by name (the sysdig-1.0 form): a policy is named by its integer id, and `opentide migrate sysdig` resolves names to ids."
+      "meaning": "A Sysdig policy is given by its name, where sysdig-1.1 names a policy by its integer id."
     },
     {
       "code": "sysdig_policy_required",
-      "meaning": "A new Sysdig rule joins no policy: `policies` is empty, or neither the block nor the tenant names one; Sysdig runs only the rules a policy holds."
+      "meaning": "A new Sysdig rule joins no runtime policy."
     },
     {
       "code": "sysdig_policy_write_conflict",
