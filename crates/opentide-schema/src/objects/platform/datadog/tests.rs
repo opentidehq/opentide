@@ -33,6 +33,7 @@ fn fixture(name: &str) -> &'static str {
         "invalid/rule-datadog-window.yaml",
         "invalid/rule-datadog-sequence.yaml",
         "invalid/rule-datadog-tag.yaml",
+        "invalid/rule-datadog-case-name.yaml",
     )
 }
 
@@ -107,6 +108,7 @@ fn each_invalid_fixture_fails_with_its_code() {
         ("rule-datadog-window.yaml", "datadog_duration"),
         ("rule-datadog-sequence.yaml", "datadog_method_unsupported"),
         ("rule-datadog-tag.yaml", "datadog_tag"),
+        ("rule-datadog-case-name.yaml", "datadog_case_name"),
     ] {
         let node = yaml_block(&format!("invalid/{name}"));
         let mut cx = Context::new();
@@ -1002,6 +1004,15 @@ fn impossible_travel_location_and_baseline() {
             "{bad}"
         );
     }
+    // A condition on a travel case: "This detection method requires a case without a condition".
+    assert_eq!(
+        findings(&json!({
+            "queries": [{"query": "x"}],
+            "detection": {"method": "impossible_travel"},
+            "cases": [{"condition": "a > 0"}],
+        })),
+        vec![("datadog_condition", at(&["cases", "0", "condition"]))]
+    );
     assert_eq!(
         findings(&json!({"queries": [{"query": "x", "location": "@a"}]})),
         vec![("datadog_measure", at(&["queries", "0", "location"]))],
@@ -1097,5 +1108,42 @@ fn the_new_keys_are_part_of_the_model() {
             .detection
             .and_then(|detection| detection.learning_threshold),
         Some(1)
+    );
+}
+
+#[test]
+fn case_names() {
+    // One case may go unnamed (Datadog's own rules have many such).
+    assert!(codes(&json!({"cases": [{"condition": "a > 5"}]})).is_empty());
+    // With more than one, Datadog refuses an empty, a blank and a repeated
+    // name (#1918's probes: "Case name cannot be empty when there are
+    // multiple cases", "Case name must be unique").
+    assert_eq!(
+        findings(&json!({"cases": [
+            {"condition": "a > 5"},
+            {"name": "many", "condition": "a > 50"},
+        ]})),
+        vec![("datadog_case_name", at(&["cases", "0"]))]
+    );
+    assert_eq!(
+        findings(&json!({"cases": [
+            {"name": " ", "condition": "a > 5"},
+            {"name": "many", "condition": "a > 50"},
+        ]})),
+        vec![("datadog_case_name", at(&["cases", "0", "name"]))]
+    );
+    assert_eq!(
+        findings(&json!({"cases": [
+            {"name": "many", "condition": "a > 5"},
+            {"name": "many", "condition": "a > 50"},
+        ]})),
+        vec![("datadog_case_name", at(&["cases", "1", "name"]))]
+    );
+    assert!(
+        codes(&json!({"cases": [
+            {"name": "some", "condition": "a > 5"},
+            {"name": "many", "condition": "a > 50"},
+        ]}))
+        .is_empty()
     );
 }

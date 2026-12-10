@@ -153,7 +153,7 @@ pub const DEFAULT_MAX_DURATION: &str = "1d";
 pub const DEFAULT_NEW_VALUE_LEARNING: &str = "1d";
 
 /// What each constraint code says (RFC §5.9).
-pub const CODE_MESSAGES: [(&str, &str); 10] = [
+pub const CODE_MESSAGES: [(&str, &str); 11] = [
     (
         "datadog_method_unsupported",
         "detection.method is threshold, new_value, anomaly or impossible_travel",
@@ -190,6 +190,11 @@ pub const CODE_MESSAGES: [(&str, &str); 10] = [
     (
         "datadog_severity",
         "a case severity is info, low, medium, high or critical",
+    ),
+    (
+        "datadog_case_name",
+        "in a block with more than one case, every case has a name, not blank, and no two \
+         share one",
     ),
     (
         "datadog_tag",
@@ -410,7 +415,7 @@ model! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(extend("tide.template.required" = true))]
         pub condition: Option<String>,
-        /// The case's name.
+        /// The case's name. Required, and unique, when the block has more than one case.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub name: Option<String>,
         /// `info`, `low`, `medium`, `high`, or `critical`. Default: from `response.alert_severity`, else
@@ -1338,9 +1343,54 @@ fn comparison_findings(
     known_names
 }
 
+/// Datadog names every case of a rule with more than one: a blank name is
+/// refused ("Case name cannot be empty when there are multiple cases"), and
+/// so is a repeated one ("Case name must be unique"). One case may go
+/// unnamed.
+fn case_name_findings(block: Node<'_>) -> Vec<Finding> {
+    let cases = items(field(block, "cases"));
+    let mut findings = Vec::new();
+    if cases.len() < 2 {
+        return findings;
+    }
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for (index, case) in cases.iter().enumerate() {
+        if !matches!(case.value(), Value::Map(_)) {
+            continue;
+        }
+        let at = vec![key("cases"), PathSegment::Index(index)];
+        let written = field(case, "name");
+        match text(written).filter(|name| !name.trim().is_empty()) {
+            None => findings.push(Finding::new(
+                "datadog_case_name",
+                if written.is_some() {
+                    path(&at, "name")
+                } else {
+                    at
+                },
+                format!(
+                    "a rule with {} cases names each one, and Datadog refuses an empty name: \
+                     add a name",
+                    cases.len()
+                ),
+            )),
+            Some(name) if !seen.insert(name) => findings.push(Finding::new(
+                "datadog_case_name",
+                path(&at, "name"),
+                format!(
+                    "two cases go by the name {}, and Datadog refuses a repeated case name",
+                    repr::quote(name)
+                ),
+            )),
+            Some(_) => {}
+        }
+    }
+    findings
+}
+
 fn case_findings(block: Node<'_>, method: Option<&str>, window: Option<i64>) -> Vec<Finding> {
     let names = query_names(block);
-    let mut findings = Vec::new();
+    let mut findings = case_name_findings(block);
     let mut used: BTreeSet<String> = BTreeSet::new();
     let mut every_condition_read = true;
     let mut any_condition = false;
@@ -1373,12 +1423,19 @@ fn case_findings(block: Node<'_>, method: Option<&str>, window: Option<i64>) -> 
             }
             continue;
         };
-        if method == Some("new_value") {
+        if let Some(method @ ("new_value" | "impossible_travel")) = method {
+            let signal = if method == "new_value" {
+                "a new value"
+            } else {
+                "the travel"
+            };
             findings.push(Finding::new(
                 "datadog_condition",
                 condition_path,
-                "method: new_value takes no condition, and Datadog refuses one: a new value is \
-                 the signal; remove it",
+                format!(
+                    "method: {method} takes no condition, and Datadog refuses one: {signal} is \
+                     the signal; remove it"
+                ),
             ));
             continue;
         }

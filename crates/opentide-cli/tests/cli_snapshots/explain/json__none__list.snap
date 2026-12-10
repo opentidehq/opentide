@@ -1,5 +1,6 @@
 ---
 source: crates/opentide-cli/tests/common/snapshot.rs
+assertion_line: 1248
 description: explain/json/none/list
 ---
 args: opentide --json explain
@@ -299,6 +300,10 @@ exit: 0
     {
       "code": "datadog_calculated_field_in_rule",
       "meaning": "A detection rule's query names a calculated field (`#name`): real-time detection rules have none, so the clause never matches."
+    },
+    {
+      "code": "datadog_case_name",
+      "meaning": "A Datadog rule with more than one case leaves a case unnamed, or names two cases alike."
     },
     {
       "code": "datadog_cidr",
@@ -2253,13 +2258,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "560 diagnostic codes",
+  "message": "561 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 560
+    "codes": 561
   }
 }
 

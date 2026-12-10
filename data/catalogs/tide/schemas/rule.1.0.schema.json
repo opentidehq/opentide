@@ -675,7 +675,7 @@
           ]
         },
         "name": {
-          "description": "The case's name.",
+          "description": "The case's name. Required, and unique, when the block has more than one case.",
           "type": [
             "string",
             "null"

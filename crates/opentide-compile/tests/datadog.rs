@@ -321,6 +321,49 @@ fn tags_keep_their_case() {
     assert_eq!(tags.last(), Some(&"Managed-By:opentide"));
 }
 
+/// `security:` is Datadog's rule category: a block that names one keeps it
+/// alone, and `security:attack` is derived only when it names none.
+#[test]
+fn a_block_s_security_category_replaces_the_derived_one() {
+    let tags = |block_tags: &str| -> Vec<String> {
+        let text = block_rule(
+            &format!(
+                "    queries:\n      - query: source:x\n    cases:\n      - condition: a > 1\n{block_tags}"
+            ),
+            "",
+        );
+        let value = json(&body(&text, StatusStrategy::Release, None));
+        value["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tag| tag.as_str().map(str::to_owned))
+            .collect()
+    };
+    let compliance = tags("    tags: [\"security:compliance\"]\n");
+    assert!(
+        compliance.contains(&"security:compliance".to_owned()),
+        "{compliance:?}"
+    );
+    assert!(
+        !compliance.contains(&"security:attack".to_owned()),
+        "{compliance:?}"
+    );
+    let upper = tags("    tags: [\"Security:Compliance\"]\n");
+    assert!(!upper.contains(&"security:attack".to_owned()), "{upper:?}");
+    // `securityteam:x` is no category.
+    let other = tags("    tags: [\"securityteam:x\"]\n");
+    assert!(other.contains(&"security:attack".to_owned()), "{other:?}");
+    let none = tags("");
+    assert_eq!(
+        none.iter()
+            .filter(|tag| tag.as_str() == "security:attack")
+            .count(),
+        1,
+        "{none:?}"
+    );
+}
+
 /// The minimal block (RFC §5.1): the defaults fill the rest.
 #[test]
 fn the_minimal_block_takes_the_defaults() {

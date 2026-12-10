@@ -85,6 +85,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`crowdstrike_unsupported`](#crowdstrike_unsupported) | Retired in engine 0.12.0; CrowdStrike queries are now checked as CQL: see the `cql_*` codes. |
 | [`cve_lookup_unavailable`](#cve_lookup_unavailable) | A threat lists CVE identifiers, but Vulnerability-Lookup could not be reached to check them. |
 | [`datadog_calculated_field_in_rule`](#datadog_calculated_field_in_rule) | A detection rule's query names a calculated field (`#name`): real-time detection rules have none, so the clause never matches. |
+| [`datadog_case_name`](#datadog_case_name) | A Datadog rule with more than one case leaves a case unnamed, or names two cases alike. |
 | [`datadog_cidr`](#datadog_cidr) | A Datadog `CIDR()` call does not name an `@attribute` first, has no block, or has an argument that is not an IPv4 or IPv6 CIDR block. |
 | [`datadog_cidr_as_value`](#datadog_cidr_as_value) | A detection rule's query writes a CIDR block as a value (`@ip:10.0.0.0/8`), which is compared as text and never matches an address: use `CIDR(@ip, 10.0.0.0/8)`. |
 | [`datadog_comparison_without_colon`](#datadog_comparison_without_colon) | A Datadog comparison is written without its colon (`@port>400`): Datadog accepts it but never matches it; write `@port:>400`. |
@@ -1880,6 +1881,27 @@ Calculated fields are defined in a Log Explorer view; a real-time detection rule
 ### How to fix
 
 Use the attribute the calculated field is computed from (`@duration:>500000000`), or, for a tag, write it without `#` (`env:prod`).
+
+## datadog_case_name
+
+A Datadog rule with more than one case leaves a case unnamed, or names two cases alike.
+
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A block with one case may leave it unnamed. With two or more, Datadog refuses a rule whose case has no name or a blank one ("Case name cannot be empty when there are multiple cases"), and a rule with two cases of one name ("Case name must be unique"). The name shows in the signal and the notification, which tells the cases apart.
+
+### Example
+
+```yaml
+configurations:
+  datadog:
+    cases:
+      - name: many failures
+        condition: a > 5
+      - condition: a > 50
+```
+
+### How to fix
+
+Give every case its own name: `name: very many failures` on the second case here.
 
 ## datadog_cidr
 

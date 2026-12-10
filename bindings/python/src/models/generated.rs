@@ -2158,7 +2158,7 @@ py_model! {
     rule = ;
     fields {
         condition: Option<String> = "Comparisons of query names with whole numbers or other queries, joined by `&&` or `||`, grouped\nby parentheses, two conditions ordered by `THEN`: `failed > 10 && success > 0`. Required with\n`threshold`; under `anomaly`, the number is a percentile (0.95, 0.99, 0.995, or 0.999); none\nwith `new_value`.",
-        name: Option<String> = "The case's name.",
+        name: Option<String> = "The case's name. Required, and unique, when the block has more than one case.",
         severity: Option<schema::objects::platform::datadog::DatadogSeverity> = "`info`, `low`, `medium`, `high`, or `critical`. Default: from `response.alert_severity`, else\n`info`.",
         notify: Option<Vec<String>> = "Tenant notification aliases or raw `@handles`. Left out in a `PREVIEW` deploy.",
     }

@@ -763,10 +763,14 @@ fn plain_sources<'q>(searches: impl IntoIterator<Item = &'q str>) -> Vec<String>
     found
 }
 
+/// The prefix of Datadog's rule category tag.
+const CATEGORY: &str = "security:";
+
 /// The derived tags (RFC §7.4): `source:`, `tactic:`, `technique:`,
 /// `security:attack` and `opentide_uuid:`, all lower case. Techniques come
 /// from the rule and the objectives it inherits, sub-techniques as their
-/// parents.
+/// parents. `security:` is Datadog's rule category: a block that names one
+/// (`security:compliance`) keeps it alone.
 pub fn derived_tags(cx: &Context<'_>, rule: &Rule, block: &DatadogConfig) -> Vec<String> {
     // A source Datadog would rewrite as a tag is left out: the tag the rule
     // holds would never equal the one compiled.
@@ -807,7 +811,13 @@ pub fn derived_tags(cx: &Context<'_>, rule: &Rule, block: &DatadogConfig) -> Vec
             .map(|(name, id)| format!("tactic:{}-{}", id.to_lowercase(), slug(name))),
     );
     tags.extend(technique_tags);
-    tags.push("security:attack".to_owned());
+    let has_category = block.tags.iter().flatten().any(|tag| {
+        tag.get(..CATEGORY.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(CATEGORY))
+    });
+    if !has_category {
+        tags.push("security:attack".to_owned());
+    }
     tags.push(format!("{UUID_TAG}:{}", rule.uuid.to_lowercase()));
     tags
 }

@@ -432,9 +432,8 @@ fn top_level_path(property: &str) -> Option<&'static str> {
         "tags" => "tags",
         "detectionMethod" => "detection.method",
         "evaluationWindow" => "detection.window",
-        "learningDuration" | "baselineUserLocationsDuration" | "baselineUserLocations" => {
-            "detection.learning"
-        }
+        "learningDuration" | "baselineUserLocationsDuration" => "detection.learning",
+        "baselineUserLocations" => "detection.baseline_user_locations",
         "learningThreshold" | "learningMethod" => "detection.learning_threshold",
         "forgetAfter" => "detection.forget_after",
         "bucketDuration" => "detection.bucket",
@@ -2318,7 +2317,10 @@ mod tests {
             ("learningThreshold", Some("detection.learning_threshold")),
             ("learningMethod", Some("detection.learning_threshold")),
             ("learningDuration", Some("detection.learning")),
-            ("baselineUserLocations", Some("detection.learning")),
+            (
+                "baselineUserLocations",
+                Some("detection.baseline_user_locations"),
+            ),
             ("baselineUserLocationsDuration", Some("detection.learning")),
             ("forgetAfter", Some("detection.forget_after")),
             ("bucketDuration", Some("detection.bucket")),
