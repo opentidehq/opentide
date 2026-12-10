@@ -4012,8 +4012,10 @@ fn end_points(a: &Automaton, set: &[usize], points: &mut Vec<Point>)
 }
 
 /// `points` sorted by code point alone. [`apply`] reads only the points of one
-/// code point together, and their order among themselves changes nothing (a
-/// close follows its open at an earlier code point), so the destinations and
+/// code point together, and their order among themselves changes nothing: a
+/// close (`max + 1`) follows its open (`min`) at a strictly later code point,
+/// because every `edge` has `min <= max`, so a count never goes below zero
+/// within a code point and ends the same in any order. So the destinations and
 /// signs are not compared: with few distinct code points, as a set's
 /// transitions usually have, the sort's partitions put equal keys aside at once
 /// instead of ordering every destination (#3351).
@@ -5121,21 +5123,30 @@ mod tests {
     #[test]
     fn the_points_of_one_code_point_apply_alike_in_any_order() {
         // #3351: `sort_points` orders by code point alone, so the points of one
-        // code point reach `apply` in any order. Destinations 0 and 1 are open
-        // (1 twice) from code point 5; at 9, 0 closes and opens again, 1 closes
-        // once, 2 opens: every order leaves the same counts and open set.
-        let opened = [(5, 0, 1), (5, 1, 1), (5, 1, 1)];
-        let at_nine = [(9, 0, -1), (9, 0, 1), (9, 1, -1), (9, 2, 1)];
-        let mut seen = None;
+        // code point reach `apply` in any order. Destinations 0, 1 and 3 are
+        // open (1 and 3 twice) from code point 5; at 9, 0 closes and opens
+        // again, 1 closes once, 3 closes twice (2 to 0), 2 opens: every order
+        // leaves the same counts and open set.
+        let opened = [(5, 0, 1), (5, 1, 1), (5, 1, 1), (5, 3, 1), (5, 3, 1)];
+        let at_nine = [
+            (9, 0, -1),
+            (9, 0, 1),
+            (9, 1, -1),
+            (9, 2, 1),
+            (9, 3, -1),
+            (9, 3, -1),
+        ];
         for order in permutations(&at_nine) {
             let points: Vec<Point> = opened.iter().copied().chain(order).collect();
-            let (mut counts, mut open) = (vec![0u32; 3], Vec::new());
+            let (mut counts, mut open) = (vec![0u32; 4], Vec::new());
             let next = apply(&points, 0, &mut counts, &mut open);
             assert_eq!(next, opened.len());
             assert_eq!(apply(&points, next, &mut counts, &mut open), points.len());
-            let got = (counts, open);
-            assert_eq!(got, (vec![1, 1, 1], vec![0, 1, 2]), "{points:?}");
-            assert!(seen.replace(got.clone()).is_none_or(|before| before == got));
+            assert_eq!(
+                (counts, open),
+                (vec![1, 1, 1, 0], vec![0, 1, 2]),
+                "{points:?}"
+            );
         }
     }
 
@@ -5144,12 +5155,12 @@ mod tests {
         // #3351: the nightly's 2 s timeout on `query_at`. Sorting the end points
         // by code point alone made this check about 2.3 times faster; the
         // verdicts and the work counted are what they were.
-        let body = "(@i).ai+++++++*********.......+&i@@@@@.:*******+&i@@K@@.:*";
+        let body = "(@i).ai+++++++*********.......+&i@@@@@.:********+&i@@K@@.:*";
         assert_eq!(
             check_counted(body, Stack::Es9),
             (Verdict::TooComplex, 6_451_580)
         );
-        assert_eq!(check_counted(body, Stack::Es8), (Verdict::Ok, 39_490));
+        assert_eq!(check_counted(body, Stack::Es8), (Verdict::Ok, 39_540));
     }
 
     #[test]
