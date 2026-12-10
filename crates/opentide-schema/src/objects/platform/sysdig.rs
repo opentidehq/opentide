@@ -1,4 +1,5 @@
-//! Sysdig Secure or Falco rule, `platform::sysdig::1.0` (`SysdigConfig` and
+//! Sysdig Secure or Falco rule, `platform::sysdig::1.1`, which also reads a
+//! block that declares `platform::sysdig::1.0` under 1.1's rules (`SysdigConfig` and
 //! its nested models), with the named check `sysdig_rule_shape`
 //! ([`block_codes`]): the block's constraint codes, its macros' and lists'
 //! included, judged on the raw block before its fields.
@@ -142,6 +143,91 @@ pub fn minimum_engine_version(node: Node<'_>, cx: &mut Context) -> Option<Option
     }
 }
 
+/// The hint every refused 1.0 shape carries (sysdig-1.1, Upgrade from 1.0).
+pub const MIGRATE_HINT: &str = "run `opentide migrate sysdig`";
+
+/// `policies` (sysdig-1.1): `null`, or a non-empty list of distinct Sysdig
+/// policy ids, each an integer of at least 1. A name (a string, the 1.0 form)
+/// is `sysdig_policy_name`, with the hint to run `opentide migrate sysdig`;
+/// any other item, or an id twice, is `sysdig_policy_id`; an empty list is
+/// `sysdig_policy_required`. Each item is reported where it is.
+pub fn policies(node: Node<'_>, cx: &mut Context) -> Option<Option<Vec<i64>>> {
+    let items = match node.value() {
+        Value::Null => return Some(None),
+        Value::Seq(items) => items,
+        _ => {
+            cx.error(
+                ErrorKind::InvalidType(ExpectedType::List),
+                crate::from_node::messages::LIST_TYPE,
+                node,
+            );
+            return None;
+        }
+    };
+    if items.iter().next().is_none() {
+        cx.error(
+            ErrorKind::Constraint("sysdig_policy_required"),
+            "policies is empty: a rule must join at least one Sysdig policy; name its id, or \
+             leave policies out to take the tenant's",
+            node,
+        );
+        return None;
+    }
+    let mut ids = Vec::new();
+    let mut valid = true;
+    for (index, item) in items.iter().enumerate() {
+        let issue = match item.value() {
+            Value::Int(id) if id >= 1 && !ids.contains(&id) => {
+                ids.push(id);
+                continue;
+            }
+            Value::Int(id) if id >= 1 => {
+                ("sysdig_policy_id", format!("policy {id} is named twice"))
+            }
+            Value::Str(name) => (
+                "sysdig_policy_name",
+                format!(
+                    "policy {} is a name: a Sysdig policy is named by its integer id; \
+                     {MIGRATE_HINT} to resolve names to ids",
+                    crate::configuration::repr::quote(name)
+                ),
+            ),
+            other => (
+                "sysdig_policy_id",
+                format!(
+                    "a Sysdig policy id is an integer of at least 1, not {}",
+                    other.type_name()
+                ),
+            ),
+        };
+        valid = false;
+        cx.at_index(index, |cx| {
+            cx.error(ErrorKind::Constraint(issue.0), issue.1, item);
+        });
+    }
+    valid.then_some(Some(ids))
+}
+
+/// garde: [`policies`]' rules on a block built in memory.
+pub fn garde_policies(value: &Option<Vec<i64>>, _pins: &Pins) -> garde::Result {
+    let Some(ids) = value else {
+        return Ok(());
+    };
+    if ids.is_empty() {
+        return Err(garde::Error::new(
+            "sysdig_policy_required: policies is empty",
+        ));
+    }
+    for (index, id) in ids.iter().enumerate() {
+        if *id < 1 || ids[..index].contains(id) {
+            return Err(garde::Error::new(format!(
+                "sysdig_policy_id: policy {id} is not a positive id named once"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// garde: `minimum_engine_version` is at least 0.
 pub fn garde_minimum_engine_version(value: &Option<i64>, _pins: &Pins) -> garde::Result {
     match value {
@@ -221,7 +307,13 @@ pub fn source_issue(raw: Node<'_>) -> Option<SourceIssue> {
 
 /// The codes a Sysdig block reports on its own `source` ([`source_issue`]),
 /// besides the named check's.
-pub const CONSTRAINT_CODES: [&str; 2] = ["sysdig_source_unknown", "sysdig_source_managed_only"];
+pub const CONSTRAINT_CODES: [&str; 5] = [
+    "sysdig_source_unknown",
+    "sysdig_source_managed_only",
+    "sysdig_policy_name",
+    "sysdig_policy_id",
+    "sysdig_policy_required",
+];
 
 /// The [`SourceIssue`] of a source name, `None` for one a custom rule may
 /// name.
@@ -288,7 +380,7 @@ platform_block! {
     #[garde(custom(garde_block))]
     #[schemars(rename = "SysdigConfig", description = "")]
     #[from_node(model = "SysdigConfig", before = "raw_block")]
-    pub struct SysdigConfig ["platform::sysdig::1.0"] {
+    pub struct SysdigConfig ["platform::sysdig::1.1", "platform::sysdig::1.0"] {
         /// Falco condition. Required for a new rule. With `append_to_rule`, the text appended to the
         /// tuned rule's condition, usually starting with `and not`. Multiline; deploy joins lines with
         /// single spaces.
@@ -328,10 +420,15 @@ platform_block! {
         /// Lists only this rule uses, expanded into the condition at deploy.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub lists: Option<Vec<SysdigList>>,
-        /// Names of Sysdig runtime policies the rule joins. Default: the tenant
-        /// `policies`.
+        /// Sysdig policy ids the rule joins, on every tenant the block deploys
+        /// to: a non-empty list of distinct positive integers, which replaces the
+        /// tenant's `policies` for this rule (sysdig-1.1). Editors write each
+        /// policy's name as a trailing comment.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub policies: Option<Vec<String>>,
+        #[schemars(length(min = 1), inner(range(min = 1)))]
+        #[from_node(with = "policies")]
+        #[garde(custom(garde_policies))]
+        pub policies: Option<Vec<i64>>,
         /// Minimum Falco engine version the rule needs, as Sysdig's integer
         /// `minimumEngineVersion`. Omitted when unset.
         #[serde(default, skip_serializing_if = "Option::is_none")]

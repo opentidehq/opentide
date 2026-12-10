@@ -4885,85 +4885,27 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     ]
   },
   "platform-sysdig-full": {
-    "value": {
-      "configurations": {
-        "sysdig": {
-          "condition": "spawned_process and proc.name = sh",
-          "enabled": false,
-          "exceptions": [
-            {
-              "comps": "in",
-              "fields": "proc.name",
-              "name": "e1",
-              "values": [
-                "sh",
-                "bash"
-              ]
-            },
-            {
-              "comps": [
-                "=",
-                "startswith oneof"
-              ],
-              "fields": [
-                "proc.pname",
-                "fd.name"
-              ],
-              "name": "e2",
-              "values": [
-                [
-                  "a",
-                  [
-                    "/tmp",
-                    "/var"
-                  ]
-                ]
-              ]
-            }
-          ],
-          "lists": [
-            {
-              "items": [
-                "sh",
-                1,
-                2.5
-              ],
-              "name": "l1"
-            }
-          ],
-          "macros": [
-            {
-              "condition": "proc.name = sh",
-              "name": "m1"
-            }
-          ],
-          "minimum_engine_version": 0,
-          "name": "",
-          "output": "shell %proc.name",
-          "policies": [
-            "p"
-          ],
-          "priority": "WARNING",
-          "source": "syscall",
-          "status": "STAGING",
-          "tags": [
-            "t"
-          ]
-        }
-      },
-      "description": "d",
-      "metadata": {
-        "created": "2026-01-01",
-        "modified": "2026-01-02",
-        "schema": "rule::1.1",
-        "tlp": "clear",
-        "uuid": "00000000-0000-4000-8000-000000000001",
-        "version": 1
-      },
-      "name": "Rule",
-      "platforms": {},
-      "techniques": []
-    }
+    "errors": [
+      {
+        "ctx": {},
+        "field_path": [
+          "configurations",
+          "sysdig",
+          "policies",
+          "0"
+        ],
+        "input": "p",
+        "msg": "policy \"p\" is a name: a Sysdig policy is named by its integer id; run `opentide migrate sysdig` to resolve names to ids",
+        "span": [
+          23,
+          16,
+          17,
+          true
+        ],
+        "type": "sysdig_policy_name",
+        "yaml_line": 22
+      }
+    ]
   },
   "platform-sysdig-list-flattened": {
     "errors": [

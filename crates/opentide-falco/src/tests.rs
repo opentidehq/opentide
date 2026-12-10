@@ -1179,7 +1179,9 @@ fn the_hover_names_the_source_of_the_field() {
         source_line("ct.time exists", "awscloudtrail").starts_with("Source: aws_cloudtrail ("),
         "an unserved field: the plugin's own"
     );
-    assert!(source_line("ct.name exists", "aws_cloudtrail").starts_with("Source: aws_cloudtrail ("));
+    assert!(
+        source_line("ct.name exists", "aws_cloudtrail").starts_with("Source: aws_cloudtrail (")
+    );
     assert!(source_line("proc.name exists", "syscall").starts_with("Source: syscall ("));
     assert!(source_line("evt.num exists", "syscall").starts_with("Source: every source ("));
 }
@@ -1199,6 +1201,9 @@ fn a_field_of_another_source_names_that_source() {
         .find(|d| d.code == opentide_core::codes::FALCO_UNKNOWN_FIELD)
         .map(|d| d.message.clone())
         .unwrap_or_default();
-    assert!(message.contains("is a field of the `k8s_audit` source"), "{message}");
+    assert!(
+        message.contains("is a field of the `k8s_audit` source"),
+        "{message}"
+    );
     assert!(!message.contains("Sysdig serves"), "{message}");
 }

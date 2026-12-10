@@ -509,9 +509,12 @@ pub fn sysdig_request(
 ) -> Result<DeployRequest, CompileError> {
     let compiled = compiler::Sysdig::compile(compile, rule, Some(table))?;
     let body = compiler::Sysdig::body(&compiled);
-    let policies = compiled
-        .policies
-        .unwrap_or_else(|| tenant_policies.to_vec());
+    // The block's policy ids (sysdig-1.1) go as decimal text, which the
+    // connector reads as ids; the tenant's policies are still names (#3447).
+    let policies = compiled.policies.map_or_else(
+        || tenant_policies.to_vec(),
+        |ids| ids.iter().map(i64::to_string).collect(),
+    );
     let (operation, stored) = operation_of(action, strategy);
     Ok(DeployRequest::new(
         stored.unwrap_or_default(),

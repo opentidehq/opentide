@@ -501,15 +501,11 @@ fn an_empty_policies_list_replaces_the_tenants_policies_with_none() {
     let base = "    status: STAGING\n    condition: proc.name = x\n";
     assert_eq!(policies(base), None);
     assert_eq!(
-        policies(&format!("{base}    policies: []\n")),
-        Some(Vec::new())
-    );
-    assert_eq!(
-        policies(&format!("{base}    policies: [a, b]\n")),
-        Some(vec!["a".to_owned(), "b".to_owned()])
+        policies(&format!("{base}    policies: [101, 102]\n")),
+        Some(vec![101, 102])
     );
 
-    let workspace = workspace(&format!("{base}    policies: []\n"));
+    let workspace = workspace(&format!("{base}    policies: [101]\n"));
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
@@ -525,7 +521,7 @@ fn an_empty_policies_list_replaces_the_tenants_policies_with_none() {
     );
     assert_eq!(
         entry.get("policies").map(Json::to_compact).as_deref(),
-        Some("[]")
+        Some("[101]")
     );
 }
 

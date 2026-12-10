@@ -1193,26 +1193,41 @@ async fn recreate(
     create(client, rule, outcome).await
 }
 
-/// The named policies' ids and names, from the run's one listing, or
-/// `sysdig_policy_missing` for those Sysdig lacks.
+/// Whether a request's policy is a Sysdig policy id (decimal text, as a
+/// block's ids are sent, sysdig-1.1) rather than a name (a tenant's, until
+/// the tenant setup names ids too).
+fn is_policy_id(policy: &str) -> bool {
+    !policy.is_empty() && policy.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// The policies named by id or by name ([`is_policy_id`]), each as its id and
+/// name, from the run's one listing; `sysdig_policy_missing` for those the
+/// tenant lacks.
 async fn named(client: &Client<'_>, names: &[String]) -> Result<Vec<(String, String)>, Failure> {
     let listed = client.listed_policies().await?;
-    let by_name = |name: &str| {
+    let find = |policy: &str| {
+        let key = if is_policy_id(policy) { "id" } else { "name" };
         listed
             .iter()
             .rev()
-            .find(|policy| policy.get("name").map(Json::to_text).as_deref() == Some(name))
+            .find(|held| held.get(key).map(Json::to_text).as_deref() == Some(policy))
     };
     let missing: Vec<String> = names
         .iter()
-        .filter(|name| by_name(name).is_none())
-        .map(|name| format!("'{name}'"))
+        .filter(|policy| find(policy).is_none())
+        .map(|policy| {
+            if is_policy_id(policy) {
+                format!("with id {policy}")
+            } else {
+                format!("named '{policy}'")
+            }
+        })
         .collect();
     if !missing.is_empty() {
         return Err(ApiError::request(
             None,
             format!(
-                "sysdig_policy_missing: no runtime policy named {} on tenant {}; create it in \
+                "sysdig_policy_missing: no runtime policy {} on tenant {}; create it in \
                  Sysdig Secure, or change the block's or the tenant's policies",
                 missing.join(", "),
                 client.tenant()
@@ -1222,7 +1237,7 @@ async fn named(client: &Client<'_>, names: &[String]) -> Result<Vec<(String, Str
     }
     Ok(names
         .iter()
-        .filter_map(|name| by_name(name))
+        .filter_map(|policy| find(policy))
         .map(|policy| {
             (
                 policy.get("id").map(Json::to_text).unwrap_or_default(),

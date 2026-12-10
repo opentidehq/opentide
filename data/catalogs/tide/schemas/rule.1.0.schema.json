@@ -5291,8 +5291,8 @@
               "type": "null"
             }
           ],
-          "description": "Sysdig Secure or Falco rule (platform::sysdig::1.0).",
-          "markdownDescription": "Sysdig Secure or Falco rule (`platform::sysdig::1.0`)."
+          "description": "Sysdig Secure or Falco rule (platform::sysdig::1.1; a block that declares platform::sysdig::1.0 is read under 1.1's rules).",
+          "markdownDescription": "Sysdig Secure or Falco rule (`platform::sysdig::1.1`; a block that\ndeclares `platform::sysdig::1.0` is read under 1.1's rules)."
         }
       },
       "type": "object"
@@ -9666,11 +9666,14 @@
           ]
         },
         "policies": {
-          "description": "Names of Sysdig runtime policies the rule joins. Default: the tenant policies.",
+          "description": "Sysdig policy ids the rule joins, on every tenant the block deploys to: a non-empty list of distinct positive integers, which replaces the tenant's policies for this rule (sysdig-1.1). Editors write each policy's name as a trailing comment.",
           "items": {
-            "type": "string"
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
           },
-          "markdownDescription": "Names of Sysdig runtime policies the rule joins. Default: the tenant\n`policies`.",
+          "markdownDescription": "Sysdig policy ids the rule joins, on every tenant the block deploys\nto: a non-empty list of distinct positive integers, which replaces the\ntenant's `policies` for this rule (sysdig-1.1). Editors write each\npolicy's name as a trailing comment.",
+          "minItems": 1,
           "type": [
             "array",
             "null"
