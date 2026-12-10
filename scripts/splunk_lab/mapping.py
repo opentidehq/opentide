@@ -242,6 +242,9 @@ def action_settings(
     return out
 
 
+ES_SUFFIX = " - Rule"
+
+
 def compile_block(rule: dict[str, Any], tenant: dict[str, Any]) -> tuple[str, dict[str, str]]:
     """The saved-search name and form a 2.0 block deploys (create adds `name`)."""
     b = rule["configurations"]["splunk"]
@@ -251,6 +254,9 @@ def compile_block(rule: dict[str, Any], tenant: dict[str, Any]) -> tuple[str, di
     if tenant.get("enterprise_security"):
         form.update(ES_DEFAULTS)
     name = (b.get("name") or rule["name"]).strip()
+    written = name
+    if "enterprise_security" in b and not name.endswith(ES_SUFFIX):
+        name += ES_SUFFIX  # ES lists only correlation searches named "... - Rule" (E2, E3)
     form["search"] = b["query"].strip()
     description = (b.get("description") or rule.get("description") or "").strip()
     form["description"] = (
@@ -318,7 +324,7 @@ def compile_block(rule: dict[str, Any], tenant: dict[str, Any]) -> tuple[str, di
     es = b.get("enterprise_security")
     if es is not None:
         form["action.correlationsearch.enabled"] = "1"
-        form["action.correlationsearch.label"] = es["label"]
+        form["action.correlationsearch.label"] = es.get("label") or written
         if "detection_type" in es:
             form["action.correlationsearch.detection_type"] = es["detection_type"]
         if "annotations" in es:
