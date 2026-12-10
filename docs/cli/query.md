@@ -30,7 +30,7 @@ opentide --json query --platform microsoft_defender --file objects/rules/suspici
 | `--from`, `--to` | An explicit window, ISO-8601. A time without an offset is UTC. `--since` and `--from` exclude each other |
 | `--limit` | Rows per tenant, 1–5000. Default `100` |
 | `--language` | Elastic only: `esql` (default), `eql`, `lucene` or `kuery` |
-| `--index` | Elastic index pattern, CrowdStrike repository or Graylog stream alias (repeatable) |
+| `--index` | Elastic index pattern, CrowdStrike repository, Graylog stream alias or Datadog log index (repeatable) |
 | `--timeout` | Seconds to wait for an asynchronous search (SentinelOne, Carbon Black, CrowdStrike). Default `120` |
 | `--columns` | Comma-separated columns the table shows |
 | `--format` | `table` (default), `jsonl` or `csv`. `--json` prints the [envelope](./json-output.md) instead |
@@ -59,7 +59,7 @@ Each tenant runs independently: one that refuses the query or cannot be reached 
 | Graylog | `POST /api/search/messages`, newest first; `--index` names stream aliases | Lucene (Graylog dialect) | `timerange`, absolute | `limit` |
 | Exabeam | Search `POST /search/v2/events`, synchronous | Exabeam Query Language, as the `filter` | `startTime`/`endTime` | `limit`, at most 3,000 |
 | Google SecOps | Chronicle `udmSearch`, `queryDialect=YL2` | YARA-L 2.0 | `timeRange.startTime`/`timeRange.endTime` | `limit`, at most 10,000 |
-| Datadog | Logs Search `POST /api/v2/logs/events/search`, paged by `meta.page.after`; `--index` names log indexes | Datadog search syntax (`filter.query`) | `filter.from`/`filter.to` | `page.limit`, at most 5,000 a page and 10,000 in all |
+| Datadog | Logs Search `POST /api/v2/logs/events/search`, paged by `meta.page.after`; `--index` names log indexes | Datadog search syntax (`filter.query`) | `filter.from`/`filter.to` | `page.limit`, at most 5,000 a page; `--limit` + 1 in all, over the pages |
 
 One row past `--limit` is requested, so a result knows when more matched: `truncated` is `true` and the table says `more matched; raise --limit`.
 

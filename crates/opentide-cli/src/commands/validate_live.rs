@@ -14,9 +14,14 @@
 //! Nothing here writes to the workspace. The run's result is a
 //! [`CommandResult`] ([`Live::result`]): its own keys in a fixed order,
 //! and the status, exit code and failure the envelope takes from it.
+//!
+//! `.datadog` query files are checked as searches on the Datadog tenants'
+//! Logs Search ([`searches`], #3416).
 
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+mod searches;
 
 use super::interrupt::watched;
 use indexmap::IndexMap;
@@ -480,6 +485,9 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
         Ok(owned) => owned,
         Err(result) => return Live::of(*result),
     };
+    if super::validate_query::live_searches(args) {
+        return searches::run(args, &owned.config, cx);
+    }
     let runs = match run_strategies(args, platform, &owned) {
         Ok(runs) => runs,
         Err(result) => return Live::of(*result),

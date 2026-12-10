@@ -1667,3 +1667,165 @@ fn a_stalled_tenant_stops_the_tenants_not_yet_started() {
         );
     }
 }
+
+/// Runs `validate query --platform datadog --live --file …` in `ws` with the
+/// Datadog keys set.
+fn datadog_files(ws: &Path, files: &[&str]) -> Live {
+    let env = Env::from_pairs([("DD_API_KEY", "api"), ("DD_APP_KEY", "app")]);
+    let never = || false;
+    run(
+        &Args {
+            platform: Some("datadog".to_owned()),
+            live: true,
+            files: files.iter().map(|file| (*file).to_owned()).collect(),
+            ..Args::default()
+        },
+        &Context {
+            repo: Some(ws.to_str().unwrap()),
+            env: &env,
+            cwd: ws,
+            proxy: None,
+            interrupted: &never,
+            now: now(),
+            registry: &opentide_connectors::builtin(),
+            debug: false,
+        },
+    )
+}
+
+/// A workspace whose Datadog tenant `lab` is `server`.
+fn datadog_workspace(server: &wiremock::MockServer) -> tempfile::TempDir {
+    workspace(
+        "datadog",
+        &format!(
+            "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \"$DD_APP_KEY\"\n\
+             api_url = \"{}/\"\n",
+            server.uri()
+        ),
+        &[],
+    )
+}
+
+/// A `.datadog` file is checked as a search on the tenant's Logs Search
+/// (#3416, RFC rfc-datadog-cloud-siem §8.2): one event over the minute
+/// before now; a search Datadog answers with a 400 is rejected with
+/// Datadog's reason, on the file at line 1, and one it runs passes.
+#[test]
+fn datadog_query_files_are_checked_as_searches_on_logs_search() {
+    use wiremock::matchers::{body_partial_json, header, method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let ws = datadog_workspace(&server);
+    std::fs::write(ws.path().join("good.datadog"), "\nsource:nginx\n").unwrap();
+    std::fs::write(ws.path().join("bad.datadog"), "@port:[443 TO *]\n").unwrap();
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/logs/events/search"))
+            .and(header("DD-API-KEY", "api"))
+            .and(body_partial_json(serde_json::json!({
+                "filter": {
+                    "query": "source:nginx",
+                    "from": "2026-10-27T07:59:00Z",
+                    "to": "2026-10-27T08:00:00Z",
+                },
+                "page": {"limit": 1},
+            })))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"data": [], "meta": {}})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/logs/events/search"))
+            .and(body_partial_json(serde_json::json!({
+                "filter": {"query": "@port:[443 TO *]"},
+            })))
+            .respond_with(wiremock::ResponseTemplate::new(400).set_body_json(
+                serde_json::json!({"errors": ["Invalid query: wildcard in a range"]}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+    let live = datadog_files(ws.path(), &["good.datadog", "bad.datadog"]);
+    rt.block_on(server.verify());
+    assert_eq!(live.result.exit, ExitCode::Failure, "{:?}", live.result);
+    assert_eq!(failure_code(&live), Some("query_rejected"));
+    assert_eq!(&value(&live, "queries_validated"), &Json::from(2_usize));
+    let Json::Array(rejected) = value(&live, "rejected") else {
+        panic!("{:?}", live.result)
+    };
+    assert_eq!(rejected.len(), 1);
+    let entry = &rejected[0];
+    assert_eq!(entry.get("file"), Some(&Json::str("bad.datadog")));
+    assert_eq!(entry.get("line"), Some(&Json::from(1_usize)));
+    assert_eq!(entry.get("tenant"), Some(&Json::str("lab")));
+    let message = entry.get("message").unwrap().to_text();
+    assert!(
+        message.contains("Datadog refused the query on lab")
+            && message.contains("Invalid query: wildcard in a range"),
+        "{message}"
+    );
+    assert_eq!(live.findings.len(), 1);
+    assert_eq!(live.findings[0].line, Some(1));
+    assert_eq!(live.findings[0].path.as_deref(), Some("bad.datadog"));
+    // The good one alone passes.
+    rt.block_on(server.reset());
+    rt.block_on(
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/logs/events/search"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"data": [], "meta": {}})),
+            )
+            .mount(&server),
+    );
+    let good = datadog_files(ws.path(), &["good.datadog"]);
+    assert_eq!(good.result.exit, ExitCode::Success, "{:?}", good.result);
+    assert_eq!(
+        &value(&good, "message"),
+        &Json::str("1 query valid on 1 tenant")
+    );
+}
+
+/// A key Datadog refuses on the search fails the tenant, not the file, with
+/// what a 403 means on Datadog; a file that is not there is a usage
+/// error before any request.
+#[test]
+fn a_datadog_tenant_refusing_the_search_fails_the_tenant() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let ws = datadog_workspace(&server);
+    std::fs::write(ws.path().join("a.datadog"), "source:nginx").unwrap();
+    std::fs::write(ws.path().join("b.datadog"), "source:okta").unwrap();
+    rt.block_on(
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/logs/events/search"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(403)
+                    .set_body_json(serde_json::json!({"errors": ["Forbidden"]})),
+            )
+            .expect(1)
+            .mount(&server),
+    );
+    let live = datadog_files(ws.path(), &["a.datadog", "b.datadog"]);
+    rt.block_on(server.verify());
+    assert_eq!(live.result.exit, ExitCode::Failure);
+    assert_eq!(failure_code(&live), Some("authentication_failed"));
+    assert_eq!(&value(&live, "tenant"), &Json::str("lab"));
+    let message = value(&live, "message").to_text();
+    assert!(
+        message.contains(opentide_connectors::datadog::FORBIDDEN_HINT),
+        "{message}"
+    );
+    assert!(!has(&live, "rejected"));
+    let missing = datadog_files(ws.path(), &["gone.datadog"]);
+    assert_eq!(missing.result.exit, ExitCode::Usage);
+    assert_eq!(
+        &value(&missing, "message"),
+        &Json::str("No such query file: gone.datadog")
+    );
+}
