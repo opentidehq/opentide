@@ -583,8 +583,8 @@ const STAR_AND_ANY: &[(&str, &[&str])] = &[
 ];
 
 /// `take_any(*)`, the deprecated `any` and `anyif`, and `take_anyif` name
-/// their columns as Kusto does (#3402); each result is the KQL oracle's
-/// (scripts/engine/oracles). A `*` copies the input's columns, each once,
+/// their columns as Kusto does (#3402); each result is what the KQL oracle
+/// (scripts/engine/oracles) gives. A `*` copies the input's columns, each once,
 /// but those the `by` keys only name; `arg_max`'s first argument stays.
 #[test]
 fn take_any_star_any_and_take_anyif_name_their_columns() {
