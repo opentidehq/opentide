@@ -309,7 +309,8 @@ fn flow_items(
     mut at: usize,
     end: usize,
 ) -> Vec<(String, Vec<usize>, usize, bool)> {
-    let bytes = source.as_bytes();
+    // The region only: a read at `end` is out of bounds, never a byte past it.
+    let bytes = source.as_bytes().get(..end).unwrap_or_default();
     let mut out = Vec::new();
     loop {
         at = skip_separation(bytes, at, end);
@@ -1052,6 +1053,14 @@ mod tests {
         let items = flow_items(source, 0, 1, 3);
         assert_eq!(items, [("ab".to_owned(), vec![1, 2], 1, true)]);
         let items = flow_items(source, 0, 1, 2);
+        assert_eq!(items, [("a".to_owned(), vec![1], 1, true)]);
+    }
+
+    #[test]
+    fn a_nested_item_and_blanks_after_a_break_stop_at_the_end_of_the_region() {
+        let items = flow_items("[[ab]]", 0, 1, 3);
+        assert_eq!(items, [(String::new(), Vec::new(), 1, false)]);
+        let items = flow_items("[a\n  ]", 0, 1, 5);
         assert_eq!(items, [("a".to_owned(), vec![1], 1, true)]);
     }
 
