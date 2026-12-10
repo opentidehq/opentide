@@ -171,6 +171,23 @@ pub enum ConnectorError {
         /// The status the gateway answered.
         status: u16,
     },
+    /// The tenant answered a request that only reads (a query) with a
+    /// status that says nothing about the request ([`inconclusive`]): a
+    /// server error (5xx), or a 408 or 429 still there after the retries.
+    /// Neither a refusal of the query nor proof that it runs (#3425).
+    #[error("{message}")]
+    ServerError {
+        /// The platform's identifier.
+        platform: String,
+        /// The tenant's name.
+        tenant: String,
+        /// What answered, with the status and the platform's error code.
+        message: String,
+        /// The status it answered.
+        status: u16,
+        /// The platform's own message, when it gave one.
+        detail: Option<String>,
+    },
     /// The run was cancelled (Ctrl-C, `$/cancelRequest`).
     #[error("interrupted")]
     Cancelled,
@@ -204,6 +221,24 @@ impl ConnectorError {
         }
     }
 
+    /// An answer of *status* to a query of the tenant *tenant* of *platform*
+    /// that says nothing about the query (a [`ConnectorError::ServerError`]).
+    pub fn server_error(
+        platform: &str,
+        tenant: &str,
+        status: u16,
+        message: impl Into<String>,
+        detail: Option<String>,
+    ) -> Self {
+        Self::ServerError {
+            platform: platform.to_owned(),
+            tenant: tenant.to_owned(),
+            message: message.into(),
+            status,
+            detail,
+        }
+    }
+
     /// The tenant *tenant* of *platform* refused the credentials.
     pub fn authentication(platform: &str, tenant: &str, message: impl Into<String>) -> Self {
         Self::Authentication {
@@ -223,6 +258,11 @@ impl ConnectorError {
                 ..
             }
             | Self::QueryTimedOut {
+                message,
+                detail: Some(detail),
+                ..
+            }
+            | Self::ServerError {
                 message,
                 detail: Some(detail),
                 ..
@@ -246,6 +286,13 @@ impl ConnectorError {
     pub fn is_unreachable(&self) -> bool {
         matches!(self, Self::Unreachable { .. })
     }
+}
+
+/// Whether an answer of *status* to a request that only reads says nothing
+/// about the request: a server error (500 to 599), a request timeout (408)
+/// or a rate limit (429). Any other 4xx is about the request itself.
+pub fn inconclusive(status: u16) -> bool {
+    (500..=599).contains(&status) || status == 408 || status == 429
 }
 
 /// `scheme://host[:port]` of *url*, without credentials, path or query.
@@ -310,5 +357,53 @@ pub fn from_reqwest(
             address,
             reason,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_error_a_timeout_or_a_rate_limit_is_inconclusive() {
+        for status in [408, 429, 500, 502, 503, 504, 599] {
+            assert!(inconclusive(status), "{status}");
+        }
+        for status in [200, 400, 401, 403, 404, 407, 409, 428, 430, 499, 600] {
+            assert!(!inconclusive(status), "{status}");
+        }
+    }
+
+    #[test]
+    fn a_server_errors_text_carries_the_platforms_message() {
+        let error = ConnectorError::server_error(
+            "sentinel",
+            "lab",
+            503,
+            "Log Analytics answered HTTP 503 (ServiceUnavailable) on lab",
+            Some("Unexpected Error".into()),
+        );
+        assert_eq!(
+            error.text(),
+            "Log Analytics answered HTTP 503 (ServiceUnavailable) on lab: Unexpected Error"
+        );
+        assert_eq!(
+            error.to_string(),
+            "Log Analytics answered HTTP 503 (ServiceUnavailable) on lab"
+        );
+        assert_eq!(error.failure_code(), COMMAND_FAILED);
+        assert!(!error.is_unreachable());
+        let ConnectorError::ServerError {
+            platform,
+            tenant,
+            status,
+            ..
+        } = &error
+        else {
+            panic!("{error:?}")
+        };
+        assert_eq!((platform.as_str(), tenant.as_str(), *status), ("sentinel", "lab", 503));
+        let bare = ConnectorError::server_error("sentinel", "lab", 500, "HTTP 500", Some(String::new()));
+        assert_eq!(bare.text(), "HTTP 500");
     }
 }

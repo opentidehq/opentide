@@ -380,15 +380,13 @@ impl Sentinel {
                     .header("Content-Type", "application/json")
                     .header("Prefer", format!("wait={wait}"))
                     .body(bytes.clone())
+                    // A query only reads: a 429 or a gateway's 502, 503 or
+                    // 504 is sent again, `Retry-After` honoured (#3425).
+                    .idempotent()
             })
             .await?;
         if answer.status != 200 {
-            return Err(ConnectorError::refused(
-                PLATFORM,
-                &tenant,
-                format!("Log Analytics refused the query on {tenant}"),
-                Some(inner_message(&answer)),
-            ));
+            return Err(query_failure(&answer, &tenant));
         }
         let Some((columns, rows, partial, warnings)) = result_of(&answer) else {
             return Err(ConnectorError::refused(
@@ -761,6 +759,35 @@ struct LogsInnermost {
 /// A member that holds something: not `null`, `false` excepted, nor empty.
 fn filled_member(member: &Member) -> Option<&Json> {
     member.get().filter(|value| value.is_filled())
+}
+
+/// A query answered with *answer*, not a 200: a status that says nothing
+/// about the query ([`crate::error::inconclusive`]: 5xx, 408, 429) is a
+/// [`ConnectorError::ServerError`], any other a refusal of the query. Both
+/// name the status and Log Analytics' `error.code`, and carry its own message.
+fn query_failure(answer: &Answer, tenant: &str) -> ConnectorError {
+    let status = answer.status;
+    let code = answer
+        .error_code()
+        .map(|code| format!(" ({code})"))
+        .unwrap_or_default();
+    let detail = Some(inner_message(answer));
+    if crate::error::inconclusive(status) {
+        ConnectorError::server_error(
+            PLATFORM,
+            tenant,
+            status,
+            format!("Log Analytics answered HTTP {status}{code} on {tenant}"),
+            detail,
+        )
+    } else {
+        ConnectorError::refused(
+            PLATFORM,
+            tenant,
+            format!("Log Analytics refused the query on {tenant} with HTTP {status}{code}"),
+            detail,
+        )
+    }
 }
 
 /// The KQL parser's message inside a Log Analytics error, else the error's

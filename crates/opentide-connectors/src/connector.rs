@@ -611,7 +611,9 @@ impl From<ConnectorError> for DeployError {
     fn from(error: ConnectorError) -> Self {
         let (code, scope) = deploy_code(&error);
         let status = match &error {
-            ConnectorError::Gateway { status, .. } => Some(*status),
+            ConnectorError::Gateway { status, .. } | ConnectorError::ServerError { status, .. } => {
+                Some(*status)
+            }
             _ => None,
         };
         Self {
@@ -700,6 +702,7 @@ fn deploy_code(error: &ConnectorError) -> (&'static str, DeployScope) {
         ConnectorError::Authentication { .. } => ("authentication_failed", Tenant),
         ConnectorError::QueryTimedOut { .. } => ("query_timed_out", Rule),
         ConnectorError::Gateway { .. } => ("tenant_gateway", Tenant),
+        ConnectorError::ServerError { .. } => ("tenant_server_error", Rule),
         ConnectorError::Cancelled => ("interrupted", Tenant),
         ConnectorError::NetworkUnavailable { .. } => ("network_unavailable", Tenant),
     }
@@ -746,6 +749,12 @@ fn located(error: &ConnectorError) -> Vec<(String, String)> {
             ..
         }
         | ConnectorError::QueryTimedOut {
+            platform,
+            tenant,
+            detail,
+            ..
+        }
+        | ConnectorError::ServerError {
             platform,
             tenant,
             detail,
@@ -1519,6 +1528,28 @@ mod tests {
         assert_eq!(
             (gateway.failure.code, gateway.failure.status),
             ("tenant_gateway", Some(502))
+        );
+        let server: DeployError = ConnectorError::server_error(
+            "sentinel",
+            "soc",
+            503,
+            "Log Analytics answered HTTP 503 on soc",
+            Some("Unexpected Error".into()),
+        )
+        .into();
+        assert_eq!(server.scope, DeployScope::Rule);
+        assert_eq!(
+            (server.failure.code, server.failure.status),
+            ("tenant_server_error", Some(503))
+        );
+        assert_eq!(
+            server.failure.fields,
+            [
+                ("platform", "sentinel"),
+                ("tenant", "soc"),
+                ("detail", "Unexpected Error")
+            ]
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
         );
         let unset: DeployError = ConnectorError::MissingCredential {
             platform: "splunk".into(),

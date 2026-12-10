@@ -286,6 +286,8 @@ fn entity_name(name: &str) -> String {
 
 /// The path of the saved searches under a namespace.
 const SAVED_SEARCHES: &str = "saved/searches/";
+/// The v2 search parser, under the namespace: a `POST` that only reads the query.
+const PARSER_V2: &str = "search/v2/parser";
 
 /// A saved search the tenant holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -559,6 +561,11 @@ impl Splunk {
             builder = builder
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .body(body);
+        }
+        if path.ends_with(PARSER_V2) {
+            // The parser only reads the query: a 429 or a gateway's 502, 503
+            // or 504 is sent again (#3425).
+            builder = builder.idempotent();
         }
         let answer = crate::answer::exchange(cx, builder).await?;
         if looks_like_html(&answer) {
@@ -1118,7 +1125,7 @@ impl Splunk {
             .finish();
         let namespace = Self::namespace(cx)?;
         let reply = if v2 {
-            let path = format!("{namespace}search/v2/parser");
+            let path = format!("{namespace}{PARSER_V2}");
             Self::send(cx, crate::transport::Method::POST, &path, Some(form)).await?
         } else {
             let path = format!("{namespace}search/parser?{form}");

@@ -180,11 +180,17 @@ impl MicrosoftDefender {
                 SCOPE,
                 || crate::entra::sign_in(cx, CREDENTIALS, SCOPE),
                 |token| {
-                    let builder = cx
+                    let mut builder = cx
                         .http
                         .request(method.clone(), url)
                         .secret_header("Authorization", format!("Bearer {}", token.expose()))
                         .header("Content-Type", "application/json");
+                    if url == HUNTING_QUERY_ENDPOINT {
+                        // A hunting query only reads: a 429 or a gateway's
+                        // 502, 503 or 504 is sent again, `Retry-After`
+                        // honoured (#3425).
+                        builder = builder.idempotent();
+                    }
                     match &bytes {
                         Some(bytes) => builder.body(bytes.clone()),
                         None => builder,
@@ -317,6 +323,24 @@ impl MicrosoftDefender {
                     PLATFORM,
                     tenant,
                     format!("{message}: {detail}"),
+                ));
+            }
+            if crate::error::inconclusive(answer.status) {
+                // A server error, or a 408 or 429 still there after the
+                // retries, says nothing about the query (#3425).
+                let code = answer
+                    .error_code()
+                    .map(|code| format!(" ({code})"))
+                    .unwrap_or_default();
+                return Err(ConnectorError::server_error(
+                    PLATFORM,
+                    tenant,
+                    answer.status,
+                    format!(
+                        "Graph answered the hunting query on {tenant} with HTTP {}{code}",
+                        answer.status
+                    ),
+                    Some(detail),
                 ));
             }
             return Err(ConnectorError::refused(

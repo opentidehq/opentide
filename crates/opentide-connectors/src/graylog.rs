@@ -535,8 +535,9 @@ impl<'a> Client<'a> {
             .header("X-Requested-By", REQUESTED_BY)
             .basic_auth(token.expose(), Some("token"));
         if path == VALIDATE_PATH || path == MESSAGES_PATH {
-            // A query's check or search writes nothing (`HttpClient::writes_taken`).
-            builder = builder.read_only();
+            // A query's check or search writes nothing (`HttpClient::writes_taken`),
+            // so a 429 or a gateway's 502, 503 or 504 is sent again (#3425).
+            builder = builder.read_only().idempotent();
         }
         if let Some(timeout) = timeout {
             builder = builder.timeout(timeout);
