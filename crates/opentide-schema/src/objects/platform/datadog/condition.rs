@@ -672,6 +672,10 @@ mod tests {
             ("a > 1 THEN c > 1 && a > 2 || b > 1", true),
             ("a > 1 && (b > 1 || c > 1) || a > 3", true),
             ("((a > 1 || b > 1)) && c > 1", false),
+            // The mix before THEN counts, whether at the top level or in a
+            // group closed before it.
+            ("a > 1 || b > 1 && c > 1 THEN a > 2", true),
+            ("(a > 1 || b > 1 && c > 1) THEN a > 2", true),
         ] {
             assert_eq!(parse(text).unwrap().mixed(), mixed, "{text}");
         }
