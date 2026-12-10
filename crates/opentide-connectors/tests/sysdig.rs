@@ -1637,3 +1637,38 @@ fn sysdig_a_join_enables_the_rule_in_the_policy() {
         ])
     );
 }
+
+/// #3447: a block's policy ids travel as decimal text and are found by id
+/// in the run's one listing; text that looks like a number but is no
+/// canonical id is `sysdig_policy_name`, refused before any request.
+#[test]
+fn sysdig_a_policy_is_found_by_its_id_and_a_malformed_id_is_refused() {
+    let stand = Stand::new(&["Other rule"]);
+    let by_id = create().with_policies(Some(vec!["7".to_owned()]));
+    let (outcomes, _, _) = run_on(&stand, vec![by_id]);
+    assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
+    assert_eq!(
+        stand.rule_names(),
+        serde_json::json!(["Other rule", "Sysdig Falco Rule"])
+    );
+
+    let stand = Stand::new(&["Other rule"]);
+    let absent = create().with_policies(Some(vec!["8".to_owned()]));
+    let (outcomes, _, _) = run_on(&stand, vec![absent]);
+    let error = outcomes[0].as_ref().unwrap_err();
+    assert!(
+        error
+            .failure
+            .message
+            .starts_with("sysdig_policy_missing: no runtime policy with id 8"),
+        "{}",
+        error.failure.message
+    );
+
+    let stand = Stand::new(&["Other rule"]);
+    let malformed = create().with_policies(Some(vec!["007".to_owned()]));
+    let (outcomes, requests, _) = run_on(&stand, vec![malformed]);
+    let error = outcomes[0].as_ref().unwrap_err();
+    assert_eq!(error.failure.code, sysdig::POLICY_NAME);
+    assert!(requests.is_empty(), "{:?}", sent(&requests));
+}

@@ -513,7 +513,12 @@ pub fn sysdig_request(
     // connector reads as ids; the tenant's policies are still names (#3447).
     let policies = compiled.policies.map_or_else(
         || tenant_policies.to_vec(),
-        |ids| ids.iter().map(i64::to_string).collect(),
+        |ids| {
+            ids.iter()
+                .copied()
+                .map(crate::sysdig::policy_id_text)
+                .collect()
+        },
     );
     let (operation, stored) = operation_of(action, strategy);
     Ok(DeployRequest::new(
