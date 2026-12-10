@@ -1147,3 +1147,33 @@ fn case_names() {
         .is_empty()
     );
 }
+
+#[test]
+fn a_condition_under_new_value_or_impossible_travel_names_that_method_s_signal() {
+    for (method, signal, other) in [
+        ("new_value", "a new value is the signal", "the travel"),
+        (
+            "impossible_travel",
+            "the travel is the signal",
+            "a new value",
+        ),
+    ] {
+        let block = block(&json!({
+            "queries": [{"query": "x", "new_value": ["@a"]}],
+            "detection": {"method": method, "forget_after": "7d"},
+            "cases": [{"condition": "a > 0"}],
+        }));
+        let messages: Vec<String> = block_findings(json_node(&block).node())
+            .into_iter()
+            .filter(|finding| finding.code == "datadog_condition")
+            .map(|finding| finding.message)
+            .collect();
+        assert_eq!(messages.len(), 1, "{method}: {messages:?}");
+        assert!(
+            messages[0].contains(&format!("method: {method} takes no condition")),
+            "{method}: {messages:?}"
+        );
+        assert!(messages[0].contains(signal), "{method}: {messages:?}");
+        assert!(!messages[0].contains(other), "{method}: {messages:?}");
+    }
+}
