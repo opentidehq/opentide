@@ -42,6 +42,10 @@ use crate::objects::platform::{
 };
 use crate::platforms::PlatformId;
 
+mod edit;
+
+pub use edit::{Edit, Op};
+
 /// The codes of the findings [`read`] returns.
 pub mod codes {
     /// A `modifications` table: the syntax opentide no longer reads.
@@ -56,33 +60,6 @@ pub const PROTECTED_FIELDS: [&str; 5] = ["status", "enabled", "flags", "tenants"
 
 /// The operation tables of a modifier, in the order their edits are listed.
 pub const OPERATIONS: [&str; 5] = ["set", "fill", "prefix", "suffix", "unset"];
-
-/// What an edit does at its path.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Op {
-    /// The value replaces the field.
-    Set(Json),
-    /// The value is written only where the block leaves the field unset
-    /// (absent or `null`).
-    Fill(Json),
-    /// The field is removed.
-    Unset,
-    /// The text is written before the field's string (an unset field reads
-    /// as empty).
-    Prefix(String),
-    /// The text is written after the field's string (an unset field reads
-    /// as empty).
-    Suffix(String),
-}
-
-/// One operation on one path of a platform block.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Edit {
-    /// The keys from the block's root to the field: never empty.
-    pub path: Vec<String>,
-    /// What the edit does there.
-    pub op: Op,
-}
 
 /// When a modifier applies.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,78 +184,18 @@ pub fn read(modifiers: &Json, scope: Scope<'_>) -> (Vec<Modifier>, Vec<Finding>)
 /// Total: a path through a value that is not a table makes that value a
 /// table (the block's model has a table there, so the block was not valid
 /// before); a prefix or suffix on a value that is not a string, which the
-/// model refuses on any block [`read`] accepted the edit for, leaves it as
-/// it is and is returned, so the caller reports it rather than send a value
-/// no one wrote.
+/// model refuses on any block [`read`] accepted the edit for, leaves the
+/// block as it is and is returned, so the caller reports it rather than send
+/// a value no one wrote. Each edit is [`edit::apply_edit`], whose laws are
+/// proved (#3401).
 pub fn apply(block: &mut Object, edits: &[Edit]) -> Vec<Vec<String>> {
     let mut refused = Vec::new();
     for edit in edits {
-        let Some((last, parents)) = edit.path.split_last() else {
-            continue;
-        };
-        if matches!(edit.op, Op::Unset) {
-            if let Some(parent) = existing_parent(block, parents) {
-                parent.shift_remove(last);
-            }
-            continue;
-        }
-        let applied = with_parent(block, parents, |parent| match &edit.op {
-            Op::Set(value) => {
-                parent.insert(last.clone(), value.clone());
-                true
-            }
-            Op::Fill(value) => {
-                if parent.get(last).is_none_or(Json::is_null) {
-                    parent.insert(last.clone(), value.clone());
-                }
-                true
-            }
-            Op::Prefix(text) | Op::Suffix(text) => {
-                let current = match parent.get(last) {
-                    None | Some(Json::Null) => "",
-                    Some(Json::Str(current)) => current.as_str(),
-                    Some(_) => return false,
-                };
-                let joined = if matches!(edit.op, Op::Prefix(_)) {
-                    format!("{text}{current}")
-                } else {
-                    format!("{current}{text}")
-                };
-                parent.insert(last.clone(), Json::Str(joined));
-                true
-            }
-            Op::Unset => true,
-        });
-        if !applied {
+        if !edit.path.is_empty() && !edit::apply_edit(block, &edit.path, &edit.op) {
             refused.push(edit.path.clone());
         }
     }
     refused
-}
-
-/// The table at `path` under `block`, when every key on the way holds one.
-fn existing_parent<'b>(block: &'b mut Object, path: &[String]) -> Option<&'b mut Object> {
-    let mut current = block;
-    for key in path {
-        current = current.get_mut(key)?.as_object_mut()?;
-    }
-    Some(current)
-}
-
-/// `write` run on the table at `path` under `table`, each missing or
-/// non-table value on the way replaced by an empty table.
-fn with_parent<R>(table: &mut Object, path: &[String], write: impl FnOnce(&mut Object) -> R) -> R {
-    let Some((key, rest)) = path.split_first() else {
-        return write(table);
-    };
-    let slot = table.entry(key.clone()).or_insert(Json::Null);
-    if let Json::Object(inner) = slot {
-        return with_parent(inner, rest, write);
-    }
-    let mut inner = Object::new();
-    let out = with_parent(&mut inner, rest, write);
-    *slot = Json::Object(inner);
-    out
 }
 
 /// A modifier fault, as an error finding.

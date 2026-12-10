@@ -152,7 +152,9 @@ pub fn rule_for_tenant<'r>(modifiers: &Modifiers, platform: &PlatformKey, rule: 
 - **Every bundled template's example is valid.** `every_bundled_templates_modifier_example_is_valid` uncomments each platform file's `[[modifiers]]` example and reads it, so a dead example (D5, D16) cannot ship again.
 - **Per-tenant validation.** `validate::modified`'s tests: a modifier valid alone that breaks a valid rule on one tenant (a Sentinel `frequency` beside the rule's shorter `lookback`), tenants sharing one finding, a `manual` tenant left out, and silence when the block stays valid or no guard holds.
 - **The compile corpus.** `payload_corpus.rs` compiles every Splunk tenant write through `compile_tenant`, modifiers applied, against opentide 0.23.0's recording: every key and value is the recording's; only the order of a saved search's settings differs (`[[rewrite]] splunk_settings_unordered`).
-- **Still open.** Property tests (proptest) over random paths and edits, the `cargo xtask bench` deploy-plan case (1 000 rules × 10 tenants × 5 modifiers), and Verus: with a closed `Op` and a resolved path, `apply` has an exact spec, the row #2587 set aside, now in scope.
+- **Property tests.** proptest over random paths and edits (`modifiers/tests.rs`).
+- **Proved (#3401).** Each edit `apply` makes is `configuration::modifiers::edit::apply_edit`, verified with Verus (`cargo xtask verify -p opentide-schema`, [proofs.md](proofs.md)). For every block and every non-empty path: `set` reads back its value; `fill` writes only where the field is absent or null; `prefix` and `suffix` add their exact text to a text or an absent field, and refuse (changing nothing) anything else; `unset` leaves the field absent; an edit that changes nothing leaves the block as it was; and every path apart from the edited one (they differ at some step) reads the same before and after. The edit cannot reach outside its path.
+- **The deploy plan's cost (#3401).** `crates/opentide-compile/benches/modifiers.rs`: 1 000 Sentinel rules × 10 tenants × 5 modifiers (a set, a prefix, a fill, a suffix for three tenants, an unset on flagged rules, a set guarded by status and tenants) through `rule_for_tenant`, counted by `cargo xtask throughput` under `[modifiers]` in `tests/bench/instructions.toml` (instructions within 1%, allocator calls within 2). Wall time: `cargo bench -p opentide-compile --bench modifiers` (about 42 ms for the 10 000 pairs on a developer machine).
 
 ## Plan
 
@@ -164,4 +166,9 @@ Done in #2672:
 3. **Templates, docs and the breaking changelog.** No migration command: the refusal names the rewrite.
 4. **Per-tenant validation (D14).** `modifier_invalid_block`.
 
-Left: the benchmark budget, the property tests, and moving the engine from "set aside" to a proof target in #2587.
+Done in #3401:
+
+5. **The deploy-plan benchmark** and its budget (`[modifiers]`).
+6. **The proof of `apply`**, moved from "set aside" to a verified module of #2587.
+
+Left: nothing.

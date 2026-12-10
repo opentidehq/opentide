@@ -2,6 +2,10 @@
 //! callgrind in instructions and in allocator calls, and held to
 //! `tests/bench/instructions.toml` (#1571, ADR 0014).
 //!
+//! The tables of [`TABLES`] are counted the same way, a case at a time: the
+//! first use of each embedded dataset, and a deploy plan's modifiers
+//! (`crates/opentide-compile/benches/modifiers.rs`, #3401).
+//!
 //! The bench binary `crates/opentide-analysis/benches/throughput.rs` lists
 //! the languages (`--list`) and runs one counted pass of a language, mode
 //! (`parse`, `analyze`) and input set (`corpus`, `external`) after its
@@ -141,17 +145,25 @@ fn run(args: &ThroughputArgs) -> Result<bool> {
 /// Every pass of the languages asked for, counted `args.runs` times: the
 /// lowest for a check, the highest for a record.
 fn counts(args: &ThroughputArgs) -> Result<Vec<Count>> {
-    let binary = build("throughput")?;
+    let binary = build("opentide-analysis", &["queries"], "throughput")?;
     let listed = output(Command::new(&binary).arg("--list"))?;
     let listed: Vec<&str> = listed.lines().collect();
-    // `datasets` is not a language: the first use of each embedded dataset,
-    // counted by the `datasets` bench (below).
-    let wanted: Vec<&String> = args.languages.iter().filter(|l| *l != DATASETS).collect();
-    let datasets_wanted = args.languages.is_empty() || wanted.len() != args.languages.len();
+    // A table is not a language: its bench's cases, each counted whole
+    // ([`TABLES`], below).
+    let wanted: Vec<&String> = args
+        .languages
+        .iter()
+        .filter(|l| !TABLES.iter().any(|t| t.name == l.as_str()))
+        .collect();
+    let tables: Vec<&Table> = TABLES
+        .iter()
+        .filter(|t| args.languages.is_empty() || args.languages.iter().any(|l| l == t.name))
+        .collect();
     if let Some(unknown) = wanted.iter().find(|l| !listed.contains(&l.as_str())) {
         bail!(
-            "unknown language {unknown:?}: the bench lists {}, and `{DATASETS}`",
-            listed.join(", ")
+            "unknown language {unknown:?}: the bench lists {}, and the tables {}",
+            listed.join(", "),
+            TABLES.map(|t| format!("`{}`", t.name)).join(", ")
         );
     }
     let languages: Vec<&str> = listed
@@ -187,15 +199,14 @@ fn counts(args: &ThroughputArgs) -> Result<Vec<Count>> {
     })
     .into_iter()
     .collect::<Result<Vec<_>>>()?;
-    let dataset_runs = if datasets_wanted {
-        dataset_counts(args, profiles)?
-    } else {
-        Vec::new()
-    };
+    let mut table_runs = Vec::new();
+    for table in tables {
+        table_runs.extend(table_counts(args, table, profiles)?);
+    }
     // Each pass's runs (its instructions, then its allocations, a run after
     // the other): the lowest for a check, the highest for a record.
     let mut counts: Vec<Count> = Vec::new();
-    for run in runs.into_iter().flatten().chain(dataset_runs) {
+    for run in runs.into_iter().flatten().chain(table_runs) {
         match counts
             .iter_mut()
             .find(|c| c.language == run.language && c.key == run.key)
@@ -269,11 +280,12 @@ fn check(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<b
             Some(b) => (b.to_string(), judge(&c.key, c.instructions, b, tolerance)),
         };
         #[expect(clippy::cast_precision_loss, reason = "a ratio for the report")]
-        let per_byte = if c.key.ends_with("_allocations") || c.language == DATASETS {
-            String::new()
-        } else {
-            format!("{:.0}", c.instructions as f64 / c.bytes.max(1) as f64)
-        };
+        let per_byte =
+            if c.key.ends_with("_allocations") || TABLES.iter().any(|t| t.name == c.language) {
+                String::new()
+            } else {
+                format!("{:.0}", c.instructions as f64 / c.bytes.max(1) as f64)
+            };
         let change = budget.map_or_else(String::new, |b| change(&c.key, c.instructions, b));
         report.push_str(&format!(
             "| {} | {} | {} | {per_byte} | {shown} | {change} {} |\n",
@@ -474,21 +486,15 @@ fn change(key: &str, count: u64, budget: u64) -> String {
 
 /// Builds the bench binary, symbols kept (callgrind names `counted` by them),
 /// and returns its path.
-fn build(bench: &str) -> Result<PathBuf> {
+fn build(package: &str, features: &[&str], bench: &str) -> Result<PathBuf> {
+    let mut command = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    command.args(["bench", "--no-run", "--locked", "-p", package]);
+    if !features.is_empty() {
+        command.args(["--features", &features.join(",")]);
+    }
     let text = output(
-        Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-            .args([
-                "bench",
-                "--no-run",
-                "--locked",
-                "-p",
-                "opentide-analysis",
-                "--features",
-                "queries",
-                "--bench",
-                bench,
-                "--message-format=json",
-            ])
+        command
+            .args(["--bench", bench, "--message-format=json"])
             .env("CARGO_PROFILE_BENCH_STRIP", "none"),
     )?;
     text.lines()
@@ -502,37 +508,74 @@ fn build(bench: &str) -> Result<PathBuf> {
 /// the name `--language` gives it.
 pub const DATASETS: &str = "datasets";
 
-/// Every case of the `datasets` bench, counted `args.runs` times: the first
-/// use of a dataset in a process, its decode (and, for the vocabularies the
-/// editor reads, the parse a build used to leave to run time) included.
-fn dataset_counts(args: &ThroughputArgs, scratch: &Path) -> Result<Vec<Count>> {
-    let binary = build(DATASETS)?;
+/// The budgets' table for a deploy plan's modifiers (#3401), and the name
+/// `--language` gives it.
+pub const MODIFIERS: &str = "modifiers";
+
+/// A bench whose cases are counted whole, each a key of its own table of the
+/// budgets: its binary lists the cases (`--list`) and runs one inside its
+/// `counted` function (`--count CASE`), which callgrind's
+/// `--toggle-collect=<bench>::counted` counts alone.
+pub struct Table {
+    /// The table, the bench's name and the name `--language` gives it.
+    pub name: &'static str,
+    /// The package the bench is in.
+    pub package: &'static str,
+    /// The features it is built with.
+    pub features: &'static [&'static str],
+}
+
+/// The tables: the first use of each embedded dataset
+/// (`crates/opentide-analysis/benches/datasets.rs`), and a deploy plan's
+/// modifiers (`crates/opentide-compile/benches/modifiers.rs`).
+pub const TABLES: [Table; 2] = [
+    Table {
+        name: DATASETS,
+        package: "opentide-analysis",
+        features: &["queries"],
+    },
+    Table {
+        name: MODIFIERS,
+        package: "opentide-compile",
+        features: &[],
+    },
+];
+
+/// Every case of `table`'s bench, counted `args.runs` times.
+fn table_counts(args: &ThroughputArgs, table: &Table, scratch: &Path) -> Result<Vec<Count>> {
+    let binary = build(table.package, table.features, table.name)?;
     let listed = output(Command::new(&binary).arg("--list"))?;
     let cases: Vec<(&str, usize)> = listed
         .lines()
         .flat_map(|case| (0..args.runs).map(move |run| (case, run)))
         .collect();
     let runs = crate::parallel::in_order(&cases, |&(case, run)| {
-        count_dataset(&binary, scratch, case, run)
+        count_case(table.name, &binary, scratch, case, run)
     })
     .into_iter()
     .collect::<Result<Vec<_>>>()?;
     Ok(runs.into_iter().flatten().collect())
 }
 
-/// One dataset's first use under callgrind.
-fn count_dataset(binary: &Path, scratch: &Path, case: &str, run: usize) -> Result<[Count; 2]> {
-    let out = scratch.join(format!("{DATASETS}.{case}.{run}.callgrind"));
+/// One case of the table `name` under callgrind.
+fn count_case(
+    name: &str,
+    binary: &Path,
+    scratch: &Path,
+    case: &str,
+    run: usize,
+) -> Result<[Count; 2]> {
+    let out = scratch.join(format!("{name}.{case}.{run}.callgrind"));
     output(
         Command::new("valgrind")
             .arg("--tool=callgrind")
-            .arg("--toggle-collect=datasets::counted")
+            .arg(format!("--toggle-collect={name}::counted"))
             .args(["--dump-instr=yes", "--dump-line=no", "--compress-pos=no"])
             .arg(format!("--callgrind-out-file={}", out.display()))
             .arg(binary)
             .args(["--count", case]),
     )
-    .with_context(|| format!("valgrind on dataset {case} (is valgrind installed?)"))?;
+    .with_context(|| format!("valgrind on {name} {case} (is valgrind installed?)"))?;
     let profile =
         std::fs::read_to_string(&out).with_context(|| format!("reading {}", out.display()))?;
     let Own {
@@ -541,19 +584,19 @@ fn count_dataset(binary: &Path, scratch: &Path, case: &str, run: usize) -> Resul
     } = own_cost(&profile, binary);
     if instructions == 0 || allocations == 0 {
         bail!(
-            "dataset {case}: callgrind counted no instruction or allocation of the bench in \
-             `datasets::counted` (were its symbols stripped?)"
+            "{name} {case}: callgrind counted no instruction or allocation of the bench in \
+             `{name}::counted` (were its symbols stripped?)"
         );
     }
     Ok([
         Count {
-            language: DATASETS.to_owned(),
+            language: name.to_owned(),
             key: case.to_owned(),
             instructions,
             bytes: 0,
         },
         Count {
-            language: DATASETS.to_owned(),
+            language: name.to_owned(),
             key: format!("{case}_allocations"),
             instructions: allocations,
             bytes: 0,
@@ -779,7 +822,9 @@ fn budgets_toml(budgets: &Budgets, environment: &str) -> String {
          # public rules. `<pass>` is the bench binary's own instructions in the\n\
          # counted pass (glibc and the loader left out), held within 3%;\n\
          # `<pass>_allocations` its entries into the allocator in the counted\n\
-         # pass, held within a few calls. Written by\n\
+         # pass, held within a few calls. Two tables are not languages:\n\
+         # `[datasets]`, each embedded dataset's first use, and `[modifiers]`, a\n\
+         # deploy plan's modifiers (#3401). Written by\n\
          # `cargo xtask throughput --record`, the highest of several runs. Record\n\
          # again when a change lowers counts on purpose, or raises them on purpose\n\
          # with the reason in its PR.\n",

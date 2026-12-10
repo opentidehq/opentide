@@ -740,6 +740,11 @@ def test_the_verified_crates_are_the_pins() -> None:
         ("crates/opentide-kql/src/parse.rs", True),
         ("crates/opentide-parse/src/lib.rs", True),
         ("crates/opentide-analysis/src/lib.rs", True),
+        # The modifiers' deploy plan (#3401): its bench, the crate that runs it,
+        # and the schema that applies each edit.
+        ("crates/opentide-compile/benches/modifiers.rs", True),
+        ("crates/opentide-compile/src/modifiers.rs", True),
+        ("crates/opentide-schema/src/configuration/modifiers.rs", True),
         # Not what the analysis is built from: above it, beside it, docs.
         ("crates/opentide-cli/src/main.rs", False),
         ("crates/opentide-compare/src/lib.rs", False),

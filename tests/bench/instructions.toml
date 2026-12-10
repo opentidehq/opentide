@@ -3,7 +3,9 @@
 # public rules. `<pass>` is the bench binary's own instructions in the
 # counted pass (glibc and the loader left out), held within 3%;
 # `<pass>_allocations` its entries into the allocator in the counted
-# pass, held within a few calls. Written by
+# pass, held within a few calls. Two tables are not languages:
+# `[datasets]`, each embedded dataset's first use, and `[modifiers]`, a
+# deploy plan's modifiers (#3401). Written by
 # `cargo xtask throughput --record`, the highest of several runs. Record
 # again when a change lowers counts on purpose, or raises them on purpose
 # with the reason in its PR.
@@ -142,6 +144,10 @@ parse_corpus = 278291
 parse_corpus_allocations = 779
 parse_external = 3203772
 parse_external_allocations = 8701
+
+[modifiers]
+deploy-plan = 293929324
+deploy-plan_allocations = 1667239
 
 [spl]
 analyze_corpus = 5639285
