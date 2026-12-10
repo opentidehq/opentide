@@ -7,7 +7,7 @@
 //! word is one, and the parser relabels it `IDENT` ([`P::bump_name`]).
 
 mod expr;
-mod reserved;
+pub(crate) mod reserved;
 mod statement;
 mod tabular;
 #[cfg(test)]

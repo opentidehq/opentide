@@ -75,7 +75,7 @@ pub(super) fn in_find_project(word: &str) -> bool {
 
 /// Whether `word` names a scalar type where a column or parameter declares
 /// one; with `find`, in a `find … project` column.
-pub(super) fn is_type(word: &str, find: bool) -> bool {
+pub(crate) fn is_type(word: &str, find: bool) -> bool {
     TYPES.binary_search(&word).is_ok() || (find && FIND_TYPES.binary_search(&word).is_ok())
 }
 

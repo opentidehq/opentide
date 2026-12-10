@@ -82,6 +82,7 @@ pub(crate) fn analyze(source: &str, catalog: &Catalog) -> Analysis {
     let lets = let_names(nodes);
     functions(nodes, &lines, catalog, &lets, &mut diagnostics);
     scalar_operators(nodes, &lines, catalog, &mut diagnostics);
+    mv_expand_types(nodes, &lines, &mut diagnostics);
     let _ = tables(&walked, &lines, catalog, &lets, &mut diagnostics);
     // What the later passes need of the nodes, taken now, so that the nodes
     // are freed before the column pass.
@@ -595,6 +596,13 @@ fn functions(
         };
         let name = name_token.text().to_owned();
         let name_range = range_of(lines, name_token.text_range());
+        if name == "typeof" {
+            for argument in node.children().filter(|a| a.kind() == K::NAME_REF) {
+                if let Some(type_token) = argument.first_token() {
+                    type_name(&type_token, lines, out);
+                }
+            }
+        }
         let parent = node.parent();
         // `evaluate plugin(...)`: the call is the operator's `plugin`.
         let is_plugin = parent
@@ -745,6 +753,47 @@ fn scalar_operators(
             }
         }
     }
+}
+
+/// The type names `typeof(…)` takes, in a call (`typeof(long)`, read with
+/// the other calls in [`functions`]) and after `mv-expand … to` (`to
+/// typeof(string)`): Kusto's semantic check rejects any other (KS160), its
+/// case included (`typeof(STRING)`, #3441). Its parser takes any name there,
+/// so the parser does too. The parser checks a type a column or parameter
+/// declares ([`crate::parser::reserved::is_type`]): a second finding there
+/// would join its syntax error's message.
+fn mv_expand_types(nodes: &[SyntaxNode], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
+    // The type nodes are in `nodes` already: reading their children from
+    // every item would make them again (#3441's allocations).
+    for name in nodes
+        .iter()
+        .filter(|n| n.kind() == K::TYPE)
+        .filter(|n| n.parent().is_some_and(|p| p.kind() == K::MV_EXPAND_ITEM))
+        .flat_map(SyntaxNode::children_with_tokens)
+        .filter_map(NodeOrToken::into_token)
+        .filter(|t| t.kind() == K::IDENT)
+    {
+        type_name(&name, lines, out);
+    }
+}
+
+/// An error for `name` in `typeof(name)` unless it is one of Kusto's type
+/// names, with the name suggested when only its case differs.
+fn type_name(name: &SyntaxToken, lines: &LineIndex, out: &mut Vec<Diagnostic>) {
+    let text = name.text();
+    if text == "dynamic" || crate::parser::reserved::is_type(text, true) {
+        return;
+    }
+    let lower = text.to_ascii_lowercase();
+    let message = format!("`{text}` is not a type");
+    let range = range_of(lines, name.text_range());
+    out.push(
+        if lower == "dynamic" || crate::parser::reserved::is_type(&lower, true) {
+            in_other_case(codes::KQL_PARSE_ERROR, message, &lower, range)
+        } else {
+            Diagnostic::error(codes::KQL_PARSE_ERROR, message, range)
+        },
+    );
 }
 
 /// Parameters of a function definition that take a table, `(T:(x:string))`
