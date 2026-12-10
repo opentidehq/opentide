@@ -1255,12 +1255,14 @@ fn group_by_findings(block: Node<'_>, signal: Node<'_>, findings: &mut Vec<Findi
     }
 }
 
-/// Whether `value` is one of [`ANOMALY_PERCENTILES`].
+/// Whether `value` is one of [`ANOMALY_PERCENTILES`]. The condition's number
+/// is parsed as these are, so the same decimal gives the same bits (`0.950`
+/// included); a tolerance would add nothing.
 fn anomaly_percentile(value: f64) -> bool {
     ANOMALY_PERCENTILES.iter().any(|percentile| {
         percentile
             .parse::<f64>()
-            .is_ok_and(|percentile| (percentile - value).abs() < 1e-9)
+            .is_ok_and(|percentile| percentile.to_bits() == value.to_bits())
     })
 }
 
