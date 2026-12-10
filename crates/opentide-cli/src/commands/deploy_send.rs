@@ -1258,13 +1258,18 @@ impl<'c> Sender<'_, 'c> {
     ) {
         match effect {
             None | Some(StateEffect::Forgotten) => {}
-            Some(StateEffect::Recorded(stored)) => tracing::warn!(
-                uuid = result.id.as_str(),
-                platform,
-                tenant = tenant.trim(),
-                external_id = stored.as_str(),
-                "external_id_recorded"
-            ),
+            // Not a warning (#3455): the id is on the rule's row, which the
+            // log prints as the rule finishes, and in the event at info.
+            Some(StateEffect::Recorded(stored)) => {
+                tracing::info!(
+                    uuid = result.id.as_str(),
+                    platform,
+                    tenant = tenant.trim(),
+                    external_id = stored.as_str(),
+                    "external_id_recorded"
+                );
+                result.external_id = Some(stored);
+            }
             Some(StateEffect::Refused(error)) => {
                 self.report_failure(&error, &result.id.clone(), platform, tenant);
                 result.fail(&error.message);

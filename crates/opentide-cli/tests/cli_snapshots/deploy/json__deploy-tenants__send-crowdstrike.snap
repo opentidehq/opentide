@@ -55,6 +55,7 @@ exit: 0
     {
       "action": "create",
       "error": null,
+      "external_id": "cs-rule-1",
       "id": "00000000-0000-4000-8047-000000000021",
       "name": "CrowdStrike create rule",
       "platform": "crowdstrike",
@@ -108,16 +109,7 @@ exit: 0
   }
 }
 
-━━━ stderr · json, 1 lines
-{
-  "event": "external_id_recorded",
-  "external_id": "cs-rule-1",
-  "level": "warning",
-  "platform": "crowdstrike",
-  "tenant": "lab",
-  "timestamp": "0000-00-00 00:00:00",
-  "uuid": "00000000-0000-4000-8047-000000000021"
-}
+━━━ stderr · empty
 
 ━━━ ws/.opentide/states/deployment/00000000-0000-4000-8047-000000000021.json · created 0644
 {

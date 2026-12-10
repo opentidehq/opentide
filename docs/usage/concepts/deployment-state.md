@@ -125,7 +125,7 @@ or timed out. If a concurrent merge conflicts with the promoted rule files, it
 replays this run's shard changes onto the tip, pushes them alone and fails the
 job. If the shards still cannot reach the default branch, the job prints them
 and pushes them to `refs/opentide/deployment-state/<commit>` before it fails,
-and every new id is in the log as `external_id_recorded`. See
+and every new id is in the log, on its rule's row (`id 4321`). See
 [Production write-back](../workflows/ci-cd.md#production-write-back).
 
 ## Creates outside the production job

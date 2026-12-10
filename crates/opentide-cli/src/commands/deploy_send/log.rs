@@ -39,6 +39,10 @@ pub(super) struct RuleResult {
     /// The properties an update changed, where the platform says (Datadog's
     /// drift comparison, #3415).
     pub(super) changed: Vec<String>,
+    /// The vendor id the deploy recorded in deployment state: a create's, or
+    /// a lost rule's created again (#3455). On the row, so a CI log keeps it
+    /// whatever happens to the job.
+    pub(super) external_id: Option<String>,
     started: Instant,
 }
 
@@ -57,6 +61,7 @@ impl RuleResult {
             removed: Vec::new(),
             retired: false,
             changed: Vec::new(),
+            external_id: None,
             started: Instant::now(),
         }
     }
@@ -67,6 +72,12 @@ impl RuleResult {
             self.status = "failed";
             self.error = Some(bounded(error));
         }
+    }
+
+    /// Says why a deployed rule reads as it does (a lost rule created
+    /// again, #3455), its status left as it is.
+    pub(super) fn note(&mut self, reason: &str) {
+        self.reason = Some(reason.to_owned());
     }
 
     /// Records that the engine chose not to send it (`skip`).
@@ -113,6 +124,10 @@ impl RuleResult {
                 "changed",
                 Json::Array(self.changed.iter().map(Json::str).collect()),
             ));
+        }
+        // Only a rule whose vendor id the deploy recorded says it (#3455).
+        if let Some(id) = &self.external_id {
+            members.push(("external_id", Json::str(id)));
         }
         Json::object(members)
     }
@@ -686,8 +701,16 @@ pub(super) fn result_line(
             &Style::new().dimmed(),
         );
     } else {
+        // The id recorded and why the row reads as it does, then the time:
+        // `id 4321 · recreated: missing on tenant · 0.4s` (#3455).
+        let mut detail: Vec<String> = Vec::new();
+        if let Some(id) = &result.external_id {
+            detail.push(format!("id {id}"));
+        }
+        detail.extend(result.reason.clone());
+        detail.push(seconds_text(result.seconds.unwrap_or(0.0)));
         line.append(
-            &seconds_text(result.seconds.unwrap_or(0.0)),
+            &detail.join(&format!(" {} ", glyphs::SEPARATOR)),
             &Style::new().dimmed(),
         );
     }

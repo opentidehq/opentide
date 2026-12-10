@@ -1544,6 +1544,133 @@ fn sysdig_records_a_rule_created_before_its_policies_failed() {
     assert!(state.contains("\"lab\": \"43\""), "{state}");
 }
 
+/// One deploy of [`sysdig_reports_a_lost_rule_created_again_as_a_create_with_its_reason_and_id`]:
+/// a fresh workspace whose rule's recorded id on tenant `eu3-production` is
+/// 42. The exit code, stdout, stderr and the rule's shard afterwards.
+fn sysdig_recreate_run(uri: &str, token: &str, json: bool) -> (i32, String, String, String) {
+    let uuid = "00000000-0000-4000-8099-000000000085";
+    let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
+                 spawned_process and container\n    tags: [container]\n";
+    let setup = format!("url = \"{uri}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n");
+    let ws = workspace(
+        "sysdig",
+        "eu3-production",
+        &setup,
+        &[("a.yaml", rule("Lost rule", uuid, "Lost.", block))],
+    );
+    let states = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&states).unwrap();
+    std::fs::write(
+        states.join(format!("{uuid}.json")),
+        format!(
+            "{{\"object_uuid\": \"{uuid}\", \"platforms\": {{\"sysdig\": \
+             {{\"eu3-production\": \"42\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    let mut argv = vec![
+        "deploy",
+        "--platform",
+        "sysdig",
+        "--strategy",
+        "PREVIEW",
+        "--strategy",
+        "RELEASE",
+        "--all",
+    ];
+    if json {
+        argv.insert(0, "--json");
+    }
+    let (code, out, err) = cli(
+        ws.path(),
+        &argv,
+        &[("SYSDIG_SECURE_API_TOKEN", token.to_owned())],
+    );
+    (code, out, err, shard_of(ws.path(), uuid))
+}
+
+/// A Sysdig rule deleted in the console is created again by the next
+/// deploy (#3455): its row reads `create`, with the reason and the new id,
+/// not the `update` the run planned; no `warning:` line says an id was
+/// recorded; and the log lines name the tenant while its token stays hidden.
+#[test]
+fn sysdig_reports_a_lost_rule_created_again_as_a_create_with_its_reason_and_id() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/42"))
+            .respond_with(wiremock::ResponseTemplate::new(404))
+            .expect(2)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/secure/rules"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(r#"{"id": 43}"#))
+            .expect(2)
+            .mount(&server)
+            .await;
+    });
+    let token = "sysdig-token-0123456789".to_owned();
+    let run = |json: bool| sysdig_recreate_run(&server.uri(), &token, json);
+    let (code, _, err, shard) = run(false);
+    assert_eq!(code, 0, "{err}");
+    assert!(shard.contains("\"eu3-production\": \"43\""), "{shard}");
+    // The row: what was done, the new id and why.
+    let row = err
+        .lines()
+        .find(|line| line.contains("Lost rule"))
+        .unwrap_or_else(|| panic!("no row in {err}"));
+    assert!(row.contains("✓ created"), "{row}");
+    assert!(
+        row.contains("id 43 · recreated: missing on tenant · "),
+        "{row}"
+    );
+    assert!(!err.contains("✓ updated"), "{err}");
+    // Recording an id is no warning.
+    assert!(!err.contains("External id recorded"), "{err}");
+    assert!(!err.contains("warning: External id"), "{err}");
+    // The recreate's own warning names the tenant, not `***`; the token
+    // never shows.
+    let warned = err
+        .lines()
+        .find(|line| line.contains("Sysdig rule recreated"))
+        .unwrap_or_else(|| panic!("no recreate warning in {err}"));
+    assert!(warned.contains("eu3-production"), "{warned}");
+    assert!(!err.contains("tenant: ***"), "{err}");
+    assert!(!err.contains(&token), "{err}");
+
+    let (code, out, err, _) = run(true);
+    assert_eq!(code, 0, "{err}");
+    let document = Json::parse(&out).unwrap();
+    let Some(Json::Array(results)) = document.get("results") else {
+        panic!("no results in {out}")
+    };
+    let field = |key: &str| results[0].get(key).and_then(Json::as_str);
+    assert_eq!(field("action"), Some("create"), "{out}");
+    assert_eq!(
+        field("reason"),
+        Some("recreated: missing on tenant"),
+        "{out}"
+    );
+    assert_eq!(field("external_id"), Some("43"), "{out}");
+    assert_eq!(field("tenant"), Some("eu3-production"), "{out}");
+    assert!(!out.contains(&token), "{out}");
+    let summary = document.get("summary").unwrap();
+    assert_eq!(
+        summary.get("create").and_then(Json::as_u64),
+        Some(1),
+        "{out}"
+    );
+    assert_eq!(
+        summary.get("update").and_then(Json::as_u64),
+        Some(0),
+        "{out}"
+    );
+    rt.block_on(server.verify());
+}
+
 /// An Exabeam tenant on `server`, its token answered, and the environment
 /// with its credentials.
 fn exabeam_stand(server: &wiremock::MockServer, rt: &tokio::runtime::Runtime) -> (String, Env) {
@@ -2847,8 +2974,8 @@ fn graylog_logs_records_and_forgets_as_it_deploys() {
     );
     let ordered = [
         "warning: Graylog version vulnerable",
-        "warning: External id recorded",
-        "✓ created   Created rule",
+        // The new id on the row, not in a warning (#3455).
+        "✓ created   Created rule   id 65f1c0de2a3b4c5d6e7f8091 · ",
         "warning: Graylog unknown field",
         "✓ updated   Recorded rule",
         "warning: Graylog definition missing",

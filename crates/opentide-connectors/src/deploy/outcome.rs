@@ -543,7 +543,7 @@ impl Applied {
 
 /// What an `upsert` did, from its events: a create after the tenant did not
 /// have the rule (Kibana's `elastic_rule_created`, ARM's, Graph's, and a
-/// Datadog update that created its lost rule again), or an update (a
+/// Datadog or Sysdig update that created its lost rule again), or an update (a
 /// replace, or an Elastic rule created again); `None` when it raised none.
 pub fn created_or_updated(done: &DeployOutcome) -> Option<Applied> {
     use crate::{microsoft_defender, sentinel};
@@ -555,8 +555,9 @@ pub fn created_or_updated(done: &DeployOutcome) -> Option<Applied> {
             sentinel::RULE_CREATED | microsoft_defender::RULE_CREATED => Some(Applied::Created),
             sentinel::RULE_UPDATED | microsoft_defender::RULE_UPDATED => Some(Applied::Updated),
             // An update whose rule the tenant had lost, created again
-            // (`datadog_rule_recreated`, #3415).
-            crate::datadog::RULE_CREATED => Some(Applied::Created),
+            // (`datadog_rule_recreated`, #3415; `sysdig_rule_recreated`,
+            // #3455).
+            crate::datadog::RULE_CREATED | crate::sysdig::RULE_CREATED => Some(Applied::Created),
             _ => None,
         })
 }
@@ -965,6 +966,17 @@ mod tests {
             crate::connector::DeployEvent::new("datadog_rule_updated"),
         ]);
         assert_eq!(Applied::of(&updated), Applied::Updated);
+        // A Sysdig update whose rule the console deleted, created again
+        // (#3455): its new id is the `sysdig_rule_created` event.
+        let recreated = done(Some("2"), Operation::Update).with_events(vec![
+            crate::connector::DeployEvent::new(crate::sysdig::RULE_CREATED)
+                .with_field("rule_id", "2"),
+        ]);
+        assert_eq!(Applied::of(&recreated), Applied::Created);
+        assert_eq!(
+            Applied::of(&done(Some("1"), Operation::Update)),
+            Applied::Updated
+        );
     }
 
     #[test]
