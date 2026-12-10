@@ -724,11 +724,11 @@ const NAMED: [&str; 5] = [
 /// body has it (microsoft-defender-1.3, Stored rule comparison):
 ///
 /// 1. every member sent has the same value stored (a list the same items in
-///    order, a number by its value, [`DURATIONS`] by their seconds), and a
+///    order, a number by its value, a duration by its seconds), and a
 ///    member the stored rule lacks matches an empty value sent (`null`,
 ///    `false`, `""`, `[]`, `{}`);
 /// 2. every member stored that the body does not send is empty or is one
-///    Graph writes itself ([`SERVER_MEMBERS`]).
+///    Graph writes itself (`SERVER_MEMBERS`).
 ///
 /// What cannot be read is a difference, never a skipped write: a stored rule
 /// that is not an object (an empty answer, a page) names every member the
