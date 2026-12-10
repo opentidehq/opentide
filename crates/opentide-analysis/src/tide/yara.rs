@@ -353,7 +353,7 @@ fn flow_items(
                 let mut text = String::new();
                 let mut map = Vec::new();
                 let mut breaks: Vec<usize> = Vec::new();
-                'lines: loop {
+                loop {
                     let line_start = at;
                     while at < end
                         && !matches!(bytes[at], b',' | b']')
@@ -399,9 +399,6 @@ fn flow_items(
                     at += 1;
                     while at < end && matches!(bytes[at], b' ' | b'\t') {
                         at += 1;
-                    }
-                    if at < end && (matches!(bytes[at], b',' | b']') || comment_at(bytes, at)) {
-                        break 'lines;
                     }
                 }
                 out.push((text, map, start, true));
@@ -1054,6 +1051,21 @@ mod tests {
         assert_eq!(items, [("ab".to_owned(), vec![1, 2], 1, true)]);
         let items = flow_items(source, 0, 1, 2);
         assert_eq!(items, [("a".to_owned(), vec![1], 1, true)]);
+    }
+
+    #[test]
+    fn a_plain_flow_item_folds_its_lines() {
+        let item = |text: &str, map: Vec<usize>| [(text.to_owned(), map, 1, true)];
+        // One break is a space, at the break's byte; the next line's blanks go.
+        assert_eq!(flow_items("[a\n  b]", 0, 1, 7), item("a b", vec![1, 2, 5]));
+        // Each empty line is a line break.
+        assert_eq!(
+            flow_items("[a\n\n\nb]", 0, 1, 7),
+            item("a\n\nb", vec![1, 3, 4, 5])
+        );
+        // The item ends at a `,`, a `]` or a comment that starts a line.
+        assert_eq!(flow_items("[a\n, b]", 0, 1, 7).len(), 2);
+        assert_eq!(flow_items("[a\n# c\n b]", 0, 1, 10), item("a", vec![1]));
     }
 
     #[test]
