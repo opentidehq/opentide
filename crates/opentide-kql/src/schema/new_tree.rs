@@ -87,6 +87,7 @@ fn run<'a>(
         function_schemas: HashMap::new(),
         bodies_read: 0,
         queries: Vec::new(),
+        generated: false,
     };
     let mut scope = Scope::default();
     // The three kinds of statement come in the order written, and a `let`
@@ -221,6 +222,8 @@ struct Pass<'a> {
     /// Each tabular statement's schema and its last operator's span, in
     /// order ([`output`]).
     queries: Vec<(Schema, ByteSpan)>,
+    /// Whether an operator has given a generated `ColumnN` name yet.
+    generated: bool,
     /// What the walk down the tree has spent of [`BUDGET`].
     depth: u32,
     /// What each `let` function's body returns, read once where the
@@ -979,6 +982,9 @@ impl<'a> Pass<'a> {
         made_by: MadeBy,
     ) -> Schema {
         let op_span = made_by.span;
+        // `serialize` never replaces a column: a name the input has, it
+        // renames (`serialize tostring(N)` gives `N1`, the KQL oracle).
+        let serialize = matches!(op, ast::TabularOperator::SerializeOperator(_));
         let mut out = input.clone();
         let mut defined = Defined::default();
         let mut generated = 0;
@@ -987,6 +993,9 @@ impl<'a> Pass<'a> {
             match self.column_item(item, &input, scope, op_span, Some(&defined)) {
                 Item::Named(names, type_name) => {
                     for (name, node) in names.into_iter().zip(assigned_names(item)) {
+                        if serialize && input.has(&name) {
+                            out.make_open();
+                        }
                         let column = Column {
                             made_by: Some(made_by),
                             ..Column::new(name.clone(), type_name.clone())
@@ -999,11 +1008,12 @@ impl<'a> Pass<'a> {
                 Item::Unnamed(Some(_)) => {}
                 // A derived name replaces the column it names (`extend
                 // tostring(N)` makes `N` a string); one this `extend` made, or
-                // a `ColumnN` the input has, Kusto renames.
+                // a `ColumnN` the input has, Kusto renames, and `serialize`
+                // any the input has.
                 Item::Unnamed(None) => match self.derived_column(item, &input, &mut generated) {
                     Some((column, made_up))
                         if !(defined.contains(&column.name)
-                            || made_up && out.has(&column.name)) =>
+                            || (made_up || serialize) && out.has(&column.name)) =>
                     {
                         defined.insert(column.name.clone());
                         out.set(Column {
@@ -1015,6 +1025,7 @@ impl<'a> Pass<'a> {
                 },
             }
         }
+        self.numbered(generated, &mut out);
         out
     }
 
@@ -1139,6 +1150,12 @@ impl<'a> Pass<'a> {
             match self.column_item(item.syntax(), ctx_input, scope, op_span, None) {
                 Item::Named(names, type_name) => {
                     for name in names {
+                        // After a key of its name, Kusto may give one column
+                        // for both (`by strlen(A), strlen_A = B`) or rename
+                        // it (`strlen_A = tolower(B)` is `strlen_A1`).
+                        if by_columns.iter().any(|c: &Column| c.name == name) {
+                            out.make_open();
+                        }
                         by_columns.push(Column {
                             made_by: Some(made_by),
                             ..Column::new(name, type_name.clone())
@@ -1159,7 +1176,21 @@ impl<'a> Pass<'a> {
                 }
             }
         }
+        self.numbered(generated, out);
         by_columns
+    }
+
+    /// After an operator that gave `generated` `ColumnN` names: the KQL
+    /// oracle numbers them on from the query's earlier operators (`extend
+    /// toupper(A) | project tolower(B)` gives `Column2`), the operator alone
+    /// may not; after the first such operator the output is unknown (#3445).
+    fn numbered(&mut self, generated: usize, out: &mut Schema) {
+        if generated > 0 {
+            if self.generated {
+                out.make_open();
+            }
+            self.generated = true;
+        }
     }
 
     /// The column Kusto makes of an unnamed expression (`tostring(A)`,
@@ -1413,6 +1444,12 @@ impl<'a> Pass<'a> {
                         .and_then(simple_ident)
                         .map(|n| self.text(&n).to_string());
                     for (name, node) in names.into_iter().zip(assigned_names(item)) {
+                        // A name an earlier item gave, Kusto gives this one
+                        // suffixed (`project strlen(A), strlen_A = 1` gives
+                        // `strlen_A1`, the KQL oracle) or rejects.
+                        if out.has(&name) {
+                            out.make_open();
+                        }
                         let column = Column {
                             made_by: Some(made_by),
                             renamed_from: from.clone().filter(|f| *f != name),
@@ -1443,6 +1480,7 @@ impl<'a> Pass<'a> {
                 },
             }
         }
+        self.numbered(generated, &mut out);
         out
     }
 
@@ -1557,15 +1595,19 @@ impl<'a> Pass<'a> {
         out
     }
 
-    /// The column a `by` key's value is, when it only names one: the column
-    /// itself, in parentheses, or through `tostring`, none of which Kusto
-    /// copies into an `arg_max(T, *)`. `toupper(DeviceId)` is a computed key.
-    fn plain_column(&self, value: &SyntaxNode) -> Option<String> {
+    /// The column a `by` key's value is, when it only names one, as the KQL
+    /// oracle reads it (#3445): the column itself, in parentheses, or a
+    /// conversion to its own type of the bare column (`tostring(S)` of a
+    /// string, `tolong(N)` of a long). Kusto copies none of them into an
+    /// `arg_max(T, *)`; it does copy a column a key converts to another type
+    /// (`tostring(N)` of a long), or reads through anything more
+    /// (`tostring((S))`, `tostring(tostring(S))`, `toupper(S)`), renamed.
+    fn plain_column(&self, value: &SyntaxNode, input: &Schema) -> Option<String> {
         if ast::ParenExpr::can_cast(value.kind()) {
             // Exactly one child: no accessor says that.
             let mut inner = value.children();
             return match (inner.next(), inner.next()) {
-                (Some(only), None) => self.plain_column(&only),
+                (Some(only), None) => self.plain_column(&only, input),
                 _ => None,
             };
         }
@@ -1573,13 +1615,26 @@ impl<'a> Pass<'a> {
             return Some(self.text(&name).to_string());
         }
         let call = ast::FunctionCall::cast(simple_call(value)?)?;
+        let to = match self.token(&call.name()?) {
+            "tostring" => "string",
+            "tolong" => "long",
+            "toint" => "int",
+            "toreal" | "todouble" => "real",
+            "todecimal" => "decimal",
+            "tobool" => "bool",
+            "toguid" => "guid",
+            "totimespan" | "totime" => "timespan",
+            "todatetime" => "datetime",
+            "todynamic" => "dynamic",
+            _ => return None,
+        };
         let mut args = call.syntax().children();
-        match (args.next(), args.next()) {
-            (Some(arg), None) if call.name()?.text().eq_ignore_ascii_case("tostring") => {
-                self.plain_column(&arg)
-            }
-            _ => None,
-        }
+        let (Some(arg), None) = (args.next(), args.next()) else {
+            return None;
+        };
+        let name = self.text(&simple_ident(&arg)?).to_string();
+        let from = input.column(&name)?.type_name.as_deref().map(kusto_type)?;
+        (from == to).then_some(name)
     }
 
     /// Whether a named aggregate item's `names` name only the leading columns
@@ -1638,7 +1693,7 @@ impl<'a> Pass<'a> {
                     ast::ColumnItem::Expr(e) => Some(e.syntax().clone()),
                     ast::ColumnItem::TupleAssignment(_) => None,
                 })
-                .filter_map(|value| self.plain_column(&value))
+                .filter_map(|value| self.plain_column(&value, input))
                 .collect()
         } else {
             Vec::new()
@@ -2107,6 +2162,19 @@ struct MvParts {
     options: AstChildren<ast::MvOption>,
     items: AstChildren<ast::MvExpandItem>,
     limit: Option<ast::Expr>,
+}
+
+/// A type's name as Kusto names it, whatever alias wrote it (`double` is
+/// `real`).
+fn kusto_type(name: &str) -> &str {
+    match name {
+        "double" => "real",
+        "boolean" => "bool",
+        "date" => "datetime",
+        "time" => "timespan",
+        "uniqueid" => "guid",
+        other => other,
+    }
 }
 
 #[cfg(test)]

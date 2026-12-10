@@ -172,6 +172,154 @@ const DERIVED: &[(&str, &[&str])] = &[
         ],
     ),
     ("D | project Actor, (N)", &["Actor:string", "N:long"]),
+    // An item named after a derived one: in `extend` it wins.
+    (
+        "D | extend strlen(Actor), strlen_Actor = 1",
+        &[
+            "Actor:string",
+            "Action:string",
+            "T:datetime",
+            "N:long",
+            "d:dynamic",
+            "strlen_Actor:long",
+        ],
+    ),
+    // `serialize`, where no name is the input's.
+    (
+        "D | serialize strlen(Actor)",
+        &[
+            "Actor:string",
+            "Action:string",
+            "T:datetime",
+            "N:long",
+            "d:dynamic",
+            "strlen_Actor:long",
+        ],
+    ),
+    // The scalar forms of `hll_merge` and `tdigest_merge` name a column of
+    // their own; the aggregates are named as before.
+    (
+        "D | extend hll_merge(d, d)",
+        &[
+            "Actor:string",
+            "Action:string",
+            "T:datetime",
+            "N:long",
+            "d:dynamic",
+            "hll_merged_result:?",
+        ],
+    ),
+    (
+        "D | project merge_tdigest(d, d)",
+        &["tdigests_merge_result:?"],
+    ),
+    (
+        "D | project tdigest_merge(d, d)",
+        &["tdigests_merge_result:?"],
+    ),
+    (
+        "D | summarize hll_merge(d), tdigest_merge(d)",
+        &["hll_merge_d:?", "merge_tdigests_d:?"],
+    ),
+    // `arg_max(T, *)` copies the input's columns but those a key is: the
+    // column itself, in parentheses, or converted to its own type. One a key
+    // converts to another type, or reads through more, it copies, renamed.
+    (
+        "D | summarize arg_max(T, *) by tostring(Actor)",
+        &[
+            "Actor:string",
+            "T:datetime",
+            "Action:string",
+            "N:long",
+            "d:dynamic",
+        ],
+    ),
+    (
+        "D | summarize arg_max(T, *) by (tostring(Actor))",
+        &[
+            "Actor:string",
+            "T:datetime",
+            "Action:string",
+            "N:long",
+            "d:dynamic",
+        ],
+    ),
+    (
+        "D | summarize arg_max(T, *) by tolong(N)",
+        &[
+            "N:long",
+            "T:datetime",
+            "Actor:string",
+            "Action:string",
+            "d:dynamic",
+        ],
+    ),
+    (
+        "D | summarize arg_max(T, *) by tostring(tostring(Actor))",
+        &[
+            "Actor:string",
+            "T:datetime",
+            "Actor1:string",
+            "Action:string",
+            "N:long",
+            "d:dynamic",
+        ],
+    ),
+    (
+        "D | summarize arg_max(T, *) by tostring((Actor))",
+        &[
+            "Actor:string",
+            "T:datetime",
+            "Actor1:string",
+            "Action:string",
+            "N:long",
+            "d:dynamic",
+        ],
+    ),
+    (
+        "D | summarize arg_max(T, *) by toint(N)",
+        &[
+            "N:int",
+            "T:datetime",
+            "Actor:string",
+            "Action:string",
+            "N1:long",
+            "d:dynamic",
+        ],
+    ),
+    (
+        "D | summarize arg_max(T, *) by tostring(N)",
+        &[
+            "N:string",
+            "T:datetime",
+            "Actor:string",
+            "Action:string",
+            "N1:long",
+            "d:dynamic",
+        ],
+    ),
+    (
+        "D | summarize arg_max(T, *) by todouble(N)",
+        &[
+            "N:real",
+            "T:datetime",
+            "Actor:string",
+            "Action:string",
+            "N1:long",
+            "d:dynamic",
+        ],
+    ),
+    (
+        "D | summarize arg_max(T, *) by tostring(d)",
+        &[
+            "d:string",
+            "T:datetime",
+            "Actor:string",
+            "Action:string",
+            "N:long",
+            "d1:dynamic",
+        ],
+    ),
 ];
 
 /// Where two columns would share a name (Kusto renames the second, as `N1`,
@@ -183,6 +331,23 @@ const UNKNOWN: &[&str] = &[
     "D | extend Column1 = 1 | extend toupper(Actor)",
     "D | summarize count() by MyFunction(Actor)",
     "D | project toscalar(D | count)",
+    // The KQL oracle numbers `ColumnN` on from the query's earlier operators
+    // (`Column2` for each of these); the operator alone may not.
+    "D | extend toupper(Actor) | project tolower(Action)",
+    "D | summarize count() by toupper(Actor) | project tolower(Column1)",
+    "D | project toupper(Actor), Action | summarize count() by tolower(Action)",
+    "let A = D | project toupper(Actor); D | project tolower(Actor)",
+    "D | extend toupper(Actor) | project-rename X = Column1 | extend tolower(Action)",
+    // `serialize` renames a name the input has (`N1`, `Actor1`).
+    "D | serialize tostring(N)",
+    "D | serialize Actor = 1",
+    // In `project`, an item named after an earlier one is renamed
+    // (`strlen_Actor1`, `d_a1`, `Column11`).
+    "D | project strlen(Actor), strlen_Actor = 1",
+    "D | project d.a, d_a = 1",
+    "D | project toupper(Actor), Column1 = 1, tolower(Actor)",
+    // A key named after a derived key: Kusto gives one column for both here.
+    "D | summarize count() by strlen(Actor), strlen_Actor = Action",
 ];
 
 #[test]

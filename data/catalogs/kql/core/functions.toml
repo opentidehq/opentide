@@ -3772,6 +3772,9 @@ signature = "hll_merge(hll, hll2, [hll3, ...])"
 docs = "Merges HLL results."
 citation = "https://learn.microsoft.com/kusto/query/hll-merge-function"
 kind = "aggregate"
+# The name of its scalar form, the one a column list can hold.
+column = "prefix"
+column_prefix = "hll_merged_result"
 
 [[functions.parameters]]
 name = "hll, hll2, ..."
@@ -3868,6 +3871,8 @@ signature = "merge_tdigest(exprs)"
 docs = "Merges tdigest results (scalar version of the aggregate version tdigest_merge())."
 citation = "https://learn.microsoft.com/kusto/query/merge-tdigest-function"
 kind = "scalar"
+column = "prefix"
+column_prefix = "tdigests_merge_result"
 
 [[functions.parameters]]
 name = "exprs"
@@ -4526,6 +4531,9 @@ signature = "tdigest_merge(expr)"
 docs = "Merges tdigest results across the group."
 citation = "https://learn.microsoft.com/kusto/query/tdigest-merge-aggregation-function"
 kind = "aggregate"
+# The name of its scalar form, the one a column list can hold.
+column = "prefix"
+column_prefix = "tdigests_merge_result"
 
 [[functions.parameters]]
 name = "expr"
