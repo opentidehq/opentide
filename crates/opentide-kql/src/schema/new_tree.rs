@@ -1652,9 +1652,9 @@ impl<'a> Pass<'a> {
         let (Some(arg), None) = (args.next(), args.next()) else {
             return None;
         };
-        let name = self.text(&simple_ident(&arg)?).to_string();
-        let from = input.column(&name)?.type_name.as_deref().map(kusto_type)?;
-        (from == to).then_some(name)
+        let name = self.text(&simple_ident(&arg)?);
+        let from = input.column(name)?.type_name.as_deref().map(kusto_type)?;
+        (from == to).then(|| name.to_string())
     }
 
     /// Whether a named aggregate item's `names` name only the leading columns
