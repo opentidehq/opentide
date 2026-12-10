@@ -274,19 +274,6 @@ impl Defined {
     }
 }
 
-/// The columns of an `arg_max(T, *)` but the `by` keys the `*` leaves out;
-/// the first, `T`'s, stays. A key is left out by its name, and by the column
-/// it renames (`sources`): `by Dev = DeviceId` returns `Dev, Timestamp,
-/// DeviceName, ...`, as Microsoft's own KQL parser (12.4.1) does, but `by
-/// Hour = bin(Timestamp, 1h)` leaves out none.
-fn drop_by_keys(columns: &mut Vec<Column>, by: &[Column], sources: &[String]) {
-    let mut first = true;
-    columns.retain(|c| {
-        std::mem::take(&mut first)
-            || !(by.iter().any(|k| k.name == c.name) || sources.contains(&c.name))
-    });
-}
-
 /// The value an assignment writes or a named argument passes, as recovery
 /// leaves it: the node's last child, which for `a =` with no value is the name
 /// `a` itself, read as a value.
@@ -1326,40 +1313,29 @@ impl<'a> Pass<'a> {
         // the end: a batch per item rebuilt the set of names taken each time,
         // quadratic in the items (#1424). The items read the input, not `out`.
         // `arg_max(T, *) by K` returns K, T, then the input's other columns:
-        // the `*` leaves out the `by` keys (Kusto's arg_max example, `by
-        // Fruit` gives `Fruit, Version, Color`), and the columns it copies
-        // are only as sure as the input's.
-        // The `by` keys are `made[..by_len]`; whether an item has a `*` is
-        // read with its arguments, which [`Self::aggregate_columns`] walks
-        // anyway: no walk or set of names for every summarize.
-        let by_len = by_columns.len();
-        let by_sources: Vec<String> = by_items
-            .iter()
-            .filter_map(|item| match item {
-                ast::ColumnItem::Assignment(a) => last_node(a.syntax()),
-                _ => None,
-            })
-            .filter_map(|value| self.plain_column(&value))
-            .collect();
+        // the `*` leaves out the columns the `by` keys only name (Kusto's
+        // arg_max example, `by Fruit` gives `Fruit, Version, Color`), and the
+        // columns it copies are only as sure as the input's. Whether an item
+        // has a `*` is read with its arguments, which
+        // [`Self::aggregate_columns`] walks anyway, and the keys' columns only
+        // then: no walk or set of names for every summarize.
         let mut starred = false;
         let mut made = by_columns;
         for item in &aggregates {
             let item = item.syntax();
             match self.column_item(item, &ctx_input, scope, op_span, None) {
                 Item::Named(names, _) if self.names_lead(item, names.len()) => {
-                    let Some((mut columns, star)) = self.aggregate_columns(item, &ctx_input) else {
+                    let Some((mut columns, star)) =
+                        self.aggregate_columns(item, &ctx_input, &by_items)
+                    else {
                         out.make_open();
                         continue;
                     };
-                    if star {
-                        starred = true;
-                        drop_by_keys(&mut columns, &made[..by_len], &by_sources);
-                    }
-                    // `a = arg_max()`, or `a = arg_max(*)` over no known
+                    starred |= star;
+                    // `a = arg_max()`, or `a = take_any(*)` over no known
                     // column, returns no column for `a` to name: the output
                     // is unknown, as when the columns cannot be worked out
                     // (#2272), and so with more names than columns.
-                    // `drop_by_keys` keeps the first column.
                     if columns.len() < names.len() {
                         out.make_open();
                         continue;
@@ -1402,12 +1378,9 @@ impl<'a> Pass<'a> {
                         made.push(column);
                     }
                 }
-                Item::Unnamed(_) => match self.aggregate_columns(item, &ctx_input) {
-                    Some((mut columns, star)) => {
-                        if star {
-                            starred = true;
-                            drop_by_keys(&mut columns, &made[..by_len], &by_sources);
-                        }
+                Item::Unnamed(_) => match self.aggregate_columns(item, &ctx_input, &by_items) {
+                    Some((columns, star)) => {
+                        starred |= star;
                         made.extend(columns.into_iter().map(|column| Column {
                             made_by: Some(made_by),
                             ..column
@@ -1452,7 +1425,7 @@ impl<'a> Pass<'a> {
     /// Whether a named aggregate item's `names` name only the leading columns
     /// of the several it returns: `x = arg_max(T, A)` gives `x, A`, and
     /// `(x, y) = take_any(A, B, C)` gives `x, y, C` (the KQL oracle, #3379).
-    /// Only `arg_max`, `arg_min` and `take_any` return a column for each
+    /// Only `arg_max`, `arg_min`, `take_any` and `any` return a column for each
     /// argument; with as many names as arguments and no `*`, the names are
     /// every column, which the item names itself. A one-name `arg_max` is
     /// always read here, so that `a = arg_max()` leaves the output open
@@ -1463,7 +1436,7 @@ impl<'a> Pass<'a> {
         };
         let extreme = match call.name() {
             Some(name) if matches!(name.text(), "arg_max" | "arg_min") => true,
-            Some(name) if name.text() == "take_any" => false,
+            Some(name) if matches!(name.text(), "take_any" | "any") => false,
             _ => return false,
         };
         let mut args = 0;
@@ -1477,8 +1450,14 @@ impl<'a> Pass<'a> {
     }
 
     /// The columns an unnamed aggregate item makes, and whether one of its
-    /// arguments is `*`.
-    fn aggregate_columns(&self, item: &SyntaxNode, input: &Schema) -> Option<(Vec<Column>, bool)> {
+    /// arguments is `*`. A `*` leaves out the columns the `by_items` only
+    /// name ([`aggregate_columns_for`]), read only for an item with one.
+    fn aggregate_columns(
+        &self,
+        item: &SyntaxNode,
+        input: &Schema,
+        by_items: &[ast::ColumnItem],
+    ) -> Option<(Vec<Column>, bool)> {
         let call = aggregate_call(item)?;
         let name = call.name()?.text().to_ascii_lowercase();
         let args: Vec<AggArg> = slots::<ast::Argument>(call.syntax())
@@ -1488,10 +1467,23 @@ impl<'a> Pass<'a> {
                     .map_or(AggArg::Other, |n| AggArg::Name(self.text(&n).to_string())),
             })
             .collect();
-        // Only `arg_max(T, *)` and `arg_min(T, *)` copy the input's columns.
-        let star = matches!(name.as_str(), "arg_max" | "arg_min")
+        // Only these copy the input's columns with a `*`.
+        let star = matches!(name.as_str(), "arg_max" | "arg_min" | "take_any" | "any")
             && args.iter().any(|a| matches!(a, AggArg::Star));
-        aggregate_columns_for(&name, &args, input).map(|columns| (columns, star))
+        let by_sources: Vec<String> = if args.iter().any(|a| matches!(a, AggArg::Star)) {
+            by_items
+                .iter()
+                .filter_map(|item| match item {
+                    ast::ColumnItem::Assignment(a) => last_node(a.syntax()),
+                    ast::ColumnItem::Expr(e) => Some(e.syntax().clone()),
+                    ast::ColumnItem::TupleAssignment(_) => None,
+                })
+                .filter_map(|value| self.plain_column(&value))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        aggregate_columns_for(&name, &args, input, &by_sources).map(|columns| (columns, star))
     }
 
     fn join(
