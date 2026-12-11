@@ -97,25 +97,21 @@ fn step(action: Action, status: &str, name: Option<&str>, policies: &[&str]) -> 
     }
 }
 
-/// A rename's outcome: nothing recorded, the rename refused (#3449).
-fn assert_renaming_fails(outcome: RuleOutcome) {
-    assert_eq!(outcome.state, IdChange::Keep);
-    let message = outcome.failure.unwrap().message;
-    assert!(
-        message.contains("a rename needs a replacement"),
-        "{message}"
-    );
-}
-
 /// A clean outcome of the corpus rule, recording it in *policies*
 /// (resolved from the policy named, whose id is 7 on the tenant), with the
 /// writes that *landed*.
 fn ok(state: IdChange, policies: Option<&[i64]>, landed: &[&str]) -> RuleOutcome {
+    ok_named("Sysdig Falco Rule", state, policies, landed)
+}
+
+/// [`ok`] for the rule named *name*.
+fn ok_named(name: &str, state: IdChange, policies: Option<&[i64]>, landed: &[&str]) -> RuleOutcome {
     RuleOutcome {
         state,
-        binding: policies.map(|policies| Binding::new("Sysdig Falco Rule", policies)),
+        binding: policies.map(|policies| Binding::new(name, policies)),
         warnings: Vec::new(),
         failure: None,
+        replaces: None,
         landed: landed.iter().map(|write| (*write).to_owned()).collect(),
     }
 }
@@ -154,7 +150,8 @@ fn sysdig_deploy_sends_the_documented_requests() {
         cancel: &cancel,
     };
     let deploy = |rule: RuleDeploy| block_on(async { deploy_rule(cx, &rule).await }).unwrap();
-    let renamed = Some("Sysdig Falco Rule (renamed)");
+    let renamed_name = "Sysdig Falco Rule (renamed)";
+    let renamed = Some(renamed_name);
 
     // Created, recorded, then added to the tenant's policy.
     assert_eq!(
@@ -180,17 +177,32 @@ fn sysdig_deploy_sends_the_documented_requests() {
         .unwrap(),
         ok(IdChange::Keep, Some(&[7]), &["rule 42 updated"])
     );
-    // Renamed: Sysdig keeps a rule's name on update, so the rule fails
-    // before any write until #3449 makes a rename a replacement.
-    assert_renaming_fails(deploy(step(update("42"), "STAGING", renamed, &[POLICY])).unwrap());
+    // Renamed: Sysdig keeps a rule's name on update, so the rule is
+    // replaced (#3449): the new name checked free, rule 43 created and added
+    // to the policy, then rule 42 taken out of it and deleted.
+    assert_eq!(
+        deploy(step(update("42"), "STAGING", renamed, &[POLICY])).unwrap(),
+        ok_named(
+            renamed_name,
+            IdChange::Record("43".to_owned()),
+            Some(&[7]),
+            &[
+                "rule 43 created",
+                "joined policy 7 ('opentide managed detections')",
+                "left policy 7 ('opentide managed detections')",
+                "rule 42 deleted"
+            ]
+        )
+    );
     // Disabled: out of the policy.
     assert_eq!(
-        deploy(step(update("42"), "DISABLED", None, &[POLICY])).unwrap(),
-        ok(
+        deploy(step(update("43"), "DISABLED", renamed, &[POLICY])).unwrap(),
+        ok_named(
+            renamed_name,
             IdChange::Keep,
             Some(&[]),
             &[
-                "rule 42 updated",
+                "rule 43 updated",
                 "left policy 7 ('opentide managed detections')"
             ]
         )
@@ -198,17 +210,17 @@ fn sysdig_deploy_sends_the_documented_requests() {
     // Deleted: forgotten.
     assert_eq!(
         deploy(step(
-            Action::Delete("42".to_owned()),
+            Action::Delete("43".to_owned()),
             "REMOVED",
-            None,
+            renamed,
             &[POLICY]
         ))
         .unwrap(),
-        ok(IdChange::Forget, None, &["rule 42 deleted"])
+        ok(IdChange::Forget, None, &["rule 43 deleted"])
     );
     // The recorded rule is gone: created again, with a warning.
-    let recreated = deploy(step(update("42"), "STAGING", None, &[POLICY])).unwrap();
-    assert_eq!(recreated.state, IdChange::Record("43".to_owned()));
+    let recreated = deploy(step(update("43"), "STAGING", None, &[POLICY])).unwrap();
+    assert_eq!(recreated.state, IdChange::Record("44".to_owned()));
     assert_eq!(
         recreated.warnings,
         [Warning {
@@ -222,7 +234,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
     let forgotten = deploy(step(update("99"), "DISABLED", None, &[POLICY])).unwrap();
     assert_eq!(forgotten.state, IdChange::Forget);
     assert_eq!(forgotten.warnings[0].event, "sysdig_rule_missing");
-    // Its name taken (by rule 43, created again): refused before any write.
+    // Its name taken (by rule 44, created again): refused before any write.
     let taken = deploy(step(Action::Create, "STAGING", None, &[POLICY])).unwrap();
     assert_eq!(taken.state, IdChange::Keep);
     assert_eq!(taken.landed, Vec::<String>::new());
@@ -230,7 +242,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
     assert_eq!(failure.code, sysdig::RULE_NAME_TAKEN);
     assert_eq!(
         failure.message,
-        "preflight on tenant staging: the rule name 'Sysdig Falco Rule' is taken by rule 43; \
+        "preflight on tenant staging: the rule name 'Sysdig Falco Rule' is taken by rule 44; \
          nothing was written. Rename the block's rule, or, if that rule is this one, record \
          its id in deployment state"
     );
@@ -2383,28 +2395,6 @@ fn sysdig_a_rule_that_dropped_its_exception_or_engine_version_is_updated() {
             sent(&requests)
         );
     }
-}
-
-/// A rename fails before any write until #3449 makes it a replacement: Sysdig
-/// keeps a rule's name on update, and no policy is changed.
-#[test]
-fn sysdig_a_rename_fails_before_any_write() {
-    let stand = Stand::new(&["Sysdig Falco Rule"]);
-    stand.hold_rule(42, 7);
-    let (outcomes, requests, _) = run_on(
-        &stand,
-        vec![update_of("STAGING", Some("Sysdig Falco Rule (renamed)"))],
-    );
-    let error = outcomes[0].as_ref().unwrap_err();
-    assert_eq!(error.failure.code, sysdig::REQUEST_FAILED);
-    assert_eq!(
-        error.failure.message,
-        "update rule 42: the block names the rule 'Sysdig Falco Rule (renamed)', the tenant \
-         holds it as 'Sysdig Falco Rule'; Sysdig keeps a rule's name on update, so a rename \
-         needs a replacement, which opentide does not make yet (#3449); nothing was changed"
-    );
-    assert_eq!(sent(&requests), ["GET /api/secure/rules/42"]);
-    assert_eq!(stand.rule_names(), serde_json::json!(["Sysdig Falco Rule"]));
 }
 
 /// A join writes the rule into `rules` as `{ruleName, enabled: true}`.

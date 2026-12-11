@@ -913,6 +913,10 @@ exit: 0
       "meaning": "A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not."
     },
     {
+      "code": "falco_bare_list_operand",
+      "meaning": "In a Sysdig rule of source `k8s_audit`, `in`, `intersects` or `pmatch` takes a bare word or list name instead of a list in parentheses: libsinsp accepts it, but Sysdig's `k8s_audit` validator refuses the rule at deploy. Write `in (create)`."
+    },
+    {
       "code": "falco_deprecated_field",
       "meaning": "A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the value it used to."
     },
@@ -2373,13 +2377,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "590 diagnostic codes",
+  "message": "591 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 590
+    "codes": 591
   }
 }
 

@@ -260,6 +260,7 @@ pub const CODES: &[(&str, Severity)] = &[
     (codes::FALCO_UNKNOWN_EVENT, Severity::Error),
     (codes::FALCO_APPEND_CONDITION, Severity::Error),
     (codes::FALCO_UNKNOWN_RULE, Severity::Warning),
+    (codes::FALCO_BARE_LIST_OPERAND, Severity::Error),
     (codes::FALCO_OUTPUT_SYNTAX, Severity::Error),
     (codes::FALCO_EXCEPTION, Severity::Error),
     (codes::FALCO_REGEX_SIMPLE, Severity::Warning),

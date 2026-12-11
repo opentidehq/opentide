@@ -602,7 +602,22 @@ fn through_deployer(
     opentide_connectors::connector::DeployOutcome,
     opentide_connectors::connector::DeployError,
 > {
-    let (_rt, server) = stand.serve();
+    through_deployer_seen(stand, setup, request).0
+}
+
+/// [`through_deployer`], and the requests the tenant received.
+fn through_deployer_seen(
+    stand: &Stand,
+    setup: &str,
+    request: DeployRequest,
+) -> (
+    Result<
+        opentide_connectors::connector::DeployOutcome,
+        opentide_connectors::connector::DeployError,
+    >,
+    Vec<String>,
+) {
+    let (rt, server) = stand.serve();
     let (tenant, http) = tenant(&server, setup);
     let cancel = CancellationToken::new();
     let cx = TenantContext {
@@ -611,7 +626,14 @@ fn through_deployer(
         cancel: &cancel,
     };
     let platform = sysdig::Sysdig::default();
-    block_on(platform.deployer().unwrap().deploy(cx, &request)).unwrap()
+    let result = block_on(platform.deployer().unwrap().deploy(cx, &request)).unwrap();
+    let requests = rt
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect();
+    (result, requests)
 }
 
 /// T17: `--prune` of a rule whose file is gone sends no body and no
@@ -621,7 +643,7 @@ fn through_deployer(
 fn a_prune_leaves_every_holding_policy_and_deletes() {
     let stand = Stand::new(&[(101, &[NAME]), (102, &[NAME])]);
     let request = DeployRequest::delete("42").with_recorded(recorded(&[101]));
-    let done = through_deployer(&stand, "policies = [\"102\"]", request).unwrap();
+    let done = through_deployer(&stand, "policies = { falco = [{ id = 102 }] }", request).unwrap();
     assert_eq!(done.remote_id, None);
     assert_eq!(done.sysdig(), None, "a delete leaves no binding");
     assert!(!stand.has_rule(42));
@@ -758,7 +780,7 @@ fn an_update_joins_under_the_block_s_name() {
         serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
     )
     .with_policies(Some(vec!["101".to_owned()]))
-    .with_recorded(Some(Recorded::new("Old name", [])));
+    .with_recorded(Some(Recorded::new("Old name", Vec::new())));
     through_deployer(&stand, "", request).unwrap();
     assert_eq!(stand.holding(NAME), [101]);
     assert_eq!(stand.holding("Old name"), Vec::<i64>::new());
@@ -808,12 +830,14 @@ fn a_rule_created_again_leaves_its_recorded_policies_no_longer_desired() {
     assert_eq!(events, ["sysdig_rule_recreated"]);
 }
 
-/// A tuning whose binding records a policy leaves none: its name is its
-/// base rule's, which stays in the policy; it records none.
+/// A tuning whose binding records a policy (one built by hand: a read
+/// refuses it) leaves none: its name is its base rule's, which stays in the
+/// policy; it records none.
 #[test]
 fn a_tuning_leaves_no_policy_its_binding_records() {
     let stand = Stand::new(&[(101, &["Base rule"])]);
-    let mut tuning = rule(update(), &[], recorded(&[101]));
+    let bound = Recorded::new("Base rule", [101]).with_tuning(true);
+    let mut tuning = rule(update(), &[], Some(bound));
     tuning.tuning = true;
     tuning.name = "Base rule".to_owned();
     tuning.body = serde_json::to_vec(&rule_body("Base rule", true)).unwrap();
@@ -833,4 +857,87 @@ fn a_tuning_leaves_no_policy_its_binding_records() {
             .any(|request| request.starts_with("PUT /api/v2")),
         "{requests:?}"
     );
+}
+
+/// A prune decides from the binding, with no `GET` of the rule
+/// (deployment-state 1.15): one that is no tuning leaves every policy
+/// holding its recorded name, then is deleted.
+#[test]
+fn a_prune_reads_no_rule_and_leaves_the_policies_holding_its_name() {
+    let stand = Stand::new(&[(101, &[NAME])]);
+    let request = DeployRequest::delete("42").with_recorded(recorded(&[101]));
+    let (done, requests) = through_deployer_seen(&stand, "", request);
+    done.unwrap();
+    assert!(!stand.has_rule(42));
+    assert_eq!(stand.holding(NAME), Vec::<i64>::new());
+    // No `GET /api/secure/rules/42`: the listing, the leave (read, write,
+    // read back), then the delete.
+    assert_eq!(
+        requests,
+        [
+            "GET /api/v2/policies",
+            "GET /api/v2/policies/101",
+            "PUT /api/v2/policies/101",
+            "GET /api/v2/policies/101",
+            "DELETE /api/secure/rules/42",
+        ]
+    );
+}
+
+/// A prune of a tuning, which its binding says it is, leaves no policy (they
+/// hold the tuned rule, by the same name) and reads no rule.
+#[test]
+fn a_pruned_tuning_leaves_the_tuned_rules_policies_alone() {
+    let stand = Stand::new(&[(101, &["Base rule"])]).with(|held| {
+        let mut tuning = rule_body("Base rule", true);
+        tuning["id"] = 42.into();
+        tuning["version"] = 1.into();
+        held.rules.insert(42, tuning);
+    });
+    let binding = Recorded::new("Base rule", []).with_tuning(true);
+    let request = DeployRequest::delete("42").with_recorded(Some(binding));
+    let (done, requests) = through_deployer_seen(&stand, "", request);
+    done.unwrap();
+    assert!(!stand.has_rule(42));
+    assert_eq!(stand.holding("Base rule"), [101]);
+    assert_eq!(requests, ["DELETE /api/secure/rules/42"]);
+}
+
+/// A tuning's create records `tuning`, and a rule's does not.
+#[test]
+fn a_tuning_s_binding_says_it_is_one() {
+    let stand = Stand::new(&[(101, &[])]).with(|held| {
+        held.rules.remove(&42);
+    });
+    let mut tuning = rule(Action::Create, &[], None);
+    tuning.tuning = true;
+    tuning.name = "Base rule".to_owned();
+    tuning.body = serde_json::to_vec(&rule_body("Base rule", true)).unwrap();
+    let (outcomes, _) = deploy(&stand, &[rule(Action::Create, &[101], None), tuning]);
+    assert!(!outcomes[0].binding.as_ref().unwrap().tuning);
+    let tuned = outcomes[1].binding.as_ref().unwrap();
+    assert!(tuned.tuning);
+    assert_eq!(tuned.policies, Vec::<i64>::new());
+}
+
+/// A block that became a tuning, or stopped being one, as the binding says
+/// (not the tenant's copy), is replaced (#3449): the replacement's create is
+/// sent, either way, where the stopgap refused before any write.
+/// `sysdig_replace.rs` holds the whole sequence.
+#[test]
+fn an_update_flipping_tuning_is_a_replacement() {
+    for (bound, block) in [(true, false), (false, true)] {
+        let stand = Stand::new(&[(101, &[NAME])]);
+        let mut update = rule(
+            update(),
+            if block { &[] } else { &[101] },
+            Some(Recorded::new(NAME, []).with_tuning(bound)),
+        );
+        update.tuning = block;
+        let (_, requests) = deploy(&stand, &[update]);
+        assert!(
+            requests.contains(&"POST /api/secure/rules".to_owned()),
+            "{bound} -> {block}: {requests:?}"
+        );
+    }
 }

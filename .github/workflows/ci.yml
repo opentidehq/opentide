@@ -911,7 +911,8 @@ jobs:
       # temporary folder, never in the checkout (#931); noted after the
       # specifications' checkout.
       - name: Note the checkout's state
-        run: git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-before"
+        # The specifications clone (below, after the tests) is not the tests' writing.
+        run: git status --porcelain --untracked-files=all -- . ':(exclude)specifications' > "$RUNNER_TEMP/tree-before"
 
       # The CLI's snapshot cases on the generated workspaces (`fault`,
       # `heavy-small`, UC-0.6): xtask writes them, which the crate's tests
@@ -990,7 +991,7 @@ jobs:
       # (OPENTIDE_PYTHON): after the build, which reads PYO3_PYTHON only.
       - name: The checks and tests left the checkout as they found it
         run: |
-          git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-after"
+          git status --porcelain --untracked-files=all -- . ':(exclude)specifications' > "$RUNNER_TEMP/tree-after"
           if ! diff -u "$RUNNER_TEMP/tree-before" "$RUNNER_TEMP/tree-after"; then
             echo "::error::A check or test wrote into the checkout (lines starting with +): write under a temporary folder (tempfile::tempdir) instead."
             exit 1
