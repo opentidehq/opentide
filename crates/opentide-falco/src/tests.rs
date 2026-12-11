@@ -1501,3 +1501,58 @@ fn the_agents_proc_hash_fields_are_in_the_sysdig_class() {
         );
     }
 }
+
+/// A Sysdig rule's condition on its own (`analyze_query_at`, the rule
+/// profile with `platform: sysdig`) is checked as its block checks it: the
+/// Sysdig profile and a new rule's condition. A search, or another platform,
+/// is a raw `.falco` file.
+#[test]
+fn a_sysdig_rule_on_its_own_is_checked_as_its_block_checks_it() {
+    use opentide_highlight::{Profile, QueryEngine, Setting};
+    let setting = |platform, profile| Setting {
+        platform,
+        profile,
+        stack: None,
+    };
+    let codes = |text: &str, s: &Setting<'_>| -> Vec<String> {
+        let mut c: Vec<String> = crate::Engine
+            .analyze_for(text, s)
+            .diagnostics
+            .into_iter()
+            .map(|d| d.code)
+            .collect();
+        c.sort();
+        c
+    };
+    let sorted = |text: &str, ctx: &Context| -> Vec<String> {
+        let mut c = codes_of(text, ctx);
+        c.sort();
+        c
+    };
+    let block = Context {
+        sysdig: true,
+        append: Some(false),
+        ..Context::default()
+    };
+    // The fuzzer's input: an unknown event is a warning under Sysdig, so the
+    // rule's lack of an event type is reported too, as in the block.
+    let text = "evt.type!=9";
+    let rule = setting("sysdig", Profile::Rule);
+    assert_eq!(codes(text, &rule), sorted(text, &block));
+    assert!(codes(text, &rule).contains(&codes::FALCO_NO_EVTTYPE.to_string()));
+    // A tuning's leading `and` is refused in a new rule's condition.
+    assert_eq!(
+        codes("and proc.name = bash", &rule),
+        sorted("and proc.name = bash", &block)
+    );
+    // A search, and a rule of no platform, stay plain Falco.
+    let plain = sorted(text, &Context::default());
+    assert_eq!(codes(text, &setting("sysdig", Profile::File)), plain);
+    assert_eq!(codes(text, &setting("", Profile::Rule)), plain);
+    assert_ne!(plain, codes(text, &rule));
+    // Hover and completion read the same context: an agent field is known
+    // to a Sysdig rule only.
+    let agent = "proc.hash.sha256 = x";
+    let plain_hover = crate::Engine.hover(agent, 2, &setting("", Profile::Rule));
+    assert_ne!(crate::Engine.hover(agent, 2, &rule), plain_hover);
+}

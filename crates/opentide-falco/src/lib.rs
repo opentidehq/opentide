@@ -184,27 +184,44 @@ impl opentide_highlight::QueryEngine for Engine {
     fn analyze_for(
         &self,
         source: &str,
-        _setting: &opentide_highlight::Setting<'_>,
+        setting: &opentide_highlight::Setting<'_>,
     ) -> AnalyzeResult {
-        analyze(source)
+        analyze_with(source, &setting_context(setting))
     }
 
     fn hover(
         &self,
         source: &str,
         offset: usize,
-        _setting: &opentide_highlight::Setting<'_>,
+        setting: &opentide_highlight::Setting<'_>,
     ) -> Option<String> {
-        hover(source, offset, &Context::default())
+        hover(source, offset, &setting_context(setting))
     }
 
     fn completions(
         &self,
         source: &str,
         offset: usize,
-        _setting: &opentide_highlight::Setting<'_>,
+        setting: &opentide_highlight::Setting<'_>,
     ) -> Vec<opentide_core::CompletionItem> {
-        completions(source, offset, &Context::default())
+        completions(source, offset, &setting_context(setting))
+    }
+}
+
+/// The context a condition on its own is checked in: a Sysdig rule's
+/// (`platform: sysdig` in the rule profile) is a new rule's condition in a
+/// block with no source, macros or lists, under the Sysdig agent's profile,
+/// so it is checked as the block checks it; anything else is a raw `.falco`
+/// file.
+fn setting_context(setting: &opentide_highlight::Setting<'_>) -> Context {
+    if setting.platform == "sysdig" && setting.profile == opentide_highlight::Profile::Rule {
+        Context {
+            sysdig: true,
+            append: Some(false),
+            ..Context::default()
+        }
+    } else {
+        Context::default()
     }
 }
 
