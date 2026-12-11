@@ -671,20 +671,50 @@ pub fn compile_deployment(
     tenant: Option<&Tenant>,
 ) -> Result<SysdigRule, CompileError> {
     let config = config_of(rule)?;
-    if let Some(tenant) = tenant
-        && config.append_to_rule.is_none()
-        && status_strategy(cx, &config)? != StatusStrategy::Disablement
-        && config.policies.is_none()
-    {
-        let source = config.source.as_deref().unwrap_or(DEFAULT_SOURCE);
-        if tenant_policies(tenant, source).is_empty() {
-            return Err(policy_required(tenant, source));
-        }
+    if let Some(tenant) = tenant {
+        joins_a_policy(cx, &config, tenant)?;
     }
     Ok(SysdigRule {
         body: body_of(cx, rule, &config, tenant)?,
         policies: config.policies,
     })
+}
+
+/// sysdig-1.1, Policy resolution: whether the rule would join a policy on
+/// `tenant`, its block's or else the tenant's for its source's type; a
+/// tuning and a rule to disable join none and pass. `sysdig_policy_required`
+/// when it would join none. `validate` asks it of each tenant a rule
+/// reaches.
+///
+/// # Errors
+///
+/// `sysdig_policy_required`, or the block's own fault (its model, its
+/// status).
+pub fn policies_required(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenant: &Tenant,
+) -> Result<(), CompileError> {
+    joins_a_policy(cx, &config_of(rule)?, tenant)
+}
+
+/// [`policies_required`], of `config`, the rule's block read by the model.
+fn joins_a_policy(
+    cx: &Context<'_>,
+    config: &SysdigConfig,
+    tenant: &Tenant,
+) -> Result<(), CompileError> {
+    if config.append_to_rule.is_some()
+        || config.policies.is_some()
+        || status_strategy(cx, config)? == StatusStrategy::Disablement
+    {
+        return Ok(());
+    }
+    let source = config.source.as_deref().unwrap_or(DEFAULT_SOURCE);
+    if tenant_policies(tenant, source).is_empty() {
+        return Err(policy_required(tenant, source));
+    }
+    Ok(())
 }
 
 /// The Sysdig policy ids the tenant setup names for the policy type of

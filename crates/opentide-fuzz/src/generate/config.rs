@@ -212,7 +212,15 @@ fn setup(draw: &mut Draw<'_, '_>, platform: &str) -> Json {
             entries.push(("url", Json::Str(draw.url())));
             entries.push(("api_token", secret(draw, "SYSDIG_SECURE_API_TOKEN")));
             if draw.flip() {
-                entries.push(("policies", list(&["opentide managed detections"])));
+                // sysdig-1.1: by policy type, each `{ id, name }`.
+                let policy = Json::object([
+                    ("id", Json::Int(7)),
+                    ("name", s("opentide managed detections")),
+                ]);
+                entries.push((
+                    "policies",
+                    Json::object([("falco", Json::Array(vec![policy]))]),
+                ));
             }
             if draw.flip() {
                 entries.push(("tags", list(&["opentide"])));
@@ -605,7 +613,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("config.rs"),
-            0xc758_8b62_9a52_1fe0,
+            0x14cb_f799_b40a_1ead,
             |written| {
                 for seed in 0..3_000 {
                     let data = seeded(seed);

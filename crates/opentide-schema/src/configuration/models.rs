@@ -1445,8 +1445,9 @@ fn sysdig_tenant_policies_schema(generator: &mut schemars::SchemaGenerator) -> s
 /// and `name`, a `name` that is not a string, or an id repeated within one
 /// type, is `sysdig_tenant_policies`, at the value it concerns.
 pub fn sysdig_tenant_policies(node: Node<'_>, cx: &mut Context) -> Option<SysdigTenantPolicies> {
+    // A configuration is TOML, which has no null: an absent `policies` is
+    // the field's default, and anything else not a table is refused.
     let entries = match node.value() {
-        Value::Null => return Some(SysdigTenantPolicies::new()),
         Value::Map(entries) => entries,
         _ => {
             tenant_policies_error(
