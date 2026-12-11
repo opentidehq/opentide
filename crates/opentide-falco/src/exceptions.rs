@@ -266,7 +266,15 @@ pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
         if known_source {
             for f in &field_list {
                 if let Err(error) = valid_lhs(f, source) {
+                    let unknown = matches!(error, LhsError::Unknown(_));
                     let (code, message) = error.finding();
+                    // A source Sysdig runs no field validator for deploys it
+                    // all the same (`azure_platformlogs`).
+                    if unknown && ctx.sysdig && crate::check::unvalidated(Catalog::cached(), source)
+                    {
+                        push("fields", code, Level::Warning, message);
+                        continue;
+                    }
                     push("fields", code, Level::Error, message);
                     bad = true;
                 }
@@ -367,7 +375,11 @@ pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
                 if !known_source {
                     continue;
                 }
+                // Compiled as the block's condition is: a Sysdig block's
+                // profile, where a source Sysdig runs no field validator for
+                // makes an unknown field a warning.
                 let mut compiler = Compiler::new(Catalog::cached(), source);
+                compiler.sysdig = ctx.sysdig;
                 compiler.condition(&ast);
                 for f in compiler.findings {
                     if f.level == Level::Error {
