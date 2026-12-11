@@ -4069,7 +4069,7 @@ impl LimitOperator {
     }
 }
 
-/// `TopOperator = 'top' count:Expr 'by' SortItem (',' SortItem)*`
+/// `TopOperator = 'top' HintOption* count:Expr 'by' SortItem (',' SortItem)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TopOperator {
     syntax: SyntaxNode,
@@ -4091,6 +4091,11 @@ impl AstNode for TopOperator {
 impl TopOperator {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("top_token", self.top_token(), &[T![top] as u16]);
+        probe.nodes(
+            "hint_options",
+            self.hint_options(),
+            &[SyntaxKind::HINT_OPTION as u16],
+        );
         probe.node(
             "count",
             self.count(),
@@ -4127,6 +4132,10 @@ impl TopOperator {
     /// The token child.
     pub fn top_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![top])
+    }
+    /// The `HintOption` children.
+    pub fn hint_options(&self) -> AstChildren<HintOption> {
+        support::children(&self.syntax)
     }
     /// The `Expr` child.
     pub fn count(&self) -> Option<Expr> {
@@ -4531,7 +4540,7 @@ impl EvaluateOperator {
     }
 }
 
-/// `SortOperator = name:('sort' | 'order') 'by'? SortItem (',' SortItem)*`
+/// `SortOperator = name:('sort' | 'order') HintOption* 'by'? SortItem (',' SortItem)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SortOperator {
     syntax: SyntaxNode,
@@ -4553,6 +4562,11 @@ impl AstNode for SortOperator {
 impl SortOperator {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("name", self.name(), &[T![sort] as u16, T![order] as u16]);
+        probe.nodes(
+            "hint_options",
+            self.hint_options(),
+            &[SyntaxKind::HINT_OPTION as u16],
+        );
         probe.token("by_token", self.by_token(), &[T![by] as u16]);
         probe.nodes(
             "sort_items",
@@ -4564,6 +4578,10 @@ impl SortOperator {
     /// The token child.
     pub fn name(&self) -> Option<SyntaxToken> {
         support::token_in(&self.syntax, &[T![sort], T![order]])
+    }
+    /// The `HintOption` children.
+    pub fn hint_options(&self) -> AstChildren<HintOption> {
+        support::children(&self.syntax)
     }
     /// The token child.
     pub fn by_token(&self) -> Option<SyntaxToken> {
@@ -6159,7 +6177,7 @@ impl GraphMarkComponentsOperator {
     }
 }
 
-/// `KeywordOperator = name:('invoke' | 'getschema' | 'sample' | 'externaldata' | 'consume') args:Expr?`
+/// `KeywordOperator = name:('invoke' | 'getschema' | 'sample' | 'externaldata' | 'consume') OperatorOption? args:Expr?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeywordOperator {
     syntax: SyntaxNode,
@@ -6190,6 +6208,11 @@ impl KeywordOperator {
                 T![externaldata] as u16,
                 T![consume] as u16,
             ],
+        );
+        probe.node(
+            "operator_option",
+            self.operator_option(),
+            &[SyntaxKind::OPERATOR_OPTION as u16],
         );
         probe.node(
             "args",
@@ -6229,6 +6252,10 @@ impl KeywordOperator {
                 T![consume],
             ],
         )
+    }
+    /// The `OperatorOption` child.
+    pub fn operator_option(&self) -> Option<OperatorOption> {
+        support::child(&self.syntax)
     }
     /// The `Expr` child.
     pub fn args(&self) -> Option<Expr> {
@@ -13244,9 +13271,10 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::TOP_OPERATOR as u16,
         name: "TopOperator",
-        text: "'top' count:Expr 'by' SortItem (',' SortItem)*",
+        text: "'top' HintOption* count:Expr 'by' SortItem (',' SortItem)*",
         rule: Rule::Seq(&[
             Rule::Kind(T![top] as u16),
+            Rule::Rep(&Rule::Kind(SyntaxKind::HINT_OPTION as u16)),
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -13588,9 +13616,10 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SORT_OPERATOR as u16,
         name: "SortOperator",
-        text: "name:('sort' | 'order') 'by'? SortItem (',' SortItem)*",
+        text: "name:('sort' | 'order') HintOption* 'by'? SortItem (',' SortItem)*",
         rule: Rule::Seq(&[
             Rule::Alt(&[Rule::Kind(T![sort] as u16), Rule::Kind(T![order] as u16)]),
+            Rule::Rep(&Rule::Kind(SyntaxKind::HINT_OPTION as u16)),
             Rule::Opt(&Rule::Kind(T![by] as u16)),
             Rule::Kind(SyntaxKind::SORT_ITEM as u16),
             Rule::Rep(&Rule::Seq(&[
@@ -14344,7 +14373,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::KEYWORD_OPERATOR as u16,
         name: "KeywordOperator",
-        text: "name:('invoke' | 'getschema' | 'sample' | 'externaldata' | 'consume') args:Expr?",
+        text: "name:('invoke' | 'getschema' | 'sample' | 'externaldata' | 'consume') OperatorOption? args:Expr?",
         rule: Rule::Seq(&[
             Rule::Alt(&[
                 Rule::Kind(T![invoke] as u16),
@@ -14353,6 +14382,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(T![externaldata] as u16),
                 Rule::Kind(T![consume] as u16),
             ]),
+            Rule::Opt(&Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16)),
             Rule::Opt(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),

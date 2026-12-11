@@ -175,7 +175,7 @@ fn a_list_of_several_items_leaves_the_columns_it_names() {
         "SigninLogs | summarize count(), dcount(AppId) by UserPrincipalName | where count_ > dcount_AppId",
         "SigninLogs | summarize arg_max(TimeGenerated, *) by UserPrincipalName, AppId | where IPAddress == 'x'",
         "SigninLogs | extend a = 1, b = a + 1 | where b == 2 and AppId == 'x'",
-        "SigninLogs | project UserPrincipalName, tolower(AppId) | where Whatever == 1",
+        "SigninLogs | project UserPrincipalName, tolower(AppId) | where Column1 == 'x'",
     ] {
         let found = column_errors(query);
         assert!(found.is_empty(), "{query}: {found:?}");
@@ -916,6 +916,43 @@ fn the_pass_says_which_operator_made_the_columns_a_predicate_reads() {
         reads,
         vec![("Domain".into(), Some("extend")), ("AppId".into(), None)]
     );
+}
+
+/// A column an operator names itself, as Kusto names it (#3445), is made by
+/// that operator, as a column it names explicitly is.
+#[test]
+fn the_pass_says_which_operator_made_a_column_it_named() {
+    for (src, made_by) in [
+        (
+            "SigninLogs | extend strlen(AppId) | where strlen_AppId > 1",
+            "extend",
+        ),
+        (
+            "SigninLogs | project strlen(AppId) | where strlen_AppId > 1",
+            "project",
+        ),
+        (
+            "SigninLogs | summarize count() by strlen(AppId) | where strlen_AppId > 1",
+            "summarize",
+        ),
+    ] {
+        let analysis = columns(src, Dialect::Sentinel);
+        let filter = src.find("where").unwrap();
+        let span = opentide_core::ByteSpan::new(filter, src.len());
+        let reads: Vec<_> = analysis
+            .reads(span)
+            .map(|r| {
+                (
+                    r.name.clone(),
+                    r.column
+                        .as_ref()
+                        .and_then(|c| c.made_by)
+                        .map(|m| m.keyword()),
+                )
+            })
+            .collect();
+        assert_eq!(reads, vec![("strlen_AppId".into(), Some(made_by))], "{src}");
+    }
 }
 
 #[test]

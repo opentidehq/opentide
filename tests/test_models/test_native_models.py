@@ -59,7 +59,7 @@ def test_the_classes_have_their_pydantic_names_and_identifiers():
         ("DetectionObjective", "objective::1.0"),
         ("ThreatVector", "threat::1.0"),
         ("SentinelConfig", "platform::sentinel::1.0"),
-        ("SysdigConfig", "platform::sysdig::1.0"),
+        ("SysdigConfig", "platform::sysdig::1.1"),
     ):
         cls = getattr(m, name)
         assert cls.__name__ == name and cls.__module__ == "opentide._native.models"

@@ -28,6 +28,8 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use vstd::prelude::*;
 
+mod options;
+
 /// An analysis on the new parser.
 pub(crate) struct Analysis {
     /// The diagnostics, in the old order.
@@ -82,6 +84,7 @@ pub(crate) fn analyze(source: &str, catalog: &Catalog) -> Analysis {
     let lets = let_names(nodes);
     functions(nodes, &lines, catalog, &lets, &mut diagnostics);
     scalar_operators(nodes, &lines, catalog, &mut diagnostics);
+    options::check(nodes, source, &lines, catalog, &mut diagnostics);
     mv_expand_types(nodes, &lines, &mut diagnostics);
     let _ = tables(&walked, &lines, catalog, &lets, &mut diagnostics);
     // What the later passes need of the nodes, taken now, so that the nodes
