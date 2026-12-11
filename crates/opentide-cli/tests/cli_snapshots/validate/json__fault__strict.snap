@@ -58,7 +58,8 @@ findings: 109
   kql_unknown_function | error | <WS>/objects/rules/persistent-dropper-rule-0127.yaml | 46 | 20
   schema_validation | error | <WS>/objects/rules/persistent-harvest-rule-0024.yaml | 1 | 1
   invalid_uuid | error | <WS>/objects/rules/persistent-harvest-rule-0024.yaml | 4 | 9
-  sysdig_source_unknown | error | <WS>/objects/rules/persistent-injection-rule-0583.yaml | 70 | 13
+  falco_unknown_field | error | <WS>/objects/rules/persistent-injection-rule-0583.yaml | 62 | 54
+  falco_unknown_field | error | <WS>/objects/rules/persistent-injection-rule-0583.yaml | 70 | 11
   kql_rule_union_star | error | <WS>/objects/rules/persistent-loader-rule-0211.yaml | 60 | 13
   falco_unknown_field | error | <WS>/objects/rules/persistent-spray-rule-0400.yaml | 100 | 27
   eql_parse_error | error | <WS>/objects/rules/persistent-tunnel-rule-0232.yaml | 42 | 37
@@ -95,7 +96,6 @@ findings: 109
   kql_type_mismatch | error | <WS>/objects/rules/scheduled-tunnel-rule-0113.yaml | 52 | 26
   eql_maxspan_unit | error | <WS>/objects/rules/silent-beacon-rule-0162.yaml | 43 | 29
   kql_unknown_column | error | <WS>/objects/rules/silent-loader-rule-0125.yaml | 86 | 15
-  falco_unknown_field | error | <WS>/objects/rules/silent-loader-rule-0597.yaml | 66 | 54
   eql_unsupported | error | <WS>/objects/rules/silent-pivot-rule-0302.yaml | 46 | 28
   schema_validation | error | <WS>/objects/rules/silent-spray-rule-0014.yaml | 9 | 13
   config_enum_unknown | error | <WS>/objects/rules/silent-spray-rule-0017.yaml | 37 | 15
@@ -119,13 +119,13 @@ findings: 109
   asset_unknown | warning | <WS>/.opentide/configurations/visibility.toml | 72 | 12
 exit_code: 1
 report.stats.objects_checked: 872
-report.stats.queries_checked: 1904
+report.stats.queries_checked: 1905
 schema_version: 1
 summary.errors: 102
-summary.files: 94
+summary.files: 93
 summary.fixable: 0
 summary.objects: 872
-summary.queries: 1904
+summary.queries: 1905
 summary.warning_files: 2
 summary.warnings: 6
 next_actions[]: 2 items

@@ -158,7 +158,7 @@ const ENGINE_REPORTED_BY: &[(&str, &str)] = &[
     ),
     (
         "falco_unknown_source",
-        "Reported by the analysis engine on the Sysdig block's `source`, as a warning, with the condition's findings (its fields go unchecked): `opentide lint` (its `queries` check) and an editor running `opentide lsp start` show it; `opentide validate` does not fail on it.",
+        "Reserved, and no longer reported: every source a Sysdig custom rule may name has a field catalogue (#3454). A source Sysdig does not run is `sysdig_source_unknown`, and one only Sysdig-managed policies hold is `sysdig_source_managed_only`, both from the model.",
     ),
     (
         "lookback_long",
