@@ -1555,4 +1555,17 @@ fn a_sysdig_rule_on_its_own_is_checked_as_its_block_checks_it() {
     let agent = "proc.hash.sha256 = x";
     let plain_hover = crate::Engine.hover(agent, 2, &setting("", Profile::Rule));
     assert_ne!(crate::Engine.hover(agent, 2, &rule), plain_hover);
+    let completed = |s: &Setting<'_>| -> Vec<String> {
+        crate::Engine
+            .completions("proc.hash.", 10, s)
+            .into_iter()
+            .map(|c| c.label)
+            .collect()
+    };
+    let sysdig_fields = completed(&rule);
+    assert!(
+        sysdig_fields.iter().any(|l| l.contains("sha256")),
+        "{sysdig_fields:?}"
+    );
+    assert_ne!(sysdig_fields, completed(&setting("", Profile::Rule)));
 }
