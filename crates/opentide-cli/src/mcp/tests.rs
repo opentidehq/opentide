@@ -263,8 +263,8 @@ fn a_sysdig_snapshot_is_served_by_tenant() {
     let snapshot = read(&server, "opentide://catalogs/sysdig/eu3");
     // A credential a meta.json holds is never served.
     assert_eq!(snapshot["meta"]["url"], "https://sysdig.invalid");
-    let served = snapshot.to_string();
-    assert!(!served.contains("hunter2") && !served.contains("abc"), "{served}");
+    let text = snapshot.to_string();
+    assert!(!text.contains("hunter2") && !text.contains("abc"), "{text}");
     assert_eq!(snapshot["policies"][0]["id"], 12);
     assert_eq!(snapshot["policies"][0]["type"], "falco");
     assert_eq!(snapshot["rules"][0]["tunings"], json!([4]));

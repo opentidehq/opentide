@@ -358,22 +358,23 @@ pub fn read(
 }
 
 /// *url* as a snapshot records and shows it: no user, password, query or
-/// fragment, and no trailing `/`; empty when it is not a URL. A sync writes
+/// fragment, and no trailing `/`; empty when it is not an `http` or `https`
+/// URL (`u:p@host` parses as the scheme `u`). A sync writes
 /// `meta.json`'s `url` this way, and [`read`] applies it again, so a
 /// `meta.json` written by hand or by an earlier build never hands a
 /// credential to a reader.
 #[must_use]
 pub fn shown_url(url: &str) -> String {
-    url::Url::parse(url.trim()).map_or_else(
-        |_| String::new(),
-        |mut url| {
-            url.set_query(None);
-            url.set_fragment(None);
-            let _ = url.set_username("");
-            let _ = url.set_password(None);
-            url.as_str().trim_end_matches('/').to_owned()
-        },
-    )
+    let parsed = url::Url::parse(url.trim())
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"));
+    parsed.map_or_else(String::new, |mut url| {
+        url.set_query(None);
+        url.set_fragment(None);
+        let _ = url.set_username("");
+        let _ = url.set_password(None);
+        url.as_str().trim_end_matches('/').to_owned()
+    })
 }
 
 #[cfg(test)]
@@ -578,6 +579,9 @@ mod tests {
         );
         assert_eq!(shown_url("https://u@host:8443/a/"), "https://host:8443/a");
         assert_eq!(shown_url("u:p@not a url"), "");
+        assert_eq!(shown_url("user:secret@sysdig.invalid"), "");
+        assert_eq!(shown_url("ftp://u:p@host/"), "");
+        assert_eq!(shown_url("http://127.0.0.1:8080/"), "http://127.0.0.1:8080");
     }
 
     #[test]

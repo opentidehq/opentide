@@ -69,7 +69,8 @@ fn a_snapshot_reads_back_with_its_meta_and_its_parts() {
 #[test]
 fn a_meta_url_with_credentials_reads_back_without_them() {
     let mut files = complete("eu3");
-    files[0].1 = r#"{"taken": "2026-12-10T00:00:00Z", "tenant": "eu3", "url": "https://u:p@host/?q"}"#;
+    files[0].1 =
+        r#"{"taken": "2026-12-10T00:00:00Z", "tenant": "eu3", "url": "https://u:p@host/?q"}"#;
     let synced = workspace(&files).sysdig_snapshot("eu3").unwrap().unwrap();
     assert_eq!(synced.meta.url, "https://host");
     let json = serde_json::to_string(&synced).unwrap();
