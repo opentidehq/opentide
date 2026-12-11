@@ -425,7 +425,7 @@ platform_block! {
         /// tenant's `policies` for this rule (sysdig-1.1). Editors write each
         /// policy's name as a trailing comment.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(length(min = 1), inner(range(min = 1)))]
+        #[schemars(length(min = 1), inner(range(min = 1)), extend("uniqueItems" = true))]
         #[from_node(with = "policies")]
         #[garde(custom(garde_policies))]
         pub policies: Option<Vec<i64>>,

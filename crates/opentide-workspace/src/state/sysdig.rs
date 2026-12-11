@@ -6,9 +6,9 @@
 //! The object form is `{"id", "name", "policies", "replaces"?,
 //! "replaces_name"?}`: the rule id, its name as deployed, the policy ids
 //! deploy recorded (ascending, distinct), and the rule a replacement is
-//! retiring. The bare id string sysdig-1.0 wrote still reads, as name and
-//! policies unknown ([`Shard::sysdig_recorded`] answers `None`); every write
-//! is the object form ([`Shard::set_sysdig`]).
+//! retiring. A Sysdig binding is always an object: a bare id string, the form
+//! every other platform's binding takes, is refused
+//! (`deployment_state_shape`).
 //!
 //! The shard keeps each tenant's object beside the id its verified map holds
 //! ([`Shard::sysdig`]); an object whose `id` is not the tenant's id is stale
@@ -55,21 +55,20 @@ pub struct SysdigBinding {
     pub recorded: Recorded,
 }
 
-/// A binding's value as a shard holds it: its id, and what the object form
-/// records (`None` for the bare id string sysdig-1.0 wrote). The id's shape
-/// is the caller's to check, as for every platform's id.
+/// A binding's value as a shard holds it: its id, and what it records
+/// beside. The id's shape is the caller's to check, as for every platform's
+/// id.
 ///
 /// # Errors
 ///
 /// Why *value* is no Sysdig binding, as the end of a sentence that names it:
 /// `"is a number, not ..."`, `"has key \"x\"; ..."`.
-pub fn read(value: &Value) -> Result<(String, Option<Recorded>), String> {
+pub fn read(value: &Value) -> Result<(String, Recorded), String> {
     let object = match value {
-        Value::String(id) => return Ok((id.clone(), None)),
         Value::Object(object) => object,
         other => {
             return Err(format!(
-                "is {}, not a string or a Sysdig binding object",
+                "is {}, not a Sysdig binding object ({{\"id\", \"name\", \"policies\"}})",
                 kind(other)
             ));
         }
@@ -119,11 +118,11 @@ pub fn read(value: &Value) -> Result<(String, Option<Recorded>), String> {
     };
     Ok((
         id.clone(),
-        Some(Recorded {
+        Recorded {
             name,
             policies,
             replaces,
-        }),
+        },
     ))
 }
 
@@ -182,19 +181,18 @@ fn refused(tenant: &str, problem: &str) -> StateError {
 
 impl Shard {
     /// What the tenant's Sysdig binding records beside its id: `None` when
-    /// there is no binding, or it is the bare id sysdig-1.0 wrote (name and
-    /// policies unknown).
+    /// there is no binding.
     #[must_use]
     pub fn sysdig_recorded(&self, tenant: &str) -> Option<Recorded> {
         let id = self.get(PLATFORM, tenant)?;
         let value = self.sysdig.get(tenant_key(tenant))?;
         match read(value) {
-            Ok((held, recorded)) if held == id => recorded,
+            Ok((held, recorded)) if held == id => Some(recorded),
             _ => None,
         }
     }
 
-    /// The tenant's Sysdig binding, whole, when it is in the object form.
+    /// The tenant's Sysdig binding, whole.
     #[must_use]
     pub fn sysdig_binding(&self, tenant: &str) -> Option<SysdigBinding> {
         let recorded = self.sysdig_recorded(tenant)?;
@@ -240,17 +238,32 @@ impl Shard {
         Ok(stored)
     }
 
-    /// The tenant's binding as the file writes it: the object form when the
-    /// shard holds one for *id*, else the bare id (a sysdig-1.0 binding no
-    /// deploy rewrote yet, or another platform's id).
-    pub(crate) fn binding_json(&self, platform: &str, tenant: &str, id: &str) -> Value {
-        if platform == PLATFORM
-            && let Some(value) = self.sysdig.get(tenant)
-            && matches!(read(value), Ok((held, Some(_))) if held == id)
-        {
-            return value.clone();
+    /// The tenant's binding as the file writes it: another platform's bare
+    /// id, or the Sysdig object the shard holds for *id*.
+    ///
+    /// # Errors
+    ///
+    /// A Sysdig id with no object for it (set without
+    /// [`Shard::set_sysdig`]), which a bare id would leave unreadable.
+    pub(crate) fn binding_json(
+        &self,
+        platform: &str,
+        tenant: &str,
+        id: &str,
+    ) -> std::io::Result<Value> {
+        if platform != PLATFORM {
+            return Ok(Value::String(id.to_owned()));
         }
-        Value::String(id.to_owned())
+        match self.sysdig.get(tenant) {
+            Some(value) if matches!(read(value), Ok((held, _)) if held == id) => Ok(value.clone()),
+            _ => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "the {PLATFORM} binding for tenant {tenant:?} (rule {id}) has no name or \
+                     policies to write: a Sysdig binding is an object"
+                ),
+            )),
+        }
     }
 }
 
@@ -302,19 +315,9 @@ mod tests {
     }
 
     #[test]
-    fn the_bare_id_sysdig_1_0_wrote_reads_as_policies_unknown() {
-        let fs = MemoryFs::new();
-        let shard = shard_with(&fs, r#""20482""#).unwrap();
-        assert_eq!(shard.get(PLATFORM, "eu3"), Some("20482"));
-        assert_eq!(shard.sysdig_recorded("eu3"), None);
-        assert_eq!(shard.sysdig_binding("eu3"), None);
-        // Written back unchanged: only a deploy rewrites it.
-        assert!(shard.render().unwrap().contains(r#""eu3": "20482""#));
-    }
-
-    #[test]
     fn a_binding_object_out_of_shape_refuses_the_shard() {
         for (body, says) in [
+            (r#""20482""#, "is a string, not a Sysdig binding object"),
             (
                 r#"{"id": "1", "name": "n", "policies": [], "extra": 1}"#,
                 r#"key "extra""#,
@@ -361,7 +364,7 @@ mod tests {
                 r#"{"id": "1", "name": "n", "policies": [], "replaces": "2", "replaces_name": ""}"#,
                 "blank replaces_name",
             ),
-            ("[]", "is an array, not a string or a Sysdig binding object"),
+            ("[]", "is an array, not a Sysdig binding object"),
             ("7", "is a number"),
         ] {
             let fs = MemoryFs::new();
@@ -400,7 +403,7 @@ mod tests {
     #[test]
     fn a_write_is_the_object_form_with_sorted_keys_and_ascending_policies() {
         let fs = MemoryFs::new();
-        let mut shard = shard_with(&fs, r#""5""#).unwrap();
+        let mut shard = shard_with(&fs, r#"{"id": "5", "name": "n", "policies": []}"#).unwrap();
         let stored = shard
             .set_sysdig(
                 " eu3",
@@ -469,14 +472,16 @@ mod tests {
     }
 
     #[test]
-    fn an_object_left_for_an_id_set_again_is_stale() {
+    fn an_object_left_for_an_id_set_again_is_stale_and_not_written() {
         let fs = MemoryFs::new();
         let mut shard = shard_with(&fs, r#"{"id": "5", "name": "n", "policies": [1]}"#).unwrap();
         shard
             .set(PLATFORM, "eu3", &ExternalId::Text("6".into()))
             .unwrap();
         assert_eq!(shard.sysdig_recorded("eu3"), None);
-        assert!(shard.render().unwrap().contains(r#""eu3": "6""#));
+        // No bare id the next read would refuse: the write fails instead.
+        let refused = shard.render().unwrap_err();
+        assert!(refused.to_string().contains("(rule 6)"), "{refused}");
     }
 
     #[test]
@@ -488,9 +493,14 @@ mod tests {
             .set("sentinel_one", "eu3", &ExternalId::Text("5".into()))
             .unwrap();
         assert_eq!(
-            shard.binding_json("sentinel_one", "eu3", "5"),
+            shard.binding_json("sentinel_one", "eu3", "5").unwrap(),
             Value::String("5".into())
         );
-        assert!(shard.binding_json(PLATFORM, "eu3", "5").is_object());
+        assert!(
+            shard
+                .binding_json(PLATFORM, "eu3", "5")
+                .unwrap()
+                .is_object()
+        );
     }
 }

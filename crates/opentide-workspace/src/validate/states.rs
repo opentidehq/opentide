@@ -345,7 +345,7 @@ fn check_platform(path: &Path, platform: &str, tenants: &Json) -> Result<(), Sta
     };
     for (tenant, value) in tenants {
         let external_id = if platform == crate::state::sysdig::PLATFORM {
-            // An object (sysdig-1.1), or the bare id sysdig-1.0 wrote.
+            // Always an object: a bare id is out of shape.
             crate::state::sysdig::read(value)
                 .map_err(|problem| {
                     StateError::shape(path, &format!("platforms.{platform}.{tenant} {problem}"))
@@ -467,7 +467,7 @@ mod tests {
             "deployment_state_platform"
         );
         let (fs, _) = shard(&format!(
-            r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{{"sysdig":{{"t":"012"}}}}}}"#
+            r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{{"sentinel_one":{{"t":"012"}}}}}}"#
         ));
         assert!(
             scan(&fs, Path::new("/w"))[0]
@@ -475,7 +475,7 @@ mod tests {
                 .contains("canonical decimal")
         );
         let (fs, _) = shard(&format!(
-            r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{{"sysdig":{{"t":12}}}}}}"#
+            r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{{"sentinel_one":{{"t":12}}}}}}"#
         ));
         assert!(
             scan(&fs, Path::new("/w"))[0]
@@ -496,18 +496,17 @@ mod tests {
         assert!(scan(&fs, Path::new("/w")).is_empty());
     }
 
-    /// A Sysdig binding is the object sysdig-1.1 writes, or the bare id
-    /// sysdig-1.0 wrote; an object out of shape, or with its id out of
-    /// shape, is `deployment_state_shape` (#3448).
+    /// A Sysdig binding is the object deploy writes; a bare id, an object
+    /// out of shape, or one with its id out of shape, is
+    /// `deployment_state_shape` (#3448).
     #[test]
-    fn a_sysdig_binding_object_and_a_bare_id_both_pass() {
+    fn a_sysdig_binding_object_passes_and_a_bare_id_does_not() {
         let body = |binding: &str| {
             format!(
                 r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{{"sysdig":{{"t":{binding}}}}}}}"#
             )
         };
         for good in [
-            r#""12""#,
             r#"{"id":"12","name":"Shell","policies":[103,7]}"#,
             r#"{"id":"12","name":"New","policies":[],"replaces":"11","replaces_name":"Old"}"#,
         ] {
@@ -520,15 +519,13 @@ mod tests {
                 "canonical decimal",
             ),
             (r#"{"id":"12","name":"n","policies":[0]}"#, "lists policy 0"),
+            (r#""12""#, "is a string, not a Sysdig binding object"),
             (r#"{"id":"12","policies":[]}"#, "has no string name"),
             (
                 r#"{"id":"12","name":"n","policies":[],"x":1}"#,
                 "has key \"x\"",
             ),
-            (
-                "[1]",
-                "is an array, not a string or a Sysdig binding object",
-            ),
+            ("[1]", "is an array, not a Sysdig binding object"),
         ] {
             let (fs, _) = shard(&body(bad));
             let errors = scan(&fs, Path::new("/w"));

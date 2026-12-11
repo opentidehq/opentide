@@ -127,16 +127,21 @@ pub struct DeployRequest {
     /// when the rule is absent (Microsoft Defender, #1891: its update sends
     /// explicit defaults a create omits). `None` creates from `body`.
     pub create_body: Option<Vec<u8>>,
-    /// Sysdig's runtime policies for the rule: `None` takes the tenant's
-    /// (its setup's `policies`), `Some` exactly these, as `opentide deploy`
-    /// takes a block's own `policies` first (a deploy plan's Sysdig entry
-    /// carries them). Other platforms read none.
+    /// Sysdig's runtime policies for the rule, each a Sysdig policy id as
+    /// canonical decimal text (`"101"`, sysdig-1.1;
+    /// [`DeployRequest::with_policy_ids`] writes them from integers): `Some`
+    /// exactly these, read strictly, as `opentide deploy` takes a block's
+    /// own `policies` (a deploy plan's Sysdig entry carries them). A policy
+    /// name fails the rule with `sysdig_policy_name`, and numeric text that
+    /// is not an id's canonical form with `sysdig_policy_id`, before any
+    /// write. `None` takes the tenant setup's `policies`. Other platforms
+    /// read none.
     pub policies: Option<Vec<String>>,
     /// What deployment state records for the rule beside its id, on Sysdig
     /// (sysdig-1.1, Deployment state): the name it was deployed under and
     /// the policies deploy put it in, which it reconciles against. `None`
-    /// when the rule has no binding, or a sysdig-1.0 one (the bare id: the
-    /// desired policies are taken as recorded). Other platforms read none.
+    /// when the rule has no binding: no policy is left. Other platforms read
+    /// none.
     pub recorded: Option<opentide_workspace::state::sysdig::Recorded>,
     /// The time the deploy runs at, which a platform stamps on what it
     /// writes (Carbon Black Cloud's report `timestamp`): `None` is now. A run
@@ -193,8 +198,8 @@ impl DeployRequest {
         Self::new(rule_id, Operation::Delete, Vec::new())
     }
 
-    /// The same request with Sysdig's runtime `policies`: `None` takes the
-    /// tenant's, `Some` exactly these.
+    /// The same request with Sysdig's runtime `policies`, Sysdig policy ids
+    /// as decimal text: `None` takes the tenant's, `Some` exactly these.
     #[must_use]
     pub fn with_policies(mut self, policies: Option<Vec<String>>) -> Self {
         self.policies = policies;
@@ -210,6 +215,16 @@ impl DeployRequest {
     ) -> Self {
         self.recorded = recorded;
         self
+    }
+
+    /// The same request with Sysdig's runtime policies given by id, as a
+    /// deploy plan's Sysdig entry holds them (`"policies": [101]`), written
+    /// as the canonical decimal text [`DeployRequest::policies`] carries.
+    #[must_use]
+    pub fn with_policy_ids(self, ids: impl IntoIterator<Item = i64>) -> Self {
+        self.with_policies(Some(
+            ids.into_iter().map(crate::sysdig::policy_id_text).collect(),
+        ))
     }
 
     /// The same request, run at `now` ([`DeployRequest::now`]).
@@ -366,6 +381,19 @@ impl DeployOutcome {
     #[must_use]
     pub fn sysdig(&self) -> Option<&opentide_workspace::state::sysdig::SysdigBinding> {
         self.sysdig.as_ref()
+    }
+
+    /// The same outcome leaving the Sysdig *binding*: a deployer of the
+    /// `sysdig` platform states one for each rule it creates or updates,
+    /// since deployment state records a Sysdig rule's name and policies
+    /// beside its id, and refuses to record the id alone.
+    #[must_use]
+    pub fn with_sysdig(
+        mut self,
+        binding: opentide_workspace::state::sysdig::SysdigBinding,
+    ) -> Self {
+        self.sysdig = Some(binding);
+        self
     }
 
     /// The same outcome with `warnings`.
@@ -1424,6 +1452,20 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
+    /// A plan's integer policy ids travel as their canonical decimal text.
+    #[test]
+    fn policy_ids_are_written_as_their_decimal_text() {
+        let request = super::DeployRequest::new("1", super::Operation::Create, Vec::new())
+            .with_policy_ids([101, 9_223_372_036_854_775_807]);
+        assert_eq!(
+            request.policies,
+            Some(vec!["101".to_owned(), "9223372036854775807".to_owned()])
+        );
+        let none = super::DeployRequest::new("1", super::Operation::Create, Vec::new())
+            .with_policy_ids([]);
+        assert_eq!(none.policies, Some(Vec::new()));
+    }
+
     /// A deploy's outcomes are equal when each of what the SDK sees is:
     /// one field that differs, the others equal, makes them unequal; the
     /// crate's own `id_change` note does not.

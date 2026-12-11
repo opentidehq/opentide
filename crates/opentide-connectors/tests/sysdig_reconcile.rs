@@ -264,6 +264,7 @@ fn rule(action: Action, desired: &[i64], recorded: Option<Recorded>) -> RuleDepl
         disable: false,
         policies: desired.iter().map(i64::to_string).collect(),
         recorded,
+        tenant_names: false,
         recreate_refusal: None,
     }
 }
@@ -366,11 +367,11 @@ fn a_desired_policy_already_holding_the_rule_is_adopted_without_a_write() {
     );
 }
 
-/// A binding sysdig-1.0 wrote (the bare id, policies unknown) takes the
-/// desired policies as recorded: it joins, leaves nothing, and names every
-/// other policy holding the rule.
+/// A request with no binding recorded (the SDK's, with no state) has no
+/// policy to leave: it joins, leaves nothing, and names every other policy
+/// holding the rule.
 #[test]
-fn a_binding_with_policies_unknown_joins_and_leaves_nothing() {
+fn a_request_with_no_binding_joins_and_leaves_nothing() {
     let stand = Stand::new(&[(101, &[NAME]), (102, &[])]);
     let (outcomes, _) = deploy(&stand, &[rule(update(), &[102], None)]);
     let outcome = &outcomes[0];

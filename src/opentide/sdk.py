@@ -804,7 +804,7 @@ class Connection:
         operation: OperationName,
         body: bytes | None = None,
         *,
-        policies: Sequence[str] | None = None,
+        policies: Sequence[int | str] | None = None,
     ) -> DeployOutcome:
         """Applies *operation* to the rule *rule_id* on the tenant, sending
         *body* (a deploy plan's payload for this tenant) as its bytes. Returns
@@ -814,9 +814,12 @@ class Connection:
         (``{"kind": "Sigma"}``); the other operations raise
         ``usage_invalid_value`` without one.
 
-        *policies* are a Sysdig rule's runtime policies (the plan entry's
-        ``policies``, which a block that names its own carries); ``None``
-        takes the tenant's, as ``opentide deploy`` does.
+        *policies* are a Sysdig rule's runtime policies, Sysdig policy ids as
+        integers or decimal text (the plan entry's ``policies``, which a
+        block that names its own carries); ``None`` takes the tenant's, as
+        ``opentide deploy`` does. Before any write, a policy name fails the
+        rule with ``sysdig_policy_name``, and numeric text that is not an
+        id's canonical form with ``sysdig_policy_id``.
 
         A whole deploy run (the plan, the deployment state, the retirements) is
         ``Workspace.run_json(["deploy", ...])``; this deploys one compiled rule.

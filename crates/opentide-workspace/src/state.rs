@@ -94,7 +94,7 @@ fn parse(stem: &str, text: &str) -> Option<Vec<Binding>> {
         }
         for (tenant, id) in tenants {
             let id = if platform == sysdig::PLATFORM {
-                // A Sysdig binding is an object, or the bare id of sysdig-1.0.
+                // A Sysdig binding is an object; a bare id is out of shape.
                 sysdig::read(&id).ok()?.0
             } else {
                 let serde_json::Value::String(id) = id else {
@@ -187,17 +187,17 @@ mod tests {
 
     const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
 
-    /// The catalogue lists a Sysdig binding in either form by its rule id,
-    /// and skips a shard whose binding object is out of shape (#3448).
+    /// The catalogue lists a Sysdig binding by its rule id, and skips a
+    /// shard whose binding is out of shape: a bare id is (#3448).
     #[test]
-    fn a_sysdig_binding_lists_by_its_id_in_either_form() {
+    fn a_sysdig_binding_lists_by_its_id_and_a_bare_one_not_at_all() {
         let fs = MemoryFs::new();
         let dir = Path::new("/ws/.opentide/states/deployment");
         let other = "1b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
         fs.write(
             dir.join(format!("{UUID}.json")),
             format!(
-                r#"{{"schema": "deployment.state::1.0", "object_uuid": "{UUID}", "platforms": {{"sysdig": {{"eu": {{"id": "20482", "name": "Shell", "policies": [7]}}, "us": "5"}}}}}}"#
+                r#"{{"schema": "deployment.state::1.0", "object_uuid": "{UUID}", "platforms": {{"sysdig": {{"eu": {{"id": "20482", "name": "Shell", "policies": [7]}}, "us": {{"id": "5", "name": "Other", "policies": []}}}}}}}}"#
             ),
         );
         fs.write(
@@ -213,6 +213,13 @@ mod tests {
             .collect();
         assert_eq!(ids, [("eu", "20482"), ("us", "5")]);
         assert!(!found.contains_key(other));
+        fs.write(
+            dir.join(format!("{other}.json")),
+            format!(
+                r#"{{"schema": "deployment.state::1.0", "object_uuid": "{other}", "platforms": {{"sysdig": {{"eu": "1"}}}}}}"#
+            ),
+        );
+        assert!(!bindings(&fs, Path::new("/ws")).contains_key(other));
     }
 
     #[test]

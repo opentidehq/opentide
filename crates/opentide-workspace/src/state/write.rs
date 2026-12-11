@@ -268,7 +268,9 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(
             &path,
-            shard_text(r#"{"sysdig": {"eu": "5", "us": "6"}, "sentinel_one": {"s1": "9"}}"#),
+            shard_text(
+                r#"{"sysdig": {"eu": {"id": "5", "name": "Shell", "policies": [9]}, "us": {"id": "6", "name": "Other", "policies": [3]}}, "sentinel_one": {"s1": "9"}}"#,
+            ),
         )
         .unwrap();
         let stored =
@@ -276,12 +278,17 @@ mod tests {
         assert_eq!(stored, "5");
         let shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
         assert_eq!(shard.sysdig_binding("eu"), Some(binding("5", &[101, 102])));
-        // The other tenant's bare id, and the other platform, as they were.
+        // The other tenant's binding, and the other platform, as they were.
         assert_eq!(shard.get("sysdig", "us"), Some("6"));
-        assert_eq!(shard.sysdig_recorded("us"), None);
+        assert_eq!(
+            shard
+                .sysdig_recorded("us")
+                .map(|recorded| recorded.policies),
+            Some(vec![3])
+        );
         assert_eq!(shard.get("sentinel_one", "s1"), Some("9"));
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains(r#""us": "6""#), "{text}");
+        assert!(text.contains(r#""name": "Other""#), "{text}");
     }
 
     #[test]
@@ -465,7 +472,7 @@ mod tests {
         let folder = state_dir(dir.path());
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join(format!("{UUID}.json"));
-        let before = shard_text(r#"{"sysdig": {"lab": "42"}}"#);
+        let before = shard_text(r#"{"sentinel_one": {"lab": "42"}}"#);
         std::fs::write(&path, &before).unwrap();
         // A folder the user cannot write refuses the temporary file: the
         // write fails before the replace.
@@ -476,14 +483,14 @@ mod tests {
             &OsFs,
             dir.path(),
             UUID,
-            "sysdig",
+            "sentinel_one",
             "other",
             &ExternalId::Int(43),
         )
         .unwrap_err();
         assert_eq!(error.code, "deployment_state_write_failed");
         assert!(error.message.starts_with(&format!(
-            "sysdig created rule 43 for {UUID} on tenant \"other\", but the deployment state \
+            "sentinel_one created rule 43 for {UUID} on tenant \"other\", but the deployment state \
              could not be written ("
         )));
         drop(read_only);
@@ -498,7 +505,7 @@ mod tests {
         let folder = state_dir(dir.path());
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join(format!("{UUID}.json"));
-        std::fs::write(&path, shard_text(r#"{"sysdig": {"lab": "42"}}"#)).unwrap();
+        std::fs::write(&path, shard_text(r#"{"sentinel_one": {"lab": "42"}}"#)).unwrap();
         // Taken, by folders: the fixed `.<name>.tmp` a write used to need.
         for taken in [format!(".{UUID}.json.tmp"), format!("{UUID}.json.tmp")] {
             std::fs::create_dir_all(folder.join(taken)).unwrap();
@@ -507,7 +514,7 @@ mod tests {
             &OsFs,
             dir.path(),
             UUID,
-            "sysdig",
+            "sentinel_one",
             "other",
             &ExternalId::Int(43),
         )
@@ -538,13 +545,20 @@ mod tests {
             for tenant in ["a", "b", "c", "d"] {
                 let root = dir.path();
                 scope.spawn(move || {
-                    record_created(&OsFs, root, UUID, "sysdig", tenant, &ExternalId::Int(1))
-                        .unwrap();
+                    record_created(
+                        &OsFs,
+                        root,
+                        UUID,
+                        "sentinel_one",
+                        tenant,
+                        &ExternalId::Int(1),
+                    )
+                    .unwrap();
                 });
             }
         });
         let shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
-        assert_eq!(shard.platforms["sysdig"].len(), 4);
+        assert_eq!(shard.platforms["sentinel_one"].len(), 4);
     }
 
     /// A shard is written, and removed when no platform is left, through the
@@ -555,12 +569,14 @@ mod tests {
         let fs = crate::MemoryFs::new();
         let root = Path::new("/ws");
         let mut shard = Shard::load(&fs, root, UUID).unwrap();
-        shard.set("sysdig", "lab", &ExternalId::Int(7)).unwrap();
+        shard
+            .set("sentinel_one", "lab", &ExternalId::Int(7))
+            .unwrap();
         shard.save(&fs).unwrap();
         let again = Shard::load(&fs, root, UUID).unwrap();
-        assert_eq!(again.get("sysdig", "lab"), Some("7"));
+        assert_eq!(again.get("sentinel_one", "lab"), Some("7"));
         let mut again = again;
-        again.remove("sysdig", "lab");
+        again.remove("sentinel_one", "lab");
         again.save(&fs).unwrap();
         assert!(Shard::load(&fs, root, UUID).unwrap().platforms.is_empty());
         assert!(crate::FileSystem::read(&fs, &again.path).is_err());

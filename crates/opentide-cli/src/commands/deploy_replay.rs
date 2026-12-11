@@ -408,8 +408,8 @@ mod tests {
 
     /// A Sysdig binding whose policies alone this run changed is replayed
     /// whole (#3448); one a concurrent run moved to other policies under the
-    /// same id takes this run's, with no conflict; a 1.0 bare id this run
-    /// did not touch stays bare.
+    /// same id takes this run's, with no conflict; a binding this run did
+    /// not touch stays as it was.
     #[test]
     fn a_sysdig_binding_s_policies_are_replayed() {
         let dir = tempfile::tempdir().unwrap();
@@ -421,7 +421,7 @@ mod tests {
         write(
             root,
             &shard(&format!(
-                "{{\"sysdig\": {{\"lab\": {}, \"old\": \"8\"}}}}",
+                "{{\"sysdig\": {{\"lab\": {}, \"old\": {{\"id\": \"8\", \"name\": \"Old\", \"policies\": []}}}}}}",
                 bound("101")
             )),
         );
@@ -430,7 +430,7 @@ mod tests {
         write(
             root,
             &shard(&format!(
-                "{{\"sysdig\": {{\"lab\": {}, \"old\": \"8\"}}}}",
+                "{{\"sysdig\": {{\"lab\": {}, \"old\": {{\"id\": \"8\", \"name\": \"Old\", \"policies\": []}}}}}}",
                 bound("102")
             )),
         );
@@ -438,7 +438,7 @@ mod tests {
         write(
             root,
             &shard(&format!(
-                "{{\"sysdig\": {{\"lab\": {}, \"old\": \"8\"}}}}",
+                "{{\"sysdig\": {{\"lab\": {}, \"old\": {{\"id\": \"8\", \"name\": \"Old\", \"policies\": []}}}}}}",
                 bound("103")
             )),
         );
@@ -451,7 +451,10 @@ mod tests {
             Some(vec![102])
         );
         assert_eq!(tip.get("sysdig", "old"), Some("8"));
-        assert_eq!(tip.sysdig_recorded("old"), None);
+        assert_eq!(
+            tip.sysdig_recorded("old").map(|recorded| recorded.name),
+            Some("Old".to_owned())
+        );
     }
 
     /// The same binding changed both ways: this run's id is kept, and the
