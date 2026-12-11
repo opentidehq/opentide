@@ -26,7 +26,6 @@
 pub mod bundled;
 pub mod checks;
 pub mod errors;
-pub mod falco;
 pub mod lint;
 pub mod merge;
 pub mod models;

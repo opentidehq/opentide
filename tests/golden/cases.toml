@@ -284,6 +284,17 @@ source = "tests/golden/fixtures/deploy-tenants"
 about = "`deploy-tenants` whose Sysdig bindings record the rules under earlier names: Sysdig keeps a rule's name on update, so a deploy replaces both, and the dry run's rows carry `replaces` and `replaces_name` (#3509)"
 edits = [{ path = ".opentide/states/deployment/00000000-0000-4000-8047-000000000032.json", find = "\"name\": \"Sysdig rule the tenant lost\"", replace = "\"name\": \"Sysdig rule before its rename\"" }, { path = ".opentide/states/deployment/00000000-0000-4000-8047-000000000033.json", find = "\"name\": \"Sysdig rule to disable the tenant lost\"", replace = "\"name\": \"Sysdig rule to disable before its rename\"" }]
 
+[fixtures.deploy-falco-definitions]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-falco-definitions"
+about = "a Sysdig workspace with two tenants and a `sysdig-falco.toml` whose entries are in every state: a list to update on one tenant and create on the other, an append to create, a base switched off (retirable) and an append the file dropped, with the state file of the tenant that records them (#3457)"
+
+[fixtures.deploy-falco-definitions-staging]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-falco-definitions"
+about = "`deploy-falco-definitions` whose rule is in STAGING, so a PREVIEW run sends it: a narrowed run writes the entries that rule names and nothing the file dropped (#3457)"
+edits = [{ path = "objects/rules/tune-shell.yaml", find = "    status: PRODUCTION\n", replace = "    status: STAGING\n" }]
+
 [fixtures.deploy-defender-read-refused]
 kind = "copy"
 source = "tests/golden/fixtures/deploy-tenants"
@@ -2375,6 +2386,39 @@ command = "deploy"
 variant = "dry-run-sysdig-replace"
 args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-sysdig-renamed"]
+
+# #3457: the dry run shows one row per entry and tenant (`create`, `update`,
+# `delete`, `retirable`) with its `kind` and `append`, and sends nothing.
+[[case]]
+command = "deploy"
+variant = "dry-run-falco-definitions"
+args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-falco-definitions"]
+
+# #3457: a run that retires definitions shows the base the file dropped as a
+# `retire` row.
+[[case]]
+command = "deploy"
+variant = "dry-run-falco-definitions-retire"
+args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "RELEASE", "--all", "--retire-definitions", "--keep-deprecated"]
+fixtures = ["deploy-falco-definitions"]
+
+# #3457: a PREVIEW run is narrowed: it writes only the entries its rules name,
+# so the plan holds no delete and no retirable base.
+[[case]]
+command = "deploy"
+variant = "dry-run-falco-definitions-narrowed"
+args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "PREVIEW", "--all", "--keep-deprecated"]
+fixtures = ["deploy-falco-definitions-staging"]
+
+# #3457: `--retire-definitions` reads the whole workspace for what names a
+# base, so a run narrowed by `--uuid`, or one that is not a RELEASE run, is a
+# usage error (exit 2).
+[[case]]
+command = "deploy"
+variant = "retire-definitions-not-release"
+args = ["deploy", "--dry-run", "--strategy", "PREVIEW", "--retire-definitions", "--all"]
+fixtures = ["deploy-falco-definitions"]
 
 # #1657: retiring a Splunk rule also deletes the saved searches an earlier
 # name of it left, which only the tenant knows: a dry run that plans only a

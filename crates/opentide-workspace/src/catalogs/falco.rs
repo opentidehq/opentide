@@ -4,24 +4,22 @@
 //! then the enabled entries of `platforms/sysdig-falco.toml` for that tenant,
 //! then the tenant's snapshot ([`super::sysdig`]).
 //!
-//! The file is read from the resolved configuration, and only through
-//! [`opentide_schema::configuration::falco::read`]: the one parser of the
-//! file, whose findings `opentide validate` and the editor report. An entry
-//! that does not read, or is disabled, is left out. The entries stay in file
-//! order, which is the order a name's appends are joined in; deploy follows
-//! it too.
+//! The file is read only through [`crate::sysdig_falco::read`]: the one parser
+//! of the file, whose issues `opentide validate` and the editor report. A
+//! disabled entry is left out. The entries stay in file order, which is the
+//! order a name's appends are joined in; deploy follows it too.
 
 use std::path::Path;
 
-use opentide_core::sysdig::FalcoWorkspace;
+use opentide_core::sysdig::{Definition, DefinitionKind, FalcoWorkspace};
 use opentide_schema::configuration::checks::configured_sysdig_tenants;
-use opentide_schema::configuration::falco;
 
 use crate::fs::FileSystem;
 use crate::root::Roots;
+use crate::sysdig_falco::{self, Body, Entry};
 
 /// The file, relative to the workspace root.
-pub const FILE: &str = ".opentide/configurations/platforms/sysdig-falco.toml";
+pub const FILE: &str = sysdig_falco::FILE;
 
 /// The workspace at `root`: its Falco entries, in file order, and the Sysdig
 /// tenants its configuration names (which a rule that names none reaches).
@@ -32,20 +30,36 @@ pub fn workspace(fs: &dyn FileSystem, root: &Path) -> FalcoWorkspace {
         tide_workspace: false,
         ceilings: Vec::new(),
     };
-    let Ok(configuration) = crate::config::load(fs, &roots) else {
-        return FalcoWorkspace::default();
-    };
-    let tree = configuration.resolved.tree.node();
-    let tenants = configured_sysdig_tenants(tree);
-    let definitions = configuration
-        .resolved
-        .platforms()
-        .and_then(|platforms| platforms.get(falco::STEM))
-        .map(|document| falco::read(document, Some(&tenants), FILE).definitions)
+    let tenants = crate::config::load(fs, &roots)
+        .map(|configuration| configured_sysdig_tenants(configuration.resolved.tree.node()))
         .unwrap_or_default();
+    let read = sysdig_falco::read(fs, root, &tenants);
+    let definitions: Vec<Definition> = read
+        .entries
+        .iter()
+        .filter(|entry| entry.enabled)
+        .map(definition)
+        .collect();
     FalcoWorkspace {
         definitions: definitions.into(),
         tenants,
+    }
+}
+
+/// An entry as name resolution reads it.
+fn definition(entry: &Entry) -> Definition {
+    let (kind, condition, items) = match &entry.body {
+        Body::Condition(text) => (DefinitionKind::Macro, text.clone(), Vec::new()),
+        Body::Items(items) => (DefinitionKind::List, String::new(), items.clone()),
+    };
+    Definition {
+        kind,
+        name: entry.name.clone(),
+        append: entry.append,
+        condition,
+        items,
+        tenants: entry.tenants.clone(),
+        path: FILE.to_owned(),
     }
 }
 
@@ -67,7 +81,7 @@ mod tests {
         fs
     }
 
-    /// #3493: the entries that read and are enabled, lists then macros, each
+    /// #3493: the entries that are enabled, lists then macros, each
     /// in file order, with the tenants they are for; the configured tenants
     /// once each.
     #[test]
@@ -91,11 +105,6 @@ name = "l_off"
 tenants = ["eu3"]
 items = ["a"]
 enabled = false
-
-[[macros]]
-name = "m_bad"
-tenants = ["nowhere"]
-condition = "proc.name = y"
 "#,
         );
         let read = workspace(&fs, Path::new("/ws"));

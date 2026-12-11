@@ -960,6 +960,43 @@ mod validate {
         assert_eq!(validation.summary.files, 1);
     }
 
+    /// sysdig-falco 1.0: what the reader of `platforms/sysdig-falco.toml`
+    /// finds wrong is a configuration finding on that file, against the
+    /// Sysdig tenants of `platforms/sysdig.toml`.
+    #[test]
+    fn the_falco_file_is_checked_by_the_configuration_check() {
+        let fs = workspace();
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            "enabled = true\n[[tenants]]\nname = \"eu3\"\n",
+        );
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        let check = |falco: &str| {
+            fs.write(
+                "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
+                falco,
+            );
+            run(
+                &fs,
+                &Options {
+                    check: Some(Check::Configuration),
+                    ..Options::default()
+                },
+            )
+        };
+        let good = check("[[lists]]\nname = \"l\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\n");
+        assert!(with_code(&good, "sysdig_falco_tenant").is_empty());
+        assert!(with_code(&good, "sysdig_falco_config").is_empty());
+        let bad = check("[[lists]]\nname = \"l\"\ntenants = [\"us2\"]\nitems = [\"x\"]\n");
+        let found = with_code(&bad, "sysdig_falco_tenant");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found[0].path.as_deref(),
+            Some(".opentide/configurations/platforms/sysdig-falco.toml")
+        );
+        assert_eq!(bad.checks, [(Check::Configuration, "failed")]);
+    }
+
     #[test]
     fn sharing_toml_is_checked_only_when_asked() {
         let fs = workspace();

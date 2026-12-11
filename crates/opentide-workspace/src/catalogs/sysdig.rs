@@ -463,8 +463,8 @@ pub fn tenant_names(
 }
 
 /// The entries of `.opentide/states/sysdig-falco/<tenant>.json` (sysdig-falco
-/// 1.0, Deployment state): what deploy wrote to the tenant, by kind, name,
-/// append flag and id. A file that is missing or does not read records
+/// 1.0, Deployment state) as the snapshot's resolution reads them: kind, name,
+/// append flag and id. A state file that is missing or does not read records
 /// nothing.
 fn recorded_entries(
     fs: &dyn FileSystem,
@@ -472,32 +472,22 @@ fn recorded_entries(
     tenant: &str,
 ) -> Vec<opentide_core::sysdig::RecordedEntry> {
     use opentide_core::sysdig::{DefinitionKind, RecordedEntry};
-    let path = root
-        .join(OPENTIDE_DIR)
-        .join("states/sysdig-falco")
-        .join(format!("{tenant}.json"));
-    let Ok(bytes) = fs.read(&path) else {
-        return Vec::new();
-    };
-    let Ok(state) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+    let Ok(state) = crate::sysdig_falco::load_state(fs, root, tenant) else {
         return Vec::new();
     };
     state
-        .get("entries")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
+        .entries
+        .iter()
         .filter_map(|entry| {
-            let kind = match entry.get("kind")?.as_str()? {
-                "macro" => DefinitionKind::Macro,
-                "list" => DefinitionKind::List,
-                _ => return None,
+            let kind = match crate::sysdig_falco::Kind::parse(&entry.kind)? {
+                crate::sysdig_falco::Kind::Macro => DefinitionKind::Macro,
+                crate::sysdig_falco::Kind::List => DefinitionKind::List,
             };
             Some(RecordedEntry {
                 kind,
-                name: entry.get("name")?.as_str()?.to_owned(),
-                append: entry.get("append")?.as_bool()?,
-                id: entry.get("id")?.as_str()?.parse().ok()?,
+                name: entry.name.clone(),
+                append: entry.append,
+                id: entry.id.parse().ok()?,
             })
         })
         .collect()
@@ -848,7 +838,7 @@ mod tests {
         let fs = written(&snapshot(), "eu3");
         fs.write(
             "/ws/.opentide/states/sysdig-falco/eu3.json",
-            r#"{"entries":[{"append":true,"id":"12","kind":"macro","name":"m","version":1},{"append":false,"id":"9","kind":"list","name":"l"},{"append":false,"id":"x","kind":"list","name":"bad"},{"append":false,"id":"3","kind":"other","name":"o"}],"schema":"sysdig.falco.state::1.0","tenant":"eu3"}"#,
+            r#"{"entries":[{"append":false,"id":"9","kind":"list","name":"l"},{"append":true,"id":"12","kind":"macro","name":"m","version":1}],"schema":"sysdig.falco.state::1.0","tenant":"eu3"}"#,
         );
         let names = tenant_names(&fs, root, |_, _| {});
         let recorded: Vec<(&str, bool, i64)> = names["eu3"]
@@ -856,7 +846,7 @@ mod tests {
             .iter()
             .map(|r| (r.name.as_str(), r.append, r.id))
             .collect();
-        assert_eq!(recorded, [("m", true, 12), ("l", false, 9)]);
+        assert_eq!(recorded, [("l", false, 9), ("m", true, 12)]);
         // Not JSON: nothing is recorded.
         fs.write("/ws/.opentide/states/sysdig-falco/eu3.json", "{");
         assert!(

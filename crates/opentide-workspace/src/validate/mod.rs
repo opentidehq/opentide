@@ -1959,6 +1959,29 @@ impl<'a> Run<'a> {
                 warnings.push(diagnostic);
             }
         }
+        // The Falco macros and lists of the Sysdig tenants
+        // (`platforms/sysdig-falco.toml`, sysdig-falco-1.0): what the one
+        // reader of the file finds wrong, against the Sysdig tenants of
+        // `platforms/sysdig.toml`.
+        let tenants = opentide_schema::configuration::checks::configured_sysdig_tenants(
+            self.ws.configuration().resolved.tree.node(),
+        );
+        for issue in crate::sysdig_falco::read(fs, root, &tenants).issues {
+            let finding = opentide_schema::configuration::Finding::new(
+                issue.code,
+                opentide_schema::configuration::Severity::Error,
+                Vec::new(),
+                issue.message,
+                Some(crate::sysdig_falco::FILE),
+            )
+            .with(
+                "file",
+                opentide_schema::configuration::checks::FALCO_FILE_KEY,
+            );
+            let mut diagnostic = configuration_diagnostic(finding);
+            diagnostic.file_path = Some(root.join(crate::sysdig_falco::FILE));
+            issues.push(diagnostic);
+        }
     }
 
     /// The platforms the workspace enables, for the rules' checks, and the

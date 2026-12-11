@@ -73,6 +73,7 @@ pub(super) fn sender<'s, 'c>(
     compile: &'s opentide_compile::Context<'s>,
     runs: &'s [StatusStrategy],
     sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
+    definitions: &'s super::super::deploy_definitions::Run,
 ) -> Sender<'s, 'c> {
     Sender {
         cx,
@@ -92,6 +93,7 @@ pub(super) fn sender<'s, 'c>(
         sentinel_warned,
         environment: Environment::from_pairs(cx.env.iter()),
         cancel: CancellationToken::new(),
+        definitions,
         runtime: opentide_connectors::runtime::shared(),
     }
 }
@@ -159,12 +161,23 @@ fn platform_step(
     let mut step = Step::new(system);
     step.unit = "rule".into();
     let retirements: Vec<&super::deploy_retire::Retirement> = found.on(system).collect();
-    step.count = Some(uuids.len() + retirements.len());
+    step.count = Some(
+        uuids.len()
+            + retirements.len()
+            + if system == crate::commands::deploy_definitions::PLATFORM {
+                sender.definitions.items.len()
+            } else {
+                0
+            },
+    );
     let step_started = Instant::now();
     let failed_before = sender.failed;
     let mut sent = false;
     let mut halted = None;
-    let deployed_here = if uuids.is_empty() {
+    // A platform with no rule may still have definitions to deploy (#3457).
+    let definitions_here =
+        system == crate::commands::deploy_definitions::PLATFORM && !sender.definitions.is_empty();
+    let deployed_here = if uuids.is_empty() && !definitions_here {
         Ok(())
     } else {
         sender.platform(system, uuids, log)

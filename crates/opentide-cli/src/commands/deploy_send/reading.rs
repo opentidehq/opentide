@@ -9,7 +9,7 @@ use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::Workspace;
 
 use super::super::result::CommandResult;
-use super::{Args, Context, Unpromote, failed, prune_refusal, usage};
+use super::{Args, Context, Unpromote, failed, prune_refusal, retire_definitions_refusal, usage};
 use crate::env::Env;
 use crate::envelope::code;
 use crate::json::{Json, Object};
@@ -91,6 +91,15 @@ pub(super) fn strategies(
         };
     if let Some(message) = prune_refusal(args.prune, &runs, &args.uuids, &args.files) {
         return Err(Box::new(usage(message, code::USAGE_ERROR, Some("--prune"))));
+    }
+    if let Some(message) =
+        retire_definitions_refusal(args.retire_definitions, &runs, &args.uuids, &args.files)
+    {
+        return Err(Box::new(usage(
+            message,
+            code::USAGE_ERROR,
+            Some("--retire-definitions"),
+        )));
     }
     Ok((owned, runs))
 }

@@ -1,0 +1,19 @@
+[platform]
+enabled = true
+name = "Sysdig Secure"
+
+# Two tenants: a definition that names `eu3` alone is one row, one that names
+# none is a row on each.
+[[tenants]]
+name = "eu3"
+strategies = ["PREVIEW", "RELEASE"]
+[tenants.setup]
+url = "https://eu3.sysdig.invalid"
+api_token = "$SYSDIG_SECURE_API_TOKEN"
+
+[[tenants]]
+name = "us2"
+strategies = ["PREVIEW", "RELEASE"]
+[tenants.setup]
+url = "https://us2.sysdig.invalid"
+api_token = "$SYSDIG_SECURE_API_TOKEN"

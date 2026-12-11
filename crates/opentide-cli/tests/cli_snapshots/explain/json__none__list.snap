@@ -1958,7 +1958,11 @@ exit: 0
     },
     {
       "code": "sysdig_falco_base_missing",
-      "meaning": "An appending entry of `platforms/sysdig-falco.toml` has no base on its tenant: no enabled entry of the name, and neither the tenant's snapshot nor (without a snapshot) the Falco defaults define it, so Sysdig refuses the append."
+      "meaning": "An append to a Falco macro or list has no base on the Sysdig tenant or in the run."
+    },
+    {
+      "code": "sysdig_falco_changed",
+      "meaning": "A Falco entry on the tenant was changed since the last deploy, and deploy overwrites it."
     },
     {
       "code": "sysdig_falco_config",
@@ -1969,12 +1973,48 @@ exit: 0
       "meaning": "Two enabled entries of `platforms/sysdig-falco.toml` share a kind, name, append and tenant: a name has one base and one append per tenant, and a variant for another tenant lists that tenant only."
     },
     {
+      "code": "sysdig_falco_failed",
+      "meaning": "Sysdig refused a Falco entry's write, so the rules that name it are held back."
+    },
+    {
+      "code": "sysdig_falco_in_use",
+      "meaning": "A Falco base to delete is still named, or Sysdig refused the delete."
+    },
+    {
+      "code": "sysdig_falco_managed",
+      "meaning": "A Falco macro or list that deploy would write is managed by Sysdig."
+    },
+    {
+      "code": "sysdig_falco_name_taken",
+      "meaning": "A Falco macro or list base is already defined on the Sysdig tenant."
+    },
+    {
       "code": "sysdig_falco_not_deployed",
       "meaning": "A rule names a macro or list that `platforms/sysdig-falco.toml` defines for other tenants but not for one the rule reaches (and that tenant's snapshot or the Falco defaults lack), so the name is undefined there."
     },
     {
+      "code": "sysdig_falco_overwritten",
+      "meaning": "A Falco entry was written by someone else right after deploy's update."
+    },
+    {
+      "code": "sysdig_falco_recreated",
+      "meaning": "A Falco entry was gone from the tenant, and deploy created it again."
+    },
+    {
+      "code": "sysdig_falco_retirable",
+      "meaning": "A Falco base is kept on the tenant until a run retires definitions."
+    },
+    {
+      "code": "sysdig_falco_retire_skipped",
+      "meaning": "A Falco base was not retired because a rule of the run failed on the tenant."
+    },
+    {
       "code": "sysdig_falco_tenant",
       "meaning": "An entry of `platforms/sysdig-falco.toml` names a tenant that `platforms/sysdig.toml` does not configure."
+    },
+    {
+      "code": "sysdig_falco_unverified",
+      "meaning": "A Falco base to retire is on a tenant with no committed snapshot."
     },
     {
       "code": "sysdig_list_in_value",
@@ -2421,13 +2461,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "602 diagnostic codes",
+  "message": "612 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 602
+    "codes": 612
   }
 }
 
