@@ -33,8 +33,10 @@ fn policies(runtime: &str) -> String {
 
 /// A workspace with the rule and two tenants' snapshots: `eu3` with every
 /// policy, `lab` with 101 alone.
-fn workspace() -> (Scratch, std::path::PathBuf) {
-    let scratch = Scratch::new("sysdig-policies");
+fn workspace(name: &str) -> (Scratch, std::path::PathBuf) {
+    // One directory per test: the tests run on threads of one process, and a
+    // shared directory is removed and rewritten under another test.
+    let scratch = Scratch::new(&format!("sysdig-policies-{name}"));
     let root = scratch.0.clone();
     std::fs::create_dir_all(root.join("objects/rules")).unwrap();
     std::fs::write(root.join("objects/rules/probe.yaml"), RULE).unwrap();
@@ -157,7 +159,7 @@ fn items(reply: &Value) -> Vec<Value> {
 
 #[test]
 fn a_rules_policies_are_completed_and_checked_against_the_snapshots() {
-    let (_scratch, root) = workspace();
+    let (_scratch, root) = workspace("checked");
     let uri = file_uri(&root.join("objects/rules/probe.yaml"));
     let mut lsp = start(&root);
     open(&mut lsp, &uri, RULE);
@@ -258,7 +260,7 @@ fn a_rules_policies_are_completed_and_checked_against_the_snapshots() {
 /// back to what it offered before.
 #[test]
 fn a_workspace_without_snapshots_checks_nothing() {
-    let (_scratch, root) = workspace();
+    let (_scratch, root) = workspace("none");
     std::fs::remove_dir_all(root.join(".opentide/catalogs")).unwrap();
     let uri = file_uri(&root.join("objects/rules/probe.yaml"));
     let mut lsp = start(&root);
@@ -293,7 +295,7 @@ fn completed(lsp: &mut Lsp, uri: &str, line: u32, typed: &str, label: &str) -> V
 
 #[test]
 fn a_policy_searched_by_words_of_its_name_replaces_them_all() {
-    let (_scratch, root) = workspace();
+    let (_scratch, root) = workspace("search");
     let uri = file_uri(&root.join("objects/rules/probe.yaml"));
     let mut lsp = start(&root);
     for (version, typed, label, inserted) in [
@@ -341,7 +343,7 @@ fn a_policy_searched_by_words_of_its_name_replaces_them_all() {
 /// batch, so a sync shows without an event.
 #[test]
 fn unwatched_a_synced_snapshot_reaches_the_next_request() {
-    let (_scratch, root) = workspace();
+    let (_scratch, root) = workspace("unwatched");
     let uri = file_uri(&root.join("objects/rules/probe.yaml"));
     let mut lsp = start_with(
         &root,
