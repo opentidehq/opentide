@@ -14,6 +14,16 @@ fn nest(levels: usize) -> String {
     format!("{}a{}", "(".repeat(levels), "+)".repeat(levels))
 }
 
+/// An optional run of 2000 characters of a class of 100 single code points
+/// apart from each other: Lucene 9's minimizing of a chain of 2000 states on
+/// 200 points runs out of the budget (#3487); Lucene 10 builds it within it.
+fn wide_run() -> String {
+    let class: String = (0..100u32)
+        .filter_map(|i| char::from_u32(0xA1 + 2 * i))
+        .collect();
+    format!("([{class}]{{2000}})?")
+}
+
 #[test]
 fn a_nest_of_repetitions_is_checked_up_to_its_budget_and_not_checked_past_it() {
     assert_eq!(check(&nest(13), Stack::Es9), Verdict::Ok);
@@ -67,9 +77,20 @@ fn a_regexp_8_19_refuses_and_9x_cannot_be_checked_on_says_both() {
 fn a_regexp_only_8_19_cannot_check_stays_silent() {
     // Lucene 9's minimizing runs out of the budget on a long repeat that 9.x
     // checks and accepts: no finding, as before.
-    assert_eq!(check(".{10000,}", Stack::Es8), Verdict::Unchecked);
+    let body = wide_run();
+    assert_eq!(check(&body, Stack::Es8), Verdict::Unchecked);
+    assert_eq!(check(&body, Stack::Es9), Verdict::Ok);
+    assert_eq!(elasticsearch_problems(&body), []);
+}
+
+#[test]
+fn a_long_repeat_8_19_minimizes_is_past_its_recursion_limit() {
+    // #3487: Moore's rounds took the minimizing of `.{10000,}`'s chain of
+    // states past the budget, so 8.19 went unchecked; Hopcroft's refinement
+    // builds it, and its 10000 states in a row are past Lucene 9's
+    // 1000-level recursion, as `(.{1,1001})?` is.
+    assert_eq!(check(".{10000,}", Stack::Es8), Verdict::TooLarge);
     assert_eq!(check(".{10000,}", Stack::Es9), Verdict::Ok);
-    assert_eq!(elasticsearch_problems(".{10000,}"), []);
 }
 
 #[test]
@@ -105,12 +126,12 @@ fn a_regexp_longer_than_1000_units_is_past_the_default_max_regex_length() {
 
 #[test]
 fn a_regexp_9x_refuses_and_8_19_cannot_be_checked_on_claims_no_acceptance() {
-    // `[ab]*a[ab]{14}` needs 2^15 deterministic states; `.{10000,}` runs
+    // `[ab]*a[ab]{14}` needs 2^15 deterministic states; the wide run runs
     // Lucene 9's minimizing out of the budget.
-    let body = "[ab]*a[ab]{14}.{10000,}";
-    assert_eq!(check(body, Stack::Es9), Verdict::TooComplex);
-    assert_eq!(check(body, Stack::Es8), Verdict::Unchecked);
-    let problems = elasticsearch_problems(body);
+    let body = format!("[ab]*a[ab]{{14}}{}", wide_run());
+    assert_eq!(check(&body, Stack::Es9), Verdict::TooComplex);
+    assert_eq!(check(&body, Stack::Es8), Verdict::Unchecked);
+    let problems = elasticsearch_problems(&body);
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(problems[0].severity, Severity::Warning);
     let message = &problems[0].message;
