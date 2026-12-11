@@ -366,7 +366,19 @@ impl<'l> DeployLog<'l> {
         }
         self.event(&result);
         self.print(&result);
-        self.results.push(result);
+        // A rule sent at once with one that failed its tenant (#3415) was
+        // reported not attempted when the tenant failed; what the tenant
+        // did with it takes that row's place.
+        let unreached = self.results.iter().position(|kept| {
+            kept.status == "not_attempted"
+                && kept.platform == result.platform
+                && kept.tenant == result.tenant
+                && kept.id == result.id
+        });
+        match unreached {
+            Some(at) => self.results[at] = result,
+            None => self.results.push(result),
+        }
     }
 
     /// A rule's `rule` event under `OPENTIDE_PROGRESS=json`, in every mode,
