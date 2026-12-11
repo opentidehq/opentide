@@ -817,9 +817,9 @@ class Connection:
         *policies* are a Sysdig rule's runtime policies, Sysdig policy ids as
         integers or decimal text (the plan entry's ``policies``, which a
         block that names its own carries); ``None`` takes the tenant's, as
-        ``opentide deploy`` does. Before any write, a policy name fails the
-        rule with ``sysdig_policy_name``, and numeric text that is not an
-        id's canonical form with ``sysdig_policy_id``.
+        ``opentide deploy`` does. Before any write, a policy name, or numeric
+        text that is not an id's canonical form, fails the rule with
+        ``sysdig_policy_id``.
 
         A whole deploy run (the plan, the deployment state, the retirements) is
         ``Workspace.run_json(["deploy", ...])``; this deploys one compiled rule.

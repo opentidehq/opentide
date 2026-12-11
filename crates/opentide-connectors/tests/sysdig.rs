@@ -1568,52 +1568,6 @@ fn sysdig_a_client_prints_its_tenant() {
     assert!(!printed.contains(TOKEN.1), "{printed}");
 }
 
-/// `migrate sysdig --live`'s listing: each policy with an id, its name and
-/// type, and whether Sysdig manages it (`isDefault`, or a `templateId` other
-/// than 0); a policy without an id is left out.
-#[test]
-fn sysdig_the_policy_listing_marks_the_managed_policies() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let server = rt.block_on(wiremock::MockServer::start());
-    rt.block_on(
-        wiremock::Mock::given(wiremock::matchers::method("GET"))
-            .and(wiremock::matchers::path("/api/v2/policies"))
-            .respond_with(
-                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([
-                    {"id": 1, "name": "custom", "type": "falco", "templateId": 0},
-                    {"id": 2, "name": "default", "type": "falco", "isDefault": true},
-                    {"id": 3, "name": "template", "type": "awscloudtrail", "templateId": 9},
-                    {"id": 4, "name": "plain", "type": "falco", "isDefault": false},
-                    {"name": "no id", "type": "falco"},
-                ])),
-            )
-            .mount(&server),
-    );
-    let (tenant, http) = local(&server);
-    let cancel = CancellationToken::new();
-    let cx = TenantContext {
-        tenant: &tenant,
-        http: &http,
-        cancel: &cancel,
-    };
-    let listed = block_on(sysdig::list_policies(cx)).unwrap().unwrap();
-    let summary = |id: i64, name: &str, kind: &str, managed: bool| sysdig::PolicySummary {
-        id,
-        name: name.into(),
-        kind: kind.into(),
-        managed,
-    };
-    assert_eq!(
-        listed,
-        vec![
-            summary(1, "custom", "falco", false),
-            summary(2, "default", "falco", true),
-            summary(3, "template", "awscloudtrail", true),
-            summary(4, "plain", "falco", false),
-        ]
-    );
-}
-
 /// Specifications#138: a rule that dropped its last exception, or its
 /// `minimum_engine_version`, is not unchanged though the body leaves both
 /// out: the tenant's suppressing exception must not stay.
@@ -1687,8 +1641,8 @@ fn sysdig_a_join_enables_the_rule_in_the_policy() {
 }
 
 /// #3447: a block's policy ids travel as decimal text and are found by id
-/// in the run's one listing; text that looks like a number but is no
-/// canonical id is `sysdig_policy_name`, refused before any request.
+/// in the run's one listing; any other text (`007`, a name) is
+/// `sysdig_policy_id`, refused before any request.
 #[test]
 fn sysdig_a_policy_is_found_by_its_id_and_a_malformed_id_is_refused() {
     let stand = Stand::new(&["Other rule"]);
@@ -1713,12 +1667,12 @@ fn sysdig_a_policy_is_found_by_its_id_and_a_malformed_id_is_refused() {
         error.failure.message
     );
 
-    for (refused, code) in [("007", sysdig::POLICY_ID), (POLICY, sysdig::POLICY_NAME)] {
+    for refused in ["007", POLICY] {
         let stand = Stand::new(&["Other rule"]);
         let malformed = create().with_policies(Some(vec![refused.to_owned()]));
         let (outcomes, requests, _) = run_on(&stand, vec![malformed]);
         let error = outcomes[0].as_ref().unwrap_err();
-        assert_eq!(error.failure.code, code, "{refused}");
+        assert_eq!(error.failure.code, sysdig::POLICY_ID, "{refused}");
         assert!(requests.is_empty(), "{:?}", sent(&requests));
     }
 }

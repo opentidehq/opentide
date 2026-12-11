@@ -489,7 +489,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_list_in_value`](#sysdig_list_in_value) | A block list name appears in an exception value where Falco's expansion would not produce a value list. |
 | [`sysdig_list_self_reference`](#sysdig_list_self_reference) | A block list names itself as one of its items, so its own name stays in the expanded condition. |
 | [`sysdig_policy_id`](#sysdig_policy_id) | An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice. |
-| [`sysdig_policy_name`](#sysdig_policy_name) | A Sysdig policy is given by its name, where sysdig-1.1 names a policy by its integer id. |
 | [`sysdig_policy_required`](#sysdig_policy_required) | A new Sysdig rule joins no runtime policy. |
 | [`sysdig_policy_write_conflict`](#sysdig_policy_write_conflict) | A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either. |
 | [`sysdig_priority`](#sysdig_priority) | `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively. |
@@ -9087,7 +9086,7 @@ Remove the item, or name the other list you meant. To extend a list with another
 
 An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice.
 
-Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at the item of `configurations.sysdig.policies`, and shown by an editor running `opentide lsp start`. A Sysdig policy id is an integer of at least 1; a boolean, a fraction, zero or a negative number is none, and an id named twice joins the rule to the policy once.
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at the item of `configurations.sysdig.policies`, and shown by an editor running `opentide lsp start`. A Sysdig policy id is an integer of at least 1; a policy name, a quoted number (`'101'`), a boolean, a fraction, zero or a negative number is none, and an id named twice joins the rule to the policy once.
 
 ### Example
 
@@ -9096,32 +9095,12 @@ configurations:
   sysdig:
     status: STAGING
     condition: spawned_process and container and proc.name = sh
-    policies: [101, 101, 0]
+    policies: [101, 101, 0, opentide managed detections]
 ```
 
 ### How to fix
 
-Name each policy once, by its Sysdig id: `policies: [101]`.
-
-## sysdig_policy_name
-
-A Sysdig policy is given by its name, where sysdig-1.1 names a policy by its integer id.
-
-Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at the item of `configurations.sysdig.policies` that is a name, and shown by an editor running `opentide lsp start`. Sysdig policy names are unique only per policy type, and deploy matched them by name alone, so sysdig-1.1 names each policy by its Sysdig id. A block that still declares `platform::sysdig::1.0` is read under 1.1's rules, so it reports this too. `opentide deploy` also refuses, before any write, a policy id given as text that is not plain decimal digits of at least 1 (`0`, `-1`, `007`, ` 7`).
-
-### Example
-
-```yaml
-configurations:
-  sysdig:
-    status: STAGING
-    condition: spawned_process and container and proc.name = sh
-    policies: [opentide runtime detections]   # a name
-```
-
-### How to fix
-
-Run `opentide migrate sysdig --live --apply`: it resolves each name to its id on the block's tenants, by name and by the policy type of the block's source, and keeps the name as a comment (`- 101  # opentide runtime detections`). Or write the id yourself: Sysdig Secure shows it in the policy's URL.
+Name each policy once, by its Sysdig id: `policies: [101]`. The Sysdig Secure console and API show each policy's id.
 
 ## sysdig_policy_required
 

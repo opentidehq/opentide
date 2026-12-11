@@ -1989,7 +1989,7 @@ fn a_sysdig_block_declares_1_1_or_1_0_read_as_1_1() {
         &sysdig_block(&json!(["opentide managed detections"])),
         &json!({"schema": "platform::sysdig::1.0"}),
     );
-    assert_eq!(sysdig_findings(&old)[0].1, "sysdig_policy_name");
+    assert_eq!(sysdig_findings(&old)[0].1, "sysdig_policy_id");
     let entry = registered_model("sysdig").unwrap();
     assert_eq!(
         schema::schema_identifiers(entry),
@@ -2005,23 +2005,34 @@ fn a_sysdig_block_declares_1_1_or_1_0_read_as_1_1() {
     );
 }
 
-/// `policies` is a non-empty list of distinct positive ids: a name is
-/// `sysdig_policy_name` (with the migrate hint), any other item or an id
-/// twice is `sysdig_policy_id`, each where it is; an empty list is
-/// `sysdig_policy_required`, a scalar a type error.
+/// `policies` is a non-empty list of distinct positive ids: a name, a
+/// numeric string, any other item or an id twice is `sysdig_policy_id`,
+/// each where it is; an empty list is `sysdig_policy_required`, a scalar a
+/// type error.
 #[test]
 fn sysdig_policies_are_distinct_positive_ids() {
     assert!(sysdig_findings(&sysdig_block(&json!([101, 102]))).is_empty());
     assert!(sysdig_findings(&sysdig_block(&Json::Null)).is_empty());
     assert_eq!(
-        sysdig_findings(&sysdig_block(&json!([101, "opentide managed detections"]))),
-        [(
-            "policies.1".to_owned(),
-            "sysdig_policy_name".to_owned(),
-            "policy \"opentide managed detections\" is a name: a Sysdig policy is named by its \
-             integer id; run `opentide migrate sysdig` to resolve names to ids"
-                .to_owned()
-        )]
+        sysdig_findings(&sysdig_block(&json!([
+            101,
+            "opentide managed detections",
+            "102"
+        ]))),
+        [
+            (
+                "policies.1".to_owned(),
+                "sysdig_policy_id".to_owned(),
+                "policy \"opentide managed detections\" is not a Sysdig policy id: an integer \
+                 of at least 1"
+                    .to_owned()
+            ),
+            (
+                "policies.2".to_owned(),
+                "sysdig_policy_id".to_owned(),
+                "policy \"102\" is not a Sysdig policy id: an integer of at least 1".to_owned()
+            ),
+        ]
     );
     let refused = sysdig_findings(&sysdig_block(&json!([0, 101, 101, true, -3, 1.5])));
     let at: Vec<(&str, &str)> = refused

@@ -4895,14 +4895,14 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "0"
         ],
         "input": "p",
-        "msg": "policy \"p\" is a name: a Sysdig policy is named by its integer id; run `opentide migrate sysdig` to resolve names to ids",
+        "msg": "policy \"p\" is not a Sysdig policy id: an integer of at least 1",
         "span": [
           23,
           16,
           17,
           true
         ],
-        "type": "sysdig_policy_name",
+        "type": "sysdig_policy_id",
         "yaml_line": 22
       }
     ]

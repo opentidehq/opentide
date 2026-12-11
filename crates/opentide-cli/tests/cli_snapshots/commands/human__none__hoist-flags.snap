@@ -59,7 +59,6 @@ exit: 0
 ␛[1mdoctor           Check the installation, the workspace and its integrations␛[0m
 ␛[1mmigrate          Rewrite objects for a newer opentide model␛[0m
 ␛[1m  vocab-scope    Re-prefix stage-scoped vocabulary values␛[0m
-␛[1m  sysdig         Rewrite Sysdig blocks for sysdig-1.1 (policy ids)␛[0m
 ␛[1mtui              Browse the catalogue and its diagnostics in a terminal UI␛[0m
 ␛[1mexplain          Explain a diagnostic code and how to fix it␛[0m
 ␛[1mcommands         List every command and option, for agents␛[0m
@@ -68,6 +67,6 @@ exit: 0
 ␛[1mlsp              Serve the language server for editors␛[0m
 ␛[1m  start          Serve LSP on stdio until the editor closes stdin␛[0m
 ␛[1mserve            Run CLI commands in one warm process, for editors␛[0m
-␛[1m✓␛[0m 62 commands
+␛[1m✓␛[0m 61 commands
 
 ━━━ stderr · empty
