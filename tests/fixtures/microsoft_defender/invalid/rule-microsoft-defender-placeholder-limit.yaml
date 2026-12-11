@@ -1,0 +1,26 @@
+# Four distinct placeholders in the alert title. Expected constraint code: microsoft_defender_placeholder_limit.
+name: Microsoft Defender invalid block (rule-microsoft-defender-placeholder-limit.yaml)
+metadata:
+  uuid: dca933b7-7c82-4760-92d6-5fbdef58ee4c
+  schema: rule::1.0
+  version: 1
+  created: "2026-11-24"
+  modified: "2026-11-24"
+  tlp: clear
+description: |
+  Invalid Microsoft Defender block fixture.
+response:
+  alert_severity: Medium
+configurations:
+  microsoft_defender:
+    enabled: true
+    schema: platform::microsoft_defender::1.0
+    status: STAGING
+    query: DeviceProcessEvents | take 1
+    schedule:
+      frequency: 1H
+    entities:
+      hosts:
+        - device_id: DeviceId
+    alert:
+      title: "{{DeviceName}} {{AccountName}} {{FileName}} {{ProcessCommandLine}}"

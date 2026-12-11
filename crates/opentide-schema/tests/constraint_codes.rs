@@ -50,12 +50,17 @@ fn constraint_codes_read_every_model_that_reports_one() {
         .collect();
     reporting.sort();
     // Graylog's findings are reported by `report_finding` in `mod.rs`. A
-    // Falco definition's codes (`objects/falco.rs`) are an object's, not a
+    // configuration reports Sysdig's tenant `policies` by their own codes
+    // (`models.rs`), which `code_of` passes through (`errors.rs`): the
+    // `configuration` check's findings, not the `schema` check's. A Falco
+    // definition's codes (`objects/falco.rs`) are an object's, not a
     // platform block's: the `schema` check names them itself, and they are
     // held below.
     assert_eq!(
         reporting,
         [
+            "configuration/errors.rs",
+            "configuration/models.rs",
             "objects/falco.rs",
             "objects/platform/bitdefender/checks.rs",
             "objects/platform/datadog.rs",
@@ -85,6 +90,7 @@ fn constraint_codes_read_every_model_that_reports_one() {
         assert!(unique.contains(code), "{code}");
     }
     assert!(!unique.contains("unknown_key"));
+    assert!(opentide_core::codes::ALL.contains(&"sysdig_tenant_policies"));
     for code in [
         opentide_schema::objects::falco::codes::FALCO_DEFINITION_KIND,
         opentide_schema::objects::falco::codes::FALCO_DEFINITION_PLATFORM,

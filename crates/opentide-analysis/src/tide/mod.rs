@@ -19,7 +19,6 @@ mod injection;
 mod intel;
 mod microsoft_defender;
 mod microsoft_defender_nrt;
-mod microsoft_defender_schedule;
 mod outline;
 mod parts;
 mod placeholder;
@@ -52,7 +51,7 @@ use std::sync::Arc;
 use yaml::YamlNode;
 
 pub use elastic::{ElasticTenant, duration_millis, elastic_query_language, elastic_tenants};
-pub use falco::falco_context;
+pub use falco::{falco_context, with_sysdig_tenants};
 pub use field_tokens::{FieldSyntax, platform_field_syntax};
 pub use injection::hunt_query_language;
 pub use intel::{
@@ -1163,15 +1162,12 @@ fn attach_to_queries(source: &str, configurations: Option<Node<'_>>, out: &mut [
             .diagnostics
             .extend(elastic::dataset_declarations(source, block));
     }
-    // A continuous Defender block's NRT findings and a rule on Defender XDR
-    // data's schedule findings are its query's ([`microsoft_defender_nrt`],
-    // [`microsoft_defender_schedule`], #1890).
+    // A continuous Defender block's NRT findings are its query's
+    // ([`microsoft_defender_nrt`], #1890).
     if let Some(block) = configurations.and_then(|c| c.get("microsoft_defender"))
         && let Some(at) = carrier(out, microsoft_defender_nrt::QUERY)
     {
         let found = microsoft_defender_nrt::nrt_findings(source, block, &out[at].query);
-        out[at].diagnostics.extend(found);
-        let found = microsoft_defender_schedule::schedule_findings(source, block, &out[at].query);
         out[at].diagnostics.extend(found);
     }
     if let Some(block) = configurations.and_then(|c| c.get("sysdig"))

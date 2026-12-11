@@ -1859,7 +1859,7 @@ py_model! {
     fields {
         name: String = "Exception name. Names SHOULD be unique in the block: Falco warns on a repeated name\n(`LOAD_EXCEPTION_NAME_NOT_UNIQUE`) and the engine reports it as a warning.",
         fields: schema::objects::platform::sysdig::OneOrMany = "One Falco field (the single-field form) or a list of fields (the tuple form).",
-        comps: Option<schema::objects::platform::sysdig::OneOrMany> = "Comparison operators, leading and trailing blanks ignored. Tuple form: a list aligned with\n`fields`, each a Falco operator or a modified operator; default `=` for each field.\nSingle-field form: `in`, `pmatch`, `intersects`, or a modified operator (`startswith oneof`);\ndefault `in`.",
+        comps: Option<schema::objects::platform::sysdig::OneOrMany> = "Comparison operators, leading and trailing blanks ignored. Tuple form: a list aligned with\n`fields`, each a Falco operator or, in Falco only, a modified operator; default `=` for\neach field.\nSingle-field form: `in`, `pmatch`, `intersects`, or, in Falco only, a modified operator\n(`startswith oneof`): Sysdig parses no modifier (`falco_modifier_unsupported`); default `in`.",
         values: Option<Vec<schema::objects::any::Any>> = "Tuple form: a list of rows, each a list aligned with `fields`. An item is a value or a list\nof values; a single value under a list comparison (`in`, `pmatch`, `intersects`, or a modified\noperator) is one value list, or the name of a list. Single-field form: a flat list of values.",
     }
 }

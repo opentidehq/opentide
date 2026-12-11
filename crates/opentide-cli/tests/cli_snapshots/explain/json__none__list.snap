@@ -973,6 +973,10 @@ exit: 0
       "meaning": "A list is used where its expansion breaks the condition: as a macro, or as a single value; a list belongs inside a value list, `in (name)`."
     },
     {
+      "code": "falco_modifier_unsupported",
+      "meaning": "An operator modifier (`anyof`, `allof`, `oneof`) in a Sysdig rule: none of Sysdig's validators parses one, so Sysdig refuses the rule. Write `in (...)`, or expand the comparison with `or` or `and`."
+    },
+    {
       "code": "falco_newer_syntax",
       "meaning": "Syntax that only recent libsinsp releases parse (operator modifiers, `join`, `concat`, `getopt`, transformer arguments); an older Falco or Sysdig agent refuses the rule."
     },
@@ -1018,11 +1022,11 @@ exit: 0
     },
     {
       "code": "falco_unknown_list",
-      "meaning": "The name after a list operator, without parentheses, is not a list of the block or of the Falco default rules, so it is compared as a single value."
+      "meaning": "The name after a list operator, without parentheses, is not a list of the block or of the Falco default rules, so it is compared as a single value. With a committed Sysdig snapshot (`opentide sync sysdig`) a list name, bare or inside parentheses, must be a list of the block or of each tenant's snapshot, and one a tenant lacks is an error that names it."
     },
     {
       "code": "falco_unknown_macro",
-      "meaning": "The name is not a macro of the block or of the Falco default rules; the tenant may define it, as Sysdig does for its managed macros."
+      "meaning": "The name is not a macro of the block or of the Falco default rules; the tenant may define it, as Sysdig does for its managed macros. With a committed Sysdig snapshot (`opentide sync sysdig`) the name must be a macro of the block or of each tenant's snapshot, and one a tenant lacks is an error that names it."
     },
     {
       "code": "falco_unknown_rule",
@@ -1594,11 +1598,11 @@ exit: 0
     },
     {
       "code": "microsoft_defender_custom_details_limit",
-      "meaning": "A Microsoft Defender block's `alert.custom_details` is past the limits Microsoft documents."
+      "meaning": "A Microsoft Defender block's `alert.custom_details` is past the limits Graph and Microsoft set."
     },
     {
       "code": "microsoft_defender_entity_identifier",
-      "meaning": "A Microsoft Defender entity mapping lacks an identifier Graph requires of its kind."
+      "meaning": "A Microsoft Defender entity mapping sets more than the four identifier fields Graph accepts."
     },
     {
       "code": "microsoft_defender_entity_kind",
@@ -1630,7 +1634,7 @@ exit: 0
     },
     {
       "code": "microsoft_defender_lookback",
-      "meaning": "A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, or is shorter than its frequency."
+      "meaning": "A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, is shorter than its frequency, or is over 30 days."
     },
     {
       "code": "microsoft_defender_no_entities",
@@ -1642,7 +1646,7 @@ exit: 0
     },
     {
       "code": "microsoft_defender_placeholder_limit",
-      "meaning": "A Microsoft Defender alert title or description references more than three columns."
+      "meaning": "A Microsoft Defender alert title or description references more than the three columns Graph accepts."
     },
     {
       "code": "microsoft_defender_required_columns",
@@ -1674,7 +1678,7 @@ exit: 0
     },
     {
       "code": "microsoft_defender_xdr_schedule",
-      "meaning": "A Microsoft Defender rule whose query reads Defender XDR data has a `schedule.frequency` Defender does not run it at, or a `schedule.lookback` Defender does not take."
+      "meaning": "Retired in opentide 1.3.0; Graph accepts a frequency or lookback outside the ones Microsoft documents, so nothing reports one (microsoft-defender-1.0 1.6)."
     },
     {
       "code": "missing_author",
@@ -2061,6 +2065,10 @@ exit: 0
       "meaning": "A Sysdig tenant's snapshot could not be read from the tenant, or written into the workspace."
     },
     {
+      "code": "sysdig_tenant_policies",
+      "meaning": "A Sysdig tenant's `policies` is not a table of policy types, each an array of `{ id, name }`."
+    },
+    {
       "code": "sysdig_tenant_unauthorized",
       "meaning": "A Sysdig tenant refused the API token."
     },
@@ -2405,13 +2413,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "598 diagnostic codes",
+  "message": "600 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 598
+    "codes": 600
   }
 }
 

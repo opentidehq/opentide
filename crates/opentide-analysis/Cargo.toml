@@ -19,6 +19,8 @@ workspace = true
 # The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
 vstd.workspace = true
 thiserror.workspace = true
+# A Sysdig snapshot that does not read is logged (`queries::Profiles`).
+tracing.workspace = true
 opentide-core.workspace = true
 opentide-highlight.workspace = true
 opentide-kql.workspace = true

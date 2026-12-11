@@ -68,7 +68,7 @@ pub const LINT_CODE_CHECKS: [(&str, &str); 9] = [
 /// Codes nothing reports any more (`opentide explain` keeps their pages), each
 /// with what replaced it. A `codes` table that still names one is accepted
 /// with a warning, so an old `lint.toml` keeps working: the entry has no effect.
-pub const RETIRED_CODES: [(&str, &str); 6] = [
+pub const RETIRED_CODES: [(&str, &str); 7] = [
     (
         "sysdig_source",
         "a source Sysdig does not run is sysdig_source_unknown",
@@ -76,6 +76,10 @@ pub const RETIRED_CODES: [(&str, &str); 6] = [
     (
         "crowdstrike_unsupported",
         "CrowdStrike queries are checked as CQL, with the cql_* codes",
+    ),
+    (
+        "microsoft_defender_xdr_schedule",
+        "Graph accepts a frequency or lookback outside the documented ones, so nothing reports it",
     ),
     (
         "yara_x_incompatible",

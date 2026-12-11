@@ -2703,7 +2703,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       "severity": "error"
     },
     {
-      "code": "schema_validation",
+      "code": "sysdig_tenant_policies",
       "context": {},
       "field_path": [
         "tenants",
@@ -2712,7 +2712,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "policies"
       ],
       "file_path": "/w/.opentide/configurations/platforms/sysdig.toml",
-      "message": "expected a list",
+      "message": "policies is a table of policy types, each an array of { id, name }",
       "severity": "error"
     }
   ],

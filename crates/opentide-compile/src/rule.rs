@@ -145,11 +145,14 @@ pub enum CompileCode {
     /// `graylog_alias_unknown`: a stream or notification alias the tenant
     /// does not define.
     GraylogAliasUnknown,
+    /// `sysdig_policy_required`: a Sysdig rule that would join no policy,
+    /// neither the block nor the tenant naming one for its source's type.
+    SysdigPolicyRequired,
 }
 
 impl CompileCode {
     /// Every code, in declaration order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::MissingField,
         Self::InvalidValue,
         Self::EmptyBlock,
@@ -161,6 +164,7 @@ impl CompileCode {
         Self::DatadogNotificationAlias,
         Self::DatadogRuleReference,
         Self::GraylogAliasUnknown,
+        Self::SysdigPolicyRequired,
     ];
 
     /// The code as reports carry it (`compile_missing_field`, ...).
@@ -182,6 +186,7 @@ impl CompileCode {
                 opentide_schema::objects::platform::datadog::RULE_REFERENCE
             }
             Self::GraylogAliasUnknown => "graylog_alias_unknown",
+            Self::SysdigPolicyRequired => opentide_core::codes::SYSDIG_POLICY_REQUIRED,
         }
     }
 }
@@ -311,6 +316,7 @@ mod tests {
                 "datadog_notification_alias",
                 "datadog_rule_reference",
                 "graylog_alias_unknown",
+                "sysdig_policy_required",
             ]
         );
         assert_eq!(texts[..5], codes::ALL);
