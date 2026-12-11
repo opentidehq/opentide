@@ -418,7 +418,7 @@ jobs:
     # over every target for both OSes, from Linux (scripts/ci/cross-check.sh:
     # nothing is linked or run, the C build scripts get stand-in tools). Beside
     # `build`, which it does not wait for: about 2 to 4 minutes against the
-    # build's 10. No compiler cache: sccache cannot wrap the C stand-ins
+    # build's 26. No compiler cache: sccache cannot wrap the C stand-ins
     # (scripts/ci/cross-check.sh).
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
@@ -721,17 +721,16 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
-  # The gate's one build of the tests: the affected crates' tests, xtask and
-  # the language server with one compiler cache, packed as a nextest archive
-  # that `rust-tests` runs in four slices; then the generated-artifact and
-  # layer checks and the doctests, here. The tests left this job when they
-  # took 17 minutes after a 10-minute build (2026-12: 27.7 minutes, the gate's
-  # median, where every other job ends by minute 16); the archive's cost
-  # (packing, an upload, and a download and an extraction a slice, about a
-  # minute and a half) was more than a leaf change's tests saved in
-  # 2026-11 (#1141), and is a fraction of the full run's now.
+  # The gate's one build of the tests, and the Rust tests run where they were
+  # built: the affected crates' tests, xtask and the language server with one
+  # compiler cache; the generated-artifact and layer checks; the tests
+  # (`cargo nextest run`), the doctests and opentide-schema's compile-fail
+  # cases. No test archive: moving one to test jobs cost more than the
+  # partitions saved (measured on a leaf change, 2026-11-14: a 1.5 GB archive,
+  # 18 s to pack, 15-33 s to download and 41 s to extract per partition,
+  # against 42-48 s of tests each).
   build:
-    name: Build the Rust tests
+    name: Build and Rust tests
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
@@ -784,17 +783,12 @@ jobs:
         run: grep -m1 "model name" /proc/cpuinfo
 
       # The affected crates' test binaries, with the binaries their tests run
-      # (CARGO_BIN_EXE_*), packed for `rust-tests`. `--timings`: the report is
-      # uploaded below. Level 1: the binaries are stripped of debuginfo and
-      # zstd's lower levels gave no smaller archive worth its time.
-      - name: Build and pack the Rust tests
+      # (CARGO_BIN_EXE_*). `--timings`: the report is uploaded below.
+      - name: Build the Rust tests
         run: |
           read -ra pkg_args <<< "${PACKAGES}"
           read -ra feature_args <<< "${FEATURES}"
-          mkdir -p "${RUNNER_TEMP}/rust-tests"
-          cargo nextest archive --locked "${pkg_args[@]}" "${feature_args[@]}" --timings \
-            --zstd-level 1 --archive-file "${RUNNER_TEMP}/rust-tests/tests.tar.zst"
-          ls -l "${RUNNER_TEMP}/rust-tests"
+          cargo nextest run --no-run --locked "${pkg_args[@]}" "${feature_args[@]}" --timings
 
       # The tests' build left the binaries its tests run in target/debug,
       # with the tests' features: xtask and the language server when they are
@@ -898,8 +892,7 @@ jobs:
 
       # The CLI's snapshot cases on the generated workspaces (`fault`,
       # `heavy-small`, UC-0.6): xtask writes them, which the crate's tests
-      # cannot; they travel with the archive, and `rust-tests` sets the
-      # variables that point the tests at them (which fail without them).
+      # cannot; the tests fail without them when the variable is set.
       # A Linux gate by design: the nightly `engine-test-os` (macOS, Windows)
       # runs `cli_snapshots` without these workspaces, so the 34 generated
       # cases print "skipped" there. Writing them costs minutes
@@ -910,36 +903,54 @@ jobs:
           read -ra pkg_args <<< "${PACKAGES}"
           if [[ " ${pkg_args[*]} " == *" opentide-cli "* || " ${pkg_args[*]} " == *" --workspace "* ]]; then
             [[ -x target/debug/xtask ]] || cargo build --locked -p xtask
-            out="$RUNNER_TEMP/rust-tests/generated-workspaces"
+            out="$RUNNER_TEMP/generated-workspaces"
             target/debug/xtask corpus faults --out "$out/fault"
             target/debug/xtask corpus generate --seed 1 --threats 30 --objectives 30 --rules 50 --out "$out/heavy-small"
+            echo "OPENTIDE_REPLAY_FIXTURES=fault=$out/fault,heavy-small=$out/heavy-small" >> "$GITHUB_ENV"
+            echo "OPENTIDE_SNAPSHOT_REQUIRE_GENERATED=1" >> "$GITHUB_ENV"
           fi
 
-      # Retention one day: a re-run of a failed slice the same day finds it.
-      - name: Upload the archive
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: rust-tests
-          path: ${{ runner.temp }}/rust-tests
-          if-no-files-found: error
-          # zstd already: the upload does not compress it again.
-          compression-level: 0
-          retention-days: 1
+      # The compile-fail cases run below, when their inputs change.
+      - name: cargo nextest (profile ci)
+        env:
+          OPENTIDE_PYTHON: python
+          # Twice the runner's four cores: many tests wait on the processes and
+          # servers they start (#1141, a one-line opentide-yara change: 85 s at
+          # eight threads; 90-120 s at four, by the runner's CPU).
+          NEXTEST_TEST_THREADS: "8"
+          # The nightly's mutants shards cap each test's address space at this
+          # (nightly.yml, `mutants`): a test that cannot run under it fails here.
+          MUTANTS_TEST_AS_MB: "2048"
+        run: |
+          read -ra pkg_args <<< "${PACKAGES}"
+          read -ra feature_args <<< "${FEATURES}"
+          cargo nextest run --locked --profile ci "${pkg_args[@]}" "${feature_args[@]}" \
+            --no-tests=pass -E "${FILTER}"
 
-      # nextest runs no doctests; the tests are `rust-tests`'.
+      # nextest runs no doctests.
       - name: Doctests
         run: |
           read -ra pkg_args <<< "${PACKAGES}"
           read -ra feature_args <<< "${FEATURES}"
           cargo test --locked --doc "${pkg_args[@]}" "${feature_args[@]}"
 
-      - name: The checks and doctests left the checkout as they found it
+      - name: The checks and tests left the checkout as they found it
         run: |
           git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-after"
           if ! diff -u "$RUNNER_TEMP/tree-before" "$RUNNER_TEMP/tree-after"; then
             echo "::error::A check or test wrote into the checkout (lines starting with +): write under a temporary folder (tempfile::tempdir) instead."
             exit 1
           fi
+
+      - name: Upload the JUnit report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # A report for reading, not a gate.
+        continue-on-error: true
+        with:
+          name: nextest-junit
+          path: target/nextest/ci/junit.xml
+          retention-days: 14
 
       - name: Upload the build's timings
         if: ${{ !cancelled() }}
@@ -956,104 +967,6 @@ jobs:
         with:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
-
-  # The Rust tests of `build`'s archive, in four slices of the run's tests
-  # (`--partition slice:k/4`: every fourth test in nextest's order, so each
-  # slice holds its share of the long ones), each on its own runner. Nothing
-  # compiles: the archive is extracted where `build` built it (the
-  # checkout's `target/`), so the binaries' compiled-in paths
-  # (env!("CARGO_BIN_EXE_*"), CARGO_MANIFEST_DIR) hold. The toolchain is
-  # installed for the tests that read `cargo metadata`.
-  rust-tests:
-    name: Rust tests (${{ matrix.slice }}/4)
-    needs: [changes, build]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        slice: [1, 2, 3, 4]
-    env:
-      CARGO_TERM_COLOR: always
-      INSTA_UPDATE: "no"
-      FILTER: ${{ needs.changes.outputs.filter }}
-      SLICE: ${{ matrix.slice }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Rust
-        uses: ./.github/actions/rust-setup
-        with:
-          tools: cargo-nextest@0.9.148
-
-      # strace: the test that proves `--version` opens no connection.
-      - name: Install strace
-        run: sudo apt-get install -y -q --no-install-recommends strace || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends strace; }
-
-      # uv for the tests that provision a tool with it (nothing is synced),
-      # and the Python the test that compares with difflib runs (OPENTIDE_PYTHON).
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: rust-tests
-          path: ${{ runner.temp }}/rust-tests
-
-      # The tests write under a temporary folder, never in the checkout (#931).
-      - name: Note the checkout's state
-        run: git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-before"
-
-      # The generated workspaces, when `build` wrote them (an opentide-cli change).
-      - name: The CLI snapshots' generated workspaces
-        run: |
-          out="$RUNNER_TEMP/rust-tests/generated-workspaces"
-          if [[ -d "$out" ]]; then
-            echo "OPENTIDE_REPLAY_FIXTURES=fault=$out/fault,heavy-small=$out/heavy-small" >> "$GITHUB_ENV"
-            echo "OPENTIDE_SNAPSHOT_REQUIRE_GENERATED=1" >> "$GITHUB_ENV"
-          fi
-
-      - name: cargo nextest (profile ci)
-        env:
-          OPENTIDE_PYTHON: python
-          # Twice the runner's four cores: many tests wait on the processes and
-          # servers they start (#1141, a one-line opentide-yara change: 85 s at
-          # eight threads; 90-120 s at four, by the runner's CPU).
-          NEXTEST_TEST_THREADS: "8"
-          # The nightly's mutants shards cap each test's address space at this
-          # (nightly.yml, `mutants`): a test that cannot run under it fails here.
-          MUTANTS_TEST_AS_MB: "2048"
-        run: |
-          cargo nextest run --profile ci --no-tests=pass -E "${FILTER}" \
-            --archive-file "${RUNNER_TEMP}/rust-tests/tests.tar.zst" \
-            --workspace-remap . --extract-to . --extract-overwrite \
-            --partition "slice:${SLICE}/4"
-
-      - name: The tests left the checkout as they found it
-        run: |
-          git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-after"
-          if ! diff -u "$RUNNER_TEMP/tree-before" "$RUNNER_TEMP/tree-after"; then
-            echo "::error::A test wrote into the checkout (lines starting with +): write under a temporary folder (tempfile::tempdir) instead."
-            exit 1
-          fi
-
-      - name: Upload the JUnit report
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        # A report for reading, not a gate.
-        continue-on-error: true
-        with:
-          name: nextest-junit-${{ matrix.slice }}
-          path: target/nextest/ci/junit.xml
-          retention-days: 14
 
   # The Python package as a package (Python is the packaging layer): its
   # surface (the SDK, the models, the plugin API, the console script) and the
@@ -2388,7 +2301,6 @@ jobs:
       - engine-lint-cross
       - native
       - build
-      - rust-tests
       - python
       - gitlab-ci-lint
       - docs
