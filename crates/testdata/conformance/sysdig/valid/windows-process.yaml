@@ -1,0 +1,28 @@
+# Hand-written in Sysdig's shape: libsinsp process fields and the windows agent's own names.
+name: Conformance windows-process
+metadata:
+  uuid: e72ca370-8154-5e21-83da-3b60177c1820
+  schema: rule::1.0
+  version: 1
+  created: '2026-12-11'
+  modified: '2026-12-11'
+  tlp: clear
+  author: opentide
+  organisation:
+    uuid: 6f1d2c3b-4a5e-4f60-8a71-9b2c3d4e5f60
+    name: opentide
+description: |
+  A valid windows rule: libsinsp process fields and the windows agent's own names.
+response:
+  alert_severity: Low
+configurations:
+  sysdig:
+    enabled: true
+    schema: platform::sysdig::1.0
+    status: STAGING
+    name: Conformance windows-process
+    source: windows
+    condition: >-
+      evt.type.is[ProcessStart] = 1 and proc.name = powershell.exe and user.domain exists
+    output: >-
+      PowerShell started (user=%user.name domain=%user.domain)

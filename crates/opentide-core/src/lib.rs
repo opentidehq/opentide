@@ -4165,6 +4165,8 @@ pub mod codes {
             => "The output template does not format: a `%` at the end, a length with no field, or a token that is no field or transformer.";
         FALCO_NEWER_SYNTAX = "falco_newer_syntax"
             => "Syntax that only recent libsinsp releases parse (operator modifiers, `join`, `concat`, `getopt`, transformer arguments); an older Falco or Sysdig agent refuses the rule.";
+        FALCO_MODIFIER_UNSUPPORTED = "falco_modifier_unsupported"
+            => "An operator modifier (`anyof`, `allof`, `oneof`) in a Sysdig rule: none of Sysdig's validators parses one, so Sysdig refuses the rule. Write `in (...)`, or expand the comparison with `or` or `and`.";
         FALCO_EXCEPTION = "falco_exception"
             => "A rule exception Falco refuses: comparison operators, field and value counts, or a value the field's type cannot hold.";
         FALCO_UNKNOWN_EVENT = "falco_unknown_event" suggests Replacement
