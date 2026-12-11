@@ -630,9 +630,9 @@ pub fn tenant_tags(tenant: &Tenant) -> Vec<String> {
     deploy::texts(tenant.setup.get("tags"))
 }
 
-/// The runtime policies the rule's block names (`policies`), which a deploy
-/// takes before the tenant's; `None` when it names none.
-pub fn block_policies(rule: &Rule) -> Result<Option<Vec<String>>, CompileError> {
+/// The Sysdig policy ids the rule's block names (`policies`, sysdig-1.1),
+/// which a deploy takes instead of the tenant's; `None` when it names none.
+pub fn block_policies(rule: &Rule) -> Result<Option<Vec<i64>>, CompileError> {
     Ok(config_of(rule)?.policies)
 }
 
@@ -679,10 +679,10 @@ pub fn compile_deployment(
 pub struct SysdigRule {
     /// The `/api/secure/rules` body ([`compile_body`]).
     pub body: Json,
-    /// The runtime policies the block names ([`block_policies`]), which the
-    /// deploy adds the rule to before the tenant's; `None` when it names
+    /// The Sysdig policy ids the block names ([`block_policies`]), which the
+    /// deploy adds the rule to instead of the tenant's; `None` when it names
     /// none, and the tenant's `policies` are taken.
-    pub policies: Option<Vec<String>>,
+    pub policies: Option<Vec<i64>>,
 }
 
 /// The `/api/secure/rules` payload (`api_body`, sysdig-1.0 "Deploy: api").

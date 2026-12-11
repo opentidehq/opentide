@@ -636,7 +636,7 @@ objective:
 ━━━ ws/.opentide/templates/platforms/sysdig.template.yaml · created 0644
   #enabled: false
   #name: 
-  schema: platform::sysdig::1.0
+  schema: platform::sysdig::1.1
   status: 
   #flags:
     #- 
@@ -670,7 +670,7 @@ objective:
       #items:
         #- 
   #policies:
-    #- 
+    #- 3
   #minimum_engine_version: 3
 
 ━━━ ws/.opentide/templates/rule.1.0.template.yaml · created 0644
@@ -1252,7 +1252,7 @@ configurations:
   #sysdig:
     #enabled: false
     #name: 
-    #schema: platform::sysdig::1.0
+    #schema: platform::sysdig::1.1
     #status: 
     #flags:
       #- 
@@ -1286,7 +1286,7 @@ configurations:
         #items:
           #- 
     #policies:
-      #- 
+      #- 3
     #minimum_engine_version: 3
   #bitdefender:
     #enabled: false
@@ -2098,7 +2098,7 @@ configurations:
   #sysdig:
     #enabled: false
     #name: 
-    #schema: platform::sysdig::1.0
+    #schema: platform::sysdig::1.1
     #status: 
     #flags:
       #- 
@@ -2132,7 +2132,7 @@ configurations:
         #items:
           #- 
     #policies:
-      #- 
+      #- 3
     #minimum_engine_version: 3
   #bitdefender:
     #enabled: false
@@ -3130,7 +3130,7 @@ threat:
             "  #sysdig:",
             "    #enabled: false",
             "    #name: ",
-            "    #schema: platform::sysdig::1.0",
+            "    #schema: platform::sysdig::1.1",
             "    #status: ",
             "    #flags:",
             "      #- ",
@@ -3164,7 +3164,7 @@ threat:
             "        #items:",
             "          #- ",
             "    #policies:",
-            "      #- ",
+            "      #- 3",
             "    #minimum_engine_version: 3",
             "  #bitdefender:",
             "    #enabled: false",
@@ -3990,7 +3990,7 @@ threat:
             "",
             "  #enabled: false",
             "  #name: ",
-            "  schema: platform::sysdig::1.0",
+            "  schema: platform::sysdig::1.1",
             "  status: ${1:status}",
             "  #flags:",
             "    #- ",
@@ -4024,7 +4024,7 @@ threat:
             "      #items:",
             "        #- ",
             "  #policies:",
-            "    #- ",
+            "    #- 3",
             "  #minimum_engine_version: 3"
         ]
     }

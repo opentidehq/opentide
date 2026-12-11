@@ -218,7 +218,9 @@ impl<'s> Walker<'s> {
         let model: &Model = model_named(name)
             .ok_or_else(|| TemplateError(format!("no field order for model {name}")))?;
         let mut state = state.clone();
-        if let Some(revision) = REVISIONS.iter().find(|revision| revision.model == name) {
+        // The model's newest revision (`platform::sysdig::1.1`, not the 1.0
+        // it still reads): `REVISIONS` is sorted, so the last of the model's.
+        if let Some(revision) = REVISIONS.iter().rfind(|revision| revision.model == name) {
             state.schema_id = Some(revision.identifier);
         }
         let empty = Map::new();

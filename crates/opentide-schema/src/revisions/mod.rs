@@ -130,6 +130,7 @@ pub const REVISIONS: &[Revision] = &[
     ),
     revision("platform::splunk::1.0", Kind::Platform, "SplunkConfig"),
     revision("platform::sysdig::1.0", Kind::Platform, "SysdigConfig"),
+    revision("platform::sysdig::1.1", Kind::Platform, "SysdigConfig"),
     revision("rule::1.0", Kind::Object, "DetectionRule"),
     revision("rule::1.1", Kind::Object, "DetectionRule_v1_1"),
     revision("sharing::misp::1.0", Kind::Sharing, "MispIntegration"),
