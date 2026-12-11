@@ -1064,11 +1064,11 @@ fn lint_reports_a_defender_function_in_a_sentinel_query() {
     );
 }
 
-/// Microsoft's documented custom detection limits (#1890): the alert's are
-/// block advisories, which lint reports like `validate`; a continuous rule's
-/// query is the engine's warning, lint's and not `validate`'s.
+/// A continuous Defender rule's query is the engine's warning (#1890), lint's
+/// and not `validate`'s. The alert's limits are `validate`'s errors since
+/// #3500 (the `schema` check), so lint's queries check says nothing of them.
 #[test]
-fn lint_reports_the_microsoft_defender_documented_limits() {
+fn lint_reports_a_continuous_defender_rule_s_query_and_not_the_alert_limits() {
     let details = (1..=21)
         .map(|n| format!("        Detail{n}: Column{n}\n"))
         .collect::<Vec<_>>()
@@ -1095,8 +1095,6 @@ fn lint_reports_the_microsoft_defender_documented_limits() {
         [
             warning("microsoft_defender_nrt_query", 12),
             warning("microsoft_defender_nrt_query", 12),
-            warning("microsoft_defender_custom_details_limit", 17),
-            warning("microsoft_defender_placeholder_limit", 16),
         ]
     );
     // `validate`'s queries check reports the engine's errors only.
@@ -1107,101 +1105,77 @@ fn lint_reports_the_microsoft_defender_documented_limits() {
     );
 }
 
-/// #1890: a Defender rule on Defender XDR data whose schedule Defender does
-/// not take is lint's warning on the field (its line), not `validate`'s,
-/// and `[queries.codes]` lowers it.
+/// #3500: Graph accepts a frequency and lookback outside the ones Microsoft
+/// documents for Defender XDR data, so nothing reports one:
+/// `microsoft_defender_xdr_schedule` is retired, and a `lint.toml` that still
+/// names it is accepted with a warning.
 #[test]
-fn lint_reports_a_defender_xdr_rule_s_frequency_and_lookback() {
+fn a_defender_xdr_rule_s_frequency_and_lookback_are_not_reported() {
     let text = rule(
-        "  microsoft_defender:\n    status: STAGING\n    schedule:\n      frequency: 1H\n      \
-         lookback: 6H\n    query: DeviceEvents | take 1\n    entities:\n      hosts: \
+        "  microsoft_defender:\n    status: STAGING\n    schedule:\n      frequency: 6H\n      \
+         lookback: 7D\n    query: DeviceEvents | take 1\n    entities:\n      hosts: \
          [{device_id: DeviceId}]\n",
     );
-    let found: Vec<(String, String, usize)> = lint_check(&text)
-        .into_iter()
-        .filter(|(code, _, _)| code == "microsoft_defender_xdr_schedule")
-        .collect();
-    assert_eq!(
-        found,
-        [(
-            "microsoft_defender_xdr_schedule".to_owned(),
-            "warning".to_owned(),
-            10
-        )]
-    );
+    assert_eq!(lint_check(&text), []);
     let (errors, warnings, _) = check(&text, false);
     assert!(
         errors.is_empty() && warnings.is_empty(),
         "{errors:#?} {warnings:#?}"
     );
     let strict = lint_run(&text, &["--strict"]);
-    assert_eq!(strict["exit_code"], 1, "{strict}");
-    let lowered = lint_run_with(
+    assert_eq!(strict["exit_code"], 0, "{strict}");
+    let retired = lint_run_with(
         &text,
         Some("[queries.codes]\nmicrosoft_defender_xdr_schedule = \"info\"\n"),
         &["--strict"],
     );
-    assert_eq!(lowered["exit_code"], 0, "{lowered}");
+    assert_eq!(retired["exit_code"], 0, "{retired}");
+    assert!(
+        retired
+            .to_string()
+            .contains("code \\\"microsoft_defender_xdr_schedule\\\" is retired and has no effect"),
+        "{retired}"
+    );
 }
 
-/// #1890: `lint --strict` fails on the three Defender limit warnings, and
-/// `[queries.codes]` in lint.toml, the changelog's Upgrade step, sets each
-/// to `info`, which keeps them reported without failing: the block
-/// advisories as the engine's NRT finding.
+/// #1890: `lint --strict` fails on a continuous Defender rule's NRT warning,
+/// and `[queries.codes]` in lint.toml sets it to `info`, which keeps it
+/// reported without failing.
 #[test]
-fn lint_strict_fails_on_the_defender_limits_unless_lint_toml_lowers_them() {
-    let details = (1..=21)
-        .map(|n| format!("        Detail{n}: Column{n}\n"))
-        .collect::<Vec<_>>()
-        .concat();
-    let text = rule(&format!(
+fn lint_strict_fails_on_the_defender_nrt_warning_unless_lint_toml_lowers_it() {
+    let text = rule(
         "  microsoft_defender:\n    status: STAGING\n    schedule:\n      frequency: NRT\n    \
          query: |\n      // all devices\n      DeviceEvents\n    entities:\n      hosts: \
-         [{{device_id: DeviceId}}]\n    alert:\n      title: \"{{{{A}}}} {{{{B}}}} {{{{C}}}} \
-         {{{{D}}}}\"\n      custom_details:\n{details}"
-    ));
-    const CODES: [&str; 3] = [
-        "microsoft_defender_custom_details_limit",
-        "microsoft_defender_nrt_query",
-        "microsoft_defender_placeholder_limit",
-    ];
+         [{device_id: DeviceId}]\n",
+    );
     let defender = |document: &Value| -> Vec<(String, String)> {
-        let mut found: Vec<(String, String)> = document["findings"]
+        document["findings"]
             .as_array()
             .unwrap_or_else(|| panic!("{document}"))
             .iter()
-            .filter(|finding| CODES.contains(&finding["code"].as_str().unwrap()))
+            .filter(|finding| finding["code"] == "microsoft_defender_nrt_query")
             .map(|finding| {
                 (
                     finding["code"].as_str().unwrap().to_owned(),
                     finding["severity"].as_str().unwrap().to_owned(),
                 )
             })
-            .collect();
-        found.sort();
-        found
+            .collect()
     };
+    let code = "microsoft_defender_nrt_query".to_owned();
     let strict = lint_run(&text, &["--strict"]);
     assert_eq!(strict["exit_code"], 1, "{strict}");
     assert_eq!(
         defender(&strict),
-        CODES.map(|code| (code.to_owned(), "warning".to_owned())),
+        [(code.clone(), "warning".to_owned())],
         "{strict}"
     );
     let lowered = lint_run_with(
         &text,
-        Some(
-            "[queries.codes]\nmicrosoft_defender_custom_details_limit = \"info\"\n\
-             microsoft_defender_placeholder_limit = \"info\"\n\
-             microsoft_defender_nrt_query = \"info\"\n",
-        ),
+        Some("[queries.codes]\nmicrosoft_defender_nrt_query = \"info\"\n"),
         &["--strict"],
     );
-    assert_eq!(
-        defender(&lowered),
-        CODES.map(|code| (code.to_owned(), "info".to_owned())),
-        "{lowered}"
-    );
+    assert_eq!(defender(&lowered), [(code, "info".to_owned())], "{lowered}");
     assert_eq!(lowered["exit_code"], 0, "{lowered}");
 }
 

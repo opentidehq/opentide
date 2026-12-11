@@ -115,7 +115,7 @@ fn each_invalid_fixture_reports_the_code_its_header_names() {
         .map(|entry| entry.unwrap().path())
         .collect();
     files.sort();
-    assert_eq!(files.len(), 5);
+    assert_eq!(files.len(), 8);
     for path in files {
         let (text, root) = load_rule(&path);
         let expected = expected_code(&text);
@@ -156,7 +156,56 @@ fn codes_at(yaml: &str) -> Vec<(String, String)> {
 /// A block's YAML and the code and path it is reported at.
 type ConstraintCase = (&'static str, (&'static str, &'static str));
 
-fn constraint_cases() -> [ConstraintCase; 20] {
+/// The limits Graph enforces when it creates or enables a rule (#3500).
+fn limit_constraint_cases() -> [ConstraintCase; 8] {
+    [
+        (
+            "schedule:\n  frequency: 1H\n  lookback: 31D\n",
+            ("microsoft_defender_lookback", "schedule.lookback"),
+        ),
+        (
+            "schedule:\n  frequency: 1H\n  lookback: 721H\n",
+            ("microsoft_defender_lookback", "schedule.lookback"),
+        ),
+        (
+            "schedule:\n  frequency: 1H\n  lookback: 18446744073709551615D\n",
+            ("microsoft_defender_lookback", "schedule.lookback"),
+        ),
+        (
+            "alert:\n  custom_details:\n    D01: C\n    D02: C\n    D03: C\n    D04: C\n    \
+             D05: C\n    D06: C\n    D07: C\n    D08: C\n    D09: C\n    D10: C\n    D11: C\n    \
+             D12: C\n    D13: C\n    D14: C\n    D15: C\n    D16: C\n    D17: C\n    D18: C\n    \
+             D19: C\n    D20: C\n    D21: C\n",
+            (
+                "microsoft_defender_custom_details_limit",
+                "alert.custom_details",
+            ),
+        ),
+        (
+            "alert:\n  title: '{{A}} {{B}} {{C}} {{D}}'\n",
+            ("microsoft_defender_placeholder_limit", "alert.title"),
+        ),
+        (
+            "alert:\n  description: '{{A}} {{B}} {{C}} {{D}}'\n",
+            ("microsoft_defender_placeholder_limit", "alert.description"),
+        ),
+        (
+            "entities:\n  hosts: [{device_id: D, name: N, dns_domain: S, netbios_name: B, \
+             nt_domain: T}]\n",
+            ("microsoft_defender_entity_identifier", "entities.hosts.0"),
+        ),
+        (
+            "entities:\n  accounts: [{aad_user_id: A, sid: S, upn: U, upn_suffix: X, name: N, \
+             nt_domain: T, dns_domain: D}]\n",
+            (
+                "microsoft_defender_entity_identifier",
+                "entities.accounts.0",
+            ),
+        ),
+    ]
+}
+
+fn constraint_cases() -> [ConstraintCase; 19] {
     [
         (
             "schema: platform::microsoft_defender::2.0\n",
@@ -218,13 +267,6 @@ fn constraint_cases() -> [ConstraintCase; 20] {
             ("microsoft_defender_column", "entities.hosts.0.device_id"),
         ),
         (
-            "entities:\n  registry_values: [{value_name: RegistryValueName}]\n",
-            (
-                "microsoft_defender_entity_identifier",
-                "entities.registry_values.0",
-            ),
-        ),
-        (
             "actions:\n  isolate_device: [{device_id: DeviceId}]\n",
             ("microsoft_defender_action_kind", "actions.isolate_device"),
         ),
@@ -255,7 +297,10 @@ fn constraint_cases() -> [ConstraintCase; 20] {
 
 #[test]
 fn each_constraint_is_reported_by_its_code_at_its_path() {
-    let cases = constraint_cases();
+    let cases: Vec<ConstraintCase> = constraint_cases()
+        .into_iter()
+        .chain(limit_constraint_cases())
+        .collect();
     for (yaml, (code, path)) in cases {
         let found = if yaml.starts_with("schedule:") {
             block_findings((load(&format!("status: STAGING\nquery: Q\n{yaml}"))).node())
@@ -292,6 +337,8 @@ fn cases_codes() -> BTreeSet<&'static str> {
         "microsoft_defender_severity",
         "microsoft_defender_grouping",
         "microsoft_defender_custom_details",
+        "microsoft_defender_custom_details_limit",
+        "microsoft_defender_placeholder_limit",
         "microsoft_defender_column",
         "microsoft_defender_entity_kind",
         "microsoft_defender_entity_mapping",
@@ -325,6 +372,9 @@ fn every_graph_enum_value_but_the_sentinels_is_accepted() {
         ("24H", Some("1D")),
         ("1D", Some("24H")),
         ("12H", Some("30D")),
+        // The longest lookback Graph takes: 43,200 minutes.
+        ("1H", Some("720H")),
+        ("1H", Some("30D")),
     ] {
         let lookback = lookback.map_or(String::new(), |lookback| {
             format!("  lookback: {lookback}\n")
@@ -451,6 +501,11 @@ fn the_identifier_table_has_one_sourced_row_per_kind() {
             Evidence::Observed | Evidence::Documented => {
                 assert!(!row.required.is_empty(), "{}", row.kind);
             }
+            Evidence::Accepted => {
+                assert!(row.required.is_empty(), "{}", row.kind);
+                assert_eq!(row.kind, "registry_values");
+                assert!(kind.fields.len() > 1, "{}", row.kind);
+            }
             Evidence::OneField => {
                 assert!(row.required.is_empty(), "{}", row.kind);
                 assert_eq!(kind.fields.len(), 1, "{}", row.kind);
@@ -487,18 +542,33 @@ fn mapping_of(fields: &[&str]) -> String {
 }
 
 /// For every kind, a valid and an invalid mapping: the mapping with every
-/// field is valid, and so is each field alone unless the kind requires
-/// another; the invalid one lacks what the kind's rule requires (its
-/// required field, or, with none, any field at all).
+/// field is valid when it sets at most four, and so is each field alone
+/// unless the kind requires another; the invalid one lacks what the kind's
+/// rule requires (its required field, or, with none, any field at all).
 #[test]
 fn every_kind_has_a_valid_and_an_invalid_mapping() {
     for row in ENTITY_IDENTIFIERS {
         let kind = entity_kind(row.kind).unwrap();
         let fields: Vec<&str> = kind.fields.iter().map(|(field, _)| *field).collect();
+        let every = if fields.len() > 4 {
+            // Graph maps between one and four identifiers to an entity.
+            vec![(
+                "microsoft_defender_entity_identifier".to_owned(),
+                format!("entities.{}.0", row.kind),
+            )]
+        } else {
+            Vec::new()
+        };
         assert_eq!(
             entity_codes(row.kind, &mapping_of(&fields)),
-            [],
+            every,
             "{}: every field",
+            row.kind
+        );
+        assert_eq!(
+            entity_codes(row.kind, &mapping_of(&fields[..fields.len().min(4)])),
+            [],
+            "{}: four fields",
             row.kind
         );
         for field in &fields {
@@ -537,18 +607,20 @@ fn every_kind_has_a_valid_and_an_invalid_mapping() {
     }
 }
 
-/// #1884: the issue's block passes the shape checks and Graph refuses it.
-/// The finding is on the mapping, names the missing field, Graph's
-/// identifier and its property, and the model rejects the block with it.
+/// #3500: Graph maps between one and four identifiers to an entity and
+/// refuses more when it enables the rule. The finding is on the mapping,
+/// names the kind and the number of fields, and the model rejects the block
+/// with it.
 #[test]
-fn a_registry_value_without_its_key_is_refused_as_graph_refuses_it() {
-    let yaml = "entities:\n  accounts:\n    - upn: InitiatingProcessAccountUpn\n  \
-                registry_values:\n    - value_name: RegistryValueName   # no key\n";
+fn a_mapping_of_more_than_four_fields_is_refused_as_graph_refuses_it() {
+    let yaml = "entities:\n  hosts:\n    - device_id: DeviceId\n      name: DeviceName\n      \
+                dns_domain: DeviceDnsDomain\n      netbios_name: DeviceNetBiosName\n      \
+                nt_domain: DeviceNtDomain\n";
     let found = block_findings(block_of(yaml).node());
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].code, "microsoft_defender_entity_identifier");
     let message = &found[0].message;
-    for needle in ["entities.registry_values[0]", "key", "RegKey", "keyColumn"] {
+    for needle in ["entities.hosts[0]", "5 fields", "between 1 and 4", "hosts"] {
         assert!(message.contains(needle), "{needle}: {message}");
     }
     let (value, errors) = convert(block_of(yaml).node());
@@ -557,16 +629,78 @@ fn a_registry_value_without_its_key_is_refused_as_graph_refuses_it() {
         errors,
         [(
             "microsoft_defender_entity_identifier".to_owned(),
-            "entities.registry_values.0".to_owned()
+            "entities.hosts.0".to_owned()
         )]
     );
-    // With its key, the same block converts.
-    let keyed = yaml.replace(
-        "    - value_name: RegistryValueName   # no key\n",
-        "    - key: RegistryKey\n      value_name: RegistryValueName\n",
+    // Split in two, the same fields convert (the spec's complete block).
+    let split = "entities:\n  hosts:\n    - device_id: DeviceId\n      name: DeviceName\n      \
+                 dns_domain: DeviceDnsDomain\n    - netbios_name: DeviceNetBiosName\n      \
+                 nt_domain: DeviceNtDomain\n";
+    assert_eq!(convert(block_of(split).node()).1, []);
+    // Four fields are the most one mapping sets, in any kind.
+    assert_eq!(
+        entity_codes(
+            "accounts",
+            "{aad_user_id: A, sid: S, upn: U, upn_suffix: X}"
+        ),
+        []
     );
-    assert_eq!(convert((block_of(&keyed)).node()).1, []);
-    // A key with a blank column is the column's finding, not a missing key.
+    let accounts = entity_codes(
+        "accounts",
+        "{aad_user_id: A, sid: S, upn: U, upn_suffix: X, name: N}",
+    );
+    assert_eq!(
+        accounts,
+        [(
+            "microsoft_defender_entity_identifier".to_owned(),
+            "entities.accounts.0".to_owned()
+        )]
+    );
+    // Each mapping is judged on its own.
+    assert_eq!(
+        entity_codes(
+            "hosts",
+            "{device_id: D, name: N}, {device_id: D, name: N, dns_domain: S, netbios_name: B, \
+             nt_domain: T}"
+        ),
+        [(
+            "microsoft_defender_entity_identifier".to_owned(),
+            "entities.hosts.1".to_owned()
+        )]
+    );
+    // A blank column is the column's finding, and a field the kind lacks the
+    // shape's, not a count.
+    assert_eq!(
+        entity_codes("hosts", "{device_id: '', name: N}"),
+        [(
+            "microsoft_defender_column".to_owned(),
+            "entities.hosts.0.device_id".to_owned()
+        )]
+    );
+    assert_eq!(
+        entity_codes(
+            "hosts",
+            "{device_id: D, name: N, dns_domain: S, netbios_name: B, nt_domain: T, x: Y}"
+        ),
+        [(
+            "microsoft_defender_entity_mapping".to_owned(),
+            "entities.hosts.0".to_owned()
+        )]
+    );
+}
+
+/// #3500: a registry value with `value_name` alone was created and enabled,
+/// so it is valid (the 1.2 rule that it set `key` is dropped).
+#[test]
+fn a_registry_value_without_its_key_is_valid() {
+    for mapping in [
+        "{value_name: RegistryValueName}",
+        "{key: RegistryKey}",
+        "{key: RegistryKey, value_name: RegistryValueName}",
+    ] {
+        assert_eq!(entity_codes("registry_values", mapping), [], "{mapping}");
+    }
+    // A blank column is still the column's finding.
     assert_eq!(
         entity_codes("registry_values", "{key: '', value_name: V}"),
         [(
@@ -580,17 +714,6 @@ fn a_registry_value_without_its_key_is_refused_as_graph_refuses_it() {
         [(
             "microsoft_defender_entity_mapping".to_owned(),
             "entities.registry_values.0".to_owned()
-        )]
-    );
-    // Each mapping is judged on its own.
-    assert_eq!(
-        entity_codes(
-            "registry_values",
-            "{key: K, value_name: V}, {value_name: V}"
-        ),
-        [(
-            "microsoft_defender_entity_identifier".to_owned(),
-            "entities.registry_values.1".to_owned()
         )]
     );
 }
@@ -677,81 +800,96 @@ fn an_impacted_asset_without_a_strong_identifier_earns_the_advisory() {
     }
 }
 
-/// The advisories of a block that maps a host, with `alert` (YAML at the
-/// block's indentation plus two), as `(code, dotted path)`.
-fn alert_advisories(alert: &str) -> Vec<(String, String)> {
-    let rule = load(&format!(
-        "configurations:\n  microsoft_defender:\n    status: STAGING\n    query: Q\n    \
-         entities:\n      hosts: [{{device_id: DeviceId}}]\n    alert:\n{alert}"
-    ));
-    advisories(rule.node())
-        .into_iter()
-        .map(|advisory| (advisory.code.to_owned(), advisory.field_path.join(".")))
-        .collect()
+/// The constraint findings of a block with `alert` (YAML at the block's
+/// indentation plus two), as `(code, dotted path)`.
+fn alert_findings(alert: &str) -> Vec<(String, String)> {
+    codes_at(&format!(
+        "entities:\n  hosts: [{{device_id: DeviceId}}]\nalert:\n{alert}"
+    ))
 }
 
 #[test]
-fn custom_details_past_the_documented_limits_earn_the_advisory() {
+fn custom_details_past_the_limits_are_an_error() {
     let details = |count: usize| -> String {
-        let mut out = "      custom_details:\n".to_owned();
+        let mut out = "  custom_details:\n".to_owned();
         for n in 1..=count {
-            out.push_str(&format!("        Detail{n}: Column{n}\n"));
+            out.push_str(&format!("    Detail{n}: Column{n}\n"));
         }
         out
     };
-    // Twenty is the documented limit.
-    assert_eq!(alert_advisories(&details(20)), []);
+    // Twenty is the limit Graph accepts, at create and at enable.
+    assert_eq!(alert_findings(&details(20)), []);
+    let found = alert_findings(&details(21));
     assert_eq!(
-        alert_advisories(&details(21)),
+        found,
         [(
             "microsoft_defender_custom_details_limit".to_owned(),
-            "configurations.microsoft_defender.alert.custom_details".to_owned()
+            "alert.custom_details".to_owned()
         )]
     );
+    let rule = block_of(&format!("alert:\n{}", details(21)));
+    let message = &block_findings(rule.node())[0].message;
+    assert!(message.contains("21 details"), "{message}");
     // Names that fill 4 KB on their own leave no room for a value (written
     // as explicit keys: YAML caps an implicit key at 1024 characters).
     let long = |length: usize| {
         format!(
-            "      custom_details:\n        ? {}\n        : A\n        ? {}\n        : B\n",
+            "  custom_details:\n    ? {}\n    : A\n    ? {}\n    : B\n",
             "a".repeat(length),
             "b".repeat(length)
         )
     };
-    assert_eq!(alert_advisories(&long(2048)), []);
+    assert_eq!(alert_findings(&long(2048)), []);
     assert_eq!(
-        alert_advisories(&long(2049))
-            .into_iter()
-            .map(|(code, _)| code)
-            .collect::<Vec<_>>(),
-        ["microsoft_defender_custom_details_limit"]
+        alert_findings(&long(2049)),
+        [(
+            "microsoft_defender_custom_details_limit".to_owned(),
+            "alert.custom_details".to_owned()
+        )]
     );
-    // Not a mapping: the constraint's, not the advisory's.
-    assert_eq!(alert_advisories("      custom_details: [A]\n"), []);
+    let rule = block_of(&format!("alert:\n{}", long(2049)));
+    let message = &block_findings(rule.node())[0].message;
+    assert!(message.contains("4098 bytes"), "{message}");
+    // Not a mapping: the shape's finding, not the limit's.
+    assert_eq!(
+        alert_findings("  custom_details: [A]\n"),
+        [(
+            "microsoft_defender_custom_details".to_owned(),
+            "alert.custom_details".to_owned()
+        )]
+    );
 }
 
 #[test]
-fn more_than_three_columns_in_a_title_or_description_earn_the_advisory() {
-    let three = "      title: \"{{A}} on {{B}} by {{C}}, {{A}} again\"\n";
-    assert_eq!(alert_advisories(three), []);
+fn more_than_three_columns_in_a_title_or_description_are_an_error() {
+    let three = "  title: \"{{A}} on {{B}} by {{C}}, {{A}} again\"\n";
+    assert_eq!(alert_findings(three), []);
     // Braces around anything but a bare identifier are not a column: JSON,
     // prose, and the spaced form, whose substitution is not documented.
-    let not_columns = "      description: '{{A}} {{B}} {{C}} {{ D }} {{\"k\": 1}} {{two words}}'\n";
-    assert_eq!(alert_advisories(not_columns), []);
-    let four = "      title: \"{{A}} {{B}} {{C}} {{D}}\"\n      description: \"{{A}} {{B}} {{C}} \
+    let not_columns = "  description: '{{A}} {{B}} {{C}} {{ D }} {{\"k\": 1}} {{two words}}'\n";
+    assert_eq!(alert_findings(not_columns), []);
+    let four = "  title: \"{{A}} {{B}} {{C}} {{D}}\"\n  description: \"{{A}} {{B}} {{C}} \
                 {{D}}\"\n";
     assert_eq!(
-        alert_advisories(four),
+        alert_findings(four),
         [
             (
                 "microsoft_defender_placeholder_limit".to_owned(),
-                "configurations.microsoft_defender.alert.title".to_owned()
+                "alert.title".to_owned()
             ),
             (
                 "microsoft_defender_placeholder_limit".to_owned(),
-                "configurations.microsoft_defender.alert.description".to_owned()
+                "alert.description".to_owned()
             ),
         ]
     );
+    let rule = block_of(&format!("alert:\n{four}"));
+    let message = &block_findings(rule.node())[0].message;
+    for needle in ["alert.title", "4 columns", "{{D}}"] {
+        assert!(message.contains(needle), "{needle}: {message}");
+    }
+    // A title that is not a string is the model's to report.
+    assert_eq!(alert_findings("  title: [A]\n"), []);
     assert_eq!(
         placeholder_columns("{{A}} {{ A }} {{}} {{ {x} }} {{B}} {{_c1}} {{1d}} {{a.b}} {{C"),
         ["A", "B", "_c1"]

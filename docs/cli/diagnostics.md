@@ -405,8 +405,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`microsoft_defender_column_not_in_output`](#microsoft_defender_column_not_in_output) | A column a Microsoft Defender block names is not a column of its query's output. |
 | [`microsoft_defender_column_type`](#microsoft_defender_column_type) | A Microsoft Defender entity or action is mapped from a column that holds no identifier, name or address. |
 | [`microsoft_defender_custom_details`](#microsoft_defender_custom_details) | A Microsoft Defender block's `alert.custom_details` is not a mapping of non-blank names to result columns. |
-| [`microsoft_defender_custom_details_limit`](#microsoft_defender_custom_details_limit) | A Microsoft Defender block's `alert.custom_details` is past the limits Microsoft documents. |
-| [`microsoft_defender_entity_identifier`](#microsoft_defender_entity_identifier) | A Microsoft Defender entity mapping lacks an identifier Graph requires of its kind. |
+| [`microsoft_defender_custom_details_limit`](#microsoft_defender_custom_details_limit) | A Microsoft Defender block's `alert.custom_details` is past the limits Graph and Microsoft set. |
+| [`microsoft_defender_entity_identifier`](#microsoft_defender_entity_identifier) | A Microsoft Defender entity mapping sets more than the four identifier fields Graph accepts. |
 | [`microsoft_defender_entity_kind`](#microsoft_defender_entity_kind) | A key of a Microsoft Defender block's `entities` is not an entity kind. |
 | [`microsoft_defender_entity_mapping`](#microsoft_defender_entity_mapping) | A Microsoft Defender entity mapping is empty, is not a mapping, or names a field its kind does not have. |
 | [`microsoft_defender_frequency`](#microsoft_defender_frequency) | A Microsoft Defender block's `schedule.frequency` is not `NRT`, `<n>H` or `<n>D`. |
@@ -414,10 +414,10 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`microsoft_defender_impacted_asset_identifier`](#microsoft_defender_impacted_asset_identifier) | A Microsoft Defender device or user mapping sets no strong identifier of its impacted asset. |
 | [`microsoft_defender_incident`](#microsoft_defender_incident) | A Microsoft Defender block's `incident` is not a mapping whose `exclude_from_correlation` is `true` or `false`. |
 | [`microsoft_defender_isolation_type`](#microsoft_defender_isolation_type) | A Microsoft Defender `isolate_devices` target's `isolation_type` is not `full` or `selective`. |
-| [`microsoft_defender_lookback`](#microsoft_defender_lookback) | A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, or is shorter than its frequency. |
+| [`microsoft_defender_lookback`](#microsoft_defender_lookback) | A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, is shorter than its frequency, or is over 30 days. |
 | [`microsoft_defender_no_entities`](#microsoft_defender_no_entities) | A Microsoft Defender block maps no entity. |
 | [`microsoft_defender_nrt_query`](#microsoft_defender_nrt_query) | A Microsoft Defender rule runs continuously (`frequency: NRT`), and its query is one Microsoft documents NRT cannot run. |
-| [`microsoft_defender_placeholder_limit`](#microsoft_defender_placeholder_limit) | A Microsoft Defender alert title or description references more than three columns. |
+| [`microsoft_defender_placeholder_limit`](#microsoft_defender_placeholder_limit) | A Microsoft Defender alert title or description references more than the three columns Graph accepts. |
 | [`microsoft_defender_required_columns`](#microsoft_defender_required_columns) | A Microsoft Defender query's output lacks a column a custom detection needs. |
 | [`microsoft_defender_rule_absent`](#microsoft_defender_rule_absent) | A Microsoft Defender rule to disable is not on the tenant, so nothing was disabled or created. |
 | [`microsoft_defender_rule_conflict`](#microsoft_defender_rule_conflict) | Graph refused to create a Microsoft Defender rule because another rule most likely holds its display name or alert title. |
@@ -425,7 +425,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`microsoft_defender_scope`](#microsoft_defender_scope) | A Microsoft Defender block's `scope` is not a non-empty list of device group names. |
 | [`microsoft_defender_severity`](#microsoft_defender_severity) | A Microsoft Defender block's `alert.severity` is not one of opentide's five severities. |
 | [`microsoft_defender_unprojected_output`](#microsoft_defender_unprojected_output) | A Microsoft Defender query returns columns nothing in its block uses. |
-| [`microsoft_defender_xdr_schedule`](#microsoft_defender_xdr_schedule) | A Microsoft Defender rule whose query reads Defender XDR data has a `schedule.frequency` Defender does not run it at, or a `schedule.lookback` Defender does not take. |
+| [`microsoft_defender_xdr_schedule`](#microsoft_defender_xdr_schedule) | Retired in opentide 1.3.0; Graph accepts a frequency or lookback outside the ones Microsoft documents, so nothing reports one (microsoft-defender-1.0 1.6). |
 | [`missing_author`](#missing_author) | Retired in opentide 0.24.0; `opentide lint` reports a missing recommended metadata field as `metadata_recommended`. |
 | [`missing_field`](#missing_field) | A configuration file is missing a required key, once it is merged with the bundled file and the parent instance. |
 | [`missing_organisation`](#missing_organisation) | Retired in opentide 0.24.0; `opentide lint` reports a missing recommended metadata field as `metadata_recommended`. |
@@ -7530,9 +7530,9 @@ Write a mapping: `custom_details: {CommandLine: ProcessCommandLine}`.
 
 ## microsoft_defender_custom_details_limit
 
-A Microsoft Defender block's `alert.custom_details` is past the limits Microsoft documents.
+A Microsoft Defender block's `alert.custom_details` is past the limits Graph and Microsoft set.
 
-Severity: warning. Reported by `opentide validate` (its `schema` check) and `opentide lint` (its `queries` check) on a `microsoft_defender` block (microsoft-defender-1.0), at `alert.custom_details`, when it has more than 20 details, or when the details' names alone take more than 4 KB (4096 bytes). Microsoft's [custom detection docs](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules) (read 2026-11-26) say: "Each rule is limited to up to 20 key-value pairs of custom details. The combined size limit for all custom details and their values in a single alert is 4 KB. If the custom details array exceeds this limit, the whole custom details array is dropped from the alert." The values are the query's results, known only when the rule runs, so opentide reports the size only when the names fill the limit on their own. Graph's answer to a 21st detail is not documented, so this is an advisory: the rule validates and deploys, and `validate --strict` reports it without failing until a tenant check settles it. `lint --strict` fails on it, as on every warning; `microsoft_defender_custom_details_limit = "info"` under `[queries.codes]` in `lint.toml` keeps it reported without failing.
+Severity: error. Reported by `opentide validate` (its `schema` check) and `opentide lint` (its `queries` check) on a `microsoft_defender` block (microsoft-defender-1.0), at `alert.custom_details`, when it has more than 20 details, or when the details' names alone take more than 4 KB (4096 bytes). Graph refuses a 21st detail when it creates the rule (`HTTP 400`, "customDetails cannot contain more than 20 entries (received 21).", observed on 2026-12-11); 20 are accepted at create and at enable. Microsoft's [custom detection docs](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules) (read 2026-11-26) say: "Each rule is limited to up to 20 key-value pairs of custom details. The combined size limit for all custom details and their values in a single alert is 4 KB. If the custom details array exceeds this limit, the whole custom details array is dropped from the alert." The values are the query's results, known only when the rule runs, so opentide reports the size only when the names fill the limit on their own. It was a warning until opentide 1.3.0 (microsoft-defender-1.0 1.6, #3500); `opentide validate` now fails on it.
 
 ### Example
 
@@ -7552,17 +7552,17 @@ Keep the details an analyst needs first, at most 20, and keep their values short
 
 ## microsoft_defender_entity_identifier
 
-A Microsoft Defender entity mapping lacks an identifier Graph requires of its kind.
+A Microsoft Defender entity mapping sets more than the four identifier fields Graph accepts.
 
-Severity: error. Reported by `opentide validate` (its `schema` check) and by an editor running `opentide lsp start`, on a `microsoft_defender` block (microsoft-defender-1.0). Graph checks a rule's mappings when it creates the rule and each time it enables it, but not on an update to a disabled rule (#1884); whether it checks a rule created disabled is not confirmed. So a disabled rule with a bad mapping can sit in the tenant and fail on the deploy that enables it. The finding is on `entities.<kind>.<N>`, and its message names the missing field, Graph's identifier for it and the property it is sent as.
-
-One rule is enforced: a `registry_values` mapping sets `key` (identifier `RegKey`, sent as `keyColumn`). Without it Graph answers:
+Severity: error. Reported by `opentide validate` (its `schema` check) and by an editor running `opentide lsp start`, on a `microsoft_defender` block (microsoft-defender-1.0), at `entities.<kind>.<N>`. Graph maps between one and four identifiers to an entity. It creates a rule whose mapping has five, six or seven fields (`201`) and refuses it when the rule is enabled (`400`), observed on 2026-12-11:
 
 ```text illustrative
-HTTP 400 · Entity mapping for type 'RegistryValue' does not include a required identifier. Supported identifiers: RegKey | Name
+Entity 'Machine' must be mapped with between 1 and 4 identifiers, but has 5.
 ```
 
-The other kinds need any one of their fields (`microsoft_defender_entity_mapping`): Microsoft documents no further requirement for them, and none has been observed.
+(`'User'` for `accounts`.) So a rule with such a mapping deploys disabled and fails on the deploy that enables it. Only `hosts` (five fields) and `accounts` (seven) have more than four fields, so only a mapping that names most of them breaks it. The count is of the fields the mapping sets, whichever they are. The message names the kind and the number of fields.
+
+No kind requires a field now. Until opentide 1.3.0 a `registry_values` mapping had to set `key` (opentide#1884), but a mapping with `value_name` alone was created and enabled on 2026-12-11, so it is valid (microsoft-defender-1.0 1.6, #3500). A mapping needs any one of its kind's fields (`microsoft_defender_entity_mapping`).
 
 ### Example
 
@@ -7570,13 +7570,17 @@ The other kinds need any one of their fields (`microsoft_defender_entity_mapping
 configurations:
   microsoft_defender:
     entities:
-      registry_values:
-        - value_name: RegistryValueName
+      hosts:
+        - device_id: DeviceId
+          name: DeviceName
+          dns_domain: DeviceDnsDomain
+          netbios_name: DeviceNetBiosName
+          nt_domain: DeviceNtDomain
 ```
 
 ### How to fix
 
-Map the missing field to the result column that holds it, and have the query return that column: `registry_values: [{key: RegistryKey, value_name: RegistryValueName}]`.
+Split the mapping in two, each with at most four fields: `hosts: [{device_id: DeviceId, name: DeviceName, dns_domain: DeviceDnsDomain}, {netbios_name: DeviceNetBiosName, nt_domain: DeviceNtDomain}]`. Or drop the fields Defender does not need to find the entity.
 
 ## microsoft_defender_entity_kind
 
@@ -7719,9 +7723,9 @@ Write `full` or `selective`, lower case.
 
 ## microsoft_defender_lookback
 
-A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, or is shorter than its frequency.
+A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, is shorter than its frequency, or is over 30 days.
 
-Severity: error. Reported by `opentide validate` (its `schema` check) on a `microsoft_defender` block (microsoft-defender-1.0). `lookback` is beta-only and is `<n>H` or `<n>D`. Graph requires it to be at least `frequency` and does not take it with `frequency: NRT` (`1D` counts as `24H`). The finding is on `schedule.lookback`.
+Severity: error. Reported by `opentide validate` (its `schema` check) on a `microsoft_defender` block (microsoft-defender-1.0). `lookback` is beta-only and is `<n>H` or `<n>D`. Graph requires it to be at least `frequency` does not take it with `frequency: NRT` (`1D` counts as `24H`), and refuses one over 30 days (43,200 minutes: `30D` and `720H` pass, `31D` and `721H` do not) when it enables the rule, not when it creates it (`P31D` at `PT1H` was created and refused at its enable, observed on 2026-12-11). The finding is on `schedule.lookback`.
 
 ### Example
 
@@ -7735,7 +7739,7 @@ configurations:
 
 ### How to fix
 
-Remove `lookback` from a near-real-time rule, or make it at least the frequency (`frequency: 1H`, `lookback: 4H`).
+Remove `lookback` from a near-real-time rule, make it at least the frequency (`frequency: 1H`, `lookback: 4H`), and keep it to 30 days (`720H`) at most.
 
 ## microsoft_defender_no_entities
 
@@ -7787,9 +7791,9 @@ Move comments to the rule's description, and filter one table from the list with
 
 ## microsoft_defender_placeholder_limit
 
-A Microsoft Defender alert title or description references more than three columns.
+A Microsoft Defender alert title or description references more than the three columns Graph accepts.
 
-Severity: warning. Reported by `opentide validate` (its `schema` check) and `opentide lint` (its `queries` check) on a `microsoft_defender` block (microsoft-defender-1.0), at `alert.title` or `alert.description`, when the field references more than three distinct columns as `{{Column}}`. Only an identifier between the braces, with no space, counts (`{{AccountName}}`, the form the docs show): JSON or prose in braces, and `{{ AccountName }}`, whose substitution is not documented, do not. Microsoft's [custom detection docs](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules) (read 2026-11-26) say of a dynamic alert title and description: "You can reference up to three columns in each field." A column referenced twice counts once. What Defender does with a fourth is not documented, so this is an advisory: the rule validates and deploys, and `validate --strict` reports it without failing until a tenant check settles it. `lint --strict` fails on it, as on every warning; `microsoft_defender_placeholder_limit = "info"` under `[queries.codes]` in `lint.toml` keeps it reported without failing.
+Severity: error. Reported by `opentide validate` (its `schema` check) and `opentide lint` (its `queries` check) on a `microsoft_defender` block (microsoft-defender-1.0), at `alert.title` or `alert.description`, when the field references more than three distinct columns as `{{Column}}`. Only an identifier between the braces, with no space, counts (`{{AccountName}}`, the form the docs show): JSON or prose in braces, and `{{ AccountName }}`, whose substitution is not documented, do not. Microsoft's [custom detection docs](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules) (read 2026-11-26) say of a dynamic alert title and description: "You can reference up to three columns in each field." A column referenced twice counts once. Graph creates a rule with a fourth (`201`) and refuses it when the rule is enabled (`400`, "Dynamic properties in alertTitle and alertDescription must not exceed 3 fields.", observed on 2026-12-11), so a deploy that enables the rule fails. It was a warning until opentide 1.3.0 (microsoft-defender-1.0 1.6, #3500); `opentide validate` now fails on it.
 
 ### Example
 
@@ -7938,28 +7942,21 @@ End the query with a `project` of the columns a custom detection needs and the o
 
 ## microsoft_defender_xdr_schedule
 
-A Microsoft Defender rule whose query reads Defender XDR data has a `schedule.frequency` Defender does not run it at, or a `schedule.lookback` Defender does not take.
+Retired in opentide 1.3.0; Graph accepts a frequency or lookback outside the ones Microsoft documents, so nothing reports one (microsoft-defender-1.0 1.6).
 
-Severity: warning. Reported by the analysis engine on the KQL query of a `microsoft_defender` block that names a Defender XDR advanced hunting table: `opentide lint` (its `queries` check) and an editor running `opentide lsp start` show it; `opentide validate` does not report it. `lint --strict` fails on it, as on every warning; `microsoft_defender_xdr_schedule = "info"` under `[queries.codes]` in `lint.toml` keeps it reported without failing. Microsoft's [custom detection docs](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules) (read 2026-11-30) say a rule runs every 24 hours, every 12 hours, every 3 hours, every hour, or continuously (NRT); a custom frequency "is available if the rule is based only on data that is ingested to Microsoft Sentinel". They also say that for a rule that includes Defender XDR data "a fixed lookback period is applied depending on the rule frequency": 30 days at `24H`, 48 hours at `12H`, 12 hours at `3H` and four hours at `1H`. Only a rule on Microsoft Sentinel data sets its own lookback.
+Severity: warning, while it was reported. A Microsoft Defender rule whose query reads Defender XDR data had a `schedule.frequency` Defender does not run it at, or a `schedule.lookback` Defender does not take.
 
-The finding is on `schedule.frequency` when it is none of `NRT`, `1H`, `3H`, `12H` and `24H` (`1D` is `24H`), and on `schedule.lookback` when it is not the one Defender applies to the frequency. A query that names no Defender XDR table may read Microsoft Sentinel data only, whose frequency and lookback are free, so nothing is judged; neither is a frequency or lookback `validate` already refuses. Whether Graph refuses or ignores such a value is not documented, so the rule may still deploy.
+Until opentide 1.3.0, the analysis engine reported it as a warning on the KQL query of a `microsoft_defender` block that names a Defender XDR table, in `opentide lint` and an editor running `opentide lsp start`. Write probes of disabled rules on a production tenant (#3500) showed Graph creating and enabling `PT2H`, `PT6H` and `P2D` as `period: Custom`, and `PT1H` with a lookback of `P7D` as sent, so the warning was wrong. No command reports `microsoft_defender_xdr_schedule` now.
 
 ### Example
 
-```yaml
-configurations:
-  microsoft_defender:
-    schedule:
-      frequency: 6H
-      lookback: 8H
-    query: |
-      DeviceProcessEvents
-      | where FileName =~ "powershell.exe"
+```text
+opentide explain microsoft_defender_lookback
 ```
 
 ### How to fix
 
-Run the rule at `1H`, `3H`, `12H`, `24H` or `NRT`, and leave `lookback` out, or write the one Defender applies: `4H`, `12H`, `48H` or `720H` (30 days). A rule that needs its own frequency or lookback reads Microsoft Sentinel data only.
+Nothing to fix: no command reports this code any more. A suppression list or SARIF baseline that names it can drop it.
 
 ## missing_author
 
