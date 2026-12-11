@@ -186,8 +186,8 @@ left, the build being warm: a pass the second time is a `::warning::` naming the
 test, never back into the workflow's YAML.
 
 **A test that cannot run under the cap is found on the pull request.** nextest's `ci` profile wraps
-the tests in the same three wrappers as `mutants` (held equal by `tests/test_ci/test_nextest_cap.py`),
-and ci.yml's `cargo nextest (profile ci)` step sets the same `MUTANTS_TEST_AS_MB`: no added time (the
+the tests in the same three wrappers as `mutants` (held equal by `tests/test_ci/test_nextest_cap.py`;
+the pull requests' `pr` profile inherits them), and ci.yml's `cargo nextest` step sets the same `MUTANTS_TEST_AS_MB`: no added time (the
 wrapper only sets a limit), so a test that maps more than the cap (a 4 GiB zeroed `Vec`, a million
 fields) fails the PR that adds it. Give such a test its own `--as-mb` wrapper in **both** profiles.
 

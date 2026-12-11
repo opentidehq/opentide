@@ -88,9 +88,10 @@ def ci_jobs() -> dict[str, Any]:
 
 #: Jobs that run beside the gate, not in it: none (the PR fuzzing joined it in #2978, on the
 #: evidence in .github/AGENTS.md, "PR fuzzing").
-OUTSIDE_THE_GATE: set[str] = set()
-#: The PR fuzzing's jobs: in the gate, and held to the rules of a job a fork's pull request runs.
+#: The PR fuzzing's jobs: held to the rules of a job a fork's pull request runs, and outside the
+#: gate (its build alone takes most of the gate's ten minutes): they report beside it.
 PR_FUZZ_JOBS = {"fuzz-pr-select", "fuzz-pr"}
+OUTSIDE_THE_GATE: set[str] = set(PR_FUZZ_JOBS)
 
 
 #: The labels CI reads: `release` (scripts/ci/changes.py), `semver-breaking` (the two semver
@@ -892,14 +893,14 @@ def test_the_av_gates_clamav_job_scans_both_trees_and_extracts_first() -> None:
     assert (ROOT / "scripts" / "av" / "clamav-scan.sh").is_file()
 
 
-def test_the_pr_fuzzing_has_no_secret_and_no_write_and_is_in_the_gate() -> None:
+def test_the_pr_fuzzing_has_no_secret_and_no_write_and_reports_beside_the_gate() -> None:
     """A fork's pull request runs it: a read-only token, no secret, no `pull_request_target`,
     nothing saved to a cache. Both jobs run on a pull request only (#2766)."""
     jobs = ci_jobs()
     text = CI.read_text(encoding="utf-8")
     for job_id in PR_FUZZ_JOBS:
         job = jobs[job_id]
-        assert job_id in jobs["gate"]["needs"], "joined in #2978"
+        assert job_id not in jobs["gate"]["needs"], "left the gate in 2026-12 (its budget)"
         assert set(job["permissions"].values()) == {"read"}, job_id
         assert "secrets." not in json.dumps(job), job_id
         assert not any("sccache-save" in str(s.get("uses", "")) for s in job["steps"]), job_id
@@ -922,7 +923,6 @@ def test_the_pr_fuzzing_has_no_secret_and_no_write_and_is_in_the_gate() -> None:
     # Nothing else runs it: no other job needs the selection, and `fuzz-pr` waits for it.
     assert [j for j, job in jobs.items() if "fuzz-pr-select" in str(job.get("needs"))] == [
         "fuzz-pr",
-        "gate",
     ]
     assert jobs["fuzz-pr"]["needs"] == "fuzz-pr-select"
     assert "pull_request_target" not in text
@@ -1038,15 +1038,8 @@ def test_the_pr_tiers_shard_runs_the_built_xtask() -> None:
     assert step["env"][nf.XTASK_BINARY_VAR] == "${{ github.workspace }}/target/debug/xtask"
 
 
-def test_the_pr_fuzzing_in_the_gate_passes_when_skipped_and_fails_otherwise() -> None:
-    """#2978: the gate takes a skipped need as a pass (a push, the merge queue, a change that
-    reaches no fuzzed code), and a failed or cancelled one as a failure."""
-    gate = ci_jobs()["gate"]
-    script = next(s["run"] for s in gate["steps"] if s.get("name") == "Every needed job passed")
-    assert 'not in ("success", "skipped")' in script
-    needs = gate["needs"]
-    assert "fuzz-pr-select" in needs and "fuzz-pr" in needs
-    # `fuzz-pr` runs only when the selection says so, so a clean change skips it.
+def test_the_pr_fuzzing_runs_only_when_its_selection_says_so() -> None:
+    """`fuzz-pr` runs only when the selection says so, so a clean change skips it."""
     assert ci_jobs()["fuzz-pr"]["if"] == "needs.fuzz-pr-select.outputs.any == 'true'"
 
 
@@ -1120,3 +1113,25 @@ def test_compiler_caches_are_saved_per_run_and_restored_newest_first() -> None:
     assert '"${SCCACHE_MATCHED_KEY}" != "${SCCACHE_WEEK_PREFIX:-}"*' in script
     assert "hits * 100 < STALE_PERCENT * (hits + misses)" in script
     assert stats["env"]["SAVE"] == "${{ inputs.save }}"
+
+
+def test_the_rust_tests_run_in_the_shards_changes_plans() -> None:
+    """One job per shard of `changes`' plan (scripts/ci/changes.py `shard_crates`): each builds
+    its crates with the anchors and runs its crates' tests under the plan's profile (`pr` on a
+    pull request, without the slow tests; `ci` on a push). One shard saves the compiler cache."""
+    jobs = ci_jobs()
+    job = jobs["rust-tests"]
+    assert "rust-tests" in jobs["gate"]["needs"]
+    assert job["strategy"]["matrix"]["shard"] == "${{ fromJSON(needs.changes.outputs.shards) }}"
+    assert job["strategy"]["fail-fast"] is False
+    assert job["env"]["PROFILE"] == "${{ needs.changes.outputs.profile }}"
+    for key in ("crates", "packages", "features", "filter"):
+        assert job["env"][key.upper()] == f"${{{{ matrix.shard.{key} }}}}"
+    nextest = next(s for s in job["steps"] if s.get("name") == "cargo nextest")
+    assert '--profile "${PROFILE}"' in nextest["run"]
+    assert '-E "${FILTER}"' in nextest["run"]
+    save = next(s for s in job["steps"] if s.get("name") == "Save the compiler cache")
+    assert "strategy.job-index == 0" in save["with"]["save"]
+    outputs = jobs["changes"]["outputs"]
+    assert {"shards", "profile"} <= set(outputs)
+    assert not {"packages", "features", "filter"} & set(outputs)

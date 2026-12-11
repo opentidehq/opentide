@@ -108,8 +108,8 @@ env:
 #   wiring          `wiring`: xtask's language_wiring test
 #   fuzz-smoke      `fuzz-smoke`: the fuzzing engine's instrumented build, xtask
 #   engine-check    `engine-lint`: the workspace's clippy and rustdoc
-#   engine-variants `engine-lint-variants`: clippy without `terminal`, on
-#                   wasm32 and on opentide-schema's `stubs`
+#   engine-variants `engine-lint-variants`: clippy without `terminal`
+#   engine-wasm     `engine-lint-wasm`: clippy on wasm32 and with `stubs`
 #   wasm            `wasm`: the browser module, the WASI server and command line
 #   facade-semver-Linux, facade-reexports-Linux
 #                   the two facade jobs that build rustdoc JSON (`cargo rustdoc
@@ -138,9 +138,8 @@ jobs:
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
       crates: ${{ steps.plan.outputs.crates }}
-      packages: ${{ steps.plan.outputs.packages }}
-      features: ${{ steps.plan.outputs.features }}
-      filter: ${{ steps.plan.outputs.filter }}
+      shards: ${{ steps.plan.outputs.shards }}
+      profile: ${{ steps.plan.outputs.profile }}
       native: ${{ steps.plan.outputs.native }}
       rust: ${{ steps.plan.outputs.rust }}
       python: ${{ steps.plan.outputs.python }}
@@ -335,15 +334,14 @@ jobs:
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
   engine-lint-variants:
-    name: Engine lint (features, WebAssembly targets)
+    name: Engine lint (features)
     needs: changes
     # What engine-lint's workspace-wide run cannot see: opentide-cli without
-    # its `terminal` feature, the WebAssembly targets and opentide-schema's
-    # `stubs` feature and wasm32 build. Its own job and compiler cache family
-    # (`engine-variants`), beside engine-lint. The wasm32 clippy alone when
-    # only build-wasm.sh or what the `wasm` job reads changed (`wasm` without
-    # `rust`).
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.wasm == 'true'
+    # its `terminal` feature. Its own job and compiler cache family
+    # (`engine-variants`), beside engine-lint and engine-lint-wasm: the three
+    # steps ran one after another in one job (median 7.9 min, p90 12.2 in the
+    # week to 2026-12-11); apart, each fits the gate's ten minutes.
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -372,14 +370,53 @@ jobs:
       # opentide-cli as xtask and the WASI build compile it, without its
       # `terminal` feature: engine-lint's workspace-wide run unifies it on.
       - name: clippy without the terminal feature
-        if: needs.changes.outputs.rust == 'true'
         run: cargo clippy --package opentide-cli --no-default-features --locked -- -D warnings
 
       # A build without the terminal prompts (the wheel's, the WASI module's) at a terminal
       # behaves as with none: it asks nothing and refuses nothing for want of prompts (#1743).
       - name: the build without the terminal feature, at a terminal
-        if: needs.changes.outputs.rust == 'true'
         run: cargo test --package opentide-cli --no-default-features --test no_terminal_prompts --locked
+
+      - name: Save the compiler cache
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/sccache-save
+        with:
+          key: ${{ steps.sccache.outputs.key }}
+          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
+
+  engine-lint-wasm:
+    name: Engine lint (WebAssembly targets, stubs)
+    needs: changes
+    # What engine-lint's workspace-wide run cannot see: the WebAssembly
+    # targets, opentide-schema's wasm32 build and the binding's `stubs`
+    # feature. Its own job and compiler cache family (`engine-wasm`), beside
+    # engine-lint-variants. The wasm32 clippy alone when only build-wasm.sh
+    # or what the `wasm` job reads changed (`wasm` without `rust`).
+    if: needs.changes.outputs.wasm == 'true' || contains(format(' {0} ', needs.changes.outputs.crates), ' opentide-schema ') || contains(format(' {0} ', needs.changes.outputs.crates), ' opentide-native ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: "-Dwarnings"
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 3G
+      SCCACHE_IDLE_TIMEOUT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The release rust-toolchain.toml pins, with the rustfmt and clippy it lists.
+      - name: Set up Rust
+        id: sccache
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: engine-wasm
 
       # The code only wasm32 compiles (opentide-wasm's, the wasip1 paths of
       # opentide-lsp and opentide-cli), which the native clippy never sees:
@@ -721,22 +758,33 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
-  # The gate's one build of the tests, and the Rust tests run where they were
-  # built: the affected crates' tests, xtask and the language server with one
-  # compiler cache; the generated-artifact and layer checks; the tests
-  # (`cargo nextest run`), the doctests and opentide-schema's compile-fail
-  # cases. No test archive: moving one to test jobs cost more than the
-  # partitions saved (measured on a leaf change, 2026-11-14: a 1.5 GB archive,
-  # 18 s to pack, 15-33 s to download and 41 s to extract per partition,
-  # against 42-48 s of tests each).
-  build:
-    name: Build and Rust tests
+  # The Rust tests, built and run where they were built, in up to six jobs
+  # on a pull request (`shards`: scripts/ci/changes.py packs the affected
+  # crates by weight, scripts/ci/shard-weights.json) and one on a push (the
+  # whole workspace, every test: profile `ci`, which saves the compiler cache
+  # the shards restore). Each job builds its crates' tests with the anchors and
+  # runs them under the `pr` profile (.config/nextest.toml: the slow tests are
+  # the push's and the nightly's), then the checks of the binaries it built
+  # (xtask, the language server) and its crates' doctests. Sharding the build,
+  # not only the tests: sccache caches no test binary, and the test targets'
+  # compiles were 60% of a warm build. One job took a median of 24 minutes
+  # (2026-12-09 to 11: 9.6 to build, 17 to test); six take about seven
+  # minutes on the whole workspace, replayed from that week's timings. No test
+  # archive: the whole workspace's is 4.1 GB, about five minutes per job to
+  # move and extract (#1141 measured 1.5 GB in 2026-11).
+  rust-tests:
+    name: Rust tests (${{ matrix.shard.name }})
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.shards != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # A push's one job runs every test of the workspace.
+    timeout-minutes: 60
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.shards) }}
     env:
       # mold links the test binaries, the build's longest step warm.
       RUSTFLAGS: "-Dwarnings -Clink-arg=-fuse-ld=mold"
@@ -756,11 +804,13 @@ jobs:
       SCCACHE_DIR: ${{ github.workspace }}/.sccache
       SCCACHE_CACHE_SIZE: 3G
       SCCACHE_IDLE_TIMEOUT: "0"
-      PACKAGES: ${{ needs.changes.outputs.packages }}
-      FEATURES: ${{ needs.changes.outputs.features }}
-      # The affected crates' tests: the build also compiles the anchors
+      # This job's crates, which it tests; it also compiles the anchors
       # (scripts/ci/changes.py, ANCHORS), whose tests run only when affected.
-      FILTER: ${{ needs.changes.outputs.filter }}
+      CRATES: ${{ matrix.shard.crates }}
+      PACKAGES: ${{ matrix.shard.packages }}
+      FEATURES: ${{ matrix.shard.features }}
+      FILTER: ${{ matrix.shard.filter }}
+      PROFILE: ${{ needs.changes.outputs.profile }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -796,8 +846,6 @@ jobs:
       # Building them again without those features recompiled for minutes.
       - name: Which checks the build can run
         id: bins
-        env:
-          CRATES: ${{ needs.changes.outputs.crates }}
         run: |
           for bin in xtask opentide-lsp; do
             if [[ -x "target/debug/${bin}" ]]; then found=true; else found=false; fi
@@ -900,9 +948,8 @@ jobs:
       # hold.
       - name: Generated workspaces for the CLI snapshots
         run: |
-          read -ra pkg_args <<< "${PACKAGES}"
-          if [[ " ${pkg_args[*]} " == *" opentide-cli "* || " ${pkg_args[*]} " == *" --workspace "* ]]; then
-            [[ -x target/debug/xtask ]] || cargo build --locked -p xtask
+          # xtask is built with opentide-cli (changes.py, TOGETHER).
+          if [[ " ${CRATES} " == *" opentide-cli "* ]]; then
             out="$RUNNER_TEMP/generated-workspaces"
             target/debug/xtask corpus faults --out "$out/fault"
             target/debug/xtask corpus generate --seed 1 --threats 30 --objectives 30 --rules 50 --out "$out/heavy-small"
@@ -911,7 +958,7 @@ jobs:
           fi
 
       # The compile-fail cases run below, when their inputs change.
-      - name: cargo nextest (profile ci)
+      - name: cargo nextest
         env:
           OPENTIDE_PYTHON: python
           # Twice the runner's four cores: many tests wait on the processes and
@@ -924,7 +971,7 @@ jobs:
         run: |
           read -ra pkg_args <<< "${PACKAGES}"
           read -ra feature_args <<< "${FEATURES}"
-          cargo nextest run --locked --profile ci "${pkg_args[@]}" "${feature_args[@]}" \
+          cargo nextest run --locked --profile "${PROFILE}" "${pkg_args[@]}" "${feature_args[@]}" \
             --no-tests=pass -E "${FILTER}"
 
       # nextest runs no doctests.
@@ -942,14 +989,15 @@ jobs:
             exit 1
           fi
 
+      # On a push too: scripts/ci/shard_weights.py reads it, with the timings.
       - name: Upload the JUnit report
-        if: failure()
+        if: failure() || github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # A report for reading, not a gate.
         continue-on-error: true
         with:
-          name: nextest-junit
-          path: target/nextest/ci/junit.xml
+          name: nextest-junit-${{ strategy.job-index }}
+          path: target/nextest/${{ env.PROFILE }}/junit.xml
           retention-days: 14
 
       - name: Upload the build's timings
@@ -957,7 +1005,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
-          name: cargo-timings
+          name: cargo-timings-${{ strategy.job-index }}
           path: target/cargo-timings/cargo-timing.html
           retention-days: 7
 
@@ -966,7 +1014,9 @@ jobs:
         uses: ./.github/actions/sccache-save
         with:
           key: ${{ steps.sccache.outputs.key }}
-          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
+          # One job saves: a push's only one, or a pull request's first when its
+          # base has no copy of the family.
+          save: ${{ job.status == 'success' && strategy.job-index == 0 && steps.sccache.outputs.save == 'true' }}
 
   # The Python package as a package (Python is the packaging layer): its
   # surface (the SDK, the models, the plugin API, the console script) and the
@@ -1702,26 +1752,22 @@ jobs:
         run: npm test
 
 
-  # Every WebAssembly artifact in one job and one compiler cache:
-  # scripts/engine/build-wasm.sh builds the browser module (opentide-wasm,
-  # wasm-bindgen), the WASI language server and the WASI command line, the
-  # one module the VS Code extension runs (ADR 0007's amendment), whose
-  # deflated size is held to the .vsix's 15 MiB; then tenant commands through
-  # that module with @opentide/wasi-host performing their requests from the
-  # cassettes, and the npm packages build and pack. When the parser layer, a
-  # query-language crate, the WebAssembly crate, a WASI shim or the scripts
-  # change (the `wasm` area of changes.py: a C dependency gained and the
-  # stack a deep parse needs show only here), and on every push. The native language server and command line, and the TypeScript
-  # client's tests against the native, worker and WASI servers, only when
-  # packages/ or the browser module change (`ts_packages`) and on every push: they check
-  # the client, not the parser. The WebAssembly targets' clippy is
-  # `engine-lint-variants`'s.
+  # The WebAssembly artifacts, in three jobs that run side by side, each with its own compiler
+  # cache: one job built them one after another until 2026-12 (on a push, the browser module
+  # 3.4 min, the WASI server 3.3, the WASI command line 5.8, the native servers 5.7; median
+  # 12.0 min, p90 17.4, on the pull requests of the week to 2026-12-11). When the parser layer, a
+  # query-language crate, the WebAssembly crate, a WASI shim or the scripts change (the `wasm`
+  # area of changes.py: a C dependency gained and the stack a deep parse needs show only here),
+  # and on every push. The WebAssembly targets' clippy is `engine-lint-wasm`'s.
+  #
+  # This one: scripts/engine/build-wasm.sh's browser module (opentide-wasm, wasm-bindgen) and WASI
+  # language server, each smoke-tested, and the npm packages build and pack.
   wasm:
-    name: WebAssembly (browser, WASI, npm packages)
+    name: WebAssembly (browser, WASI server, npm packages)
     needs: changes
     if: needs.changes.outputs.wasm == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     permissions:
       contents: read
     env:
@@ -1738,10 +1784,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The `wasm` family: the wasm32 compiles, which no other family holds
-      # (the full set's is native), saved from a push to a base branch.
-      # wasm-bindgen is the prebuilt release; its version must match the
-      # wasm-bindgen crate in Cargo.lock.
       - name: Set up Rust
         id: sccache
         uses: ./.github/actions/rust-setup
@@ -1754,20 +1796,61 @@ jobs:
         with:
           node-version: "22"
 
-      # The browser module and the WASI language server (smoke-tested; pure
-      # Rust, no C toolchain), then the command line (wasi-sdk, for ring's C),
-      # which fails over its budget; the sizes go to the step summary.
-      - name: The WebAssembly modules (browser, WASI server, WASI command line)
-        run: bash scripts/engine/build-wasm.sh browser wasi cli
+      - name: The WebAssembly modules (browser, WASI server)
+        run: bash scripts/engine/build-wasm.sh browser wasi
 
-      # Tenant commands under `opentide serve` in Node's WASI, every request
-      # made by @opentide/wasi-host's FetchHost and answered from the golden
-      # cassettes (no network in the module; the extension host performs the
-      # requests); and `opentide mcp start` answering a client that waits for
-      # each answer before its next request, and, with OPENTIDE_FETCH=stdio,
-      # making its tenant requests through McpFetchBridge; and `opentide lsp
-      # start` answering a workspace pull under Node's poll_oneoff and VS
-      # Code's (wasi-run.mjs --poll-oneoff=vscode).
+      - name: npm packages build and pack
+        run: |
+          for p in lsp-client lsp-worker; do (cd "packages/$p" && npm ci); done
+          node scripts/engine/check-npm-packs.mjs
+
+      - name: Save the compiler cache
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/sccache-save
+        with:
+          key: ${{ steps.sccache.outputs.key }}
+          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
+
+  # The WASI command line, the one module the VS Code extension runs (ADR 0007's amendment),
+  # whose deflated size is held to the .vsix's 15 MiB; then `serve`, `mcp start` and `lsp start`
+  # through that module with @opentide/wasi-host performing their requests from the cassettes.
+  wasm-cli:
+    name: WebAssembly (WASI command line)
+    needs: changes
+    if: needs.changes.outputs.wasm == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      # build-wasm.sh adds its link arguments to these flags.
+      RUSTFLAGS: "-Dwarnings"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 3G
+      # The server stays up for the whole job: its statistics are the run's.
+      SCCACHE_IDLE_TIMEOUT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        id: sccache
+        uses: ./.github/actions/rust-setup
+        with:
+          targets: wasm32-wasip1
+          tools: sccache@0.19.0
+          cache: wasm-cli
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: The WASI command line
+        run: bash scripts/engine/build-wasm.sh cli
+
       - name: opentide serve, mcp start and lsp start, in the WASI module
         env:
           OPENTIDE_WASI_CLI: target/wasm32-wasip1/wasi/opentide.wasm
@@ -1775,36 +1858,75 @@ jobs:
           (cd packages/wasi-host && npm ci)
           node --experimental-strip-types --test --test-name-pattern='^(serve|mcp|lsp) \(wasi\)' packages/wasi-host/src/index.test.ts
 
-      - name: npm packages build and pack
+      - name: Save the compiler cache
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/sccache-save
+        with:
+          key: ${{ steps.sccache.outputs.key }}
+          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
+
+  # The TypeScript clients' tests against the native, worker and WASI servers, only when
+  # packages/ or the browser module change (`ts_packages`) and on every push: they check the
+  # client, not the parser. The native servers build in a target directory of their own, at the
+  # same time as the two modules: the release profile's link-time optimisation leaves cores idle.
+  ts-packages:
+    name: TypeScript clients (native, worker, WASI)
+    needs: changes
+    if: needs.changes.outputs.ts_packages == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      # build-wasm.sh adds its link arguments to these flags.
+      RUSTFLAGS: "-Dwarnings"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 3G
+      # The server stays up for the whole job: its statistics are the run's.
+      SCCACHE_IDLE_TIMEOUT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        id: sccache
+        uses: ./.github/actions/rust-setup
+        with:
+          targets: wasm32-unknown-unknown wasm32-wasip1
+          tools: sccache@0.19.0,wasm-bindgen@0.2.130
+          cache: ts-packages
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: The WebAssembly modules (browser, WASI server) and the native servers
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
-          for p in lsp-client lsp-worker; do (cd "packages/$p" && npm ci); done
-          node scripts/engine/check-npm-packs.mjs
+          CARGO_TARGET_DIR=target/native cargo build --locked -p opentide-lsp -p opentide-cli &
+          native=$!
+          bash scripts/engine/build-wasm.sh browser wasi
+          wait "${native}"
 
-      - name: Native language server and command line
-        if: needs.changes.outputs.ts_packages == 'true'
-        run: cargo build --locked -p opentide-lsp -p opentide-cli
-
-      # The extension host's half of `opentide/fetch` (W2): its HTTP stack on
-      # the loopback, the protocol, and `opentide serve` running tenant
-      # commands whose requests the host answers from the golden cassettes.
       - name: wasi-host (opentide/fetch against opentide serve)
-        if: needs.changes.outputs.ts_packages == 'true'
         env:
-          OPENTIDE_BIN: target/debug/opentide-cli
-        run: node --experimental-strip-types --test packages/wasi-host/src/index.test.ts
+          OPENTIDE_BIN: target/native/debug/opentide-cli
+        run: |
+          (cd packages/wasi-host && npm ci)
+          node --experimental-strip-types --test packages/wasi-host/src/index.test.ts
 
-      # node:wasi's path_open is a V8 fast API call whose allocation can start
-      # a GC inside the call, which segfaults node 22 once the WASI instances
-      # hold enough memory; plain calls do not.
       - name: lsp-client (stdio, worker, wasi)
-        if: needs.changes.outputs.ts_packages == 'true'
         env:
-          OPENTIDE_LSP_BIN: target/debug/opentide-lsp
+          OPENTIDE_LSP_BIN: target/native/debug/opentide-lsp
           OPENTIDE_WASI_BIN: target/wasm32-wasip1/wasi-lsp/opentide-lsp.wasm
           OPENTIDE_WASM_GLUE: target/wasm-bindgen/opentide_wasm.js
-        run: >-
-          node --no-turbo-fast-api-calls --experimental-strip-types
-          --test packages/lsp-client/src/index.test.ts
+        run: |
+          for p in lsp-client lsp-worker; do (cd "packages/$p" && npm ci); done
+          node --no-turbo-fast-api-calls --experimental-strip-types --test packages/lsp-client/src/index.test.ts
 
       - name: Save the compiler cache
         if: ${{ !cancelled() }}
@@ -1932,16 +2054,18 @@ jobs:
   # builds crates/opentide-fuzz-engine with SanitizerCoverage on the crates under
   # test, then solves the built-in `magic` target (two constants behind
   # `arbitrary` draws, which only comparison tracing finds) from a fixed seed
-  # within 60 s, and runs `kql` for 30 s without a crash. When the engine, the
-  # command that builds it or the toolchain change (`fuzz`: scripts/ci/changes.py;
-  # the hooks and the wrapper's flags are rustc's interface), and on every push.
+  # within 60 s, and runs `kql` for 30 s without a crash. On every push and Run
+  # workflow, not on a pull request (below), so a change to the engine, the
+  # command that builds it or the toolchain is caught on its merge.
   # sccache is the build's outer cache: xtask, the compiler
   # wrapper, runs it itself, because sccache cannot cache a call that goes
   # through cargo's workspace wrapper (xtask/src/fuzz/wrapper.rs).
   fuzz-smoke:
     name: Fuzz engine smoke
     needs: changes
-    if: needs.changes.outputs.fuzz == 'true'
+    # A push and Run workflow: on a pull request its median was 9.5 minutes (p90 14), past the
+    # gate's ten-minute budget (2026-12).
+    if: needs.changes.outputs.fuzz == 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -2023,7 +2147,10 @@ jobs:
   fuzz-pr-select:
     name: Fuzz selection
     # Every pull request, or Run workflow with `fuzz-base` (#2978). A push and the merge queue
-    # skip it, and a skipped need passes `gate`.
+    # skip it. Not in `gate` since 2026-12: each of its six shards builds the engine for 6.6 of
+    # its 9.8 minutes (p90 11.9), past the gate's ten-minute budget. It still reports on the
+    # pull request (in the week to 2026-12-11 it was the only failing job three times), and the
+    # nightly fuzzes every target for ten minutes (engine-fuzz.yml).
     # Not for a label CI does not read: this job needs no other, so it names that itself.
     if: >-
       (github.event_name == 'pull_request'
@@ -2298,9 +2425,10 @@ jobs:
       - lint
       - engine-lint
       - engine-lint-variants
+      - engine-lint-wasm
       - engine-lint-cross
       - native
-      - build
+      - rust-tests
       - python
       - gitlab-ci-lint
       - docs
@@ -2312,11 +2440,11 @@ jobs:
       - facade-reexports
       - node
       - wasm
+      - wasm-cli
+      - ts-packages
       - textmate
       - verify
       - fuzz-smoke
-      - fuzz-pr-select
-      - fuzz-pr
       - deny
     # Not `always()`: that also runs the gate in a run that concurrency cancelled
     # (a newer push, or a label event, on the same pull request), where every

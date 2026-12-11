@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import math
 import os
 import subprocess
 import sys
@@ -382,6 +383,46 @@ FEATURES: Mapping[str, str] = {
 #: pull request's packages.
 ANCHORS = ("opentide-connectors", "opentide-workspace")
 
+#: The Rust tests of a pull request run in up to SHARDS jobs (ci.yml's `rust-tests`), each building
+#: and testing its share of the affected crates: sccache caches no test binary, and the test
+#: targets' compiles were 60% of a warm build (2026-12). A shard costs about four minutes before
+#: its crates (the runner, the restored cache, the dependencies); one more pays off past
+#: SHARD_MINUTES of crate work. A push runs one job with every test (profile `ci`), which saves
+#: the compiler cache the shards restore.
+SHARDS = 6
+SHARD_MINUTES = 1.0
+#: Each crate's weight in minutes (scripts/ci/shard_weights.py says how it is measured); a crate
+#: the file does not name weighs DEFAULT_WEIGHT.
+WEIGHTS: Mapping[str, float] = json.loads(
+    (ROOT / "scripts" / "ci" / "shard-weights.json").read_text(encoding="utf-8")
+)["minutes"]
+DEFAULT_WEIGHT = 0.5
+#: Crates kept in one shard: xtask writes the CLI snapshots' generated workspaces (ci.yml).
+TOGETHER: tuple[tuple[str, ...], ...] = (("opentide-cli", "xtask"),)
+
+
+def shard_crates(crates: Iterable[str]) -> list[list[str]]:
+    """The affected crates in shards of about equal weight (heaviest first, each into the
+    lightest shard), TOGETHER's crates in one."""
+    pending = set(crates)
+    groups: list[list[str]] = []
+    for together in TOGETHER:
+        if pending & set(together):
+            groups.append(sorted(pending & set(together)))
+            pending -= set(together)
+    groups += [[c] for c in sorted(pending)]
+    weight = {tuple(g): sum(WEIGHTS.get(c, DEFAULT_WEIGHT) for c in g) for g in groups}
+    total = sum(weight.values())
+    count = max(1, min(SHARDS, len(groups), math.ceil(total / SHARD_MINUTES)))
+    shards: list[list[str]] = [[] for _ in range(count)]
+    loads = [0.0] * count
+    for group in sorted(groups, key=lambda g: (-weight[tuple(g)], g)):
+        lightest = loads.index(min(loads))
+        shards[lightest] += group
+        loads[lightest] += weight[tuple(group)]
+    return [sorted(s) for s in shards if s]
+
+
 #: `cargo xtask throughput --check` (the `throughput` job) runs when a crate
 #: the benches measure is affected (any crate the analysis or the modifiers are
 #: built from), or when one of these, the benches, their budgets and the
@@ -412,24 +453,49 @@ class Plan:
     #: (a push, or the pin or the command changed).
     proofs: set[str] | None = None
 
+    def shards(self, members: list[str]) -> list[dict[str, str]]:
+        """`rust-tests`' matrix: what each job builds (its crates and the anchors) and the
+        nextest filter of the tests it runs (its crates'). A full run is one job: the whole
+        workspace, which saves the compiler cache."""
+        if not self.crates:
+            return []
+        if self.mode == "full":
+            return [
+                {
+                    "name": "all",
+                    "crates": " ".join(members),
+                    "packages": "--workspace",
+                    "features": _features(members),
+                    "filter": "all()",
+                }
+            ]
+        out = []
+        groups = shard_crates(self.crates)
+        for index, group in enumerate(groups, 1):
+            built = sorted(set(group) | (set(ANCHORS) & set(members)))
+            out.append(
+                {
+                    "name": f"{index}/{len(groups)}",
+                    "crates": " ".join(group),
+                    "packages": " ".join(f"-p {c}" for c in built),
+                    "features": _features(built),
+                    "filter": " | ".join(f"package(={c})" for c in group),
+                }
+            )
+        return out
+
     def outputs(self, workspace: Iterable[str]) -> dict[str, str]:
         """The `changes` job's outputs."""
         members = sorted(workspace)
         crates = sorted(self.crates)
-        everything = set(crates) == set(members)
-        built = sorted(set(crates) | (set(ANCHORS) & set(members))) if crates else []
         rust = "rust" in self.areas or bool(crates)
         python = "python" in self.areas
         out = {
             "mode": self.mode,
             "crates": " ".join(crates),
-            # What the build compiles (the affected crates and the anchors)
-            # and the nextest filter of the tests it runs (the affected crates').
-            "packages": "--workspace" if everything else " ".join(f"-p {c}" for c in built),
-            "features": _features(members if everything else built),
-            "filter": "all()"
-            if everything
-            else " | ".join(f"package(={c})" for c in crates) or "none()",
+            # The Rust tests' jobs (`rust-tests`) and the nextest profile they run.
+            "shards": json.dumps(self.shards(members)),
+            "profile": "ci" if self.mode == "full" else "pr",
             "rust": _bool(rust),
             "python": _bool(python),
             # The `_native` extension's build, for the Python jobs.
