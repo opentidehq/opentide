@@ -4,8 +4,7 @@
 //! as its snapshot ([`opentide_workspace::catalogs::sysdig`]).
 //!
 //! A file is written only when its text changes, and `meta.json` (its
-//! `taken`) only when a data file changed (sysdig-1.1, as
-//! opentidehq/specifications#136 amended it): a sync of a tenant
+//! `taken`) only when a data file, the tenant's name or its URL changed: a sync of a tenant
 //! that did not change writes nothing, so the snapshot's git history is the
 //! tenant's. `--check` writes nothing and fails (`sysdig_snapshot_drift`)
 //! when a file would change. A tenant whose read fails keeps its snapshot
@@ -71,7 +70,7 @@ pub struct Context<'a> {
     pub proxy: Option<&'a str>,
     /// Whether Ctrl-C was pressed.
     pub interrupted: &'a (dyn Fn() -> bool + Sync),
-    /// Now: `meta.json`'s `synced_at`.
+    /// Now: `meta.json`'s `taken`.
     pub now: jiff::Timestamp,
     /// Whether a person reads the output (the text modes).
     pub text: bool,
@@ -152,11 +151,11 @@ fn holds(path: &Path, text: &str) -> bool {
 }
 
 /// The files of `snapshot` that differ from what `folder` holds, by name,
-/// in the order they are written, then `meta.json` when one of them does
-/// (sysdig-1.1, opentidehq/specifications#136: a sync of an unchanged
-/// tenant writes nothing, `taken` included), or when `meta.json` is missing
-/// or unreadable: without it the workspace has no snapshot of the tenant.
-fn differing(folder: &Path, files: &[(&'static str, String)]) -> Vec<String> {
+/// in the order they are written, then `meta.json` when one of them does,
+/// when its `tenant` or `url` is not the run's, or when it is missing or
+/// unreadable (without it the workspace has no snapshot of the tenant). A
+/// sync of an unchanged tenant writes nothing, `taken` included.
+fn differing(folder: &Path, files: &[(&'static str, String)], meta: &Meta) -> Vec<String> {
     let mut changed: Vec<String> = files
         .iter()
         .filter(|(name, text)| !holds(&folder.join(name), text))
@@ -165,30 +164,102 @@ fn differing(folder: &Path, files: &[(&'static str, String)]) -> Vec<String> {
     let kept: Option<Meta> = std::fs::read(folder.join(META_FILE))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    if !changed.is_empty() || kept.is_none() {
+    let meta_differs = kept.is_none_or(|kept| kept.tenant != meta.tenant || kept.url != meta.url);
+    if !changed.is_empty() || meta_differs {
         changed.push(META_FILE.to_owned());
     }
     changed
 }
 
-/// Writes each of `changed` from `files` and `meta` into `folder`.
+/// The hidden folders a write of `folder` stages and swaps through, beside
+/// it: `.<tenant>.staging-<pid>` and `.<tenant>.old-<pid>`. No tenant's name
+/// starts with a dot, so neither is ever read as a snapshot.
+fn beside(folder: &Path, kind: &str) -> Option<PathBuf> {
+    let parent = folder.parent()?;
+    let name = folder.file_name()?.to_string_lossy();
+    Some(parent.join(format!(".{name}.{kind}-{}", std::process::id())))
+}
+
+/// Removes what an earlier write of `folder` that did not finish left
+/// beside it.
+fn clear_leftovers(folder: &Path) {
+    let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) else {
+        return;
+    };
+    let prefix = format!(".{}.", name.to_string_lossy());
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let entry_name = entry.file_name().to_string_lossy().into_owned();
+        if entry_name.starts_with(&prefix)
+            && (entry_name.contains(".staging-") || entry_name.contains(".old-"))
+        {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Writes the snapshot into `folder` as one change: every file is laid out
+/// in a folder staged beside it (those of `changed` from `files` and `meta`,
+/// the others linked to, else copied from, `folder`, so they keep their
+/// bytes and their times), which then takes `folder`'s place. A run that
+/// stops before the swap leaves `folder` as it was: never a new data file
+/// beside an old `meta.json`, nor a new `taken` beside old data.
 fn write(
     folder: &Path,
     files: &[(&'static str, String)],
     meta: &Meta,
     changed: &[String],
 ) -> std::io::Result<()> {
-    std::fs::create_dir_all(folder)?;
-    for (name, text) in files {
-        if changed.iter().any(|file| file == name) {
-            opentide_workspace::fs::write_atomically(&folder.join(name), text.as_bytes())?;
-        }
+    let missing = || std::io::Error::other("the snapshot's folder has no parent");
+    let staging = beside(folder, "staging").ok_or_else(missing)?;
+    let old = beside(folder, "old").ok_or_else(missing)?;
+    if let Some(parent) = folder.parent() {
+        std::fs::create_dir_all(parent)?;
     }
-    if changed.iter().any(|file| file == META_FILE) {
-        opentide_workspace::fs::write_atomically(
-            &folder.join(META_FILE),
-            snapshot::text(meta).as_bytes(),
-        )?;
+    clear_leftovers(folder);
+    let staged = stage(folder, &staging, files, meta, changed);
+    if let Err(error) = staged {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    if !folder.exists() {
+        return std::fs::rename(&staging, folder);
+    }
+    std::fs::rename(folder, &old)?;
+    if let Err(error) = std::fs::rename(&staging, folder) {
+        // Put the snapshot back as it was.
+        let _ = std::fs::rename(&old, folder);
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    let _ = std::fs::remove_dir_all(&old);
+    Ok(())
+}
+
+/// Lays the snapshot out in `staging` ([`write`]).
+fn stage(
+    folder: &Path,
+    staging: &Path,
+    files: &[(&'static str, String)],
+    meta: &Meta,
+    changed: &[String],
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(staging)?;
+    let meta_text = snapshot::text(meta);
+    let all = files
+        .iter()
+        .map(|(name, text)| (*name, text.as_str()))
+        .chain([(META_FILE, meta_text.as_str())]);
+    for (name, text) in all {
+        let target = staging.join(name);
+        let kept = folder.join(name);
+        if changed.iter().any(|file| file == name) || !kept.is_file() {
+            std::fs::write(&target, text)?;
+        } else if std::fs::hard_link(&kept, &target).is_err() {
+            std::fs::copy(&kept, &target)?;
+        }
     }
     Ok(())
 }
@@ -210,13 +281,13 @@ fn read(
         cx.proxy,
     )
     .map_err(|error| error.to_string())?;
-    let url = tenant
-        .secret("url")
-        .map_err(|error| error.to_string())?
-        .expose()
-        .trim()
-        .trim_end_matches('/')
-        .to_owned();
+    // As the snapshot records it: no user, password, query or fragment.
+    let url = sysdig_catalog::shown_url(
+        tenant
+            .secret("url")
+            .map_err(|error| error.to_string())?
+            .expose(),
+    );
     let interrupted = cx.interrupted;
     let pacer = sysdig_catalog::pacer();
     let quiet = |step: sysdig_catalog::Progress<'_>| {
@@ -318,7 +389,7 @@ fn run_tenant(
         configured.name.clone(),
         url,
     );
-    synced.changed = differing(folder, &files);
+    synced.changed = differing(folder, &files, &meta);
     if synced.changed.is_empty() {
         return Ok(());
     }

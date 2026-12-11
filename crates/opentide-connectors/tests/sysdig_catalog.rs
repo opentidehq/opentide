@@ -406,6 +406,29 @@ async fn a_tenant_still_rate_limited_fails_the_read() {
     assert_eq!(requests.len(), 31);
 }
 
+/// The waits of a read are bounded in all: a tenant that asks 100 s every
+/// time fails the read once ten minutes of waits are spent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_waits_out_rate_limits_for_ten_minutes_at_most_in_all() {
+    let stand = Stand::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "100"))
+        .mount(&stand.server)
+        .await;
+    let error = sysdig_catalog::read(stand.cx(), &stand.pacer(900), &quiet)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "GET /api/v2/policies: tenant eu3 still rate limited after 600 s of waits in all"
+    );
+    // Six waits of 100 s are the budget; the seventh answer ends the read.
+    let requests = stand.server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 7);
+    let waited: Duration = stand.clock.slept.lock().unwrap().iter().sum();
+    assert_eq!(waited, Duration::from_secs(600));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_token_names_the_tenant() {
     let stand = Stand::start().await;

@@ -66,6 +66,10 @@ pub const RATE_LIMIT: RetryPolicy =
     RetryPolicy::rate_limited(MAX_RATE_LIMITED, DEFAULT_RETRY_AFTER);
 /// The requests in flight at once.
 pub const WORKERS: usize = 6;
+/// The most a sync waits out rate limits in all, across its requests,
+/// before it fails: a tenant whose limit some other client keeps spending
+/// is not waited on for ever.
+pub const MAX_TOTAL_WAIT: Duration = Duration::from_secs(600);
 /// The pacer's one key: the limit is the token's.
 const PACE_KEY: u64 = 0;
 
@@ -87,14 +91,30 @@ pub const LIST_GROUPS: &str = "/api/secure/falco/lists/groups";
 /// The connect timeout and the read timeout of each request.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How the tenant is reached for a sync: 30 s, and the default's lack of
-/// transport retries: the reader waits out a rate limit itself
+/// How the tenant is reached for a sync: 30 s, [`WORKERS`] requests in
+/// flight at once, and the default's lack of transport retries: the reader waits out a rate limit itself
 /// ([`RATE_LIMIT`]), so the two never stack.
 pub fn http_settings() -> HttpSettings {
     HttpSettings {
         timeout: REQUEST_TIMEOUT,
+        // Each worker's request in flight at once, not the client's default.
+        max_in_flight: WORKERS,
         ..HttpSettings::default()
     }
+}
+
+/// The tenant's `url` as a snapshot records it: scheme, host, port and
+/// path, without user, password, query or fragment, and without a trailing
+/// `/`; empty when it is not a URL.
+pub fn shown_url(url: &str) -> String {
+    url::Url::parse(url.trim()).map_or_else(
+        |_| String::new(),
+        |url| {
+            crate::transport::url_shown(&url)
+                .trim_end_matches('/')
+                .to_owned()
+        },
+    )
 }
 
 /// A pacer for one sync ([`PACED_CALLS`] in [`PACE_WINDOW`]).
@@ -149,7 +169,40 @@ enum Policies {
     Wrapped {
         #[serde(alias = "data")]
         policies: Vec<PolicyIn>,
+        /// A cursor to a next page, under any of its usual names: a paged
+        /// listing, which the read refuses rather than take for whole.
+        #[serde(default, alias = "nextCursor", alias = "next_cursor", alias = "cursor")]
+        next: Option<serde_json::Value>,
+        /// How many policies the tenant holds, when it says.
+        #[serde(default)]
+        total: Option<u64>,
     },
+}
+
+impl Policies {
+    /// The policies, or why the listing is not all of them.
+    fn whole(self) -> Result<Vec<PolicyIn>, String> {
+        match self {
+            Self::List(policies) => Ok(policies),
+            Self::Wrapped {
+                policies,
+                next,
+                total,
+            } => {
+                if next.as_ref().is_some_and(|next| !next.is_null()) {
+                    return Err("the listing is paged, and a sync reads whole listings".to_owned());
+                }
+                if total.is_some_and(|total| total > policies.len() as u64) {
+                    return Err(format!(
+                        "the listing holds {} of the tenant's {} policies",
+                        policies.len(),
+                        total.unwrap_or_default()
+                    ));
+                }
+                Ok(policies)
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -260,6 +313,8 @@ struct Reader<'a> {
     base: String,
     pacer: &'a Pacer,
     window: Mutex<Window>,
+    /// What the read has waited out of rate limits so far.
+    waited: Mutex<Duration>,
 }
 
 impl Reader<'_> {
@@ -274,6 +329,32 @@ impl Reader<'_> {
             message,
             detail,
         }
+    }
+
+    /// Counts a rate limit's wait (`wait` seconds, else [`RATE_LIMIT`]'s
+    /// 5 s, at most [`MAX_BACKOFF`]) against [`MAX_TOTAL_WAIT`]; the read
+    /// fails once that is spent.
+    fn budget(&self, wait: Option<&str>, action: &str) -> Result<(), ConnectorError> {
+        let wait = wait
+            .and_then(|seconds| seconds.trim().parse::<u64>().ok())
+            .map_or(DEFAULT_RETRY_AFTER, Duration::from_secs)
+            .min(MAX_BACKOFF);
+        let mut waited = self
+            .waited
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *waited = waited.saturating_add(wait);
+        if *waited > MAX_TOTAL_WAIT {
+            return Err(self.refused(
+                format!(
+                    "{action}: tenant {} still rate limited after {} s of waits in all",
+                    self.tenant(),
+                    MAX_TOTAL_WAIT.as_secs()
+                ),
+                None,
+            ));
+        }
+        Ok(())
     }
 
     /// Waits as the tenant's window and the pacer ask, then counts the
@@ -315,15 +396,17 @@ impl Reader<'_> {
             .wait_out(self.pacer.clock(), self.cx.cancel, || async {
                 self.paced().await?;
                 let (answer, retry_after, reset) = self.fetch(url.as_str()).await?;
-                Ok::<_, ConnectorError>(match answer.status {
-                    429 => Attempt::RateLimited(rate_limited(
+                let wait = match answer.status {
+                    429 => rate_limited(
                         retry_after.as_deref(),
                         reset.as_deref(),
                         jiff::Timestamp::now(),
-                    )),
-                    502..=504 => Attempt::RateLimited(retry_after),
-                    _ => Attempt::Done(answer),
-                })
+                    ),
+                    502..=504 => retry_after,
+                    _ => return Ok(Attempt::Done(answer)),
+                };
+                self.budget(wait.as_deref(), &action)?;
+                Ok::<_, ConnectorError>(Attempt::RateLimited(wait))
             })
             .await?;
         let Some(answer) = answered else {
@@ -488,32 +571,39 @@ fn names(summaries: &[Summary]) -> Vec<String> {
 }
 
 /// The rule names of the rules' summaries, each once with every id of the
-/// name and the first source Sysdig gives it ([`DEFAULT_SOURCE`] when none).
+/// name and one source, whatever order Sysdig lists them in: that of the
+/// summary with the lowest id among those that name one (by text, between
+/// two with the same id), else [`DEFAULT_SOURCE`].
 fn rules(summaries: &[Summary]) -> Vec<Rule> {
-    let mut out: Vec<Rule> = Vec::new();
+    let mut out: Vec<(Rule, Vec<(i64, String)>)> = Vec::new();
     for summary in summaries.iter().filter(|summary| !summary.name.is_empty()) {
-        let source = summary.source.clone().filter(|source| !source.is_empty());
-        if let Some(rule) = out.iter_mut().find(|rule| rule.name == summary.name) {
-            rule.ids.extend(&summary.ids);
-            if rule.source.is_empty() {
-                rule.source = source.unwrap_or_default();
+        let index = match out.iter().position(|(rule, _)| rule.name == summary.name) {
+            Some(index) => index,
+            None => {
+                let mut rule = Rule::default();
+                rule.name.clone_from(&summary.name);
+                out.push((rule, Vec::new()));
+                out.len() - 1
             }
-            continue;
+        };
+        let (rule, sources) = &mut out[index];
+        rule.ids.extend(&summary.ids);
+        if let Some(source) = summary.source.clone().filter(|source| !source.is_empty()) {
+            let first = summary.ids.iter().min().copied().unwrap_or(i64::MAX);
+            sources.push((first, source));
         }
-        let mut rule = Rule::default();
-        rule.name.clone_from(&summary.name);
-        rule.ids.clone_from(&summary.ids);
-        rule.source = source.unwrap_or_default();
-        out.push(rule);
     }
-    for rule in &mut out {
-        if rule.source.is_empty() {
-            DEFAULT_SOURCE.clone_into(&mut rule.source);
-        }
-        rule.ids.sort_unstable();
-        rule.ids.dedup();
-    }
-    out
+    out.into_iter()
+        .map(|(mut rule, sources)| {
+            rule.source = sources
+                .into_iter()
+                .min()
+                .map_or_else(|| DEFAULT_SOURCE.to_owned(), |(_, source)| source);
+            rule.ids.sort_unstable();
+            rule.ids.dedup();
+            rule
+        })
+        .collect()
 }
 
 /// `definitions` in the order Falco reads them: those that define the name
@@ -585,6 +675,7 @@ pub async fn read(
         base,
         pacer,
         window: Mutex::new(Window::default()),
+        waited: Mutex::new(Duration::ZERO),
     };
     let one = |part: &str| {
         progress(Progress {
@@ -593,9 +684,11 @@ pub async fn read(
             total: 1,
         });
     };
-    let policies = match reader.get::<Policies>(POLICIES, &[]).await? {
-        Policies::List(policies) | Policies::Wrapped { policies } => policies,
-    };
+    let policies = reader
+        .get::<Policies>(POLICIES, &[])
+        .await?
+        .whole()
+        .map_err(|why| reader.refused(format!("GET {POLICIES}: {why}"), None))?;
     one("policies");
     let mut rules = rules(&reader.get::<Vec<Summary>>(RULES, &[]).await?);
     let shared: Vec<String> = rules
@@ -655,6 +748,20 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshots_url_holds_no_credential() {
+        assert_eq!(
+            shown_url(" https://admin:hunter2@sysdig.example:8443/base/?token=s3cret#x "),
+            "https://sysdig.example:8443/base"
+        );
+        assert_eq!(
+            shown_url("https://app.eu3.sysdig.com"),
+            "https://app.eu3.sysdig.com"
+        );
+        assert_eq!(shown_url("https://user@host/"), "https://host");
+        assert_eq!(shown_url("not a url"), "");
+    }
+
+    #[test]
     fn a_sync_waits_30_s_and_leaves_its_retries_to_the_rate_limit() {
         let settings = http_settings();
         assert_eq!(settings.timeout, Duration::from_secs(30));
@@ -662,6 +769,9 @@ mod tests {
         // the two never stack.
         assert_eq!(settings.retry, RetryPolicy::none());
         assert_ne!(HttpSettings::default().timeout, settings.timeout);
+        // As many requests in flight as workers send.
+        assert_eq!(settings.max_in_flight, WORKERS);
+        assert_ne!(HttpSettings::default().max_in_flight, WORKERS);
     }
 
     #[test]
@@ -700,9 +810,49 @@ mod tests {
     }
 
     #[test]
-    fn a_name_whose_first_entry_has_no_source_takes_a_later_one() {
+    fn a_names_source_is_its_lowest_ids_whatever_the_order() {
         let found = rules(&[summary("r", &[1], None), summary("r", &[2], Some("okta"))]);
         assert_eq!(found[0].source, "okta");
+        for order in [
+            [
+                summary("r", &[5], Some("b")),
+                summary("r", &[3, 9], Some("a")),
+            ],
+            [
+                summary("r", &[3, 9], Some("a")),
+                summary("r", &[5], Some("b")),
+            ],
+        ] {
+            assert_eq!(rules(&order)[0].source, "a");
+        }
+        // The same lowest id: the source by text.
+        for order in [
+            [summary("r", &[], Some("y")), summary("r", &[], Some("x"))],
+            [summary("r", &[], Some("x")), summary("r", &[], Some("y"))],
+        ] {
+            assert_eq!(rules(&order)[0].source, "x");
+        }
+    }
+
+    #[test]
+    fn a_wrapped_listing_that_pages_is_refused() {
+        let read = |json: &str| serde_json::from_str::<Policies>(json).unwrap().whole();
+        assert_eq!(read(r#"[{"id": 1}]"#).unwrap().len(), 1);
+        assert_eq!(read(r#"{"policies": [{"id": 1}]}"#).unwrap().len(), 1);
+        assert_eq!(
+            read(r#"{"data": [{"id": 1}], "next": null, "total": 1}"#)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            read(r#"{"data": [{"id": 1}], "nextCursor": "abc"}"#).unwrap_err(),
+            "the listing is paged, and a sync reads whole listings"
+        );
+        assert_eq!(
+            read(r#"{"policies": [{"id": 1}], "total": 2}"#).unwrap_err(),
+            "the listing holds 1 of the tenant's 2 policies"
+        );
     }
 
     #[test]
