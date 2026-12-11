@@ -40,10 +40,14 @@ fn regexp_work(name: &str, dialect: Dialect) -> u64 {
 /// Under a million units a body: Moore's rounds took the 632-character one past 8,000,000.
 const NINE_BODIES: u64 = 9_000_000;
 
+/// The nine bodies are checked, not skipped: each takes Hopcroft's refinement over a
+/// thousand units on each stack (1.6 million in all, measured).
+const CHECKED: u64 = 9 * 2 * 1_000;
+
 #[test]
 fn elastic_checks_long_bodies_in_bounded_work() {
     let work = regexp_work("lucene-regexp-long-bodies-elastic", Dialect::Elastic);
-    assert!(work < NINE_BODIES, "{work}");
+    assert!((CHECKED..NINE_BODIES).contains(&work), "{work}");
 }
 
 #[test]
@@ -52,11 +56,11 @@ fn carbon_black_checks_long_bodies_in_bounded_work() {
         "lucene-regexp-long-bodies-carbon-black",
         Dialect::CarbonBlack,
     );
-    assert!(work < NINE_BODIES, "{work}");
+    assert!((CHECKED..NINE_BODIES).contains(&work), "{work}");
 }
 
 #[test]
 fn graylog_checks_long_bodies_in_bounded_work() {
     let work = regexp_work("lucene-regexp-long-bodies-graylog", Dialect::Graylog);
-    assert!(work < NINE_BODIES, "{work}");
+    assert!((CHECKED..NINE_BODIES).contains(&work), "{work}");
 }
