@@ -3280,4 +3280,109 @@ configurations:
             );
         }
     }
+
+    /// A workspace whose Sysdig tenant `eu3` lists `listed` and whose
+    /// snapshot holds `policies`.
+    fn sysdig_workspace(policies: &str, listed: &str) -> Arc<MemoryFs> {
+        let fs = workspace();
+        fs.create_dir("/ws/.opentide/configurations/platforms");
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            format!(
+                "[platform]\nenabled = true\n\n[[tenants]]\nname = \"eu3\"\n[tenants.setup]\n\
+                 url = \"https://x.example\"\napi_token = \"$T\"\n{listed}"
+            ),
+        );
+        let folder = "/ws/.opentide/catalogs/sysdig/eu3";
+        fs.write(
+            format!("{folder}/meta.json"),
+            r#"{"taken": "t", "tenant": "eu3", "url": "https://x.example"}"#,
+        );
+        fs.write(format!("{folder}/policies.json"), policies);
+        for file in ["rules", "macros", "lists"] {
+            fs.write(format!("{folder}/{file}.json"), "[]");
+        }
+        fs
+    }
+
+    const LISTED: &str = "\n[[tenants.setup.policies]]\nid = 1\nname = \"Runtime\"\n\
+         [[tenants.setup.policies]]\nid = 2\n[[tenants.setup.policies]]\nid = 3\n\
+         [[tenants.setup.policies]]\nid = 4\n";
+    const POLICIES: &str = r#"[
+      {"enabled": true, "id": 1, "managed": false, "name": "Renamed", "type": "falco"},
+      {"enabled": true, "id": 2, "managed": true, "name": "Managed", "type": "falco"},
+      {"enabled": false, "id": 3, "managed": false, "name": "Quiet", "type": "falco"}
+    ]"#;
+
+    /// sysdig-1.1, Tenant policy checks: each policy a tenant lists is checked
+    /// once against its snapshot, whatever the rules; the finding comes with
+    /// the field it is at.
+    #[test]
+    fn a_tenants_listed_policies_are_checked_once_from_its_snapshot() {
+        let fs = sysdig_workspace(POLICIES, LISTED);
+        let validation = run(
+            &fs,
+            &Options {
+                check: Some(Check::Configuration),
+                ..Options::default()
+            },
+        );
+        let mut found: Vec<(String, Severity, String)> = all(&validation)
+            .into_iter()
+            .filter(|d| d.code.starts_with("sysdig_policy_"))
+            .map(|d| (d.code.clone(), d.severity, d.field_path.join(".")))
+            .collect();
+        found.sort();
+        let at = |entry: usize, key: &str| format!("tenants.0.setup.policies.{entry}.{key}");
+        let expected = |code: &str, severity, path| (code.to_owned(), severity, path);
+        assert_eq!(
+            found,
+            [
+                expected("sysdig_policy_disabled", Severity::Warning, at(2, "id")),
+                expected("sysdig_policy_managed", Severity::Error, at(1, "id")),
+                expected("sysdig_policy_missing", Severity::Warning, at(3, "id")),
+                expected("sysdig_policy_renamed", Severity::Warning, at(0, "name")),
+            ]
+        );
+        let managed = with_code(&validation, "sysdig_policy_managed");
+        assert!(managed[0].message.contains("`eu3`") && managed[0].message.contains("policy 2"));
+        assert_eq!(
+            managed[0].file_path.as_deref(),
+            Some(Path::new(
+                "/ws/.opentide/configurations/platforms/sysdig.toml"
+            ))
+        );
+        // A tenant without a snapshot is not checked, nor one that lists none.
+        fs.write("/ws/.opentide/catalogs/sysdig/eu3/meta.json", "{}");
+        let other = sysdig_workspace(POLICIES, "");
+        let none = run(
+            &other,
+            &Options {
+                check: Some(Check::Configuration),
+                ..Options::default()
+            },
+        );
+        assert!(
+            all(&none)
+                .iter()
+                .all(|d| !d.code.starts_with("sysdig_policy_"))
+        );
+    }
+
+    /// The policy types of each tenant's snapshot: id to type, by tenant; a
+    /// tenant without a snapshot is left out.
+    #[test]
+    fn the_snapshots_policy_types_are_each_tenants_by_id() {
+        let fs = sysdig_workspace(
+            r#"[{"enabled": true, "id": 5, "managed": false, "name": "a", "type": "okta"}]"#,
+            "",
+        );
+        let types = opentide_workspace::catalogs::sysdig::policy_types(&*fs, Path::new(ROOT));
+        assert_eq!(types.len(), 1);
+        assert_eq!(types["eu3"].get(&5).map(String::as_str), Some("okta"));
+        let bare = workspace();
+        assert!(
+            opentide_workspace::catalogs::sysdig::policy_types(&*bare, Path::new(ROOT)).is_empty()
+        );
+    }
 }
