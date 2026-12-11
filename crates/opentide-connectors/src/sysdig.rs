@@ -1019,7 +1019,11 @@ impl<'a> Client<'a> {
                         // Gone after the write: left as well.
                         Edit::Leave(_) => match self.read_policy(id, name).await? {
                             Some(back) => back,
-                            None => return Ok(()),
+                            // The leave landed, then the policy was deleted.
+                            None => {
+                                self.landed(edit.landed(id, name));
+                                return Ok(());
+                            }
                         },
                     };
                     if edit.apply(&rule_names(&back)).is_none() {
@@ -1446,17 +1450,24 @@ async fn run(
         .to_owned();
     // A pending replacement is finished before anything else.
     finish(client, rule, &held, outcome).await?;
+    // Whether the rule held is a tuning. sysdig-1.1 reads it from the
+    // binding, never from the tenant; until the binding records it, the
+    // tenant's copy (`details.append`) says.
+    // transitional: removed by #3505, which writes `tuning` on the binding:
+    // this becomes `rule.recorded.as_ref().is_some_and(|recorded| recorded.tuning)`.
+    let held_tuning = identity(Some(&remote)).1;
     if rule.disable && rule.tuning {
-        // A tuning cannot be disabled: it is removed, with its binding.
-        client.delete_rule(rule_id).await?;
+        // A tuning cannot be disabled: it is removed, with its binding. A
+        // block that became a tuning in the same change still holds a rule of
+        // its own, which policies hold: it is retired (out of them, then
+        // deleted), as the replacement then the delete would leave it.
+        retire(client, rule_id, &held, held_tuning).await?;
         outcome.state = IdChange::Forget;
         return Ok(());
     }
     // Sysdig keeps a rule's name on update (a `PUT` with a new name answers
     // `200` and keeps the old one), so a rename is a replacement; so is a
-    // block that becomes a tuning or stops being one (sysdig-1.1 1.8). The
-    // rule held is a tuning when the tenant's copy appends.
-    let held_tuning = identity(Some(&remote)).1;
+    // block that becomes a tuning or stops being one (sysdig-1.1 1.8).
     if held != rule.name || held_tuning != rule.tuning {
         let old = Replaced::new(rule_id.as_str(), held).with_tuning(held_tuning);
         return replace(client, rule, old, outcome).await;
@@ -1635,11 +1646,19 @@ impl Steps {
         self.0.pop_front();
     }
 
-    /// *failure*, its message naming the steps not done; a tenant's failure
-    /// as it is.
-    fn unfinished(&self, failure: Failure) -> Failure {
-        let Failure::Rule(mut error) = failure else {
-            return failure;
+    /// *failure*, its message naming the steps not done. A tenant's failure
+    /// is the tenant's, but *after_create* (the new rule is on the tenant):
+    /// it is then the rule's, as [`Client::deploy`] keeps it, with the steps
+    /// named too.
+    fn unfinished(&self, failure: Failure, after_create: bool) -> Failure {
+        let mut error = match failure {
+            Failure::Rule(error) => error,
+            Failure::Tenant(error) if after_create => ApiError {
+                code: tenant_code(&error).unwrap_or(REQUEST_FAILED),
+                status: None,
+                message: error.to_string(),
+            },
+            Failure::Tenant(error) => return Failure::Tenant(error),
         };
         if !self.0.is_empty() {
             let todo: Vec<&str> = self.0.iter().map(String::as_str).collect();
@@ -1716,11 +1735,17 @@ async fn replace(
     outcome.state = IdChange::Record(new_id);
     outcome.binding = Some(binding(&rule.name, BTreeSet::new()));
     outcome.replaces = Some(old.clone());
-    switch(
-        client, rule, &rule.name, &targets, &old, &mut steps, true, outcome,
-    )
-    .await
-    .map_err(|failure| steps.unfinished(failure))
+    let switched = Switch {
+        name: &rule.name,
+        targets: &targets,
+        old: &old,
+        held: BTreeSet::new(),
+        resuming: false,
+    };
+    switched
+        .run(client, rule, &mut steps, outcome)
+        .await
+        .map_err(|failure| steps.unfinished(failure, true))
 }
 
 /// Finishes the replacement pending in *outcome* (the recorded binding's
@@ -1738,58 +1763,91 @@ async fn finish(
     let Some(old) = outcome.replaces.clone() else {
         return Ok(());
     };
-    let steps = Steps::new(retire_steps(&old));
-    let targets = replacement_targets(client, rule)
-        .await
-        .map_err(|failure| steps.unfinished(failure))?;
+    // The preflight again (sysdig-1.1, Replacement): a desired policy that
+    // became Sysdig-managed or of another type is refused before any write.
+    let pending = Steps::new(retire_steps(&old));
+    let targets = async {
+        let wanted = policy_refs(joins(rule))?;
+        check_policies(client, rule, &wanted, outcome).await?;
+        replacement_targets(client, rule).await
+    }
+    .await
+    .map_err(|failure| pending.unfinished(failure, false))?;
     let mut todo: Vec<String> = targets
         .iter()
         .map(|(id, policy)| format!("add '{name}' to policy '{policy}' ({id})"))
         .collect();
     todo.extend(retire_steps(&old));
     let mut steps = Steps::new(todo);
-    switch(
-        client, rule, name, &targets, &old, &mut steps, false, outcome,
-    )
-    .await
-    .map_err(|failure| steps.unfinished(failure))
+    let recorded = rule
+        .recorded
+        .as_ref()
+        .map(|recorded| recorded.policies.iter().copied().collect())
+        .unwrap_or_default();
+    let switched = Switch {
+        name,
+        targets: &targets,
+        old: &old,
+        held: recorded,
+        resuming: true,
+    };
+    switched
+        .run(client, rule, &mut steps, outcome)
+        .await
+        .map_err(|failure| steps.unfinished(failure, false))
 }
 
 /// A replacement's switch from *old* to the rule named *name*: each join of
-/// *targets*, read back ([`Client::edit_policy`]), then the old rule's
-/// retire, and `replaces` dropped. Each step done is marked in *steps*; a
-/// new rule (*record*) records each policy it joined in its binding as it
-/// lands.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the replacement's state, threaded through its steps"
-)]
-async fn switch(
-    client: &Client<'_>,
-    rule: &RuleDeploy,
-    name: &str,
-    targets: &[(i64, String)],
-    old: &Replaced,
-    steps: &mut Steps,
-    record: bool,
-    outcome: &mut RuleOutcome,
-) -> Result<(), Failure> {
-    let mut held = BTreeSet::new();
-    for (id, policy) in targets {
-        client
-            .edit_policy(&id.to_string(), policy, Edit::Join(name))
-            .await?;
-        steps.next();
-        if record {
-            held.insert(*id);
-            outcome.binding = Some(binding(name, held.clone()));
+/// *targets*, read back ([`Client::edit_policy`]) and recorded in the
+/// binding as it lands (*held*: what the binding records already), then the
+/// old rule's retire, and `replaces` dropped.
+struct Switch<'s> {
+    /// The new rule's name.
+    name: &'s str,
+    /// The desired policies to join, as ids and names.
+    targets: &'s [(i64, String)],
+    /// The rule retired.
+    old: &'s Replaced,
+    /// The policies the binding records for the new rule already.
+    held: BTreeSet<i64>,
+    /// Whether this finishes a pending replacement: the binding's recorded
+    /// policies are then the new rule's, not the old rule's, so a policy
+    /// holding the old rule is not reported as joined by hand.
+    resuming: bool,
+}
+
+impl Switch<'_> {
+    /// Runs the switch, marking each step done in *steps*.
+    async fn run(
+        mut self,
+        client: &Client<'_>,
+        rule: &RuleDeploy,
+        steps: &mut Steps,
+        outcome: &mut RuleOutcome,
+    ) -> Result<(), Failure> {
+        for (id, policy) in self.targets {
+            client
+                .edit_policy(&id.to_string(), policy, Edit::Join(self.name))
+                .await?;
+            steps.next();
+            self.held.insert(*id);
+            outcome.binding = Some(binding(self.name, self.held.clone()));
         }
+        // Every join has landed and been read back: the old rule may leave
+        // its policies now, and never before.
+        retire_replaced(
+            client,
+            rule,
+            self.old,
+            self.name,
+            !self.resuming,
+            steps,
+            outcome,
+        )
+        .await?;
+        outcome.replaces = None;
+        Ok(())
     }
-    // Every join has landed and been read back: the old rule may leave its
-    // policies now, and never before.
-    retire_replaced(client, rule, old, name, steps, outcome).await?;
-    outcome.replaces = None;
-    Ok(())
 }
 
 /// A replacement's retire of *old* ([`retire`]'s steps, each marked in
@@ -1803,6 +1861,7 @@ async fn retire_replaced(
     rule: &RuleDeploy,
     old: &Replaced,
     new: &str,
+    report_unrecorded: bool,
     steps: &mut Steps,
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
@@ -1819,7 +1878,7 @@ async fn retire_replaced(
                     PolicyRef::Id(wanted) => *wanted == id,
                     PolicyRef::Name(wanted) => *wanted == name,
                 });
-            if !known {
+            if report_unrecorded && !known {
                 outcome.warnings.push(Warning {
                     event: POLICY_UNRECORDED,
                     detail: format!(

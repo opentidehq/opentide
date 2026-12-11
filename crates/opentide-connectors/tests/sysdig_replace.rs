@@ -101,6 +101,11 @@ impl Stand {
         self.0.lock().unwrap().vanish.push((id, skip));
     }
 
+    /// Sets *key* to *value* on policy *id* (`isDefault`, `type`).
+    fn set_policy(&self, id: i64, key: &str, value: Value) {
+        self.0.lock().unwrap().policies.get_mut(&id).unwrap()[key] = value;
+    }
+
     /// Policy *id*'s rule names now.
     fn names(&self, id: i64) -> Value {
         self.0.lock().unwrap().policies[&id]["ruleNames"].clone()
@@ -711,12 +716,14 @@ fn sysdig_the_next_deploy_finishes_a_pending_replacement() {
     let stand = Stand::new(&[OLD, NEW], &[OLD]);
     stand.hold(42, OLD, false).hold(43, NEW, false);
     let (outcome, sent) = deploy(&stand, &replacing(update("43", NEW, &["7"]), &[7]));
+    // The binding's recorded policies are the new rule's: policy 9, which
+    // held the old rule, is left without a claim that it was joined by hand.
     assert_eq!(
         outcome,
         RuleOutcome {
             state: IdChange::Keep,
             binding: bound(&[7]),
-            warnings: vec![unrecorded_nine()],
+            warnings: Vec::new(),
             failure: None,
             replaces: None,
             landed: [
@@ -814,6 +821,14 @@ fn sysdig_a_policy_deleted_meanwhile_counts_as_left() {
     let (outcome, sent) = deploy(&stand, &update("42", NEW, &["7"]));
     assert_eq!(outcome.failure, None);
     assert!(sent.contains(&"PUT /api/v2/policies/9".to_owned()));
+    // The leave landed before the policy went: it is listed.
+    assert!(
+        outcome
+            .landed
+            .contains(&"left policy 9 ('policy 9')".to_owned()),
+        "{:?}",
+        outcome.landed
+    );
     // A desired policy gone on a join's read back is the policy missing.
     let stand = Stand::new(&[OLD], &[]);
     stand.hold(42, OLD, false);
@@ -1033,6 +1048,14 @@ fn sysdig_a_tenant_failure_after_the_create_keeps_the_replacement() {
         error.failure.field("cause"),
         Some(sysdig::TENANT_UNAUTHORIZED)
     );
+    assert!(
+        error.failure.message.contains(&format!(
+            "; the replacement still has to add the new rule to policy 'policy 7' (7), then \
+             remove '{OLD}' from the policies that hold it, then delete rule 42"
+        )),
+        "{}",
+        error.failure.message
+    );
     let partial = error.partial.unwrap();
     assert_eq!(partial.remote_id.as_deref(), Some("43"));
     assert_eq!(partial.sysdig().unwrap().recorded.replaces, Some(old()));
@@ -1167,4 +1190,70 @@ fn sysdig_a_pending_replacement_of_a_tuning_leaves_no_policy() {
         "a tuning's name is the tuned rule's: {sent:?}"
     );
     assert_eq!(stand.names(7), json!([OLD]));
+}
+
+/// A pending replacement runs the preflight again before its joins: a
+/// desired policy Sysdig now manages, or of another type, is refused, and
+/// nothing is written (sysdig-1.1, Replacement).
+#[test]
+fn sysdig_a_pending_replacement_is_preflighted_before_its_joins() {
+    for (key, value, code) in [
+        ("isDefault", json!(true), sysdig::POLICY_MANAGED),
+        ("type", json!("awscloudtrail"), sysdig::POLICY_TYPE_MISMATCH),
+    ] {
+        let stand = Stand::new(&[OLD], &[]);
+        stand.hold(42, OLD, false).hold(43, NEW, false);
+        stand.set_policy(7, key, value);
+        let (outcome, sent) = deploy(&stand, &replacing(update("43", NEW, &["7"]), &[]));
+        assert_eq!(outcome.failure.unwrap().code, code, "{key}");
+        assert_eq!(outcome.replaces, Some(old()), "{key}");
+        assert!(
+            !sent
+                .iter()
+                .any(|line| line.starts_with("PUT") || line.starts_with("DELETE")),
+            "{key}: {sent:?}"
+        );
+        assert_eq!(stand.rules(), [42, 43], "{key}");
+    }
+}
+
+/// A block that becomes a tuning and is disabled in the same change still
+/// holds a rule of its own, which policies hold: it is retired, out of them
+/// then deleted, not deleted while held (which Sysdig refuses for good).
+#[test]
+fn sysdig_a_rule_that_becomes_a_disabled_tuning_is_retired() {
+    let stand = Stand::new(&[OLD], &[]);
+    stand.hold(42, OLD, false);
+    let mut rule = update("42", OLD, &["7"]);
+    rule.tuning = true;
+    rule.disable = true;
+    rule.body = serde_json::to_vec(&body(OLD, true)).unwrap();
+    let (outcome, sent) = deploy(&stand, &rule);
+    assert_eq!(outcome.failure, None, "{sent:?}");
+    assert_eq!(outcome.state, IdChange::Forget);
+    assert_eq!(stand.names(7), json!([]));
+    assert_eq!(stand.rules(), Vec::<i64>::new());
+}
+
+/// The joins a pending replacement makes are recorded as they land: a
+/// failure at the old rule's delete leaves a binding that lists them, with
+/// the replacement still pending (sysdig-1.1, Replacement, step 3).
+#[test]
+fn sysdig_a_pending_replacements_joins_are_recorded() {
+    let stand = Stand::new(&[OLD], &[]);
+    stand.hold(42, OLD, false).hold(43, NEW, false);
+    stand.fail(
+        "DELETE",
+        "/api/secure/rules/42",
+        500,
+        r#"{"message":"boom"}"#,
+        1,
+    );
+    let (outcome, _) = deploy(&stand, &replacing(update("43", NEW, &["7"]), &[]));
+    assert_eq!(outcome.failure.unwrap().code, sysdig::REQUEST_FAILED);
+    assert_eq!(
+        outcome.binding,
+        Some(Recorded::new(NEW, [7]).replacing(Some(old())))
+    );
+    assert_eq!(stand.names(7), json!([NEW]));
 }
