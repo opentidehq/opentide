@@ -1566,6 +1566,52 @@ fn sysdig_a_client_prints_its_tenant() {
     assert!(!printed.contains(TOKEN.1), "{printed}");
 }
 
+/// `migrate sysdig --live`'s listing: each policy with an id, its name and
+/// type, and whether Sysdig manages it (`isDefault`, or a `templateId` other
+/// than 0); a policy without an id is left out.
+#[test]
+fn sysdig_the_policy_listing_marks_the_managed_policies() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/api/v2/policies"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                    {"id": 1, "name": "custom", "type": "falco", "templateId": 0},
+                    {"id": 2, "name": "default", "type": "falco", "isDefault": true},
+                    {"id": 3, "name": "template", "type": "awscloudtrail", "templateId": 9},
+                    {"id": 4, "name": "plain", "type": "falco", "isDefault": false},
+                    {"name": "no id", "type": "falco"},
+                ])),
+            )
+            .mount(&server),
+    );
+    let (tenant, http) = local(&server);
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let listed = block_on(sysdig::list_policies(cx)).unwrap().unwrap();
+    let summary = |id: i64, name: &str, kind: &str, managed: bool| sysdig::PolicySummary {
+        id,
+        name: name.into(),
+        kind: kind.into(),
+        managed,
+    };
+    assert_eq!(
+        listed,
+        vec![
+            summary(1, "custom", "falco", false),
+            summary(2, "default", "falco", true),
+            summary(3, "template", "awscloudtrail", true),
+            summary(4, "plain", "falco", false),
+        ]
+    );
+}
+
 /// Specifications#138: a rule that dropped its last exception, or its
 /// `minimum_engine_version`, is not unchanged though the body leaves both
 /// out: the tenant's suppressing exception must not stay.
