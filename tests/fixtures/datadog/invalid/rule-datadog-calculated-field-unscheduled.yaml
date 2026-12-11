@@ -1,0 +1,24 @@
+# A calculated field on a real-time rule: Datadog computes them for scheduled rules only.
+# Expected constraint code: datadog_calculated_field.
+name: Datadog calculated field without a schedule
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000147
+  schema: rule::1.0
+  version: 1
+  created: "2026-12-11"
+  modified: "2026-12-11"
+  tlp: clear
+  author: Detection Engineering
+description: |
+  A calculated field on a real-time rule: Datadog computes them for scheduled rules only.
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: STAGING
+    queries:
+      - query: "source:route53 #domain:example.com"
+    cases:
+      - condition: a > 5
+    calculated_fields:
+      - name: domain
+        expression: lower(@dns.question.name)

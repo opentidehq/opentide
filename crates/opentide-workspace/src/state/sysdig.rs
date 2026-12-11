@@ -22,13 +22,14 @@ use super::shard::{ExternalId, Shard, StateError, normalise_external_id, tenant_
 pub const PLATFORM: &str = "sysdig";
 
 /// The keys a binding object may hold.
-const KEYS: [&str; 6] = [
+const KEYS: [&str; 7] = [
     "id",
     "name",
     "policies",
     "tuning",
     "replaces",
     "replaces_name",
+    "replaces_tuning",
 ];
 
 /// The rule a replacement is retiring (sysdig-1.1, Replacement), until it is
@@ -40,6 +41,9 @@ pub struct Replaced {
     pub id: String,
     /// Its name, recorded at the replacement's create.
     pub name: String,
+    /// Whether it is a tuning (`replaces_tuning`): its name is the tuned
+    /// rule's, so retiring it leaves no policy (sysdig-1.1 1.8).
+    pub tuning: bool,
 }
 
 /// What a Sysdig binding records beside the rule id. Built with
@@ -77,7 +81,15 @@ impl Replaced {
         Self {
             id: id.into(),
             name: name.into(),
+            tuning: false,
         }
+    }
+
+    /// The same rule, a tuning when *tuning* ([`Replaced::tuning`]).
+    #[must_use]
+    pub fn with_tuning(mut self, tuning: bool) -> Self {
+        self.tuning = tuning;
+        self
     }
 }
 
@@ -139,8 +151,8 @@ pub fn read(value: &Value) -> Result<(String, Recorded), String> {
     };
     if let Some(key) = object.keys().find(|key| !KEYS.contains(&key.as_str())) {
         return Err(format!(
-            "has key {key:?}; a Sysdig binding holds only id, name, policies, tuning, replaces \
-             and replaces_name"
+            "has key {key:?}; a Sysdig binding holds only id, name, policies, tuning, replaces, \
+             replaces_name and replaces_tuning"
         ));
     }
     let Some(Value::String(id)) = object.get("id") else {
@@ -169,6 +181,9 @@ pub fn read(value: &Value) -> Result<(String, Recorded), String> {
         return Err("is a tuning with policies; a tuning joins no policy".to_owned());
     }
     let replaces = match (object.get("replaces"), object.get("replaces_name")) {
+        (None, None) if object.contains_key("replaces_tuning") => {
+            return Err("has replaces_tuning without replaces".into());
+        }
         (None, None) => None,
         (Some(Value::String(replaced)), Some(replaced_name)) => {
             if let Err(error) = normalise_external_id(PLATFORM, &ExternalId::Text(replaced.clone()))
@@ -178,14 +193,17 @@ pub fn read(value: &Value) -> Result<(String, Recorded), String> {
             Some(Replaced {
                 id: replaced.clone(),
                 name: named(Some(replaced_name), "replaces_name")?,
+                tuning: flag(object.get("replaces_tuning"), "replaces_tuning")?,
             })
         }
         (Some(Value::String(_)), None) => return Err("has replaces without replaces_name".into()),
         (None, Some(_)) => return Err("has replaces_name without replaces".into()),
         (Some(other), _) => return Err(format!("replaces is {}, not a string", kind(other))),
     };
-    if let Some(replaced) = &replaces {
-        return Err(replacement_refused(id, replaced));
+    if let Some(replaced) = &replaces
+        && replaced.id == *id
+    {
+        return Err(replaces_itself(id));
     }
     Ok((
         id.clone(),
@@ -252,22 +270,19 @@ pub fn object(id: &str, recorded: &Recorded) -> Value {
     if let Some(replaced) = &recorded.replaces {
         object.insert("replaces".into(), replaced.id.clone().into());
         object.insert("replaces_name".into(), replaced.name.clone().into());
+        if replaced.tuning {
+            object.insert("replaces_tuning".into(), Value::Bool(true));
+        }
     }
     Value::Object(object)
 }
 
-/// Why a binding with `replaces` is refused: a rule cannot replace itself,
-/// and this opentide cannot finish a replacement (#3449), which it would
-/// otherwise drop on its next write, leaving the replaced rule running.
-fn replacement_refused(id: &str, replaced: &Replaced) -> String {
-    if replaced.id == id {
-        return format!("replaces rule {id}, itself");
-    }
-    format!(
-        "replaces rule {} ('{}'): a replacement is pending, which this opentide cannot finish \
-         (#3449); delete that rule in Sysdig Secure and remove replaces and replaces_name",
-        replaced.id, replaced.name
-    )
+/// Why a binding whose `replaces` is its own id is refused: a rule cannot
+/// replace itself, and finishing that replacement would delete the rule the
+/// binding names. A pending replacement of another rule is kept: the next
+/// deploy finishes it (sysdig-1.1, Replacement).
+fn replaces_itself(id: &str) -> String {
+    format!("replaces rule {id}, itself")
 }
 
 /// `deployment_state_shape`: a binding a deploy would write is not one.
@@ -339,7 +354,9 @@ impl Shard {
             }
             normalise_external_id(PLATFORM, &ExternalId::Text(replaced.id.clone()))
                 .map_err(|error| refused(tenant, &format!("replaces: {}", error.message)))?;
-            return Err(refused(tenant, &replacement_refused(&binding.id, replaced)));
+            if replaced.id == binding.id {
+                return Err(refused(tenant, &replaces_itself(&binding.id)));
+            }
         }
         let stored = self.set(PLATFORM, tenant, &ExternalId::Text(binding.id.clone()))?;
         self.sysdig
@@ -501,46 +518,105 @@ mod tests {
         }
     }
 
-    /// A pending replacement is refused, read or written, until #3449 can
-    /// finish it; a rule replacing itself is refused too.
+    /// A pending replacement is read and written whole, for the next deploy
+    /// to finish (#3449); a rule replacing itself is refused, read or
+    /// written.
     #[test]
-    fn a_replacement_is_refused_until_it_can_be_finished() {
+    fn a_pending_replacement_is_kept_and_one_of_itself_refused() {
         let fs = MemoryFs::new();
+        let pending = shard_with(
+            &fs,
+            r#"{"id": "9", "name": "New", "policies": [7], "replaces": "8", "replaces_name": "Old"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            pending.sysdig_recorded("eu3"),
+            Some(Recorded {
+                replaces: Some(Replaced::new("8", "Old")),
+                ..recorded("New", &[7])
+            })
+        );
+        let itself = shard_with(
+            &fs,
+            r#"{"id": "9", "name": "New", "policies": [], "replaces": "9", "replaces_name": "Old"}"#,
+        )
+        .unwrap_err();
+        assert_eq!(itself.code, "deployment_state_shape");
+        assert!(
+            itself.message.contains("replaces rule 9, itself"),
+            "{}",
+            itself.message
+        );
+
+        let mut shard = shard_with(&fs, r#"{"id": "5", "name": "n", "policies": []}"#).unwrap();
+        let replacing = |replaced: &str| SysdigBinding {
+            id: "9".into(),
+            recorded: Recorded {
+                replaces: Some(Replaced::new(replaced, "Old")),
+                ..recorded("New", &[])
+            },
+        };
+        let refused = shard.set_sysdig("eu3", &replacing("9")).unwrap_err();
+        assert_eq!(refused.code, "deployment_state_shape");
+        assert!(refused.message.contains("itself"), "{}", refused.message);
+        assert_eq!(shard.get(PLATFORM, "eu3"), Some("5"));
+        assert_eq!(shard.set_sysdig("eu3", &replacing("8")).unwrap(), "9");
+        assert_eq!(shard.sysdig_binding("eu3"), Some(replacing("8")));
+        shard.save(&fs).unwrap();
+        let text = String::from_utf8(fs.read(&shard.path).unwrap()).unwrap();
+        assert!(
+            text.contains(r#""replaces": "8""#) && text.contains(r#""replaces_name": "Old""#),
+            "{text}"
+        );
+    }
+
+    /// `replaces_tuning` is read and written only as `true`, and only with
+    /// `replaces` (deployment-state 1.15).
+    #[test]
+    fn replaces_tuning_is_true_or_absent() {
+        let fs = MemoryFs::new();
+        let tuning = shard_with(
+            &fs,
+            r#"{"id": "9", "name": "New", "policies": [], "replaces": "8", "replaces_name": "Old", "replaces_tuning": true}"#,
+        )
+        .unwrap();
+        let replaced = Replaced::new("8", "Old").with_tuning(true);
+        assert_eq!(
+            tuning.sysdig_recorded("eu3"),
+            Some(recorded("New", &[]).replacing(Some(replaced.clone())))
+        );
         for (binding, says) in [
             (
-                r#"{"id": "9", "name": "New", "policies": [], "replaces": "8", "replaces_name": "Old"}"#,
-                "replaces rule 8 ('Old'): a replacement is pending",
+                r#"{"id": "9", "name": "New", "policies": [], "replaces": "8", "replaces_name": "Old", "replaces_tuning": false}"#,
+                "replaces_tuning false",
             ),
             (
-                r#"{"id": "9", "name": "New", "policies": [], "replaces": "9", "replaces_name": "Old"}"#,
-                "replaces rule 9, itself",
+                r#"{"id": "9", "name": "New", "policies": [], "replaces": "8", "replaces_name": "Old", "replaces_tuning": "yes"}"#,
+                "replaces_tuning is a string",
+            ),
+            (
+                r#"{"id": "9", "name": "New", "policies": [], "replaces_tuning": true}"#,
+                "replaces_tuning without replaces",
             ),
         ] {
             let refused = shard_with(&fs, binding).unwrap_err();
-            assert_eq!(refused.code, "deployment_state_shape");
-            assert!(refused.message.contains(says), "{}", refused.message);
+            assert_eq!(refused.code, "deployment_state_shape", "{binding}");
+            assert!(
+                refused.message.contains(says),
+                "{binding}: {}",
+                refused.message
+            );
         }
-        let mut shard = shard_with(&fs, r#"{"id": "5", "name": "n", "policies": []}"#).unwrap();
-        for (replaced, says) in [("8", "a replacement is pending"), ("9", "itself")] {
-            let refused = shard
-                .set_sysdig(
-                    "eu3",
-                    &SysdigBinding {
-                        id: "9".into(),
-                        recorded: Recorded {
-                            replaces: Some(Replaced {
-                                id: replaced.into(),
-                                name: "Old".into(),
-                            }),
-                            ..recorded("New", &[])
-                        },
-                    },
-                )
-                .unwrap_err();
-            assert_eq!(refused.code, "deployment_state_shape");
-            assert!(refused.message.contains(says), "{}", refused.message);
-        }
-        assert_eq!(shard.get(PLATFORM, "eu3"), Some("5"));
+        // Written only when it holds.
+        let written = |tuning: bool| {
+            object(
+                "9",
+                &recorded("New", &[])
+                    .replacing(Some(Replaced::new("8", "Old").with_tuning(tuning))),
+            )
+        };
+        assert_eq!(written(true)["replaces_tuning"], serde_json::json!(true));
+        assert!(written(false).get("replaces_tuning").is_none());
     }
 
     #[test]
@@ -647,10 +723,7 @@ mod tests {
             recorded,
         };
         let replaced = |id: &str, name: &str| Recorded {
-            replaces: Some(Replaced {
-                id: id.into(),
-                name: name.into(),
-            }),
+            replaces: Some(Replaced::new(id, name)),
             ..recorded("n", &[])
         };
         let shape = "deployment_state_shape";

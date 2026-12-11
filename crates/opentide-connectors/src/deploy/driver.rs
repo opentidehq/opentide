@@ -236,6 +236,15 @@ pub trait TenantHost {
     /// at once with it ([`drive_tenant_at_once`]), again before it ends:
     /// what those rules sent is then theirs.
     fn begin(&mut self, rule: &Self::Rule);
+    /// Whether *rule* must wait for the rules already in its window
+    /// (*window*, in plan order) to end before it is prepared, because its
+    /// [`prepare`](Self::prepare) reads what they write (a Datadog rule whose
+    /// query names a rule created in the same run reads the id that rule
+    /// records). A rule that waits opens the next window. By default no rule
+    /// waits.
+    fn waits_for(&mut self, _rule: &Self::Rule, _window: &[&Self::Rule]) -> bool {
+        false
+    }
     /// Builds the rule's request, or reports why it has none.
     ///
     /// # Errors
@@ -288,7 +297,9 @@ pub fn drive_tenant<H: TenantHost>(
 /// ready (or the rules end), the requests go together
 /// ([`TenantHost::send_all`]), and each rule is settled, its state written
 /// and rendered in plan order, before the next window is prepared. With a
-/// width of 1 it is [`drive_tenant`].
+/// width of 1 it is [`drive_tenant`]. A rule the host says waits for its
+/// window ([`TenantHost::waits_for`]) is held for the next one, so it is
+/// prepared after their state is written.
 ///
 /// A host that reports a rule in [`TenantHost::prepare`] ([`Prepare::Next`],
 /// [`Prepare::Stop`]) reports it before the rules prepared ahead of it in its
@@ -311,15 +322,24 @@ pub fn drive_tenant_at_once<H: TenantHost>(
 ) -> Result<(), H::Error> {
     let width = width.max(1);
     let mut rules = rules.into_iter();
+    // A rule that waited for the window before it opens the next one.
+    let mut held: Option<H::Rule> = None;
     loop {
         let mut window: Vec<(H::Rule, Option<Box<Prepared>>)> = Vec::new();
         let mut sends = 0;
         let mut last = false;
         while sends < width {
-            let Some(rule) = rules.next() else {
+            let Some(rule) = held.take().or_else(|| rules.next()) else {
                 last = true;
                 break;
             };
+            if !window.is_empty() {
+                let before: Vec<&H::Rule> = window.iter().map(|(rule, _)| rule).collect();
+                if host.waits_for(&rule, &before) {
+                    held = Some(rule);
+                    break;
+                }
+            }
             host.begin(&rule);
             match host.prepare(&rule)? {
                 Prepare::Next => {}
@@ -482,6 +502,9 @@ mod tests {
         answers: Vec<Result<DeployOutcome, DeployError>>,
         stop_on: Option<usize>,
         raise_on: Option<usize>,
+        /// (rule, the rule it reads): it waits while that one is in its
+        /// window.
+        reads: Vec<(usize, usize)>,
     }
 
     impl TenantHost for Script {
@@ -489,6 +512,11 @@ mod tests {
         type Error = String;
         fn begin(&mut self, rule: &usize) {
             self.calls.push(format!("begin {rule}"));
+        }
+        fn waits_for(&mut self, rule: &usize, window: &[&usize]) -> bool {
+            self.reads
+                .iter()
+                .any(|(reader, read)| reader == rule && window.contains(&read))
         }
         fn prepare(&mut self, rule: &usize) -> Result<Prepare, String> {
             self.calls.push(format!("prepare {rule}"));
@@ -555,6 +583,7 @@ mod tests {
             ],
             stop_on,
             raise_on: None,
+            reads: Vec::new(),
         }
     }
 
@@ -595,6 +624,39 @@ mod tests {
                 "prepare 3",
                 "send 1",
                 "ended 3 true",
+            ]
+        );
+    }
+
+    /// A rule that reads what a rule in its window writes is prepared only
+    /// after that rule ended and its state was written: it opens the next
+    /// window, and the window before it is sent short.
+    #[test]
+    fn a_rule_that_reads_a_rule_in_its_window_waits_for_the_next() {
+        let mut host = script(None);
+        host.answers = vec![deleted(), deleted(), deleted(), deleted()];
+        host.reads = vec![(3, 1), (4, 6)];
+        let root = host.root.clone();
+        drive_tenant_at_once([1, 2, 3, 4], &mut host, &OsFs, &root, 4).unwrap();
+        assert_eq!(
+            host.calls,
+            [
+                "begin 1",
+                "prepare 1",
+                "begin 2",
+                "prepare 2",
+                "send 2",
+                "ended 1 true",
+                "begin 2",
+                "ended 2 true",
+                "begin 3",
+                "prepare 3",
+                "begin 4",
+                "prepare 4",
+                "send 2",
+                "ended 3 true",
+                "begin 4",
+                "ended 4 true",
             ]
         );
     }

@@ -508,6 +508,11 @@ mod tests {
         };
         let (fs, _) = shard(&body(r#"{"id":"12","name":"Shell","policies":[103,7]}"#));
         assert!(scan(&fs, Path::new("/w")).is_empty());
+        // A pending replacement passes: the next deploy finishes it (#3449).
+        let (fs, _) = shard(&body(
+            r#"{"id":"12","name":"New","policies":[7],"replaces":"11","replaces_name":"Old"}"#,
+        ));
+        assert!(scan(&fs, Path::new("/w")).is_empty());
         for (bad, says) in [
             (
                 r#"{"id":"012","name":"n","policies":[]}"#,
@@ -516,8 +521,8 @@ mod tests {
             (r#"{"id":"12","name":"n","policies":[0]}"#, "lists policy 0"),
             (r#""12""#, "is a string, not a Sysdig binding object"),
             (
-                r#"{"id":"12","name":"New","policies":[],"replaces":"11","replaces_name":"Old"}"#,
-                "a replacement is pending",
+                r#"{"id":"12","name":"New","policies":[],"replaces":"12","replaces_name":"Old"}"#,
+                "replaces rule 12, itself",
             ),
             (r#"{"id":"12","policies":[]}"#, "has no string name"),
             (

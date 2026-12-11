@@ -31,7 +31,16 @@ fn fixture(name: &str) -> &'static str {
         "rule-datadog-distinct-1.0.yaml",
         "invalid/rule-datadog-condition-number-first.yaml",
         "invalid/rule-datadog-window.yaml",
-        "invalid/rule-datadog-sequence.yaml",
+        "invalid/rule-datadog-method-hardcoded.yaml",
+        "invalid/rule-datadog-third-party-case-query.yaml",
+        "invalid/rule-datadog-sequence-one-step.yaml",
+        "invalid/rule-datadog-schedule-timezone.yaml",
+        "invalid/rule-datadog-calculated-field-unscheduled.yaml",
+        "invalid/rule-datadog-rules-not-signals.yaml",
+        "rule-datadog-third-party-1.2.yaml",
+        "rule-datadog-sequence-1.2.yaml",
+        "rule-datadog-scheduled-1.2.yaml",
+        "rule-datadog-signal-correlation-1.2.yaml",
         "invalid/rule-datadog-tag.yaml",
         "invalid/rule-datadog-case-name.yaml",
     )
@@ -88,6 +97,10 @@ fn the_rfc_s_blocks_validate() {
         "rule-datadog-impossible-travel-1.0.yaml",
         "rule-datadog-anomaly-1.0.yaml",
         "rule-datadog-distinct-1.0.yaml",
+        "rule-datadog-third-party-1.2.yaml",
+        "rule-datadog-sequence-1.2.yaml",
+        "rule-datadog-scheduled-1.2.yaml",
+        "rule-datadog-signal-correlation-1.2.yaml",
     ] {
         let node = yaml_block(name);
         assert_eq!(block_findings(node.node()), Vec::new(), "{name}");
@@ -106,7 +119,24 @@ fn each_invalid_fixture_fails_with_its_code() {
             "datadog_condition",
         ),
         ("rule-datadog-window.yaml", "datadog_duration"),
-        ("rule-datadog-sequence.yaml", "datadog_method_unsupported"),
+        (
+            "rule-datadog-method-hardcoded.yaml",
+            "datadog_method_unsupported",
+        ),
+        (
+            "rule-datadog-third-party-case-query.yaml",
+            "datadog_third_party",
+        ),
+        ("rule-datadog-sequence-one-step.yaml", "datadog_sequence"),
+        ("rule-datadog-schedule-timezone.yaml", "datadog_schedule"),
+        (
+            "rule-datadog-calculated-field-unscheduled.yaml",
+            "datadog_calculated_field",
+        ),
+        (
+            "rule-datadog-rules-not-signals.yaml",
+            "datadog_rule_reference",
+        ),
         ("rule-datadog-tag.yaml", "datadog_tag"),
         ("rule-datadog-case-name.yaml", "datadog_case_name"),
     ] {
@@ -161,7 +191,7 @@ fn each_finding_is_its_own_error_at_its_path() {
 #[test]
 fn method_unsupported() {
     for method in [
-        "sequence",
+        "hardcoded",
         "signal_correlation",
         "Threshold",
         "anomaly_detection",
@@ -173,6 +203,14 @@ fn method_unsupported() {
         );
     }
     assert!(codes(&json!({"detection": {"method": 3}})).contains("datadog_method_unsupported"));
+    let message = |method: &str| {
+        block_findings(json_node(&block(&json!({"detection": {"method": method}}))).node())[0]
+            .message
+            .clone()
+    };
+    assert!(message("hardcoded").contains("Datadog's own"));
+    assert!(message("sequence_detection").contains("third_party, sequence"));
+    assert!(!message("sequence_detection").contains("Datadog's own"));
 }
 
 #[test]
@@ -1175,5 +1213,702 @@ fn a_condition_under_new_value_or_impossible_travel_names_that_method_s_signal()
         );
         assert!(messages[0].contains(signal), "{method}: {messages:?}");
         assert!(!messages[0].contains(other), "{method}: {messages:?}");
+    }
+}
+
+fn third_party(keys: &Json) -> Vec<(&'static str, Vec<String>)> {
+    let mut all = json!({
+        "detection": {"method": "third_party"},
+        "queries": [{"query": "source:guardduty", "group_by": ["@host"]}],
+        "cases": [{"query": "@severity:high", "severity": "high"}],
+    });
+    for (key, value) in keys.as_object().unwrap_or(&serde_json::Map::new()) {
+        all[key] = value.clone();
+    }
+    findings(&all)
+}
+
+#[test]
+fn third_party_rules() {
+    assert_eq!(third_party(&json!({})), Vec::new());
+    // Unnamed and alike cases are Datadog's to take.
+    assert_eq!(
+        third_party(&json!({"cases": [{"query": "x"}, {"query": "y"}]})),
+        Vec::new()
+    );
+    assert_eq!(
+        third_party(&json!({"cases": [{"query": "x", "name": "a"}, {"query": "y", "name": "a"}]})),
+        Vec::new()
+    );
+    assert_eq!(
+        third_party(&json!({"cases": [{"severity": "high"}]})),
+        vec![("datadog_third_party", at(&["cases", "0"]))]
+    );
+    assert_eq!(
+        third_party(&json!({"cases": [{"query": "  "}]})),
+        vec![("datadog_third_party", at(&["cases", "0", "query"]))]
+    );
+    assert_eq!(
+        third_party(&json!({"cases": [{"query": 3}]})),
+        vec![("datadog_third_party", at(&["cases", "0", "query"]))]
+    );
+    assert_eq!(
+        third_party(&json!({"cases": [{"query": "x", "condition": "a > 1"}]})),
+        vec![("datadog_condition", at(&["cases", "0", "condition"]))]
+    );
+    assert_eq!(
+        third_party(&json!({"queries": [{"query": "x", "name": "a", "from": "logs"}]})),
+        vec![
+            ("datadog_third_party", at(&["queries", "0", "from"])),
+            ("datadog_third_party", at(&["queries", "0", "name"])),
+        ]
+    );
+    assert_eq!(
+        third_party(
+            &json!({"detection": {"method": "third_party", "signal_title": "t",
+            "default_severity": "low", "default_notify": ["soc"]}})
+        ),
+        Vec::new()
+    );
+    assert_eq!(
+        third_party(&json!({"detection": {"method": "third_party", "default_severity": "Low"}})),
+        vec![("datadog_severity", at(&["detection", "default_severity"]))]
+    );
+    assert_eq!(
+        findings(&json!({"detection": {"signal_title": "t"}})),
+        vec![(
+            "datadog_detection_option",
+            at(&["detection", "signal_title"])
+        )]
+    );
+    assert_eq!(
+        findings(&json!({"cases": [{"condition": "a > 5", "query": "x"}]})),
+        vec![("datadog_third_party", at(&["cases", "0", "query"]))]
+    );
+    let message = &block_findings(
+        json_node(&block(
+            &json!({"cases": [{"condition": "a > 5", "query": "x"}]}),
+        ))
+        .node(),
+    )[0]
+    .message;
+    assert!(message.contains("not threshold"), "{message}");
+}
+
+fn sequence(steps: &Json, cases: &Json) -> Vec<(&'static str, Vec<String>)> {
+    findings(&json!({
+        "detection": {"method": "sequence", "steps": steps},
+        "queries": [{"query": "x", "name": "failed"}, {"query": "y"}],
+        "cases": cases,
+    }))
+}
+
+fn two_steps() -> Json {
+    json!([
+        {"name": "first", "condition": "failed > 5", "window": "5m"},
+        {"name": "second", "condition": "b > 0", "window": "1h", "within": "2h"},
+    ])
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one case per sequence constraint, each a block and its findings"
+)]
+fn sequence_rules() {
+    let cases = json!([{"condition": "second > 0"}]);
+    assert_eq!(sequence(&two_steps(), &cases), Vec::new());
+    assert_eq!(
+        sequence(
+            &two_steps(),
+            &json!([{"condition": "first > 0 && second > 0"}])
+        ),
+        Vec::new()
+    );
+    let mut one = two_steps();
+    one.as_array_mut().unwrap().truncate(1);
+    assert_eq!(
+        sequence(&one, &json!([{"condition": "first > 0"}])),
+        vec![
+            ("datadog_sequence", at(&["detection", "steps"])),
+            ("datadog_sequence", at(&["queries", "1"])),
+        ]
+    );
+    let eleven: Vec<Json> = (0..11)
+        .map(|index| {
+            json!({"name": format!("s{index}"), "condition": "failed > 0 && b > 0",
+                "window": "5m", "within": if index == 0 { Json::Null } else { json!("5m") }})
+        })
+        .collect();
+    let ten = Json::Array(eleven[..10].to_vec());
+    assert_eq!(
+        sequence(&ten, &json!([{"condition": "s9 > 0"}])),
+        Vec::new()
+    );
+    assert_eq!(
+        sequence(&Json::Array(eleven), &json!([{"condition": "s9 > 0"}])),
+        vec![("datadog_sequence", at(&["detection", "steps"]))]
+    );
+    assert_eq!(
+        sequence(&json!("x"), &cases)[0],
+        ("datadog_sequence", at(&["detection", "steps"]))
+    );
+    // A case condition names steps, not queries, with whole numbers.
+    assert_eq!(
+        sequence(&two_steps(), &json!([{"condition": "failed > 0"}])),
+        vec![("datadog_condition", at(&["cases", "0", "condition"]))]
+    );
+    assert_eq!(
+        sequence(&two_steps(), &json!([{"condition": "second > 0.5"}])),
+        vec![("datadog_condition", at(&["cases", "0", "condition"]))]
+    );
+    assert_eq!(
+        sequence(&two_steps(), &json!([{"severity": "low"}])),
+        vec![("datadog_condition", at(&["cases", "0"]))]
+    );
+    let steps = |change: &dyn Fn(&mut Vec<Json>)| {
+        let mut steps = two_steps();
+        change(steps.as_array_mut().unwrap());
+        sequence(&steps, &cases)
+    };
+    assert_eq!(
+        steps(&|steps| steps[0]["name"] = json!("second")),
+        vec![("datadog_sequence", at(&["detection", "steps", "1", "name"])),]
+    );
+    assert_eq!(
+        steps(&|steps| steps[0]["name"] = json!("First")),
+        vec![("datadog_sequence", at(&["detection", "steps", "0", "name"]))]
+    );
+    assert_eq!(
+        steps(&|steps| steps[1]["condition"] = json!("c > 0")),
+        vec![
+            (
+                "datadog_sequence",
+                at(&["detection", "steps", "1", "condition"])
+            ),
+            ("datadog_sequence", at(&["queries", "1"])),
+        ]
+    );
+    assert_eq!(
+        steps(&|steps| steps[1]["condition"] = json!("b > 0.5")),
+        vec![
+            (
+                "datadog_sequence",
+                at(&["detection", "steps", "1", "condition"])
+            ),
+            ("datadog_sequence", at(&["queries", "1"])),
+        ]
+    );
+    assert_eq!(
+        steps(&|steps| steps[1]["condition"] = json!("b >")),
+        vec![
+            (
+                "datadog_sequence",
+                at(&["detection", "steps", "1", "condition"])
+            ),
+            ("datadog_sequence", at(&["queries", "1"])),
+        ]
+    );
+    assert_eq!(
+        steps(&|steps| steps[1]["condition"] = json!(3)),
+        vec![
+            (
+                "datadog_sequence",
+                at(&["detection", "steps", "1", "condition"])
+            ),
+            ("datadog_sequence", at(&["queries", "1"])),
+        ]
+    );
+    // A query compared with a query is read on both sides.
+    assert_eq!(
+        steps(&|steps| steps[1]["condition"] = json!("failed > b")),
+        Vec::new()
+    );
+    assert_eq!(
+        steps(&|steps| steps[0]["within"] = json!("1h")),
+        vec![(
+            "datadog_sequence",
+            at(&["detection", "steps", "0", "within"])
+        )]
+    );
+    assert_eq!(
+        steps(&|steps| {
+            steps[1].as_object_mut().unwrap().remove("within");
+        }),
+        vec![("datadog_sequence", at(&["detection", "steps", "1"]))]
+    );
+    for bad in [json!(0), json!("0"), json!("2d"), json!("7m")] {
+        assert_eq!(
+            steps(&|steps| steps[0]["window"] = bad.clone()),
+            vec![(
+                "datadog_duration",
+                at(&["detection", "steps", "0", "window"])
+            )],
+            "{bad}"
+        );
+        assert_eq!(
+            steps(&|steps| steps[1]["within"] = bad.clone()),
+            vec![(
+                "datadog_duration",
+                at(&["detection", "steps", "1", "within"])
+            )],
+            "{bad}"
+        );
+    }
+    assert_eq!(steps(&|steps| steps[0]["window"] = json!("1d")), Vec::new());
+    assert_eq!(
+        findings(&json!({"detection": {"method": "sequence"}, "cases": [{"condition": "x > 0"}]}))
+            [0],
+        ("datadog_detection_option", at(&["detection"]))
+    );
+    assert_eq!(
+        findings(&json!({
+            "detection": {"method": "sequence", "window": "5m", "steps": two_steps()},
+            "queries": [{"query": "x", "name": "failed"}, {"query": "y"}],
+            "cases": cases,
+        })),
+        vec![("datadog_detection_option", at(&["detection", "window"]))]
+    );
+    assert_eq!(
+        findings(&json!({"detection": {"steps": two_steps()}})),
+        vec![("datadog_detection_option", at(&["detection", "steps"]))]
+    );
+    let message = &block_findings(
+        json_node(&block(&json!({
+            "detection": {"method": "sequence", "steps": two_steps()},
+            "queries": [{"query": "x", "name": "failed"}, {"query": "y"}],
+            "cases": [{"condition": "failed > 0"}],
+        })))
+        .node(),
+    )[0]
+    .message;
+    assert!(
+        message.contains("names no step: the steps are first, second"),
+        "{message}"
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one case per schedule and calculated-field constraint"
+)]
+fn schedules_and_calculated_fields() {
+    let schedule = |schedule: Json| findings(&json!({"schedule": schedule}));
+    for good in [
+        "FREQ=HOURLY;INTERVAL=1",
+        "FREQ=MINUTELY;INTERVAL=5",
+        "FREQ=DAILY;BYHOUR=3;BYMINUTE=0",
+        "FREQ=WEEKLY;BYDAY=MO",
+        "FREQ=YEARLY;COUNT=3",
+        "FREQ=HOURLY",
+    ] {
+        assert_eq!(
+            schedule(json!({"rrule": good, "timezone": "Europe/Brussels"})),
+            Vec::new(),
+            "{good}"
+        );
+    }
+    for bad in [
+        "RRULE:FREQ=HOURLY",
+        "freq=hourly",
+        "FREQ=hourly",
+        "FREQ=HOURLY;FREQ=DAILY",
+        "FREQ=FORTNIGHTLY",
+        "INTERVAL=1",
+        "FREQ=HOURLY;INTERVAL=0",
+        "FREQ=HOURLY;INTERVAL=01",
+        "FREQ=HOURLY;COUNT=-1",
+        "FREQ=HOURLY;INTERVAL=",
+        "FREQ=HOURLY;DTSTART=20270101",
+        "FREQ",
+        "",
+    ] {
+        assert_eq!(
+            schedule(json!({"rrule": bad, "timezone": "UTC"})),
+            vec![("datadog_schedule", at(&["schedule", "rrule"]))],
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        schedule(json!({"rrule": 5, "timezone": "UTC"})),
+        vec![("datadog_schedule", at(&["schedule", "rrule"]))]
+    );
+    let start = "2027-01-04T00:00:00";
+    for (rrule, ok) in [
+        ("FREQ=MINUTELY;INTERVAL=5", false),
+        ("FREQ=MINUTELY;INTERVAL=29", false),
+        ("FREQ=MINUTELY;INTERVAL=30", true),
+        ("FREQ=SECONDLY;INTERVAL=1799", false),
+        ("FREQ=SECONDLY;INTERVAL=1800", true),
+        ("FREQ=MINUTELY", false),
+        ("FREQ=HOURLY", true),
+    ] {
+        assert_eq!(
+            schedule(json!({"rrule": rrule, "timezone": "UTC", "start": start})).is_empty(),
+            ok,
+            "{rrule}"
+        );
+    }
+    for zone in ["Mars/Base", "", "utc", "Europe/brussels"] {
+        assert_eq!(
+            schedule(json!({"rrule": "FREQ=HOURLY", "timezone": zone})),
+            vec![("datadog_schedule", at(&["schedule", "timezone"]))],
+            "{zone}"
+        );
+    }
+    for zone in ["UTC", "Etc/UTC", "America/New_York"] {
+        assert_eq!(
+            schedule(json!({"rrule": "FREQ=HOURLY", "timezone": zone})),
+            Vec::new(),
+            "{zone}"
+        );
+    }
+    for bad in [
+        "2027-01-04T00:00:00Z",
+        "2027-01-04",
+        "2027-01-04 00:00:00",
+        "2027-02-30T00:00:00",
+        "2027-01-04T24:00:00",
+        "2027-01-04T00:00:00.5",
+    ] {
+        assert_eq!(
+            schedule(json!({"rrule": "FREQ=HOURLY", "timezone": "UTC", "start": bad})),
+            vec![("datadog_schedule", at(&["schedule", "start"]))],
+            "{bad}"
+        );
+    }
+    let fields = |fields: Json, scheduled: bool| {
+        let mut keys = json!({"calculated_fields": fields});
+        if scheduled {
+            keys["schedule"] = json!({"rrule": "FREQ=HOURLY", "timezone": "UTC"});
+        }
+        findings(&keys)
+    };
+    let one = json!([{"name": "dom", "expression": "lower(@x)"}]);
+    assert_eq!(fields(one.clone(), true), Vec::new());
+    assert_eq!(
+        fields(one, false),
+        vec![("datadog_calculated_field", at(&["calculated_fields"]))]
+    );
+    assert_eq!(
+        fields(
+            json!([{"name": "my-dom.x_1", "expression": "a"}, {"name": "my-dom.x_1", "expression": "b"}]),
+            true
+        ),
+        vec![(
+            "datadog_calculated_field",
+            at(&["calculated_fields", "1", "name"])
+        )]
+    );
+    for bad in [
+        json!("1dom"),
+        json!("@dom"),
+        json!(""),
+        json!("d om"),
+        json!(3),
+    ] {
+        assert_eq!(
+            fields(json!([{"name": bad, "expression": "a"}]), true),
+            vec![(
+                "datadog_calculated_field",
+                at(&["calculated_fields", "0", "name"])
+            )],
+            "{bad}"
+        );
+    }
+    for bad in [json!(" "), json!(3)] {
+        assert_eq!(
+            fields(json!([{"name": "d", "expression": bad}]), true),
+            vec![(
+                "datadog_calculated_field",
+                at(&["calculated_fields", "0", "expression"])
+            )],
+            "{bad}"
+        );
+    }
+    let block = block(&json!({"calculated_fields": [{"name": "a"}, {"name": "b"}, 3]}));
+    assert_eq!(
+        calculated_field_names(json_node(&block).node()),
+        vec!["a", "b"]
+    );
+}
+
+#[test]
+fn rule_references() {
+    let query = |query: Json| findings(&json!({"queries": [query]}));
+    let uuid = "00000000-0000-4000-8003-000000000110";
+    assert_eq!(
+        query(json!({"query": "*", "from": "signals", "rules": [uuid]})),
+        Vec::new()
+    );
+    assert_eq!(
+        query(json!({"query": "*", "rules": [uuid]})),
+        vec![("datadog_rule_reference", at(&["queries", "0", "rules"]))]
+    );
+    assert_eq!(
+        query(json!({"query": "*", "from": "logs", "rules": [uuid]})),
+        vec![("datadog_rule_reference", at(&["queries", "0", "rules"]))]
+    );
+    for empty in [json!([]), json!(uuid)] {
+        assert_eq!(
+            query(json!({"query": "*", "from": "signals", "rules": empty})),
+            vec![("datadog_rule_reference", at(&["queries", "0", "rules"]))]
+        );
+    }
+    for bad in [
+        json!("00000000-0000-4000-8003-00000000011"),
+        json!("00000000-0000-4000-8003-0000000001100"),
+        json!("00000000-0000-4000-8003-00000000011G"),
+        json!("00000000-0000-4000-8003-00000000011A"),
+        json!("00000000000040008003000000000110"),
+        json!("00000000-0000-4000-8003-000000000110-0"),
+        json!(3),
+    ] {
+        assert_eq!(
+            query(json!({"query": "*", "from": "signals", "rules": [uuid, bad]})),
+            vec![(
+                "datadog_rule_reference",
+                at(&["queries", "0", "rules", "1"])
+            )],
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        query(json!({"query": "*", "from": "signals", "rules": [uuid, uuid]})),
+        vec![(
+            "datadog_rule_reference",
+            at(&["queries", "0", "rules", "1"])
+        )]
+    );
+}
+
+/// One step converted on its own (`DatadogStep`, without the block's
+/// checks): the window it read, and the kinds of the conversion's errors.
+fn step_window(window: &Json) -> (Option<String>, Vec<crate::error::ErrorKind>) {
+    let raw = json!({"name": "first", "condition": "failed > 5", "window": window});
+    let mut cx = Context::new();
+    let read = DatadogStep::from_node(json_node(&raw).node(), &mut cx).map(|step| step.window);
+    let kinds = cx
+        .into_errors()
+        .into_iter()
+        .map(|error| error.kind)
+        .collect();
+    (read, kinds)
+}
+
+/// A step's `window` is read as written, and the number `0` as `"0"`, so
+/// the block's own check names the value (`datadog_duration`). A value of
+/// another type is a type error.
+#[test]
+fn a_step_window_is_read_as_written_and_zero_as_text() {
+    use crate::error::ErrorKind;
+    for written in ["5m", "1h", "1d"] {
+        assert_eq!(
+            step_window(&json!(written)),
+            (Some(written.to_owned()), Vec::new())
+        );
+    }
+    assert_eq!(step_window(&json!(0)), (Some("0".to_owned()), Vec::new()));
+    for other in [json!(true), json!(5), json!(null)] {
+        let (read, kinds) = step_window(&other);
+        assert_eq!(read, None, "{other}");
+        assert!(
+            matches!(kinds.as_slice(), [ErrorKind::InvalidType(_)]),
+            "{other}: {kinds:?}"
+        );
+    }
+}
+
+/// A step's `window` is one of the windows but `0`; its `within` is that
+/// or null.
+#[test]
+fn a_step_window_schema_lists_every_window_but_zero() {
+    let schema = schemars::schema_for!(DatadogStep).to_value();
+    let properties = &schema["properties"];
+    let values: Vec<&str> = WINDOWS
+        .iter()
+        .map(|(text, _)| *text)
+        .filter(|text| *text != "0")
+        .collect();
+    assert_eq!(values.len(), WINDOWS.len() - 1);
+    assert_eq!(properties["window"]["type"], json!("string"));
+    assert_eq!(properties["window"]["enum"], json!(values));
+    assert_eq!(
+        properties["within"]["anyOf"],
+        json!([{"type": "string", "enum": values}, {"type": "null"}])
+    );
+}
+
+/// The rules a rule names: each well-formed UUID under a `from: signals`
+/// query, by query and item index; every other `rules` is a
+/// `datadog_rule_reference` finding at its path, and names no rule.
+#[test]
+fn rule_references_lists_the_uuids_of_signals_queries() {
+    let first = "00000000-0000-4000-8003-000000000110";
+    let second = "00000000-0000-4000-8003-000000000111";
+    let named = |queries: Json| {
+        // The case condition names every query (a, b, ...), so the only
+        // findings are those of rules.
+        let names: Vec<String> = (0..queries.as_array().map_or(0, Vec::len))
+            .map(|index| format!("{} > 0", default_query_name(index)))
+            .collect();
+        let keys = json!({"queries": queries, "cases": [{"condition": names.join(" && ")}]});
+        let rule = json!({"configurations": {"datadog": block(&keys)}});
+        let references = super::rule_references(json_node(&rule).node());
+        (references, findings(&keys))
+    };
+    let reference = |query: usize, item: usize, uuid: &str| (query, item, uuid.to_owned());
+    // No Datadog block, no references.
+    assert_eq!(
+        super::rule_references(json_node(&json!({"configurations": {}})).node()),
+        Vec::new()
+    );
+    // A valid list, after a query that is not from signals.
+    assert_eq!(
+        named(json!([
+            {"query": "*"},
+            {"query": "*", "from": "signals", "rules": [first, second]},
+        ])),
+        (
+            vec![reference(1, 0, first), reference(1, 1, second)],
+            Vec::new()
+        )
+    );
+    // rules on a query that is not from signals.
+    for from in [json!({}), json!({"from": "logs"})] {
+        let mut query = json!({"query": "*", "rules": [first]});
+        for (key, value) in from.as_object().unwrap() {
+            query[key] = value.clone();
+        }
+        assert_eq!(
+            named(json!([query])),
+            (
+                Vec::new(),
+                vec![("datadog_rule_reference", at(&["queries", "0", "rules"]))]
+            ),
+            "{from}"
+        );
+    }
+    // An empty list.
+    assert_eq!(
+        named(json!([{"query": "*", "from": "signals", "rules": []}])),
+        (
+            Vec::new(),
+            vec![("datadog_rule_reference", at(&["queries", "0", "rules"]))]
+        )
+    );
+    // A UUID listed twice: both are read, the second is the finding.
+    assert_eq!(
+        named(json!([{"query": "*", "from": "signals", "rules": [first, first]}])),
+        (
+            vec![reference(0, 0, first), reference(0, 1, first)],
+            vec![(
+                "datadog_rule_reference",
+                at(&["queries", "0", "rules", "1"])
+            )]
+        )
+    );
+    // Not a UUID: skipped, and the items after it keep their index.
+    for bad in [json!("00000000-0000-4000-8003-00000000011A"), json!(3)] {
+        assert_eq!(
+            named(json!([{"query": "*", "from": "signals", "rules": [first, bad, second]}])),
+            (
+                vec![reference(0, 0, first), reference(0, 2, second)],
+                vec![(
+                    "datadog_rule_reference",
+                    at(&["queries", "0", "rules", "1"])
+                )]
+            ),
+            "{bad}"
+        );
+    }
+}
+
+/// A step name that is not of a query name's form says so, even when it
+/// repeats; a well-formed name written twice is named as a repeat.
+#[test]
+fn a_step_name_finding_tells_a_malformed_name_from_a_repeat() {
+    let messages = |names: [&str; 2]| -> Vec<(Vec<String>, String)> {
+        let raw = block(&json!({
+            "detection": {"method": "sequence", "steps": [
+                {"name": names[0], "condition": "failed > 5", "window": "5m"},
+                {"name": names[1], "condition": "b > 0", "window": "1h", "within": "2h"},
+            ]},
+            "queries": [{"query": "x", "name": "failed"}, {"query": "y"}],
+            "cases": [{"condition": format!("{} > 0", names[1])}],
+        }));
+        block_findings(json_node(&raw).node())
+            .into_iter()
+            .filter(|finding| finding.code == "datadog_sequence")
+            .map(|finding| (finding.field_path(), finding.message))
+            .collect()
+    };
+    assert_eq!(messages(["first", "second"]), Vec::new());
+    assert_eq!(
+        messages(["second", "second"]),
+        vec![(
+            at(&["detection", "steps", "1", "name"]),
+            "two steps go by the name \"second\"".to_owned()
+        )]
+    );
+    let malformed = messages(["First", "First"]);
+    assert_eq!(
+        malformed
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>(),
+        vec![
+            at(&["detection", "steps", "0", "name"]),
+            at(&["detection", "steps", "1", "name"]),
+        ]
+    );
+    for (_, message) in &malformed {
+        assert!(message.contains("is not a step name"), "{message}");
+    }
+}
+
+/// A calculated field name that is not of the form says so, even when it
+/// repeats; a well-formed name written twice is named as a repeat.
+#[test]
+fn a_calculated_field_finding_tells_a_malformed_name_from_a_repeat() {
+    let messages = |names: [&str; 2]| -> Vec<(Vec<String>, String)> {
+        let raw = block(&json!({
+            "schedule": {"rrule": "FREQ=HOURLY", "timezone": "UTC"},
+            "calculated_fields": [
+                {"name": names[0], "expression": "lower(@a)"},
+                {"name": names[1], "expression": "lower(@b)"},
+            ],
+        }));
+        block_findings(json_node(&raw).node())
+            .into_iter()
+            .filter(|finding| finding.code == "datadog_calculated_field")
+            .map(|finding| (finding.field_path(), finding.message))
+            .collect()
+    };
+    assert_eq!(messages(["dom", "host"]), Vec::new());
+    assert_eq!(
+        messages(["dom", "dom"]),
+        vec![(
+            at(&["calculated_fields", "1", "name"]),
+            "two calculated fields go by the name \"dom\"".to_owned()
+        )]
+    );
+    let malformed = messages(["1dom", "1dom"]);
+    assert_eq!(
+        malformed
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>(),
+        vec![
+            at(&["calculated_fields", "0", "name"]),
+            at(&["calculated_fields", "1", "name"]),
+        ]
+    );
+    for (_, message) in &malformed {
+        assert!(
+            message.contains("is not a calculated field name"),
+            "{message}"
+        );
     }
 }

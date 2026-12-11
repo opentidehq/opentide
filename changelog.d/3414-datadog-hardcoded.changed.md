@@ -1,0 +1,1 @@
+- **`datadog_method_unsupported` names `hardcoded`, the method Datadog refuses to create** ([#3414](https://github.com/opentidehq/opentide/issues/3414)). Its message lists the six methods a block takes; `sequence` is one of them now.

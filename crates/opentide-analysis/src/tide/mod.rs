@@ -140,7 +140,8 @@ pub fn platform_field_language(platform: PlatformId, field: &[&str]) -> Option<L
         // A Datadog Cloud SIEM rule's queries (RFC rfc-datadog-cloud-siem §6.8),
         // profile `rule`.
         PlatformId::Datadog => match field {
-            ["queries", item, "query"]
+            // A third-party rule's cases take a query (datadog-1.0 §1.2).
+            ["queries" | "cases", item, "query"]
                 if !item.is_empty() && item.bytes().all(|b| b.is_ascii_digit()) =>
             {
                 Some(LanguageId::Datadog)
@@ -1427,10 +1428,61 @@ fn engine_findings(
         // sequence filter is the `rule` profile) and Datadog (a block's
         // query is a detection rule's, RFC rfc-datadog-cloud-siem §6.1).
         _ => {
-            let r = checked();
+            let mut r = checked();
+            keep_undefined_calculated_fields(configurations, inj, &mut r.diagnostics);
             (r.diagnostics, r.tokens)
         }
     }
+}
+
+/// A scheduled Datadog rule's queries read the calculated fields its block
+/// defines (`#name`): `datadog_calculated_field_in_rule`, which only a
+/// Datadog block's query carries, stays only on the others.
+fn keep_undefined_calculated_fields(
+    configurations: Option<Node<'_>>,
+    inj: &InjectedQuery,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let defined = datadog_calculated_fields(configurations);
+    if defined.is_empty() {
+        return;
+    }
+    let lines = opentide_core::LineIndex::new(&inj.inner);
+    diagnostics.retain(|d| {
+        d.code != opentide_core::codes::DATADOG_CALCULATED_FIELD_IN_RULE
+            || !names_defined(&inj.inner, &lines, d, &defined)
+    });
+}
+
+/// The calculated fields a scheduled Datadog block defines (`schedule` and
+/// `calculated_fields[].name`); none without a schedule, where Datadog
+/// refuses them.
+fn datadog_calculated_fields(configurations: Option<Node<'_>>) -> Vec<String> {
+    let block = configurations.and_then(|c| c.get("datadog"));
+    if block.and_then(|b| b.get("schedule")).is_none() {
+        return Vec::new();
+    }
+    block
+        .and_then(|b| b.get("calculated_fields"))
+        .and_then(Node::items)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|field| field.get("name")?.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Whether finding `d` is on `#name` for a `name` in `defined`.
+fn names_defined(
+    inner: &str,
+    lines: &opentide_core::LineIndex<'_>,
+    d: &Diagnostic,
+    defined: &[String],
+) -> bool {
+    let text = inner
+        .get(lines.offset(d.range.start)..lines.offset(d.range.end))
+        .unwrap_or_default();
+    text.strip_prefix('#')
+        .is_some_and(|name| defined.iter().any(|known| known == name))
 }
 
 /// Whether `inj` is a text section of the Google SecOps block.
