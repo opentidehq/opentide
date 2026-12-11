@@ -799,6 +799,48 @@ fn a_sysdig_tenant_setup_is_checked_against_its_policies() {
     );
 }
 
+/// #3451's review: a policy switched off on the tenant is a warning (the
+/// rule would deploy, but raise no event there), and a listing the checks
+/// cannot read fails the setup check, not `connectivity`: the tenant was
+/// reached.
+#[test]
+fn a_sysdig_setup_check_warns_a_disabled_policy_and_owns_its_own_failure() {
+    let token = [("STAND_IN_SYSDIG_TOKEN", "stand-in-token-value")];
+    let (_scratch, ws) = workspace();
+    platform(
+        &ws,
+        "sysdig",
+        &SYSDIG.replace(r#"["101", "102", "103"]"#, r#"["105"]"#),
+    );
+    let wire = Wire::new(Read::Body(
+        r#"[{"id": 105, "name": "Quiet", "type": "falco", "isDefault": false, "templateId": 0, "enabled": false}]"#,
+    ));
+    let ran = doctor(&ws, &["--live"], &token, Some(&wire));
+    assert_eq!(ran.code, 0, "a warning: {}", ran.document);
+    assert_eq!(ran.status("tenant_setup", "sysdig/eu3"), "warn");
+    assert_eq!(
+        ran.message("tenant_setup", "sysdig/eu3"),
+        "sysdig/eu3: sysdig_policy_disabled: policy 105 ('Quiet') is disabled: a rule joins \
+         it, but raises no event there until it is enabled"
+    );
+
+    let (_scratch, ws) = workspace();
+    platform(&ws, "sysdig", SYSDIG);
+    let wire = Wire::new(Read::Body(r#""not a list""#));
+    let ran = doctor(&ws, &["--live"], &token, Some(&wire));
+    assert_eq!(ran.code, 1, "{}", ran.document);
+    assert_eq!(ran.status("connectivity", "sysdig/eu3"), "pass");
+    assert_eq!(ran.status("tenant_setup", "sysdig/eu3"), "fail");
+    assert!(
+        ran.message("tenant_setup", "sysdig/eu3").starts_with(
+            "sysdig/eu3: the tenant setup could not be checked (sysdig_request_failed): list \
+             policies: "
+        ),
+        "{}",
+        ran.document
+    );
+}
+
 /// A platform with nothing to check beyond its probe has no `tenant_setup`
 /// check, and a Sysdig tenant that refuses the token has none either.
 #[test]

@@ -490,6 +490,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_exception_shape`](#sysdig_exception_shape) | An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`). |
 | [`sysdig_list_in_value`](#sysdig_list_in_value) | A block list name appears in an exception value where Falco's expansion would not produce a value list. |
 | [`sysdig_list_self_reference`](#sysdig_list_self_reference) | A block list names itself as one of its items, so its own name stays in the expanded condition. |
+| [`sysdig_policy_disabled`](#sysdig_policy_disabled) | A policy a Sysdig rule joins is disabled on the tenant. |
 | [`sysdig_policy_id`](#sysdig_policy_id) | An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice. |
 | [`sysdig_policy_managed`](#sysdig_policy_managed) | A runtime policy a Sysdig rule should join is managed by Sysdig. |
 | [`sysdig_policy_missing`](#sysdig_policy_missing) | A runtime policy a Sysdig rule should join is not on the tenant. |
@@ -8989,7 +8990,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 A Sysdig rule create got no answer, or a server error, so whether the rule exists is unknown.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Failure handling). A create (`POST /api/secure/rules`) that timed out, whose answer could not be read, or that Sysdig answered `5xx` may have created the rule. Deploy never sends it again, which could make two rules, and never lists rules to find it. Nothing is recorded in deployment state.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Failure handling). A create (`POST /api/secure/rules`) that timed out, whose connection was lost once the request was sent, whose answer could not be read, or that Sysdig answered `5xx` may have created the rule. Deploy never sends it again, which could make two rules, and never lists rules to find it. Nothing is recorded in deployment state.
 
 ### Example
 
@@ -9053,7 +9054,7 @@ Change the file where the frame points, then run `opentide validate` again.
 
 Some of a Sysdig rule's writes landed and some did not.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Diagnostics). A deploy writes a rule in steps: create or update the rule, then join or leave each policy. When a later step fails, the earlier ones stay on the tenant: a rule created but in no policy, or updated but not joined. The message lists what was applied and what was not, and the failure's `cause` field is the code of the step that failed (`sysdig_policy_write_conflict`, `sysdig_request_failed`, ...). A rule created keeps its id in deployment state, so the next deploy finishes the steps that did not land.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Diagnostics). A deploy writes a rule in steps: create or update the rule, then join or leave each policy. When a later step fails, the earlier ones stay on the tenant: a rule created but in no policy, or updated but not joined. A token the tenant refuses, or a tenant that stops answering, after a write landed is reported here too, its `cause` `sysdig_tenant_unauthorized` or `sysdig_tenant_unreachable`, so the write is not lost from the report; the tenant stops at its next rule. The message lists what was applied and what was not, and the failure's `cause` field is the code of the step that failed (`sysdig_policy_write_conflict`, `sysdig_request_failed`, ...). A rule created keeps its id in deployment state, so the next deploy finishes the steps that did not land.
 
 ### Example
 
@@ -9125,6 +9126,22 @@ Remove the item, or name the other list you meant. To extend a list with another
       - name: shells
         items: [bash, zsh, more_shells]   # deploys as proc.name in ( bash, zsh, fish, ksh )
 ```
+
+## sysdig_policy_disabled
+
+A policy a Sysdig rule joins is disabled on the tenant.
+
+Severity: warning. Reported by `opentide deploy` on a `sysdig` block (its preflight, before the rule is written) and by `opentide doctor --live` (its `tenant_setup` check) for a policy the tenant setup names; an editor running `opentide lsp start` shows it from the tenants' snapshots (`opentide sync sysdig`). A policy whose `enabled` is `false` takes the rule, so deploy carries on and the rule joins it, but a disabled policy raises no event: the rule cannot alert there until the policy is enabled. A rule being disabled leaves its policies and is not warned.
+
+### Example
+
+```text illustrative
+sysdig_policy_disabled: policy 101 ('opentide runtime detections') is disabled on tenant sysdig-eu3: the rule joins it, but raises no event there until the policy is enabled
+```
+
+### How to fix
+
+Enable the policy in Sysdig Secure (Policies > Runtime Policies), or name an enabled policy of the same type in the block's or the tenant's `policies`.
 
 ## sysdig_policy_id
 
@@ -9202,7 +9219,7 @@ Run `opentide migrate sysdig --live --apply`: it resolves each name to its id on
 
 A runtime policy has another name on the tenant than its label in the tenant setup.
 
-Severity: warning. Reported by `opentide doctor --live` (its `tenant_setup` check) on a `sysdig` tenant (sysdig-1.1, Tenant setup). A tenant setup names each policy by its `id`; the `name` beside it is only a label for readers of the file. Deploy addresses the policy by id, so a rename in the Sysdig Secure console changes nothing it does; the warning only says the label is out of date.
+Severity: warning. Reported by `opentide doctor --live` (its `tenant_setup` check) on a `sysdig` tenant (sysdig-1.1, Tenant setup), once the setup gives its policies labels (`{ id = 101, name = "…" }`, keyed by policy type); a setup that lists its policies has no label to compare. A tenant setup names each policy by its `id`; the `name` beside it is only a label for readers of the file. Deploy addresses the policy by id, so a rename in the Sysdig Secure console changes nothing it does; the warning only says the label is out of date.
 
 ### Example
 

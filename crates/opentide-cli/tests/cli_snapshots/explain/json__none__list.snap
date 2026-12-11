@@ -1921,6 +1921,10 @@ exit: 0
       "meaning": "A block list names itself as one of its items, so its own name stays in the expanded condition."
     },
     {
+      "code": "sysdig_policy_disabled",
+      "meaning": "A policy a Sysdig rule joins is disabled on the tenant."
+    },
+    {
       "code": "sysdig_policy_id",
       "meaning": "An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice."
     },
@@ -2345,13 +2349,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "583 diagnostic codes",
+  "message": "584 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 583
+    "codes": 584
   }
 }
 

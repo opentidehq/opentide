@@ -197,7 +197,8 @@ fn sysdig_deploy_sends_the_documented_requests() {
         recreated.warnings,
         [Warning {
             event: "sysdig_rule_recreated",
-            detail: "the recorded rule no longer exists on the tenant; creating it again",
+            detail: "the recorded rule no longer exists on the tenant; creating it again"
+                .to_owned(),
         }]
     );
     assert_eq!(recreated.failure, None);
@@ -823,6 +824,218 @@ fn sysdig_an_unreachable_tenant_is_sysdig_tenant_unreachable() {
     assert_eq!(error.scope, DeployScope::Tenant);
     assert_eq!(error.failure.code, sysdig::TENANT_UNREACHABLE);
     assert_eq!(error.partial, None);
+}
+
+/// #3451's review: a policy the rule joins that is switched off on the
+/// tenant is the warning `sysdig_policy_disabled`; the rule still deploys
+/// and joins it. A rule to disable, which leaves it, is not warned.
+#[test]
+fn sysdig_a_disabled_policy_is_a_warning_and_the_rule_deploys() {
+    let stand = Stand::new(&["Other rule"]);
+    stand.arm(|held| held.policy["enabled"] = false.into());
+    let (outcomes, requests, _) = run_on(&stand, vec![create()]);
+    let done = outcomes[0].as_ref().unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some("42"));
+    assert_eq!(
+        done.warnings,
+        [opentide_connectors::connector::DeployWarning::new(
+            "sysdig_policy_disabled",
+            "policy 7 ('opentide managed detections') is disabled on tenant staging: the rule \
+             joins it, but raises no event there until the policy is enabled",
+        )]
+    );
+    assert!(sent(&requests).contains(&"POST /api/secure/rules".to_owned()));
+    assert_eq!(
+        stand.rule_names(),
+        serde_json::json!(["Other rule", "Sysdig Falco Rule"])
+    );
+
+    let stand = Stand::new(&["Sysdig Falco Rule"]);
+    stand.hold_rule(42, 7);
+    stand.arm(|held| held.policy["enabled"] = false.into());
+    let (outcomes, _, _) = run_on(&stand, vec![update_of("DISABLED", None)]);
+    assert_eq!(
+        outcomes[0].as_ref().unwrap().warnings,
+        Vec::new(),
+        "a rule to disable leaves the policy"
+    );
+}
+
+/// A tenant that reads a whole request and drops the connection on a
+/// `POST`, answering the name check first: Rust's raw TCP, so the transport
+/// sees the connection close once the request was sent.
+fn dropping_tenant() -> (String, std::thread::JoinHandle<Vec<String>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let served = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for stream in listener.incoming().take(2) {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                if header.trim().is_empty() {
+                    break;
+                }
+                if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let request = line
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ");
+            if request.starts_with("POST") {
+                // The whole request was read: drop it unanswered.
+                seen.push(request);
+                drop(stream);
+                break;
+            }
+            seen.push(request);
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                      Content-Length: 2\r\nConnection: close\r\n\r\n[]",
+                )
+                .unwrap();
+        }
+        seen
+    });
+    (url, served)
+}
+
+/// #3451's review: a create whose connection drops after the request was
+/// sent may have been taken, so it is `sysdig_create_unconfirmed` (never
+/// sent again), not the tenant's `sysdig_tenant_unreachable`.
+#[test]
+fn sysdig_a_create_whose_connection_drops_after_sending_is_unconfirmed() {
+    use opentide_connectors::connector::{DeployRequest, DeployScope, Operation};
+    let (url, served) = dropping_tenant();
+    let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n"
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        "sysdig",
+        "staging",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &sysdig::http_defaults(),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let (_, body, _) = compiled("STAGING", None);
+    let request = DeployRequest::new("", Operation::Create, body).with_policies(Some(Vec::new()));
+    let error = block_on(async { sysdig::Sysdig::default().deploy(cx, &request).await })
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.scope, DeployScope::Rule, "{error:?}");
+    assert_eq!(error.failure.code, sysdig::CREATE_UNCONFIRMED, "{error:?}");
+    assert!(
+        error
+            .failure
+            .message
+            .starts_with("create rule: no answer ("),
+        "{}",
+        error.failure.message
+    );
+    assert_eq!(
+        served.join().unwrap(),
+        [
+            "GET /api/secure/rules/groups?name=Sysdig+Falco+Rule",
+            "POST /api/secure/rules"
+        ],
+        "the create was sent once"
+    );
+}
+
+/// #3451's review: a rule update that landed, then a token refused on the
+/// policy read, is the rule's partial deploy (the update kept in what was
+/// applied), not the tenant's failure with nothing said of the update.
+#[test]
+fn sysdig_a_token_refused_after_an_update_landed_is_a_partial_deploy() {
+    use opentide_connectors::connector::{DeployRequest, DeployScope, Operation};
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/42"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string(r#"{"id": 42, "version": 7, "name": "Sysdig Falco Rule"}"#),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(
+                r#"[{"id": 7, "name": "opentide managed detections", "type": "falco"}]"#,
+            ))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("PUT"))
+            .and(path("/api/secure/rules/42"))
+            .respond_with(|request: &wiremock::Request| {
+                // Taken: the body sent, at a higher version.
+                let mut taken: serde_json::Value = request.body_json().unwrap();
+                taken["version"] = 8.into();
+                wiremock::ResponseTemplate::new(200).set_body_json(taken)
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies/7"))
+            .respond_with(wiremock::ResponseTemplate::new(401).set_body_string("expired"))
+            .mount(&server)
+            .await;
+    });
+    let (tenant, http) = local(&server);
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let (_, body, _) = compiled("STAGING", None);
+    let request =
+        DeployRequest::new("42", Operation::Update, body).with_policies(Some(vec!["7".to_owned()]));
+    let error = block_on(async { sysdig::Sysdig::default().deploy(cx, &request).await })
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.scope, DeployScope::Rule, "{error:?}");
+    assert_eq!(error.failure.code, sysdig::DEPLOY_PARTIAL);
+    assert_eq!(
+        error.failure.field("cause"),
+        Some(sysdig::TENANT_UNAUTHORIZED)
+    );
+    assert!(
+        error
+            .failure
+            .message
+            .starts_with("applied: rule 42 updated; not applied (sysdig_tenant_unauthorized): "),
+        "{}",
+        error.failure.message
+    );
+    rt.block_on(server.verify());
 }
 
 /// A token refused before anything was written fails the tenant, with

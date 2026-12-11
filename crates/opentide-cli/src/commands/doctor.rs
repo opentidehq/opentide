@@ -1395,7 +1395,7 @@ impl Doctor<'_> {
         tenant: &TenantEnv,
         prober: &dyn opentide_connectors::connector::Prober,
         environment: &opentide_connectors::Environment,
-    ) -> Result<Option<Vec<SetupFinding>>, DeployError> {
+    ) -> Result<Option<Audited>, DeployError> {
         opentide_connectors::deploy_connection(
             platform,
             &tenant.name,
@@ -1416,7 +1416,9 @@ impl Doctor<'_> {
                 opentide_connectors::runtime::block_on(watched(
                     async {
                         Ok(match prober.probe(context).await {
-                            Ok(()) => prober.audit(context).await,
+                            // The tenant was reached: a failed audit is the
+                            // setup check's, not connectivity's.
+                            Ok(()) => Ok(prober.audit(context).await.transpose()),
                             Err(failed) => Err(failed),
                         })
                     },
@@ -1447,7 +1449,17 @@ impl Doctor<'_> {
         environment: &opentide_connectors::Environment,
     ) -> (Check, Option<Check>) {
         let (reached, findings) = self.reach_tenant(platform, tenant, registry, environment);
-        let setup = findings.map(|findings| tenant_setup(&tenant.subject, &findings));
+        let setup = findings.map(|audited| match audited {
+            Ok(findings) => tenant_setup(&tenant.subject, &findings),
+            Err(failed) => Check::new(
+                "tenant_setup",
+                "fail",
+                format!(
+                    "{}: the tenant setup could not be checked ({}): {}",
+                    tenant.subject, failed.failure.code, failed.failure.message
+                ),
+            ),
+        });
         (reached, setup)
     }
 
@@ -1459,7 +1471,7 @@ impl Doctor<'_> {
         tenant: &TenantEnv,
         registry: &opentide_connectors::Registry,
         environment: &opentide_connectors::Environment,
-    ) -> (Check, Option<Vec<SetupFinding>>) {
+    ) -> (Check, Option<Audited>) {
         let subject = &tenant.subject;
         // What the platform can check comes first: a tenant of a platform
         // with no read-only request is never told to set variables, since
@@ -2324,10 +2336,10 @@ pub(crate) fn on_path(name: &str, path: &str, cwd: &std::path::Path) -> Option<s
         .find(|found| found.is_file())
 }
 
-/// What fixes a tenant `doctor --live` could not reach, by the failure's
-/// code: a Datadog tenant that refused its keys names what Datadog checks
-/// (#3415: with valid keys, a `403` is a missing scope or Cloud SIEM not
-/// activated); any other, the address, the credentials and the network.
+/// What a platform's read-only checks of a tenant setup found, or why they
+/// could not run ([`opentide_connectors::connector::Prober::audit`]).
+type Audited = Result<Vec<SetupFinding>, DeployError>;
+
 /// The `tenant_setup` check of the tenant *subject* from what its platform's
 /// read-only checks of the tenant setup *found* (Sysdig's policies,
 /// sysdig-1.1): `fail` with any error, `warn` with warnings only, else
@@ -2360,6 +2372,10 @@ fn tenant_setup(subject: &str, found: &[SetupFinding]) -> Check {
     ))
 }
 
+/// What fixes a tenant `doctor --live` could not reach, by the failure's
+/// code: a Datadog tenant that refused its keys names what Datadog checks
+/// (#3415: with valid keys, a `403` is a missing scope or Cloud SIEM not
+/// activated); any other, the address, the credentials and the network.
 fn connectivity_fix(platform: &str, tenant: &str, code: &str) -> String {
     if platform == opentide_connectors::datadog::PLATFORM && code == "authentication_failed" {
         return format!("{DATADOG_KEYS_FIX} ({tenant})");

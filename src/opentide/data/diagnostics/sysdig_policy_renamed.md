@@ -2,7 +2,7 @@
 
 A runtime policy has another name on the tenant than its label in the tenant setup.
 
-Severity: warning. Reported by `opentide doctor --live` (its `tenant_setup` check) on a `sysdig` tenant (sysdig-1.1, Tenant setup). A tenant setup names each policy by its `id`; the `name` beside it is only a label for readers of the file. Deploy addresses the policy by id, so a rename in the Sysdig Secure console changes nothing it does; the warning only says the label is out of date.
+Severity: warning. Reported by `opentide doctor --live` (its `tenant_setup` check) on a `sysdig` tenant (sysdig-1.1, Tenant setup), once the setup gives its policies labels (`{ id = 101, name = "…" }`, keyed by policy type); a setup that lists its policies has no label to compare. A tenant setup names each policy by its `id`; the `name` beside it is only a label for readers of the file. Deploy addresses the policy by id, so a rename in the Sysdig Secure console changes nothing it does; the warning only says the label is out of date.
 
 ## Example
 

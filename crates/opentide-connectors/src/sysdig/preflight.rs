@@ -14,6 +14,9 @@
 //!    that is not a tuning, and not the one bound in deployment state, holds
 //!    it (`GET /api/secure/rules/groups?name=`).
 //!
+//! A desired policy that is not `enabled` is the warning
+//! [`POLICY_DISABLED`]: the rule deploys into it, but raises no event there.
+//!
 //! Everything here is pure: the requests are the client's.
 
 use opentide_compile::Json;
@@ -38,6 +41,34 @@ pub const POLICY_RENAMED: &str = "sysdig_policy_renamed";
 
 /// The code of a rule name another rule already has on the tenant.
 pub const RULE_NAME_TAKEN: &str = "sysdig_rule_name_taken";
+
+/// The code (a warning) of a desired policy that is not enabled: the rule
+/// deploys into it but raises no event there. The editor reports the same
+/// code from a snapshot.
+pub const POLICY_DISABLED: &str = opentide_core::codes::SYSDIG_POLICY_DISABLED;
+
+/// Whether *policy* is switched off on the tenant: its `enabled` is `false`.
+/// A policy listed without `enabled` is taken as enabled.
+fn switched_off(policy: &Object) -> bool {
+    policy.get("enabled") == Some(&Json::Bool(false))
+}
+
+/// A [`POLICY_DISABLED`] message for each desired policy of *wanted* that
+/// *listed* holds switched off, on *tenant*.
+pub(super) fn disabled(listed: &[Object], wanted: &[PolicyRef], tenant: &str) -> Vec<String> {
+    wanted
+        .iter()
+        .filter_map(|wanted| find(listed, wanted))
+        .filter(|policy| switched_off(policy))
+        .map(|policy| {
+            format!(
+                "{} is disabled on tenant {tenant}: the rule joins it, but raises no event \
+                 there until the policy is enabled",
+                shown(policy)
+            )
+        })
+        .collect()
+}
 
 /// Whether Sysdig manages *policy*: its `isDefault` is `true`, or its
 /// `templateId` is a number other than 0 (sysdig-1.1, Preflight).
@@ -239,8 +270,9 @@ pub use crate::connector::SetupFinding as Finding;
 /// What `opentide doctor --live` finds of a tenant setup's *policies* on the
 /// tenant's *listed* policies (sysdig-1.1, Tenant setup): each exists, has
 /// the type it is keyed under (or, listed without one, a type a custom rule
-/// can join), is not Sysdig-managed, and carries its label's name (else
-/// the warning [`POLICY_RENAMED`]). Empty: every policy passed.
+/// can join), is not Sysdig-managed, is enabled (else the warning
+/// [`POLICY_DISABLED`]), and carries its label's name (else the warning
+/// [`POLICY_RENAMED`]). Empty: every policy passed.
 pub fn audit(listed: &[Object], policies: &[SetupPolicy]) -> Vec<Finding> {
     let mut found = Vec::new();
     for entry in policies {
@@ -270,6 +302,17 @@ pub fn audit(listed: &[Object], policies: &[SetupPolicy]) -> Vec<Finding> {
                 POLICY_TYPE_MISMATCH,
                 format!("{} is a '{held}' policy, {wanted}", shown(policy)),
             ));
+        }
+        if switched_off(policy) {
+            found.push(Finding {
+                code: POLICY_DISABLED,
+                error: false,
+                message: format!(
+                    "{} is disabled: a rule joins it, but raises no event there until it is \
+                     enabled",
+                    shown(policy)
+                ),
+            });
         }
         if managed(policy) {
             found.push(error(
@@ -482,6 +525,63 @@ mod tests {
                 .contains("taken by rule 5;"),
         );
         assert_eq!(rules_of(&Json::Null), None);
+    }
+
+    fn switched(id: i64, enabled: Option<bool>) -> Object {
+        let mut held = policy(id, "quiet", "falco", false, 0);
+        if let Some(enabled) = enabled {
+            held.insert("enabled".into(), Json::Bool(enabled));
+        }
+        held
+    }
+
+    #[test]
+    fn a_policy_switched_off_is_warned_and_one_without_enabled_is_not() {
+        let listed = vec![
+            switched(1, Some(false)),
+            switched(2, Some(true)),
+            switched(3, None),
+        ];
+        let wanted =
+            |ids: &[i64]| -> Vec<PolicyRef> { ids.iter().map(|id| PolicyRef::Id(*id)).collect() };
+        assert_eq!(
+            disabled(&listed, &wanted(&[1, 2, 3, 9]), "eu3"),
+            [
+                "policy 1 ('quiet') is disabled on tenant eu3: the rule joins it, but raises no \
+                 event there until the policy is enabled"
+            ]
+        );
+        assert_eq!(
+            disabled(&listed, &wanted(&[2, 3]), "eu3"),
+            Vec::<String>::new()
+        );
+        // A warning, never a preflight failure.
+        assert_eq!(
+            check_policies(&listed, &wanted(&[1]), "syscall", "eu3"),
+            Ok(())
+        );
+        let mut text = Object::new();
+        text.insert("enabled".into(), Json::Str("false".into()));
+        assert!(!switched_off(&text), "only the boolean false");
+        let found = audit(
+            &listed,
+            &[SetupPolicy {
+                kind: None,
+                policy: PolicyRef::Id(1),
+                label: None,
+            }],
+        );
+        assert_eq!(
+            found,
+            [Finding {
+                code: POLICY_DISABLED,
+                error: false,
+                message: "policy 1 ('quiet') is disabled: a rule joins it, but raises no event \
+                          there until it is enabled"
+                    .to_owned(),
+            }]
+        );
+        assert_eq!(POLICY_DISABLED, "sysdig_policy_disabled");
     }
 
     #[test]

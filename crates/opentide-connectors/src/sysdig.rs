@@ -60,8 +60,8 @@ use crate::retry::{Ended, RetryPolicy, Step};
 mod preflight;
 
 pub use preflight::{
-    Finding, POLICY_MANAGED, POLICY_MISSING, POLICY_RENAMED, POLICY_TYPE_MISMATCH, RULE_NAME_TAKEN,
-    SetupPolicy, audit,
+    Finding, POLICY_DISABLED, POLICY_MANAGED, POLICY_MISSING, POLICY_RENAMED, POLICY_TYPE_MISMATCH,
+    RULE_NAME_TAKEN, SetupPolicy, audit,
 };
 
 /// The platform's identifier.
@@ -339,11 +339,12 @@ pub fn tenant_state() -> TenantState {
     TenantState::of(PolicyIndex::default())
 }
 
-/// What a listed policy is kept as: its `id`, `name` and `type`, and
-/// whether Sysdig manages it (`isDefault`, `templateId`).
+/// What a listed policy is kept as: its `id`, `name` and `type`, whether
+/// Sysdig manages it (`isDefault`, `templateId`), and whether it is
+/// `enabled`.
 fn summary(policy: &Object) -> Object {
     let mut kept = Object::new();
-    for key in ["id", "name", "type", "isDefault", "templateId"] {
+    for key in ["id", "name", "type", "isDefault", "templateId", "enabled"] {
         if let Some(value) = policy.get(key) {
             kept.insert(key.into(), value.clone());
         }
@@ -426,6 +427,11 @@ pub struct Client<'a> {
     /// The writes of the rule being deployed that landed, in order: what a
     /// [`DEPLOY_PARTIAL`] failure lists ([`Client::deploy`] empties it).
     landed: Arc<std::sync::Mutex<Vec<String>>>,
+    /// Whether the last request that failed may have reached the tenant: its
+    /// connection was made, then lost or not answered
+    /// ([`crate::http::HttpClient::send_or_unsent`]). A create that may have
+    /// is [`CREATE_UNCONFIRMED`], not the tenant's failure.
+    unanswered: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl std::fmt::Debug for Client<'_> {
@@ -447,6 +453,7 @@ impl<'a> Client<'a> {
             clock: Arc::new(SystemClock::default()),
             policies,
             landed: Arc::default(),
+            unanswered: Arc::default(),
         }
     }
 
@@ -581,7 +588,16 @@ impl<'a> Client<'a> {
         request.set_idempotent(false);
         let credentials = crate::answer::Credentials::of(&request);
         let started = std::time::Instant::now();
-        let response = self.cx.http.send(request, self.cx.cancel).await?;
+        self.unanswered
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        let response = match self.cx.http.send_or_unsent(request, self.cx.cancel).await {
+            Ok(response) => response,
+            Err(failed) => {
+                self.unanswered
+                    .store(!failed.unsent, std::sync::atomic::Ordering::Relaxed);
+                return Err(failed.error);
+            }
+        };
         let elapsed = started.elapsed().saturating_sub(response.reading());
         let header = |name: &str| {
             response
@@ -690,6 +706,13 @@ impl<'a> Client<'a> {
             Err(Failure::Tenant(
                 error @ (ConnectorError::Timeout { .. } | ConnectorError::Answer { .. }),
             )) => return Err(unconfirmed(None, format!("no answer ({error})")).into()),
+            // A connection lost once the request was on its way (`connection
+            // closed before message completed`): Sysdig may have taken it.
+            Err(Failure::Tenant(error @ ConnectorError::Unreachable { .. }))
+                if self.unanswered.load(std::sync::atomic::Ordering::Relaxed) =>
+            {
+                return Err(unconfirmed(None, format!("no answer ({error})")).into());
+            }
             Err(failure) => return Err(failure),
         };
         if answer.status >= 500 {
@@ -1145,10 +1168,11 @@ pub use crate::deploy::outcome::IdChange;
 /// A warning a deploy raises.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Warning {
-    /// The event (`sysdig_rule_recreated`, `sysdig_rule_missing`).
+    /// The event (`sysdig_rule_recreated`, `sysdig_rule_missing`,
+    /// `sysdig_policy_disabled`).
     pub event: &'static str,
     /// What happened.
-    pub detail: &'static str,
+    pub detail: String,
 }
 
 /// What a deploy of one rule did.
@@ -1202,10 +1226,12 @@ impl Client<'_> {
                 outcome.failure = Some(error);
                 Ok(outcome)
             }
-            // The tenant failed after a create: the rule is on the tenant,
-            // so its id is kept, as the rule's failure (a partial deploy);
-            // the tenant stops at the next rule's first request.
-            Err(Failure::Tenant(error)) if matches!(outcome.state, IdChange::Record(_)) => {
+            // The tenant failed after a write of the rule landed (a create,
+            // whose id is kept, or an update): the rule's failure, a partial
+            // deploy; the tenant stops at the next rule's first request.
+            Err(Failure::Tenant(error))
+                if matches!(outcome.state, IdChange::Record(_)) || !outcome.landed.is_empty() =>
+            {
                 outcome.failure = Some(ApiError {
                     code: tenant_code(&error).unwrap_or(REQUEST_FAILED),
                     status: None,
@@ -1285,7 +1311,7 @@ async fn run(
         .into());
     }
     // Preflight, before the first write (sysdig-1.1).
-    check_policies(client, rule, &wanted).await?;
+    check_policies(client, rule, &wanted, outcome).await?;
     // An unchanged rule is sent no `PUT` (sysdig-1.1, Unchanged rules); its
     // policies are still reconciled.
     if !changed(&body, &remote).is_empty() {
@@ -1300,23 +1326,32 @@ async fn run(
 }
 
 /// The preflight's policy checks ([`preflight::check_policies`]) of the
-/// policies *wanted* for *rule*, from the run's one listing; nothing is
-/// listed when the rule joins none.
+/// policies *wanted* for *rule*, from the run's one listing, and a
+/// [`POLICY_DISABLED`] warning for each that is not enabled (a rule to
+/// disable, which leaves them, is not warned); nothing is listed when the
+/// rule joins none.
 async fn check_policies(
     client: &Client<'_>,
     rule: &RuleDeploy,
     wanted: &[PolicyRef],
+    outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     if wanted.is_empty() {
         return Ok(());
     }
     let listed = client.listed_policies().await?;
-    Ok(preflight::check_policies(
-        listed,
-        wanted,
-        &source_of(&rule.body),
-        client.tenant(),
-    )?)
+    preflight::check_policies(listed, wanted, &source_of(&rule.body), client.tenant())?;
+    if !rule.disable {
+        outcome.warnings.extend(
+            preflight::disabled(listed, wanted, client.tenant())
+                .into_iter()
+                .map(|detail| Warning {
+                    event: POLICY_DISABLED,
+                    detail,
+                }),
+        );
+    }
+    Ok(())
 }
 
 /// The preflight's name check ([`preflight::check_name`]) before *rule* is
@@ -1372,7 +1407,7 @@ async fn create(
     bound: Option<&str>,
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
-    check_policies(client, rule, wanted).await?;
+    check_policies(client, rule, wanted, outcome).await?;
     check_name(client, rule, bound).await?;
     let created = client.create_rule(&rule.body).await?;
     // An id that is blank names no rule, as for the other by-id connectors
@@ -1406,14 +1441,15 @@ async fn recreate(
     if rule.disable {
         outcome.warnings.push(Warning {
             event: "sysdig_rule_missing",
-            detail: "the recorded rule no longer exists on the tenant; its id is removed",
+            detail: "the recorded rule no longer exists on the tenant; its id is removed"
+                .to_owned(),
         });
         outcome.state = IdChange::Forget;
         return Ok(());
     }
     outcome.warnings.push(Warning {
         event: "sysdig_rule_recreated",
-        detail: "the recorded rule no longer exists on the tenant; creating it again",
+        detail: "the recorded rule no longer exists on the tenant; creating it again".to_owned(),
     });
     if let Some(refusal) = &rule.recreate_refusal {
         return Err(ApiError::request(None, refusal.clone()).into());
@@ -1942,9 +1978,13 @@ fn tenant_code(error: &ConnectorError) -> Option<&'static str> {
         ConnectorError::Unreachable { .. } | ConnectorError::Timeout { .. } => {
             Some(TENANT_UNREACHABLE)
         }
+        ConnectorError::Cancelled => Some(INTERRUPTED),
         _ => None,
     }
 }
+
+/// The code of a run stopped by Ctrl-C, as the connector errors name it.
+const INTERRUPTED: &str = "interrupted";
 
 /// *failure* as a partial deploy ([`DEPLOY_PARTIAL`]) when some of the rule's
 /// writes *landed* before it (sysdig-1.1, Diagnostics): the message lists
