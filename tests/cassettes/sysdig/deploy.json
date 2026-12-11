@@ -10,7 +10,7 @@
     "--example",
     "sysdig_client"
   ],
-  "digest": "sha256:ec985fcadd89fb345bcb15957c7ed585ab1a4029e888884a2a908d7e83b113de",
+  "digest": "sha256:3de20fd397a6977c5e7d8c7462520f189963a57df2c2a4a6ae455558faf27505",
   "interactions": [
     {
       "request": {
@@ -605,41 +605,6 @@
           ]
         ],
         "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\"], \"type\": \"falco\", \"version\": 4}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "url": "https://sysdig-tenant.invalid/api/v2/policies/7",
-        "headers": [
-          [
-            "accept",
-            "application/json"
-          ],
-          [
-            "authorization",
-            "Bearer REDACTED"
-          ],
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "body": ""
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "server",
-            "sysdig-stand-in"
-          ],
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\"], \"type\": \"falco\", \"version\": 4}"
       }
     },
     {

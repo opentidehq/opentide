@@ -107,7 +107,7 @@ cwd = "repo"
 
 [[scenario]]
 name = "sysdig/deploy"
-description = "Sysdig's deployer on the tide corpus's Falco rule, recorded with the Rust client: create and join the runtime policy, update, rename, disable (leave the policy), delete, recreate a rule the tenant lost, forget one to disable, a missing policy, a rule the tenant rejects and a refused token; each rule lists the policies once and reads a policy by id before it writes it and after (#3450)."
+description = "Sysdig's deployer on the tide corpus's Falco rule, recorded with the Rust client: create and join the runtime policy, update, rename, disable (leave the policy), delete (leaving every policy that holds the rule: none, once disabled; #3448), recreate a rule the tenant lost, forget one to disable, a missing policy, a rule the tenant rejects and a refused token; each rule lists the policies once and reads a policy by id before it writes it and after (#3450)."
 client = ["cargo", "run", "-q", "-p", "opentide-connectors", "--example", "sysdig_client"]
 tenant = ["{python}", "tests/cassettes/sysdig/tenant.py"]
 routes = ["sysdig-tenant.invalid"]

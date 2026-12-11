@@ -9,7 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
-use super::shard::{ExternalId, Shard, StateError};
+use super::shard::{ExternalId, Shard, StateError, tenant_key};
+use super::sysdig::SysdigBinding;
 use crate::fs::WriteFs;
 
 impl Shard {
@@ -109,6 +110,53 @@ pub fn record_created(
     })
 }
 
+/// Reads the shard, binds the tenant's Sysdig rule as *binding* says (the
+/// object form, sysdig-1.1 "Deployment state") and writes the rest back
+/// (`record_sysdig`); the id as stored. A shard that already holds the
+/// binding is not written.
+///
+/// # Errors
+///
+/// `deployment_state_write_failed`, naming the rule id: the shard cannot be
+/// used, the binding is not in shape, or the file cannot be written through
+/// *fs*. The remote rule is not removed.
+pub fn record_sysdig(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    tenant: &str,
+    binding: &SysdigBinding,
+) -> Result<String, StateError> {
+    let written = (|| {
+        let _writing = writing();
+        let mut shard = Shard::load(fs, workspace, object_uuid).map_err(WriteError::State)?;
+        if shard.sysdig_binding(tenant).as_ref() == Some(binding) && shard.exists {
+            return Ok(binding.id.clone());
+        }
+        let stored = shard
+            .set_sysdig(tenant, binding)
+            .map_err(WriteError::State)?;
+        save(fs, &mut shard)?;
+        Ok(stored)
+    })();
+    written.map_err(|error| {
+        StateError::new(
+            "deployment_state_write_failed",
+            format!(
+                "{} holds rule {} for {object_uuid} on tenant {:?} (policies {:?}), but the \
+                 deployment state could not be written ({}). The remote rule was not removed; \
+                 record the binding in .opentide/states/deployment/ by hand before the next \
+                 deploy.",
+                super::sysdig::PLATFORM,
+                binding.id,
+                tenant.trim(),
+                binding.recorded.policies,
+                write_error_text(&error)
+            ),
+        )
+    })
+}
+
 /// Drops the tenant's entry after the platform confirmed the delete
 /// (`record_deleted`); the platform and the file go when they are empty.
 ///
@@ -126,6 +174,9 @@ pub fn record_deleted(
         let _writing = writing();
         let mut shard = Shard::load(fs, workspace, object_uuid).map_err(WriteError::State)?;
         if shard.remove(platform, tenant).is_some() {
+            if platform == super::sysdig::PLATFORM {
+                shard.sysdig.remove(tenant_key(tenant));
+            }
             save(fs, &mut shard)?;
         }
         Ok(())

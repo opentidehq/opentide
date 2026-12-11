@@ -1443,7 +1443,7 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
     );
     // Rule 42 is gone (404); the token may not read rule 401 (403), which
     // stops the tenant: rule 402 is never sent.
-    let (proxy, env, _ca) = replay("sysdig/deploy", &[19, 29], "SYSDIG_SECURE_API_TOKEN");
+    let (proxy, env, _ca) = replay("sysdig/deploy", &[18, 28], "SYSDIG_SECURE_API_TOKEN");
     let (sent, _) = deploy(
         ws.path(),
         "sysdig",
@@ -1541,7 +1541,11 @@ fn sysdig_records_a_rule_created_before_its_policies_failed() {
             .join(format!(".opentide/states/deployment/{uuid}.json")),
     )
     .unwrap();
-    assert!(state.contains("\"lab\": \"43\""), "{state}");
+    // Recorded at once, in no policy: the join failed (#3448).
+    assert!(
+        state.contains("\"lab\": {\n        \"id\": \"43\",\n        \"name\": \"Created rule\",\n        \"policies\": []"),
+        "{state}"
+    );
 }
 
 /// One deploy of [`sysdig_reports_a_lost_rule_created_again_as_a_create_with_its_reason_and_id`]:
@@ -1616,7 +1620,10 @@ fn sysdig_reports_a_lost_rule_created_again_as_a_create_with_its_reason_and_id()
     let run = |json: bool| sysdig_recreate_run(&server.uri(), &token, json);
     let (code, _, err, shard) = run(false);
     assert_eq!(code, 0, "{err}");
-    assert!(shard.contains("\"eu3-production\": \"43\""), "{shard}");
+    assert!(
+        shard.contains("\"eu3-production\": {\n        \"id\": \"43\","),
+        "{shard}"
+    );
     // The row: what was done, the new id and why.
     let row = err
         .lines()
@@ -1849,7 +1856,7 @@ fn a_failed_rule_whose_id_was_recorded_names_it_on_its_row() {
     );
     rt.block_on(server.verify());
     assert_eq!(code, 1, "{err}");
-    assert!(shard_of(ws.path(), uuid).contains("\"lab\": \"4343\""));
+    assert!(shard_of(ws.path(), uuid).contains("\"lab\": {\n        \"id\": \"4343\","));
     let row = err
         .lines()
         .find(|line| line.contains("✗ failed") && line.contains("Created rule"))
@@ -8774,18 +8781,26 @@ fn tenants_deploying_at_once_report_and_record_in_the_plans_order() {
              more failures)"
         )
     );
-    for uuid in uuids {
+    for (uuid, name) in uuids.iter().zip(["First", "Second"]) {
         let shard = std::fs::read_to_string(
             ws.path()
                 .join(format!(".opentide/states/deployment/{uuid}.json")),
         )
         .unwrap();
+        let bound = |id: &str| {
+            format!(
+                "{{\n        \"id\": \"{id}\",\n        \"name\": \"{name}\",\n        \
+                 \"policies\": []\n      }}"
+            )
+        };
         assert_eq!(
             shard,
             format!(
                 "{{\n  \"object_uuid\": \"{uuid}\",\n  \"platforms\": {{\n    \"sysdig\": {{\n      \
-                 \"t2\": \"20\",\n      \"t4\": \"40\"\n    }}\n  }},\n  \"schema\": \
-                 \"deployment.state::1.0\"\n}}\n"
+                 \"t2\": {},\n      \"t4\": {}\n    }}\n  }},\n  \"schema\": \
+                 \"deployment.state::1.0\"\n}}\n",
+                bound("20"),
+                bound("40")
             )
         );
     }

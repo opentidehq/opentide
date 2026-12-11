@@ -343,16 +343,27 @@ fn check_platform(path: &Path, platform: &str, tenants: &Json) -> Result<(), Sta
             &format!("platforms.{platform} is not an object"),
         ));
     };
-    for (tenant, external_id) in tenants {
-        let Json::String(external_id) = external_id else {
-            return Err(StateError::shape(
-                path,
-                &format!(
-                    "platforms.{platform}.{tenant} is {}, not a string",
-                    json_kind(external_id)
-                ),
-            ));
+    for (tenant, value) in tenants {
+        let external_id = if platform == crate::state::sysdig::PLATFORM {
+            // An object (sysdig-1.1), or the bare id sysdig-1.0 wrote.
+            crate::state::sysdig::read(value)
+                .map_err(|problem| {
+                    StateError::shape(path, &format!("platforms.{platform}.{tenant} {problem}"))
+                })?
+                .0
+        } else {
+            let Json::String(external_id) = value else {
+                return Err(StateError::shape(
+                    path,
+                    &format!(
+                        "platforms.{platform}.{tenant} is {}, not a string",
+                        json_kind(value)
+                    ),
+                ));
+            };
+            external_id.clone()
         };
+        let external_id = &external_id;
         if tenant.trim().is_empty() {
             return Err(StateError::shape(
                 path,
