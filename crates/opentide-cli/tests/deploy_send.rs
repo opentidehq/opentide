@@ -9950,15 +9950,10 @@ impl Deployer for StandIn {
         // Deployment state records a Sysdig rule's name and policies beside
         // its id, and refuses the id alone.
         if let (true, Some(id)) = (self.id == "sysdig", id) {
-            outcome = outcome.with_sysdig(opentide_workspace::state::sysdig::SysdigBinding {
+            outcome = outcome.with_sysdig(opentide_workspace::state::sysdig::SysdigBinding::new(
                 id,
-                recorded: opentide_workspace::state::sysdig::Recorded {
-                    name: "Stand-in rule".to_owned(),
-                    policies: Vec::new(),
-                    replaces: None,
-                    tuning: false,
-                },
-            });
+                opentide_workspace::state::sysdig::Recorded::new("Stand-in rule", []),
+            ));
         }
         deploying(async move { Ok(outcome) })
     }

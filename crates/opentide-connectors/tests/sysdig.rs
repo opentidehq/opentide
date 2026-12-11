@@ -111,12 +111,7 @@ fn assert_renaming_fails(outcome: RuleOutcome) {
 fn ok(state: IdChange, policies: Option<&[i64]>, landed: &[&str]) -> RuleOutcome {
     RuleOutcome {
         state,
-        binding: policies.map(|policies| Binding {
-            name: "Sysdig Falco Rule".to_owned(),
-            policies: policies.to_vec(),
-            replaces: None,
-            tuning: false,
-        }),
+        binding: policies.map(|policies| Binding::new("Sysdig Falco Rule", policies)),
         warnings: Vec::new(),
         failure: None,
         landed: landed.iter().map(|write| (*write).to_owned()).collect(),

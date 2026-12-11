@@ -32,8 +32,9 @@ const KEYS: [&str; 6] = [
 ];
 
 /// The rule a replacement is retiring (sysdig-1.1, Replacement), until it is
-/// deleted.
+/// deleted. Built with [`Replaced::new`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Replaced {
     /// Its id, a canonical decimal integer.
     pub id: String,
@@ -41,8 +42,10 @@ pub struct Replaced {
     pub name: String,
 }
 
-/// What a Sysdig binding records beside the rule id.
+/// What a Sysdig binding records beside the rule id. Built with
+/// [`Recorded::new`] and [`Recorded::replacing`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Recorded {
     /// The rule's name as deployed (a tuning's `append_to_rule`).
     pub name: String,
@@ -57,13 +60,63 @@ pub struct Recorded {
     pub tuning: bool,
 }
 
-/// A whole Sysdig binding, as a deploy records it.
+/// A whole Sysdig binding, as a deploy records it. Built with
+/// [`SysdigBinding::new`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SysdigBinding {
     /// The Sysdig rule id, a canonical decimal integer.
     pub id: String,
     /// What it records beside the id.
     pub recorded: Recorded,
+}
+
+impl Replaced {
+    /// The rule *id*, named *name*, that a replacement retires.
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+        }
+    }
+}
+
+impl Recorded {
+    /// The rule named *name*, held by *policies*, with no replacement
+    /// pending.
+    pub fn new(name: impl Into<String>, policies: impl Into<Vec<i64>>) -> Self {
+        Self {
+            name: name.into(),
+            policies: policies.into(),
+            replaces: None,
+            tuning: false,
+        }
+    }
+
+    /// The same record, of a tuning when *tuning* ([`Recorded::tuning`]):
+    /// a tuning holds no policy.
+    #[must_use]
+    pub fn with_tuning(mut self, tuning: bool) -> Self {
+        self.tuning = tuning;
+        self
+    }
+
+    /// The same record, retiring *replaces* (`None`: nothing pending).
+    #[must_use]
+    pub fn replacing(mut self, replaces: Option<Replaced>) -> Self {
+        self.replaces = replaces;
+        self
+    }
+}
+
+impl SysdigBinding {
+    /// The rule *id* and what deployment state records beside it.
+    pub fn new(id: impl Into<String>, recorded: Recorded) -> Self {
+        Self {
+            id: id.into(),
+            recorded,
+        }
+    }
 }
 
 /// A binding's value as a shard holds it: its id, and what it records
