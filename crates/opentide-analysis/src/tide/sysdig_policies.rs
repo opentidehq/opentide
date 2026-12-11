@@ -7,8 +7,7 @@
 //! - completion offers the policies that fit the block's `source`
 //!   ([`opentide_core::sysdig::policy_type`]: `syscall` and `observation` fit
 //!   `falco`), managed ones left out, as `<name> · <type> · <id>`; accepting
-//!   one inserts the id, with `  # <name>` after it in a block list (the
-//!   comment `opentide migrate sysdig` writes);
+//!   one inserts the id, with `  # <name>` after it in a block list;
 //! - hover over an id names the policy and its state on each tenant;
 //! - diagnostics: an id a tenant does not have (`sysdig_policy_unknown`), a
 //!   type that does not fit the source (`sysdig_policy_type`), a managed
@@ -19,8 +18,8 @@
 //!   no longer says it.
 //!
 //! The tenants are the block's `tenants` when it lists any, else every
-//! tenant with a snapshot, as `opentide migrate sysdig` reaches them. A
-//! tenant without a snapshot is not checked. Nothing here reads a file.
+//! tenant with a snapshot. A tenant without a snapshot is not checked.
+//! Nothing here reads a file.
 
 use opentide_core::tree::{Node, Value};
 use opentide_core::{CompletionItem, Diagnostic, Position, Range, codes};
