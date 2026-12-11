@@ -1867,3 +1867,48 @@ fn a_step_name_finding_tells_a_malformed_name_from_a_repeat() {
         assert!(message.contains("is not a step name"), "{message}");
     }
 }
+
+/// A calculated field name that is not of the form says so, even when it
+/// repeats; a well-formed name written twice is named as a repeat.
+#[test]
+fn a_calculated_field_finding_tells_a_malformed_name_from_a_repeat() {
+    let messages = |names: [&str; 2]| -> Vec<(Vec<String>, String)> {
+        let raw = block(&json!({
+            "schedule": {"rrule": "FREQ=HOURLY", "timezone": "UTC"},
+            "calculated_fields": [
+                {"name": names[0], "expression": "lower(@a)"},
+                {"name": names[1], "expression": "lower(@b)"},
+            ],
+        }));
+        block_findings(json_node(&raw).node())
+            .into_iter()
+            .filter(|finding| finding.code == "datadog_calculated_field")
+            .map(|finding| (finding.field_path(), finding.message))
+            .collect()
+    };
+    assert_eq!(messages(["dom", "host"]), Vec::new());
+    assert_eq!(
+        messages(["dom", "dom"]),
+        vec![(
+            at(&["calculated_fields", "1", "name"]),
+            "two calculated fields go by the name \"dom\"".to_owned()
+        )]
+    );
+    let malformed = messages(["1dom", "1dom"]);
+    assert_eq!(
+        malformed
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>(),
+        vec![
+            at(&["calculated_fields", "0", "name"]),
+            at(&["calculated_fields", "1", "name"]),
+        ]
+    );
+    for (_, message) in &malformed {
+        assert!(
+            message.contains("is not a calculated field name"),
+            "{message}"
+        );
+    }
+}
