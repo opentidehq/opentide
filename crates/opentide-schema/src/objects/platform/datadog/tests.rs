@@ -1682,3 +1682,188 @@ fn rule_references() {
         )]
     );
 }
+
+/// One step converted on its own (`DatadogStep`, without the block's
+/// checks): the window it read, and the kinds of the conversion's errors.
+fn step_window(window: &Json) -> (Option<String>, Vec<crate::error::ErrorKind>) {
+    let raw = json!({"name": "first", "condition": "failed > 5", "window": window});
+    let mut cx = Context::new();
+    let read = DatadogStep::from_node(json_node(&raw).node(), &mut cx).map(|step| step.window);
+    let kinds = cx
+        .into_errors()
+        .into_iter()
+        .map(|error| error.kind)
+        .collect();
+    (read, kinds)
+}
+
+/// A step's `window` is read as written, and the number `0` as `"0"`, so
+/// the block's own check names the value (`datadog_duration`). A value of
+/// another type is a type error.
+#[test]
+fn a_step_window_is_read_as_written_and_zero_as_text() {
+    use crate::error::ErrorKind;
+    for written in ["5m", "1h", "1d"] {
+        assert_eq!(
+            step_window(&json!(written)),
+            (Some(written.to_owned()), Vec::new())
+        );
+    }
+    assert_eq!(step_window(&json!(0)), (Some("0".to_owned()), Vec::new()));
+    for other in [json!(true), json!(5), json!(null)] {
+        let (read, kinds) = step_window(&other);
+        assert_eq!(read, None, "{other}");
+        assert!(
+            matches!(kinds.as_slice(), [ErrorKind::InvalidType(_)]),
+            "{other}: {kinds:?}"
+        );
+    }
+}
+
+/// A step's `window` is one of the windows but `0`; its `within` is that
+/// or null.
+#[test]
+fn a_step_window_schema_lists_every_window_but_zero() {
+    let schema = schemars::schema_for!(DatadogStep).to_value();
+    let properties = &schema["properties"];
+    let values: Vec<&str> = WINDOWS
+        .iter()
+        .map(|(text, _)| *text)
+        .filter(|text| *text != "0")
+        .collect();
+    assert_eq!(values.len(), WINDOWS.len() - 1);
+    assert_eq!(properties["window"]["type"], json!("string"));
+    assert_eq!(properties["window"]["enum"], json!(values));
+    assert_eq!(
+        properties["within"]["anyOf"],
+        json!([{"type": "string", "enum": values}, {"type": "null"}])
+    );
+}
+
+/// The rules a rule names: each well-formed UUID under a `from: signals`
+/// query, by query and item index; every other `rules` is a
+/// `datadog_rule_reference` finding at its path, and names no rule.
+#[test]
+fn rule_references_lists_the_uuids_of_signals_queries() {
+    let first = "00000000-0000-4000-8003-000000000110";
+    let second = "00000000-0000-4000-8003-000000000111";
+    let named = |queries: Json| {
+        // The case condition names every query (a, b, ...), so the only
+        // findings are those of rules.
+        let names: Vec<String> = (0..queries.as_array().map_or(0, Vec::len))
+            .map(|index| format!("{} > 0", default_query_name(index)))
+            .collect();
+        let keys = json!({"queries": queries, "cases": [{"condition": names.join(" && ")}]});
+        let rule = json!({"configurations": {"datadog": block(&keys)}});
+        let references = super::rule_references(json_node(&rule).node());
+        (references, findings(&keys))
+    };
+    let reference = |query: usize, item: usize, uuid: &str| (query, item, uuid.to_owned());
+    // No Datadog block, no references.
+    assert_eq!(
+        super::rule_references(json_node(&json!({"configurations": {}})).node()),
+        Vec::new()
+    );
+    // A valid list, after a query that is not from signals.
+    assert_eq!(
+        named(json!([
+            {"query": "*"},
+            {"query": "*", "from": "signals", "rules": [first, second]},
+        ])),
+        (
+            vec![reference(1, 0, first), reference(1, 1, second)],
+            Vec::new()
+        )
+    );
+    // rules on a query that is not from signals.
+    for from in [json!({}), json!({"from": "logs"})] {
+        let mut query = json!({"query": "*", "rules": [first]});
+        for (key, value) in from.as_object().unwrap() {
+            query[key] = value.clone();
+        }
+        assert_eq!(
+            named(json!([query])),
+            (
+                Vec::new(),
+                vec![("datadog_rule_reference", at(&["queries", "0", "rules"]))]
+            ),
+            "{from}"
+        );
+    }
+    // An empty list.
+    assert_eq!(
+        named(json!([{"query": "*", "from": "signals", "rules": []}])),
+        (
+            Vec::new(),
+            vec![("datadog_rule_reference", at(&["queries", "0", "rules"]))]
+        )
+    );
+    // A UUID listed twice: both are read, the second is the finding.
+    assert_eq!(
+        named(json!([{"query": "*", "from": "signals", "rules": [first, first]}])),
+        (
+            vec![reference(0, 0, first), reference(0, 1, first)],
+            vec![(
+                "datadog_rule_reference",
+                at(&["queries", "0", "rules", "1"])
+            )]
+        )
+    );
+    // Not a UUID: skipped, and the items after it keep their index.
+    for bad in [json!("00000000-0000-4000-8003-00000000011A"), json!(3)] {
+        assert_eq!(
+            named(json!([{"query": "*", "from": "signals", "rules": [first, bad, second]}])),
+            (
+                vec![reference(0, 0, first), reference(0, 2, second)],
+                vec![(
+                    "datadog_rule_reference",
+                    at(&["queries", "0", "rules", "1"])
+                )]
+            ),
+            "{bad}"
+        );
+    }
+}
+
+/// A step name that is not of a query name's form says so, even when it
+/// repeats; a well-formed name written twice is named as a repeat.
+#[test]
+fn a_step_name_finding_tells_a_malformed_name_from_a_repeat() {
+    let messages = |names: [&str; 2]| -> Vec<(Vec<String>, String)> {
+        let raw = block(&json!({
+            "detection": {"method": "sequence", "steps": [
+                {"name": names[0], "condition": "failed > 5", "window": "5m"},
+                {"name": names[1], "condition": "b > 0", "window": "1h", "within": "2h"},
+            ]},
+            "queries": [{"query": "x", "name": "failed"}, {"query": "y"}],
+            "cases": [{"condition": format!("{} > 0", names[1])}],
+        }));
+        block_findings(json_node(&raw).node())
+            .into_iter()
+            .filter(|finding| finding.code == "datadog_sequence")
+            .map(|finding| (finding.field_path(), finding.message))
+            .collect()
+    };
+    assert_eq!(messages(["first", "second"]), Vec::new());
+    assert_eq!(
+        messages(["second", "second"]),
+        vec![(
+            at(&["detection", "steps", "1", "name"]),
+            "two steps go by the name \"second\"".to_owned()
+        )]
+    );
+    let malformed = messages(["First", "First"]);
+    assert_eq!(
+        malformed
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>(),
+        vec![
+            at(&["detection", "steps", "0", "name"]),
+            at(&["detection", "steps", "1", "name"]),
+        ]
+    );
+    for (_, message) in &malformed {
+        assert!(message.contains("is not a step name"), "{message}");
+    }
+}
