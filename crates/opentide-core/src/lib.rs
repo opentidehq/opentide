@@ -4133,9 +4133,9 @@ pub mod codes {
         FALCO_UNKNOWN_FIELD = "falco_unknown_field" suggests Replacement
             => "The field is not one Falco or its plugins define for the rule's event source; in a Sysdig rule, not one Sysdig serves for the block's source. A warning where Sysdig runs no field validator for the source (`azure_platformlogs`).";
         FALCO_UNKNOWN_MACRO = "falco_unknown_macro" suggests Replacement
-            => "The name is not a macro of the block or of the Falco default rules; the tenant may define it, as Sysdig does for its managed macros.";
+            => "The name is not a macro of the block or of the Falco default rules; the tenant may define it, as Sysdig does for its managed macros. With a committed Sysdig snapshot (`opentide sync sysdig`) the name must be a macro of the block or of each tenant's snapshot, and one a tenant lacks is an error that names it.";
         FALCO_UNKNOWN_LIST = "falco_unknown_list"
-            => "The name after a list operator, without parentheses, is not a list of the block or of the Falco default rules, so it is compared as a single value.";
+            => "The name after a list operator, without parentheses, is not a list of the block or of the Falco default rules, so it is compared as a single value. With a committed Sysdig snapshot (`opentide sync sysdig`) a list name, bare or inside parentheses, must be a list of the block or of each tenant's snapshot, and one a tenant lacks is an error that names it.";
         FALCO_MISPLACED_LIST = "falco_misplaced_list"
             => "A list is used where its expansion breaks the condition: as a macro, or as a single value; a list belongs inside a value list, `in (name)`.";
         FALCO_FIELD_ARGUMENT = "falco_field_argument"
