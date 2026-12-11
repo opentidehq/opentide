@@ -64,12 +64,15 @@ DEFAULT_RULES_FILES = (
 
 #: Intentional, documented differences (docs/engine/FALCO.md, "Known differences"). On a
 #: Sysdig tenant a name Falco's default rules do not define may be a macro, list,
-#: or rule Sysdig manages, so the engine warns where Falco OSS refuses to load.
+#: or rule Sysdig manages, and an event type libsinsp's table lacks may be one the
+#: Sysdig agent knows (sysdig-1.1, #3454), so the engine warns where Falco OSS
+#: refuses to load.
 #: Each entry: (substring of the only Falco error, engine warning code).
 DOCUMENTED_DIFFERENCES = (
     ("Undefined macro", "falco_unknown_macro"),
     ("Undefined list", "falco_unknown_list"),
     ("but no rule by that name already exists", "falco_unknown_rule"),
+    ("unknown event type", "falco_unknown_event"),
 )
 
 #: Falco load warnings and the engine code that reports the same condition.
@@ -84,6 +87,7 @@ AGENT_WARNINGS = {
     "falco_unknown_list",
     "falco_unknown_source",
     "falco_newer_syntax",
+    "falco_unknown_event",
 }
 
 

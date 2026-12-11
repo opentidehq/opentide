@@ -248,8 +248,10 @@ Cargo.lock change recompiles every crate above the one it bumped: after the lock
 and the tests' compile took 10 minutes instead of 5.5 for the rest of the week, until the next
 weekly save. A save for every push would crowd the 10 GB GitHub keeps. The save is
 [`actions/sccache-save`](actions/sccache-save/action.yml) (the statistics, then the save), called
-with `if: ${{ !cancelled() }}` and the job's policy in `save`, `job.status == 'success'` first: a
-composite cannot see whether the job's steps passed; `rust-setup`'s `save` output is the base-branch
+with `if: ${{ !cancelled() }}` and the job's policy in `save`, `job.status == 'success'` first (a
+composite cannot see whether the job's steps passed); `rust-tests` saves right after its build instead (a
+plain step, so it runs only when the build passed): a push's tests take 24 minutes more, and a
+failed test or specifications check kept the push after #3486 from refreshing a 36% copy; `rust-setup`'s `save` output is the base-branch
 policy below. sccache is
 content-addressed, so a copy a few days old still serves every crate that did not change; a key
 on the sources or `Cargo.lock` saved every family on each merge and evicted what pull requests
