@@ -823,6 +823,57 @@ fn sysdig_the_generic_deployer_deletes_without_a_body_out_of_the_policies() {
     assert_eq!(last.url.path(), "/api/secure/rules/42");
 }
 
+/// A delete reads the rule from the tenant only to learn the name it must
+/// take out of policies: never when there are no policies to leave (none
+/// named, and none in the tenant setup), and never when its body names the
+/// rule already.
+#[test]
+fn sysdig_a_delete_reads_the_rule_only_for_policies_to_leave() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    let read_rule = |requests: &[wiremock::Request]| {
+        requests
+            .iter()
+            .filter(|request| {
+                request.method.as_str() == "GET" && request.url.path() == "/api/secure/rules/42"
+            })
+            .count()
+    };
+    // No policies anywhere: a tenant setup without them, a request naming
+    // none or leaving them to it.
+    for policies in [None, Some(Vec::new())] {
+        let stand = Stand::new(&["Other rule"]);
+        stand.hold_rule(42, 7);
+        let (rt, server) = stand.serve();
+        let (tenant, http) = local(&server);
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let request = DeployRequest::delete("42".to_owned()).with_policies(policies.clone());
+        let platform = sysdig::Sysdig::default();
+        let outcome = block_on(platform.deployer().unwrap().deploy(cx, &request)).unwrap();
+        assert!(outcome.is_ok(), "{policies:?}: {outcome:?}");
+        let requests = rt.block_on(server.received_requests()).unwrap();
+        assert_eq!(
+            read_rule(&requests),
+            0,
+            "{policies:?}: {:#?}",
+            sent(&requests)
+        );
+    }
+    // A body that names the rule: its policies are left by that name.
+    let stand = Stand::new(&["Other rule", "Sysdig Falco Rule"]);
+    stand.hold_rule(42, 7);
+    let (_, body, _) = compiled("STAGING", None);
+    let request = DeployRequest::new("42".to_owned(), Operation::Delete, body).with_policy_ids([7]);
+    let (outcomes, requests, _) = run_on(&stand, vec![request]);
+    assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
+    assert_eq!(read_rule(&requests), 0, "{:#?}", sent(&requests));
+    assert_eq!(stand.rule_names(), serde_json::json!(["Other rule"]));
+}
+
 /// A disable through the platform's [`Deployer`] takes the rule out of the
 /// tenant's policies, as `opentide deploy` does.
 #[test]
