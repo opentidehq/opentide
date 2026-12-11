@@ -1,0 +1,1 @@
+- **`opentide query --from` and `--to` take times relative to now, such as `now-7d`** ([#3416](https://github.com/opentidehq/opentide/issues/3416)). `now`, or `now-` and a duration as `--since` takes it (`now-15m`, `now-1h30m`, `now-PT1H`), works on every platform, as Datadog writes its own times. Only ISO-8601 times were taken before.

@@ -133,11 +133,18 @@ fn run_lint(
     });
     let wants_queries = args.checks.is_empty() || args.checks.contains(&LintCheck::Queries);
     let queries = wants_queries.then(|| EngineLintQueries::install(&OsFs, &root));
+    // A query file (`.datadog`, #3416) is the queries check's alone.
+    let (query_files, files): (Vec<String>, Vec<String>) = args
+        .files
+        .iter()
+        .cloned()
+        .partition(|target| super::validate_query::is_query_file(target));
     let options = LintOptions {
         checks: args.checks.clone(),
         fix: args.fix,
         strict: args.strict,
-        files: args.files.clone(),
+        files,
+        query_files,
         changed: if args.changed && !args.files.is_empty() {
             // lint refuses `--changed` with `--file` itself.
             Some(Changed::Files {
