@@ -1563,11 +1563,7 @@ async fn create(
 
 /// The binding of the rule *name*, recorded in *held*.
 fn binding(name: &str, held: BTreeSet<i64>) -> Recorded {
-    Recorded {
-        name: name.to_owned(),
-        policies: held.into_iter().collect(),
-        replaces: None,
-    }
+    Recorded::new(name, held.into_iter().collect::<Vec<i64>>())
 }
 
 /// Brings the rule's policy membership to what the block wants (sysdig-1.1,
@@ -2126,7 +2122,7 @@ impl Deployer for Sysdig {
             );
             done.sysdig = bound
                 .zip(outcome.binding)
-                .map(|(id, recorded)| SysdigBinding { id, recorded });
+                .map(|(id, recorded)| SysdigBinding::new(id, recorded));
             let Some(failure) = outcome.failure else {
                 return Ok(done);
             };

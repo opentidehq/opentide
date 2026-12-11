@@ -263,11 +263,7 @@ fn tenant(
 
 /// What deployment state recorded for rule 42: [`NAME`] in *policies*.
 fn recorded(policies: &[i64]) -> Option<Recorded> {
-    Some(Recorded {
-        name: NAME.to_owned(),
-        policies: policies.to_vec(),
-        replaces: None,
-    })
+    Some(Recorded::new(NAME, policies))
 }
 
 /// A rule of *action* wanting *desired*, with what state *recorded*.
@@ -763,11 +759,7 @@ fn an_update_joins_under_the_block_s_name() {
         serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
     )
     .with_policies(Some(vec!["101".to_owned()]))
-    .with_recorded(Some(Recorded {
-        name: "Old name".to_owned(),
-        policies: vec![],
-        replaces: None,
-    }));
+    .with_recorded(Some(Recorded::new("Old name", [])));
     through_deployer(&stand, "", request).unwrap();
     assert_eq!(stand.holding(NAME), [101]);
     assert_eq!(stand.holding("Old name"), Vec::<i64>::new());
