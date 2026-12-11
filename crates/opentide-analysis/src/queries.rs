@@ -1202,6 +1202,74 @@ impl QueryCheck for EngineQueries {
 mod tests {
     use super::*;
 
+    /// #3416: a query file's language is its extension's, in any case, among
+    /// the platforms' query file suffixes; any other file has none.
+    #[test]
+    fn a_query_files_language_is_its_extensions() {
+        let of = |name: &str| query_file_language(Path::new(name));
+        assert_eq!(of("hunt.datadog"), Some(crate::LanguageId::Datadog));
+        assert_eq!(of("a/b.KQL"), Some(crate::LanguageId::Kql));
+        assert_eq!(of("r.yaml"), None);
+        assert_eq!(of("datadog"), None);
+        assert_eq!(of("notes.txt"), None);
+    }
+
+    /// #3416: lint's check of a query file keeps the search's warnings, as
+    /// warnings, at their place, under the path shown; its errors are
+    /// validate's, and a file of no query language gets nothing.
+    #[test]
+    fn lint_checks_a_query_file_as_a_search() {
+        use opentide_workspace::lint::LintQueryCheck as _;
+        let fs = opentide_workspace::MemoryFs::new();
+        let check = EngineLintQueries::install(&fs, Path::new("/ws"));
+        let found = check
+            .check_query_file(
+                Path::new("/ws/h.datadog"),
+                "h.datadog",
+                "*:x service:web and status:error\n",
+            )
+            .unwrap();
+        let shown: Vec<(&str, &str, &str, Option<usize>, Option<usize>)> = found
+            .iter()
+            .map(|finding| {
+                (
+                    finding.code(),
+                    finding.severity(),
+                    finding.path(),
+                    finding.entry.line,
+                    finding.entry.column,
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [(
+                "datadog_lowercase_operator",
+                "warning",
+                "h.datadog",
+                Some(1),
+                Some(17)
+            )]
+        );
+        // An unclosed group is an error: validate's, not lint's.
+        assert!(
+            check
+                .check_query_file(
+                    Path::new("/ws/b.datadog"),
+                    "b.datadog",
+                    "service:(web OR api\n"
+                )
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            check
+                .check_query_file(Path::new("/ws/h.txt"), "h.txt", "a and b\n")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     /// #3125 (review of #3178): each shown fix finds its offset through the
     /// file's line table; `position_to_offset` scanned the file from its
     /// start once per fix, so many fixes cost time quadratic in the file.
