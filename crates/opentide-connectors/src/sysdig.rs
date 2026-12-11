@@ -2099,6 +2099,39 @@ impl Platform for Sysdig {
 mod tests {
     use super::*;
 
+    /// `doctor --live` audits `[tenants.setup.policies]` by type and id, each
+    /// id with its own label (none when the setup gives none).
+    #[test]
+    fn the_setup_policies_are_read_by_type_with_their_labels() {
+        let setup: Object = toml::from_str(
+            "url = \"https://s\"\npolicies = { okta = [{ id = 9 }], falco = [{ id = 7, name = \
+             \"runtime\" }, { id = 8, name = \"second\" }] }\n",
+        )
+        .unwrap();
+        let tenant = crate::Tenant::from_setup(
+            "sysdig",
+            "lab",
+            &setup,
+            &crate::Environment::from_pairs([("UNUSED", "")]),
+            crate::credentials::Mode::Counting,
+            &HttpSettings::default(),
+        )
+        .unwrap();
+        let entry = |kind: &str, id: i64, label: Option<&str>| SetupPolicy {
+            kind: Some(kind.to_owned()),
+            policy: PolicyRef::Id(id),
+            label: label.map(str::to_owned),
+        };
+        assert_eq!(
+            setup_policies(&tenant).unwrap(),
+            [
+                entry("falco", 7, Some("runtime")),
+                entry("falco", 8, Some("second")),
+                entry("okta", 9, None),
+            ]
+        );
+    }
+
     fn answer(status: u16, body: &str) -> Answer {
         Answer {
             status,
