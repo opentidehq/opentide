@@ -485,15 +485,19 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_definition_duplicate`](#sysdig_definition_duplicate) | A name is defined more than once across the block's macros and lists. |
 | [`sysdig_definition_name`](#sysdig_definition_name) | A block macro or list name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword. |
 | [`sysdig_definition_order`](#sysdig_definition_order) | A block macro uses itself or a macro defined after it: Falco gives a macro no view of itself or later macros, and refuses it as an undefined macro. |
+| [`sysdig_deploy_partial`](#sysdig_deploy_partial) | A Sysdig rule's replacement stopped after its new rule was created; the next deploy finishes it. |
 | [`sysdig_exception_shape`](#sysdig_exception_shape) | An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`). |
 | [`sysdig_list_in_value`](#sysdig_list_in_value) | A block list name appears in an exception value where Falco's expansion would not produce a value list. |
 | [`sysdig_list_self_reference`](#sysdig_list_self_reference) | A block list names itself as one of its items, so its own name stays in the expanded condition. |
 | [`sysdig_policy_id`](#sysdig_policy_id) | An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice. |
 | [`sysdig_policy_name`](#sysdig_policy_name) | A Sysdig policy is given by its name, where sysdig-1.1 names a policy by its integer id. |
 | [`sysdig_policy_required`](#sysdig_policy_required) | A new Sysdig rule joins no runtime policy. |
+| [`sysdig_policy_unrecorded`](#sysdig_policy_unrecorded) | A runtime policy holds the Sysdig rule though deploy did not add it there. |
 | [`sysdig_policy_write_conflict`](#sysdig_policy_write_conflict) | A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either. |
 | [`sysdig_priority`](#sysdig_priority) | `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively. |
 | [`sysdig_rate_limited`](#sysdig_rate_limited) | Sysdig's rate limit held after the waits a deploy allows. |
+| [`sysdig_rule_in_use`](#sysdig_rule_in_use) | Sysdig refused to delete a rule a runtime policy still holds. |
+| [`sysdig_rule_name_taken`](#sysdig_rule_name_taken) | Another Sysdig rule already has the name a renamed rule needs. |
 | [`sysdig_rule_shape`](#sysdig_rule_shape) | A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both. |
 | [`sysdig_rule_write_dropped`](#sysdig_rule_write_dropped) | Sysdig answered a rule update without applying it. |
 | [`sysdig_source`](#sysdig_source) | Retired in opentide 1.3.0; `sysdig_source_unknown`, at the block's `source`, with the source to write (sysdig-1.1). |
@@ -9020,6 +9024,22 @@ opentide validate
 
 Change the file where the frame points, then run `opentide validate` again.
 
+## sysdig_deploy_partial
+
+A Sysdig rule's replacement stopped after its new rule was created; the next deploy finishes it.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`) whose rule is being replaced: Sysdig keeps a rule's name on update, so a renamed rule is created under the new name, joins its policies (each read back), and only then is the old rule taken out of every policy that holds it and deleted. When a step after the create fails, the message names the steps done and those not done, then the step's own code and message. Deployment state records the new rule's id with the old one as `replaces`, and the next deploy finishes the replacement before anything else. The old rule leaves its policies only after every join of the new one has landed, so the detection keeps running in at least one of the two rules at every step.
+
+### Example
+
+```text illustrative
+sysdig_deploy_partial: replace rule 10188574 ('Terminal shell in container') with a rule named 'Terminal shell in a container': done: create rule 10190011, add rule 10190011 to policy 'opentide detections' (10105700); not done: remove 'Terminal shell in container' from the policies that hold it, delete rule 10188574; the next deploy finishes the replacement: sysdig_policy_write_conflict: update policy 'opentide detections (2)': removing rule 'Terminal shell in container' did not hold after a retry (the policy read back without it): the policy is being changed on the tenant meanwhile; deploy again
+```
+
+### How to fix
+
+Fix what the step's own code reports, commit deployment state (it holds the pending replacement), and deploy again: the next deploy joins whatever policy still lacks the new rule, then retires the old one.
+
 ## sysdig_exception_shape
 
 An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`).
@@ -9125,7 +9145,7 @@ Run `opentide migrate sysdig --live --apply`: it resolves each name to its id on
 
 A new Sysdig rule joins no runtime policy.
 
-Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`) whose `configurations.sysdig.policies` is an empty list, and shown by an editor running `opentide lsp start`. Sysdig runs only the rules a policy holds, so a rule in no policy never alerts. A block's `policies` replaces the tenant's, so an empty list does not mean "the tenant's": leave `policies` out to take them. A tuning (`append_to_rule`) joins no policy and is exempt.
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`) whose `configurations.sysdig.policies` is an empty list, and shown by an editor running `opentide lsp start`. Sysdig runs only the rules a policy holds, so a rule in no policy never alerts. A block's `policies` replaces the tenant's, so an empty list does not mean "the tenant's": leave `policies` out to take them. A tuning (`append_to_rule`) joins no policy and is exempt. `opentide deploy` reports it too when a renamed rule, which it replaces, would join no policy: retiring the old rule would then leave the detection running in none, so nothing is changed.
 
 ### Example
 
@@ -9140,6 +9160,22 @@ configurations:
 ### How to fix
 
 Name at least one Sysdig policy id (`policies: [101]`), or leave `policies` out so the rule joins the tenant's policies.
+
+## sysdig_policy_unrecorded
+
+A runtime policy holds the Sysdig rule though deploy did not add it there.
+
+Severity: warning. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`) when a policy holds the rule by hand (or from an earlier opentide) and is not one of the block's policies. A replacement (a renamed rule) takes the old rule out of every policy that holds it so that it can delete it, but adds the new rule only to the block's policies: a membership deploy did not make is not carried to the new name, and the warning names each such policy.
+
+### Example
+
+```text illustrative
+sysdig_policy_unrecorded: policy 'SOC on-call' (10105712) held the old rule 'Terminal shell in container', which deployment state does not record for this block: the rule 'Terminal shell in a container' was not added to it
+```
+
+### How to fix
+
+If the rule should run in that policy, add the policy's id to the block's `policies` (or the tenant's) and deploy again; otherwise nothing is needed.
 
 ## sysdig_policy_write_conflict
 
@@ -9189,6 +9225,38 @@ sysdig_rate_limited: create rule: still rate limited after 3 retries: Too many r
 
 Deploy again later, or deploy fewer rules in one run. Other clients that share the token (Terraform, scripts) spend the same limit.
 
+## sysdig_rule_in_use
+
+Sysdig refused to delete a rule a runtime policy still holds.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`). Sysdig refuses to delete a rule that a policy holds (`400`, `still being used by policies`), so deploy first takes the rule out of every policy of the tenant's policy list that holds it, then deletes it. The refusal means a policy took the rule after deploy listed the policies. Deployment state is kept as it was before that delete, so the next deploy tries again.
+
+### Example
+
+```text illustrative
+sysdig_rule_in_use: delete rule 10188574: a policy still holds the rule (HTTP 400: Rule is still being used by policies): a policy joined it after the policies were listed; deploy again
+```
+
+### How to fix
+
+Deploy again: the next run lists the policies afresh and takes the rule out of the one that joined it. If it keeps failing, something adds the rule back to a policy (the console, Terraform, another deploy); stop it first.
+
+## sysdig_rule_name_taken
+
+Another Sysdig rule already has the name a renamed rule needs.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`) whose Falco rule name differs from the name of the rule deployment state records. Sysdig keeps a rule's name on update, so deploy replaces a renamed rule: it creates a rule under the new name before it retires the old one. Before any write it asks Sysdig for the rules that have the new name (`GET /api/secure/rules/groups?name=`). A rule there that is not a tuning (`append_to_rule`, which shares its base rule's name) and is not the rule deployment state binds to the block fails the rule, and nothing is changed: Sysdig would refuse a second rule of that name, or the two would run as one.
+
+### Example
+
+```text illustrative
+sysdig_rule_name_taken: tenant production already has a rule named 'Terminal shell in container' (id 10188574) that deployment state does not bind to this block; rename the block, or delete that rule in Sysdig Secure; nothing was changed
+```
+
+### How to fix
+
+Give the block a name no other rule on the tenant has, or delete the other rule in Sysdig Secure if it is a leftover (for example a rule an earlier, unconfirmed create made). Then deploy again.
+
 ## sysdig_rule_shape
 
 A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both.
@@ -9209,7 +9277,7 @@ Change the file where the frame points, then run `opentide validate` again.
 
 Sysdig answered a rule update without applying it.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.0`). Deploy reads the rule and sends the update with the version it read. Sysdig answers `200` to an update whose version is no longer the rule's and keeps the rule as it was, so deploy checks the answer: it must carry a higher version and the rule sent, compared as sysdig-1.1 normalises it: text with trailing white space ignored, `tags` as a set, a missing `source` as `syscall`, `priority` without case, exceptions with Falco's defaults, and Sysdig's own additions left out. An answer without them, or a `409`, fails the rule rather than report it updated. Sysdig also keeps a rule's name: an update that renames a rule is reported here.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.0`). Deploy reads the rule and sends the update with the version it read. Sysdig answers `200` to an update whose version is no longer the rule's and keeps the rule as it was, so deploy checks the answer: it must carry a higher version and the rule sent, compared as sysdig-1.1 normalises it: text with trailing white space ignored, `tags` as a set, a missing `source` as `syscall`, `priority` without case, exceptions with Falco's defaults, and Sysdig's own additions left out. An answer without them, or a `409`, fails the rule rather than report it updated. Sysdig also keeps a rule's name on update, so a renamed rule is never updated: deploy replaces it ([`sysdig_deploy_partial`](#sysdig_deploy_partial)).
 
 ### Example
 
@@ -9219,7 +9287,7 @@ sysdig_rule_write_dropped: update rule 10188574: the tenant answered HTTP 200 wi
 
 ### How to fix
 
-Deploy again: the next deploy reads the rule's current version. If it keeps failing, something else changes the rule between the read and the write (the console, Terraform, another deploy); stop it first. A renamed block's rule is kept under its old name on Sysdig.
+Deploy again: the next deploy reads the rule's current version. If it keeps failing, something else changes the rule between the read and the write (the console, Terraform, another deploy); stop it first.
 
 ## sysdig_source
 
