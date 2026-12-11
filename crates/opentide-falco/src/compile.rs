@@ -101,9 +101,6 @@ struct Check {
     field: Option<String>,
     /// A plain field name, with no argument: `evt.type`, for the event check.
     plain: Option<String>,
-    /// The catalogue field the check reads, with or without an argument
-    /// (`evt.around` for `evt.around[T]`).
-    name: Option<String>,
 }
 
 const NUMERIC: &[&str] = &[
@@ -144,10 +141,20 @@ const LIST_TYPES: &[&str] = &[
 /// Why Sysdig refuses `base modifier (...)`, and what to write instead: none
 /// of Sysdig's validators (the Linux agent's libsinsp, falcocloud) parses an
 /// operator modifier (EU3, 2026-12-11: `unexpected token after 'anyof'`).
-fn modifier_message(base: &str, modifier: &str) -> String {
+pub(crate) fn modifier_message(base: &str, modifier: &str) -> String {
+    // `oneof` is exactly one value matching, so only the forms that are
+    // `in` for distinct values rewrite directly; `!= anyof` is nearly always
+    // true as written, and `!= allof` is `not ... in`.
     let instead = match (base, modifier) {
-        ("=" | "==", "anyof" | "oneof") => "write `in (...)`".to_string(),
+        ("=" | "==", "anyof" | "oneof") | ("!=", "oneof") => {
+            "write `in (...)` (for distinct values)".to_string()
+        }
+        ("!=", "allof") => "write `not field in (...)`".to_string(),
+        ("!=", _) => "as written it means `(field != a or field != b)`, which is nearly always true: you likely mean `not field in (...)`".to_string(),
         (_, "allof") => format!("expand it as `(field {base} a and field {base} b)`"),
+        (_, "oneof") => format!(
+            "there is no direct rewrite, as `oneof` means exactly one value matches: expand it with `and` and `not` (`(field {base} a and not field {base} b) or (not field {base} a and field {base} b)`) or split the rule"
+        ),
         _ => format!("expand it as `(field {base} a or field {base} b)`"),
     };
     format!(
@@ -156,7 +163,7 @@ fn modifier_message(base: &str, modifier: &str) -> String {
 }
 
 /// `(op, modifier)` from a parsed operator (`= anyof`, `contains`).
-fn split_op(op: &str) -> (&str, Option<&str>) {
+pub(crate) fn split_op(op: &str) -> (&str, Option<&str>) {
     match op.split_once(' ') {
         Some((o, m)) => (o, Some(m)),
         None => (op, None),
@@ -1012,6 +1019,22 @@ impl<'c> Compiler<'c> {
                 if !self.compare(&check, op, *op_span) {
                     return;
                 }
+                // libsinsp refuses any operator but `=` on `evt.around`
+                // when it reads a value (`evt.around[T] != D`), once, at the
+                // operator. The field always has its argument here.
+                if matches!(&**right, Expr::Value(..) | Expr::List(..))
+                    && split_op(op).0 != "="
+                    && check
+                        .field
+                        .as_deref()
+                        .is_some_and(|f| f.starts_with("evt.around["))
+                {
+                    self.error(
+                        codes::FALCO_OPERATOR_TYPE,
+                        "evt.around supports only '=' comparison operator",
+                        *op_span,
+                    );
+                }
                 self.right_side(&check, op, right);
             }
             _ => {}
@@ -1176,17 +1199,6 @@ impl<'c> Compiler<'c> {
             if check.plain.as_deref() == Some("evt.type") {
                 self.event_value(&value, span);
             }
-            // `evt.around` always takes its argument (`evt.around[T]`).
-            match check.name.as_deref() {
-                Some("evt.around") if base != "=" => {
-                    self.error(
-                        codes::FALCO_OPERATOR_TYPE,
-                        "evt.around supports only '=' comparison operator",
-                        span,
-                    );
-                }
-                _ => {}
-            }
         }
     }
 
@@ -1343,7 +1355,6 @@ impl<'c> Compiler<'c> {
                     no_transformer: r.field.no_transformer,
                     field: Some(full),
                     plain: (arg.is_none()).then(|| r.field.name.clone()),
-                    name: Some(r.field.name.clone()),
                 })
             }
             Err(FieldError::Argument(message)) => {
@@ -1398,7 +1409,6 @@ impl<'c> Compiler<'c> {
             no_transformer: false,
             field: None,
             plain: None,
-            name: None,
         })
     }
 
@@ -1525,7 +1535,6 @@ fn literal(list: bool) -> Check {
         no_transformer: false,
         field: None,
         plain: None,
-        name: None,
     }
 }
 

@@ -7,7 +7,8 @@
 //!   analysis and [`analyze_blocks`]), against the Sysdig profile of its
 //!   source.
 //! - Every rule under `invalid/` names the code it must raise in its first
-//!   line (`Expected code: falco_unknown_field.`), and raises it as an error;
+//!   line (`Expected code: falco_unknown_field.`), and raises it as its only
+//!   error code;
 //!   or, for a name the tenant could define (a misspelt macro), a warning
 //!   with its suggestion (`Expected warning: falco_unknown_macro
 //!   (spawned_process).`), until a tenant snapshot makes it an error (#3493).
@@ -130,11 +131,15 @@ fn every_invalid_rule_raises_the_error_it_names() {
             .map(|(_, c)| c.trim_end_matches('.'))
             .unwrap_or_else(|| panic!("{path}: the first line names no expected code"));
         let found = findings(&path, &text);
+        // Exactly that error: an unrelated one does not hide behind it.
+        let errors: BTreeSet<&str> = found
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.code.as_str())
+            .collect();
         assert!(
-            found
-                .iter()
-                .any(|d| d.code == expected && d.severity == Severity::Error),
-            "{path}: expected an error {expected}, found {:?}",
+            errors == BTreeSet::from([expected]),
+            "{path}: expected only the error {expected}, found {:?}",
             found
                 .iter()
                 .map(|d| (&d.code, d.severity, &d.message))
