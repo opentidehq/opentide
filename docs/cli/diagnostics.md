@@ -244,9 +244,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`external_id_shape`](#external_id_shape) | A vendor rule id in deployment state has the wrong form. |
 | [`falco_append_condition`](#falco_append_condition) | A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not. |
 | [`falco_bare_list_operand`](#falco_bare_list_operand) | In a Sysdig rule of source `k8s_audit`, `in`, `intersects` or `pmatch` takes a bare word or list name instead of a list in parentheses: libsinsp accepts it, but Sysdig's `k8s_audit` validator refuses the rule at deploy. Write `in (create)`. |
-| [`falco_definition_kind`](#falco_definition_kind) | A Falco definition holds exactly one of `macro` and `list`: a macro with a non-blank `condition` and no `items`, a list with `items` and no `condition`; an appended list adds at least one item. |
-| [`falco_definition_name`](#falco_definition_name) | A Falco definition's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword. |
-| [`falco_definition_platform`](#falco_definition_platform) | A Falco definition deploys to Sysdig only: `configurations` holds `sysdig`, with a `status` and no keys but `enabled`, `status`, `tenants` and `flags`. |
+| [`falco_definition_cycle`](#falco_definition_cycle) | On a Sysdig tenant, the entries of `platforms/sysdig-falco.toml` name each other in a cycle (macros through their conditions, lists through their items), so no order deploys them. |
+| [`falco_definition_name`](#falco_definition_name) | A Falco macro's or list's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword. |
 | [`falco_deprecated_field`](#falco_deprecated_field) | A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the value it used to. |
 | [`falco_exception`](#falco_exception) | A rule exception Falco refuses: comparison operators, field and value counts, or a value the field's type cannot hold. |
 | [`falco_field_argument`](#falco_field_argument) | A known Falco field is used with an argument it refuses, or without one it requires (libsinsp's field rules: `proc.aname[N]` takes an index, `evt.arg.NAME` an event argument). |
@@ -502,14 +501,18 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_exception_shape`](#sysdig_exception_shape) | An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`). |
 | [`sysdig_falco_base_missing`](#sysdig_falco_base_missing) | An append to a Falco macro or list has no base on the Sysdig tenant or in the run. |
 | [`sysdig_falco_changed`](#sysdig_falco_changed) | A Falco entry on the tenant was changed since the last deploy, and deploy overwrites it. |
+| [`sysdig_falco_config`](#sysdig_falco_config) | An entry of `platforms/sysdig-falco.toml` has a shape the file does not allow: an unknown key, a missing or mistyped `name`, `tenants`, `condition` or `items`, an empty `tenants`, a macro with `items`, a list with `condition`, or an appended list with no items. |
+| [`sysdig_falco_duplicate`](#sysdig_falco_duplicate) | Two enabled entries of `platforms/sysdig-falco.toml` share a kind, name, append and tenant: a name has one base and one append per tenant, and a variant for another tenant lists that tenant only. |
 | [`sysdig_falco_failed`](#sysdig_falco_failed) | Sysdig refused a Falco entry's write, so the rules that name it are held back. |
 | [`sysdig_falco_in_use`](#sysdig_falco_in_use) | A Falco base to delete is still named, or Sysdig refused the delete. |
 | [`sysdig_falco_managed`](#sysdig_falco_managed) | A Falco macro or list that deploy would write is managed by Sysdig. |
 | [`sysdig_falco_name_taken`](#sysdig_falco_name_taken) | A Falco macro or list base is already defined on the Sysdig tenant. |
+| [`sysdig_falco_not_deployed`](#sysdig_falco_not_deployed) | A rule names a macro or list that `platforms/sysdig-falco.toml` defines for other tenants but not for one the rule reaches (and that tenant's snapshot or the Falco defaults lack), so the name is undefined there. |
 | [`sysdig_falco_overwritten`](#sysdig_falco_overwritten) | A Falco entry was written by someone else right after deploy's update. |
 | [`sysdig_falco_recreated`](#sysdig_falco_recreated) | A Falco entry was gone from the tenant, and deploy created it again. |
 | [`sysdig_falco_retirable`](#sysdig_falco_retirable) | A Falco base is kept on the tenant until a run retires definitions. |
 | [`sysdig_falco_retire_skipped`](#sysdig_falco_retire_skipped) | A Falco base was not retired because a rule of the run failed on the tenant. |
+| [`sysdig_falco_tenant`](#sysdig_falco_tenant) | An entry of `platforms/sysdig-falco.toml` names a tenant that `platforms/sysdig.toml` does not configure. |
 | [`sysdig_falco_unverified`](#sysdig_falco_unverified) | A Falco base to retire is on a tenant with no committed snapshot. |
 | [`sysdig_list_in_value`](#sysdig_list_in_value) | A block list name appears in an exception value where Falco's expansion would not produce a value list. |
 | [`sysdig_list_self_reference`](#sysdig_list_self_reference) | A block list names itself as one of its items, so its own name stays in the expanded condition. |
@@ -4703,53 +4706,37 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
 
-## falco_definition_kind
+## falco_definition_cycle
 
-A Falco definition holds exactly one of `macro` and `list`: a macro with a non-blank `condition` and no `items`, a list with `items` and no `condition`; an appended list adds at least one item.
+On a Sysdig tenant, the entries of `platforms/sysdig-falco.toml` name each other in a cycle (macros through their conditions, lists through their items), so no order deploys them.
 
-Reported by `opentide validate` (its `schema` check) on a Falco definition's file (`falco::1.0`, draft, under `objects/falco-definitions/`), as an error. An editor running `opentide lsp start` shows what `opentide validate` reports on the object.
+Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
 ### Example
 
 ```text
-opentide validate --type falco
+opentide validate query
 ```
 
 ### How to fix
 
-Change the definition where the frame points, then run `opentide validate` again.
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
 
 ## falco_definition_name
 
-A Falco definition's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword.
+A Falco macro's or list's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword.
 
-Reported by `opentide validate` (its `schema` check) on a Falco definition's file (`falco::1.0`, draft, under `objects/falco-definitions/`), as an error. An editor running `opentide lsp start` shows what `opentide validate` reports on the object.
-
-### Example
-
-```text
-opentide validate --type falco
-```
-
-### How to fix
-
-Change the definition where the frame points, then run `opentide validate` again.
-
-## falco_definition_platform
-
-A Falco definition deploys to Sysdig only: `configurations` holds `sysdig`, with a `status` and no keys but `enabled`, `status`, `tenants` and `flags`.
-
-Reported by `opentide validate` (its `schema` check) on a Falco definition's file (`falco::1.0`, draft, under `objects/falco-definitions/`), as an error. An editor running `opentide lsp start` shows what `opentide validate` reports on the object.
+Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
 ### Example
 
 ```text
-opentide validate --type falco
+opentide validate query
 ```
 
 ### How to fix
 
-Change the definition where the frame points, then run `opentide validate` again.
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
 
 ## falco_deprecated_field
 
@@ -9358,6 +9345,38 @@ sysdig_falco_changed: the list 'ci_runners' (id 5120) is at version 5 on the ten
 
 If the console edit should stay, copy it into `sysdig-falco.toml` before the next deploy.
 
+## sysdig_falco_config
+
+An entry of `platforms/sysdig-falco.toml` has a shape the file does not allow: an unknown key, a missing or mistyped `name`, `tenants`, `condition` or `items`, an empty `tenants`, a macro with `items`, a list with `condition`, or an appended list with no items.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sysdig_falco_duplicate
+
+Two enabled entries of `platforms/sysdig-falco.toml` share a kind, name, append and tenant: a name has one base and one append per tenant, and a variant for another tenant lists that tenant only.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
 ## sysdig_falco_failed
 
 Sysdig refused a Falco entry's write, so the rules that name it are held back.
@@ -9422,6 +9441,22 @@ sysdig_falco_name_taken: the list 'ci_runners' is already defined on the tenant 
 
 Make the entry an append (`append = true`) to the base the tenant has, rename it, or adopt the existing entry by writing it into the tenant's state file `.opentide/states/sysdig-falco/<tenant>.json` as `{"append": false, "id": "5120", "kind": "list", "name": "ci_runners"}`; the next deploy reads it and updates it from then on.
 
+## sysdig_falco_not_deployed
+
+A rule names a macro or list that `platforms/sysdig-falco.toml` defines for other tenants but not for one the rule reaches (and that tenant's snapshot or the Falco defaults lack), so the name is undefined there.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
 ## sysdig_falco_overwritten
 
 A Falco entry was written by someone else right after deploy's update.
@@ -9485,6 +9520,22 @@ sysdig_falco_retire_skipped: a rule failed, was held back, or ended partial on t
 ### How to fix
 
 Fix the failed rule and deploy again.
+
+## sysdig_falco_tenant
+
+An entry of `platforms/sysdig-falco.toml` names a tenant that `platforms/sysdig.toml` does not configure.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
 
 ## sysdig_falco_unverified
 

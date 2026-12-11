@@ -33,7 +33,7 @@ use opentide_schema::generate::catalog::CATALOG_DIR;
 use opentide_schema::generate::router::{schema_artifact_name, template_artifact_name};
 use opentide_schema::generate::template::Options;
 use opentide_schema::generate::workspace::{
-    OBJECT_FAMILIES, identifiers_for_families, object_template,
+    CORE_OBJECT_TYPES, identifiers_for_families, object_template,
 };
 use opentide_schema::platforms::PlatformId;
 use opentide_schema::tree::{Node, NodeRef, Value};
@@ -915,7 +915,7 @@ impl Doctor<'_> {
         );
         let mut missing = Vec::new();
         let mut stale = Vec::new();
-        for id in identifiers_for_families(&OBJECT_FAMILIES) {
+        for id in identifiers_for_families(&CORE_OBJECT_TYPES) {
             let name = template_artifact_name(&id);
             let target = folder.join(&name);
             if !target.is_file() {
@@ -969,7 +969,7 @@ impl Doctor<'_> {
             &["paths", "paths", "opentide", "schemas"],
             ".opentide/schemas/",
         );
-        let mut names: Vec<String> = identifiers_for_families(&OBJECT_FAMILIES)
+        let mut names: Vec<String> = identifiers_for_families(&CORE_OBJECT_TYPES)
             .iter()
             .map(schema_artifact_name)
             .collect();
@@ -1712,7 +1712,7 @@ impl Doctor<'_> {
                 .iter()
                 .filter_map(|item| item.as_str().map(str::to_owned))
                 .collect(),
-            _ => OBJECT_FAMILIES
+            _ => CORE_OBJECT_TYPES
                 .iter()
                 .map(|&family| family.to_owned())
                 .collect(),
@@ -1770,7 +1770,7 @@ impl Doctor<'_> {
                 .iter()
                 .filter_map(|item| item.as_str().map(str::to_owned))
                 .collect(),
-            _ => OBJECT_FAMILIES
+            _ => CORE_OBJECT_TYPES
                 .iter()
                 .map(|&family| family.to_owned())
                 .collect(),
@@ -2947,7 +2947,7 @@ mod tests {
         assert!(
             get("templates_fresh")[0]
                 .1
-                .starts_with("5 template(s) missing")
+                .starts_with("4 template(s) missing")
         );
         assert_eq!(get("schemas_fresh")[0].0, "warn");
         assert_eq!(report.outcome.status, Status::Issues);
@@ -2963,7 +2963,7 @@ mod tests {
             required_metadata: parse_lint_config(None).unwrap().required_metadata,
             indent: 0,
         };
-        for id in identifiers_for_families(&OBJECT_FAMILIES) {
+        for id in identifiers_for_families(&CORE_OBJECT_TYPES) {
             let text = object_template(&id.to_string(), &options).unwrap().unwrap();
             std::fs::write(templates.join(template_artifact_name(&id)), text).unwrap();
         }
@@ -2975,7 +2975,7 @@ mod tests {
             .unwrap();
         assert_eq!(fresh.1, "pass", "{fresh:?}");
         // One byte off is stale.
-        let first = identifiers_for_families(&OBJECT_FAMILIES)[0].clone();
+        let first = identifiers_for_families(&CORE_OBJECT_TYPES)[0].clone();
         let path = templates.join(template_artifact_name(&first));
         let mut text = std::fs::read_to_string(&path).unwrap();
         text.push('\n');

@@ -176,13 +176,6 @@ fn lookup_takes_the_identifier_as_written() {
 /// The object families and a valid document of each registered revision.
 const VALID: &[(&str, &str)] = &[
     (
-        "falco::1.0",
-        "name: List\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000004\n  schema: falco::1.0\n  \
-         version: 1\n  created: '2026-01-01'\n  modified: '2026-01-02'\n  tlp: clear\ndescription: d\n\
-         falco:\n  list: ci_runners\n  items: [gitlab-runner]\nconfigurations:\n  sysdig:\n    \
-         status: PRODUCTION\n",
-    ),
-    (
         "objective::1.0",
         "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  \
          schema: objective::1.0\n  version: 1\n  created: '2026-01-01'\n  modified: '2026-01-02'\n  \
@@ -284,7 +277,7 @@ fn an_unknown_revision_is_checked_against_the_newest_without_the_unknown_key_che
     assert!(errors[0].span.is_some());
 
     // A registered revision keeps the unknown-key check.
-    let text = VALID[3]
+    let text = VALID[2]
         .1
         .replace("description: d\n", "description: d\nadded_later: 1\n");
     let errors = read_errors(&text, "rule");
@@ -438,11 +431,9 @@ fn every_revision_in_the_corpora_dispatches_to_its_struct() {
         seen.insert(revision.identifier);
     }
     assert!(files > 10, "{files} corpus files");
-    // `falco::1.0` is newer than the recorded revision table, which has no
-    // case of it. Its cases are `objects::falco`'s tests and `VALID`'s.
     let objects: BTreeSet<&str> = REVISIONS
         .iter()
-        .filter(|revision| revision.kind == Kind::Object && revision.identifier != "falco::1.0")
+        .filter(|revision| revision.kind == Kind::Object)
         .map(|revision| revision.identifier)
         .collect();
     assert_eq!(seen, objects, "every object revision is in the corpora");
@@ -507,15 +498,14 @@ proptest! {
     #[test]
     fn revision_dispatch_is_total_over_identifiers(
         written in identifier(),
-        family in prop::sample::select(vec!["rule", "threat", "objective", "falco"]),
+        family in prop::sample::select(vec!["rule", "threat", "objective"]),
     ) {
         // Valid as every registered revision of its family: the rule has no
         // `reviewed`, which `rule::1.0` refuses.
         let template = match family {
-            "falco" => VALID[0],
-            "rule" => VALID[2],
-            "threat" => VALID[4],
-            _ => VALID[1],
+            "rule" => VALID[1],
+            "threat" => VALID[3],
+            _ => VALID[0],
         };
         // A JSON string is a YAML 1.2 double-quoted scalar.
         let quoted = serde_json::to_string(&written).unwrap();

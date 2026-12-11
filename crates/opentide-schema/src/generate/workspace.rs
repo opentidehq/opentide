@@ -4,7 +4,6 @@
 //! workspace, `/`-separated; the host writes the files.
 
 use crate::configuration::lint::parse_lint_config;
-use crate::objects::falco::FalcoDefinitionV1_0;
 use crate::objects::objective::ObjectiveV1_0;
 use crate::objects::platform::{
     BitdefenderConfig, CarbonBlackConfig, CrowdstrikeConfig, DatadogConfig, ElasticConfig,
@@ -22,12 +21,8 @@ use super::router::{router, schema_artifact_name, template_artifact_name};
 use super::snippets::{core_snippet, platform_snippet};
 use super::template::{Options, TemplateError, render};
 
-/// The object families the generator writes schemas and templates for: the
-/// core families (`threat`, `objective`, `rule`) and the optional `falco`
-/// family (draft), an organisation's Falco macros and lists. No object names
-/// a Falco definition by UUID, so it has no object vocabulary
-/// ([`crate::vocab::OBJECT_TYPES`]).
-pub const OBJECT_FAMILIES: [&str; 4] = ["threat", "objective", "rule", "falco"];
+/// The Tide object families (`CORE_OBJECT_TYPES`).
+pub const CORE_OBJECT_TYPES: [&str; 3] = ["threat", "objective", "rule"];
 
 /// Folder under the templates directory that holds the platform templates.
 pub const PLATFORM_TEMPLATES_DIR: &str = "platforms";
@@ -63,7 +58,6 @@ pub fn object_template(
         "rule::1.1" => render::<RuleV1_1>(options)?,
         "threat::1.0" => render::<ThreatVectorV1_0>(options)?,
         "objective::1.0" => render::<ObjectiveV1_0>(options)?,
-        "falco::1.0" => render::<FalcoDefinitionV1_0>(options)?,
         _ => return Ok(None),
     }))
 }
@@ -268,7 +262,7 @@ pub fn templates(config: Node<'_>) -> Result<Vec<Artifact>, GenerateError> {
     };
     let mut artifacts: Vec<Artifact> = Vec::new();
     for family in &settings.metaschemas {
-        if !OBJECT_FAMILIES.contains(&family.as_str()) {
+        if !CORE_OBJECT_TYPES.contains(&family.as_str()) {
             continue;
         }
         let Some(configured) = settings.template_for(family) else {
@@ -416,7 +410,7 @@ pub fn router_artifact(config: Node<'_>) -> Artifact {
         .find(|(key, _)| key == "router")
         .and_then(|(_, value)| value.clone())
         .unwrap_or_else(|| "opentide.schema.json".to_owned());
-    let ids = identifiers_for_families(&OBJECT_FAMILIES);
+    let ids = identifiers_for_families(&CORE_OBJECT_TYPES);
     Artifact {
         path: join(&settings.schemas_dir, &name),
         text: super::json::to_text(&router(&ids)),
@@ -427,7 +421,7 @@ pub fn router_artifact(config: Node<'_>) -> Artifact {
 /// (`schema_artifact_name`): where `generate schemas` writes them.
 pub fn schema_paths(config: Node<'_>) -> Vec<(SchemaId, String)> {
     let settings = Settings::of(config);
-    identifiers_for_families(&OBJECT_FAMILIES)
+    identifiers_for_families(&CORE_OBJECT_TYPES)
         .into_iter()
         .map(|id| {
             let name = settings
@@ -683,19 +677,13 @@ enabled = true
 
     #[test]
     fn identifiers_are_the_object_revisions_sorted() {
-        let ids: Vec<String> = identifiers_for_families(&OBJECT_FAMILIES)
+        let ids: Vec<String> = identifiers_for_families(&CORE_OBJECT_TYPES)
             .iter()
             .map(ToString::to_string)
             .collect();
         assert_eq!(
             ids,
-            [
-                "falco::1.0",
-                "objective::1.0",
-                "rule::1.0",
-                "rule::1.1",
-                "threat::1.0"
-            ]
+            ["objective::1.0", "rule::1.0", "rule::1.1", "threat::1.0"]
         );
     }
 
@@ -778,7 +766,7 @@ enabled = true
                 .map(|(id, path)| (id.to_string(), path))
                 .collect()
         };
-        let pairs = |items: [(&str, &str); 5]| -> Vec<(String, String)> {
+        let pairs = |items: [(&str, &str); 4]| -> Vec<(String, String)> {
             items
                 .iter()
                 .map(|(id, path)| ((*id).to_owned(), (*path).to_owned()))
@@ -788,7 +776,6 @@ enabled = true
         assert_eq!(
             named(schema_paths(tree.node())),
             pairs([
-                ("falco::1.0", "sch/falco.1.0.schema.json"),
                 ("objective::1.0", "sch/objective.1.0.schema.json"),
                 ("rule::1.0", "sch/r10.json"),
                 ("rule::1.1", "sch/rule.1.1.schema.json"),
@@ -802,7 +789,6 @@ enabled = true
         assert_eq!(
             named(schema_paths(tree.node())),
             pairs([
-                ("falco::1.0", ".opentide/schemas/falco.1.0.schema.json"),
                 (
                     "objective::1.0",
                     ".opentide/schemas/objective.1.0.schema.json"
@@ -816,7 +802,7 @@ enabled = true
         assert_eq!(written.path, ".opentide/schemas/opentide.schema.json");
         assert_eq!(
             written.text,
-            super::super::json::to_text(&router(&identifiers_for_families(&OBJECT_FAMILIES)))
+            super::super::json::to_text(&router(&identifiers_for_families(&CORE_OBJECT_TYPES)))
         );
         assert_eq!(
             visibility_schema_path(tree.node()),
@@ -835,7 +821,6 @@ enabled = true
         assert_eq!(
             paths(&artifacts),
             [
-                "sch/falco.1.0.schema.json",
                 "sch/objective.1.0.schema.json",
                 "sch/r10.json",
                 "sch/rule.1.1.schema.json",
@@ -844,11 +829,11 @@ enabled = true
             ]
         );
         assert_eq!(
-            artifacts[5].text,
+            artifacts[4].text,
             super::super::schema::editor_text(&super::super::schema::visibility_schema())
         );
         assert_eq!(
-            artifacts[2].text,
+            artifacts[1].text,
             super::super::schema::editor_text(
                 &super::super::schema::revision_schema("rule::1.0", &sources).unwrap()
             )

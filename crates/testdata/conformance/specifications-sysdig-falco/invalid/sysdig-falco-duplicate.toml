@@ -1,0 +1,10 @@
+# sysdig_falco_duplicate: two bases of one name on one tenant.
+[[lists]]
+name = "ci_runners"
+tenants = ["sysdig-eu3"]
+items = ["gitlab-runner"]
+
+[[lists]]
+name = "ci_runners"
+tenants = ["sysdig-eu3", "sysdig-us2"]
+items = ["buildkite-agent"]

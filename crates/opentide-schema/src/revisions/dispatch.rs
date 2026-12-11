@@ -34,7 +34,7 @@ use super::{Kind, Revision, SchemaId, lookup, newest};
 use crate::error::{ErrorKind, ExpectedType, ValueRule, codes};
 use crate::from_node::{self, messages};
 use crate::node::Document;
-use crate::objects::{FalcoDefinitionV1_0, ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
+use crate::objects::{ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
 use crate::tree::{Node, Value};
 use crate::{PathSegment, SchemaError};
 
@@ -66,16 +66,8 @@ pub struct ExThreatVectorV1_0(ThreatVectorV1_0);
 #[verifier::external_body]
 pub struct ExObjectiveV1_0(ObjectiveV1_0);
 
-/// `FalcoDefinitionV1_0`, opaque to the proofs.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-#[verifier::external_body]
-pub struct ExFalcoDefinitionV1_0(FalcoDefinitionV1_0);
-
-/// One Tide object, as the revision its `metadata.schema` names. Object
-/// families and revisions are an open set: match with a wildcard arm.
+/// One Tide object, as the revision its `metadata.schema` names.
 #[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
 pub enum TideObject {
     /// `rule::1.0`.
     RuleV1_0(Box<RuleV1_0>),
@@ -85,8 +77,6 @@ pub enum TideObject {
     ThreatV1_0(Box<ThreatVectorV1_0>),
     /// `objective::1.0`.
     ObjectiveV1_0(Box<ObjectiveV1_0>),
-    /// `falco::1.0` (draft).
-    FalcoV1_0(Box<FalcoDefinitionV1_0>),
 }
 
 /// What `metadata` is, as far as dispatch asks.
@@ -214,7 +204,6 @@ impl Serialize for TideObject {
             Self::RuleV1_1(rule) => rule.serialize(serializer),
             Self::ThreatV1_0(threat) => threat.serialize(serializer),
             Self::ObjectiveV1_0(objective) => objective.serialize(serializer),
-            Self::FalcoV1_0(definition) => definition.serialize(serializer),
         }
     }
 }
@@ -227,7 +216,6 @@ impl TideObject {
             Self::RuleV1_1(_) => RuleV1_1::SCHEMA_IDENTIFIER,
             Self::ThreatV1_0(_) => ThreatVectorV1_0::SCHEMA_IDENTIFIER,
             Self::ObjectiveV1_0(_) => ObjectiveV1_0::SCHEMA_IDENTIFIER,
-            Self::FalcoV1_0(_) => FalcoDefinitionV1_0::SCHEMA_IDENTIFIER,
         }
     }
 
@@ -487,11 +475,6 @@ fn convert(
         ObjectiveV1_0::SCHEMA_IDENTIFIER => boxed(
             from_node::from_document::<ObjectiveV1_0>(document),
             TideObject::ObjectiveV1_0,
-        ),
-        FalcoDefinitionV1_0::SCHEMA_IDENTIFIER => boxed(
-            from_node::from_document::<FalcoDefinitionV1_0>(document)
-                .map_err(crate::objects::falco::spec_codes),
-            TideObject::FalcoV1_0,
         ),
         RuleV1_0::SCHEMA_IDENTIFIER => boxed(
             from_node::from_document::<RuleV1_0>(document),

@@ -252,10 +252,12 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
     compiler.sysdig = ctx.sysdig;
     compiler.tenants.clone_from(&ctx.tenants);
-    compiler.definitions = std::sync::Arc::clone(&ctx.definitions);
-    compiler.reached = ctx
-        .reached()
-        .map(|r| r.into_iter().map(str::to_owned).collect());
+    compiler.definitions.clone_from(&ctx.definitions);
+    if ctx.definitions.is_some() {
+        compiler.reached = ctx
+            .reached()
+            .map(|r| r.into_iter().map(str::to_owned).collect());
+    }
     compiler.condition(ast);
     for f in compiler.findings {
         let mut d = match f.level {
@@ -716,10 +718,12 @@ pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
             let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
             compiler.sysdig = ctx.sysdig;
             compiler.tenants.clone_from(&ctx.tenants);
-            compiler.definitions = std::sync::Arc::clone(&ctx.definitions);
-            compiler.reached = ctx
-                .reached()
-                .map(|r| r.into_iter().map(str::to_owned).collect());
+            compiler.definitions.clone_from(&ctx.definitions);
+            if ctx.definitions.is_some() {
+                compiler.reached = ctx
+                    .reached()
+                    .map(|r| r.into_iter().map(str::to_owned).collect());
+            }
             let ok = compiler.output_token(&expr);
             if ok {
                 for f in compiler

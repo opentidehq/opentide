@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use crate::objects::role::{FieldRole, fields_with_roles};
-use crate::objects::{FalcoDefinitionV1_0, ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
+use crate::objects::{ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
 
 /// The object revisions with a model, by identifier, each with its schema.
 fn models() -> &'static [(&'static str, Value)] {
@@ -23,10 +23,6 @@ fn models() -> &'static [(&'static str, Value)] {
             (
                 "objective::1.0",
                 schemars::schema_for!(ObjectiveV1_0).to_value(),
-            ),
-            (
-                "falco::1.0",
-                schemars::schema_for!(FalcoDefinitionV1_0).to_value(),
             ),
         ]
     })

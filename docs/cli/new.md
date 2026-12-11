@@ -1,6 +1,6 @@
 ---
 title: opentide new
-description: Scaffold a threat, objective, rule or Falco definition from the generated template, named the way lint expects and valid as soon as it is written.
+description: Scaffold a threat, objective or rule from the generated template, named the way lint expects and valid as soon as it is written.
 ---
 
 # opentide new
@@ -21,12 +21,11 @@ opentide validate --file objects/rules/suspicious-lsass-access.yaml
 | `threat` | `--name`, `--path` |
 | `objective` | `--name`, `--threat UUID` (repeatable: fills `objective.threats`), `--path` |
 | `rule` | `--name`, `--platform` (repeatable: one configuration block each), `--objective UUID` (an objective or a signal UUID: fills `detection_model`), `--path` |
-| `falco` | `--name`, `--path`. An organisation's Falco macro or list (`falco::1.0`, draft), under `objects/falco-definitions/`: set `falco.macro` or `falco.list` and its `condition` or `items` |
 
 | Option | Purpose |
 |--------|---------|
 | `--name` | The object's `name`. The filename is its slug, or follows the `style` set in `lint.toml` (see below) |
-| `--path` | A file to write, or a folder to write it in. A file name without `.yaml` or `.yml` gets `.yaml`, the only files the catalogue loads. Default: the family's folder from the workspace configuration (`objects/threats/`, `objects/objectives/`, `objects/rules/`, `objects/falco-definitions/`). opentide reads a family's objects from that folder only: a file written anywhere else (a folder below it, or outside the workspace) gets a warning that opentide will not index, validate, share, document or deploy it, and no `opentide validate --file` next step |
+| `--path` | A file to write, or a folder to write it in. A file name without `.yaml` or `.yml` gets `.yaml`, the only files the catalogue loads. Default: the family's folder from the workspace configuration (`objects/threats/`, `objects/objectives/`, `objects/rules/`). opentide reads a family's objects from that folder only: a file written anywhere else (a folder below it, or outside the workspace) gets a warning that opentide will not index, validate, share, document or deploy it, and no `opentide validate --file` next step |
 | `--platform` | `sentinel`, `microsoft_defender`, `splunk`, `sentinel_one`, `crowdstrike`, `harfanglab`, `carbon_black_cloud`, `elastic`, `sysdig`, `bitdefender`, `graylog`, `exabeam`, `google_secops` or `datadog` |
 | `--objective`, `--threat` | The UUID of an object already in the catalogue; `--objective` also takes the UUID of a signal an objective defines (`objective.signals[].uuid`), which `detection_model` then names as written. A malformed UUID exits `2` with `usage_invalid_value`; one no object carries exits `2` with `reference_not_found` |
 

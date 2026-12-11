@@ -2251,6 +2251,7 @@ fn tenant(
             })
             .collect(),
         rules: rules.iter().map(|r| (*r).to_owned()).collect(),
+        ..Default::default()
     })
 }
 
@@ -2370,6 +2371,7 @@ fn defining(
             })
             .collect(),
         rules: std::collections::BTreeSet::new(),
+        ..Default::default()
     })
 }
 
@@ -2876,12 +2878,11 @@ fn the_kept_expansion_follows_the_blocks_list_order() {
     assert!(!misplaced(&block(["zz_b", "zz_a"])));
 }
 
-/// A workspace `falco::1.0` definition of `kind`, deploying to `tenants`
-/// (`None`: every tenant; empty: none).
-fn workspace_definition(
+/// An entry of `platforms/sysdig-falco.toml` of `kind`, for `tenants`.
+fn entry(
     kind: opentide_core::sysdig::DefinitionKind,
     name: &str,
-    tenants: Option<&[&str]>,
+    tenants: &[&str],
 ) -> opentide_core::sysdig::Definition {
     opentide_core::sysdig::Definition {
         kind,
@@ -2897,24 +2898,43 @@ fn workspace_definition(
         } else {
             Vec::new()
         },
-        tenants: tenants.map(|t| t.iter().map(|t| (*t).to_owned()).collect()),
-        path: format!("objects/falco-definitions/{name}.yaml"),
+        tenants: tenants.iter().map(|t| (*t).to_owned()).collect(),
+        path: ".opentide/configurations/platforms/sysdig-falco.toml".to_owned(),
     }
 }
 
-/// A Sysdig context with these workspace definitions, snapshotted tenants,
-/// and block `tenants`.
-fn with_definitions(
+/// An append to `name` for `tenants`.
+fn append(
+    kind: opentide_core::sysdig::DefinitionKind,
+    name: &str,
+    tenants: &[&str],
+    text: &str,
+) -> opentide_core::sysdig::Definition {
+    let mut d = entry(kind, name, tenants);
+    d.append = true;
+    if kind == opentide_core::sysdig::DefinitionKind::Macro {
+        d.condition = text.to_owned();
+    } else {
+        d.items = vec![text.to_owned()];
+    }
+    d
+}
+
+/// A Sysdig context over the file's entries, the tenants the workspace
+/// configures, their snapshots, and the block's `tenants`.
+fn workspace_ctx(
     definitions: Vec<opentide_core::sysdig::Definition>,
-    tenants: Vec<(&str, std::sync::Arc<opentide_core::sysdig::TenantNames>)>,
+    configured: &[&str],
+    snapshots: Vec<(&str, std::sync::Arc<opentide_core::sysdig::TenantNames>)>,
     block_tenants: Option<&[&str]>,
 ) -> Context {
     Context {
         sysdig: true,
         macro_condition: true,
-        definitions: std::sync::Arc::from(definitions),
+        definitions: Some(std::sync::Arc::from(definitions)),
         block_tenants: block_tenants.map(|t| t.iter().map(|t| (*t).to_owned()).collect()),
-        tenants: tenants
+        configured_tenants: configured.iter().map(|t| (*t).to_owned()).collect(),
+        tenants: snapshots
             .into_iter()
             .map(|(t, n)| (t.to_owned(), n))
             .collect(),
@@ -2922,142 +2942,168 @@ fn with_definitions(
     }
 }
 
-/// #3493, falco-1.0 Resolution: a bare name resolves against the block, then
-/// the workspace's definitions that deploy to the rule's tenants, then the
-/// snapshot. A name a definition has but not for a tenant the rule reaches
-/// is `sysdig_falco_not_deployed`.
+/// sysdig-1.1 1.13: a bare name resolves per tenant the rule reaches (its
+/// block's `tenants`, else every configured Sysdig tenant, with or without a
+/// snapshot): an entry for some of them leaves the others to their snapshot
+/// or the defaults, and is `sysdig_falco_not_deployed` naming those where
+/// nothing defines the name.
 #[test]
-fn workspace_definitions_resolve_before_the_snapshot() {
+fn a_name_resolves_for_each_tenant_the_rule_reaches() {
     use opentide_core::sysdig::DefinitionKind::Macro;
     let rule = "ws_macro and proc.name = bash";
-    let every = workspace_definition(Macro, "ws_macro", None);
-    let eu3_only = workspace_definition(Macro, "ws_macro", Some(&["eu3"]));
-    let nowhere = workspace_definition(Macro, "ws_macro", Some(&[]));
-    // Without a snapshot: a definition that deploys somewhere is known.
+    let eu3_only = || vec![entry(Macro, "ws_macro", &["eu3"])];
+    let empty = tenant(&[], &[], &[]);
+    let not_deployed = |ctx: &Context| {
+        let d = analyze_with(rule, ctx).diagnostics;
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(
+            (d[0].code.as_str(), d[0].severity),
+            (codes::SYSDIG_FALCO_NOT_DEPLOYED, Severity::Error)
+        );
+        d[0].message.clone()
+    };
+    // No block tenants: every configured tenant; us2 has nothing.
+    let message = not_deployed(&workspace_ctx(
+        eu3_only(),
+        &["eu3", "us2"],
+        Vec::new(),
+        None,
+    ));
+    assert!(
+        message.contains("tenant `us2`") && !message.contains("eu3"),
+        "{message}"
+    );
+    assert!(codes_of(rule, &workspace_ctx(eu3_only(), &["eu3"], Vec::new(), None)).is_empty());
+    // The block's `tenants` win over the configured ones.
     assert!(
         codes_of(
             rule,
-            &with_definitions(vec![every.clone()], Vec::new(), None)
+            &workspace_ctx(eu3_only(), &["eu3", "us2"], Vec::new(), Some(&["eu3"]))
         )
         .is_empty()
     );
-    assert!(
-        codes_of(
-            rule,
-            &with_definitions(vec![eu3_only.clone()], Vec::new(), None)
-        )
-        .is_empty()
-    );
-    // The block's tenants must each be reached.
-    assert!(
-        codes_of(
-            rule,
-            &with_definitions(vec![eu3_only.clone()], Vec::new(), Some(&["eu3"]))
-        )
-        .is_empty()
-    );
-    let d = analyze_with(
-        rule,
-        &with_definitions(vec![eu3_only.clone()], Vec::new(), Some(&["eu3", "us2"])),
-    )
-    .diagnostics;
-    assert_eq!(d.len(), 1, "{d:?}");
+    let message = not_deployed(&workspace_ctx(
+        eu3_only(),
+        &["eu3", "us2"],
+        Vec::new(),
+        Some(&["eu3", "us2"]),
+    ));
+    assert!(message.contains("tenant `us2`"), "{message}");
+    // A snapshot of eu3 only: us2, configured without a snapshot, is reached.
+    let message = not_deployed(&workspace_ctx(
+        eu3_only(),
+        &["eu3", "us2"],
+        vec![("eu3", std::sync::Arc::clone(&empty))],
+        None,
+    ));
+    assert!(message.contains("tenant `us2`"), "{message}");
+    // A block tenant without a snapshot, beside a snapshotted one.
+    let message = not_deployed(&workspace_ctx(
+        eu3_only(),
+        &[],
+        vec![("eu3", std::sync::Arc::clone(&empty))],
+        Some(&["eu3", "us2"]),
+    ));
+    assert!(message.contains("tenant `us2`"), "{message}");
+    // No tenant known anywhere: every tenant, so an entry is enough.
+    assert!(codes_of(rule, &workspace_ctx(eu3_only(), &[], Vec::new(), None)).is_empty());
+    // No entries: unchanged.
+    let d = analyze_with(rule, &workspace_ctx(Vec::new(), &["eu3"], Vec::new(), None)).diagnostics;
     assert_eq!(
         (d[0].code.as_str(), d[0].severity),
-        (codes::SYSDIG_FALCO_NOT_DEPLOYED, Severity::Error)
+        (codes::FALCO_UNKNOWN_MACRO, Severity::Warning)
     );
-    assert!(
-        d[0].message.contains("tenant `us2`") && !d[0].message.contains("eu3"),
-        "{}",
-        d[0].message
-    );
-    // A definition that deploys nowhere.
-    let d = analyze_with(rule, &with_definitions(vec![nowhere], Vec::new(), None)).diagnostics;
-    assert_eq!(d[0].code, codes::SYSDIG_FALCO_NOT_DEPLOYED, "{d:?}");
-    assert!(
-        d[0].message.contains("deploys to no tenant"),
-        "{}",
-        d[0].message
-    );
-    // With a snapshot that lacks the name, the workspace still defines it.
+    // The block's own macro comes first.
+    let mut block = workspace_ctx(eu3_only(), &["eu3", "us2"], Vec::new(), None);
+    block
+        .macros
+        .insert("ws_macro".into(), "proc.name = x".into());
+    assert!(codes_of(rule, &block).is_empty());
+}
+
+/// sysdig-1.1 1.13: a tenant the file leaves out resolves the name through
+/// its own snapshot, or, without a snapshot, a bundled default.
+#[test]
+fn a_tenants_own_names_stand_in_for_an_entry_for_others() {
+    use opentide_core::sysdig::DefinitionKind::{List, Macro};
+    let rule = "ws_macro and proc.name = bash";
+    let eu3_only = || vec![entry(Macro, "ws_macro", &["eu3"])];
+    let serving = || defining(&[("ws_macro", "proc.name = tenant")], &[]);
     let empty = tenant(&[], &[], &[]);
     assert!(
         codes_of(
             rule,
-            &with_definitions(
-                vec![every.clone()],
-                vec![("eu3", std::sync::Arc::clone(&empty))],
+            &workspace_ctx(
+                eu3_only(),
+                &["eu3", "us2"],
+                vec![("eu3", std::sync::Arc::clone(&empty)), ("us2", serving())],
                 None
             )
         )
         .is_empty()
     );
-    // ...for each snapshotted tenant it deploys to; another is named.
+    // A snapshot that lacks it: an error naming only that tenant.
     let d = analyze_with(
         rule,
-        &with_definitions(
-            vec![eu3_only],
+        &workspace_ctx(
+            eu3_only(),
+            &["eu3", "us2", "ap1"],
             vec![
                 ("eu3", std::sync::Arc::clone(&empty)),
-                ("us2", std::sync::Arc::clone(&empty)),
+                ("us2", serving()),
+                ("ap1", std::sync::Arc::clone(&empty)),
             ],
             None,
         ),
     )
     .diagnostics;
     assert_eq!(d.len(), 1, "{d:?}");
-    assert_eq!(d[0].code, codes::SYSDIG_FALCO_NOT_DEPLOYED);
-    assert!(d[0].message.contains("tenant `us2`"), "{}", d[0].message);
-    // The block's own macro comes first.
-    let mut block = with_definitions(
-        vec![workspace_definition(Macro, "ws_macro", Some(&[]))],
-        Vec::new(),
-        None,
+    assert!(
+        d[0].message.contains("tenant `ap1`") && !d[0].message.contains("us2"),
+        "{}",
+        d[0].message
     );
-    block
-        .macros
-        .insert("ws_macro".into(), "proc.name = x".into());
-    assert!(codes_of(rule, &block).is_empty());
-    // No definitions: unchanged.
-    let d = analyze_with(rule, &with_definitions(Vec::new(), Vec::new(), None)).diagnostics;
-    assert_eq!(
-        (d[0].code.as_str(), d[0].severity),
-        (codes::FALCO_UNKNOWN_MACRO, Severity::Warning)
-    );
-}
-
-/// #3493, falco-1.0 Resolution: a workspace list definition, in a value
-/// list and bare, as a macro definition.
-#[test]
-fn workspace_list_definitions_resolve_before_the_snapshot() {
-    use opentide_core::sysdig::DefinitionKind::List;
-    let empty = tenant(&[], &[], &[]);
-    // A workspace list, in a value list and bare.
-    let list = workspace_definition(List, "ws_ips", None);
+    // Without a snapshot: the bundled defaults, else an error.
     assert!(
         codes_of(
-            "fd.sip in (ws_ips)",
-            &with_definitions(vec![list.clone()], Vec::new(), None)
-        )
-        .is_empty()
-    );
-    assert!(
-        codes_of(
-            "fd.sip in (ws_ips)",
-            &with_definitions(
-                vec![list],
-                vec![("eu3", std::sync::Arc::clone(&empty))],
+            "spawned_process and proc.name = bash",
+            &workspace_ctx(
+                vec![entry(Macro, "spawned_process", &["eu3"])],
+                &["eu3", "us2"],
+                Vec::new(),
                 None
             )
         )
         .is_empty()
     );
     let d = analyze_with(
+        rule,
+        &workspace_ctx(eu3_only(), &["eu3", "us2"], Vec::new(), None),
+    )
+    .diagnostics;
+    assert_eq!(d[0].code, codes::SYSDIG_FALCO_NOT_DEPLOYED, "{d:?}");
+    // A list in a value list, the same.
+    let d = analyze_with(
         "fd.sip in (ws_ips)",
-        &with_definitions(
-            vec![workspace_definition(List, "ws_ips", Some(&["eu3"]))],
+        &workspace_ctx(
+            vec![entry(List, "ws_ips", &["eu3"])],
+            &["eu3", "us2"],
+            vec![
+                ("eu3", std::sync::Arc::clone(&empty)),
+                ("us2", defining(&[], &[("ws_ips", &["9.9.9.9"])])),
+            ],
+            None,
+        ),
+    )
+    .diagnostics;
+    assert!(d.is_empty(), "{d:?}");
+    let d = analyze_with(
+        "fd.sip in (ws_ips)",
+        &workspace_ctx(
+            vec![entry(List, "ws_ips", &["eu3"])],
+            &["eu3", "us2"],
             Vec::new(),
-            Some(&["us2"]),
+            None,
         ),
     )
     .diagnostics;
@@ -3068,8 +3114,9 @@ fn workspace_list_definitions_resolve_before_the_snapshot() {
     );
     let d = analyze_with(
         "proc.name in ws_names",
-        &with_definitions(
-            vec![workspace_definition(List, "ws_names", Some(&[]))],
+        &workspace_ctx(
+            vec![entry(List, "ws_names", &["eu3"])],
+            &["eu3", "us2"],
             Vec::new(),
             None,
         ),
@@ -3078,116 +3125,253 @@ fn workspace_list_definitions_resolve_before_the_snapshot() {
     assert_eq!(d[0].code, codes::SYSDIG_FALCO_NOT_DEPLOYED, "{d:?}");
 }
 
-/// A workspace list's items count as a block list's do: a bare right-hand
-/// side naming a list of several items is misplaced, of one item is not;
-/// and a definition of the other kind leaves the name to the snapshot.
+/// sysdig-1.1 1.13: an append alone defines no name; with a base at a later
+/// step (snapshot, defaults) the name resolves there.
 #[test]
-fn workspace_definitions_are_read_by_kind_and_name() {
+fn an_append_without_a_base_defines_nothing() {
+    use opentide_core::sysdig::DefinitionKind::{List, Macro};
+    let empty = tenant(&[], &[], &[]);
+    let d = analyze_with(
+        "ws_a and proc.name = x",
+        &workspace_ctx(
+            vec![append(Macro, "ws_a", &["eu3"], "and a")],
+            &["eu3"],
+            vec![("eu3", std::sync::Arc::clone(&empty))],
+            None,
+        ),
+    )
+    .diagnostics;
+    assert_eq!(
+        (d[0].code.as_str(), d[0].severity),
+        (codes::FALCO_UNKNOWN_MACRO, Severity::Error),
+        "{d:?}"
+    );
+    assert!(d[0].message.contains("eu3"), "{}", d[0].message);
+    let d = analyze_with(
+        "ws_a and proc.name = x",
+        &workspace_ctx(
+            vec![append(Macro, "ws_a", &["eu3"], "and a")],
+            &["eu3"],
+            Vec::new(),
+            None,
+        ),
+    )
+    .diagnostics;
+    assert_eq!(
+        (d[0].code.as_str(), d[0].severity),
+        (codes::FALCO_UNKNOWN_MACRO, Severity::Warning),
+        "{d:?}"
+    );
+    let d = analyze_with(
+        "fd.sip in (ws_l)",
+        &workspace_ctx(
+            vec![append(List, "ws_l", &["eu3"], "x")],
+            &["eu3"],
+            Vec::new(),
+            None,
+        ),
+    )
+    .diagnostics;
+    assert_eq!(d[0].code, codes::FALCO_UNKNOWN_LIST, "{d:?}");
+    // A base in the snapshot, or in the defaults: known.
+    assert!(
+        codes_of(
+            "ws_a and proc.name = x",
+            &workspace_ctx(
+                vec![append(Macro, "ws_a", &["eu3"], "and a")],
+                &["eu3"],
+                vec![("eu3", defining(&[("ws_a", "proc.name = y")], &[]))],
+                None
+            )
+        )
+        .is_empty()
+    );
+    assert!(
+        codes_of(
+            "spawned_process and proc.name = x",
+            &workspace_ctx(
+                vec![append(Macro, "spawned_process", &["eu3"], "and a")],
+                &["eu3"],
+                Vec::new(),
+                None
+            )
+        )
+        .is_empty()
+    );
+    // A base in the file for the tenant counts.
+    assert!(
+        codes_of(
+            "ws_a and proc.name = x",
+            &workspace_ctx(
+                vec![
+                    append(Macro, "ws_a", &["eu3"], "and a"),
+                    entry(Macro, "ws_a", &["eu3"])
+                ],
+                &["eu3"],
+                Vec::new(),
+                None
+            )
+        )
+        .is_empty()
+    );
+    // An append alone does not hide the snapshot's entry from completion.
+    let snap = workspace_ctx(
+        vec![append(Macro, "ws_a", &["eu3"], "and a")],
+        &["eu3"],
+        vec![("eu3", defining(&[("ws_a", "proc.name = y")], &[]))],
+        None,
+    );
+    let macros = offered(&snap, "proc.name = x and ws_", "macro");
+    assert_eq!(macros.len(), 1, "{macros:?}");
+    assert_ne!(macros[0].1.as_deref(), Some("macro (workspace definition)"));
+}
+
+/// A list's items of the file are type-checked as a block list's; a list the
+/// tenants have with other items stays a name, as with snapshots; one that
+/// is not defined for the tenants the rule reaches is not expanded.
+#[test]
+fn workspace_list_items_are_type_checked() {
     use opentide_core::sysdig::DefinitionKind::List;
-    let one = |name: &str| {
-        let mut list = workspace_definition(List, name, None);
-        list.items.truncate(1);
-        list
-    };
-    let two = workspace_definition(List, "ws_ips", None);
+    let mut bad = entry(List, "ws_ports", &["eu3"]);
+    bad.items = vec!["notaport".to_owned()];
+    let found = codes_of(
+        "fd.sport in (ws_ports)",
+        &workspace_ctx(vec![bad.clone()], &["eu3"], Vec::new(), None),
+    );
+    assert!(!found.is_empty(), "{found:?}");
+    let mut good = bad.clone();
+    good.items = vec!["80".to_owned()];
+    assert!(
+        codes_of(
+            "fd.sport in (ws_ports)",
+            &workspace_ctx(vec![good.clone()], &["eu3"], Vec::new(), None)
+        )
+        .is_empty()
+    );
+    // An append's items are checked with the base's.
+    let found = codes_of(
+        "fd.sport in (ws_ports)",
+        &workspace_ctx(
+            vec![good.clone(), append(List, "ws_ports", &["eu3"], "notaport")],
+            &["eu3"],
+            Vec::new(),
+            None,
+        ),
+    );
+    assert!(!found.is_empty(), "{found:?}");
+    // The other tenant has no such list: the name is the error.
     assert_eq!(
         codes_of(
-            "fd.sip in ws_ips",
-            &with_definitions(vec![two, one("other")], Vec::new(), None)
+            "fd.sport in (ws_ports)",
+            &workspace_ctx(vec![bad], &["eu3", "us2"], Vec::new(), None)
+        ),
+        [codes::SYSDIG_FALCO_NOT_DEPLOYED]
+    );
+    // A bare list of several items is misplaced, of one item is not.
+    let mut two = entry(List, "ws_names", &["eu3"]);
+    two.items = vec!["bash".to_owned(), "sh".to_owned()];
+    let mut one = two.clone();
+    one.items = vec!["bash".to_owned()];
+    assert_eq!(
+        codes_of(
+            "proc.name in ws_names",
+            &workspace_ctx(vec![two], &["eu3"], Vec::new(), None)
         ),
         [codes::FALCO_MISPLACED_LIST]
     );
     assert!(
         codes_of(
-            "fd.sip in ws_ips",
-            &with_definitions(vec![one("ws_ips"), one("other")], Vec::new(), None)
+            "proc.name in ws_names",
+            &workspace_ctx(vec![one], &["eu3"], Vec::new(), None)
         )
         .is_empty()
     );
-    // A list definition is no macro definition: a macro of its name is
-    // unknown, not an undeployed definition.
-    let mut nowhere = workspace_definition(List, "ws_x", Some(&[]));
-    nowhere.items.truncate(1);
+}
+
+/// sysdig-1.1 1.13: hover shows a name's text as the tenants have it (base,
+/// then the appends for the tenant in file order), one text when they agree
+/// and one per tenant when they do not, with the file and the tenants the
+/// name is not defined for.
+#[test]
+fn hover_shows_each_tenants_text() {
+    use opentide_core::sysdig::DefinitionKind::{List, Macro};
+    let mut one = append(Macro, "ws_m", &["eu3", "us2"], "or a");
+    one.path = "first".to_owned();
+    let two = append(Macro, "ws_m", &["eu3"], "or b");
+    let defs = vec![
+        entry(Macro, "ws_m", &["eu3", "us2"]),
+        one,
+        two,
+        entry(List, "ws_ips", &["eu3"]),
+        entry(Macro, "ws_off", &["us2"]),
+    ];
+    let text = "ws_m and fd.sip in (ws_ips)";
+    let at = |needle: &str| text.find(needle).unwrap() + 1;
+    // eu3 and us2 differ by the second append.
+    let both = workspace_ctx(defs.clone(), &["eu3", "us2"], Vec::new(), None);
     assert_eq!(
-        codes_of(
-            "ws_x and proc.name = a",
-            &with_definitions(vec![nowhere], Vec::new(), None)
-        ),
-        [codes::FALCO_UNKNOWN_MACRO]
+        hover(text, at("ws_m"), &both).as_deref(),
+        Some(
+            "**`ws_m`** (macro, workspace definition)\n\n\
+             tenant `eu3`:\n```falco\nevt.type = execve or a or b\n```\n\n\
+             tenant `us2`:\n```falco\nevt.type = execve or a\n```\n\n\
+             Defined in `.opentide/configurations/platforms/sysdig-falco.toml`, `first`."
+        )
+    );
+    // One tenant: one text.
+    let eu3 = workspace_ctx(defs.clone(), &["eu3", "us2"], Vec::new(), Some(&["eu3"]));
+    assert_eq!(
+        hover(text, at("ws_m"), &eu3).as_deref(),
+        Some(
+            "**`ws_m`** (macro, workspace definition)\n\n\
+             ```falco\nevt.type = execve or a or b\n```\n\n\
+             Defined in `.opentide/configurations/platforms/sysdig-falco.toml`, `first`."
+        )
+    );
+    // A list for eu3 only, hovered where the rule reaches us2 too.
+    assert!(
+        hover(text, at("ws_ips"), &both)
+            .unwrap()
+            .ends_with("It is not defined for tenant `us2`: Sysdig has no `ws_ips` there.")
+    );
+    assert!(
+        hover("ws_off", 1, &eu3)
+            .unwrap()
+            .ends_with("It is not defined for tenant `eu3`: Sysdig has no `ws_off` there.")
     );
 }
 
-/// #3493, falco-1.0: hover on a name a workspace definition has shows its
-/// text (bases, then appends), the files, and the tenants it does not
-/// deploy to; completion offers the definitions that deploy to the rule's
-/// tenants, before the snapshot's and the defaults' names, which the
-/// workspace's names hide.
+/// sysdig-1.1 1.13: completion offers the names every tenant the rule
+/// reaches has from the file, before the snapshot's and the defaults'
+/// entries, which the file's names hide.
 #[test]
-fn workspace_definitions_have_hover_and_completion() {
+fn completion_offers_the_names_all_the_rules_tenants_have() {
     use opentide_core::sysdig::DefinitionKind::{List, Macro};
-    let mut append = workspace_definition(Macro, "ws_macro", None);
-    append.append = true;
-    append.condition = "or proc.name = sh".to_owned();
-    append.path = "objects/falco-definitions/ws-macro-append.yaml".to_owned();
-    // The append is listed first; the base still comes first in the text.
     let defs = vec![
-        append,
-        workspace_definition(Macro, "ws_macro", None),
-        workspace_definition(List, "ws_ips", Some(&["eu3"])),
-        workspace_definition(Macro, "spawned_process", Some(&[])),
+        entry(Macro, "ws_macro", &["eu3", "us2"]),
+        entry(Macro, "ws_eu3", &["eu3"]),
+        entry(List, "ws_ips", &["eu3", "us2"]),
+        entry(Macro, "spawned_process", &["eu3", "us2"]),
     ];
-    let ctx = with_definitions(defs.clone(), Vec::new(), Some(&["eu3"]));
-    let text = "ws_macro and fd.sip in (ws_ips)";
-    let at = |needle: &str| text.find(needle).unwrap() + 1;
-    assert_eq!(
-        hover(text, at("ws_macro"), &ctx).as_deref(),
-        Some(
-            "**`ws_macro`** (macro, workspace definition)\n\n```falco\nevt.type = execve or proc.name = sh\n```\n\n\
-             Defined in `objects/falco-definitions/ws-macro-append.yaml`, `objects/falco-definitions/ws_macro.yaml`."
-        )
-    );
-    assert_eq!(
-        hover(text, at("ws_ips"), &ctx).as_deref(),
-        Some(
-            "**`ws_ips`** (list, workspace definition)\n\n`10.0.0.1, 10.0.0.2`\n\n\
-             Defined in `objects/falco-definitions/ws_ips.yaml`."
-        )
-    );
-    let us2 = with_definitions(defs.clone(), Vec::new(), Some(&["us2"]));
-    assert!(
-        hover(text, at("ws_ips"), &us2)
-            .unwrap()
-            .ends_with("It does not deploy to tenant `us2`: Sysdig has no `ws_ips` there."),
-    );
-    assert!(
-        hover("spawned_process", 1, &ctx).unwrap().ends_with(
-            "It does not deploy to tenant `eu3`: Sysdig has no `spawned_process` there."
-        )
-    );
-    // Without known tenants, one that deploys nowhere says so.
-    let anywhere = with_definitions(
-        vec![workspace_definition(Macro, "spawned_process", Some(&[]))],
-        Vec::new(),
-        None,
-    );
-    assert!(
-        hover("spawned_process", 1, &anywhere)
-            .unwrap()
-            .ends_with("It deploys to no tenant: not enabled, or its status deploys nothing.")
-    );
-    // Completion: the deployed definitions; `spawned_process` is the
-    // workspace's (not deployed), so neither it nor the default is offered.
-    let macros: Vec<(String, Option<String>, Option<String>)> =
-        offered(&ctx, "proc.name = x and ", "macro");
+    let ctx = workspace_ctx(defs.clone(), &["eu3", "us2"], Vec::new(), None);
+    let macros = offered(&ctx, "proc.name = x and ", "macro");
     assert!(
         macros.contains(&(
             "ws_macro".to_owned(),
             Some("macro (workspace definition)".to_owned()),
-            Some("evt.type = execve or proc.name = sh".to_owned())
+            Some("evt.type = execve".to_owned())
         )),
         "{macros:?}"
     );
-    assert!(!macros.iter().any(|(label, ..)| label == "spawned_process"));
+    assert!(!macros.iter().any(|(label, ..)| label == "ws_eu3"));
+    // The default of a name the file defines is not offered again.
+    assert_eq!(
+        macros
+            .iter()
+            .filter(|(label, ..)| label == "spawned_process")
+            .count(),
+        1
+    );
     assert_eq!(
         offered(&ctx, "fd.sip in (ws_", "variable"),
         [(
@@ -3196,31 +3380,156 @@ fn workspace_definitions_have_hover_and_completion() {
             Some("10.0.0.1, 10.0.0.2".to_owned())
         )]
     );
-    assert!(offered(&us2, "fd.sip in (ws_", "variable").is_empty());
-    // A snapshot's name the workspace defines is the workspace's.
-    let snap = with_definitions(
+    // eu3 alone has ws_eu3.
+    let eu3 = workspace_ctx(defs.clone(), &["eu3", "us2"], Vec::new(), Some(&["eu3"]));
+    assert!(
+        offered(&eu3, "proc.name = x and ws_", "macro")
+            .iter()
+            .any(|(label, ..)| label == "ws_eu3")
+    );
+    // A snapshot's name the file defines is the file's.
+    let snap = workspace_ctx(
         defs,
-        vec![(
-            "eu3",
-            defining(
-                &[("ws_macro", "proc.name = tenant")],
-                &[("ws_ips", &["9.9.9.9"])],
+        &["eu3", "us2"],
+        vec![
+            (
+                "eu3",
+                defining(
+                    &[("ws_macro", "proc.name = tenant")],
+                    &[("ws_ips", &["9.9.9.9"])],
+                ),
             ),
-        )],
+            (
+                "us2",
+                defining(
+                    &[("ws_macro", "proc.name = tenant")],
+                    &[("ws_ips", &["9.9.9.9"])],
+                ),
+            ),
+        ],
         None,
     );
-    let offered_macros = offered(&snap, "proc.name = x and ws_", "macro");
+    let offered_macros = offered(&snap, "proc.name = x and ws_m", "macro");
     assert_eq!(offered_macros.len(), 1, "{offered_macros:?}");
     assert_eq!(
         offered_macros[0].1.as_deref(),
         Some("macro (workspace definition)")
     );
-    assert!(
-        hover("ws_macro", 1, &snap)
-            .unwrap()
-            .contains("workspace definition")
-    );
     let lists = offered(&snap, "fd.sip in (ws_", "variable");
     assert_eq!(lists.len(), 1, "{lists:?}");
     assert_eq!(lists[0].1.as_deref(), Some("list (workspace definition)"));
+}
+
+/// sysdig-falco 1.0, Resolution: a name the file only appends to has the
+/// snapshot's base: its own text, then the snapshot's appends the state file
+/// does not record, then the file's append. An older snapshot (no entries)
+/// gives its joined text, and the file's append follows it unless the state
+/// records an append of the name.
+#[test]
+fn an_append_on_a_snapshot_base_does_not_count_its_own_text_twice() {
+    use opentide_core::sysdig::DefinitionKind::{List, Macro};
+    use opentide_core::sysdig::{RecordedEntry, SnapshotEntry, TenantNames};
+    let entry = |id: i64, append: bool, condition: &str| SnapshotEntry {
+        id,
+        append,
+        condition: condition.to_owned(),
+        items: Vec::new(),
+    };
+    let names = |recorded: Vec<RecordedEntry>, entries: bool| {
+        let mut n = TenantNames::default();
+        n.macros
+            .insert("hook".to_owned(), "never_true or a or b".to_owned());
+        if entries {
+            n.macro_entries.insert(
+                "hook".to_owned(),
+                vec![
+                    entry(1, false, "never_true"),
+                    entry(2, true, "or a"),
+                    entry(3, true, "or b"),
+                ],
+            );
+        }
+        n.lists
+            .insert("l".to_owned(), vec!["x".to_owned(), "y".to_owned()]);
+        n.recorded = recorded;
+        std::sync::Arc::new(n)
+    };
+    let recorded = |id: i64| RecordedEntry {
+        kind: Macro,
+        name: "hook".to_owned(),
+        append: true,
+        id,
+    };
+    let file = || vec![append(Macro, "hook", &["eu3"], "or mine")];
+    let hover_of = |ctx: &Context| hover("hook", 1, ctx).unwrap();
+    // Entries: id 3 is deployed by us (recorded): the base, id 2, the file's.
+    let ctx = workspace_ctx(
+        file(),
+        &["eu3"],
+        vec![("eu3", names(vec![recorded(3)], true))],
+        None,
+    );
+    assert!(
+        hover_of(&ctx).contains("never_true or a or mine"),
+        "{}",
+        hover_of(&ctx)
+    );
+    // Nothing recorded: both snapshot appends stay, the file's follows.
+    let ctx = workspace_ctx(
+        file(),
+        &["eu3"],
+        vec![("eu3", names(Vec::new(), true))],
+        None,
+    );
+    assert!(hover_of(&ctx).contains("never_true or a or b or mine"));
+    // No entries, nothing recorded: the joined text, then the file's.
+    let ctx = workspace_ctx(
+        file(),
+        &["eu3"],
+        vec![("eu3", names(Vec::new(), false))],
+        None,
+    );
+    assert!(hover_of(&ctx).contains("never_true or a or b or mine"));
+    // No entries, an append recorded: the joined text already holds it.
+    let ctx = workspace_ctx(
+        file(),
+        &["eu3"],
+        vec![("eu3", names(vec![recorded(3)], false))],
+        None,
+    );
+    let shown = hover_of(&ctx);
+    assert!(shown.contains("never_true or a or b\n```"), "{shown}");
+    // A list through its entries, the same.
+    let mut n = TenantNames::default();
+    n.lists
+        .insert("l".to_owned(), vec!["x".to_owned(), "y".to_owned()]);
+    n.list_entries.insert(
+        "ws_list".to_owned(),
+        vec![
+            SnapshotEntry {
+                id: 5,
+                items: vec!["x".to_owned()],
+                ..Default::default()
+            },
+            SnapshotEntry {
+                id: 6,
+                append: true,
+                items: vec!["y".to_owned()],
+                ..Default::default()
+            },
+        ],
+    );
+    n.recorded = vec![RecordedEntry {
+        kind: List,
+        name: "ws_list".to_owned(),
+        append: true,
+        id: 6,
+    }];
+    let ctx = workspace_ctx(
+        vec![append(List, "ws_list", &["eu3"], "z")],
+        &["eu3"],
+        vec![("eu3", std::sync::Arc::new(n))],
+        None,
+    );
+    assert!(hover("ws_list", 1, &ctx).unwrap().contains("`x, z`"));
 }

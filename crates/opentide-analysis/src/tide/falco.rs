@@ -16,15 +16,15 @@ use crate::tide::yaml::YamlNode;
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use opentide_core::sysdig::{Definition, TenantNames, Tenants};
+use opentide_core::sysdig::{FalcoWorkspace, TenantNames, Tenants};
 
 thread_local! {
     /// The workspace's snapshotted Sysdig tenants for the analysis running
     /// on this thread ([`with_sysdig_tenants`]).
     static SYSDIG_TENANTS: RefCell<Option<Arc<Tenants>>> = const { RefCell::new(None) };
-    /// The workspace's `falco::1.0` definitions for the analysis running on
+    /// The workspace's `sysdig-falco.toml` entries for the analysis running on
     /// this thread ([`with_falco_definitions`]).
-    static FALCO_DEFINITIONS: RefCell<Option<Arc<[Definition]>>> = const { RefCell::new(None) };
+    static FALCO_DEFINITIONS: RefCell<Option<Arc<FalcoWorkspace>>> = const { RefCell::new(None) };
 }
 
 /// Runs `f` with `tenants` as the workspace's snapshotted Sysdig tenants
@@ -59,33 +59,36 @@ pub fn with_sysdig_tenants<R>(tenants: Option<Arc<Tenants>>, f: impl FnOnce() ->
     f()
 }
 
-/// Runs `f` with `definitions` as the workspace's `falco::1.0` definitions
-/// (falco-1.0, Resolution; #3493): a Sysdig block's bare names resolve
-/// against them after the block, before the snapshot. As
+/// Runs `f` with `workspace` as the workspace's `sysdig-falco.toml` entries and
+/// configured Sysdig tenants (sysdig-1.1 1.13; #3493): a Sysdig
+/// block's bare names resolve against the definitions that deploy to the
+/// tenants it reaches (its `tenants`, else the configured ones) after the
+/// block, before the snapshot. As
 /// [`with_sysdig_tenants`]: `None` keeps an enclosing scope, the scope is
 /// the calling thread's, and nothing outlives the call.
 pub fn with_falco_definitions<R>(
-    definitions: Option<Arc<[Definition]>>,
+    workspace: Option<Arc<FalcoWorkspace>>,
     f: impl FnOnce() -> R,
 ) -> R {
-    let Some(definitions) = definitions else {
+    let Some(workspace) = workspace else {
         return f();
     };
-    struct Restore(Option<Arc<[Definition]>>);
+    struct Restore(Option<Arc<FalcoWorkspace>>);
     impl Drop for Restore {
         fn drop(&mut self) {
             let previous = self.0.take();
             FALCO_DEFINITIONS.with(|cell| *cell.borrow_mut() = previous);
         }
     }
-    let previous = FALCO_DEFINITIONS.with(|cell| cell.replace(Some(definitions)));
+    let previous = FALCO_DEFINITIONS.with(|cell| cell.replace(Some(workspace)));
     let _restore = Restore(previous);
     f()
 }
 
-/// The workspace's definitions in scope ([`with_falco_definitions`]).
-fn scoped_definitions() -> Arc<[Definition]> {
-    FALCO_DEFINITIONS.with(|cell| cell.borrow().clone().unwrap_or_else(|| Arc::from([])))
+/// The workspace's definitions and configured tenants in scope
+/// ([`with_falco_definitions`]); `None` outside one, which costs nothing.
+fn scoped_workspace() -> Option<Arc<FalcoWorkspace>> {
+    FALCO_DEFINITIONS.with(|cell| cell.borrow().clone())
 }
 
 /// The tenants the block's `tenants` key names, when it names any.
@@ -141,12 +144,17 @@ pub(crate) fn context_for(block: Option<Node<'_>>, field_path: &[String]) -> Con
     };
     let text = |v: Option<Node<'_>>| v.and_then(|v| v.as_str()).map(str::to_string);
     // A Sysdig block's condition: the Sysdig agent's profile (sysdig-1.1).
+    let workspace = scoped_workspace();
     let mut ctx = Context {
         source: text(block.get("source")).filter(|s| !s.trim().is_empty()),
         sysdig: true,
         tenants: block_tenants(block),
-        definitions: scoped_definitions(),
-        block_tenants: named_tenants(block),
+        definitions: workspace.as_ref().map(|w| Arc::clone(&w.definitions)),
+        block_tenants: workspace.as_ref().and_then(|_| named_tenants(block)),
+        configured_tenants: workspace
+            .as_ref()
+            .map(|w| w.tenants.clone())
+            .unwrap_or_default(),
         ..Context::default()
     };
     if let Some(macros) = block.get("macros").and_then(|m| m.as_sequence()) {

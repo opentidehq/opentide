@@ -136,7 +136,7 @@ pub(crate) struct Root {
         clippy::option_option,
         reason = "None: not read yet; Some(None): read, no definitions; Some(Some(definitions)): read"
     )]
-    falco: RefCell<Option<Option<Arc<[opentide_core::sysdig::Definition]>>>>,
+    falco: RefCell<Option<Option<Arc<opentide_core::sysdig::FalcoWorkspace>>>>,
     /// The last `visibility.toml` text that parsed: a buffer that is not
     /// TOML yet (mid-edit) keeps these declarations.
     #[expect(
@@ -181,39 +181,22 @@ impl Root {
         self.sysdig.borrow_mut().take();
     }
 
-    /// An object file changed on disk: the `falco::1.0` definitions are
-    /// read again on the next request.
+    /// A configuration file changed on disk (`sysdig-falco.toml`, or the
+    /// `sysdig.toml` whose tenants it names): the Falco definitions are read
+    /// again on the next request.
     pub(crate) fn drop_falco(&self) {
         self.falco.borrow_mut().take();
     }
 
-    /// The object file at `path` changed on disk: the definitions are read
-    /// again on the next request ([`Root::drop_falco`]). Whether the file
-    /// was a `falco::1.0` definition or is one now, so that every analysis,
-    /// whose names resolve against the definitions, is out of date.
-    pub(crate) fn falco_changed(&self, path: &Path) -> bool {
-        let relative = path
-            .strip_prefix(&self.path)
-            .map(opentide_workspace::index::posix)
-            .unwrap_or_default();
-        let was = self.falco.borrow().as_ref().is_some_and(|read| {
-            read.as_ref()
-                .is_some_and(|definitions| definitions.iter().any(|d| d.path == relative))
-        });
-        self.drop_falco();
-        let is = std::fs::read_to_string(path).is_ok_and(|text| text.contains("falco::1.0"));
-        was || is
-    }
-
-    /// The root's `falco::1.0` definitions, read once ([`Root::falco`]).
-    fn falco_definitions(&self) -> Option<Arc<[opentide_core::sysdig::Definition]>> {
+    /// The root's Falco definitions, read once ([`Root::falco`]).
+    fn falco_definitions(&self) -> Option<Arc<opentide_core::sysdig::FalcoWorkspace>> {
         if let Some(read) = self.falco.borrow().as_ref() {
             return read.clone();
         }
-        let definitions =
-            opentide_workspace::catalogs::falco::definitions(&opentide_workspace::OsFs, &self.path);
-        let read: Option<Arc<[opentide_core::sysdig::Definition]>> =
-            (!definitions.is_empty()).then(|| Arc::from(definitions));
+        let workspace =
+            opentide_workspace::catalogs::falco::workspace(&opentide_workspace::OsFs, &self.path);
+        let read: Option<Arc<opentide_core::sysdig::FalcoWorkspace>> =
+            (!workspace.definitions.is_empty()).then(|| Arc::new(workspace));
         *self.falco.borrow_mut() = Some(read.clone());
         read
     }
@@ -1361,7 +1344,7 @@ impl WorkspaceHost for SessionHost<'_> {
             .and_then(|root| root.sysdig_tenants(|message| self.session.log_warning(message)))
     }
 
-    fn falco_definitions(&self) -> Option<Arc<[opentide_core::sysdig::Definition]>> {
+    fn falco_definitions(&self) -> Option<Arc<opentide_core::sysdig::FalcoWorkspace>> {
         self.root
             .and_then(|i| self.session.roots.get(i))
             .and_then(Root::falco_definitions)
@@ -2798,11 +2781,8 @@ impl Session {
         let mut placed = place_configuration_issues(&doc.text, issues);
         // An organisation's Falco macros and lists, read by the workspace's
         // parser, against the tenants `sysdig.toml` configures (#3493).
-        if opentide_analysis::sysdig_falco::is_falco_configuration(&path) {
-            placed.extend(crate::falco_config::diagnostics(
-                &doc.text,
-                &self.sysdig_configured_tenants(doc.root),
-            ));
+        if crate::falco_config::is_falco_configuration(&path) {
+            placed.extend(self.falco_findings(doc.root, &doc.text));
         }
         placed
     }
@@ -3072,25 +3052,65 @@ impl Session {
         read_text(&path).ok().map(|text| (path, text))
     }
 
-    /// The tenants the root's `platforms/sysdig.toml` configures, from the
-    /// editor when it is open, else from disk: what the Sysdig Falco file's
-    /// `tenants` are checked and completed against. None without a root or a
-    /// readable file.
-    pub(crate) fn sysdig_configured_tenants(&self, root: Option<usize>) -> Vec<String> {
-        let Some(r) = root.and_then(|root| self.roots.get(root)) else {
-            return Vec::new();
-        };
+    /// The text of the root's `platforms/sysdig.toml`, from the editor when
+    /// it is open, else from disk: what the Falco file's tenants are
+    /// configured by. `None` without a root or a readable file.
+    pub(crate) fn sysdig_toml(&self, root: Option<usize>) -> Option<String> {
+        let r = self.roots.get(root?)?;
         let path = r
             .path
             .join(".opentide/configurations/platforms/sysdig.toml")
             .display()
             .to_string();
-        let text = match self.open_at(&path_key(&path)) {
+        match self.open_at(&path_key(&path)) {
             Some(doc) => Some(doc.text.clone()),
             None => read_text(&path).ok(),
-        };
-        text.map(|text| opentide_analysis::sysdig_falco::configured_tenants(&text))
-            .unwrap_or_default()
+        }
+    }
+
+    /// The report entry of the root's `sysdig-falco.toml` when the editor has
+    /// not opened it: the findings of the file as it is on disk, for a pull
+    /// of the workspace (`only` `None`) or of that one file (`only`, a
+    /// [`path_key`]). `None` when there is no such file, it is open, or
+    /// another file is asked for.
+    pub(crate) fn closed_falco_entry(
+        &self,
+        root: usize,
+        open: &BTreeSet<String>,
+        build: &dyn Fn(&str, Vec<opentide_core::Diagnostic>) -> Option<ReportEntry>,
+        only: Option<&str>,
+    ) -> Option<ReportEntry> {
+        let path = self
+            .roots
+            .get(root)?
+            .path
+            .join(".opentide/configurations/platforms/sysdig-falco.toml")
+            .display()
+            .to_string();
+        let key = path_key(&path);
+        if open.contains(&key) || only.is_some_and(|only| only != key) {
+            return None;
+        }
+        let text = read_text(&path).ok()?;
+        let text = opentide_core::strip_bom(&text);
+        build(&path, self.falco_findings(Some(root), text))
+    }
+
+    /// The Falco file's findings for `text`, in the root `root`: the parser's
+    /// and the engine's, against the tenants' snapshots.
+    pub(crate) fn falco_findings(
+        &self,
+        root: Option<usize>,
+        text: &str,
+    ) -> Vec<opentide_core::Diagnostic> {
+        let snapshots = root
+            .and_then(|root| self.roots.get(root))
+            .and_then(|root| root.sysdig_tenants(|message| self.log_warning(message)));
+        crate::falco_config::diagnostics(
+            text,
+            self.sysdig_toml(root).as_deref(),
+            snapshots.as_deref(),
+        )
     }
 
     /// The language of a document, or `None` for a document this server does

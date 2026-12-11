@@ -620,7 +620,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "0"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "expected \"threat\", \"objective\", \"rule\" or \"falco\"",
+      "message": "expected \"threat\", \"objective\" or \"rule\"",
       "severity": "error"
     },
     {
@@ -1180,7 +1180,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "0"
       ],
       "file_path": "/w/.opentide/configurations/paths.toml",
-      "message": "expected \"threat\", \"objective\", \"rule\" or \"falco\"",
+      "message": "expected \"threat\", \"objective\" or \"rule\"",
       "severity": "error"
     },
     {
@@ -3147,7 +3147,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "revisions": "revisions.export.json"
           },
           "schemas": {
-            "falco": "falco.1.0.schema.json",
             "objective": "objective.1.0.schema.json",
             "router": "opentide.schema.json",
             "rule": "rule.1.0.schema.json",
@@ -3155,14 +3154,12 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "visibility": "visibility.1.0.schema.json"
           },
           "templates": {
-            "falco": "falco.1.0.template.yaml",
             "objective": "objective.1.0.template.yaml",
             "rule": "rule.1.0.template.yaml",
             "threat": "threat.1.0.template.yaml"
           }
         },
         "metaschemas": {
-          "falco": "falco",
           "objective": "objective",
           "rule": "rule",
           "threat": "threat"
@@ -3170,8 +3167,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "objects": [
           "threat",
           "objective",
-          "rule",
-          "falco"
+          "rule"
         ],
         "paths": {
           "docs": {
@@ -3184,7 +3180,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "root": ".opentide/exports/"
           },
           "objects": {
-            "falco": "objects/falco-definitions/",
             "objective": "objects/objectives/",
             "rule": "objects/rules/",
             "snippet_file": ".vscode/model-templates.code-snippets",
@@ -3488,7 +3483,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "revisions": "revisions.export.json"
           },
           "schemas": {
-            "falco": "falco.1.0.schema.json",
             "objective": "objective.1.0.schema.json",
             "router": "opentide.schema.json",
             "rule": "rule.1.0.schema.json",
@@ -3496,14 +3490,12 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "visibility": "visibility.1.0.schema.json"
           },
           "templates": {
-            "falco": "falco.1.0.template.yaml",
             "objective": "objective.1.0.template.yaml",
             "rule": "rule.1.0.template.yaml",
             "threat": "threat.1.0.template.yaml"
           }
         },
         "metaschemas": {
-          "falco": "falco",
           "objective": "objective",
           "rule": "rule",
           "threat": "threat"
@@ -3511,8 +3503,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "objects": [
           "threat",
           "objective",
-          "rule",
-          "falco"
+          "rule"
         ],
         "paths": {
           "docs": {
@@ -3525,7 +3516,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "root": ".opentide/exports/"
           },
           "objects": {
-            "falco": "objects/falco-definitions/",
             "objective": "objects/objectives/",
             "rule": "objects/rules/",
             "snippet_file": ".vscode/model-templates.code-snippets",
@@ -3800,7 +3790,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "revisions": "revisions.export.json"
           },
           "schemas": {
-            "falco": "falco.1.0.schema.json",
             "objective": "objective.1.0.schema.json",
             "router": "opentide.schema.json",
             "rule": "rule.1.0.schema.json",
@@ -3808,14 +3797,12 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "visibility": "visibility.1.0.schema.json"
           },
           "templates": {
-            "falco": "falco.1.0.template.yaml",
             "objective": "objective.1.0.template.yaml",
             "rule": "rule.1.0.template.yaml",
             "threat": "threat.1.0.template.yaml"
           }
         },
         "metaschemas": {
-          "falco": "falco",
           "objective": "objective",
           "rule": "rule",
           "threat": "threat"
@@ -3823,8 +3810,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "objects": [
           "threat",
           "objective",
-          "rule",
-          "falco"
+          "rule"
         ],
         "paths": {
           "docs": {
@@ -3837,7 +3823,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "root": ".opentide/exports/"
           },
           "objects": {
-            "falco": "objects/falco-definitions/",
             "objective": "objects/objectives/",
             "rule": "objects/rules/",
             "snippet_file": ".vscode/model-templates.code-snippets",
@@ -4102,7 +4087,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "revisions": "revisions.export.json"
           },
           "schemas": {
-            "falco": "falco.1.0.schema.json",
             "objective": "objective.1.0.schema.json",
             "router": "opentide.schema.json",
             "rule": "rule.1.0.schema.json",
@@ -4110,14 +4094,12 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "visibility": "visibility.1.0.schema.json"
           },
           "templates": {
-            "falco": "falco.1.0.template.yaml",
             "objective": "objective.1.0.template.yaml",
             "rule": "rule.1.0.template.yaml",
             "threat": "threat.1.0.template.yaml"
           }
         },
         "metaschemas": {
-          "falco": "falco",
           "objective": "objective",
           "rule": "rule",
           "threat": "threat"
@@ -4125,8 +4107,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "objects": [
           "threat",
           "objective",
-          "rule",
-          "falco"
+          "rule"
         ],
         "paths": {
           "docs": {
@@ -4139,7 +4120,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "root": ".opentide/exports/"
           },
           "objects": {
-            "falco": "objects/falco-definitions/",
             "objective": "objects/objectives/",
             "rule": "objects/rules/",
             "snippet_file": ".vscode/model-templates.code-snippets",
@@ -4400,7 +4380,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "revisions": "revisions.export.json"
           },
           "schemas": {
-            "falco": "falco.1.0.schema.json",
             "objective": "objective.1.0.schema.json",
             "router": "opentide.schema.json",
             "rule": "rule.1.0.schema.json",
@@ -4408,14 +4387,12 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "visibility": "visibility.1.0.schema.json"
           },
           "templates": {
-            "falco": "falco.1.0.template.yaml",
             "objective": "objective.1.0.template.yaml",
             "rule": "rule.1.0.template.yaml",
             "threat": "threat.1.0.template.yaml"
           }
         },
         "metaschemas": {
-          "falco": "falco",
           "objective": "objective",
           "rule": "rule",
           "threat": "threat"
@@ -4423,8 +4400,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "objects": [
           "threat",
           "objective",
-          "rule",
-          "falco"
+          "rule"
         ],
         "paths": {
           "docs": {
@@ -4437,7 +4413,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "root": ".opentide/exports/"
           },
           "objects": {
-            "falco": "objects/falco-definitions/",
             "objective": "objects/objectives/",
             "rule": "objects/rules/",
             "snippet_file": ".vscode/model-templates.code-snippets",
@@ -4575,7 +4550,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "0"
         ],
         "file_path": null,
-        "message": "paths.toml.objects.0: expected \"threat\", \"objective\", \"rule\" or \"falco\"",
+        "message": "paths.toml.objects.0: expected \"threat\", \"objective\" or \"rule\"",
         "severity": "error"
       },
       {
@@ -4758,7 +4733,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "revisions": "revisions.export.json"
           },
           "schemas": {
-            "falco": "falco.1.0.schema.json",
             "objective": "objective.1.0.schema.json",
             "router": "opentide.schema.json",
             "rule": "rule.1.0.schema.json",
@@ -4766,14 +4740,12 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "visibility": "visibility.1.0.schema.json"
           },
           "templates": {
-            "falco": "falco.1.0.template.yaml",
             "objective": "objective.1.0.template.yaml",
             "rule": "rule.1.0.template.yaml",
             "threat": "threat.1.0.template.yaml"
           }
         },
         "metaschemas": {
-          "falco": "falco",
           "objective": "objective",
           "rule": "rule",
           "threat": "threat"
@@ -4792,7 +4764,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "root": ".opentide/exports/"
           },
           "objects": {
-            "falco": "objects/falco-definitions/",
             "objective": "objects/objectives/",
             "rule": "objects/rules/",
             "snippet_file": ".vscode/model-templates.code-snippets",
@@ -5068,7 +5039,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "revisions": "revisions.export.json"
           },
           "schemas": {
-            "falco": "falco.1.0.schema.json",
             "objective": "objective.1.0.schema.json",
             "router": "opentide.schema.json",
             "rule": "rule.1.0.schema.json",
@@ -5076,14 +5046,12 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "visibility": "visibility.1.0.schema.json"
           },
           "templates": {
-            "falco": "falco.1.0.template.yaml",
             "objective": "objective.1.0.template.yaml",
             "rule": "rule.1.0.template.yaml",
             "threat": "threat.1.0.template.yaml"
           }
         },
         "metaschemas": {
-          "falco": "falco",
           "objective": "objective",
           "rule": "rule",
           "threat": "threat"
@@ -5091,8 +5059,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "objects": [
           "threat",
           "objective",
-          "rule",
-          "falco"
+          "rule"
         ],
         "paths": {
           "docs": {
@@ -5105,7 +5072,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "root": ".opentide/exports/"
           },
           "objects": {
-            "falco": "objects/falco-definitions/",
             "objective": "objects/objectives/",
             "rule": "objects/rules/",
             "snippet_file": ".vscode/model-templates.code-snippets",
@@ -5370,7 +5336,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "revisions": "revisions.export.json"
           },
           "schemas": {
-            "falco": "falco.1.0.schema.json",
             "objective": "objective.1.0.schema.json",
             "router": "opentide.schema.json",
             "rule": "rule.1.0.schema.json",
@@ -5378,14 +5343,12 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "visibility": "visibility.1.0.schema.json"
           },
           "templates": {
-            "falco": "falco.1.0.template.yaml",
             "objective": "objective.1.0.template.yaml",
             "rule": "rule.1.0.template.yaml",
             "threat": "threat.1.0.template.yaml"
           }
         },
         "metaschemas": {
-          "falco": "falco",
           "objective": "objective",
           "rule": "rule",
           "threat": "threat"
@@ -5393,8 +5356,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "objects": [
           "threat",
           "objective",
-          "rule",
-          "falco"
+          "rule"
         ],
         "paths": {
           "docs": {
@@ -5407,7 +5369,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "root": ".opentide/exports/"
           },
           "objects": {
-            "falco": "objects/falco-definitions/",
             "objective": "objects/objectives/",
             "rule": "objects/rules/",
             "snippet_file": ".vscode/model-templates.code-snippets",
@@ -5676,7 +5637,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "revisions": "revisions.export.json"
           },
           "schemas": {
-            "falco": "falco.1.0.schema.json",
             "objective": "objective.1.0.schema.json",
             "router": "opentide.schema.json",
             "rule": "rule.1.0.schema.json",
@@ -5684,14 +5644,12 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "visibility": "visibility.1.0.schema.json"
           },
           "templates": {
-            "falco": "falco.1.0.template.yaml",
             "objective": "objective.1.0.template.yaml",
             "rule": "rule.1.0.template.yaml",
             "threat": "threat.1.0.template.yaml"
           }
         },
         "metaschemas": {
-          "falco": "falco",
           "objective": "objective",
           "rule": "rule",
           "threat": "threat"
@@ -5699,8 +5657,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "objects": [
           "threat",
           "objective",
-          "rule",
-          "falco"
+          "rule"
         ],
         "paths": {
           "docs": {
@@ -5713,7 +5670,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "root": ".opentide/exports/"
           },
           "objects": {
-            "falco": "objects/falco-definitions/",
             "objective": "objects/objectives/",
             "rule": "objects/rules/",
             "snippet_file": ".vscode/model-templates.code-snippets",
@@ -6051,7 +6007,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "revisions": "revisions.export.json"
           },
           "schemas": {
-            "falco": "falco.1.0.schema.json",
             "objective": "objective.1.0.schema.json",
             "router": "opentide.schema.json",
             "rule": "rule.1.0.schema.json",
@@ -6059,14 +6014,12 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "visibility": "visibility.1.0.schema.json"
           },
           "templates": {
-            "falco": "falco.1.0.template.yaml",
             "objective": "objective.1.0.template.yaml",
             "rule": "rule.1.0.template.yaml",
             "threat": "threat.1.0.template.yaml"
           }
         },
         "metaschemas": {
-          "falco": "falco",
           "objective": "objective",
           "rule": "rule",
           "threat": "threat"
@@ -6074,8 +6027,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "objects": [
           "threat",
           "objective",
-          "rule",
-          "falco"
+          "rule"
         ],
         "paths": {
           "docs": {
@@ -6088,7 +6040,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "root": ".opentide/exports/"
           },
           "objects": {
-            "falco": "objects/falco-definitions/",
             "objective": "objects/objectives/",
             "rule": "objects/rules/",
             "snippet_file": ".vscode/model-templates.code-snippets",

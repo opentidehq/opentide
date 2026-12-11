@@ -400,6 +400,43 @@ impl Snapshot {
                 .map(|l| (l.name.clone(), l.items.clone()))
                 .collect(),
             rules: self.rules.iter().map(|r| r.name.clone()).collect(),
+            macro_entries: self
+                .macros
+                .iter()
+                .filter(|m| !m.entries.is_empty())
+                .map(|m| {
+                    let entries = m
+                        .entries
+                        .iter()
+                        .map(|e| opentide_core::sysdig::SnapshotEntry {
+                            id: e.id,
+                            append: m.appends.contains(&e.id),
+                            condition: e.condition.clone(),
+                            items: Vec::new(),
+                        })
+                        .collect();
+                    (m.name.clone(), entries)
+                })
+                .collect(),
+            list_entries: self
+                .lists
+                .iter()
+                .filter(|l| !l.entries.is_empty())
+                .map(|l| {
+                    let entries = l
+                        .entries
+                        .iter()
+                        .map(|e| opentide_core::sysdig::SnapshotEntry {
+                            id: e.id,
+                            append: l.appends.contains(&e.id),
+                            condition: String::new(),
+                            items: e.items.clone(),
+                        })
+                        .collect();
+                    (l.name.clone(), entries)
+                })
+                .collect(),
+            recorded: Vec::new(),
         }
     }
 }
@@ -417,12 +454,47 @@ pub fn tenant_names(
     tenants(fs, root)
         .into_iter()
         .filter_map(|tenant| match read(fs, root, &tenant) {
-            Ok(Some((snapshot, _))) => Some((tenant, std::sync::Arc::new(snapshot.names()))),
+            Ok(Some((snapshot, _))) => {
+                let mut names = snapshot.names();
+                names.recorded = recorded_entries(fs, root, &tenant);
+                Some((tenant, std::sync::Arc::new(names)))
+            }
             Ok(None) => None,
             Err(error) => {
                 unread(&tenant, &error);
                 None
             }
+        })
+        .collect()
+}
+
+/// The entries of `.opentide/states/sysdig-falco/<tenant>.json` (sysdig-falco
+/// 1.0, Deployment state) as the snapshot's resolution reads them: kind, name,
+/// append flag and id. A state file that is missing or does not read records
+/// nothing.
+fn recorded_entries(
+    fs: &dyn FileSystem,
+    root: &Path,
+    tenant: &str,
+) -> Vec<opentide_core::sysdig::RecordedEntry> {
+    use opentide_core::sysdig::{DefinitionKind, RecordedEntry};
+    let Ok(state) = crate::sysdig_falco::load_state(fs, root, tenant) else {
+        return Vec::new();
+    };
+    state
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let kind = match crate::sysdig_falco::Kind::parse(&entry.kind)? {
+                crate::sysdig_falco::Kind::Macro => DefinitionKind::Macro,
+                crate::sysdig_falco::Kind::List => DefinitionKind::List,
+            };
+            Some(RecordedEntry {
+                kind,
+                name: entry.name.clone(),
+                append: entry.append,
+                id: entry.id.parse().ok()?,
+            })
         })
         .collect()
 }
@@ -791,6 +863,70 @@ mod tests {
         assert_eq!(eu3.lists["l"], ["z", "a"]);
         assert_eq!(eu3.rules.iter().collect::<Vec<_>>(), ["a", "b"]);
         assert!(tenant_names(&MemoryFs::new(), root, |_, _| {}).is_empty());
+    }
+
+    /// The snapshot's entries reach the names with their append flag (the
+    /// ids among `appends`); a name with none has none.
+    #[test]
+    fn names_carry_each_entry_of_a_name_with_its_append_flag() {
+        let mut snapshot = snapshot();
+        snapshot.macros[1].entries = vec![
+            MacroEntry {
+                condition: "x".into(),
+                id: 4,
+            },
+            MacroEntry {
+                condition: "or y".into(),
+                id: 12,
+            },
+        ];
+        snapshot.lists[0].entries = vec![ListEntry {
+            id: 7,
+            items: vec!["z".into()],
+        }];
+        let names = snapshot.names();
+        let entries = &names.macro_entries["m"];
+        assert_eq!(
+            entries
+                .iter()
+                .map(|e| (e.id, e.append, e.condition.as_str()))
+                .collect::<Vec<_>>(),
+            [(4, false, "x"), (12, true, "or y")]
+        );
+        let list = &names.list_entries["l"];
+        assert_eq!(list[0].items, ["z"]);
+        assert_eq!(list[0].condition, "");
+        assert!(!list[0].append);
+        // A name without entries (an older snapshot) has none.
+        assert!(!names.macro_entries.contains_key("z"));
+        assert_eq!(names.macro_entries.len(), 1);
+        assert_eq!(names.list_entries.len(), 1);
+    }
+
+    /// sysdig-falco 1.0, Deployment state: the tenant's state file says which
+    /// entries deploy wrote, by kind, name, append flag and id.
+    #[test]
+    fn the_state_file_records_the_entries_deploy_wrote() {
+        let root = Path::new("/ws");
+        let fs = written(&snapshot(), "eu3");
+        fs.write(
+            "/ws/.opentide/states/sysdig-falco/eu3.json",
+            r#"{"entries":[{"append":false,"id":"9","kind":"list","name":"l"},{"append":true,"id":"12","kind":"macro","name":"m","version":1}],"schema":"sysdig.falco.state::1.0","tenant":"eu3"}"#,
+        );
+        let names = tenant_names(&fs, root, |_, _| {});
+        let recorded: Vec<(&str, bool, i64)> = names["eu3"]
+            .recorded
+            .iter()
+            .map(|r| (r.name.as_str(), r.append, r.id))
+            .collect();
+        assert_eq!(recorded, [("l", false, 9), ("m", true, 12)]);
+        // Not JSON: nothing is recorded.
+        fs.write("/ws/.opentide/states/sysdig-falco/eu3.json", "{");
+        assert!(
+            tenant_names(&fs, root, |_, _| {})["eu3"]
+                .recorded
+                .is_empty()
+        );
     }
 
     #[test]

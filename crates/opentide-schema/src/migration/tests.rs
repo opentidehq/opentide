@@ -189,7 +189,6 @@ fn valid(object: &TideObject) -> Result<(), garde::Report> {
         TideObject::RuleV1_1(rule) => rule.validate_with(&pins),
         TideObject::ThreatV1_0(threat) => threat.validate_with(&pins),
         TideObject::ObjectiveV1_0(objective) => objective.validate_with(&pins),
-        TideObject::FalcoV1_0(definition) => definition.validate_with(&pins),
     }
 }
 

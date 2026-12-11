@@ -13,7 +13,7 @@ mod common;
 use common::{Lsp, Scratch, file_uri, published_for};
 use serde_json::{Value, json};
 
-const SYSDIG: &str = "[[tenants]]\nname = \"eu3\"\nurl = \"https://eu3.invalid\"\n\n[[tenants]]\nname = \"lab\"\nurl = \"https://lab.invalid\"\n";
+const SYSDIG: &str = "enabled = true\n[[tenants]]\nname = \"eu3\"\nurl = \"https://eu3.invalid\"\n\n[[tenants]]\nname = \"lab\"\nurl = \"https://lab.invalid\"\n";
 
 const FALCO: &str = "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\", \"prod\"]\nitems = [\"gitlab-runner\", 8080]\n\n[[macros]]\nname = \"ci_build\"\ntenants = [\"eu3\"]\ncondition = \"container.nope = 1\"\n\n[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\"]\nitems = [1]\n\n[[lists]]\nname = \"later\"\ntenants = [\"eu3\", ]\nitems = [1]\n";
 
@@ -123,4 +123,56 @@ fn tenants_are_completed_and_a_name_is_hovered() {
         "{reply}"
     );
     assert!(shown.contains("`eu3`, `prod`"), "{reply}");
+}
+
+/// The same file, closed: the pull of the workspace and of the file report it
+/// as the open buffer is reported, with the engine's findings and the parser's
+/// at their values, and a base-missing append.
+#[test]
+fn a_closed_file_is_reported_by_the_workspace_pull_and_the_file_pull() {
+    let (_scratch, root) = workspace("closed");
+    let folder = root.join(".opentide/configurations/platforms");
+    let text = "[[lists]]\nname = \"a\"\ntenants = [\"nope\"]\nitems = [1]\n\n[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\ncondition = \"evt.type = = execve\"\n\n[[lists]]\nname = \"nobody_has_this\"\nappend = true\ntenants = [\"eu3\"]\nitems = [2]\n";
+    std::fs::write(folder.join("sysdig-falco.toml"), text).unwrap();
+    let uri = file_uri(&folder.join("sysdig-falco.toml"));
+    let mut lsp = Lsp::spawn();
+    lsp.request(
+        "initialize",
+        json!({ "capabilities": {
+            "textDocument": { "diagnostic": { "dynamicRegistration": false } },
+            "workspace": { "diagnostics": { "refreshSupport": true } },
+        }, "rootUri": file_uri(&root) }),
+    );
+    lsp.notify("initialized", json!({}));
+    let line = |code: &str, items: &[Value]| -> Vec<u64> {
+        items
+            .iter()
+            .filter(|d| d["code"] == code)
+            .map(|d| d["range"]["start"]["line"].as_u64().unwrap())
+            .collect()
+    };
+    let check = |items: &[Value]| {
+        assert_eq!(line("sysdig_falco_tenant", items), [2], "{items:?}");
+        assert_eq!(line("falco_parse_error", items), [8], "{items:?}");
+        assert_eq!(line("sysdig_falco_base_missing", items), [11], "{items:?}");
+    };
+
+    let one = lsp.request(
+        "textDocument/diagnostic",
+        json!({ "textDocument": { "uri": uri } }),
+    );
+    check(
+        one["result"]["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{one}")),
+    );
+
+    let all = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+    let reported = all["result"]["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{all}"))
+        .iter()
+        .find(|report| report["uri"] == uri.as_str())
+        .unwrap_or_else(|| panic!("the closed file is in the pull: {all}"));
+    check(reported["items"].as_array().unwrap());
 }

@@ -10,28 +10,6 @@
           "metadata": {
             "properties": {
               "schema": {
-                "const": "falco::1.0"
-              }
-            },
-            "required": [
-              "schema"
-            ]
-          }
-        },
-        "required": [
-          "metadata"
-        ]
-      },
-      "then": {
-        "$ref": "./falco.1.0.schema.json"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "metadata": {
-            "properties": {
-              "schema": {
                 "const": "objective::1.0"
               }
             },

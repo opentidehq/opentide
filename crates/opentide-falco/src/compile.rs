@@ -950,8 +950,8 @@ pub struct Compiler<'c> {
     pub tenants: Vec<(String, std::sync::Arc<opentide_core::sysdig::TenantNames>)>,
     /// The workspace's definitions ([`crate::Context::definitions`]): a list
     /// one of them defines for the rule's tenants is known.
-    pub definitions: std::sync::Arc<[opentide_core::sysdig::Definition]>,
-    /// The tenants the rule reaches ([`crate::Context::reached`]); `None`:
+    pub definitions: Option<std::sync::Arc<[opentide_core::sysdig::Definition]>>,
+    /// The tenants the rule reaches (`Context::reached`); `None`:
     /// every tenant.
     pub reached: Option<Vec<String>>,
     pub findings: Vec<Finding>,
@@ -965,7 +965,7 @@ impl<'c> Compiler<'c> {
             check_fields: catalog.source(source).is_some(),
             sysdig: false,
             tenants: Vec::new(),
-            definitions: std::sync::Arc::from([]),
+            definitions: None,
             reached: None,
             findings: Vec::new(),
         }
@@ -1158,7 +1158,7 @@ impl<'c> Compiler<'c> {
     }
 
     /// Whether the workspace's definitions decide the list name `value`
-    /// (falco-1.0, Resolution): one that deploys to the rule's tenants is
+    /// (sysdig-1.1 1.13): one that deploys to the rule's tenants is
     /// known; one that does not is `sysdig_falco_not_deployed` inside a value
     /// list. `false`: no definition has the name.
     fn workspace_list(&mut self, value: &str, span: Span, in_list: bool) -> bool {
@@ -1167,7 +1167,8 @@ impl<'c> Compiler<'c> {
             .as_ref()
             .map(|r| r.iter().map(String::as_str).collect());
         let lacking: Vec<String> = match crate::workspace_verdict(
-            &self.definitions,
+            self.definitions.as_deref().unwrap_or_default(),
+            &self.tenants,
             opentide_core::sysdig::DefinitionKind::List,
             value,
             reached,
@@ -1214,7 +1215,7 @@ impl<'c> Compiler<'c> {
                 && is_list_name(&value)
                 && !matches!(parse_value(&value, &check.ty.name), Ok(None))
             {
-                // A workspace list definition (falco-1.0, Resolution) comes
+                // A workspace list definition (sysdig-1.1 1.13) comes
                 // before the snapshot: one that deploys to the rule's
                 // tenants is known; one that does not is an error.
                 if self.workspace_list(&value, span, in_list) {

@@ -1,0 +1,6 @@
+# falco_append_condition: an appended condition that does not start with and or or.
+[[macros]]
+name = "user_known_package_manager_in_container"
+tenants = ["sysdig-eu3"]
+condition = "proc.pname = make"
+append = true

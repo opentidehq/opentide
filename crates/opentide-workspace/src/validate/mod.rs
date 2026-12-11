@@ -128,10 +128,6 @@ impl Check {
                 "deployment_state_uuid_mismatch",
                 "deployment_state_platform",
                 "deployment_state_shape",
-                opentide_core::codes::FALCO_DEFINITION_KIND,
-                opentide_core::codes::FALCO_DEFINITION_NAME,
-                opentide_core::codes::FALCO_APPEND_CONDITION,
-                opentide_core::codes::FALCO_DEFINITION_PLATFORM,
                 modified::CODE,
                 // The compile check's, which the `schema` check runs once
                 // nothing else failed (#1909).
@@ -202,10 +198,6 @@ pub const VALIDATION_CODES: &[&str] = &[
     "exabeam_name_duplicate",
     "external_id_in_rule",
     "external_id_shape",
-    "falco_append_condition",
-    "falco_definition_kind",
-    "falco_definition_name",
-    "falco_definition_platform",
     "file_not_found",
     "google_secops_name_duplicate",
     "invalid_cve",
@@ -558,11 +550,7 @@ pub struct Summary {
 pub const STRICT_EXEMPT_WARNINGS: &[&str] = &["platform_not_enabled"];
 
 /// The object families `validate --type` takes.
-pub const OBJECT_TYPES: [&str; 4] = ["rule", "threat", "objective", FALCO_FAMILY];
-
-/// An organisation's Falco macros and lists (`falco::1.0`, draft): checked
-/// as objects, though no object names them by UUID.
-pub const FALCO_FAMILY: &str = "falco";
+pub const OBJECT_TYPES: [&str; 3] = ["rule", "threat", "objective"];
 
 /// An option `validate` refuses before it runs, as the command line refuses
 /// it: the usage failure's code, the option, the first value refused, and
@@ -1122,6 +1110,25 @@ fn configuration_diagnostic(finding: Finding) -> Diagnostic {
         diagnostic.context.insert(key, ContextValue::from(value));
     }
     diagnostic
+}
+
+/// The 1-based line and column (in code points) of byte `offset` in `text`;
+/// an offset past the end, or inside a character, is the nearest before it.
+fn line_and_column(text: &str, offset: usize) -> (usize, usize) {
+    let mut line = 1;
+    let mut column = 1;
+    for (at, ch) in text.char_indices() {
+        if at >= offset {
+            break;
+        }
+        if ch == '\n' {
+            line += 1;
+            column = 1;
+        } else {
+            column += 1;
+        }
+    }
+    (line, column)
 }
 
 /// The platforms deploy sends to, and the keys that misspell `enabled`.
@@ -1768,7 +1775,7 @@ impl<'a> Run<'a> {
         index
             .objects
             .iter()
-            .filter(|(family, _)| OBJECT_TYPES.contains(&family.as_str()))
+            .filter(|(family, _)| opentide_schema::vocab::OBJECT_TYPES.contains(&family.as_str()))
             .flat_map(|(_, objects)| objects.values())
             .filter(|object| {
                 let resolve = || listed.resolve(&object.path);
@@ -1970,6 +1977,42 @@ impl<'a> Run<'a> {
             } else {
                 warnings.push(diagnostic);
             }
+        }
+        // The Falco macros and lists of the Sysdig tenants
+        // (`platforms/sysdig-falco.toml`, sysdig-falco-1.0): what the one
+        // reader of the file finds wrong, against the Sysdig tenants of
+        // `platforms/sysdig.toml`.
+        let tenants = opentide_schema::configuration::checks::configured_sysdig_tenants(
+            self.ws.configuration().resolved.tree.node(),
+        );
+        let falco_text = fs
+            .read(&root.join(crate::sysdig_falco::FILE))
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .unwrap_or_default();
+        for issue in crate::sysdig_falco::read(fs, root, &tenants).issues {
+            let finding = opentide_schema::configuration::Finding::new(
+                issue.code,
+                opentide_schema::configuration::Severity::Error,
+                Vec::new(),
+                issue.message,
+                Some(crate::sysdig_falco::FILE),
+            )
+            .with(
+                "file",
+                opentide_schema::configuration::checks::FALCO_FILE_KEY,
+            );
+            let mut diagnostic = configuration_diagnostic(finding);
+            diagnostic.file_path = Some(root.join(crate::sysdig_falco::FILE));
+            diagnostic.path = Some(crate::sysdig_falco::FILE.to_owned());
+            // Where the issue points: 1-based, in code points.
+            let (line, column) = line_and_column(&falco_text, issue.span.start);
+            let (end_line, end_column) = line_and_column(&falco_text, issue.span.end);
+            diagnostic.line = Some(line);
+            diagnostic.column = Some(column);
+            diagnostic.end_line = Some(end_line);
+            diagnostic.end_column = Some(end_column);
+            issues.push(diagnostic);
         }
     }
 
@@ -2599,6 +2642,20 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    /// A byte offset is a 1-based line and a column in code points; one past
+    /// the end is the end.
+    #[test]
+    fn a_byte_offset_is_a_line_and_a_column_in_code_points() {
+        let text = "ab\n\u{e9}x\nz";
+        assert_eq!(super::line_and_column(text, 0), (1, 1));
+        assert_eq!(super::line_and_column(text, 2), (1, 3));
+        assert_eq!(super::line_and_column(text, 3), (2, 1));
+        // After the two-byte `\u{e9}`: column 2, not 3.
+        assert_eq!(super::line_and_column(text, 5), (2, 2));
+        assert_eq!(super::line_and_column(text, 7), (3, 1));
+        assert_eq!(super::line_and_column(text, 99), (3, 2));
+    }
+
     #[test]
     fn a_phase_runs_on_one_thread_per_core_but_never_more_than_it_has_items() {
         // (cores, items, workers): 0 means the phase runs on one thread.
@@ -3297,9 +3354,14 @@ mod tests {
         ("microsoft_defender_unprojected_output", "engine"),
         // Microsoft's documented NRT restrictions (#1890): lint's advisory.
         ("microsoft_defender_nrt_query", "engine"),
-        // A Sysdig rule's names against the workspace's falco::1.0
-        // definitions (#3493): the Falco engine's error.
+        // A Sysdig rule's names against the workspace's
+        // `sysdig-falco.toml` (#3493): the Falco engine's error, and the
+        // file's own findings from the configuration check.
         ("sysdig_falco_not_deployed", "engine"),
+        ("sysdig_falco_base_missing", "engine"),
+        ("sysdig_falco_config", "configuration"),
+        ("sysdig_falco_tenant", "configuration"),
+        ("sysdig_falco_duplicate", "configuration"),
         ("graylog_leading_wildcard", "engine"),
         ("graylog_regex_unsupported", "engine"),
         ("graylog_regex_operator", "engine"),

@@ -380,8 +380,8 @@ mod loading {
         );
         assert_eq!(
             workspace.index().skipped_folders.len(),
-            3,
-            "threats, objectives and Falco definitions are missing"
+            2,
+            "threats and objectives are missing"
         );
 
         // An empty folder names none, as opentide 0.23.0's `if rel:` skips it: the
@@ -1250,8 +1250,7 @@ mod loading {
         let fs = faulty("/ws/objects/rules");
         let workspace = Workspace::open(fs as Arc<dyn FileSystem>, options()).unwrap();
         let skipped = &workspace.index().skipped_folders;
-        // The objective and Falco definition folders are missing.
-        assert_eq!(skipped.len(), 3, "{skipped:?}");
+        assert_eq!(skipped.len(), 2, "{skipped:?}");
         assert!(skipped.iter().any(|folder| folder.family == "rule"
             && matches!(
                 folder.problem,

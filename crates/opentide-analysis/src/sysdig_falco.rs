@@ -1,119 +1,145 @@
-//! What the editor needs of `.opentide/configurations/platforms/sysdig-falco.toml`
-//! (an organisation's Falco macros and lists, #3493) that is not reading the
-//! file: its path, the tenants `sysdig.toml` configures, and Falco's own
-//! findings on a macro's condition. The file itself is read by one parser,
-//! `opentide_workspace::sysdig_falco::read`, which the language server calls
-//! (`opentide-lsp`'s `falco_config`).
+//! What the Falco engine says of the entries of `platforms/sysdig-falco.toml`
+//! (sysdig-1.1 1.13, #3493): a macro's condition checked offline, and an
+//! append's base. The file's shape, tenants, names, duplicates and cycles are
+//! `opentide_schema::configuration::falco::read`'s findings; these need the
+//! engine and the tenants' snapshots, so they come from here, and the caller
+//! (`opentide validate`, the editor) places each at its entry.
 
-use opentide_core::Diagnostic;
-use toml_edit::{Document, Item};
+use opentide_core::sysdig::{Definition, DefinitionKind, FalcoWorkspace, Tenants};
+use opentide_core::{Diagnostic, Position, Range, Severity, codes};
+use opentide_falco::{Catalog, Context};
 
-/// The path of the file, under `.opentide/configurations/`.
-pub const SYSDIG_FALCO_CONFIGURATION: &str = "platforms/sysdig-falco.toml";
-
-/// Whether `path` is a workspace's Sysdig Falco configuration.
-pub fn is_falco_configuration(path: &str) -> bool {
-    path.replace('\\', "/").ends_with(&format!(
-        ".opentide/configurations/{SYSDIG_FALCO_CONFIGURATION}"
-    ))
+/// One finding about an entry.
+#[derive(Debug, Clone)]
+pub struct EntryFinding {
+    /// The entry, as an index into [`FalcoWorkspace::definitions`].
+    pub entry: usize,
+    /// The key of the entry the finding is at: `condition` (the diagnostic's
+    /// range is then within the condition's text) or `name`.
+    pub field: &'static str,
+    /// The finding.
+    pub diagnostic: Diagnostic,
 }
 
-/// The tenants `sysdig.toml` configures (`[[tenants]]`'s `name`), in file
-/// order. A file that does not parse names none.
-pub fn configured_tenants(sysdig_toml: &str) -> Vec<String> {
-    let Ok(document) = Document::parse(sysdig_toml) else {
-        return Vec::new();
+fn here() -> Range {
+    Range {
+        start: Position {
+            line: 0,
+            character: 0,
+        },
+        end: Position {
+            line: 0,
+            character: 0,
+        },
+    }
+}
+
+/// The findings of every macro's condition, and of every append that has no
+/// base, over the entries of `workspace`, against `snapshots`.
+pub fn falco_entry_diagnostics(
+    workspace: &FalcoWorkspace,
+    snapshots: Option<&Tenants>,
+) -> Vec<EntryFinding> {
+    let mut out = Vec::new();
+    for (entry, definition) in workspace.definitions.iter().enumerate() {
+        if definition.kind == DefinitionKind::Macro {
+            let ctx = Context {
+                sysdig: true,
+                macro_condition: true,
+                append: Some(definition.append),
+                tenants: snapshots
+                    .map(|all| {
+                        all.iter()
+                            .filter(|(tenant, _)| definition.deploys_to(tenant))
+                            .map(|(tenant, names)| (tenant.clone(), std::sync::Arc::clone(names)))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                definitions: Some(std::sync::Arc::clone(&workspace.definitions)),
+                block_tenants: Some(definition.tenants.clone()),
+                configured_tenants: workspace.tenants.clone(),
+                ..Context::default()
+            };
+            for diagnostic in opentide_falco::analyze_with(&definition.condition, &ctx).diagnostics
+            {
+                out.push(EntryFinding {
+                    entry,
+                    field: "condition",
+                    diagnostic,
+                });
+            }
+        }
+        if definition.append {
+            out.extend(base_missing(workspace, snapshots, entry, definition));
+        }
+    }
+    out
+}
+
+/// `sysdig_falco_base_missing` for `definition`, an append, on each of its
+/// tenants where no base is: not in the file, not in the tenant's snapshot,
+/// and (without a snapshot) not among the bundled Falco defaults. An error
+/// with a snapshot, a warning without one.
+fn base_missing(
+    workspace: &FalcoWorkspace,
+    snapshots: Option<&Tenants>,
+    entry: usize,
+    definition: &Definition,
+) -> Option<EntryFinding> {
+    let catalog = Catalog::cached();
+    let mut errors: Vec<&str> = Vec::new();
+    let mut warnings: Vec<&str> = Vec::new();
+    for tenant in &definition.tenants {
+        let in_file = workspace.definitions.iter().any(|d| {
+            !d.append
+                && d.kind == definition.kind
+                && d.name == definition.name
+                && d.deploys_to(tenant)
+        });
+        if in_file {
+            continue;
+        }
+        match snapshots.and_then(|all| all.get(tenant)) {
+            Some(names) => {
+                let held = match definition.kind {
+                    DefinitionKind::Macro => names.macros.contains_key(&definition.name),
+                    DefinitionKind::List => names.lists.contains_key(&definition.name),
+                };
+                if !held {
+                    errors.push(tenant);
+                }
+            }
+            None => {
+                let held = match definition.kind {
+                    DefinitionKind::Macro => catalog.macros.contains_key(&definition.name),
+                    DefinitionKind::List => catalog.lists.contains_key(&definition.name),
+                };
+                if !held {
+                    warnings.push(tenant);
+                }
+            }
+        }
+    }
+    let (severity, tenants) = if errors.is_empty() {
+        (Severity::Warning, warnings)
+    } else {
+        (Severity::Error, errors)
     };
-    document
-        .get("tenants")
-        .and_then(Item::as_array_of_tables)
-        .map(|tenants| {
-            tenants
-                .iter()
-                .filter_map(|tenant| tenant.get("name").and_then(Item::as_str))
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Falco's findings on a macro's `condition`, as the engine checks a Sysdig
-/// block's macro. An append's text is a fragment, which the engine accepts;
-/// that it starts with `and` or `or` is the file's own constraint
-/// (`falco_append_condition`), reported once there. A whole condition may not
-/// start with one. The ranges are the condition's own.
-pub fn condition_findings(condition: &str, append: bool) -> Vec<Diagnostic> {
-    let context = opentide_falco::Context {
-        sysdig: true,
-        macro_condition: true,
-        append: (!append).then_some(false),
-        ..opentide_falco::Context::default()
+    if tenants.is_empty() {
+        return None;
+    }
+    let message = format!(
+        "`{}` is appended to for {}, where it has no base: not in this file, nor in the tenant's snapshot or the Falco defaults, so Sysdig refuses the append",
+        definition.name,
+        opentide_falco::tenants_shown(&tenants)
+    );
+    let diagnostic = match severity {
+        Severity::Error => Diagnostic::error(codes::SYSDIG_FALCO_BASE_MISSING, message, here()),
+        _ => Diagnostic::warning(codes::SYSDIG_FALCO_BASE_MISSING, message, here()),
     };
-    opentide_falco::analyze_with(condition, &context).diagnostics
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_configured_tenants_are_read_in_file_order() {
-        assert_eq!(
-            configured_tenants(
-                "[[tenants]]\nname = \"b\"\n[[tenants]]\nname = \"a\"\n[[tenants]]\n"
-            ),
-            ["b", "a"]
-        );
-        assert!(configured_tenants("not = [toml").is_empty());
-        assert!(configured_tenants("[tenants]\nname = \"x\"\n").is_empty());
-    }
-
-    #[test]
-    fn the_path_is_the_platforms_sysdig_falco_file() {
-        assert!(is_falco_configuration(
-            "/w/.opentide/configurations/platforms/sysdig-falco.toml"
-        ));
-        assert!(is_falco_configuration(
-            "C:\\w\\.opentide\\configurations\\platforms\\sysdig-falco.toml"
-        ));
-        assert!(!is_falco_configuration(
-            "/w/.opentide/configurations/platforms/sysdig.toml"
-        ));
-        assert!(!is_falco_configuration("/w/platforms/sysdig-falco.toml"));
-    }
-
-    fn codes(condition: &str, append: bool) -> Vec<String> {
-        condition_findings(condition, append)
-            .into_iter()
-            .map(|d| d.code)
-            .collect()
-    }
-
-    #[test]
-    fn the_condition_is_checked_as_a_sysdig_macro() {
-        // Sysdig takes an event type Falco does not know: a warning there,
-        // an error in plain Falco.
-        let found = condition_findings("evt.type = nosuchevent", false);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].code, "falco_unknown_event");
-        assert_eq!(found[0].severity, opentide_core::Severity::Warning);
-    }
-
-    #[test]
-    fn falco_checks_a_condition_whole_or_as_a_fragment() {
-        assert_eq!(codes("container.nope = 1", false), ["falco_unknown_field"]);
-        assert!(codes("container.id != host", false).is_empty());
-        // A whole condition may not start with `and`; an append's does.
-        assert_eq!(
-            codes("and container.id != host", false),
-            ["falco_append_condition"]
-        );
-        assert!(codes("and container.id != host", true).is_empty());
-        // An append that is no fragment is the file's finding, not the engine's.
-        assert!(codes("container.id != host", true).is_empty());
-        assert_eq!(
-            codes("and container.nope = 1", true),
-            ["falco_unknown_field"]
-        );
-    }
+    Some(EntryFinding {
+        entry,
+        field: "name",
+        diagnostic,
+    })
 }

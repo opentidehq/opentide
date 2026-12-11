@@ -1064,14 +1064,6 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
         let path = uri_to_path(uri);
         let normalized = path.replace('\\', "/");
         if let Some(root) = session.object_root(&path) {
-            // A saved, created or removed object file may be a `falco::1.0`
-            // definition, which a Sysdig rule's names resolve against
-            // (#3493): they are read again, and when it was or is one,
-            // every analysis is out of date.
-            if session.roots[root].falco_changed(Path::new(&path)) {
-                session.touch();
-                everything = true;
-            }
             if session.docs.contains_key(uri) {
                 // The open document's text is the buffer, but the disk
                 // decides which file its path names: it became a link, was
@@ -1104,7 +1096,6 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
                 everything = true;
             }
         } else if let Some(root) = session.folder_root(&path) {
-            session.roots[root].drop_falco();
             if session.roots[root].refresh_folder(&path) {
                 session.touch();
                 everything = true;
@@ -1139,7 +1130,6 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
                 notified.push(root);
                 match kind {
                     ScopeKind::Objects => {
-                        session.roots[root].drop_falco();
                         session.touch_object();
                     }
                     ScopeKind::Configuration => session.touch(),
@@ -1216,6 +1206,9 @@ fn layered_roots_changed(session: &Session, path: &str, skip: &[usize]) -> bool 
 fn configuration_changed(session: &Session, path: &str) {
     session.touch();
     if let Some(root) = session.root_for(path).and_then(|i| session.roots.get(i)) {
+        // The configured Sysdig tenants a rule that names none reaches are
+        // read with the `falco::1.0` definitions.
+        root.drop_falco();
         root.checks.borrow_mut().changed([PathBuf::from(path)]);
     }
 }
@@ -1492,7 +1485,8 @@ fn pulled_diagnostics(
         let id = result_id(&found);
         Some(Arc::new((file_uri(path)?, id, found)))
     };
-    let entries = session.closed_entries(root, &open, &host, &build, Some(&key));
+    let mut entries = session.closed_entries(root, &open, &host, &build, Some(&key));
+    entries.extend(session.closed_falco_entry(root, &open, &build, Some(&key)));
     let Some(entry) = entries.first() else {
         return Err(format!(
             "{uri} is not open and is no object file the workspace holds (yet): ask again"
@@ -1729,6 +1723,7 @@ fn workspace_report(session: &Session) -> Vec<crate::session::ReportEntry> {
             Some(Arc::new((uri, id, found)))
         };
         entries.extend(session.closed_entries(root, &open, &host, &build, None));
+        entries.extend(session.closed_falco_entry(root, &open, &build, None));
     }
     entries
 }
@@ -1750,12 +1745,12 @@ fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::
     })
     .flatten()
     .or_else(|| {
-        opentide_analysis::sysdig_falco::is_falco_configuration(&path)
+        crate::falco_config::is_falco_configuration(&path)
             .then(|| {
                 crate::falco_config::hover(
                     &doc.text,
                     offset,
-                    &session.sysdig_configured_tenants(doc.root),
+                    session.sysdig_toml(doc.root).as_deref(),
                 )
             })
             .flatten()
@@ -1973,11 +1968,11 @@ fn candidates(
     {
         return items;
     }
-    if opentide_analysis::sysdig_falco::is_falco_configuration(&path)
+    if crate::falco_config::is_falco_configuration(&path)
         && let Some(items) = crate::falco_config::completions(
             &doc.text,
             offset,
-            &session.sysdig_configured_tenants(doc.root),
+            session.sysdig_toml(doc.root).as_deref(),
         )
     {
         return items;

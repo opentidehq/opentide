@@ -27,7 +27,6 @@ use crate::tree::{Node, Value};
 /// registry's revisions ([`crate::revisions::Revision::in_object_registry`],
 /// which a test holds to this list).
 pub const REGISTERED: &[&str] = &[
-    "falco::1.0",
     "objective::1.0",
     "rule::1.0",
     "rule::1.1",
