@@ -526,24 +526,37 @@ pub fn sysdig_request(
 }
 
 /// The request a Datadog rule sends: the compiled rule the dry run shows
-/// (a disable is compiled without the tenant there, RFC §8.2); a delete sends
-/// no body.
+/// (a disable is compiled without the tenant there, RFC §8.2), the rules its
+/// `from: signals` queries name read as `references` says; a delete sends no
+/// body.
 ///
 /// # Errors
 ///
-/// The rule does not compile.
+/// The rule does not compile, or a rule it names has no id under
+/// `references` (`datadog_rule_reference`).
 pub fn datadog_request(
     compile: &opentide_compile::Context<'_>,
     rule: &opentide_compile::Rule,
     table: &opentide_compile::config::Tenant,
     action: &Planned,
     strategy: StatusStrategy,
+    references: opentide_compile::datadog::References<'_>,
 ) -> Result<DeployRequest, CompileError> {
     let body = if matches!(action, Planned::Delete(_)) {
         Json::Null
-    } else {
+    } else if strategy == StatusStrategy::Disablement {
+        // A disable sends `isEnabled: false` alone: nothing it names is read.
         let compiled = compiler::Datadog::compile(compile, rule, Some(table))?;
         compiler::Datadog::body(&compiled)
+    } else {
+        opentide_compile::datadog::compile_rule_with(
+            compile,
+            rule,
+            strategy,
+            Some(table),
+            references,
+        )?
+        .body
     };
     let (operation, stored) = operation_of(action, strategy);
     Ok(DeployRequest::new(

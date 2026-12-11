@@ -297,6 +297,10 @@ exit: 0
       "meaning": "A threat lists CVE identifiers, but Vulnerability-Lookup could not be reached to check them."
     },
     {
+      "code": "datadog_calculated_field",
+      "meaning": "A Datadog calculated field is set on a rule with no `schedule`, has no `name` or `expression`, or shares its name with another."
+    },
+    {
       "code": "datadog_calculated_field_in_rule",
       "meaning": "A detection rule's query names a calculated field (`#name`): real-time detection rules have none, so the clause never matches."
     },
@@ -437,6 +441,18 @@ exit: 0
       "meaning": "The rule a deployment state names was gone, and deploy created it again."
     },
     {
+      "code": "datadog_rule_reference",
+      "meaning": "A Datadog signals query's `rules` names no rule of the workspace with a `datadog` block, the rule itself, or a rule with no Datadog id on the tenant; or `rules` is on a query that is not `from: signals`."
+    },
+    {
+      "code": "datadog_schedule",
+      "meaning": "A Datadog schedule's `rrule` is not an RFC 5545 recurrence rule, its `timezone` is not an IANA time zone, or its `start` is not `YYYY-MM-DDThh:mm:ss`."
+    },
+    {
+      "code": "datadog_sequence",
+      "meaning": "A Datadog sequence has fewer than two or more than ten steps, a step named twice, a step condition over an unknown query, a query in no step, or a step after the first without `within`."
+    },
+    {
       "code": "datadog_severity",
       "meaning": "A case severity is not one of Datadog's five statuses."
     },
@@ -467,6 +483,10 @@ exit: 0
     {
       "code": "datadog_tenant_unreachable",
       "meaning": "The Datadog tenant did not answer."
+    },
+    {
+      "code": "datadog_third_party",
+      "meaning": "A Datadog third-party rule's query sets more than `query` and `group_by`, a case has no `query`, or a case of another method has one."
     },
     {
       "code": "datadog_unescaped_colon",
@@ -2377,13 +2397,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "591 diagnostic codes",
+  "message": "596 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 591
+    "codes": 596
   }
 }
 

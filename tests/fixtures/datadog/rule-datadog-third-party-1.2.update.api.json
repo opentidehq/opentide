@@ -1,0 +1,58 @@
+{
+  "method": "PUT",
+  "path": "/api/v2/security_monitoring/rules/q7x-2mf-k9d",
+  "body": {
+    "name": "Amazon GuardDuty findings on EC2 instances",
+    "isEnabled": true,
+    "thirdPartyCases": [
+      {
+        "name": "critical finding",
+        "status": "critical",
+        "query": "@detail.severity:[9.0 TO 10.0]",
+        "notifications": [
+          "@slack-soc-alerts"
+        ]
+      },
+      {
+        "name": "high finding",
+        "status": "high",
+        "query": "@detail.severity:[7.0 TO 8.9]",
+        "notifications": []
+      }
+    ],
+    "options": {
+      "detectionMethod": "third_party",
+      "evaluationWindow": 1800,
+      "keepAlive": 1800,
+      "maxSignalDuration": 86400,
+      "decreaseCriticalityBasedOnEnv": false,
+      "thirdPartyRuleOptions": {
+        "signalTitleTemplate": "GuardDuty finding - {{@title}}",
+        "defaultStatus": "low",
+        "defaultNotifications": [
+          "@slack-soc-alerts"
+        ],
+        "rootQueries": [
+          {
+            "query": "source:guardduty @detail.resource.resourceType:Instance",
+            "groupByFields": [
+              "@detail.resource.instanceDetails.instanceId"
+            ]
+          }
+        ]
+      }
+    },
+    "hasExtendedTitle": false,
+    "message": "## Goal\nEvery Amazon GuardDuty finding on an EC2 instance becomes a signal, its\nseverity taken from GuardDuty's own score.\n\n## Strategy\n- Root query searches logs: `source:guardduty @detail.resource.resourceType:Instance`\n- Detection method: third_party, over a 30m window.\n- critical finding: query `@detail.severity:[9.0 TO 10.0]`\n- high finding: query `@detail.severity:[7.0 TO 8.9]`",
+    "tags": [
+      "security:threat-intel",
+      "source:guardduty",
+      "opentide_uuid:00000000-0000-4000-8003-000000000140",
+      "managed-by:opentide"
+    ],
+    "schedulingOptions": null,
+    "calculatedFields": [],
+    "groupSignalsBy": [],
+    "version": 3
+  }
+}
