@@ -59,6 +59,7 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `usage_error` | 2 | Another usage error, such as options that cannot be combined, or a command group named without its subcommand (`opentide --json mcp`) |
 | `usage_watch_needs_tty` | 2 | `validate --watch` under `--json`, a coding agent or `OPENTIDE_OUTPUT=agent`: it redraws a terminal until Ctrl-C, and nobody would see it |
 | `no_tenant_reached` | 2 | `validate query --live` sent no query because no configured tenant takes the rules |
+| `query_unverified` | 2 | `validate query --live`: no query was rejected and none timed out, but a tenant answered at least one with a server error or a rate limit, which says nothing about the query. `unverified` lists them |
 | `deploy_bulk_refused` | 2 | `deploy` would change more rules on a tenant than `max_changed_rules` allows, and was not asked to ([Bulk changes](./deploy.md#bulk-changes)); `bulk` names each tenant, its count and the limit |
 | `query_rejected` | 1 | `validate query --live`: a tenant refused at least one query as invalid. `rejected` lists them, each with the rule's `file` and `line` |
 | `credential_unset` | 1 | `validate query --live`: a tenant's setup names an environment variable that is not set |
@@ -72,11 +73,13 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `share_failed` | 1 | `share`: objects failed and none succeeded |
 | `scope_no_match`, `api_key_unset`, … | 1 | `share` preflight failures; the code is the `preflight` value |
 | `reference_not_found` | 2 | `new`: `--objective` or `--threat` names no object in the catalogue |
-| `workspace_not_found` | 1 | `new`, `generate`, `migrate vocab-scope`: neither `.opentide/` nor `objects/` is in the folder or above it, so nothing is written |
+| `workspace_not_found` | 1 | `new`, `generate`, `migrate vocab-scope`, `sync sysdig`: neither `.opentide/` nor `objects/` is in the folder or above it, so nothing is written |
 | `path_exists` | 1 | `new`: the file it would write already exists; it never overwrites |
 | `path_not_writable` | 1 | `new`: the folder or the file it would write cannot be written (read-only checkout, permissions) |
 | `template_missing` | 1 | `new`: generation ran but wrote no template or schema for the family |
 | `doctor_checks_failed` | 1 | `doctor`: at least one check failed. Read `checks` for which |
+| `sysdig_sync_failed` | 1 | `sync sysdig`: a tenant could not be read (refused token, unreachable, rate limited for too long, an error answer) or its snapshot written; its snapshot is left as it was. Read each row of `tenants` for its `error` |
+| `sysdig_snapshot_drift` | 1 | `sync sysdig --check`: a tenant's snapshot is missing or differs from the tenant; each drifted row of `tenants` lists the files in `changed`, and nothing is written |
 | `issues_found` | 1 | The command failed on what it found: `validate` errors (or warnings under `--strict`), `validate query` errors (or warnings under `--strict`), `lint --strict` findings, `info --strict` load errors. The findings are in the document |
 | `engine_unavailable` | 1 | The analysis engine compiled into opentide does not load: `validate query` offline, `lint` (its `queries` check). In `validate`, an `engine_unavailable` issue instead. `advice` names the reinstall command |
 | `config_parse` | 1 | A configuration TOML file does not parse. `diagnostics` holds the file, line and column; the text modes draw it as a code frame above the `✗` line |
@@ -173,8 +176,9 @@ OPENTIDE_PROGRESS=json opentide --json generate 2> events.ndjson
 |-------|------|---------|
 | `progress` | `step`, `done`, `total` (`null` when unknown) | `generate` and its subcommands: one per finished phase (`schemas`, `templates`, …). `validate`: `objects` as objects are checked, in batches (about 20 per run, and always the last one, where `done` equals `total`), then `queries` once the query check ran. `validate query`: `queries` once the engine checked them offline (`done` and `total` are the number of queries); with `--live`, one step named after the platform (`Microsoft Sentinel queries`) once its tenants answered. `deploy --dry-run`: one per platform, `step` being the platform. `deploy` and the other commands with steps: one per finished step |
 | `tenant` | `platform`, `tenant`, `status` (`ok` or `failed`), `rows`, `elapsed_ms`; `label` when the rule holds several queries | `query`: one per tenant and query, as each answers |
+| `rule` | `platform`, `tenant` (`null` for a platform deployed as a whole), `id` (the rule's UUID), `status`, `action`, `reason` and `error` as its [result row](./deploy.md) has them; `external_id` when the deploy recorded a vendor id for it, a failed rule's included | `deploy`: one per row of `results`, as the row is decided: a sent rule as it finishes, before the next rule is sent, so a log keeps every new vendor id even when the run is killed before its document; a rule skipped or not attempted, and each rule of a platform deployed as a whole, when the run reports it |
 
-Each event is one line of compact JSON, written whole, in ASCII: a character outside it is a `\u` escape, so the line is JSON whatever stderr's encoding. Log lines share stderr (`OPENTIDE_LOG_JSON=1` makes them JSON too), so a reader keeps the lines whose `event` is `progress` or `tenant`. Under [`opentide serve`](./serve.md) the same events arrive as `progress` notifications instead of on stderr.
+Each event is one line of compact JSON, written whole, in ASCII: a character outside it is a `\u` escape, so the line is JSON whatever stderr's encoding. Log lines share stderr (`OPENTIDE_LOG_JSON=1` makes them JSON too), so a reader keeps the lines whose `event` is `progress`, `tenant` or `rule`. Under [`opentide serve`](./serve.md) the same events arrive as `progress` notifications instead of on stderr.
 
 ## Output modes
 

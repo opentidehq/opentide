@@ -7,7 +7,7 @@ metadata:
   modified: 2026-01-02
   tlp: clear
 description: |
-  A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; opentide 1.0.0 left it under its bare uuid, renamed since but with its alert title unchanged: PATCH answers 404, POST 409 and PATCH 404 again, so the rule fails with microsoft_defender_rule_conflict and the run goes on.
+  A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; opentide 1.0.0 left it under its bare uuid, renamed since but with its alert title unchanged: GET answers 404, POST 409 and PATCH 404, so the rule fails with microsoft_defender_rule_conflict and the run goes on.
 response:
   alert_severity: High
 configurations:

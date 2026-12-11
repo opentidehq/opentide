@@ -44,28 +44,23 @@ fn replay(scenario: &str) -> Replayed {
     )
 }
 
-/// `elastic/query` as the connector sends it: the Python client retried a
-/// search (a `POST`) its gateway answered with a 504 three times, and the
-/// recording holds those copies; the connector sends a `POST` once.
+/// `elastic/query` as recorded: the Python client sent a search (a `POST`
+/// that only reads) again each time its gateway answered with a 504, three
+/// times, and so does the connector (#3425). The policy is the standard
+/// one, its waits shortened.
 fn replay_query() -> Replayed {
-    let mut cassette = support::cassette("elastic/query");
-    let recorded = cassette.interactions.len();
-    cassette.interactions.dedup_by(|retry, sent| {
-        retry.request.method == "POST"
-            && retry.request == sent.request
-            && retry.response.status == 504
-    });
+    let mut settings = elastic::http_settings(std::time::Duration::from_secs(30));
     assert_eq!(
-        cassette.interactions.len(),
-        recorded - 3,
-        "the three retries"
+        settings.retry,
+        opentide_connectors::retry::RetryPolicy::standard()
     );
-    Replayed::start_with(
-        cassette,
+    settings.retry.base_delay = std::time::Duration::from_millis(1);
+    Replayed::start(
+        "elastic/query",
         elastic::PLATFORM,
         SETUP,
         "ELASTIC_API_KEY",
-        &elastic::http_settings(std::time::Duration::from_secs(30)),
+        &settings,
     )
 }
 

@@ -173,6 +173,11 @@ pub struct Redactor {
     pub secrets: Vec<String>,
     /// Replaced as whole words only (`prod` does not eat `production`), longest first.
     pub identifiers: Vec<String>,
+    /// The `name`s of the tenants and sharing destinations: replaced as
+    /// identifiers are, except in the run's log lines
+    /// ([`showing_names`](Self::showing_names)), which name the tenant as the
+    /// result's `tenant` does (#3415). Longest first.
+    pub names: Vec<String>,
 }
 
 impl std::fmt::Debug for Redactor {
@@ -185,6 +190,7 @@ impl std::fmt::Debug for Redactor {
                 "identifiers",
                 &format_args!("{} masked", self.identifiers.len()),
             )
+            .field("names", &format_args!("{} masked", self.names.len()))
             .finish()
     }
 }
@@ -210,6 +216,29 @@ impl Redactor {
         Redactor {
             secrets: longest_first(secrets, MIN_SECRET_LENGTH),
             identifiers: longest_first(identifiers, MIN_IDENTIFIER_LENGTH),
+            names: Vec::new(),
+        }
+    }
+
+    /// This redactor with the tenants' and destinations' `names` replaced
+    /// too.
+    #[must_use]
+    pub fn with_names(mut self, names: impl IntoIterator<Item = String>) -> Redactor {
+        self.names = longest_first(names, MIN_IDENTIFIER_LENGTH);
+        self
+    }
+
+    /// This redactor for the run's log lines: the secrets and identifiers
+    /// replaced, the names shown. A tenant's name is a label the workspace
+    /// gives it, which the result's `tenant` and its table print; a log
+    /// line that hid it could not say which tenant a warning is about
+    /// (#3415). A name that is also an identifier (a host, an id) stays
+    /// hidden.
+    #[must_use]
+    pub fn showing_names(&self) -> Redactor {
+        Redactor {
+            names: Vec::new(),
+            ..self.clone()
         }
     }
 
@@ -221,7 +250,7 @@ impl Redactor {
     pub fn redact(&self, text: &str) -> String {
         let literals = self.literals();
         let mut text = mask_literals(text, &literals);
-        if !self.identifiers.is_empty() {
+        if !self.identifiers.is_empty() || !self.names.is_empty() {
             text = self.redact_identifiers(&text);
         }
         let p = patterns();
@@ -276,7 +305,14 @@ impl Redactor {
     /// (`opentide_core::mask::mask_words`) to replace nothing else, so `prod`
     /// never eats `production`.
     fn redact_identifiers(&self, text: &str) -> String {
-        let identifiers: Vec<&str> = self.identifiers.iter().map(String::as_str).collect();
+        let mut identifiers: Vec<&str> = self
+            .identifiers
+            .iter()
+            .chain(&self.names)
+            .map(String::as_str)
+            .collect();
+        // Longest first, as each list is.
+        identifiers.sort_by_key(|identifier| std::cmp::Reverse(identifier.len()));
         mask_identifiers(text, &identifiers, REDACTED)
     }
 
@@ -316,6 +352,7 @@ impl Redactor {
             self.secrets.iter().cloned().chain(secrets),
             self.identifiers.clone(),
         )
+        .with_names(self.names.clone())
     }
 }
 
@@ -425,41 +462,46 @@ fn expand(value: &str, env: &Env) -> String {
     }
 }
 
-fn walk(
-    node: &toml::Value,
-    env: &Env,
-    secrets: &mut Vec<String>,
-    identifiers: &mut Vec<String>,
-    tenant: bool,
-) {
+/// What [`walk`] collects: the secrets, the identifiers, and the names.
+#[derive(Default)]
+struct Found {
+    secrets: Vec<String>,
+    identifiers: Vec<String>,
+    names: Vec<String>,
+}
+
+fn walk(node: &toml::Value, env: &Env, found: &mut Found, tenant: bool) {
     match node {
         toml::Value::Array(items) => {
             for item in items {
-                walk(item, env, secrets, identifiers, tenant);
+                walk(item, env, found, tenant);
             }
         }
         toml::Value::Table(table) => {
             for (key, value) in table {
                 match value {
                     toml::Value::Table(_) | toml::Value::Array(_) => {
-                        walk(value, env, secrets, identifiers, tenant || key == "tenants");
+                        walk(value, env, found, tenant || key == "tenants");
                     }
                     toml::Value::Integer(number) => {
                         if tenant && identifies_tenant(key) {
-                            identifiers.push(number.to_string());
+                            found.identifiers.push(number.to_string());
                         }
                     }
                     toml::Value::String(text) => {
                         let text = expand(text, env);
                         let (passwords, hosts) = url_secrets(&text);
-                        secrets.extend(passwords);
+                        found.secrets.extend(passwords);
                         if is_secret_name(key) {
-                            secrets.push(text);
-                        } else if tenant && (key == "name" || identifies_tenant(key)) {
+                            found.secrets.push(text);
+                        } else if tenant && key == "name" {
+                            found.names.push(text);
+                            found.identifiers.extend(hosts);
+                        } else if tenant && identifies_tenant(key) {
                             if !is_builtin_splunk_app(key, &text) {
-                                identifiers.push(text);
+                                found.identifiers.push(text);
                             }
-                            identifiers.extend(hosts);
+                            found.identifiers.extend(hosts);
                         }
                     }
                     _ => {}
@@ -473,12 +515,11 @@ fn walk(
 /// A redactor for this environment and these workspaces' tenants and sharing
 /// destinations.
 pub fn workspace_redactor(workspaces: &[PathBuf], env: &Env) -> Redactor {
-    let mut secrets = Vec::new();
-    let mut identifiers = Vec::new();
+    let mut found = Found::default();
     for (name, value) in env.iter() {
-        secrets.extend(url_secrets(value).0);
+        found.secrets.extend(url_secrets(value).0);
         if is_secret_name(name) {
-            secrets.push(value.to_owned());
+            found.secrets.push(value.to_owned());
         }
     }
     let mut seen: Vec<PathBuf> = Vec::new();
@@ -503,10 +544,21 @@ pub fn workspace_redactor(workspaces: &[PathBuf], env: &Env) -> Redactor {
             let Some(document) = read_toml(&path) else {
                 continue;
             };
-            walk(&document, env, &mut secrets, &mut identifiers, destinations);
+            walk(&document, env, &mut found, destinations);
         }
     }
-    Redactor::new(secrets, identifiers)
+    // A name that is also an identifier (a host, an id) is hidden everywhere.
+    let names: Vec<String> = found
+        .names
+        .into_iter()
+        .filter(|name| {
+            !found
+                .identifiers
+                .iter()
+                .any(|identifier| identifier.trim() == name.trim())
+        })
+        .collect();
+    Redactor::new(found.secrets, found.identifiers).with_names(names)
 }
 
 fn read_toml(path: &Path) -> Option<toml::Value> {
@@ -725,6 +777,28 @@ mod tests {
     }
 
     #[test]
+    fn a_tenant_name_that_is_also_its_host_stays_hidden_in_log_lines() {
+        let dir =
+            std::env::temp_dir().join(format!("opentide-cli-redact-names-{}", std::process::id()));
+        let platforms = dir.join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(
+            platforms.join("graylog.toml"),
+            "[[tenants]]\nname = \"graylog.acme.example\"\nurl = \"https://graylog.acme.example\"\n\n\
+             [[tenants]]\nname = \"lab\"\n",
+        )
+        .unwrap();
+        let redactor = workspace_redactor(std::slice::from_ref(&dir), &Env::default());
+        assert_eq!(redactor.names, ["lab"]);
+        assert_eq!(
+            redactor.showing_names().redact("graylog.acme.example lab"),
+            "*** lab"
+        );
+        assert_eq!(redactor.redact("graylog.acme.example lab"), "*** ***");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn framework_redact_workspace_tenants_and_env() {
         let dir = std::env::temp_dir().join(format!("opentide-cli-redact-{}", std::process::id()));
         let platforms = dir.join(".opentide/configurations/platforms");
@@ -750,6 +824,61 @@ mod tests {
                     tok-123456 proxypass misp-main misp.example search";
         let redacted = redactor.redact(text);
         assert_eq!(redacted, "*** *** *** *** *** *** *** *** *** search");
+        // The log lines name the tenants and destinations (#3415); the rest
+        // stays hidden.
+        assert_eq!(
+            redactor.showing_names().redact(text),
+            "contoso-prod *** *** *** *** *** *** misp-main *** search"
+        );
+        // A secret added later keeps the names hidden where they were.
+        let more = redactor.with_secrets(["another-secret".to_owned()]);
+        assert_eq!(more.redact("contoso-prod another-secret"), "*** ***");
+        assert_eq!(
+            more.showing_names().redact("contoso-prod another-secret"),
+            "contoso-prod ***"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Names alone, with no identifier, are redacted too, and shown by the
+    /// log lines' redactor.
+    #[test]
+    fn names_alone_are_redacted() {
+        let redactor = Redactor::new(Vec::<String>::new(), Vec::<String>::new())
+            .with_names(["contoso-prod".to_owned()]);
+        assert_eq!(
+            redactor.redact("tenant contoso-prod failed"),
+            "tenant *** failed"
+        );
+        assert_eq!(
+            redactor
+                .showing_names()
+                .redact("tenant contoso-prod failed"),
+            "tenant contoso-prod failed"
+        );
+    }
+
+    /// A number identifies a tenant only inside a tenant and under a key
+    /// that identifies one: a tenant's other numbers, and an identifying key
+    /// outside the tenants, stay readable.
+    #[test]
+    fn a_number_identifies_only_a_tenant_s_identifying_key() {
+        let dir = std::env::temp_dir().join(format!(
+            "opentide-cli-redact-numbers-{}",
+            std::process::id()
+        ));
+        let platforms = dir.join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(
+            platforms.join("splunk.toml"),
+            "org_id = 4242424\n\n[[tenants]]\nname = \"lab\"\nretries = 777\naccount_id = 1234567890\n",
+        )
+        .unwrap();
+        let redactor = workspace_redactor(std::slice::from_ref(&dir), &Env::default());
+        assert_eq!(
+            redactor.redact("4242424 777 1234567890 lab"),
+            "4242424 777 *** ***"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

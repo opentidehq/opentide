@@ -58,9 +58,9 @@ exit: 1
 
 ━━━ stderr · json, 1 lines
 {
-  "detail": "Carbon Black refused rule (00000000-0000-4000-8046-000000000005) on carbon_black_cloud tenant ***",
+  "detail": "Carbon Black refused rule (00000000-0000-4000-8046-000000000005) on carbon_black_cloud tenant lab",
   "event": "query_rejected",
   "level": "critical",
-  "reason": "Carbon Black Cloud refused the query on ***: ensure each term has a value, and escape slashes, colons and spaces",
+  "reason": "Carbon Black Cloud refused the query on lab: ensure each term has a value, and escape slashes, colons and spaces",
   "timestamp": "0000-00-00 00:00:00"
 }

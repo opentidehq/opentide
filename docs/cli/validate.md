@@ -389,7 +389,7 @@ opentide validate query --platform splunk --live --strategy RELEASE --wide
 | `--platform` | The platform whose queries to check. Offline, default: every platform the engine parses. Required with `--live` (exit `2`, `failure.argument` `--platform`, without it) |
 | `--live` | Check the queries on the platform's tenants (needs credentials) |
 | `--changed` | Check only the rule files this run changed: the pull or merge request, the push, or outside CI the last commit (see [Which rules are checked](#which-rules-are-checked)) |
-| `--file` | Check only this rule file: a path or a bare file name, matched as in [object validation](#selecting-a-file). A file with a query extension (`.kql`, `.spl`, `.esql`, `.eql`, `.kuery`, `.lucene`, `.falco`, `.cql`, `.yar`, `.yara`, `.exabeam`, `.yaral`, `.yl2`) is one query in that language, checked offline. Repeatable |
+| `--file` | Check only this rule file: a path or a bare file name, matched as in [object validation](#selecting-a-file). A file with a query extension (`.kql`, `.spl`, `.esql`, `.eql`, `.kuery`, `.lucene`, `.falco`, `.cql`, `.yar`, `.yara`, `.exabeam`, `.yaral`, `.yl2`, `.datadog`) is one query in that language, checked offline; with `--platform datadog --live`, `.datadog` files alone are checked on the tenants' Logs Search ([below](#datadog-live-validation)). Repeatable |
 | `--uuid` | Check only the rule with this UUID. Repeatable |
 | `--position` | Offline: where a `--file` query will sit. `search` (the default): as a query file or a hunt. `rule`: as the `--platform`'s rule block checks its query, so a `.cql` file is a Next-Gen SIEM correlation rule (`cql_correlate_aggregate`), a `.exabeam` file a sequence filter (`exabeam_advanced_in_rule`) and a `.datadog` file a detection rule's query; a `.yaral` file the rule a Google SecOps block assembles (its `meta` deploy's), a `.kql` file under `--platform sentinel` a scheduled analytics rule (`kql_rule_union_star`, `kql_rule_search_star`, `kql_rule_too_long`); other languages check a rule's query as a search. `rule` needs `--platform` (exit `2`, `failure.code` `usage_missing_option`, `failure.argument` `--platform`, without it). A rule block's own query is always checked as a rule, so `--position` without a query file, or with `--live`, exits `2` (`failure.argument` `--position`) |
 | `--queries` | Offline: how a rejected query is reported, `error` (the default) or `warn`, as in [`validate`](#queries). `off` exits `2`: it would check nothing. Refused with `--live` |
@@ -398,7 +398,7 @@ opentide validate query --platform splunk --live --strategy RELEASE --wide
 | `--wide` | `--live`: ignore each rule's status: check every status except `DISABLEMENT` and `DELETION`, `INERT` included |
 | `--check-timeout` | `--live`: seconds each query may wait for the tenant's answer before its check fails, a positive number. Default: `OPENTIDE_QUERY_CHECK_TIMEOUT`, else `120`. See [Slow queries and timeouts](#slow-queries-and-timeouts) |
 
-`--strategy`, `--wide` and `--check-timeout` apply to tenants, so offline they exit `2` (`usage_error`); so do a query file with `--live`, which sends rule queries, and a query file with `--changed`. `--queries` and `--strict`, typed before `query`, carry over: `opentide validate --queries warn query` is `opentide validate query --queries warn`. Through 0.18.0 a bare `validate query` refused and named `--live`; it now runs the offline check.
+`--strategy`, `--wide` and `--check-timeout` apply to tenants, so offline they exit `2` (`usage_error`); so do a query file with `--live`, which sends rule queries (except `.datadog` files on their own with `--platform datadog`, which Logs Search checks), and a query file with `--changed`. `--queries` and `--strict`, typed before `query`, carry over: `opentide validate --queries warn query` is `opentide validate query --queries warn`. Through 0.18.0 a bare `validate query` refused and named `--live`; it now runs the offline check.
 
 ### Offline: the analysis engine
 
@@ -418,7 +418,7 @@ The engine is [opentidehq/language-server](https://github.com/opentidehq/languag
 | `graylog` | Lucene, Graylog dialect: the block's query |
 | `exabeam` | The Exabeam Query Language: each sequence's filter under the `rule` profile, where Search's advanced operators (SELECT, GROUP-BY, pipes) are refused (`exabeam_advanced_in_rule`); a `system: exabeam` hunt and a `.exabeam` file under the `search` profile, `--platform exabeam` or not; a `.exabeam` file with `--position rule` under the `rule` profile |
 | `google_secops` | YARA-L 2.0: the block's sections as the one rule deploy assembles, and `.yaral` and `.yl2` files |
-| `datadog` | The Datadog search syntax: each `queries[].query` under the `rule` profile, where full-text `*:term` and a calculated field `#name` are warnings; a `system: datadog` hunt and a `.datadog` file under the `search` profile; a `.datadog` file with `--position rule` under the `rule` profile |
+| `datadog` | The Datadog search syntax: each `queries[].query` under the `rule` profile, where full-text `*:term` is an error (`datadog_full_text_in_rule`) and a calculated field `#name` a warning (`datadog_calculated_field_in_rule`); a `system: datadog` hunt and a `.datadog` file under the `search` profile; a `.datadog` file with `--position rule` under the `rule` profile |
 
 Google SecOps's YARA-L is checked offline by the analysis engine, the block's sections as the one rule deploy assembles (yara-l-1.0's `yaral_*` codes), and a `.yaral` or `.yl2` file with `--file`. `--live` sends each rule's assembled text to `verifyRuleText`, Google's compiler, which resolves the instance's reference lists and data tables and creates nothing. An `ERROR` diagnostic fails the rule as `google_secops_compile_error`, a `WARNING` is `google_secops_compile_warning`, each placed on the section key and line it falls in (`configurations.google_secops.events line 3, column 5`), and a block `run_frequency` Google does not allow for the rule is `google_secops_run_frequency_not_allowed`.
 
@@ -531,7 +531,7 @@ opentide therefore does not guess: a `403` from either platform fails only that 
 
 ### Rejected queries
 
-A tenant that refuses a query as invalid (a Splunk parser error, a Log Analytics syntax error) fails that query's check, and the other rules are still checked. The reason is logged on stderr as `query_rejected`, and the run exits `1` with `failure.code` `query_rejected` ([`opentide explain query_rejected`](./diagnostics.md#query_rejected)). `--json` lists each rejected check under `rejected`: the `rule` uuid and `name`, the `platform` and `tenant`, the rule's `file` and the `line` of its `query` key (`null` when the rule has no file), and the platform's own `message` (`errors` holds the same text as a list). A check that got no answer is under `timed_out` instead, and when every failed check is one, `failure.code` is `query_check_timeout`.
+A tenant that refuses a query as invalid (a Splunk parser error, a Log Analytics syntax error) fails that query's check, and the other rules are still checked. The reason is logged on stderr as `query_rejected`, and the run exits `1` with `failure.code` `query_rejected` ([`opentide explain query_rejected`](./diagnostics.md#query_rejected)). `--json` lists each rejected check under `rejected`: the `rule` uuid and `name`, the `platform` and `tenant`, the rule's `file` and the `line` of its `query` key (`null` when the rule has no file), and the platform's own `message` (`errors` holds the same text as a list). A check that got no answer is under `timed_out` instead, and when every failed check is one, `failure.code` is `query_check_timeout`. A check the tenant answered with a server error or a rate limit is under `unverified` ([Server errors and rate limits](#server-errors-and-rate-limits)). Only a `4xx` about the query, or an answer that carries a query error, is a rejection.
 
 In CI each rejected query is also an annotation on its rule file, `::error file=rules/example.yaml,line=14::` on GitHub Actions and the equivalent on Azure Pipelines, and a row of the job summary (`Rule`, `Tenant`, `Reason`). The annotation carries the platform's message, not the tenant's name. The sample is illustrative:
 
@@ -597,6 +597,36 @@ A query that gets no answer in that time fails its own check, and the other rule
 A tenant that answers none of three queries in a row is reported unreachable, and the run stops there as for any unreachable tenant (above): `message` says `3 queries in a row got no answer within the 120s check timeout`, and `advice` names `--check-timeout` first, in case the tenant is up and only slow. A connect timeout, a DNS, TLS or proxy failure is reported unreachable at once. A tenant that answered none of its requests, every one timing out, is reported unreachable after its last rule even with fewer than three timeouts: a connection that opens but never completes its TLS handshake, behind a proxy or a load balancer, looks like a read timeout. Through 0.20.1 one read timeout reported the tenant unreachable (`Cannot reach splunk tenant … The read operation timed out`) and left every later rule unchecked.
 
 Splunk's gateway page names its status: `Splunk at https://splunk.example.com:443 answered with an HTML page (HTTP 504), not its REST API (page title: '504 Gateway Time-out'). HTTP 504 Gateway Timeout is what a gateway or proxy in front of the tenant answers when the tenant does not answer it in time, …`. Only an HTML page answered with another status, quickly, still points at the tenant's `url` and `port`. Every platform reports the status and the page title of an answer that is not JSON, instead of a JSON parse error.
+
+### Server errors and rate limits
+
+A server error (HTTP `5xx`), or a `408` or `429` still there after the retries, says nothing about the query. That check is **unverified**: neither a pass nor a rejection. It is logged on stderr as `query_unverified`, and the other rules are still checked. The message names the status and, on Sentinel and Defender, the platform's `error.code`: `Log Analytics answered HTTP 503 (ServiceUnavailable) on <tenant>: Unexpected Error`.
+
+A run whose only failures are unverified checks exits `2`, like a check that could not run, with `failure.code` `query_unverified` ([`opentide explain query_unverified`](./diagnostics.md#query_unverified)). A rejected query or a timeout wins: the run exits `1` with `query_rejected` or `query_check_timeout`, and `unverified` still lists the unverified checks. `--json` lists each under `unverified`, with `status` `unverified`, `code` `query_unverified` and the message in `errors`, beside an `advice` line when the run has no other. Rerun the check: nothing in the rule is at fault.
+
+The checks that only read a query are sent again on a `408`, a `429` or a gateway's `502`, `503` or `504`, up to three times, honouring `Retry-After`: a Log Analytics query (Sentinel), an advanced hunting query (Defender), the Splunk parser, Carbon Black Cloud's search validation, Graylog's query check, and Elastic's Elasticsearch searches. A `500` is not sent again, and neither is a request that timed out. Through 1.2.0 a query `POST` was sent once, and any answer other than `200` from Log Analytics, Graph, the Splunk parser or Graylog counted as a rejection (exit `1`).
+
+```json illustrative
+{
+  "platform": "sentinel",
+  "mode": "live",
+  "status": "failed",
+  "message": "Queries unverified on sentinel · 2 checked on 1 tenant · 1 unverified",
+  "unverified": [
+    {
+      "rule": "00000000-0000-4000-8000-000000000042",
+      "name": "Rare parent process",
+      "tenant": "lab",
+      "status": "unverified",
+      "errors": ["Log Analytics answered HTTP 503 (ServiceUnavailable) on lab: Unexpected Error"],
+      "warnings": [],
+      "code": "query_unverified"
+    }
+  ],
+  "advice": "the tenant answered with a server error or a rate limit, which says nothing about the query: run the check again",
+  "failure": { "code": "query_unverified" }
+}
+```
 
 ### Which rules are checked
 
@@ -674,7 +704,9 @@ Live query validation works on **ten platforms**; the offline engine on thirteen
 
 ### Datadog live validation
 
-`opentide validate query --platform datadog --live` compiles each rule for each tenant deploy would send it to, notification aliases resolved, and sends the body to `POST /api/v2/security_monitoring/rules/validation`, Datadog's own rule check, which creates nothing. A `2xx` passes; a `400` fails the rule with each entry of Datadog's `errors[]` as `datadog_rule_invalid`; a rule that does not compile for the tenant (an alias it lacks, `datadog_notification_alias`) fails with the compiler's reason. Any other answer, or a rate limit that outlasts its waits, fails that rule only, never a pass. A `.datadog` file and a `system: datadog` hunt are checked offline only, as every platform's query files and hunts are: `--live` sends the rules' blocks. The connector's search check (`POST /api/v2/logs/events/search` over the last minute, `page.limit: 1`) serves the SDK's `Connection.validate_query`. The application key needs `security_monitoring_rules_write` for the rule check.
+`opentide validate query --platform datadog --live` compiles each rule for each tenant deploy would send it to, notification aliases resolved, and sends the body to `POST /api/v2/security_monitoring/rules/validation`, Datadog's own rule check, which creates nothing. A `2xx` passes; a `400` fails the rule with each entry of Datadog's `errors[]` as `datadog_rule_invalid`; a rule that does not compile for the tenant (an alias it lacks, `datadog_notification_alias`) fails with the compiler's reason. Any other answer, or a rate limit that outlasts its waits, fails that rule only, never a pass. The application key needs `security_monitoring_rules_write` for the rule check.
+
+`opentide validate query --platform datadog --live --file hunt.datadog` checks each `.datadog` file as a search, the way Log Explorer judges it, not wrapped in a rule: `POST /api/v2/logs/events/search` with the file's query (its surrounding blank lines dropped), the minute before now and `page.limit: 1`, on every Datadog tenant in turn, one search after another. A `200` passes, whatever it found; a `400` fails the file with Datadog's reasons (`query_rejected`, the file at line `1` in `rejected` and in the CI annotations, the file's path as the check's `rule` and `name`). A `403` or `401` fails the tenant (`authentication_failed`, with what a `403` means on Datadog: the application key's scopes, and Cloud SIEM activated), and the next tenant is checked. The application key needs `logs_read_data`. Only `.datadog` files go to Logs Search: a `.datadog` file with a rule file, `--uuid` or `--changed`, or another language's file, exits `2` (`usage_error`, `failure.argument` `--file`). Through 1.2 every query file was checked offline only. A `system: datadog` hunt is checked offline. The same search check serves the SDK's `Connection.validate_query`.
 
 ### Elastic live validation and deploy
 

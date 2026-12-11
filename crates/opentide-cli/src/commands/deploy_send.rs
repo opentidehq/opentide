@@ -79,6 +79,7 @@ use raised::{
 };
 use reading::{promote, promotion_warnings, scope, strategies};
 use render::At;
+pub(crate) use routing::dry_run_deprecated_note;
 use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
 use sending::{header, log_unrouted, send_all, sender};
 use tenant::{Outgoing, Prep};
@@ -198,7 +199,7 @@ impl std::fmt::Debug for Lines {
 }
 
 impl Lines {
-    fn write(&self, text: &str) {
+    pub(crate) fn write(&self, text: &str) {
         let mut sink = self
             .sink
             .lock()
@@ -1257,13 +1258,18 @@ impl<'c> Sender<'_, 'c> {
     ) {
         match effect {
             None | Some(StateEffect::Forgotten) => {}
-            Some(StateEffect::Recorded(stored)) => tracing::warn!(
-                uuid = result.id.as_str(),
-                platform,
-                tenant = tenant.trim(),
-                external_id = stored.as_str(),
-                "external_id_recorded"
-            ),
+            // Not a warning (#3455): the id is on the rule's row, which the
+            // log prints as the rule finishes, and in the event at info.
+            Some(StateEffect::Recorded(stored)) => {
+                tracing::info!(
+                    uuid = result.id.as_str(),
+                    platform,
+                    tenant = tenant.trim(),
+                    external_id = stored.as_str(),
+                    "external_id_recorded"
+                );
+                result.external_id = Some(stored);
+            }
             Some(StateEffect::Refused(error)) => {
                 self.report_failure(&error, &result.id.clone(), platform, tenant);
                 result.fail(&error.message);
@@ -1589,7 +1595,7 @@ mod tests {
         ];
         assert_eq!(
             outcome_message(&results, 1.25, false),
-            "Deployed 2 rules to 1 tenant · 1 created, 1 created or updated · 1 failed, 1 not attempted · 1.2s"
+            "Applied 2 rules to 1 tenant · 1 created, 1 created or updated · 1 failed, 1 not attempted · 1.2s"
         );
         assert_eq!(
             outcome_message(&results, 1.0, true),

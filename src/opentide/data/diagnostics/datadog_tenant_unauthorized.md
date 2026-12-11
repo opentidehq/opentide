@@ -2,7 +2,7 @@
 
 Datadog refused the tenant's API or application key.
 
-Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). Also reported by `validate query --live` and `opentide query`. Datadog answered `403`, or `401` on a request that is not an update. The application key needs `security_monitoring_rules_read` and `security_monitoring_rules_write` (validation needs write), and `logs_read_data` for queries. The tenant's other rules are not attempted.
+Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). Also reported by `validate query --live` and `opentide query`. Datadog answered `401` or `403`. Datadog answers `403` for a key it does not know, for an application key without the scopes opentide uses, and on the rules API while Cloud SIEM is not activated in the organisation; the message says so. The application key needs `security_monitoring_rules_read` and `security_monitoring_rules_write` (validation needs write), and `logs_read_data` for queries and for checking `.datadog` files live. The tenant's other rules are not attempted.
 
 ## Example
 
@@ -12,4 +12,4 @@ datadog_tenant_unauthorized: tenant datadog-eu refused GET /api/v2/security_moni
 
 ## How to fix
 
-Check `$DD_API_KEY` and `$DD_APP_KEY`, the scopes of the application key, and that the tenant's `site` is the organisation's.
+Check `$DD_API_KEY` and `$DD_APP_KEY`, the scopes of the application key, that the tenant's `site` is the organisation's, and that Cloud SIEM is activated (Security > Cloud SIEM in Datadog).

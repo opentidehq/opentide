@@ -223,10 +223,10 @@ ParseKvOperator =
 // The count is an expression: `take -1`, `take 1 + 1`, `top n by x`.
 TakeOperator = 'take' count:Expr
 LimitOperator = 'limit' count:Expr
-TopOperator = 'top' count:Expr 'by' SortItem (',' SortItem)*
+TopOperator = 'top' HintOption* count:Expr 'by' SortItem (',' SortItem)*
 CountOperator = 'count'
 
-SortOperator = name:('sort' | 'order') 'by'? SortItem (',' SortItem)*
+SortOperator = name:('sort' | 'order') HintOption* 'by'? SortItem (',' SortItem)*
 SortItem = Expr order:('asc' | 'desc')? ('nulls' nulls:('first' | 'last'))?
 
 MvExpandOperator =
@@ -324,6 +324,7 @@ FindOperator =
 KeywordOperator =
   name:('invoke' | 'getschema' | 'sample'
       | 'externaldata' | 'consume')
+  OperatorOption?
   args:Expr?
 
 // The graph operators. Their arrows and brackets are runs of touching
@@ -426,7 +427,8 @@ ArgumentList = '(' (Argument (',' Argument)*)? ')'
 IndexExpr = object:Expr '.'? '[' index:Expr ']'
 
 FunctionCall = name:'ident' '(' (Argument (',' Argument)*)? ')'
-Argument = NamedArgument | StarArg | Expr
+// `f(datatable(a: long)[1])`: a tabular literal is an argument of its own.
+Argument = NamedArgument | StarArg | DatatableExpression | ExternaldataExpression | Expr
 // `_Im_NetworkSession(starttime = ago(1d))`.
 NamedArgument = name:'ident' '=' value:Expr
 StarArg = '*'

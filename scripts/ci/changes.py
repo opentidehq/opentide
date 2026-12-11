@@ -382,12 +382,14 @@ FEATURES: Mapping[str, str] = {
 #: pull request's packages.
 ANCHORS = ("opentide-connectors", "opentide-workspace")
 
-#: `cargo xtask throughput --check` (the `throughput` job) runs when the crate
-#: the bench measures is affected (any crate the analysis is built from), or
-#: when one of these, the bench, its budgets and the command, changes.
-THROUGHPUT_CRATE = "opentide-analysis"
+#: `cargo xtask throughput --check` (the `throughput` job) runs when a crate
+#: the benches measure is affected (any crate the analysis or the modifiers are
+#: built from), or when one of these, the benches, their budgets and the
+#: command, changes.
+THROUGHPUT_CRATES = ("opentide-analysis", "opentide-compile")
 THROUGHPUT_PATHS = (
     "crates/opentide-analysis/benches/*",
+    "crates/opentide-compile/benches/*",
     "tests/bench/instructions.toml",
     "xtask/src/throughput.rs",
     "xtask/src/parallel.rs",
@@ -449,7 +451,9 @@ class Plan:
         )
         # The instruction counts change with any crate the analysis is built
         # from: opentide-analysis is in the reverse closure of each of them.
-        out["throughput"] = _bool("throughput" in self.checks or THROUGHPUT_CRATE in crates)
+        out["throughput"] = _bool(
+            "throughput" in self.checks or any(crate in crates for crate in THROUGHPUT_CRATES)
+        )
         return out
 
 

@@ -967,28 +967,57 @@ fn lint_reports_the_datadog_block_advisories() {
     );
 }
 
-/// A block's query is a detection rule's (profile `rule`): full-text
-/// `*:term` is a warning there; the same text in a `system: datadog` hunt is
-/// a search (profile `search`), where it is not (RFC rfc-datadog-cloud-siem
-/// §6.1).
+/// A block's query is a detection rule's (profile `rule`); the same text in a
+/// `system: datadog` hunt is a search (profile `search`, RFC
+/// rfc-datadog-cloud-siem §6.1). Full-text `*:term` is an error in the block,
+/// as Cloud SIEM refuses it (#3412), and nothing in the hunt, as Logs Search
+/// takes it: validate's. A calculated field never matches in a rule (#3417):
+/// a warning in the block only, lint's.
 #[test]
 fn lint_checks_a_datadog_block_query_as_a_rule_and_a_hunt_as_a_search() {
-    let text = format!(
-        "{}response:\n  procedure:\n    searches:\n      - purpose: p\n        system: \
-         datadog\n        query: '*:mimikatz'\n",
-        rule(
-            "  datadog:\n    status: PREVIEW\n    queries:\n      - query: '*:mimikatz'\n    \
-             cases:\n      - condition: a > 0\n"
+    let both = |query: &str| {
+        format!(
+            "{}response:\n  procedure:\n    searches:\n      - purpose: p\n        system: \
+             datadog\n        query: '{query}'\n",
+            rule(&format!(
+                "  datadog:\n    status: PREVIEW\n    queries:\n      - query: '{query}'\n    \
+                 cases:\n      - condition: a > 0\n"
+            ))
         )
+    };
+    let (errors, _, queries) = check(&both("*:mimikatz"), false);
+    let errors: Vec<(String, Vec<String>)> = errors
+        .iter()
+        .map(|e| {
+            let json = serde_json::to_value(e).unwrap();
+            (
+                json["code"].as_str().unwrap_or_default().to_owned(),
+                serde_json::from_value(json["field_path"].clone()).unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(queries, 2);
+    assert_eq!(
+        errors,
+        [(
+            "datadog_full_text_in_rule".to_owned(),
+            vec![
+                "configurations".to_owned(),
+                "datadog".to_owned(),
+                "queries".to_owned(),
+                "0".to_owned(),
+                "query".to_owned()
+            ]
+        )]
     );
-    let found: Vec<(String, String, usize)> = lint_check(&text)
+    let found: Vec<(String, String, usize)> = lint_check(&both("#env:prod"))
         .into_iter()
-        .filter(|(code, _, _)| code == "datadog_full_text_in_rule")
+        .filter(|(code, _, _)| code == "datadog_calculated_field_in_rule")
         .collect();
     assert_eq!(
         found,
         [(
-            "datadog_full_text_in_rule".to_owned(),
+            "datadog_calculated_field_in_rule".to_owned(),
             "warning".to_owned(),
             9
         )]

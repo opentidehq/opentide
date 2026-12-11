@@ -441,8 +441,19 @@ fn configured(
     cx: &Context<'_>,
     platform: &str,
 ) -> Result<(Vec<Configured>, String), opentide_compile::config::ConfigError> {
+    configured_in(cx.repo, cx.env, cx.cwd, platform)
+}
+
+/// [`configured`] for the workspace `repo`, `env` and `cwd` place: the
+/// tenants `sync` reads too.
+pub(crate) fn configured_in(
+    repo: Option<&str>,
+    env: &Env,
+    cwd: &Path,
+    platform: &str,
+) -> Result<(Vec<Configured>, String), opentide_compile::config::ConfigError> {
     let shown = format!(".opentide/configurations/platforms/{platform}.toml");
-    let (_, options) = placement(cx.repo, cx.env, cx.cwd);
+    let (_, options) = placement(repo, env, cwd);
     let Ok(workspace) = open(options) else {
         return Ok((Vec::new(), shown));
     };
@@ -462,11 +473,11 @@ fn configured(
 
 /// Why `--tenant` selects nothing: the message, the value at fault and the
 /// configured names.
-type Refusal = (String, Option<String>, Vec<String>);
+pub(crate) type Refusal = (String, Option<String>, Vec<String>);
 
 /// The tenants *names* select, in configuration order,
 /// or the refusal with its value and choices.
-fn select<'t>(
+pub(crate) fn select<'t>(
     platform: &str,
     names: &[String],
     available: &'t [Configured],
@@ -662,6 +673,9 @@ fn record_result(
                 message, detail, ..
             }
             | ConnectorError::QueryTimedOut {
+                message, detail, ..
+            }
+            | ConnectorError::Inconclusive {
                 message, detail, ..
             },
         ) => {

@@ -1,0 +1,34 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: sync.sysdig/json/none/help
+---
+args: opentide --json sync sysdig --help
+exit: 0
+
+━━━ stdout
+Write each Sysdig tenant's policies, macros, lists and rule names into the workspace
+
+Reads each Sysdig Secure tenant with GET requests only and writes its snapshot
+to .opentide/catalogs/sysdig/<tenant>/: policies.json, macros.json, lists.json,
+rules.json and meta.json, sorted, so a sync shows what changed on the tenant as
+a git diff. A file is written only when it changes. --check writes nothing and
+exits 1 when the snapshot differs from the tenant.
+
+Usage: opentide sync sysdig [OPTIONS]
+
+Options:
+      --tenant <NAME>
+          Tenant to sync (repeatable; default: every Sysdig tenant)
+
+      --check
+          Write nothing; exit 1 when the snapshot differs from the tenant
+
+      --help
+          Print help
+
+Examples:
+  $ opentide sync sysdig
+  $ opentide sync sysdig --tenant prod
+  $ opentide --json sync sysdig --check
+
+━━━ stderr · empty

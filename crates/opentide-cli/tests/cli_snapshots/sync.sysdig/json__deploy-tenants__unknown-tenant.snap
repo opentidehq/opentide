@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: sync.sysdig/json/deploy-tenants/unknown-tenant
+---
+args: opentide --json sync sysdig --tenant lap
+exit: 2
+
+━━━ stdout · json, 1 lines
+{
+  "command": "sync sysdig",
+  "duration_ms": 0,
+  "error": "sysdig has no tenant named \"lap\"; configured: lab",
+  "exit_code": 2,
+  "failure": {
+    "argument": "--tenant",
+    "code": "usage_invalid_value",
+    "crash_log": null,
+    "message": "sysdig has no tenant named \"lap\"; configured: lab",
+    "suggestion": "lab"
+  },
+  "message": "sysdig has no tenant named \"lap\"; configured: lab",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {}
+}
+
+━━━ stderr · empty

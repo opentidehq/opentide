@@ -54,7 +54,7 @@ Options:
           Elastic only: esql (default), eql, lucene or kuery
 
       --index <INDEX>
-          Elastic index pattern, CrowdStrike repository or Graylog stream alias (repeatable)
+          Elastic index pattern, CrowdStrike repository, Graylog stream alias or Datadog log index (repeatable)
 
       --timeout <TIMEOUT>
           Seconds to wait for a search to finish

@@ -22,11 +22,13 @@ const DIR: &str = concat!(
 /// The findings on the corpus, per code: (findings, queries with one).
 const COUNTS: &[(&str, usize, usize)] = &[
     ("datadog_curly_quote", 1, 1),
+    ("datadog_duration_in_rule", 10, 10),
     ("datadog_full_text_in_rule", 5, 5),
+    ("datadog_or_free_text", 1, 1),
     ("datadog_parse_error", 1, 1),
     ("datadog_pipelines_only", 3, 3),
     ("datadog_range", 1, 1),
-    ("datadog_unescaped_colon", 3, 2),
+    ("datadog_unescaped_colon", 1, 1),
     ("datadog_unescaped_special", 2, 2),
     ("datadog_unknown_attribute", 50, 49),
     ("datadog_wildcard_in_phrase", 3, 3),

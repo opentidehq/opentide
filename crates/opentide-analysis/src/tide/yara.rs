@@ -309,7 +309,8 @@ fn flow_items(
     mut at: usize,
     end: usize,
 ) -> Vec<(String, Vec<usize>, usize, bool)> {
-    let bytes = source.as_bytes();
+    // The region only: a read at `end` is out of bounds, never a byte past it.
+    let bytes = source.as_bytes().get(..end).unwrap_or_default();
     let mut out = Vec::new();
     loop {
         at = skip_separation(bytes, at, end);
@@ -352,7 +353,7 @@ fn flow_items(
                 let mut text = String::new();
                 let mut map = Vec::new();
                 let mut breaks: Vec<usize> = Vec::new();
-                'lines: while at < end {
+                loop {
                     let line_start = at;
                     while at < end
                         && !matches!(bytes[at], b',' | b']')
@@ -398,9 +399,6 @@ fn flow_items(
                     at += 1;
                     while at < end && matches!(bytes[at], b' ' | b'\t') {
                         at += 1;
-                    }
-                    if at < end && (matches!(bytes[at], b',' | b']') || comment_at(bytes, at)) {
-                        break 'lines;
                     }
                 }
                 out.push((text, map, start, true));
@@ -1033,6 +1031,62 @@ mod tests {
         let (body, map) = stripped("  ab  ", &[0, 1, 2, 3, 4, 5]);
         assert_eq!((body.as_str(), map.as_slice()), ("ab", &[2, 3][..]));
         assert_eq!(count(), before + 4);
+    }
+
+    #[test]
+    fn a_comment_runs_to_the_end_of_the_region() {
+        // No line break after the comment: it ends where the region does,
+        // which is before the source's end.
+        assert_eq!(skip_separation(b"a # c", 1, 5), 5);
+        assert_eq!(skip_separation(b"a # c\nb", 1, 5), 5);
+        assert_eq!(skip_separation(b"a # c\nb", 1, 7), 6);
+        assert_eq!(skip_separation(b"a #c\r\n b", 1, 8), 7);
+    }
+
+    #[test]
+    fn a_plain_flow_item_stops_at_the_end_of_its_region() {
+        // `end` cuts the text inside the item: the byte at `end` is not read.
+        let source = "[ab cd]";
+        let items = flow_items(source, 0, 1, 3);
+        assert_eq!(items, [("ab".to_owned(), vec![1, 2], 1, true)]);
+        let items = flow_items(source, 0, 1, 2);
+        assert_eq!(items, [("a".to_owned(), vec![1], 1, true)]);
+    }
+
+    #[test]
+    fn a_plain_flow_item_folds_its_lines() {
+        let item = |text: &str, map: Vec<usize>| [(text.to_owned(), map, 1, true)];
+        // One break is a space, at the break's byte; the next line's blanks go.
+        assert_eq!(flow_items("[a\n  b]", 0, 1, 7), item("a b", vec![1, 2, 5]));
+        // Each empty line is a line break.
+        assert_eq!(
+            flow_items("[a\n\n\nb]", 0, 1, 7),
+            item("a\n\nb", vec![1, 3, 4, 5])
+        );
+        // The item ends at a `,`, a `]` or a comment that starts a line.
+        assert_eq!(flow_items("[a\n, b]", 0, 1, 7).len(), 2);
+        assert_eq!(flow_items("[a\n# c\n b]", 0, 1, 10), item("a", vec![1]));
+    }
+
+    #[test]
+    fn a_flow_sequence_ends_at_its_closing_bracket() {
+        assert_eq!(flow_items("[]", 0, 1, 2), []);
+        assert_eq!(
+            flow_items("[a,]", 0, 1, 4),
+            [("a".to_owned(), vec![1], 1, true)]
+        );
+        assert_eq!(
+            flow_items("[a, ]x", 0, 1, 6),
+            [("a".to_owned(), vec![1], 1, true)]
+        );
+    }
+
+    #[test]
+    fn a_nested_item_and_blanks_after_a_break_stop_at_the_end_of_the_region() {
+        let items = flow_items("[[ab]]", 0, 1, 3);
+        assert_eq!(items, [(String::new(), Vec::new(), 1, false)]);
+        let items = flow_items("[a\n  ]", 0, 1, 5);
+        assert_eq!(items, [("a".to_owned(), vec![1], 1, true)]);
     }
 
     #[test]

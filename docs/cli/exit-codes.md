@@ -19,7 +19,7 @@ opentide uses the same result semantics in human and JSON modes: presentation fo
 | `3` | Partial success | `share` only: see [Share](#share). |
 | `130` | Interrupted | Ctrl-C. One `error: interrupted` line on stderr, no traceback. |
 
-With `--json`, `failure.code` tells the cases of one exit code apart: `usage_unknown_command`, `usage_invalid_choice`, `no_tenant_reached`, `share_unreachable`, `deploy_bulk_refused` and so on. `failure` is `null` exactly when the exit code is `0`. The codes are listed in [JSON output](./json-output.md#failure-codes).
+With `--json`, `failure.code` tells the cases of one exit code apart: `usage_unknown_command`, `usage_invalid_choice`, `no_tenant_reached`, `query_unverified`, `share_unreachable`, `deploy_bulk_refused` and so on. `failure` is `null` exactly when the exit code is `0`. The codes are listed in [JSON output](./json-output.md#failure-codes).
 
 Usage errors the command itself detects (an unknown `info` section, `info coverage` without `--technique`, an unknown `generate` phase, `generate docs --changed` with a scope, an invalid `--type`, an unknown `share --target`, a `setup` prompt with no terminal, `validate query` without `--live`, a `rules unreviewed --older-than` that is not a window) exited `1` before this release. They exit `2` now, like the usage errors Click detects.
 
@@ -27,7 +27,7 @@ Usage errors the command itself detects (an unknown `info` section, `info covera
 
 There is no soft-failure exit code. Warnings are listed under `warnings` in JSON (and printed in human mode) and only fail the process when `--strict` is set. Even then, under `validate --strict`, [`platform_not_enabled`](./validate.md#platforms-this-workspace-has-not-enabled), [`microsoft_defender_impacted_asset_identifier`](./diagnostics.md#microsoft_defender_impacted_asset_identifier), [`microsoft_defender_custom_details_limit`](./diagnostics.md#microsoft_defender_custom_details_limit) and [`microsoft_defender_placeholder_limit`](./diagnostics.md#microsoft_defender_placeholder_limit) are reported without failing. `lint --strict` fails on every warning it reports; its `lint.toml` sets a code's severity ([Severity per code](./lint.md#severity-per-code)).
 
-`validate query --live` also exits `2` (`failure.code` `no_tenant_reached`) when it reports `skipped` because the plan's rules reached no configured tenant, so no query was sent. That is a check that did not run, not a pass. See [Which tenants are checked](./validate.md#which-tenants-are-checked).
+`validate query --live` also exits `2` (`failure.code` `no_tenant_reached`) when it reports `skipped` because the plan's rules reached no configured tenant, so no query was sent. That is a check that did not run, not a pass. See [Which tenants are checked](./validate.md#which-tenants-are-checked). It exits `2` too (`failure.code` `query_unverified`) when its only failures are queries a tenant answered with a server error or a rate limit: those say nothing about the query, so the check could not tell whether it runs. A rejected query or a timeout still exits `1`. See [Server errors and rate limits](./validate.md#server-errors-and-rate-limits).
 
 `migrate vocab-scope` exits `2` (`needs_human_decision`) when values are defined under several stages and need a person to choose; `--force` makes that a success.
 

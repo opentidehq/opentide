@@ -107,8 +107,8 @@ cwd = "repo"
 
 [[scenario]]
 name = "sysdig/deploy"
-description = "Sysdig's deployer on the tide corpus's Falco rule: create and join the runtime policy, update, rename, disable (leave the policy), delete, recreate a rule the tenant lost, forget one to disable, a missing policy, a rule the tenant rejects and a refused token."
-client = ["{python}", "tests/cassettes/sysdig/client.py"]
+description = "Sysdig's deployer on the tide corpus's Falco rule, recorded with the Rust client: create and join the runtime policy, update, rename, disable (leave the policy), delete, recreate a rule the tenant lost, forget one to disable, a missing policy, a rule the tenant rejects and a refused token; each rule lists the policies once and reads a policy by id before it writes it and after (#3450)."
+client = ["cargo", "run", "-q", "-p", "opentide-connectors", "--example", "sysdig_client"]
 tenant = ["{python}", "tests/cassettes/sysdig/tenant.py"]
 routes = ["sysdig-tenant.invalid"]
 secrets = ["SYSDIG_SECURE_API_TOKEN"]
@@ -451,8 +451,8 @@ exit = 1
 
 [[scenario]]
 name = "golden/deploy-defender-continues"
-description = "deploy on Microsoft Defender's stand-in (the Graph beta custom detection API, RFC 0021), recorded with the Rust CLI: every rule addressed as opentide-<uuid> (#1886); sign in; a rule the tenant lacks (PATCH 404, then POST with opentide-<uuid> as id); one it holds (PATCH); one another run creates meanwhile (PATCH 404, POST 409, PATCH); a DISABLEMENT the tenant lacks (PATCH 404: microsoft_defender_rule_absent, nothing created); a DELETION already gone (DELETE 404); an update the tenant refuses (400): that rule fails and the run goes on; and a rule whose alert title a rule opentide 1.0.0 left under the bare uuid still holds (PATCH 404, POST 409, PATCH 404): microsoft_defender_rule_conflict."
-client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec {oracle}/opentide --repo \"$HOME/ws\" --json deploy --platform microsoft_defender --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]
+description = "deploy on Microsoft Defender's stand-in (the Graph beta custom detection API, RFC 0021), recorded with the Rust CLI: every rule addressed as opentide-<uuid> (#1886) and read before it is written (GET, #3404); sign in; a rule the tenant lacks (GET 404, then POST with opentide-<uuid> as id); one it holds with its frequency and host mapping changed on the tenant (GET, then PATCH naming both in changed); one another run creates meanwhile (GET 404, POST 409, PATCH); a DISABLEMENT the tenant lacks (GET 404: microsoft_defender_rule_absent, nothing written); a DELETION already gone (DELETE 404); an update the tenant refuses (GET, PATCH 400): that rule fails and the run goes on; a rule whose alert title a rule opentide 1.0.0 left under the bare uuid still holds (GET 404, POST 409, PATCH 404): microsoft_defender_rule_conflict; and one the tenant holds as the body has it, in Graph's own form (GET, nothing written: unchanged)."
+client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json deploy --platform microsoft_defender --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]
 tenant = ["{python}", "tests/cassettes/defender/tenant.py"]
 routes = ["login.microsoftonline.com", "graph.microsoft.com"]
 secrets = ["DEFENDER_CLIENT_SECRET"]
@@ -480,8 +480,17 @@ cwd = "repo"
 
 [[scenario]]
 name = "golden/deploy-sysdig"
-description = "deploy on Sysdig's stand-in, the golden cases' cassette: create a Falco rule and add it to the tenant's runtime policy, recreate a recorded rule the tenant lost, forget a recorded rule to disable that the tenant lost."
-client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec {oracle}/opentide --repo \"$HOME/ws\" --json deploy --platform sysdig --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]
+description = "deploy on Sysdig's stand-in, the golden cases' cassette, recorded with the Rust CLI: create a Falco rule and add it to the tenant's runtime policy, recreate a recorded rule the tenant lost, forget a recorded rule to disable that the tenant lost; the policies are listed once for the run, and the policy is read by id before each write and read back after (#3450)."
+client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json deploy --platform sysdig --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]
+tenant = ["{python}", "tests/cassettes/sysdig/tenant.py"]
+routes = ["sysdig-tenant.invalid"]
+secrets = ["SYSDIG_SECURE_API_TOKEN"]
+cwd = "repo"
+
+[[scenario]]
+name = "golden/sync-sysdig"
+description = "sync sysdig on Sysdig's stand-in, the golden cases' cassette, recorded with the Rust CLI: the policies, the rules' summaries and the one rule name two rules share, the macros' and lists' summaries and their one name each (#3452); GETs only."
+client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json sync sysdig"]
 tenant = ["{python}", "tests/cassettes/sysdig/tenant.py"]
 routes = ["sysdig-tenant.invalid"]
 secrets = ["SYSDIG_SECURE_API_TOKEN"]

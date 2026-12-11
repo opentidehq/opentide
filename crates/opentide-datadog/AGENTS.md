@@ -30,10 +30,16 @@ opentide-analysis.
 - Findings are `datadog_*` codes from `opentide_core::codes`, with the RFC's severities. A query
   that does not parse gets its first syntax error only (`datadog_range` inside a range,
   `datadog_parse_error` elsewhere): advice on a tree recovery rebuilt is noise.
-- Profiles: `rule` (a detection rule's query: `*:term` and `#name` are warnings) and `search`
-  (a `.datadog` file, a hunt, `opentide query`). A raw file is `search`.
-- The precedence (AND tighter than OR) is VRL's, unverified on Cloud SIEM (RFC open question 2):
-  `datadog_mixed_boolean` says so in its message, and stays a warning.
+- Profiles follow the two Datadog APIs, which do not take the same syntax (the probes of
+  `crates/testdata/oracles/datadog/`, #1918): `rule` (a detection rule's query: `*:term` is an
+  error, and the forms a rule takes but never matches are warnings: `#name`, a duration unit,
+  a CIDR block as a value) and `search` (a `.datadog` file, a hunt, `opentide query`: Logs
+  Search, which refuses an open range bound). A raw file is `search`.
+- An error is a form Datadog refuses with a 400; a form it takes is at most a warning, but for
+  the never-matches reported on purpose (`live_verdicts.rs`' `SILENT`: `@attr>N` without its
+  colon, a `!` inside a term). `tests/live_verdicts.rs` holds both profiles to the probes.
+- The precedence is settled (AND, written or implied, tighter than OR; `&&`, `||` and `!` are
+  operators): `datadog_mixed_boolean` states it, and stays a warning.
 - An attribute the catalogue lacks is never a finding: pipelines remap attributes (RFC §14).
   `datadog_unknown_attribute` is a hint on a dotted bare key only.
 - The `datadog` platform embeds the language: a block's `queries[].query` (profile `rule`) and a
@@ -53,7 +59,9 @@ count of each code pinned), `tests/parser_depth.rs` (a million characters of eve
 on a 1 MB stack), `tests/long_runs.rs` (growth, never absolute time), `tests/lexer_corpus.rs`
 and `tests/parser_corpus.rs` (every fixture, published query and broken twin: the lexemes tile
 it, the tree holds every byte, no toolkit guard fires, a valid fixture parses clean),
-`tests/trees.rs` and `tests/ast_conformance.rs`. The VRL oracle is `scripts/engine/oracles/datadog/`.
+`tests/trees.rs` and `tests/ast_conformance.rs`, `tests/live_verdicts.rs` (the recorded verdicts
+of a live organisation) and `tests/tenant_rules.rs` (ignored: an organisation's rules, from a dump
+outside the repository). The VRL oracle is `scripts/engine/oracles/datadog/`.
 
 ## Do not
 

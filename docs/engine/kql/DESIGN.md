@@ -80,7 +80,19 @@ join kind=Kind [hint.strategy=Strategy] RightTable on Predicate
 `leftanti` `anti` `rightanti` `leftsemi` `rightsemi`.
 
 Other option-bearing operators (see `operator-options.toml`): `union kind=`,
-`parse kind=`, `lookup kind=`, `make-series`, `mv-expand`, `evaluate`.
+`parse kind=`, `lookup kind=`, `make-series`, `mv-expand`, `evaluate`,
+`summarize`, `distinct`, `sort`, `reduce`, `scan`, and `render`'s chart type
+and `with (…)` properties.
+
+The same rows hold the query to Kusto's own rules (`check/options.rs`, #3439),
+each checked against the KQL oracle (`scripts/engine/oracles`): a name `join`, `lookup`, `union`,
+`parse`, `parse-where` or `scan` does not have, a value an `enum` option does
+not take, a `boolean` or `integer` option's value of another kind, an option
+given twice in one list, `render`'s chart type and properties, and a join
+condition's `$left` and `$right`. Names and values are exact; `ignore_case`
+marks the `hint.*` values Kusto compares ignoring case, and `numbers` those
+that take a number too. A kind with no check (`assign`, `word`) only offers
+its values.
 
 Signature help (`signature_help`) prefers the innermost open `(` call. An
 ASIM parser shows its filter parameters. A catalog function uses its
