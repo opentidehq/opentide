@@ -216,6 +216,32 @@ pub fn read(value: &Value) -> Result<(String, Recorded), String> {
     ))
 }
 
+/// A binding's id, of either form: a rule's ([`read`]) or a `falco::1.0`
+/// definition's ([`super::sysdig_definition::read`]).
+///
+/// # Errors
+///
+/// Why *value* is neither, as [`read`] says it.
+pub fn read_id(value: &Value) -> Result<String, String> {
+    read_object(value).map(|(id, _)| id)
+}
+
+/// A binding of either form: its id and the object a shard keeps for it.
+///
+/// # Errors
+///
+/// Why *value* is neither form, as [`read`] says it.
+pub fn read_object(value: &Value) -> Result<(String, Value), String> {
+    if super::sysdig_definition::is_definition(value) {
+        let binding = super::sysdig_definition::read(value)?;
+        let object = super::sysdig_definition::object(&binding);
+        return Ok((binding.id, object));
+    }
+    let (id, recorded) = read(value)?;
+    let object = object(&id, &recorded);
+    Ok((id, object))
+}
+
 /// The flag at *key*: absent is false, and only `true` is written
 /// (deployment-state 1.15), so `false` or another value is refused.
 fn flag(value: Option<&Value>, key: &str) -> Result<bool, String> {
@@ -393,7 +419,7 @@ impl Shard {
             return Ok(Value::String(id.to_owned()));
         }
         match self.sysdig.get(tenant) {
-            Some(value) if matches!(read(value), Ok((held, _)) if held == id) => Ok(value.clone()),
+            Some(value) if matches!(read_id(value), Ok(held) if held == id) => Ok(value.clone()),
             _ => Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 format!(

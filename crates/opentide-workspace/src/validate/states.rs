@@ -346,11 +346,9 @@ fn check_platform(path: &Path, platform: &str, tenants: &Json) -> Result<(), Sta
     for (tenant, value) in tenants {
         let external_id = if platform == crate::state::sysdig::PLATFORM {
             // Always an object: a bare id is out of shape.
-            crate::state::sysdig::read(value)
-                .map_err(|problem| {
-                    StateError::shape(path, &format!("platforms.{platform}.{tenant} {problem}"))
-                })?
-                .0
+            crate::state::sysdig::read_id(value).map_err(|problem| {
+                StateError::shape(path, &format!("platforms.{platform}.{tenant} {problem}"))
+            })?
         } else {
             let Json::String(external_id) = value else {
                 return Err(StateError::shape(

@@ -2325,10 +2325,9 @@ fn read_tenants(
             continue;
         };
         let (external_id, object) = if platform == super::sysdig::PLATFORM {
-            let (id, recorded) = super::sysdig::read(value).map_err(|problem| {
+            let (id, object) = super::sysdig::read_object(value).map_err(|problem| {
                 StateError::shape(path, &format!("platforms.{platform}.{tenant} {problem}"))
             })?;
-            let object = super::sysdig::object(&id, &recorded);
             (id, Some(object))
         } else {
             let serde_json::Value::String(external_id) = value else {

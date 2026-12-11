@@ -59,7 +59,17 @@ use crate::pace::{Clock, SystemClock};
 use crate::reply::{Lenient, Member, Obj};
 use crate::retry::{Ended, RetryPolicy, Step};
 
+mod definitions;
 mod preflight;
+
+pub use definitions::{
+    BASE_MISSING as FALCO_BASE_MISSING, BindingChange, CHANGED as FALCO_CHANGED, Content,
+    DefinitionAction, DefinitionDeploy, DefinitionFinish, DefinitionOutcome,
+    FAILED as FALCO_FAILED, IN_USE as FALCO_IN_USE, MANAGED as FALCO_MANAGED,
+    NAME_TAKEN as FALCO_NAME_TAKEN, OVERWRITTEN as FALCO_OVERWRITTEN, RECREATED as FALCO_RECREATED,
+    RETIRABLE as FALCO_RETIRABLE, RETIRE_SKIPPED as FALCO_RETIRE_SKIPPED, Retire,
+    UNVERIFIED as FALCO_UNVERIFIED, identifiers,
+};
 
 pub use preflight::{
     Finding, POLICY_DISABLED, POLICY_MANAGED, POLICY_MISSING, POLICY_RENAMED, POLICY_TYPE_MISMATCH,
