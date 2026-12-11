@@ -4174,8 +4174,6 @@ pub mod codes {
             => "`source` is not an event source Sysdig runs (`awscloudtrail`, not the upstream plugin's `aws_cloudtrail`): Sysdig stores such a rule but never validates nor runs it.";
         SYSDIG_SOURCE_MANAGED_ONLY = "sysdig_source_managed_only"
             => "`source` is one only Sysdig-managed policies hold (`observation`): Sysdig refuses a custom rule of it.";
-        SYSDIG_POLICY_NAME = "sysdig_policy_name"
-            => "A Sysdig policy is given by name (the sysdig-1.0 form): a policy is named by its integer id, and `opentide migrate sysdig` resolves names to ids.";
         SYSDIG_POLICY_ID = "sysdig_policy_id"
             => "An item of `policies` is not a Sysdig policy id (an integer of at least 1), or an id is named twice.";
         SYSDIG_POLICY_REQUIRED = "sysdig_policy_required"
