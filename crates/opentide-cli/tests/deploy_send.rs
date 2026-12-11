@@ -10546,6 +10546,16 @@ fn sysdig_a_renamed_rule_is_replaced_and_a_partial_replacement_finished() {
         &opentide_connectors::builtin(),
         0,
     );
+    // #3509: the plan's row names the rule the run replaces.
+    let Json::Array(changes) = value(&sent, "changes") else {
+        panic!("no changes")
+    };
+    assert_eq!(changes[0].get("action"), Some(&Json::str("update")));
+    assert_eq!(changes[0].get("replaces"), Some(&Json::str("42")));
+    assert_eq!(
+        changes[0].get("replaces_name"),
+        Some(&Json::str("Old rule"))
+    );
     let first = rows(&sent);
     assert_eq!(first[0].0, "failed");
     let error = first[0].1.as_deref().unwrap_or_default();
@@ -10581,6 +10591,11 @@ fn sysdig_a_renamed_rule_is_replaced_and_a_partial_replacement_finished() {
         0,
     );
     assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    // Bound under its own name, the rule is replaced no more.
+    let Json::Array(changes) = value(&sent, "changes") else {
+        panic!("no changes")
+    };
+    assert_eq!(changes[0].get("replaces"), None);
     assert_eq!(stand.rules(), ["43"]);
     assert_eq!(stand.holding("Recorded rule"), ["102"]);
     let shard = shard_of(ws.path(), uuid);

@@ -860,12 +860,6 @@ fn row_style(action: &str) -> (&'static str, &'static str, Style) {
     match action {
         "create" => ("+", "create", AnsiColor::Green.on_default().bold()),
         "update" => ("~", "update", AnsiColor::Yellow.on_default().bold()),
-        // A Sysdig rule renamed, or whose kind changed (#3509).
-        "replace" => (
-            "~",
-            "replace (rename)",
-            AnsiColor::Yellow.on_default().bold(),
-        ),
         "disable" => (
             glyphs::DISABLE,
             "disable",
@@ -935,14 +929,12 @@ fn plan_row(row: &Json, payloads: Option<&Json>) -> Vec<Text> {
     let (bold, dim) = (Style::new().bold(), Style::new().dimmed());
     // A rule a dry run read (#3437) shows what a real run would do.
     let action = json_text(row.get("outcome").or_else(|| row.get("action")));
-    let replace = super::deploy_replace::replace_note(row, payloads);
+    let replace = super::deploy_replace::replace_shown(row, payloads);
+    let (mut glyph, mut label, mut style) = row_style(&action);
     // A Sysdig update that replaces its rule (#3509).
-    let shown = if replace.is_some() && action == "update" {
-        "replace"
-    } else {
-        action.as_str()
-    };
-    let (mut glyph, mut label, mut style) = row_style(shown);
+    if let Some((replacing, _)) = replace.as_ref().filter(|_| action == "update") {
+        label = replacing;
+    }
     if row.get("fails") == Some(&Json::Bool(true)) {
         // Its frame prints below; the row must not promise a create.
         (glyph, label, style) = (
@@ -973,7 +965,7 @@ fn plan_row(row: &Json, payloads: Option<&Json>) -> Vec<Text> {
         status.push_str(&format!("changes {}", paths.join(", ")));
     }
     // The rule a Sysdig replacement retires (#3509).
-    if let Some(replace) = replace {
+    if let Some((_, replace)) = replace {
         if !status.is_empty() {
             status.push_str(&format!(" {} ", glyphs::SEPARATOR));
         }
@@ -1171,14 +1163,6 @@ mod tests {
         };
         let replaced = r#","replaces":"98","replaces_name":"Old""#;
         assert_eq!(
-            row_style("replace"),
-            (
-                "~",
-                "replace (rename)",
-                AnsiColor::Yellow.on_default().bold()
-            )
-        );
-        assert_eq!(
             row_cells(&row("update", replaced), payloads.as_ref()),
             [
                 "~ replace (rename)",
@@ -1199,6 +1183,34 @@ mod tests {
         assert_eq!(
             row_cells(&row("update", ""), payloads.as_ref()),
             ["~ update", "Rule", "…000000000032", "status STAGING"]
+        );
+        // The same name, the block now a tuning of it, or no longer one.
+        let same = r#","replaces":"98","replaces_name":"New""#;
+        assert_eq!(
+            row_cells(&row("update", same), payloads.as_ref())[..1],
+            ["~ replace (no longer a tuning)"]
+        );
+        assert_eq!(
+            row_cells(&row("update", same), payloads.as_ref())[3],
+            "status STAGING · replaces 'New'"
+        );
+        let tuning = Json::parse(&format!(
+            r#"{{"sysdig":[{{"uuid":"{UUID}","bodies":{{"lab":{{"name":"New","details":{{"append":true}}}}}}}}]}}"#
+        ))
+        .ok();
+        assert_eq!(
+            row_cells(&row("update", same), tuning.as_ref())[..1],
+            ["~ replace (becomes a tuning)"]
+        );
+        // No body shown: the old name alone.
+        assert_eq!(
+            row_cells(&row("update", replaced), None),
+            [
+                "~ replace",
+                "Rule",
+                "…000000000032",
+                "status STAGING · replaces 'Old'"
+            ]
         );
         // With no status, the note alone.
         let bare = format!(

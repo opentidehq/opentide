@@ -4,7 +4,10 @@
 //! The dry run makes the same decision offline, from the binding deployment
 //! state records and the body the plan compiled for the tenant, and its row
 //! carries the rule being replaced: `replaces` (its id) and `replaces_name`.
-//! The plan prints it as `replace (rename)`.
+//! The plan prints it as `replace (rename)`, or, under the same name,
+//! `replace (becomes a tuning)` or `replace (no longer a tuning)`. A real
+//! run's `changes` carry the same keys, decided from the block before
+//! anything is sent.
 
 use opentide_workspace::state::sysdig::{PLATFORM, SysdigBinding};
 
@@ -69,6 +72,30 @@ fn compiled(payloads: Option<&Json>, uuid: &str, tenant: &str) -> Option<(String
     Some((name, tuning))
 }
 
+/// The Falco rule name a block compiles to and whether it is a tuning, as
+/// `opentide_compile::sysdig` derives them: a non-empty `append_to_rule`
+/// names a tuning of that rule; otherwise the block's non-empty `name`, else
+/// the rule's *rule_name*.
+fn block_identity(rule_name: &str, block: &Json) -> (String, bool) {
+    let text = |key: &str| {
+        block
+            .get(key)
+            .and_then(Json::as_str)
+            .filter(|text| !text.is_empty())
+    };
+    match text("append_to_rule") {
+        Some(tuned) => (tuned.to_owned(), true),
+        None => (text("name").unwrap_or(rule_name).to_owned(), false),
+    }
+}
+
+/// The Falco rule name and kind a rule compiles to on a tenant: by UUID and
+/// tenant.
+type Identity<'a> = &'a dyn Fn(&str, &str) -> Option<(String, bool)>;
+
+/// The Sysdig binding of a rule on a tenant: by UUID and tenant.
+type Binding<'a> = &'a dyn Fn(&str, &str) -> Option<SysdigBinding>;
+
 /// The row of *changes* at *row* with the rule it replaces.
 fn with_replaced(row: &Json, replaced: &Replaced) -> Json {
     let Json::Object(members) = row else {
@@ -81,12 +108,9 @@ fn with_replaced(row: &Json, replaced: &Replaced) -> Json {
 }
 
 /// The replacement of a row of a dry run's `changes`: a Sysdig `update` or
-/// `disable` on a tenant whose binding *binding* reads, and that compiled.
-fn row_replacement(
-    row: &Json,
-    payloads: Option<&Json>,
-    binding: &dyn Fn(&str, &str) -> Option<SysdigBinding>,
-) -> Option<Replaced> {
+/// `disable` on a tenant whose binding *binding* reads, and whose compiled
+/// name and kind *identity* gives.
+fn row_replacement(row: &Json, identity: Identity<'_>, binding: Binding<'_>) -> Option<Replaced> {
     let text = |key: &str| row.get(key).and_then(Json::as_str);
     if text("platform") != Some(PLATFORM)
         || row.get("fails") == Some(&Json::Bool(true))
@@ -101,7 +125,7 @@ fn row_replacement(
     };
     let (uuid, tenant) = (text("uuid")?, text("tenant")?);
     let bound = binding(uuid, tenant)?;
-    let (name, tuning) = compiled(payloads, uuid, tenant)?;
+    let (name, tuning) = identity(uuid, tenant)?;
     replacement(&bound, &name, tuning, disabling)
 }
 
@@ -109,13 +133,13 @@ fn row_replacement(
 /// replaces; `None` when there is none.
 fn replaced_rows(
     changes: &[Json],
-    payloads: Option<&Json>,
-    binding: &dyn Fn(&str, &str) -> Option<SysdigBinding>,
+    identity: Identity<'_>,
+    binding: Binding<'_>,
 ) -> Option<Vec<Json>> {
     let mut touched = false;
     let rows = changes
         .iter()
-        .map(|row| match row_replacement(row, payloads, binding) {
+        .map(|row| match row_replacement(row, identity, binding) {
             Some(replaced) => {
                 touched = true;
                 with_replaced(row, &replaced)
@@ -132,13 +156,10 @@ pub(crate) fn with_replacements(dry: &mut DryRun, workspace: &opentide_workspace
     let Some(Json::Array(changes)) = dry.result.get("changes") else {
         return;
     };
-    let fs = workspace.fs().as_ref();
-    let binding = |uuid: &str, tenant: &str| {
-        Shard::load(fs, workspace.root(), uuid)
-            .ok()?
-            .sysdig_binding(tenant)
-    };
-    let Some(rows) = replaced_rows(changes, dry.result.get("payloads"), &binding) else {
+    let payloads = dry.result.get("payloads");
+    let identity = |uuid: &str, tenant: &str| compiled(payloads, uuid, tenant);
+    let binding = bindings(workspace);
+    let Some(rows) = replaced_rows(changes, &identity, &binding) else {
         return;
     };
     let changes = Json::Array(rows);
@@ -150,16 +171,51 @@ pub(crate) fn with_replacements(dry: &mut DryRun, workspace: &opentide_workspace
     }
 }
 
-/// What the plan's row says of the rule *row* replaces: the old name and
-/// the new one, the body *payloads* show for the tenant; `None` when it
-/// replaces none.
-pub(crate) fn replace_note(row: &Json, payloads: Option<&Json>) -> Option<String> {
+/// The bindings deployment state records in *workspace*, as read before a
+/// run sends anything.
+fn bindings(
+    workspace: &opentide_workspace::Workspace,
+) -> impl Fn(&str, &str) -> Option<SysdigBinding> + '_ {
+    move |uuid: &str, tenant: &str| {
+        Shard::load(workspace.fs().as_ref(), workspace.root(), uuid)
+            .ok()?
+            .sysdig_binding(tenant)
+    }
+}
+
+/// A real run's `changes` (#3509): each Sysdig row a deploy replaces, with
+/// the rule it replaces, decided before anything is sent from the bindings
+/// and each block's compiled name and kind ([`block_identity`]).
+pub(crate) fn sent_replacements(
+    changes: Vec<Json>,
+    workspace: &opentide_workspace::Workspace,
+) -> Vec<Json> {
+    let index = workspace.index();
+    let identity = |uuid: &str, _: &str| {
+        let data = Json::from_node(index.get("rule", uuid)?.root()?);
+        let rule_name = data.get("name").and_then(Json::as_str).unwrap_or(uuid);
+        let block = data.get("configurations")?.get(PLATFORM)?;
+        Some(block_identity(rule_name, block))
+    };
+    let binding = bindings(workspace);
+    replaced_rows(&changes, &identity, &binding).unwrap_or(changes)
+}
+
+/// How the plan's row shows the rule *row* replaces: its label, and the
+/// old name and the new one, the body *payloads* show for the tenant; `None`
+/// when it replaces none. Under the same name, the label says which way the
+/// kind changed.
+pub(crate) fn replace_shown(row: &Json, payloads: Option<&Json>) -> Option<(&'static str, String)> {
     let old = row.get("replaces_name").and_then(Json::as_str)?;
     let text = |key: &str| row.get(key).and_then(Json::as_str);
-    match compiled(payloads, text("uuid")?, text("tenant")?) {
-        Some((new, _)) => Some(format!("replaces '{old}' with '{new}'")),
-        None => Some(format!("replaces '{old}'")),
-    }
+    Some(match compiled(payloads, text("uuid")?, text("tenant")?) {
+        Some((new, _)) if new != old => {
+            ("replace (rename)", format!("replaces '{old}' with '{new}'"))
+        }
+        Some((_, true)) => ("replace (becomes a tuning)", format!("replaces '{old}'")),
+        Some((_, false)) => ("replace (no longer a tuning)", format!("replaces '{old}'")),
+        None => ("replace", format!("replaces '{old}'")),
+    })
 }
 
 #[cfg(test)]
@@ -192,6 +248,11 @@ mod tests {
         json(&format!(
             r#"{{"sysdig":[{{"uuid":"{UUID}","bodies":{{"lab":{{"name":"{name}","details":{{"append":{append}}}}}}}}}]}}"#
         ))
+    }
+
+    /// The identity the payloads *shown* give.
+    fn shown_by(shown: &Json) -> impl Fn(&str, &str) -> Option<(String, bool)> + '_ {
+        move |uuid: &str, tenant: &str| compiled(Some(shown), uuid, tenant)
     }
 
     fn replaced(id: &str, name: &str) -> Option<Replaced> {
@@ -291,7 +352,8 @@ mod tests {
             (uuid == UUID && tenant == "lab").then(|| bound("98", "Old"))
         };
         let shown = payloads("New", false);
-        let replace = |row: &Json| row_replacement(row, Some(&shown), &binding);
+        let identity = |uuid: &str, tenant: &str| compiled(Some(&shown), uuid, tenant);
+        let replace = |row: &Json| row_replacement(row, &identity, &binding);
         assert_eq!(replace(&row("update", "lab")), replaced("98", "Old"));
         assert_eq!(replace(&row("disable", "lab")), replaced("98", "Old"));
         for action in ["create", "delete", "upsert"] {
@@ -312,17 +374,21 @@ mod tests {
             assert_eq!(replace(&flagged), None, "{flag}");
         }
         // Not compiled for the tenant.
-        assert_eq!(row_replacement(&row("update", "lab"), None, &binding), None);
+        let none = |_: &str, _: &str| None;
+        assert_eq!(
+            row_replacement(&row("update", "lab"), &none, &binding),
+            None
+        );
         // Unrenamed, the block now a tuning of the rule it held.
         let flipped = payloads("Old", true);
         assert_eq!(
-            row_replacement(&row("update", "lab"), Some(&flipped), &binding),
+            row_replacement(&row("update", "lab"), &shown_by(&flipped), &binding),
             replaced("98", "Old")
         );
         // Unrenamed.
         let same = payloads("Old", false);
         assert_eq!(
-            row_replacement(&row("update", "lab"), Some(&same), &binding),
+            row_replacement(&row("update", "lab"), &shown_by(&same), &binding),
             None
         );
     }
@@ -331,7 +397,7 @@ mod tests {
     fn a_replaced_row_carries_replaces_and_replaces_name() {
         let binding = |_: &str, tenant: &str| (tenant == "lab").then(|| bound("98", "Old"));
         let changes = vec![row("update", "lab"), row("update", "prod")];
-        let rows = replaced_rows(&changes, Some(&payloads("New", false)), &binding);
+        let rows = replaced_rows(&changes, &shown_by(&payloads("New", false)), &binding);
         let Some(rows) = rows else {
             panic!("a replacement");
         };
@@ -342,7 +408,7 @@ mod tests {
         assert_eq!(rows[1], changes[1]);
         // Nothing replaced: no rows.
         let same = payloads("Old", false);
-        assert_eq!(replaced_rows(&changes, Some(&same), &binding), None);
+        assert_eq!(replaced_rows(&changes, &shown_by(&same), &binding), None);
         // A row that is not an object is kept.
         assert_eq!(
             with_replaced(
@@ -357,20 +423,52 @@ mod tests {
     }
 
     #[test]
-    fn the_note_names_the_old_and_the_new_name() {
-        let mut replaced = row("update", "lab");
-        if let Json::Object(members) = &mut replaced {
-            members.insert("replaces_name".to_owned(), Json::str("Old"));
-        }
+    fn the_row_shows_what_changed_and_the_old_and_the_new_name() {
+        let with = |old: &str| {
+            let mut replaced = row("update", "lab");
+            if let Json::Object(members) = &mut replaced {
+                members.insert("replaces_name".to_owned(), Json::str(old));
+            }
+            replaced
+        };
         let shown = payloads("New", false);
         assert_eq!(
-            replace_note(&replaced, Some(&shown)).as_deref(),
-            Some("replaces 'Old' with 'New'")
+            replace_shown(&with("Old"), Some(&shown)),
+            Some(("replace (rename)", "replaces 'Old' with 'New'".to_owned()))
         );
         assert_eq!(
-            replace_note(&replaced, None).as_deref(),
-            Some("replaces 'Old'")
+            replace_shown(&with("New"), Some(&shown)),
+            Some(("replace (no longer a tuning)", "replaces 'New'".to_owned()))
         );
-        assert_eq!(replace_note(&row("update", "lab"), Some(&shown)), None);
+        assert_eq!(
+            replace_shown(&with("New"), Some(&payloads("New", true))),
+            Some(("replace (becomes a tuning)", "replaces 'New'".to_owned()))
+        );
+        assert_eq!(
+            replace_shown(&with("Old"), None),
+            Some(("replace", "replaces 'Old'".to_owned()))
+        );
+        assert_eq!(replace_shown(&row("update", "lab"), Some(&shown)), None);
+    }
+
+    #[test]
+    fn a_block_compiles_to_its_tuned_rule_its_name_or_the_rules() {
+        let block = |text: &str| json(text);
+        assert_eq!(
+            block_identity("Rule", &block(r#"{"append_to_rule":"Base","name":"N"}"#)),
+            ("Base".to_owned(), true)
+        );
+        assert_eq!(
+            block_identity("Rule", &block(r#"{"append_to_rule":"","name":"N"}"#)),
+            ("N".to_owned(), false)
+        );
+        assert_eq!(
+            block_identity("Rule", &block(r#"{"name":""}"#)),
+            ("Rule".to_owned(), false)
+        );
+        assert_eq!(
+            block_identity("Rule", &block("{}")),
+            ("Rule".to_owned(), false)
+        );
     }
 }
