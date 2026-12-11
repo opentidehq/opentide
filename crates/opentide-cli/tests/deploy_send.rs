@@ -1453,7 +1453,7 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
     let ws = stated(
         "sysdig",
         "ssl = true\nurl = \"https://sysdig-tenant.invalid/\"\napi_token = \
-         \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = { falco = [{ id = 7 }] }\n",
+         \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [{ id = 7 }]\n",
         &[
             ("a.yaml", lost, block("DISABLED"), "99"),
             ("b.yaml", denied, block("STAGING"), "401"),
@@ -1535,7 +1535,7 @@ fn sysdig_records_a_rule_created_before_its_policies_failed() {
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7, name = \"managed\" }}] }}\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [{{ id = 7, name = \"managed\" }}]\n",
             server.uri()
         ),
         &[("a.yaml", rule("Created rule", uuid, "Created.", block))],
@@ -1631,7 +1631,7 @@ fn sysdig_records_a_rule_created_before_its_token_was_refused() {
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7, name = \"managed\" }}] }}\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [{{ id = 7, name = \"managed\" }}]\n",
             server.uri()
         ),
         &[
@@ -1684,7 +1684,7 @@ fn sysdig_recreate_run(uri: &str, token: &str, json: bool) -> (i32, String, Stri
     let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
                  spawned_process and container\n    tags: [container]\n";
     let setup = format!(
-        "url = \"{uri}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7 }}] }}\n"
+        "url = \"{uri}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [{{ id = 7 }}]\n"
     );
     let ws = workspace(
         "sysdig",
@@ -1854,7 +1854,7 @@ fn two_sysdig_creates(argv: &[&str], progress: bool) -> (String, String, String)
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7 }}] }}\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [{{ id = 7 }}]\n",
             server.uri()
         ),
         &[
@@ -1985,7 +1985,7 @@ fn a_failed_rule_whose_id_was_recorded_names_it_on_its_row() {
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 8, name = \"managed\" }}] }}\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [{{ id = 8, name = \"managed\" }}]\n",
             server.uri()
         ),
         &[("a.yaml", rule("Created rule", uuid, "Created.", block))],
@@ -2041,7 +2041,7 @@ fn sysdig_a_stale_tenant_policy_label_is_a_warning_and_the_rule_joins_by_id() {
         "lab",
         &format!(
             "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\
-             policies = {{ falco = [{{ id = 7, name = \"stale label\" }}] }}\n",
+             policies = [{{ id = 7, name = \"stale label\" }}]\n",
             server.uri()
         ),
         &[("a.yaml", rule("Labelled rule", uuid, "Labelled.", block))],
@@ -2069,13 +2069,23 @@ fn sysdig_a_stale_tenant_policy_label_is_a_warning_and_the_rule_joins_by_id() {
 }
 
 /// sysdig-1.1, Policy resolution: a rule that would join no policy (the
-/// tenant names only an `okta` one, the rule's source is `syscall`) is
-/// refused before any request, and the row's error leads with
-/// `sysdig_policy_required`, as the connector's codes do.
+/// tenant lists only policy 9, an `okta` one on the tenant, and the rule's
+/// source is `syscall`) is refused before any write, from the tenant's one
+/// policy listing, and the row's error leads with `sysdig_policy_required`,
+/// as the connector's codes do.
 #[test]
 fn sysdig_a_rule_that_would_join_no_policy_fails_its_row_by_code() {
+    use wiremock::matchers::{method, path};
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                serde_json::json!([{"id": 9, "name": "Okta", "type": "okta", "version": 1, "ruleNames": []}]),
+            ))
+            .mount(&server),
+    );
     let uuid = "00000000-0000-4000-8099-0000000000b8";
     let block = "  sysdig:\n    schema: platform::sysdig::1.1\n    status: STAGING\n    condition: \
                  spawned_process and container\n    tags: [container]\n";
@@ -2084,7 +2094,7 @@ fn sysdig_a_rule_that_would_join_no_policy_fails_its_row_by_code() {
         "lab",
         &format!(
             "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\
-             policies = {{ okta = [{{ id = 9 }}] }}\n",
+             policies = [{{ id = 9 }}]\n",
             server.uri()
         ),
         &[(
@@ -2106,14 +2116,18 @@ fn sysdig_a_rule_that_would_join_no_policy_fails_its_row_by_code() {
         &[("SYSDIG_SECURE_API_TOKEN", "token".to_owned())],
     );
     assert_eq!(code, 1, "{err}");
+    // The listing is read; nothing is written.
     let requests = rt.block_on(server.received_requests()).unwrap();
-    assert!(requests.is_empty(), "{requests:?}");
+    assert!(
+        requests.iter().all(|request| request.method.as_str() == "GET"),
+        "{requests:?}"
+    );
     let document: serde_json::Value = serde_json::from_str(&out).unwrap();
     let error = document["results"][0]["error"].as_str().unwrap_or_default();
     assert!(
-        error.starts_with(&format!(
-            "Rule {uuid} (Policyless rule): sysdig_policy_required: tenant \"lab\""
-        )),
+        error.starts_with(
+            "sysdig_policy_required: the rule 'Policyless rule' names no runtime policy"
+        ),
         "{out}"
     );
 }
@@ -2141,7 +2155,7 @@ fn every_row_of_the_results_has_its_rule_event() {
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7 }}] }}\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [{{ id = 7 }}]\n",
             server.uri()
         ),
         &[
@@ -4946,7 +4960,7 @@ fn a_sysdig_deploy_sends_the_body_its_dry_run_shows() {
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 8, name = \"managed\" }}] }}\n\
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [{{ id = 8, name = \"managed\" }}]\n\
              tags = [\"team:é😀\"]\n\n{SYSDIG_MODIFIERS}",
             server.uri()
         ),
@@ -7110,7 +7124,7 @@ fn first_request_cases_of_the_middle_platforms() -> Vec<Case> {
             "sysdig",
             |credential, address| {
                 format!(
-                    "url = \"{address}\"\napi_token = \"{credential}\"\npolicies = {{ falco = [{{ id = 8 }}] }}\n"
+                    "url = \"{address}\"\napi_token = \"{credential}\"\npolicies = [{{ id = 8 }}]\n"
                 )
             },
             fixture("sysdig-a-create.yaml"),
@@ -9969,7 +9983,7 @@ fn sysdig_stands(
         "sysdig",
         "t1",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7 }}] }}\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [{{ id = 7 }}]\n",
             servers[0].uri()
         ),
         &[
@@ -9984,7 +9998,7 @@ fn sysdig_stands(
     for ((name, ..), server) in stands.iter().zip(&servers).skip(1) {
         text.push_str(&format!(
             "\n[[tenants]]\nname = \"{name}\"\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n\
-             [tenants.setup]\nurl = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7 }}] }}\n",
+             [tenants.setup]\nurl = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [{{ id = 7 }}]\n",
             server.uri()
         ));
     }
@@ -10285,7 +10299,7 @@ fn the_registrys_deployer_sends_the_rules_of_the_platforms_that_made_their_own()
         (
             "sysdig",
             "ssl = true\nurl = \"https://sysdig-tenant.invalid/\"\napi_token = \
-             \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = { falco = [{ id = 7 }] }\n",
+             \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [{ id = 7 }]\n",
             sysdig.to_owned(),
             "17",
         ),

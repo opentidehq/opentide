@@ -47,7 +47,12 @@ fn run(workspace: &Workspace, request: Request, set: &[&str]) -> Outcome {
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
     )
-    .unwrap();
+    .unwrap()
+    // As `opentide deploy --dry-run` reads the tenants' snapshots.
+    .with_sysdig_policy_types(opentide_workspace::catalogs::sysdig::policy_types(
+        workspace.fs().as_ref(),
+        workspace.root(),
+    ));
     let changed =
         |_: &std::path::Path, _: &str| -> Result<(Scope, Option<String>), dry_run::ScopeError> {
             Err("no git here".to_owned().into())
@@ -436,20 +441,39 @@ fn without_a_checkout_the_changed_rules_fail_with_the_baselines_message() {
 const SYSDIG: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"one\"\n\
     description = \"d\"\n[tenants.setup]\nssl = true\nurl = \"https://s.example.org\"\n\
     api_token = \"$SYSDIG_TOKEN\"\n\
-    policies = { falco = [{ id = 7 }] }\n";
+    [[tenants.setup.policies]]\nid = 7\n";
 
-/// sysdig-1.1, Policy resolution: on a tenant that names no policy of the
-/// rule's type, a rule whose block names none would join no policy; the dry
-/// run reports it as `sysdig_policy_required` at the block's `policies`,
-/// and a rule that names its own, or a tuning, compiles.
+/// The snapshot of tenant `one` (`opentide sync sysdig`), whose policy 7 has
+/// type `kind`.
+fn snapshot(kind: &str) -> Vec<(String, String)> {
+    let folder = ".opentide/catalogs/sysdig/one";
+    let policies = format!(
+        r#"[{{"enabled": true, "id": 7, "managed": false, "name": "p", "type": "{kind}"}}]"#
+    );
+    vec![
+        (
+            format!("{folder}/meta.json"),
+            r#"{"taken": "t", "tenant": "one", "url": "https://s.example.org"}"#.to_owned(),
+        ),
+        (format!("{folder}/policies.json"), policies),
+        (format!("{folder}/rules.json"), "[]".to_owned()),
+        (format!("{folder}/macros.json"), "[]".to_owned()),
+        (format!("{folder}/lists.json"), "[]".to_owned()),
+    ]
+}
+
+/// sysdig-1.1, Policy resolution: on a tenant none of whose listed policies
+/// has the rule's type in its snapshot, a rule whose block names none would
+/// join no policy; the dry run reports it as `sysdig_policy_required` at the
+/// block's `policies`, and a rule that names its own, or a tuning, compiles.
+/// The type is the tenant's: a listed policy of the type passes, and a
+/// tenant without a snapshot is not asked.
 #[test]
 fn a_sysdig_rule_that_would_join_no_policy_is_a_diagnostic_of_the_plan() {
-    let without = SYSDIG.replace("policies = { falco = [{ id = 7 }] }\n", "");
-    let ws = workspace(&[
-        (".opentide/configurations/platforms/sysdig.toml", &without),
+    let rules = [
         (
             "objects/rules/none.yaml",
-            &rule(
+            rule(
                 "00000000-0000-4000-8000-0000000000c1",
                 "sysdig",
                 "STAGING",
@@ -458,7 +482,7 @@ fn a_sysdig_rule_that_would_join_no_policy_is_a_diagnostic_of_the_plan() {
         ),
         (
             "objects/rules/own.yaml",
-            &rule(
+            rule(
                 "00000000-0000-4000-8000-0000000000c2",
                 "sysdig",
                 "STAGING",
@@ -467,14 +491,24 @@ fn a_sysdig_rule_that_would_join_no_policy_is_a_diagnostic_of_the_plan() {
         ),
         (
             "objects/rules/tuning.yaml",
-            &rule(
+            rule(
                 "00000000-0000-4000-8000-0000000000c3",
                 "sysdig",
                 "STAGING",
                 "    append_to_rule: Terminal shell in container\n    condition: and proc.name = z\n",
             ),
         ),
-    ]);
+    ];
+    let open = |snapshot: Vec<(String, String)>| {
+        let mut files: Vec<(&str, &str)> = vec![(
+            ".opentide/configurations/platforms/sysdig.toml",
+            SYSDIG,
+        )];
+        files.extend(rules.iter().map(|(path, text)| (*path, text.as_str())));
+        files.extend(snapshot.iter().map(|(path, text)| (path.as_str(), text.as_str())));
+        workspace(&files)
+    };
+    let ws = open(snapshot("okta"));
     let outcome = run(&ws, all(&["PREVIEW"]), &["SYSDIG_TOKEN"]);
     assert_eq!(outcome.exit_code, 1);
     assert_eq!(text(&outcome, "error"), "\"1 rule would fail to deploy\"");
@@ -487,6 +521,12 @@ fn a_sysdig_rule_that_would_join_no_policy_is_a_diagnostic_of_the_plan() {
         diagnostics.contains("00000000-0000-4000-8000-0000000000c1"),
         "{diagnostics}"
     );
+    // Policy 7 is a `falco` policy on the tenant: the rule joins it.
+    let outcome = run(&open(snapshot("falco")), all(&["PREVIEW"]), &["SYSDIG_TOKEN"]);
+    assert_eq!(outcome.exit_code, 0, "{}", text(&outcome, "diagnostics"));
+    // No snapshot, no types: never a guess.
+    let outcome = run(&open(Vec::new()), all(&["PREVIEW"]), &["SYSDIG_TOKEN"]);
+    assert_eq!(outcome.exit_code, 0, "{}", text(&outcome, "diagnostics"));
 }
 
 #[test]

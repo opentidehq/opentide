@@ -1246,9 +1246,15 @@ pub struct RuleDeploy {
     pub tuning: bool,
     /// Whether the block's status is a DISABLEMENT.
     pub disable: bool,
-    /// The policies the block names, else the tenant's (`policies`): the
-    /// desired policies (sysdig-1.1, Policy resolution).
+    /// The policies the block names (`policies`): the desired policies
+    /// (sysdig-1.1, Policy resolution). Empty with [`RuleDeploy::by_type`].
     pub policies: Vec<String>,
+    /// Set when the block names none: the tenant setup's listed policy ids
+    /// (decimal text) and the policy type the rule's source joins. The
+    /// desired policies are those of them whose type on the tenant, in the
+    /// run's one policy listing, is that type; the listing is read when the
+    /// rule is deployed, after the rule itself when it is updated.
+    pub by_type: Option<ByType>,
     /// What deployment state records beside the id: the policies the rule
     /// was put in, which reconcile leaves when they are no longer desired.
     /// `None` when state records no binding: none was recorded, so nothing
@@ -1258,6 +1264,16 @@ pub struct RuleDeploy {
     /// cannot: a recorded
     /// rule the tenant lost is then not created again.
     pub recreate_refusal: Option<String>,
+}
+
+/// The tenant's listed policies a rule joins by their type
+/// ([`RuleDeploy::by_type`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ByType {
+    /// The policy ids the tenant setup lists, as decimal text, in order.
+    pub listed: Vec<String>,
+    /// The policy type the rule's source joins (`falco` for `syscall`).
+    pub kind: String,
 }
 
 /// What deployment state makes of a deploy: the one enum the by-id
@@ -1379,6 +1395,32 @@ async fn run(
     rule: &RuleDeploy,
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
+    // An update reads the rule first: a rule the tenant lost to disable
+    // needs no policy, and the listing the tenant's policies are resolved
+    // from is the run's, read once.
+    let remote = match &rule.action {
+        Action::Update(rule_id) => Some(client.get_rule(rule_id).await?),
+        _ => None,
+    };
+    let forgotten = rule.disable && matches!(remote, Some(None));
+    let resolved;
+    let rule = match &rule.by_type {
+        Some(by_type) if !forgotten && !matches!(rule.action, Action::Delete(_)) => {
+            // A tenant that lists none has nothing to read the types of.
+            let listing = if by_type.listed.is_empty() {
+                Arc::default()
+            } else {
+                client.listed_policies().await?
+            };
+            resolved = RuleDeploy {
+                policies: joined_ids(&by_type.listed, &listing, &by_type.kind),
+                by_type: None,
+                ..rule.clone()
+            };
+            &resolved
+        }
+        _ => rule,
+    };
     // A policy that is no id is refused before any write (sysdig-1.1).
     let policies = policies(rule);
     let wanted = policy_refs(policies)?;
@@ -1394,10 +1436,10 @@ async fn run(
             code: POLICY_REQUIRED,
             status: None,
             message: format!(
-                "sysdig_policy_required: the rule '{}' names no runtime policy, and the tenant's \
-                 setup names none of the type its source joins; Sysdig runs only the rules a \
-                 policy holds. Name its policy ids in the block's or the tenant's `policies`; \
-                 nothing was changed",
+                "sysdig_policy_required: the rule '{}' names no runtime policy, and the tenant \
+                 lists no policy of the type its source joins; Sysdig runs only the rules a \
+                 policy holds. Name its policy ids in the block's `policies`, or list a policy \
+                 of that type in the tenant's `[[tenants.setup.policies]]`; nothing was changed",
                 rule.name
             ),
         }
@@ -1419,7 +1461,7 @@ async fn run(
         Action::Create => return create(client, rule, &wanted, None, &[], outcome).await,
         Action::Update(rule_id) => rule_id,
     };
-    let Some(remote) = client.get_rule(rule_id).await? else {
+    let Some(remote) = remote.flatten() else {
         // The rule a pending replacement created is gone: a rule to disable
         // retires the old one too, else the rule created again takes the
         // policies, then the old one is retired.
@@ -2264,18 +2306,21 @@ impl Prober for Sysdig {
     }
 
     /// The tenant setup's `policies` against the tenant's, from one `GET
-    /// /api/v2/policies` (sysdig-1.1, Tenant setup): each exists, has a type
-    /// a custom rule can join, and is not Sysdig-managed ([`audit`]). The
-    /// setup's policies are read by type, each id with its label
-    /// (`setup_policies`). Nothing is written.
+    /// /api/v2/policies` (sysdig-1.1, Tenant setup): each exists, is not
+    /// Sysdig-managed and is enabled ([`audit`]), with its `name` label read
+    /// against the tenant's (`setup_policies`); and each event source of
+    /// `sources` (the rules of the workspace that join the tenant's policies
+    /// by type) has a listed policy of the type it joins
+    /// ([`POLICY_REQUIRED`]). Nothing is written.
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Vec<crate::connector::SetupFinding>>, DeployError>> {
         Box::pin(async move {
             let entries = setup_policies(cx.tenant)
                 .map_err(|refused| rule_failure((refused, None), &cx.tenant.label.tenant))?;
-            if entries.is_empty() {
+            if entries.is_empty() && sources.is_empty() {
                 return Ok(Some(Vec::new()));
             }
             let index = PolicyIndex::default();
@@ -2287,7 +2332,9 @@ impl Prober for Sysdig {
                     return Err(rule_failure((error, None), &cx.tenant.label.tenant));
                 }
             };
-            Ok(Some(audit(&listed, &entries)))
+            let mut found = audit(&listed, &entries);
+            found.extend(required(&listed, &entries, sources));
+            Ok(Some(found))
         })
     }
 }
@@ -2373,13 +2420,24 @@ impl Deployer for Sysdig {
             // The block's policies, else the tenant's for the rule's policy
             // type (sysdig-1.1, Policy resolution).
             let kind = policy_type_of(body.as_ref());
-            let mut policies = request
-                .policies
-                .clone()
-                .unwrap_or_else(|| tenant_policies(cx.tenant, kind).to_vec());
+            let (mut policies, mut by_type) = match request.policies.clone() {
+                Some(policies) => (policies, None),
+                // The tenant's listed policies of the rule's type on the
+                // tenant: read from the run's one listing when the rule is
+                // deployed. A delete joins none.
+                None if delete => (Vec::new(), None),
+                None => (
+                    Vec::new(),
+                    Some(ByType {
+                        listed: listed_ids(cx.tenant).to_vec(),
+                        kind: kind.to_owned(),
+                    }),
+                ),
+            };
             if name.is_empty() {
                 // No name to find in a policy: the rule is in none of them.
                 policies.clear();
+                by_type = None;
             }
             let action = match request.operation {
                 Operation::Create => Action::Create,
@@ -2397,6 +2455,7 @@ impl Deployer for Sysdig {
                 tuning,
                 disable: request.operation == Operation::Disable,
                 policies,
+                by_type,
                 recorded: request.recorded.clone(),
                 recreate_refusal: refusal.map(|refusal| refusal.message.clone()),
             };
@@ -2585,41 +2644,90 @@ fn partial_failure(failure: ApiError, landed: &[String]) -> (ApiError, Option<&'
     )
 }
 
-/// The tenant setup's key holding the ids of its `policies` of `kind`
-/// ([`crate::Tenant::from_setup`] keeps `[tenants.setup.policies]` as one
-/// list of id texts and one table of labels per policy type).
-fn tenant_policies_key(kind: &str) -> String {
-    format!("policies.{kind}")
+/// The tenant setup's listed policy ids, as decimal text, in file order
+/// ([`crate::Tenant::from_setup`] keeps `[[tenants.setup.policies]]` as one
+/// list of id texts and one table of `name` labels).
+fn listed_ids(tenant: &crate::Tenant) -> &[String] {
+    tenant.list("policies")
 }
 
-/// The tenant setup's policy ids for `kind`, as decimal text; none for a
-/// policy type it names no policy of.
-fn tenant_policies<'t>(tenant: &'t crate::Tenant, kind: &str) -> &'t [String] {
-    tenant.list(&tenant_policies_key(kind))
-}
-
-/// Every policy of the tenant setup's `[tenants.setup.policies]`, by type,
-/// as `opentide doctor --live` audits them ([`audit`]): each id under the
-/// type it is keyed by, with its label. An id the configuration check would
-/// refuse is `sysdig_policy_id`.
-fn setup_policies(tenant: &crate::Tenant) -> Result<Vec<SetupPolicy>, ApiError> {
-    let mut entries = Vec::new();
-    for kind in opentide_core::sysdig::TARGET_POLICY_TYPES {
-        let labels = tenant.table(&tenant_policies_key(kind));
-        for id in tenant_policies(tenant, kind) {
-            let policy = PolicyRef::Id(policy_ref(id)?);
-            let label = labels
+/// The tenant's listed policies a rule of policy type `kind` joins
+/// (sysdig-1.1, Policy resolution): each id of `listed` whose policy on the
+/// tenant, in the run's one `listing`, has that type; in the setup's order.
+/// A policy the tenant does not list (or lists without a type) is of no
+/// type, and is joined by no rule: `doctor --live` reports it
+/// (`sysdig_policy_missing`).
+fn joined_ids(listed: &[String], listing: &[Object], kind: &str) -> Vec<String> {
+    listed
+        .iter()
+        .filter(|id| {
+            listing
                 .iter()
-                .find(|(labelled, _)| labelled == id)
-                .map(|(_, label)| label.clone());
-            entries.push(SetupPolicy {
-                kind: Some(kind.to_owned()),
-                policy,
-                label,
-            });
-        }
+                .rev()
+                .find(|held| held.get("id").map(Json::to_text).as_deref() == Some(id.as_str()))
+                .and_then(|held| held.get("type"))
+                .and_then(Json::as_str)
+                == Some(kind)
+        })
+        .cloned()
+        .collect()
+}
+
+/// [`joined_ids`] of the tenant setup's listed policies.
+fn joined(tenant: &crate::Tenant, listing: &[Object], kind: &str) -> Vec<String> {
+    joined_ids(listed_ids(tenant), listing, kind)
+}
+
+/// Every policy of the tenant setup's `[[tenants.setup.policies]]`, as
+/// `opentide doctor --live` audits them ([`audit`]): each id with its
+/// `name` label. An id the configuration check would refuse is
+/// `sysdig_policy_id`.
+fn setup_policies(tenant: &crate::Tenant) -> Result<Vec<SetupPolicy>, ApiError> {
+    let labels = tenant.table("policies");
+    let mut entries = Vec::new();
+    for id in listed_ids(tenant) {
+        let policy = PolicyRef::Id(policy_ref(id)?);
+        let label = labels
+            .iter()
+            .find(|(labelled, _)| labelled == id)
+            .map(|(_, label)| label.clone());
+        entries.push(SetupPolicy { policy, label });
     }
     Ok(entries)
+}
+
+/// `sysdig_policy_required` for each event source of `sources` that joins
+/// the tenant's policies by type, when none of the setup's `entries` has the
+/// type it joins in the tenant's `listed` policies (`doctor --live`).
+fn required(
+    listed: &[Object],
+    entries: &[SetupPolicy],
+    sources: &[String],
+) -> Vec<crate::connector::SetupFinding> {
+    let types: BTreeSet<&str> = entries
+        .iter()
+        .filter_map(|entry| preflight::find(listed, &entry.policy))
+        .map(|policy| {
+            policy
+                .get("type")
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+        })
+        .collect();
+    sources
+        .iter()
+        .filter_map(|source| {
+            let kind = opentide_core::sysdig::policy_type(source)?;
+            (!types.contains(kind)).then(|| crate::connector::SetupFinding {
+                code: POLICY_REQUIRED,
+                error: true,
+                message: format!(
+                    "a rule of source '{source}' joins no policy: the tenant setup lists no \
+                     policy of type '{kind}' that the tenant has"
+                ),
+            })
+        })
+        .collect()
 }
 
 /// The policy type a rule joins: its `details.source`'s
@@ -2634,17 +2742,20 @@ fn policy_type_of(rule: Option<&Json>) -> &'static str {
     opentide_core::sysdig::policy_type(source).unwrap_or("falco")
 }
 
-/// `sysdig_policy_renamed`, for each policy of the tenant setup's `kind`
-/// whose label differs from the tenant's name for it, read from the run's
-/// listing when the run made one (never a request of its own), once a tenant
-/// run: deploy addresses the policy by id, and carries on.
+/// `sysdig_policy_renamed`, for each policy of the tenant setup a rule of
+/// policy type `kind` joins whose `name` label differs from the tenant's name
+/// for it, read from the run's listing when the run made one (never a
+/// request of its own), once a tenant run: deploy addresses the policy by id,
+/// and carries on. A `description` is never compared.
 fn renamed(tenant: &crate::Tenant, kind: &str, index: &PolicyIndex) -> Vec<DeployWarning> {
     let Some(listed) = index.held() else {
         return Vec::new();
     };
+    let joins = joined(tenant, &listed, kind);
     tenant
-        .table(&tenant_policies_key(kind))
+        .table("policies")
         .iter()
+        .filter(|(id, _)| joins.contains(id))
         .filter_map(|(id, label)| {
             let held = listed
                 .iter()
@@ -2703,13 +2814,13 @@ impl Platform for Sysdig {
 mod tests {
     use super::*;
 
-    /// `doctor --live` audits `[tenants.setup.policies]` by type and id, each
-    /// id with its own label (none when the setup gives none).
+    /// `doctor --live` audits `[[tenants.setup.policies]]` by id, each id
+    /// with its own `name` label (none when the setup gives none).
     #[test]
-    fn the_setup_policies_are_read_by_type_with_their_labels() {
+    fn the_setup_policies_are_read_with_their_labels() {
         let setup: Object = toml::from_str(
-            "url = \"https://s\"\npolicies = { okta = [{ id = 9 }], falco = [{ id = 7, name = \
-             \"runtime\" }, { id = 8, name = \"second\" }] }\n",
+            "url = \"https://s\"\npolicies = [{ id = 9, description = \"d\" }, { id = 7, name = \
+             \"runtime\" }, { id = 8, name = \"second\" }]\n",
         )
         .unwrap();
         let tenant = crate::Tenant::from_setup(
@@ -2721,19 +2832,49 @@ mod tests {
             &HttpSettings::default(),
         )
         .unwrap();
-        let entry = |kind: &str, id: i64, label: Option<&str>| SetupPolicy {
-            kind: Some(kind.to_owned()),
+        let entry = |id: i64, label: Option<&str>| SetupPolicy {
             policy: PolicyRef::Id(id),
             label: label.map(str::to_owned),
         };
         assert_eq!(
             setup_policies(&tenant).unwrap(),
             [
-                entry("falco", 7, Some("runtime")),
-                entry("falco", 8, Some("second")),
-                entry("okta", 9, None),
+                entry(9, None),
+                entry(7, Some("runtime")),
+                entry(8, Some("second")),
             ]
         );
+    }
+
+    /// A rule of a policy type joins the listed policies of the setup whose
+    /// type on the tenant it is, in the setup's order, and no other: not an
+    /// id the tenant does not list.
+    #[test]
+    fn a_rule_joins_the_listed_policies_of_its_type() {
+        let setup: Object =
+            toml::from_str("url = \"https://s\"\npolicies = [{ id = 1 }, { id = 2 }, { id = 3 }, { id = 4 }]\n")
+                .unwrap();
+        let tenant = crate::Tenant::from_setup(
+            "sysdig",
+            "lab",
+            &setup,
+            &crate::Environment::from_pairs([("UNUSED", "")]),
+            crate::credentials::Mode::Counting,
+            &HttpSettings::default(),
+        )
+        .unwrap();
+        let listing: Vec<Object> = [
+            json(r#"{"id": 1, "type": "falco"}"#),
+            json(r#"{"id": 2, "type": "awscloudtrail"}"#),
+            json(r#"{"id": 3, "type": "falco"}"#),
+            json(r#"{"id": 9, "type": "falco"}"#),
+        ]
+        .into_iter()
+        .map(|policy| policy.as_object().cloned().unwrap())
+        .collect();
+        assert_eq!(joined(&tenant, &listing, "falco"), ["1", "3"]);
+        assert_eq!(joined(&tenant, &listing, "awscloudtrail"), ["2"]);
+        assert!(joined(&tenant, &listing, "okta").is_empty());
     }
 
     fn answer(status: u16, body: &str) -> Answer {

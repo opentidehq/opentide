@@ -32,9 +32,9 @@ const UUID: &str = "00000000-0000-4000-8003-0000005d1a90";
 /// The tenant's policy, by id as a request names it, and its name.
 const POLICY: &str = "7";
 const POLICY_NAME: &str = "opentide managed detections";
-/// The tenant setup naming `POLICY` for the `falco` type.
+/// The tenant setup listing `POLICY`, a `falco` policy on the tenant.
 const TENANT_POLICIES: &str =
-    "policies = { falco = [{ id = 7, name = \"opentide managed detections\" }] }";
+    "policies = [{ id = 7, name = \"opentide managed detections\" }]";
 const SETUP: &str = r#"
 ssl = true
 url = "https://sysdig-tenant.invalid/"
@@ -92,6 +92,7 @@ fn step(action: Action, status: &str, name: Option<&str>, policies: &[&str]) -> 
         tuning: falco.tuning,
         disable: strategy == StatusStrategy::Disablement,
         policies: policies.iter().map(|policy| (*policy).to_owned()).collect(),
+        by_type: None,
         recorded: None,
         recreate_refusal: None,
     }
@@ -2092,7 +2093,8 @@ fn sysdig_a_policy_already_holding_the_rule_is_not_written() {
         sent(&requests),
         [
             "GET /api/secure/rules/42",
-            // Preflight, before the update.
+            // The tenant's listing: the rule's policies by type, and the
+            // preflight's, before the update.
             "GET /api/v2/policies",
             "PUT /api/secure/rules/42",
             "GET /api/v2/policies/7",
@@ -2454,24 +2456,24 @@ fn sysdig_a_policy_is_found_by_its_id_and_a_malformed_id_is_refused() {
     }
 }
 
-/// sysdig-1.1, Policy resolution: a request that names no policies takes
-/// the tenant setup's for the policy type of the rule's source (`falco` for
-/// `syscall`), never another type's; with none of that type, a create or an
-/// update would join no policy and is refused before any request
-/// (`sysdig_policy_required`), as one that names none (`Some([])`) is. A
-/// disable is not: it leaves its policies.
+/// sysdig-1.1, Policy resolution: a request that names no policies takes the
+/// tenant setup's listed policies whose type on the tenant is the policy type
+/// of the rule's source (`falco` for `syscall`), never another type's; with
+/// none of that type, a create or an update would join no policy and is
+/// refused before any write (`sysdig_policy_required`), as one that names
+/// none (`Some([])`) is. A disable is not: it leaves its policies.
 #[test]
-fn sysdig_a_rule_takes_the_tenants_policies_of_its_sources_type() {
-    let other_type = "policies = { awscloudtrail = [{ id = 7, name = \"opentide managed \
-                      detections\" }] }";
+fn sysdig_a_rule_takes_the_tenants_listed_policies_of_its_sources_type() {
+    let listed = "policies = [{ id = 7, name = \"opentide managed detections\" }]";
     for request in [
         create(),
         update_of("STAGING", None),
         create().with_policies(Some(Vec::new())),
     ] {
         let stand = Stand::new(&["Other rule"]);
+        stand.arm(|held| held.policy["type"] = "awscloudtrail".into());
         stand.hold_rule(42, 7);
-        let (outcomes, requests, _) = run_on_with(&stand, other_type, vec![request]);
+        let (outcomes, requests, _) = run_on_with(&stand, listed, vec![request]);
         let error = outcomes[0].as_ref().unwrap_err();
         assert_eq!(error.failure.code, sysdig::POLICY_REQUIRED);
         assert!(
@@ -2481,17 +2483,23 @@ fn sysdig_a_rule_takes_the_tenants_policies_of_its_sources_type() {
             "{}",
             error.failure.message
         );
-        assert!(requests.is_empty(), "{:#?}", sent(&requests));
+        // Only reads: no rule or policy is written.
+        assert!(
+            requests.iter().all(|request| request.method.as_str() == "GET"),
+            "{:#?}",
+            sent(&requests)
+        );
         assert_eq!(stand.rule_names(), serde_json::json!(["Other rule"]));
     }
     let stand = Stand::new(&[]);
+    stand.arm(|held| held.policy["type"] = "awscloudtrail".into());
     stand.hold_rule(42, 7);
-    let (outcomes, _, _) = run_on_with(&stand, other_type, vec![update_of("DISABLED", None)]);
+    let (outcomes, _, _) = run_on_with(&stand, listed, vec![update_of("DISABLED", None)]);
     assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
 
+    // A listed id the tenant does not have is joined by no rule.
     let stand = Stand::new(&["Other rule"]);
-    let both = "policies = { awscloudtrail = [{ id = 8 }], falco = [{ id = 7, name = \
-                \"opentide managed detections\" }] }";
+    let both = "policies = [{ id = 8 }, { id = 7, name = \"opentide managed detections\" }]";
     let (outcomes, _, _) = run_on_with(&stand, both, vec![create()]);
     let outcome = outcomes[0].as_ref().unwrap();
     assert_eq!(
@@ -2508,7 +2516,7 @@ fn sysdig_a_rule_takes_the_tenants_policies_of_its_sources_type() {
 #[test]
 fn sysdig_a_tenant_policy_renamed_on_the_tenant_is_a_warning() {
     let stand = Stand::new(&["Other rule"]);
-    let stale = "policies = { falco = [{ id = 7, name = \"old label\" }] }";
+    let stale = "policies = [{ id = 7, name = \"old label\", description = \"ignored\" }]";
     let (outcomes, _, _) = run_on_with(&stand, stale, vec![create()]);
     let outcome = outcomes[0].as_ref().unwrap();
     assert_eq!(

@@ -1,7 +1,9 @@
 //! `sysdig.toml`'s tenant policies against the tenants' snapshots (#3453),
-//! over stdio: the five findings at their entries, hover over an id, and
-//! completion by name inserting `{ id = N, name = "…" }`. The snapshots
-//! are synthetic.
+//! over stdio, as an inline `policies = [...]` and as
+//! `[[tenants.setup.policies]]` tables: the four findings at their entries,
+//! hover over an id, and completion by name or id inserting
+//! `{ id = N, name = "…" }`, or the id and a `name` line in a table. The
+//! snapshots are synthetic.
 
 #![expect(
     clippy::expect_used,
@@ -19,8 +21,29 @@ name = "eu3"
 [tenants.setup]
 url = "https://app.eu3.sysdig.com"
 api_token = "$SYSDIG_SECURE_API_TOKEN"
-[tenants.setup.policies]
-falco = [{ id = 101, name = "Old name" }, { id = 103 }, { id = 201 }, { id = 999 }, { id = 102, name = "Quiet" }]
+policies = [{ id = 101, name = "Old name" }, { id = 103 }, { id = 201 }, { id = 999 }, { id = 102, name = "Quiet", description = "never compared" }]
+"#;
+
+/// The same tenant, a table for each policy.
+const TABLES: &str = r#"[[tenants]]
+name = "eu3"
+[tenants.setup]
+url = "https://app.eu3.sysdig.com"
+api_token = "$SYSDIG_SECURE_API_TOKEN"
+
+[[tenants.setup.policies]]
+id = 101
+name = "Old name"
+
+[[tenants.setup.policies]]
+id = 103
+
+[[tenants.setup.policies]]
+id = 999
+
+[[tenants.setup.policies]]
+id = 201
+description = "listed under another type than a syscall rule joins: no finding"
 "#;
 
 const CODES: [&str; 5] = [
@@ -114,7 +137,7 @@ fn a_tenants_policies_are_checked_completed_and_shown_against_its_snapshot() {
     open(&mut lsp, &uri, SETUP);
 
     // Each finding sits at its entry's `id`, or the `name` it is about.
-    let line = SETUP.lines().nth(6).unwrap();
+    let line = SETUP.lines().nth(5).unwrap();
     let (error, warning) = (1, 2);
     let mut found = findings(&mut lsp, &uri);
     found.sort();
@@ -128,11 +151,6 @@ fn a_tenants_policies_are_checked_completed_and_shown_against_its_snapshot() {
             "sysdig_policy_managed".to_owned(),
             error,
             column(line, "id = 103"),
-        ),
-        (
-            "sysdig_policy_type_mismatch".to_owned(),
-            error,
-            column(line, "id = 201"),
         ),
         (
             "sysdig_policy_missing".to_owned(),
@@ -152,7 +170,7 @@ fn a_tenants_policies_are_checked_completed_and_shown_against_its_snapshot() {
     let at = column(line, "id = 103") + 6;
     let reply = lsp.request(
         "textDocument/hover",
-        json!({ "textDocument": { "uri": uri }, "position": { "line": 6, "character": at } }),
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 5, "character": at } }),
     );
     let shown = reply["result"]["contents"]["value"]
         .as_str()
@@ -172,11 +190,11 @@ fn a_tenants_policies_are_checked_completed_and_shown_against_its_snapshot() {
         "textDocument/didChange",
         json!({ "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": typed }] }),
     );
-    let typed_line = typed.lines().nth(6).unwrap();
+    let typed_line = typed.lines().nth(5).unwrap();
     let character = u64::try_from(typed_line.len() - 1).unwrap();
     let reply = lsp.request(
         "textDocument/completion",
-        json!({ "textDocument": { "uri": uri }, "position": { "line": 6, "character": character } }),
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 5, "character": character } }),
     );
     let items: Vec<Value> = match &reply["result"] {
         Value::Array(items) => items.clone(),
@@ -214,15 +232,114 @@ fn another_platforms_file_gets_no_sysdig_hover() {
     let uri = file_uri(&other);
     let mut lsp = start(&root);
     open(&mut lsp, &uri, SETUP);
-    let line = SETUP.lines().nth(6).unwrap();
+    let line = SETUP.lines().nth(5).unwrap();
     let at = column(line, "id = 103") + 6;
     let reply = lsp.request(
         "textDocument/hover",
-        json!({ "textDocument": { "uri": uri }, "position": { "line": 6, "character": at } }),
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 5, "character": at } }),
     );
     let shown = reply["result"]["contents"]["value"]
         .as_str()
         .unwrap_or_default();
     assert!(!shown.contains("Sysdig Runtime"), "{reply}");
     assert!(findings(&mut lsp, &uri).is_empty());
+}
+
+/// The array of tables is read as the inline array is: findings at each
+/// table's `id` and `name`, hover over an id, and completion on `id = `
+/// offering the tenant's custom policies by name or id, inserting the id
+/// and, for a table with no `name`, a `name` line.
+#[test]
+fn a_tenants_policy_tables_are_checked_completed_and_shown_against_its_snapshot() {
+    let (_scratch, root) = workspace();
+    let path = root.join(".opentide/configurations/platforms/sysdig.toml");
+    std::fs::write(&path, TABLES).unwrap();
+    let uri = file_uri(&path);
+    let mut lsp = start(&root);
+    open(&mut lsp, &uri, TABLES);
+    let lines: Vec<&str> = TABLES.lines().collect();
+    let row = |needle: &str| lines.iter().position(|line| *line == needle).unwrap();
+    let range_of = |lsp: &mut Lsp| -> Vec<(String, u64, u64)> {
+        let reply = lsp.request(
+            "textDocument/diagnostic",
+            json!({ "textDocument": { "uri": uri } }),
+        );
+        let mut found: Vec<(String, u64, u64)> = reply["result"]["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{reply}"))
+            .iter()
+            .filter(|d| d["code"].as_str().is_some_and(|code| CODES.contains(&code)))
+            .map(|d| {
+                (
+                    d["code"].as_str().unwrap().to_owned(),
+                    d["severity"].as_u64().unwrap(),
+                    d["range"]["start"]["line"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    let (error, warning) = (1, 2);
+    let mut expected = vec![
+        (
+            "sysdig_policy_renamed".to_owned(),
+            warning,
+            u64::try_from(row("name = \"Old name\"")).unwrap(),
+        ),
+        (
+            "sysdig_policy_managed".to_owned(),
+            error,
+            u64::try_from(row("id = 103")).unwrap(),
+        ),
+        (
+            "sysdig_policy_missing".to_owned(),
+            warning,
+            u64::try_from(row("id = 999")).unwrap(),
+        ),
+    ];
+    expected.sort();
+    assert_eq!(range_of(&mut lsp), expected);
+
+    let reply = lsp.request(
+        "textDocument/hover",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": row("id = 103"), "character": 6 } }),
+    );
+    assert_eq!(
+        reply["result"]["contents"]["value"].as_str().unwrap_or_default(),
+        "**Sysdig Runtime** · `falco` · 103\n\n`eu3`: enabled, Sysdig-managed",
+        "{reply}"
+    );
+
+    // A new table whose `id` is being typed: every custom policy not listed,
+    // of any type, found by name or id.
+    let typed = format!("{TABLES}\n[[tenants.setup.policies]]\nid = ");
+    lsp.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": typed }] }),
+    );
+    let last = u64::try_from(typed.lines().count() - 1).unwrap();
+    let reply = lsp.request(
+        "textDocument/completion",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": last, "character": 5 } }),
+    );
+    let items: Vec<Value> = match &reply["result"] {
+        Value::Array(items) => items.clone(),
+        other => other["items"].as_array().cloned().unwrap_or_default(),
+    };
+    let labels: Vec<&str> = items
+        .iter()
+        .filter_map(|item| item["label"].as_str())
+        .collect();
+    assert_eq!(
+        labels,
+        ["Quiet · falco · 102", "Spare · falco · 104"],
+        "{reply}"
+    );
+    let inserted = items[0]["textEdit"]["newText"]
+        .as_str()
+        .or_else(|| items[0]["insertText"].as_str())
+        .unwrap_or_default();
+    assert_eq!(inserted, "102\nname = \"Quiet\"", "{reply}");
+    assert_eq!(items[0]["filterText"], "Quiet 102", "{reply}");
 }
