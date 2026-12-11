@@ -11,7 +11,7 @@
     - if: $CI_MERGE_REQUEST_LABELS =~ /(^|,)skip-deploy(,|$)/
       when: never
 {%- endmacro %}
-{#- With --hygiene, a scheduled pipeline runs the hygiene job alone: every
+{#- With --drift, a scheduled pipeline runs the drift job alone: every
     other job is never part of one (a schedule on the default branch would
     otherwise deploy to production). -#}
 {% macro not_scheduled() %}
@@ -46,10 +46,10 @@
 # starts one pipeline, not two.
 workflow:
   rules:
-{% if hygiene %}
-    # The nightly hygiene schedule sets OPENTIDE_HYGIENE; any other schedule
+{% if drift %}
+    # The nightly drift schedule sets OPENTIDE_DRIFT; any other schedule
     # starts nothing.
-    - if: $CI_PIPELINE_SOURCE == "schedule" && $OPENTIDE_HYGIENE == "true"
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $OPENTIDE_DRIFT == "true"
 [[ not_scheduled() ]]
 {% endif %}
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -69,8 +69,8 @@ stages:
 {% if docs %}
   - document
 {% endif %}
-{% if hygiene %}
-  - hygiene
+{% if drift %}
+  - drift
 {% endif %}
 
 default:
@@ -79,7 +79,7 @@ default:
 validate:
   stage: validate
   image: [[ image | scalar(4) ]]
-{% if hygiene %}
+{% if drift %}
   rules:
 [[ not_scheduled() ]]
     - when: on_success
@@ -104,7 +104,7 @@ validate:
 generate:
   stage: generate
   image: [[ image | scalar(4) ]]
-{% if hygiene %}
+{% if drift %}
   rules:
 [[ not_scheduled() ]]
     - when: on_success
@@ -124,7 +124,7 @@ validate_query_[[ query.id ]]:
   stage: validate
   image: [[ image | scalar(4) ]]
   rules:
-{% if hygiene %}
+{% if drift %}
 [[ not_scheduled() ]]
 {% endif %}
 [[ skip_rules() ]]
@@ -142,7 +142,7 @@ deploy_staging:
   stage: deploy
   image: [[ image | scalar(4) ]]
   rules:
-{% if hygiene %}
+{% if drift %}
 [[ not_scheduled() ]]
 {% endif %}
 [[ skip_rules() ]]
@@ -166,7 +166,7 @@ deploy_production:
   stage: deploy
   image: [[ image | scalar(4) ]]
   rules:
-{% if hygiene %}
+{% if drift %}
 [[ not_scheduled() ]]
 {% endif %}
 [[ skip_rules() ]]
@@ -191,7 +191,7 @@ inflight_shards:
   stage: deploy
   image: [[ image | scalar(4) ]]
   rules:
-{% if hygiene %}
+{% if drift %}
 [[ not_scheduled() ]]
 {% endif %}
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH
@@ -207,7 +207,7 @@ inflight_prune:
   stage: deploy
   image: [[ image | scalar(4) ]]
   rules:
-{% if hygiene %}
+{% if drift %}
 [[ not_scheduled() ]]
 {% endif %}
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -225,7 +225,7 @@ share:
   stage: share
   image: [[ image | scalar(4) ]]
   rules:
-{% if hygiene %}
+{% if drift %}
 [[ not_scheduled() ]]
 {% endif %}
 [[ skip_rules() ]]
@@ -250,7 +250,7 @@ document:
   stage: document
   image: [[ image | scalar(4) ]]
   rules:
-{% if hygiene %}
+{% if drift %}
 [[ not_scheduled() ]]
 {% endif %}
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -264,23 +264,23 @@ document:
   needs:
     - generate
 {% endif %}
-{% if hygiene %}
+{% if drift %}
 
-hygiene:
-  stage: hygiene
+drift:
+  stage: drift
   image: [[ image | scalar(4) ]]
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule" && $OPENTIDE_HYGIENE == "true"
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $OPENTIDE_DRIFT == "true"
   needs: []
   artifacts:
     when: always
-    expose_as: opentide hygiene
+    expose_as: opentide drift
     paths:
-      - opentide-reports/hygiene.md
-      - opentide-reports/hygiene.json
+      - opentide-reports/drift.md
+      - opentide-reports/drift.json
 [[ install() ]]
   script:
-[[ ([hygiene_run ~ "\n" ~ gitlab_issue ~ "\nexit \"$code\"\n"]) | items(4) ]]
+[[ ([drift_run ~ "\n" ~ gitlab_issue ~ "\nexit \"$code\"\n"]) | items(4) ]]
 {% endif %}
 
 [[ user_region ]]

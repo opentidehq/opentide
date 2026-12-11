@@ -1007,7 +1007,7 @@ impl Deployer for Sentinel {
 }
 
 /// What ARM does to an analytics rule between the `PUT` and the `GET`, as
-/// [`holds`] reads it (`opentide hygiene`): the members ARM writes itself
+/// [`holds`] reads it (`opentide drift`): the members ARM writes itself
 /// ([`SERVER_FIELDS`], `lastModifiedUtc`), the durations it answers in its
 /// own form, compared by their seconds ([`DURATIONS`]), and the trigger it
 /// gives a rule that sends none ([`arm_default`]). A `PUT` replaces the whole
@@ -1422,10 +1422,10 @@ mod tests {
         assert_eq!(native(Some("guid"), &Json::Int(3)), Json::Str("3".into()));
     }
 
-    /// `opentide hygiene` finds no drift exactly where a deploy finds the
+    /// `opentide drift` finds no drift exactly where a deploy finds the
     /// rule held and sends nothing ([`holds`]).
     #[test]
-    fn hygiene_agrees_with_the_deploys_read_before_write() {
+    fn drift_agrees_with_the_deploys_read_before_write() {
         let parse = |text: &str| serde_json::from_str::<Json>(text).unwrap_or(Json::Null);
         let sent = parse(
             r#"{"kind": "Scheduled", "properties": {"displayName": "r", "enabled": true,

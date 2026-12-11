@@ -1,5 +1,5 @@
-//! `setup ci --hygiene` (#hygiene): the nightly hygiene pipeline each
-//! provider gets, and, on GitLab, that a scheduled pipeline runs the hygiene
+//! `setup ci --drift` (#drift): the nightly drift pipeline each
+//! provider gets, and, on GitLab, that a scheduled pipeline runs the drift
 //! job alone, never a deploy.
 
 #![expect(
@@ -9,9 +9,9 @@
 
 use indexmap::IndexMap;
 use opentide_compile::Json;
-use opentide_compile::ci::{HYGIENE_RUN, Options, Provider, hygiene, render, render_hygiene};
+use opentide_compile::ci::{DRIFT_RUN, Options, Provider, drift, render, render_drift};
 
-fn options(provider: Provider, hygiene: bool) -> Options {
+fn options(provider: Provider, drift: bool) -> Options {
     let mut credentials = IndexMap::new();
     credentials.insert(
         "sentinel".to_owned(),
@@ -35,7 +35,7 @@ fn options(provider: Provider, hygiene: bool) -> Options {
         variable_groups: Vec::new(),
         app_token: false,
         prune: true,
-        hygiene,
+        drift,
         user_region: None,
     }
 }
@@ -50,14 +50,14 @@ fn data(text: &str) -> Json {
 #[test]
 fn github_and_azure_get_a_scheduled_pipeline_of_their_own() {
     for (provider, path) in [
-        (Provider::GitHub, ".github/workflows/opentide-hygiene.yml"),
-        (Provider::Azure, "opentide-hygiene.yml"),
+        (Provider::GitHub, ".github/workflows/opentide-drift.yml"),
+        (Provider::Azure, "opentide-drift.yml"),
     ] {
-        let (written, text) = render_hygiene(&options(provider, true)).unwrap().unwrap();
+        let (written, text) = render_drift(&options(provider, true)).unwrap().unwrap();
         assert_eq!(written, path);
-        assert!(hygiene(&text), "{text}");
+        assert!(drift(&text), "{text}");
         assert!(
-            text.contains("opentide --json hygiene --format markdown"),
+            text.contains("opentide --json drift --format markdown"),
             "{text}"
         );
         assert!(text.contains("AZURE_CLIENT_SECRET"), "{text}");
@@ -70,7 +70,7 @@ fn github_and_azure_get_a_scheduled_pipeline_of_their_own() {
                     on.get("push").is_none() && on.get("pull_request").is_none(),
                     "{text}"
                 );
-                let job = document.get("jobs").unwrap().get("hygiene").unwrap();
+                let job = document.get("jobs").unwrap().get("drift").unwrap();
                 assert_eq!(
                     job.get("environment").and_then(Json::as_str),
                     Some("production")
@@ -91,27 +91,27 @@ fn github_and_azure_get_a_scheduled_pipeline_of_their_own() {
             }
         }
         // The main pipeline records the flag, so a regenerate keeps it.
-        assert!(hygiene(&render(&options(provider, true)).unwrap()));
+        assert!(drift(&render(&options(provider, true)).unwrap()));
     }
 }
 
 #[test]
-fn without_hygiene_nothing_changes() {
+fn without_drift_nothing_changes() {
     for provider in [Provider::GitHub, Provider::GitLab, Provider::Azure] {
-        assert!(render_hygiene(&options(provider, false)).unwrap().is_none());
+        assert!(render_drift(&options(provider, false)).unwrap().is_none());
         let text = render(&options(provider, false)).unwrap();
-        assert!(!text.contains("hygiene"), "{text}");
+        assert!(!text.contains("drift"), "{text}");
     }
     // GitLab keeps its job in the main pipeline.
     assert!(
-        render_hygiene(&options(Provider::GitLab, true))
+        render_drift(&options(Provider::GitLab, true))
             .unwrap()
             .is_none()
     );
 }
 
 #[test]
-fn a_gitlab_schedule_runs_the_hygiene_job_alone() {
+fn a_gitlab_schedule_runs_the_drift_job_alone() {
     let text = render(&options(Provider::GitLab, true)).unwrap();
     let document = data(&text);
     let schedule_never = |rules: &Json| {
@@ -134,12 +134,12 @@ fn a_gitlab_schedule_runs_the_hygiene_job_alone() {
         let rules = job
             .get("rules")
             .unwrap_or_else(|| panic!("{name} has no rules"));
-        if name.as_str() == "hygiene" {
+        if name.as_str() == "drift" {
             let only = rules.as_array().unwrap();
             assert_eq!(only.len(), 1);
             assert_eq!(
                 only[0].get("if").and_then(Json::as_str),
-                Some("$CI_PIPELINE_SOURCE == \"schedule\" && $OPENTIDE_HYGIENE == \"true\"")
+                Some("$CI_PIPELINE_SOURCE == \"schedule\" && $OPENTIDE_DRIFT == \"true\"")
             );
         } else {
             assert!(
@@ -148,10 +148,10 @@ fn a_gitlab_schedule_runs_the_hygiene_job_alone() {
             );
         }
     }
-    let script = document.get("hygiene").unwrap().get("script").unwrap();
+    let script = document.get("drift").unwrap().get("script").unwrap();
     let script = script.as_array().unwrap()[0].as_str().unwrap();
-    assert!(script.starts_with(HYGIENE_RUN), "{script}");
-    assert!(script.contains("OPENTIDE_HYGIENE_TOKEN"), "{script}");
+    assert!(script.starts_with(DRIFT_RUN), "{script}");
+    assert!(script.contains("OPENTIDE_DRIFT_TOKEN"), "{script}");
     assert!(script.trim_end().ends_with("exit \"$code\""), "{script}");
     // A schedule without the variable starts nothing.
     let workflow = document.get("workflow").unwrap().get("rules").unwrap();

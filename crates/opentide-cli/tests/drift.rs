@@ -1,4 +1,4 @@
-//! `opentide hygiene` through the CLI flow (#hygiene): the dry run's plan
+//! `opentide drift` through the CLI flow (#drift): the dry run's plan
 //! of the `deploy-bodies` workspace (one Datadog rule to create, one to
 //! disable, one to delete, on two tenants, with vendor ids in deployment
 //! state), each rule read back through a scripted auditor, and the report's
@@ -11,7 +11,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use opentide_cli::commands::hygiene::{Args, Context, run_with};
+use opentide_cli::commands::drift::{Args, Context, run_with};
 use opentide_cli::commands::result::{ExitCode, Status};
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
@@ -240,16 +240,16 @@ fn the_markdown_report_is_written_for_an_issue_and_drift_can_be_allowed() {
         .unwrap();
     let args = Args {
         format: Some("markdown".into()),
-        output: Some("hygiene.md".into()),
+        output: Some("drift.md".into()),
         allow_drift: true,
         ..Args::default()
     };
     let report = run(ws.path(), &args, &registry);
     assert_eq!(report.outcome.exit_code, ExitCode::Success);
     assert_eq!(report.outcome.status, Status::Issues);
-    let text = std::fs::read_to_string(ws.path().join("hygiene.md")).unwrap();
+    let text = std::fs::read_to_string(ws.path().join("drift.md")).unwrap();
     assert!(
-        text.starts_with("<!-- opentide-hygiene -->\n# opentide hygiene: 4 rules out of step"),
+        text.starts_with("<!-- opentide-drift -->\n# opentide drift: 4 rules out of step"),
         "{text}"
     );
     assert!(text.contains("## Changed on the tenant (1)"), "{text}");

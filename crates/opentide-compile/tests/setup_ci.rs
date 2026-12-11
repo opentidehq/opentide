@@ -74,8 +74,8 @@ fn options(inputs: &toml::Table) -> Options {
         prune: !inputs
             .get("no_prune")
             .is_some_and(|value| value.as_bool().unwrap()),
-        hygiene: inputs
-            .get("hygiene")
+        drift: inputs
+            .get("drift")
             .is_some_and(|value| value.as_bool().unwrap()),
         user_region: None,
     }

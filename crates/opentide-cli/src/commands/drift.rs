@@ -1,4 +1,4 @@
-//! `opentide hygiene`: the rules each tenant holds, compared with the rules
+//! `opentide drift`: the rules each tenant holds, compared with the rules
 //! the repository would deploy there, and every difference reported.
 //!
 //! The expected state is the dry run's (`opentide_compile::dry_run`): every
@@ -41,13 +41,13 @@ use crate::render::text::Text;
 pub mod markdown;
 
 /// The command path.
-pub const COMMAND: &str = "hygiene";
+pub const COMMAND: &str = "drift";
 
 /// `failure.code` of a run that found drift.
 pub const DRIFT_FOUND: &str = "drift_found";
 /// `failure.code` of a run that could not read some tenant or rule, and
 /// found no drift in what it read.
-pub const HYGIENE_INCOMPLETE: &str = "hygiene_incomplete";
+pub const DRIFT_INCOMPLETE: &str = "drift_incomplete";
 
 /// `--format`'s values.
 pub const FORMATS: [&str; 3] = ["text", "markdown", "json"];
@@ -104,7 +104,7 @@ pub struct Expected {
     pub body: Json,
 }
 
-/// What hygiene found of one rule on one tenant.
+/// What drift found of one rule on one tenant.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Finding {
     /// The rule, as expected.
@@ -256,13 +256,13 @@ fn remote_id(root: &Path, expected: &Expected) -> Option<String> {
     }
 }
 
-/// Runs `opentide hygiene` with the built-in platforms.
+/// Runs `opentide drift` with the built-in platforms.
 pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     let environment = Environment::from_pairs(cx.env.iter());
     run_with(args, cx, &opentide_connectors::builtin_with(&environment))
 }
 
-/// Runs `opentide hygiene`, each rule read back through its platform in
+/// Runs `opentide drift`, each rule read back through its platform in
 /// `registry` (the built-in platforms, or a test's scripted ones).
 pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
     if let Some(format) = args.format.as_deref()
@@ -339,7 +339,7 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
             ExitCode::Failure,
             Failure::new(
                 super::COMMAND_FAILED,
-                format!("hygiene needs the deploy plan: {message}"),
+                format!("drift needs the deploy plan: {message}"),
             ),
         );
     }
@@ -385,7 +385,7 @@ fn audit_all(
                 state: "unsupported",
                 differences: Vec::new(),
                 reason: Some(format!(
-                    "{platform} has no read-back yet: hygiene cannot compare its rules (supported: false)"
+                    "{platform} has no read-back yet: drift cannot compare its rules (supported: false)"
                 )),
             }));
             continue;
@@ -634,7 +634,7 @@ fn outcome(
         (
             Status::Failed,
             ExitCode::Failure,
-            Some(Failure::new(HYGIENE_INCOMPLETE, message.clone())),
+            Some(Failure::new(DRIFT_INCOMPLETE, message.clone())),
             message,
         )
     } else if checked == 0 {

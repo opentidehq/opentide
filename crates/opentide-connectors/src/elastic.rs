@@ -1788,7 +1788,7 @@ fn elastic_tenant_failure(error: ElasticError, tenant: &str) -> DeployError {
 }
 
 /// What Kibana does to a rule between the write and the lookup, as
-/// [`holds`] reads it (`opentide hygiene`): the members Kibana writes itself
+/// [`holds`] reads it (`opentide drift`): the members Kibana writes itself
 /// ([`KIBANA_WRITES`]) and the defaults it gives a member the rule leaves out
 /// ([`kibana_default`]). A replace writes the whole rule, so a member set by
 /// hand in Kibana is a difference.
@@ -3721,7 +3721,7 @@ mod tests {
             r#""technique": [{"id": "T1059"}, {"id": "T1027"}]"#,
         );
         assert!(!holds(&rule_json(&more), &rule_json(sent)));
-        // `opentide hygiene` agrees with the deploy on each of them.
+        // `opentide drift` agrees with the deploy on each of them.
         for held in [held, &*changed, &*stale, &*raised, &*missing, &*more] {
             let (held, sent) = (rule_json(held), rule_json(sent));
             assert_eq!(

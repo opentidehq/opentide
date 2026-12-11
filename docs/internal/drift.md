@@ -1,15 +1,15 @@
 ---
-title: "Design: opentide hygiene"
-description: How opentide hygiene compares each tenant with the repository, why it is safe and correct, what each platform's read-back returns, and the rollout.
+title: "Design: opentide drift"
+description: How opentide drift compares each tenant with the repository, why it is safe and correct, what each platform's read-back returns, and the rollout.
 ---
 
-# Design: `opentide hygiene`
+# Design: `opentide drift`
 
-**Conclusion.** `opentide hygiene` reports drift between the repository and each tenant, read-only,
+**Conclusion.** `opentide drift` reports drift between the repository and each tenant, read-only,
 on a nightly schedule. A rule is **in sync exactly when the next `opentide deploy` would send it
 nothing**. That definition is not new: every deploy already reads a rule before writing it and skips
-the write when the tenant holds what it would send (#1711). Hygiene reuses that comparison. It does
-not invent a second one, so hygiene and deploy cannot disagree about whether a rule drifted.
+the write when the tenant holds what it would send (#1711). Drift reuses that comparison. It does
+not invent a second one, so drift and deploy cannot disagree about whether a rule drifted.
 
 This release ships the command, the JSON and Markdown reports, the nightly CI on GitHub, GitLab and
 Azure, and read-backs for Sentinel, Elastic and Datadog. The other eleven platforms report
@@ -38,7 +38,7 @@ Each platform's profile is a constant beside its deploy (`sentinel::DRIFT`, `ela
 `datadog::DRIFT`), and each has a **parity test** with that deploy's own unchanged check.
 For every held variant (unchanged, a field changed, a stale value, a raised threshold, a missing
 field, an extra field), `deploy_says_unchanged(held) == drift::diff(expected, held).is_empty()`.
-If the two ever disagree the test fails, so a change to the deploy's comparison cannot leave hygiene
+If the two ever disagree the test fails, so a change to the deploy's comparison cannot leave drift
 behind.
 
 ## 2. Architecture
@@ -64,8 +64,8 @@ repository ──► opentide_compile::dry_run::run (PREVIEW + RELEASE, all, kee
 | Diff engine: `Profile`, `Difference { path, kind, expected, observed }`, `diff()` | `crates/opentide-connectors/src/drift.rs` |
 | `Auditor` trait, `AuditRequest { rule_id, expect, disabled, body }`, `Audit`, `AuditState`; `Platform::auditor()` defaults to `None` | `crates/opentide-connectors/src/connector.rs` |
 | Read-backs | `sentinel.rs`, `elastic.rs`, `datadog.rs` (`impl Auditor`) |
-| Command | `crates/opentide-cli/src/commands/hygiene.rs`, `hygiene/markdown.rs` |
-| CI | `crates/opentide-compile/src/ci/templates/hygiene-{github,azure}.yml.j2`, the `hygiene` job in `gitlab-ci.yml.j2`; `setup ci --hygiene` |
+| Command | `crates/opentide-cli/src/commands/drift.rs`, `drift/markdown.rs` |
+| CI | `crates/opentide-compile/src/ci/templates/drift-{github,azure}.yml.j2`, the `drift` job in `gitlab-ci.yml.j2`; `setup ci --drift` |
 
 Tenant access reuses `deploy_connection` and the runtime that `doctor --live` uses: each read is
 cancellable with Ctrl-C, and the connectors' retry, proxy and TLS settings apply unchanged.
@@ -84,7 +84,7 @@ cancellable with Ctrl-C, and the connectors' retry, proxy and TLS settings apply
 | `unsupported` | No read-back for the platform | |
 
 Exit `1` with `drift_found` on drift (`--allow-drift`: `0`, status `issues`); exit `1` with
-`hygiene_incomplete` when nothing drifted but some rules could not be read; `0` `skipped` when
+`drift_incomplete` when nothing drifted but some rules could not be read; `0` `skipped` when
 nothing could be compared; `0` `passed` otherwise; `2` on usage errors. An unread rule is never
 reported as in sync, and the Markdown title says "N rules could not be read".
 
@@ -97,17 +97,17 @@ reported as in sync, and the Markdown title says "N rules could not be read".
   environment's protection rules and secrets apply; it maps only the enabled platforms' variables,
   as the deploy jobs do.
 - **No secrets in reports.** `Profile.secrets` lists fields that are never printed. Values are cut
-  at 240 characters. Hygiene reports differences, not whole bodies.
+  at 240 characters. Drift reports differences, not whole bodies.
 - **Issues are public to the repository.** A private repository's issue is as visible as its code.
   Rule names and queries already live there, so the report adds no new exposure. Still to do:
   redact the ARM resource id (it carries the subscription id) and PII fields such as Kibana
   `created_by` and Datadog `creator` before they can appear (Phase 2).
 - **GitLab schedules.** Before this change, a schedule on the default branch ran the whole pipeline,
   `deploy_production` included, because `workflow:rules` admits every default-branch pipeline.
-  With `--hygiene` every job except `hygiene` starts with a schedule `never` rule. **Recommendation:
-  emit that guard always, not only with `--hygiene`.**
-- **One issue, not one a night.** The Markdown starts with `<!-- opentide-hygiene -->`, and the
-  GitHub job finds the open issue labelled `opentide-hygiene`. It edits that issue and comments
+  With `--drift` every job except `drift` starts with a schedule `never` rule. **Recommendation:
+  emit that guard always, not only with `--drift`.**
+- **One issue, not one a night.** The Markdown starts with `<!-- opentide-drift -->`, and the
+  GitHub job finds the open issue labelled `opentide-drift`. It edits that issue and comments
   when drift persists, and closes it on a clean run. Bodies above 60 000 characters are cut, under
   GitHub's 65 536 limit.
 
@@ -145,7 +145,7 @@ behind the same `Auditor` trait. A plugin platform without them reports `unsuppo
 
 ## 7. Deploy bugs found on the way
 
-These are separate issues to open. Each is a case where a redeploy does not repair drift, so hygiene
+These are separate issues to open. Each is a case where a redeploy does not repair drift, so drift
 would report the same drift every night:
 
 1. Splunk `holds` ignores `disabled`, so a search disabled by hand counts as unchanged.
@@ -159,5 +159,5 @@ would report the same drift every night:
 ## 8. Before merge
 
 - `cargo mutants --in-diff` counts in the PR body.
-- A companion PR on opentidehq/skills: the new command and the `--hygiene` flag.
-- An issue number for the changelog fragment (`changelog.d/hygiene-drift-report.added.md`).
+- A companion PR on opentidehq/skills: the new command and the `--drift` flag.
+- An issue number for the changelog fragment (`changelog.d/drift-report.added.md`).

@@ -1,14 +1,14 @@
-{#- Azure Pipelines: `opentide-hygiene.yml`, the nightly hygiene run
-    (`setup ci azure --hygiene`). A pipeline of its own: create it from this
+{#- Azure Pipelines: `opentide-drift.yml`, the nightly drift run
+    (`setup ci azure --drift`). A pipeline of its own: create it from this
     file in Azure DevOps; its schedule never starts the deploy pipeline. -#}
-[[ hygiene_header ]]trigger: none
+[[ drift_header ]]trigger: none
 pr: none
 
 # Every night: each tenant's rules are read back and compared with what the
 # default branch would deploy. Nothing is written to a tenant.
 schedules:
-  - cron: "[[ hygiene_cron ]]"
-    displayName: opentide hygiene
+  - cron: "[[ drift_cron ]]"
+    displayName: opentide drift
     branches:
       include:
         - [[ branch | scalar(10) ]]
@@ -41,10 +41,10 @@ steps:
 {% if credentials %}
       set -- [[ credentials | join(" ") ]]; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
 {% endif %}
-      [[ hygiene_run | indent(6) ]]
-      if [ -f "[[ hygiene_markdown ]]" ]; then echo "##vso[task.uploadsummary]$(Build.SourcesDirectory)/[[ hygiene_markdown ]]"; fi
+      [[ drift_run | indent(6) ]]
+      if [ -f "[[ drift_markdown ]]" ]; then echo "##vso[task.uploadsummary]$(Build.SourcesDirectory)/[[ drift_markdown ]]"; fi
       if [ "$code" -eq 1 ]; then
-        echo "##vso[task.logissue type=error]opentide hygiene: tenants out of step with the repository, see the run's summary"
+        echo "##vso[task.logissue type=error]opentide drift: tenants out of step with the repository, see the run's summary"
       fi
       exit "$code"
     displayName: Compare the tenants with the repository
@@ -59,4 +59,4 @@ steps:
     condition: succeededOrFailed()
     inputs:
       PathtoPublish: $(Build.SourcesDirectory)/opentide-reports
-      ArtifactName: opentide-hygiene
+      ArtifactName: opentide-drift

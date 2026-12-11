@@ -37,7 +37,7 @@ Hand-written examples below pin `pip install 'opentide==1.2.0'` so a pipeline ca
 | Flag | Default | Purpose |
 |------|---------|---------|
 | `--staging` / `--no-staging` | staging on | Include the staging deploy stage |
-| `--hygiene` / `--no-hygiene` | hygiene off | A nightly `opentide hygiene` run that opens one issue while a tenant is out of step and closes it when it is back in sync ([Nightly hygiene](#nightly-hygiene)) |
+| `--drift` / `--no-drift` | drift off | A nightly `opentide drift` run that opens one issue while a tenant is out of step and closes it when it is back in sync ([Nightly drift](#nightly-drift)) |
 | `--sharing` / `--no-sharing` | sharing off | On the default branch, after the production deploy, run `opentide share push --changed` on the branch tip |
 | `--promotion` / `--no-promotion` | omit (keep the repository's setting) | Whether `opentide deploy` promotes rules; `--no-promotion` writes `[promotion] enabled = false` to `.opentide/configurations/deployment.toml` |
 | `--promotion-target` | omit (keep the repository's setting) | Status `deploy` promotes rules to; another status is written to the same `[promotion]` table |
@@ -165,21 +165,21 @@ and `actions/checkout` takes `token: ${{ steps.app-token.outputs.token }}`, so t
 
 The header's `regenerate with` line records the flag. Regenerating without it keeps it and warns `keeping --app-token from .github/workflows/opentide.yml`; `--no-app-token` turns it off. GitLab and Azure ignore `--app-token` and warn.
 
-### Nightly hygiene
+### Nightly drift
 
-A rule edited in the console, enabled or disabled by hand, or deleted on the tenant drifts from the repository without any push. `setup ci --hygiene` adds a nightly run of [`opentide hygiene`](../../cli/hygiene.md), which reads each rule back and compares it with what the next deploy would send:
+A rule edited in the console, enabled or disabled by hand, or deleted on the tenant drifts from the repository without any push. `setup ci --drift` adds a nightly run of [`opentide drift`](../../cli/drift.md), which reads each rule back and compares it with what the next deploy would send:
 
 ```bash
-opentide --json hygiene --format markdown --output opentide-reports/hygiene.md > opentide-reports/hygiene.json
+opentide --json drift --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
 ```
 
 | Provider | Where | Schedule | Issue |
 |----------|-------|----------|-------|
-| GitHub | `.github/workflows/opentide-hygiene.yml`, `schedule` and `workflow_dispatch` only, `environment: production`, `permissions: contents: read, issues: write` | `17 3 * * *` (UTC) | `gh`: one open issue labelled `opentide-hygiene`; drift edits it and adds a comment, a clean run closes it |
-| Azure | `opentide-hygiene.yml`, `trigger: none`, `pr: none`, a `schedules` entry with `always: true` on the default branch | `17 3 * * *` (UTC) | none: the run fails, logs an error and publishes the reports as the `opentide-hygiene` artifact |
-| GitLab | a `hygiene` job in `.gitlab-ci.yml` | a pipeline schedule you create on the default branch with the variable `OPENTIDE_HYGIENE=true` | the GitLab issues API with the CI/CD variable `OPENTIDE_HYGIENE_TOKEN` (a project access token with `api`); without it the job only fails |
+| GitHub | `.github/workflows/opentide-drift.yml`, `schedule` and `workflow_dispatch` only, `environment: production`, `permissions: contents: read, issues: write` | `17 3 * * *` (UTC) | `gh`: one open issue labelled `opentide-drift`; drift edits it and adds a comment, a clean run closes it |
+| Azure | `opentide-drift.yml`, `trigger: none`, `pr: none`, a `schedules` entry with `always: true` on the default branch | `17 3 * * *` (UTC) | none: the run fails, logs an error and publishes the reports as the `opentide-drift` artifact |
+| GitLab | a `drift` job in `.gitlab-ci.yml` | a pipeline schedule you create on the default branch with the variable `OPENTIDE_DRIFT=true` | the GitLab issues API with the CI/CD variable `OPENTIDE_DRIFT_TOKEN` (a project access token with `api`); without it the job only fails |
 
-The run reads tenants with the production credentials and never writes to them. The job fails on drift (`drift_found`) and on rules it could not read (`hygiene_incomplete`), so the schedule shows red; the Markdown report is the issue body and the job summary, and both reports are kept as an artifact. On GitLab, `--hygiene` also keeps every other job out of scheduled pipelines: through this release a schedule on the default branch ran the whole pipeline, the production deploy included. Platforms without a read-back are listed as `unsupported`, never as in sync.
+The run reads tenants with the production credentials and never writes to them. The job fails on drift (`drift_found`) and on rules it could not read (`drift_incomplete`), so the schedule shows red; the Markdown report is the issue body and the job summary, and both reports are kept as an artifact. On GitLab, `--drift` also keeps every other job out of scheduled pipelines: through this release a schedule on the default branch ran the whole pipeline, the production deploy included. Platforms without a read-back are listed as `unsupported`, never as in sync.
 
 ### Your own jobs: the user-owned region
 

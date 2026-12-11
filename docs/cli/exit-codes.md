@@ -29,7 +29,7 @@ There is no soft-failure exit code. Warnings are listed under `warnings` in JSON
 
 `validate query --live` also exits `2` (`failure.code` `no_tenant_reached`) when it reports `skipped` because the plan's rules reached no configured tenant, so no query was sent. That is a check that did not run, not a pass. See [Which tenants are checked](./validate.md#which-tenants-are-checked).
 
-[`opentide hygiene`](./hygiene.md#exit-codes) exits `1` with `drift_found` when a tenant is out of step with the repository (`--allow-drift` exits `0`), and with `hygiene_incomplete` when nothing drifted but some rules could not be read.
+[`opentide drift`](./drift.md#exit-codes) exits `1` with `drift_found` when a tenant is out of step with the repository (`--allow-drift` exits `0`), and with `drift_incomplete` when nothing drifted but some rules could not be read.
 
 `migrate vocab-scope` exits `2` (`needs_human_decision`) when values are defined under several stages and need a person to choose; `--force` makes that a success.
 

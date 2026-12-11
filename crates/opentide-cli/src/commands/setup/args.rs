@@ -80,7 +80,7 @@ impl From<&SetupArgs> for GroupArgs {
             variable_group: pipeline.variable_group.clone(),
             app_token: pipeline.app_token.get(),
             prune: pipeline.prune.get(),
-            hygiene: pipeline.hygiene.get(),
+            drift: pipeline.drift.get(),
             promotion: pipeline.promotion.get(),
             promotion_target: pipeline.promotion_target.clone(),
             python_version: pipeline.python_version.clone(),

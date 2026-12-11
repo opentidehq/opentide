@@ -86,10 +86,10 @@ toggle::pair! {
 }
 
 toggle::pair! {
-    /// `--hygiene` / `--no-hygiene`.
-    Hygiene {
-        on: ("hygiene", "hygiene", "Add the nightly hygiene run: opentide hygiene on a schedule, one issue kept open while a tenant is out of step (a file of its own on GitHub and Azure, a scheduled job on GitLab); omit to keep what the existing pipeline has"),
-        off: ("no_hygiene", "no-hygiene", "Turn --hygiene off, including one the existing pipeline records"),
+    /// `--drift` / `--no-drift`.
+    Drift {
+        on: ("drift", "drift", "Add the nightly drift run: opentide drift on a schedule, one issue kept open while a tenant is out of step (a file of its own on GitHub and Azure, a scheduled job on GitLab); omit to keep what the existing pipeline has"),
+        off: ("no_drift", "no-drift", "Turn --drift off, including one the existing pipeline records"),
     }
 }
 
@@ -649,9 +649,9 @@ pub struct MigrateVocabScopeArgs {
     pub force: bool,
 }
 
-/// `opentide hygiene`.
+/// `opentide drift`.
 #[derive(Debug, Args)]
-pub struct HygieneArgs {
+pub struct DriftArgs {
     #[arg(
         long = "platform",
         help = "Only this platform: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
@@ -804,7 +804,7 @@ pub struct SetupPipelineFields {
     #[command(flatten)]
     pub prune: Toggle<Prune>,
     #[command(flatten)]
-    pub hygiene: Toggle<Hygiene>,
+    pub drift: Toggle<Drift>,
     #[arg(
         long = "default-branch",
         help = "Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)"
@@ -1882,12 +1882,12 @@ pub enum RootCommand {
     )]
     Deploy(DeployArgs),
     #[command(
-        name = "hygiene",
+        name = "drift",
         about = "Compare each tenant's rules with the repository and report drift",
         long_about = "Compare each tenant's rules with the repository and report drift\n\nEvery rule the repository deploys is compiled for each tenant it reaches,\nas deploy --dry-run compiles it, then read back from the tenant and\ncompared field by field, as a deploy compares it before it writes. A rule\nis in sync when the next deploy would send it nothing. Nothing is written\nto a tenant. Exits 1 when a rule drifted or could not be read.",
-        after_help = "Examples:\n  $ opentide hygiene\n  $ opentide hygiene --platform sentinel --tenant prod\n  $ opentide --json hygiene --format markdown --output hygiene.md"
+        after_help = "Examples:\n  $ opentide drift\n  $ opentide drift --platform sentinel --tenant prod\n  $ opentide --json drift --format markdown --output drift.md"
     )]
-    Hygiene(HygieneArgs),
+    Drift(DriftArgs),
     #[command(
         name = "share",
         about = "Publish objects to intelligence platforms",

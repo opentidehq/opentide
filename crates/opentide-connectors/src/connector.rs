@@ -1280,7 +1280,7 @@ pub trait ConfigurationCheck: Send + Sync {
     -> Result<Vec<ConfigurationFinding>, ConnectorError>;
 }
 
-/// What `opentide hygiene` expects of one rule on one tenant.
+/// What `opentide drift` expects of one rule on one tenant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Expect {
     /// The rule is there, as the compiled body says (enabled or disabled).
@@ -1369,7 +1369,7 @@ impl Audit {
 }
 
 /// Reads a rule back from the tenant and compares it with the body a deploy
-/// would send (`opentide hygiene`). It writes nothing: only the reads a
+/// would send (`opentide drift`). It writes nothing: only the reads a
 /// deploy makes before it writes. A platform whose API cannot read a rule
 /// back has no `Auditor` ([`Platform::auditor`]), never a faked pass.
 pub trait Auditor: Send + Sync {
@@ -1404,7 +1404,7 @@ pub trait Platform: Send + Sync {
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
         None
     }
-    /// Its read-back of a deployed rule (`opentide hygiene`); `None` where
+    /// Its read-back of a deployed rule (`opentide drift`); `None` where
     /// no read of a rule is implemented (`supported: false`).
     fn auditor(&self) -> Option<&dyn Auditor> {
         None

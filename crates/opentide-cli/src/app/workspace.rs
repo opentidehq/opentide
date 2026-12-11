@@ -3,7 +3,7 @@
 use super::Run;
 use super::dispatch::Line;
 use crate::mode::Mode;
-use crate::tree::{DoctorArgs, HygieneArgs, MigrateArgs, MigrateCommand, RootCommand};
+use crate::tree::{DoctorArgs, DriftArgs, MigrateArgs, MigrateCommand, RootCommand};
 use std::io::Write;
 
 impl Run<'_> {
@@ -19,7 +19,7 @@ impl Run<'_> {
         let report = match command {
             RootCommand::Setup(args) => self.setup(args, &line.matches),
             RootCommand::Doctor(args) => self.doctor(args),
-            RootCommand::Hygiene(args) => self.hygiene(args),
+            RootCommand::Drift(args) => self.drift(args),
             RootCommand::Migrate(MigrateArgs {
                 command: Some(MigrateCommand::VocabScope(args)),
             }) => crate::commands::migrate::run(
@@ -52,19 +52,19 @@ impl Run<'_> {
         )
     }
 
-    /// `opentide hygiene`, from its parsed arguments.
-    fn hygiene(&self, args: &HygieneArgs) -> crate::commands::Report {
+    /// `opentide drift`, from its parsed arguments.
+    fn drift(&self, args: &DriftArgs) -> crate::commands::Report {
         let interrupt = self.host.interrupt.clone();
         let interrupted = || interrupt.requested();
-        crate::commands::hygiene::run(
-            &crate::commands::hygiene::Args {
+        crate::commands::drift::run(
+            &crate::commands::drift::Args {
                 platform: args.platform.as_ref().map(|platform| platform.0.clone()),
                 tenants: args.tenants.clone(),
                 format: args.format.clone(),
                 output: args.output.clone(),
                 allow_drift: args.allow_drift,
             },
-            &crate::commands::hygiene::Context {
+            &crate::commands::drift::Context {
                 repo: self.globals.repo.as_deref(),
                 env: self.env,
                 cwd: &self.cwd,

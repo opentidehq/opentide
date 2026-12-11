@@ -37,7 +37,7 @@ fn merge_script() -> String {
         variable_groups: Vec::new(),
         app_token: false,
         prune: true,
-        hygiene: false,
+        drift: false,
         user_region: None,
     })
     .unwrap();

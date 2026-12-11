@@ -1224,8 +1224,8 @@ pub struct GroupArgs {
     pub app_token: Option<bool>,
     /// `--prune/--no-prune`; `None` keeps the existing pipeline's.
     pub prune: Option<bool>,
-    /// `--hygiene/--no-hygiene`; `None` keeps the existing pipeline's.
-    pub hygiene: Option<bool>,
+    /// `--drift/--no-drift`; `None` keeps the existing pipeline's.
+    pub drift: Option<bool>,
     /// `--promotion/--no-promotion`.
     pub promotion: Option<bool>,
     /// `--promotion-target`.
@@ -1667,7 +1667,7 @@ fn base_ci_args(args: &GroupArgs, provider: Provider) -> CiArgs {
         variable_group: args.variable_group.clone(),
         app_token: args.app_token,
         prune: args.prune,
-        hygiene: args.hygiene,
+        drift: args.drift,
         stdout: false,
         default_branch: args.default_branch.clone(),
         plan: args.plan,

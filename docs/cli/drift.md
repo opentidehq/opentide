@@ -1,20 +1,20 @@
 ---
-title: opentide hygiene
+title: opentide drift
 description: Read each deployed rule back from its tenant, compare it with what the repository would deploy, and report the drift as JSON or Markdown.
 ---
 
-# opentide hygiene
+# opentide drift
 
-Compare the rules on each tenant with the repository, and report every difference. Hygiene never writes to a tenant.
+Compare the rules on each tenant with the repository, and report every difference. Drift never writes to a tenant.
 
 ```bash
-opentide hygiene
-opentide hygiene --platform sentinel --tenant prod
-opentide hygiene --format markdown --output opentide-reports/hygiene.md
-opentide --json hygiene --format markdown --output opentide-reports/hygiene.md > opentide-reports/hygiene.json
+opentide drift
+opentide drift --platform sentinel --tenant prod
+opentide drift --format markdown --output opentide-reports/drift.md
+opentide --json drift --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
 ```
 
-A rule is **in sync** exactly when the next `opentide deploy` would send it nothing. Hygiene builds the request a `RELEASE` and `PREVIEW` deploy would send, as [`deploy --dry-run`](./deploy.md) does, reads the rule back from the tenant, and compares the two with the same rules the deploy uses to decide that a rule is unchanged. A field the platform writes itself (ids, timestamps, versions), a default the platform fills in, a duration written another way (`PT1H` and `1h`) or a list the platform sorts is not drift.
+A rule is **in sync** exactly when the next `opentide deploy` would send it nothing. Drift builds the request a `RELEASE` and `PREVIEW` deploy would send, as [`deploy --dry-run`](./deploy.md) does, reads the rule back from the tenant, and compares the two with the same rules the deploy uses to decide that a rule is unchanged. A field the platform writes itself (ids, timestamps, versions), a default the platform fills in, a duration written another way (`PT1H` and `1h`) or a list the platform sorts is not drift.
 
 | Option | Purpose |
 |--------|---------|
@@ -37,7 +37,7 @@ Each rule on each tenant it deploys to gets one state.
 | `missing` | The repository deploys the rule but the tenant does not hold it: deleted in the console | ✅ |
 | `lingering` | The rule's status asks for it to be deleted (`REMOVED`), but the tenant still holds it | ✅ |
 | `not_deployed` | The deployment state records no id for the rule on this tenant, on a platform whose ids the tenant assigns: it never deployed, or its state was lost | ✅ |
-| `unreadable` | The tenant answered, but refused the read or sent something hygiene could not read | |
+| `unreadable` | The tenant answered, but refused the read or sent something drift could not read | |
 | `not_reached` | The tenant could not be reached: a credential unset, a network failure | |
 | `unsupported` | The platform has no read-back yet. Never reported as in sync | |
 
@@ -59,7 +59,7 @@ A drifted rule lists each field that differs: its path, `changed`, `missing` (th
 | `0` | `passed` | | Every compared rule is in sync |
 | `0` | `skipped` | | Nothing could be compared: every platform is `unsupported` |
 | `1` | `issues` | `drift_found` | At least one rule drifted, is missing, lingers or was not deployed. `--allow-drift` makes it exit `0` with `status: issues` |
-| `1` | `failed` | `hygiene_incomplete` | No drift, but some rules could not be read |
+| `1` | `failed` | `drift_incomplete` | No drift, but some rules could not be read |
 | `2` | `failed` | `usage_*` | A usage error, such as `--format html` |
 
 ## JSON
@@ -85,8 +85,8 @@ A drifted rule lists each field that differs: its path, `changed`, `missing` (th
 
 ## Markdown
 
-The Markdown report starts with the line `<!-- opentide-hygiene -->`, so a job can find the issue it opened before. A title says how many rules are out of step; a table counts each state per tenant; each state then lists its rules with a table of the fields that differ. It ends by saying that nothing was written to any tenant.
+The Markdown report starts with the line `<!-- opentide-drift -->`, so a job can find the issue it opened before. A title says how many rules are out of step; a table counts each state per tenant; each state then lists its rules with a table of the fields that differ. It ends by saying that nothing was written to any tenant.
 
 ## In CI
 
-[`opentide setup ci --hygiene`](./setup.md) adds a nightly run that keeps one issue open while a tenant is out of step: see [Nightly hygiene](../usage/workflows/ci-cd.md#nightly-hygiene).
+[`opentide setup ci --drift`](./setup.md) adds a nightly run that keeps one issue open while a tenant is out of step: see [Nightly drift](../usage/workflows/ci-cd.md#nightly-drift).

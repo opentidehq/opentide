@@ -1731,7 +1731,7 @@ impl Platform for Datadog {
 }
 
 /// What Datadog does to a rule between the write and the read, as
-/// [`differences`] reads it (`opentide hygiene`): only the members opentide
+/// [`differences`] reads it (`opentide drift`): only the members opentide
 /// owns ([`OWNED`]) are compared, tags as a set, a member Datadog leaves out
 /// equals its zero value, a string's trailing whitespace is Datadog's, and
 /// what Datadog adds inside a member (`hasOptionalGroupByFields`, ...) is
@@ -1983,7 +1983,7 @@ mod tests {
                 "type": "log_detection"}"#,
         );
         assert_eq!(differences(&compiled, &stored), Vec::<&str>::new());
-        // `opentide hygiene` agrees with the deploy: nothing to report.
+        // `opentide drift` agrees with the deploy: nothing to report.
         let held = Json::Object(stored);
         assert_eq!(
             crate::drift::diff(&with_defaults(&compiled), &held, &DRIFT),
@@ -2018,7 +2018,7 @@ mod tests {
                 "hasExtendedTitle"
             ]
         );
-        // `opentide hygiene` names the same members, each at its path.
+        // `opentide drift` names the same members, each at its path.
         let held = Json::Object(stored);
         let found = crate::drift::diff(&with_defaults(&compiled), &held, &DRIFT);
         let mut tops: Vec<String> = found

@@ -1,10 +1,10 @@
-//! What `opentide hygiene` compares (#hygiene): the rule a deploy would send
+//! What `opentide drift` compares (#drift): the rule a deploy would send
 //! to a tenant (the compiled body) against the rule the tenant holds (the
 //! connector's read of it), field by field.
 //!
 //! The comparison is the deploy's own idempotency check made to speak: a
 //! deploy that finds the tenant's rule already as a write would leave it
-//! sends nothing (`rule_unchanged`, #1711), and hygiene reports **no drift
+//! sends nothing (`rule_unchanged`, #1711), and drift reports **no drift
 //! exactly when that deploy would send nothing**. Each platform describes
 //! what its API does to a rule in a [`Profile`]: the members the server
 //! writes itself, the defaults it gives a member the rule leaves out, the
