@@ -711,8 +711,8 @@ fn bitdefender_is_not_supported_whatever_its_variables_are() {
     }
 }
 
-/// A Sysdig tenant whose setup names policies 101, 102 and 103 (stand-in
-/// variable name).
+/// A Sysdig tenant whose setup names three policies, by name as a setup
+/// still lists them until they are keyed by type (stand-in variable name).
 const SYSDIG: &str = r#"
 [platform]
 enabled = true
@@ -725,11 +725,11 @@ strategies = ["PREVIEW"]
 ssl = true
 url = "https://sysdig.stand-in.invalid"
 api_token = "$STAND_IN_SYSDIG_TOKEN"
-policies = ["101", "102", "103"]
+policies = ["opentide runtime", "Gone", "Sysdig Runtime Threat Detection"]
 "#;
 
 /// The stand-in tenant's policies: 101 a custom `falco` policy, 103 one
-/// Sysdig manages, 104 a `malware` policy; no 102.
+/// Sysdig manages, 104 a `malware` policy; none named `Gone`.
 const SYSDIG_POLICIES: &str = r#"[
   {"id": 101, "name": "opentide runtime", "type": "falco", "isDefault": false, "templateId": 0},
   {"id": 103, "name": "Sysdig Runtime Threat Detection", "type": "falco", "isDefault": true, "templateId": 6},
@@ -751,7 +751,7 @@ fn a_sysdig_tenant_setup_is_checked_against_its_policies() {
     assert_eq!(ran.status("tenant_setup", "sysdig/eu3"), "fail");
     assert_eq!(
         ran.message("tenant_setup", "sysdig/eu3"),
-        "sysdig/eu3: sysdig_policy_missing: policy 102 is not on the tenant; \
+        "sysdig/eu3: sysdig_policy_missing: policy 'Gone' is not on the tenant; \
          sysdig_policy_managed: policy 103 ('Sysdig Runtime Threat Detection') is \
          Sysdig-managed (isDefault, or a templateId other than 0), and takes no custom rule"
     );
@@ -773,7 +773,10 @@ fn a_sysdig_tenant_setup_is_checked_against_its_policies() {
     platform(
         &ws,
         "sysdig",
-        &SYSDIG.replace(r#"["101", "102", "103"]"#, r#"["101"]"#),
+        &SYSDIG.replace(
+            r#"["opentide runtime", "Gone", "Sysdig Runtime Threat Detection"]"#,
+            r#"["opentide runtime"]"#,
+        ),
     );
     let ran = doctor(&ws, &["--live"], &token, Some(&wire));
     assert_eq!(ran.code, 0, "{}", ran.document);
@@ -787,7 +790,10 @@ fn a_sysdig_tenant_setup_is_checked_against_its_policies() {
     platform(
         &ws,
         "sysdig",
-        &SYSDIG.replace(r#"["101", "102", "103"]"#, r#"["104"]"#),
+        &SYSDIG.replace(
+            r#"["opentide runtime", "Gone", "Sysdig Runtime Threat Detection"]"#,
+            r#"["Malware"]"#,
+        ),
     );
     let ran = doctor(&ws, &["--live"], &token, Some(&wire));
     assert_eq!(ran.status("tenant_setup", "sysdig/eu3"), "fail");
@@ -810,7 +816,10 @@ fn a_sysdig_setup_check_warns_a_disabled_policy_and_owns_its_own_failure() {
     platform(
         &ws,
         "sysdig",
-        &SYSDIG.replace(r#"["101", "102", "103"]"#, r#"["105"]"#),
+        &SYSDIG.replace(
+            r#"["opentide runtime", "Gone", "Sysdig Runtime Threat Detection"]"#,
+            r#"["Quiet"]"#,
+        ),
     );
     let wire = Wire::new(Read::Body(
         r#"[{"id": 105, "name": "Quiet", "type": "falco", "isDefault": false, "templateId": 0, "enabled": false}]"#,

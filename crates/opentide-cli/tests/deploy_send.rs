@@ -1620,7 +1620,7 @@ fn sysdig_records_a_rule_created_before_its_token_was_refused() {
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"7\"]\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"managed\"]\n",
             server.uri()
         ),
         &[

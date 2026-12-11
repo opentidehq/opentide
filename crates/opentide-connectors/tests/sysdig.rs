@@ -672,9 +672,10 @@ fn sysdig_a_token_refused_after_a_create_keeps_the_created_id() {
             "the created rule's id reaches deployment state"
         );
         // Through the rule API too: the outcome, not the tenant's error.
-        let outcome = block_on(async {
-            deploy_rule(cx, &step(Action::Create, "STAGING", None, &["7"])).await
-        });
+        // The request's ids, not a tenant setup's names.
+        let mut rule = step(Action::Create, "STAGING", None, &["7"]);
+        rule.tenant_names = false;
+        let outcome = block_on(async { deploy_rule(cx, &rule).await });
         let outcome = outcome.unwrap().unwrap();
         assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
         assert_eq!(
