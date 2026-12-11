@@ -576,7 +576,7 @@ configurations:
   #sysdig:
     #enabled: false
     #name: 
-    #schema: platform::sysdig::1.0
+    #schema: platform::sysdig::1.1
     #status: 
     #flags:
       #- 
@@ -610,7 +610,7 @@ configurations:
         #items:
           #- 
     #policies:
-      #- 
+      #- 3
     #minimum_engine_version: 3
   #bitdefender:
     #enabled: false

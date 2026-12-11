@@ -281,7 +281,11 @@ fn fixture_edited(name: &str, ws: &Path) {
         ),
         // #1713: `deploy-tenants` with a shard whose rule file is gone.
         // #2494: `deploy-tenants` with a configuration key of the wrong type.
-        "deploy-bad-config" | "deploy-bad-disabled" | "deploy-orphan" => {
+        // #3437: `deploy-tenants` with a Defender rule the tenant refuses to read.
+        "deploy-bad-config"
+        | "deploy-bad-disabled"
+        | "deploy-orphan"
+        | "deploy-defender-read-refused" => {
             fixture("deploy-tenants", ws);
             apply_edits(name, ws);
         }

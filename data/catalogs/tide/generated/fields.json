@@ -14261,7 +14261,7 @@
       "path": "configurations.sysdig",
       "name": "sysdig",
       "title": "Sysdig",
-      "description": "Sysdig Secure or Falco rule (platform::sysdig::1.0).",
+      "description": "Sysdig Secure or Falco rule (platform::sysdig::1.1; a block that declares platform::sysdig::1.0 is read under 1.1's rules).",
       "type": "object",
       "required": false,
       "markdown": false,
@@ -14605,7 +14605,7 @@
       "path": "configurations.sysdig.policies",
       "name": "policies",
       "title": "Policies",
-      "description": "Names of Sysdig runtime policies the rule joins. Default: the tenant policies.",
+      "description": "Sysdig policy ids the rule joins, on every tenant the block deploys to: a non-empty list of distinct positive integers, which replaces the tenant's policies for this rule (sysdig-1.1). Editors write each policy's name as a trailing comment.",
       "type": "array",
       "required": false,
       "markdown": false,
@@ -14615,7 +14615,8 @@
       "enum_docs": [],
       "ref": null,
       "const": null,
-      "array": true
+      "array": true,
+      "min_items": 1
     },
     {
       "schema": "rule::1.0",
@@ -28582,7 +28583,7 @@
       "path": "configurations.sysdig",
       "name": "sysdig",
       "title": "Sysdig",
-      "description": "Sysdig Secure or Falco rule (platform::sysdig::1.0).",
+      "description": "Sysdig Secure or Falco rule (platform::sysdig::1.1; a block that declares platform::sysdig::1.0 is read under 1.1's rules).",
       "type": "object",
       "required": false,
       "markdown": false,
@@ -28926,7 +28927,7 @@
       "path": "configurations.sysdig.policies",
       "name": "policies",
       "title": "Policies",
-      "description": "Names of Sysdig runtime policies the rule joins. Default: the tenant policies.",
+      "description": "Sysdig policy ids the rule joins, on every tenant the block deploys to: a non-empty list of distinct positive integers, which replaces the tenant's policies for this rule (sysdig-1.1). Editors write each policy's name as a trailing comment.",
       "type": "array",
       "required": false,
       "markdown": false,
@@ -28936,7 +28937,8 @@
       "enum_docs": [],
       "ref": null,
       "const": null,
-      "array": true
+      "array": true,
+      "min_items": 1
     },
     {
       "schema": "rule::1.1",
