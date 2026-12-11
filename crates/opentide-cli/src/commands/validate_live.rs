@@ -24,6 +24,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod hunts;
 mod searches;
 
 use super::interrupt::watched;
@@ -536,7 +537,7 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
         runs: &runs,
         tenants: batches
             .iter()
-            .map(|batch| (batch.tenant.name.clone(), batch.rules.len()))
+            .map(|batch| (batch.tenant.name.clone(), queries_sent(platform, batch)))
             .collect(),
     };
     if reach.tenants.is_empty() {
@@ -1212,6 +1213,19 @@ fn batches_reach_any(
 }
 
 // ---------------------------------------------------------------- the checks
+
+/// The queries a tenant's check sends: one a rule, and on Datadog one more
+/// for each of its rules' `system: datadog` hunts (#3416).
+fn queries_sent(platform: &str, batch: &Batch) -> usize {
+    if platform != hunts::PLATFORM {
+        return batch.rules.len();
+    }
+    batch.rules.len()
+        + rules_with_block(batch, platform)
+            .into_iter()
+            .map(|rule| hunts::of(rule).len())
+            .sum::<usize>()
+}
 
 /// Where a rule is written: its file, and the line of its query's key.
 #[derive(Clone, Debug, Default)]
@@ -2535,26 +2549,28 @@ async fn datadog(
                 tenant = tenant.name.as_str(),
                 "validating_query"
             );
-            let compiled = match opentide_compile::datadog::compile_deployment(
-                compile,
-                rule,
-                Some(&batch.table),
-            ) {
-                Ok(compiled) => compiled,
+            match opentide_compile::datadog::compile_deployment(compile, rule, Some(&batch.table)) {
+                Ok(compiled) => {
+                    let found = watched(
+                        check_rule(&session, &compiled.body),
+                        &cancel,
+                        cx.interrupted,
+                    )
+                    .await;
+                    if let Next::Tenant = datadog_outcome(&mut run, rule, found, report)? {
+                        break;
+                    }
+                }
                 Err(error) => {
                     report
                         .checks
                         .push(rejected(platform, rule, &tenant.name, None, &error.reason));
-                    continue;
                 }
-            };
-            let found = watched(
-                check_rule(&session, &compiled.body),
-                &cancel,
-                cx.interrupted,
-            )
-            .await;
-            if let Next::Tenant = datadog_outcome(&mut run, rule, found, report)? {
+            }
+            // Its hunts after it, on Logs Search (#3416).
+            if let Next::Tenant =
+                hunts::check(&session, &mut run, rule, cx, &cancel, report).await?
+            {
                 break;
             }
         }
