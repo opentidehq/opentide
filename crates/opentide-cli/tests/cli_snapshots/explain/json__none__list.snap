@@ -937,6 +937,18 @@ exit: 0
       "meaning": "In a Sysdig rule of source `k8s_audit`, `in`, `intersects` or `pmatch` takes a bare word or list name instead of a list in parentheses: libsinsp accepts it, but Sysdig's `k8s_audit` validator refuses the rule at deploy. Write `in (create)`."
     },
     {
+      "code": "falco_definition_kind",
+      "meaning": "A Falco definition holds exactly one of `macro` and `list`: a macro with a non-blank `condition` and no `items`, a list with `items` and no `condition`; an appended list adds at least one item."
+    },
+    {
+      "code": "falco_definition_name",
+      "meaning": "A Falco definition's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword."
+    },
+    {
+      "code": "falco_definition_platform",
+      "meaning": "A Falco definition deploys to Sysdig only: `configurations` holds `sysdig`, with a `status` and no keys but `enabled`, `status`, `tenants` and `flags`."
+    },
+    {
       "code": "falco_deprecated_field",
       "meaning": "A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the value it used to."
     },
@@ -959,6 +971,10 @@ exit: 0
     {
       "code": "falco_misplaced_list",
       "meaning": "A list is used where its expansion breaks the condition: as a macro, or as a single value; a list belongs inside a value list, `in (name)`."
+    },
+    {
+      "code": "falco_modifier_unsupported",
+      "meaning": "An operator modifier (`anyof`, `allof`, `oneof`) in a Sysdig rule: none of Sysdig's validators parses one, so Sysdig refuses the rule. Write `in (...)`, or expand the comparison with `or` or `and`."
     },
     {
       "code": "falco_newer_syntax",
@@ -1977,8 +1993,16 @@ exit: 0
       "meaning": "A new Sysdig rule joins no runtime policy."
     },
     {
+      "code": "sysdig_policy_type",
+      "meaning": "A policy in a Sysdig block's `policies` has a type that does not fit the block's `source`."
+    },
+    {
       "code": "sysdig_policy_type_mismatch",
       "meaning": "A runtime policy a Sysdig rule should join has a type that does not run the rule's source."
+    },
+    {
+      "code": "sysdig_policy_unknown",
+      "meaning": "A policy id in a Sysdig block's `policies` is not in a tenant's snapshot."
     },
     {
       "code": "sysdig_policy_unrecorded",
@@ -2389,13 +2413,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "594 diagnostic codes",
+  "message": "600 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 594
+    "codes": 600
   }
 }
 

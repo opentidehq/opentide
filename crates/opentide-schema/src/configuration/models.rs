@@ -39,6 +39,9 @@ pub enum ObjectFamily {
     Objective,
     /// `rule`.
     Rule,
+    /// `falco`: an organisation's Falco macros and lists (`falco::1.0`,
+    /// draft).
+    Falco,
 }
 
 // --- deployment.toml -------------------------------------------------------------------
@@ -430,6 +433,9 @@ pub struct ObjectPaths {
     /// Detection rule folder.
     #[serde(default)]
     pub rule: Option<String>,
+    /// Falco definition folder (`falco::1.0`, draft).
+    #[serde(default)]
+    pub falco: Option<String>,
     /// Generated VS Code snippet file.
     #[serde(default)]
     pub snippet_file: Option<String>,
@@ -493,6 +499,9 @@ pub struct SchemaArtifacts {
     /// Detection rule schema file name.
     #[serde(default)]
     pub rule: Option<String>,
+    /// Falco definition schema file name.
+    #[serde(default)]
+    pub falco: Option<String>,
     /// `visibility.toml` schema file name.
     #[serde(default)]
     pub visibility: Option<String>,
@@ -514,6 +523,9 @@ pub struct TemplateArtifacts {
     /// Detection rule template file name.
     #[serde(default)]
     pub rule: Option<String>,
+    /// Falco definition template file name.
+    #[serde(default)]
+    pub falco: Option<String>,
 }
 
 /// `[artifacts.exports]`.

@@ -233,6 +233,7 @@ pub(crate) fn dry_run_deprecated_note(
     workspace: &Workspace,
     owned: &opentide_compile::Owned,
     args: &super::super::deploy::Args,
+    reads: &plan::ReadCache,
 ) -> Option<String> {
     if !args.all || args.keep_deprecated.is_some() {
         return None;
@@ -247,7 +248,7 @@ pub(crate) fn dry_run_deprecated_note(
     let (rules_dir, folder) = opentide_compile::dry_run::rules_folder(workspace);
     let scope = plan::local_scope(fs, &rules_dir, &folder);
     let enabled = plan::enabled_with(&owned.config, &crate::plugins::plugin_ids());
-    let read = |path: &Path| plan::read_object_file(fs, path);
+    let read = |path: &Path| reads.read(fs, path);
     let select = |keep_deprecated: bool| {
         let options = SelectOptions {
             runs: &runs,

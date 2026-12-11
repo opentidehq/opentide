@@ -21,7 +21,7 @@ use std::sync::OnceLock;
 use schemars::JsonSchema;
 use serde::de::{self, Deserialize, Deserializer, Visitor};
 
-use crate::objects::{metadata, objective, platform, response, rule, threat};
+use crate::objects::{falco, metadata, objective, platform, response, rule, threat};
 
 /// Stops a deserialization once [`Capture`] has what it came for.
 #[derive(Debug)]
@@ -145,6 +145,10 @@ fn models_shared() -> Vec<Model> {
         objective::ObjectiveComposition,
         objective::ObjectiveBody,
         objective::ObjectiveV1_0,
+        falco::FalcoBody,
+        falco::FalcoSysdig,
+        falco::FalcoConfigurations,
+        falco::FalcoDefinitionV1_0,
     ]
 }
 

@@ -1,0 +1,1 @@
+- **`opentide deploy --dry-run --all` no longer parses every rule file three times** ([#3489](https://github.com/opentidehq/opentide/issues/3489)). The note on the blocks `--all` leaves out (since 1.2.0) planned the rules folder twice more, a third of a second on a large workspace; the dry run and the note now read each rule file once.

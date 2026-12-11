@@ -80,6 +80,9 @@ fn objective_template() -> &'static str {
 fn threat_template() -> &'static str {
     opentide_dataset::text!("data/catalogs/tide/templates/threat.1.0.template.yaml")
 }
+fn falco_template() -> &'static str {
+    opentide_dataset::text!("data/catalogs/tide/templates/falco.1.0.template.yaml")
+}
 
 /// Map a `configurations` field path to an injected query language.
 /// CrowdStrike Next-Gen SIEM correlation rules are CQL. Elastic is not a
@@ -2007,6 +2010,7 @@ pub fn snippet(kind: &str) -> Option<&'static str> {
         "rule" => Some(rule_template()),
         "objective" => Some(objective_template()),
         "threat" => Some(threat_template()),
+        "falco" => Some(falco_template()),
         _ => None,
     }
 }

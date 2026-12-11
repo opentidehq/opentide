@@ -1886,6 +1886,350 @@ fn a_sysdig_rule_on_its_own_is_checked_as_its_block_checks_it() {
     assert_ne!(sysdig_fields, completed(&setting("", Profile::Rule)));
 }
 
+/// No Sysdig validator parses an operator modifier (EU3, 2026-12-11: the
+/// Linux agent's libsinsp and falcocloud both answer `unexpected token after
+/// 'anyof'`, on every source and field): under a Sysdig block it is
+/// `falco_modifier_unsupported`, with what to write instead, and no version
+/// note. Plain Falco keeps the note.
+#[test]
+fn a_sysdig_block_refuses_every_operator_modifier() {
+    use opentide_core::Severity;
+    let cases = [
+        (
+            "syscall",
+            "evt.type = connect and fd.cnet = anyof (10.0.0.0/8)",
+            "write `in (...)`",
+        ),
+        (
+            "syscall",
+            "evt.type = execve and proc.name == oneof (a, b)",
+            "write `in (...)`",
+        ),
+        (
+            "syscall",
+            "evt.type = execve and proc.name startswith allof (a, b)",
+            "and field startswith b",
+        ),
+        (
+            "syscall",
+            "evt.type = execve and proc.name contains oneof (a, b)",
+            "no direct rewrite",
+        ),
+        (
+            "syscall",
+            "evt.type = execve and proc.name != oneof (a, b)",
+            "write `in (...)`",
+        ),
+        (
+            "syscall",
+            "evt.type = execve and proc.name != allof (a, b)",
+            "write `not field in (...)`",
+        ),
+        (
+            "syscall",
+            "evt.type = execve and proc.name startswith anyof (a, b)",
+            "or field startswith b",
+        ),
+        (
+            "k8s_audit",
+            "ka.verb = anyof (create, delete)",
+            "write `in (...)`",
+        ),
+        (
+            "okta",
+            "okta.evt.type != anyof (a, b)",
+            "nearly always true",
+        ),
+    ];
+    for (source, text, instead) in cases {
+        let found = crate::analyze_with(text, &sysdig_source(source)).diagnostics;
+        let hit = found
+            .iter()
+            .find(|d| d.code == codes::FALCO_MODIFIER_UNSUPPORTED)
+            .unwrap_or_else(|| panic!("{text}: {found:?}"));
+        assert_eq!(hit.severity, Severity::Error);
+        assert!(hit.message.contains(instead), "{text}: {}", hit.message);
+        // The operator, where the modifier is: the word before it.
+        let modifier = ["anyof", "allof", "oneof"]
+            .iter()
+            .find_map(|m| text.find(&format!(" {m} ")))
+            .unwrap_or(0);
+        let op = text
+            .get(..modifier)
+            .and_then(|t| t.rfind(' '))
+            .map_or(0, |i| i + 1);
+        assert_eq!(hit.range.start.character as usize, op, "{text}");
+        assert!(
+            !found.iter().any(|d| d.code == codes::FALCO_NEWER_SYNTAX),
+            "{text}: {found:?}"
+        );
+        let plain = codes_of(
+            text,
+            &Context {
+                source: Some(source.into()),
+                ..Context::default()
+            },
+        );
+        assert!(
+            !plain.contains(&codes::FALCO_MODIFIER_UNSUPPORTED.to_string()),
+            "{text}"
+        );
+        assert!(
+            plain.contains(&codes::FALCO_NEWER_SYNTAX.to_string()),
+            "{text}: {plain:?}"
+        );
+    }
+    // `in (...)` is what Sysdig takes.
+    assert!(
+        errors_of(
+            "evt.type = connect and fd.cnet in (10.0.0.0/8)",
+            &sysdig_ctx()
+        )
+        .is_empty()
+    );
+}
+
+/// #3507: a Sysdig block refuses every operator modifier, so completion
+/// leaves the modified operators out there, on every source and after a
+/// transformer too; the plain operators stay. Plain Falco still offers them.
+#[test]
+fn a_sysdig_block_completes_no_operator_modifier() {
+    let labels = |text: &str, ctx: &Context| -> Vec<String> {
+        completions(text, text.len(), ctx)
+            .into_iter()
+            .map(|i| i.label)
+            .collect()
+    };
+    let modified = |l: &[String]| -> Vec<String> {
+        l.iter()
+            .filter(|op| {
+                op.split_once(' ')
+                    .is_some_and(|(_, m)| crate::expr::MODIFIERS.contains(&m))
+            })
+            .cloned()
+            .collect()
+    };
+    for (source, text) in [
+        ("syscall", "proc.name "),
+        ("syscall", "evt.type = execve and fd.cnet "),
+        ("syscall", "tolower(proc.name) "),
+        ("k8s_audit", "ka.verb "),
+        ("okta", "okta.evt.type "),
+    ] {
+        let sysdig = labels(text, &sysdig_source(source));
+        assert!(modified(&sysdig).is_empty(), "{source}: {text}: {sysdig:?}");
+        assert!(sysdig.iter().any(|l| l == "="), "{text}: {sysdig:?}");
+        assert!(sysdig.iter().any(|l| l == "in"), "{text}: {sysdig:?}");
+        let plain = labels(
+            text,
+            &Context {
+                source: Some(source.into()),
+                ..Context::default()
+            },
+        );
+        assert!(
+            plain.iter().any(|l| l == "= anyof"),
+            "{source}: {text}: {plain:?}"
+        );
+        // Plain Falco offers the same operators and the modified ones besides.
+        let unmodified: Vec<&String> = plain
+            .iter()
+            .filter(|l| !modified(&plain).contains(l))
+            .collect();
+        assert_eq!(unmodified, sysdig.iter().collect::<Vec<_>>(), "{text}");
+    }
+    let ops = labels("proc.name ", &sysdig_source("syscall"));
+    assert!(ops.iter().any(|l| l == "startswith"), "{ops:?}");
+    let plain = labels("proc.name ", &Context::default());
+    for op in ["startswith anyof", "= oneof", "contains allof"] {
+        assert!(plain.iter().any(|l| l == op), "{op} in {plain:?}");
+    }
+}
+
+/// #3507: the hover on a modifier in a Sysdig block says Sysdig refuses it
+/// on every source, with `falco_modifier_unsupported`'s advice for the
+/// operator it modifies, and drops the libsinsp release; plain Falco keeps
+/// the release, and other keywords are unchanged.
+#[test]
+fn a_modifier_hover_in_a_sysdig_block_says_sysdig_refuses_it() {
+    let sysdig = sysdig_source("syscall");
+    let plain = Context::default();
+    for (op, m, instead) in [
+        (
+            "startswith",
+            "anyof",
+            "expand it as `(field startswith a or field startswith b)`",
+        ),
+        ("==", "anyof", "write `in (...)` (for distinct values)"),
+        ("=", "oneof", "write `in (...)` (for distinct values)"),
+        ("!=", "allof", "write `not field in (...)`"),
+        (
+            "contains",
+            "allof",
+            "expand it as `(field contains a and field contains b)`",
+        ),
+        ("endswith", "oneof", "there is no direct rewrite"),
+    ] {
+        let text = format!("proc.name {op} {m} (a, b)");
+        let at = text.find(m).unwrap_or(0) + 1;
+        let refused = hover(&text, at, &sysdig).unwrap_or_default();
+        assert!(
+            refused.starts_with(&format!("**`{m}`** (Falco)\n\nModifier: ")),
+            "{refused}"
+        );
+        assert!(
+            refused.contains(&format!(
+                "Sysdig does not parse the `{m}` operator modifier and refuses the rule: {instead}"
+            )),
+            "{text}: {refused}"
+        );
+        assert!(
+            refused.contains(
+                ". Sysdig refuses every operator modifier, on every source (`falco_modifier_unsupported`).\n\n"
+            ),
+            "{refused}"
+        );
+        assert!(!refused.contains("libsinsp"), "{refused}");
+        assert!(
+            refused.ends_with(&format!("[Falco docs]({FALCO_DOCS})")),
+            "{refused}"
+        );
+        let falco = hover(&text, at, &plain).unwrap_or_default();
+        assert!(falco.contains("Needs libsinsp 0.25.0 or later."), "{falco}");
+        assert!(!falco.contains("Sysdig"), "{falco}");
+    }
+    // A modifier with no operator before it (the whole text, hovered at its
+    // end): the refusal stands, with no operator's advice.
+    let refused = hover("anyof", 5, &sysdig).unwrap_or_default();
+    assert!(
+        refused.contains(
+            "Sysdig does not parse the `anyof` operator modifier and refuses the rule. Sysdig refuses"
+        ),
+        "{refused}"
+    );
+    // A keyword other than a modifier reads the same in a Sysdig block.
+    let text = "proc.name startswith a";
+    let at = text.find("startswith").unwrap_or(0) + 1;
+    assert_eq!(hover(text, at, &sysdig), hover(text, at, &plain));
+    let text = "getopt(proc.args, \"t:\")[t] = x";
+    assert_eq!(hover(text, 1, &sysdig), hover(text, 1, &plain));
+}
+
+/// libsinsp's `evt.around` takes only `=` (`sinsp_filtercheck_event.cpp`:
+/// "evt.around supports only '=' comparison operator"), and the field always
+/// has its argument: `evt.around[T] != D` is refused, in plain Falco as on
+/// Sysdig (EU3, 2026-12-11: `'!=' operator not supported for field
+/// 'evt.around'`).
+#[test]
+fn evt_around_takes_only_equals_with_its_argument() {
+    for ctx in [Context::default(), sysdig_ctx()] {
+        for op in ["!=", ">", "<="] {
+            let text = format!("evt.around[1404996934793590564] {op} 1000");
+            assert_eq!(
+                errors_of(&text, &ctx),
+                vec![codes::FALCO_OPERATOR_TYPE],
+                "{text}"
+            );
+        }
+        assert!(errors_of("evt.around[1404996934793590564] = 1000", &ctx).is_empty());
+        // Once, at the operator, whatever the number of values.
+        let text = "evt.around[1404996934793590564] in (1, 2, 3)";
+        let found = crate::analyze_with(text, &ctx).diagnostics;
+        let around: Vec<_> = found
+            .iter()
+            .filter(|d| d.code == codes::FALCO_OPERATOR_TYPE)
+            .collect();
+        assert_eq!(around.len(), 1, "{found:?}");
+        assert_eq!(
+            around[0].range.start.character as usize,
+            text.find(" in ").unwrap_or(0) + 1
+        );
+    }
+}
+
+/// `falco_newer_syntax` finds what needs a recent libsinsp anywhere in the
+/// condition: under a `not`, on the left of a unary check, and inside a
+/// transformer.
+#[test]
+fn newer_syntax_is_found_under_not_unary_checks_and_transformers() {
+    let plain = Context::default();
+    for text in [
+        "evt.type = execve and not proc.name = anyof (a, b)",
+        "evt.type = execve and concat(proc.name, \"-\", proc.pname) exists",
+        "evt.type = execve and concat(proc.name, \"-\", proc.pname) = a-b",
+    ] {
+        assert!(
+            codes_of(text, &plain).contains(&codes::FALCO_NEWER_SYNTAX.to_string()),
+            "{text}: {:?}",
+            codes_of(text, &plain)
+        );
+    }
+}
+
+/// A modifier in a Sysdig exception's `comps` is refused as in a condition,
+/// on `comps`, and the exception is not compiled further; plain Falco takes
+/// it.
+#[test]
+fn a_sysdig_exception_refuses_a_modifier_on_comps() {
+    use crate::exceptions::{Exception, Item, Strs, check};
+    let single = Exception {
+        name: "e".into(),
+        fields: Some(Strs::One("fd.name".into())),
+        comps: Some(Strs::One("startswith oneof".into())),
+        values: vec![Item::Scalar("/etc".into()), Item::Scalar("/usr".into())],
+    };
+    let tuple = Exception {
+        name: "t".into(),
+        fields: Some(Strs::Many(vec!["proc.name".into(), "fd.name".into()])),
+        comps: Some(Strs::Many(vec!["=".into(), "startswith anyof".into()])),
+        values: vec![Item::List(vec![
+            Item::Scalar("bash".into()),
+            Item::List(vec![
+                Item::Scalar("/etc".into()),
+                Item::Scalar("/usr".into()),
+            ]),
+        ])],
+    };
+    for exception in [single, tuple] {
+        let found = check(std::slice::from_ref(&exception), &sysdig_ctx());
+        assert!(
+            found
+                .iter()
+                .any(|f| f.code == codes::FALCO_MODIFIER_UNSUPPORTED
+                    && f.key == "comps"
+                    && f.level == crate::compile::Level::Error),
+            "{}: {found:?}",
+            exception.name
+        );
+        assert!(
+            !found.iter().any(|f| f.code == codes::FALCO_EXCEPTION),
+            "{}: {found:?}",
+            exception.name
+        );
+        let plain = check(std::slice::from_ref(&exception), &Context::default());
+        assert!(plain.is_empty(), "{}: {plain:?}", exception.name);
+    }
+    // The single-field shape message offers no modifier under Sysdig.
+    let wrong = Exception {
+        name: "w".into(),
+        fields: Some(Strs::One("fd.name".into())),
+        comps: Some(Strs::One("contains".into())),
+        values: vec![Item::Scalar("/etc".into())],
+    };
+    let found = check(std::slice::from_ref(&wrong), &sysdig_ctx());
+    assert!(
+        found
+            .iter()
+            .any(|f| f.code == codes::FALCO_EXCEPTION && !f.message.contains("oneof")),
+        "{found:?}"
+    );
+    let plain = check(std::slice::from_ref(&wrong), &Context::default());
+    assert!(
+        plain.iter().any(|f| f.message.contains("startswith oneof")),
+        "{plain:?}"
+    );
+}
+
 /// A tenant's names as its snapshot holds them (#3493).
 fn tenant(
     macros: &[&str],

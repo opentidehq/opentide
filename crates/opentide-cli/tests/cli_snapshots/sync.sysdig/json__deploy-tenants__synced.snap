@@ -61,9 +61,16 @@ exit: 0
 ━━━ ws/.opentide/catalogs/sysdig/lab/lists.json · created 0644
 [
   {
+    "appends": [],
+    "ids": [
+      21
+    ],
     "items": [
       "bash",
       "sh"
+    ],
+    "managed": [
+      21
     ],
     "name": "shells"
   }
@@ -72,7 +79,17 @@ exit: 0
 ━━━ ws/.opentide/catalogs/sysdig/lab/macros.json · created 0644
 [
   {
+    "appends": [
+      12
+    ],
     "condition": "evt.type = execve and proc.name != ünïcode",
+    "ids": [
+      11,
+      12
+    ],
+    "managed": [
+      11
+    ],
     "name": "spawned"
   }
 ]

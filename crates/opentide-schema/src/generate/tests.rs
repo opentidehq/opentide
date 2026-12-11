@@ -27,8 +27,12 @@ fn required_metadata_renders_live_only_inside_metadata() {
 }
 
 fn object_schemas() -> Vec<(String, Value)> {
-    use crate::objects::{objective, platform, rule, threat};
+    use crate::objects::{falco, objective, platform, rule, threat};
     let mut schemas = vec![
+        (
+            "FalcoDefinition",
+            schemars::schema_for!(falco::FalcoDefinitionV1_0),
+        ),
         ("DetectionRule", schemars::schema_for!(rule::RuleV1_0)),
         ("DetectionRule_v1_1", schemars::schema_for!(rule::RuleV1_1)),
         (
@@ -217,4 +221,34 @@ fn a_named_enum_offers_no_placeholder_and_a_literal_its_first_value() {
         render_schema(&constant, "ThreatActor", &options).unwrap(),
         "name: red\n"
     );
+}
+
+#[test]
+fn the_falco_root_has_its_title_description_and_required_keys() {
+    use schemars::transform::Transform;
+    let mut schema = schemars::schema_for!(crate::objects::falco::FalcoDefinitionV1_0);
+    super::schema::RootExtras { family: "falco" }.transform(&mut schema);
+    let value = schema.to_value();
+    assert_eq!(value["title"], "Falco Definition Schema");
+    assert_eq!(
+        value["description"],
+        "An organisation's Falco macro or list, deployed to Sysdig as an entry of its own (draft)."
+    );
+    assert_eq!(value["additionalProperties"], false);
+    assert_eq!(
+        value["required"],
+        serde_json::json!(["name", "metadata", "description", "falco", "configurations"])
+    );
+}
+
+#[test]
+fn the_falco_template_is_the_falco_model() {
+    let options = Options {
+        required_metadata: Vec::new(),
+        indent: 0,
+    };
+    let text = object_template("falco::1.0", &options).unwrap().unwrap();
+    assert!(text.contains("\n  schema: falco::1.0\n"), "{text}");
+    assert!(text.contains("\nfalco:\n  #macro: \n  #list: \n"), "{text}");
+    assert!(text.contains("\nconfigurations:\n  sysdig:\n"), "{text}");
 }

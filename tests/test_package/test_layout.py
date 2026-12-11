@@ -65,7 +65,7 @@ def test_paths_toml_is_the_only_bundled_layout() -> None:
     assert not (configurations / "global.toml").exists()
     assert not (configurations / "schema.toml").exists()
     text = (configurations / "paths.toml").read_text(encoding="utf-8")
-    assert 'objects = ["threat", "objective", "rule"]' in text
+    assert 'objects = ["threat", "objective", "rule", "falco"]' in text
     assert "recomposition" not in text
     assert "Framework/Vocabulary" not in text
 

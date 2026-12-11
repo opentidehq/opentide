@@ -252,15 +252,37 @@ fn deprecated_note(
     workspace: &opentide_workspace::Workspace,
     owned: &opentide_compile::Owned,
     args: &Args,
+    reads: &opentide_compile::plan::ReadCache,
 ) -> DryRun {
     if result.outcome.status != Status::Failed {
         result
             .warnings
             .extend(super::deploy_send::dry_run_deprecated_note(
-                workspace, owned, args,
+                workspace, owned, args, reads,
             ));
     }
     result
+}
+
+/// The dry run of `request`, with the note on what `--all` leaves out. The
+/// note plans the rule files again, so both read each file once (#3489).
+fn planned(
+    workspace: &opentide_workspace::Workspace,
+    owned: &opentide_compile::Owned,
+    request: &Request,
+    args: &Args,
+    (changed, is_set): (dry_run::ChangedScope<'_>, &dyn Fn(&str) -> bool),
+) -> DryRun {
+    let reads = opentide_compile::plan::ReadCache::default();
+    let outcome = dry_run::run_cached(workspace, owned, request, changed, is_set, &reads);
+    let at_root = root::is_workspace_root(&OsFs, workspace.root());
+    deprecated_note(
+        from_outcome(outcome, at_root),
+        workspace,
+        owned,
+        args,
+        &reads,
+    )
 }
 
 /// Runs `deploy --dry-run`.
@@ -339,9 +361,7 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
             Ok((scope, warning))
         };
     let is_set = |name: &str| cx.env.get(name).is_some();
-    let outcome = dry_run::run(&workspace, &owned, &request, &changed, &is_set);
-    let at_root = root::is_workspace_root(&OsFs, workspace.root());
-    let mut result = deprecated_note(from_outcome(outcome, at_root), &workspace, &owned, args);
+    let mut result = planned(&workspace, &owned, &request, args, (&changed, &is_set));
     if let Some(message) = stops {
         result.warnings.insert(
             0,

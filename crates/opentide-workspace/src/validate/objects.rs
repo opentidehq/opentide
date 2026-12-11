@@ -316,7 +316,9 @@ fn vocabulary_fields(schema: &Json) -> BTreeSet<String> {
 /// vocabulary pins applied: what the vocabulary walk reads
 /// (`index["metaschemas"]`, `build_schema_source_for_identifier`).
 pub fn revision_schema(identifier: &str) -> Option<&'static Json> {
-    use opentide_schema::objects::{ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
+    use opentide_schema::objects::{
+        FalcoDefinitionV1_0, ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0,
+    };
     static SCHEMAS: OnceLock<Vec<(&str, Json)>> = OnceLock::new();
     let schemas = SCHEMAS.get_or_init(|| {
         [
@@ -329,6 +331,10 @@ pub fn revision_schema(identifier: &str) -> Option<&'static Json> {
             (
                 "objective::1.0",
                 schemars::schema_for!(ObjectiveV1_0).to_value(),
+            ),
+            (
+                "falco::1.0",
+                schemars::schema_for!(FalcoDefinitionV1_0).to_value(),
             ),
         ]
         .into_iter()
@@ -496,6 +502,13 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
         Ok(read) => {
             if let Selection::Registered(revision) = &read.selection {
                 schema = revision_schema(revision.identifier);
+            }
+            if let Ok(dispatch::TideObject::FalcoV1_0(definition)) = &read.result {
+                found
+                    .issues
+                    .extend(definition.findings().into_iter().map(|finding| {
+                        new_issue(subject, finding.code, finding.message).at(finding.field_path)
+                    }));
             }
             if let Err(errors) = read.result {
                 for error in errors {

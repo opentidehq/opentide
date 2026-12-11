@@ -3878,6 +3878,13 @@ pub mod codes {
         CHAINING_RELATION_UNKNOWN = "chaining_relation_unknown"
             => "A threat chaining relation is not in the chaining_relations vocabulary.";
         DEPRECATED_FIELD = "deprecated_field" => "The field is deprecated in its schema revision.";
+        // A Falco definition's object constraints (falco-1.0, draft, Constraints).
+        FALCO_DEFINITION_KIND = "falco_definition_kind"
+            => "A Falco definition holds exactly one of `macro` and `list`: a macro with a non-blank `condition` and no `items`, a list with `items` and no `condition`; an appended list adds at least one item.";
+        FALCO_DEFINITION_NAME = "falco_definition_name"
+            => "A Falco definition's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword.";
+        FALCO_DEFINITION_PLATFORM = "falco_definition_platform"
+            => "A Falco definition deploys to Sysdig only: `configurations` holds `sysdig`, with a `status` and no keys but `enabled`, `status`, `tenants` and `flags`.";
 
         // --- A query, whatever its language.
         // A query on its own at the `rule` position names no platform (#1993).
@@ -4165,6 +4172,8 @@ pub mod codes {
             => "The output template does not format: a `%` at the end, a length with no field, or a token that is no field or transformer.";
         FALCO_NEWER_SYNTAX = "falco_newer_syntax"
             => "Syntax that only recent libsinsp releases parse (operator modifiers, `join`, `concat`, `getopt`, transformer arguments); an older Falco or Sysdig agent refuses the rule.";
+        FALCO_MODIFIER_UNSUPPORTED = "falco_modifier_unsupported"
+            => "An operator modifier (`anyof`, `allof`, `oneof`) in a Sysdig rule: none of Sysdig's validators parses one, so Sysdig refuses the rule. Write `in (...)`, or expand the comparison with `or` or `and`.";
         FALCO_EXCEPTION = "falco_exception"
             => "A rule exception Falco refuses: comparison operators, field and value counts, or a value the field's type cannot hold.";
         FALCO_UNKNOWN_EVENT = "falco_unknown_event" suggests Replacement

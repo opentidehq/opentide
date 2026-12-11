@@ -1,0 +1,20 @@
+# falco_definition_kind: a definition names both a macro and a list.
+# Expected constraint codes: falco_definition_kind.
+name: Macro and list at once
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000153
+  schema: falco::1.0
+  version: 1
+  created: '2026-12-11'
+  modified: '2026-12-11'
+  tlp: clear
+description: |
+  A definition is one macro or one list.
+falco:
+  macro: ci_build_container
+  list: ci_runners
+  condition: container.image.repository startswith registry.example.com/ci/
+  items: [gitlab-runner]
+configurations:
+  sysdig:
+    status: STAGING

@@ -244,12 +244,16 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`external_id_shape`](#external_id_shape) | A vendor rule id in deployment state has the wrong form. |
 | [`falco_append_condition`](#falco_append_condition) | A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not. |
 | [`falco_bare_list_operand`](#falco_bare_list_operand) | In a Sysdig rule of source `k8s_audit`, `in`, `intersects` or `pmatch` takes a bare word or list name instead of a list in parentheses: libsinsp accepts it, but Sysdig's `k8s_audit` validator refuses the rule at deploy. Write `in (create)`. |
+| [`falco_definition_kind`](#falco_definition_kind) | A Falco definition holds exactly one of `macro` and `list`: a macro with a non-blank `condition` and no `items`, a list with `items` and no `condition`; an appended list adds at least one item. |
+| [`falco_definition_name`](#falco_definition_name) | A Falco definition's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword. |
+| [`falco_definition_platform`](#falco_definition_platform) | A Falco definition deploys to Sysdig only: `configurations` holds `sysdig`, with a `status` and no keys but `enabled`, `status`, `tenants` and `flags`. |
 | [`falco_deprecated_field`](#falco_deprecated_field) | A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the value it used to. |
 | [`falco_exception`](#falco_exception) | A rule exception Falco refuses: comparison operators, field and value counts, or a value the field's type cannot hold. |
 | [`falco_field_argument`](#falco_field_argument) | A known Falco field is used with an argument it refuses, or without one it requires (libsinsp's field rules: `proc.aname[N]` takes an index, `evt.arg.NAME` an event argument). |
 | [`falco_field_as_value`](#falco_field_as_value) | A constant value that is a field name: compare with `val(field)` to read the field. |
 | [`falco_invalid_regex`](#falco_invalid_regex) | The `regex` pattern does not compile. |
 | [`falco_misplaced_list`](#falco_misplaced_list) | A list is used where its expansion breaks the condition: as a macro, or as a single value; a list belongs inside a value list, `in (name)`. |
+| [`falco_modifier_unsupported`](#falco_modifier_unsupported) | An operator modifier (`anyof`, `allof`, `oneof`) in a Sysdig rule: none of Sysdig's validators parses one, so Sysdig refuses the rule. Write `in (...)`, or expand the comparison with `or` or `and`. |
 | [`falco_newer_syntax`](#falco_newer_syntax) | Syntax that only recent libsinsp releases parse (operator modifiers, `join`, `concat`, `getopt`, transformer arguments); an older Falco or Sysdig agent refuses the rule. |
 | [`falco_no_evttype`](#falco_no_evttype) | The rule cannot be narrowed to a few event types (`evt.type`), so it runs on every event; Falco and Sysdig warn about the performance penalty. |
 | [`falco_operator_type`](#falco_operator_type) | The operator does not apply to the field's type (libsinsp `flt_is_comparable`); Falco refuses to load the rule. |
@@ -4688,6 +4692,54 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
 
+## falco_definition_kind
+
+A Falco definition holds exactly one of `macro` and `list`: a macro with a non-blank `condition` and no `items`, a list with `items` and no `condition`; an appended list adds at least one item.
+
+Reported by `opentide validate` (its `schema` check) on a Falco definition's file (`falco::1.0`, draft, under `objects/falco-definitions/`), as an error. An editor running `opentide lsp start` shows what `opentide validate` reports on the object.
+
+### Example
+
+```text
+opentide validate --type falco
+```
+
+### How to fix
+
+Change the definition where the frame points, then run `opentide validate` again.
+
+## falco_definition_name
+
+A Falco definition's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword.
+
+Reported by `opentide validate` (its `schema` check) on a Falco definition's file (`falco::1.0`, draft, under `objects/falco-definitions/`), as an error. An editor running `opentide lsp start` shows what `opentide validate` reports on the object.
+
+### Example
+
+```text
+opentide validate --type falco
+```
+
+### How to fix
+
+Change the definition where the frame points, then run `opentide validate` again.
+
+## falco_definition_platform
+
+A Falco definition deploys to Sysdig only: `configurations` holds `sysdig`, with a `status` and no keys but `enabled`, `status`, `tenants` and `flags`.
+
+Reported by `opentide validate` (its `schema` check) on a Falco definition's file (`falco::1.0`, draft, under `objects/falco-definitions/`), as an error. An editor running `opentide lsp start` shows what `opentide validate` reports on the object.
+
+### Example
+
+```text
+opentide validate --type falco
+```
+
+### How to fix
+
+Change the definition where the frame points, then run `opentide validate` again.
+
 ## falco_deprecated_field
 
 A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the value it used to.
@@ -4771,6 +4823,22 @@ Change the query where the frame points, then run `opentide validate query` (`--
 ## falco_misplaced_list
 
 A list is used where its expansion breaks the condition: as a macro, or as a single value; a list belongs inside a value list, `in (name)`.
+
+Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
+
+## falco_modifier_unsupported
+
+An operator modifier (`anyof`, `allof`, `oneof`) in a Sysdig rule: none of Sysdig's validators parses one, so Sysdig refuses the rule. Write `in (...)`, or expand the comparison with `or` or `and`.
 
 Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
