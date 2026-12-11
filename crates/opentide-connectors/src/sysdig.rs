@@ -57,11 +57,21 @@ use crate::pace::{Clock, SystemClock};
 use crate::reply::{Lenient, Member, Obj};
 use crate::retry::{Ended, RetryPolicy, Step};
 
+mod preflight;
+
+pub use preflight::{
+    Finding, POLICY_DISABLED, POLICY_MANAGED, POLICY_MISSING, POLICY_RENAMED, POLICY_TYPE_MISMATCH,
+    RULE_NAME_TAKEN, SetupPolicy, audit,
+};
+
 /// The platform's identifier.
 pub const PLATFORM: &str = "sysdig";
 
 /// Custom Falco rules.
 const RULES: &str = "/api/secure/rules";
+/// The rules of a name, Sysdig's and custom (`?name=`): the preflight's name
+/// check.
+const RULE_GROUPS: &str = "/api/secure/rules/groups";
 /// Runtime policies.
 const POLICIES: &str = "/api/v2/policies";
 
@@ -245,6 +255,30 @@ fn policies_in(listing: Listing, action: &str) -> Result<Vec<Object>, ApiError> 
     }
 }
 
+/// A rule write Sysdig refused with a `400`, from its server-side validation
+/// (sysdig-1.1, Failure handling and Error bodies): [`SOURCE_MANAGED_ONLY`]
+/// for a custom rule of a source only Sysdig writes, else [`RULE_INVALID`]
+/// with Sysdig's message as given. Any other answer is the caller's.
+fn refused_rule(action: &str, answer: &Answer) -> Result<(), ApiError> {
+    if answer.status != 400 {
+        return Ok(());
+    }
+    let message = api_error(answer);
+    let code = if message
+        .to_lowercase()
+        .contains("can not be created in or modified by individual updates")
+    {
+        SOURCE_MANAGED_ONLY
+    } else {
+        RULE_INVALID
+    };
+    Err(ApiError {
+        code,
+        status: Some(400),
+        message: format!("{action}: Sysdig refused the rule (HTTP 400): {message}"),
+    })
+}
+
 fn http_failure(action: &str, answer: &Answer) -> ApiError {
     ApiError::request(
         Some(answer.status),
@@ -305,10 +339,12 @@ pub fn tenant_state() -> TenantState {
     TenantState::of(PolicyIndex::default())
 }
 
-/// What a listed policy is kept as: its `id`, `name` and `type`.
+/// What a listed policy is kept as: its `id`, `name` and `type`, whether
+/// Sysdig manages it (`isDefault`, `templateId`), and whether it is
+/// `enabled`.
 fn summary(policy: &Object) -> Object {
     let mut kept = Object::new();
-    for key in ["id", "name", "type"] {
+    for key in ["id", "name", "type", "isDefault", "templateId", "enabled"] {
         if let Some(value) = policy.get(key) {
             kept.insert(key.into(), value.clone());
         }
@@ -356,6 +392,15 @@ impl<'n> Edit<'n> {
         }
     }
 
+    /// The edit once it landed on the policy *id* named *name*, for a
+    /// [`DEPLOY_PARTIAL`] message.
+    fn landed(self, id: &str, name: &str) -> String {
+        match self {
+            Edit::Join(_) => format!("joined policy {id} ('{name}')"),
+            Edit::Leave(_) => format!("left policy {id} ('{name}')"),
+        }
+    }
+
     /// The edit, for a message.
     fn describe(self) -> String {
         match self {
@@ -379,6 +424,14 @@ pub struct Client<'a> {
     cx: TenantContext<'a>,
     clock: Arc<dyn Clock>,
     policies: &'a PolicyIndex,
+    /// The writes of the rule being deployed that landed, in order: what a
+    /// [`DEPLOY_PARTIAL`] failure lists ([`Client::deploy`] empties it).
+    landed: Arc<std::sync::Mutex<Vec<String>>>,
+    /// Whether the last request that failed may have reached the tenant: its
+    /// connection was made, then lost or not answered
+    /// ([`crate::http::HttpClient::send_or_unsent`]). A create that may have
+    /// is [`CREATE_UNCONFIRMED`], not the tenant's failure.
+    unanswered: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl std::fmt::Debug for Client<'_> {
@@ -399,7 +452,24 @@ impl<'a> Client<'a> {
             cx,
             clock: Arc::new(SystemClock::default()),
             policies,
+            landed: Arc::default(),
+            unanswered: Arc::default(),
         }
+    }
+
+    /// Notes a write of the rule that landed.
+    fn landed(&self, write: String) {
+        if let Ok(mut landed) = self.landed.lock() {
+            landed.push(write);
+        }
+    }
+
+    /// The writes that landed since the last call, which empties the list.
+    fn take_landed(&self) -> Vec<String> {
+        self.landed
+            .lock()
+            .map(|mut landed| std::mem::take(&mut *landed))
+            .unwrap_or_default()
     }
 
     /// The client, waiting out rate limits on *clock* (a test's).
@@ -518,7 +588,16 @@ impl<'a> Client<'a> {
         request.set_idempotent(false);
         let credentials = crate::answer::Credentials::of(&request);
         let started = std::time::Instant::now();
-        let response = self.cx.http.send(request, self.cx.cancel).await?;
+        self.unanswered
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        let response = match self.cx.http.send_or_unsent(request, self.cx.cancel).await {
+            Ok(response) => response,
+            Err(failed) => {
+                self.unanswered
+                    .store(!failed.unsent, std::sync::atomic::Ordering::Relaxed);
+                return Err(failed.error);
+            }
+        };
         let elapsed = started.elapsed().saturating_sub(response.reading());
         let header = |name: &str| {
             response
@@ -603,13 +682,67 @@ impl<'a> Client<'a> {
         Ok(format!("{RULES}/{}", seg(&self.cx.tenant.label, rule_id)?))
     }
 
-    /// Creates a rule from its *body* (`create_rule`).
+    /// Creates a rule from its *body* (`create_rule`). A create is sent once
+    /// (sysdig-1.1, Failure handling): one that got no answer, an answer that
+    /// cannot be read, or a `5xx` is [`CREATE_UNCONFIRMED`], since Sysdig may
+    /// have created it; a `400` is [`RULE_INVALID`] (or
+    /// [`SOURCE_MANAGED_ONLY`]).
     async fn create_rule(&self, body: &[u8]) -> Result<Json, Failure> {
         let action = "create rule";
-        let answer = self
+        let unconfirmed = |status: Option<u16>, why: String| ApiError {
+            code: CREATE_UNCONFIRMED,
+            status,
+            message: format!(
+                "{action}: {why}; Sysdig may have created the rule, so it is not sent again. \
+                 If it did, the next create of this name fails with sysdig_rule_name_taken: \
+                 delete that rule in Sysdig, or record its id in deployment state"
+            ),
+        };
+        let answer = match self
             .send(&crate::transport::Method::POST, RULES, Some(body), action)
-            .await?;
+            .await
+        {
+            Ok(answer) => answer,
+            Err(Failure::Tenant(
+                error @ (ConnectorError::Timeout { .. } | ConnectorError::Answer { .. }),
+            )) => return Err(unconfirmed(None, format!("no answer ({error})")).into()),
+            // A connection lost once the request was on its way (`connection
+            // closed before message completed`): Sysdig may have taken it.
+            Err(Failure::Tenant(error @ ConnectorError::Unreachable { .. }))
+                if self.unanswered.load(std::sync::atomic::Ordering::Relaxed) =>
+            {
+                return Err(unconfirmed(None, format!("no answer ({error})")).into());
+            }
+            Err(failure) => return Err(failure),
+        };
+        if answer.status >= 500 {
+            return Err(unconfirmed(
+                Some(answer.status),
+                format!("HTTP {}: {}", answer.status, api_error(&answer)),
+            )
+            .into());
+        }
+        refused_rule(action, &answer)?;
         Ok(Self::json(&answer, action)?)
+    }
+
+    /// The rules that hold *name*, Sysdig's and custom (`GET
+    /// /api/secure/rules/groups?name=`, matched as written): the
+    /// preflight's name check.
+    async fn rules_named(&self, name: &str) -> Result<Json, Failure> {
+        let action = format!("look up rule name '{name}'");
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("name", name)
+            .finish();
+        let answer = self
+            .send(
+                &crate::transport::Method::GET,
+                &format!("{RULE_GROUPS}?{query}"),
+                None,
+                &action,
+            )
+            .await?;
+        Ok(Self::json(&answer, &action)?)
     }
 
     /// The rule, or `None` when Sysdig no longer has it (`get_rule`).
@@ -643,6 +776,7 @@ impl<'a> Client<'a> {
                 &action,
             )
             .await?;
+        refused_rule(&action, &answer)?;
         if answer.status == 409 {
             return Err(Failure::Rule(ApiError {
                 code: RULE_WRITE_DROPPED,
@@ -666,6 +800,7 @@ impl<'a> Client<'a> {
                 ),
             }));
         }
+        self.landed(format!("rule {rule_id} updated"));
         Ok(taken)
     }
 
@@ -684,6 +819,7 @@ impl<'a> Client<'a> {
         if answer.status != 404 && answer.status >= 300 {
             return Err(http_failure(&action, &answer).into());
         }
+        self.landed(format!("rule {rule_id} deleted"));
         Ok(())
     }
 
@@ -725,14 +861,15 @@ impl<'a> Client<'a> {
             )
             .await?;
         if answer.status == 404 {
-            return Err(ApiError::request(
-                Some(404),
-                format!(
-                    "sysdig_policy_missing: no runtime policy named '{name}' on tenant {}; \
-                     create it in Sysdig Secure, or change the block's or the tenant's policies",
+            return Err(ApiError {
+                code: POLICY_MISSING,
+                status: Some(404),
+                message: format!(
+                    "no runtime policy named '{name}' on tenant {}; create it in Sysdig \
+                     Secure, or change the block's or the tenant's policies",
                     self.tenant()
                 ),
-            )
+            }
             .into());
         }
         match Self::json(&answer, &action)? {
@@ -762,6 +899,23 @@ impl<'a> Client<'a> {
         if answer.status == 409 {
             return Ok(Put::Stale);
         }
+        if answer.status == 400 {
+            let message = api_error(&answer);
+            if message
+                .to_lowercase()
+                .contains("refers to a rule that does not exist")
+            {
+                return Err(ApiError {
+                    code: POLICY_TYPE_MISMATCH,
+                    status: Some(400),
+                    message: format!(
+                        "{action}: HTTP 400: {message}: the rule's source does not join this \
+                         policy's type, or the rule was deleted meanwhile"
+                    ),
+                }
+                .into());
+            }
+        }
         Self::json(&answer, &action)?;
         Ok(Put::Taken)
     }
@@ -785,6 +939,7 @@ impl<'a> Client<'a> {
                 Put::Taken => {
                     let back = self.get_policy(id, name).await?;
                     if edit.apply(&rule_names(&back)).is_none() {
+                        self.landed(edit.landed(id, name));
                         return Ok(());
                     }
                     seen = Some("the policy read back without it");
@@ -1018,10 +1173,11 @@ pub use crate::deploy::outcome::IdChange;
 /// A warning a deploy raises.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Warning {
-    /// The event (`sysdig_rule_recreated`, `sysdig_rule_missing`).
+    /// The event (`sysdig_rule_recreated`, `sysdig_rule_missing`,
+    /// `sysdig_policy_disabled`).
     pub event: &'static str,
     /// What happened.
-    pub detail: &'static str,
+    pub detail: String,
 }
 
 /// What a deploy of one rule did.
@@ -1034,6 +1190,10 @@ pub struct RuleOutcome {
     pub warnings: Vec<Warning>,
     /// The rule's failure (`sysdig_request_failed`).
     pub failure: Option<ApiError>,
+    /// The rule's writes that landed, in order (`rule 42 created`, `joined
+    /// policy 7 ('Name')`): with a failure, a partial deploy
+    /// ([`DEPLOY_PARTIAL`]).
+    pub landed: Vec<String>,
 }
 
 /// Deploys one rule, listing the tenant's policies for it alone ([`Client`]
@@ -1060,11 +1220,28 @@ impl Client<'_> {
             state: IdChange::Keep,
             warnings: Vec::new(),
             failure: None,
+            landed: Vec::new(),
         };
-        match run(self, rule, &mut outcome).await {
+        self.take_landed();
+        let ran = run(self, rule, &mut outcome).await;
+        outcome.landed = self.take_landed();
+        match ran {
             Ok(()) => Ok(outcome),
             Err(Failure::Rule(error)) => {
                 outcome.failure = Some(error);
+                Ok(outcome)
+            }
+            // The tenant failed after a write of the rule landed (a create,
+            // whose id is kept, or an update): the rule's failure, a partial
+            // deploy; the tenant stops at the next rule's first request.
+            Err(Failure::Tenant(error))
+                if matches!(outcome.state, IdChange::Record(_)) || !outcome.landed.is_empty() =>
+            {
+                outcome.failure = Some(ApiError {
+                    code: tenant_code(&error).unwrap_or(REQUEST_FAILED),
+                    status: None,
+                    message: error.to_string(),
+                });
                 Ok(outcome)
             }
             Err(Failure::Tenant(error)) => Err(error),
@@ -1096,7 +1273,7 @@ async fn run(
 ) -> Result<(), Failure> {
     let policies = policies(rule);
     // A policy that is no id is refused before any write (sysdig-1.1).
-    policy_refs(policies)?;
+    let wanted = policy_refs(policies)?;
     let rule_id = match &rule.action {
         Action::Delete(rule_id) => {
             edit_policies(client, policies, Edit::Leave(&rule.name)).await?;
@@ -1104,11 +1281,11 @@ async fn run(
             outcome.state = IdChange::Forget;
             return Ok(());
         }
-        Action::Create => return create(client, rule, outcome).await,
+        Action::Create => return create(client, rule, &wanted, None, outcome).await,
         Action::Update(rule_id) => rule_id,
     };
     let Some(remote) = client.get_rule(rule_id).await? else {
-        return recreate(client, rule, outcome).await;
+        return recreate(client, rule, &wanted, rule_id, outcome).await;
     };
     if rule.disable && rule.tuning {
         // A tuning cannot be disabled: it is removed, with its binding.
@@ -1150,6 +1327,8 @@ async fn run(
         )
         .into());
     }
+    // Preflight, before the first write (sysdig-1.1).
+    check_policies(client, rule, &wanted, outcome).await?;
     // An unchanged rule is sent no `PUT` (sysdig-1.1, Unchanged rules); its
     // policies are still reconciled.
     if !changed(&body, &remote).is_empty() {
@@ -1163,11 +1342,90 @@ async fn run(
     edit_policies(client, policies, edit).await
 }
 
+/// The preflight's policy checks ([`preflight::check_policies`]) of the
+/// policies *wanted* for *rule*, from the run's one listing, and a
+/// [`POLICY_DISABLED`] warning for each that is not enabled (a rule to
+/// disable, which leaves them, is not warned); nothing is listed when the
+/// rule joins none.
+async fn check_policies(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    wanted: &[PolicyRef],
+    outcome: &mut RuleOutcome,
+) -> Result<(), Failure> {
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let listed = client.listed_policies().await?;
+    preflight::check_policies(listed, wanted, &source_of(&rule.body), client.tenant())?;
+    if !rule.disable {
+        outcome.warnings.extend(
+            preflight::disabled(listed, wanted, client.tenant())
+                .into_iter()
+                .map(|detail| Warning {
+                    event: POLICY_DISABLED,
+                    detail,
+                }),
+        );
+    }
+    Ok(())
+}
+
+/// The preflight's name check ([`preflight::check_name`]) before *rule* is
+/// created; the rule *bound* in deployment state does not count. A tuning
+/// shares its base rule's name, which is no clash: it is not checked.
+async fn check_name(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    bound: Option<&str>,
+) -> Result<(), Failure> {
+    if rule.tuning {
+        return Ok(());
+    }
+    let answer = client.rules_named(&rule.name).await?;
+    let Some(rules) = preflight::rules_of(&answer) else {
+        return Err(ApiError::request(
+            None,
+            format!(
+                "look up rule name '{}': the response is not a list of rules",
+                rule.name
+            ),
+        )
+        .into());
+    };
+    Ok(preflight::check_name(
+        &rules,
+        &rule.name,
+        bound,
+        client.tenant(),
+    )?)
+}
+
+/// The `source` of a compiled rule *body* (`details.source`), else
+/// `syscall`, the source Sysdig stores a rule without.
+fn source_of(body: &[u8]) -> String {
+    serde_json::from_slice::<Json>(body)
+        .ok()
+        .and_then(|body| {
+            body.get("details")
+                .and_then(|details| details.get("source"))
+                .and_then(Json::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| opentide_core::sysdig::DEFAULT_SOURCE.to_owned())
+}
+
+/// Creates *rule*, after the preflight: its policies (*wanted*), then its
+/// name, free but for the rule *bound* in deployment state.
 async fn create(
     client: &Client<'_>,
     rule: &RuleDeploy,
+    wanted: &[PolicyRef],
+    bound: Option<&str>,
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
+    check_policies(client, rule, wanted, outcome).await?;
+    check_name(client, rule, bound).await?;
     let created = client.create_rule(&rule.body).await?;
     // An id that is blank names no rule, as for the other by-id connectors
     // (#2939).
@@ -1183,6 +1441,7 @@ async fn create(
         )
         .into());
     };
+    client.landed(format!("rule {id} created"));
     outcome.state = IdChange::Record(id);
     edit_policies(client, policies(rule), Edit::Join(&rule.name)).await
 }
@@ -1192,29 +1451,32 @@ async fn create(
 async fn recreate(
     client: &Client<'_>,
     rule: &RuleDeploy,
+    wanted: &[PolicyRef],
+    bound: &str,
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     if rule.disable {
         outcome.warnings.push(Warning {
             event: "sysdig_rule_missing",
-            detail: "the recorded rule no longer exists on the tenant; its id is removed",
+            detail: "the recorded rule no longer exists on the tenant; its id is removed"
+                .to_owned(),
         });
         outcome.state = IdChange::Forget;
         return Ok(());
     }
     outcome.warnings.push(Warning {
         event: "sysdig_rule_recreated",
-        detail: "the recorded rule no longer exists on the tenant; creating it again",
+        detail: "the recorded rule no longer exists on the tenant; creating it again".to_owned(),
     });
     if let Some(refusal) = &rule.recreate_refusal {
         return Err(ApiError::request(None, refusal.clone()).into());
     }
-    create(client, rule, outcome).await
+    create(client, rule, wanted, Some(bound), outcome).await
 }
 
 /// A policy a request names: a Sysdig policy id, or a name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum PolicyRef {
+pub enum PolicyRef {
     /// A Sysdig policy id (sysdig-1.1).
     Id(i64),
     /// A policy name: a tenant setup's, until its policies are ids too.
@@ -1277,12 +1539,7 @@ fn policy_refs(wanted: Wanted<'_>) -> Result<Vec<PolicyRef>, ApiError> {
 async fn named(client: &Client<'_>, names: Wanted<'_>) -> Result<Vec<(String, String)>, Failure> {
     let wanted = policy_refs(names)?;
     let listed = client.listed_policies().await?;
-    let find = |policy: &PolicyRef| {
-        listed.iter().rev().find(|held| match policy {
-            PolicyRef::Id(id) => held.get("id").and_then(Json::as_i64) == Some(*id),
-            PolicyRef::Name(name) => held.get("name").and_then(Json::as_str) == Some(name),
-        })
-    };
+    let find = |policy: &PolicyRef| preflight::find(listed, policy);
     let missing: Vec<String> = wanted
         .iter()
         .filter(|policy| find(policy).is_none())
@@ -1292,15 +1549,16 @@ async fn named(client: &Client<'_>, names: Wanted<'_>) -> Result<Vec<(String, St
         })
         .collect();
     if !missing.is_empty() {
-        return Err(ApiError::request(
-            None,
-            format!(
-                "sysdig_policy_missing: no runtime policy {} on tenant {}; create it in \
-                 Sysdig Secure, or change the block's or the tenant's policies",
+        return Err(ApiError {
+            code: POLICY_MISSING,
+            status: None,
+            message: format!(
+                "no runtime policy {} on tenant {}; create it in Sysdig Secure, or change the \
+                 block's or the tenant's policies",
                 missing.join(", "),
                 client.tenant()
             ),
-        )
+        }
         .into());
     }
     Ok(wanted
@@ -1425,6 +1683,46 @@ impl Prober for Sysdig {
             )
         })
     }
+
+    /// The tenant setup's `policies` against the tenant's, from one `GET
+    /// /api/v2/policies` (sysdig-1.1, Tenant setup): each exists, has a type
+    /// a custom rule can join, and is not Sysdig-managed ([`audit`]). A
+    /// setup's policies are read as a deploy reads them (names, until #3447
+    /// (2/2) keys them by type and id). Nothing is written.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<Option<Vec<crate::connector::SetupFinding>>, DeployError>> {
+        Box::pin(async move {
+            // Read as a deploy reads the tenant's policies (`policy_refs`).
+            let entries: Vec<SetupPolicy> = policy_refs(Wanted {
+                items: cx.tenant.list("policies"),
+                // transitional: removed by #3447 (2/2), with the keyed setup.
+                names: true,
+            })
+            .map_err(|refused| rule_failure((refused, None), &cx.tenant.label.tenant))?
+            .into_iter()
+            .map(|policy| SetupPolicy {
+                kind: None,
+                policy,
+                label: None,
+            })
+            .collect();
+            if entries.is_empty() {
+                return Ok(Some(Vec::new()));
+            }
+            let index = PolicyIndex::default();
+            let client = Client::new(cx, &index).with_clock(Arc::clone(&self.clock));
+            let listed = match client.listed_policies().await {
+                Ok(listed) => listed,
+                Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
+                Err(Failure::Rule(error)) => {
+                    return Err(rule_failure((error, None), &cx.tenant.label.tenant));
+                }
+            };
+            Ok(Some(audit(listed, &entries)))
+        })
+    }
 }
 
 impl Deployer for Sysdig {
@@ -1462,7 +1760,10 @@ impl Deployer for Sysdig {
     /// for a write that did not land), or the refusal's code; its [`DeployError::partial`] keeps the id of a
     /// rule created before the failure (its policies refused) and the
     /// warnings raised (`sysdig_rule_recreated` before a refused recreate).
-    /// Refused credentials or an unreachable tenant fail the tenant.
+    /// Refused credentials or an unreachable tenant fail the tenant, except
+    /// after a create: the rule is on the tenant, so it fails as a
+    /// [`DEPLOY_PARTIAL`] whose `cause` is the tenant's code, keeping its id
+    /// (the next rule's request stops the tenant).
     fn deploy<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -1486,7 +1787,7 @@ impl Deployer for Sysdig {
                 body = match client.get_rule(&request.rule_id).await {
                     Ok(body) => body,
                     Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
-                    Err(Failure::Rule(error)) => return Err(rule_failure(error, tenant)),
+                    Err(Failure::Rule(error)) => return Err(rule_failure((error, None), tenant)),
                 };
             }
             let (name, tuning) = identity(body.as_ref());
@@ -1546,7 +1847,7 @@ impl Deployer for Sysdig {
                         .with_field("platform", PLATFORM)
                         .with_field("tenant", tenant),
                 ),
-                _ => rule_failure(failure, tenant),
+                _ => rule_failure(partial_failure(failure, &outcome.landed), tenant),
             };
             let mut partial = done;
             partial.remote_id = recorded;
@@ -1559,7 +1860,7 @@ impl Deployer for Sysdig {
 pub const RULE_CREATED: &str = "sysdig_rule_created";
 
 /// The code of a rule Sysdig refused, or answered without what it needs.
-pub const REQUEST_FAILED: &str = "sysdig_request_failed";
+pub const REQUEST_FAILED: &str = crate::tenant_codes::SYSDIG.request_failed;
 
 /// The code of a policy given as text that is not a Sysdig policy id's
 /// canonical form (sysdig-1.1): `0`, `-1`, `007`, a name and the like.
@@ -1577,24 +1878,100 @@ pub const POLICY_WRITE_CONFLICT: &str = "sysdig_policy_write_conflict";
 /// without a higher `version` or without the body sent, or `409`.
 pub const RULE_WRITE_DROPPED: &str = "sysdig_rule_write_dropped";
 
-/// A tenant's failure from [`deploy_rule`]: refused credentials, an
-/// unreachable tenant. Each of its rules would fail the same way.
+/// The code of a create that got no answer, or a `5xx`: Sysdig may have
+/// created the rule, so it is not sent again.
+pub const CREATE_UNCONFIRMED: &str = "sysdig_create_unconfirmed";
+
+/// The code of a rule Sysdig's server-side validation refused (`400` on a
+/// create or an update), with Sysdig's message.
+pub const RULE_INVALID: &str = "sysdig_rule_invalid";
+
+/// The code of a custom rule of a source only Sysdig writes, which Sysdig
+/// refused (`400 ... can not be created in or modified by individual
+/// updates`).
+pub const SOURCE_MANAGED_ONLY: &str = "sysdig_source_managed_only";
+
+/// The code of a rule some of whose writes landed and some did not; its
+/// `cause` field is the code of the write that failed.
+pub const DEPLOY_PARTIAL: &str = "sysdig_deploy_partial";
+
+/// The code of a tenant that refused the API token (`401`, `403`): the
+/// tenant stops.
+pub const TENANT_UNAUTHORIZED: &str = crate::tenant_codes::SYSDIG.unauthorized;
+
+/// The code of a tenant that could not be reached (DNS, TLS, a timeout):
+/// the tenant stops.
+pub const TENANT_UNREACHABLE: &str = crate::tenant_codes::SYSDIG.unreachable;
+
+/// A tenant's failure from [`deploy_rule`]: refused credentials
+/// ([`TENANT_UNAUTHORIZED`]), an unreachable tenant ([`TENANT_UNREACHABLE`]),
+/// or the connector error's own code. Each of its rules would fail the same
+/// way.
 fn tenant_failure(error: ConnectorError) -> DeployError {
+    let code = tenant_code(&error);
     let mut failed = DeployError::from(error);
     failed.scope = DeployScope::Tenant;
+    if let Some(code) = code {
+        failed.failure.code = code;
+    }
     failed
 }
 
 /// A rule's failure, under its code ([`REQUEST_FAILED`] and the others), with
 /// the status Sysdig answered.
-fn rule_failure(error: ApiError, tenant: &str) -> DeployError {
+fn rule_failure((error, cause): (ApiError, Option<&'static str>), tenant: &str) -> DeployError {
     let mut failure = DeployFailure::new(error.code, error.message)
         .with_field("platform", PLATFORM)
         .with_field("tenant", tenant);
+    if let Some(cause) = cause {
+        failure = failure.with_field("cause", cause);
+    }
     if let Some(status) = error.status {
         failure = failure.with_status(status);
     }
     DeployError::rule(failure)
+}
+
+/// The Sysdig code of a tenant's failure: [`TENANT_UNAUTHORIZED`] for a
+/// refused token, [`TENANT_UNREACHABLE`] for a tenant that could not be
+/// reached; `None` keeps the connector error's own.
+fn tenant_code(error: &ConnectorError) -> Option<&'static str> {
+    match error {
+        ConnectorError::Refused { .. } | ConnectorError::Authentication { .. } => {
+            Some(TENANT_UNAUTHORIZED)
+        }
+        ConnectorError::Unreachable { .. } | ConnectorError::Timeout { .. } => {
+            Some(TENANT_UNREACHABLE)
+        }
+        ConnectorError::Cancelled => Some(INTERRUPTED),
+        _ => None,
+    }
+}
+
+/// The code of a run stopped by Ctrl-C, as the connector errors name it.
+const INTERRUPTED: &str = "interrupted";
+
+/// *failure* as a partial deploy ([`DEPLOY_PARTIAL`]) when some of the rule's
+/// writes *landed* before it (sysdig-1.1, Diagnostics): the message lists
+/// what landed and what did not, and the failure's own code is its `cause`.
+/// With nothing landed, the failure as it is.
+fn partial_failure(failure: ApiError, landed: &[String]) -> (ApiError, Option<&'static str>) {
+    if landed.is_empty() {
+        return (failure, None);
+    }
+    let cause = failure.code;
+    (
+        ApiError {
+            code: DEPLOY_PARTIAL,
+            status: failure.status,
+            message: format!(
+                "applied: {}; not applied ({cause}): {}; the next deploy finishes it",
+                landed.join(", "),
+                failure.message
+            ),
+        },
+        Some(cause),
+    )
 }
 
 /// A rule's name and whether it is a tuning, from its compiled body or the

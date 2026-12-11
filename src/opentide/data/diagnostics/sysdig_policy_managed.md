@@ -1,20 +1,15 @@
 # sysdig_policy_managed
 
-A policy in a Sysdig block's `policies` is Sysdig-managed on a tenant.
+A runtime policy a Sysdig rule should join is managed by Sysdig.
 
-Severity: error. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, from the tenants' snapshots (`opentide sync sysdig`). Sysdig changes a managed policy with its own releases and does not take a custom rule into it. The message names the tenants where the policy is managed.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before any write for the rule, and by `opentide doctor --live` (its `tenant_setup` check); an editor running `opentide lsp start` shows it at a rule's `configurations.sysdig.policies` item, from the tenants' snapshots (`opentide sync sysdig`). A policy whose `isDefault` is `true` or whose `templateId` is not 0 is one of Sysdig's own (the "Sysdig Runtime Threat Detection" family): it takes no custom rule, and writing it may detach it from Sysdig's updates. Deploy never writes one.
 
 ## Example
 
-```yaml
-configurations:
-  sysdig:
-    status: STAGING
-    condition: spawned_process and container and proc.name = sh
-    policies:
-      - 103  # Sysdig Runtime Notable Events
+```text
+sysdig_policy_managed: preflight on tenant sysdig-eu3: policy 10018804 ('Sysdig Runtime Threat Detection') is Sysdig-managed (isDefault, or a templateId other than 0), and takes no custom rule; nothing was written. Name a policy of the tenant that has the type the rule's source joins and that Sysdig does not manage, in the block's or the tenant's policies
 ```
 
 ## How to fix
 
-Name a custom policy of the same type (completion leaves managed policies out), or create one on the tenant and run `opentide sync sysdig`.
+Create a custom runtime policy of the right type in Sysdig Secure (or use one you made), and name its id in the block's or the tenant's `policies`.

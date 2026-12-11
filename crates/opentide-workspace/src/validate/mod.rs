@@ -3326,8 +3326,11 @@ mod tests {
         // (#3453): no workspace check reads a snapshot.
         ("sysdig_policy_unknown", "editor"),
         ("sysdig_policy_type", "editor"),
-        ("sysdig_policy_managed", "editor"),
-        ("sysdig_policy_disabled", "editor"),
+        // Deploy's preflight and doctor --live, from the tenant's policies
+        // (#3451), and the editor, from the snapshots (#3453): no workspace
+        // check reads a tenant.
+        ("sysdig_policy_managed", "deploy and editor"),
+        ("sysdig_policy_disabled", "deploy and editor"),
         ("harfanglab_rule_kind", "schema_validation"),
         ("harfanglab_yara_form", "schema_validation"),
         ("harfanglab_yara_section_header", "schema_validation"),

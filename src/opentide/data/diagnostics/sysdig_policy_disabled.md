@@ -1,20 +1,15 @@
 # sysdig_policy_disabled
 
-A policy in a Sysdig block's `policies` is disabled on a tenant.
+A policy a Sysdig rule joins is disabled on the tenant.
 
-Severity: warning. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, from the tenants' snapshots (`opentide sync sysdig`). The rule deploys into the policy, but a disabled policy raises no event: the rule cannot alert there until the policy is enabled. The message names the tenants where it is disabled.
+Severity: warning. Reported by `opentide deploy` on a `sysdig` block (its preflight, before the rule is written) and by `opentide doctor --live` (its `tenant_setup` check) for a policy the tenant setup names; an editor running `opentide lsp start` shows it from the tenants' snapshots (`opentide sync sysdig`). A policy whose `enabled` is `false` takes the rule, so deploy carries on and the rule joins it, but a disabled policy raises no event: the rule cannot alert there until the policy is enabled. A rule being disabled leaves its policies and is not warned.
 
 ## Example
 
-```yaml
-configurations:
-  sysdig:
-    status: STAGING
-    condition: spawned_process and container and proc.name = sh
-    policies:
-      - 102  # Quiet
+```text
+sysdig_policy_disabled: policy 101 ('opentide runtime detections') is disabled on tenant sysdig-eu3: the rule joins it, but raises no event there until the policy is enabled
 ```
 
 ## How to fix
 
-Enable the policy on the tenant, then run `opentide sync sysdig`; or name an enabled policy.
+Enable the policy in Sysdig Secure (Policies > Runtime Policies), or name an enabled policy of the same type in the block's or the tenant's `policies`.

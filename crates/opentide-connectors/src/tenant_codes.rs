@@ -2,7 +2,7 @@
 //! generic ones (`tenant_unreachable`, ...), built in one place from the
 //! platform's prefix (#1960).
 //!
-//! Bitdefender, Exabeam, Google SecOps and Graylog each report
+//! Bitdefender, Exabeam, Google SecOps, Graylog and Sysdig each report
 //! `<platform>_tenant_unreachable`, `<platform>_tenant_unauthorized` and
 //! `<platform>_request_failed`. The strings are a contract (`failure.code`,
 //! `--json`, `opentide explain`), so they stay per platform; this table only
@@ -56,6 +56,8 @@ tenant_codes! {
     GOOGLE_SECOPS = "google_secops";
     /// Graylog (`graylog`).
     GRAYLOG = "graylog";
+    /// Sysdig Secure (`sysdig`, sysdig-1.1).
+    SYSDIG = "sysdig";
 }
 
 #[cfg(test)]
@@ -82,6 +84,9 @@ mod tests {
                 "graylog_tenant_unreachable",
                 "graylog_tenant_unauthorized",
                 "graylog_request_failed",
+                "sysdig_tenant_unreachable",
+                "sysdig_tenant_unauthorized",
+                "sysdig_request_failed",
             ]
         );
     }
@@ -100,6 +105,9 @@ mod tests {
                 crate::google_secops::auth::TENANT_UNAUTHORIZED,
                 crate::graylog::TENANT_UNAUTHORIZED,
                 crate::graylog::REQUEST_FAILED,
+                crate::sysdig::TENANT_UNREACHABLE,
+                crate::sysdig::TENANT_UNAUTHORIZED,
+                crate::sysdig::REQUEST_FAILED,
             ],
             [
                 "bitdefender_tenant_unreachable",
@@ -110,6 +118,9 @@ mod tests {
                 "google_secops_tenant_unauthorized",
                 "graylog_tenant_unauthorized",
                 "graylog_request_failed",
+                "sysdig_tenant_unreachable",
+                "sysdig_tenant_unauthorized",
+                "sysdig_request_failed",
             ]
         );
     }

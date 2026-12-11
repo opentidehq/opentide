@@ -4210,6 +4210,8 @@ pub mod codes {
             => "A policy's type does not fit the block's `source` (`syscall` and `observation` fit `falco`, another source the type of its name): Sysdig refuses the rule in that policy.";
         SYSDIG_POLICY_MANAGED = "sysdig_policy_managed"
             => "A policy is Sysdig-managed: Sysdig changes it with its own releases and does not take a custom rule into it.";
+        // A desired policy switched off on the tenant (#3451's preflight and
+        // doctor --live; the editor's snapshot check, #3453, reports it too).
         SYSDIG_POLICY_DISABLED = "sysdig_policy_disabled"
             => "A policy is disabled on a tenant: the rule deploys into it but raises no event there until the policy is enabled.";
 
