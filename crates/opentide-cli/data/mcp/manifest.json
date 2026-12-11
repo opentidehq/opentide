@@ -482,6 +482,12 @@
       "mimeType": "application/json"
     },
     {
+      "name": "sysdig_snapshot_resource",
+      "uriTemplate": "opentide://catalogs/sysdig/{tenant}",
+      "description": "A Sysdig tenant's snapshot, as opentide sync sysdig wrote it: meta, policies, rules, macros and lists",
+      "mimeType": "application/json"
+    },
+    {
       "name": "schema_resource",
       "uriTemplate": "opentide://schemas/{object_type}",
       "description": "",

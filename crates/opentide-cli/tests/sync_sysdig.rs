@@ -623,6 +623,67 @@ fn a_sync_clears_what_an_unfinished_one_left() {
     assert!(read(ws.path(), "eu3", "policies.json").contains("\"enabled\": false"));
 }
 
+/// A write stopped between its two renames leaves the snapshot only in
+/// `.<tenant>.old-<pid>`: --check reads it there, and the next sync puts
+/// it back (its files keep their times) instead of clearing it.
+#[test]
+fn a_snapshot_left_aside_by_a_stopped_write_is_put_back() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+    rt.block_on(tenant(&server, true));
+    let ws = workspace(&["eu3"], &server.uri());
+    assert_eq!(cli(ws.path(), &["sync", "sysdig"]).0, 0);
+    let base = ws.path().join(".opentide/catalogs/sysdig");
+    let policies = base.join("eu3").join("policies.json");
+    let earlier = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(&policies)
+        .unwrap()
+        .set_modified(earlier)
+        .unwrap();
+    std::fs::rename(base.join("eu3"), base.join(".eu3.old-41")).unwrap();
+    std::fs::create_dir_all(base.join(".eu3.staging-41")).unwrap();
+
+    // --check reads the snapshot where the stopped write left it.
+    let (code, _, _) = cli(ws.path(), &["sync", "sysdig", "--check"]);
+    assert_eq!(code, 0);
+    assert!(!base.join("eu3").exists());
+
+    // The sync puts it back: nothing changed, nothing written.
+    assert_eq!(cli(ws.path(), &["sync", "sysdig"]).0, 0);
+    let names: Vec<String> = std::fs::read_dir(&base)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["eu3"]);
+    assert_eq!(
+        std::fs::metadata(&policies).unwrap().modified().unwrap(),
+        earlier
+    );
+}
+
+/// A sync of tenant `a` clears only `a`'s leftovers: tenant `a.b`'s are
+/// its own.
+#[test]
+fn a_sync_leaves_another_tenants_leftovers() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+    rt.block_on(tenant(&server, true));
+    let ws = workspace(&["a"], &server.uri());
+    let base = ws.path().join(".opentide/catalogs/sysdig");
+    for left in [".a.staging-1", ".a.b.staging-1", ".a.b.old-2"] {
+        std::fs::create_dir_all(base.join(left)).unwrap();
+    }
+    assert_eq!(cli(ws.path(), &["sync", "sysdig"]).0, 0);
+    let mut names: Vec<String> = std::fs::read_dir(&base)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, [".a.b.old-2", ".a.b.staging-1", "a"]);
+}
+
 /// A sync writes only the files that changed: the others keep their bytes
 /// and their times.
 #[test]
