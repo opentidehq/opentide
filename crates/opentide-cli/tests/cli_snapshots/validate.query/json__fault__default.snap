@@ -7,7 +7,7 @@ exit: 1
 view: diagnostics (code, severity, file, line, column and counts; a warning's text; log events by name; no other message text)
 
 ━━━ stdout · json
-findings: 46
+findings: 47
   falco_misplaced_list | error | objects/rules/covert-downgrade-rule-0429.yaml | 47 | 16
   eql_unknown_function | error | objects/rules/covert-pivot-rule-0289.yaml | 62 | 21
   ecs_type_mismatch | error | objects/rules/encoded-downgrade-rule-0078.yaml | 60 | 20
@@ -23,6 +23,8 @@ findings: 46
   falco_rhs_field | error | objects/rules/lateral-loader-rule-0331.yaml | 32 | 39
   falco_append_condition | error | objects/rules/lateral-pivot-rule-0177.yaml | 52 | 7
   kql_unknown_function | error | objects/rules/persistent-dropper-rule-0127.yaml | 46 | 20
+  falco_unknown_field | error | objects/rules/persistent-injection-rule-0583.yaml | 62 | 54
+  falco_unknown_field | error | objects/rules/persistent-injection-rule-0583.yaml | 70 | 11
   kql_rule_union_star | error | objects/rules/persistent-loader-rule-0211.yaml | 60 | 13
   falco_unknown_field | error | objects/rules/persistent-spray-rule-0400.yaml | 100 | 27
   eql_parse_error | error | objects/rules/persistent-tunnel-rule-0232.yaml | 42 | 37
@@ -46,7 +48,6 @@ findings: 46
   kql_type_mismatch | error | objects/rules/scheduled-tunnel-rule-0113.yaml | 52 | 26
   eql_maxspan_unit | error | objects/rules/silent-beacon-rule-0162.yaml | 43 | 29
   kql_unknown_column | error | objects/rules/silent-loader-rule-0125.yaml | 86 | 15
-  falco_unknown_field | error | objects/rules/silent-loader-rule-0597.yaml | 66 | 54
   eql_unsupported | error | objects/rules/silent-pivot-rule-0302.yaml | 46 | 28
   kuery_parse_error | error | objects/rules/silent-spray-rule-0058.yaml | 77 | 19
   esql_unknown_command | error | objects/rules/staged-exfiltration-rule-0120.yaml | 40 | 34
@@ -55,21 +56,21 @@ findings: 46
   kql_unknown_table | error | objects/rules/staged-spray-rule-0032.yaml | 58 | 7
   issues_found | - | - | - | -
 exit_code: 1
-queries[].errors: 45
-queries_validated: 1126
+queries[].errors: 46
+queries_validated: 1127
 schema_version: 1
 summary.error_files: 45
-summary.errors: 45
+summary.errors: 46
 summary.files: 661
 summary.notes: 0
-summary.queries: 1126
+summary.queries: 1127
 summary.warning_files: 0
 summary.warnings: 0
-diagnostics[]: 45 items
+diagnostics[]: 46 items
 next_actions[]: 2 items
 platforms[]: 12 items
-queries[]: 1126 items
-queries[].field_path[]: 4016 items
+queries[]: 1127 items
+queries[].field_path[]: 4019 items
 ok: false x1
 status: failed x1
 
