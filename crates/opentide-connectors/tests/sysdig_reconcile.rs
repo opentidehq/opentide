@@ -37,6 +37,8 @@ struct Held {
     /// `DELETE`s refused `400` whatever the policies hold (a policy joined
     /// the rule after it was listed).
     joined_meanwhile: u32,
+    /// `DELETE`s refused `400` for another reason.
+    refused: bool,
 }
 
 #[derive(Clone, Default)]
@@ -176,6 +178,10 @@ impl wiremock::Respond for Stand {
                                 .iter()
                                 .any(|held| *held == name)
                         });
+                    if held.refused {
+                        return ResponseTemplate::new(400)
+                            .set_body_string(r#"{"message":"Rule is managed by Sysdig"}"#);
+                    }
                     if held.joined_meanwhile > 0 || holds {
                         held.joined_meanwhile = held.joined_meanwhile.saturating_sub(1);
                         return ResponseTemplate::new(400).set_body_string(
@@ -665,4 +671,83 @@ fn a_failed_update_hands_back_the_binding_alone() {
     let binding = partial.sysdig().unwrap();
     assert_eq!(binding.id, "42");
     assert_eq!(binding.recorded.policies, [101]);
+}
+
+/// A `400` on the delete for another reason keeps its own failure, not
+/// `sysdig_rule_in_use`.
+#[test]
+fn a_delete_refused_for_another_reason_is_not_in_use() {
+    let stand = Stand::new(&[(101, &[])]).with(|held| held.refused = true);
+    let (outcomes, _) = deploy(
+        &stand,
+        &[rule(Action::Delete("42".to_owned()), &[], recorded(&[]))],
+    );
+    let failure = outcomes[0].failure.as_ref().unwrap();
+    assert_ne!(failure.code, "sysdig_rule_in_use");
+    assert_eq!(failure.status, Some(400));
+    assert!(stand.has_rule(42));
+}
+
+/// A rule in no policy recorded or desired is still compared with the run's
+/// listing once there is one: a policy holding it is named.
+#[test]
+fn a_rule_in_no_known_policy_is_compared_with_the_run_s_listing() {
+    let stand = Stand::new(&[(101, &[NAME])]);
+    let (outcomes, requests) = deploy(
+        &stand,
+        &[
+            rule(update(), &[101], recorded(&[101])),
+            rule(update(), &[], recorded(&[])),
+        ],
+    );
+    assert!(
+        requests.contains(&"GET /api/v2/policies".to_owned()),
+        "{requests:?}"
+    );
+    let warnings = &outcomes[1].warnings;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].event, "sysdig_policy_unrecorded");
+    assert!(
+        warnings[0].detail.contains("101 ('policy 101')"),
+        "{}",
+        warnings[0].detail
+    );
+}
+
+/// A delete sent with a body takes the name from it, without reading the
+/// rule: the tenant's rule answers another name here, which no policy holds.
+#[test]
+fn a_delete_with_a_body_leaves_the_policies_holding_its_name() {
+    let stand = Stand::new(&[(101, &[NAME])]).with(|held| {
+        held.rules.get_mut(&42).unwrap()["name"] = "Renamed on the tenant".into();
+    });
+    let request = DeployRequest::new(
+        "42",
+        Operation::Delete,
+        serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
+    );
+    through_deployer(&stand, "", request).unwrap();
+    assert_eq!(stand.holding(NAME), Vec::<i64>::new());
+    assert!(!stand.has_rule(42));
+}
+
+/// An update joins under the block's name, not the name the binding
+/// recorded (which only a delete prefers).
+#[test]
+fn an_update_joins_under_the_block_s_name() {
+    let stand = Stand::new(&[(101, &[])]);
+    let request = DeployRequest::new(
+        "42",
+        Operation::Update,
+        serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["101".to_owned()]))
+    .with_recorded(Some(Recorded {
+        name: "Old name".to_owned(),
+        policies: vec![],
+        replaces: None,
+    }));
+    through_deployer(&stand, "", request).unwrap();
+    assert_eq!(stand.holding(NAME), [101]);
+    assert_eq!(stand.holding("Old name"), Vec::<i64>::new());
 }
