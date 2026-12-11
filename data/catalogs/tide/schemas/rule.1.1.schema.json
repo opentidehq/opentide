@@ -9716,8 +9716,8 @@
           ]
         },
         "source": {
-          "description": "Falco event source: syscall (the default), k8s_audit, aws_cloudtrail, gcp_auditlog, azure_platformlogs, okta, github, or another plugin's source.",
-          "markdownDescription": "Falco event source: `syscall` (the default), `k8s_audit`, `aws_cloudtrail`,\n`gcp_auditlog`, `azure_platformlogs`, `okta`, `github`, or another plugin's source.",
+          "description": "Event source, as Sysdig names it: syscall (the default), awscloudtrail, azure_platformlogs, azure_entra, gcp_auditlog, k8s_audit, okta, github, guardduty or windows. Not the upstream plugin's aws_cloudtrail, which Sysdig never runs, nor observation, which only Sysdig-managed policies hold.",
+          "markdownDescription": "Event source, as Sysdig names it: `syscall` (the default), `awscloudtrail`,\n`azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`,\n`guardduty` or `windows`. Not the upstream plugin's `aws_cloudtrail`, which Sysdig\nnever runs, nor `observation`, which only Sysdig-managed policies hold.",
           "type": [
             "string",
             "null"

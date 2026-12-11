@@ -5,7 +5,8 @@ rule with a `configurations.sysdig` block (`platform::sysdig::1.0`). The
 condition, output, priority and tags come from the upstream rule; macros the
 upstream file defines and Sysdig or the Falco default rules also ship are left
 as references, and the rule-specific `user_known_*` hooks are written as block
-macros and lists, which deploy expands.
+macros and lists, which deploy expands. A `source` is written as Sysdig names
+it: the cloudtrail plugin's `aws_cloudtrail` is Sysdig's `awscloudtrail`.
 
 | File | Upstream rule | Source |
 |------|---------------|--------|

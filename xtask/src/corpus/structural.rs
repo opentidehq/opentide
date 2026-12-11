@@ -79,7 +79,11 @@ pub const OBJECTS: &[(&str, &str)] = &[
 /// engine's, not the model's.
 pub const PLATFORMS: &[(&str, &str)] = &[
     ("sysdig-constraint-priority", "sysdig_priority"),
-    ("sysdig-constraint-source", "sysdig_source"),
+    ("sysdig-constraint-source", "sysdig_source_unknown"),
+    (
+        "sysdig-constraint-source-managed",
+        "sysdig_source_managed_only",
+    ),
     ("sysdig-constraint-rule-shape", "sysdig_rule_shape"),
     ("sysdig-constraint-tuning-keys", "sysdig_tuning_keys"),
     (
@@ -327,6 +331,9 @@ const MODEL_CONSTRAINT_CODES: &[&str] = {
         "graylog_priority",
         "graylog_query_blank",
         "graylog_schedule",
+        // sysdig-1.1's source (#3446), at `source`.
+        "sysdig_source_unknown",
+        "sysdig_source_managed_only",
     ]
 };
 

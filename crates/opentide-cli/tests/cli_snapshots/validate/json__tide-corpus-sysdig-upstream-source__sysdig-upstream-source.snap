@@ -1,0 +1,125 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: validate/json/tide-corpus-sysdig-upstream-source/sysdig-upstream-source
+---
+args: opentide --json validate
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "checks": {
+    "configuration": {
+      "check": "configuration",
+      "status": "passed"
+    },
+    "id-uniqueness": {
+      "check": "id-uniqueness",
+      "status": "passed"
+    },
+    "queries": {
+      "check": "queries",
+      "status": "passed"
+    },
+    "schema": {
+      "check": "schema",
+      "status": "failed"
+    },
+    "uuid-format": {
+      "check": "uuid-format",
+      "status": "passed"
+    }
+  },
+  "command": "validate",
+  "duration_ms": 0,
+  "error": "Validation failed",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "issues_found",
+    "crash_log": null,
+    "message": "Validation failed",
+    "suggestion": null
+  },
+  "message": "Validation failed",
+  "next_actions": [
+    {
+      "command": "opentide --json validate --fix",
+      "reason": "apply 1 safe fix"
+    },
+    {
+      "command": "opentide --json explain sysdig_source_unknown",
+      "reason": "how to fix it"
+    },
+    {
+      "command": "opentide --json validate",
+      "reason": "check again"
+    }
+  ],
+  "ok": false,
+  "report": {
+    "issues": [
+      {
+        "code": "sysdig_source_unknown",
+        "column": 13,
+        "context": {
+          "value": "aws_cloudtrail"
+        },
+        "end_column": 27,
+        "end_line": 28,
+        "explain": "opentide explain sysdig_source_unknown",
+        "field_path": [
+          "configurations",
+          "sysdig",
+          "source"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0013-sysdig-falco.yaml",
+        "fix": {
+          "edits": [
+            {
+              "column": 13,
+              "end_column": 27,
+              "end_line": 28,
+              "line": 28,
+              "replacement": "awscloudtrail"
+            }
+          ],
+          "safe": true
+        },
+        "help": "did you mean \"awscloudtrail\"?",
+        "line": 28,
+        "message": "`aws_cloudtrail` is the upstream Falco plugin's name, which Sysdig stores but never validates nor runs (the rule cannot join a policy): Sysdig names this source `awscloudtrail`",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-0000005d1a90",
+        "path": "objects/rules/rule-0013-sysdig-falco.yaml",
+        "severity": "error",
+        "suggestion": "awscloudtrail",
+        "yaml_line": 27
+      }
+    ],
+    "ok": false,
+    "stats": {
+      "id_workers": "<CORES>",
+      "object_workers": "<CORES>",
+      "objects_checked": 12,
+      "parallel": "<CORES>",
+      "queries_checked": 8,
+      "wall_ms": 0.0,
+      "workers": "<CORES>"
+    },
+    "warnings": []
+  },
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {
+    "errors": 1,
+    "files": 1,
+    "fixable": 1,
+    "objects": 12,
+    "queries": 8,
+    "warning_files": 0,
+    "warnings": 0
+  },
+  "workspace": "<WS>"
+}
+
+━━━ stderr · empty

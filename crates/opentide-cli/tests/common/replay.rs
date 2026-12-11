@@ -343,7 +343,8 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "tide-corpus-bad-values"
         | "tide-corpus-defender-entity-identifier"
         | "tide-corpus-defender-limits"
-        | "tide-corpus-harfanglab-sigma" => {
+        | "tide-corpus-harfanglab-sigma"
+        | "tide-corpus-sysdig-upstream-source" => {
             fixture("tide-corpus", ws);
             apply_edits(name, ws);
         }
