@@ -425,7 +425,7 @@ pub fn block_path(target: &str) -> Option<String> {
             Some(format!("detection.steps.{at}.{field}"))
         }
         // A transition's child is the step after it, whose `within` it is.
-        ["stepTransitions", at, ..] if index(at) => {
+        ["stepTransitions", at, ..] => {
             let child = at.parse::<usize>().ok()?.checked_add(1)?;
             Some(format!("detection.steps.{child}.within"))
         }

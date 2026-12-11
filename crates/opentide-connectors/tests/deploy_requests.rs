@@ -134,3 +134,94 @@ fn elastic_suppression_is_a_block_that_sets_one() {
     assert!(elastic_suppression(&with));
     assert!(!elastic_suppression(&without));
 }
+
+/// A Datadog rule whose signals query names another: a send resolves the
+/// named rule's id from `references`; a disable, which the deployer sends
+/// as `isEnabled: false` alone, reads no id and needs none (datadog-1.2).
+#[test]
+fn a_datadog_send_resolves_the_rules_it_names_and_a_disable_needs_none() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/datadog");
+    let fs = Arc::new(MemoryFs::new());
+    fs.create_dir("/ws/.opentide/configurations/platforms");
+    fs.create_dir("/ws/objects/rules");
+    for name in [
+        "rule-datadog-signal-correlation-1.2.yaml",
+        "rule-datadog-threshold-1.0.yaml",
+        "rule-datadog-sequence-1.2.yaml",
+    ] {
+        fs.write(
+            format!("/ws/objects/rules/{name}"),
+            std::fs::read_to_string(fixtures.join(name)).unwrap(),
+        );
+    }
+    let workspace = Workspace::open(
+        fs as Arc<dyn FileSystem>,
+        Options {
+            roots: RootOptions {
+                repo: Some(PathBuf::from("/ws")),
+                cwd: PathBuf::from("/ws"),
+                ..RootOptions::default()
+            },
+        },
+    )
+    .unwrap();
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .unwrap();
+    let index = workspace.index().clone();
+    let cx = owned.context(&index);
+    let uuid = "00000000-0000-4000-8003-000000000143";
+    let rule = Rule::new(index.get("rule", uuid).unwrap().root().unwrap(), None);
+    let tenant: toml::Value =
+        toml::from_str(&std::fs::read_to_string(fixtures.join("tenant.toml")).unwrap()).unwrap();
+    let table: Json =
+        serde_json::from_value(serde_json::to_value(&tenant["tenants"][0]).unwrap()).unwrap();
+    let table = opentide_compile::config::Tenant::from_json(&table).unwrap();
+    let ids: opentide_compile::datadog::RuleIds = [
+        (
+            "00000000-0000-4000-8003-000000000110".to_owned(),
+            "id-a".to_owned(),
+        ),
+        (
+            "00000000-0000-4000-8003-000000000141".to_owned(),
+            "id-b".to_owned(),
+        ),
+    ]
+    .into_iter()
+    .collect();
+    let tenant_name = table.name.clone();
+    let send = datadog_request(
+        &cx,
+        &rule,
+        &table,
+        &Planned::Create,
+        StatusStrategy::Release,
+        opentide_compile::datadog::References::Tenant {
+            tenant: &tenant_name,
+            ids: &ids,
+        },
+    )
+    .unwrap();
+    let sent = body(&send);
+    assert_eq!(sent["queries"][0]["query"], "@workflow.rule.id:(id-a)");
+    let none = opentide_compile::datadog::RuleIds::new();
+    let disable = datadog_request(
+        &cx,
+        &rule,
+        &table,
+        &Planned::Update("remote-1".into()),
+        StatusStrategy::Disablement,
+        opentide_compile::datadog::References::Tenant {
+            tenant: &tenant_name,
+            ids: &none,
+        },
+    )
+    .unwrap();
+    // The rule as the dry run compiles it: the deployer turns it off by id.
+    assert_eq!(
+        body(&disable)["queries"][0]["query"],
+        "@workflow.rule.id:(<rule:00000000-0000-4000-8003-000000000110>)"
+    );
+}

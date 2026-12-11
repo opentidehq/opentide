@@ -1419,24 +1419,20 @@ fn engine_findings(
         // query is a detection rule's, RFC rfc-datadog-cloud-siem §6.1).
         _ => {
             let mut r = checked();
-            keep_undefined_calculated_fields(rule, configurations, inj, &mut r.diagnostics);
+            keep_undefined_calculated_fields(configurations, inj, &mut r.diagnostics);
             (r.diagnostics, r.tokens)
         }
     }
 }
 
 /// A scheduled Datadog rule's queries read the calculated fields its block
-/// defines (`#name`): `datadog_calculated_field_in_rule` stays only on the
-/// others. Any other query (`rule`: whether it is a block's) is left alone.
+/// defines (`#name`): `datadog_calculated_field_in_rule`, which only a
+/// Datadog block's query carries, stays only on the others.
 fn keep_undefined_calculated_fields(
-    rule: bool,
     configurations: Option<Node<'_>>,
     inj: &InjectedQuery,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    if !rule || inj.language != LanguageId::Datadog {
-        return;
-    }
     let defined = datadog_calculated_fields(configurations);
     if defined.is_empty() {
         return;
@@ -1475,12 +1471,8 @@ fn names_defined(
     let text = inner
         .get(lines.offset(d.range.start)..lines.offset(d.range.end))
         .unwrap_or_default();
-    let name = text
-        .trim_start_matches('#')
-        .split(|c: char| c == ':' || c.is_whitespace())
-        .next()
-        .unwrap_or_default();
-    defined.iter().any(|known| known == name)
+    text.strip_prefix('#')
+        .is_some_and(|name| defined.iter().any(|known| known == name))
 }
 
 /// Whether `inj` is a text section of the Google SecOps block.

@@ -1849,6 +1849,16 @@ fn a_schedule_or_a_third_party_case_changed_on_the_tenant_is_a_difference() {
 #[test]
 fn the_1_2_targets_name_the_block_s_fields() {
     for (target, field) in [
+        // A list's index that is not a number names no field.
+        ("thirdPartyCases[x]", None),
+        ("options.thirdPartyRuleOptions.rootQueries[x]", None),
+        ("options.thirdPartyRuleOptions.rootQueries[x].query", None),
+        ("options.sequenceDetectionOptions.steps[x]", None),
+        ("options.sequenceDetectionOptions.steps[x].name", None),
+        ("options.sequenceDetectionOptions.stepTransitions[x]", None),
+        ("calculatedFields[x]", None),
+        ("calculatedFields[x].name", None),
+        ("thirdPartyCases[x].query", None),
         (
             "options.thirdPartyOptions.rootQueries[0].query",
             Some("queries.0.query"),

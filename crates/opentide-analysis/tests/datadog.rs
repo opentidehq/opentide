@@ -111,7 +111,7 @@ configurations:
         expression: lower(@domain)
     queries:
       - name: seen
-        query: '#dom:example.com #other:x'
+        query: '#dom:example.com #other:x #third:y'
         group_by: ['#dom']
     cases:
       - condition: seen > 0
@@ -121,7 +121,10 @@ configurations:
         [(
             "configurations.datadog.queries.0.query".to_owned(),
             "datadog".to_owned(),
-            vec!["datadog_calculated_field_in_rule".to_owned()]
+            vec![
+                "datadog_calculated_field_in_rule".to_owned(),
+                "datadog_calculated_field_in_rule".to_owned()
+            ]
         )]
     );
     let flagged = |source: &str| -> usize {
@@ -131,12 +134,12 @@ configurations:
             .filter(|d| d.code == "datadog_calculated_field_in_rule")
             .count()
     };
-    assert_eq!(flagged(scheduled), 1);
+    assert_eq!(flagged(scheduled), 2);
     let unscheduled = scheduled.replace(
         "    schedule:\n      rrule: FREQ=HOURLY\n      timezone: UTC\n",
         "",
     );
-    assert_eq!(flagged(&unscheduled), 2);
+    assert_eq!(flagged(&unscheduled), 3);
 }
 
 /// A third-party rule's case query is the search syntax, under the rule
