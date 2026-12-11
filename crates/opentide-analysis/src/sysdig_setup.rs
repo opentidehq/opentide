@@ -734,6 +734,68 @@ falco = [{ id = 5 }]
         assert_eq!(array_at(&inserted).map(|(kind, _)| kind), Some("falco"));
     }
 
+    /// `text` with every byte that is not TOML code shown as `.`.
+    fn code(text: &str) -> String {
+        let mask = code_mask(text);
+        text.bytes()
+            .zip(mask)
+            .map(|(byte, is_code)| if is_code { char::from(byte) } else { '.' })
+            .collect()
+    }
+
+    /// Strings are masked from their opening quote through their closing
+    /// one; a single-line string ends at its newline, one left open at the
+    /// end of the text ends there.
+    #[test]
+    fn the_code_mask_covers_each_strings_quotes() {
+        for (text, expected) in [
+            ("x = \"a]b\" ]", "x = ..... ]"),
+            ("x = 'a]b' ]", "x = ..... ]"),
+            ("x = \"\"\"a \"]\" b\"\"\" ]", "x = ............. ]"),
+            ("x = '''a ']' b''' ]", "x = ............. ]"),
+            ("x = \"ab\n]", "x = ...\n]"),
+            ("x = \"ab", "x = ..."),
+            ("x = \"a\\", "x = ..."),
+            ("x = 1 # [c\n]", "x = 1 ....\n]"),
+        ] {
+            assert_eq!(code(text), expected, "{text:?}");
+        }
+    }
+
+    /// A line is a header only when it opens and closes as one.
+    #[test]
+    fn a_header_is_a_whole_bracketed_line() {
+        assert!(is_header("[tenants.setup.policies] # c"));
+        assert!(!is_header("[tenants.setup"));
+        assert!(!is_header("tenants]"));
+        assert!(!is_header("[a] = 1"));
+    }
+
+    /// A header-shaped line inside a closed array is no header.
+    #[test]
+    fn a_closed_arrays_lines_do_not_end_the_search() {
+        let text = format!("{HEAD}falco = [\n  [\n[1]\n  ],\n  ");
+        assert_eq!(array_at(&text).map(|(kind, _)| kind), Some("falco"));
+    }
+
+    /// While the file does not parse, the array is read to its own closing
+    /// bracket: past a nested array and a bracket in a string, and not into
+    /// the next array.
+    #[test]
+    fn an_unparsed_array_ends_at_its_own_bracket() {
+        let typing = format!(
+            "{HEAD}falco = [{{ id = 101 }}, \n  {{ name = \"x]\", tags = [1], id = 104 }},\n]\nawscloudtrail = [{{ id = 201 }}]\noops\n"
+        );
+        assert!(Document::parse(typing.as_str()).is_err());
+        let offset = typing.find("}, \n").unwrap() + 3;
+        let array = typing
+            .get(typing.find("falco").unwrap() + 8..offset)
+            .unwrap();
+        let mut ids = listed_ids(&typing, offset, "eu3", "falco", array);
+        ids.sort_unstable();
+        assert_eq!(ids, [101, 104]);
+    }
+
     /// A header may carry a comment and blanks; a key may be quoted.
     #[test]
     fn headers_with_comments_and_quoted_keys() {
