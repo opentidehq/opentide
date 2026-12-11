@@ -995,6 +995,10 @@ mod validate {
             Some(".opentide/configurations/platforms/sysdig-falco.toml")
         );
         assert_eq!(bad.checks, [(Check::Configuration, "failed")]);
+        // It points at the entry's tenants, on line 3.
+        assert_eq!(found[0].line, Some(3), "{:?}", found[0]);
+        assert_eq!(found[0].column, Some(11), "{:?}", found[0]);
+        assert_eq!(found[0].end_line, Some(3));
     }
 
     #[test]

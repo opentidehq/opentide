@@ -1112,6 +1112,25 @@ fn configuration_diagnostic(finding: Finding) -> Diagnostic {
     diagnostic
 }
 
+/// The 1-based line and column (in code points) of byte `offset` in `text`;
+/// an offset past the end, or inside a character, is the nearest before it.
+fn line_and_column(text: &str, offset: usize) -> (usize, usize) {
+    let mut line = 1;
+    let mut column = 1;
+    for (at, ch) in text.char_indices() {
+        if at >= offset {
+            break;
+        }
+        if ch == '\n' {
+            line += 1;
+            column = 1;
+        } else {
+            column += 1;
+        }
+    }
+    (line, column)
+}
+
 /// The platforms deploy sends to, and the keys that misspell `enabled`.
 fn enabled_platforms(
     platforms: Option<Node<'_>>,
@@ -1966,6 +1985,11 @@ impl<'a> Run<'a> {
         let tenants = opentide_schema::configuration::checks::configured_sysdig_tenants(
             self.ws.configuration().resolved.tree.node(),
         );
+        let falco_text = fs
+            .read(&root.join(crate::sysdig_falco::FILE))
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .unwrap_or_default();
         for issue in crate::sysdig_falco::read(fs, root, &tenants).issues {
             let finding = opentide_schema::configuration::Finding::new(
                 issue.code,
@@ -1980,6 +2004,14 @@ impl<'a> Run<'a> {
             );
             let mut diagnostic = configuration_diagnostic(finding);
             diagnostic.file_path = Some(root.join(crate::sysdig_falco::FILE));
+            diagnostic.path = Some(crate::sysdig_falco::FILE.to_owned());
+            // Where the issue points: 1-based, in code points.
+            let (line, column) = line_and_column(&falco_text, issue.span.start);
+            let (end_line, end_column) = line_and_column(&falco_text, issue.span.end);
+            diagnostic.line = Some(line);
+            diagnostic.column = Some(column);
+            diagnostic.end_line = Some(end_line);
+            diagnostic.end_column = Some(end_column);
             issues.push(diagnostic);
         }
     }
@@ -2610,6 +2642,20 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    /// A byte offset is a 1-based line and a column in code points; one past
+    /// the end is the end.
+    #[test]
+    fn a_byte_offset_is_a_line_and_a_column_in_code_points() {
+        let text = "ab\n\u{e9}x\nz";
+        assert_eq!(super::line_and_column(text, 0), (1, 1));
+        assert_eq!(super::line_and_column(text, 2), (1, 3));
+        assert_eq!(super::line_and_column(text, 3), (2, 1));
+        // After the two-byte `\u{e9}`: column 2, not 3.
+        assert_eq!(super::line_and_column(text, 5), (2, 2));
+        assert_eq!(super::line_and_column(text, 7), (3, 1));
+        assert_eq!(super::line_and_column(text, 99), (3, 2));
+    }
+
     #[test]
     fn a_phase_runs_on_one_thread_per_core_but_never_more_than_it_has_items() {
         // (cores, items, workers): 0 means the phase runs on one thread.
