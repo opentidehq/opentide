@@ -917,6 +917,8 @@ fn sysdig_a_delete_retires_a_pending_replacement_first() {
     assert_eq!(outcome.failure, None);
     assert_eq!(outcome.state, IdChange::Forget);
     assert_eq!(outcome.replaces, None);
+    // The binding is removed, not written again without `replaces`.
+    assert_eq!(outcome.binding, None);
     // A delete reports no membership: every policy is left.
     assert!(outcome.warnings.is_empty());
     let first_delete = sent
@@ -1256,4 +1258,61 @@ fn sysdig_a_pending_replacements_joins_are_recorded() {
         Some(Recorded::new(NEW, [7]).replacing(Some(old())))
     );
     assert_eq!(stand.names(7), json!([NEW]));
+}
+
+/// A pending replacement of a tuning (which joins no policy) finished, then
+/// the tuning's own update fails: the binding is written again without
+/// `replaces`, though nothing else changed it, so the next deploy does not
+/// retire the old rule again.
+#[test]
+fn sysdig_a_finished_replacement_with_no_join_drops_replaces_from_the_binding() {
+    let stand = Stand::new(&[OLD], &[]);
+    stand.hold(42, OLD, true).hold(43, NEW, true);
+    stand.fail(
+        "PUT",
+        "/api/secure/rules/43",
+        500,
+        r#"{"message":"boom"}"#,
+        1,
+    );
+    let mut rule = update("43", NEW, &["7"]);
+    rule.tuning = true;
+    let mut sent_body = body(NEW, true);
+    sent_body["details"]["condition"]["condition"] = "and proc.name != bash".into();
+    rule.body = serde_json::to_vec(&sent_body).unwrap();
+    rule.recorded = Some(
+        Recorded::new(NEW, Vec::new()).replacing(Some(Replaced::new("42", OLD).with_tuning(true))),
+    );
+    let (outcome, _) = deploy(&stand, &rule);
+    assert_eq!(outcome.failure.unwrap().code, sysdig::REQUEST_FAILED);
+    assert_eq!(outcome.state, IdChange::Keep);
+    assert_eq!(outcome.replaces, None);
+    assert_eq!(outcome.binding, Some(Recorded::new(NEW, Vec::new())));
+    assert_eq!(stand.rules(), [43]);
+}
+
+/// A tenant failure while a pending replacement is finished stays the
+/// tenant's: this run created nothing, so there is no new id to keep, and
+/// the tenant stops.
+#[test]
+fn sysdig_a_tenant_failure_while_finishing_stops_the_tenant() {
+    let stand = Stand::new(&[OLD], &[]);
+    stand.hold(42, OLD, false).hold(43, NEW, false);
+    stand.fail(
+        "PUT",
+        "/api/v2/policies/7",
+        403,
+        r#"{"message":"Forbidden"}"#,
+        1,
+    );
+    let rule = replacing(update("43", NEW, &["7"]), &[]);
+    let (result, _) = deploy_with(&stand, |cx| {
+        block_on(async { deploy_rule(cx, &rule).await }).unwrap()
+    });
+    let error = result.unwrap_err();
+    assert!(
+        matches!(error, opentide_connectors::ConnectorError::Refused { .. }),
+        "{error}"
+    );
+    assert_eq!(stand.rules(), [42, 43]);
 }
