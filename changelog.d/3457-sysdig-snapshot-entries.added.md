@@ -1,0 +1,1 @@
+- **`opentide sync sysdig` records each entry of a macro or list** ([#3457](https://github.com/opentidehq/opentide/issues/3457)). `macros.json` and `lists.json` gain `entries`: per entry its `id` and its own `condition` or `items`, by ascending id. The next sync writes them, a diff to commit once; a snapshot without `entries` still reads.

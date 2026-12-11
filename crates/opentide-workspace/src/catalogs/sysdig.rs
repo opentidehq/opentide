@@ -76,6 +76,26 @@ pub struct Rule {
     pub tunings: Vec<i64>,
 }
 
+/// One entry of a macro: its own condition.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct MacroEntry {
+    /// The entry's own condition, not joined with the others.
+    pub condition: String,
+    /// The entry's id.
+    pub id: i64,
+}
+
+/// One entry of a list: its own items.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ListEntry {
+    /// The entry's id.
+    pub id: i64,
+    /// The entry's own items, not joined with the others.
+    pub items: Vec<String>,
+}
+
 /// A Falco macro.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -87,6 +107,10 @@ pub struct Macro {
     /// Its condition: a definition's, with those that append to it after
     /// it, as Falco joins them.
     pub condition: String,
+    /// Each entry's own condition, by ascending id: the base first, then
+    /// each append. Empty in a snapshot taken before spec 1.13.
+    #[serde(default)]
+    pub entries: Vec<MacroEntry>,
     /// The ids of every entry of the name: its base and its appends.
     /// Sorted. Empty in a snapshot taken before falco 1.0.
     #[serde(default)]
@@ -107,6 +131,10 @@ pub struct List {
     /// Sorted. Empty in a snapshot taken before falco 1.0.
     #[serde(default)]
     pub appends: Vec<i64>,
+    /// Each entry's own items, by ascending id: the base first, then each
+    /// append. Empty in a snapshot taken before spec 1.13.
+    #[serde(default)]
+    pub entries: Vec<ListEntry>,
     /// The ids of every entry of the name: its base and its appends.
     /// Sorted. Empty in a snapshot taken before falco 1.0.
     #[serde(default)]
@@ -184,6 +212,12 @@ impl Snapshot {
             rule.tunings.sort_unstable();
         }
         self.rules.sort_by(|a, b| a.name.cmp(&b.name));
+        for read in &mut self.macros {
+            read.entries.sort_by_key(|entry| entry.id);
+        }
+        for list in &mut self.lists {
+            list.entries.sort_by_key(|entry| entry.id);
+        }
         self.macros.sort_by(|a, b| a.name.cmp(&b.name));
         self.lists.sort_by(|a, b| a.name.cmp(&b.name));
         self
@@ -511,6 +545,7 @@ mod tests {
                 Macro {
                     appends: vec![],
                     condition: "y".into(),
+                    entries: vec![],
                     ids: vec![],
                     managed: vec![],
                     name: "z".into(),
@@ -518,6 +553,7 @@ mod tests {
                 Macro {
                     appends: vec![12],
                     condition: "x".into(),
+                    entries: vec![],
                     ids: vec![4, 12],
                     managed: vec![4],
                     name: "m".into(),
@@ -525,12 +561,47 @@ mod tests {
             ],
             lists: vec![List {
                 appends: vec![],
+                entries: vec![],
                 ids: vec![7],
                 items: vec!["z".into(), "a".into()],
                 managed: vec![],
                 name: "l".into(),
             }],
         }
+    }
+
+    #[test]
+    fn entries_sort_by_id_and_an_older_snapshot_reads_them_empty() {
+        let mut snapshot = snapshot();
+        snapshot.macros[1].entries = vec![
+            MacroEntry {
+                id: 12,
+                condition: "b".into(),
+            },
+            MacroEntry {
+                id: 4,
+                condition: "a".into(),
+            },
+        ];
+        snapshot.lists[0].entries = vec![
+            ListEntry {
+                id: 9,
+                items: vec!["y".into()],
+            },
+            ListEntry {
+                id: 7,
+                items: vec!["x".into()],
+            },
+        ];
+        let sorted = snapshot.sorted();
+        let ids: Vec<i64> = sorted.macros[0].entries.iter().map(|e| e.id).collect();
+        assert_eq!(ids, [4, 12]);
+        let ids: Vec<i64> = sorted.lists[0].entries.iter().map(|e| e.id).collect();
+        assert_eq!(ids, [7, 9]);
+        let old: Macro = serde_json::from_str(r#"{"condition": "x", "name": "m"}"#).unwrap();
+        assert!(old.entries.is_empty());
+        let old: List = serde_json::from_str(r#"{"items": [], "name": "l"}"#).unwrap();
+        assert!(old.entries.is_empty());
     }
 
     #[test]
@@ -604,11 +675,24 @@ mod tests {
 
     #[test]
     fn a_macro_records_its_entries_ids_under_sorted_keys() {
-        let files = snapshot().files();
+        let mut snapshot = snapshot();
+        snapshot.macros[1].entries = vec![
+            MacroEntry {
+                id: 12,
+                condition: "b".into(),
+            },
+            MacroEntry {
+                id: 4,
+                condition: "a".into(),
+            },
+        ];
+        let files = snapshot.files();
         let (_, macros) = &files[2];
         assert!(
             macros.contains(
                 "\"appends\": [\n      12\n    ],\n    \"condition\": \"x\",\n    \
+                 \"entries\": [\n      {\n        \"condition\": \"a\",\n        \"id\": 4\n      },\n      \
+                 {\n        \"condition\": \"b\",\n        \"id\": 12\n      }\n    ],\n    \
                  \"ids\": [\n      4,\n      12\n    ],\n    \"managed\": [\n      4\n    ],\n    \
                  \"name\": \"m\""
             ),

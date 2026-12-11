@@ -62,6 +62,15 @@ exit: 0
 [
   {
     "appends": [],
+    "entries": [
+      {
+        "id": 21,
+        "items": [
+          "bash",
+          "sh"
+        ]
+      }
+    ],
     "ids": [
       21
     ],
@@ -83,6 +92,16 @@ exit: 0
       12
     ],
     "condition": "evt.type = execve and proc.name != ünïcode",
+    "entries": [
+      {
+        "condition": "evt.type = execve",
+        "id": 11
+      },
+      {
+        "condition": "and proc.name != ünïcode",
+        "id": 12
+      }
+    ],
     "ids": [
       11,
       12
