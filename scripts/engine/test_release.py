@@ -1,6 +1,6 @@
 """Tests for scripts/engine/release.py (tags, the asset set, checksums, the one
 version) and for the shape of the release train, .github/workflows/publish.yml,
-and the release pipeline it shares with ci.yml, release-pipeline.yml
+and the release pipeline it shares with release-check.yml, release-pipeline.yml
 (language-server#196, opentide#801, #840).
 
     python3 -m unittest discover -s scripts -p 'test_*.py'
@@ -651,7 +651,7 @@ class LockstepTest(unittest.TestCase):
                 release.npm_problems("1.2.3-rc.1"),
                 [f"{manifest['name']} is at 1.2.2, not 1.2.3-rc.1"],
             )
-            # A CI build's development version (ci.yml's `packages` artifacts).
+            # A CI build's development version (release-check.yml's artifacts).
             release.set_npm_version("1.2.3-dev.42")
             self.assertEqual(release.npm_problems("1.2.3-dev.42"), [])
             for bad in ["1.2", "1.2.3-dev.0", "1.2.3-beta.1", "v1.2.3"]:
@@ -712,7 +712,7 @@ class LockstepTest(unittest.TestCase):
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 WORKFLOW = WORKFLOWS / "publish.yml"
-#: The one release pipeline publish.yml and ci.yml call: every build, the
+#: The one release pipeline publish.yml and release-check.yml call: every build, the
 #: assembled artifacts, the smoke tests and the antivirus gate.
 PIPELINE = WORKFLOWS / "release-pipeline.yml"
 
@@ -1000,7 +1000,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         for job in minting:
             # Every job states its permissions, so none inherits a token.
             self.assertIn("permissions:", jobs[job], job)
-        # The asset and package builds, which ci.yml also runs, hold none.
+        # The asset and package builds, which release-check.yml also runs, hold none.
         for path in (PIPELINE,):
             self.assertNotIn("id-token", path.read_text(encoding="utf-8"), path.name)
             self.assertNotIn("secrets.", path.read_text(encoding="utf-8"), path.name)
@@ -1189,12 +1189,15 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertIn("release.py legal bindings/node bindings/node/npm/*/", pack)
         self.assertIn("release.legal_files()", pack)
         self.assertIn("npm/1-native/*.tgz npm/2-package/*.tgz", pack)
-        # ci.yml runs this smoke on the release tier and the nightly: its
-        # `release` job is this build, so no job of its own repeats the test.
-        ci = workflow_jobs(WORKFLOWS / "ci.yml")
-        self.assertIn("uses: ./.github/workflows/release-pipeline.yml", ci["release"])
-        self.assertIn("needs.changes.outputs.mode == 'nightly'", ci["release"])
-        self.assertNotIn("npm-local-registry/test.mjs", "\n".join(ci.values()))
+        # release-check.yml runs this smoke on a release pull request, and the
+        # nightly calls it: its `release` job is this build, so no job of its
+        # own repeats the test.
+        check = workflow_jobs(WORKFLOWS / "release-check.yml")
+        self.assertIn("uses: ./.github/workflows/release-pipeline.yml", check["release"])
+        nightly = workflow_jobs(WORKFLOWS / "nightly.yml")
+        self.assertIn("uses: ./.github/workflows/release-check.yml", nightly["packages"])
+        for jobs in (check, nightly, workflow_jobs(WORKFLOWS / "ci.yml")):
+            self.assertNotIn("npm-local-registry/test.mjs", "\n".join(jobs.values()))
 
     def test_the_local_registry_has_no_uplink_and_pinned_tools(self) -> None:
         here = Path(__file__).resolve().parent / "npm-local-registry"

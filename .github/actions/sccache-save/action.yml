@@ -1,27 +1,63 @@
-# sccache's statistics, then the job's compiler cache saved when `save` says so.
+# sccache's statistics, then the job's compiler cache saved when it should be.
 # Call it with `if: ${{ !cancelled() }}` (the statistics are read after a
 # failure too) and put the job's save policy, with `job.status == 'success'`,
 # in `save`: a composite cannot see whether the job's earlier steps passed.
+#
+# Given `save`, it saves (./.github/actions/rust-setup says why) when the run
+# restored no copy of the family, or none of this week, or when its Rust
+# compiles hit the cache less than STALE_PERCENT of the time over at least
+# STALE_MISSES misses: the copy is stale (a Cargo.lock change), not merely
+# missing the crates this commit changed. A copy saved for every push would
+# crowd the 10 GB GitHub keeps.
 name: sccache save
 description: The compiler cache's statistics, and the cache saved under the job's policy.
 
 inputs:
   key:
-    description: The key ./.github/actions/rust-setup restored (its `key` output).
+    description: The key ./.github/actions/rust-setup gave (its `key` output).
     required: true
   save:
-    description: "'true' saves the cache under `key`."
+    description: "'true': this run may save (the job passed and rust-setup's `save` said so)."
     required: true
 
 runs:
   using: composite
   steps:
     - name: Compiler cache statistics
+      id: stats
       shell: bash
-      run: sccache --show-stats
+      env:
+        SAVE: ${{ inputs.save }}
+        STALE_PERCENT: "60"
+        STALE_MISSES: "100"
+      run: |
+        sccache --show-stats
+        stale=false
+        hits="$(sccache --show-stats --stats-format=json | jq '.stats.cache_hits.counts.Rust // 0')"
+        misses="$(sccache --show-stats --stats-format=json | jq '.stats.cache_misses.counts.Rust // 0')"
+        if (( misses >= STALE_MISSES && hits * 100 < STALE_PERCENT * (hits + misses) )); then
+          stale=true
+        fi
+        why=""
+        if [[ "${SAVE}" == "true" ]]; then
+          if [[ -z "${SCCACHE_MATCHED_KEY:-}" ]]; then
+            why="no copy of the family was restored"
+          elif [[ "${SCCACHE_MATCHED_KEY}" != "${SCCACHE_WEEK_PREFIX:-}"* ]]; then
+            why="the restored copy is from an earlier week (${SCCACHE_MATCHED_KEY})"
+          elif [[ "${stale}" == "true" ]]; then
+            why="the restored copy is stale: ${hits} Rust hits, ${misses} misses"
+          fi
+        fi
+        if [[ -n "${why}" ]]; then
+          echo "Saving the compiler cache: ${why}."
+          echo "save=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "Not saving the compiler cache (${hits} Rust hits, ${misses} misses; may save: ${SAVE})."
+          echo "save=false" >> "$GITHUB_OUTPUT"
+        fi
 
     - name: Save the compiler cache
-      if: inputs.save == 'true'
+      if: steps.stats.outputs.save == 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.SCCACHE_DIR }}
