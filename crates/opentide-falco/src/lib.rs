@@ -128,6 +128,27 @@ pub struct Context {
     /// bundled Falco defaults, and one that a tenant lacks is an error that
     /// names it. Empty (no snapshot): the bundled defaults, and a warning.
     pub tenants: Vec<(String, std::sync::Arc<opentide_core::sysdig::TenantNames>)>,
+    /// The workspace's `falco::1.0` definitions (falco-1.0, Resolution;
+    /// #3493): a bare name resolves against them after the block, before
+    /// the snapshot. Empty: no definitions.
+    pub definitions: std::sync::Arc<[opentide_core::sysdig::Definition]>,
+    /// The tenants the block's `tenants` key names, when it names any:
+    /// without a snapshot, the definitions must deploy to these.
+    pub block_tenants: Option<Vec<String>>,
+}
+
+/// Whether the workspace's definitions define a name for the rule's tenants
+/// ([`Context::workspace_macro`], [`Context::workspace_list`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkspaceName<'a> {
+    /// No workspace definition has the name: resolution goes on to the
+    /// snapshot.
+    Undefined,
+    /// A definition of the name deploys to every tenant the rule reaches.
+    Deployed,
+    /// Definitions have the name, but none deploys to these tenants (empty:
+    /// to no tenant at all): `sysdig_falco_not_deployed`.
+    NotDeployed(Vec<&'a str>),
 }
 
 impl Context {
@@ -156,6 +177,12 @@ impl Context {
         if self.macros.contains_key(name) {
             return true;
         }
+        match self.workspace_macro(name) {
+            WorkspaceName::Deployed => return true,
+            // Reported as `sysdig_falco_not_deployed`, not as unknown.
+            WorkspaceName::NotDeployed(_) => return false,
+            WorkspaceName::Undefined => {}
+        }
         if self.snapshotted() {
             return self.lacking_macro(name).is_empty();
         }
@@ -168,6 +195,11 @@ impl Context {
     fn is_list(&self, name: &str) -> bool {
         if self.lists.contains_key(name) {
             return true;
+        }
+        match self.workspace_list(name) {
+            WorkspaceName::Deployed => return true,
+            WorkspaceName::NotDeployed(_) => return false,
+            WorkspaceName::Undefined => {}
         }
         if self.snapshotted() {
             return self.lacking_list(name).is_empty();
@@ -245,6 +277,49 @@ impl Context {
         out
     }
 
+    /// Whether the workspace's macro definitions define `name` for the
+    /// tenants the rule reaches ([`WorkspaceName`]).
+    pub fn workspace_macro(&self, name: &str) -> WorkspaceName<'_> {
+        self.workspace_name(opentide_core::sysdig::DefinitionKind::Macro, name)
+    }
+
+    /// Whether the workspace's list definitions define `name` for the
+    /// tenants the rule reaches ([`WorkspaceName`]).
+    pub fn workspace_list(&self, name: &str) -> WorkspaceName<'_> {
+        self.workspace_name(opentide_core::sysdig::DefinitionKind::List, name)
+    }
+
+    /// The workspace definitions of `kind` named `name`, in workspace order.
+    pub fn workspace_definitions(
+        &self,
+        kind: opentide_core::sysdig::DefinitionKind,
+        name: &str,
+    ) -> impl Iterator<Item = &opentide_core::sysdig::Definition> {
+        self.definitions
+            .iter()
+            .filter(move |d| d.kind == kind && d.name == name)
+    }
+
+    /// The tenants the rule reaches: the snapshotted ones it deploys to,
+    /// else those its block names; `None` when neither is known (no
+    /// snapshot and no `tenants` key: every tenant).
+    pub(crate) fn reached(&self) -> Option<Vec<&str>> {
+        if self.snapshotted() {
+            return Some(self.tenants.iter().map(|(t, _)| t.as_str()).collect());
+        }
+        self.block_tenants
+            .as_ref()
+            .map(|tenants| tenants.iter().map(String::as_str).collect())
+    }
+
+    fn workspace_name(
+        &self,
+        kind: opentide_core::sysdig::DefinitionKind,
+        name: &str,
+    ) -> WorkspaceName<'_> {
+        workspace_verdict(&self.definitions, kind, name, self.reached())
+    }
+
     /// The source is one the catalogue knows, so its fields can be checked.
     fn known_source(&self) -> bool {
         Catalog::cached().source(self.source()).is_some()
@@ -309,6 +384,54 @@ fn setting_context(setting: &opentide_highlight::Setting<'_>) -> Context {
         }
     } else {
         Context::default()
+    }
+}
+
+/// Whether `definitions` define `name` (a macro or list, `kind`) for the
+/// tenants `reached` (`None`: every tenant) ([`WorkspaceName`]).
+pub(crate) fn workspace_verdict<'a>(
+    definitions: &[opentide_core::sysdig::Definition],
+    kind: opentide_core::sysdig::DefinitionKind,
+    name: &str,
+    reached: Option<Vec<&'a str>>,
+) -> WorkspaceName<'a> {
+    let defined: Vec<&opentide_core::sysdig::Definition> = definitions
+        .iter()
+        .filter(|d| d.kind == kind && d.name == name)
+        .collect();
+    if defined.is_empty() {
+        return WorkspaceName::Undefined;
+    }
+    match reached {
+        Some(reached) => {
+            let lacking: Vec<&str> = reached
+                .into_iter()
+                .filter(|tenant| !defined.iter().any(|d| d.deploys_to(tenant)))
+                .collect();
+            if lacking.is_empty() {
+                WorkspaceName::Deployed
+            } else {
+                WorkspaceName::NotDeployed(lacking)
+            }
+        }
+        None if defined.iter().any(|d| d.deploys()) => WorkspaceName::Deployed,
+        None => WorkspaceName::NotDeployed(Vec::new()),
+    }
+}
+
+/// The `sysdig_falco_not_deployed` message for the macro or list (`what`)
+/// `name`, which the workspace defines but not for `tenants` (empty: for no
+/// tenant at all).
+pub(crate) fn not_deployed(name: &str, what: &str, tenants: &[&str]) -> String {
+    if tenants.is_empty() {
+        format!(
+            "`{name}` is a workspace Falco {what} definition that deploys to no tenant (not enabled, or its status deploys nothing): Sysdig has no `{name}` to resolve"
+        )
+    } else {
+        format!(
+            "`{name}` is a workspace Falco {what} definition that does not deploy to {}: add the tenant to its `tenants`, or define it there",
+            tenants_shown(tenants)
+        )
     }
 }
 

@@ -483,12 +483,21 @@ pub(crate) fn misplaced_lists(
 }
 
 /// How many items the list `name` expands to: the block's or the default
-/// one's, else a tenant's (#3493), the first snapshot that has it.
+/// one's, else the workspace definitions' (falco-1.0), else a tenant's
+/// (#3493), the first snapshot that has it.
 fn list_len(ctx: &Context, name: &str) -> usize {
     lists_in_order(ctx)
         .iter()
         .find(|(n, _)| n == name)
         .map(|(_, items)| items.len())
+        .or_else(|| {
+            // A workspace definition's items: its base's and its appends'.
+            let items: usize = ctx
+                .workspace_definitions(opentide_core::sysdig::DefinitionKind::List, name)
+                .map(|d| d.items.len())
+                .sum();
+            (items > 0).then_some(items)
+        })
         .or_else(|| {
             ctx.tenants
                 .iter()

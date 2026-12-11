@@ -241,6 +241,58 @@ pub struct TenantNames {
 /// Every snapshotted tenant's [`TenantNames`], by tenant name.
 pub type Tenants = std::collections::BTreeMap<String, std::sync::Arc<TenantNames>>;
 
+/// Whether a workspace Falco definition is a macro or a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefinitionKind {
+    /// A macro (`falco.macro`).
+    Macro,
+    /// A list (`falco.list`).
+    List,
+}
+
+/// A workspace `falco::1.0` definition as name resolution reads it
+/// (falco-1.0, Resolution; opentidehq/opentide#3493): a rule's bare name
+/// resolves against the block, then the workspace's definitions that deploy
+/// to the rule's tenants, then the tenant snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Definition {
+    /// A macro or a list.
+    pub kind: DefinitionKind,
+    /// The macro's or list's name.
+    pub name: String,
+    /// The entry appends to the definition of that name.
+    pub append: bool,
+    /// A macro's condition, lines joined with single spaces; empty for a
+    /// list.
+    pub condition: String,
+    /// A list's items; empty for a macro.
+    pub items: Vec<String>,
+    /// The tenants it deploys to: `None`, every Sysdig tenant; an empty
+    /// list, none (the block is not enabled, or its status's strategy
+    /// deploys nothing).
+    pub tenants: Option<Vec<String>>,
+    /// The definition's file, workspace-relative, for messages and hover.
+    pub path: String,
+}
+
+impl Definition {
+    /// The definition deploys to `tenant`.
+    #[must_use]
+    pub fn deploys_to(&self, tenant: &str) -> bool {
+        self.tenants
+            .as_ref()
+            .is_none_or(|tenants| tenants.iter().any(|t| t == tenant))
+    }
+
+    /// The definition deploys to some tenant.
+    #[must_use]
+    pub fn deploys(&self) -> bool {
+        self.tenants
+            .as_ref()
+            .is_none_or(|tenants| !tenants.is_empty())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

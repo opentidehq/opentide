@@ -16,12 +16,15 @@ use crate::tide::yaml::YamlNode;
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use opentide_core::sysdig::{TenantNames, Tenants};
+use opentide_core::sysdig::{Definition, TenantNames, Tenants};
 
 thread_local! {
     /// The workspace's snapshotted Sysdig tenants for the analysis running
     /// on this thread ([`with_sysdig_tenants`]).
     static SYSDIG_TENANTS: RefCell<Option<Arc<Tenants>>> = const { RefCell::new(None) };
+    /// The workspace's `falco::1.0` definitions for the analysis running on
+    /// this thread ([`with_falco_definitions`]).
+    static FALCO_DEFINITIONS: RefCell<Option<Arc<[Definition]>>> = const { RefCell::new(None) };
 }
 
 /// Runs `f` with `tenants` as the workspace's snapshotted Sysdig tenants
@@ -54,6 +57,48 @@ pub fn with_sysdig_tenants<R>(tenants: Option<Arc<Tenants>>, f: impl FnOnce() ->
     let previous = SYSDIG_TENANTS.with(|cell| cell.replace(tenants));
     let _restore = Restore(previous);
     f()
+}
+
+/// Runs `f` with `definitions` as the workspace's `falco::1.0` definitions
+/// (falco-1.0, Resolution; #3493): a Sysdig block's bare names resolve
+/// against them after the block, before the snapshot. As
+/// [`with_sysdig_tenants`]: `None` keeps an enclosing scope, the scope is
+/// the calling thread's, and nothing outlives the call.
+pub fn with_falco_definitions<R>(
+    definitions: Option<Arc<[Definition]>>,
+    f: impl FnOnce() -> R,
+) -> R {
+    let Some(definitions) = definitions else {
+        return f();
+    };
+    struct Restore(Option<Arc<[Definition]>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            FALCO_DEFINITIONS.with(|cell| *cell.borrow_mut() = previous);
+        }
+    }
+    let previous = FALCO_DEFINITIONS.with(|cell| cell.replace(Some(definitions)));
+    let _restore = Restore(previous);
+    f()
+}
+
+/// The workspace's definitions in scope ([`with_falco_definitions`]).
+fn scoped_definitions() -> Arc<[Definition]> {
+    FALCO_DEFINITIONS.with(|cell| cell.borrow().clone().unwrap_or_else(|| Arc::from([])))
+}
+
+/// The tenants the block's `tenants` key names, when it names any.
+fn named_tenants(block: Node<'_>) -> Option<Vec<String>> {
+    block
+        .get("tenants")
+        .and_then(|t| t.as_sequence())
+        .map(|tenants| {
+            tenants
+                .iter()
+                .filter_map(|t| t.as_str().map(str::to_owned))
+                .collect()
+        })
 }
 
 /// The snapshotted tenants a block deploys to: those its `tenants` names,
@@ -100,6 +145,8 @@ pub(crate) fn context_for(block: Option<Node<'_>>, field_path: &[String]) -> Con
         source: text(block.get("source")).filter(|s| !s.trim().is_empty()),
         sysdig: true,
         tenants: block_tenants(block),
+        definitions: scoped_definitions(),
+        block_tenants: named_tenants(block),
         ..Context::default()
     };
     if let Some(macros) = block.get("macros").and_then(|m| m.as_sequence()) {

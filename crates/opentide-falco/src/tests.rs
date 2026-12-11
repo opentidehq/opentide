@@ -2875,3 +2875,244 @@ fn the_kept_expansion_follows_the_blocks_list_order() {
     // Loaded after: `zz_b`'s one item is the name.
     assert!(!misplaced(&block(["zz_b", "zz_a"])));
 }
+
+/// A workspace `falco::1.0` definition of `kind`, deploying to `tenants`
+/// (`None`: every tenant; empty: none).
+fn workspace_definition(
+    kind: opentide_core::sysdig::DefinitionKind,
+    name: &str,
+    tenants: Option<&[&str]>,
+) -> opentide_core::sysdig::Definition {
+    opentide_core::sysdig::Definition {
+        kind,
+        name: name.to_owned(),
+        append: false,
+        condition: if kind == opentide_core::sysdig::DefinitionKind::Macro {
+            "evt.type = execve".to_owned()
+        } else {
+            String::new()
+        },
+        items: if kind == opentide_core::sysdig::DefinitionKind::List {
+            vec!["10.0.0.1".to_owned(), "10.0.0.2".to_owned()]
+        } else {
+            Vec::new()
+        },
+        tenants: tenants.map(|t| t.iter().map(|t| (*t).to_owned()).collect()),
+        path: format!("objects/falco-definitions/{name}.yaml"),
+    }
+}
+
+/// A Sysdig context with these workspace definitions, snapshotted tenants,
+/// and block `tenants`.
+fn with_definitions(
+    definitions: Vec<opentide_core::sysdig::Definition>,
+    tenants: Vec<(&str, std::sync::Arc<opentide_core::sysdig::TenantNames>)>,
+    block_tenants: Option<&[&str]>,
+) -> Context {
+    Context {
+        sysdig: true,
+        macro_condition: true,
+        definitions: std::sync::Arc::from(definitions),
+        block_tenants: block_tenants.map(|t| t.iter().map(|t| (*t).to_owned()).collect()),
+        tenants: tenants
+            .into_iter()
+            .map(|(t, n)| (t.to_owned(), n))
+            .collect(),
+        ..Context::default()
+    }
+}
+
+/// #3493, falco-1.0 Resolution: a bare name resolves against the block, then
+/// the workspace's definitions that deploy to the rule's tenants, then the
+/// snapshot. A name a definition has but not for a tenant the rule reaches
+/// is `sysdig_falco_not_deployed`.
+#[test]
+fn workspace_definitions_resolve_before_the_snapshot() {
+    use opentide_core::sysdig::DefinitionKind::Macro;
+    let rule = "ws_macro and proc.name = bash";
+    let every = workspace_definition(Macro, "ws_macro", None);
+    let eu3_only = workspace_definition(Macro, "ws_macro", Some(&["eu3"]));
+    let nowhere = workspace_definition(Macro, "ws_macro", Some(&[]));
+    // Without a snapshot: a definition that deploys somewhere is known.
+    assert!(
+        codes_of(
+            rule,
+            &with_definitions(vec![every.clone()], Vec::new(), None)
+        )
+        .is_empty()
+    );
+    assert!(
+        codes_of(
+            rule,
+            &with_definitions(vec![eu3_only.clone()], Vec::new(), None)
+        )
+        .is_empty()
+    );
+    // The block's tenants must each be reached.
+    assert!(
+        codes_of(
+            rule,
+            &with_definitions(vec![eu3_only.clone()], Vec::new(), Some(&["eu3"]))
+        )
+        .is_empty()
+    );
+    let d = analyze_with(
+        rule,
+        &with_definitions(vec![eu3_only.clone()], Vec::new(), Some(&["eu3", "us2"])),
+    )
+    .diagnostics;
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(
+        (d[0].code.as_str(), d[0].severity),
+        (codes::SYSDIG_FALCO_NOT_DEPLOYED, Severity::Error)
+    );
+    assert!(
+        d[0].message.contains("tenant `us2`") && !d[0].message.contains("eu3"),
+        "{}",
+        d[0].message
+    );
+    // A definition that deploys nowhere.
+    let d = analyze_with(rule, &with_definitions(vec![nowhere], Vec::new(), None)).diagnostics;
+    assert_eq!(d[0].code, codes::SYSDIG_FALCO_NOT_DEPLOYED, "{d:?}");
+    assert!(
+        d[0].message.contains("deploys to no tenant"),
+        "{}",
+        d[0].message
+    );
+    // With a snapshot that lacks the name, the workspace still defines it.
+    let empty = tenant(&[], &[], &[]);
+    assert!(
+        codes_of(
+            rule,
+            &with_definitions(
+                vec![every.clone()],
+                vec![("eu3", std::sync::Arc::clone(&empty))],
+                None
+            )
+        )
+        .is_empty()
+    );
+    // ...for each snapshotted tenant it deploys to; another is named.
+    let d = analyze_with(
+        rule,
+        &with_definitions(
+            vec![eu3_only],
+            vec![
+                ("eu3", std::sync::Arc::clone(&empty)),
+                ("us2", std::sync::Arc::clone(&empty)),
+            ],
+            None,
+        ),
+    )
+    .diagnostics;
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].code, codes::SYSDIG_FALCO_NOT_DEPLOYED);
+    assert!(d[0].message.contains("tenant `us2`"), "{}", d[0].message);
+    // The block's own macro comes first.
+    let mut block = with_definitions(
+        vec![workspace_definition(Macro, "ws_macro", Some(&[]))],
+        Vec::new(),
+        None,
+    );
+    block
+        .macros
+        .insert("ws_macro".into(), "proc.name = x".into());
+    assert!(codes_of(rule, &block).is_empty());
+    // No definitions: unchanged.
+    let d = analyze_with(rule, &with_definitions(Vec::new(), Vec::new(), None)).diagnostics;
+    assert_eq!(
+        (d[0].code.as_str(), d[0].severity),
+        (codes::FALCO_UNKNOWN_MACRO, Severity::Warning)
+    );
+}
+
+/// #3493, falco-1.0 Resolution: a workspace list definition, in a value
+/// list and bare, as a macro definition.
+#[test]
+fn workspace_list_definitions_resolve_before_the_snapshot() {
+    use opentide_core::sysdig::DefinitionKind::List;
+    let empty = tenant(&[], &[], &[]);
+    // A workspace list, in a value list and bare.
+    let list = workspace_definition(List, "ws_ips", None);
+    assert!(
+        codes_of(
+            "fd.sip in (ws_ips)",
+            &with_definitions(vec![list.clone()], Vec::new(), None)
+        )
+        .is_empty()
+    );
+    assert!(
+        codes_of(
+            "fd.sip in (ws_ips)",
+            &with_definitions(
+                vec![list],
+                vec![("eu3", std::sync::Arc::clone(&empty))],
+                None
+            )
+        )
+        .is_empty()
+    );
+    let d = analyze_with(
+        "fd.sip in (ws_ips)",
+        &with_definitions(
+            vec![workspace_definition(List, "ws_ips", Some(&["eu3"]))],
+            Vec::new(),
+            Some(&["us2"]),
+        ),
+    )
+    .diagnostics;
+    assert_eq!(
+        d.iter().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+        [codes::SYSDIG_FALCO_NOT_DEPLOYED],
+        "{d:?}"
+    );
+    let d = analyze_with(
+        "proc.name in ws_names",
+        &with_definitions(
+            vec![workspace_definition(List, "ws_names", Some(&[]))],
+            Vec::new(),
+            None,
+        ),
+    )
+    .diagnostics;
+    assert_eq!(d[0].code, codes::SYSDIG_FALCO_NOT_DEPLOYED, "{d:?}");
+}
+
+/// A workspace list's items count as a block list's do: a bare right-hand
+/// side naming a list of several items is misplaced, of one item is not;
+/// and a definition of the other kind leaves the name to the snapshot.
+#[test]
+fn workspace_definitions_are_read_by_kind_and_name() {
+    use opentide_core::sysdig::DefinitionKind::List;
+    let one = |name: &str| {
+        let mut list = workspace_definition(List, name, None);
+        list.items.truncate(1);
+        list
+    };
+    let two = workspace_definition(List, "ws_ips", None);
+    assert_eq!(
+        codes_of(
+            "fd.sip in ws_ips",
+            &with_definitions(vec![two, one("other")], Vec::new(), None)
+        ),
+        [codes::FALCO_MISPLACED_LIST]
+    );
+    assert!(
+        codes_of(
+            "fd.sip in ws_ips",
+            &with_definitions(vec![one("ws_ips"), one("other")], Vec::new(), None)
+        )
+        .is_empty()
+    );
+    // A list definition is no macro definition: a macro of its name is
+    // unknown, not an undeployed definition.
+    let mut nowhere = workspace_definition(List, "ws_x", Some(&[]));
+    nowhere.items.truncate(1);
+    assert_eq!(
+        codes_of(
+            "ws_x and proc.name = a",
+            &with_definitions(vec![nowhere], Vec::new(), None)
+        ),
+        [codes::FALCO_UNKNOWN_MACRO]
+    );
+}

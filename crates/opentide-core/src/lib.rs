@@ -3885,6 +3885,8 @@ pub mod codes {
             => "A Falco definition's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword.";
         FALCO_DEFINITION_PLATFORM = "falco_definition_platform"
             => "A Falco definition deploys to Sysdig only: `configurations` holds `sysdig`, with a `status` and no keys but `enabled`, `status`, `tenants` and `flags`.";
+        SYSDIG_FALCO_NOT_DEPLOYED = "sysdig_falco_not_deployed"
+            => "A rule names a workspace Falco definition that does not deploy to the rule's tenant: its `tenants`, `enabled` or status leaves that tenant out, so the name is undefined there.";
 
         // --- A query, whatever its language.
         // A query on its own at the `rule` position names no platform (#1993).

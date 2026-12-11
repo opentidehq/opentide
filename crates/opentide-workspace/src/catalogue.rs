@@ -433,7 +433,7 @@ fn paths(
 }
 
 /// Status name to strategy, from `deployment.toml` as written.
-fn status_strategies(deployment: Option<Node<'_>>) -> HashMap<String, String> {
+pub(crate) fn status_strategies(deployment: Option<Node<'_>>) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let statuses = deployment.and_then(|d| get(d, "statuses"));
     if let Some(Value::Seq(entries)) = statuses.map(Node::value) {

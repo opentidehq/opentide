@@ -128,6 +128,15 @@ pub(crate) struct Root {
         reason = "None: not read yet; Some(None): read, no snapshot; Some(Some(tenants)): read"
     )]
     sysdig: RefCell<Option<Option<Arc<opentide_core::sysdig::Tenants>>>>,
+    /// The root's `falco::1.0` definitions (`objects/falco-definitions/`),
+    /// read from disk on the first request that needs them (falco-1.0,
+    /// #3493): `Some(None)` when there are none. Dropped when an object file
+    /// changes on disk, or every batch when no watcher reports changes.
+    #[expect(
+        clippy::option_option,
+        reason = "None: not read yet; Some(None): read, no definitions; Some(Some(definitions)): read"
+    )]
+    falco: RefCell<Option<Option<Arc<[opentide_core::sysdig::Definition]>>>>,
     /// The last `visibility.toml` text that parsed: a buffer that is not
     /// TOML yet (mid-edit) keeps these declarations.
     #[expect(
@@ -172,6 +181,43 @@ impl Root {
         self.sysdig.borrow_mut().take();
     }
 
+    /// An object file changed on disk: the `falco::1.0` definitions are
+    /// read again on the next request.
+    pub(crate) fn drop_falco(&self) {
+        self.falco.borrow_mut().take();
+    }
+
+    /// The object file at `path` changed on disk: the definitions are read
+    /// again on the next request ([`Root::drop_falco`]). Whether the file
+    /// was a `falco::1.0` definition or is one now, so that every analysis,
+    /// whose names resolve against the definitions, is out of date.
+    pub(crate) fn falco_changed(&self, path: &Path) -> bool {
+        let relative = path
+            .strip_prefix(&self.path)
+            .map(opentide_workspace::index::posix)
+            .unwrap_or_default();
+        let was = self.falco.borrow().as_ref().is_some_and(|read| {
+            read.as_ref()
+                .is_some_and(|definitions| definitions.iter().any(|d| d.path == relative))
+        });
+        self.drop_falco();
+        let is = std::fs::read_to_string(path).is_ok_and(|text| text.contains("falco::1.0"));
+        was || is
+    }
+
+    /// The root's `falco::1.0` definitions, read once ([`Root::falco`]).
+    fn falco_definitions(&self) -> Option<Arc<[opentide_core::sysdig::Definition]>> {
+        if let Some(read) = self.falco.borrow().as_ref() {
+            return read.clone();
+        }
+        let definitions =
+            opentide_workspace::catalogs::falco::definitions(&opentide_workspace::OsFs, &self.path);
+        let read: Option<Arc<[opentide_core::sysdig::Definition]>> =
+            (!definitions.is_empty()).then(|| Arc::from(definitions));
+        *self.falco.borrow_mut() = Some(read.clone());
+        read
+    }
+
     /// The root's snapshotted Sysdig tenants, read once ([`Root::sysdig`]);
     /// `warn` hears of each snapshot that does not read, once per read.
     fn sysdig_tenants(&self, warn: impl Fn(&str)) -> Option<Arc<opentide_core::sysdig::Tenants>> {
@@ -198,6 +244,7 @@ impl Root {
             visibility: None,
             catalog: CatalogState::default(),
             sysdig: RefCell::default(),
+            falco: RefCell::default(),
             good_visibility: RefCell::default(),
             disk_visibility: RefCell::default(),
             checks: RefCell::default(),
@@ -1313,6 +1360,12 @@ impl WorkspaceHost for SessionHost<'_> {
             .and_then(|i| self.session.roots.get(i))
             .and_then(|root| root.sysdig_tenants(|message| self.session.log_warning(message)))
     }
+
+    fn falco_definitions(&self) -> Option<Arc<[opentide_core::sysdig::Definition]>> {
+        self.root
+            .and_then(|i| self.session.roots.get(i))
+            .and_then(Root::falco_definitions)
+    }
 }
 
 impl SessionHost<'_> {
@@ -1492,8 +1545,10 @@ impl Session {
         {
             r.checked.set(self.batch.get());
             if !self.caps.watch_files {
-                // Nothing reports a sync: the snapshots are read again.
+                // Nothing reports a sync or a saved definition: the
+                // snapshots and the definitions are read again.
                 r.drop_sysdig();
+                r.drop_falco();
             }
             let mut disk = r.disk.borrow_mut();
             if !disk.loaded || !self.caps.watch_files {
