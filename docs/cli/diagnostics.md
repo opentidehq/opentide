@@ -84,6 +84,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`credentials`](#credentials) | Per configured tenant, whether every `$VARIABLE` its setup names is set. |
 | [`crowdstrike_unsupported`](#crowdstrike_unsupported) | Retired in engine 0.12.0; CrowdStrike queries are now checked as CQL: see the `cql_*` codes. |
 | [`cve_lookup_unavailable`](#cve_lookup_unavailable) | A threat lists CVE identifiers, but Vulnerability-Lookup could not be reached to check them. |
+| [`datadog_calculated_field`](#datadog_calculated_field) | A Datadog calculated field is set on a rule with no `schedule`, has no `name` or `expression`, or shares its name with another. |
 | [`datadog_calculated_field_in_rule`](#datadog_calculated_field_in_rule) | A detection rule's query names a calculated field (`#name`): real-time detection rules have none, so the clause never matches. |
 | [`datadog_case_name`](#datadog_case_name) | A Datadog rule with more than one case leaves a case unnamed, or names two cases alike. |
 | [`datadog_cidr`](#datadog_cidr) | A Datadog `CIDR()` call does not name an `@attribute` first, has no block, or has an argument that is not an IPv4 or IPv6 CIDR block. |
@@ -119,6 +120,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_rule_invalid`](#datadog_rule_invalid) | Datadog refused the rule: its validation, or a write, answered `400`. |
 | [`datadog_rule_missing`](#datadog_rule_missing) | The rule a deployment state names no longer exists on the Datadog tenant. |
 | [`datadog_rule_recreated`](#datadog_rule_recreated) | The rule a deployment state names was gone, and deploy created it again. |
+| [`datadog_rule_reference`](#datadog_rule_reference) | A Datadog signals query's `rules` names no rule of the workspace with a `datadog` block, the rule itself, or a rule with no Datadog id on the tenant; or `rules` is on a query that is not `from: signals`. |
+| [`datadog_schedule`](#datadog_schedule) | A Datadog schedule's `rrule` is not an RFC 5545 recurrence rule, its `timezone` is not an IANA time zone, or its `start` is not `YYYY-MM-DDThh:mm:ss`. |
+| [`datadog_sequence`](#datadog_sequence) | A Datadog sequence has fewer than two or more than ten steps, a step named twice, a step condition over an unknown query, a query in no step, or a step after the first without `within`. |
 | [`datadog_severity`](#datadog_severity) | A case severity is not one of Datadog's five statuses. |
 | [`datadog_signal_group_by`](#datadog_signal_group_by) | A `signal.group_by` field is in no query's `group_by`. |
 | [`datadog_site`](#datadog_site) | A tenant's `site` is not a Datadog site, and no `api_url` is set. |
@@ -127,6 +131,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_tag`](#datadog_tag) | A tag Datadog would refuse. |
 | [`datadog_tenant_unauthorized`](#datadog_tenant_unauthorized) | Datadog refused the tenant's API or application key. |
 | [`datadog_tenant_unreachable`](#datadog_tenant_unreachable) | The Datadog tenant did not answer. |
+| [`datadog_third_party`](#datadog_third_party) | A Datadog third-party rule's query sets more than `query` and `group_by`, a case has no `query`, or a case of another method has one. |
 | [`datadog_unescaped_colon`](#datadog_unescaped_colon) | A Datadog search value holds an unescaped `:`, which Datadog refuses: only a field's `:` stands unescaped; escape it (`\:`). |
 | [`datadog_unescaped_special`](#datadog_unescaped_special) | A Datadog search term holds an unescaped `!`, or a value starts with an unescaped `-`, which Datadog reads as an exclusion: escape it with `\`. |
 | [`datadog_unknown_attribute`](#datadog_unknown_attribute) | A Datadog search field is a dotted bare key, searched as a tag, where an `@attribute` was probably meant. |
@@ -1892,6 +1897,26 @@ threat:
 
 Check network access to https://vulnerability.circl.lu (or the configured lookup URL and any proxy), then run `opentide validate --check cve` again. The identifiers themselves were not judged: the check failed open.
 
+## datadog_calculated_field
+
+A Datadog calculated field is set on a rule with no `schedule`, has no `name` or `expression`, or shares its name with another.
+
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). `calculated_fields` defines fields computed from each log (`expression: lower(@domain)`), which the queries read as `#name`. Datadog takes them on scheduled rules only ("Calculated fields are only allowed for Cloud SIEM scheduled rules"), and checks each expression when the rule is sent.
+
+### Example
+
+```yaml
+configurations:
+  datadog:
+    calculated_fields:
+      - name: dom
+        expression: lower(@domain)
+```
+
+### How to fix
+
+Add a `schedule` to the block, or remove `calculated_fields` and search the attribute itself.
+
 ## datadog_calculated_field_in_rule
 
 A detection rule's query names a calculated field (`#name`): real-time detection rules have none, so the clause never matches.
@@ -2254,7 +2279,7 @@ Spell the conditional or helper as the page does, or, if the text is meant to sh
 
 `detection.method` is not a detection method of `platform::datadog::1.0`.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). 1.0 takes `threshold`, `new_value`, `anomaly` and `impossible_travel`, written in lower case. Datadog no longer accepts new `signal_correlation` rules, and sequence rules, which correlate other rules' signals, wait for 1.x.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). The block takes `threshold`, `new_value`, `anomaly`, `impossible_travel`, `third_party` and `sequence`, written in lower case. `hardcoded` is the method of Datadog's own built-in rules: Datadog refuses to create one ("Cannot create rule with type log_detection & detection method hardcoded"), so no block can deploy it. Datadog no longer accepts new `signal_correlation` rules: to count other rules' signals, write a query `from: signals`, with `rules` naming them.
 
 ### Example
 
@@ -2262,12 +2287,12 @@ Severity: error. Reported by `opentide validate` on a `datadog` block (`platform
 configurations:
   datadog:
     detection:
-      method: sequence
+      method: hardcoded
 ```
 
 ### How to fix
 
-Use one of the four methods. To count another rule's signals, write a query `from: signals`.
+Use one of the six methods. To rebuild a built-in rule, write its query as a `threshold` rule.
 
 ## datadog_mixed_boolean
 
@@ -2532,6 +2557,70 @@ datadog_rule_recreated: Datadog rule abc-def-ghi no longer exists on the tenant;
 
 Commit the updated `.opentide/states/deployment/` shard. If the rule was deleted on purpose, set the block's status to a DELETION status instead.
 
+## datadog_rule_reference
+
+A Datadog signals query's `rules` names no rule of the workspace with a `datadog` block, the rule itself, or a rule with no Datadog id on the tenant; or `rules` is on a query that is not `from: signals`.
+
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`), and by `opentide deploy` and `validate query --live` for the tenant they reach. A query `from: signals` counts other rules' signals; `rules` lists those rules by their UUID, and opentide sends the ids Datadog gave them on the tenant (`@workflow.rule.id`). Deploy sends the rules named first, in one run, and reads each id from the deployment state: a rule not yet deployed to the tenant is refused before any request. A dry run with no tenant shows each id as `<rule:UUID>`.
+
+### Example
+
+```yaml
+configurations:
+  datadog:
+    queries:
+      - name: brute_force
+        from: signals
+        rules: [00000000-0000-4000-8003-000000000999]
+```
+
+### How to fix
+
+Name a rule of the workspace that has a `datadog` block, and deploy it to the tenant first (or in the same run).
+
+## datadog_schedule
+
+A Datadog schedule's `rrule` is not an RFC 5545 recurrence rule, its `timezone` is not an IANA time zone, or its `start` is not `YYYY-MM-DDThh:mm:ss`.
+
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A block with `schedule` is a scheduled rule: Datadog runs its queries on the recurrence `rrule` (`FREQ=HOURLY`, `FREQ=MINUTELY;INTERVAL=5`, `FREQ=DAILY;BYHOUR=6`), in `timezone`, from `start` if given. Datadog refuses an `rrule` it cannot read and a `timezone` it does not know (`Europe/Paris`, `UTC`).
+
+### Example
+
+```yaml
+configurations:
+  datadog:
+    schedule:
+      rrule: EVERY HOUR
+      timezone: Paris
+```
+
+### How to fix
+
+Write the recurrence in RFC 5545 form (`rrule: FREQ=HOURLY`) and an IANA zone name (`timezone: Europe/Paris`).
+
+## datadog_sequence
+
+A Datadog sequence has fewer than two or more than ten steps, a step named twice, a step condition over an unknown query, a query in no step, or a step after the first without `within`.
+
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). Under `detection.method: sequence`, `detection.steps` lists the steps in the order they must happen: each has a unique `name`, a `condition` over the block's queries (`failed > 5`), and a `window`; every step after the first has `within`, the time the step may follow the one before it. Datadog takes two to ten steps, each window and each `within` under one day, and refuses a step it cannot place. The cases' conditions name steps, not queries.
+
+### Example
+
+```yaml
+configurations:
+  datadog:
+    detection:
+      method: sequence
+      steps:
+        - name: failures
+          condition: failed > 5
+          window: 10m
+```
+
+### How to fix
+
+Add the step that must follow, with `within`: `- {name: success, condition: ok > 0, window: 5m, within: 30m}`.
+
 ## datadog_severity
 
 A case severity is not one of Datadog's five statuses.
@@ -2678,6 +2767,32 @@ datadog_tenant_unreachable: Cannot reach datadog tenant 'datadog-eu' at https://
 ### How to fix
 
 Check the tenant's `site` or `api_url`, the network and the proxy, then deploy again.
+
+## datadog_third_party
+
+A Datadog third-party rule's query sets more than `query` and `group_by`, a case has no `query`, or a case of another method has one.
+
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). Under `detection.method: third_party`, each query is a root query: the logs the rule turns into signals, with only `query` and `group_by`. Each case matches those logs with a `query` of its own and sets the signal's `severity`; a case takes no `condition`. The logs no case matches raise a signal of `detection.default_severity`, which is required. Under any other method a case has a `condition` and no `query`.
+
+### Example
+
+```yaml
+configurations:
+  datadog:
+    queries:
+      - query: source:guardduty
+        group_by: ["@detail.id"]
+    detection:
+      method: third_party
+      default_severity: info
+    cases:
+      - severity: high
+        condition: a > 0
+```
+
+### How to fix
+
+Give each case a `query` in place of its `condition` (`query: "@detail.severity:>7"`), and keep only `query` and `group_by` on the root queries.
 
 ## datadog_unescaped_colon
 

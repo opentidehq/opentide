@@ -1,0 +1,22 @@
+# Rule references on a query over logs: only a signals query counts other rules' signals.
+# Expected constraint code: datadog_rule_reference.
+name: Datadog rule references on a logs query
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000148
+  schema: rule::1.0
+  version: 1
+  created: "2026-12-11"
+  modified: "2026-12-11"
+  tlp: clear
+  author: Detection Engineering
+description: |
+  Rule references on a query over logs: only a signals query counts other rules' signals.
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: STAGING
+    queries:
+      - query: source:okta
+        rules: [00000000-0000-4000-8003-000000000110]
+    cases:
+      - condition: a > 0
