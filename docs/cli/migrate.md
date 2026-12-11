@@ -76,7 +76,7 @@ Offline, the schema and the source are still rewritten, and each policy name is 
 | `1` | A file could not be rewritten safely and was left unchanged, or there is no workspace (`failure.code` `workspace_not_found`) |
 | `2` | Policy names could not be resolved to ids (`failure.code` `needs_human_decision`) |
 
-`--json` reports `changed_files`, `blocked_files` (each file with what a person must decide), `failed_files`, and `policies`, each name resolved with its id.
+`--json` reports `changed_files`, `blocked_files` (each file with what a person must decide), `failed_files`, and `policies`: per file, each name resolved with its id (one name can be two policies of two types, in two files).
 
 ## Source
 

@@ -86,6 +86,9 @@ fn step(action: Action, status: &str, name: Option<&str>, policies: &[&str]) -> 
         tuning: falco.tuning,
         disable: strategy == StatusStrategy::Disablement,
         policies: policies.iter().map(|policy| (*policy).to_owned()).collect(),
+        // The cassette's policy, by name, as a tenant setup names it until
+        // #3447 (2/2).
+        tenant_names: true,
         recreate_refusal: None,
     }
 }
@@ -505,8 +508,7 @@ fn sysdig_a_rule_created_then_refused_keeps_its_id_and_a_refused_token_fails_the
             http: &http,
             cancel: &cancel,
         };
-        let request = DeployRequest::new("", Operation::Create, body.clone())
-            .with_policies(Some(vec![POLICY.to_owned()]));
+        let request = DeployRequest::new("", Operation::Create, body.clone()).with_policy_ids([7]);
         block_on(async { sysdig::Sysdig::default().deploy(cx, &request).await })
             .unwrap()
             .unwrap_err()
@@ -1711,10 +1713,12 @@ fn sysdig_a_policy_is_found_by_its_id_and_a_malformed_id_is_refused() {
         error.failure.message
     );
 
-    let stand = Stand::new(&["Other rule"]);
-    let malformed = create().with_policies(Some(vec!["007".to_owned()]));
-    let (outcomes, requests, _) = run_on(&stand, vec![malformed]);
-    let error = outcomes[0].as_ref().unwrap_err();
-    assert_eq!(error.failure.code, sysdig::POLICY_NAME);
-    assert!(requests.is_empty(), "{:?}", sent(&requests));
+    for (refused, code) in [("007", sysdig::POLICY_ID), (POLICY, sysdig::POLICY_NAME)] {
+        let stand = Stand::new(&["Other rule"]);
+        let malformed = create().with_policies(Some(vec![refused.to_owned()]));
+        let (outcomes, requests, _) = run_on(&stand, vec![malformed]);
+        let error = outcomes[0].as_ref().unwrap_err();
+        assert_eq!(error.failure.code, code, "{refused}");
+        assert!(requests.is_empty(), "{:?}", sent(&requests));
+    }
 }
