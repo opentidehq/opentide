@@ -1461,3 +1461,26 @@ fn a_generic_field_refuses_an_argument_as_libsinsp_does() {
         "{found:?}"
     );
 }
+
+/// An output template's `%` offers the source's fields: the Sysdig agent's
+/// under its profile, libsinsp's alone in plain Falco.
+#[test]
+fn output_completion_offers_the_profiles_fields() {
+    let names = |ctx: &crate::Context| -> Vec<String> {
+        crate::output_completions("user=%dns.dom", "user=%dns.dom".len(), ctx)
+            .into_iter()
+            .map(|item| item.label)
+            .collect()
+    };
+    assert!(
+        names(&sysdig_ctx()).iter().any(|n| n == "dns.domain"),
+        "{:?}",
+        names(&sysdig_ctx())
+    );
+    assert!(names(&crate::Context::default()).is_empty());
+    let proc: Vec<String> = crate::output_completions("x=%proc.na", 10, &crate::Context::default())
+        .into_iter()
+        .map(|item| item.label)
+        .collect();
+    assert!(proc.iter().any(|n| n == "proc.name"), "{proc:?}");
+}
