@@ -10080,7 +10080,7 @@ fn the_registrys_deployer_sends_the_rules_of_the_platforms_that_made_their_own()
 /// whose name a policy holds is refused its delete (`400`, `still being used
 /// by policies`), as Sysdig refuses it.
 #[derive(Clone)]
-struct SysdigPolicies(Arc<Mutex<(Json, Json)>>);
+struct SysdigPolicies(Arc<Mutex<(Json, Json)>>, Arc<Mutex<u32>>);
 
 impl SysdigPolicies {
     /// Rule 42, named *name*, and *policies* (`(id, rule names)`).
@@ -10100,7 +10100,21 @@ impl SysdigPolicies {
             })
             .collect();
         let policies = Json::parse(&format!("{{{}}}", listed.join(", "))).unwrap();
-        Self(Arc::new(Mutex::new((rules, policies))))
+        Self(Arc::new(Mutex::new((rules, policies))), Arc::default())
+    }
+
+    /// Answers the next *times* rule deletes `500`.
+    fn fail_deletes(&self, times: u32) {
+        *self.1.lock().unwrap() = times;
+    }
+
+    /// The ids of the rules held.
+    fn rules(&self) -> Vec<String> {
+        let held = self.0.lock().unwrap();
+        let Json::Object(rules) = &held.0 else {
+            return Vec::new();
+        };
+        rules.keys().cloned().collect()
     }
 
     /// The ids of the policies holding *name*.
@@ -10158,12 +10172,47 @@ impl wiremock::Respond for SysdigPolicies {
             policies.insert(id.to_owned(), taken.clone());
             return answer(&taken);
         }
+        if path == "/api/secure/rules" && request.method.as_str() == "POST" {
+            // A create (#3449): the next id, the body as sent.
+            let id = rules
+                .keys()
+                .filter_map(|id| id.parse::<i64>().ok())
+                .max()
+                .unwrap_or(41)
+                + 1;
+            let mut created = body();
+            if let Json::Object(created) = &mut created {
+                created.insert("id".into(), Json::Int(id));
+                created.insert("version".into(), Json::Int(1));
+            }
+            rules.insert(id.to_string(), created.clone());
+            return answer(&created);
+        }
+        if path == "/api/secure/rules/groups" {
+            // The rule-name lookup (#3451): the rules with exactly that name.
+            let name = request
+                .url
+                .query_pairs()
+                .find(|(key, _)| key == "name")
+                .map(|(_, value)| value.into_owned())
+                .unwrap_or_default();
+            let named: Vec<Json> = rules
+                .values()
+                .filter(|rule| rule.get("name").and_then(Json::as_str) == Some(name.as_str()))
+                .cloned()
+                .collect();
+            return answer(&Json::Array(named));
+        }
         if let Some(id) = path.strip_prefix("/api/secure/rules/") {
             let Some(rule) = rules.get(id).cloned() else {
                 return ResponseTemplate::new(404);
             };
             return match request.method.as_str() {
                 "GET" => answer(&rule),
+                "DELETE" if *self.1.lock().unwrap() > 0 => {
+                    *self.1.lock().unwrap() -= 1;
+                    ResponseTemplate::new(500).set_body_string(r#"{"message": "boom"}"#)
+                }
                 "DELETE" => {
                     let name = rule.get("name").cloned();
                     let holds = policies.values().any(|policy| {
@@ -10290,6 +10339,79 @@ fn sysdig_a_rule_moved_to_another_policy_leaves_the_one_state_records() {
     assert!(
         shard.contains(
             "\"lab\": {\n        \"id\": \"42\",\n        \"name\": \"Recorded rule\",\n        \
+             \"policies\": [\n          102\n        ]\n      }"
+        ),
+        "{shard}"
+    );
+}
+
+/// #3449 through `opentide deploy`: the block renamed its rule, so rule 42
+/// (`Old rule`) is replaced. The old rule's delete fails: the rule is a
+/// partial deploy, and the shard holds the new rule 43 with rule 42 pending
+/// (`replaces`, `replaces_name`). The next deploy finishes it: rule 42 is
+/// deleted and the shard drops `replaces`.
+#[test]
+fn sysdig_a_renamed_rule_is_replaced_and_a_partial_replacement_finished() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+    stand.fail_deletes(1);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000305";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, _) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let first = rows(&sent);
+    assert_eq!(first[0].0, "failed");
+    let error = first[0].1.as_deref().unwrap_or_default();
+    assert!(
+        error.starts_with(
+            "sysdig_deploy_partial: applied: rule 43 created, joined policy 102 ('policy 102'), \
+             left policy 102 ('policy 102'); not applied (sysdig_request_failed): delete rule \
+             42: HTTP 500: boom; the replacement still has to delete rule 42"
+        ),
+        "{error}"
+    );
+    assert_ne!(sent.result.exit, ExitCode::Success);
+    // The new rule runs; the old one runs nowhere, and is still pending.
+    assert_eq!(stand.holding("Recorded rule"), ["102"]);
+    assert_eq!(stand.holding("Old rule"), Vec::<String>::new());
+    assert_eq!(stand.rules(), ["42", "43"]);
+    let shard = shard_of(ws.path(), uuid);
+    assert!(
+        shard.contains(
+            "\"lab\": {\n        \"id\": \"43\",\n        \"name\": \"Recorded rule\",\n        \
+             \"policies\": [\n          102\n        ],\n        \"replaces\": \"42\",\n        \
+             \"replaces_name\": \"Old rule\"\n      }"
+        ),
+        "{shard}"
+    );
+
+    // The next deploy finishes the replacement.
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.rules(), ["43"]);
+    assert_eq!(stand.holding("Recorded rule"), ["102"]);
+    let shard = shard_of(ws.path(), uuid);
+    assert!(
+        shard.contains(
+            "\"lab\": {\n        \"id\": \"43\",\n        \"name\": \"Recorded rule\",\n        \
              \"policies\": [\n          102\n        ]\n      }"
         ),
         "{shard}"
