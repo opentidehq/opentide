@@ -6,13 +6,14 @@
 //! The tide corpus's Falco rule (`rule-0013-sysdig-falco.yaml`), compiled as
 //! `crates/opentide-connectors/tests/sysdig.rs` compiles it, goes through
 //! [`deploy_rule`] on one tenant, `sysdig-tenant.invalid` with the token in
-//! `SYSDIG_SECURE_API_TOKEN`, in the ten steps of the test: created (and
+//! `SYSDIG_SECURE_API_TOKEN`, in the eleven steps of the test: created (and
 //! added to the tenant's runtime policy), updated (its output changed), a
 //! rename refused before any write (#3449), disabled (taken out of the
 //! policy), deleted; a recorded rule the tenant no longer holds
-//! created again, or forgotten when it is to be disabled; then a policy the
-//! tenant does not have, a rule the tenant will not compile, and a token the
-//! tenant refuses. Each step is a rule of its own, which lists the policies
+//! created again, or forgotten when it is to be disabled; then a create whose
+//! name the rule created again holds and one naming a policy the tenant does
+//! not have, both refused by the preflight before any write (#3451), a rule
+//! the tenant will not compile, and a token the tenant refuses. Each step is a rule of its own, which lists the policies
 //! for itself. Run behind `opentide-cassette`'s recording proxy (its
 //! `HTTPS_PROXY` and CA bundle) against `tests/cassettes/sysdig/tenant.py`, it
 //! records the scenario. Each step's outcome is printed, one line each.
@@ -137,6 +138,7 @@ fn main() -> Result<(), Failed> {
         step(Action::Delete("42".to_owned()), "REMOVED", None, &[POLICY])?,
         step(update("42"), "STAGING", None, &[POLICY])?,
         step(update("99"), "DISABLED", None, &[POLICY])?,
+        step(Action::Create, "STAGING", None, &[POLICY])?,
         step(Action::Create, "STAGING", None, &[POLICY, "No such policy"])?,
         step(Action::Create, "STAGING", Some("Rejected rule"), &[POLICY])?,
         step(update("401"), "STAGING", None, &[POLICY])?,
