@@ -107,7 +107,7 @@ cwd = "repo"
 
 [[scenario]]
 name = "sysdig/deploy"
-description = "Sysdig's deployer on the tide corpus's Falco rule, recorded with the Rust client: create and join the runtime policy, update, rename, disable (leave the policy), delete, recreate a rule the tenant lost, forget one to disable, a missing policy, a rule the tenant rejects and a refused token; each rule lists the policies once and reads a policy by id before it writes it and after (#3450)."
+description = "Sysdig's deployer on the tide corpus's Falco rule, recorded with the Rust client: create and join the runtime policy, update, rename, disable (leave the policy), delete, recreate a rule the tenant lost, forget one to disable, a taken name and a missing policy (both refused by the preflight before any write, #3451), a rule Sysdig's validation refuses (400) and a refused token; each rule lists the policies once, checks the name before a create, and reads a policy by id before it writes it and after (#3450)."
 client = ["cargo", "run", "-q", "-p", "opentide-connectors", "--example", "sysdig_client"]
 tenant = ["{python}", "tests/cassettes/sysdig/tenant.py"]
 routes = ["sysdig-tenant.invalid"]
@@ -480,7 +480,7 @@ cwd = "repo"
 
 [[scenario]]
 name = "golden/deploy-sysdig"
-description = "deploy on Sysdig's stand-in, the golden cases' cassette, recorded with the Rust CLI: create a Falco rule and add it to the tenant's runtime policy, recreate a recorded rule the tenant lost, forget a recorded rule to disable that the tenant lost; the policies are listed once for the run, and the policy is read by id before each write and read back after (#3450)."
+description = "deploy on Sysdig's stand-in, the golden cases' cassette, recorded with the Rust CLI: create a Falco rule and add it to the tenant's runtime policy, recreate a recorded rule the tenant lost, forget a recorded rule to disable that the tenant lost; the policies are listed once for the run, each create's name is checked first (#3451), and the policy is read by id before each write and read back after (#3450)."
 client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json deploy --platform sysdig --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]
 tenant = ["{python}", "tests/cassettes/sysdig/tenant.py"]
 routes = ["sysdig-tenant.invalid"]
