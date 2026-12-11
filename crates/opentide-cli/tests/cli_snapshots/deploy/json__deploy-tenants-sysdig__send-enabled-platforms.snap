@@ -149,7 +149,13 @@ exit: 0
   "object_uuid": "00000000-0000-4000-8047-000000000031",
   "platforms": {
     "sysdig": {
-      "lab": "42"
+      "lab": {
+        "id": "42",
+        "name": "Sysdig create rule",
+        "policies": [
+          7
+        ]
+      }
     }
   },
   "schema": "deployment.state::1.0"
@@ -160,7 +166,13 @@ exit: 0
   "object_uuid": "00000000-0000-4000-8047-000000000032",
   "platforms": {
     "sysdig": {
-      "lab": "43"
+      "lab": {
+        "id": "43",
+        "name": "Sysdig rule the tenant lost",
+        "policies": [
+          7
+        ]
+      }
     }
   },
   "schema": "deployment.state::1.0"

@@ -366,7 +366,7 @@ def set_npm_version(version: str) -> None:
     """Write `version` into every npm package of the release and their
     dependencies on each other (what the tree holds is a placeholder)."""
     # X.Y.Z, a candidate's X.Y.Z-rc.N (smoke-tested, not published), or a CI
-    # build's X.Y.Z-dev.N (ci.yml's `packages` artifacts, never published).
+    # build's X.Y.Z-dev.N (release-check.yml's artifacts, never published).
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-(?:rc|dev)\.[1-9]\d*)?", version):
         sys.exit(f"npm-version: not a release version: {version}")
     main_name = read_json(NPM_NODE / "package.json")["name"]

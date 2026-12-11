@@ -1,0 +1,958 @@
+//! Sysdig's policy membership against deployment state (#3448, sysdig-1.1
+//! Reconcile, Disable, Delete and prune): a stand-in tenant with several
+//! policies that, as Sysdig does, refuses to delete a rule a policy still
+//! holds (`400`, `still being used by policies`). The cases are the live
+//! review's: T5 (a move from policy A to B leaves A), T6 (a disable leaves
+//! every recorded and desired policy), T7 (a delete leaves every policy that
+//! holds the rule first) and T17 (a prune, which has no block, does too).
+
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+
+use opentide_connectors::Platform as _;
+use opentide_connectors::connector::{DeployRequest, Operation, TenantContext};
+use opentide_connectors::runtime::block_on;
+use opentide_connectors::sysdig::{
+    self, Action, Client, IdChange, PolicyIndex, RuleDeploy, RuleOutcome,
+};
+use opentide_workspace::state::sysdig::Recorded;
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+const TOKEN: (&str, &str) = ("SYSDIG_SECURE_API_TOKEN", "sysdig-test-token-only");
+const NAME: &str = "Shell in container (opentide)";
+
+/// What the stand-in tenant holds.
+#[derive(Default)]
+struct Held {
+    rules: BTreeMap<i64, Value>,
+    next_id: i64,
+    policies: BTreeMap<i64, Value>,
+    /// Policies the listing names that answer `404` by id (deleted since).
+    gone: BTreeSet<i64>,
+    /// Policies whose `PUT` answers `500`.
+    broken: BTreeSet<i64>,
+    /// `DELETE`s refused `400` whatever the policies hold (a policy joined
+    /// the rule after it was listed).
+    joined_meanwhile: u32,
+    /// `DELETE`s refused `400` for another reason.
+    refused: bool,
+}
+
+#[derive(Clone, Default)]
+struct Stand(Arc<Mutex<Held>>);
+
+fn policy(id: i64, names: &[&str]) -> Value {
+    json!({
+        "id": id,
+        "name": format!("policy {id}"),
+        "type": "falco",
+        "version": 1,
+        "isDefault": false,
+        "templateId": 0,
+        "ruleNames": names,
+        "rules": names.iter().map(|name| json!({"ruleName": name, "enabled": true})).collect::<Vec<_>>(),
+    })
+}
+
+fn rule_body(name: &str, append: bool) -> Value {
+    json!({
+        "name": name,
+        "description": "Detects a shell.",
+        "tags": ["container"],
+        "details": {
+            "ruleType": "FALCO",
+            "append": append,
+            "source": "syscall",
+            "condition": {"condition": "spawned_process and container", "components": []},
+            "output": "shell (user=%user.name)",
+            "priority": "warning",
+        },
+    })
+}
+
+impl Stand {
+    /// A tenant with *policies* (`(id, rule names)`) and rule 42, named
+    /// [`NAME`].
+    fn new(policies: &[(i64, &[&str])]) -> Self {
+        let stand = Self::default();
+        {
+            let mut held = stand.0.lock().unwrap();
+            held.next_id = 43;
+            let mut rule = rule_body(NAME, false);
+            rule["id"] = 42.into();
+            rule["version"] = 3.into();
+            held.rules.insert(42, rule);
+            for (id, names) in policies {
+                held.policies.insert(*id, policy(*id, names));
+            }
+        }
+        stand
+    }
+
+    fn with(self, change: impl FnOnce(&mut Held)) -> Self {
+        change(&mut self.0.lock().unwrap());
+        self
+    }
+
+    /// The policies holding *name*, by id.
+    fn holding(&self, name: &str) -> Vec<i64> {
+        let held = self.0.lock().unwrap();
+        held.policies
+            .iter()
+            .filter(|(_, policy)| {
+                policy["ruleNames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|held| held == name)
+            })
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    fn has_rule(&self, id: i64) -> bool {
+        self.0.lock().unwrap().rules.contains_key(&id)
+    }
+
+    fn serve(&self) -> (tokio::runtime::Runtime, wiremock::MockServer) {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(wiremock::MockServer::start());
+        rt.block_on(
+            wiremock::Mock::given(wiremock::matchers::any())
+                .respond_with(self.clone())
+                .mount(&server),
+        );
+        (rt, server)
+    }
+}
+
+impl wiremock::Respond for Stand {
+    fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
+        use wiremock::ResponseTemplate;
+        let mut held = self.0.lock().unwrap();
+        let verb = request.method.as_str();
+        let path = request.url.path();
+        let body = || request.body_json::<Value>().unwrap();
+        let tail = |prefix: &str| {
+            path.strip_prefix(prefix)
+                .and_then(|id| id.parse::<i64>().ok())
+        };
+        if let Some(id) = tail("/api/v2/policies/") {
+            if held.gone.contains(&id) || !held.policies.contains_key(&id) {
+                return ResponseTemplate::new(404).set_body_string(r#"{"message":"not found"}"#);
+            }
+            return match verb {
+                "GET" => ResponseTemplate::new(200).set_body_json(&held.policies[&id]),
+                "PUT" if held.broken.contains(&id) => {
+                    ResponseTemplate::new(500).set_body_string(r#"{"message":"down"}"#)
+                }
+                "PUT" => {
+                    let mut taken = body();
+                    let version = held.policies[&id]["version"].as_i64().unwrap() + 1;
+                    taken["version"] = version.into();
+                    held.policies.insert(id, taken.clone());
+                    ResponseTemplate::new(200).set_body_json(taken)
+                }
+                _ => ResponseTemplate::new(405),
+            };
+        }
+        if let Some(id) = tail("/api/secure/rules/") {
+            let Some(rule) = held.rules.get(&id).cloned() else {
+                return ResponseTemplate::new(404).set_body_string(r#"{"message":"not found"}"#);
+            };
+            return match verb {
+                "GET" => ResponseTemplate::new(200).set_body_json(rule),
+                "DELETE" => {
+                    // A tuning shares its base rule's name: the policies
+                    // holding that name hold the base rule.
+                    let name = rule["name"].as_str().unwrap().to_owned();
+                    let tuning = rule["details"]["append"] == true;
+                    let holds = !tuning
+                        && held.policies.values().any(|policy| {
+                            policy["ruleNames"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|held| *held == name)
+                        });
+                    if held.refused {
+                        return ResponseTemplate::new(400)
+                            .set_body_string(r#"{"message":"Rule is managed by Sysdig"}"#);
+                    }
+                    if held.joined_meanwhile > 0 || holds {
+                        held.joined_meanwhile = held.joined_meanwhile.saturating_sub(1);
+                        return ResponseTemplate::new(400).set_body_string(
+                            r#"{"message":"Rule is still being used by policies: policy 9"}"#,
+                        );
+                    }
+                    held.rules.remove(&id);
+                    ResponseTemplate::new(204)
+                }
+                "PUT" => {
+                    let mut taken = body();
+                    taken["name"] = rule["name"].clone();
+                    taken["version"] = (rule["version"].as_i64().unwrap() + 1).into();
+                    held.rules.insert(id, taken.clone());
+                    ResponseTemplate::new(200).set_body_json(taken)
+                }
+                _ => ResponseTemplate::new(405),
+            };
+        }
+        match (verb, path) {
+            // The preflight's name check (#3451): the rules of that name.
+            ("GET", "/api/secure/rules/groups") => {
+                let name = request
+                    .url
+                    .query_pairs()
+                    .find(|(key, _)| key == "name")
+                    .map(|(_, value)| value.into_owned())
+                    .unwrap_or_default();
+                let named: Vec<Value> = held
+                    .rules
+                    .values()
+                    .filter(|rule| rule["name"] == name.as_str())
+                    .cloned()
+                    .collect();
+                ResponseTemplate::new(200).set_body_json(named)
+            }
+            ("GET", "/api/v2/policies") => {
+                let listed: Vec<Value> = held.policies.values().cloned().collect();
+                ResponseTemplate::new(200).set_body_json(listed)
+            }
+            ("POST", "/api/secure/rules") => {
+                let id = held.next_id;
+                held.next_id += 1;
+                let mut rule = body();
+                rule["id"] = id.into();
+                rule["version"] = 1.into();
+                held.rules.insert(id, rule.clone());
+                ResponseTemplate::new(200).set_body_json(rule)
+            }
+            _ => ResponseTemplate::new(404).set_body_string(r#"{"message":"no route"}"#),
+        }
+    }
+}
+
+/// The tenant *server* serves, its setup's policies *setup* (ids as TOML).
+fn tenant(
+    server: &wiremock::MockServer,
+    setup: &str,
+) -> (opentide_connectors::Tenant, opentide_connectors::HttpClient) {
+    let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n{setup}",
+        server.uri()
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        "sysdig",
+        "staging",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &sysdig::http_defaults(),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    (tenant, http)
+}
+
+/// What deployment state recorded for rule 42: [`NAME`] in *policies*.
+fn recorded(policies: &[i64]) -> Option<Recorded> {
+    Some(Recorded::new(NAME, policies))
+}
+
+/// A rule of *action* wanting *desired*, with what state *recorded*.
+fn rule(action: Action, desired: &[i64], recorded: Option<Recorded>) -> RuleDeploy {
+    RuleDeploy {
+        action,
+        body: serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
+        name: NAME.to_owned(),
+        tuning: false,
+        disable: false,
+        policies: desired.iter().map(i64::to_string).collect(),
+        recorded,
+        tenant_names: false,
+        recreate_refusal: None,
+    }
+}
+
+fn update() -> Action {
+    Action::Update("42".to_owned())
+}
+
+/// *rules* deployed in order through one client (one tenant run, one policy
+/// listing): their outcomes and the requests sent.
+fn deploy(stand: &Stand, rules: &[RuleDeploy]) -> (Vec<RuleOutcome>, Vec<String>) {
+    let (rt, server) = stand.serve();
+    let (tenant, http) = tenant(&server, "");
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let index = PolicyIndex::default();
+    let client = Client::new(cx, &index);
+    let outcomes = rules
+        .iter()
+        .map(|rule| block_on(client.deploy(rule)).unwrap().unwrap())
+        .collect();
+    let requests = rt
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect();
+    (outcomes, requests)
+}
+
+fn policies_of(outcome: &RuleOutcome) -> Option<Vec<i64>> {
+    outcome
+        .binding
+        .as_ref()
+        .map(|binding| binding.policies.clone())
+}
+
+/// T5: the block's policies change from 101 to 102: the rule joins 102 and
+/// leaves 101, where it would keep alerting, and 102 is recorded.
+#[test]
+fn a_move_joins_the_new_policy_and_leaves_the_recorded_one() {
+    let stand = Stand::new(&[(101, &[NAME, "Other"]), (102, &["Other"])]);
+    let (outcomes, requests) = deploy(&stand, &[rule(update(), &[102], recorded(&[101]))]);
+    let outcome = &outcomes[0];
+    assert_eq!(outcome.failure, None);
+    assert_eq!(outcome.state, IdChange::Keep);
+    assert_eq!(policies_of(outcome), Some(vec![102]));
+    assert_eq!(outcome.warnings, []);
+    assert_eq!(stand.holding(NAME), [102]);
+    assert_eq!(stand.holding("Other"), [101, 102], "other rules stay");
+    // The rule is unchanged: no rule PUT, the policies only; one listing.
+    assert_eq!(
+        requests,
+        [
+            "GET /api/secure/rules/42",
+            "GET /api/v2/policies",
+            "GET /api/v2/policies/102",
+            "PUT /api/v2/policies/102",
+            "GET /api/v2/policies/102",
+            "GET /api/v2/policies/101",
+            "PUT /api/v2/policies/101",
+            "GET /api/v2/policies/101",
+        ]
+    );
+}
+
+/// Reconcile never leaves a policy state does not record: one joined by hand
+/// keeps the rule, and is named by `sysdig_policy_unrecorded`.
+#[test]
+fn a_policy_joined_by_hand_is_left_alone_and_named() {
+    let stand = Stand::new(&[(101, &[NAME]), (102, &[]), (103, &[NAME])]);
+    let (outcomes, _) = deploy(&stand, &[rule(update(), &[102], recorded(&[101]))]);
+    let outcome = &outcomes[0];
+    assert_eq!(policies_of(outcome), Some(vec![102]));
+    assert_eq!(stand.holding(NAME), [102, 103]);
+    assert_eq!(outcome.warnings.len(), 1, "{:?}", outcome.warnings);
+    assert_eq!(outcome.warnings[0].event, "sysdig_policy_unrecorded");
+    assert_eq!(
+        outcome.warnings[0].detail,
+        "the rule is also in policies deployment state does not record, which deploy leaves \
+         alone: 103 ('policy 103')"
+    );
+}
+
+/// A desired policy that already held the rule by hand is adopted: recorded,
+/// with no write; a later move leaves it.
+#[test]
+fn a_desired_policy_already_holding_the_rule_is_adopted_without_a_write() {
+    let stand = Stand::new(&[(101, &[NAME])]);
+    let (outcomes, requests) = deploy(&stand, &[rule(update(), &[101], recorded(&[]))]);
+    assert_eq!(policies_of(&outcomes[0]), Some(vec![101]));
+    assert_eq!(outcomes[0].warnings, []);
+    assert!(
+        !requests.iter().any(|request| request.starts_with("PUT")),
+        "{requests:?}"
+    );
+}
+
+/// A request with no binding recorded (the SDK's, with no state) has no
+/// policy to leave: it joins, leaves nothing, and names every other policy
+/// holding the rule.
+#[test]
+fn a_request_with_no_binding_joins_and_leaves_nothing() {
+    let stand = Stand::new(&[(101, &[NAME]), (102, &[])]);
+    let (outcomes, _) = deploy(&stand, &[rule(update(), &[102], None)]);
+    let outcome = &outcomes[0];
+    assert_eq!(outcome.failure, None);
+    assert_eq!(policies_of(outcome), Some(vec![102]));
+    assert_eq!(stand.holding(NAME), [101, 102]);
+    assert_eq!(outcome.warnings[0].event, "sysdig_policy_unrecorded");
+    assert!(outcome.warnings[0].detail.ends_with("101 ('policy 101')"));
+}
+
+/// A recorded policy deleted in the console counts as left: one the listing
+/// no longer names gets no request, one that answers `404` by id is read
+/// once; neither stays recorded.
+#[test]
+fn a_recorded_policy_gone_counts_as_left() {
+    let stand = Stand::new(&[(101, &[NAME]), (102, &[]), (103, &[NAME])]).with(|held| {
+        held.gone.insert(103);
+    });
+    let (outcomes, requests) = deploy(
+        &stand,
+        &[rule(update(), &[102], recorded(&[101, 103, 104]))],
+    );
+    let outcome = &outcomes[0];
+    assert_eq!(outcome.failure, None);
+    assert_eq!(policies_of(outcome), Some(vec![102]));
+    assert!(requests.contains(&"GET /api/v2/policies/103".to_owned()));
+    assert!(
+        !requests.iter().any(|request| request.contains("/104")),
+        "{requests:?}"
+    );
+}
+
+/// T6: a disable leaves every policy recorded or desired, a desired one
+/// joined by hand included, and records none; a policy in neither keeps the
+/// rule, which still runs there, and is named.
+#[test]
+fn a_disable_leaves_every_recorded_and_desired_policy() {
+    let stand = Stand::new(&[
+        (101, &[NAME]),
+        (102, &[NAME]),
+        (103, &[NAME]),
+        (104, &["Other"]),
+    ]);
+    let mut disabled = rule(update(), &[102], recorded(&[101]));
+    disabled.disable = true;
+    let (outcomes, _) = deploy(&stand, &[disabled]);
+    let outcome = &outcomes[0];
+    assert_eq!(outcome.failure, None);
+    assert_eq!(outcome.state, IdChange::Keep);
+    assert_eq!(policies_of(outcome), Some(vec![]));
+    assert_eq!(stand.holding(NAME), [103]);
+    assert!(stand.has_rule(42), "a disable deletes nothing");
+    assert_eq!(outcome.warnings[0].event, "sysdig_policy_unrecorded");
+    assert!(
+        outcome.warnings[0]
+            .detail
+            .starts_with("the rule is still active in policies"),
+        "{}",
+        outcome.warnings[0].detail
+    );
+}
+
+/// T7: a delete leaves every policy whose rule names hold the rule, recorded
+/// or not (Sysdig refuses the delete otherwise), then deletes it.
+#[test]
+fn a_delete_leaves_every_holding_policy_first() {
+    let stand = Stand::new(&[(101, &[NAME]), (102, &[]), (104, &[NAME, "Other"])]);
+    let (outcomes, requests) = deploy(
+        &stand,
+        &[rule(
+            Action::Delete("42".to_owned()),
+            &[102],
+            recorded(&[101]),
+        )],
+    );
+    let outcome = &outcomes[0];
+    assert_eq!(outcome.failure, None);
+    assert_eq!(outcome.state, IdChange::Forget);
+    assert!(!stand.has_rule(42));
+    assert_eq!(stand.holding(NAME), Vec::<i64>::new());
+    assert_eq!(stand.holding("Other"), [104]);
+    assert_eq!(
+        requests.last().map(String::as_str),
+        Some("DELETE /api/secure/rules/42")
+    );
+    // The desired policy that does not hold it is not read.
+    assert!(
+        !requests.iter().any(|request| request.contains("/102")),
+        "{requests:?}"
+    );
+}
+
+/// A tuning's name is its base rule's: its delete leaves no policy, whose
+/// rule names hold the rule it tunes.
+#[test]
+fn a_tuning_delete_leaves_the_policies_of_the_rule_it_tunes_alone() {
+    let stand = Stand::new(&[(101, &["Base rule"])]).with(|held| {
+        let mut tuning = rule_body("Base rule", true);
+        tuning["id"] = 50.into();
+        tuning["version"] = 1.into();
+        held.rules.insert(50, tuning);
+    });
+    let mut tuning = rule(Action::Delete("50".to_owned()), &[], None);
+    tuning.name = "Base rule".to_owned();
+    tuning.tuning = true;
+    tuning.body = serde_json::to_vec(&rule_body("Base rule", true)).unwrap();
+    let (outcomes, requests) = deploy(&stand, &[tuning]);
+    assert_eq!(outcomes[0].state, IdChange::Forget);
+    assert_eq!(stand.holding("Base rule"), [101]);
+    assert_eq!(requests, ["DELETE /api/secure/rules/50"]);
+}
+
+/// A delete Sysdig still refuses (a policy joined the rule after the listing)
+/// fails with `sysdig_rule_in_use`, and the binding stays.
+#[test]
+fn a_delete_refused_as_in_use_fails_with_its_code() {
+    let stand = Stand::new(&[(101, &[])]).with(|held| held.joined_meanwhile = 1);
+    let (outcomes, _) = deploy(
+        &stand,
+        &[rule(Action::Delete("42".to_owned()), &[], recorded(&[]))],
+    );
+    let outcome = &outcomes[0];
+    assert_eq!(outcome.state, IdChange::Keep);
+    let failure = outcome.failure.as_ref().unwrap();
+    assert_eq!(failure.code, "sysdig_rule_in_use");
+    assert_eq!(failure.status, Some(400));
+    assert!(
+        failure.message.contains("still being used by policies"),
+        "{}",
+        failure.message
+    );
+    assert!(stand.has_rule(42));
+}
+
+/// A join that fails part-way records what landed: the created rule, in the
+/// policies it joined before the failure.
+#[test]
+fn a_failed_join_records_the_policies_that_landed() {
+    let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
+        held.broken.insert(102);
+        // A create's name must be free (the preflight, #3451).
+        held.rules.remove(&42);
+    });
+    let (outcomes, _) = deploy(&stand, &[rule(Action::Create, &[101, 102], None)]);
+    let outcome = &outcomes[0];
+    assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
+    assert_eq!(policies_of(outcome), Some(vec![101]));
+    assert_eq!(outcome.failure.as_ref().unwrap().status, Some(500));
+}
+
+/// A create records the rule in no policy before it joins any, then the
+/// desired ones; a tuning records none.
+#[test]
+fn a_create_records_its_desired_policies_and_a_tuning_none() {
+    let stand = Stand::new(&[(101, &[])]).with(|held| {
+        // A create's name must be free (the preflight, #3451).
+        held.rules.remove(&42);
+    });
+    let mut tuning = rule(Action::Create, &[101], None);
+    tuning.tuning = true;
+    tuning.name = "Base rule".to_owned();
+    tuning.body = serde_json::to_vec(&rule_body("Base rule", true)).unwrap();
+    let (outcomes, _) = deploy(&stand, &[rule(Action::Create, &[101], None), tuning]);
+    assert_eq!(policies_of(&outcomes[0]), Some(vec![101]));
+    assert_eq!(policies_of(&outcomes[1]), Some(vec![]));
+    assert_eq!(outcomes[1].binding.as_ref().unwrap().name, "Base rule");
+    assert_eq!(stand.holding("Base rule"), Vec::<i64>::new());
+}
+
+/// The run lists the policies once and decides from that listing plus its
+/// own writes: after a move from 101 to 102, a delete in the same run leaves
+/// 102, which the listing did not show holding the rule, and not 101.
+#[test]
+fn a_run_decides_from_its_one_listing_and_its_own_writes() {
+    let stand = Stand::new(&[(101, &[NAME]), (102, &[])]);
+    let (outcomes, requests) = deploy(
+        &stand,
+        &[
+            rule(update(), &[102], recorded(&[101])),
+            rule(Action::Delete("42".to_owned()), &[], recorded(&[102])),
+        ],
+    );
+    assert_eq!(outcomes[1].failure, None);
+    assert!(!stand.has_rule(42));
+    let listings = requests
+        .iter()
+        .filter(|request| *request == "GET /api/v2/policies")
+        .count();
+    assert_eq!(listings, 1, "{requests:?}");
+    let after_move = requests
+        .iter()
+        .position(|request| request == "GET /api/secure/rules/42")
+        .unwrap();
+    let delete_part: Vec<&String> = requests[after_move + 1..]
+        .iter()
+        .skip_while(|request| !request.ends_with("/101"))
+        .skip_while(|request| request.ends_with("/101"))
+        .collect();
+    assert_eq!(
+        delete_part,
+        [
+            "GET /api/v2/policies/102",
+            "PUT /api/v2/policies/102",
+            "GET /api/v2/policies/102",
+            "DELETE /api/secure/rules/42",
+        ]
+    );
+}
+
+/// The platform's `Deployer` (what `opentide deploy` and `--prune` send
+/// through) for a request on rule 42 with *recorded* and *operation*.
+fn through_deployer(
+    stand: &Stand,
+    setup: &str,
+    request: DeployRequest,
+) -> Result<
+    opentide_connectors::connector::DeployOutcome,
+    opentide_connectors::connector::DeployError,
+> {
+    through_deployer_seen(stand, setup, request).0
+}
+
+/// [`through_deployer`], and the requests the tenant received.
+fn through_deployer_seen(
+    stand: &Stand,
+    setup: &str,
+    request: DeployRequest,
+) -> (
+    Result<
+        opentide_connectors::connector::DeployOutcome,
+        opentide_connectors::connector::DeployError,
+    >,
+    Vec<String>,
+) {
+    let (rt, server) = stand.serve();
+    let (tenant, http) = tenant(&server, setup);
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let platform = sysdig::Sysdig::default();
+    let result = block_on(platform.deployer().unwrap().deploy(cx, &request)).unwrap();
+    let requests = rt
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect();
+    (result, requests)
+}
+
+/// T17: `--prune` of a rule whose file is gone sends no body and no
+/// policies; the rule leaves every policy that holds it, a policy its block
+/// named included, and is deleted.
+#[test]
+fn a_prune_leaves_every_holding_policy_and_deletes() {
+    let stand = Stand::new(&[(101, &[NAME]), (102, &[NAME])]);
+    let request = DeployRequest::delete("42").with_recorded(recorded(&[101]));
+    let done = through_deployer(&stand, "policies = [\"102\"]", request).unwrap();
+    assert_eq!(done.remote_id, None);
+    assert_eq!(done.sysdig(), None, "a delete leaves no binding");
+    assert!(!stand.has_rule(42));
+    assert_eq!(stand.holding(NAME), Vec::<i64>::new());
+}
+
+/// The `Deployer`'s outcome carries the binding deployment state records:
+/// the stored id and the policies reconciled.
+#[test]
+fn the_deployer_hands_back_the_binding_to_record() {
+    let stand = Stand::new(&[(101, &[NAME]), (102, &[])]);
+    let request = DeployRequest::new(
+        "42",
+        Operation::Update,
+        serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["102".to_owned()]))
+    .with_recorded(recorded(&[101]));
+    let done = through_deployer(&stand, "", request).unwrap();
+    let binding = done.sysdig().unwrap();
+    assert_eq!(binding.id, "42");
+    assert_eq!(binding.recorded, recorded(&[102]).unwrap());
+    assert_eq!(stand.holding(NAME), [102]);
+}
+
+/// A failed deploy's partial carries the binding as far as it got.
+#[test]
+fn a_failed_deploy_hands_back_the_binding_it_reached() {
+    let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
+        held.broken.insert(102);
+        // A create's name must be free (the preflight, #3451).
+        held.rules.remove(&42);
+    });
+    let request = DeployRequest::new(
+        "ignored",
+        Operation::Create,
+        serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["101".to_owned(), "102".to_owned()]));
+    let error = through_deployer(&stand, "", request).unwrap_err();
+    let partial = error.partial.as_deref().unwrap();
+    assert_eq!(partial.remote_id.as_deref(), Some("43"));
+    let binding = partial.sysdig().unwrap();
+    assert_eq!(binding.id, "43");
+    assert_eq!(binding.recorded.policies, [101]);
+}
+
+/// An update that fails at a join leaves no new id, warning or event: its
+/// partial still carries the binding, the policies joined before included.
+#[test]
+fn a_failed_update_hands_back_the_binding_alone() {
+    let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
+        held.broken.insert(102);
+    });
+    let request = DeployRequest::new(
+        "42",
+        Operation::Update,
+        serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["101".to_owned(), "102".to_owned()]))
+    .with_recorded(recorded(&[]));
+    let error = through_deployer(&stand, "", request).unwrap_err();
+    let partial = error.partial.as_deref().unwrap();
+    assert_eq!(partial.remote_id, None);
+    assert_eq!(partial.warnings, []);
+    let binding = partial.sysdig().unwrap();
+    assert_eq!(binding.id, "42");
+    assert_eq!(binding.recorded.policies, [101]);
+}
+
+/// A `400` on the delete for another reason keeps its own failure, not
+/// `sysdig_rule_in_use`.
+#[test]
+fn a_delete_refused_for_another_reason_is_not_in_use() {
+    let stand = Stand::new(&[(101, &[])]).with(|held| held.refused = true);
+    let (outcomes, _) = deploy(
+        &stand,
+        &[rule(Action::Delete("42".to_owned()), &[], recorded(&[]))],
+    );
+    let failure = outcomes[0].failure.as_ref().unwrap();
+    assert_ne!(failure.code, "sysdig_rule_in_use");
+    assert_eq!(failure.status, Some(400));
+    assert!(stand.has_rule(42));
+}
+
+/// A rule in no policy recorded or desired (a disable on a tenant that names
+/// none) is still compared with the run's listing once there is one: a
+/// policy holding it is named.
+#[test]
+fn a_rule_in_no_known_policy_is_compared_with_the_run_s_listing() {
+    let stand = Stand::new(&[(101, &[NAME])]);
+    let mut disable = rule(update(), &[], recorded(&[]));
+    disable.disable = true;
+    let (outcomes, requests) = deploy(&stand, &[rule(update(), &[101], recorded(&[101])), disable]);
+    assert!(
+        requests.contains(&"GET /api/v2/policies".to_owned()),
+        "{requests:?}"
+    );
+    let warnings = &outcomes[1].warnings;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].event, "sysdig_policy_unrecorded");
+    assert!(
+        warnings[0].detail.contains("101 ('policy 101')"),
+        "{}",
+        warnings[0].detail
+    );
+}
+
+/// A delete sent with a body takes the name from it, without reading the
+/// rule: the tenant's rule answers another name here, which no policy holds.
+#[test]
+fn a_delete_with_a_body_leaves_the_policies_holding_its_name() {
+    let stand = Stand::new(&[(101, &[NAME])]).with(|held| {
+        held.rules.get_mut(&42).unwrap()["name"] = "Renamed on the tenant".into();
+    });
+    let request = DeployRequest::new(
+        "42",
+        Operation::Delete,
+        serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
+    );
+    through_deployer(&stand, "", request).unwrap();
+    assert_eq!(stand.holding(NAME), Vec::<i64>::new());
+    assert!(!stand.has_rule(42));
+}
+
+/// An update joins under the block's name, not the name the binding
+/// recorded (which only a delete prefers).
+#[test]
+fn an_update_joins_under_the_block_s_name() {
+    let stand = Stand::new(&[(101, &[])]);
+    let request = DeployRequest::new(
+        "42",
+        Operation::Update,
+        serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["101".to_owned()]))
+    .with_recorded(Some(Recorded::new("Old name", [])));
+    through_deployer(&stand, "", request).unwrap();
+    assert_eq!(stand.holding(NAME), [101]);
+    assert_eq!(stand.holding("Old name"), Vec::<i64>::new());
+}
+
+/// A rule to run that names no policy (neither the block nor the tenant) is
+/// refused before any write: an update leaves no recorded policy, and a
+/// create sends nothing (#3448 review).
+#[test]
+fn a_rule_to_run_in_no_policy_is_refused_before_any_write() {
+    let stand = Stand::new(&[(101, &[NAME]), (102, &[NAME])]);
+    let (outcomes, requests) = deploy(
+        &stand,
+        &[
+            rule(update(), &[], recorded(&[101, 102])),
+            rule(Action::Create, &[], None),
+        ],
+    );
+    for outcome in &outcomes {
+        let failure = outcome.failure.as_ref().unwrap();
+        assert_eq!(failure.code, "sysdig_policy_required", "{failure:?}");
+        assert_eq!(outcome.binding, None);
+    }
+    assert_eq!(requests, Vec::<String>::new());
+    assert_eq!(stand.holding(NAME), [101, 102]);
+}
+
+/// A rule created again (the tenant lost it) is back in every policy that
+/// still lists its name: it leaves the recorded ones no longer desired, and
+/// none of them is named unrecorded.
+#[test]
+fn a_rule_created_again_leaves_its_recorded_policies_no_longer_desired() {
+    let stand = Stand::new(&[(101, &[NAME]), (102, &[])]).with(|held| {
+        held.rules.remove(&42);
+    });
+    let (outcomes, _) = deploy(&stand, &[rule(update(), &[102], recorded(&[101]))]);
+    let outcome = &outcomes[0];
+    assert_eq!(outcome.failure, None);
+    assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
+    assert_eq!(policies_of(outcome), Some(vec![102]));
+    assert_eq!(stand.holding(NAME), [102]);
+    let events: Vec<&str> = outcome
+        .warnings
+        .iter()
+        .map(|warning| warning.event)
+        .collect();
+    assert_eq!(events, ["sysdig_rule_recreated"]);
+}
+
+/// A tuning whose binding records a policy (one built by hand: a read
+/// refuses it) leaves none: its name is its base rule's, which stays in the
+/// policy; it records none.
+#[test]
+fn a_tuning_leaves_no_policy_its_binding_records() {
+    let stand = Stand::new(&[(101, &["Base rule"])]);
+    let bound = Recorded::new("Base rule", [101]).with_tuning(true);
+    let mut tuning = rule(update(), &[], Some(bound));
+    tuning.tuning = true;
+    tuning.name = "Base rule".to_owned();
+    tuning.body = serde_json::to_vec(&rule_body("Base rule", true)).unwrap();
+    stand.0.lock().unwrap().rules.insert(42, {
+        let mut held = rule_body("Base rule", true);
+        held["id"] = 42.into();
+        held["version"] = 1.into();
+        held
+    });
+    let (outcomes, requests) = deploy(&stand, &[tuning]);
+    assert_eq!(outcomes[0].failure, None);
+    assert_eq!(policies_of(&outcomes[0]), Some(vec![]));
+    assert_eq!(stand.holding("Base rule"), [101]);
+    assert!(
+        !requests
+            .iter()
+            .any(|request| request.starts_with("PUT /api/v2")),
+        "{requests:?}"
+    );
+}
+
+/// A prune decides from the binding, with no `GET` of the rule
+/// (deployment-state 1.15): one that is no tuning leaves every policy
+/// holding its recorded name, then is deleted.
+#[test]
+fn a_prune_reads_no_rule_and_leaves_the_policies_holding_its_name() {
+    let stand = Stand::new(&[(101, &[NAME])]);
+    let request = DeployRequest::delete("42").with_recorded(recorded(&[101]));
+    let (done, requests) = through_deployer_seen(&stand, "", request);
+    done.unwrap();
+    assert!(!stand.has_rule(42));
+    assert_eq!(stand.holding(NAME), Vec::<i64>::new());
+    // No `GET /api/secure/rules/42`: the listing, the leave (read, write,
+    // read back), then the delete.
+    assert_eq!(
+        requests,
+        [
+            "GET /api/v2/policies",
+            "GET /api/v2/policies/101",
+            "PUT /api/v2/policies/101",
+            "GET /api/v2/policies/101",
+            "DELETE /api/secure/rules/42",
+        ]
+    );
+}
+
+/// A prune of a tuning, which its binding says it is, leaves no policy (they
+/// hold the tuned rule, by the same name) and reads no rule.
+#[test]
+fn a_pruned_tuning_leaves_the_tuned_rules_policies_alone() {
+    let stand = Stand::new(&[(101, &["Base rule"])]).with(|held| {
+        let mut tuning = rule_body("Base rule", true);
+        tuning["id"] = 42.into();
+        tuning["version"] = 1.into();
+        held.rules.insert(42, tuning);
+    });
+    let binding = Recorded::new("Base rule", []).with_tuning(true);
+    let request = DeployRequest::delete("42").with_recorded(Some(binding));
+    let (done, requests) = through_deployer_seen(&stand, "", request);
+    done.unwrap();
+    assert!(!stand.has_rule(42));
+    assert_eq!(stand.holding("Base rule"), [101]);
+    assert_eq!(requests, ["DELETE /api/secure/rules/42"]);
+}
+
+/// A tuning's create records `tuning`, and a rule's does not.
+#[test]
+fn a_tuning_s_binding_says_it_is_one() {
+    let stand = Stand::new(&[(101, &[])]).with(|held| {
+        held.rules.remove(&42);
+    });
+    let mut tuning = rule(Action::Create, &[], None);
+    tuning.tuning = true;
+    tuning.name = "Base rule".to_owned();
+    tuning.body = serde_json::to_vec(&rule_body("Base rule", true)).unwrap();
+    let (outcomes, _) = deploy(&stand, &[rule(Action::Create, &[101], None), tuning]);
+    assert!(!outcomes[0].binding.as_ref().unwrap().tuning);
+    let tuned = outcomes[1].binding.as_ref().unwrap();
+    assert!(tuned.tuning);
+    assert_eq!(tuned.policies, Vec::<i64>::new());
+}
+
+/// A block that became a tuning, or stopped being one, needs a replacement
+/// (#3449): until then its update fails before any write, either way.
+#[test]
+fn an_update_flipping_tuning_is_refused_before_any_write() {
+    for (bound, block, says) in [
+        (
+            true,
+            false,
+            "records it as a tuning, and the block now makes it a rule",
+        ),
+        (
+            false,
+            true,
+            "records it as a rule, and the block now makes it a tuning",
+        ),
+    ] {
+        let stand = Stand::new(&[(101, &[NAME])]);
+        let mut update = rule(
+            update(),
+            if block { &[] } else { &[101] },
+            Some(Recorded::new(NAME, []).with_tuning(bound)),
+        );
+        update.tuning = block;
+        let (outcomes, requests) = deploy(&stand, &[update]);
+        let failure = outcomes[0].failure.as_ref().unwrap();
+        assert!(failure.message.contains(says), "{}", failure.message);
+        assert!(
+            failure.message.contains("nothing was changed"),
+            "{}",
+            failure.message
+        );
+        assert_eq!(requests, Vec::<String>::new(), "{bound} -> {block}");
+        assert_eq!(stand.holding(NAME), [101]);
+    }
+}

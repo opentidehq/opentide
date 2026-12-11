@@ -9,8 +9,9 @@ use crate::catalog::Lookup;
 use crate::event_types::EventCodes;
 use crate::highlight::{self, Element};
 use crate::loader::{
-    TUNED, collect_identifiers, collect_list_identifiers, collect_listed_names, expand_in_ast,
-    expand_lists, leading_bool_op, misplaced_lists,
+    BARE_OPERAND_REFUSED_SOURCE, TUNED, collect_bare_list_operands, collect_identifiers,
+    collect_list_identifiers, collect_listed_names, expand_in_ast, expand_lists, leading_bool_op,
+    misplaced_lists,
 };
 use crate::{AnalyzeResult, Catalog, Context, compile, cst, cut, expr, lower};
 use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range};
@@ -172,6 +173,30 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         return out;
     }
 
+    // Sysdig's validator for `k8s_audit` refuses a list operator whose right
+    // side is not a list in parentheses (#3494): a deploy error, so an
+    // error here, with the parenthesised list as the fix. Judged on the text
+    // before expansion, where a block list's bare name is still written.
+    let mut bare = Vec::new();
+    if ctx.sysdig
+        && ctx.source() == BARE_OPERAND_REFUSED_SOURCE
+        && let Ok(original) = &original
+    {
+        collect_bare_list_operands(original, &mut bare);
+    }
+    for (op, value, span) in &bare {
+        out.push(
+            Diagnostic::error(
+                codes::FALCO_BARE_LIST_OPERAND,
+                format!(
+                    "Sysdig refuses `{op} {value}` in a `k8s_audit` rule: put the list in parentheses, `{op} ({value})`"
+                ),
+                range(text, to_text((span.start, span.end))),
+            )
+            .with_suggestion(format!("({value})")),
+        );
+    }
+
     let expanded = expand_lists(&full, ctx);
     // Falco parses the text after expansion. When no list expanded, that is
     // the text already read; where the lists' items only stand in for their
@@ -286,7 +311,8 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         collect_list_identifiers(original, &mut list_values);
     }
     for (name, span) in list_values {
-        if ctx.is_list(&name) {
+        // Already an error where Sysdig refuses the bare name.
+        if ctx.is_list(&name) || bare.iter().any(|(_, _, at)| *at == span) {
             continue;
         }
         let at = range(text, to_text((span.start, span.end)));

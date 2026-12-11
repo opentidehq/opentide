@@ -585,6 +585,39 @@ pub(crate) fn collect_list_identifiers(e: &expr::Expr, out: &mut Vec<(String, ex
     }
 }
 
+/// The source whose Sysdig validator refuses a list operator with a bare
+/// right side (#3494).
+pub(crate) const BARE_OPERAND_REFUSED_SOURCE: &str = "k8s_audit";
+
+/// A list operator (`in`, `intersects`, `pmatch`) whose right side is a
+/// bare word or name, not a list in parentheses: the operator and the word. Read off the text
+/// before list expansion, so a block list's name counts too: Sysdig's
+/// `k8s_audit` validator refuses `ka.verb in create` and
+/// `ka.verb in my_list` alike, where libsinsp reads a value or a list
+/// reference (#3494).
+pub(crate) fn collect_bare_list_operands(
+    e: &expr::Expr,
+    out: &mut Vec<(String, String, expr::Span)>,
+) {
+    use expr::Expr;
+    match e {
+        Expr::And(c, _) | Expr::Or(c, _) => {
+            for x in c {
+                collect_bare_list_operands(x, out);
+            }
+        }
+        Expr::Not(c, _) => collect_bare_list_operands(c, out),
+        Expr::Binary { op, right, .. } => {
+            if expr::LIST_OPERATORS.contains(&op.as_str())
+                && let Expr::Value(v, span) = &**right
+            {
+                out.push((op.clone(), v.clone(), *span));
+            }
+        }
+        _ => {}
+    }
+}
+
 // List expansion, proved with Verus (#2644): `Offsets::resolve` is core's
 // `falco::resolve_list` over the text's characters (`resolve`), with the
 // items quoted and joined as Falco does (`substitute`), and `map` and

@@ -2346,3 +2346,105 @@ fn a_hovered_condition_cannot_close_its_code_block() {
         "{shown}"
     );
 }
+
+/// #3494: Sysdig's validator for `k8s_audit` (cloudconnector) refuses a list
+/// operator whose right side is not a list in parentheses, though libsinsp
+/// accepts it. Live on EU3: `ka.verb in create`, `ka.verb intersects create`,
+/// `ka.verb pmatch create` and `ka.verb in kcreate_list_x` were refused;
+/// `in (create)`, `intersects (create)` and `pmatch (/tmp)` were accepted, and
+/// so was a bare word after `in` on `awscloudtrail`, `gcp_auditlog`,
+/// `github`, `okta`, `syscall` and `azure_entra`.
+#[test]
+fn a_k8s_audit_list_operator_takes_a_list_in_parentheses_on_sysdig() {
+    let sysdig = |source: &str| Context {
+        source: Some(source.into()),
+        sysdig: true,
+        macro_condition: true,
+        ..Context::default()
+    };
+    let k8s = sysdig("k8s_audit");
+    for (text, word, start) in [
+        ("ka.verb in create", "create", 11),
+        ("ka.verb intersects create", "create", 19),
+        ("ka.verb pmatch create", "create", 15),
+        ("ka.verb in kcreate_list_x", "kcreate_list_x", 11),
+    ] {
+        let fix = format!("({word})");
+        let diagnostics = analyze_with(text, &k8s).diagnostics;
+        let codes: Vec<&str> = diagnostics.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(codes, [codes::FALCO_BARE_LIST_OPERAND], "{text}");
+        let d = &diagnostics[0];
+        assert_eq!(d.severity, Severity::Error, "{text}");
+        assert_eq!(d.suggestion.as_deref(), Some(fix.as_str()), "{text}");
+        // The range is the bare word, which the fix replaces.
+        let end = start + u32::try_from(word.len()).unwrap();
+        assert_eq!(
+            (d.range.start.character, d.range.end.character),
+            (start, end),
+            "{text}"
+        );
+        assert!(d.message.contains(&fix), "{}", d.message);
+    }
+    // Every bare operand of a condition, under `not` and in both branches.
+    assert_eq!(
+        codes_of(
+            "not ka.verb in create or (ka.user.name = a and ka.verb in delete)",
+            &k8s
+        ),
+        [
+            codes::FALCO_BARE_LIST_OPERAND,
+            codes::FALCO_BARE_LIST_OPERAND
+        ]
+    );
+    // A list in parentheses is what Sysdig takes.
+    for text in [
+        "ka.verb in (create)",
+        "ka.verb intersects (create, delete)",
+        "ka.target.namespace pmatch (/tmp)",
+        "ka.verb = create",
+    ] {
+        assert!(codes_of(text, &k8s).is_empty(), "{text}");
+    }
+    // A block list's bare name is refused too: Sysdig gets it expanded
+    // without parentheses. A one-item list expands to a value libsinsp takes;
+    // a longer one is `falco_misplaced_list` already.
+    let mut with_list = sysdig("k8s_audit");
+    with_list
+        .lists
+        .insert("verbs".into(), vec!["create".into()]);
+    assert_eq!(
+        codes_of("ka.verb in verbs", &with_list),
+        [codes::FALCO_BARE_LIST_OPERAND]
+    );
+    with_list
+        .lists
+        .insert("verbs".into(), vec!["create".into(), "delete".into()]);
+    assert_eq!(
+        codes_of("ka.verb in verbs", &with_list),
+        [codes::FALCO_MISPLACED_LIST]
+    );
+    assert!(codes_of("ka.verb in (verbs)", &with_list).is_empty());
+    // Other sources keep libsinsp's reading: a bare name there is a value
+    // (or a tenant list), a warning at most.
+    for (source, text) in [
+        ("syscall", "proc.name in bash"),
+        ("awscloudtrail", "ct.name in ConsoleLogin"),
+        ("gcp_auditlog", "gcp.methodName in SetIamPolicy"),
+    ] {
+        let codes = codes_of(text, &sysdig(source));
+        assert!(
+            !codes.contains(&codes::FALCO_BARE_LIST_OPERAND.to_owned()),
+            "{source}: {codes:?}"
+        );
+    }
+    // Plain Falco (no Sysdig block) accepts it with libsinsp.
+    let falco = Context {
+        source: Some("k8s_audit".into()),
+        macro_condition: true,
+        ..Context::default()
+    };
+    assert_eq!(
+        codes_of("ka.verb in create", &falco),
+        [codes::FALCO_UNKNOWN_LIST]
+    );
+}

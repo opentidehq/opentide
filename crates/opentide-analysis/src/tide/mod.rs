@@ -413,25 +413,39 @@ fn edit_span(code: &str, inner: &str, start: usize, end: usize) -> (usize, usize
 }
 
 /// The style of every scalar value of a source, by place: what a shown
-/// suggestion is read back through. Built once per file (one pass over
-/// its keys), so a file's findings show their fixes in linear time (#3125,
-/// review of #3178).
-pub struct ShownStyles(Vec<(ScalarPlace, ScalarStyle)>);
+/// suggestion is read back through. Read on first use and then once per file
+/// (one pass over its keys), so a file's findings show their fixes in linear
+/// time (#3125, review of #3178) and a file without a suggestion costs no
+/// pass at all (`validate` and `lint` build one per rule file, #3489).
+pub struct ShownStyles {
+    source: Box<str>,
+    places: std::sync::OnceLock<Vec<(ScalarPlace, ScalarStyle)>>,
+}
 
 impl ShownStyles {
-    /// The scalar values of `source`, in order.
+    /// The scalar values of `source`, in order, read when first asked for.
     #[must_use]
     pub fn new(source: &str) -> Self {
-        let mut places: Vec<(ScalarPlace, ScalarStyle)> = yaml_scalar::mapping_keys(source)
-            .iter()
-            .filter_map(|key| {
-                let place = ScalarPlace::of(source, key)?;
-                let first = source.get(place.start..)?.chars().next()?;
-                Some((place, ScalarStyle::of(first)))
-            })
-            .collect();
-        places.sort_by_key(|(place, _)| place.start);
-        Self(places)
+        Self {
+            source: source.into(),
+            places: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn places(&self) -> &[(ScalarPlace, ScalarStyle)] {
+        self.places.get_or_init(|| {
+            let source: &str = &self.source;
+            let mut places: Vec<(ScalarPlace, ScalarStyle)> = yaml_scalar::mapping_keys(source)
+                .iter()
+                .filter_map(|key| {
+                    let place = ScalarPlace::of(source, key)?;
+                    let first = source.get(place.start..)?.chars().next()?;
+                    Some((place, ScalarStyle::of(first)))
+                })
+                .collect();
+            places.sort_by_key(|(place, _)| place.start);
+            places
+        })
     }
 
     /// The text a suggestion shows (a code action's title, the CLI's
@@ -441,10 +455,11 @@ impl ShownStyles {
     /// `'`; elsewhere it is shown as it is.
     #[must_use]
     pub fn shown(&self, offset: usize, written: &str) -> String {
-        let at = self.0.partition_point(|(place, _)| place.start <= offset);
+        let places = self.places();
+        let at = places.partition_point(|(place, _)| place.start <= offset);
         let style = at
             .checked_sub(1)
-            .and_then(|i| self.0.get(i))
+            .and_then(|i| places.get(i))
             .filter(|(place, _)| offset <= place.end)
             .map(|(_, style)| *style);
         match style {
@@ -2039,7 +2054,19 @@ pub fn workspace_symbols<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{ByteSpan, merged, overlaps, push_span};
+    use super::{ByteSpan, ShownStyles, merged, overlaps, push_span};
+
+    /// #3489: the styles of a file's scalars are read when a suggestion is
+    /// shown, not when the file's findings are placed: `validate` and `lint`
+    /// build them for every rule file, most of which have no suggestion.
+    #[test]
+    fn shown_styles_read_the_source_only_when_a_suggestion_is_shown() {
+        let source = "query: \"a\\tb\"\n";
+        let styles = ShownStyles::new(source);
+        assert!(styles.places.get().is_none());
+        assert_eq!(styles.shown(10, "x\\ty"), "x\ty");
+        assert!(styles.places.get().is_some());
+    }
 
     /// #3220: `push_span` reads the neighbours of a span, not all of them;
     /// it keeps what the scan of every span kept, whatever the order the

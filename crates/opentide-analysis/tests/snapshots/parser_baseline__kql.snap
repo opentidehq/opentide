@@ -14214,19 +14214,6 @@ kql_parse_error error 0:79-0:91 KQL syntax error: unexpected input after the que
 33..34 punctuation.bracket
 34..38 number
 38..39 punctuation.bracket
-== oracles/kql/join_kind_case.broken.kql
-kql_parse_error error 0:23-0:28 `Inner` is not a value of `join kind`: it takes one of `innerunique`, `inner`, `leftouter`, `rightouter`, `fullouter`, `leftsemi`, `rightsemi`, `leftanti`, `anti`, `leftantisemi`, `rightanti`, `rightantisemi`; KQL names are case-sensitive: did you mean 'inner'?
-0..10 type
-11..12 operator.pipe
-13..17 keyword
-18..22 keyword
-22..23 operator
-23..28 keyword
-29..30 punctuation.bracket
-30..40 type
-40..41 punctuation.bracket
-42..44 keyword
-45..62 property
 == oracles/kql/join_subquery.kql
 0..13 type
 14..15 operator.pipe

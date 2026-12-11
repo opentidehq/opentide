@@ -1,0 +1,159 @@
+# A release pull request's packages (.github/AGENTS.md, "What runs where"):
+# every package opentide ships, on every target, through the one release
+# pipeline publish.yml runs too (release-pipeline.yml: build, assemble, smoke
+# on each OS, the antivirus gate, the registry placeholders rehearsed), then
+# the suite on Python 3.11-3.15 and the full E2E set on the pipeline's wheel.
+#
+# When: a pull request into development from release/*, or one labelled
+# `release` (ci.yml's PR gate runs every Linux job on it too); Run workflow on
+# any branch; and every night, called by nightly.yml (without the antivirus
+# gate). A workflow of its own so that no other pull request's graph carries
+# the pipeline's jobs, skipped. Not a required check: a required check that
+# never starts blocks a merge, and this one runs on release pull requests
+# only. publish.yml builds, smoke-tests and scans again before it tags.
+name: Release check
+
+on:
+  pull_request:
+    # `labeled`: labelling a pull request `release` runs this check.
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+    inputs:
+      av-gate:
+        description: "Scan every artifact (av-scan, av-defender), as a release pull request does"
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      av-gate:
+        description: "Scan every artifact (av-scan, av-defender); nightly.yml does not"
+        type: boolean
+        default: false
+
+# A release pull request's new push cancels its stale run; a label other than
+# `release` neither runs it (below) nor cancels it. Every other run (Run
+# workflow, the nightly's call) is in a group of its own.
+concurrency:
+  group: release-check-${{ github.event_name }}-${{ github.event_name == 'pull_request' && !(github.event.action == 'labeled' && github.event.label.name != 'release') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !(github.event.action == 'labeled' && github.event.label.name != 'release') }}
+
+permissions:
+  contents: read
+
+env:
+  # ci.yml's: the Python of the full E2E set.
+  COVERAGE_PYTHON: "3.14"
+
+jobs:
+
+  # Everything a release ships, on every OS, at a development version of the
+  # workspace's (PyPI X.Y.Z.devN, npm X.Y.Z-dev.N), kept 14 days as this run's
+  # artifacts (docs/internal/publishing.md, "Testing a build without
+  # publishing"). On a pull request, only a release pull request's (the rest
+  # skip the whole run): a release/* branch into development, or the label.
+  release:
+    name: Release pipeline
+    if: >-
+      github.event_name != 'pull_request'
+      || ((github.event.action != 'labeled' || github.event.label.name == 'release')
+      && (contains(github.event.pull_request.labels.*.name, 'release')
+      || (github.base_ref == 'development' && startsWith(github.head_ref, 'release/'))))
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-pipeline.yml
+    with:
+      revision: ${{ github.sha }}
+      retention-days: 14
+      # The antivirus gate is a release pull request's and Run workflow's (on
+      # by default there), not the nightly's.
+      av-gate: ${{ github.event_name == 'pull_request' || inputs.av-gate }}
+
+  # The other supported Pythons (3.11, the oldest, to 3.13, and 3.15), on
+  # the pipeline's Linux x64 abi3 wheel (`wheels-linux-x64`: ci.yml's
+  # `python` run without coverage, on the wheel a user installs), one after
+  # another in one job, then the E2E tests too slow for every pull request, marked
+  # `full_set` (the platform plugin on opentide installed from its wheel,
+  # UC-4.5c, #835), on 3.14. Release pull requests and the nightly. Each
+  # Python's run is a log group of its own and a failed one an error
+  # annotation naming it; the job fails when any did.
+  python-matrix:
+    name: Python 3.11-3.15 and the full E2E set
+    needs: release
+    # Whatever else in the pipeline failed (a smoke cell on another OS): this
+    # needs only the Linux wheel, and the download fails when it was not built.
+    # Skipped with the pipeline (a pull request that is no release's).
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      # opentide is the pipeline's wheel: `uv run` builds nothing, and the
+      # tests that install opentide's wheel take it.
+      UV_NO_SYNC: "1"
+      OPENTIDE_TEST_WHEELHOUSE: ${{ github.workspace }}/.native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: |
+            3.11
+            3.12
+            3.13
+            3.15
+            ${{ env.COVERAGE_PYTHON }}
+          # The newest supported Python before its final release, if one is
+          # not out yet: a final release, when there is one, is still chosen.
+          allow-prereleases: true
+      # cargo for the tests that read the workspace's metadata; the full set's
+      # tests build wheels of their own.
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels-linux-x64
+          path: .native
+      # The tests import opentide from src/ (tests/conftest.py), as from an
+      # editable install: the wheel's module goes beside the sources. abi3:
+      # one module for every Python.
+      - name: The pipeline's extension beside the sources
+        run: unzip -j -o .native/opentide-*.whl 'opentide/_native.abi3.so' -d src/opentide
+      # One environment per Python (UV_PROJECT_ENVIRONMENT), each with the
+      # dependencies and the build's wheel.
+      - name: Pytest on Python 3.11 to 3.13 and 3.15
+        run: |
+          set -uo pipefail
+          failed=()
+          for version in 3.11 3.12 3.13 3.15; do
+            echo "::group::Python ${version}"
+            export UV_PROJECT_ENVIRONMENT="${RUNNER_TEMP}/venv-${version}"
+            if uv sync --python "${version}" --group dev --no-install-project \
+              && uv pip install --python "${UV_PROJECT_ENVIRONMENT}/bin/python" --no-deps .native/opentide-*.whl \
+              && uv run --python "${version}" pytest tests/ --ignore=tests/test_ci --no-cov -q -n 4 \
+                -m "not full_set and not gitlab_ci_lint"; then
+              echo "::endgroup::"
+            else
+              echo "::endgroup::"
+              echo "::error title=Python ${version}::the suite failed on Python ${version} (its log group above)"
+              failed+=("${version}")
+            fi
+          done
+          if (( ${#failed[@]} )); then
+            echo "Failed on Python ${failed[*]}" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: E2E pytest (full set, ${{ env.COVERAGE_PYTHON }})
+        if: ${{ !cancelled() }}
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv-${{ env.COVERAGE_PYTHON }}
+        run: |
+          uv sync --python "${COVERAGE_PYTHON}" --group dev --no-install-project
+          uv pip install --python "${UV_PROJECT_ENVIRONMENT}/bin/python" --no-deps .native/opentide-*.whl
+          uv run --python "${COVERAGE_PYTHON}" pytest tests/ -m full_set -q --no-cov
