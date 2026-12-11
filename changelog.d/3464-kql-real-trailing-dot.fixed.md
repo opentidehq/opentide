@@ -1,0 +1,1 @@
+- **`opentide validate` accepts a KQL real that ends in its dot, such as `1.` or `1.e3`** ([#3464](https://github.com/opentidehq/opentide/issues/3464)). Kusto reads `print x = 1.` and `datatable(A:real)[1.]` as reals; the engine reported a `kql_parse_error`. Ranges such as `between (1..10)` read as before.

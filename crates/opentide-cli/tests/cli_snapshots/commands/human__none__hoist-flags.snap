@@ -43,6 +43,8 @@ exit: 0
 ␛[1m  status         Compare the local ledger with object versions␛[0m
 ␛[1m  retract        Unpublish or delete a shared event␛[0m
 ␛[1m  targets        List sharing destinations, never their API keys␛[0m
+␛[1msync             Read a tenant's catalogue into the workspace␛[0m
+␛[1m  sysdig         Write each Sysdig tenant's policies, macros, lists and rule names into the workspace␛[0m
 ␛[1msetup            Set up a detection repository and its tooling␛[0m
 ␛[1m  repo           Scaffold a detection repository␛[0m
 ␛[1m  platforms      Enable platform configuration files␛[0m
@@ -57,7 +59,6 @@ exit: 0
 ␛[1mdoctor           Check the installation, the workspace and its integrations␛[0m
 ␛[1mmigrate          Rewrite objects for a newer opentide model␛[0m
 ␛[1m  vocab-scope    Re-prefix stage-scoped vocabulary values␛[0m
-␛[1m  sysdig         Rewrite Sysdig blocks for sysdig-1.1 (policy ids)␛[0m
 ␛[1mtui              Browse the catalogue and its diagnostics in a terminal UI␛[0m
 ␛[1mexplain          Explain a diagnostic code and how to fix it␛[0m
 ␛[1mcommands         List every command and option, for agents␛[0m
@@ -66,6 +67,6 @@ exit: 0
 ␛[1mlsp              Serve the language server for editors␛[0m
 ␛[1m  start          Serve LSP on stdio until the editor closes stdin␛[0m
 ␛[1mserve            Run CLI commands in one warm process, for editors␛[0m
-␛[1m✓␛[0m 60 commands
+␛[1m✓␛[0m 61 commands
 
 ━━━ stderr · empty
