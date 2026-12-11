@@ -33,6 +33,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::Duration;
 
+use opentide_connectors::connector::TenantState;
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::{
     ConnectorError, Environment, HttpClient, HttpSettings, Platform, Registry, Tenant,
@@ -335,6 +336,11 @@ pub struct Connection {
     /// The tenant and its client as a deploy reaches it: the same
     /// credentials and TLS, `opentide deploy`'s timeout and retries.
     deploy: (Tenant, HttpClient),
+    /// What `Deployer::begin` read of the tenant, once, at the first
+    /// deploy: handed to every request that carries no state of its own, so
+    /// a platform reads the tenant once for the connection, not once per
+    /// rule (Sysdig's policy listing, Graylog's version).
+    begun: tokio::sync::OnceCell<TenantState>,
     registry: Registry,
     cancel: CancellationToken,
 }
@@ -407,6 +413,7 @@ impl Connection {
             tenant: resolved,
             http,
             deploy: (deployed, deploy_http),
+            begun: tokio::sync::OnceCell::new(),
             registry,
             cancel: CancellationToken::new(),
         })
@@ -535,6 +542,17 @@ impl Connection {
             http,
             cancel: &self.cancel,
         };
+        // The tenant is begun once, lazily, by the first deploy; a failed
+        // begin is not kept, so the next deploy begins again.
+        let state = self
+            .begun
+            .get_or_try_init(|| deployer.begin(cx))
+            .await
+            .map_err(Error::from)?;
+        if request.state == TenantState::none() && *state != TenantState::none() {
+            let request = request.clone().with_state(state.clone());
+            return deployer.deploy(cx, &request).await.map_err(Error::from);
+        }
         deployer.deploy(cx, request).await.map_err(Error::from)
     }
 }

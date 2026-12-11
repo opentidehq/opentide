@@ -288,6 +288,113 @@ async fn a_deploy_sends_the_compiled_body() {
     }
 }
 
+/// A Sysdig stand-in that takes a rule and holds one policy.
+async fn sysdig_stand_in() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/secure/rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"id": 43}"#))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/secure/rules/groups"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("[]"))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/policies"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"[{"id": 7, "name": "opentide managed detections", "type": "falco"}]"#,
+        ))
+        .mount(&server)
+        .await;
+    // Policy 7 holds what was last written to it, as a tenant does.
+    let held = std::sync::Arc::new(std::sync::Mutex::new(
+        r#"{"id": 7, "name": "opentide managed detections", "type": "falco", "ruleNames": []}"#
+            .to_owned(),
+    ));
+    let read = std::sync::Arc::clone(&held);
+    Mock::given(method("GET"))
+        .and(path("/api/v2/policies/7"))
+        .respond_with(move |_: &wiremock::Request| {
+            ResponseTemplate::new(200).set_body_string(read.lock().unwrap().clone())
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/v2/policies/7"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body = String::from_utf8(request.body.clone()).unwrap();
+            held.lock().unwrap().clone_from(&body);
+            ResponseTemplate::new(200).set_body_string(body)
+        })
+        .mount(&server)
+        .await;
+    server
+}
+
+fn sysdig_connection(server: &MockServer) -> Connection {
+    let tenant = TenantConfig::new(
+        "sysdig",
+        "eu3",
+        [("url", server.uri().as_str()), ("api_token", "$SD_TOKEN")],
+    );
+    let options = ConnectOptions::default().environment([("SD_TOKEN", "sd-secret")]);
+    Connection::open(&tenant, &options).unwrap()
+}
+
+async fn policy_listings(server: &MockServer) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| {
+            request.method.as_str() == "GET" && request.url.path() == "/api/v2/policies"
+        })
+        .count()
+}
+
+fn sysdig_create(name: &str) -> DeployRequest {
+    let body = format!(
+        r#"{{"name": "{name}", "description": "d", "tags": [], "details": {{"output": "o", "priority": "warning", "source": "syscall", "append": false, "ruleType": "FALCO", "condition": {{"condition": "evt.type=open", "components": []}}}}}}"#
+    );
+    DeployRequest::new(String::new(), Operation::Create, body.into_bytes()).with_policy_ids([7])
+}
+
+/// #3469: a Sysdig tenant's policies are listed once for the connection, not
+/// once per rule the SDK deploys through it.
+#[tokio::test(flavor = "multi_thread")]
+async fn sysdig_policies_are_listed_once_for_many_deploys() {
+    let server = sysdig_stand_in().await;
+    let connection = sysdig_connection(&server);
+    for name in ["First", "Second"] {
+        let outcome = connection.deploy(&sysdig_create(name)).await.unwrap();
+        assert_eq!(outcome.remote_id.as_deref(), Some("43"), "{name}");
+    }
+    assert_eq!(policy_listings(&server).await, 1, "once per connection");
+}
+
+/// A request that carries a state of its own keeps it: it lists the policies
+/// into that state, not into the connection's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_with_its_own_tenant_state_keeps_it() {
+    let server = sysdig_stand_in().await;
+    let connection = sysdig_connection(&server);
+    for name in ["First", "Second"] {
+        let own = opentide_connectors::connector::TenantState::of(
+            opentide_connectors::sysdig::PolicyIndex::default(),
+        );
+        let request = sysdig_create(name).with_state(own);
+        connection.deploy(&request).await.unwrap();
+    }
+    assert_eq!(
+        policy_listings(&server).await,
+        2,
+        "one listing per own state"
+    );
+}
+
 /// A HarfangLab tenant that still sets the removed `type` does not open,
 /// even when it names an unset variable: the SDKs refuse it as `validate`
 /// does.
