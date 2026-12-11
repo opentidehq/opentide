@@ -54,6 +54,7 @@ A real (non-dry-run) deploy contacts the platform API, so it needs:
 | `--skip-promotion` | Skip the promotion step of a `RELEASE` run on a push to the default branch |
 | `--skip-unconfigured` | Exit 0 when every platform with rules to deploy has no `[[tenants]]` block |
 | `--prune` | With `--strategy RELEASE`: retire (delete) the rules deployed earlier whose rule file is gone, shown first in the dry run's plan. Without it, deploy only warns about them. Not with `--uuid` or `--file`. See [Deleted rule files](#deleted-rule-files) |
+| `--retire-definitions` | With `--strategy RELEASE`, not with `--uuid` or `--file`: also delete the Falco macros and lists (`falco::1.0` bases) whose object asks for it, once the checks of [Retiring a base](#falco-definitions) hold on the tenant. Without it a base is only reported `retirable`. A run that is not a `RELEASE` run, or is narrowed, is a usage error (exit `2`) |
 | `--persist-state-externally` | In CI, allow a run other than `--strategy RELEASE` on a push to create rules on the platforms that keep vendor ids (Microsoft Defender, SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog, and platform plugins). Pass it only when the pipeline commits `.opentide/states/deployment/` itself; see [Creates outside the production job](../usage/concepts/deployment-state.md#creates-outside-the-production-job) |
 | `--allow-bulk` | Deploy even when a tenant would have more rules changed than `max_changed_rules` allows (50 by default; see [Bulk changes](#bulk-changes)). `OPENTIDE_ALLOW_BULK=1` does the same, for CI. `--all` needs neither |
 
@@ -442,6 +443,22 @@ Nothing is retired, and a warning says why, when:
 - deployment state records a tenant the platform's file no longer configures.
 
 `--prune` with a `PREVIEW`-only run, or with `--uuid` or `--file`, is a usage error (exit `2`).
+
+### Falco definitions
+
+A [`falco::1.0` definition](../usage/concepts/platforms.md#sysdig-secure-falco) (a file in `objects/falco-definitions/`) deploys to each Sysdig tenant its block names as one Falco macro or list entry, created and updated through `/api/secure/falco/macros` and `/api/secure/falco/lists`. Per tenant, a run:
+
+1. creates and updates the definitions (lists, then macros, bases before their appends, a definition after the definitions it names);
+2. sends the rules; a rule that names a definition that failed on the tenant is not sent (`sysdig_falco_failed`);
+3. deletes the appends whose status deletes or disables them, the old entries of finished replacements and, with `--prune`, the orphans of deleted files, and, only with `--retire-definitions`, the bases it may retire.
+
+A definition's status decides what the run does, as a rule's does: `PREVIEW`, `RELEASE` and `UNIVERSAL` create or update, `DISABLEMENT` and `DELETION` delete an append and report a base `sysdig_falco_retirable`, `INERT` sends nothing. Promotion rewrites a definition's `configurations.sysdig.status` with the rules'. A name, kind or append flag that differs from the binding is a replacement: the new entry is created, the rules deploy, and the old one is deleted at once when it is an append, and kept as `retirable` when it is a base.
+
+Sysdig does not check a definition's `version`, so deploy checks it: an update reads the entry first (`sysdig_falco_changed` when its `version` is above the one deployment state records) and again after (`sysdig_falco_overwritten`). An entry that is already what the run would write, a condition's trailing white space ignored, is sent no write. An entry Sysdig manages is never written (`sysdig_falco_managed`; an append to one is allowed), a second base of a name is `sysdig_falco_name_taken`, an append with no base is `sysdig_falco_base_missing`, and a create that got no answer or a `5xx` is never sent again (`sysdig_create_unconfirmed`). Deploy never adopts an entry by itself: record its id in the definition's [shard](../usage/concepts/deployment-state.md#the-shard) as `{id, name, kind, append}`, and the next deploy reads it and updates it.
+
+A base is never deleted as a side effect, because Sysdig deletes a list a macro names inside a value list, with its appends, and a tenant's rule conditions cannot be read in bulk. `--retire-definitions` deletes a base only when the tenant has a committed snapshot (`sysdig_falco_unverified`), no rule of the run failed on it (`sysdig_falco_retire_skipped`), and nothing names it: no workspace rule or definition, no macro of the snapshot, and, read just before the `DELETE`, no append someone else made (`sysdig_falco_in_use`). A delete Sysdig refuses with `Undefined macro` is `sysdig_falco_in_use` too, and is tried again by the next deploy.
+
+The dry run and `--json` show one row per definition and tenant in `changes` (and `results`, once sent), with `action` (`create`, `update`, `unchanged`, `replace`, `delete`, `retirable` or `retire`), `kind` (`macro` or `list`), `append`, `referrers` for a retirable base, and, for a replacement, `replaces` and `replaces_name`. Without `--prune`, an `--all` run lists the orphan shards of deleted definitions under `retirable`, `delete` for an append and `retirable` for a base. A definition's `delete` row marked `retired` is a base retired or an append deleted.
 
 ### Connectors and status promotion
 
