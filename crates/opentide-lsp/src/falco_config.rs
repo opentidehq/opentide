@@ -280,6 +280,35 @@ mod tests {
     }
 
     #[test]
+    fn a_finding_is_dropped_only_where_the_parser_reports_the_same_code_at_the_same_value() {
+        // The first macro is an append with no fragment (the parser's finding,
+        // the engine's dropped); the second a whole condition that starts
+        // with `and` (the engine's alone: the same code, another value).
+        let text = "[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"container.id != host\"\n\n[[macros]]\nname = \"n\"\ntenants = [\"eu3\"]\ncondition = \"and container.id != host\"\n";
+        let appends: Vec<u32> = found(text)
+            .into_iter()
+            .filter(|(code, _)| code == "falco_append_condition")
+            .map(|(_, line)| line)
+            .collect();
+        assert_eq!(appends, [4, 9]);
+        // An append with no base and a bad name: two findings at one value.
+        let text = "[[lists]]\nname = \"1bad\"\nappend = true\ntenants = [\"eu3\"]\nitems = [1]\n";
+        let at_name: Vec<String> = found(text)
+            .into_iter()
+            .filter(|(_, line)| *line == 1)
+            .map(|(code, _)| code)
+            .collect();
+        assert!(
+            at_name.contains(&"falco_definition_name".to_owned()),
+            "{at_name:?}"
+        );
+        assert!(
+            at_name.contains(&"sysdig_falco_base_missing".to_owned()),
+            "{at_name:?}"
+        );
+    }
+
+    #[test]
     fn hover_over_a_name_says_what_it_is_and_where_it_deploys() {
         let text = "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\"]\nitems = [1, 2]\n[[macros]]\nname = \"m\"\nappend = true\nenabled = false\ntenants = [\"eu3\", \"lab\"]\ncondition = \"and container.id != host\"\n";
         let at = |needle: &str| text.find(needle).unwrap() + 1;

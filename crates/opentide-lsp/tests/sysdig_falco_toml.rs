@@ -176,3 +176,43 @@ fn a_closed_file_is_reported_by_the_workspace_pull_and_the_file_pull() {
         .unwrap_or_else(|| panic!("the closed file is in the pull: {all}"));
     check(reported["items"].as_array().unwrap());
 }
+
+/// An open file is the editor's: the pull of the workspace does not report
+/// what is on disk, and the pull of another file does not report this one.
+#[test]
+fn the_file_is_reported_once_and_only_for_itself() {
+    let (_scratch, root) = workspace("once");
+    let folder = root.join(".opentide/configurations/platforms");
+    let bad = "[[lists]]\nname = \"a\"\ntenants = [\"nope\"]\nitems = [1]\n";
+    std::fs::write(folder.join("sysdig-falco.toml"), bad).unwrap();
+    let uri = file_uri(&folder.join("sysdig-falco.toml"));
+    let mut lsp = Lsp::spawn();
+    lsp.request(
+        "initialize",
+        json!({ "capabilities": {
+            "textDocument": { "diagnostic": { "dynamicRegistration": false } },
+            "workspace": { "diagnostics": { "refreshSupport": true } },
+        }, "rootUri": file_uri(&root) }),
+    );
+    lsp.notify("initialized", json!({}));
+
+    // Another closed file is not this one.
+    let other = file_uri(&root.join("objects/rules/none.yaml"));
+    let reply = lsp.request(
+        "textDocument/diagnostic",
+        json!({ "textDocument": { "uri": other } }),
+    );
+    assert!(
+        !reply.to_string().contains("sysdig_falco_tenant"),
+        "{reply}"
+    );
+
+    // Open with the fault mended: the disk's finding is not reported.
+    let mended = bad.replace("nope", "eu3");
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "toml", "version": 1, "text": mended } }),
+    );
+    let all = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+    assert!(!all.to_string().contains("sysdig_falco_tenant"), "{all}");
+}
