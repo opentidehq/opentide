@@ -1,0 +1,5 @@
+- **A Datadog create Datadog did not confirm is looked for before it fails** ([#3433](https://github.com/opentidehq/opentide/issues/3433)). A create that gets no answer, or a `5xx`, lists the org's custom rules once per run and tenant and matches the rule's `opentide_uuid:<uuid>` tag.
+  - No rule holds it: the create is sent once more, and only once.
+  - One does: its id is recorded as the create's, with the warning `datadog_create_confirmed`.
+  - More than one does: the rule fails `datadog_rule_duplicated`, naming their ids.
+  - The listing fails: the rule stays `datadog_create_unconfirmed`, with the listing's error.

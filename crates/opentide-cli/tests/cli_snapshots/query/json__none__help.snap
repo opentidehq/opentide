@@ -40,10 +40,10 @@ Options:
           Look back this far from --to or now: 15m, 24h, 7d, PT1H. Default: 24h
 
       --from <START>
-          Start of the window, ISO-8601 (UTC unless it names an offset)
+          Start of the window: ISO-8601 (UTC unless it names an offset), or relative to now (now-7d, now-15m)
 
       --to <END>
-          End of the window, ISO-8601. Default: now
+          End of the window: ISO-8601, now, or relative to now (now-1h). Default: now
 
       --limit <LIMIT>
           Rows per tenant, at most 5000

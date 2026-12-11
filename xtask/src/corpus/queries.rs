@@ -285,6 +285,7 @@ pub fn rust_lint(dir: &Path, command: &[String]) -> Result<Vec<Json>> {
             cwd: dir.to_path_buf(),
             query_check: Some(&queries),
             selected: None,
+            query_files: Vec::new(),
         },
     );
     let document = json!({"findings": serde_json::to_value(&report.findings)?});
@@ -406,6 +407,29 @@ mod tests {
         }
     }
 
+    /// `rust_lint` is the Rust `lint`'s queries check on a workspace on disk:
+    /// a Datadog block's lower-case `and` is its warning, and nothing else.
+    #[test]
+    fn rust_lint_reports_the_queries_checks_findings() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".opentide/configurations")).unwrap();
+        std::fs::create_dir_all(dir.path().join("objects/rules")).unwrap();
+        std::fs::write(
+            dir.path().join("objects/rules/a.yaml"),
+            "name: A\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n  schema: \
+             rule::1.1\nconfigurations:\n  datadog:\n    queries:\n      - query: service:web \
+             and status:error\n",
+        )
+        .unwrap();
+        let found = rust_lint(dir.path(), &["lint".to_owned()]).unwrap();
+        let codes: Vec<&str> = found
+            .iter()
+            .filter_map(|item| item["code"].as_str())
+            .collect();
+        assert_eq!(codes, ["datadog_lowercase_operator"], "{found:?}");
+        assert!(rust_lint(dir.path(), &["validate".to_owned()]).is_err());
+    }
+
     #[test]
     fn the_group_is_validate_s_engine_codes_and_lint_s_queries_check() {
         assert!(is_query_kind(&kind(&["validate"], &["kql_parse_error"])));
@@ -517,7 +541,8 @@ mod tests {
             .count();
         // Every lint kind whose code the queries check reports, none of the
         // file-name, metadata, placeholder or YAML kinds.
-        assert_eq!(lint, 71);
+        // `falco-unknown-event` is lint's since sysdig-1.1 (#3454).
+        assert_eq!(lint, 72);
         assert!(ids.iter().any(|id| id == "kql-deprecated-function"));
         assert!(!ids.iter().any(|id| id == "lint-filename-mismatch"));
     }

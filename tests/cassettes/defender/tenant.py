@@ -11,7 +11,9 @@ detection rules by their client-provided ``id`` (``opentide-`` and the rule's uu
   ``P1D``, a lookback the rule did not send as the one Graph fixes for the frequency, and
   the empty entity and action kinds dropped; and 404 for an id it does not hold. It holds
   ``opentide-...0000d2`` with its frequency and host mapping changed on the tenant,
-  ``...0000d6`` with an earlier query, and ``...0000d8`` as the deploy sends it;
+  ``...0000d6`` with an earlier query, and ``...0000d8`` as the deploy sends it; and it
+  refuses to read ``...0000d9`` (403, an app registration without the permission), which
+  a dry run reports as ``microsoft_defender_rule_unread`` (#3437);
 - ``PATCH {base}/{id}`` refuses a query holding ``// refused`` (400), updates a rule it
   holds (200), and answers 404 with no body for an id it does not hold;
 - ``POST {base}`` creates the rule under its ``id`` (201), or answers 409 when that id
@@ -133,6 +135,8 @@ CREATED: dict[str, dict[str, Any]] = {
         "detectionAction": {"alertTemplate": {"title": "Defender name held rule"}},
     },
 }
+# Ids whose GET Graph refuses (403): a dry run warns that it could not read them (#3437).
+READ_REFUSED = {"opentide-00000000-0000-4000-8047-0000000000d9"}
 # Ids another run creates as soon as this run's GET has found none.
 RACING = {"opentide-00000000-0000-4000-8047-0000000000d3"}
 # How Graph stores a frequency, and the `period` it derives from it.
@@ -345,6 +349,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.startswith(RULES + "/"):
             remote = self.path.removeprefix(RULES + "/")
+            if remote in READ_REFUSED:
+                self._error(403, "Forbidden", "Insufficient privileges to complete the operation.")
+                return
             if remote in CREATED:
                 self._json(200, _stored(remote, CREATED[remote]))
                 return
