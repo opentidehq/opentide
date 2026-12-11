@@ -438,9 +438,8 @@ fn every_revision_in_the_corpora_dispatches_to_its_struct() {
         seen.insert(revision.identifier);
     }
     assert!(files > 10, "{files} corpus files");
-    // `falco::1.0` is new in Rust: the retired Python models, which the
-    // oracle table was recorded from, had no such family. Its cases are
-    // `objects::falco`'s tests and `VALID`'s.
+    // `falco::1.0` is newer than the recorded revision table, which has no
+    // case of it. Its cases are `objects::falco`'s tests and `VALID`'s.
     let objects: BTreeSet<&str> = REVISIONS
         .iter()
         .filter(|revision| revision.kind == Kind::Object && revision.identifier != "falco::1.0")

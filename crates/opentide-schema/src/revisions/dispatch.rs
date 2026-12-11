@@ -72,8 +72,10 @@ pub struct ExObjectiveV1_0(ObjectiveV1_0);
 #[verifier::external_body]
 pub struct ExFalcoDefinitionV1_0(FalcoDefinitionV1_0);
 
-/// One Tide object, as the revision its `metadata.schema` names.
+/// One Tide object, as the revision its `metadata.schema` names. Object
+/// families and revisions are an open set: match with a wildcard arm.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum TideObject {
     /// `rule::1.0`.
     RuleV1_0(Box<RuleV1_0>),

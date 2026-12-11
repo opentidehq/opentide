@@ -44,10 +44,10 @@ On the new, empty repository:
 ✓ docs · 4 files · 0.1s · docs/
 ✓ exports · 3 files · 0.0s · .opentide/exports/
 ✓ vocabularies · 0 files · 0.0s
-✓ templates · 5 files · 0.0s · .opentide/templates/
-✓ schemas · 8 files · 0.5s · .opentide/
+✓ templates · 6 files · 0.0s · .opentide/templates/
+✓ schemas · 9 files · 0.5s · .opentide/
 ✓ snippets · 1 file · 0.0s · .vscode/
-✓ Generated 21 files in 0.6s · 6 phases
+✓ Generated 23 files in 0.6s · 6 phases
 ```
 
 Once the threat, objective and rule of the next steps exist, `docs` writes a page for each of them too (7 files, 24 in all).
