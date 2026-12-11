@@ -218,15 +218,30 @@ pub fn text<T: Serialize + ?Sized>(value: &T) -> String {
     out
 }
 
-/// Whether `tenant` can name a snapshot's folder: not empty, not `.` or
-/// `..`, no path separator, no control character, no leading dot.
+/// The names Windows reserves for devices, whatever their case or
+/// extension (`con`, `NUL.json`): a folder of one cannot be made there.
+const RESERVED: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// Whether `tenant` can name a snapshot's folder on every system: not
+/// empty; no leading dot (`.`, `..`, a hidden folder); no path separator,
+/// `:`, control character or other character Windows refuses in a name
+/// (`<>"|?*`); no trailing dot or space, which Windows drops; not a device
+/// name Windows reserves ([`RESERVED`]).
 #[must_use]
 pub fn is_folder_name(tenant: &str) -> bool {
+    let stem = tenant.split('.').next().unwrap_or_default();
     !tenant.is_empty()
         && !tenant.starts_with('.')
-        && !tenant
-            .chars()
-            .any(|c| c == '/' || c == '\\' || c == ':' || c.is_control())
+        && !tenant.ends_with(['.', ' '])
+        && !tenant.chars().any(|c| {
+            matches!(c, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*') || c.is_control()
+        })
+        && !RESERVED
+            .iter()
+            .any(|reserved| reserved.eq_ignore_ascii_case(stem.trim_end()))
 }
 
 /// The folder of `tenant`'s snapshot in the workspace at `root`.
@@ -493,10 +508,15 @@ mod tests {
 
     #[test]
     fn only_a_plain_name_names_a_folder() {
-        for good in ["eu3", "prod-eu", "Prod EU", "é"] {
+        for good in [
+            "eu3", "prod-eu", "Prod EU", "é", "console", "com10", "nul-eu", "a.b",
+        ] {
             assert!(is_folder_name(good), "{good}");
         }
-        for bad in ["", ".", "..", ".hidden", "a/b", "a\\b", "c:", "a\nb"] {
+        for bad in [
+            "", ".", "..", ".hidden", "a/b", "a\\b", "c:", "a\nb", "a<b", "a>b", "a\"b", "a|b",
+            "a?b", "a*b", "prod.", "prod ", "CON", "con", "Nul.json", "com1", "LPT9", "aux .x",
+        ] {
             assert!(!is_folder_name(bad), "{bad:?}");
         }
     }

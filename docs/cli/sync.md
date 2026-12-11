@@ -22,9 +22,9 @@ named with `--tenant` (repeatable), `sync sysdig` writes a snapshot to
 
 | File | Holds | Sorted by |
 |------|-------|-----------|
-| `meta.json` | `tenant`, `url`, and `taken` (when the snapshot was taken: the sync that last changed it, UTC, RFC 3339) | |
+| `meta.json` | `tenant`, `url` (scheme, host, port and path: never a user, password, query or fragment the setup's `url` holds), and `taken` (when the snapshot was taken: the sync that last changed it, UTC, RFC 3339) | |
 | `policies.json` | Each runtime policy: `id`, `name`, `type`, `managed` (Sysdig manages it: its `isDefault` is true or its `templateId` is not 0, so it cannot take custom rules), `enabled` | `id` |
-| `rules.json` | Each rule name: `name`, `source` (`syscall` when Sysdig names none), `ids` (every rule of that name), `tunings` (the ids among them that append to their base rule). Never a rule's condition | `name` |
+| `rules.json` | Each rule name: `name`, `source` (`syscall` when Sysdig names none), `ids` (every rule of that name), `tunings` (the ids among them that append to their base rule; a name with one id has none, as a tuning shares the name of the rule it tunes). When the rules of a name give different sources, the one with the lowest id wins. Never a rule's condition | `name` |
 | `macros.json` | Each Falco macro: `name`, `condition` (an appending definition's condition after its base's, as Falco joins them) | `name` |
 | `lists.json` | Each Falco list: `name`, `items` (in the tenant's order, an appending definition's after its base's) | `name` |
 
@@ -34,9 +34,17 @@ specifies. Policy names are unique only within a policy type, so a policy is ide
 
 The files are written so that the same tenant always gives the same bytes: sorted, keys in
 alphabetical order, two spaces of indentation, one newline at the end. A file is written only when
-its text changes, and `meta.json` only when another file changed (or when it is missing). A sync
-of a tenant that did not change writes nothing, `taken` included, so commit the snapshot and
-a later sync shows what changed on the tenant as a git diff.
+its text changes, and `meta.json` only when another file changed, when its `tenant` or `url` is
+not the setup's, or when it is missing. A sync of a tenant that did not change writes nothing,
+`taken` included, so commit the snapshot and a later sync shows what changed on the tenant as a
+git diff.
+
+A sync writes a tenant's folder as one change: it lays the new files out in a hidden folder
+beside it (the files that did not change linked or copied, so they keep their times) and puts that
+folder in the old one's place. A run stopped part way leaves the snapshot as it was, never new
+data beside an old `meta.json`; the next sync clears what it left. A tenant whose name cannot name a
+folder on every system (a path such as `../x`, a dot or space at its end, a character Windows
+refuses, or a device name such as `CON` or `NUL`) fails, and nothing is written for it.
 
 The snapshot is your tenant's data, written into your own workspace. It holds the conditions of
 the macros the tenant serves you, Sysdig's published ones included: keep it in a private
@@ -49,9 +57,12 @@ request per macro and per list for its definitions (Sysdig's endpoint takes one 
 and one per rule name that more than one rule shares, to tell its tunings apart. Sysdig allows
 1,000 requests a window per token: `sync` paces itself by the tenant's `X-Ratelimit-Remaining`
 and `X-Ratelimit-Reset`, waiting for the reset when 7 or fewer requests remain (at most 900 a
-minute when the tenant sends no such headers), sends six at a time, and waits out a `429` (the `Retry-After` it gives, else the 5 s Sysdig asks) or a
-gateway's `502`, `503` or `504` before it sends the same `GET` again, up to 30 times. A tenant with
-Sysdig's full catalogue syncs in about 80 seconds.
+minute when the tenant sends no such headers), has six requests in flight at once, and waits out a
+`429` (its `Retry-After`, else its `X-RateLimit-Reset`, else the 5 s Sysdig asks: read as
+`deploy` reads them) or a gateway's `502`, `503` or `504` before it sends the same `GET` again,
+up to 30 times for one request and ten minutes of waits for the whole sync. A tenant with
+Sysdig's full catalogue syncs in about 80 seconds. A policies listing that says it is paged (a
+next cursor, or a total above what it holds) fails the sync: Sysdig answers each listing whole.
 
 A tenant that refuses the token, cannot be reached, stays rate limited or answers a request with
 an error fails, and its snapshot is left as it was: nothing of a partial read is written. The
@@ -68,8 +79,8 @@ the files that would change; run it in CI to know when to sync again.
 | Exit | When |
 |------|------|
 | `0` | Every tenant synced, or under `--check` every snapshot matches |
-| `1` | A tenant failed (`sysdig_sync_failed`), or `--check` found a difference (`sysdig_snapshot_drift`) |
-| `2` | No workspace, no Sysdig tenant configured, or a `--tenant` that names none (`usage_invalid_value`, with the closest name as `suggestion`) |
+| `1` | A tenant failed (`sysdig_sync_failed`), `--check` found a difference (`sysdig_snapshot_drift`), or there is no workspace (`workspace_not_found`) |
+| `2` | No Sysdig tenant configured, or a `--tenant` that names none (`usage_invalid_value`, with the closest name as `suggestion`) |
 
 ### JSON
 

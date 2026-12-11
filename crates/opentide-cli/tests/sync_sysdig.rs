@@ -489,34 +489,38 @@ fn tenants_whose_names_differ_only_by_case_do_not_share_a_folder() {
     assert!(folder(ws.path(), "Prod").join("meta.json").is_file());
 }
 
-/// `meta.json` is written only when another file changed (sysdig-1.1,
-/// opentidehq/specifications#136): the same catalogue under another URL
-/// writes nothing, and a deleted `meta.json` is written back, as without it
-/// the workspace has no snapshot.
+/// `meta.json` is rewritten when its tenant or URL is not the run's, even
+/// when the data is the same (and `--check` reports it), and a deleted one
+/// is written back, as without it the workspace has no snapshot.
 #[test]
-fn meta_is_written_only_with_another_file_or_when_missing() {
+fn meta_follows_the_tenants_url_and_is_written_back_when_missing() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(MockServer::start());
     rt.block_on(tenant(&server, true));
     let ws = workspace(&["eu3"], &server.uri());
     assert_eq!(cli(ws.path(), &["sync", "sysdig"]).0, 0);
-    let meta = read(ws.path(), "eu3", "meta.json");
 
-    // The same tenant reached by another URL (a trailing slash, another
-    // spelling of the host): the data is the same, nothing is written.
+    // The same tenant reached by another URL: the data is the same, the
+    // meta is not.
     let config = ws
         .path()
         .join(".opentide/configurations/platforms/sysdig.toml");
     let text = std::fs::read_to_string(&config).unwrap();
     let moved = server.uri().replace("127.0.0.1", "localhost");
     std::fs::write(&config, text.replace(&server.uri(), &moved)).unwrap();
+    let (code, out, _) = cli(ws.path(), &["--json", "sync", "sysdig", "--check"]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(
+        row(&document(&out)).get("changed").unwrap().to_compact(),
+        r#"["meta.json"]"#
+    );
     let (code, out, _) = cli(ws.path(), &["--json", "sync", "sysdig"]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(
         row(&document(&out)).get("changed").unwrap().to_compact(),
-        "[]"
+        r#"["meta.json"]"#
     );
-    assert_eq!(read(ws.path(), "eu3", "meta.json"), meta);
+    assert!(read(ws.path(), "eu3", "meta.json").contains(&moved));
 
     std::fs::remove_file(folder(ws.path(), "eu3").join("meta.json")).unwrap();
     let (code, out, _) = cli(ws.path(), &["--json", "sync", "sysdig"]);
@@ -525,7 +529,98 @@ fn meta_is_written_only_with_another_file_or_when_missing() {
         row(&document(&out)).get("changed").unwrap().to_compact(),
         r#"["meta.json"]"#
     );
-    assert!(read(ws.path(), "eu3", "meta.json").contains(&moved));
+}
+
+/// The URL a snapshot records holds no credential: the user and password
+/// of the tenant's `url` stay out of `meta.json`, which users commit.
+#[test]
+fn meta_records_the_url_without_its_credentials() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+    rt.block_on(tenant(&server, true));
+    let with_password = server.uri().replace("http://", "http://admin:hunter2@");
+    let ws = workspace(&["eu3"], &with_password);
+    let (code, out, err) = cli(ws.path(), &["--json", "sync", "sysdig"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let meta = read(ws.path(), "eu3", "meta.json");
+    assert!(
+        meta.contains(&format!("\"url\": \"{}\"", server.uri())),
+        "{meta}"
+    );
+    assert!(
+        !meta.contains("hunter2") && !meta.contains("admin"),
+        "{meta}"
+    );
+    assert!(!out.contains("hunter2") && !err.contains("hunter2"));
+}
+
+/// A tenant whose name is no folder name (`../x`) fails and writes nothing
+/// anywhere: not beside the snapshots, not outside them.
+#[test]
+fn a_tenant_name_that_leaves_the_folder_is_refused_and_writes_nothing() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+    rt.block_on(tenant(&server, true));
+    let ws = workspace(&["../x"], &server.uri());
+    let (code, out, _) = cli(ws.path(), &["--json", "sync", "sysdig"]);
+    assert_eq!(code, 1, "{out}");
+    let failed = document(&out);
+    assert_eq!(
+        failed
+            .get("failure")
+            .and_then(|f| f.get("code"))
+            .and_then(Json::as_str),
+        Some("sysdig_sync_failed")
+    );
+    assert!(
+        row(&failed)
+            .get("error")
+            .and_then(Json::as_str)
+            .unwrap()
+            .contains("cannot name a snapshot folder"),
+        "{out}"
+    );
+    assert!(!ws.path().join(".opentide/catalogs").exists());
+    // No request reached the tenant either.
+    assert!(rt.block_on(server.received_requests()).unwrap().is_empty());
+}
+
+/// What a write that did not finish left beside the snapshot (its staged
+/// or old folder) is cleared by the next one, and is never a tenant. Only
+/// those go: another tenant whose name looks like one, and a file that is
+/// not one, stay.
+#[test]
+fn a_sync_clears_what_an_unfinished_one_left() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+    rt.block_on(tenant(&server, true));
+    let ws = workspace(&["eu3"], &server.uri());
+    let base = ws.path().join(".opentide/catalogs/sysdig");
+    for left in [".eu3.staging-1", ".eu3.old-2"] {
+        std::fs::create_dir_all(base.join(left)).unwrap();
+        std::fs::write(base.join(left).join("meta.json"), "{}").unwrap();
+    }
+    std::fs::create_dir_all(base.join("lab.old-1")).unwrap();
+    std::fs::write(base.join("lab.old-1").join("meta.json"), "{}").unwrap();
+    std::fs::write(base.join(".eu3.notes"), "mine").unwrap();
+    assert_eq!(cli(ws.path(), &["sync", "sysdig"]).0, 0);
+    let mut names: Vec<String> = std::fs::read_dir(&base)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, [".eu3.notes", "eu3", "lab.old-1"]);
+    std::fs::remove_dir_all(base.join("lab.old-1")).unwrap();
+    std::fs::remove_file(base.join(".eu3.notes")).unwrap();
+    // A second sync that changes a file leaves nothing beside it either.
+    rt.block_on(tenant(&server, false));
+    assert_eq!(cli(ws.path(), &["sync", "sysdig"]).0, 0);
+    let names: Vec<String> = std::fs::read_dir(&base)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["eu3"]);
+    assert!(read(ws.path(), "eu3", "policies.json").contains("\"enabled\": false"));
 }
 
 /// A sync writes only the files that changed: the others keep their bytes

@@ -1,0 +1,1 @@
+union isfuzzy=TRUE best_effort=true hint.concurrency=4 withsource=Source SigninLogs, AuditLogs | summarize hint.strategy=Shuffle hint.num_partitions=4 count() by Source | getschema kind=csl
