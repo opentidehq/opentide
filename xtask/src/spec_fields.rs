@@ -673,6 +673,10 @@ mod tests {
                 ) else {
                     continue;
                 };
+                // A rewritten row is skipped, never matched: it cannot count.
+                if REWRITTEN.contains(&(name.as_str(), key.as_str())) {
+                    continue;
+                }
                 let cell = text.replace('\n', " ").replace('|', "\\|");
                 rows.push(format!(
                     "### `x` ({name})\n\n| Key | Description |\n|-----|-------------|\n| `{key}` | {cell} |\n\n"
