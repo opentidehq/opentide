@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar
 
 import pytest
-from tests.stand_in_support import S1_TOKEN, sentinel_one
+from tests.stand_in_support import S1_TOKEN, SYSDIG_TOKEN, sentinel_one, sysdig
 
 import opentide
 from opentide import (
@@ -425,6 +425,48 @@ def test_a_policy_id_outside_i64_is_out_of_range(connection: Connection) -> None
     body = json.dumps({"data": {"name": "Example", "queryType": "events"}}).encode()
     with pytest.raises(OverflowError, match="out of range"):
         run(connection.deploy("1", "create", body, policies=[2**63]))
+
+
+SYSDIG_RULE = json.dumps(
+    {
+        "name": "opentide SDK rule",
+        "description": "Synthetic rule for the SDK's Sysdig deploy.",
+        "tags": [],
+        "details": {
+            "ruleType": "FALCO",
+            "append": False,
+            "source": "syscall",
+            "condition": {"condition": "proc.name = opentide-sdk-never", "components": []},
+            "output": "never %proc.name",
+            "priority": "NOTICE",
+        },
+    }
+).encode()
+
+
+def test_a_sysdig_deploy_joins_a_policy_by_id_or_is_refused() -> None:
+    """sysdig-1.1 through the SDK: a plan's integer id joins policy 7; a rule
+    that would join no policy (none named, and a tenant built in code names
+    none) is ``sysdig_policy_required``, and a non-id ``sysdig_policy_id``,
+    each before any write."""
+    with sysdig() as url:
+        tenant = TenantConfig(
+            "sysdig", "lab", {"url": url, "api_token": "$SYSDIG_SECURE_API_TOKEN"}
+        )
+        lab = Connection.open(tenant, environment={"SYSDIG_SECURE_API_TOKEN": SYSDIG_TOKEN})
+        created = run(lab.deploy("", "create", SYSDIG_RULE, policies=[7]))
+        assert created.operation == "create"
+        assert created.remote_id is not None
+        for policies, code in (
+            (None, "sysdig_policy_required"),
+            ([], "sysdig_policy_required"),
+            ([0], "sysdig_policy_id"),
+            (["opentide managed detections"], "sysdig_policy_id"),
+        ):
+            with pytest.raises(OpentideError) as raised:
+                run(lab.deploy("", "create", SYSDIG_RULE, policies=policies))
+            assert raised.value.code == code, (policies, raised.value)
+            assert str(raised.value).count(f"{code}:") == 1, str(raised.value)
 
 
 def test_a_delete_takes_no_body(connection: Connection) -> None:

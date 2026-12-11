@@ -128,12 +128,14 @@ pub struct DeployRequest {
     /// explicit defaults a create omits). `None` creates from `body`.
     pub create_body: Option<Vec<u8>>,
     /// Sysdig's runtime policies for the rule, each a Sysdig policy id as
-    /// canonical decimal text (`"101"`; sysdig-1.1): `None` takes the
-    /// tenant's for the policy type of the rule's source (its setup's
-    /// `[tenants.setup.policies]`), `Some` exactly these, as `opentide
-    /// deploy` takes a block's own `policies` first (a deploy plan's Sysdig
-    /// entry carries them). Any other text, a policy name included, fails
-    /// the rule with `sysdig_policy_name` before any write. Other platforms
+    /// canonical decimal text (`"101"`, sysdig-1.1;
+    /// [`DeployRequest::with_policy_ids`] writes them from integers): `None`
+    /// takes the tenant's for the policy type of the rule's source (its
+    /// setup's `[tenants.setup.policies]`), `Some` exactly these, as
+    /// `opentide deploy` takes a block's own `policies` first (a deploy
+    /// plan's Sysdig entry carries them). Any other text, a policy name
+    /// included, fails the rule with `sysdig_policy_id` before any write.
+    /// Other platforms
     /// read none.
     pub policies: Option<Vec<String>>,
     /// The time the deploy runs at, which a platform stamps on what it
@@ -196,6 +198,16 @@ impl DeployRequest {
     pub fn with_policies(mut self, policies: Option<Vec<String>>) -> Self {
         self.policies = policies;
         self
+    }
+
+    /// The same request with Sysdig's runtime policies given by id, as a
+    /// deploy plan's Sysdig entry holds them (`"policies": [101]`), written
+    /// as the canonical decimal text [`DeployRequest::policies`] carries.
+    #[must_use]
+    pub fn with_policy_ids(self, ids: impl IntoIterator<Item = i64>) -> Self {
+        self.with_policies(Some(
+            ids.into_iter().map(crate::sysdig::policy_id_text).collect(),
+        ))
     }
 
     /// The same request, run at `now` ([`DeployRequest::now`]).
@@ -1391,6 +1403,20 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
+    /// A plan's integer policy ids travel as their canonical decimal text.
+    #[test]
+    fn policy_ids_are_written_as_their_decimal_text() {
+        let request = super::DeployRequest::new("1", super::Operation::Create, Vec::new())
+            .with_policy_ids([101, 9_223_372_036_854_775_807]);
+        assert_eq!(
+            request.policies,
+            Some(vec!["101".to_owned(), "9223372036854775807".to_owned()])
+        );
+        let none = super::DeployRequest::new("1", super::Operation::Create, Vec::new())
+            .with_policy_ids([]);
+        assert_eq!(none.policies, Some(Vec::new()));
+    }
+
     /// A deploy's outcomes are equal when each of what the SDK sees is:
     /// one field that differs, the others equal, makes them unequal; the
     /// crate's own `id_change` note does not.

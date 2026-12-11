@@ -255,7 +255,7 @@ fn http_failure(action: &str, answer: &Answer) -> ApiError {
 /// The wait a `429` asks before it is sent again, in nanoseconds:
 /// `Retry-After` (seconds or an HTTP-date), else `X-RateLimit-Reset`
 /// ([`reset_wait`]); `None` when neither reads, so the policy's 5 s is waited.
-fn rate_limit_wait(
+pub(crate) fn rate_limit_wait(
     retry_after: Option<&str>,
     reset: Option<&str>,
     now: jiff::Timestamp,
@@ -272,7 +272,7 @@ fn rate_limit_wait(
 /// The wait an `X-RateLimit-Reset` asks: a number of seconds, or, from
 /// [`EPOCH_RESET`] up, the Unix time in seconds the window resets at (what the
 /// tenant sends; zero when past). `None` when it is not a whole number.
-fn reset_wait(value: &str, now: jiff::Timestamp) -> Option<Duration> {
+pub(crate) fn reset_wait(value: &str, now: jiff::Timestamp) -> Option<Duration> {
     let seconds: u64 = value.trim().parse().ok()?;
     if seconds < EPOCH_RESET {
         return Some(Duration::from_secs(seconds));
@@ -298,6 +298,9 @@ struct Reply {
 #[derive(Debug, Default)]
 pub struct PolicyIndex {
     listed: OnceLock<Vec<Object>>,
+    /// The policy ids already reported `sysdig_policy_renamed` in this run:
+    /// each once a tenant run, not once a rule.
+    renamed: std::sync::Mutex<std::collections::BTreeSet<String>>,
 }
 
 /// A tenant run's state: its [`PolicyIndex`], empty until a rule needs it.
@@ -1205,35 +1208,30 @@ pub fn policy_id_text(id: i64) -> String {
 
 /// A request's policy read strictly (sysdig-1.1): only canonical decimal
 /// text of an id of at least 1 (no sign, no leading zeros, no white space,
-/// within `i64`) is an id. Anything else, a name (the sysdig-1.0 form) or
-/// text that only looks like a number (`0`, `-1`, `007`, ` 7`, `1e3`, one
-/// past `i64::MAX`), is `sysdig_policy_name`.
-fn policy_ref(item: &str) -> Result<i64, String> {
+/// within `i64`) is an id. Anything else, text that looks like a number
+/// (`0`, `-1`, `007`, ` 7`, `1e3`, one past `i64::MAX`) or a name, is
+/// `sysdig_policy_id`, as the block's own `0` or `"name"` is (sysdig-1.1).
+fn policy_ref(item: &str) -> Result<i64, ApiError> {
     let canonical = !item.is_empty()
         && !item.starts_with('0')
         && item.bytes().all(|byte| byte.is_ascii_digit());
     match item.parse::<i64>() {
         Ok(id) if canonical => Ok(id),
-        _ => Err(format!(
-            "sysdig_policy_name: policy '{item}' is not a Sysdig policy id: an id is written \
-             as decimal digits, at least 1, with no sign, leading zero or space; a policy \
-             name is the sysdig-1.0 form, which `opentide migrate sysdig` resolves to its id"
-        )),
+        _ => Err(ApiError {
+            code: POLICY_ID,
+            status: None,
+            message: format!(
+                "sysdig_policy_id: policy '{item}' is not a Sysdig policy id: an id is written \
+                 as decimal digits, at least 1, with no sign, leading zero or space"
+            ),
+        }),
     }
 }
 
-/// Each policy a rule names, read by [`policy_ref`]; the first refused is
-/// `sysdig_policy_name`.
+/// Each policy a rule names, read by [`policy_ref`]; the first refused fails
+/// the rule (`sysdig_policy_id`).
 fn policy_refs(names: &[String]) -> Result<Vec<i64>, ApiError> {
-    names
-        .iter()
-        .map(|name| policy_ref(name))
-        .collect::<Result<_, _>>()
-        .map_err(|message| ApiError {
-            code: POLICY_NAME,
-            status: None,
-            message,
-        })
+    names.iter().map(|item| policy_ref(item)).collect()
 }
 
 /// The policies named by id ([`policy_ref`]), each as its id and name, from
@@ -1506,6 +1504,16 @@ impl Deployer for Sysdig {
                 .clone()
                 .unwrap_or_else(|| tenant_policies(cx.tenant, kind).to_vec());
             let (name, tuning) = identity(body.as_ref());
+            // sysdig-1.1: a new or updated rule joins at least one policy.
+            // A tuning joins none, a rule to disable leaves them, and a
+            // delete is a delete; anything else in none is refused before
+            // any write.
+            if matches!(request.operation, Operation::Create | Operation::Update)
+                && !tuning
+                && policies.is_empty()
+            {
+                return Err(rule_failure(policy_required(request, kind, tenant), tenant));
+            }
             if name.is_empty() {
                 // No name to find in a policy: the rule is in none of them.
                 policies.clear();
@@ -1578,9 +1586,9 @@ pub const RULE_CREATED: &str = "sysdig_rule_created";
 /// The code of a rule Sysdig refused, or answered without what it needs.
 pub const REQUEST_FAILED: &str = "sysdig_request_failed";
 
-/// The code of a policy given as text that is not a Sysdig policy id
-/// (sysdig-1.1): `0`, `-1`, `007` and the like.
-pub const POLICY_NAME: &str = "sysdig_policy_name";
+/// The code of a policy that is not a Sysdig policy id's canonical decimal
+/// text (sysdig-1.1): `0`, `-1`, `007`, a name and the like.
+pub const POLICY_ID: &str = "sysdig_policy_id";
 
 /// The code of a request still refused for the tenant's rate limit after
 /// [`MAX_RATE_LIMITED`] resends.
@@ -1613,6 +1621,28 @@ fn rule_failure(error: ApiError, tenant: &str) -> DeployError {
     }
     DeployError::rule(failure)
 }
+
+/// `sysdig_policy_required` for a rule that would join no policy: the
+/// request names none, or leaves them to a tenant that names none of
+/// `kind`.
+fn policy_required(request: &DeployRequest, kind: &str, tenant: &str) -> ApiError {
+    let why = if request.policies.is_some() {
+        "the request names no policies".to_owned()
+    } else {
+        format!("the request names no policies, and tenant {tenant} names none of type {kind}")
+    };
+    ApiError {
+        code: POLICY_REQUIRED,
+        status: None,
+        message: format!(
+            "sysdig_policy_required: the rule would join no Sysdig policy: {why}; Sysdig runs \
+             only the rules a policy holds, so nothing was written"
+        ),
+    }
+}
+
+/// The code of a rule that would join no policy (sysdig-1.1).
+pub const POLICY_REQUIRED: &str = "sysdig_policy_required";
 
 /// The tenant setup's key holding the ids of its `policies` of `kind`
 /// ([`crate::Tenant::from_setup`] keeps `[tenants.setup.policies]` as one
@@ -1648,8 +1678,8 @@ fn policy_type_of(rule: Option<&Json>) -> &'static str {
 
 /// `sysdig_policy_renamed`, for each policy of the tenant setup's `kind`
 /// whose label differs from the tenant's name for it, read from the run's
-/// listing when the run made one (never a request of its own): deploy
-/// addresses the policy by id, and carries on.
+/// listing when the run made one (never a request of its own), once a tenant
+/// run: deploy addresses the policy by id, and carries on.
 fn renamed(tenant: &crate::Tenant, kind: &str, index: &PolicyIndex) -> Vec<DeployWarning> {
     let Some(listed) = index.listed.get() else {
         return Vec::new();
@@ -1662,7 +1692,12 @@ fn renamed(tenant: &crate::Tenant, kind: &str, index: &PolicyIndex) -> Vec<Deplo
                 .iter()
                 .find(|policy| policy.get("id").map(Json::to_text).as_deref() == Some(id))?;
             let name = held.get("name").map(Json::to_text).unwrap_or_default();
-            (name != *label).then(|| {
+            let first = name != *label
+                && index
+                    .renamed
+                    .lock()
+                    .is_ok_and(|mut reported| reported.insert(id.clone()));
+            first.then(|| {
                 DeployWarning::new(
                     POLICY_RENAMED,
                     format!(
@@ -2006,11 +2041,11 @@ mod tests {
 
     /// A request's policy is an id only as canonical decimal text of at least
     /// 1 that fits in `i64`; anything else, a name included, is
-    /// `sysdig_policy_name`, naming it.
+    /// `sysdig_policy_id`, naming it.
     #[test]
     fn a_policy_id_is_canonical_decimal_text() {
         assert_eq!(policy_ref("7"), Ok(7));
-        assert_eq!(policy_ref("10105643"), Ok(10_105_643));
+        assert_eq!(policy_ref("20000001"), Ok(20_000_001));
         assert_eq!(policy_ref("9223372036854775807"), Ok(i64::MAX));
         for refused in [
             "",
@@ -2028,15 +2063,20 @@ mod tests {
             "9223372036854775808",
             "18446744073709551615",
         ] {
-            let message = policy_ref(refused).unwrap_err();
+            let error = policy_ref(refused).unwrap_err();
+            assert_eq!(error.code, POLICY_ID, "{refused}");
             assert!(
-                message.starts_with(&format!("sysdig_policy_name: policy '{refused}'")),
-                "{refused}: {message}"
+                error
+                    .message
+                    .starts_with(&format!("sysdig_policy_id: policy '{refused}'")),
+                "{refused}: {}",
+                error.message
             );
         }
         assert_eq!(policy_id_text(7), "7");
         let refused = policy_refs(&["7".to_owned(), "007".to_owned()]).unwrap_err();
-        assert_eq!(refused.code, POLICY_NAME);
+        assert_eq!(refused.code, POLICY_ID);
+        assert_eq!(policy_refs(&["7".to_owned()]).unwrap(), [7]);
     }
 
     #[test]

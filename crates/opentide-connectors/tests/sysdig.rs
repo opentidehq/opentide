@@ -81,6 +81,45 @@ fn compiled(status: &str, name: Option<&str>) -> (compile::FalcoRule, Vec<u8>, S
     (falco, body, strategy)
 }
 
+/// Policy 7, of type `falco`, on *server*: listed, read by id and written,
+/// the write held; ahead of any catch-all mock (priority 1).
+async fn serve_policy_seven(server: &wiremock::MockServer) {
+    use wiremock::matchers::{method, path};
+    let policy = Arc::new(std::sync::Mutex::new(serde_json::json!(
+        {"id": 7, "name": POLICY_NAME, "type": "falco", "version": 1, "ruleNames": []}
+    )));
+    let listed = Arc::clone(&policy);
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/v2/policies"))
+        .respond_with(move |_: &wiremock::Request| {
+            let held = listed.lock().unwrap().clone();
+            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([held]))
+        })
+        .with_priority(1)
+        .mount(server)
+        .await;
+    let read = Arc::clone(&policy);
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/v2/policies/7"))
+        .respond_with(move |_: &wiremock::Request| {
+            wiremock::ResponseTemplate::new(200).set_body_json(read.lock().unwrap().clone())
+        })
+        .with_priority(1)
+        .mount(server)
+        .await;
+    wiremock::Mock::given(method("PUT"))
+        .and(path("/api/v2/policies/7"))
+        .respond_with(move |request: &wiremock::Request| {
+            let mut sent: serde_json::Value = request.body_json().unwrap();
+            sent["version"] = serde_json::json!(2);
+            *policy.lock().unwrap() = sent.clone();
+            wiremock::ResponseTemplate::new(200).set_body_json(sent)
+        })
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
 /// One step of `client.py`.
 fn step(action: Action, status: &str, name: Option<&str>, policies: &[&str]) -> RuleDeploy {
     let (falco, body, strategy) = compiled(status, name);
@@ -290,6 +329,7 @@ fn sysdig_the_generic_deployer_reports_a_rule_created_again() {
             .expect(1)
             .mount(&server)
             .await;
+        serve_policy_seven(&server).await;
     });
     let (tenant, http) = local(&server);
     let cancel = CancellationToken::new();
@@ -304,7 +344,7 @@ fn sysdig_the_generic_deployer_reports_a_rule_created_again() {
         opentide_connectors::connector::Operation::Update,
         body,
     )
-    .with_policies(Some(Vec::new()));
+    .with_policy_ids([7]);
     let platform = sysdig::Sysdig::default();
     let outcome = block_on(async { platform.deployer().unwrap().deploy(cx, &request).await })
         .unwrap()
@@ -357,7 +397,7 @@ fn sysdig_the_generic_deployer_refuses_to_create_again_with_the_requests_refusal
         "deployment state is not kept here, so the new id would be lost",
     );
     let request = DeployRequest::new("42".to_owned(), Operation::Update, body)
-        .with_policies(Some(Vec::new()))
+        .with_policy_ids([7])
         .refusing_recreate(refusal.clone());
     let error = block_on(async {
         sysdig::Sysdig::default()
@@ -419,8 +459,8 @@ fn sysdig_a_create_answered_with_a_blank_id_fails_the_rule() {
             cancel: &cancel,
         };
         let (_, body, _) = compiled("STAGING", None);
-        let request = DeployRequest::new("42".to_owned(), Operation::Update, body)
-            .with_policies(Some(Vec::new()));
+        let request =
+            DeployRequest::new("42".to_owned(), Operation::Update, body).with_policy_ids([7]);
         let error = block_on(async {
             sysdig::Sysdig::default()
                 .deployer()
@@ -504,8 +544,7 @@ fn sysdig_a_rule_created_then_refused_keeps_its_id_and_a_refused_token_fails_the
             http: &http,
             cancel: &cancel,
         };
-        let request = DeployRequest::new("", Operation::Create, body.clone())
-            .with_policies(Some(vec![POLICY.to_owned()]));
+        let request = DeployRequest::new("", Operation::Create, body.clone()).with_policy_ids([7]);
         block_on(async { sysdig::Sysdig::default().deploy(cx, &request).await })
             .unwrap()
             .unwrap_err()
@@ -860,6 +899,7 @@ fn sysdig_a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
             .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(r#"{"id": 43}"#))
             .mount(&server)
             .await;
+        serve_policy_seven(&server).await;
     });
     let (tenant, http) = local(&server);
     let cancel = CancellationToken::new();
@@ -874,7 +914,7 @@ fn sysdig_a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
         opentide_connectors::connector::Operation::Update,
         body,
     )
-    .with_policies(Some(Vec::new()));
+    .with_policy_ids([7]);
     let platform = sysdig::Sysdig::default();
     block_on(async { platform.deployer().unwrap().deploy(cx, &request).await })
         .unwrap()
@@ -882,7 +922,9 @@ fn sysdig_a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
     let received = rt.block_on(server.received_requests()).unwrap();
     let read: Vec<_> = received
         .iter()
-        .filter(|request| request.method.as_str() == "GET")
+        .filter(|request| {
+            request.method.as_str() == "GET" && request.url.path().starts_with("/api/secure/")
+        })
         .collect();
     assert_eq!(read.len(), 1, "{received:?}");
     assert_eq!(read[0].url.path(), "/api/secure/rules/a%2Fb%3Fc%23d");
@@ -1703,7 +1745,7 @@ fn sysdig_a_join_enables_the_rule_in_the_policy() {
 
 /// #3447: a block's policy ids travel as decimal text and are found by id
 /// in the run's one listing; text that looks like a number but is no
-/// canonical id is `sysdig_policy_name`, refused before any request.
+/// canonical id is `sysdig_policy_id`, refused before any request.
 #[test]
 fn sysdig_a_policy_is_found_by_its_id_and_a_malformed_id_is_refused() {
     let stand = Stand::new(&["Other rule"]);
@@ -1733,29 +1775,46 @@ fn sysdig_a_policy_is_found_by_its_id_and_a_malformed_id_is_refused() {
         let malformed = create().with_policies(Some(vec![refused.to_owned()]));
         let (outcomes, requests, _) = run_on(&stand, vec![malformed]);
         let error = outcomes[0].as_ref().unwrap_err();
-        assert_eq!(error.failure.code, sysdig::POLICY_NAME, "{refused}");
+        assert_eq!(error.failure.code, sysdig::POLICY_ID, "{refused}");
         assert!(requests.is_empty(), "{:?}", sent(&requests));
     }
 }
 
 /// sysdig-1.1, Policy resolution: a request that names no policies takes
 /// the tenant setup's for the policy type of the rule's source (`falco` for
-/// `syscall`), never another type's.
+/// `syscall`), never another type's; with none of that type, a create or an
+/// update would join no policy and is refused before any request
+/// (`sysdig_policy_required`), as one that names none (`Some([])`) is. A
+/// disable is not: it leaves its policies.
 #[test]
 fn sysdig_a_rule_takes_the_tenants_policies_of_its_sources_type() {
-    let stand = Stand::new(&["Other rule"]);
     let other_type = "policies = { awscloudtrail = [{ id = 7, name = \"opentide managed \
                       detections\" }] }";
-    let (outcomes, requests, _) = run_on_with(&stand, other_type, vec![create()]);
+    for request in [
+        create(),
+        update_of("STAGING", None),
+        create().with_policies(Some(Vec::new())),
+    ] {
+        let stand = Stand::new(&["Other rule"]);
+        stand.hold_rule(42, 7);
+        let (outcomes, requests, _) = run_on_with(&stand, other_type, vec![request]);
+        let error = outcomes[0].as_ref().unwrap_err();
+        assert_eq!(error.failure.code, sysdig::POLICY_REQUIRED);
+        assert!(
+            error
+                .failure
+                .message
+                .starts_with("sysdig_policy_required: the rule would join no Sysdig policy"),
+            "{}",
+            error.failure.message
+        );
+        assert!(requests.is_empty(), "{:#?}", sent(&requests));
+        assert_eq!(stand.rule_names(), serde_json::json!(["Other rule"]));
+    }
+    let stand = Stand::new(&[]);
+    stand.hold_rule(42, 7);
+    let (outcomes, _, _) = run_on_with(&stand, other_type, vec![update_of("DISABLED", None)]);
     assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
-    assert_eq!(stand.rule_names(), serde_json::json!(["Other rule"]));
-    assert!(
-        !sent(&requests)
-            .iter()
-            .any(|line| line.contains("/policies")),
-        "{:#?}",
-        sent(&requests)
-    );
 
     let stand = Stand::new(&["Other rule"]);
     let both = "policies = { awscloudtrail = [{ id = 8 }], falco = [{ id = 7, name = \
@@ -1799,4 +1858,14 @@ fn sysdig_a_tenant_policy_renamed_on_the_tenant_is_a_warning() {
     let own = create().with_policies(Some(vec![POLICY.to_owned()]));
     let (outcomes, _, _) = run_on_with(&stand, stale, vec![own]);
     assert!(outcomes[0].as_ref().unwrap().warnings.is_empty());
+
+    // Two rules of the run: the label is reported once, on the first.
+    let stand = Stand::new(&["Other rule"]);
+    stand.hold_rule(42, 7);
+    let (outcomes, _, _) = run_on_with(&stand, stale, vec![create(), update_of("STAGING", None)]);
+    let counted: Vec<usize> = outcomes
+        .iter()
+        .map(|outcome| outcome.as_ref().unwrap().warnings.len())
+        .collect();
+    assert_eq!(counted, [1, 0]);
 }

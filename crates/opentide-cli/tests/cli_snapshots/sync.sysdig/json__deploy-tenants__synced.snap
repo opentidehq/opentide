@@ -1,0 +1,126 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: sync.sysdig/json/deploy-tenants/synced
+---
+args: opentide --json sync sysdig
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "check": false,
+  "command": "sync sysdig",
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Synced 1 tenant: 1 changed, 0 unchanged",
+  "next_actions": [],
+  "ok": true,
+  "platform": "sysdig",
+  "schema_version": 1,
+  "status": "completed",
+  "summary": {
+    "changed": 1,
+    "failed": 0,
+    "requests": 7,
+    "tenants": 1,
+    "unchanged": 0
+  },
+  "tenants": [
+    {
+      "changed": [
+        "policies.json",
+        "rules.json",
+        "macros.json",
+        "lists.json",
+        "meta.json"
+      ],
+      "counts": {
+        "lists": 1,
+        "macros": 1,
+        "policies": 2,
+        "rules": 2
+      },
+      "error": null,
+      "folder": ".opentide/catalogs/sysdig/lab",
+      "requests": 7,
+      "seconds": 0.0,
+      "status": "changed",
+      "tenant": "lab"
+    }
+  ]
+}
+
+━━━ stderr · empty
+
+━━━ ws/.opentide/catalogs/ · created 0755
+
+━━━ ws/.opentide/catalogs/sysdig/ · created 0755
+
+━━━ ws/.opentide/catalogs/sysdig/lab/ · created 0755
+
+━━━ ws/.opentide/catalogs/sysdig/lab/lists.json · created 0644
+[
+  {
+    "items": [
+      "bash",
+      "sh"
+    ],
+    "name": "shells"
+  }
+]
+
+━━━ ws/.opentide/catalogs/sysdig/lab/macros.json · created 0644
+[
+  {
+    "condition": "evt.type = execve and proc.name != ünïcode",
+    "name": "spawned"
+  }
+]
+
+━━━ ws/.opentide/catalogs/sysdig/lab/meta.json · created 0644
+{
+  "taken": "0000-00-00T00:00:00Z",
+  "tenant": "lab",
+  "url": "https://sysdig-tenant.invalid"
+}
+
+━━━ ws/.opentide/catalogs/sysdig/lab/policies.json · created 0644
+[
+  {
+    "enabled": false,
+    "id": 7,
+    "managed": false,
+    "name": "opentide managed detections",
+    "type": "falco"
+  },
+  {
+    "enabled": false,
+    "id": 8,
+    "managed": false,
+    "name": "Ünïcode policy",
+    "type": "falco"
+  }
+]
+
+━━━ ws/.opentide/catalogs/sysdig/lab/rules.json · created 0644
+[
+  {
+    "ids": [
+      9
+    ],
+    "name": "Cloud trail tampering",
+    "source": "awscloudtrail",
+    "tunings": []
+  },
+  {
+    "ids": [
+      3,
+      5
+    ],
+    "name": "Shell in container",
+    "source": "syscall",
+    "tunings": [
+      5
+    ]
+  }
+]

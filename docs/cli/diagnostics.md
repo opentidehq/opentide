@@ -497,9 +497,11 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_rate_limited`](#sysdig_rate_limited) | Sysdig's rate limit held after the waits a deploy allows. |
 | [`sysdig_rule_shape`](#sysdig_rule_shape) | A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both. |
 | [`sysdig_rule_write_dropped`](#sysdig_rule_write_dropped) | Sysdig answered a rule update without applying it. |
+| [`sysdig_snapshot_drift`](#sysdig_snapshot_drift) | A Sysdig tenant's snapshot in the workspace differs from the tenant. |
 | [`sysdig_source`](#sysdig_source) | Retired in opentide 1.3.0; `sysdig_source_unknown`, at the block's `source`, with the source to write (sysdig-1.1). |
 | [`sysdig_source_managed_only`](#sysdig_source_managed_only) | The Sysdig block's `source` is one only Sysdig-managed policies hold. |
 | [`sysdig_source_unknown`](#sysdig_source_unknown) | The Sysdig block's `source` is not an event source Sysdig runs. |
+| [`sysdig_sync_failed`](#sysdig_sync_failed) | A Sysdig tenant's snapshot could not be read from the tenant, or written into the workspace. |
 | [`sysdig_tenant_policies`](#sysdig_tenant_policies) | A Sysdig tenant's `policies` is not a table of policy types, each an array of `{ id, name }`. |
 | [`sysdig_tuning_keys`](#sysdig_tuning_keys) | A tuning (`append_to_rule`) inherits `output`, `priority`, `policies`, `source`, and `name` from the rule it tunes, so it must not set them. |
 | [`technique_not_enterprise`](#technique_not_enterprise) | The ATT&CK technique is not in the Enterprise matrix that Elastic maps. |
@@ -9107,7 +9109,7 @@ Name each policy once, by its Sysdig id: `policies: [101]`.
 
 A Sysdig policy is given by its name, where sysdig-1.1 names a policy by its integer id.
 
-Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at the item of `configurations.sysdig.policies` that is a name, and shown by an editor running `opentide lsp start`; and by the `configuration` check on a Sysdig tenant whose `[tenants.setup]` `policies` is still the 1.0 list of names. Sysdig policy names are unique only per policy type, and deploy matched them by name alone, so sysdig-1.1 names each policy by its Sysdig id. A block that still declares `platform::sysdig::1.0` is read under 1.1's rules, so it reports this too. `opentide deploy`, and the SDKs' `deploy` with `policies`, also refuse before any write a policy given as text that is not plain decimal digits of at least 1: a name, `0`, `-1`, `007`, ` 7`.
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at the item of `configurations.sysdig.policies` that is a name, and shown by an editor running `opentide lsp start`. Sysdig policy names are unique only per policy type, and deploy matched them by name alone, so sysdig-1.1 names each policy by its Sysdig id. A block that still declares `platform::sysdig::1.0` is read under 1.1's rules, so it reports this too. `opentide deploy` also refuses, before any write, a policy id given as text that is not plain decimal digits of at least 1 (`0`, `-1`, `007`, ` 7`).
 
 ### Example
 
@@ -9121,7 +9123,7 @@ configurations:
 
 ### How to fix
 
-Run `opentide migrate sysdig --live --apply`: it resolves each name to its id on the block's tenants, by name and by the policy type of the block's source, and keeps the name as a comment (`- 101  # opentide runtime detections`). It also rewrites a tenant's `policies = ["Name", ...]` into `[tenants.setup.policies]`, keyed by each policy's type. Or write the id yourself: Sysdig Secure shows it in the policy's URL.
+Run `opentide migrate sysdig --live --apply`: it resolves each name to its id on the block's tenants, by name and by the policy type of the block's source, and keeps the name as a comment (`- 101  # opentide runtime detections`). Or write the id yourself: Sysdig Secure shows it in the policy's URL.
 
 ## sysdig_policy_renamed
 
@@ -9245,6 +9247,22 @@ sysdig_rule_write_dropped: update rule 10188574: the tenant answered HTTP 200 wi
 
 Deploy again: the next deploy reads the rule's current version. If it keeps failing, something else changes the rule between the read and the write (the console, Terraform, another deploy); stop it first. A renamed block's rule is kept under its old name on Sysdig.
 
+## sysdig_snapshot_drift
+
+A Sysdig tenant's snapshot in the workspace differs from the tenant.
+
+Severity: error. Reported by `opentide sync sysdig --check` (exit `1`) when a tenant's snapshot under `.opentide/catalogs/sysdig/<tenant>/` is missing, or would change if synced: a policy, rule, macro or list changed on the tenant, or `meta.json` names another tenant or URL. `--check` writes nothing. Each drifted row of the `--json` document's `tenants` lists the files that would change in `changed`. Line endings alone (a checkout with `core.autocrlf`) are no difference.
+
+### Example
+
+```text illustrative
+The Sysdig snapshot of prod differs from the tenant: run opentide sync sysdig
+```
+
+### How to fix
+
+Run `opentide sync sysdig --tenant <tenant>`, review what changed on the tenant with `git diff .opentide/catalogs/sysdig/`, and commit the snapshot. In CI, run `--check` to know when the committed snapshot is out of date.
+
 ## sysdig_source
 
 Retired in opentide 1.3.0; `sysdig_source_unknown`, at the block's `source`, with the source to write (sysdig-1.1).
@@ -9308,17 +9326,34 @@ configurations:
     condition: ct.name = "DeleteTrail"
 ```
 
+## sysdig_sync_failed
+
+A Sysdig tenant's snapshot could not be read from the tenant, or written into the workspace.
+
+Severity: error. Reported by `opentide sync sysdig` (exit `1`) when a tenant refuses the API token, cannot be reached, stays rate limited (30 resends of one request, or ten minutes of waits in all), answers a request with an error or with something that is not Sysdig's listing, or when its snapshot's folder cannot be written. The tenant's name must also name a folder on every system. The tenant's snapshot under `.opentide/catalogs/sysdig/<tenant>/` is left as it was: nothing of a partial read is written. The other tenants of the run are still synced. Each failed row of the `--json` document's `tenants` has the reason in `error`.
+
+### Example
+
+```text illustrative
+Sysdig sync failed on prod: GET /api/secure/falco/lists/groups?name=shells: HTTP 500: down
+```
+
+### How to fix
+
+Read the row's `error`. For a refused token, check `api_token` in `.opentide/configurations/platforms/sysdig.toml` and the variable it names; it needs read access to policies, rules, macros and lists. For a rate limit, sync later, or when other clients that share the token (Terraform, scripts) are idle. For a tenant name such as `../x`, `CON` or `prod.`, rename the tenant. Then run `opentide sync sysdig --tenant <tenant>` again.
+
 ## sysdig_tenant_policies
 
 A Sysdig tenant's `policies` is not a table of policy types, each an array of `{ id, name }`.
 
-Severity: error. Reported by `opentide validate` (its `configuration` check) on `.opentide/configurations/platforms/sysdig.toml`, at the value it concerns. sysdig-1.1 keys a tenant's policies by the policy type a rule's source joins (`falco` for `syscall`), because Sysdig names are unique only per type. Each key is one of the ten types a custom rule may join (`falco`, `awscloudtrail`, `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `github`, `guardduty`, `k8s_audit`, `okta`, `windows`); each policy is a table with an integer `id` of at least 1, distinct within its type, and an optional `name`, a label for readers. The 1.0 list of names is `sysdig_policy_name` instead.
+Severity: error. Reported by `opentide validate` (its `configuration` check) on `.opentide/configurations/platforms/sysdig.toml`, at the value it concerns. sysdig-1.1 keys a tenant's policies by the policy type a rule's source joins (`falco` for `syscall`), because Sysdig names are unique only per type. Each key is one of the ten types a custom rule may join (`falco`, `awscloudtrail`, `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `github`, `guardduty`, `k8s_audit`, `okta`, `windows`); each policy is a table with an integer `id` of at least 1, distinct within its type, and an optional `name`, a label for readers. A list of policy names, the sysdig-1.0 form, is this error too.
 
 ### Example
 
 ```toml
 [tenants.setup.policies]
 falco = [{ id = 101 }, { id = 101 }]      # an id twice
+# policies = ["opentide runtime detections"] (names, the 1.0 form) is refused too
 malware = [{ id = 7 }]                    # no custom rule joins a malware policy
 ```
 
