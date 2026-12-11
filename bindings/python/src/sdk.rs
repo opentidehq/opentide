@@ -288,8 +288,9 @@ impl Workspace {
 
     /// The tenants with a Sysdig snapshot in the workspace
     /// (`.opentide/catalogs/sysdig/<tenant>/`), sorted.
-    fn sysdig_tenants(&self, py: Python<'_>) -> Vec<String> {
-        py.detach(|| self.inner.sysdig_tenants())
+    fn sysdig_tenants(&self) -> Vec<String> {
+        // A listing of one folder: too short to release the GIL for.
+        self.inner.sysdig_tenants()
     }
 
     /// *tenant*'s Sysdig snapshot as JSON (`meta`, `policies`, `rules`,
@@ -500,6 +501,22 @@ pub mod module {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `Workspace.sysdig_tenants` lists the tenants with a snapshot, sorted
+    /// (#3452).
+    #[test]
+    fn sysdig_tenants_are_the_snapshots_folders() {
+        let inner = opentide::Workspace::from_files(
+            "/ws",
+            [
+                ("objects/.keep", ""),
+                (".opentide/catalogs/sysdig/lab/meta.json", "{}"),
+                (".opentide/catalogs/sysdig/eu3/meta.json", "{}"),
+            ],
+        )
+        .expect("a workspace");
+        assert_eq!(Workspace { inner }.sysdig_tenants(), ["eu3", "lab"]);
+    }
 
     #[test]
     fn a_failed_deploys_further_failures_are_sdk_errors_eighth_item() {
