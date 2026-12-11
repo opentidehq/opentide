@@ -473,24 +473,21 @@ fn on_id_value(before: &str) -> bool {
 fn table_has_name(text: &str, offset: usize) -> bool {
     let before = text.get(..offset).unwrap_or_default();
     let start = before
-        .match_indices('\n')
+        .rmatch_indices('\n')
         .map(|(at, _)| at + 1)
-        .filter(|at| {
+        .find(|at| {
             let line = text.get(*at..).unwrap_or_default().lines().next();
             line.is_some_and(is_header)
         })
-        .last()
         .unwrap_or(0);
     let mut lines = text.get(start..).unwrap_or_default().lines();
     // The header itself, then the table's own lines up to the next header.
     let _ = lines.next();
-    lines
-        .take_while(|line| !is_header(line))
-        .any(|line| {
-            uncommented(line)
-                .strip_prefix("name")
-                .is_some_and(|rest| rest.trim_start().starts_with('='))
-        })
+    lines.take_while(|line| !is_header(line)).any(|line| {
+        uncommented(line)
+            .strip_prefix("name")
+            .is_some_and(|rest| rest.trim_start().starts_with('='))
+    })
 }
 
 /// A completion item for `policy` of `tenant`, inserting `insert`.
@@ -521,9 +518,7 @@ pub fn completions(
         return None;
     }
     let before = text.get(..offset)?;
-    let inline = array_at(before)
-        .filter(|(key, _)| *key == "policies")
-        .is_some()
+    let inline = array_at(before).is_some_and(|(key, _)| key == "policies")
         && under(before, "[tenants.setup]");
     let in_table = !inline && on_id_value(before) && under(before, "[[tenants.setup.policies]]");
     if !inline && !in_table {
@@ -1013,10 +1008,7 @@ id = 5
         let offset = typing.find("}, \n").unwrap() + 3;
         let ids = listed_ids(&typing, offset, "eu3");
         assert!(ids.contains(&101) && ids.contains(&104), "{ids:?}");
-        assert_eq!(
-            ids_in("{ id = 3 }, { xid = 4 }, \"id = 5\", # id = 6"),
-            [3]
-        );
+        assert_eq!(ids_in("{ id = 3 }, { xid = 4 }, \"id = 5\", # id = 6"), [3]);
     }
 
     #[test]

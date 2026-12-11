@@ -263,9 +263,8 @@ fn the_codes_are_the_compilers() {
 /// has type `kind`.
 fn snapshot(kind: &str) -> Vec<(&'static str, String)> {
     let folder = "/ws/.opentide/catalogs/sysdig/staging";
-    let leaked = |file: &str| -> &'static str {
-        Box::leak(format!("{folder}/{file}").into_boxed_str())
-    };
+    let leaked =
+        |file: &str| -> &'static str { Box::leak(format!("{folder}/{file}").into_boxed_str()) };
     vec![
         (
             leaked("meta.json"),
@@ -308,7 +307,13 @@ fn a_sysdig_rule_no_tenant_policy_holds_fails_validate() {
         "strategies = [\"PREVIEW\"]",
         "strategies = [\"RELEASE\"]",
     );
-    assert!(codes(&validate(&corpus_with(&[release_only], &snapshot("okta")), None)).is_empty());
+    assert!(
+        codes(&validate(
+            &corpus_with(&[release_only], &snapshot("okta")),
+            None
+        ))
+        .is_empty()
+    );
 }
 
 #[test]

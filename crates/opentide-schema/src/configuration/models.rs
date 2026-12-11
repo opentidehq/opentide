@@ -1500,11 +1500,7 @@ fn tenant_policies_error(cx: &mut Context, message: impl Into<String>, node: Nod
 /// One `{ id, name, description }` of [`sysdig_tenant_policies`].
 fn tenant_policy(node: Node<'_>, cx: &mut Context) -> Option<SysdigTenantPolicy> {
     let Value::Map(entries) = node.value() else {
-        tenant_policies_error(
-            cx,
-            "each policy is a table { id, name, description }",
-            node,
-        );
+        tenant_policies_error(cx, "each policy is a table { id, name, description }", node);
         return None;
     };
     let mut id = None;

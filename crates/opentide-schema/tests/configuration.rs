@@ -1662,7 +1662,10 @@ fn sysdig_tenant_policies_editor_schema_is_an_array_of_policies() {
     let policy = &schema["$defs"]["SysdigTenantPolicy"];
     assert_eq!(policy["required"], serde_json::json!(["id"]), "{policy}");
     for label in ["name", "description"] {
-        assert_eq!(policy["properties"][label]["type"][0], "string", "{label}: {policy}");
+        assert_eq!(
+            policy["properties"][label]["type"][0], "string",
+            "{label}: {policy}"
+        );
     }
 }
 
@@ -1734,7 +1737,11 @@ fn sysdig_tenant_policies_refuse_every_other_shape() {
         let (value, errors) = model_of::<SysdigSetup>(&format!("{SETUP}{policies}"));
         assert!(value.is_none(), "{policies}");
         assert_eq!(errors.len(), 1, "{policies}: {errors:?}");
-        assert_eq!(code_of(errors[0].kind), "sysdig_tenant_policies", "{policies}");
+        assert_eq!(
+            code_of(errors[0].kind),
+            "sysdig_tenant_policies",
+            "{policies}"
+        );
         assert_eq!(errors[0].field_path(), path, "{policies}");
         assert!(
             errors[0].message.contains(message),
@@ -1743,9 +1750,8 @@ fn sysdig_tenant_policies_refuse_every_other_shape() {
         );
     }
     // An entry whose `id` is wrong and that has a stray key reports both.
-    let (_, errors) = model_of::<SysdigSetup>(&format!(
-        "{SETUP}policies = [{{ id = -1, x = 1 }}, {{}}]\n"
-    ));
+    let (_, errors) =
+        model_of::<SysdigSetup>(&format!("{SETUP}policies = [{{ id = -1, x = 1 }}, {{}}]\n"));
     assert_eq!(errors.len(), 3, "{errors:?}");
 }
 

@@ -994,7 +994,12 @@ mod tests {
                 .map(|finding| {
                     (
                         finding.field_path.clone().unwrap_or_default().join("."),
-                        finding.message.split(':').next().unwrap_or_default().to_owned(),
+                        finding
+                            .message
+                            .split(':')
+                            .next()
+                            .unwrap_or_default()
+                            .to_owned(),
                     )
                 })
                 .collect()
@@ -1003,7 +1008,10 @@ mod tests {
         let path = "configurations.sysdig.policies".to_owned();
         assert_eq!(
             required(&block(""), &listing(Some(vec![201]))),
-            [(path.clone(), "the rule joins no policy on `eu3`, `lab`".to_owned())]
+            [(
+                path.clone(),
+                "the rule joins no policy on `eu3`, `lab`".to_owned()
+            )]
         );
         // `lab` lists a falco policy of its own: only `eu3` lacks one.
         let mut mixed = listing(Some(vec![201]));
@@ -1016,7 +1024,10 @@ mod tests {
         // and an awscloudtrail policy.
         assert!(required(&block(""), &listing(Some(vec![101]))).is_empty());
         let cloud = block("    source: awscloudtrail\n");
-        assert!(required(&cloud, &listing(Some(vec![201]))).len() == 1, "lab has no 201");
+        assert!(
+            required(&cloud, &listing(Some(vec![201]))).len() == 1,
+            "lab has no 201"
+        );
         let mut eu3 = listing(Some(vec![201]));
         eu3.truncate(1);
         assert!(required(&cloud, &eu3).is_empty());
@@ -1026,7 +1037,11 @@ mod tests {
         assert!(required(&block(""), &listing(None)).is_empty());
         assert!(required(&block(""), &[]).is_empty());
         let none = listing(Some(Vec::new()));
-        assert_eq!(required(&block(""), &none).len(), 1, "a tenant that lists none");
+        assert_eq!(
+            required(&block(""), &none).len(),
+            1,
+            "a tenant that lists none"
+        );
         assert!(required(&block("    policies: [101]\n"), &none).is_empty());
         assert!(required(&block("    policies: []\n"), &none).is_empty());
         let tuning = rule("    status: STAGING\n    append_to_rule: R\n    condition: and x\n");

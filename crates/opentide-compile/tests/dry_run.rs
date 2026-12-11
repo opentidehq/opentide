@@ -500,12 +500,14 @@ fn a_sysdig_rule_that_would_join_no_policy_is_a_diagnostic_of_the_plan() {
         ),
     ];
     let open = |snapshot: Vec<(String, String)>| {
-        let mut files: Vec<(&str, &str)> = vec![(
-            ".opentide/configurations/platforms/sysdig.toml",
-            SYSDIG,
-        )];
+        let mut files: Vec<(&str, &str)> =
+            vec![(".opentide/configurations/platforms/sysdig.toml", SYSDIG)];
         files.extend(rules.iter().map(|(path, text)| (*path, text.as_str())));
-        files.extend(snapshot.iter().map(|(path, text)| (path.as_str(), text.as_str())));
+        files.extend(
+            snapshot
+                .iter()
+                .map(|(path, text)| (path.as_str(), text.as_str())),
+        );
         workspace(&files)
     };
     let ws = open(snapshot("okta"));
@@ -522,7 +524,11 @@ fn a_sysdig_rule_that_would_join_no_policy_is_a_diagnostic_of_the_plan() {
         "{diagnostics}"
     );
     // Policy 7 is a `falco` policy on the tenant: the rule joins it.
-    let outcome = run(&open(snapshot("falco")), all(&["PREVIEW"]), &["SYSDIG_TOKEN"]);
+    let outcome = run(
+        &open(snapshot("falco")),
+        all(&["PREVIEW"]),
+        &["SYSDIG_TOKEN"],
+    );
     assert_eq!(outcome.exit_code, 0, "{}", text(&outcome, "diagnostics"));
     // No snapshot, no types: never a guess.
     let outcome = run(&open(Vec::new()), all(&["PREVIEW"]), &["SYSDIG_TOKEN"]);

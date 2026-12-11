@@ -2119,7 +2119,9 @@ fn sysdig_a_rule_that_would_join_no_policy_fails_its_row_by_code() {
     // The listing is read; nothing is written.
     let requests = rt.block_on(server.received_requests()).unwrap();
     assert!(
-        requests.iter().all(|request| request.method.as_str() == "GET"),
+        requests
+            .iter()
+            .all(|request| request.method.as_str() == "GET"),
         "{requests:?}"
     );
     let document: serde_json::Value = serde_json::from_str(&out).unwrap();

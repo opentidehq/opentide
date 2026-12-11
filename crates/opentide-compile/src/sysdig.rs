@@ -686,8 +686,10 @@ pub fn compile_deployment(
 /// `tenant`, its block's or else the tenant's listed policies whose type is
 /// the one its source joins, the type read from the tenant's snapshot
 /// ([`Context::sysdig_policy_types`]); a tuning and a rule to disable join
-/// none and pass. `sysdig_policy_required` when it would join none. Without
-/// a snapshot of the tenant it passes: the types are the tenant's to say, and
+/// none and pass. `sysdig_policy_required` when it would join none: a tenant
+/// that lists no policy at all, certain without a snapshot, or none of whose
+/// listed policies has the type. Without a snapshot of the tenant the types
+/// are not guessed, and it passes: the types are the tenant's to say, and
 /// are never guessed. `validate` asks it of each tenant a rule reaches.
 ///
 /// # Errors
@@ -719,10 +721,16 @@ fn joins_a_policy(
         // A source Sysdig does not run is the model's finding.
         return Ok(());
     };
+    let listed = listed_policies(tenant);
+    // A tenant that lists no policy at all is the certain case: no rule
+    // joins one, with no snapshot to say.
+    if listed.is_empty() {
+        return Err(policy_required(tenant, source, kind));
+    }
     let Some(types) = cx.sysdig_policy_types.get(deploy::tenant_name(tenant)) else {
         return Ok(());
     };
-    let joined = listed_policies(tenant)
+    let joined = listed
         .into_iter()
         .any(|id| types.get(&id).is_some_and(|held| held == kind));
     if joined {

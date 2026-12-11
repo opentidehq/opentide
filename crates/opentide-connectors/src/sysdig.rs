@@ -1390,6 +1390,33 @@ fn policies(rule: &RuleDeploy) -> &[String] {
     if rule.tuning { &[] } else { &rule.policies }
 }
 
+/// *rule* with the policies it joins by type chosen from the run's listing
+/// ([`RuleDeploy::by_type`]); `None` when it names its own, or needs none (a
+/// delete, a lost rule to disable: *forgotten*).
+async fn with_policies_by_type(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    forgotten: bool,
+) -> Result<Option<RuleDeploy>, Failure> {
+    let Some(by_type) = &rule.by_type else {
+        return Ok(None);
+    };
+    if forgotten || matches!(rule.action, Action::Delete(_)) {
+        return Ok(None);
+    }
+    // A tenant that lists none has nothing to read the types of.
+    let listing = if by_type.listed.is_empty() {
+        Arc::default()
+    } else {
+        client.listed_policies().await?
+    };
+    Ok(Some(RuleDeploy {
+        policies: joined_ids(&by_type.listed, &listing, &by_type.kind),
+        by_type: None,
+        ..rule.clone()
+    }))
+}
+
 async fn run(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -1403,24 +1430,8 @@ async fn run(
         _ => None,
     };
     let forgotten = rule.disable && matches!(remote, Some(None));
-    let resolved;
-    let rule = match &rule.by_type {
-        Some(by_type) if !forgotten && !matches!(rule.action, Action::Delete(_)) => {
-            // A tenant that lists none has nothing to read the types of.
-            let listing = if by_type.listed.is_empty() {
-                Arc::default()
-            } else {
-                client.listed_policies().await?
-            };
-            resolved = RuleDeploy {
-                policies: joined_ids(&by_type.listed, &listing, &by_type.kind),
-                by_type: None,
-                ..rule.clone()
-            };
-            &resolved
-        }
-        _ => rule,
-    };
+    let resolved = with_policies_by_type(client, rule, forgotten).await?;
+    let rule = resolved.as_ref().unwrap_or(rule);
     // A policy that is no id is refused before any write (sysdig-1.1).
     let policies = policies(rule);
     let wanted = policy_refs(policies)?;
@@ -2355,7 +2366,53 @@ impl Deployer for Sysdig {
         &'a self,
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<TenantState, DeployError>> {
-        Box::pin(async move { self.open(cx).await.map(|()| tenant_state()) })
+        Box::pin(async move {
+            self.open(cx).await?;
+            let index = PolicyIndex::default();
+            // sysdig-1.1, Tenant policy checks: before the first rule write,
+            // each policy the tenant setup lists exists and is not
+            // Sysdig-managed, from the run's one listing. A failure is the
+            // tenant's, reported once, and nothing is sent to it.
+            let entries = setup_policies(cx.tenant).map_err(|refused| {
+                tenant_scoped(rule_failure((refused, None), &cx.tenant.label.tenant))
+            })?;
+            if !entries.is_empty() {
+                let client = Client::new(cx, &index).with_clock(Arc::clone(&self.clock));
+                let listed = match client.listed_policies().await {
+                    Ok(listed) => listed,
+                    Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
+                    Err(Failure::Rule(error)) => {
+                        return Err(tenant_scoped(rule_failure(
+                            (error, None),
+                            &cx.tenant.label.tenant,
+                        )));
+                    }
+                };
+                let errors: Vec<_> = audit(&listed, &entries)
+                    .into_iter()
+                    .filter(|finding| finding.error)
+                    .collect();
+                if let Some(first) = errors.first() {
+                    let named: Vec<String> = errors
+                        .iter()
+                        .map(|finding| format!("{}: {}", finding.code, finding.message))
+                        .collect();
+                    let failure = DeployFailure::new(
+                        first.code,
+                        format!(
+                            "tenant setup of {}: {}; nothing was sent to the tenant. Correct \
+                             `[[tenants.setup.policies]]`",
+                            cx.tenant.label.tenant,
+                            named.join("; ")
+                        ),
+                    )
+                    .with_field("platform", PLATFORM)
+                    .with_field("tenant", cx.tenant.label.tenant.as_str());
+                    return Err(tenant_scoped(DeployError::rule(failure)));
+                }
+            }
+            Ok(TenantState::of(index))
+        })
     }
 
     /// One rule. A create, update or disable reads its name and whether it
@@ -2420,25 +2477,7 @@ impl Deployer for Sysdig {
             // The block's policies, else the tenant's for the rule's policy
             // type (sysdig-1.1, Policy resolution).
             let kind = policy_type_of(body.as_ref());
-            let (mut policies, mut by_type) = match request.policies.clone() {
-                Some(policies) => (policies, None),
-                // The tenant's listed policies of the rule's type on the
-                // tenant: read from the run's one listing when the rule is
-                // deployed. A delete joins none.
-                None if delete => (Vec::new(), None),
-                None => (
-                    Vec::new(),
-                    Some(ByType {
-                        listed: listed_ids(cx.tenant).to_vec(),
-                        kind: kind.to_owned(),
-                    }),
-                ),
-            };
-            if name.is_empty() {
-                // No name to find in a policy: the rule is in none of them.
-                policies.clear();
-                by_type = None;
-            }
+            let (policies, by_type) = requested_policies(cx.tenant, request, kind, delete, &name);
             let action = match request.operation {
                 Operation::Create => Action::Create,
                 Operation::Update | Operation::Disable => Action::Update(request.rule_id.clone()),
@@ -2510,6 +2549,32 @@ impl Deployer for Sysdig {
             partial.remote_id = recorded;
             Err(error.with_partial(partial))
         })
+    }
+}
+
+/// The policies a request names, else the tenant's listed ones to resolve by
+/// type ([`RuleDeploy::by_type`]); none for a delete or a rule with no name.
+fn requested_policies(
+    tenant: &crate::Tenant,
+    request: &DeployRequest,
+    kind: &str,
+    delete: bool,
+    name: &str,
+) -> (Vec<String>, Option<ByType>) {
+    // No name to find in a policy: the rule is in none of them.
+    if name.is_empty() {
+        return (Vec::new(), None);
+    }
+    match request.policies.clone() {
+        Some(policies) => (policies, None),
+        None if delete => (Vec::new(), None),
+        None => (
+            Vec::new(),
+            Some(ByType {
+                listed: listed_ids(tenant).to_vec(),
+                kind: kind.to_owned(),
+            }),
+        ),
     }
 }
 
@@ -2585,6 +2650,12 @@ fn tenant_failure(error: ConnectorError) -> DeployError {
         failed.failure.code = code;
     }
     failed
+}
+
+/// `error`, failing the tenant: each of its rules would fail the same way.
+fn tenant_scoped(mut error: DeployError) -> DeployError {
+    error.scope = DeployScope::Tenant;
+    error
 }
 
 /// A rule's failure, under its code ([`REQUEST_FAILED`] and the others), with
@@ -2851,9 +2922,10 @@ mod tests {
     /// id the tenant does not list.
     #[test]
     fn a_rule_joins_the_listed_policies_of_its_type() {
-        let setup: Object =
-            toml::from_str("url = \"https://s\"\npolicies = [{ id = 1 }, { id = 2 }, { id = 3 }, { id = 4 }]\n")
-                .unwrap();
+        let setup: Object = toml::from_str(
+            "url = \"https://s\"\npolicies = [{ id = 1 }, { id = 2 }, { id = 3 }, { id = 4 }]\n",
+        )
+        .unwrap();
         let tenant = crate::Tenant::from_setup(
             "sysdig",
             "lab",

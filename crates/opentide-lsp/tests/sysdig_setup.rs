@@ -306,7 +306,9 @@ fn a_tenants_policy_tables_are_checked_completed_and_shown_against_its_snapshot(
         json!({ "textDocument": { "uri": uri }, "position": { "line": row("id = 103"), "character": 6 } }),
     );
     assert_eq!(
-        reply["result"]["contents"]["value"].as_str().unwrap_or_default(),
+        reply["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default(),
         "**Sysdig Runtime** · `falco` · 103\n\n`eu3`: enabled, Sysdig-managed",
         "{reply}"
     );

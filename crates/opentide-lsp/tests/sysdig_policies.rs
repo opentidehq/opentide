@@ -375,10 +375,10 @@ fn a_rule_that_joins_no_listed_policy_is_flagged_only_where_the_snapshot_says() 
     let rule_path = root.join("objects/rules/bare.yaml");
     std::fs::write(&rule_path, &bare).unwrap();
     let toml = |ids: &[u32]| {
-        let tables: String = ids
-            .iter()
-            .map(|id| format!("\n[[tenants.setup.policies]]\nid = {id}\n"))
-            .collect();
+        let mut tables = String::new();
+        for id in ids {
+            tables.push_str(&format!("\n[[tenants.setup.policies]]\nid = {id}\n"));
+        }
         format!(
             "[[tenants]]\nname = \"eu3\"\n[tenants.setup]\nurl = \"https://x\"\napi_token = \"$X\"\n{tables}\n[[tenants]]\nname = \"lab\"\n[tenants.setup]\nurl = \"https://y\"\napi_token = \"$Y\"\n\n[[tenants.setup.policies]]\nid = 101\n"
         )
@@ -413,7 +413,13 @@ fn a_rule_that_joins_no_listed_policy_is_flagged_only_where_the_snapshot_says() 
     let found = required(&mut lsp);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].0, 7, "at the block's status line");
-    assert!(found[0].1.starts_with("the rule joins no policy on `eu3`: "), "{}", found[0].1);
+    assert!(
+        found[0]
+            .1
+            .starts_with("the rule joins no policy on `eu3`: "),
+        "{}",
+        found[0].1
+    );
     assert_eq!(found[0].2, 1, "an error");
 
     // The tenant lists a falco policy as well: nothing is flagged.
