@@ -585,6 +585,46 @@ impl opentide_workspace::lint::LintQueryCheck for EngineLintQueries {
     {
         Ok(self.findings(file, relative, uuid, text, Some(document)))
     }
+
+    /// A query file's warnings and notes (#3416): checked as `validate
+    /// --file` checks it without `--platform`, in the language its extension
+    /// names, as a search. Its errors are `validate`'s, as an object's are.
+    fn check_query_file(
+        &self,
+        file: &Path,
+        relative: &str,
+        text: &str,
+    ) -> Result<Vec<opentide_workspace::lint::LintFinding>, opentide_workspace::lint::LintCheckError>
+    {
+        let Some(language) = query_file_language(file) else {
+            return Ok(Vec::new());
+        };
+        Ok(self
+            .profiles
+            .check_query(text, language, None, None, crate::QueryPosition::Search)
+            .iter()
+            .filter(|item| item.severity != EngineSeverity::Error && lint_owned(&item.code))
+            .map(|item| {
+                let severity = if item.severity == EngineSeverity::Warning {
+                    Severity::Warning
+                } else {
+                    Severity::Info
+                };
+                let diagnostic = engine_diagnostic(item, severity, file, relative.to_owned());
+                opentide_workspace::lint::LintFinding::from_engine(relative, None, diagnostic)
+            })
+            .collect())
+    }
+}
+
+/// The language a query file's extension names, in any case (`.KQL` as
+/// `.kql`): one of the platforms' query file suffixes, or none.
+pub fn query_file_language(file: &Path) -> Option<crate::LanguageId> {
+    let extension = file.extension()?.to_str()?.to_ascii_lowercase();
+    opentide_schema::platforms::query_file_suffixes()
+        .contains(&extension.as_str())
+        .then(|| crate::LanguageId::from_extension(&extension))
+        .flatten()
 }
 
 impl EngineLintQueries {

@@ -1826,4 +1826,203 @@ mod lint {
                 .all(|f| f.code() != "reviewed_before_modified")
         );
     }
+
+    /// The queries check of a query file, standing in: one warning naming
+    /// the file as it is shown and the first line of its text.
+    struct Searches;
+
+    impl opentide_workspace::lint::LintQueryCheck for Searches {
+        fn check(
+            &self,
+            _: &Path,
+            _: &str,
+            _: Option<&str>,
+            _: &str,
+        ) -> Result<Vec<LintFinding>, opentide_workspace::lint::LintCheckError> {
+            Ok(Vec::new())
+        }
+
+        fn check_query_file(
+            &self,
+            _: &Path,
+            relative: &str,
+            text: &str,
+        ) -> Result<Vec<LintFinding>, opentide_workspace::lint::LintCheckError> {
+            let message = text.lines().next().unwrap_or_default().to_owned();
+            let engine = opentide_workspace::Diagnostic::new(
+                "datadog_lowercase_operator",
+                Severity::Warning,
+                message,
+            );
+            Ok(vec![LintFinding::from_engine(relative, None, engine)])
+        }
+    }
+
+    /// #3416: a query file `--file` names (`query_files`) is the queries
+    /// check's alone. Named on its own, no object file is read; each is counted
+    /// as a file linted, shown relative to the workspace (or as typed outside
+    /// it), and its findings take `lint.toml`'s severities and `--strict` as an
+    /// object's do. A byte-order mark is not the query's.
+    #[test]
+    fn a_query_file_is_the_queries_checks_alone() {
+        let fs = workspace();
+        // Missing metadata: a finding of the object, were it read.
+        fs.write("/ws/objects/rules/a.yaml", "name: A\n");
+        fs.write("/ws/hunts/a.datadog", "\u{feff}service:web and x\n");
+        fs.write("/elsewhere/b.datadog", "service:db and y\n");
+        let searches = Searches;
+        let named = LintOptions {
+            query_files: vec![
+                "hunts/a.datadog".to_owned(),
+                "../elsewhere/b.datadog".to_owned(),
+            ],
+            query_check: Some(&searches),
+            ..options()
+        };
+        let report = run(&fs, &config(""), &named);
+        let found: Vec<(&str, &str, &str)> = report
+            .findings
+            .iter()
+            .map(|finding| {
+                (
+                    finding.code(),
+                    finding.path(),
+                    finding.entry.message.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    "datadog_lowercase_operator",
+                    "hunts/a.datadog",
+                    "service:web and x"
+                ),
+                (
+                    "datadog_lowercase_operator",
+                    "../elsewhere/b.datadog",
+                    "service:db and y"
+                ),
+            ]
+        );
+        assert_eq!(report.status, LintStatus::Issues);
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.summary.unwrap().files, 2);
+        assert_eq!(report.summary.unwrap().warnings, 2);
+        assert_eq!(report.scope, Some("selected"));
+        assert_eq!(report.outcome.as_deref(), Some("2 findings in 2 files"));
+        // `lint.toml` sets the code's severity, and --strict fails on it.
+        let raised = run(
+            &fs,
+            &config("[queries.codes]\ndatadog_lowercase_operator = \"error\"\n"),
+            &named,
+        );
+        assert_eq!(
+            severities(&raised),
+            [("datadog_lowercase_operator", "error"); 2]
+        );
+        let strict = run(
+            &fs,
+            &config(""),
+            &LintOptions {
+                strict: true,
+                ..named
+            },
+        );
+        assert_eq!(strict.status, LintStatus::Failed);
+        assert_eq!(strict.exit_code, 1);
+        // With an object file: both are linted, the object's findings first.
+        let both = run(
+            &fs,
+            &config(""),
+            &LintOptions {
+                files: vec!["objects/rules/a.yaml".to_owned()],
+                query_files: vec!["hunts/a.datadog".to_owned()],
+                query_check: Some(&searches),
+                ..options()
+            },
+        );
+        assert_eq!(both.summary.unwrap().files, 2);
+        assert!(
+            both.findings
+                .iter()
+                .any(|f| f.path() == "objects/rules/a.yaml")
+        );
+        assert_eq!(
+            both.findings.last().map(LintFinding::path),
+            Some("hunts/a.datadog")
+        );
+        // Without the queries check the file still counts, with no finding.
+        let unchecked = run(
+            &fs,
+            &config(""),
+            &LintOptions {
+                query_files: vec!["hunts/a.datadog".to_owned()],
+                checks: vec![LintCheck::Metadata],
+                query_check: Some(&searches),
+                ..options()
+            },
+        );
+        assert!(unchecked.findings.is_empty());
+        assert_eq!(unchecked.summary.unwrap().files, 1);
+        assert_eq!(unchecked.outcome.as_deref(), Some("1 file clean"));
+    }
+
+    /// #3416: a query file that cannot be read, or is not UTF-8, refuses the
+    /// run (exit 1) and is named in `unmatched`; `--changed` refuses one as it
+    /// refuses any `--file`.
+    #[test]
+    fn a_query_file_that_cannot_be_read_refuses_the_run() {
+        let fs = workspace();
+        fs.write("/ws/a.datadog", "service:web\n");
+        fs.write("/ws/latin.datadog", b"caf\xe9\n".to_vec());
+        let searches = Searches;
+        let report = run(
+            &fs,
+            &config(""),
+            &LintOptions {
+                query_files: vec![
+                    "a.datadog".to_owned(),
+                    "gone.datadog".to_owned(),
+                    "latin.datadog".to_owned(),
+                ],
+                query_check: Some(&searches),
+                ..options()
+            },
+        );
+        assert_eq!(report.status, LintStatus::Failed);
+        assert_eq!(report.exit_code, 1);
+        assert!(report.findings.is_empty());
+        assert_eq!(report.unmatched, ["gone.datadog", "latin.datadog"]);
+        assert!(
+            report
+                .message
+                .starts_with("Cannot read the query file gone.datadog: "),
+            "{}",
+            report.message
+        );
+        assert!(
+            report
+                .message
+                .ends_with("; latin.datadog: it is not UTF-8 text"),
+            "{}",
+            report.message
+        );
+        assert!(report.summary.is_none());
+        let changed = run(
+            &fs,
+            &config(""),
+            &LintOptions {
+                query_files: vec!["a.datadog".to_owned()],
+                changed: Some(Changed::Files {
+                    files: Vec::new(),
+                    warning: None,
+                }),
+                ..options()
+            },
+        );
+        assert_eq!(changed.exit_code, 2);
+        assert_eq!(changed.message, "--changed cannot be combined with --file");
+    }
 }

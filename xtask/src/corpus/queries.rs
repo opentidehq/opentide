@@ -285,6 +285,7 @@ pub fn rust_lint(dir: &Path, command: &[String]) -> Result<Vec<Json>> {
             cwd: dir.to_path_buf(),
             query_check: Some(&queries),
             selected: None,
+            query_files: Vec::new(),
         },
     );
     let document = json!({"findings": serde_json::to_value(&report.findings)?});

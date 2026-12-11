@@ -238,6 +238,7 @@ impl Workspace {
                     cwd: self.inner.cwd().to_path_buf(),
                     query_check: Some(check),
                     selected: None,
+                    query_files: Vec::new(),
                 },
             )
         })

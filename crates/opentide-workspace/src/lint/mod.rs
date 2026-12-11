@@ -231,6 +231,24 @@ pub trait LintQueryCheck: Sync {
         let _ = document;
         self.check(file, relative, uuid, text)
     }
+
+    /// The findings of a query file `--file` named ([`LintOptions::query_files`]:
+    /// a `.datadog` search, #3416), its text `text`, its path as shown
+    /// `relative`: the query's warnings and notes, as lint findings of the
+    /// `queries` check. The default finds nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`check`](Self::check).
+    fn check_query_file(
+        &self,
+        file: &Path,
+        relative: &str,
+        text: &str,
+    ) -> Result<Vec<LintFinding>, LintCheckError> {
+        let _ = (file, relative, text);
+        Ok(Vec::new())
+    }
 }
 
 /// Whether `file` is one `lint` reads for the workspace at `root`: a file
@@ -270,6 +288,12 @@ pub struct LintOptions<'a> {
     /// object file of the run refuses it, as a `--file` that matches none
     /// does. Takes the place of `files`.
     pub selected: Option<Vec<PathBuf>>,
+    /// The `--file` targets that are query files (a `.datadog` search,
+    /// #3416), which the host knows by their extension and takes out of
+    /// `files`: each is read and given to the queries check alone
+    /// ([`LintQueryCheck::check_query_file`]), as the other checks read
+    /// objects. A target that is no file refuses the run.
+    pub query_files: Vec<String>,
 }
 
 impl std::fmt::Debug for LintOptions<'_> {
@@ -283,6 +307,7 @@ impl std::fmt::Debug for LintOptions<'_> {
             .field("cwd", &self.cwd)
             .field("query_check", &self.query_check.is_some())
             .field("selected", &self.selected)
+            .field("query_files", &self.query_files)
             .finish()
     }
 }
@@ -779,11 +804,7 @@ fn lint_with(
     cache: Option<&RecordCache>,
 ) -> LintReport {
     let target = fs.resolve(root);
-    let selected: Vec<LintCheck> = if options.checks.is_empty() {
-        enabled_checks(config)
-    } else {
-        options.checks.clone()
-    };
+    let selected = selected_checks(config, options);
     let listed = match cache {
         Some(cache) => cache.listing(|| object_files(fs, &target)),
         None => std::sync::Arc::new(object_files(fs, &target)),
@@ -827,7 +848,11 @@ fn lint_with(
         recommended,
         in_scope: &in_scope,
     };
-    let (mut records, checked, missing) = loading.load(&candidates);
+    let (mut records, mut checked, missing) = loading.load(&candidates);
+    let queried = match query_file_checks(fs, &target, options, query_check, &mut checked) {
+        Ok(queried) => queried,
+        Err(refused) => return refused_with_warnings(*refused, selected, config),
+    };
     // A run that read every object file forgets the ones that are gone. One
     // that read only the files it reports on keeps the others: a kept record
     // stands only for the document it was made from, so one of a file gone
@@ -876,12 +901,78 @@ fn lint_with(
     }
     let engine_at = apply_severities(config, &mut findings, &mut engine, engine_at);
     let all = finish_findings(fs, &target, findings, engine, engine_at);
-    let mut result = report(fs, &target, selected, all, scope, shown.len(), options);
+    let files = shown.len() + queried;
+    let mut result = report(fs, &target, selected, all, scope, files, options);
     // What lint.toml asks without refusing it comes first, before the scope's.
     result
         .warnings
         .splice(0..0, config.warnings.iter().cloned());
     result
+}
+
+/// The checks `--check` names, or those `lint.toml` enables without one.
+fn selected_checks(config: &LintConfig, options: &LintOptions<'_>) -> Vec<LintCheck> {
+    if options.checks.is_empty() {
+        enabled_checks(config)
+    } else {
+        options.checks.clone()
+    }
+}
+
+/// The queries check of each query file `--file` named
+/// ([`LintOptions::query_files`]), one result a file added to `checked`,
+/// resolved against the working directory as `--file` is; returns how many
+/// files it read. A file that cannot be read, or is not UTF-8, refuses the
+/// run (exit 1), as a `--file` that matches nothing does. Without the
+/// queries check every file still counts as linted: it gets no finding.
+fn query_file_checks(
+    fs: &dyn FileSystem,
+    target: &Path,
+    options: &LintOptions<'_>,
+    query_check: Option<&dyn LintQueryCheck>,
+    checked: &mut Vec<Result<Vec<LintFinding>, LintCheckError>>,
+) -> Result<usize, Box<LintReport>> {
+    let cwd = fs.resolve(&options.cwd);
+    let mut unread = Vec::new();
+    for raw in &options.query_files {
+        let file = cwd.join(raw);
+        let text = fs
+            .read(&file)
+            .map_err(|error| error.to_string())
+            .and_then(|bytes| {
+                let body = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+                String::from_utf8(body.to_vec()).map_err(|_| "it is not UTF-8 text".to_owned())
+            });
+        match text {
+            Err(problem) => unread.push((raw, problem)),
+            Ok(text) => {
+                let shown = if file.starts_with(target) {
+                    relative(target, &file)
+                } else {
+                    raw.replace('\\', "/")
+                };
+                checked.push(query_check.map_or_else(
+                    || Ok(Vec::new()),
+                    |check| check.check_query_file(&file, &shown, &text),
+                ));
+            }
+        }
+    }
+    if unread.is_empty() {
+        return Ok(options.query_files.len());
+    }
+    let problems: Vec<String> = unread
+        .iter()
+        .map(|(raw, problem)| format!("{raw}: {problem}"))
+        .collect();
+    let mut refused = LintReport::refused(
+        target,
+        Vec::new(),
+        format!("Cannot read the query file {}", problems.join("; ")),
+        1,
+    );
+    refused.unmatched = unread.into_iter().map(|(raw, _)| raw.clone()).collect();
+    Err(Box::new(refused))
 }
 
 /// The metadata, recommended-field and placeholder findings of the records
@@ -1322,13 +1413,31 @@ fn narrow(
     candidates: &[PathBuf],
     options: &LintOptions<'_>,
 ) -> Result<Option<Narrowed>, Box<LintReport>> {
-    if options.changed.is_some() && !options.files.is_empty() {
+    let named = !options.files.is_empty() || !options.query_files.is_empty();
+    if options.changed.is_some() && named {
         return Err(Box::new(LintReport::refused(
             target,
             Vec::new(),
             "--changed cannot be combined with --file".to_owned(),
             2,
         )));
+    }
+    let flags = || {
+        options
+            .files
+            .iter()
+            .chain(&options.query_files)
+            .flat_map(|raw| ["--file".to_owned(), raw.clone()])
+            .collect()
+    };
+    if options.files.is_empty() && named {
+        // Query files alone: no object file is read.
+        return Ok(Some(Narrowed {
+            label: "selected",
+            files: Vec::new(),
+            flags: flags(),
+            warning: None,
+        }));
     }
     if !options.files.is_empty() {
         let cwd = fs.resolve(&options.cwd);
@@ -1371,15 +1480,10 @@ fn narrow(
             .filter(|path| scope.matches_file(fs, path))
             .cloned()
             .collect();
-        let flags = options
-            .files
-            .iter()
-            .flat_map(|raw| ["--file".to_owned(), raw.clone()])
-            .collect();
         return Ok(Some(Narrowed {
             label: "selected",
             files,
-            flags,
+            flags: flags(),
             warning: None,
         }));
     }
