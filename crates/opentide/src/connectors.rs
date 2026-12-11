@@ -552,7 +552,7 @@ impl Connection {
         // retried (`partial` is none), so nothing is sent twice.
         if reused
             && let Err(error) = &outcome
-            && error.failure.code == "sysdig_policy_missing"
+            && error.failure.code == opentide_connectors::sysdig::POLICY_MISSING
             && error.partial.is_none()
         {
             *self.begun.lock().await = None;
