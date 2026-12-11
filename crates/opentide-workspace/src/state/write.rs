@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use super::shard::{ExternalId, Shard, StateError};
+use super::sysdig::SysdigBinding;
 use crate::fs::WriteFs;
 
 impl Shard {
@@ -109,6 +110,53 @@ pub fn record_created(
     })
 }
 
+/// Reads the shard, binds the tenant's Sysdig rule as *binding* says (the
+/// object form, sysdig-1.1 "Deployment state") and writes the rest back
+/// (`record_sysdig`); the id as stored. A shard that already holds the
+/// binding is not written.
+///
+/// # Errors
+///
+/// `deployment_state_write_failed`, naming the rule id: the shard cannot be
+/// used, the binding is not in shape, or the file cannot be written through
+/// *fs*. The remote rule is not removed.
+pub fn record_sysdig(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    tenant: &str,
+    binding: &SysdigBinding,
+) -> Result<String, StateError> {
+    let written = (|| {
+        let _writing = writing();
+        let mut shard = Shard::load(fs, workspace, object_uuid).map_err(WriteError::State)?;
+        if shard.sysdig_binding(tenant).as_ref() == Some(binding) && shard.exists {
+            return Ok(binding.id.clone());
+        }
+        let stored = shard
+            .set_sysdig(tenant, binding)
+            .map_err(WriteError::State)?;
+        save(fs, &mut shard)?;
+        Ok(stored)
+    })();
+    written.map_err(|error| {
+        StateError::new(
+            "deployment_state_write_failed",
+            format!(
+                "{} holds rule {} for {object_uuid} on tenant {:?} (policies {:?}), but the \
+                 deployment state could not be written ({}). The remote rule was not removed; \
+                 record the binding in .opentide/states/deployment/ by hand before the next \
+                 deploy.",
+                super::sysdig::PLATFORM,
+                binding.id,
+                tenant.trim(),
+                binding.recorded.policies,
+                write_error_text(&error)
+            ),
+        )
+    })
+}
+
 /// Drops the tenant's entry after the platform confirmed the delete
 /// (`record_deleted`); the platform and the file go when they are empty.
 ///
@@ -125,7 +173,7 @@ pub fn record_deleted(
     let written = (|| {
         let _writing = writing();
         let mut shard = Shard::load(fs, workspace, object_uuid).map_err(WriteError::State)?;
-        if shard.remove(platform, tenant).is_some() {
+        if shard.unbind(platform, tenant).is_some() {
             save(fs, &mut shard)?;
         }
         Ok(())
@@ -197,6 +245,126 @@ mod tests {
             refused.message
         );
         assert!(!state_dir(dir.path()).join(format!("{UUID}.json")).exists());
+    }
+
+    fn binding(id: &str, policies: &[i64]) -> SysdigBinding {
+        SysdigBinding {
+            id: id.to_owned(),
+            recorded: super::super::sysdig::Recorded {
+                name: "Shell".to_owned(),
+                policies: policies.to_vec(),
+                replaces: None,
+                tuning: false,
+            },
+        }
+    }
+
+    #[test]
+    fn a_sysdig_binding_is_written_whole_and_the_rest_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = state_dir(dir.path()).join(format!("{UUID}.json"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            shard_text(
+                r#"{"sysdig": {"eu": {"id": "5", "name": "Shell", "policies": [9]}, "us": {"id": "6", "name": "Other", "policies": [3]}}, "sentinel_one": {"s1": "9"}}"#,
+            ),
+        )
+        .unwrap();
+        let stored =
+            record_sysdig(&OsFs, dir.path(), UUID, " eu ", &binding("5", &[102, 101])).unwrap();
+        assert_eq!(stored, "5");
+        let shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+        assert_eq!(shard.sysdig_binding("eu"), Some(binding("5", &[101, 102])));
+        // The other tenant's binding, and the other platform, as they were.
+        assert_eq!(shard.get("sysdig", "us"), Some("6"));
+        assert_eq!(
+            shard
+                .sysdig_recorded("us")
+                .map(|recorded| recorded.policies),
+            Some(vec![3])
+        );
+        assert_eq!(shard.get("sentinel_one", "s1"), Some("9"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(r#""name": "Other""#), "{text}");
+    }
+
+    #[test]
+    fn a_sysdig_binding_already_held_is_not_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        record_sysdig(&OsFs, dir.path(), UUID, "eu", &binding("5", &[7])).unwrap();
+        let path = state_dir(dir.path()).join(format!("{UUID}.json"));
+        // Hand-formatted: a write would render it again.
+        let compact = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace(['\n', ' '], "");
+        std::fs::write(&path, &compact).unwrap();
+        record_sysdig(&OsFs, dir.path(), UUID, "eu", &binding("5", &[7])).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), compact);
+        record_sysdig(&OsFs, dir.path(), UUID, "eu", &binding("5", &[8])).unwrap();
+        assert_ne!(std::fs::read_to_string(&path).unwrap(), compact);
+    }
+
+    #[test]
+    fn a_sysdig_binding_refused_names_the_rule_id_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut blank = binding("5", &[7]);
+        blank.recorded.name = " ".to_owned();
+        let refused = record_sysdig(&OsFs, dir.path(), UUID, "eu", &blank).unwrap_err();
+        assert_eq!(refused.code, "deployment_state_write_failed");
+        assert!(
+            refused.message.contains("holds rule 5 for"),
+            "{}",
+            refused.message
+        );
+        assert!(
+            refused.message.contains("policies [7]"),
+            "{}",
+            refused.message
+        );
+        assert!(
+            refused.message.contains("has a blank name"),
+            "{}",
+            refused.message
+        );
+        assert!(!state_dir(dir.path()).join(format!("{UUID}.json")).exists());
+    }
+
+    #[test]
+    fn another_platforms_delete_keeps_a_same_named_sysdig_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        record_sysdig(&OsFs, dir.path(), UUID, "eu", &binding("5", &[7])).unwrap();
+        record_created(
+            &OsFs,
+            dir.path(),
+            UUID,
+            "sentinel_one",
+            "eu",
+            &ExternalId::Int(9),
+        )
+        .unwrap();
+        record_deleted(&OsFs, dir.path(), UUID, "sentinel_one", "eu").unwrap();
+        let shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+        assert_eq!(shard.sysdig_binding("eu"), Some(binding("5", &[7])));
+    }
+
+    #[test]
+    fn a_sysdig_delete_drops_the_binding_object_too() {
+        let dir = tempfile::tempdir().unwrap();
+        record_sysdig(&OsFs, dir.path(), UUID, "eu", &binding("5", &[7])).unwrap();
+        record_created(
+            &OsFs,
+            dir.path(),
+            UUID,
+            "sentinel_one",
+            "s1",
+            &ExternalId::Int(9),
+        )
+        .unwrap();
+        record_deleted(&OsFs, dir.path(), UUID, "sysdig", " eu").unwrap();
+        let shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+        assert!(shard.sysdig.is_empty(), "{:?}", shard.sysdig);
+        assert_eq!(shard.get("sysdig", "eu"), None);
     }
 
     #[test]
@@ -302,7 +470,7 @@ mod tests {
         let folder = state_dir(dir.path());
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join(format!("{UUID}.json"));
-        let before = shard_text(r#"{"sysdig": {"lab": "42"}}"#);
+        let before = shard_text(r#"{"sentinel_one": {"lab": "42"}}"#);
         std::fs::write(&path, &before).unwrap();
         // A folder the user cannot write refuses the temporary file: the
         // write fails before the replace.
@@ -313,14 +481,14 @@ mod tests {
             &OsFs,
             dir.path(),
             UUID,
-            "sysdig",
+            "sentinel_one",
             "other",
             &ExternalId::Int(43),
         )
         .unwrap_err();
         assert_eq!(error.code, "deployment_state_write_failed");
         assert!(error.message.starts_with(&format!(
-            "sysdig created rule 43 for {UUID} on tenant \"other\", but the deployment state \
+            "sentinel_one created rule 43 for {UUID} on tenant \"other\", but the deployment state \
              could not be written ("
         )));
         drop(read_only);
@@ -335,7 +503,7 @@ mod tests {
         let folder = state_dir(dir.path());
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join(format!("{UUID}.json"));
-        std::fs::write(&path, shard_text(r#"{"sysdig": {"lab": "42"}}"#)).unwrap();
+        std::fs::write(&path, shard_text(r#"{"sentinel_one": {"lab": "42"}}"#)).unwrap();
         // Taken, by folders: the fixed `.<name>.tmp` a write used to need.
         for taken in [format!(".{UUID}.json.tmp"), format!("{UUID}.json.tmp")] {
             std::fs::create_dir_all(folder.join(taken)).unwrap();
@@ -344,7 +512,7 @@ mod tests {
             &OsFs,
             dir.path(),
             UUID,
-            "sysdig",
+            "sentinel_one",
             "other",
             &ExternalId::Int(43),
         )
@@ -375,13 +543,20 @@ mod tests {
             for tenant in ["a", "b", "c", "d"] {
                 let root = dir.path();
                 scope.spawn(move || {
-                    record_created(&OsFs, root, UUID, "sysdig", tenant, &ExternalId::Int(1))
-                        .unwrap();
+                    record_created(
+                        &OsFs,
+                        root,
+                        UUID,
+                        "sentinel_one",
+                        tenant,
+                        &ExternalId::Int(1),
+                    )
+                    .unwrap();
                 });
             }
         });
         let shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
-        assert_eq!(shard.platforms["sysdig"].len(), 4);
+        assert_eq!(shard.platforms["sentinel_one"].len(), 4);
     }
 
     /// A shard is written, and removed when no platform is left, through the
@@ -392,12 +567,14 @@ mod tests {
         let fs = crate::MemoryFs::new();
         let root = Path::new("/ws");
         let mut shard = Shard::load(&fs, root, UUID).unwrap();
-        shard.set("sysdig", "lab", &ExternalId::Int(7)).unwrap();
+        shard
+            .set("sentinel_one", "lab", &ExternalId::Int(7))
+            .unwrap();
         shard.save(&fs).unwrap();
         let again = Shard::load(&fs, root, UUID).unwrap();
-        assert_eq!(again.get("sysdig", "lab"), Some("7"));
+        assert_eq!(again.get("sentinel_one", "lab"), Some("7"));
         let mut again = again;
-        again.remove("sysdig", "lab");
+        again.remove("sentinel_one", "lab");
         again.save(&fs).unwrap();
         assert!(Shard::load(&fs, root, UUID).unwrap().platforms.is_empty());
         assert!(crate::FileSystem::read(&fs, &again.path).is_err());

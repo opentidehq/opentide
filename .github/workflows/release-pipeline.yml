@@ -1,8 +1,9 @@
 # The release pipeline: every artifact opentide ships, built once, verified
 # once, kept as this run's artifacts. One definition for its three callers:
 #
-#   - ci.yml's `release` job: a release pull request (every OS) and the
-#     nightly, at a development version (PyPI X.Y.Z.devN, npm X.Y.Z-dev.N);
+#   - release-check.yml's `release` job: a release pull request (every OS),
+#     Run workflow, and the nightly (nightly.yml calls release-check.yml), at a
+#     development version (PyPI X.Y.Z.devN, npm X.Y.Z-dev.N);
 #   - publish.yml's `build` job: a release or a candidate, at its version and
 #     tag; its own jobs then attest, tag and publish exactly these files
 #     (`dry_run` stops after this workflow).

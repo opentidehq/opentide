@@ -7,9 +7,10 @@
 //! `crates/opentide-connectors/tests/sysdig.rs` compiles it, goes through
 //! [`deploy_rule`] on one tenant, `sysdig-tenant.invalid` with the token in
 //! `SYSDIG_SECURE_API_TOKEN`, in the eleven steps of the test: created (and
-//! added to the tenant's runtime policy), updated (its output changed), a
-//! rename refused before any write (#3449), disabled (taken out of the
-//! policy), deleted; a recorded rule the tenant no longer holds
+//! added to the tenant's runtime policy), updated (its output changed),
+//! renamed (a replacement, #3449: a new rule under the new name joins the
+//! policy, then the old one leaves it and is deleted), disabled (taken out
+//! of the policy), deleted; a recorded rule the tenant no longer holds
 //! created again, or forgotten when it is to be disabled; then a create whose
 //! name the rule created again holds and one naming a policy the tenant does
 //! not have, both refused by the preflight before any write (#3451), a rule
@@ -94,6 +95,7 @@ fn step(
         tuning: falco.tuning,
         disable: strategy == StatusStrategy::Disablement,
         policies: policies.iter().map(|policy| (*policy).to_owned()).collect(),
+        recorded: None,
         recreate_refusal: None,
     })
 }
@@ -134,9 +136,14 @@ fn main() -> Result<(), Failed> {
         step(Action::Create, "STAGING", None, &[POLICY])?,
         changed_output(step(update("42"), "STAGING", None, &[POLICY])?)?,
         step(update("42"), "STAGING", renamed, &[POLICY])?,
-        step(update("42"), "DISABLED", None, &[POLICY])?,
-        step(Action::Delete("42".to_owned()), "REMOVED", None, &[POLICY])?,
-        step(update("42"), "STAGING", None, &[POLICY])?,
+        step(update("43"), "DISABLED", renamed, &[POLICY])?,
+        step(
+            Action::Delete("43".to_owned()),
+            "REMOVED",
+            renamed,
+            &[POLICY],
+        )?,
+        step(update("43"), "STAGING", None, &[POLICY])?,
         step(update("99"), "DISABLED", None, &[POLICY])?,
         step(Action::Create, "STAGING", None, &[POLICY])?,
         step(Action::Create, "STAGING", None, &[POLICY, "99"])?,

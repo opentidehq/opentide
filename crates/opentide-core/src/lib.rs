@@ -4175,6 +4175,8 @@ pub mod codes {
             => "A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not.";
         FALCO_UNKNOWN_RULE = "falco_unknown_rule" suggests Replacement
             => "A tuning (`append_to_rule`) names a rule the Falco default rules do not define: Falco refuses the append, and on Sysdig the tenant must have that rule.";
+        FALCO_BARE_LIST_OPERAND = "falco_bare_list_operand" suggests Step
+            => "In a Sysdig rule of source `k8s_audit`, `in`, `intersects` or `pmatch` takes a bare word or list name instead of a list in parentheses: libsinsp accepts it, but Sysdig's `k8s_audit` validator refuses the rule at deploy. Write `in (create)`.";
         // Sysdig block constraint codes (sysdig-1.0, Constraints), as opentide names them.
         SYSDIG_RULE_SHAPE = "sysdig_rule_shape"
             => "A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both.";

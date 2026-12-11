@@ -913,6 +913,10 @@ exit: 0
       "meaning": "A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not."
     },
     {
+      "code": "falco_bare_list_operand",
+      "meaning": "In a Sysdig rule of source `k8s_audit`, `in`, `intersects` or `pmatch` takes a bare word or list name instead of a list in parentheses: libsinsp accepts it, but Sysdig's `k8s_audit` validator refuses the rule at deploy. Write `in (create)`."
+    },
+    {
       "code": "falco_deprecated_field",
       "meaning": "A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the value it used to."
     },
@@ -1957,6 +1961,10 @@ exit: 0
       "meaning": "A runtime policy a Sysdig rule should join has a type that does not run the rule's source."
     },
     {
+      "code": "sysdig_policy_unrecorded",
+      "meaning": "A runtime policy holds the Sysdig rule, but deployment state does not record it and the block does not name it: deploy leaves it alone."
+    },
+    {
       "code": "sysdig_policy_write_conflict",
       "meaning": "A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either."
     },
@@ -1971,6 +1979,10 @@ exit: 0
     {
       "code": "sysdig_request_failed",
       "meaning": "A Sysdig request failed for a reason no other Sysdig code names."
+    },
+    {
+      "code": "sysdig_rule_in_use",
+      "meaning": "Sysdig refused to delete a rule because a runtime policy still holds it."
     },
     {
       "code": "sysdig_rule_invalid",
@@ -2357,13 +2369,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "586 diagnostic codes",
+  "message": "589 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 586
+    "codes": 589
   }
 }
 

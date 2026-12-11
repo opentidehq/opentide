@@ -329,7 +329,7 @@ fn all_does_not_exempt_the_retirements_of_prune() {
         std::fs::write(
             path,
             format!(
-                "{{\"object_uuid\": \"{}\", \"platforms\": {{\"sysdig\": {{\"one\": \"{n}\"}}}}, \
+                "{{\"object_uuid\": \"{}\", \"platforms\": {{\"sysdig\": {{\"one\": {{\"id\": \"{n}\", \"name\": \"Rule {n}\", \"policies\": []}}}}}}, \
                  \"schema\": \"deployment.state::1.0\"}}\n",
                 uuid(n)
             ),
