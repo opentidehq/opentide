@@ -204,3 +204,25 @@ fn a_tenant_without_a_snapshot_is_not_checked() {
     open(&mut lsp, &uri, SETUP);
     assert!(findings(&mut lsp, &uri).is_empty());
 }
+
+/// Another platform's file is not read as Sysdig's, though it has the shape.
+#[test]
+fn another_platforms_file_gets_no_sysdig_hover() {
+    let (_scratch, root) = workspace();
+    let other = root.join(".opentide/configurations/platforms/elastic.toml");
+    std::fs::write(&other, SETUP).unwrap();
+    let uri = file_uri(&other);
+    let mut lsp = start(&root);
+    open(&mut lsp, &uri, SETUP);
+    let line = SETUP.lines().nth(6).unwrap();
+    let at = column(line, "id = 103") + 6;
+    let reply = lsp.request(
+        "textDocument/hover",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 6, "character": at } }),
+    );
+    let shown = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(!shown.contains("Sysdig Runtime"), "{reply}");
+    assert!(findings(&mut lsp, &uri).is_empty());
+}

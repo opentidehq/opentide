@@ -555,6 +555,33 @@ falco = [{ id = 5 }]
         assert_eq!(cloud[0].label, "Cloud · awscloudtrail · 201");
     }
 
+    /// The array is found past what an entry holds: a closed array inside
+    /// it, and a line that only looks like a table header, inside braces.
+    #[test]
+    fn the_open_array_is_found_past_an_entrys_contents() {
+        let nested = format!("{HEAD}falco = [{{ id = 101, x = [2] }}, ");
+        assert_eq!(array_at(&nested).map(|(kind, _)| kind), Some("falco"));
+        let wrapped = format!("{HEAD}falco = [{{ id = 101, x =\n[2] }}, ");
+        assert_eq!(array_at(&wrapped).map(|(kind, _)| kind), Some("falco"));
+        let deeper = format!("{HEAD}falco = [{{ id = 101, x = [\n[2]] }}, ");
+        assert_eq!(array_at(&deeper).map(|(kind, _)| kind), Some("falco"));
+    }
+
+    /// A table header ends the search: an array left open in the table above
+    /// is not the one the cursor is in.
+    #[test]
+    fn a_table_header_ends_the_search() {
+        let above = "[[tenants]]\nname = \"eu3\"\n[tenants.setup]\ntags = [\n[tenants.setup.policies]\nfalco = [{ id = 101 }]\n";
+        assert_eq!(array_at(above), None);
+        assert!(completions(above, above.len(), &tenants()).is_none());
+        // Another table's array is no policies array.
+        let tags = "[[tenants]]\nname = \"eu3\"\n[tenants.setup]\ntags = [";
+        assert_eq!(array_at(tags).map(|(kind, _)| kind), Some("tags"));
+        assert!(completions(tags, tags.len(), &tenants()).is_none());
+        assert!(!in_policies_table(tags));
+        assert!(in_policies_table(&format!("{HEAD}falco = [")));
+    }
+
     #[test]
     fn completion_is_the_policies_arrays_only() {
         // Inside an entry's braces, after a closed array, under another
