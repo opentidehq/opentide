@@ -2400,7 +2400,7 @@ mod tests {
     }
 
     #[test]
-    fn a_listed_policy_keeps_its_id_name_and_type() {
+    fn a_listed_policy_keeps_its_id_name_type_and_rule_names() {
         let Json::Object(policy) =
             json(r#"{"id":7,"name":"p","type":"falco","ruleNames":["a"],"version":2}"#)
         else {
@@ -2408,7 +2408,7 @@ mod tests {
         };
         assert_eq!(
             Json::Object(summary(&policy)),
-            json(r#"{"id":7,"name":"p","type":"falco"}"#)
+            json(r#"{"id":7,"name":"p","type":"falco","ruleNames":["a"]}"#)
         );
         let Json::Object(managed) =
             json(r#"{"id":8,"name":"m","type":"falco","isDefault":true,"templateId":3,"x":1}"#)
