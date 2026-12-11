@@ -62,7 +62,7 @@ const PLANTED: &str = "PLANTED-";
 
 /// `text` with every planted marker defused, for a value the connectors show
 /// as it is (a host, a client id, a variable's name): the fuzzer learns the
-/// markers from the oracle's comparisons and spells them in drawn text, and a
+/// markers from `no_secret`'s comparisons and spells them in drawn text, and a
 /// marker there is no leak (#3496: a `GCE_METADATA_HOST` that held one).
 fn unplanted(text: &str) -> String {
     text.replace(PLANTED, "planted-")
