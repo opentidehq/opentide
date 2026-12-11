@@ -596,7 +596,7 @@ pub fn unknown_types(types: &[String]) -> Option<Refusal> {
         argument: "--type",
         value: first,
         message: format!(
-            "Unknown object type(s): {}. Choose rule, threat, or objective.",
+            "Unknown object type(s): {}. Choose rule, threat, objective, or falco.",
             unknown.join(", ")
         ),
     })

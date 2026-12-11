@@ -114,6 +114,7 @@ pub struct FalcoBody {
     pub condition: Option<String>,
     /// A list's items, in order; with `append`, at least one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["gitlab-runner", 8080]))]
     #[garde(skip)]
     pub items: Option<Vec<FalcoItem>>,
 }

@@ -1,0 +1,5 @@
+- **Falco definitions in the editor, `lint`, completion and the template** ([#3493](https://github.com/opentidehq/opentide/issues/3493)). The rest of the `falco::1.0` family that the model left out.
+  - The language server reads files under `objects/falco-definitions/` (`paths.objects.falco`) as Falco definitions: the model's `falco_definition_*` findings, field completion and hover, and the `falco.condition` of a macro checked and highlighted as Falco, as a Sysdig block's `condition` is
+  - `opentide lint` reads `objects/falco-definitions/`, and `[filenames.falco-definitions]` in `lint.toml` sets its filename `style` and `pattern`; `opentide new falco` names the file by that table
+  - `--type falco` completes for `validate`, with `--uuid` and `--file` completing the family's objects; `validate --type`'s help and its unknown-type message name `falco`
+  - The template's `items` shows a string and a number item (`#- gitlab-runner`, `#- 8080`) where it showed `#- 3`

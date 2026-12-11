@@ -52,8 +52,10 @@ pub use stems::{
     with_object_stem,
 };
 
-/// The object folders lint reads, under `objects/`, in its order.
-pub const OBJECT_FAMILIES: [&str; 3] = ["threats", "objectives", "rules"];
+/// The object folders lint reads, under `objects/`, in its order. A folder's
+/// name is its objects' kind, which `[filenames.<kind>]` configures
+/// (`falco-definitions`: the Falco macros and lists, `paths.objects.falco`).
+pub const OBJECT_FAMILIES: [&str; 4] = ["threats", "objectives", "rules", "falco-definitions"];
 
 /// `LINT_CODES`: the code of each rule.
 pub mod codes {
@@ -2794,5 +2796,30 @@ mod retention_tests {
         let read = document.root_node().unwrap().get("metadata").unwrap();
         assert_eq!(kept, read);
         assert!(!kept.is_same(read));
+    }
+}
+
+#[cfg(test)]
+mod candidate_tests {
+    use super::*;
+
+    /// A file directly in a folder of a family under `objects/` is one lint
+    /// reads, the Falco definitions' folder included: its name is the kind
+    /// `[filenames.<kind>]` takes.
+    #[test]
+    fn a_file_in_a_family_folder_is_a_lint_candidate() {
+        let root = Path::new("/ws");
+        for folder in ["threats", "objectives", "rules", "falco-definitions"] {
+            let file = root.join("objects").join(folder).join("a.yaml");
+            assert!(is_lint_candidate(root, &file), "{folder}");
+        }
+        for file in [
+            "/ws/objects/falco-definitions/nested/a.yaml",
+            "/ws/objects/falco/a.yaml",
+            "/ws/falco-definitions/a.yaml",
+            "/other/objects/falco-definitions/a.yaml",
+        ] {
+            assert!(!is_lint_candidate(root, Path::new(file)), "{file}");
+        }
     }
 }

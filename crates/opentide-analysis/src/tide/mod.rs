@@ -1390,10 +1390,15 @@ fn engine_findings(
         }
         // The block's macros, lists and event source, and its `output`.
         LanguageId::Falco => {
-            let ctx = falco::context_for(
-                configurations.and_then(|c| c.get("sysdig")),
-                &inj.field_path,
-            );
+            let ctx = if inj.field_path.first().map(String::as_str) == Some("falco") {
+                // An organisation's macro (`falco::1.0`).
+                falco::definition_context(source)
+            } else {
+                falco::context_for(
+                    configurations.and_then(|c| c.get("sysdig")),
+                    &inj.field_path,
+                )
+            };
             let r = if inj.field_path.last().map(String::as_str) == Some("output") {
                 opentide_falco::analyze_output(&inj.inner, &ctx)
             } else {

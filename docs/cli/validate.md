@@ -32,7 +32,7 @@ opentide validate --check queries
 | `--queries` | How the `queries` check reports a query the platform would reject: `error` (the default), `warn` (a warning: the run passes unless `--strict`) or `off` (queries are not checked). See [Queries](#queries) |
 | `--file` | Validate one YAML file — repo-relative path, absolute path, or bare file name (see [Selecting a file](#selecting-a-file)). Repeatable: each `--file` adds a file to the scope |
 | `--uuid` | Validate specific UUIDs (repeatable) |
-| `--type` | Filter by object type (repeatable) |
+| `--type` | Filter by object type: `rule`, `threat`, `objective` or `falco` (repeatable) |
 | `--strict` | Treat warnings as failures (exit `1`), except `platform_not_enabled`, and fail a full run that finds no detection objects ([Which workspace was checked](#which-workspace-was-checked)) |
 | `--allow-empty` | With `--strict` (refused without it): pass a full run that finds no detection objects in a workspace. A folder that is not a workspace still fails. The commit hook `opentide setup hooks` writes passes it, so a new repository commits before its first object |
 | `--fix` | Apply every safe fix, then validate again (see [Fixing typos](#fixing-typos---fix)) |

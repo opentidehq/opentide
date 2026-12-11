@@ -17,7 +17,7 @@ style = "slug"
 # A stem that does not match is a non-fixable `filename_pattern` finding.
 # pattern = '^\[(SEN|XDR)\]\[[^\]]+\].+$'
 # A kind of object can have its own `style` and `pattern`; a key it leaves unset
-# comes from [filenames]. Kinds: threats, objectives, rules.
+# comes from [filenames]. Kinds: threats, objectives, rules, falco-definitions.
 # [filenames.rules]
 # style = "name"
 # pattern = '^\[(SEN|XDR)\]\[.+'

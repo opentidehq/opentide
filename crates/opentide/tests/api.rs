@@ -337,7 +337,7 @@ fn what_the_command_line_refuses_is_refused() {
     assert_eq!(refusal.code, "usage_invalid_choice");
     assert_eq!(
         refusal.message,
-        "Unknown object type(s): bogus, rules. Choose rule, threat, or objective."
+        "Unknown object type(s): bogus, rules. Choose rule, threat, objective, or falco."
     );
     assert!(refused.checks.is_empty());
     let plan = ws.deploy_plan(&DeployPlanOptions::new(Strategy::Preview).platform("bogus"));

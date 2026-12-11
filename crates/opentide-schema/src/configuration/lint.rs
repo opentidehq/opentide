@@ -27,7 +27,10 @@ pub const SEVERITIES: [&str; 3] = ["error", "warning", "info"];
 /// How `[filenames]` derives a stem from `name`.
 pub const FILENAME_STYLES: [&str; 3] = ["slug", "name", "none"];
 /// The object kinds a `[filenames.<kind>]` table configures.
-pub const FILENAME_KINDS: [&str; 3] = ["threats", "objectives", "rules"];
+///
+/// A kind is the folder directly under `objects/` (`objects/rules/`), so the
+/// Falco definitions' is `falco-definitions`.
+pub const FILENAME_KINDS: [&str; 4] = ["threats", "objectives", "rules", "falco-definitions"];
 /// `metadata.required` when nothing configures it.
 pub const DEFAULT_REQUIRED_METADATA: [&str; 2] = ["author", "organisation"];
 /// Every key an object's `metadata` block can hold, across schemas
@@ -574,6 +577,28 @@ mod tests {
         assert!(!regex.is_match("xa"));
         let either = filenames("[filenames]\npattern = \"a|ab\"\n").unwrap();
         assert!(either.filenames.regex.unwrap().is_match("ab"));
+    }
+
+    #[test]
+    fn each_folder_under_objects_is_a_kind_with_its_own_table() {
+        let config = filenames(
+            "[filenames]\nstyle = \"slug\"\n[filenames.falco-definitions]\nstyle = \"name\"\npattern = \"^falco-.+$\"\n",
+        )
+        .unwrap();
+        let (kind, own) = &config.filenames.kinds[0];
+        assert_eq!(kind, "falco-definitions");
+        assert_eq!(own.style, "name");
+        assert_eq!(own.pattern.as_deref(), Some("^falco-.+$"));
+        assert_eq!(config.filenames.kinds.len(), 1);
+        // A name that is no folder lint reads is refused, with the kinds it knows.
+        let refused = filenames("[filenames.falcos]\nstyle = \"name\"\n").unwrap_err();
+        assert!(
+            refused
+                .0
+                .contains("Known kinds: threats, objectives, rules, falco-definitions"),
+            "{}",
+            refused.0
+        );
     }
 
     #[test]

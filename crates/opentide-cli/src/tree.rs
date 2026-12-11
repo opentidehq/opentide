@@ -1673,7 +1673,7 @@ pub struct ValidateArgs {
     pub check: Option<Check>,
     #[command(flatten)]
     pub select: QuerySelect,
-    #[arg(long = "type", help = "Validate only this type: rule, threat or objective (repeatable)", value_parser = CommandChecked(&["rule", "threat", "objective"]), action = clap::ArgAction::Append)]
+    #[arg(long = "type", help = "Validate only this type: rule, threat, objective or falco (repeatable)", value_parser = CommandChecked(&["rule", "threat", "objective", "falco"]), action = clap::ArgAction::Append)]
     pub object_type: Vec<String>,
     #[command(flatten)]
     pub strictness: QueryStrictness,

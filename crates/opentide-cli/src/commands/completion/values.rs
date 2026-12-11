@@ -32,14 +32,19 @@ use crate::env::Env;
 
 /// The object families, in the order completion lists them, with their
 /// default folders.
-pub const FAMILIES: [(&str, &str); 3] = [
+pub const FAMILIES: [(&str, &str); 4] = [
     ("rule", "objects/rules/"),
     ("threat", "objects/threats/"),
     ("objective", "objects/objectives/"),
+    ("falco", "objects/falco-definitions/"),
 ];
 
-/// Every family.
+/// The families most commands read (`share`, `lint`'s files): not the Falco
+/// definitions, which only `validate` takes (`validate --type falco`).
 const ALL_KINDS: [&str; 3] = ["rule", "threat", "objective"];
+
+/// What `validate` reads: every family, the Falco definitions included.
+const VALIDATED_KINDS: [&str; 4] = ["rule", "threat", "objective", "falco"];
 
 /// Rules only: what `validate query`, `deploy` and `query` read.
 const RULES: [&str; 1] = ["rule"];
@@ -297,12 +302,12 @@ impl Context {
             .collect()
     }
 
-    /// `--type`: the families that start with `current`, each with its
-    /// folder.
-    pub fn types(&self, current: &str) -> Vec<CompletionCandidate> {
+    /// `--type`: the families of `kinds` that start with `current`, each
+    /// with its folder.
+    pub fn types(&self, kinds: &[&str], current: &str) -> Vec<CompletionCandidate> {
         FAMILIES
             .iter()
-            .filter(|(kind, _)| kind.starts_with(current))
+            .filter(|(kind, _)| kinds.contains(kind) && kind.starts_with(current))
             .map(|(kind, folder)| candidate((*kind).to_owned(), (*folder).to_owned()))
             .collect()
     }
@@ -577,6 +582,7 @@ fn attach_at(mut command: Command, path: &[String], context: &Arc<Context>) -> C
         [validate, query] if validate == "validate" && query == "query" => &RULES,
         [deploy] if deploy == "deploy" => &RULES,
         [query] if query == "query" => &RULES,
+        [validate] if validate == "validate" => &VALIDATED_KINDS,
         _ => &ALL_KINDS,
     };
     let options: Vec<(String, String, Vec<String>)> = command
@@ -601,9 +607,9 @@ fn attach_at(mut command: Command, path: &[String], context: &Arc<Context>) -> C
             "file" => ArgValueCompleter::new(move |current: &OsStr| {
                 cx.files(kinds, &current.to_string_lossy())
             }),
-            "type" => {
-                ArgValueCompleter::new(move |current: &OsStr| cx.types(&current.to_string_lossy()))
-            }
+            "type" => ArgValueCompleter::new(move |current: &OsStr| {
+                cx.types(kinds, &current.to_string_lossy())
+            }),
             "technique" => ArgValueCompleter::new(move |current: &OsStr| {
                 cx.techniques(&current.to_string_lossy())
             }),
@@ -851,8 +857,19 @@ mod tests {
     #[test]
     fn types_strategies_and_techniques() {
         let cx = context("opentide x ", "zsh", Path::new("/"));
-        assert_eq!(values(&cx.types("")), ["rule", "threat", "objective"]);
-        assert_eq!(helps(&cx.types("o")), ["objects/objectives/"]);
+        assert_eq!(
+            values(&cx.types(&ALL_KINDS, "")),
+            ["rule", "threat", "objective"]
+        );
+        assert_eq!(
+            values(&cx.types(&VALIDATED_KINDS, "")),
+            ["rule", "threat", "objective", "falco"]
+        );
+        assert_eq!(helps(&cx.types(&ALL_KINDS, "o")), ["objects/objectives/"]);
+        assert_eq!(
+            helps(&cx.types(&VALIDATED_KINDS, "f")),
+            ["objects/falco-definitions/"]
+        );
         assert_eq!(values(&cx.strategies("p")), ["PREVIEW"]);
         let found = cx.techniques("t1059.00");
         assert!(values(&found).starts_with(&["T1059.001".to_owned()]));

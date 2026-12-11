@@ -1225,7 +1225,7 @@ mod lint {
         assert_eq!(missing.unmatched, ["objects/rules/none.yaml"]);
         assert_eq!(
             missing.message,
-            "No object file directly in objects/threats, objects/objectives, objects/rules matched: objects/rules/none.yaml"
+            "No object file directly in objects/threats, objects/objectives, objects/rules, objects/falco-definitions matched: objects/rules/none.yaml"
         );
         assert!(missing.summary.is_none());
         let payload = missing.payload();

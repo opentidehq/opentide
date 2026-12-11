@@ -90,6 +90,30 @@ pub fn falco_context(source: &str, field_path: &[String]) -> Context {
     context_for(block, field_path)
 }
 
+/// The Falco context of the condition of an organisation's macro
+/// (`falco::1.0`, `falco.condition`) in the object `source`: a Sysdig macro's
+/// whole condition, or, with `falco.append: true`, the fragment that starts
+/// with `and` or `or`. The names it uses resolve against the bundled
+/// defaults; the workspace's definitions and the snapshot are the resolution
+/// overlay's (#3493 (c)).
+pub(crate) fn definition_context(source: &str) -> Context {
+    let object = crate::tide::yaml::parse(opentide_core::strip_bom(source));
+    let append = object
+        .as_ref()
+        .and_then(|o| o.node().get("falco"))
+        .and_then(|body| body.get("append"))
+        .is_some_and(|append| matches!(append.value(), Value::Bool(true)));
+    Context {
+        sysdig: true,
+        // An append's fragment is checked as one (`None` accepts it); that it
+        // starts with `and` or `or` is the model's constraint, reported once
+        // there. A whole condition may not start with one.
+        append: (!append).then_some(false),
+        macro_condition: true,
+        ..Context::default()
+    }
+}
+
 pub(crate) fn context_for(block: Option<Node<'_>>, field_path: &[String]) -> Context {
     let Some(block) = block else {
         return Context::default();

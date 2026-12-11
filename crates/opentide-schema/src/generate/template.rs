@@ -386,6 +386,20 @@ impl<'s> Walker<'s> {
             Some(items) => self.core(items, 0)?,
             None => Core::Scalar(&any, true),
         };
+        // A list of text or numbers whose field gives `examples`: one item
+        // for each, so the template shows what the list takes (a Falco list's
+        // item is a string or a number, which one placeholder cannot show).
+        if matches!(item, Core::Scalar(..))
+            && let Some(examples) = scalar_examples(property)
+        {
+            let mut lines = vec![header];
+            lines.extend(
+                examples
+                    .iter()
+                    .map(|example| format!("{item_pad}- {}", format_scalar(example))),
+            );
+            return Ok(lines);
+        }
         match item {
             Core::Model(name, schema) => {
                 let body = self.model(&name, schema, item_indent + 2, state, depth + 1)?;
@@ -501,6 +515,23 @@ fn dict_sample_key(model: &str, field: &str) -> &'static str {
     } else {
         "key"
     }
+}
+
+/// The field's `examples` when there are some and each is text, a number or
+/// a boolean.
+fn scalar_examples(property: &Value) -> Option<&Vec<Value>> {
+    property
+        .get("examples")
+        .and_then(Value::as_array)
+        .filter(|examples| {
+            !examples.is_empty()
+                && examples.iter().all(|example| {
+                    matches!(
+                        example,
+                        Value::String(_) | Value::Number(_) | Value::Bool(_)
+                    )
+                })
+        })
 }
 
 /// A field's default, unless it is `null` or an empty list or map (a field
@@ -844,6 +875,47 @@ mod tests {
                 "items": {"type": "object", "additionalProperties": {"type": "boolean"}},
             })),
             "   name:\n     - key: false\n"
+        );
+    }
+
+    #[test]
+    fn a_list_shows_one_item_for_each_example() {
+        let options = Options {
+            required_metadata: Vec::new(),
+            indent: 0,
+        };
+        let render = |field: Value| {
+            let root = json!({
+                "$defs": {},
+                "properties": {"name": field},
+                "required": ["name"],
+            });
+            render_schema(&root, "ThreatActor", &options).unwrap()
+        };
+        // A list of text and numbers: an item of each, as a value reads.
+        assert_eq!(
+            render(json!({
+                "type": "array",
+                "items": {"anyOf": [{"type": "integer"}, {"type": "string"}]},
+                "examples": ["gitlab-runner", 8080, 1.5, true, "Two words"],
+            })),
+            "name:\n  - gitlab-runner\n  - 8080\n  - 1.5\n  - true\n  - \"Two words\"\n"
+        );
+        // Examples that are not all scalars are not items: the item is its
+        // type's placeholder (the first example, if any), as before.
+        let one = |examples: Value| {
+            render(json!({"type": "array", "items": {"type": "integer"}, "examples": examples}))
+        };
+        assert_eq!(one(json!([])), "name:\n  - 3\n");
+        assert_eq!(one(json!(["a", ["b"]])), "name:\n  - a\n");
+        // Items that are models do not take scalar examples.
+        assert!(
+            !render(json!({
+                "type": "array",
+                "items": {"type": "array"},
+                "examples": ["x"],
+            }))
+            .contains("- x")
         );
     }
 

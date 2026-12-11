@@ -464,7 +464,7 @@ severity = "warning"
 enabled = false         # `opentide lint --check filenames` still runs it
 style = "slug"          # the file stem is slugify(name) (default); "name" or "none"
 
-[filenames.rules]       # rules only; also [filenames.threats] and [filenames.objectives]
+[filenames.rules]       # rules only; also [filenames.threats], [filenames.objectives] and [filenames.falco-definitions]
 style = "name"          # the file stem is the rule's name
 pattern = '^\[(SEN|XDR)\]\[.+'   # the whole stem must match this regular expression
 

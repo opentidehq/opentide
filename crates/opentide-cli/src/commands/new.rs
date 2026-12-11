@@ -514,6 +514,16 @@ pub(crate) fn is_uuid(value: &str) -> bool {
     opentide_core::ids::is_hyphenated(value)
 }
 
+/// The `[filenames.<kind>]` table of a family's objects: the folder they
+/// live in under `objects/` (`rule` is `rules`, `falco` is
+/// `falco-definitions`), as `lint` reads it.
+fn filename_kind(family: &str) -> String {
+    match family {
+        "falco" => "falco-definitions".to_owned(),
+        other => format!("{other}s"),
+    }
+}
+
 /// `[filenames]`'s convention for `kind` (`threats`).
 fn for_kind<'c>(config: &'c FilenameConfig, kind: &str) -> &'c FilenameConfig {
     config
@@ -1195,7 +1205,7 @@ fn start(
     };
     let objective_uuid =
         resolve_references(args, cx, command, &workspace, root).map_err(with_steps)?;
-    let kind = format!("{family}s");
+    let kind = filename_kind(family);
     let loaded = load_scaffold(command, family, &prepared.paths, || {
         parse_lint_config(config.get("lint"))
             .map(|lint| for_kind(&lint.filenames, &kind).clone())

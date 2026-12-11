@@ -12,6 +12,7 @@
 //! | `response.procedure.searches.<n>.query` | the entry's `system`, in any key order | the `system` |
 //! | `configurations.sysdig.condition`, `configurations.sysdig.macros.<n>.condition` | Falco | `sysdig` |
 //! | `configurations.sysdig.output` | Falco output template (`%field` checks) | `sysdig` |
+//! | `falco.condition` (a `falco::1.0` macro) | Falco | `sysdig` |
 //! | `configurations.{harfanglab,bitdefender}.yara.signature` | YARA, under the platform's profile | the block's key |
 //! | `configurations.harfanglab.yara.{strings,condition,imports}` | YARA: the one rule deploy assembles ([`crate::tide::yara`]) | `harfanglab` |
 //! | `configurations.exabeam.sequences.<n>.query` | the Exabeam Query Language, profile `rule` | `exabeam` |
@@ -144,6 +145,8 @@ fn query_language(
         ["configurations", "sysdig", "macros", item, "condition"] if is_index(item) => {
             Some((LanguageId::Falco, "sysdig".into()))
         }
+        // An organisation's Falco macro (`falco::1.0`), deployed to Sysdig.
+        ["falco", "condition"] => Some((LanguageId::Falco, "sysdig".into())),
         // Every other block field the platform table names
         // (`platform_field_language`): a `query`, Splunk's `search`, a YARA
         // `signature`, a Google SecOps section, an Exabeam sequence's `query`, a Datadog
@@ -234,8 +237,12 @@ mod tests {
     }
 
     fn diagnostics(source: &str) -> Vec<Diagnostic> {
+        diagnostics_at("objects/rules/rule.yaml", source)
+    }
+
+    fn diagnostics_at(path: &str, source: &str) -> Vec<Diagnostic> {
         analyze(AnalyzeInput {
-            path: "objects/rules/rule.yaml",
+            path,
             source,
             elastic_tenants: &[],
         })
@@ -253,6 +260,56 @@ mod tests {
             units += c.len_utf16();
         }
         ""
+    }
+
+    /// An organisation's Falco macro (`falco::1.0`): its condition is Falco,
+    /// and the list's `items` are not a query.
+    #[test]
+    fn a_falco_definitions_condition_is_falco() {
+        let source = "name: Build containers\nmetadata:\n  schema: falco::1.0\nfalco:\n  macro: ci_build\n  condition: container.id != host\n  items: [a, b]\n";
+        assert_eq!(
+            queries(source),
+            [row(
+                "falco.condition",
+                LanguageId::Falco,
+                "sysdig",
+                "container.id != host"
+            )]
+        );
+        // Only the family's own path: a `falco` key elsewhere is no query.
+        let nested = "name: R\nconfigurations:\n  sysdig:\n    falco:\n      condition: container.id != host\n";
+        assert!(queries(nested).is_empty());
+    }
+
+    /// The engine reads an append's text as the fragment it is, and a macro's
+    /// otherwise as a whole condition.
+    #[test]
+    fn a_falco_definition_is_checked_as_an_append_or_a_whole_condition() {
+        let object = |append: &str, condition: &str| {
+            format!(
+                "name: M\nmetadata:\n  schema: falco::1.0\nfalco:\n  macro: m\n{append}  condition: {condition}\n"
+            )
+        };
+        let found = |source: &str| -> Vec<String> {
+            diagnostics_at("objects/falco-definitions/m.yaml", source)
+                .iter()
+                .map(|d| d.code.clone())
+                .collect()
+        };
+        assert!(found(&object("", "container.id != host")).is_empty());
+        assert!(found(&object("  append: true\n", "and container.id != host")).is_empty());
+        assert_eq!(
+            found(&object("", "and container.id != host")),
+            [codes::FALCO_APPEND_CONDITION]
+        );
+        // The model reports an append that is no fragment, so the engine
+        // does not report it a second time.
+        assert!(found(&object("  append: true\n", "container.id != host")).is_empty());
+        assert!(
+            found(&object("", "container.nope != host"))
+                .iter()
+                .any(|c| c == codes::FALCO_UNKNOWN_FIELD)
+        );
     }
 
     #[test]
