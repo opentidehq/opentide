@@ -17,8 +17,13 @@
 //! two never stack; a `GET` or a `DELETE` that got a gateway's `502`, `503`
 //! or `504`, or that could not connect, is sent again on the shared policy's
 //! waits ([`RetryPolicy::standard`]). A `POST` and a `PUT` (which carries the
-//! `version`) are sent once; a create that got no answer, or a `5xx`, is not
-//! resent (`datadog_create_unconfirmed`).
+//! `version`) are sent once. A create that got no answer, or a `5xx`, is
+//! looked for (#3433): the org's custom rules are listed (one listing a run
+//! per tenant, taken after the create was sent) and matched by the rule's
+//! `opentide_uuid:<uuid>` tag. None: the create is sent once more. One: its
+//! id is recorded, as a create's, with `datadog_create_confirmed`. More
+//! than one: the rule fails `datadog_rule_duplicated`, naming them. A
+//! listing that fails keeps the rule `datadog_create_unconfirmed`.
 //!
 //! **Deploy** (§8.2, §8.3). Every write is planned from deployment state:
 //!
@@ -142,8 +147,20 @@ pub const SITE: &str = "datadog_site";
 pub const RATE_LIMITED: &str = "datadog_rate_limited";
 /// A `400` from validation or a write.
 pub const RULE_INVALID: &str = "datadog_rule_invalid";
-/// A create that got no answer, or a `5xx`; it is not resent.
+/// A create that got no answer, or a `5xx`, that the listing could not
+/// settle: the listing failed, or the create sent once more went unanswered
+/// too.
 pub const CREATE_UNCONFIRMED: &str = "datadog_create_unconfirmed";
+/// A create that got no answer, or a `5xx`, whose rule the listing found:
+/// its id is recorded.
+pub const CREATE_CONFIRMED: &str = "datadog_create_confirmed";
+/// More than one rule of the org holds the rule's `opentide_uuid` tag.
+pub const RULE_DUPLICATED: &str = "datadog_rule_duplicated";
+/// The rules a page of the org's listing asks for: Datadog's largest page.
+pub const LISTING_PAGE: usize = 100;
+/// The most pages of the org's listing read: a listing longer than
+/// [`LISTING_PAGE`] times this fails.
+pub const LISTING_PAGES: usize = 1000;
 /// A `409` on a `PUT`: the rule changed since the `GET` (Datadog's
 /// `ConcurrentModification`).
 pub const CONCURRENT_MODIFICATION: &str = "datadog_concurrent_modification";
@@ -826,6 +843,49 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// `GET /security_monitoring/rules`, page after page: the org's custom
+    /// rules (a default rule or one deleted is left out), with their tags.
+    pub async fn list_rules(&self) -> Result<Vec<Listed>, Failure> {
+        let mut rules = Vec::new();
+        for number in 0..LISTING_PAGES {
+            let path =
+                format!("{RULES_PATH}?page%5Bsize%5D={LISTING_PAGE}&page%5Bnumber%5D={number}");
+            let action = format!("GET {path}");
+            let reply = self
+                .request(&crate::transport::Method::GET, &path, None, None)
+                .await?;
+            if reply.answer.status >= 300 {
+                return Err(api_error(&action, &reply.answer).into());
+            }
+            let page = match reply.answer.json() {
+                Some(Json::Object(mut page)) => page.shift_remove("data"),
+                _ => None,
+            };
+            let Some(Json::Array(data)) = page else {
+                return Err(ApiError::new(
+                    action,
+                    reply.answer.status,
+                    "the answer is not a list of rules",
+                )
+                .into());
+            };
+            let read = data.len();
+            rules.extend(data.into_iter().filter_map(listed));
+            if read < LISTING_PAGE {
+                return Ok(rules);
+            }
+        }
+        Err(ApiError::new(
+            format!("GET {RULES_PATH}"),
+            200,
+            format!(
+                "the org holds more than {} rules, more than deploy lists",
+                LISTING_PAGE * LISTING_PAGES
+            ),
+        )
+        .into())
+    }
+
     /// `POST /logs/events/search`; the answer whatever its status.
     pub async fn search(&self, body: &Json, timeout: Option<Duration>) -> Result<Reply, Failure> {
         self.request(
@@ -835,6 +895,90 @@ impl<'a> Session<'a> {
             timeout,
         )
         .await
+    }
+}
+
+/// A custom rule of the org's listing: its id and its tags.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    /// The rule's id.
+    pub id: String,
+    /// Its tags, as Datadog holds them.
+    pub tags: Vec<String>,
+}
+
+/// A rule of a listing's page, when it is a custom rule with an id.
+fn listed(rule: Json) -> Option<Listed> {
+    let Json::Object(rule) = rule else {
+        return None;
+    };
+    if rule.get("isDefault") == Some(&Json::Bool(true))
+        || rule.get("isDeleted") == Some(&Json::Bool(true))
+    {
+        return None;
+    }
+    let id = rule.get("id").map(Json::to_text)?.trim().to_owned();
+    if id.is_empty() {
+        return None;
+    }
+    let tags = match rule.get("tags") {
+        Some(Json::Array(tags)) => tags.iter().map(Json::to_text).collect(),
+        _ => Vec::new(),
+    };
+    Some(Listed { id, tags })
+}
+
+/// The org's listings a run took, one a tenant, and the order of the
+/// creates and listings (#3433). A listing settles a create only when it
+/// was begun after the create was sent: one begun earlier may miss the rule
+/// the create made, and sending it once more would make two.
+#[derive(Debug, Default)]
+pub struct Listings {
+    ticks: std::sync::atomic::AtomicU64,
+    taken: std::sync::Mutex<std::collections::BTreeMap<String, (u64, Arc<Vec<Listed>>)>>,
+}
+
+impl Listings {
+    /// The next tick: a create sent, or a listing begun.
+    fn tick(&self) -> u64 {
+        self.ticks
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            .saturating_add(1)
+    }
+
+    fn taken(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, (u64, Arc<Vec<Listed>>)>>
+    {
+        self.taken
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The custom rules of the tenant *key*, listed after the tick `sent`:
+    /// the run's listing when it was begun after it, else *list*'s (kept,
+    /// unless a later one was).
+    async fn after<F>(
+        &self,
+        key: &str,
+        sent: u64,
+        list: impl FnOnce() -> F,
+    ) -> Result<Arc<Vec<Listed>>, Failure>
+    where
+        F: std::future::Future<Output = Result<Vec<Listed>, Failure>>,
+    {
+        if let Some((begun, rules)) = self.taken().get(key)
+            && *begun > sent
+        {
+            return Ok(Arc::clone(rules));
+        }
+        let begun = self.tick();
+        let rules = Arc::new(list().await?);
+        let mut taken = self.taken();
+        if taken.get(key).is_none_or(|(kept, _)| *kept < begun) {
+            taken.insert(key.to_owned(), (begun, Arc::clone(&rules)));
+        }
+        Ok(rules)
     }
 }
 
@@ -1176,8 +1320,18 @@ pub async fn deploy_rule(
     session: &Session<'_>,
     rule: &RuleDeploy,
 ) -> Result<RuleOutcome, TenantFailure> {
+    deploy_rule_with(session, rule, &Listings::default()).await
+}
+
+/// [`deploy_rule`], an unconfirmed create looked for in *listings* (the
+/// run's).
+pub async fn deploy_rule_with(
+    session: &Session<'_>,
+    rule: &RuleDeploy,
+    listings: &Listings,
+) -> Result<RuleOutcome, TenantFailure> {
     let mut outcome = RuleOutcome::new();
-    match run(session, rule, &mut outcome).await {
+    match run(session, rule, &mut outcome, listings).await {
         Ok(()) => Ok(outcome),
         Err(failure) => Err(TenantFailure::of(failure)),
     }
@@ -1187,9 +1341,10 @@ async fn run(
     session: &Session<'_>,
     rule: &RuleDeploy,
     outcome: &mut RuleOutcome,
+    listings: &Listings,
 ) -> Result<(), Failure> {
     let rule_id = match &rule.action {
-        Action::Create => return create(session, rule, outcome).await,
+        Action::Create => return create(session, rule, outcome, listings).await,
         Action::Update(rule_id) | Action::Delete(rule_id) => rule_id,
     };
     outcome.calls.push("GET");
@@ -1201,7 +1356,7 @@ async fn run(
         }
     };
     let Some(stored) = stored else {
-        return gone(session, rule, rule_id, outcome).await;
+        return gone(session, rule, rule_id, outcome, listings).await;
     };
     if stored.get("isDefault") == Some(&Json::Bool(true)) {
         outcome.failure = Some(Event::new(
@@ -1263,7 +1418,7 @@ async fn run(
         }
     };
     if reply.answer.status == 404 {
-        return gone(session, rule, rule_id, outcome).await;
+        return gone(session, rule, rule_id, outcome, listings).await;
     }
     put_answered(&reply, rule, rule_id, outcome);
     Ok(())
@@ -1327,6 +1482,7 @@ async fn gone(
     rule: &RuleDeploy,
     rule_id: &str,
     outcome: &mut RuleOutcome,
+    listings: &Listings,
 ) -> Result<(), Failure> {
     if rule.disable || matches!(rule.action, Action::Delete(_)) {
         outcome.warnings.push(missing(rule_id));
@@ -1341,14 +1497,85 @@ async fn gone(
         outcome.failure = Some(Event::new(code, message.clone()));
         return Ok(());
     }
-    create(session, rule, outcome).await
+    create(session, rule, outcome, listings).await
 }
 
-/// Validation, then the create; the id Datadog answers is recorded.
+/// What a create's `POST` came to.
+enum Posted {
+    /// Datadog created the rule with this id.
+    Created(String),
+    /// No answer, a `5xx`, or an answer with no rule: Datadog may have
+    /// created it.
+    Unconfirmed(Event),
+    /// Datadog refused it.
+    Failed(Event),
+}
+
+/// The create's `POST` of the rule called *quoted*.
+async fn post(session: &Session<'_>, rule: &RuleDeploy, quoted: &str) -> Result<Posted, Failure> {
+    let unconfirmed = |how: &str| {
+        format!(
+            "the create of {quoted} {how}, so Datadog may have created it with an id opentide \
+             does not know; it is not sent again. Find the rule in Datadog: delete it, or record \
+             its id in .opentide/states/deployment/"
+        )
+    };
+    let created = match session.create_rule(&rule.body).await {
+        Ok(created) => created,
+        Err(Failure::NoAnswer(error)) if !matches!(error, ConnectorError::Cancelled) => {
+            return Ok(Posted::Unconfirmed(
+                Event::new(CREATE_UNCONFIRMED, unconfirmed("got no answer"))
+                    .with("detail", error.text()),
+            ));
+        }
+        Err(Failure::Api(error)) if error.status >= 500 || (200..300).contains(&error.status) => {
+            let how = if error.status >= 500 {
+                format!("got HTTP {}", error.status)
+            } else {
+                "was answered with no rule".to_owned()
+            };
+            return Ok(Posted::Unconfirmed(
+                Event::new(CREATE_UNCONFIRMED, unconfirmed(&how)).with("detail", error.to_string()),
+            ));
+        }
+        Err(failure) => return Ok(Posted::Failed(rule_failure(failure)?)),
+    };
+    Ok(
+        match created
+            .get("id")
+            .map(Json::to_text)
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty())
+        {
+            Some(rule_id) => Posted::Created(rule_id),
+            None => Posted::Unconfirmed(Event::new(
+                CREATE_UNCONFIRMED,
+                unconfirmed("was answered with no rule id"),
+            )),
+        },
+    )
+}
+
+/// The rule's `opentide_uuid:<uuid>` tag, lower case, as the body carries
+/// it.
+fn uuid_tag(body: &Json) -> Option<String> {
+    let Some(Json::Array(tags)) = body.get("tags") else {
+        return None;
+    };
+    let head = format!("{}:", opentide_compile::datadog::UUID_TAG);
+    tags.iter()
+        .map(|tag| tag.to_text().trim().to_lowercase())
+        .find(|tag| tag.len() > head.len() && tag.starts_with(&head))
+}
+
+/// Validation, then the create; the id Datadog answers is recorded. A create
+/// Datadog may have made without saying so is looked for in the org's
+/// listing (#3433, [`recover`]).
 async fn create(
     session: &Session<'_>,
     rule: &RuleDeploy,
     outcome: &mut RuleOutcome,
+    listings: &Listings,
 ) -> Result<(), Failure> {
     outcome.calls.push("POST validation");
     if let Err(failure) = session.validate_rule(&rule.body).await {
@@ -1357,53 +1584,105 @@ async fn create(
     }
     let name = rule.body.get("name").map(Json::to_text).unwrap_or_default();
     let quoted = opentide_schema::configuration::repr::quote(&name);
-    let unconfirmed = |how: &str| {
-        format!(
-            "the create of {quoted} {how}, so Datadog may have created it with an id opentide \
-             does not know; it is not sent again. Find the rule in Datadog: delete it, or record \
-             its id in .opentide/states/deployment/"
-        )
-    };
     outcome.calls.push("POST");
-    let created = match session.create_rule(&rule.body).await {
-        Ok(created) => created,
-        Err(Failure::NoAnswer(error)) if !matches!(error, ConnectorError::Cancelled) => {
-            outcome.failure = Some(
-                Event::new(CREATE_UNCONFIRMED, unconfirmed("got no answer"))
-                    .with("detail", error.text()),
-            );
-            return Ok(());
+    let sent = listings.tick();
+    match post(session, rule, &quoted).await? {
+        Posted::Created(rule_id) => created(outcome, rule_id),
+        Posted::Failed(failure) => outcome.failure = Some(failure),
+        Posted::Unconfirmed(unconfirmed) => {
+            recover(
+                session,
+                rule,
+                outcome,
+                (listings, sent),
+                (&quoted, unconfirmed),
+            )
+            .await?;
         }
-        Err(Failure::Api(error)) if error.status >= 500 || (200..300).contains(&error.status) => {
-            let how = if error.status >= 500 {
-                format!("got HTTP {}", error.status)
-            } else {
-                "was answered with no rule".to_owned()
-            };
-            outcome.failure = Some(
-                Event::new(CREATE_UNCONFIRMED, unconfirmed(&how)).with("detail", error.to_string()),
-            );
-            return Ok(());
-        }
-        Err(failure) => {
-            outcome.failure = Some(rule_failure(failure)?);
-            return Ok(());
-        }
-    };
-    let Some(rule_id) = created
-        .get("id")
-        .map(Json::to_text)
-        .map(|id| id.trim().to_owned())
-        .filter(|id| !id.is_empty())
-    else {
-        outcome.failure = Some(Event::new(
-            CREATE_UNCONFIRMED,
-            unconfirmed("was answered with no rule id"),
-        ));
-        return Ok(());
-    };
+    }
+    Ok(())
+}
+
+/// A rule created with this id: recorded.
+fn created(outcome: &mut RuleOutcome, rule_id: String) {
     outcome.done = Some((RULE_CREATED, rule_id.clone()));
     outcome.state = IdChange::Record(rule_id);
+}
+
+/// A create Datadog did not confirm, looked for among the org's custom
+/// rules listed after it was sent (`sent`), by the rule's uuid tag: none, it
+/// is sent once more; one, its id is recorded ([`CREATE_CONFIRMED`]); more,
+/// the rule fails naming them ([`RULE_DUPLICATED`]). A listing that fails
+/// leaves the create *unconfirmed*.
+async fn recover(
+    session: &Session<'_>,
+    rule: &RuleDeploy,
+    outcome: &mut RuleOutcome,
+    (listings, sent): (&Listings, u64),
+    (quoted, unconfirmed): (&str, Event),
+) -> Result<(), Failure> {
+    let Some(tag) = uuid_tag(&rule.body) else {
+        outcome.failure = Some(unconfirmed);
+        return Ok(());
+    };
+    outcome.calls.push("GET rules");
+    let key = format!("{}\n{}", session.tenant(), session.base());
+    let listed = match listings.after(&key, sent, || session.list_rules()).await {
+        Ok(listed) => listed,
+        Err(Failure::NoAnswer(ConnectorError::Cancelled)) => {
+            return Err(Failure::NoAnswer(ConnectorError::Cancelled));
+        }
+        Err(failure) => {
+            outcome.failure = Some(unconfirmed.with("listing", TenantFailure::of(failure).message));
+            return Ok(());
+        }
+    };
+    let found: Vec<&str> = listed
+        .iter()
+        .filter(|listed| {
+            listed
+                .tags
+                .iter()
+                .any(|held| held.trim().eq_ignore_ascii_case(&tag))
+        })
+        .map(|listed| listed.id.as_str())
+        .collect();
+    match found.as_slice() {
+        [] => {
+            outcome.calls.push("POST");
+            match post(session, rule, quoted).await? {
+                Posted::Created(rule_id) => created(outcome, rule_id),
+                Posted::Failed(failure) | Posted::Unconfirmed(failure) => {
+                    outcome.failure = Some(failure);
+                }
+            }
+        }
+        [rule_id] => {
+            outcome.warnings.push(
+                Event::new(
+                    CREATE_CONFIRMED,
+                    format!(
+                        "the create of {quoted} was not confirmed, and the org's rules hold one \
+                         tagged {tag}: Datadog rule {rule_id}, whose id is recorded"
+                    ),
+                )
+                .with("detail", unconfirmed.message),
+            );
+            created(outcome, (*rule_id).to_owned());
+        }
+        many => {
+            outcome.failure = Some(Event::new(
+                RULE_DUPLICATED,
+                format!(
+                    "the create of {quoted} was not confirmed, and the org's rules hold {} tagged \
+                     {tag}: {}. Delete all but one in Datadog and record its id in \
+                     .opentide/states/deployment/, or delete them all and deploy again",
+                    many.len(),
+                    many.join(", ")
+                ),
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -1696,6 +1975,8 @@ pub fn check_window(end: jiff::Timestamp) -> crate::connector::TimeWindow {
 /// The platform: a deployer, a prober, a live validator and a query runner.
 pub struct Datadog {
     clock: Arc<dyn Clock>,
+    /// The org's listings of the run, by tenant (#3433).
+    listings: Listings,
 }
 
 impl std::fmt::Debug for Datadog {
@@ -1718,7 +1999,10 @@ impl Datadog {
 
     /// The platform, waiting on `clock` (a test's).
     pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
-        Self { clock }
+        Self {
+            clock,
+            listings: Listings::default(),
+        }
     }
 
     /// A session for `cx`.
@@ -1831,7 +2115,9 @@ impl Deployer for Datadog {
                 Err(Failure::NoAnswer(error)) => return Err(DeployError::from(error)),
                 Err(failure) => return Err(tenant_failed(TenantFailure::of(failure))),
             };
-            let outcome = deploy_rule(&session, &rule).await.map_err(tenant_failed)?;
+            let outcome = deploy_rule_with(&session, &rule, &self.listings)
+                .await
+                .map_err(tenant_failed)?;
             let done = DeployOutcome::with_id_change(
                 outcome.state.clone(),
                 &request.rule_id,
@@ -1924,6 +2210,154 @@ impl Platform for Datadog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rules(ids: &[&str]) -> Vec<Listed> {
+        ids.iter()
+            .map(|id| Listed {
+                id: (*id).to_owned(),
+                tags: Vec::new(),
+            })
+            .collect()
+    }
+
+    fn ids(listed: &[Listed]) -> Vec<&str> {
+        listed.iter().map(|listed| listed.id.as_str()).collect()
+    }
+
+    /// A listing serves a create only when it was begun after the create
+    /// was sent, and each tenant keeps its own (#3433).
+    #[tokio::test]
+    async fn a_listing_serves_only_the_creates_sent_before_it_began() {
+        let listings = Listings::default();
+        let first = listings.tick();
+        let second = listings.tick();
+        let listed = listings
+            .after("lab", first, || async { Ok(rules(&["a"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["a"]);
+        // Sent before that listing began: it is the run's.
+        let listed = listings
+            .after("lab", second, || async { Ok(rules(&["unused"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["a"]);
+        // Sent after it began: listed again, and that one is kept.
+        let third = listings.tick();
+        let listed = listings
+            .after("lab", third, || async { Ok(rules(&["a", "b"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["a", "b"]);
+        let listed = listings
+            .after("lab", third, || async { Ok(rules(&["unused"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["a", "b"]);
+        // Another tenant lists its own.
+        let listed = listings
+            .after("prod", first, || async { Ok(rules(&["p"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["p"]);
+        // A listing that fails keeps nothing.
+        let fourth = listings.tick();
+        let failed = listings
+            .after("lab", fourth, || async {
+                Err(Failure::RateLimited("held".to_owned()))
+            })
+            .await;
+        assert!(matches!(failed, Err(Failure::RateLimited(_))));
+        let listed = listings
+            .after("lab", fourth, || async { Ok(rules(&["c"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["c"]);
+    }
+
+    /// A listing begun earlier that ends later does not replace a later
+    /// one's.
+    #[tokio::test]
+    async fn a_listing_begun_earlier_never_replaces_a_later_one() {
+        let listings = Listings::default();
+        let sent = listings.tick();
+        let later = listings.tick();
+        listings
+            .taken()
+            .insert("lab".to_owned(), (later, Arc::new(rules(&["later"]))));
+        // `sent` is before `later`, so the kept listing serves it.
+        let listed = listings
+            .after("lab", sent, || async { Ok(rules(&["unused"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["later"]);
+        // One begun now, for a create sent after `later`, replaces it.
+        let listed = listings
+            .after("lab", later, || async { Ok(rules(&["now"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["now"]);
+        assert_eq!(ids(&listings.taken()["lab"].1), ["now"]);
+        // A listing that began before the kept one does not replace it.
+        let kept = listings.taken()["lab"].0;
+        listings
+            .taken()
+            .insert("lab".to_owned(), (kept + 10, Arc::new(rules(&["newer"]))));
+        let listed = listings
+            .after("lab", kept + 10, || async { Ok(rules(&["older"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["older"]);
+        assert_eq!(ids(&listings.taken()["lab"].1), ["newer"]);
+    }
+
+    #[test]
+    fn a_listing_keeps_the_custom_rules_with_an_id() {
+        assert_eq!(
+            listed(json(r#"{"id": " a ", "tags": ["x:1", "opentide_uuid:u"]}"#)),
+            Some(Listed {
+                id: "a".to_owned(),
+                tags: vec!["x:1".to_owned(), "opentide_uuid:u".to_owned()],
+            })
+        );
+        assert_eq!(
+            listed(json(r#"{"id": "a"}"#)),
+            Some(Listed {
+                id: "a".to_owned(),
+                tags: Vec::new(),
+            })
+        );
+        for left_out in [
+            r#"{"id": "a", "isDefault": true}"#,
+            r#"{"id": "a", "isDeleted": true}"#,
+            r#"{"id": " "}"#,
+            r#"{"tags": []}"#,
+            r#"["a"]"#,
+        ] {
+            assert_eq!(listed(json(left_out)), None, "{left_out}");
+        }
+        assert!(
+            listed(json(
+                r#"{"id": "a", "isDefault": false, "isDeleted": false}"#
+            ))
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn the_uuid_tag_is_read_from_the_body() {
+        assert_eq!(
+            uuid_tag(&json(
+                r#"{"tags": ["source:okta", " OPENTIDE_UUID:AB-1 "]}"#
+            ))
+            .as_deref(),
+            Some("opentide_uuid:ab-1")
+        );
+        assert_eq!(uuid_tag(&json(r#"{"tags": ["opentide_uuid:"]}"#)), None);
+        assert_eq!(uuid_tag(&json(r#"{"tags": ["source:okta"]}"#)), None);
+        assert_eq!(uuid_tag(&json(r#"{"tags": "opentide_uuid:a"}"#)), None);
+        assert_eq!(uuid_tag(&json(r#"{}"#)), None);
+    }
 
     fn json(text: &str) -> Json {
         serde_json::from_str(text).unwrap_or(Json::Null)

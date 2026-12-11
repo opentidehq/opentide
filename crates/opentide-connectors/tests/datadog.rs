@@ -25,7 +25,7 @@ use opentide_connectors::pace::Clock;
 use opentide_connectors::transport::Method;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Tenant};
 use tokio_util::sync::CancellationToken;
-use wiremock::matchers::{body_json, body_partial_json, header, method, path};
+use wiremock::matchers::{body_json, body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const RULES: &str = "/api/v2/security_monitoring/rules";
@@ -788,13 +788,61 @@ async fn a_deletion_reads_the_rule_then_deletes_it() {
     assert_eq!(outcome.calls, ["GET", "DELETE"]);
 }
 
+const UUID_TAG: &str = "opentide_uuid:2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11";
+
+/// A rule of the org's listing.
+fn listed(id: &str, tags: &[&str]) -> serde_json::Value {
+    serde_json::json!({"id": id, "name": id, "tags": tags, "isDefault": false})
+}
+
+impl Stand {
+    /// Answers the creates with `statuses`, one after another, a `200`'s
+    /// with the rule `id`.
+    async fn creates(&self, statuses: &[u16], id: &str) {
+        for (at, status) in statuses.iter().enumerate() {
+            let mut answer = ResponseTemplate::new(*status);
+            if *status == 200 {
+                let mut rule = stored(1);
+                rule["id"] = id.into();
+                answer = answer.set_body_json(rule);
+            }
+            Mock::given(method("POST"))
+                .and(path(RULES))
+                .respond_with(answer)
+                .up_to_n_times(1)
+                .with_priority(u8::try_from(at + 1).unwrap())
+                .expect(1)
+                .mount(&self.server)
+                .await;
+        }
+    }
+
+    /// Answers the listing's page `number` with `rules`.
+    async fn page(&self, number: usize, rules: Vec<serde_json::Value>) {
+        Mock::given(method("GET"))
+            .and(path(RULES))
+            .and(query_param("page[size]", "100"))
+            .and(query_param("page[number]", number.to_string()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": rules,
+                "meta": {"page": {"total_count": 0}},
+            })))
+            .expect(1)
+            .mount(&self.server)
+            .await;
+    }
+}
+
+/// #3433: a create that got a 5xx is looked for in the org's listing; a
+/// listing that fails keeps it unconfirmed, and it is never sent again.
 #[tokio::test]
-async fn a_create_that_gets_a_5xx_is_unconfirmed_and_not_sent_again() {
+async fn a_create_unconfirmed_whose_listing_fails_stays_unconfirmed() {
     let stand = Stand::start().await;
     stand.validation(204, 1).await;
-    Mock::given(method("POST"))
+    stand.creates(&[503], ID).await;
+    Mock::given(method("GET"))
         .and(path(RULES))
-        .respond_with(ResponseTemplate::new(503))
+        .respond_with(ResponseTemplate::new(500))
         .expect(1)
         .mount(&stand.server)
         .await;
@@ -802,8 +850,225 @@ async fn a_create_that_gets_a_5xx_is_unconfirmed_and_not_sent_again() {
         .await
         .unwrap();
     assert_eq!(failure_code(&outcome), Some("datadog_create_unconfirmed"));
+    let failure = outcome.failure.as_ref().unwrap();
+    assert!(failure.message.contains("got HTTP 503"), "{failure:?}");
+    let listing = failure
+        .fields
+        .iter()
+        .find(|(key, _)| *key == "listing")
+        .map(|(_, value)| value.as_str())
+        .unwrap();
+    assert!(listing.contains("HTTP 500"), "{listing}");
     assert_eq!(outcome.state, IdChange::Keep);
+    assert_eq!(outcome.calls, ["POST validation", "POST", "GET rules"]);
     assert!(stand.slept().is_empty());
+}
+
+/// #3433: no rule of the org holds the uuid tag, so the create is sent once
+/// more; a default rule that holds it, and rules tagged with another uuid,
+/// are not the rule.
+#[tokio::test]
+async fn a_create_unconfirmed_and_not_listed_is_sent_once_more() {
+    let stand = Stand::start().await;
+    stand.validation(204, 1).await;
+    stand.creates(&[503, 200], "second-id").await;
+    let mut default = listed("default-id", &[UUID_TAG]);
+    default["isDefault"] = true.into();
+    stand
+        .page(
+            0,
+            vec![
+                listed(
+                    "other-id",
+                    &["opentide_uuid:00000000-0000-4000-8000-000000000000"],
+                ),
+                default,
+            ],
+        )
+        .await;
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Create))
+        .await
+        .unwrap();
+    assert_eq!(outcome.failure, None);
+    assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+    assert_eq!(
+        outcome.done,
+        Some(("datadog_rule_created", "second-id".to_owned()))
+    );
+    assert_eq!(outcome.state, IdChange::Record("second-id".to_owned()));
+    assert_eq!(
+        outcome.calls,
+        ["POST validation", "POST", "GET rules", "POST"]
+    );
+}
+
+/// #3433: the create sent once more goes unanswered too: unconfirmed, and
+/// not sent a third time.
+#[tokio::test]
+async fn a_create_sent_once_more_and_unconfirmed_again_fails() {
+    let stand = Stand::start().await;
+    stand.validation(204, 1).await;
+    stand.creates(&[503, 504], ID).await;
+    stand.page(0, Vec::new()).await;
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Create))
+        .await
+        .unwrap();
+    assert_eq!(failure_code(&outcome), Some("datadog_create_unconfirmed"));
+    assert!(
+        outcome
+            .failure
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("got HTTP 504"),
+        "{:?}",
+        outcome.failure
+    );
+    assert_eq!(outcome.state, IdChange::Keep);
+    assert_eq!(stand.requests("POST", RULES).await.len(), 2);
+}
+
+/// #3433: one rule of the org holds the uuid tag (on the listing's second
+/// page): its id is recorded as the create's, with a warning, and nothing
+/// is sent again.
+#[tokio::test]
+async fn a_create_unconfirmed_and_listed_once_records_that_rule() {
+    let stand = Stand::start().await;
+    stand.validation(204, 1).await;
+    stand.creates(&[502], ID).await;
+    let full: Vec<serde_json::Value> = (0..100)
+        .map(|at| listed(&format!("rule-{at}"), &["source:okta"]))
+        .collect();
+    stand.page(0, full).await;
+    // Datadog's tags are lower case; the match ignores case and spaces.
+    stand
+        .page(
+            1,
+            vec![listed(
+                "found-id",
+                &["source:okta", &UUID_TAG.to_uppercase()],
+            )],
+        )
+        .await;
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Create))
+        .await
+        .unwrap();
+    assert_eq!(outcome.failure, None);
+    assert_eq!(warnings(&outcome), ["datadog_create_confirmed"]);
+    let warning = &outcome.warnings[0];
+    assert!(
+        warning.message.contains("Datadog rule found-id"),
+        "{warning:?}"
+    );
+    assert!(
+        warning
+            .fields
+            .iter()
+            .any(|(key, value)| *key == "detail" && value.contains("HTTP 502")),
+        "{warning:?}"
+    );
+    assert_eq!(
+        outcome.done,
+        Some(("datadog_rule_created", "found-id".to_owned()))
+    );
+    assert_eq!(outcome.state, IdChange::Record("found-id".to_owned()));
+    assert_eq!(outcome.calls, ["POST validation", "POST", "GET rules"]);
+}
+
+/// #3433: two rules of the org hold the uuid tag: the rule fails naming
+/// both, and records neither.
+#[tokio::test]
+async fn a_create_unconfirmed_and_listed_twice_fails_naming_both() {
+    let stand = Stand::start().await;
+    stand.validation(204, 1).await;
+    stand.creates(&[503], ID).await;
+    stand
+        .page(
+            0,
+            vec![
+                listed("first-id", &[UUID_TAG]),
+                listed("second-id", &[UUID_TAG]),
+            ],
+        )
+        .await;
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Create))
+        .await
+        .unwrap();
+    assert_eq!(failure_code(&outcome), Some("datadog_rule_duplicated"));
+    let message = &outcome.failure.as_ref().unwrap().message;
+    assert!(message.contains("hold 2 tagged"), "{message}");
+    assert!(message.contains("first-id, second-id"), "{message}");
+    assert_eq!(outcome.state, IdChange::Keep);
+    assert_eq!(outcome.done, None);
+}
+
+/// #3433: a create that got no answer at all is looked for too.
+#[tokio::test]
+async fn a_create_with_no_answer_is_looked_for_in_the_listing() {
+    let stand = Stand::start().await;
+    stand.validation(204, 1).await;
+    Mock::given(method("POST"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(5)))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    stand.page(0, vec![listed("found-id", &[UUID_TAG])]).await;
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "ssl = true\nsite = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\n\
+         app_key = \"$DD_APP_KEY\"\napi_url = \"{}/\"\n",
+        stand.server.uri()
+    ))
+    .unwrap();
+    let defaults = opentide_connectors::http::HttpSettings {
+        timeout: Duration::from_millis(300),
+        ..datadog::http_defaults()
+    };
+    let tenant = Tenant::from_setup(
+        "datadog",
+        "datadog-eu",
+        &setup,
+        &Stand::env(),
+        Resolve::Required,
+        &defaults,
+    )
+    .unwrap();
+    let http = HttpClient::new(&tenant.label, &tenant.http, &Stand::env(), None).unwrap();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &stand.cancel,
+    };
+    let session = Session::new(cx, Arc::clone(&stand.clock) as Arc<dyn Clock>).unwrap();
+    let outcome = deploy_rule(&session, &rule(Action::Create)).await.unwrap();
+    assert_eq!(warnings(&outcome), ["datadog_create_confirmed"]);
+    assert_eq!(outcome.state, IdChange::Record("found-id".to_owned()));
+}
+
+/// #3433: a listing that is not one keeps the create unconfirmed.
+#[tokio::test]
+async fn a_listing_that_is_not_a_list_keeps_the_create_unconfirmed() {
+    let stand = Stand::start().await;
+    stand.validation(204, 1).await;
+    stand.creates(&[503], ID).await;
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": {}})))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Create))
+        .await
+        .unwrap();
+    assert_eq!(failure_code(&outcome), Some("datadog_create_unconfirmed"));
+    let failure = outcome.failure.as_ref().unwrap();
+    assert!(
+        failure
+            .fields
+            .iter()
+            .any(|(key, value)| *key == "listing" && value.contains("not a list of rules")),
+        "{failure:?}"
+    );
 }
 
 #[tokio::test]
