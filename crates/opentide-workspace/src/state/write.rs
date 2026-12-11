@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::shard::{ExternalId, Shard, StateError, tenant_key};
+use super::shard::{ExternalId, Shard, StateError};
 use super::sysdig::SysdigBinding;
 use crate::fs::WriteFs;
 
@@ -173,10 +173,7 @@ pub fn record_deleted(
     let written = (|| {
         let _writing = writing();
         let mut shard = Shard::load(fs, workspace, object_uuid).map_err(WriteError::State)?;
-        if shard.remove(platform, tenant).is_some() {
-            if platform == super::sysdig::PLATFORM {
-                shard.sysdig.remove(tenant_key(tenant));
-            }
+        if shard.unbind(platform, tenant).is_some() {
             save(fs, &mut shard)?;
         }
         Ok(())

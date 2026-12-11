@@ -1453,7 +1453,7 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
     let ws = stated(
         "sysdig",
         "ssl = true\nurl = \"https://sysdig-tenant.invalid/\"\napi_token = \
-         \"$SYSDIG_SECURE_API_TOKEN\"\n",
+         \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"p7\"]\n",
         &[
             ("a.yaml", lost, block("DISABLED"), "99"),
             ("b.yaml", denied, block("STAGING"), "401"),
@@ -1574,7 +1574,8 @@ fn sysdig_recreate_run(uri: &str, token: &str, json: bool) -> (i32, String, Stri
     let uuid = "00000000-0000-4000-8099-000000000085";
     let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
                  spawned_process and container\n    tags: [container]\n";
-    let setup = format!("url = \"{uri}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n");
+    let setup =
+        format!("url = \"{uri}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"p7\"]\n");
     let ws = workspace(
         "sysdig",
         "eu3-production",
@@ -1635,6 +1636,7 @@ fn sysdig_reports_a_lost_rule_created_again_as_a_create_with_its_reason_and_id()
             .mount(&server)
             .await;
     });
+    sysdig_policy_holding(&rt, &server, &["Lost rule"]);
     let token = "sysdig-token-0123456789".to_owned();
     let run = |json: bool| sysdig_recreate_run(&server.uri(), &token, json);
     let (code, _, err, shard) = run(false);
@@ -1728,11 +1730,12 @@ fn two_sysdig_creates(argv: &[&str], progress: bool) -> (String, String, String)
                 .mount(&server),
         );
     }
+    sysdig_policy_holding(&rt, &server, &["First rule", "Second rule"]);
     let ws = workspace(
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"p7\"]\n",
             server.uri()
         ),
         &[
@@ -1903,7 +1906,7 @@ fn every_row_of_the_results_has_its_rule_event() {
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"p7\"]\n",
             server.uri()
         ),
         &[
@@ -9475,7 +9478,7 @@ fn tenants_deploying_at_once_report_and_record_in_the_plans_order() {
         let bound = |id: &str| {
             format!(
                 "{{\n        \"id\": \"{id}\",\n        \"name\": \"{name}\",\n        \
-                 \"policies\": []\n      }}"
+                 \"policies\": [\n          7\n        ]\n      }}"
             )
         };
         assert_eq!(
@@ -9514,6 +9517,7 @@ fn sysdig_stands(
                 )
                 .mount(&server),
         );
+        sysdig_policy_holding(rt, &server, &["First", "Second"]);
         servers.push(server);
     }
     let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
@@ -9522,7 +9526,7 @@ fn sysdig_stands(
         "sysdig",
         "t1",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"p7\"]\n",
             servers[0].uri()
         ),
         &[
@@ -9537,7 +9541,8 @@ fn sysdig_stands(
     for ((name, ..), server) in stands.iter().zip(&servers).skip(1) {
         text.push_str(&format!(
             "\n[[tenants]]\nname = \"{name}\"\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n\
-             [tenants.setup]\nurl = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+             [tenants.setup]\nurl = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\
+             policies = [\"p7\"]\n",
             server.uri()
         ));
     }
@@ -9802,14 +9807,10 @@ impl Deployer for StandIn {
         // Deployment state records a Sysdig rule's name and policies beside
         // its id, and refuses the id alone.
         if let (true, Some(id)) = (self.id == "sysdig", id) {
-            outcome = outcome.with_sysdig(opentide_workspace::state::sysdig::SysdigBinding {
+            outcome = outcome.with_sysdig(opentide_workspace::state::sysdig::SysdigBinding::new(
                 id,
-                recorded: opentide_workspace::state::sysdig::Recorded {
-                    name: "Stand-in rule".to_owned(),
-                    policies: Vec::new(),
-                    replaces: None,
-                },
-            });
+                opentide_workspace::state::sysdig::Recorded::new("Stand-in rule", Vec::new()),
+            ));
         }
         deploying(async move { Ok(outcome) })
     }
@@ -10282,4 +10283,39 @@ fn sysdig_a_pruned_rule_leaves_the_policies_holding_its_recorded_name() {
     let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
     assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
     assert_eq!(stand.holding("Recorded rule"), Vec::<String>::new());
+}
+
+/// Mounts the runtime policy `p7` (id 7) on *server*, listed and read by id,
+/// already holding *names*: a Sysdig rule names a policy to run in (#3448),
+/// and one these stand-ins create joins it with no write.
+fn sysdig_policy_holding(
+    rt: &tokio::runtime::Runtime,
+    server: &wiremock::MockServer,
+    names: &[&str],
+) {
+    use wiremock::matchers::{method, path};
+    let rules: Vec<String> = names
+        .iter()
+        .map(|name| format!(r#"{{"ruleName": "{name}", "enabled": true}}"#))
+        .collect();
+    let quoted: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
+    let policy = format!(
+        r#"{{"id": 7, "name": "p7", "type": "falco", "version": 1, "ruleNames": [{}], "rules": [{}]}}"#,
+        quoted.join(", "),
+        rules.join(", ")
+    );
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_string(format!("[{policy}]")),
+            )
+            .mount(server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies/7"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(policy))
+            .mount(server)
+            .await;
+    });
 }

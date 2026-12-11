@@ -341,8 +341,7 @@ pub fn tenant_state() -> TenantState {
 }
 
 /// What a listed policy is kept as: its `id`, `name`, `type` and
-/// `ruleNames`, which reconcile and a retire read to find the policies that
-/// hold a rule.
+/// `ruleNames`, which reconcile, delete and prune read (#3448).
 fn summary(policy: &Object) -> Object {
     let mut kept = Object::new();
     for key in ["id", "name", "type", "ruleNames"] {
@@ -1255,7 +1254,28 @@ async fn run(
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     // A policy that is no id is refused before any write (sysdig-1.1).
-    policy_refs(policies(rule))?;
+    let wanted = policies(rule);
+    policy_refs(wanted)?;
+    // A rule to run in no policy never alerts: one that names none (the
+    // block's, else the tenant's) is refused before any write; a tuning
+    // joins none, and a rule to disable leaves its policies.
+    if wanted.items.is_empty()
+        && !rule.tuning
+        && !rule.disable
+        && !matches!(rule.action, Action::Delete(_))
+    {
+        return Err(ApiError {
+            code: POLICY_REQUIRED,
+            status: None,
+            message: format!(
+                "sysdig_policy_required: the rule '{}' names no runtime policy, and the tenant's \
+                 setup names none; Sysdig runs only the rules a policy holds. Name its policy \
+                 ids in the block's or the tenant's `policies`; nothing was changed",
+                rule.name
+            ),
+        }
+        .into());
+    }
     let rule_id = match &rule.action {
         Action::Delete(rule_id) => {
             // A pending replacement's old rule is retired first, so that a
@@ -1269,7 +1289,7 @@ async fn run(
             outcome.state = IdChange::Forget;
             return Ok(());
         }
-        Action::Create => return create(client, rule, outcome).await,
+        Action::Create => return create(client, rule, &[], outcome).await,
         Action::Update(rule_id) => rule_id,
     };
     let Some(remote) = client.get_rule(rule_id).await? else {
@@ -1330,9 +1350,13 @@ async fn run(
     reconcile(client, rule, recorded, outcome).await
 }
 
+/// Creates the rule, then reconciles its policies against *recorded*: none
+/// for a new rule; for one created again, the policies its binding recorded,
+/// which hold the new rule by its name (Sysdig policies hold rules by name).
 async fn create(
     client: &Client<'_>,
     rule: &RuleDeploy,
+    recorded: &[i64],
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     let id = create_rule_id(client, rule).await?;
@@ -1340,7 +1364,7 @@ async fn create(
     // next deploy updates (sysdig-1.1, Lifecycle).
     outcome.state = IdChange::Record(id);
     outcome.binding = Some(binding(&rule.name, BTreeSet::new()));
-    reconcile(client, rule, &[], outcome).await
+    reconcile(client, rule, recorded, outcome).await
 }
 
 /// The policies a rule joins on this deploy: none for a tuning or a rule
@@ -1429,26 +1453,15 @@ impl Steps {
 }
 
 /// The policies *rule* joins as their ids and names, read from the run's
-/// listing; refused when there are none for a rule that runs, since
-/// retiring the old rule would then leave the detection in no policy
-/// (sysdig-1.1, Replacement: a detection is never in zero policies).
+/// listing: none for a tuning or a rule to disable. A rule to run always
+/// names one ([`run`] refuses one that names none, `sysdig_policy_required`),
+/// so retiring the old rule never leaves the detection in no policy
+/// (sysdig-1.1, Replacement).
 async fn replacement_targets(
     client: &Client<'_>,
     rule: &RuleDeploy,
-    what: &str,
 ) -> Result<Vec<(i64, String)>, Failure> {
     let joins = joins(rule);
-    if joins.items.is_empty() && !rule.tuning && !rule.disable {
-        return Err(ApiError {
-            code: POLICY_REQUIRED,
-            status: None,
-            message: format!(
-                "{what}: the rule joins no runtime policy, so retiring the old rule would leave \
-                 the detection running in none; set the block's or the tenant's policies"
-            ),
-        }
-        .into());
-    }
     if joins.items.is_empty() {
         return Ok(Vec::new());
     }
@@ -1493,11 +1506,8 @@ async fn replace(
     if !rule.tuning {
         client.check_name_free(&rule.name, &[old_id]).await?;
     }
-    let targets = replacement_targets(client, rule, &what).await?;
-    let old = Replaced {
-        id: old_id.to_owned(),
-        name: old_name.to_owned(),
-    };
+    let targets = replacement_targets(client, rule).await?;
+    let old = Replaced::new(old_id, old_name);
     let new_id = create_rule_id(client, rule).await?;
     // Recorded at once, in no policy, the old rule pending: a step that
     // fails leaves a binding the next deploy finishes from.
@@ -1538,7 +1548,7 @@ async fn finish(
         old.id, old.name
     );
     let mut steps = Steps::new(what.clone(), retire_steps(rule, &old));
-    let targets = replacement_targets(client, rule, &what)
+    let targets = replacement_targets(client, rule)
         .await
         .map_err(|failure| steps.partial(failure))?;
     let mut todo: Vec<String> = targets
@@ -1640,11 +1650,7 @@ async fn retire_replaced(
 
 /// The binding of the rule *name*, recorded in *held*.
 fn binding(name: &str, held: BTreeSet<i64>) -> Recorded {
-    Recorded {
-        name: name.to_owned(),
-        policies: held.into_iter().collect(),
-        replaces: None,
-    }
+    Recorded::new(name, held.into_iter().collect::<Vec<_>>())
 }
 
 /// Brings the rule's policy membership to what the block wants (sysdig-1.1,
@@ -1659,7 +1665,7 @@ fn binding(name: &str, held: BTreeSet<i64>) -> Recorded {
 /// - a policy that holds the rule and is neither recorded nor desired was
 ///   joined by hand: it is left alone and named by `sysdig_policy_unrecorded`.
 ///
-/// A tuning joins no policy and records none.
+/// A tuning joins and leaves no policy, and records none.
 async fn reconcile(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -1673,7 +1679,13 @@ async fn reconcile(
         named(client, wanted).await?
     };
     let desired_ids: BTreeSet<i64> = desired.iter().map(|(id, _)| *id).collect();
-    let recorded: BTreeSet<i64> = recorded.iter().copied().collect();
+    // A tuning's name is its base rule's: it leaves no policy, which would
+    // take the base rule out, and records none.
+    let recorded: BTreeSet<i64> = if rule.tuning {
+        BTreeSet::new()
+    } else {
+        recorded.iter().copied().collect()
+    };
     let mut held = recorded.clone();
     outcome.binding = Some(binding(&rule.name, held.clone()));
     let leaving: BTreeSet<i64> = if rule.disable {
@@ -1824,7 +1836,11 @@ async fn recreate(
     if let Some(refusal) = &rule.recreate_refusal {
         return Err(ApiError::request(None, refusal.clone()).into());
     }
-    create(client, rule, outcome).await
+    let recorded = rule
+        .recorded
+        .as_ref()
+        .map_or(&[][..], |recorded| recorded.policies.as_slice());
+    create(client, rule, recorded, outcome).await
 }
 
 /// A policy a request names: a Sysdig policy id, or a name.
@@ -2151,7 +2167,7 @@ impl Deployer for Sysdig {
             );
             done.sysdig = bound
                 .zip(outcome.binding)
-                .map(|(id, recorded)| SysdigBinding { id, recorded });
+                .map(|(id, recorded)| SysdigBinding::new(id, recorded));
             let Some(failure) = outcome.failure else {
                 return Ok(done);
             };
@@ -2211,7 +2227,8 @@ pub const RULE_NAME_TAKEN: &str = "sysdig_rule_name_taken";
 /// (sysdig-1.1, Replacement).
 pub const DEPLOY_PARTIAL: &str = "sysdig_deploy_partial";
 
-/// The code of a rule that would run in no runtime policy.
+/// A rule to run that names no runtime policy, the block's or the tenant's
+/// (sysdig-1.1, Policy resolution): refused before any write.
 pub const POLICY_REQUIRED: &str = "sysdig_policy_required";
 
 /// A tenant's failure from [`deploy_rule`]: refused credentials, an

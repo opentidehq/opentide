@@ -284,27 +284,16 @@ fn replacing(mut rule: RuleDeploy, policies: &[i64]) -> RuleDeploy {
 
 /// The binding of `NEW` in *policies*, rule 42 pending.
 fn pending(policies: &[i64]) -> Recorded {
-    Recorded {
-        name: NEW.to_owned(),
-        policies: policies.to_vec(),
-        replaces: Some(old()),
-    }
+    Recorded::new(NEW, policies).replacing(Some(old()))
 }
 
 /// The binding of `NEW` in *policies*, nothing pending.
 fn bound(policies: &[i64]) -> Option<Recorded> {
-    Some(Recorded {
-        name: NEW.to_owned(),
-        policies: policies.to_vec(),
-        replaces: None,
-    })
+    Some(Recorded::new(NEW, policies))
 }
 
 fn old() -> Replaced {
-    Replaced {
-        id: "42".to_owned(),
-        name: OLD.to_owned(),
-    }
+    Replaced::new("42", OLD)
 }
 
 /// What deploying *rule* on *stand* came to, and the requests sent, as
@@ -533,15 +522,15 @@ fn sysdig_a_rename_that_joins_no_policy_retires_nothing() {
     assert_eq!(outcome.state, IdChange::Keep);
     let failure = outcome.failure.unwrap();
     assert_eq!(failure.code, sysdig::POLICY_REQUIRED);
-    assert_eq!(
-        failure.message,
-        format!(
-            "replace rule 42 ('{OLD}') with a rule named '{NEW}': the rule joins no runtime \
-             policy, so retiring the old rule would leave the detection running in none; set \
-             the block's or the tenant's policies"
-        )
+    assert!(
+        failure.message.starts_with(&format!(
+            "sysdig_policy_required: the rule '{NEW}' names no runtime"
+        )),
+        "{}",
+        failure.message
     );
-    assert_eq!(sent, ["GET /api/secure/rules/42", LOOKUP]);
+    // Refused before any request: the old rule keeps running.
+    assert!(sent.is_empty(), "{sent:?}");
     assert_eq!(stand.names(7), json!([OLD]));
 }
 

@@ -239,7 +239,7 @@ pub fn replay(root: &Path, env: &Env, state_commit: &str) -> Result<Replayed, Re
                         .insert(tenant.clone(), id.clone());
                 }
                 None => {
-                    tip.remove(platform, tenant);
+                    tip.unbind(platform, tenant);
                 }
             }
         }

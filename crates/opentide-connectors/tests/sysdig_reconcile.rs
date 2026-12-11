@@ -247,11 +247,7 @@ fn tenant(
 
 /// What deployment state recorded for rule 42: [`NAME`] in *policies*.
 fn recorded(policies: &[i64]) -> Option<Recorded> {
-    Some(Recorded {
-        name: NAME.to_owned(),
-        policies: policies.to_vec(),
-        replaces: None,
-    })
+    Some(Recorded::new(NAME, policies))
 }
 
 /// A rule of *action* wanting *desired*, with what state *recorded*.
@@ -689,18 +685,15 @@ fn a_delete_refused_for_another_reason_is_not_in_use() {
     assert!(stand.has_rule(42));
 }
 
-/// A rule in no policy recorded or desired is still compared with the run's
-/// listing once there is one: a policy holding it is named.
+/// A rule in no policy recorded or desired (a disable on a tenant that names
+/// none) is still compared with the run's listing once there is one: a
+/// policy holding it is named.
 #[test]
 fn a_rule_in_no_known_policy_is_compared_with_the_run_s_listing() {
     let stand = Stand::new(&[(101, &[NAME])]);
-    let (outcomes, requests) = deploy(
-        &stand,
-        &[
-            rule(update(), &[101], recorded(&[101])),
-            rule(update(), &[], recorded(&[])),
-        ],
-    );
+    let mut disable = rule(update(), &[], recorded(&[]));
+    disable.disable = true;
+    let (outcomes, requests) = deploy(&stand, &[rule(update(), &[101], recorded(&[101])), disable]);
     assert!(
         requests.contains(&"GET /api/v2/policies".to_owned()),
         "{requests:?}"
@@ -743,12 +736,79 @@ fn an_update_joins_under_the_block_s_name() {
         serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
     )
     .with_policies(Some(vec!["101".to_owned()]))
-    .with_recorded(Some(Recorded {
-        name: "Old name".to_owned(),
-        policies: vec![],
-        replaces: None,
-    }));
+    .with_recorded(Some(Recorded::new("Old name", Vec::new())));
     through_deployer(&stand, "", request).unwrap();
     assert_eq!(stand.holding(NAME), [101]);
     assert_eq!(stand.holding("Old name"), Vec::<i64>::new());
+}
+
+/// A rule to run that names no policy (neither the block nor the tenant) is
+/// refused before any write: an update leaves no recorded policy, and a
+/// create sends nothing (#3448 review).
+#[test]
+fn a_rule_to_run_in_no_policy_is_refused_before_any_write() {
+    let stand = Stand::new(&[(101, &[NAME]), (102, &[NAME])]);
+    let (outcomes, requests) = deploy(
+        &stand,
+        &[
+            rule(update(), &[], recorded(&[101, 102])),
+            rule(Action::Create, &[], None),
+        ],
+    );
+    for outcome in &outcomes {
+        let failure = outcome.failure.as_ref().unwrap();
+        assert_eq!(failure.code, "sysdig_policy_required", "{failure:?}");
+        assert_eq!(outcome.binding, None);
+    }
+    assert_eq!(requests, Vec::<String>::new());
+    assert_eq!(stand.holding(NAME), [101, 102]);
+}
+
+/// A rule created again (the tenant lost it) is back in every policy that
+/// still lists its name: it leaves the recorded ones no longer desired, and
+/// none of them is named unrecorded.
+#[test]
+fn a_rule_created_again_leaves_its_recorded_policies_no_longer_desired() {
+    let stand = Stand::new(&[(101, &[NAME]), (102, &[])]).with(|held| {
+        held.rules.remove(&42);
+    });
+    let (outcomes, _) = deploy(&stand, &[rule(update(), &[102], recorded(&[101]))]);
+    let outcome = &outcomes[0];
+    assert_eq!(outcome.failure, None);
+    assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
+    assert_eq!(policies_of(outcome), Some(vec![102]));
+    assert_eq!(stand.holding(NAME), [102]);
+    let events: Vec<&str> = outcome
+        .warnings
+        .iter()
+        .map(|warning| warning.event)
+        .collect();
+    assert_eq!(events, ["sysdig_rule_recreated"]);
+}
+
+/// A tuning whose binding records a policy leaves none: its name is its
+/// base rule's, which stays in the policy; it records none.
+#[test]
+fn a_tuning_leaves_no_policy_its_binding_records() {
+    let stand = Stand::new(&[(101, &["Base rule"])]);
+    let mut tuning = rule(update(), &[], recorded(&[101]));
+    tuning.tuning = true;
+    tuning.name = "Base rule".to_owned();
+    tuning.body = serde_json::to_vec(&rule_body("Base rule", true)).unwrap();
+    stand.0.lock().unwrap().rules.insert(42, {
+        let mut held = rule_body("Base rule", true);
+        held["id"] = 42.into();
+        held["version"] = 1.into();
+        held
+    });
+    let (outcomes, requests) = deploy(&stand, &[tuning]);
+    assert_eq!(outcomes[0].failure, None);
+    assert_eq!(policies_of(&outcomes[0]), Some(vec![]));
+    assert_eq!(stand.holding("Base rule"), [101]);
+    assert!(
+        !requests
+            .iter()
+            .any(|request| request.starts_with("PUT /api/v2")),
+        "{requests:?}"
+    );
 }
