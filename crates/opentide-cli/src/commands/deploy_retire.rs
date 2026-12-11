@@ -357,6 +357,12 @@ fn state_orphans(root: &Path, present: &HashSet<String>) -> Vec<Orphan> {
         .filter(|uuid| !present.contains(uuid))
         .filter_map(|uuid| {
             let shard = deploy_state::Shard::load(&OsFs, root, &uuid).ok()?;
+            // A `falco::1.0` definition's shard holds a macro's or list's
+            // id, not a rule's: retiring it as a rule would delete the rule
+            // of that number (#3457). `deploy_definitions` retires them.
+            if shard.is_definition_shard() {
+                return None;
+            }
             Some(Orphan {
                 name: uuid.clone(),
                 description: String::new(),

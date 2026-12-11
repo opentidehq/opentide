@@ -409,6 +409,7 @@ fn finish(
     owned: &Owned,
 ) {
     with_retirements(dry, args, cx, workspace, owned);
+    with_definitions(dry, args, cx, workspace, owned);
     super::deploy_replace::with_replacements(dry, workspace);
     with_bulk(dry, args, cx, owned);
     super::deploy_read::with_stored(dry, cx, owned);
@@ -524,13 +525,108 @@ fn with_retirements(
         .iter()
         .map(|retirement| retirement.change().to_json())
         .collect();
+    let counted = found
+        .retirements
+        .iter()
+        .map(super::deploy_retire::Retirement::change)
+        .collect();
+    append_changes(dry, rows, counted);
+}
+
+/// The Falco definitions in the plan (#3457): one row per definition and
+/// tenant in `changes`, the ones a run writes or deletes counted in the
+/// tally, and the orphans `--prune` would delete in `retirable`.
+fn with_definitions(
+    dry: &mut DryRun,
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &opentide_workspace::Workspace,
+    owned: &Owned,
+) {
+    if !dry.outcome.ok() {
+        return;
+    }
+    let Ok(runs) = opentide_compile::strategy::parse_strategies(
+        &args.strategies,
+        &owned.statuses,
+        "--strategy",
+    ) else {
+        return;
+    };
+    let _ = cx;
+    let selecting = !args.uuids.is_empty() || !args.files.is_empty();
+    let rules: std::collections::HashSet<String> = workspace
+        .index()
+        .rules()
+        .map(|object| opentide_compile::rule::canonical_uuid(&object.uuid))
+        .collect();
+    let mut run = super::deploy_definitions::plan(&super::deploy_definitions::Search {
+        workspace,
+        owned,
+        runs: &runs,
+        wide: args.wide,
+        platform: args.platform.as_deref(),
+        retire: args.retire_definitions,
+        prune: args.prune,
+        orphans: args.all && !selecting,
+        rules: &rules,
+    });
+    if selecting {
+        let uuids: Vec<String> = args
+            .uuids
+            .iter()
+            .map(|uuid| opentide_compile::rule::canonical_uuid(uuid))
+            .collect();
+        run.items.retain(|item| {
+            uuids.contains(&item.uuid)
+                || args
+                    .files
+                    .iter()
+                    .any(|file| !item.path.is_empty() && file.trim_start_matches("./") == item.path)
+        });
+    }
+    dry.warnings.extend(run.warnings.iter().cloned());
+    if run.is_empty() {
+        return;
+    }
+    // Orphans `--prune` would delete: reported, sent nowhere.
+    let reported = super::deploy_definitions::reported(&run, workspace);
+    if !reported.is_empty() {
+        let mut retirable: Vec<Json> = match dry.result.get("retirable") {
+            Some(Json::Array(items)) => items.clone(),
+            _ => Vec::new(),
+        };
+        retirable.extend(reported);
+        let retirable = Json::Array(retirable);
+        dry.outcome
+            .data
+            .insert("retirable".to_owned(), retirable.clone());
+        if let Json::Object(members) = &mut dry.result {
+            members.insert("retirable".to_owned(), retirable);
+        }
+    }
+    let rows = super::deploy_definitions::rows(&run, workspace);
+    if rows.is_empty() {
+        return;
+    }
+    append_changes(dry, rows, run.changes());
+}
+
+/// *rows* added to the plan's `changes`, *counted* added to its tally: the
+/// message, the summary and a plan of these rows alone, not a skipped run.
+fn append_changes(
+    dry: &mut DryRun,
+    rows: Vec<Json>,
+    counted: Vec<opentide_compile::plan::Change>,
+) {
     let mut changes: Vec<Json> = match dry.result.get("changes") {
         Some(Json::Array(items)) => items.clone(),
         _ => Vec::new(),
     };
-    changes.extend(rows);
-    let planned: Vec<opentide_compile::plan::Change> =
+    let mut planned: Vec<opentide_compile::plan::Change> =
         changes.iter().filter_map(change_of).collect();
+    changes.extend(rows);
+    planned.extend(counted);
     let mut platforms: Vec<&str> = planned.iter().map(|c| c.platform.as_str()).collect();
     platforms.sort_unstable();
     platforms.dedup();
@@ -904,6 +1000,10 @@ fn row_style(action: &str) -> (&'static str, &'static str, Style) {
             AnsiColor::Magenta.on_default().bold(),
         ),
         "delete" => ("×", "delete", AnsiColor::Red.on_default().bold()),
+        // A Falco definition's own actions (#3457).
+        "replace" => ("~", "replace", AnsiColor::Yellow.on_default().bold()),
+        "retire" => ("×", "retire", AnsiColor::Red.on_default().bold()),
+        "retirable" => (glyphs::SKIP, "retirable", Style::new().dimmed()),
         // A dry run that read the tenant (#3437).
         "unchanged" => (glyphs::OK, "unchanged", Style::new().dimmed()),
         "absent" => (glyphs::SKIP, "absent", Style::new().dimmed()),
@@ -988,6 +1088,9 @@ fn plan_row(row: &Json, payloads: Option<&Json>) -> Vec<Text> {
     };
     let mut status = match row.get("status") {
         // A rule whose file is gone (#1713).
+        _ if row.get("retired") == Some(&Json::Bool(true)) && row.get("kind").is_some() => {
+            "definition file deleted".to_owned()
+        }
         _ if row.get("retired") == Some(&Json::Bool(true)) => "rule file deleted".to_owned(),
         Some(Json::Str(status)) if !status.is_empty() => {
             format!("status {status}")

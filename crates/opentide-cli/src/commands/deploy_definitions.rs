@@ -567,6 +567,25 @@ pub(crate) fn rows(run: &Run, workspace: &Workspace) -> Vec<Json> {
         .collect()
 }
 
+/// The rows of the orphans a run without `--prune` only reports
+/// (`retirable`, deployment 1.7): `delete` for an append, `retirable` for a
+/// base, each with the referrers a base has.
+pub(crate) fn reported(run: &Run, workspace: &Workspace) -> Vec<Json> {
+    run.items
+        .iter()
+        .filter(|item| item.orphan && !run.prune)
+        .filter_map(|item| {
+            let action = item.action(false)?;
+            let referrers = if action == "retirable" {
+                referrers(item, run, workspace)
+            } else {
+                Vec::new()
+            };
+            Some(item.row(action, &referrers))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
