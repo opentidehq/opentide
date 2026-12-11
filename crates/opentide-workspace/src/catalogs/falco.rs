@@ -54,8 +54,8 @@ pub fn workspace(
     })
 }
 
-/// An entry as name resolution reads it.
-fn definition(entry: &Entry) -> Definition {
+/// An entry as name resolution reads it ([`opentide_core::sysdig::Definition`]).
+pub fn definition(entry: &Entry) -> Definition {
     let (kind, condition, items) = match &entry.body {
         Body::Condition(text) => (DefinitionKind::Macro, text.clone(), Vec::new()),
         Body::Items(items) => (DefinitionKind::List, String::new(), items.clone()),

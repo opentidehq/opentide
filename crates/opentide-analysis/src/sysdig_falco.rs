@@ -409,3 +409,115 @@ mod tests {
         assert!(found.is_empty());
     }
 }
+
+/// One diagnostic of `platforms/sysdig-falco.toml`, at a byte span of its
+/// text.
+#[cfg(feature = "queries")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileDiagnostic {
+    /// The code.
+    pub code: String,
+    /// Error or warning.
+    pub severity: Severity,
+    /// What is wrong.
+    pub message: String,
+    /// Where, in bytes of the file's text.
+    pub span: std::ops::Range<usize>,
+}
+
+/// Every diagnostic of the file's `text`: what its reader finds wrong
+/// (`opentide_workspace::sysdig_falco::read`: shape, tenants, names,
+/// duplicates, cycles), then what the Falco engine finds in each macro's
+/// condition and in each append ([`falco_entry_diagnostics`]), against the
+/// Sysdig tenants `tenants` of `platforms/sysdig.toml` and the tenants'
+/// `snapshots`. The one function an editor needs for the file.
+#[cfg(feature = "queries")]
+pub fn file_diagnostics(
+    text: &str,
+    tenants: &[String],
+    snapshots: Option<&Tenants>,
+) -> Vec<FileDiagnostic> {
+    use opentide_workspace::sysdig_falco::{FILE, read};
+    let fs = opentide_workspace::MemoryFs::new();
+    let root = std::path::Path::new("/file");
+    fs.write(root.join(FILE), text);
+    let read = read(&fs, root, tenants);
+    let mut out: Vec<FileDiagnostic> = read
+        .issues
+        .iter()
+        .map(|issue| FileDiagnostic {
+            code: issue.code.to_owned(),
+            severity: Severity::Error,
+            message: issue.message.clone(),
+            span: issue.span.clone(),
+        })
+        .collect();
+    let entries: Vec<&opentide_workspace::sysdig_falco::Entry> =
+        read.entries.iter().filter(|e| e.enabled).collect();
+    let workspace = FalcoWorkspace {
+        definitions: entries
+            .iter()
+            .map(|e| opentide_workspace::catalogs::falco::definition(e))
+            .collect(),
+        tenants: tenants.to_vec(),
+    };
+    for finding in falco_entry_diagnostics(&workspace, snapshots) {
+        let Some(entry) = entries.get(finding.entry) else {
+            continue;
+        };
+        let span = if finding.field == "condition" {
+            &entry.body_span
+        } else {
+            &entry.name_span
+        };
+        out.push(FileDiagnostic {
+            code: finding.diagnostic.code,
+            severity: finding.diagnostic.severity,
+            message: finding.diagnostic.message,
+            span: span.clone(),
+        });
+    }
+    out
+}
+
+#[cfg(all(test, feature = "queries"))]
+mod file_tests {
+    use super::*;
+
+    const FILE_TEXT: &str = "[[macros]]\nname = \"m\"\ntenants = [\"eu3\", \"nope\"]\ncondition = \"evt.type = = execve\"\n\n[[macros]]\nname = \"hook\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"and proc.name = x\"\n";
+
+    /// Every diagnostic of the file from its text, each at its byte span: the
+    /// reader's (a tenant the workspace does not configure), then the
+    /// engine's (a condition that does not parse, an append with no base).
+    #[test]
+    fn every_diagnostic_of_the_file_comes_from_its_text() {
+        let tenants = vec!["eu3".to_owned()];
+        let found = file_diagnostics(FILE_TEXT, &tenants, None);
+        let codes: Vec<(&str, Severity)> = found
+            .iter()
+            .map(|f| (f.code.as_str(), f.severity))
+            .collect();
+        assert_eq!(
+            codes,
+            [
+                ("sysdig_falco_tenant", Severity::Error),
+                ("falco_parse_error", Severity::Error),
+                ("sysdig_falco_base_missing", Severity::Warning),
+            ]
+        );
+        let at = |i: usize| FILE_TEXT.get(found[i].span.clone()).unwrap_or_default();
+        assert!(at(0).contains("nope"), "{}", at(0));
+        assert!(at(1).contains("= ="), "{}", at(1));
+        assert_eq!(at(2), "\"hook\"");
+        // A clean file has none; a file that is not there has none.
+        assert!(file_diagnostics("", &tenants, None).is_empty());
+        assert!(
+            file_diagnostics(
+                "[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\ncondition = \"evt.type = execve\"\n",
+                &tenants,
+                None
+            )
+            .is_empty()
+        );
+    }
+}

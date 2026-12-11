@@ -1253,7 +1253,7 @@ fn falco_file_findings(
     as_warnings: bool,
     found: &mut QueryFindings,
 ) {
-    use opentide_workspace::sysdig_falco::{self, FILE};
+    use opentide_workspace::sysdig_falco::FILE;
     let Some(workspace) = profiles.falco_definitions.as_deref() else {
         return;
     };
@@ -1261,30 +1261,35 @@ fn falco_file_findings(
         return;
     };
     let text = String::from_utf8_lossy(&bytes);
-    let read = sysdig_falco::read(fs, root, &workspace.tenants);
-    // The definitions are the enabled entries, in file order.
-    let entries: Vec<&sysdig_falco::Entry> = read.entries.iter().filter(|e| e.enabled).collect();
-    for finding in
-        crate::sysdig_falco::falco_entry_diagnostics(workspace, profiles.sysdig_tenants.as_deref())
-    {
-        let Some(entry) = entries.get(finding.entry) else {
-            continue;
-        };
-        let span = if finding.field == "condition" {
-            &entry.body_span
-        } else {
-            &entry.name_span
-        };
-        let (line, column) = opentide_workspace::validate::line_and_column(&text, span.start);
-        let (end_line, end_column) = opentide_workspace::validate::line_and_column(&text, span.end);
-        let item = finding.diagnostic;
-        let engine_error = item.severity == EngineSeverity::Error;
-        let level = if engine_error && !as_warnings {
+    let engine_only = crate::sysdig_falco::file_diagnostics(
+        &text,
+        &workspace.tenants,
+        profiles.sysdig_tenants.as_deref(),
+    )
+    .into_iter()
+    // What the file's reader finds is `validate`'s configuration check.
+    .filter(|finding| {
+        !matches!(
+            finding.code.as_str(),
+            "sysdig_falco_config"
+                | "sysdig_falco_tenant"
+                | "sysdig_falco_duplicate"
+                | "falco_definition_name"
+                | "falco_append_condition"
+                | "falco_definition_cycle"
+        )
+    });
+    for finding in engine_only {
+        let (line, column) =
+            opentide_workspace::validate::line_and_column(&text, finding.span.start);
+        let (end_line, end_column) =
+            opentide_workspace::validate::line_and_column(&text, finding.span.end);
+        let level = if finding.severity == EngineSeverity::Error && !as_warnings {
             severity
         } else {
             Severity::Warning
         };
-        let mut diagnostic = Diagnostic::new(item.code.clone(), level, item.message.clone())
+        let mut diagnostic = Diagnostic::new(finding.code, level, finding.message)
             .object("", "configuration")
             .with("source", ENGINE_SOURCE);
         diagnostic.file_path = Some(root.join(FILE));
