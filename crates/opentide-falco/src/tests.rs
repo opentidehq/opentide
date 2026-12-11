@@ -1618,8 +1618,42 @@ fn sysdig_sources_take_their_own_arguments() {
             errors_of(text, &windows)
         );
     }
+    // libsinsp's dotted event type still reads under `windows`.
+    assert!(
+        errors_of("evt.type.is.open = 1", &windows).is_empty(),
+        "{:?}",
+        errors_of("evt.type.is.open = 1", &windows)
+    );
+    // An empty bracket or argument name is no event name, under `windows`
+    // too.
+    for text in ["evt.type.is[] = 1", "evt.arg.-x = 1"] {
+        assert!(!errors_of(text, &windows).is_empty(), "{text}");
+    }
+    // `compile::resolve` takes a name and an argument with no lexer in
+    // front of it: an empty bracket, or an argument name that starts with no
+    // name character, is no `windows` event name.
+    let catalog = Catalog::cached();
+    for (name, arg) in [
+        ("evt.type.is", Some("")),
+        ("evt.arg.-x", None),
+        ("evt.arg.", None),
+    ] {
+        assert!(
+            crate::compile::resolve(catalog, "windows", name, arg).is_err(),
+            "{name} {arg:?}"
+        );
+    }
+    assert!(crate::compile::resolve(catalog, "windows", "evt.type.is", Some("ReadFile")).is_ok());
+    assert!(crate::compile::resolve(catalog, "windows", "evt.arg.key_name", None).is_ok());
     // `syscall` keeps libsinsp's own argument rules.
     assert!(!errors_of("evt.type = open and evt.arg[filename] = x", &sysdig_ctx()).is_empty());
+    assert!(
+        !errors_of(
+            "evt.type = open and evt.type.is[ReadFile] = 1",
+            &sysdig_ctx()
+        )
+        .is_empty()
+    );
     let entra = sysdig_source("azure_entra");
     for text in [
         "entra.targetResourceOfType.userPrincipalName[User] = x",
