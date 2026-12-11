@@ -26,6 +26,7 @@ pub use position::LineStarts;
 pub mod config;
 #[cfg(feature = "queries")]
 pub mod queries;
+pub mod sysdig_falco;
 pub mod sysdig_setup;
 pub mod tide;
 mod yara;

@@ -1,0 +1,4 @@
+- **`platforms/sysdig-falco.toml` in the editor** ([#3493](https://github.com/opentidehq/opentide/issues/3493)). The language server checks an organisation's Falco macros and lists as it checks the rest of the configuration.
+  - A macro's `condition` gets Falco's findings, with an appended condition read as a fragment
+  - `sysdig_falco_tenant`, `sysdig_falco_duplicate` and `sysdig_falco_config`: a `tenants` value `sysdig.toml` does not configure, a name defined twice for one tenant, and a table of the wrong shape
+  - A `tenants` array completes with the configured Sysdig tenants, and hovering a `name` says what it is and where it deploys

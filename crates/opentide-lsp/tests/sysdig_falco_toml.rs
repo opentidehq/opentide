@@ -1,0 +1,126 @@
+//! `platforms/sysdig-falco.toml`, an organisation's Falco macros and lists
+//! (#3493), over stdio: Falco's findings on a macro's condition, the tenants
+//! checked and completed against `sysdig.toml`, and hover over a name.
+
+#![expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test helpers outside #[test] functions: a panic fails the test"
+)]
+
+mod common;
+
+use common::{Lsp, Scratch, file_uri, published_for};
+use serde_json::{Value, json};
+
+const SYSDIG: &str = "[[tenants]]\nname = \"eu3\"\nurl = \"https://eu3.invalid\"\n\n[[tenants]]\nname = \"lab\"\nurl = \"https://lab.invalid\"\n";
+
+const FALCO: &str = "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\", \"prod\"]\nitems = [\"gitlab-runner\", 8080]\n\n[[macros]]\nname = \"ci_build\"\ncondition = \"container.nope = 1\"\n\n[[lists]]\nname = \"ci_runners\"\nitems = [1]\n\n[[lists]]\nname = \"later\"\ntenants = [\"eu3\", ]\nitems = [1]\n";
+
+fn workspace(name: &str) -> (Scratch, std::path::PathBuf) {
+    let scratch = Scratch::new(&format!("sysdig-falco-{name}"));
+    let root = scratch.0.clone();
+    let folder = root.join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("sysdig.toml"), SYSDIG).unwrap();
+    std::fs::write(folder.join("sysdig-falco.toml"), FALCO).unwrap();
+    (scratch, root)
+}
+
+fn start(root: &std::path::Path) -> Lsp {
+    let mut lsp = Lsp::spawn();
+    lsp.request(
+        "initialize",
+        json!({ "capabilities": {}, "rootUri": file_uri(root) }),
+    );
+    lsp.notify("initialized", json!({}));
+    lsp
+}
+
+fn open(lsp: &mut Lsp, uri: &str) -> Vec<Value> {
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "toml", "version": 1, "text": FALCO } }),
+    );
+    published_for(lsp, uri)
+}
+
+fn line_of(needle: &str) -> u64 {
+    FALCO
+        .lines()
+        .position(|line| line.contains(needle))
+        .unwrap() as u64
+}
+
+#[test]
+fn the_file_is_checked_against_falco_and_the_configured_tenants() {
+    let (_scratch, root) = workspace("checked");
+    let uri = file_uri(&root.join(".opentide/configurations/platforms/sysdig-falco.toml"));
+    let mut lsp = start(&root);
+    let found = open(&mut lsp, &uri);
+    let at = |code: &str| -> Vec<u64> {
+        found
+            .iter()
+            .filter(|d| d["code"] == code)
+            .map(|d| d["range"]["start"]["line"].as_u64().unwrap())
+            .collect()
+    };
+    assert_eq!(
+        at("falco_unknown_field"),
+        [line_of("container.nope")],
+        "{found:?}"
+    );
+    assert_eq!(
+        at("sysdig_falco_tenant"),
+        [line_of("\"prod\"")],
+        "{found:?}"
+    );
+    assert_eq!(
+        at("sysdig_falco_duplicate"),
+        [FALCO
+            .lines()
+            .collect::<Vec<_>>()
+            .iter()
+            .rposition(|line| line.contains("name = \"ci_runners\""))
+            .unwrap() as u64],
+        "{found:?}"
+    );
+}
+
+#[test]
+fn tenants_are_completed_and_a_name_is_hovered() {
+    let (_scratch, root) = workspace("assist");
+    let uri = file_uri(&root.join(".opentide/configurations/platforms/sysdig-falco.toml"));
+    let mut lsp = start(&root);
+    let _ = open(&mut lsp, &uri);
+    let index = FALCO
+        .lines()
+        .position(|line| line.contains("\"later\""))
+        .unwrap()
+        + 1;
+    let line = index as u64;
+    let column = FALCO.lines().nth(index).unwrap().find(", ]").unwrap() as u64 + 2;
+    let reply = lsp.request(
+        "textDocument/completion",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": column } }),
+    );
+    let items = match &reply["result"] {
+        Value::Array(items) => items.clone(),
+        other => other["items"].as_array().cloned().unwrap_or_default(),
+    };
+    let labels: Vec<&str> = items.iter().filter_map(|i| i["label"].as_str()).collect();
+    assert_eq!(labels, ["lab"], "{reply}");
+
+    let reply = lsp.request(
+        "textDocument/hover",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": line_of("name = \"ci_runners\""), "character": 12 } }),
+    );
+    let shown = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        shown.starts_with("**ci_runners** · Falco list, 2 items"),
+        "{reply}"
+    );
+    assert!(shown.contains("`eu3`, `prod`"), "{reply}");
+}

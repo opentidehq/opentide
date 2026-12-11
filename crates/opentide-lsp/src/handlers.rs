@@ -1748,7 +1748,19 @@ fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::
             &session.sysdig_policies(doc.root),
         )
     })
-    .flatten();
+    .flatten()
+    .or_else(|| {
+        (doc.language == LanguageId::Config
+            && opentide_analysis::sysdig_falco::is_falco_configuration(&path))
+        .then(|| {
+            opentide_analysis::sysdig_falco::hover(
+                &doc.text,
+                offset,
+                &session.sysdig_configured_tenants(doc.root),
+            )
+        })
+        .flatten()
+    });
     let value = if let Some(value) = setup {
         value
     } else if doc.language == LanguageId::Config {
@@ -1958,6 +1970,15 @@ fn candidates(
             &doc.text,
             offset,
             &session.sysdig_policies(doc.root),
+        )
+    {
+        return items;
+    }
+    if opentide_analysis::sysdig_falco::is_falco_configuration(&path)
+        && let Some(items) = opentide_analysis::sysdig_falco::completions(
+            &doc.text,
+            offset,
+            &session.sysdig_configured_tenants(doc.root),
         )
     {
         return items;

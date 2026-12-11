@@ -2795,6 +2795,14 @@ impl Session {
                 &self.sysdig_policies(doc.root),
             ));
         }
+        // An organisation's Falco macros and lists against the tenants
+        // `sysdig.toml` configures (#3493).
+        if opentide_analysis::sysdig_falco::is_falco_configuration(&path) {
+            issues.extend(opentide_analysis::sysdig_falco::issues(
+                &doc.text,
+                &self.sysdig_configured_tenants(doc.root),
+            ));
+        }
         place_configuration_issues(&doc.text, issues)
     }
 
@@ -3061,6 +3069,27 @@ impl Session {
             return Some((path, doc.text.clone()));
         }
         read_text(&path).ok().map(|text| (path, text))
+    }
+
+    /// The tenants the root's `platforms/sysdig.toml` configures, from the
+    /// editor when it is open, else from disk: what the Sysdig Falco file's
+    /// `tenants` are checked and completed against. None without a root or a
+    /// readable file.
+    pub(crate) fn sysdig_configured_tenants(&self, root: Option<usize>) -> Vec<String> {
+        let Some(r) = root.and_then(|root| self.roots.get(root)) else {
+            return Vec::new();
+        };
+        let path = r
+            .path
+            .join(".opentide/configurations/platforms/sysdig.toml")
+            .display()
+            .to_string();
+        let text = match self.open_at(&path_key(&path)) {
+            Some(doc) => Some(doc.text.clone()),
+            None => read_text(&path).ok(),
+        };
+        text.map(|text| opentide_analysis::sysdig_falco::configured_tenants(&text))
+            .unwrap_or_default()
     }
 
     /// The language of a document, or `None` for a document this server does
