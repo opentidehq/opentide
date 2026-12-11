@@ -15,6 +15,19 @@ pub use crate::catalog_model::{
 /// The event source of a rule when its block does not name one.
 pub const DEFAULT_SOURCE: &str = "syscall";
 
+/// The catalogue key of a Sysdig profile that extends an upstream source
+/// (`syscall+sysdig`): a key of its own, so that plain Falco's `syscall`
+/// keeps libsinsp's fields alone.
+pub fn sysdig_key(source: &str) -> String {
+    format!("{source}+sysdig")
+}
+
+/// The source a catalogue key names, as a rule writes it (`syscall` for
+/// `syscall+sysdig`).
+pub fn display_source(key: &str) -> &str {
+    key.strip_suffix("+sysdig").unwrap_or(key)
+}
+
 impl Field {
     pub fn applies_to(&self, source: &str) -> bool {
         self.sources.iter().any(|s| s == "*" || s == source)
@@ -62,6 +75,8 @@ pub struct SysdigFields {
     pub provenance: String,
     /// Every field a rule of the source may name.
     pub names: BTreeSet<String>,
+    /// The upstream source's fields apply too (`syscall`'s profile).
+    pub extends: bool,
 }
 
 /// A field name, resolved for one event source.
@@ -119,20 +134,42 @@ impl Catalog {
             // Sysdig's sources are sources too, and the fields only Sysdig
             // has are fields: the generator writes each name once, never one
             // the Falco catalogue has (`sysdig_rows_are_new_names`).
-            fields.extend(sysdig_fields);
+            // A profile that extends its upstream source has a key of its own
+            // (`syscall+sysdig`); its rows name that key.
+            let keys: BTreeMap<String, String> = sysdig_sources
+                .iter()
+                .map(|s| {
+                    let key = if s.extends {
+                        sysdig_key(&s.name)
+                    } else {
+                        s.name.clone()
+                    };
+                    (s.name.clone(), key)
+                })
+                .collect();
+            fields.extend(sysdig_fields.into_iter().map(|mut field| {
+                for source in &mut field.sources {
+                    if let Some(key) = keys.get(source.as_str()) {
+                        source.clone_from(key);
+                    }
+                }
+                field
+            }));
             let mut sysdig = BTreeMap::new();
             for source in sysdig_sources {
+                let key = keys.get(&source.name).cloned().unwrap_or_default();
                 sources.push(Source {
-                    name: source.name.clone(),
+                    name: key.clone(),
                     plugin: "sysdig".to_owned(),
                     description: source.description,
                 });
                 sysdig.insert(
-                    source.name,
+                    key,
                     SysdigFields {
                         upstream: source.upstream,
                         provenance: source.provenance,
                         names: source.fields.into_iter().collect(),
+                        extends: source.extends,
                     },
                 );
             }
@@ -168,7 +205,14 @@ impl Catalog {
     /// source (or every source).
     pub fn applies(&self, field: &Field, source: &str) -> bool {
         match self.sysdig.get(source) {
-            Some(sysdig) => sysdig.names.contains(&field.name),
+            Some(sysdig) => {
+                sysdig.names.contains(&field.name)
+                    || (sysdig.extends
+                        && sysdig
+                            .upstream
+                            .as_deref()
+                            .is_some_and(|upstream| field.applies_to(upstream)))
+            }
             None => field.applies_to(source),
         }
     }

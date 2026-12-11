@@ -460,6 +460,24 @@ cwd = "repo"
 exit = 1
 
 [[scenario]]
+name = "golden/dry-run-defender-read"
+description = "deploy --dry-run on Microsoft Defender's stand-in with the tenant's credentials (#3437, microsoft-defender-1.5 Dry run), recorded with the Rust CLI: sign in, then one GET per rule of an active status or a DISABLEMENT, never a write: d1 404 (create), d2 changed on the tenant (update, naming schedule.frequency and entityMappings), d3 404 (create), d4 a DISABLEMENT the tenant lacks (absent), d6 an earlier query (update), d7 404 (create), d8 held as the body has it (unchanged); the DELETION d5 is not read."
+client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json deploy --dry-run --platform microsoft_defender --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]
+tenant = ["{python}", "tests/cassettes/defender/tenant.py"]
+routes = ["login.microsoftonline.com", "graph.microsoft.com"]
+secrets = ["DEFENDER_CLIENT_SECRET"]
+cwd = "repo"
+
+[[scenario]]
+name = "golden/dry-run-defender-read-refused"
+description = "golden/dry-run-defender-read with the rule to create renamed d9, whose GET the stand-in refuses (403): the dry run warns microsoft_defender_rule_unread for it, reads the others, and writes nothing (#3437)."
+client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && sed -i 's/0000000000d1$/0000000000d9/' \"$HOME/ws/objects/rules/microsoft-defender-a-create.yaml\" && exec opentide --repo \"$HOME/ws\" --json deploy --dry-run --platform microsoft_defender --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]
+tenant = ["{python}", "tests/cassettes/defender/tenant.py"]
+routes = ["login.microsoftonline.com", "graph.microsoft.com"]
+secrets = ["DEFENDER_CLIENT_SECRET"]
+cwd = "repo"
+
+[[scenario]]
 name = "golden/deploy-sentinel-one"
 description = "deploy on SentinelOne's stand-in, the golden cases' cassette: create a STAR rule (its id recorded), delete a retired one (its id forgotten), skip a rule to disable that was never deployed, then update a recorded id the console does not hold (404): the run stops."
 client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec {oracle}/opentide --repo \"$HOME/ws\" --json deploy --platform sentinel_one --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]
