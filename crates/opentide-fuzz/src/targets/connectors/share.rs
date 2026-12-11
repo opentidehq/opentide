@@ -163,11 +163,45 @@ fn misp_answer(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     Ok(())
 }
 
+/// Where a run's ledger goes: a folder of its own in memory (`/dev/shm`) on
+/// Linux, else in the temporary folder. Saving a ledger flushes it to disk
+/// (`write_atomically` syncs the file), and a third of the runs save once or
+/// twice: the nightly's four engine processes of this target sync several
+/// hundred times a second, and on a runner's disk one of those flushes waited
+/// past the engine's 2 s timeout on a 2-byte input (#3352). A flush in memory
+/// returns at once; the round trips the target checks are the same.
+fn scratch() -> std::io::Result<tempfile::TempDir> {
+    let dir = match in_memory() {
+        Some(dir) => dir,
+        None => tempfile::tempdir()?,
+    };
+    #[cfg(test)]
+    tests::SCRATCH.with(|used| used.borrow_mut().push(dir.path().to_path_buf()));
+    Ok(dir)
+}
+
+/// A folder in the memory-backed folder Linux mounts for every process, when
+/// it can be made there.
+#[cfg(target_os = "linux")]
+fn in_memory() -> Option<tempfile::TempDir> {
+    tempfile::tempdir_in(MEMORY).ok()
+}
+
+/// No memory-backed folder is known here.
+#[cfg(not(target_os = "linux"))]
+fn in_memory() -> Option<tempfile::TempDir> {
+    None
+}
+
+/// The memory-backed folder Linux mounts for every process.
+#[cfg(target_os = "linux")]
+const MEMORY: &str = "/dev/shm";
+
 /// A `sharing.jsonl` of any bytes loads, saves and loads as the same ledger,
 /// and saving it again writes the same bytes.
 fn ledger_file(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let bytes = rest(u);
-    let Ok(dir) = tempfile::tempdir() else {
+    let Ok(dir) = scratch() else {
         return Ok(());
     };
     let path = ledger::path(dir.path());
@@ -215,7 +249,7 @@ fn read_back(path: &std::path::Path) -> Vec<u8> {
 
 /// Records put, saved and loaded: the last record of a key is what comes back.
 fn ledger_records(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    let Ok(dir) = tempfile::tempdir() else {
+    let Ok(dir) = scratch() else {
         return Ok(());
     };
     let path = ledger::path(dir.path());
@@ -389,6 +423,30 @@ mod tests {
         // Not an object: a string (kind 4).
         let other = payload(&mut Unstructured::new(&[2, 4, 0, 0, 0, 0])).expect("payload");
         assert!(matches!(other, Json::Str(_)), "{other:?}");
+    }
+
+    thread_local! {
+        /// The folders `scratch` made on this thread, in order.
+        pub(super) static SCRATCH: std::cell::RefCell<Vec<std::path::PathBuf>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    #[test]
+    fn both_ledger_arms_save_in_memory_where_linux_has_it() {
+        // #3352: on a runner's disk a ledger's flush waited past the 2 s timeout.
+        // `29` draws `ledger_records` (50 % 6 is 2) and saves one record;
+        // `1` and a line draw `ledger_file` (49 % 6 is 1), which saves twice.
+        SCRATCH.with(|used| used.borrow_mut().clear());
+        share(&mut Unstructured::new(b"29")).expect("ledger_records");
+        share(&mut Unstructured::new(b"1{\"a\":1}\n")).expect("ledger_file");
+        let used = SCRATCH.with(|used| used.borrow().clone());
+        assert_eq!(used.len(), 2, "{used:?}");
+        #[cfg(target_os = "linux")]
+        if tempfile::tempdir_in(MEMORY).is_ok() {
+            for dir in &used {
+                assert!(dir.starts_with(MEMORY), "{}", dir.display());
+            }
+        }
     }
 
     #[test]

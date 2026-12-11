@@ -281,7 +281,13 @@ fn fixture_edited(name: &str, ws: &Path) {
         ),
         // #1713: `deploy-tenants` with a shard whose rule file is gone.
         // #2494: `deploy-tenants` with a configuration key of the wrong type.
-        "deploy-bad-config" | "deploy-bad-disabled" | "deploy-orphan" => {
+        // #3437: `deploy-tenants` with a Defender rule the tenant refuses to read.
+        // #3509: `deploy-tenants` whose Sysdig bindings record earlier names.
+        "deploy-bad-config"
+        | "deploy-bad-disabled"
+        | "deploy-orphan"
+        | "deploy-defender-read-refused"
+        | "deploy-sysdig-renamed" => {
             fixture("deploy-tenants", ws);
             apply_edits(name, ws);
         }
@@ -343,7 +349,8 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "tide-corpus-bad-values"
         | "tide-corpus-defender-entity-identifier"
         | "tide-corpus-defender-limits"
-        | "tide-corpus-harfanglab-sigma" => {
+        | "tide-corpus-harfanglab-sigma"
+        | "tide-corpus-sysdig-upstream-source" => {
             fixture("tide-corpus", ws);
             apply_edits(name, ws);
         }

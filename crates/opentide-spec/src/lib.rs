@@ -443,24 +443,84 @@ pub proof fn lemma_prefix_strict(s: Seq<char>, i: int, j: int)
     lemma_char_lengths(s[j - 1]);
 }
 
+/// The length, in chars, of the line break that starts at char `k` of `t`
+/// (LSP 3.17's end-of-line sequences, #2849): 2 for `\r\n` (one break, never
+/// two), 1 for a lone `\r` or a `\n`, 0 where none starts. The bytes' twin is
+/// `opentide_core::text::line_break_len`, which the line reader is proved
+/// against (`opentide_core::lemma_break_bytes` ties the two).
+pub open spec fn line_break_at(t: Seq<char>, k: int) -> int {
+    if k < 0 || k >= t.len() {
+        0
+    } else if t[k] == '\r' && k + 1 < t.len() && t[k + 1] == '\n' {
+        2
+    } else if t[k] == '\r' || t[k] == '\n' {
+        1
+    } else {
+        0
+    }
+}
+
+/// A char that can be part of a line break.
+pub open spec fn is_break_char(c: char) -> bool {
+    c == '\n' || c == '\r'
+}
+
+/// Char `q` ends a line break in the first `end` chars of `t`: a `\n`, or a
+/// `\r` that no `\n` follows within them (a `\r` at the end of the text is a
+/// lone one). The next line starts at `q + 1`.
+pub open spec fn ends_break(t: Seq<char>, q: int, end: int) -> bool {
+    t[q] == '\n' || (t[q] == '\r' && !(q + 1 < end && t[q + 1] == '\n'))
+}
+
+/// Where the line break that ends just before char `p` starts: two chars back
+/// for a `\r\n`, else one.
+pub open spec fn break_start(t: Seq<char>, p: int) -> int {
+    if p >= 2 && t[p - 2] == '\r' && t[p - 1] == '\n' {
+        p - 2
+    } else {
+        p - 1
+    }
+}
+
+/// Offset `k` of `t` is between the `\r` and the `\n` of a `\r\n`: no
+/// position (LSP: "positions are line end character agnostic"), read as the
+/// end of the line, where the `\r` starts.
+pub open spec fn in_crlf(t: Seq<char>, k: int) -> bool {
+    0 < k && k < t.len() && t[k - 1] == '\r' && t[k] == '\n'
+}
+
 /// The (line, UTF-16 column) after `s`, both from 0: `offset_to_position`'s
-/// scan, written once as a spec. A `\n` starts a line; every other char
-/// moves the column by its UTF-16 length.
+/// scan, written once as a spec. A line ends at a `\n`, at a `\r\n` (the
+/// `\n` after a `\r` belongs to its break, and starts no line of its own) or
+/// at a lone `\r`; every other char moves the column by its UTF-16 length. A
+/// `\r` at the end of `s` has ended its line, as `s` is the whole text.
 pub open spec fn pos_of(s: Seq<char>) -> (nat, nat)
     decreases s.len(),
 {
     if s.len() == 0 {
         (0, 0)
     } else if s.last() == '\n' {
+        if s.len() >= 2 && s[s.len() - 2] == '\r' {
+            pos_of(s.drop_last())
+        } else {
+            (pos_of(s.drop_last()).0 + 1, 0)
+        }
+    } else if s.last() == '\r' {
         (pos_of(s.drop_last()).0 + 1, 0)
     } else {
         (pos_of(s.drop_last()).0, pos_of(s.drop_last()).1 + char_utf16_len(s.last()))
     }
 }
 
-/// The position after the first `k` chars of `t`.
+/// The position after the first `k` chars of `t`: that of the prefix as a
+/// text, except between the `\r` and the `\n` of a `\r\n`, which is no
+/// position and reads as the end of its line (`in_crlf`).
 pub open spec fn pos_after(t: Seq<char>, k: int) -> (nat, nat) {
-    pos_of(t.take(k))
+    if in_crlf(t, k) {
+        pos_of(t.take(k - 1))
+    } else {
+        pos_of(t.take(k))
+    }
 }
 
 /// How many chars of `t`, from its start, fit whole in its first `o` bytes:
@@ -524,6 +584,35 @@ pub open spec fn pos_le(a: (nat, nat), b: (nat, nat)) -> bool {
     a.0 < b.0 || (a.0 == b.0 && a.1 <= b.1)
 }
 
+/// One more char never moves `pos_of` back.
+pub proof fn lemma_pos_of_push(s: Seq<char>, c: char)
+    ensures
+        pos_le(pos_of(s), pos_of(s.push(c))),
+{
+    let n = s.push(c);
+    assert(n.drop_last() =~= s);
+    assert(n.last() == c);
+}
+
+/// The next offset's position is no earlier: one step of
+/// `lemma_pos_after_monotone`.
+proof fn lemma_pos_after_step(t: Seq<char>, j: int)
+    requires
+        1 <= j <= t.len(),
+    ensures
+        pos_le(pos_after(t, j - 1), pos_after(t, j)),
+{
+    assert(t.take(j - 1).push(t[j - 1]) =~= t.take(j));
+    lemma_pos_of_push(t.take(j - 1), t[j - 1]);
+    if in_crlf(t, j - 1) {
+        assert(t.take(j - 2).push(t[j - 2]) =~= t.take(j - 1));
+        lemma_pos_of_push(t.take(j - 2), t[j - 2]);
+    }
+    if in_crlf(t, j) {
+        assert(!in_crlf(t, j - 1));
+    }
+}
+
 /// A longer prefix ends no earlier: [`pos_after`] never moves back.
 pub proof fn lemma_pos_after_monotone(t: Seq<char>, i: int, j: int)
     requires
@@ -534,7 +623,7 @@ pub proof fn lemma_pos_after_monotone(t: Seq<char>, i: int, j: int)
 {
     if i < j {
         lemma_pos_after_monotone(t, i, j - 1);
-        assert(t.take(j).drop_last() =~= t.take(j - 1));
+        lemma_pos_after_step(t, j);
     }
 }
 
@@ -572,12 +661,12 @@ pub proof fn lemma_position_monotone(t: Seq<char>, a: nat, b: nat)
     lemma_pos_after_monotone(t, chars_within(t, a) as int, chars_within(t, b) as int);
 }
 
-/// On a text without `\n` after `a`, the line stays and the column grows by
-/// the UTF-16 length of what follows.
+/// On a text without a line break char after `a`, the line stays and the
+/// column grows by the UTF-16 length of what follows.
 pub proof fn lemma_pos_of_line(t: Seq<char>, a: int, b: int)
     requires
         0 <= a <= b <= t.len(),
-        forall|i: int| a <= i < b ==> t[i] != '\n',
+        forall|i: int| a <= i < b ==> !is_break_char(#[trigger] t[i]),
     ensures
         pos_of(t.take(b)) == (pos_of(t.take(a)).0, pos_of(t.take(a)).1 + utf16_len(
             t.subrange(a, b),

@@ -126,17 +126,22 @@ fn chomped(source: &str, at: usize, scalar: Scalar) -> String {
         // `last` is the source byte of the text's last byte: inside a
         // multi-byte character when the text ends with one.
         let last = last_mapped.unwrap_or(at);
-        let mut offset = at;
-        for line in tail.split_inclusive('\n') {
-            let start = offset;
-            offset += line.len();
-            if start <= last {
-                continue;
-            }
-            if !line.trim().is_empty() || !line.ends_with('\n') {
+        // A line ends at `\n`, `\r\n` or a lone `\r` (YAML 1.2 5.4).
+        let mut offset = 0;
+        loop {
+            let start = at + offset;
+            let (end, next) = opentide_core::text::next_line(tail, offset);
+            let line = tail.get(offset..end).unwrap_or_default();
+            let last_line = end == next;
+            offset = next;
+            if start > last {
+                if !line.trim().is_empty() || last_line {
+                    break;
+                }
+                text.push('\n');
+            } else if last_line {
                 break;
             }
-            text.push('\n');
         }
     }
     text
@@ -273,15 +278,23 @@ fn comment_at(bytes: &[u8], at: usize) -> bool {
     bytes[at] == b'#' && (at == 0 || matches!(bytes[at - 1], b' ' | b'\t' | b'\n' | b'\r'))
 }
 
+/// Whether the byte at `at` starts a line break: a `\n` or a `\r` (a `\r\n`
+/// starts at its `\r`).
+fn is_break(bytes: &[u8], at: usize) -> bool {
+    matches!(bytes[at], b'\n' | b'\r')
+}
+
 /// Past blanks, line breaks and comments.
 fn skip_separation(bytes: &[u8], mut at: usize, end: usize) -> usize {
     while at < end {
         match bytes[at] {
             b' ' | b'\t' | b'\n' | b'\r' => at += 1,
             b'#' if comment_at(bytes, at) => {
-                while at < end && bytes[at] != b'\n' {
-                    at += 1;
-                }
+                // To the line's end (or the region's).
+                at += bytes[at..end]
+                    .iter()
+                    .position(|b| matches!(b, b'\n' | b'\r'))
+                    .unwrap_or(end - at);
             }
             _ => break,
         }
@@ -296,7 +309,8 @@ fn flow_items(
     mut at: usize,
     end: usize,
 ) -> Vec<(String, Vec<usize>, usize, bool)> {
-    let bytes = source.as_bytes();
+    // The region only: a read at `end` is out of bounds, never a byte past it.
+    let bytes = source.as_bytes().get(..end).unwrap_or_default();
     let mut out = Vec::new();
     loop {
         at = skip_separation(bytes, at, end);
@@ -339,10 +353,11 @@ fn flow_items(
                 let mut text = String::new();
                 let mut map = Vec::new();
                 let mut breaks: Vec<usize> = Vec::new();
-                'lines: while at < end {
+                loop {
                     let line_start = at;
                     while at < end
-                        && !matches!(bytes[at], b',' | b']' | b'\n')
+                        && !matches!(bytes[at], b',' | b']')
+                        && !is_break(bytes, at)
                         && !comment_at(bytes, at)
                     {
                         at += 1;
@@ -373,16 +388,17 @@ fn flow_items(
                         map.extend(line_start..line_start + line.len());
                         breaks.clear();
                     }
-                    if at >= end || bytes[at] != b'\n' {
+                    if at >= end || !is_break(bytes, at) {
                         break;
+                    }
+                    // `\r\n` is one break, counted at its `\n`.
+                    if bytes[at] == b'\r' && bytes.get(at + 1) == Some(&b'\n') {
+                        at += 1;
                     }
                     breaks.push(at);
                     at += 1;
                     while at < end && matches!(bytes[at], b' ' | b'\t') {
                         at += 1;
-                    }
-                    if at < end && (matches!(bytes[at], b',' | b']') || comment_at(bytes, at)) {
-                        break 'lines;
                     }
                 }
                 out.push((text, map, start, true));
@@ -407,15 +423,20 @@ fn block_items(source: &str, from: usize, end: usize) -> Vec<(String, Vec<usize>
     // `raw_items` cuts `from..end` at char boundaries.
     debug_assert!(source.is_char_boundary(from) && source.is_char_boundary(end));
     let region = source.get(from..end).unwrap_or_default();
-    for line in region.split_inclusive('\n') {
+    let mut offset = 0;
+    while offset < region.len() {
+        let (_, next) = opentide_core::text::next_line(region, offset);
+        let line = region.get(offset..next).unwrap_or_default();
+        offset = next;
         let content = line.trim_start_matches([' ', '\t']);
         let dash = at + (line.len() - content.len());
-        // A line feed is one byte, and no byte of a multi-byte character is one.
+        // A line break is one byte (the start of `\r\n`'s second is the line's
+        // too), and no byte of a multi-byte character is one.
         let column = dash
             - source
                 .bytes()
                 .take(dash)
-                .rposition(|byte| byte == b'\n')
+                .rposition(|byte| byte == b'\n' || byte == b'\r')
                 .map_or(0, |n| n + 1);
         at += line.len();
         let rest = match content.strip_prefix('-') {
@@ -1013,6 +1034,62 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_runs_to_the_end_of_the_region() {
+        // No line break after the comment: it ends where the region does,
+        // which is before the source's end.
+        assert_eq!(skip_separation(b"a # c", 1, 5), 5);
+        assert_eq!(skip_separation(b"a # c\nb", 1, 5), 5);
+        assert_eq!(skip_separation(b"a # c\nb", 1, 7), 6);
+        assert_eq!(skip_separation(b"a #c\r\n b", 1, 8), 7);
+    }
+
+    #[test]
+    fn a_plain_flow_item_stops_at_the_end_of_its_region() {
+        // `end` cuts the text inside the item: the byte at `end` is not read.
+        let source = "[ab cd]";
+        let items = flow_items(source, 0, 1, 3);
+        assert_eq!(items, [("ab".to_owned(), vec![1, 2], 1, true)]);
+        let items = flow_items(source, 0, 1, 2);
+        assert_eq!(items, [("a".to_owned(), vec![1], 1, true)]);
+    }
+
+    #[test]
+    fn a_plain_flow_item_folds_its_lines() {
+        let item = |text: &str, map: Vec<usize>| [(text.to_owned(), map, 1, true)];
+        // One break is a space, at the break's byte; the next line's blanks go.
+        assert_eq!(flow_items("[a\n  b]", 0, 1, 7), item("a b", vec![1, 2, 5]));
+        // Each empty line is a line break.
+        assert_eq!(
+            flow_items("[a\n\n\nb]", 0, 1, 7),
+            item("a\n\nb", vec![1, 3, 4, 5])
+        );
+        // The item ends at a `,`, a `]` or a comment that starts a line.
+        assert_eq!(flow_items("[a\n, b]", 0, 1, 7).len(), 2);
+        assert_eq!(flow_items("[a\n# c\n b]", 0, 1, 10), item("a", vec![1]));
+    }
+
+    #[test]
+    fn a_flow_sequence_ends_at_its_closing_bracket() {
+        assert_eq!(flow_items("[]", 0, 1, 2), []);
+        assert_eq!(
+            flow_items("[a,]", 0, 1, 4),
+            [("a".to_owned(), vec![1], 1, true)]
+        );
+        assert_eq!(
+            flow_items("[a, ]x", 0, 1, 6),
+            [("a".to_owned(), vec![1], 1, true)]
+        );
+    }
+
+    #[test]
+    fn a_nested_item_and_blanks_after_a_break_stop_at_the_end_of_the_region() {
+        let items = flow_items("[[ab]]", 0, 1, 3);
+        assert_eq!(items, [(String::new(), Vec::new(), 1, false)]);
+        let items = flow_items("[a\n  ]", 0, 1, 5);
+        assert_eq!(items, [("a".to_owned(), vec![1], 1, true)]);
+    }
+
+    #[test]
     fn rule_names_follow_deploy() {
         assert_eq!(derived_rule_name("Cmd String-Exec"), "cmd_string_exec");
         assert_eq!(derived_rule_name("2024 Loader"), "rule_2024_loader");
@@ -1113,5 +1190,78 @@ mod tests {
             mask_comments_and_strings("é /* 😀 */ é // é\né"),
             format!("é{}é{}\né", " ".repeat(12), " ".repeat(6))
         );
+    }
+
+    /// #3378: keep chomping, flow lists (their lines fold, a comment ends at
+    /// the line's end) and block lists read a lone `\r` and `\r\n` as line
+    /// breaks: the same texts, and the mapped bytes on the same lines.
+    #[test]
+    fn lists_and_chomping_read_lines_ending_in_cr() {
+        let lf = "tags:\n  - a # n\n  -   b\n    c\n  - 'd'\nnames: [x\n  y\n\n  z ,\n  w # n\n]\ndescription: |+\n  t\n\n\nname: n\n";
+        // The line (as LSP 3.17 counts) the byte `at` is on.
+        let line_of = |text: &str, at: usize| {
+            let (mut line, mut from) = (0, 0);
+            loop {
+                let (_, next) = opentide_core::text::next_line(text, from);
+                if at < next || next >= text.len() {
+                    return line;
+                }
+                (line, from) = (line + 1, next);
+            }
+        };
+        let read = |text: &str| {
+            let keys = crate::tide::yaml_scalar::mapping_keys(text);
+            let mut out = Vec::new();
+            for p in [["tags"], ["names"]] {
+                for (item, map, _, _) in raw_items(&keys, text, &p) {
+                    let lines: Vec<usize> = map.iter().map(|at| line_of(text, *at)).collect();
+                    out.push((item, lines));
+                }
+            }
+            let kept = deployed_text(text, &keys, &["description"]);
+            (out, kept)
+        };
+        let want = read(lf);
+        assert_eq!(want.0.len(), 5, "{want:?}");
+        assert_eq!(want.1.as_deref(), Some("t\n\n\n"));
+        for break_ in ["\r\n", "\r"] {
+            let got = read(&lf.replace('\n', break_));
+            assert_eq!(got.1, want.1, "{break_:?}");
+            assert_eq!(got.0.len(), want.0.len(), "{break_:?}");
+            for (g, w) in got.0.iter().zip(&want.0) {
+                assert_eq!(g.0, w.0, "{break_:?}");
+                assert_eq!(g.1, w.1, "{break_:?} {}", g.0);
+            }
+        }
+    }
+
+    /// #3378: a comment in a flow list ends at a lone `\r` or `\r\n` as at
+    /// `\n`; a `#` that follows no blank is no comment.
+    #[test]
+    fn flow_list_comments_end_at_any_line_break() {
+        let items = |text: &str| -> Vec<String> {
+            let keys = crate::tide::yaml_scalar::mapping_keys(text);
+            raw_items(&keys, text, &["names"])
+                .into_iter()
+                .map(|item| item.0)
+                .collect()
+        };
+        for lf in [
+            "names: [a, # c1\n  b, # c2\n  c\n]\n",
+            "names: [a, # c1\n  # c2\n  b ]\nr: 1\n",
+            "names: [a,#b]\nr: 1\n",
+            "names: [a\n  , b # c\n]\n",
+        ] {
+            let want = items(lf);
+            assert!(want.len() >= 2, "{lf:?} {want:?}");
+            for break_ in ["\r\n", "\r"] {
+                assert_eq!(items(&lf.replace('\n', break_)), want, "{lf:?} {break_:?}");
+            }
+        }
+        assert_eq!(
+            items("names: [a, # c1\r  b, # c2\r  c\r]\r"),
+            ["a", "b", "c"]
+        );
+        assert_eq!(items("names: [a,#b]\r"), ["a", "#b"]);
     }
 }

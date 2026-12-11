@@ -139,14 +139,20 @@ pub enum CompileCode {
     /// `datadog_notification_alias`: a notification alias the tenant does
     /// not define.
     DatadogNotificationAlias,
+    /// `datadog_rule_reference`: a rule a `from: signals` query names has no
+    /// Datadog id on the tenant.
+    DatadogRuleReference,
     /// `graylog_alias_unknown`: a stream or notification alias the tenant
     /// does not define.
     GraylogAliasUnknown,
+    /// `sysdig_policy_required`: a Sysdig rule that would join no policy,
+    /// neither the block nor the tenant naming one for its source's type.
+    SysdigPolicyRequired,
 }
 
 impl CompileCode {
     /// Every code, in declaration order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::MissingField,
         Self::InvalidValue,
         Self::EmptyBlock,
@@ -156,7 +162,9 @@ impl CompileCode {
         Self::BitdefenderTargetsShape,
         Self::DatadogTag,
         Self::DatadogNotificationAlias,
+        Self::DatadogRuleReference,
         Self::GraylogAliasUnknown,
+        Self::SysdigPolicyRequired,
     ];
 
     /// The code as reports carry it (`compile_missing_field`, ...).
@@ -174,7 +182,11 @@ impl CompileCode {
             Self::DatadogNotificationAlias => {
                 opentide_schema::objects::platform::datadog::NOTIFICATION_ALIAS
             }
+            Self::DatadogRuleReference => {
+                opentide_schema::objects::platform::datadog::RULE_REFERENCE
+            }
             Self::GraylogAliasUnknown => "graylog_alias_unknown",
+            Self::SysdigPolicyRequired => opentide_core::codes::SYSDIG_POLICY_REQUIRED,
         }
     }
 }
@@ -302,7 +314,9 @@ mod tests {
                 "bitdefender_targets_shape",
                 "datadog_tag",
                 "datadog_notification_alias",
+                "datadog_rule_reference",
                 "graylog_alias_unknown",
+                "sysdig_policy_required",
             ]
         );
         assert_eq!(texts[..5], codes::ALL);

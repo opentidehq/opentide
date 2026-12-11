@@ -9,8 +9,9 @@ use crate::catalog::Lookup;
 use crate::event_types::EventCodes;
 use crate::highlight::{self, Element};
 use crate::loader::{
-    TUNED, collect_identifiers, collect_list_identifiers, expand_in_ast, expand_lists,
-    leading_bool_op, misplaced_lists,
+    BARE_OPERAND_REFUSED_SOURCE, TUNED, collect_bare_list_operands, collect_identifiers,
+    collect_list_identifiers, collect_listed_names, expand_in_ast, expand_lists, leading_bool_op,
+    misplaced_lists,
 };
 use crate::{AnalyzeResult, Catalog, Context, compile, cst, cut, expr, lower};
 use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range};
@@ -172,6 +173,30 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         return out;
     }
 
+    // Sysdig's validator for `k8s_audit` refuses a list operator whose right
+    // side is not a list in parentheses (#3494): a deploy error, so an
+    // error here, with the parenthesised list as the fix. Judged on the text
+    // before expansion, where a block list's bare name is still written.
+    let mut bare = Vec::new();
+    if ctx.sysdig
+        && ctx.source() == BARE_OPERAND_REFUSED_SOURCE
+        && let Ok(original) = &original
+    {
+        collect_bare_list_operands(original, &mut bare);
+    }
+    for (op, value, span) in &bare {
+        out.push(
+            Diagnostic::error(
+                codes::FALCO_BARE_LIST_OPERAND,
+                format!(
+                    "Sysdig refuses `{op} {value}` in a `k8s_audit` rule: put the list in parentheses, `{op} ({value})`"
+                ),
+                range(text, to_text((span.start, span.end))),
+            )
+            .with_suggestion(format!("({value})")),
+        );
+    }
+
     let expanded = expand_lists(&full, ctx);
     // Falco parses the text after expansion. When no list expanded, that is
     // the text already read; where the lists' items only stand in for their
@@ -224,7 +249,9 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     };
 
     let catalog = Catalog::cached();
-    let mut compiler = compile::Compiler::new(catalog, ctx.source());
+    let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
+    compiler.sysdig = ctx.sysdig;
+    compiler.tenants.clone_from(&ctx.tenants);
     compiler.condition(ast);
     for f in compiler.findings {
         let mut d = match f.level {
@@ -245,16 +272,32 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
             continue;
         }
         if !ctx.is_macro(&name) {
-            let mut d = Diagnostic::warning(
-                codes::FALCO_UNKNOWN_MACRO,
-                format!(
-                    "`{name}` is not a macro of this block or of the Falco default rules; the tenant must define it"
-                ),
-                range(text, to_text(place(span))),
-            );
+            let at = range(text, to_text(place(span)));
+            let mut d = if ctx.snapshotted() {
+                // With a snapshot, the tenant's macros are known: one it
+                // lacks is a rule Sysdig refuses (sysdig-1.1 1.7).
+                Diagnostic::error(
+                    codes::FALCO_UNKNOWN_MACRO,
+                    format!(
+                        "`{name}` is not a macro of this block nor of the snapshot of {}: Sysdig refuses a rule that names a macro its tenant lacks",
+                        crate::tenants_shown(&ctx.lacking_macro(&name))
+                    ),
+                    at,
+                )
+            } else {
+                Diagnostic::warning(
+                    codes::FALCO_UNKNOWN_MACRO,
+                    format!(
+                        "`{name}` is not a macro of this block or of the Falco default rules; the tenant must define it"
+                    ),
+                    at,
+                )
+            };
             // A name the default rules define for another source is not a
             // typo: the macro is only missing from this source.
-            let elsewhere = catalog.macros.contains_key(&name);
+            // With a snapshot, a default macro is no excuse: it is the
+            // tenant's macros that the rule can name.
+            let elsewhere = !ctx.snapshotted() && catalog.macros.contains_key(&name);
             if !elsewhere && let Some(near) = macro_near_miss(catalog, ctx, &name) {
                 d = d.with_suggestion(near);
             }
@@ -268,15 +311,58 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         collect_list_identifiers(original, &mut list_values);
     }
     for (name, span) in list_values {
-        if ctx.is_list(&name) {
+        // Already an error where Sysdig refuses the bare name.
+        if ctx.is_list(&name) || bare.iter().any(|(_, _, at)| *at == span) {
             continue;
         }
-        out.push(Diagnostic::warning(
+        let at = range(text, to_text((span.start, span.end)));
+        out.push(if ctx.snapshotted() {
+            Diagnostic::error(
+                codes::FALCO_UNKNOWN_LIST,
+                format!(
+                    "`{name}` is not a list of this block nor of the snapshot of {}: it is compared as the single value '{name}'",
+                    crate::tenants_shown(&ctx.lacking_list(&name))
+                ),
+                at,
+            )
+        } else {
+            Diagnostic::warning(
+                codes::FALCO_UNKNOWN_LIST,
+                format!(
+                    "`{name}` is not a list of this block or of the Falco default rules: it is compared as the single value '{name}'"
+                ),
+                at,
+            )
+        });
+    }
+
+    // With a snapshot, a list name in parentheses some tenant lacks: the
+    // compiler reports one on a typed field already.
+    // Without a snapshot a name in parentheses is a value: nothing to collect.
+    let mut listed = Vec::new();
+    if ctx.snapshotted()
+        && let Ok(original) = &original
+    {
+        collect_listed_names(original, &full, &mut listed);
+    }
+    for (name, span) in listed {
+        if !ctx.unknown_listed(&name) {
+            continue;
+        }
+        let at = range(text, to_text((span.start, span.end)));
+        if out
+            .iter()
+            .any(|d| d.code == codes::FALCO_UNKNOWN_LIST && d.range == at)
+        {
+            continue;
+        }
+        out.push(Diagnostic::error(
             codes::FALCO_UNKNOWN_LIST,
             format!(
-                "`{name}` is not a list of this block or of the Falco default rules: it is compared as the single value '{name}'"
+                "`{name}` is not a list of this block nor of the snapshot of {}: it is compared as the value '{name}'",
+                crate::tenants_shown(&ctx.lacking_list(&name))
             ),
-            range(text, to_text((span.start, span.end))),
+            at,
         ));
     }
 
@@ -345,28 +431,100 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
 pub(crate) fn unknown_field_finding(
     name: &str,
     source: &str,
+    sysdig: bool,
     span: expr::Span,
 ) -> compile::Finding {
     let catalog = Catalog::cached();
+    let shown = crate::catalog::display_source(source);
     let message = match catalog.lookup(name, source) {
+        // A field of the upstream plugin of a Sysdig source's own events that
+        // the tenant does not serve (`ct.time` for `awscloudtrail`).
+        Lookup::OtherSource(field) if agent_only(field, sysdig) => {
+            format!("`{name}` is a Sysdig agent field, not a Falco one")
+        }
+        Lookup::OtherSource(field) if serves_upstream(catalog, source, field) => {
+            format!("`{name}` is not a field Sysdig serves for the `{shown}` source")
+        }
         Lookup::OtherSource(field) => format!(
-            "`{name}` is a field of the {} source, not of `{source}`",
-            field
-                .sources
+            "`{name}` is a field of the {} source, not of `{shown}`",
+            field_sources(field, sysdig)
                 .iter()
-                .map(|s| format!("`{s}`"))
+                .map(|s| format!("`{}`", crate::catalog::display_source(s)))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        _ => format!("`{name}` is not a Falco field of the `{source}` source"),
+        _ => format!("`{name}` is not a Falco field of the `{shown}` source"),
+    };
+    // A source Sysdig runs no field validator for deploys the rule all the
+    // same (`azure_platformlogs`): a warning, not a refusal.
+    let (level, message) = if sysdig && unvalidated(catalog, source) {
+        (
+            compile::Level::Warning,
+            format!("{message}; Sysdig runs no field validator for it, so the rule deploys"),
+        )
+    } else {
+        (compile::Level::Error, message)
     };
     compile::Finding {
         code: codes::FALCO_UNKNOWN_FIELD,
-        level: compile::Level::Error,
+        level,
         message,
         span,
         suggestion: field_near_miss(catalog, name, source),
     }
+}
+
+/// Whether Sysdig deploys an output naming a field outside the catalogue key
+/// `source`'s list: it validates no field there, or no output field.
+pub(crate) fn outputs_unvalidated(catalog: &Catalog, source: &str) -> bool {
+    catalog
+        .sysdig
+        .get(source)
+        .is_some_and(|s| s.validates != crate::catalog::Validates::Fields)
+}
+
+/// Whether Sysdig runs no field validator for the catalogue key `source`
+/// ([`crate::catalog::Validates::Nothing`]).
+pub(crate) fn unvalidated(catalog: &Catalog, source: &str) -> bool {
+    catalog
+        .sysdig
+        .get(source)
+        .is_some_and(|s| s.validates == crate::catalog::Validates::Nothing)
+}
+
+/// Whether `field` is one of the upstream plugin's fields for the events a
+/// Sysdig source names (`ct.time` and `awscloudtrail`'s `aws_cloudtrail`).
+pub(crate) fn serves_upstream(catalog: &Catalog, source: &str, field: &crate::Field) -> bool {
+    catalog
+        .sysdig
+        .get(source)
+        .and_then(|sysdig| sysdig.upstream.as_deref())
+        .is_some_and(|upstream| field.applies_to(upstream))
+}
+
+/// The sources a field is of, as a rule writes them: under a Sysdig block,
+/// Sysdig's name for an upstream source (`awscloudtrail` for
+/// `aws_cloudtrail`).
+pub(crate) fn field_sources(field: &crate::Field, sysdig: bool) -> Vec<&str> {
+    field
+        .sources
+        .iter()
+        .map(|source| {
+            // A profile's key (`syscall+sysdig`) is the source it profiles.
+            let source = crate::catalog::display_source(source);
+            if sysdig {
+                opentide_core::sysdig::alias(source).unwrap_or(source)
+            } else {
+                source
+            }
+        })
+        .collect()
+}
+
+/// A field only a Sysdig agent has (`dns.server_ip`), met outside a Sysdig
+/// block: plain Falco has no such field for any source.
+pub(crate) fn agent_only(field: &crate::Field, sysdig: bool) -> bool {
+    !sysdig && field.origin == "sysdig"
 }
 
 /// A source's field names, prepared once for suggestions ([`near_miss`]).
@@ -434,6 +592,16 @@ pub fn near_miss<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> O
 fn macro_near_miss(catalog: &'static Catalog, ctx: &Context, name: &str) -> Option<String> {
     type Prepared = (Vec<&'static str>, opentide_core::suggest::Candidates);
     static PREPARED: std::sync::OnceLock<Prepared> = std::sync::OnceLock::new();
+    if ctx.snapshotted() {
+        // The block's and the tenants' macros: the defaults are not
+        // consulted with a snapshot (sysdig-1.1 1.7).
+        let names = ctx.macros.keys().map(String::as_str).chain(
+            ctx.tenants
+                .iter()
+                .flat_map(|(_, names)| names.macros.keys().map(String::as_str)),
+        );
+        return near_miss(name, names);
+    }
     if !ctx.macros.is_empty() || !std::ptr::eq(catalog, Catalog::cached()) {
         let names = ctx
             .macros
@@ -523,7 +691,9 @@ pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
         let mut chosen: Option<usize> = None;
         let mut first_failure: Option<(expr::Expr, Vec<compile::Finding>)> = None;
         for (expr, consumed) in compile::output_prefixes(rest) {
-            let mut compiler = compile::Compiler::new(catalog, ctx.source());
+            let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
+            compiler.sysdig = ctx.sysdig;
+            compiler.tenants.clone_from(&ctx.tenants);
             let ok = compiler.output_token(&expr);
             if ok {
                 for f in compiler
@@ -577,7 +747,22 @@ pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
                         None,
                     ),
                 };
-                let mut d = if ctx.known_source() {
+                // Sysdig validates no output field of some sources
+                // (`awscloudtrail`): such an output deploys all the same.
+                let unchecked = code == codes::FALCO_UNKNOWN_FIELD
+                    && ctx.sysdig
+                    && outputs_unvalidated(catalog, &ctx.field_source());
+                // (An `azure_platformlogs` token never gets here: its unknown
+                // field is already a warning, so the token compiles.)
+                let mut d = if unchecked {
+                    Diagnostic::warning(
+                        code,
+                        format!(
+                            "{message}; Sysdig does not validate this source's output fields, so the rule deploys"
+                        ),
+                        range(text, span),
+                    )
+                } else if ctx.known_source() {
                     Diagnostic::error(code, message, range(text, span))
                 } else {
                     Diagnostic::warning(code, message, range(text, span))

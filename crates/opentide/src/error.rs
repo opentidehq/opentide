@@ -12,13 +12,13 @@ use std::path::PathBuf;
 ///
 /// | Variant | Code |
 /// |---------|------|
-/// | [`Error::Configuration`] | the configuration's own code (`config_parse`, `retired_configuration_file`, ...), else `configuration_invalid` |
+/// | [`Error::Configuration`] | the configuration's own code (`config_parse`, `retired_configuration_file`, ...), else `configuration_invalid`; `sysdig_snapshot_invalid` for a Sysdig snapshot file that is not what `opentide sync sysdig` writes |
 /// | [`Error::Io`] | `io_error` |
 /// | [`Error::Usage`] | the command line's usage code (`usage_missing_option`, `usage_invalid_choice`, `usage_invalid_value`) |
 /// | [`Error::NoDocument`] | `no_json_document` |
 /// | [`Error::Lsp`] | `lsp_failed` |
 /// | [`Error::Deploy`] | the deploy's code: those of [`Error::Connector`], or the platform's own |
-/// | [`Error::Connector`] | `tenant_unreachable`, `tenant_timeout`, `tenant_gateway`, `tenant_answer_invalid`, `tenant_setup_invalid`, `credential_unset`, `authentication_failed`, `tenant_refused`, `query_timed_out`, `connector_crashed`, `interrupted`, `operation_unsupported`, `runtime_unavailable`, `network_unavailable` (the WASI build) |
+/// | [`Error::Connector`] | `tenant_unreachable`, `tenant_timeout`, `tenant_gateway`, `tenant_answer_invalid`, `tenant_setup_invalid`, `credential_unset`, `authentication_failed`, `tenant_refused`, `query_timed_out`, `query_inconclusive`, `connector_crashed`, `interrupted`, `operation_unsupported`, `runtime_unavailable`, `network_unavailable` (the WASI build) |
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -86,7 +86,8 @@ pub enum Error {
         /// What failed.
         message: String,
         /// The vendor's own words, when the tenant gave a reason
-        /// (`tenant_refused`, `authentication_failed`, `query_timed_out`).
+        /// (`tenant_refused`, `authentication_failed`, `query_timed_out`,
+        /// `query_inconclusive`).
         detail: Option<String>,
     },
 }

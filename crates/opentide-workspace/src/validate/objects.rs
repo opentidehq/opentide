@@ -53,6 +53,9 @@ pub struct Graph<'a> {
     pub platform_files: HashMap<String, String>,
     /// The configuration's Graylog tenants, which the Graylog advisories read.
     pub graylog_tenants: Vec<opentide_schema::objects::platform::graylog::ConfiguredTenant>,
+    /// The enabled platforms' `[[modifiers]]`, which a rule's blocks are
+    /// checked under as each tenant receives them ([`super::modified`]).
+    pub modifiers: Vec<super::modified::PlatformModifiers>,
     /// What each vocabulary selector accepts, resolved once per run
     /// ([`Graph::resolve`]): every object's fields ask the same few.
     resolved: std::sync::Mutex<HashMap<Selector, std::sync::Arc<Resolved>>>,
@@ -98,6 +101,7 @@ impl<'a> Graph<'a> {
             misspelled_enabled: HashMap::new(),
             platform_files: HashMap::new(),
             graylog_tenants: Vec::new(),
+            modifiers: Vec::new(),
             resolved: std::sync::Mutex::default(),
         }
     }
@@ -545,6 +549,11 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
             .warnings
             .extend(deprecated_warnings(subject, root, schema));
     }
+    if subject.family == "rule" {
+        found
+            .issues
+            .extend(super::modified::issues(subject, root, &graph.modifiers));
+    }
     if subject.family == "rule"
         && let Some(enabled) = &graph.enabled
     {
@@ -733,13 +742,22 @@ fn schema_issue(error: &SchemaError, subject: &Subject<'_>, graph: &Graph<'_>) -
             }
         }
     }
+    // A model constraint that names the value to write instead
+    // (`sysdig_source_unknown`): with the written value, the fix
+    // `validate --fix` applies.
+    if suggestion.is_none()
+        && let Some(named) = error.context.get("suggestion")
+    {
+        suggestion = Some(named.clone());
+        context_value = context_value.or_else(|| error.input.clone());
+    }
     let mut diagnostic = Diagnostic::error(code, error.message.clone())
         .object(subject.uuid, subject.family)
         .file(subject.path)
         .at(field_path)
         .suggest(suggestion);
     if let Some(value) = context_value
-        && diagnostic.code == "invalid_ref"
+        && (diagnostic.code == "invalid_ref" || error.context.contains_key("suggestion"))
     {
         diagnostic = diagnostic.with("value", value);
     }

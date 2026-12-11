@@ -175,7 +175,7 @@ fn a_list_of_several_items_leaves_the_columns_it_names() {
         "SigninLogs | summarize count(), dcount(AppId) by UserPrincipalName | where count_ > dcount_AppId",
         "SigninLogs | summarize arg_max(TimeGenerated, *) by UserPrincipalName, AppId | where IPAddress == 'x'",
         "SigninLogs | extend a = 1, b = a + 1 | where b == 2 and AppId == 'x'",
-        "SigninLogs | project UserPrincipalName, tolower(AppId) | where Whatever == 1",
+        "SigninLogs | project UserPrincipalName, tolower(AppId) | where Column1 == 'x'",
     ] {
         let found = column_errors(query);
         assert!(found.is_empty(), "{query}: {found:?}");
@@ -298,6 +298,410 @@ fn summarize_names_its_columns_as_kusto_does() {
     assert!(column_errors("ThreatIntelligenceIndicator | summarize T = argmax(TimeGenerated, *) by IndicatorId | extend D = max_TimeGenerated_Description").is_empty());
 }
 
+/// `take_any(A, B, C)` returns a column for each argument, each named as its
+/// column; names given to the item name its leading columns, and the rest keep
+/// their own, as with `arg_max` (#3379). Each result was checked against the
+/// KQL oracle (scripts/engine/oracles).
+#[test]
+fn take_any_returns_a_column_for_each_argument() {
+    let src = "datatable(Actor:string, Action:string, CountryCode:string, UserAgent:long)[\"a\",\"b\",\"c\",1] | summarize ";
+    let out = |items: &str| output(&format!("{src}{items}"));
+    assert_eq!(
+        out("take_any(Action, CountryCode, UserAgent) by Actor"),
+        ["Actor", "Action", "CountryCode", "UserAgent"]
+    );
+    assert_eq!(
+        out("take_any(Action, CountryCode, UserAgent)"),
+        ["Action", "CountryCode", "UserAgent"]
+    );
+    assert_eq!(
+        out("x = take_any(Action, CountryCode, UserAgent) by Actor"),
+        ["Actor", "x", "CountryCode", "UserAgent"]
+    );
+    assert_eq!(
+        out("(x, y) = take_any(Action, CountryCode, UserAgent) by Actor"),
+        ["Actor", "x", "y", "UserAgent"]
+    );
+    assert_eq!(
+        out("(x, y, z) = take_any(Action, CountryCode, UserAgent) by Actor"),
+        ["Actor", "x", "y", "z"]
+    );
+    assert_eq!(
+        out("take_any(Action, Action) by Actor"),
+        ["Actor", "Action", "Action1"]
+    );
+    assert_eq!(
+        out("take_any(Actor, Action) by Actor"),
+        ["Actor", "Actor1", "Action"]
+    );
+    assert_eq!(
+        out("take_any(Action), take_any(Action, CountryCode) by Actor"),
+        ["Actor", "Action", "Action1", "CountryCode"]
+    );
+    assert_eq!(
+        out("take_any(Action, UserAgent), make_set(CountryCode) by Actor"),
+        ["Actor", "Action", "UserAgent", "set_CountryCode"]
+    );
+    // arg_max names the same way: the trailing column keeps its name.
+    assert_eq!(
+        out("(x, y) = arg_max(UserAgent, Action, CountryCode) by Actor"),
+        ["Actor", "x", "y", "CountryCode"]
+    );
+    // With a `*`, the names name the leading columns of those it copies; the
+    // `by` key is not copied.
+    let starred = "datatable(Actor:string, UserAgent:long, Action:string, CountryCode:string)[\"a\",1,\"b\",\"c\"] | summarize (a, b) = arg_max(UserAgent, *) by Actor";
+    assert_eq!(output(starred), ["Actor", "a", "b", "CountryCode"]);
+    // `take_any()` (a Kusto error) returns no column.
+    assert_eq!(out("take_any() by Actor"), ["Actor"]);
+    // The columns keep their types: a named one, and one past the names.
+    let analysis = columns(
+        &format!("{src}x = take_any(Action, UserAgent) by Actor"),
+        Dialect::Sentinel,
+    );
+    let schema = &analysis.pipelines[0]
+        .stages
+        .last()
+        .expect("summarize")
+        .output;
+    let types: Vec<_> = schema
+        .columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.type_name.as_deref()))
+        .collect();
+    assert_eq!(
+        types,
+        [
+            ("Actor", Some("string")),
+            ("x", Some("string")),
+            ("UserAgent", Some("long"))
+        ]
+    );
+}
+
+/// `summarize` items over `Actor, Action, CountryCode, UserAgent` and the
+/// columns the KQL oracle returns for them (#3402).
+const STAR_AND_ANY: &[(&str, &[&str])] = &[
+    (
+        "take_any(*) by Actor",
+        &["Actor", "Action", "CountryCode", "UserAgent"],
+    ),
+    (
+        "take_any(*)",
+        &["Actor", "Action", "CountryCode", "UserAgent"],
+    ),
+    (
+        "x = take_any(*) by Actor",
+        &["Actor", "x", "CountryCode", "UserAgent"],
+    ),
+    (
+        "(x, y) = take_any(*) by Actor",
+        &["Actor", "x", "y", "UserAgent"],
+    ),
+    (
+        "x = take_any(*)",
+        &["x", "Action", "CountryCode", "UserAgent"],
+    ),
+    (
+        "take_any(*) by A2 = Actor",
+        &["A2", "Action", "CountryCode", "UserAgent"],
+    ),
+    (
+        "take_any(*) by Actor, Action",
+        &["Actor", "Action", "CountryCode", "UserAgent"],
+    ),
+    // A key that computes its column leaves out none.
+    (
+        "take_any(*) by bin(UserAgent, 1)",
+        &["UserAgent", "Actor", "Action", "CountryCode", "UserAgent1"],
+    ),
+    (
+        "take_any(*) by Actor = strlen(Action)",
+        &["Actor", "Actor1", "Action", "CountryCode", "UserAgent"],
+    ),
+    (
+        "take_any(*) by UserAgent = 1",
+        &["UserAgent", "Actor", "Action", "CountryCode", "UserAgent1"],
+    ),
+    (
+        "count(), take_any(*) by Actor",
+        &["Actor", "count_", "Action", "CountryCode", "UserAgent"],
+    ),
+    (
+        "take_any(*), count() by Actor",
+        &["Actor", "Action", "CountryCode", "UserAgent", "count_"],
+    ),
+    // Named arguments come first, each once; a key's column goes, a
+    // named one too, and the first name follows it.
+    (
+        "take_any(UserAgent, Action, *)",
+        &["UserAgent", "Action", "Actor", "CountryCode"],
+    ),
+    (
+        "take_any(UserAgent, *) by Actor",
+        &["Actor", "UserAgent", "Action", "CountryCode"],
+    ),
+    (
+        "take_any(*, Action) by Actor",
+        &["Actor", "Action", "CountryCode", "UserAgent"],
+    ),
+    (
+        "take_any(Actor, *) by Actor",
+        &["Actor", "Action", "CountryCode", "UserAgent"],
+    ),
+    (
+        "x = take_any(Actor, *) by Actor",
+        &["Actor", "x", "CountryCode", "UserAgent"],
+    ),
+    // Without a `*` nothing is left out.
+    ("take_any(Actor) by Actor", &["Actor", "Actor1"]),
+    (
+        "take_any(*), take_any(*) by Actor",
+        &[
+            "Actor",
+            "Action",
+            "CountryCode",
+            "UserAgent",
+            "Action1",
+            "CountryCode1",
+            "UserAgent1",
+        ],
+    ),
+    (
+        "arg_max(UserAgent, *), take_any(*) by Actor",
+        &[
+            "Actor",
+            "UserAgent",
+            "Action",
+            "CountryCode",
+            "Action1",
+            "CountryCode1",
+            "UserAgent1",
+        ],
+    ),
+    // arg_max keeps its first argument, a key's column or not.
+    (
+        "arg_max(UserAgent, Actor, *) by Actor",
+        &["Actor", "UserAgent", "Action", "CountryCode"],
+    ),
+    (
+        "arg_max(Actor, *) by Actor",
+        &["Actor", "Actor1", "Action", "CountryCode", "UserAgent"],
+    ),
+    (
+        "arg_max(Actor, *) by A2 = Actor",
+        &["A2", "Actor", "Action", "CountryCode", "UserAgent"],
+    ),
+    (
+        "arg_max(UserAgent, *) by UserAgent",
+        &["UserAgent", "UserAgent1", "Actor", "Action", "CountryCode"],
+    ),
+    (
+        "arg_max(UserAgent, *) by bin(UserAgent, 1)",
+        &["UserAgent", "UserAgent1", "Actor", "Action", "CountryCode"],
+    ),
+    (
+        "arg_max(Action, *) by bin(UserAgent, 1)",
+        &["UserAgent", "Action", "Actor", "CountryCode", "UserAgent1"],
+    ),
+    (
+        "arg_max(Action, *) by Actor = strlen(Action)",
+        &["Actor", "Action", "Actor1", "CountryCode", "UserAgent"],
+    ),
+    (
+        "arg_max(Action, *) by Actor, A3 = Actor",
+        &["Actor", "A3", "Action", "CountryCode", "UserAgent"],
+    ),
+    (
+        "arg_min(UserAgent, *) by Actor",
+        &["Actor", "UserAgent", "Action", "CountryCode"],
+    ),
+    // take_anyif returns its first argument; any and anyif prefix theirs.
+    (
+        "take_anyif(Action, UserAgent > 0) by Actor",
+        &["Actor", "Action"],
+    ),
+    ("take_anyif(Action, UserAgent > 0)", &["Action"]),
+    (
+        "x = take_anyif(Action, UserAgent > 0) by Actor",
+        &["Actor", "x"],
+    ),
+    ("take_anyif(Actor, true) by Actor", &["Actor", "Actor1"]),
+    (
+        "x = take_anyif(Action, true), take_any(*) by Actor",
+        &["Actor", "x", "Action", "CountryCode", "UserAgent"],
+    ),
+    (
+        "any(Action, CountryCode) by Actor",
+        &["Actor", "any_Action", "any_CountryCode"],
+    ),
+    ("any(Action) by Actor", &["Actor", "any_Action"]),
+    ("any(Actor) by Actor", &["Actor", "any_Actor"]),
+    (
+        "any(*) by Actor",
+        &["Actor", "any_Action", "any_CountryCode", "any_UserAgent"],
+    ),
+    (
+        "any(*) by A2 = Actor",
+        &["A2", "any_Action", "any_CountryCode", "any_UserAgent"],
+    ),
+    (
+        "any(*)",
+        &[
+            "any_Actor",
+            "any_Action",
+            "any_CountryCode",
+            "any_UserAgent",
+        ],
+    ),
+    (
+        "any(*) by bin(UserAgent, 1)",
+        &[
+            "UserAgent",
+            "any_Actor",
+            "any_Action",
+            "any_CountryCode",
+            "any_UserAgent",
+        ],
+    ),
+    (
+        "x = any(*) by Actor",
+        &["Actor", "x", "any_CountryCode", "any_UserAgent"],
+    ),
+    (
+        "x = any(Action, CountryCode) by Actor",
+        &["Actor", "x", "any_CountryCode"],
+    ),
+    (
+        "(x, y) = any(Action, CountryCode) by Actor",
+        &["Actor", "x", "y"],
+    ),
+    (
+        "anyif(Action, UserAgent > 0) by Actor",
+        &["Actor", "anyif_Action"],
+    ),
+    ("x = anyif(Action, UserAgent > 0) by Actor", &["Actor", "x"]),
+];
+
+/// `take_any(*)`, the deprecated `any` and `anyif`, and `take_anyif` name
+/// their columns as Kusto does (#3402); each result is what the KQL oracle
+/// (scripts/engine/oracles) gives. A `*` copies the input's columns, each once,
+/// but those the `by` keys only name; `arg_max`'s first argument stays.
+#[test]
+fn take_any_star_any_and_take_anyif_name_their_columns() {
+    let src = "datatable(Actor:string, Action:string, CountryCode:string, UserAgent:long)[\"a\",\"b\",\"c\",1] | summarize ";
+    let out = |items: &str| output(&format!("{src}{items}"));
+    for (items, expected) in STAR_AND_ANY {
+        assert_eq!(out(items), *expected, "{items}");
+    }
+    // The columns keep their types.
+    let analysis = columns(
+        &format!("{src}x = take_any(*), anyif(UserAgent, true), take_anyif(Action, true) by Actor"),
+        Dialect::Sentinel,
+    );
+    let schema = &analysis.pipelines[0]
+        .stages
+        .last()
+        .expect("summarize")
+        .output;
+    let types: Vec<_> = schema
+        .columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.type_name.as_deref()))
+        .collect();
+    assert_eq!(
+        types,
+        [
+            ("Actor", Some("string")),
+            ("x", Some("string")),
+            ("CountryCode", Some("string")),
+            ("UserAgent", Some("long")),
+            ("anyif_UserAgent", Some("long")),
+            ("Action", Some("string"))
+        ]
+    );
+    // A name after the `*` that an open input does not list is a column of
+    // its own.
+    assert_eq!(
+        output("Custom_CL | summarize take_any(Bar, *, Foo)"),
+        ["Bar", "Foo"]
+    );
+    // A computed argument's name is not modelled: the output is unknown.
+    for items in [
+        "take_anyif(strlen(Action), true) by Actor",
+        "any(strlen(Action)) by Actor",
+        "anyif(strlen(Action), true) by Actor",
+    ] {
+        assert_eq!(
+            column_errors(&format!("{src}{items} | project Nope")),
+            [],
+            "{items}"
+        );
+    }
+}
+
+/// The report of #3379: the second and later columns of a `take_any` were not
+/// columns after `summarize`, or a `lookup` after it, and every reference to
+/// them was a false `kql_unknown_column`.
+#[test]
+fn take_any_columns_after_it_are_not_unknown() {
+    let report = "let M = datatable(Login:string, UPN:string)[\"a\",\"a@x\"];
+datatable(Actor:string, Action:string, CountryCode:string, UserAgent:string)
+  [\"a\",\"clone\",\"SE\",\"git/2.4\"]
+| summarize take_any(Action, CountryCode, UserAgent) by Actor
+| extend Login = Actor
+| lookup kind=leftouter M on Login
+| project Actor, Action, CountryCode, UserAgent, UPN";
+    assert_eq!(column_errors(report), []);
+    for src in [
+        "SecurityEvent | summarize take_any(Account, Activity) by Computer | project Activity",
+        "SecurityEvent | summarize a = take_any(Account, Activity) by Computer | project a, Activity",
+        "SecurityEvent | summarize (a, b) = arg_max(TimeGenerated, Account, Activity) by Computer | project a, b, Activity",
+        // `take_any(*)` copies the input's columns (#3402).
+        "SecurityEvent | summarize take_any(*) by Computer | project Account, Activity",
+        "SecurityEvent | summarize x = take_any(*) by Computer | project x, EventID",
+        // The columns a `*` copies are only as sure as the input's, a named
+        // one's too.
+        "SecurityEvent | summarize x = take_any(*) by Computer | project Nope",
+        // A computed argument's name is not modelled: the output is unknown,
+        // not short (the KQL oracle names it strlen_Activity).
+        "SecurityEvent | summarize take_any(Account, strlen(Activity), EventID) by Computer | project EventID, strlen_Activity",
+    ] {
+        assert_eq!(column_errors(src), [], "{src}");
+    }
+    // A column the aggregate does not return is still unknown, also where
+    // the names name every column, whatever the arguments are.
+    for src in [
+        // A `*` that copies as many columns as there are names.
+        "datatable(Actor:string, UserAgent:long, Action:string)[\"a\",1,\"b\"] | summarize (a, b) = arg_max(UserAgent, *) by Actor | project Nope",
+        "SecurityEvent | summarize (a, b) = take_any(Account, strlen(Activity)) by Computer | project Nope",
+        "SecurityEvent | summarize a = take_any(strlen(Activity)) by Computer | project Nope",
+        "SecurityEvent | summarize a = count() by Computer | project Nope",
+        "SecurityEvent | summarize a = percentile(EventID, 50) by Computer | project Nope",
+        "SecurityEvent | summarize a = take_any(Account, Activity) by Computer | project Nope",
+        "SecurityEvent | summarize (a, b) = take_any(Account, Activity, EventID) by Computer | project Nope",
+        "SecurityEvent | summarize take_any() by Computer | project Nope",
+        "datatable(Actor:string, Action:string)[\"a\",\"b\"] | summarize take_any(*) by Actor | project Nope",
+        "SecurityEvent | summarize any(Account) by Computer | project Account",
+        "SecurityEvent | summarize take_anyif(Account, EventID > 1) by Computer | project Activity",
+    ] {
+        assert_eq!(column_errors(src).len(), 1, "{src}");
+    }
+    assert_eq!(
+        column_errors(
+            "SecurityEvent | summarize take_any(Account, Activity) by Computer | project EventID"
+        )
+        .len(),
+        1
+    );
+    assert_eq!(
+        column_errors(
+            "SecurityEvent | summarize (a, b) = take_any(Account, Activity) by Computer | project Activity"
+        )
+        .len(),
+        1
+    );
+}
+
 #[test]
 fn join_lookup_and_union_combine_columns() {
     assert_eq!(
@@ -385,6 +789,14 @@ fn hover_on_a_renamed_column_shows_its_new_name_and_type() {
         md.starts_with("**Logins** column (`long`)") && md.contains("Made by `summarize`"),
         "{md}"
     );
+    // Where the names lead several columns (#3379), as for one.
+    for src in [
+        "SigninLogs | summarize Seen = take_any(AppId, IPAddress) by UserPrincipalName",
+        "SigninLogs | summarize Seen = arg_max(TimeGenerated, IPAddress) by UserPrincipalName",
+    ] {
+        let md = hover_at(src, "Seen", 0);
+        assert!(md.contains("Made by `summarize`"), "{src}: {md}");
+    }
     let md = hover_at("_Im_NetworkSession | take 1", "_Im_NetworkSession", 0);
     assert!(
         md.contains("unifying ASIM parser") && md.contains("dstportnumber: int"),
@@ -504,6 +916,43 @@ fn the_pass_says_which_operator_made_the_columns_a_predicate_reads() {
         reads,
         vec![("Domain".into(), Some("extend")), ("AppId".into(), None)]
     );
+}
+
+/// A column an operator names itself, as Kusto names it (#3445), is made by
+/// that operator, as a column it names explicitly is.
+#[test]
+fn the_pass_says_which_operator_made_a_column_it_named() {
+    for (src, made_by) in [
+        (
+            "SigninLogs | extend strlen(AppId) | where strlen_AppId > 1",
+            "extend",
+        ),
+        (
+            "SigninLogs | project strlen(AppId) | where strlen_AppId > 1",
+            "project",
+        ),
+        (
+            "SigninLogs | summarize count() by strlen(AppId) | where strlen_AppId > 1",
+            "summarize",
+        ),
+    ] {
+        let analysis = columns(src, Dialect::Sentinel);
+        let filter = src.find("where").unwrap();
+        let span = opentide_core::ByteSpan::new(filter, src.len());
+        let reads: Vec<_> = analysis
+            .reads(span)
+            .map(|r| {
+                (
+                    r.name.clone(),
+                    r.column
+                        .as_ref()
+                        .and_then(|c| c.made_by)
+                        .map(|m| m.keyword()),
+                )
+            })
+            .collect();
+        assert_eq!(reads, vec![("strlen_AppId".into(), Some(made_by))], "{src}");
+    }
 }
 
 #[test]

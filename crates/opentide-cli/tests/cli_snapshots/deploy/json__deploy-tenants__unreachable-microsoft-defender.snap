@@ -63,6 +63,14 @@ exit: 1
       "status": "STAGING",
       "tenant": "lab",
       "uuid": "00000000-0000-4000-8047-0000000000d7"
+    },
+    {
+      "action": "upsert",
+      "name": "Defender unchanged rule",
+      "platform": "microsoft_defender",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d8"
     }
   ],
   "command": "deploy",
@@ -96,7 +104,8 @@ exit: 1
       "00000000-0000-4000-8047-0000000000d4",
       "00000000-0000-4000-8047-0000000000d5",
       "00000000-0000-4000-8047-0000000000d6",
-      "00000000-0000-4000-8047-0000000000d7"
+      "00000000-0000-4000-8047-0000000000d7",
+      "00000000-0000-4000-8047-0000000000d8"
     ]
   },
   "results": [
@@ -176,6 +185,17 @@ exit: 1
       "seconds": 0.0,
       "status": "not_attempted",
       "tenant": "lab"
+    },
+    {
+      "action": "upsert",
+      "error": null,
+      "id": "00000000-0000-4000-8047-0000000000d8",
+      "name": "Defender unchanged rule",
+      "platform": "microsoft_defender",
+      "reason": "not attempted: tenant lab failed",
+      "seconds": 0.0,
+      "status": "not_attempted",
+      "tenant": "lab"
     }
   ],
   "schema_version": 1,
@@ -189,7 +209,7 @@ exit: 1
     "delete": 0,
     "disable": 0,
     "failed": 0,
-    "not_attempted": 7,
+    "not_attempted": 8,
     "platforms": 1,
     "seconds": 0.0,
     "skipped": 0,
@@ -202,10 +222,10 @@ exit: 1
 
 ━━━ stderr · json, 1 lines
 {
-  "error": "Cannot reach microsoft_defender tenant '***' at https://login.microsoftonline.com: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)",
+  "error": "Cannot reach microsoft_defender tenant 'lab' at https://login.microsoftonline.com: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)",
   "event": "tenant_deployment_failed",
   "level": "critical",
   "platform": "microsoft_defender",
-  "tenant": "***",
+  "tenant": "lab",
   "timestamp": "0000-00-00 00:00:00"
 }

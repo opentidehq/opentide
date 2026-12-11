@@ -759,6 +759,36 @@ mod validate {
         assert!(collapsed.iter().all(|d| d.severity == Severity::Warning));
     }
 
+    /// #3359: the aliased signature is placed on its anchor's line when the
+    /// file's lines end in a lone `\r` or `\r\n`, as when they end in `\n`.
+    #[test]
+    fn a_yara_alias_on_lines_ending_in_cr_is_placed_on_its_anchor() {
+        let text = format!(
+            "{}description: &sig |\n  rule A {{ condition: true }}\nresponse:\n  alert_severity: \
+             Critical\nconfigurations:\n  bitdefender:\n    enabled: true\n    schema: \
+             platform::bitdefender::1.0\n    status: STAGING\n    yara:\n      signature: *sig\n",
+            rule(U2, "B"),
+        );
+        let place = |text: &str| {
+            let fs = workspace();
+            fs.write("/ws/objects/rules/b.yaml", text.to_owned());
+            let validation = run(&fs, &Options::default());
+            let aliased = with_code(&validation, "yara_signature_alias");
+            assert_eq!(aliased.len(), 1, "{aliased:?}");
+            (
+                aliased[0].yaml_line,
+                aliased[0].line,
+                aliased[0].column,
+                aliased[0].end_column,
+            )
+        };
+        let want = place(&text);
+        assert!(want.1.is_some() && want.3.is_some(), "{want:?}");
+        for break_ in ["\r", "\r\n"] {
+            assert_eq!(place(&text.replace('\n', break_)), want, "{break_:?}");
+        }
+    }
+
     #[test]
     fn a_google_secops_section_written_as_an_alias_is_an_error() {
         let fs = workspace();
@@ -2791,6 +2821,69 @@ mod validate {
             rule_with(U2, "B", "exabeam", &block("SAME", false)),
         );
         assert!(on(&run(&fs, &Options::default()), "exabeam_name_duplicate").is_empty());
+    }
+
+    /// A Datadog signals query's `rules` name other rules of the workspace
+    /// that have a `datadog` block: an unknown UUID, a rule with no such
+    /// block, and the rule itself are `datadog_rule_reference` errors on the
+    /// item; a rule with a block is not.
+    #[test]
+    fn datadog_rules_name_other_rules_with_a_datadog_block() {
+        const UNKNOWN: &str = "44444444-4444-4444-8444-444444444444";
+        let fs = workspace();
+        let signals = |rules: &[&str]| {
+            format!(
+                "    status: PRODUCTION\n    queries:\n      - name: seen\n        \
+                 from: signals\n        rules: [{}]\n        query: \"*\"\n    \
+                 detection:\n      window: 1h\n    cases:\n      - condition: seen > 0\n",
+                rules.join(", ")
+            )
+        };
+        let logs = "    status: PRODUCTION\n    queries:\n      - name: seen\n        \
+                    query: \"@evt.name:login\"\n    detection:\n      window: 1h\n    \
+                    cases:\n      - condition: seen > 0\n";
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            rule_with(U1, "A", "datadog", &signals(&[U2, U3, UNKNOWN, U1])),
+        );
+        fs.write(
+            "/ws/objects/rules/b.yaml",
+            rule_with(U2, "B", "datadog", logs),
+        );
+        fs.write(
+            "/ws/objects/rules/c.yaml",
+            rule_with(U3, "C", "exabeam", "    enabled: true\n    name: C\n"),
+        );
+        let validation = run(&fs, &Options::default());
+        let mut found: Vec<(String, String)> = with_code(&validation, "datadog_rule_reference")
+            .iter()
+            .map(|d| (d.field_path.join("."), d.message.clone()))
+            .collect();
+        found.sort();
+        let at = |item: usize| format!("configurations.datadog.queries.0.rules.{item}");
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert_eq!(found[0].0, at(1));
+        assert!(
+            found[0].1.contains("has no datadog block"),
+            "{}",
+            found[0].1
+        );
+        assert_eq!(found[1].0, at(2));
+        assert!(found[1].1.contains("names no rule"), "{}", found[1].1);
+        assert_eq!(found[2].0, at(3));
+        assert!(found[2].1.contains("is this rule"), "{}", found[2].1);
+        for finding in with_code(&validation, "datadog_rule_reference") {
+            assert_eq!(finding.object_uuid, U1);
+            assert!(finding.yaml_line.is_some());
+        }
+        assert_eq!(status(&validation, Check::Schema), "failed");
+        // Every name resolving, nothing is reported.
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            rule_with(U1, "A", "datadog", &signals(&[U2])),
+        );
+        let clean = run(&fs, &Options::default());
+        assert!(with_code(&clean, "datadog_rule_reference").is_empty());
     }
 
     /// #2317: a rule file that a later file with its UUID displaced has the

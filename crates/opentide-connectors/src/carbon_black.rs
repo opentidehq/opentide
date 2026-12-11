@@ -170,6 +170,9 @@ impl Org {
 /// The body of a call that sends none (a `GET`, a `DELETE`).
 const NO_BODY: Option<&Value> = None;
 
+/// The end of the path of a query's validation, a `POST` that only reads it.
+const SEARCH_VALIDATION: &str = "/search_validation";
+
 // The bodies built here, rather than read from the tenant and sent back. Each
 // struct lists its keys in sorted order, the order the `serde_json::Map` they
 // replace wrote them in, so the bytes sent are unchanged.
@@ -231,6 +234,11 @@ impl CarbonBlack {
             builder = builder
                 .header("Content-Type", "application/json")
                 .body(bytes);
+        }
+        if path.ends_with(SEARCH_VALIDATION) {
+            // A query's validation only reads it: a 429 or a gateway's 502,
+            // 503 or 504 is sent again (#3425).
+            builder = builder.idempotent();
         }
         let answer = crate::answer::exchange(cx, builder).await?;
         Ok(match sdk_error(method.as_str(), &uri, &answer) {
@@ -402,7 +410,7 @@ impl CarbonBlack {
             &org,
             crate::transport::Method::POST,
             &format!(
-                "/api/investigate/v2/orgs/{}/processes/search_validation",
+                "/api/investigate/v2/orgs/{}/processes{SEARCH_VALIDATION}",
                 seg(&cx.tenant.label, &org.key)?
             ),
             Some(&SearchValidation {
@@ -483,7 +491,7 @@ impl Search<'_> {
             cx,
             org,
             crate::transport::Method::POST,
-            &format!("{processes}/search_validation"),
+            &format!("{processes}{SEARCH_VALIDATION}"),
             Some(&SearchValidation {
                 query: &request.text,
             }),
@@ -1090,6 +1098,7 @@ impl Deployer for CarbonBlack {
             };
             Ok(DeployOutcome {
                 id_change: None,
+                sysdig: None,
                 events: Vec::new(),
                 remote_id: matches!(change, ReportChange::Created | ReportChange::Updated)
                     .then(|| request.rule_id.clone()),

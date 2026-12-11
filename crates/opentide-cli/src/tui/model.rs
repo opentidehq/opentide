@@ -264,6 +264,10 @@ pub struct LanguageServer {
     /// The workspace's catalog, which [`LanguageServer::hover`] enters on
     /// its thread as the checks did (#1142).
     catalog: Option<opentide_analysis::Catalog>,
+    /// The workspace's snapshotted Sysdig tenants, which the checks and
+    /// [`LanguageServer::hover`] resolve a Sysdig block's names against, as
+    /// `validate`, `lint` and the editor do (sysdig-1.1 1.7, #3493).
+    sysdig_tenants: Option<Arc<opentide_core::sysdig::Tenants>>,
 }
 
 impl std::fmt::Debug for LanguageServer {
@@ -292,7 +296,9 @@ impl LanguageServer {
             .as_ref()
             .and_then(|catalog| opentide_analysis::enter_catalog(catalog).ok());
         let offset = LineStarts::new(text).offset(text, line, column);
-        opentide_analysis::hover(host.as_ref(), LanguageId::TideYaml, text, offset)
+        opentide_analysis::tide::with_sysdig_tenants(self.sysdig_tenants.clone(), || {
+            opentide_analysis::hover(host.as_ref(), LanguageId::TideYaml, text, offset)
+        })
     }
 }
 
@@ -829,8 +835,8 @@ fn check_files(
     // and nothing is left behind when the scope drops. A catalog that does
     // not parse leaves the process's in use.
     let _catalog = opentide_analysis::enter_catalog(catalog).ok();
-    // The workspace's declared datasets and Elastic tenants, as the editor
-    // reads them.
+    // The workspace's declared datasets, Elastic tenants and Sysdig
+    // snapshots, as the editor reads them.
     let profiles = crate::queries::Profiles::install(&opentide_workspace::OsFs, Some(root));
     // The engine checks this thread runs below use them (#1142).
     let datasets = profiles.enter();
@@ -863,14 +869,16 @@ fn check_files(
         let file = Path::new(path);
         let mut found: Vec<opentide_core::Diagnostic> = objects.for_file(file, text);
         found.extend(
-            opentide_analysis::analyze(
-                host.as_ref(),
-                opentide_analysis::AnalyzeRequest {
-                    uri: path.clone(),
-                    language: LanguageId::TideYaml,
-                    text: text.clone(),
-                },
-            )
+            opentide_analysis::tide::with_sysdig_tenants(profiles.sysdig_tenants.clone(), || {
+                opentide_analysis::analyze(
+                    host.as_ref(),
+                    opentide_analysis::AnalyzeRequest {
+                        uri: path.clone(),
+                        language: LanguageId::TideYaml,
+                        text: text.clone(),
+                    },
+                )
+            })
             .diagnostics,
         );
         let lines = LineStarts::new(text);
@@ -919,12 +927,100 @@ fn check_files(
         advice: None,
         host: Some(host),
         catalog: Some(catalog.clone()),
+        sysdig_tenants: profiles.sysdig_tenants.clone(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #3493 (c), sysdig-1.1 1.7: the TUI's checks and hover read the
+    /// workspace's Sysdig snapshots, as `validate`, `lint` and the editor
+    /// do: a macro the tenant lacks is an error, and one it defines is
+    /// shown with the tenant's condition.
+    #[test]
+    fn the_language_server_tab_reads_the_sysdig_snapshots() {
+        let scratch = tempfile::tempdir().expect("a scratch directory");
+        let root = scratch.path();
+        let original =
+            std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(
+                "../testdata/workspaces/falco/objects/rules/terminal-shell-in-container.yaml",
+            ))
+            .expect("the Falco fixture");
+        let (start, end) = (
+            original.find("    condition: >\n").expect("a condition"),
+            original.find("    output: >-\n").expect("an output"),
+        );
+        let condition = "    condition: tenant_spawn and proc.tty != 0\n";
+        let (before, after) = (
+            original.get(..start).expect("the text before"),
+            original.get(end..).expect("the text after"),
+        );
+        let rule = format!("{before}{condition}{after}");
+        std::fs::create_dir_all(root.join("objects/rules")).expect("objects/rules");
+        let rule_path = root.join("objects/rules/rule.yaml");
+        std::fs::write(&rule_path, &rule).expect("the rule");
+        let snapshot = |macros: &str| {
+            let tenant = root.join(".opentide/catalogs/sysdig/eu3");
+            std::fs::create_dir_all(&tenant).expect("the snapshot");
+            let write = |name: &str, text: &str| {
+                std::fs::write(tenant.join(name), text).expect("a snapshot file");
+            };
+            write(
+                "meta.json",
+                r#"{"taken": "t", "tenant": "eu3", "url": "https://sysdig.invalid"}"#,
+            );
+            for name in ["policies.json", "rules.json", "lists.json"] {
+                write(name, "[]");
+            }
+            write("macros.json", macros);
+        };
+        let launch = super::super::Launch {
+            repo: Some(root.to_string_lossy().into_owned()),
+            env: crate::env::Env::default(),
+            cwd: root.to_path_buf(),
+            version: "0.0.0".into(),
+        };
+        let unknown_macro = |catalogue: &Catalogue| -> Vec<String> {
+            catalogue
+                .language_server
+                .for_path(Some(&rule_path))
+                .iter()
+                .filter(|f| f.code == "falco_unknown_macro")
+                .map(|f| f.severity.clone())
+                .collect()
+        };
+        // The snapshot lacks the macro: an error, where without one it is a
+        // warning.
+        snapshot("[]");
+        let catalogue = load(&launch).expect("the catalogue");
+        assert_eq!(unknown_macro(&catalogue), ["error"]);
+        // The snapshot defines it: no finding, and hover shows the tenant's
+        // condition.
+        snapshot(
+            r#"[{"name": "tenant_spawn", "condition": "evt.type = execve and proc.name = sh"}]"#,
+        );
+        let catalogue = load(&launch).expect("the catalogue");
+        assert!(unknown_macro(&catalogue).is_empty());
+        let line = rule
+            .lines()
+            .position(|l| l.contains("tenant_spawn"))
+            .expect("the line")
+            + 1;
+        let column = rule
+            .lines()
+            .nth(line - 1)
+            .and_then(|l| l.find("tenant_spawn"))
+            .expect("the column")
+            + 2;
+        let hover = catalogue
+            .language_server
+            .hover(&rule, line, column)
+            .expect("a hover");
+        assert!(hover.contains("proc.name = sh"), "{hover}");
+        assert!(hover.contains("eu3"), "{hover}");
+    }
 
     /// A block's finding is shown on the block's key, where `validate` and
     /// `lint` point it, not on `yaml_line + 1`, the line its value starts on

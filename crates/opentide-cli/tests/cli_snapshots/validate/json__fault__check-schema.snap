@@ -7,7 +7,7 @@ exit: 1
 view: diagnostics (code, severity, file, line, column and counts; a warning's text; log events by name; no other message text)
 
 ━━━ stdout · json
-findings: 42
+findings: 43
   issues_found | - | - | - | -
   deployment_state_uuid_mismatch | error | <WS>/.opentide/states/deployment/a82203e7-7105-4c10-9fc0-323ed6aaa69e.json | - | -
   deployment_state_shape | error | <WS>/.opentide/states/deployment/b47c0ec3-8988-40a2-b6c7-2f76b2476121.json | - | -
@@ -32,14 +32,15 @@ findings: 42
   invalid_ref | error | <WS>/objects/rules/persistent-downgrade-rule-0013.yaml | 29 | 18
   schema_validation | error | <WS>/objects/rules/persistent-harvest-rule-0024.yaml | 1 | 1
   schema_missing | error | <WS>/objects/rules/rapid-downgrade-rule-0007.yaml | 3 | 1
-  schema_validation | error | <WS>/objects/rules/rapid-exfiltration-rule-0051.yaml | 51 | 3
-  schema_validation | error | <WS>/objects/rules/rapid-injection-rule-0037.yaml | 43 | 3
+  sysdig_source_managed_only | error | <WS>/objects/rules/rapid-exfiltration-rule-0051.yaml | 72 | 13
+  sysdig_source_unknown | error | <WS>/objects/rules/rapid-injection-rule-0037.yaml | 63 | 13
   schema_validation | error | <WS>/objects/rules/rapid-injection-rule-0079.yaml | 36 | 3
   schema_validation | error | <WS>/objects/rules/rapid-loader-rule-0093.yaml | 53 | 3
   external_id_in_rule | error | <WS>/objects/rules/remote-relay-rule-0057.yaml | 67 | 14
   schema_validation | error | <WS>/objects/rules/rogue-downgrade-rule-0023.yaml | 31 | 3
   invalid_ref | error | <WS>/objects/rules/rogue-implant-rule-0015.yaml | 22 | 18
   schema_validation | error | <WS>/objects/rules/scheduled-exfiltration-rule-0027.yaml | 1 | 1
+  schema_validation | error | <WS>/objects/rules/scheduled-pivot-rule-0149.yaml | 52 | 3
   vocab_unknown | error | <WS>/objects/rules/scheduled-relay-rule-0071.yaml | 9 | 8
   schema_validation | error | <WS>/objects/rules/silent-spray-rule-0014.yaml | 9 | 13
   config_enum_unknown | error | <WS>/objects/rules/silent-spray-rule-0017.yaml | 37 | 15
@@ -53,14 +54,14 @@ findings: 42
 exit_code: 1
 report.stats.objects_checked: 872
 schema_version: 1
-summary.errors: 40
-summary.files: 39
+summary.errors: 41
+summary.files: 40
 summary.fixable: 0
 summary.objects: 872
 summary.warning_files: 1
 summary.warnings: 1
 next_actions[]: 2 items
-report.issues[]: 40 items
+report.issues[]: 41 items
 report.warnings[]: 1 items
 warnings[]: 1 items
 warnings[]: Validation reported warnings

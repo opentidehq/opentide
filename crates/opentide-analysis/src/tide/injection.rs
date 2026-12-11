@@ -1021,6 +1021,50 @@ objective:
         assert_eq!(d.suggestion.as_deref(), Some("`BY`"));
     }
 
+    /// A finding that is not empty keeps one character of width, even where
+    /// the engine's end position is clamped back to its start (a column past
+    /// the end of a line is the line's end): `start + width` is the least end,
+    /// so a finding at byte 2 of `ab` / `cd` takes the line feed after it.
+    #[test]
+    fn a_finding_past_the_end_of_a_line_keeps_one_character() {
+        use super::super::{ReadBack, remap_diagnostic};
+        use opentide_core::{LineIndex, Position, Range};
+        let source =
+            format!("{HEAD}configurations:\n  sentinel:\n    query: |\n      ab\n      cd\n");
+        let found = extract_injections(&source);
+        let [inj] = found.as_slice() else {
+            panic!("{found:?}")
+        };
+        assert_eq!(inj.inner, "ab\ncd");
+        let lines = LineIndex::new(&source);
+        let inner = LineIndex::new(&inj.inner);
+        let remap = |from: (u32, u32), to: (u32, u32)| {
+            let d = Diagnostic::error(
+                codes::KQL_PARSE_ERROR,
+                "x",
+                Range {
+                    start: Position::new(from.0, from.1),
+                    end: Position::new(to.0, to.1),
+                },
+            );
+            let budget = &mut ReadBack::of(inj.place.unwrap());
+            let d = remap_diagnostic(&source, (&lines, &inner), inj, d, budget);
+            let offset = |p: Position| opentide_core::position_to_offset(&source, p);
+            (offset(d.range.start), offset(d.range.end))
+        };
+        let ab = source.find("ab\n").unwrap();
+        let cd = source.find("cd\n").unwrap();
+        // Inside a line: as given.
+        assert_eq!(remap((0, 0), (0, 2)), (ab, ab + 2));
+        // Empty stays empty.
+        assert_eq!(remap((0, 2), (0, 2)), (ab + 2, ab + 2));
+        // Not empty, but its end is clamped to its start: one byte wide, the
+        // line feed. A column well past the line's end is the same.
+        assert_eq!(remap((0, 2), (0, 3)), (ab + 2, ab + 3));
+        assert_eq!(remap((0, 2), (0, 9)), (ab + 2, ab + 3));
+        assert_eq!(remap((1, 0), (1, 2)), (cd, cd + 2));
+    }
+
     /// #3125: a fix in a query inside a list item reads back too (the
     /// re-read scalar keeps its key's column).
     #[test]

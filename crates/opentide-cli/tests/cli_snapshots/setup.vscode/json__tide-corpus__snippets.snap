@@ -629,12 +629,14 @@ objective:
         #search_string: false
         #trigger_condition: false
         #trigger_time: false
+    #allowed:
+      #- 
   #correlation_search: false
 
 ━━━ ws/.opentide/templates/platforms/sysdig.template.yaml · created 0644
   #enabled: false
   #name: 
-  schema: platform::sysdig::1.0
+  schema: platform::sysdig::1.1
   status: 
   #flags:
     #- 
@@ -668,7 +670,7 @@ objective:
       #items:
         #- 
   #policies:
-    #- 
+    #- 3
   #minimum_engine_version: 3
 
 ━━━ ws/.opentide/templates/rule.1.0.template.yaml · created 0644
@@ -999,6 +1001,8 @@ configurations:
           #search_string: false
           #trigger_condition: false
           #trigger_time: false
+      #allowed:
+        #- 
     #correlation_search: false
   #sentinel_one:
     #enabled: false
@@ -1248,7 +1252,7 @@ configurations:
   #sysdig:
     #enabled: false
     #name: 
-    #schema: platform::sysdig::1.0
+    #schema: platform::sysdig::1.1
     #status: 
     #flags:
       #- 
@@ -1282,7 +1286,7 @@ configurations:
         #items:
           #- 
     #policies:
-      #- 
+      #- 3
     #minimum_engine_version: 3
   #bitdefender:
     #enabled: false
@@ -1485,17 +1489,33 @@ configurations:
         #max: 
         #new_value:
           #- 
+        #location: 
+        #rules:
+          #- 
     #detection:
       #method: threshold
       #window: 5m
       #learning: 
+      #learning_threshold: 0
       #forget_after: 
       #bucket: 
       #tolerance: 3
+      #baseline_user_locations: false
       #detect_ip_transitions: false
+      #signal_title: 
+      #default_severity: info
+      #default_notify:
+        #- 
+      #steps:
+        #- name: 
+          #condition: 
+          #window: 1m
+          #within: 1m
     #cases:
       #- condition: 
         #name: 
+        #query: |
+          #...
         #severity: info
         #notify:
           #- 
@@ -1510,6 +1530,13 @@ configurations:
       #...
     #tags:
       #- 
+    #schedule:
+      #rrule: "FREQ=HOURLY;INTERVAL=1"
+      #timezone: UTC
+      #start: 
+    #calculated_fields:
+      #- name: 
+        #expression: 
 
 ━━━ ws/.opentide/templates/rule.1.1.template.yaml · created 0644
 name: 
@@ -1840,6 +1867,8 @@ configurations:
           #search_string: false
           #trigger_condition: false
           #trigger_time: false
+      #allowed:
+        #- 
     #correlation_search: false
   #sentinel_one:
     #enabled: false
@@ -2089,7 +2118,7 @@ configurations:
   #sysdig:
     #enabled: false
     #name: 
-    #schema: platform::sysdig::1.0
+    #schema: platform::sysdig::1.1
     #status: 
     #flags:
       #- 
@@ -2123,7 +2152,7 @@ configurations:
         #items:
           #- 
     #policies:
-      #- 
+      #- 3
     #minimum_engine_version: 3
   #bitdefender:
     #enabled: false
@@ -2326,17 +2355,33 @@ configurations:
         #max: 
         #new_value:
           #- 
+        #location: 
+        #rules:
+          #- 
     #detection:
       #method: threshold
       #window: 5m
       #learning: 
+      #learning_threshold: 0
       #forget_after: 
       #bucket: 
       #tolerance: 3
+      #baseline_user_locations: false
       #detect_ip_transitions: false
+      #signal_title: 
+      #default_severity: info
+      #default_notify:
+        #- 
+      #steps:
+        #- name: 
+          #condition: 
+          #window: 1m
+          #within: 1m
     #cases:
       #- condition: 
         #name: 
+        #query: |
+          #...
         #severity: info
         #notify:
           #- 
@@ -2351,6 +2396,13 @@ configurations:
       #...
     #tags:
       #- 
+    #schedule:
+      #rrule: "FREQ=HOURLY;INTERVAL=1"
+      #timezone: UTC
+      #start: 
+    #calculated_fields:
+      #- name: 
+        #expression: 
 
 ━━━ ws/.opentide/templates/threat.1.0.template.yaml · created 0644
 name: 
@@ -2867,6 +2919,8 @@ threat:
             "          #search_string: false",
             "          #trigger_condition: false",
             "          #trigger_time: false",
+            "      #allowed:",
+            "        #- ",
             "    #correlation_search: false",
             "  #sentinel_one:",
             "    #enabled: false",
@@ -3116,7 +3170,7 @@ threat:
             "  #sysdig:",
             "    #enabled: false",
             "    #name: ",
-            "    #schema: platform::sysdig::1.0",
+            "    #schema: platform::sysdig::1.1",
             "    #status: ",
             "    #flags:",
             "      #- ",
@@ -3150,7 +3204,7 @@ threat:
             "        #items:",
             "          #- ",
             "    #policies:",
-            "      #- ",
+            "      #- 3",
             "    #minimum_engine_version: 3",
             "  #bitdefender:",
             "    #enabled: false",
@@ -3353,17 +3407,33 @@ threat:
             "        #max: ",
             "        #new_value:",
             "          #- ",
+            "        #location: ",
+            "        #rules:",
+            "          #- ",
             "    #detection:",
             "      #method: threshold",
             "      #window: 5m",
             "      #learning: ",
+            "      #learning_threshold: 0",
             "      #forget_after: ",
             "      #bucket: ",
             "      #tolerance: 3",
+            "      #baseline_user_locations: false",
             "      #detect_ip_transitions: false",
+            "      #signal_title: ",
+            "      #default_severity: info",
+            "      #default_notify:",
+            "        #- ",
+            "      #steps:",
+            "        #- name: ",
+            "          #condition: ",
+            "          #window: 1m",
+            "          #within: 1m",
             "    #cases:",
             "      #- condition: ",
             "        #name: ",
+            "        #query: |",
+            "          #...",
             "        #severity: info",
             "        #notify:",
             "          #- ",
@@ -3377,7 +3447,14 @@ threat:
             "    #message: |",
             "      #...",
             "    #tags:",
-            "      #- "
+            "      #- ",
+            "    #schedule:",
+            "      #rrule: \"FREQ=HOURLY;INTERVAL=1\"",
+            "      #timezone: UTC",
+            "      #start: ",
+            "    #calculated_fields:",
+            "      #- name: ",
+            "        #expression: "
         ]
     },
     "Platform configuration : Carbon Black Cloud Enterprise EDR Template": {
@@ -3960,6 +4037,8 @@ threat:
             "        #search_string: false",
             "        #trigger_condition: false",
             "        #trigger_time: false",
+            "    #allowed:",
+            "      #- ",
             "  #correlation_search: false"
         ]
     },
@@ -3971,7 +4050,7 @@ threat:
             "",
             "  #enabled: false",
             "  #name: ",
-            "  schema: platform::sysdig::1.0",
+            "  schema: platform::sysdig::1.1",
             "  status: ${1:status}",
             "  #flags:",
             "    #- ",
@@ -4005,7 +4084,7 @@ threat:
             "      #items:",
             "        #- ",
             "  #policies:",
-            "    #- ",
+            "    #- 3",
             "  #minimum_engine_version: 3"
         ]
     }

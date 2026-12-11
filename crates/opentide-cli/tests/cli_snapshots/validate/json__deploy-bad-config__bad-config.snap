@@ -85,9 +85,9 @@ exit: 1
     "stats": {
       "id_workers": "<CORES>",
       "object_workers": "<CORES>",
-      "objects_checked": 29,
+      "objects_checked": 30,
       "parallel": "<CORES>",
-      "queries_checked": 24,
+      "queries_checked": 25,
       "wall_ms": 0.0,
       "workers": "<CORES>"
     },
@@ -99,8 +99,8 @@ exit: 1
     "errors": 1,
     "files": 1,
     "fixable": 0,
-    "objects": 29,
-    "queries": 24,
+    "objects": 30,
+    "queries": 25,
     "warning_files": 0,
     "warnings": 0
   },

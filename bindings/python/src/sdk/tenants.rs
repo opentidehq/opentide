@@ -21,6 +21,47 @@ use serde::Serialize;
 
 use super::{failure, from_facade, to_json};
 
+/// A Sysdig policy id `deploy` takes: an integer (a plan entry's
+/// `policies`), written as its canonical decimal text, or text, passed as it
+/// is for the connector to read strictly. A boolean, though Python counts it
+/// an integer, is refused.
+struct PolicyId(String);
+
+impl<'py> FromPyObject<'_, 'py> for PolicyId {
+    type Error = PyErr;
+
+    #[cfg(feature = "stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = pyo3::inspect::PyStaticExpr::BinOp {
+        left: &pyo3::inspect::PyStaticExpr::Name { id: "int" },
+        op: pyo3::inspect::PyStaticOperator::BitOr,
+        right: &pyo3::inspect::PyStaticExpr::Name { id: "str" },
+    };
+
+    fn extract(item: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        if item.is_instance_of::<pyo3::types::PyBool>() {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "policies: a Sysdig policy id is an integer or decimal text, not a boolean",
+            ));
+        }
+        if item.is_instance_of::<pyo3::types::PyInt>() {
+            return item
+                .extract::<i64>()
+                .map(|id| Self(id.to_string()))
+                .map_err(|_| {
+                    pyo3::exceptions::PyOverflowError::new_err(
+                        "policies: a Sysdig policy id is out of range: it must fit in a signed \
+                     64-bit integer",
+                    )
+                });
+        }
+        item.extract::<String>().map(Self).map_err(|_| {
+            pyo3::exceptions::PyTypeError::new_err(
+                "policies: a Sysdig policy id is an integer or decimal text",
+            )
+        })
+    }
+}
+
 /// An option's value the facade cannot take: `usage_invalid_value`.
 fn invalid(message: String) -> PyErr {
     failure("usage_invalid_value", message)
@@ -268,9 +309,11 @@ impl Connection {
     /// rule *rule_id* on the tenant, sending *body* (a deploy plan's
     /// payload) as its bytes: an awaitable of `{remote_id, operation,
     /// warnings}`, as
-    /// JSON. *policies* are Sysdig's runtime policies for the rule (a plan
-    /// entry's `policies`); `None` takes the tenant's. A `delete` takes no
-    /// *body*; the other operations need one (`usage_invalid_value`).
+    /// JSON. *policies* are Sysdig's runtime policies for the rule, Sysdig
+    /// policy ids as integers or decimal text (a plan entry's `policies`);
+    /// `None` takes the tenant's for the rule's source. A policy name fails
+    /// the rule with `sysdig_policy_id`. A `delete` takes no *body*; the
+    /// other operations need one (`usage_invalid_value`).
     #[pyo3(signature = (rule_id, operation, body=None, *, policies=None))]
     fn deploy<'py>(
         &self,
@@ -278,7 +321,7 @@ impl Connection {
         rule_id: String,
         operation: &str,
         body: Option<Vec<u8>>,
-        policies: Option<Vec<String>>,
+        policies: Option<Vec<PolicyId>>,
     ) -> PyResult<Pending<'py>> {
         let operation = match operation {
             "create" => Operation::Create,
@@ -305,7 +348,7 @@ impl Connection {
                 )));
             }
         }
-        .with_policies(policies);
+        .with_policies(policies.map(|policies| policies.into_iter().map(|id| id.0).collect()));
         let connection = Arc::clone(&self.inner);
         pending(py, async move {
             let outcome = connection

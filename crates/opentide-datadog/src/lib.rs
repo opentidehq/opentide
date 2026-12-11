@@ -8,9 +8,9 @@
 //!
 //! The parser is pure Rust: a logos lexer (`lexer`) and a hand-written grammar (`parser`) over
 //! the `opentide-parse` toolkit, into a lossless rowan tree whose shape `datadog.ungram` states.
-//! AND (written or implied) binds tighter than OR, as VRL reads it. [`analyze`] reports the first
-//! syntax error, else the checks of RFC §6.7, and the highlight of §6.8, from one walk of the
-//! tree. See `docs/engine/DATADOG.md`.
+//! AND (written or implied) binds tighter than OR, as rules and Logs Search read it (the
+//! probes of #1918). [`analyze`] reports the first syntax error, else the checks of RFC §6.7,
+//! and the highlight of §6.8, from one walk of the tree. See `docs/engine/DATADOG.md`.
 //!
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.

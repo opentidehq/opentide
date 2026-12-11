@@ -791,6 +791,13 @@ fn initialized(session: &mut Session) {
         // event, for the folder (a branch switch).
         "**/.opentide/states".to_string(),
         "**/.opentide/states/deployment".to_string(),
+        // The Sysdig tenants' snapshots `opentide sync sysdig` writes, which
+        // a rule's `policies` is completed and checked against (#3453) and a
+        // Sysdig block's names resolve against (#3493), and their folders: a
+        // sync swaps a tenant's folder in whole.
+        "**/.opentide/catalogs/sysdig/**".to_string(),
+        "**/.opentide/catalogs".to_string(),
+        "**/.opentide/catalogs/sysdig".to_string(),
     ]
     .into_iter()
     .map(|glob| lsp::FileSystemWatcher {
@@ -1150,11 +1157,29 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
         } else if normalized.contains(".opentide/configurations/") {
             configuration_changed(session, &path);
             everything = true;
+        } else if is_sysdig_snapshot(&normalized) {
+            // Every open Sysdig rule reads the snapshots: its analysis is
+            // out of date ([`Session::sysdig_policies`] reads them again), and
+            // its names resolve against them (#3493).
+            if let Some(root) = session.root_for(&path).and_then(|i| session.roots.get(i)) {
+                root.drop_sysdig();
+            }
+            session.touch();
+            everything = true;
         }
     }
     if everything {
         session.mark_all();
     }
+}
+
+/// Whether `path` (with `/` separators) is a Sysdig tenant's snapshot or a
+/// folder holding them: anything under `.opentide/catalogs/sysdig/`, or one
+/// of the two folders above it.
+fn is_sysdig_snapshot(path: &str) -> bool {
+    path.ends_with("/.opentide/catalogs")
+        || path.ends_with("/.opentide/catalogs/sysdig")
+        || path.contains("/.opentide/catalogs/sysdig/")
 }
 
 /// The roots other than `skip` that layer the folder holding the file at
@@ -1747,6 +1772,26 @@ struct ItemData {
 /// both read from the text. The client's own column is not used: past the end
 /// of its line it names no character, while `offset` is clamped to the line
 /// (#2930). `offset` is the clamped caret, `word_start` at or before it.
+/// Where the value being typed at the end of `before` starts: after the
+/// last `[` or `,` of its line and the blanks after it (a flow list), else
+/// after a block list's `- `, else at `word_start`.
+fn value_start(before: &str, word_start: usize) -> usize {
+    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+    let line = crate::cut(before, line_start, before.len());
+    let skip_blanks = |from: usize| {
+        let rest = crate::cut(line, from, line.len());
+        line_start + from + (rest.len() - rest.trim_start_matches([' ', '\t']).len())
+    };
+    if let Some(at) = line.rfind(['[', ',']) {
+        return skip_blanks(at + 1);
+    }
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    if crate::cut(line, indent, line.len()).starts_with('-') {
+        return skip_blanks(indent + 1);
+    }
+    word_start
+}
+
 fn completion_edit_range(text: &str, word_start: usize, offset: usize) -> lsp::Range {
     span_range(text, ByteSpan::new(word_start, offset))
 }
@@ -1774,6 +1819,9 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
     });
     let dotted = crate::cut(before, word_start, before.len());
     let edit_range = completion_edit_range(&doc.text, word_start, offset);
+    // An item with its own insert text replaces the item's whole value typed
+    // so far: a policy searched by `Runtime det` or a non-ASCII name (#3453).
+    let value_range = completion_edit_range(&doc.text, value_start(before, word_start), offset);
     let found = if doc.language == LanguageId::Config {
         configuration_completions(
             crate::models::configuration_schemas(),
@@ -1792,7 +1840,11 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
             // Any label that extends the typed word replaces the whole of
             // it: a client that splits words at `.` would otherwise filter
             // and insert after the last dot.
-            let dotted_edit = !dotted.is_empty() && c.label.starts_with(dotted);
+            // An item with its own insert text replaces the typed word too:
+            // `10` typed for `Runtime · falco · 101` is a prefix of the id,
+            // not of the label.
+            let dotted_edit =
+                (!dotted.is_empty() && c.label.starts_with(dotted)) || c.insert_text.is_some();
             let field = (c.kind == "enum")
                 .then(|| c.detail.as_deref()?.split_once(' '))
                 .flatten();
@@ -1821,7 +1873,12 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
                     })
                 });
             let detail_resolved = resolvable && session.caps.resolve_completion_detail;
-            let new_text = insert_text(&c.label, c.label_detail.as_deref());
+            // An item that inserts other text than its label (a Sysdig
+            // policy's id, #3453) says so.
+            let new_text = c
+                .insert_text
+                .clone()
+                .unwrap_or_else(|| insert_text(&c.label, c.label_detail.as_deref()));
             // A client that shows no `labelDetails` reads the name as the detail.
             let named_detail = c
                 .label_detail
@@ -1851,7 +1908,11 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
                     .clone()
                     .or_else(|| dotted_edit.then(|| c.label.clone())),
                 text_edit: dotted_edit.then_some(lsp::CompletionTextEdit::Edit(lsp::TextEdit {
-                    range: edit_range,
+                    range: if c.insert_text.is_some() {
+                        value_range
+                    } else {
+                        edit_range
+                    },
                     new_text,
                 })),
                 data: serde_json::to_value(data).ok(),
@@ -2023,7 +2084,7 @@ fn handle_signature_help(
 /// The UUID under the cursor, the cursor touching either end. A column past
 /// the end of its line is on no UUID.
 pub(crate) fn uuid_at(text: &str, position: lsp::Position) -> Option<String> {
-    let line = text.lines().nth(position.line as usize)?;
+    let line = opentide_core::text::lines(text).nth(position.line as usize)?;
     if position.character as usize > line.encode_utf16().count() {
         return None;
     }
@@ -3025,6 +3086,27 @@ fn handle_inlay(
                     data: None,
                 }
             })
+            .chain(
+                // A policy's current name after a stale `# <name>` (#3453).
+                opentide_analysis::tide::sysdig_policies::inlay_hints(
+                    &doc.text,
+                    &host.sysdig_policies(),
+                )
+                .into_iter()
+                .filter(|h| {
+                    h.position.line >= requested.start.line && h.position.line <= requested.end.line
+                })
+                .map(|h| lsp::InlayHint {
+                    position: lsp_position(h.position),
+                    label: lsp::InlayHintLabel::String(h.label),
+                    kind: None,
+                    text_edits: None,
+                    tooltip: None,
+                    padding_left: Some(true),
+                    padding_right: None,
+                    data: None,
+                }),
+            )
             .collect(),
     )
 }
@@ -3040,14 +3122,17 @@ fn handle_selection_range(
 /// The selection chains at `positions`: the text's lines and indents are
 /// read once for the request, not once per position (#2929's follow-up).
 fn selection_ranges(text: &str, positions: &[lsp::Position]) -> Vec<lsp::SelectionRange> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    // The byte span of each line, `\n` excluded.
-    let mut spans = Vec::with_capacity(lines.len());
-    let mut start = 0;
-    for line in &lines {
-        spans.push(ByteSpan::new(start, start + line.len()));
-        start += line.len() + 1;
-    }
+    // The byte span of each line, its break excluded: LSP 3.17's lines (`\n`,
+    // `\r\n` as one break, a lone `\r`), with the empty last line of a text
+    // that ends in a break (#3313).
+    let spans: Vec<ByteSpan> = opentide_core::text::line_bounds(text)
+        .into_iter()
+        .map(|(start, end)| ByteSpan::new(start, end))
+        .collect();
+    let lines: Vec<&str> = spans
+        .iter()
+        .map(|span| text.get(span.start..span.end).unwrap_or(""))
+        .collect();
     let indents = indents(&lines);
     positions
         .iter()
@@ -3058,8 +3143,8 @@ fn selection_ranges(text: &str, positions: &[lsp::Position]) -> Vec<lsp::Selecti
 /// The selection chain at `position`: the line, then the indented block that
 /// encloses it. Every parent contains its child (LSP 3.17, `SelectionRange`),
 /// at every position. Lines are the server's own (`opentide_core`'s proved
-/// position model, which every other answer uses): they end at `\n`, and a
-/// `\r` is a column of its line, so a text that ends in a line break has a
+/// position model, which every other answer uses): they end at `\n`, `\r\n`
+/// or a lone `\r`, so a text that ends in a line break has a
 /// last, empty line, and a caret there is answered by that empty range alone
 /// (nothing on earlier lines contains it). A position past the end of the
 /// text is clamped to its last line. A parent equal to its child is left out.
@@ -3097,7 +3182,7 @@ fn selection_range_at(
     reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
 )]
 pub(crate) fn folding_ranges(text: &str) -> Vec<(u32, u32)> {
-    let lines: Vec<&str> = text.lines().collect();
+    let lines: Vec<&str> = opentide_core::text::lines(text).collect();
     let last = lines.len().saturating_sub(1);
     // The blocks are `crate::blocks`' (proved): each line is read once.
     crate::blocks::fold_ends(&indents(&lines))
@@ -3272,6 +3357,44 @@ fn handle_custom_highlight(params: custom::TextParams) -> Result<Value, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An item that inserts its own text replaces the value typed: after a
+    /// flow list's `[` or `,` and blanks, a block list's `- `, else the word.
+    #[test]
+    fn a_value_starts_after_its_list_marker() {
+        for (before, start) in [
+            ("x\n    - Runtime det", 8),
+            ("x\n    -  Dé", 9),
+            ("x\n    policies: [101,  Run", 23),
+            ("x\n    policies: [Run", 17),
+            ("x\n\tpolicies:[a, b", 16),
+            ("x\n    name: Run", 99),
+        ] {
+            assert_eq!(value_start(before, 99), start, "{before:?}");
+        }
+    }
+
+    /// A Sysdig snapshot, a tenant's folder, and the two folders above it
+    /// are snapshot changes; nothing else under `.opentide/catalogs/` is.
+    #[test]
+    fn a_snapshot_change_is_one_under_the_sysdig_catalogs() {
+        for path in [
+            "/ws/.opentide/catalogs",
+            "/ws/.opentide/catalogs/sysdig",
+            "/ws/.opentide/catalogs/sysdig/eu3",
+            "/ws/.opentide/catalogs/sysdig/eu3/policies.json",
+        ] {
+            assert!(is_sysdig_snapshot(path), "{path}");
+        }
+        for path in [
+            "/ws/.opentide/catalogs/other/x.json",
+            "/ws/.opentide/catalogs/sysdigs",
+            "/ws/objects/catalogs/sysdig.yaml",
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+        ] {
+            assert!(!is_sysdig_snapshot(path), "{path}");
+        }
+    }
 
     fn selection_range_of(text: &str, p: lsp::Position) -> lsp::SelectionRange {
         selection_ranges(text, &[p]).remove(0)
@@ -3681,6 +3804,21 @@ mod tests {
         );
         assert_eq!(uuid_at(&text, pos(start + uuid.len() as u32 + 1)), None);
         assert_eq!(uuid_at(&text, lsp::Position::new(1, 0)), None);
+    }
+
+    /// #3313: a lone `\r` ends a line, so a caret on the second line of a
+    /// `\r` text finds the UUID there, and a caret past the first line's end
+    /// does not borrow the next line.
+    #[test]
+    fn uuid_at_reads_lines_that_end_in_a_lone_cr() {
+        let uuid = "00000000-0000-4000-8000-000000000001";
+        let text = format!("name: x\rid: {uuid}\r\nend: 1\r");
+        assert_eq!(
+            uuid_at(&text, lsp::Position::new(1, 6)).as_deref(),
+            Some(uuid)
+        );
+        assert_eq!(uuid_at(&text, lsp::Position::new(0, 6)), None);
+        assert_eq!(uuid_at(&text, lsp::Position::new(2, 0)), None);
     }
 
     #[test]

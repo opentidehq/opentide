@@ -1,8 +1,9 @@
 # The release pipeline: every artifact opentide ships, built once, verified
 # once, kept as this run's artifacts. One definition for its three callers:
 #
-#   - ci.yml's `release` job: a release pull request (every OS) and the
-#     nightly, at a development version (PyPI X.Y.Z.devN, npm X.Y.Z-dev.N);
+#   - release-check.yml's `release` job: a release pull request (every OS),
+#     Run workflow, and the nightly (nightly.yml calls release-check.yml), at a
+#     development version (PyPI X.Y.Z.devN, npm X.Y.Z-dev.N);
 #   - publish.yml's `build` job: a release or a candidate, at its version and
 #     tag; its own jobs then attest, tag and publish exactly these files
 #     (`dry_run` stops after this workflow).
@@ -377,9 +378,9 @@ jobs:
           node-version: "22"
           package-manager-cache: false
       # The prebuilt release; its version must match the wasm-bindgen crate in Cargo.lock.
-      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
-          tool: wasm-bindgen@0.2.128
+          tool: wasm-bindgen@0.2.130
       - run: bash scripts/engine/build-wasm.sh
       - name: build the opentide command line (wasm32-wasip1)
         run: bash scripts/engine/build-wasm.sh cli
@@ -462,7 +463,7 @@ jobs:
           package-manager-cache: false
       # Prebuilt and checksummed by install-action. cargo-cyclonedx 0.5.10 has
       # no prebuilt release there, so it is compiled (`cargo install`).
-      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-about@0.8.4
       - name: cargo-cyclonedx

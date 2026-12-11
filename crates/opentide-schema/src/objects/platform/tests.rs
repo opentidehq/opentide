@@ -56,7 +56,15 @@ fn the_registry_is_closed_and_in_the_containers_order() {
         .collect();
     assert_eq!(keys, crate::objects::RuleConfigurations::PLATFORMS);
     for entry in PLATFORM_CONFIG_MODELS {
-        assert_eq!(entry.schema, format!("platform::{}::1.0", entry.key));
+        // Sysdig's newest revision is 1.1, which still reads a 1.0 block
+        // (sysdig-1.1); every other platform has one revision, 1.0.
+        if entry.key == "sysdig" {
+            assert_eq!(entry.schema, "platform::sysdig::1.1");
+            assert_eq!(entry.earlier, ["platform::sysdig::1.0"]);
+        } else {
+            assert_eq!(entry.schema, format!("platform::{}::1.0", entry.key));
+            assert!(entry.earlier.is_empty(), "{}", entry.key);
+        }
     }
     assert_eq!(registered_model("sysdig").unwrap().model, "SysdigConfig");
     assert_eq!(registered_model("sentinal"), None);
@@ -849,7 +857,6 @@ fn sysdig_shape_and_tuning_cases() -> Vec<(&'static str, Json)> {
             "sysdig_priority",
             merged(&r, &json!({"priority": "SEVERE"})),
         ),
-        ("sysdig_source", merged(&r, &json!({"source": "K8s-Audit"}))),
         (
             "sysdig_exception_shape",
             merged(&r, &json!({"exceptions": [{"name": "", "fields": "a"}]})),
@@ -989,6 +996,130 @@ fn sysdig_each_constraint_reports_its_code() {
         assert!(codes.contains(code), "{code}: {block} gave {codes:?}");
         assert!(errors("sysdig", &block).contains(code), "{code}");
     }
+}
+
+/// #3446: a source Sysdig does not run is refused at `source`, with the
+/// source to write; one only Sysdig-managed policies hold is refused too.
+/// Neither is a named-check code, so a block whose only fault it is converts.
+#[test]
+fn sysdig_source_is_one_sysdig_runs() {
+    let r = rule();
+    let upstream = merged(&r, &json!({"source": "aws_cloudtrail"}));
+    let found = errors("sysdig", &upstream);
+    assert!(
+        found.starts_with("source: ") && found.contains("`awscloudtrail`"),
+        "{found}"
+    );
+    let issue = sysdig::source_issue(json_node(&upstream).node()).unwrap();
+    assert_eq!(issue.code, "sysdig_source_unknown");
+    assert_eq!(issue.suggestion, Some("awscloudtrail"));
+    assert!(sysdig::block_codes(json_node(&upstream).node()).is_empty());
+    let errors_of = |block: &Json| match parse_platform_config("sysdig", json_node(block).node()) {
+        Err(ParseError::Invalid(errors)) => errors,
+        other => panic!("{block}: {other:?}"),
+    };
+    let [error] = errors_of(&upstream).try_into().unwrap();
+    assert_eq!(
+        error.kind,
+        crate::ErrorKind::Constraint("sysdig_source_unknown")
+    );
+    assert_eq!(error.field_path(), ["source"]);
+    assert_eq!(error.input.as_deref(), Some("aws_cloudtrail"));
+    assert_eq!(
+        error.context.get("suggestion").map(String::as_str),
+        Some("awscloudtrail")
+    );
+
+    let typo = merged(&r, &json!({"source": "gcp_auditlogs"}));
+    let issue = sysdig::source_issue(json_node(&typo).node()).unwrap();
+    assert_eq!(issue.suggestion, Some("gcp_auditlog"));
+    let plugin = merged(&r, &json!({"source": "my_plugin"}));
+    let issue = sysdig::source_issue(json_node(&plugin).node()).unwrap();
+    assert_eq!(issue.suggestion, None);
+    assert!(
+        issue.message.contains("`awscloudtrail`"),
+        "{}",
+        issue.message
+    );
+
+    let managed = merged(&r, &json!({"source": "observation"}));
+    let [error] = errors_of(&managed).try_into().unwrap();
+    assert_eq!(
+        error.kind,
+        crate::ErrorKind::Constraint("sysdig_source_managed_only")
+    );
+    assert!(!error.context.contains_key("suggestion"));
+
+    // A malformed name is unknown too (sysdig-1.1 retires `sysdig_source`),
+    // with the source it spells.
+    let shape = merged(&r, &json!({"source": "K8s-Audit"}));
+    let issue = sysdig::source_issue(json_node(&shape).node()).unwrap();
+    assert_eq!(issue.code, "sysdig_source_unknown");
+    assert_eq!(issue.suggestion, Some("k8s_audit"));
+    assert!(sysdig::block_codes(json_node(&shape).node()).is_empty());
+    // A block without `status` is left to the missing field.
+    assert!(sysdig::source_issue(json_node(&json!({"source": "x"})).node()).is_none());
+
+    for source in opentide_core::sysdig::SOURCES
+        .iter()
+        .filter(|s| s.custom_rules)
+    {
+        let block = merged(&r, &json!({"source": source.name}));
+        let PlatformConfig::Sysdig(config) = valid("sysdig", &block) else {
+            unreachable!()
+        };
+        assert!(config.validate_with(&Pins::default()).is_ok(), "{block}");
+    }
+}
+
+/// A tuning must not set `source` at all: it is `sysdig_tuning_keys`, and no
+/// source is suggested for a key the block must drop (#3446 review).
+#[test]
+fn sysdig_a_tuning_source_is_only_a_tuning_key() {
+    let block = merged(
+        &tuning(),
+        &json!({"condition": "and x", "source": "aws_cloudtrail"}),
+    );
+    assert!(sysdig::source_issue(json_node(&block).node()).is_none());
+    let found = errors("sysdig", &block);
+    assert!(found.contains("sysdig_tuning_keys"), "{found}");
+    assert!(!found.contains("sysdig_source_unknown"), "{found}");
+}
+
+/// A block built in memory (the SDK's) is judged the same way.
+#[test]
+fn sysdig_source_in_memory_is_judged_too() {
+    let PlatformConfig::Sysdig(mut config) = valid("sysdig", &rule()) else {
+        unreachable!()
+    };
+    config.source = Some("aws_cloudtrail".to_owned());
+    let error = config
+        .validate_with(&Pins::default())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("sysdig_source_unknown"), "{error}");
+    config.source = Some("observation".to_owned());
+    let error = config
+        .validate_with(&Pins::default())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("sysdig_source_managed_only"), "{error}");
+    config.source = Some("awscloudtrail".to_owned());
+    assert!(config.validate_with(&Pins::default()).is_ok());
+    // A tuning's source is `sysdig_tuning_keys`' alone, not a source finding.
+    let PlatformConfig::Sysdig(mut tuned) =
+        valid("sysdig", &merged(&tuning(), &json!({"condition": "and x"})))
+    else {
+        unreachable!()
+    };
+    tuned.source = Some(String::new());
+    assert!(tuned.validate_with(&Pins::default()).is_ok());
+    tuned.source = Some("aws_cloudtrail".to_owned());
+    let error = tuned
+        .validate_with(&Pins::default())
+        .unwrap_err()
+        .to_string();
+    assert!(!error.contains("sysdig_source_unknown"), "{error}");
 }
 
 #[test]
@@ -1804,4 +1935,155 @@ fn sentinel_one_refuses_a_window_that_is_not_positive() {
         report.contains("cool_off \"0m\" must be a positive number"),
         "{report}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Sysdig's revisions and policy ids (sysdig-1.1, #3447).
+// ---------------------------------------------------------------------------
+
+/// Each error of a Sysdig block: its path, its code and its message.
+fn sysdig_findings(block: &Json) -> Vec<(String, String, String)> {
+    match parse_platform_config("sysdig", json_node(block).node()) {
+        Ok(_) => Vec::new(),
+        Err(ParseError::Invalid(errors)) => errors
+            .iter()
+            .map(|error| {
+                (
+                    error.field_path().join("."),
+                    error.code(crate::error::Surface::Object).to_owned(),
+                    crate::support::sdk_message(error),
+                )
+            })
+            .collect(),
+        Err(ParseError::UnknownPlatform(message)) => panic!("{message}"),
+    }
+}
+
+fn sysdig_block(policies: &Json) -> Json {
+    json!({"status": "STAGING", "condition": "proc.name = sh", "policies": policies})
+}
+
+/// A Sysdig block declares 1.1, or 1.0, which is read under 1.1's rules;
+/// any other identifier is refused, naming both.
+#[test]
+fn a_sysdig_block_declares_1_1_or_1_0_read_as_1_1() {
+    for schema in ["platform::sysdig::1.1", "platform::sysdig::1.0"] {
+        let block = merged(&sysdig_block(&json!([101])), &json!({"schema": schema}));
+        let PlatformConfig::Sysdig(sysdig) = valid("sysdig", &block) else {
+            unreachable!()
+        };
+        assert_eq!(sysdig.platform_schema.as_deref(), Some(schema));
+        assert_eq!(sysdig.policies, Some(vec![101]));
+    }
+    let wrong = merged(
+        &sysdig_block(&json!([101])),
+        &json!({"schema": "platform::sysdig::2.0"}),
+    );
+    assert_eq!(
+        errors("sysdig", &wrong),
+        "schema: unknown platform schema \"platform::sysdig::2.0\": this block's schema is \
+         \"platform::sysdig::1.0\" or \"platform::sysdig::1.1\""
+    );
+    // A 1.0 block is held to 1.1's rules: a policy name is refused.
+    let old = merged(
+        &sysdig_block(&json!(["opentide managed detections"])),
+        &json!({"schema": "platform::sysdig::1.0"}),
+    );
+    assert_eq!(sysdig_findings(&old)[0].1, "sysdig_policy_id");
+    let entry = registered_model("sysdig").unwrap();
+    assert_eq!(
+        schema::schema_identifiers(entry),
+        ["platform::sysdig::1.1", "platform::sysdig::1.0"]
+    );
+    assert_eq!(
+        schema::schema_identifiers(registered_model("splunk").unwrap()),
+        ["platform::splunk::1.0"]
+    );
+    assert_eq!(
+        schema::root_extras(entry)["property_extras"]["schema"]["default"],
+        "platform::sysdig::1.1"
+    );
+}
+
+/// `policies` is a non-empty list of distinct positive ids: a name, a
+/// numeric string, any other item or an id twice is `sysdig_policy_id`,
+/// each where it is; an empty list is `sysdig_policy_required`, a scalar a
+/// type error.
+#[test]
+fn sysdig_policies_are_distinct_positive_ids() {
+    assert!(sysdig_findings(&sysdig_block(&json!([101, 102]))).is_empty());
+    assert!(sysdig_findings(&sysdig_block(&Json::Null)).is_empty());
+    assert_eq!(
+        sysdig_findings(&sysdig_block(&json!([
+            101,
+            "opentide managed detections",
+            "102"
+        ]))),
+        [
+            (
+                "policies.1".to_owned(),
+                "sysdig_policy_id".to_owned(),
+                "policy \"opentide managed detections\" is not a Sysdig policy id: an integer \
+                 of at least 1"
+                    .to_owned()
+            ),
+            (
+                "policies.2".to_owned(),
+                "sysdig_policy_id".to_owned(),
+                "policy \"102\" is not a Sysdig policy id: an integer of at least 1".to_owned()
+            ),
+        ]
+    );
+    let refused = sysdig_findings(&sysdig_block(&json!([0, 101, 101, true, -3, 1.5])));
+    let at: Vec<(&str, &str)> = refused
+        .iter()
+        .map(|(path, code, _)| (path.as_str(), code.as_str()))
+        .collect();
+    assert_eq!(
+        at,
+        [
+            ("policies.0", "sysdig_policy_id"),
+            ("policies.2", "sysdig_policy_id"),
+            ("policies.3", "sysdig_policy_id"),
+            ("policies.4", "sysdig_policy_id"),
+            ("policies.5", "sysdig_policy_id"),
+        ]
+    );
+    assert_eq!(refused[1].2, "policy 101 is named twice");
+    assert_eq!(
+        refused[0].2,
+        "a Sysdig policy id is an integer of at least 1, not integer"
+    );
+    assert_eq!(
+        refused[2].2,
+        "a Sysdig policy id is an integer of at least 1, not boolean"
+    );
+    let empty = sysdig_findings(&sysdig_block(&json!([])));
+    assert_eq!(
+        (empty[0].0.as_str(), empty[0].1.as_str()),
+        ("policies", "sysdig_policy_required")
+    );
+    let scalar = sysdig_findings(&sysdig_block(&json!(101)));
+    assert_eq!(
+        (scalar[0].0.as_str(), scalar[0].1.as_str()),
+        ("policies", "schema_validation")
+    );
+}
+
+/// garde holds a block built in memory to the same rules.
+#[test]
+fn sysdig_policies_garde_refuses_what_the_reader_refuses() {
+    let pins = Pins::default();
+    assert!(garde_policies_ok(None, &pins));
+    assert!(garde_policies_ok(Some(vec![1, 2]), &pins));
+    for refused in [vec![], vec![0], vec![-1], vec![5, 5]] {
+        assert!(
+            !garde_policies_ok(Some(refused.clone()), &pins),
+            "{refused:?}"
+        );
+    }
+}
+
+fn garde_policies_ok(value: Option<Vec<i64>>, pins: &Pins) -> bool {
+    super::sysdig::garde_policies(&value, pins).is_ok()
 }

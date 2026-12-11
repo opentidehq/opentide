@@ -21,6 +21,7 @@
     "deploy",
     "drift",
     "share",
+    "sync",
     "info",
     "tui",
     "new",

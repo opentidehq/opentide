@@ -269,6 +269,21 @@ pub fn strip_bom_at(text: &str, offset: usize) -> (&str, usize) {
     (stripped, offset.saturating_sub(shift))
 }
 
+/// The plain structs the position converter's contracts read and build,
+/// declared to Verus: public fields, read and built through them. Trusted:
+/// docs/internal/proofs.md.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExPosition(Position);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExRange(Range);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExByteSpan(ByteSpan);
+
 verus! {
 
 /// The UTF-16 length of `c` ([`char::len_utf16`]).
@@ -309,7 +324,9 @@ pub(crate) fn byte_len(source: &str) -> (n: usize)
 
 /// The (line, UTF-16 column) of byte `offset` in `source`, by a scan from the
 /// start: [`opentide_spec::pos_after`] the chars that end at or before `offset`
-/// ([`opentide_spec::chars_within`]). Never more lines than chars nor more columns
+/// ([`opentide_spec::chars_within`]). A line ends at a `\n`, a `\r\n` or a lone
+/// `\r` (LSP 3.17, #2849); an offset between the `\r` and the `\n` of a `\r\n`
+/// reads as the end of its line. Never more lines than chars nor more columns
 /// than bytes, so both fit a `u32` under the 4 GiB bound (#843).
 #[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
 fn scan_position(source: &str, offset: usize) -> (r: (usize, usize))
@@ -324,23 +341,33 @@ fn scan_position(source: &str, offset: usize) -> (r: (usize, usize))
     let ghost t = source@;
     let mut line = 0usize;
     let mut character = 0usize;
+    // The position before the last char, and whether that char is a `\r`.
+    let mut before = (0usize, 0usize);
+    let mut cr = false;
+    let mut clamp = false;
     let mut idx = 0usize;
     let mut chars = source.chars();
     let ghost mut i: int = 0;
     loop
         invariant_except_break
             chars.remaining() == t.skip(i),
+            !clamp,
         invariant
             t == source@,
             0 <= i <= t.len(),
             idx == opentide_spec::utf8_len(t.take(i)),
             idx <= offset,
             (line as nat, character as nat) == opentide_spec::pos_of(t.take(i)),
+            cr == (i > 0 && t[i - 1] == '\r'),
+            i > 0 ==> (before.0 as nat, before.1 as nat) == opentide_spec::pos_of(t.take(i - 1)),
+            before.0 <= i,
+            before.1 <= idx,
             line <= i,
             line <= idx,
             character <= idx,
         ensures
             i == t.len() || opentide_spec::utf8_len(t.take(i + 1)) > offset,
+            clamp == opentide_spec::in_crlf(t, i),
         decreases t.len() - i,
     {
         let Some(ch) = chars.next() else {
@@ -355,9 +382,16 @@ fn scan_position(source: &str, offset: usize) -> (r: (usize, usize))
             opentide_spec::lemma_char_lengths(ch);
         }
         if w > offset - idx {
+            clamp = cr && ch == '\n';
             break;
         }
+        let here = (line, character);
         if ch == '\n' {
+            if !cr {
+                line += 1;
+                character = 0;
+            }
+        } else if ch == '\r' {
             line += 1;
             character = 0;
         } else {
@@ -366,8 +400,14 @@ fn scan_position(source: &str, offset: usize) -> (r: (usize, usize))
                 opentide_spec::lemma_char_lengths(ch);
             };
         }
+        before = here;
+        cr = ch == '\r';
         idx += w;
         proof {
+            let s = t.take(i + 1);
+            if i > 0 {
+                assert(s[s.len() - 2] == t[i - 1]);
+            }
             i = i + 1;
         };
     }
@@ -376,14 +416,19 @@ fn scan_position(source: &str, offset: usize) -> (r: (usize, usize))
         opentide_spec::lemma_prefix_monotonic(t, i, t.len() as int);
         assert(t.take(t.len() as int) =~= t);
     }
-    (line, character)
+    if clamp {
+        before
+    } else {
+        (line, character)
+    }
 }
 
 /// Whether char `j` of `t` is where [`position_to_offset`]'s scan stops for
-/// `(line, col)`: on that line, at or past the column, or at the line's end.
+/// `(line, col)`: on that line, at or past the column, or at the line's end
+/// (a char of its line break).
 pub open spec fn hits(t: Seq<char>, line: nat, col: nat, j: int) -> bool {
     &&& opentide_spec::pos_after(t, j).0 == line
-    &&& (opentide_spec::pos_after(t, j).1 >= col || t[j] == '\n')
+    &&& (opentide_spec::pos_after(t, j).1 >= col || opentide_spec::is_break_char(t[j]))
 }
 
 /// The first char from `j` on where the scan for `(line, col)` stops, or the
@@ -402,7 +447,7 @@ pub open spec fn first_hit(t: Seq<char>, line: nat, col: nat, j: int) -> int
 
 /// The byte offset of the LSP position `(line, col)` in `t`, the reference
 /// scan: the first char on `line` at or past `col` (a column past the line's
-/// end is its `\n`), or the text's end.
+/// end is where its line break starts), or the text's end.
 pub open spec fn offset_at(t: Seq<char>, line: nat, col: nat) -> nat {
     opentide_spec::utf8_len(t.take(first_hit(t, line, col, 0)))
 }
@@ -432,6 +477,7 @@ fn scan_offset(source: &str, line: u32, character: u32) -> (r: usize)
     let _len = byte_len(source);
     let mut l = 0usize;
     let mut col = 0usize;
+    let mut cr = false;
     let mut idx = 0usize;
     let mut chars = source.chars();
     let ghost mut i: int = 0;
@@ -443,6 +489,8 @@ fn scan_offset(source: &str, line: u32, character: u32) -> (r: usize)
             _len == opentide_spec::utf8_len(t),
             idx == opentide_spec::utf8_len(t.take(i)),
             (l as nat, col as nat) == opentide_spec::pos_of(t.take(i)),
+            cr == (i > 0 && t[i - 1] == '\r'),
+            cr ==> !hits(t, line as nat, character as nat, i - 1),
             l <= i,
             l <= idx,
             col <= idx,
@@ -466,25 +514,44 @@ fn scan_offset(source: &str, line: u32, character: u32) -> (r: usize)
             assert(t.take(t.len() as int) =~= t);
             assert(t.take(i + 1).drop_last() =~= t.take(i));
             assert(t.take(i + 1).last() == ch);
-        }
-        if l == line as usize && (col >= character as usize || ch == '\n') {
-            proof {
-                assert(hits(t, line as nat, character as nat, i));
-                assert(first_hit(t, line as nat, character as nat, i) == i);
-                assert(first_hit(t, line as nat, character as nat, 0) == i);
-                assert(offset_at(t, line as nat, character as nat) == opentide_spec::utf8_len(t.take(i)));
+            let s = t.take(i + 1);
+            if i > 0 {
+                assert(s[s.len() - 2] == t[i - 1]);
             }
-            return idx;
         }
-        if ch == '\n' {
-            l += 1;
-            col = 0;
-        } else {
-            col += char_len_utf16(ch);
+        if ch == '\n' && cr {
+            // Inside a `\r\n`: the `\r` was a stop for this line or ended another.
             proof {
-                opentide_spec::lemma_char_lengths(ch);
+                assert(opentide_spec::in_crlf(t, i));
+                assert(!opentide_spec::in_crlf(t, i - 1));
+                assert(!hits(t, line as nat, character as nat, i));
+            };
+        } else {
+            if l == line as usize && (col >= character as usize || ch == '\n' || ch == '\r') {
+                proof {
+                    assert(!opentide_spec::in_crlf(t, i));
+                    assert(hits(t, line as nat, character as nat, i));
+                    assert(first_hit(t, line as nat, character as nat, i) == i);
+                    assert(first_hit(t, line as nat, character as nat, 0) == i);
+                    assert(offset_at(t, line as nat, character as nat) == opentide_spec::utf8_len(t.take(i)));
+                }
+                return idx;
+            }
+            if ch == '\n' || ch == '\r' {
+                l += 1;
+                col = 0;
+            } else {
+                col += char_len_utf16(ch);
+                proof {
+                    opentide_spec::lemma_char_lengths(ch);
+                };
+            }
+            proof {
+                assert(!opentide_spec::in_crlf(t, i));
+                assert(!hits(t, line as nat, character as nat, i));
             };
         }
+        cr = ch == '\r';
         idx += char_len_utf8(ch);
         proof {
             i = i + 1;
@@ -501,9 +568,9 @@ pub open spec fn all_ascii(t: Seq<char>, a: int, b: int) -> bool {
     forall|c: int| a <= c < b ==> (#[trigger] t[c] as u32) < 0x80
 }
 
-/// Whether chars `a..b` of `t` hold no `\n`.
-pub open spec fn no_newline(t: Seq<char>, a: int, b: int) -> bool {
-    forall|c: int| a <= c < b ==> #[trigger] t[c] != '\n'
+/// Whether chars `a..b` of `t` hold no line break char (`\n` or `\r`).
+pub open spec fn no_break(t: Seq<char>, a: int, b: int) -> bool {
+    forall|c: int| a <= c < b ==> !opentide_spec::is_break_char(#[trigger] t[c])
 }
 
 /// The bytes a text has past its UTF-16 units: what a byte distance counts
@@ -542,6 +609,9 @@ struct LineTable {
     starts: Vec<usize>,
     /// Lines that are pure ASCII, where a column is a byte distance.
     ascii: Vec<bool>,
+    /// For each line but the last, whether its break is a `\r\n` (two bytes)
+    /// rather than a `\n` or a lone `\r` (one): where its content ends.
+    crlf: Vec<bool>,
     /// Each non-ASCII character's byte offset and the running sum, up to and
     /// including it, of its UTF-8 length minus its UTF-16 length: a column
     /// is the byte distance less that sum over the characters before it, so
@@ -555,11 +625,11 @@ struct LineTable {
     wide_chars: Ghost<Seq<int>>,
 }
 
-/// The char just past line `j`'s last, for lines starting at `ls` in a text
-/// that ends at char `end`: its `\n`, or the end.
-pub open spec fn line_end(ls: Seq<int>, end: int, j: int) -> int {
+/// The char just past line `j`'s content, for lines starting at `ls` in the
+/// first `end` chars of `t`: where its line break starts, or the end.
+pub open spec fn line_end(t: Seq<char>, ls: Seq<int>, end: int, j: int) -> int {
     if j + 1 < ls.len() {
-        ls[j + 1] - 1
+        opentide_spec::break_start(t, ls[j + 1])
     } else {
         end
     }
@@ -583,16 +653,20 @@ pub open spec fn ascii_gap(t: Seq<char>, wc: Seq<int>, k: int, end: int) -> bool
     )
 }
 
-/// The lines of `t`'s first `end` chars start at chars `ls`: the first at
-/// 0, each other after a `\n`, in order, with no `\n` inside a line.
+/// The lines of `t`'s first `end` chars, read as a text of their own (a `\r`
+/// at the end is a lone one), start at chars `ls`: the first at 0, each other
+/// after a line break (`\n`, `\r\n` or a lone `\r`, LSP 3.17, #2849), in
+/// order, each line's content (up to where its break starts) holding no
+/// break char.
 pub open spec fn lines_wf(t: Seq<char>, ls: Seq<int>, end: int) -> bool {
     &&& 0 <= end <= t.len()
     &&& ls.len() >= 1
     &&& ls[0] == 0
     &&& forall|j: int| 0 <= j < ls.len() ==> 0 <= #[trigger] ls[j] <= end
-    &&& forall|j: int| 0 < j < ls.len() ==> t[#[trigger] ls[j] - 1] == '\n'
+    &&& forall|j: int| 0 < j < ls.len() ==> opentide_spec::ends_break(t, #[trigger] ls[j] - 1, end)
     &&& forall|i: int, j: int| 0 <= i < j < ls.len() ==> #[trigger] ls[i] < #[trigger] ls[j]
-    &&& forall|j: int| 0 <= j < ls.len() ==> #[trigger] no_newline(t, ls[j], line_end(ls, end, j))
+    &&& forall|j: int| 0 <= j < ls.len() ==> ls[j] <= #[trigger] line_end(t, ls, end, j)
+    &&& forall|j: int| 0 <= j < ls.len() ==> #[trigger] no_break(t, ls[j], line_end(t, ls, end, j))
 }
 
 /// `wide` lists the non-ASCII chars of `t`'s first `end` (at `wc`), in
@@ -611,10 +685,17 @@ pub open spec fn wide_wf(t: Seq<char>, wc: Seq<int>, wide: Seq<(usize, usize)>, 
     &&& forall|k: int| 0 <= k <= wc.len() ==> #[trigger] ascii_gap(t, wc, k, end)
 }
 
+/// `crlf` says of each line but the last whether its break is two chars.
+pub open spec fn crlf_ok(t: Seq<char>, ls: Seq<int>, end: int, crlf: Seq<bool>) -> bool {
+    &&& crlf.len() + 1 == ls.len()
+    &&& forall|j: int|
+        0 <= j < crlf.len() ==> #[trigger] crlf[j] == (ls[j + 1] - line_end(t, ls, end, j) == 2)
+}
+
 /// The table's vectors describe `t`'s first `end` chars, lines `ls` and
 /// non-ASCII chars `wc`: each line's first byte, whether each line but the
 /// last open one (`ascii` one shorter while building) is ASCII, the wide
-/// chars.
+/// chars, whether each closed line's break is a `\r\n`.
 pub open spec fn table_upto(
     t: Seq<char>,
     end: int,
@@ -623,31 +704,199 @@ pub open spec fn table_upto(
     starts: Seq<usize>,
     ascii: Seq<bool>,
     wide: Seq<(usize, usize)>,
+    crlf: Seq<bool>,
 ) -> bool {
     &&& lines_wf(t, ls, end)
     &&& starts.len() == ls.len()
     &&& forall|j: int| 0 <= j < ls.len() ==> #[trigger] starts[j] == opentide_spec::utf8_len(t.take(ls[j]))
     &&& ascii.len() <= ls.len()
     &&& forall|j: int|
-        0 <= j < ascii.len() ==> #[trigger] ascii[j] == all_ascii(t, ls[j], line_end(ls, end, j))
+        0 <= j < ascii.len() ==> #[trigger] ascii[j] == all_ascii(t, ls[j], line_end(t, ls, end, j))
     &&& wide_wf(t, wc, wide, end)
+    &&& crlf_ok(t, ls, end, crlf)
 }
 
-/// Lines still well formed one char further, when that char is not a `\n`.
+/// Chars `a..b` hold no break char, and one more that holds none still holds
+/// none.
+proof fn lemma_no_break_extend(t: Seq<char>, a: int, b: int)
+    requires
+        0 <= a <= b < t.len(),
+        no_break(t, a, b),
+        !opentide_spec::is_break_char(t[b]),
+    ensures
+        no_break(t, a, b + 1),
+{
+    assert forall|c: int| a <= c < b + 1 implies !opentide_spec::is_break_char(#[trigger] t[c]) by {
+        if c < b {
+            assert(!opentide_spec::is_break_char(t[c]));
+        }
+    }
+}
+
+/// Lines still well formed one char further, when that char is no part of a
+/// line break.
 proof fn lemma_lines_extend(t: Seq<char>, ls: Seq<int>, i: int)
     requires
         0 <= i < t.len(),
         lines_wf(t, ls, i),
-        t[i] != '\n',
+        !opentide_spec::is_break_char(t[i]),
     ensures
         lines_wf(t, ls, i + 1),
 {
-    assert forall|j: int| 0 <= j < ls.len() implies #[trigger] no_newline(
+    let last = ls.len() - 1;
+    assert forall|j: int| 0 < j < ls.len() implies opentide_spec::ends_break(
         t,
-        ls[j],
-        line_end(ls, i + 1, j),
+        #[trigger] ls[j] - 1,
+        i + 1,
     ) by {
-        assert(no_newline(t, ls[j], line_end(ls, i, j)));
+        assert(opentide_spec::ends_break(t, ls[j] - 1, i));
+    }
+    assert forall|j: int| 0 <= j < ls.len() implies ls[j] <= #[trigger] line_end(t, ls, i + 1, j) by {
+        assert(ls[j] <= line_end(t, ls, i, j));
+    }
+    assert forall|j: int| 0 <= j < ls.len() implies #[trigger] no_break(t, ls[j], line_end(t, ls, i + 1, j)) by {
+        assert(no_break(t, ls[j], line_end(t, ls, i, j)));
+        if j == last {
+            lemma_no_break_extend(t, ls[j], i);
+        }
+    }
+}
+
+/// Lines well formed one char further, when that char is a line break that
+/// is not the `\n` of a `\r\n`: a line starts after it.
+proof fn lemma_lines_break(t: Seq<char>, ls: Seq<int>, i: int)
+    requires
+        0 <= i < t.len(),
+        lines_wf(t, ls, i),
+        opentide_spec::is_break_char(t[i]),
+        !(i > 0 && t[i - 1] == '\r' && t[i] == '\n'),
+    ensures
+        lines_wf(t, ls.push(i + 1), i + 1),
+        line_end(t, ls.push(i + 1), i + 1, ls.len() - 1) == i,
+{
+    let ls2 = ls.push(i + 1);
+    let last = ls.len() - 1;
+    assert(opentide_spec::break_start(t, i + 1) == i);
+    assert forall|j: int| 0 <= j < ls2.len() implies 0 <= #[trigger] ls2[j] <= i + 1 by {
+        if j < ls.len() {
+            assert(ls2[j] == ls[j]);
+        }
+    }
+    assert forall|j: int| 0 < j < ls2.len() implies opentide_spec::ends_break(
+        t,
+        #[trigger] ls2[j] - 1,
+        i + 1,
+    ) by {
+        if j < ls.len() {
+            assert(ls2[j] == ls[j]);
+            assert(opentide_spec::ends_break(t, ls[j] - 1, i));
+        }
+    }
+    assert forall|a: int, j: int| 0 <= a < j < ls2.len() implies #[trigger] ls2[a]
+        < #[trigger] ls2[j] by {
+        if j < ls.len() {
+            assert(ls[a] < ls[j]);
+        } else {
+            assert(ls[a] <= i);
+        }
+    }
+    assert forall|j: int| 0 <= j < ls2.len() implies ls2[j] <= #[trigger] line_end(t, ls2, i + 1, j) by {
+        if j < ls.len() {
+            assert(ls2[j] == ls[j]);
+            assert(ls[j] <= line_end(t, ls, i, j));
+            if j + 1 < ls.len() {
+                assert(ls2[j + 1] == ls[j + 1]);
+            }
+        }
+    }
+    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] no_break(t, ls2[j], line_end(t, ls2, i + 1, j)) by {
+        if j < ls.len() {
+            assert(ls2[j] == ls[j]);
+            assert(no_break(t, ls[j], line_end(t, ls, i, j)));
+            if j + 1 < ls.len() {
+                assert(ls2[j + 1] == ls[j + 1]);
+            }
+        } else {
+            assert(no_break(t, i + 1, i + 1));
+        }
+    }
+}
+
+/// Lines well formed one char further, when that char is the `\n` of a
+/// `\r\n`: the line the `\r` started after is the one this `\n` ends, so its
+/// start moves past it.
+proof fn lemma_lines_crlf(t: Seq<char>, ls: Seq<int>, i: int)
+    requires
+        0 < i < t.len(),
+        t[i - 1] == '\r',
+        t[i] == '\n',
+        lines_wf(t, ls, i),
+    ensures
+        ls.len() >= 2,
+        ls.last() == i,
+        lines_wf(t, ls.update(ls.len() - 1, i + 1), i + 1),
+        line_end(t, ls.update(ls.len() - 1, i + 1), i + 1, ls.len() - 2) == i - 1,
+        line_end(t, ls, i, ls.len() - 2) == i - 1,
+{
+    let last = ls.len() - 1;
+    assert(line_end(t, ls, i, last) == i);
+    assert(ls[last] <= i);
+    assert(no_break(t, ls[last], i));
+    if ls[last] < i {
+        assert(!opentide_spec::is_break_char(t[i - 1]));
+    }
+    assert(ls[last] == i);
+    assert(last >= 1) by {
+        if last == 0 {
+            assert(ls[0] == 0);
+        }
+    }
+    let ls2 = ls.update(last, i + 1);
+    assert(opentide_spec::break_start(t, i + 1) == i - 1);
+    assert(opentide_spec::break_start(t, i) == i - 1);
+    assert forall|j: int| 0 <= j < ls2.len() implies 0 <= #[trigger] ls2[j] <= i + 1 by {
+        if j < last {
+            assert(ls2[j] == ls[j]);
+        }
+    }
+    assert forall|j: int| 0 < j < ls2.len() implies opentide_spec::ends_break(
+        t,
+        #[trigger] ls2[j] - 1,
+        i + 1,
+    ) by {
+        if j < last {
+            assert(ls2[j] == ls[j]);
+            assert(ls[j] < ls[last]);
+            assert(opentide_spec::ends_break(t, ls[j] - 1, i));
+        }
+    }
+    assert forall|a: int, j: int| 0 <= a < j < ls2.len() implies #[trigger] ls2[a]
+        < #[trigger] ls2[j] by {
+        if j < last {
+            assert(ls[a] < ls[j]);
+        } else {
+            assert(ls[a] < ls[last]);
+        }
+    }
+    assert forall|j: int| 0 <= j < ls2.len() implies ls2[j] <= #[trigger] line_end(t, ls2, i + 1, j) by {
+        if j < last {
+            assert(ls2[j] == ls[j]);
+            assert(ls[j] <= line_end(t, ls, i, j));
+            if j + 1 < last {
+                assert(ls2[j + 1] == ls[j + 1]);
+            }
+        }
+    }
+    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] no_break(t, ls2[j], line_end(t, ls2, i + 1, j)) by {
+        if j < last {
+            assert(ls2[j] == ls[j]);
+            assert(no_break(t, ls[j], line_end(t, ls, i, j)));
+            if j + 1 < last {
+                assert(ls2[j + 1] == ls[j + 1]);
+            }
+        } else {
+            assert(no_break(t, i + 1, i + 1));
+        }
     }
 }
 
@@ -665,8 +914,23 @@ proof fn lemma_gaps_extend(t: Seq<char>, wc: Seq<int>, wide: Seq<(usize, usize)>
     }
 }
 
-/// A `\n` read into the table: a line ends and the next starts after it.
-proof fn lemma_build_newline(
+/// A line break char is ASCII, and a non-ASCII char is none.
+proof fn lemma_break_ascii(c: char)
+    ensures
+        opentide_spec::is_break_char(c) ==> (c as u32) < 0x80,
+        (c as u32) >= 0x80 ==> !opentide_spec::is_break_char(c),
+{
+    if c == '\n' {
+        assert(c as u32 == 10u32);
+    }
+    if c == '\r' {
+        assert(c as u32 == 13u32);
+    }
+}
+
+/// A line break (not the `\n` of a `\r\n`) read into the table: a line ends
+/// and the next starts after it.
+proof fn lemma_build_break(
     t: Seq<char>,
     i: int,
     ls: Seq<int>,
@@ -674,61 +938,44 @@ proof fn lemma_build_newline(
     starts: Seq<usize>,
     ascii: Seq<bool>,
     wide: Seq<(usize, usize)>,
+    crlf: Seq<bool>,
     line_ascii: bool,
     next: usize,
 )
     requires
         0 <= i < t.len(),
-        t[i] == '\n',
-        table_upto(t, i, ls, wc, starts, ascii, wide),
+        opentide_spec::is_break_char(t[i]),
+        !(i > 0 && t[i - 1] == '\r' && t[i] == '\n'),
+        table_upto(t, i, ls, wc, starts, ascii, wide, crlf),
         ascii.len() == ls.len() - 1,
         line_ascii == all_ascii(t, ls.last(), i),
         next == opentide_spec::utf8_len(t.take(i + 1)),
     ensures
-        table_upto(t, i + 1, ls.push(i + 1), wc, starts.push(next), ascii.push(line_ascii), wide),
+        table_upto(
+            t,
+            i + 1,
+            ls.push(i + 1),
+            wc,
+            starts.push(next),
+            ascii.push(line_ascii),
+            wide,
+            crlf.push(false),
+        ),
 {
+    lemma_lines_break(t, ls, i);
+    lemma_break_ascii(t[i]);
+    lemma_gaps_extend(t, wc, wide, i);
     let ls2 = ls.push(i + 1);
     let a2 = ascii.push(line_ascii);
-    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] no_newline(
-        t,
-        ls2[j],
-        line_end(ls2, i + 1, j),
-    ) by {
-        if j < ls.len() {
-            assert(ls2[j] == ls[j]);
-            assert(no_newline(t, ls[j], line_end(ls, i, j)));
-            if j + 1 < ls.len() {
-                assert(ls2[j + 1] == ls[j + 1]);
-            }
-        }
-    }
-    assert forall|a: int, j: int| 0 <= a < j < ls2.len() implies #[trigger] ls2[a]
-        < #[trigger] ls2[j] by {
-        if j < ls.len() {
-            assert(ls[a] < ls[j]);
-        } else {
-            assert(ls[a] <= i);
-        }
-    }
-    assert forall|j: int| 0 < j < ls2.len() implies t[#[trigger] ls2[j] - 1] == '\n' by {
-        if j < ls.len() {
-            assert(ls2[j] == ls[j]);
-        }
-    }
-    assert forall|j: int| 0 <= j < ls2.len() implies 0 <= #[trigger] ls2[j] <= i + 1 by {
-        if j < ls.len() {
-            assert(ls2[j] == ls[j]);
-        }
-    }
-    assert(lines_wf(t, ls2, i + 1));
+    let c2 = crlf.push(false);
     assert forall|j: int| 0 <= j < a2.len() implies #[trigger] a2[j] == all_ascii(
         t,
         ls2[j],
-        line_end(ls2, i + 1, j),
+        line_end(t, ls2, i + 1, j),
     ) by {
         assert(ls2[j] == ls[j]);
         if j < ascii.len() {
-            assert(ascii[j] == all_ascii(t, ls[j], line_end(ls, i, j)));
+            assert(ascii[j] == all_ascii(t, ls[j], line_end(t, ls, i, j)));
             assert(ls2[j + 1] == ls[j + 1]);
         }
     }
@@ -740,7 +987,99 @@ proof fn lemma_build_newline(
             assert(starts[j] == opentide_spec::utf8_len(t.take(ls[j])));
         }
     }
+    assert forall|j: int| 0 <= j < c2.len() implies #[trigger] c2[j] == (ls2[j + 1] - line_end(
+        t,
+        ls2,
+        i + 1,
+        j,
+    ) == 2) by {
+        if j < crlf.len() {
+            assert(crlf[j] == (ls[j + 1] - line_end(t, ls, i, j) == 2));
+            assert(ls2[j + 1] == ls[j + 1]);
+            if j + 2 < ls.len() {
+                assert(ls2[j + 2] == ls[j + 2]);
+            }
+        }
+    }
+}
+
+/// The `\n` of a `\r\n` read into the table: the empty line the `\r` opened
+/// moves on past it, and the line before it ends in a two-char break.
+proof fn lemma_build_crlf(
+    t: Seq<char>,
+    i: int,
+    ls: Seq<int>,
+    wc: Seq<int>,
+    starts: Seq<usize>,
+    ascii: Seq<bool>,
+    wide: Seq<(usize, usize)>,
+    crlf: Seq<bool>,
+    next: usize,
+)
+    requires
+        0 < i < t.len(),
+        t[i - 1] == '\r',
+        t[i] == '\n',
+        table_upto(t, i, ls, wc, starts, ascii, wide, crlf),
+        ascii.len() == ls.len() - 1,
+        next == opentide_spec::utf8_len(t.take(i + 1)),
+    ensures
+        ls.len() >= 2,
+        ({
+            let last = ls.len() - 1;
+            &&& table_upto(
+                t,
+                i + 1,
+                ls.update(last, i + 1),
+                wc,
+                starts.update(last, next),
+                ascii,
+                wide,
+                crlf.update(last - 1, true),
+            )
+            &&& all_ascii(t, i + 1, i + 1)
+        }),
+{
+    lemma_lines_crlf(t, ls, i);
+    lemma_break_ascii(t[i]);
     lemma_gaps_extend(t, wc, wide, i);
+    let last = ls.len() - 1;
+    let ls2 = ls.update(last, i + 1);
+    let s2 = starts.update(last, next);
+    let c2 = crlf.update(last - 1, true);
+    assert forall|j: int| 0 <= j < ascii.len() implies #[trigger] ascii[j] == all_ascii(
+        t,
+        ls2[j],
+        line_end(t, ls2, i + 1, j),
+    ) by {
+        assert(ls2[j] == ls[j]);
+        assert(ascii[j] == all_ascii(t, ls[j], line_end(t, ls, i, j)));
+        if j + 1 < last {
+            assert(ls2[j + 1] == ls[j + 1]);
+        }
+    }
+    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] s2[j] == opentide_spec::utf8_len(
+        t.take(ls2[j]),
+    ) by {
+        if j < last {
+            assert(starts[j] == opentide_spec::utf8_len(t.take(ls[j])));
+        }
+    }
+    assert forall|j: int| 0 <= j < c2.len() implies #[trigger] c2[j] == (ls2[j + 1] - line_end(
+        t,
+        ls2,
+        i + 1,
+        j,
+    ) == 2) by {
+        if j < last - 1 {
+            assert(crlf[j] == (ls[j + 1] - line_end(t, ls, i, j) == 2));
+            assert(ls2[j + 1] == ls[j + 1]);
+            if j + 2 < last {
+                assert(ls2[j + 2] == ls[j + 2]);
+            }
+        }
+    }
+    assert(all_ascii(t, i + 1, i + 1));
 }
 
 /// A non-ASCII char read into the table: listed among the wide ones.
@@ -752,27 +1091,37 @@ proof fn lemma_build_wide(
     starts: Seq<usize>,
     ascii: Seq<bool>,
     wide: Seq<(usize, usize)>,
+    crlf: Seq<bool>,
     at: usize,
     extra: usize,
 )
     requires
         0 <= i < t.len(),
         (t[i] as u32) >= 0x80,
-        table_upto(t, i, ls, wc, starts, ascii, wide),
+        table_upto(t, i, ls, wc, starts, ascii, wide, crlf),
         ascii.len() == ls.len() - 1,
         at == opentide_spec::utf8_len(t.take(i)),
         extra == excess(t.take(i + 1)),
     ensures
-        table_upto(t, i + 1, ls, wc.push(i), starts, ascii, wide.push((at, extra))),
+        table_upto(t, i + 1, ls, wc.push(i), starts, ascii, wide.push((at, extra)), crlf),
         !all_ascii(t, ls.last(), i + 1),
 {
+    lemma_break_ascii(t[i]);
     lemma_lines_extend(t, ls, i);
     assert forall|j: int| 0 <= j < ascii.len() implies #[trigger] ascii[j] == all_ascii(
         t,
         ls[j],
-        line_end(ls, i + 1, j),
+        line_end(t, ls, i + 1, j),
     ) by {
-        assert(ascii[j] == all_ascii(t, ls[j], line_end(ls, i, j)));
+        assert(ascii[j] == all_ascii(t, ls[j], line_end(t, ls, i, j)));
+    }
+    assert forall|j: int| 0 <= j < crlf.len() implies #[trigger] crlf[j] == (ls[j + 1] - line_end(
+        t,
+        ls,
+        i + 1,
+        j,
+    ) == 2) by {
+        assert(crlf[j] == (ls[j + 1] - line_end(t, ls, i, j) == 2));
     }
     let wc2 = wc.push(i);
     let w2 = wide.push((at, extra));
@@ -814,10 +1163,9 @@ proof fn lemma_build_wide(
     assert(ls.last() <= i) by {
         assert(ls[ls.len() - 1] <= i);
     }
-    assert(t[i] == t[i]);
 }
 
-/// An ASCII char other than `\n` read into the table.
+/// An ASCII char that is no part of a line break read into the table.
 proof fn lemma_build_ascii(
     t: Seq<char>,
     i: int,
@@ -826,15 +1174,16 @@ proof fn lemma_build_ascii(
     starts: Seq<usize>,
     ascii: Seq<bool>,
     wide: Seq<(usize, usize)>,
+    crlf: Seq<bool>,
 )
     requires
         0 <= i < t.len(),
-        t[i] != '\n',
+        !opentide_spec::is_break_char(t[i]),
         (t[i] as u32) < 0x80,
-        table_upto(t, i, ls, wc, starts, ascii, wide),
+        table_upto(t, i, ls, wc, starts, ascii, wide, crlf),
         ascii.len() == ls.len() - 1,
     ensures
-        table_upto(t, i + 1, ls, wc, starts, ascii, wide),
+        table_upto(t, i + 1, ls, wc, starts, ascii, wide, crlf),
         all_ascii(t, ls.last(), i + 1) == all_ascii(t, ls.last(), i),
 {
     lemma_lines_extend(t, ls, i);
@@ -842,9 +1191,17 @@ proof fn lemma_build_ascii(
     assert forall|j: int| 0 <= j < ascii.len() implies #[trigger] ascii[j] == all_ascii(
         t,
         ls[j],
-        line_end(ls, i + 1, j),
+        line_end(t, ls, i + 1, j),
     ) by {
-        assert(ascii[j] == all_ascii(t, ls[j], line_end(ls, i, j)));
+        assert(ascii[j] == all_ascii(t, ls[j], line_end(t, ls, i, j)));
+    }
+    assert forall|j: int| 0 <= j < crlf.len() implies #[trigger] crlf[j] == (ls[j + 1] - line_end(
+        t,
+        ls,
+        i + 1,
+        j,
+    ) == 2) by {
+        assert(crlf[j] == (ls[j + 1] - line_end(t, ls, i, j) == 2));
     }
     assert(ls.last() <= i) by {
         assert(ls[ls.len() - 1] <= i);
@@ -853,9 +1210,9 @@ proof fn lemma_build_ascii(
 
 impl LineTable {
     /// The table is `t`'s: `starts` are the byte offsets of the chars that
-    /// start a line, `ascii` says which lines are, `wide` lists the non-ASCII
-    /// chars in order with their byte offset and the [`excess`] up to and
-    /// including each.
+    /// start a line, `ascii` says which lines are, `crlf` which breaks are
+    /// `\r\n`, `wide` lists the non-ASCII chars in order with their byte
+    /// offset and the [`excess`] up to and including each.
     spec fn wf(&self, t: Seq<char>) -> bool {
         &&& table_upto(
             t,
@@ -865,13 +1222,17 @@ impl LineTable {
             self.starts@,
             self.ascii@,
             self.wide@,
+            self.crlf@,
         )
         &&& self.ascii@.len() == self.line_chars@.len()
     }
 
     /// The table of `source`, in one pass over its chars. `lines` is only a
-    /// capacity for the per-line vectors (its lines, from [`LineTable::new`]),
-    /// so that each is one allocation: any value builds the same table.
+    /// capacity for the per-line vectors (an upper bound of its lines, from
+    /// [`LineTable::new`]), so that each is one allocation: any value builds
+    /// the same table.
+    #[verifier::rlimit(60)]
+    #[expect(clippy::too_many_lines, reason = "the build loop carries its proof")]
     #[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
     fn build(source: &str, lines: usize) -> (r: Self)
         ensures
@@ -884,10 +1245,12 @@ impl LineTable {
         let mut starts: Vec<usize> = Vec::with_capacity(lines);
         starts.push(0);
         let mut ascii: Vec<bool> = Vec::with_capacity(lines);
+        let mut crlf: Vec<bool> = Vec::with_capacity(lines);
         let mut wide: Vec<(usize, usize)> = Vec::new();
         let ghost mut ls: Seq<int> = seq![0];
         let ghost mut wc: Seq<int> = seq![];
         let mut line_ascii = true;
+        let mut cr = false;
         let mut idx = 0usize;
         let mut extra = 0usize;
         let mut chars = source.chars();
@@ -905,9 +1268,10 @@ impl LineTable {
                 idx <= _len,
                 extra == excess(t.take(i)),
                 extra <= idx,
-                table_upto(t, i, ls, wc, starts@, ascii@, wide@),
+                table_upto(t, i, ls, wc, starts@, ascii@, wide@, crlf@),
                 ascii@.len() == ls.len() - 1,
                 line_ascii == all_ascii(t, ls.last(), i),
+                cr == (i > 0 && t[i - 1] == '\r'),
             ensures
                 i == t.len(),
             decreases t.len() - i,
@@ -924,29 +1288,46 @@ impl LineTable {
                 assert(t.take(i + 1).drop_last() =~= t.take(i));
                 assert(t.take(i + 1).last() == ch);
                 opentide_spec::lemma_char_lengths(ch);
+                lemma_break_ascii(ch);
             }
-            if ch == '\n' {
+            if ch == '\n' && cr {
+                // The `\n` of a `\r\n`: the empty line the `\r` opened starts after it.
                 proof {
-                    lemma_build_newline(t, i, ls, wc, starts@, ascii@, wide@, line_ascii, (idx + w) as usize);
+                    lemma_build_crlf(t, i, ls, wc, starts@, ascii@, wide@, crlf@, (idx + w) as usize);
+                    lemma_lines_crlf(t, ls, i);
+                }
+                let last = starts.len() - 1;
+                starts.set(last, idx + w);
+                let at = crlf.len() - 1;
+                crlf.set(at, true);
+                proof {
+                    ls = ls.update(ls.len() - 1, i + 1);
+                }
+                line_ascii = true;
+            } else if ch == '\n' || ch == '\r' {
+                proof {
+                    lemma_build_break(t, i, ls, wc, starts@, ascii@, wide@, crlf@, line_ascii, (idx + w) as usize);
                     ls = ls.push(i + 1);
                 }
                 ascii.push(line_ascii);
                 starts.push(idx + w);
+                crlf.push(false);
                 line_ascii = true;
             } else if (ch as u32) >= 0x80 {
                 let u = char_len_utf16(ch);
                 extra += w - u;
                 proof {
-                    lemma_build_wide(t, i, ls, wc, starts@, ascii@, wide@, idx, extra);
+                    lemma_build_wide(t, i, ls, wc, starts@, ascii@, wide@, crlf@, idx, extra);
                     wc = wc.push(i);
                 }
                 line_ascii = false;
                 wide.push((idx, extra));
             } else {
                 proof {
-                    lemma_build_ascii(t, i, ls, wc, starts@, ascii@, wide@);
+                    lemma_build_ascii(t, i, ls, wc, starts@, ascii@, wide@, crlf@);
                 };
             }
+            cr = ch == '\r';
             idx += w;
             proof {
                 i = i + 1;
@@ -958,14 +1339,14 @@ impl LineTable {
             assert forall|j: int| 0 <= j < ascii@.len() implies #[trigger] ascii@[j] == all_ascii(
                 t,
                 ls[j],
-                line_end(ls, t.len() as int, j),
+                line_end(t, ls, t.len() as int, j),
             ) by {
                 if j < a0.len() {
                     assert(ascii@[j] == a0[j]);
                 }
             }
         }
-        LineTable { starts, ascii, wide, line_chars: Ghost(ls), wide_chars: Ghost(wc) }
+        LineTable { starts, ascii, crlf, wide, line_chars: Ghost(ls), wide_chars: Ghost(wc) }
     }
 }
 
@@ -975,7 +1356,7 @@ proof fn lemma_ascii_line_hit(t: Seq<char>, gl: nat, gc: nat, a: int, le: int)
     requires
         0 <= a <= le <= t.len(),
         all_ascii(t, a, le),
-        no_newline(t, a, le),
+        no_break(t, a, le),
         line_cols(t, gl, a, le),
         le < t.len() ==> hits(t, gl, gc, le),
     ensures
@@ -1032,7 +1413,7 @@ proof fn lemma_line_step(t: Seq<char>, gl: nat, gc: nat, a: int, le: int, j: int
     requires
         0 <= a <= j < le <= t.len(),
         line_cols(t, gl, a, le),
-        no_newline(t, a, le),
+        no_break(t, a, le),
         opentide_spec::utf16_len(t.subrange(a, j)) < gc,
     ensures
         first_hit(t, gl, gc, j) == first_hit(t, gl, gc, j + 1),
@@ -1041,7 +1422,7 @@ proof fn lemma_line_step(t: Seq<char>, gl: nat, gc: nat, a: int, le: int, j: int
 {
     reveal(line_cols);
     assert(opentide_spec::pos_after(t, j) == (gl, opentide_spec::utf16_len(t.subrange(a, j))));
-    assert(t[j] != '\n');
+    assert(!opentide_spec::is_break_char(t[j]));
     assert(!hits(t, gl, gc, j));
     assert(t.subrange(a, j + 1).drop_last() =~= t.subrange(a, j));
 }
@@ -1076,7 +1457,7 @@ fn scan_line(
         0 <= a <= le <= source@.len(),
         start == opentide_spec::utf8_len(source@.take(a)),
         end == opentide_spec::utf8_len(source@.take(le)),
-        no_newline(source@, a, le),
+        no_break(source@, a, le),
         line_cols(source@, gl, a, le),
         le < source@.len() ==> hits(source@, gl, character as nat, le),
     ensures
@@ -1108,7 +1489,7 @@ fn scan_line(
             p == opentide_spec::utf8_len(t.take(j)),
             col == opentide_spec::utf16_len(t.subrange(a, j)),
             col <= p,
-            no_newline(t, a, le),
+            no_break(t, a, le),
             line_cols(t, gl, a, le),
             first_hit(t, gl, gc, a) == first_hit(t, gl, gc, j),
             gc == character as nat,
@@ -1321,9 +1702,68 @@ fn floor_char_boundary(source: &str, offset: usize) -> (r: usize)
     i
 }
 
+/// A line break at char `k` of `t` is the line break at its byte offset in
+/// the bytes: `opentide_spec::line_break_at` is `text::line_break_len`
+/// (`\r` and `\n` are ASCII, so no other char holds their bytes).
+pub proof fn lemma_break_bytes_at(t: Seq<char>, k: int)
+    requires
+        0 <= k <= t.len(),
+    ensures
+        crate::text::line_break_len(
+            vstd::utf8::encode_utf8(t),
+            opentide_spec::utf8_len(t.take(k)) as int,
+        ) == opentide_spec::line_break_at(t, k),
+{
+    opentide_spec::lemma_encode_utf8_take(t, k);
+    opentide_spec::lemma_encode_utf8_len(t);
+    let b = vstd::utf8::encode_utf8(t);
+    let n = opentide_spec::utf8_len(t);
+    let s = opentide_spec::utf8_len(t.take(k)) as int;
+    if k == t.len() {
+        assert(t.take(k) =~= t);
+    } else {
+        lemma_byte_is_break(t, k);
+        opentide_spec::lemma_prefix_monotonic(t, k + 1, t.len() as int);
+        assert(t.take(t.len() as int) =~= t);
+        if t[k] == '\r' {
+            lemma_break_ascii(t[k]);
+            assert(opentide_spec::char_utf8_len(t[k]) == 1);
+            if k + 1 < t.len() {
+                lemma_byte_is_break(t, k + 1);
+                opentide_spec::lemma_encode_utf8_take(t, k + 1);
+                assert(opentide_spec::utf8_len(t.take(k + 1)) == s + 1);
+                opentide_spec::lemma_prefix_strict(t, k + 1, k + 2);
+                opentide_spec::lemma_prefix_monotonic(t, k + 2, t.len() as int);
+            }
+        }
+    }
+}
+
+/// The first byte of char `k` is `\n` or `\r` exactly when the char is.
+proof fn lemma_byte_is_break(t: Seq<char>, k: int)
+    requires
+        0 <= k < t.len(),
+    ensures
+        (vstd::utf8::encode_utf8(t)[opentide_spec::utf8_len(t.take(k)) as int] == 10u8)
+            == (t[k] == '\n'),
+        (vstd::utf8::encode_utf8(t)[opentide_spec::utf8_len(t.take(k)) as int] == 13u8)
+            == (t[k] == '\r'),
+{
+    opentide_spec::lemma_encode_utf8_take(t, k);
+    opentide_spec::lemma_encode_scalar(t[k]);
+    let s = opentide_spec::utf8_len(t.take(k)) as int;
+    assert(vstd::utf8::encode_utf8(t)[s] == vstd::utf8::encode_scalar(t[k] as u32)[0]);
+    assert(vstd::utf8::encode_scalar(t[k] as u32)[0] == 10u8 <==> t[k] == '\n');
+    if (t[k] as u32) < 0x80 {
+        assert(t[k] == '\r' <==> (t[k] as u32) == 13u32);
+    }
+}
+
 impl LineTable {
-    /// Line `L` of the table holds char index `k`: the line `k`'s position
-    /// is on, and its column is the UTF-16 length from the line's start.
+    /// Line `l` of the table holds char index `k`: the line `k`'s position
+    /// is on, and its column is the UTF-16 length from the line's start to
+    /// `k` or, between the `\r` and the `\n` of a `\r\n` (no position), to
+    /// where the `\r` starts: the line's content ends.
     proof fn lemma_line_of(&self, t: Seq<char>, k: int, l: int)
         requires
             self.wf(t),
@@ -1332,15 +1772,110 @@ impl LineTable {
             self.line_chars@[l] <= k,
             l + 1 < self.line_chars@.len() ==> k < self.line_chars@[l + 1],
         ensures
-            k <= line_end(self.line_chars@, t.len() as int, l),
-            opentide_spec::pos_after(t, k) == (l as nat, opentide_spec::utf16_len(
-                t.subrange(self.line_chars@[l], k),
-            )),
+            ({
+                let le = line_end(t, self.line_chars@, t.len() as int, l);
+                &&& k <= le || (k == le + 1 && opentide_spec::in_crlf(t, k))
+                &&& opentide_spec::pos_after(t, k) == (l as nat, opentide_spec::utf16_len(
+                    t.subrange(self.line_chars@[l], if k <= le {
+                        k
+                    } else {
+                        le
+                    }),
+                ))
+            }),
+    {
+        lemma_lines_pos(t, self.line_chars@, k, l);
+    }
+
+    /// A line's break is one or two chars, each a byte: the next line starts
+    /// that many bytes after the content ends, and `crlf` says which.
+    proof fn lemma_break_bytes(&self, t: Seq<char>, l: int)
+        requires
+            self.wf(t),
+            0 <= l,
+            l + 1 < self.line_chars@.len(),
+        ensures
+            ({
+                let ls = self.line_chars@;
+                let le = line_end(t, ls, t.len() as int, l);
+                &&& le < ls[l + 1]
+                &&& ls[l + 1] - le == 1 || ls[l + 1] - le == 2
+                &&& (self.crlf@[l] <==> ls[l + 1] - le == 2)
+                &&& self.starts@[l + 1] == opentide_spec::utf8_len(t.take(le)) + (ls[l + 1] - le)
+            }),
     {
         let ls = self.line_chars@;
-        self.lemma_line_start(t, l);
-        assert(no_newline(t, ls[l], line_end(ls, t.len() as int, l)));
-        opentide_spec::lemma_pos_of_line(t, ls[l], k);
+        let le = line_end(t, ls, t.len() as int, l);
+        let p = ls[l + 1];
+        assert(opentide_spec::ends_break(t, p - 1, t.len() as int));
+        assert(ls[l] < p);
+        assert(self.crlf@[l] == (p - le == 2));
+        opentide_spec::lemma_lead_byte(t, le);
+        lemma_break_ascii(t[le]);
+        if le == p - 2 {
+            opentide_spec::lemma_lead_byte(t, le + 1);
+            lemma_break_ascii(t[le + 1]);
+        }
+    }
+
+    /// The table's lines are the line reader's: each line but the last ends
+    /// where a line break starts (`text::line_break_len`, the length of the
+    /// break that `next_line_in` reads), the next line starts where that break
+    /// ends, and the last ends at the text's end.
+    proof fn lemma_table_lines(&self, t: Seq<char>, l: int)
+        requires
+            self.wf(t),
+            0 <= l < self.line_chars@.len(),
+        ensures
+            ({
+                let ls = self.line_chars@;
+                let c = opentide_spec::utf8_len(t.take(line_end(t, ls, t.len() as int, l)));
+                let b = vstd::utf8::encode_utf8(t);
+                &&& l + 1 < ls.len() ==> crate::text::line_break_len(b, c as int) > 0
+                    && self.starts@[l + 1] == c + crate::text::line_break_len(b, c as int)
+                &&& l + 1 == ls.len() ==> c == b.len()
+            }),
+    {
+        let ls = self.line_chars@;
+        let le = line_end(t, ls, t.len() as int, l);
+        if l + 1 < ls.len() {
+            self.lemma_break_bytes(t, l);
+            lemma_break_bytes_at(t, le);
+            assert(opentide_spec::line_break_at(t, le) == ls[l + 1] - le);
+        } else {
+            assert(t.take(t.len() as int) =~= t);
+            opentide_spec::lemma_encode_utf8_len(t);
+        }
+    }
+
+    /// The byte where line `line`'s content ends: where its line break starts,
+    /// or the text's end for the last line.
+    fn content_end(&self, Ghost(t): Ghost<Seq<char>>, line: usize, n: usize) -> (r: usize)
+        requires
+            self.wf(t),
+            line < self.starts@.len(),
+            n == opentide_spec::utf8_len(t),
+        ensures
+            r == opentide_spec::utf8_len(
+                t.take(line_end(t, self.line_chars@, t.len() as int, line as int)),
+            ),
+    {
+        if line + 1 < self.starts.len() {
+            proof {
+                self.lemma_break_bytes(t, line as int);
+            }
+            let blen = if self.crlf[line] {
+                2
+            } else {
+                1
+            };
+            self.starts[line + 1] - blen
+        } else {
+            proof {
+                assert(t.take(t.len() as int) =~= t);
+            }
+            n
+        }
     }
 
     /// Line `l` starts at (`l`, 0).
@@ -1350,19 +1885,8 @@ impl LineTable {
             0 <= l < self.line_chars@.len(),
         ensures
             opentide_spec::pos_after(t, self.line_chars@[l]) == (l as nat, 0nat),
-        decreases l,
     {
-        let ls = self.line_chars@;
-        if l > 0 {
-            self.lemma_line_start(t, l - 1);
-            assert(ls[l - 1] < ls[l]);
-            assert(no_newline(t, ls[l - 1], line_end(ls, t.len() as int, l - 1)));
-            opentide_spec::lemma_pos_of_line(t, ls[l - 1], ls[l] - 1);
-            assert(t.take(ls[l]).drop_last() =~= t.take(ls[l] - 1));
-            assert(t[ls[l] - 1] == '\n');
-        } else {
-            assert(t.take(0) =~= Seq::<char>::empty());
-        }
+        lemma_lines_start(t, self.line_chars@, l);
     }
 
     /// The line that holds char `k`, found from line `j` down.
@@ -1442,9 +1966,10 @@ impl LineTable {
         }
     }
 
-    /// The position of byte `offset` in `source`, the text the table was
-    /// built from: [`scan_position`]'s, with a binary search for the line and
+    /// The position of byte `offset` in `source`, the text the table was built
+    /// from: [`scan_position`]'s, with a binary search for the line and
     /// one for the column's correction.
+    #[verifier::rlimit(100)]
     fn position_of(&self, source: &str, offset: usize) -> (r: (usize, usize))
         requires
             self.wf(source@),
@@ -1479,8 +2004,21 @@ impl LineTable {
         }
         let line = m - 1;
         let start = self.starts[line];
+        let n = byte_len(source);
+        let end = self.content_end(Ghost(t), line, n);
+        let off = if offset > end {
+            end
+        } else {
+            offset
+        };
+        let ghost l = line as int;
+        let ghost le = line_end(t, ls, t.len() as int, l);
+        let ghost kk = if k <= le {
+            k
+        } else {
+            le
+        };
         proof {
-            let l = line as int;
             assert(self.starts@[l] == opentide_spec::utf8_len(t.take(ls[l])));
             assert(self.starts@[l] <= offset);
             if ls[l] > k {
@@ -1494,18 +2032,28 @@ impl LineTable {
                 }
             }
             self.lemma_line_of(t, k, l);
-            opentide_spec::lemma_utf16_split(t, ls[l], k);
-            lemma_excess_split(t, ls[l], k);
-            opentide_spec::lemma_prefix_monotonic(t, k, t.len() as int);
-            assert(t.take(t.len() as int) =~= t);
             self.lemma_index_at_least(t, l);
+            self.lemma_line_span(t, l, 0);
+            // The offset is clamped to the line's content: `off` is char `kk`'s.
+            if k <= le {
+                opentide_spec::lemma_prefix_monotonic(t, k, le);
+            } else {
+                opentide_spec::lemma_prefix_strict(t, le, k);
+            }
+            assert(ls[l] <= kk <= le);
+            opentide_spec::lemma_prefix_monotonic(t, kk, t.len() as int);
+            opentide_spec::lemma_prefix_monotonic(t, ls[l], kk);
+            assert(t.take(t.len() as int) =~= t);
+            opentide_spec::lemma_utf16_split(t, ls[l], kk);
+            lemma_excess_split(t, ls[l], kk);
+            assert(all_ascii(t, ls[l], le) ==> all_ascii(t, ls[l], kk));
         }
         let character = if self.ascii[line] {
-            offset - start
+            off - start
         } else {
-            let to = self.excess_before(Ghost(t), offset, Ghost(k));
+            let to = self.excess_before(Ghost(t), off, Ghost(kk));
             let from = self.excess_before(Ghost(t), start, Ghost(ls[line as int]));
-            offset - start - (to - from)
+            off - start - (to - from)
         };
         (line, character)
     }
@@ -1520,25 +2068,28 @@ impl LineTable {
         ensures
             ({
                 let ls = self.line_chars@;
-                let le = line_end(ls, t.len() as int, l);
+                let le = line_end(t, ls, t.len() as int, l);
                 &&& 0 <= ls[l] <= le <= t.len()
                 &&& first_hit(t, l as nat, gc, 0) == first_hit(t, l as nat, gc, ls[l])
                 &&& le < t.len() ==> hits(t, l as nat, gc, le)
-                &&& no_newline(t, ls[l], le)
+                &&& no_break(t, ls[l], le)
                 &&& line_cols(t, l as nat, ls[l], le)
-                &&& opentide_spec::utf8_len(t.take(le)) as int == if l + 1 < ls.len() {
-                    self.starts@[l + 1] - 1
+                &&& l + 1 < ls.len() ==> opentide_spec::utf8_len(t.take(le)) as int
+                    == self.starts@[l + 1] - (if self.crlf@[l] {
+                    2int
                 } else {
-                    opentide_spec::utf8_len(t) as int
-                }
+                    1int
+                })
+                &&& l + 1 == ls.len() ==> opentide_spec::utf8_len(t.take(le))
+                    == opentide_spec::utf8_len(t)
                 &&& self.starts@[l] == opentide_spec::utf8_len(t.take(ls[l]))
                 &&& self.ascii@[l] == all_ascii(t, ls[l], le)
             }),
     {
         let ls = self.line_chars@;
-        let le = line_end(ls, t.len() as int, l);
+        let le = line_end(t, ls, t.len() as int, l);
         let gl = l as nat;
-        assert(no_newline(t, ls[l], le));
+        assert(no_break(t, ls[l], le));
         assert forall|j: int| 0 <= j < ls[l] implies !#[trigger] hits(t, gl, gc, j) by {
             let jl = self.find_line(t, j, ls.len() - 1);
             self.lemma_line_of(t, j, jl);
@@ -1549,10 +2100,7 @@ impl LineTable {
         lemma_first_hit_from(t, gl, gc, 0, ls[l]);
         if l + 1 < ls.len() {
             assert(ls[l] < ls[l + 1]);
-            assert(t[ls[l + 1] - 1] == '\n');
-            opentide_spec::lemma_encode_utf8_take(t, le);
-            opentide_spec::lemma_encode_scalar('\n');
-            assert(t.take(le + 1) =~= t.take(ls[l + 1]));
+            self.lemma_break_bytes(t, l);
             assert(self.starts@[l + 1] == opentide_spec::utf8_len(t.take(ls[l + 1])));
         } else {
             assert(t.take(t.len() as int) =~= t);
@@ -1566,6 +2114,11 @@ impl LineTable {
         reveal(line_cols);
         if le < t.len() {
             assert(opentide_spec::pos_after(t, le).0 == gl);
+            if l + 1 < ls.len() {
+                let p = ls[l + 1];
+                assert(opentide_spec::ends_break(t, p - 1, t.len() as int));
+                assert(opentide_spec::is_break_char(t[le]));
+            }
         }
     }
 
@@ -1595,17 +2148,21 @@ impl LineTable {
             return n;
         }
         let start = self.starts[line];
-        let end = if line + 1 < self.starts.len() {
-            self.starts[line + 1] - 1
-        } else {
-            n
-        };
         proof {
             self.lemma_line_span(t, line as int, character as nat);
-            opentide_spec::lemma_prefix_monotonic(t, ls[line as int], line_end(ls, t.len() as int, line as int));
-            opentide_spec::lemma_prefix_monotonic(t, line_end(ls, t.len() as int, line as int), t.len() as int);
+            opentide_spec::lemma_prefix_monotonic(
+                t,
+                ls[line as int],
+                line_end(t, ls, t.len() as int, line as int),
+            );
+            opentide_spec::lemma_prefix_monotonic(
+                t,
+                line_end(t, ls, t.len() as int, line as int),
+                t.len() as int,
+            );
             assert(t.take(t.len() as int) =~= t);
         }
+        let end = self.content_end(Ghost(t), line, n);
         if self.ascii[line] {
             proof {
                 lemma_ascii_line_hit(
@@ -1613,7 +2170,7 @@ impl LineTable {
                     line as nat,
                     character as nat,
                     ls[line as int],
-                    line_end(ls, t.len() as int, line as int),
+                    line_end(t, ls, t.len() as int, line as int),
                 );
             }
             if character as usize > end - start {
@@ -1628,7 +2185,7 @@ impl LineTable {
             start,
             end,
             Ghost(ls[line as int]),
-            Ghost(line_end(ls, t.len() as int, line as int)),
+            Ghost(line_end(t, ls, t.len() as int, line as int)),
         )
     }
 
@@ -1649,32 +2206,68 @@ impl LineTable {
     }
 }
 
-/// Lines never go back, and a `\n` between two prefixes moves the later
-/// one's line on.
+/// A line break char before `b`, unless it is the `\r` of a `\r\n` cut at `b`,
+/// ends a line: the position moves to a later one.
+proof fn lemma_line_break_step(t: Seq<char>, b: int)
+    requires
+        1 <= b <= t.len(),
+        opentide_spec::is_break_char(t[b - 1]),
+        !opentide_spec::in_crlf(t, b),
+    ensures
+        opentide_spec::pos_after(t, b - 1).0 < opentide_spec::pos_after(t, b).0,
+{
+    reveal_with_fuel(opentide_spec::pos_of, 3);
+    let p = t.take(b);
+    let q = t.take(b - 1);
+    assert(p.drop_last() =~= q);
+    assert(p.last() == t[b - 1]);
+    if b >= 2 {
+        assert(p[p.len() - 2] == t[b - 2]);
+        let r = t.take(b - 2);
+        assert(q.drop_last() =~= r);
+        assert(q.last() == t[b - 2]);
+        assert(r.push(t[b - 2]) =~= q);
+        opentide_spec::lemma_pos_of_push(r, t[b - 2]);
+    }
+}
+
+/// Lines never go back, and a line break between two prefixes moves the
+/// later one's line on (but for the `\r` of a `\r\n` cut at the later one).
 proof fn lemma_line_monotone(t: Seq<char>, a: int, b: int)
     requires
         0 <= a <= b <= t.len(),
     ensures
         opentide_spec::pos_after(t, a).0 <= opentide_spec::pos_after(t, b).0,
         forall|m: int|
-            a <= m < b && #[trigger] t[m] == '\n' ==> opentide_spec::pos_after(t, a).0 < opentide_spec::pos_after(
-                t,
-                b,
-            ).0,
+            a <= m < b && #[trigger] opentide_spec::is_break_char(t[m]) && !(m + 1 == b
+                && opentide_spec::in_crlf(t, b)) ==> opentide_spec::pos_after(t, a).0
+                < opentide_spec::pos_after(t, b).0,
     decreases b - a,
 {
     if a < b {
         lemma_line_monotone(t, a, b - 1);
-        assert(t.take(b).drop_last() =~= t.take(b - 1));
-        assert(t.take(b).last() == t[b - 1]);
+        opentide_spec::lemma_pos_after_monotone(t, b - 1, b);
+        if opentide_spec::is_break_char(t[b - 1]) && !opentide_spec::in_crlf(t, b) {
+            lemma_line_break_step(t, b);
+        }
+        assert forall|m: int|
+            a <= m < b && #[trigger] opentide_spec::is_break_char(t[m]) && !(m + 1 == b
+                && opentide_spec::in_crlf(t, b)) implies opentide_spec::pos_after(t, a).0
+            < opentide_spec::pos_after(t, b).0 by {
+            if m < b - 1 && !(opentide_spec::is_break_char(t[b - 1]) && !opentide_spec::in_crlf(t, b)) {
+                assert(!opentide_spec::in_crlf(t, b - 1));
+            }
+        }
     }
 }
 
-/// Round trip on every char boundary: the offset of char `k` covers `k`
-/// chars, and [`offset_at`] its position is that offset again.
+/// Round trip on every char boundary but between the `\r` and the `\n` of a
+/// `\r\n` (no position there, so none reads back): the offset of char `k`
+/// covers `k` chars, and [`offset_at`] its position is that offset again.
 pub proof fn lemma_round_trip(t: Seq<char>, k: int)
     requires
         0 <= k <= t.len(),
+        !opentide_spec::in_crlf(t, k),
     ensures
         opentide_spec::chars_within(t, opentide_spec::utf8_len(t.take(k))) == k,
         offset_at(t, opentide_spec::pos_after(t, k).0, opentide_spec::pos_after(t, k).1) == opentide_spec::utf8_len(
@@ -1689,10 +2282,17 @@ pub proof fn lemma_round_trip(t: Seq<char>, k: int)
     assert forall|j: int| 0 <= j < k implies !#[trigger] hits(t, l, c, j) by {
         lemma_line_monotone(t, j, k);
         if opentide_spec::pos_after(t, j).0 == l {
-            assert(no_newline(t, j, k));
+            assert(no_break(t, j, k)) by {
+                assert forall|m: int| j <= m < k implies !opentide_spec::is_break_char(#[trigger] t[m]) by {
+                    if opentide_spec::is_break_char(t[m]) {
+                        assert(!(m + 1 == k && opentide_spec::in_crlf(t, k)));
+                    }
+                }
+            }
+            assert(!opentide_spec::is_break_char(t[j]));
+            assert(!opentide_spec::in_crlf(t, j));
             opentide_spec::lemma_pos_of_line(t, j, k);
             opentide_spec::lemma_lengths_bounded(t.subrange(j, k));
-            assert(t[j] != '\n');
         }
     }
     lemma_first_hit_from(t, l, c, 0, k);
@@ -2086,81 +2686,63 @@ pub fn clamp_finding_range(
 }
 
 /// The char where the line of the end of `s` starts: just after its last
-/// `\n`, or 0.
+/// line break char (`\n` or `\r`), or 0.
 pub open spec fn line_start(s: Seq<char>) -> nat
     decreases s.len(),
 {
     if s.len() == 0 {
         0
-    } else if s.last() == '\n' {
+    } else if opentide_spec::is_break_char(s.last()) {
         s.len()
     } else {
         line_start(s.drop_last())
     }
 }
 
-/// Lines well formed one char further, when that char is a `\n`: a line
-/// starts after it.
-proof fn lemma_lines_newline(t: Seq<char>, ls: Seq<int>, i: int)
-    requires
-        0 <= i < t.len(),
-        t[i] == '\n',
-        lines_wf(t, ls, i),
-    ensures
-        lines_wf(t, ls.push(i + 1), i + 1),
-{
-    let ls2 = ls.push(i + 1);
-    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] no_newline(
-        t,
-        ls2[j],
-        line_end(ls2, i + 1, j),
-    ) by {
-        if j < ls.len() {
-            assert(ls2[j] == ls[j]);
-            assert(no_newline(t, ls[j], line_end(ls, i, j)));
-            if j + 1 < ls.len() {
-                assert(ls2[j + 1] == ls[j + 1]);
-            }
-        }
-    }
-    assert forall|a: int, j: int| 0 <= a < j < ls2.len() implies #[trigger] ls2[a]
-        < #[trigger] ls2[j] by {
-        if j < ls.len() {
-            assert(ls[a] < ls[j]);
-        } else {
-            assert(ls[a] <= i);
-        }
-    }
-    assert forall|j: int| 0 < j < ls2.len() implies t[#[trigger] ls2[j] - 1] == '\n' by {
-        if j < ls.len() {
-            assert(ls2[j] == ls[j]);
-        }
-    }
-    assert forall|j: int| 0 <= j < ls2.len() implies 0 <= #[trigger] ls2[j] <= i + 1 by {
-        if j < ls.len() {
-            assert(ls2[j] == ls[j]);
-        }
+/// The char index a position is read at: `k`, but where the `\r` starts
+/// between the `\r` and the `\n` of a `\r\n`, which is no position.
+pub open spec fn clamped(t: Seq<char>, k: int) -> int {
+    if opentide_spec::in_crlf(t, k) {
+        k - 1
+    } else {
+        k
     }
 }
 
-/// Line `l` starts at (`l`, 0), and its first char is its line's start.
+/// Line `l` starts at (`l`, 0), cut inside no `\r\n`, and its first char is
+/// its line's start.
 proof fn lemma_lines_start(t: Seq<char>, ls: Seq<int>, l: int)
     requires
         lines_wf(t, ls, t.len() as int),
         0 <= l < ls.len(),
     ensures
+        opentide_spec::pos_of(t.take(ls[l])) == (l as nat, 0nat),
+        !opentide_spec::in_crlf(t, ls[l]),
         opentide_spec::pos_after(t, ls[l]) == (l as nat, 0nat),
         line_start(t.take(ls[l])) == ls[l],
     decreases l,
 {
+    reveal_with_fuel(opentide_spec::pos_of, 3);
     if l > 0 {
         lemma_lines_start(t, ls, l - 1);
-        assert(ls[l - 1] < ls[l]);
-        assert(no_newline(t, ls[l - 1], line_end(ls, t.len() as int, l - 1)));
-        opentide_spec::lemma_pos_of_line(t, ls[l - 1], ls[l] - 1);
-        assert(t.take(ls[l]).drop_last() =~= t.take(ls[l] - 1));
-        assert(t[ls[l] - 1] == '\n');
-        assert(t.take(ls[l]).last() == '\n');
+        let p = ls[l];
+        let q = ls[l - 1];
+        let le = line_end(t, ls, t.len() as int, l - 1);
+        assert(q < p);
+        assert(opentide_spec::ends_break(t, p - 1, t.len() as int));
+        assert(q <= le && no_break(t, q, le));
+        assert(le == opentide_spec::break_start(t, p));
+        opentide_spec::lemma_pos_of_line(t, q, le);
+        let s = t.take(p);
+        assert(s.drop_last() =~= t.take(p - 1));
+        assert(s.last() == t[p - 1]);
+        if p >= 2 {
+            assert(s[s.len() - 2] == t[p - 2]);
+            let u = t.take(p - 1);
+            assert(u.drop_last() =~= t.take(p - 2));
+            assert(u.last() == t[p - 2]);
+        }
+        assert(opentide_spec::is_break_char(t[p - 1]));
     } else {
         assert(t.take(0) =~= Seq::<char>::empty());
     }
@@ -2171,7 +2753,7 @@ proof fn lemma_line_start_along(t: Seq<char>, a: int, k: int)
     requires
         0 <= a <= k <= t.len(),
         line_start(t.take(a)) == a,
-        no_newline(t, a, k),
+        no_break(t, a, k),
     ensures
         line_start(t.take(k)) == a,
     decreases k - a,
@@ -2180,6 +2762,138 @@ proof fn lemma_line_start_along(t: Seq<char>, a: int, k: int)
         lemma_line_start_along(t, a, k - 1);
         assert(t.take(k).drop_last() =~= t.take(k - 1));
         assert(t.take(k).last() == t[k - 1]);
+    }
+}
+
+/// Line `l` of `ls` holds char index `k`: the line `k`'s position is on,
+/// and its column is the UTF-16 length from the line's start to `k` or,
+/// between the `\r` and the `\n` of a `\r\n` (no position), to where the
+/// `\r` starts: the line's content ends.
+proof fn lemma_lines_pos(t: Seq<char>, ls: Seq<int>, k: int, l: int)
+    requires
+        lines_wf(t, ls, t.len() as int),
+        0 <= k <= t.len(),
+        0 <= l < ls.len(),
+        ls[l] <= k,
+        l + 1 < ls.len() ==> k < ls[l + 1],
+    ensures
+        ({
+            let le = line_end(t, ls, t.len() as int, l);
+            &&& k <= le || (k == le + 1 && opentide_spec::in_crlf(t, k))
+            &&& opentide_spec::pos_after(t, k) == (l as nat, opentide_spec::utf16_len(
+                t.subrange(ls[l], if k <= le {
+                    k
+                } else {
+                    le
+                }),
+            ))
+        }),
+{
+    let le = line_end(t, ls, t.len() as int, l);
+    lemma_lines_start(t, ls, l);
+    assert(no_break(t, ls[l], le));
+    if l + 1 < ls.len() {
+        let p = ls[l + 1];
+        assert(opentide_spec::ends_break(t, p - 1, t.len() as int));
+        if le == p - 2 {
+            assert(k <= p - 1);
+        } else {
+            assert(k <= le);
+        }
+    }
+    let kk = if k <= le {
+        k
+    } else {
+        le
+    };
+    opentide_spec::lemma_pos_of_line(t, ls[l], kk);
+    if k <= le {
+        if k > ls[l] {
+            assert(!opentide_spec::is_break_char(t[k - 1]));
+        }
+    } else {
+        assert(opentide_spec::in_crlf(t, k));
+    }
+}
+
+/// The break lemmas of the `crlf` flags, for a non-break char, a break and
+/// the `\n` of a `\r\n` read one after the other.
+proof fn lemma_crlf_extend(t: Seq<char>, ls: Seq<int>, i: int, crlf: Seq<bool>)
+    requires
+        0 <= i < t.len(),
+        crlf_ok(t, ls, i, crlf),
+    ensures
+        crlf_ok(t, ls, i + 1, crlf),
+{
+    assert forall|j: int| 0 <= j < crlf.len() implies #[trigger] crlf[j] == (ls[j + 1] - line_end(
+        t,
+        ls,
+        i + 1,
+        j,
+    ) == 2) by {
+        assert(crlf[j] == (ls[j + 1] - line_end(t, ls, i, j) == 2));
+    }
+}
+
+/// A break (not the `\n` of a `\r\n`) opens a line that ends in a one-char
+/// break.
+proof fn lemma_crlf_break(t: Seq<char>, ls: Seq<int>, i: int, crlf: Seq<bool>)
+    requires
+        0 <= i < t.len(),
+        !(i > 0 && t[i - 1] == '\r' && t[i] == '\n'),
+        crlf_ok(t, ls, i, crlf),
+    ensures
+        crlf_ok(t, ls.push(i + 1), i + 1, crlf.push(false)),
+{
+    let ls2 = ls.push(i + 1);
+    let c2 = crlf.push(false);
+    assert(opentide_spec::break_start(t, i + 1) == i);
+    assert forall|j: int| 0 <= j < c2.len() implies #[trigger] c2[j] == (ls2[j + 1] - line_end(
+        t,
+        ls2,
+        i + 1,
+        j,
+    ) == 2) by {
+        if j < crlf.len() {
+            assert(crlf[j] == (ls[j + 1] - line_end(t, ls, i, j) == 2));
+            assert(ls2[j + 1] == ls[j + 1]);
+            if j + 2 < ls.len() {
+                assert(ls2[j + 2] == ls[j + 2]);
+            }
+        }
+    }
+}
+
+/// The `\n` of a `\r\n` moves the empty line the `\r` opened past it and
+/// makes the break before it two chars.
+proof fn lemma_crlf_crlf(t: Seq<char>, ls: Seq<int>, i: int, crlf: Seq<bool>)
+    requires
+        0 < i < t.len(),
+        t[i - 1] == '\r',
+        t[i] == '\n',
+        lines_wf(t, ls, i),
+        crlf_ok(t, ls, i, crlf),
+    ensures
+        ls.len() >= 2,
+        crlf_ok(t, ls.update(ls.len() - 1, i + 1), i + 1, crlf.update(ls.len() - 2, true)),
+{
+    lemma_lines_crlf(t, ls, i);
+    let last = ls.len() - 1;
+    let ls2 = ls.update(last, i + 1);
+    let c2 = crlf.update(last - 1, true);
+    assert forall|j: int| 0 <= j < c2.len() implies #[trigger] c2[j] == (ls2[j + 1] - line_end(
+        t,
+        ls2,
+        i + 1,
+        j,
+    ) == 2) by {
+        if j < last - 1 {
+            assert(crlf[j] == (ls[j + 1] - line_end(t, ls, i, j) == 2));
+            assert(ls2[j + 1] == ls[j + 1]);
+            if j + 2 < last {
+                assert(ls2[j + 2] == ls[j + 2]);
+            }
+        }
     }
 }
 
@@ -2250,12 +2964,15 @@ fn count_chars(
 
 /// The line starts of a text, in bytes and in chars: the char index, line
 /// and code-point column of a byte offset by a binary search
-/// (opentide-schema's `deployment.toml` diagnostics).
+/// (opentide-schema's `deployment.toml` diagnostics). Lines end at `\n`,
+/// `\r\n` or a lone `\r`, as every converter reads them (#2849).
 pub struct CharLines {
     /// Each line's first byte.
     starts: Vec<usize>,
     /// Each line's first char.
     chars: Vec<usize>,
+    /// For each line but the last, whether its break is a `\r\n`.
+    crlf: Vec<bool>,
     /// `chars`, as the proofs read it.
     #[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: the proofs read it"))]
     line_chars: Ghost<Seq<int>>,
@@ -2263,9 +2980,10 @@ pub struct CharLines {
 
 impl CharLines {
     /// The table describes `t`: its lines start at chars `line_chars` (at
-    /// 0 and after each `\n`) and at the bytes `starts`.
+    /// 0 and after each line break) and at the bytes `starts`.
     pub closed spec fn wf(&self, t: Seq<char>) -> bool {
         &&& lines_wf(t, self.line_chars@, t.len() as int)
+        &&& crlf_ok(t, self.line_chars@, t.len() as int, self.crlf@)
         &&& self.starts@.len() == self.line_chars@.len()
         &&& self.chars@.len() == self.line_chars@.len()
         &&& forall|j: int|
@@ -2279,6 +2997,7 @@ impl CharLines {
 
     /// The line starts of `source`, in one pass over its chars.
     #[must_use]
+    #[expect(clippy::too_many_lines, reason = "the build loop carries its proof")]
     #[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
     pub fn new(source: &str) -> (r: Self)
         ensures
@@ -2290,9 +3009,11 @@ impl CharLines {
         starts.push(0);
         let mut chars: Vec<usize> = Vec::new();
         chars.push(0);
+        let mut crlf: Vec<bool> = Vec::new();
         let ghost mut ls: Seq<int> = seq![0];
         let mut idx = 0usize;
         let mut count = 0usize;
+        let mut cr = false;
         let mut it = source.chars();
         proof {
             assert(t.take(0) =~= Seq::<char>::empty());
@@ -2308,6 +3029,8 @@ impl CharLines {
                 idx == opentide_spec::utf8_len(t.take(count as int)),
                 idx <= _len,
                 lines_wf(t, ls, count as int),
+                crlf_ok(t, ls, count as int, crlf@),
+                cr == (count > 0 && t[count as int - 1] == '\r'),
                 starts@.len() == ls.len(),
                 chars@.len() == ls.len(),
                 forall|j: int|
@@ -2329,14 +3052,46 @@ impl CharLines {
                 assert(t.take(t.len() as int) =~= t);
                 assert(t.take(count + 1).drop_last() =~= t.take(count as int));
                 assert(t.take(count + 1).last() == ch);
+                opentide_spec::lemma_char_lengths(ch);
             }
-            if ch == '\n' {
+            if ch == '\n' && cr {
                 let ghost before_starts = starts@;
                 let ghost before_chars = chars@;
+                proof {
+                    lemma_lines_crlf(t, ls, count as int);
+                    lemma_crlf_crlf(t, ls, count as int, crlf@);
+                }
+                let last = starts.len() - 1;
+                starts.set(last, idx + w);
+                chars.set(last, count + 1);
+                let at = crlf.len() - 1;
+                crlf.set(at, true);
+                proof {
+                    let ls2 = ls.update(ls.len() - 1, count + 1);
+                    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] starts@[j]
+                        == opentide_spec::utf8_len(t.take(ls2[j])) by {
+                        if j < ls.len() - 1 {
+                            assert(starts@[j] == before_starts[j]);
+                        }
+                    }
+                    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] chars@[j] as int
+                        == ls2[j] by {
+                        if j < ls.len() - 1 {
+                            assert(chars@[j] == before_chars[j]);
+                        }
+                    }
+                    ls = ls2;
+                };
+            } else if ch == '\n' || ch == '\r' {
+                let ghost before_starts = starts@;
+                let ghost before_chars = chars@;
+                let ghost before_crlf = crlf@;
                 starts.push(idx + w);
                 chars.push(count + 1);
+                crlf.push(false);
                 proof {
-                    lemma_lines_newline(t, ls, count as int);
+                    lemma_lines_break(t, ls, count as int);
+                    lemma_crlf_break(t, ls, count as int, before_crlf);
                     let ls2 = ls.push(count + 1);
                     assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] starts@[j]
                         == opentide_spec::utf8_len(t.take(ls2[j])) by {
@@ -2357,12 +3112,14 @@ impl CharLines {
             } else {
                 proof {
                     lemma_lines_extend(t, ls, count as int);
+                    lemma_crlf_extend(t, ls, count as int, crlf@);
                 };
             }
+            cr = ch == '\r';
             idx += w;
             count += 1;
         }
-        CharLines { starts, chars, line_chars: Ghost(ls) }
+        CharLines { starts, chars, crlf, line_chars: Ghost(ls) }
     }
 
     /// The first byte of 0-based line `line`, or 0 past the last line.
@@ -2375,21 +3132,66 @@ impl CharLines {
         }
     }
 
+    /// The byte where line `line`'s content ends: where its line break
+    /// starts, or the text's end for the last line.
+    fn content_end(&self, Ghost(t): Ghost<Seq<char>>, line: usize, n: usize) -> (r: usize)
+        requires
+            self.wf(t),
+            line < self.starts@.len(),
+            n == opentide_spec::utf8_len(t),
+        ensures
+            r == opentide_spec::utf8_len(
+                t.take(line_end(t, self.line_chars@, t.len() as int, line as int)),
+            ),
+    {
+        let ghost ls = self.line_chars@;
+        if line + 1 < self.starts.len() {
+            proof {
+                let l = line as int;
+                let le = line_end(t, ls, t.len() as int, l);
+                let p = ls[l + 1];
+                assert(opentide_spec::ends_break(t, p - 1, t.len() as int));
+                assert(ls[l] < p);
+                assert(self.crlf@[l] == (p - le == 2));
+                opentide_spec::lemma_lead_byte(t, le);
+                lemma_break_ascii(t[le]);
+                if le == p - 2 {
+                    opentide_spec::lemma_lead_byte(t, le + 1);
+                    lemma_break_ascii(t[le + 1]);
+                }
+            }
+            let blen = if self.crlf[line] {
+                2
+            } else {
+                1
+            };
+            self.starts[line + 1] - blen
+        } else {
+            proof {
+                assert(t.take(t.len() as int) =~= t);
+            }
+            n
+        }
+    }
+
     /// The mark of byte `offset` in `source`, the text the table was built
     /// from, floored to a char boundary: its char index, its line and its
-    /// code-point column, both from 0.
+    /// code-point column, both from 0. Between the `\r` and the `\n` of a
+    /// `\r\n` (no position) the column is that of the `\r`.
     pub fn mark(&self, source: &str, offset: usize) -> (r: (usize, usize, usize))
         requires
             self.wf(source@),
         ensures
             r.0 == opentide_spec::chars_within(source@, offset as nat),
             r.1 == opentide_spec::pos_after(source@, r.0 as int).0,
-            r.2 == r.0 - line_start(source@.take(r.0 as int)),
+            r.2 == clamped(source@, r.0 as int) - line_start(
+                source@.take(clamped(source@, r.0 as int)),
+            ),
     {
         let ghost t = source@;
         let ghost ls = self.line_chars@;
         let ghost k = opentide_spec::chars_within(t, offset as nat) as int;
-        let _len = byte_len(source);
+        let len = byte_len(source);
         proof {
             opentide_spec::lemma_chars_within(t, offset as nat);
             opentide_spec::lemma_lengths_bounded(t);
@@ -2412,8 +3214,10 @@ impl CharLines {
         let line = m - 1;
         let start = self.starts[line];
         let first = self.chars[line];
+        let end = self.content_end(Ghost(t), line, len);
+        let ghost l = line as int;
+        let ghost le = line_end(t, ls, t.len() as int, l);
         proof {
-            let l = line as int;
             assert(self.starts@[l] == opentide_spec::utf8_len(t.take(ls[l])));
             assert(self.starts@[l] <= offset);
             if ls[l] > k {
@@ -2428,42 +3232,180 @@ impl CharLines {
             }
             assert(first as int == ls[l]);
             lemma_lines_start(t, ls, l);
-            let le = line_end(ls, t.len() as int, l);
-            assert(k <= le);
-            assert(no_newline(t, ls[l], le));
-            assert(no_newline(t, ls[l], k));
-            opentide_spec::lemma_pos_of_line(t, ls[l], k);
-            lemma_line_start_along(t, ls[l], k);
+            lemma_lines_pos(t, ls, k, l);
+            assert(ls[l] <= le);
+            assert(no_break(t, ls[l], le));
+            // `offset` is past the line's content only between a `\r` and its `\n`.
+            if k <= le {
+                opentide_spec::lemma_prefix_monotonic(t, k, le);
+                assert(!opentide_spec::in_crlf(t, k)) by {
+                    if opentide_spec::in_crlf(t, k) {
+                        if k > ls[l] {
+                            assert(!opentide_spec::is_break_char(t[k - 1]));
+                        }
+                    }
+                }
+                assert(no_break(t, ls[l], k));
+                lemma_line_start_along(t, ls[l], k);
+            } else {
+                opentide_spec::lemma_prefix_strict(t, le, k);
+                assert(no_break(t, ls[l], le));
+                lemma_line_start_along(t, ls[l], le);
+            }
         }
         let before = count_chars(source, start, offset, Ghost(ls[line as int]), Ghost(k));
-        (first + before, line, before)
+        let col = if offset > end {
+            proof {
+                assert(k > le);
+                assert(k > ls[l]) by {
+                    assert(le >= ls[l]);
+                }
+            }
+            before - 1
+        } else {
+            before
+        };
+        (first + before, line, col)
     }
 }
 
-} // verus!
+/// Whether `p` is the position of byte `offset` in the text `t`:
+/// [`opentide_spec::pos_after`] the chars that end at or before `offset`
+/// ([`opentide_spec::chars_within`]), as `u32`s. What the converters
+/// ([`offset_to_position`], [`span_to_range`], [`LineIndex::position`]) prove
+/// of their result for a text within the 4 GiB bound
+/// ([`opentide_spec::text_within_bound`], #843).
+pub open spec fn position_placed(t: Seq<char>, offset: nat, p: Position) -> bool {
+    (p.line as nat, p.character as nat) == opentide_spec::pos_after(
+        t,
+        opentide_spec::chars_within(t, offset) as int,
+    )
+}
 
 /// Convert a UTF-8 byte offset to an LSP position. An offset inside a
 /// multi-byte character counts from that character's start: a span that ends
 /// mid-character gives a slightly short range, never a panic.
 ///
 /// Proved (`scan_position`, and `LineTable` when a table is installed):
-/// the position is `opentide_spec::pos_after` the chars that end at or before
-/// `offset` (`opentide_spec::chars_within`), whose line and column fit a `u32` for a
-/// text under 4 GiB (#843).
+/// for a text within the 4 GiB bound the position is `position_placed`:
+/// `opentide_spec::pos_after` the chars that end at or before `offset`
+/// (`opentide_spec::chars_within`), whose line and column fit a `u32` (#843).
+/// The installed table's answer is `scoped::position`'s contract (trusted).
 #[expect(
     clippy::cast_possible_truncation,
     reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
 )]
-pub fn offset_to_position(source: &str, offset: usize) -> Position {
-    if let Some(position) = scoped::position(source, offset) {
-        return position;
-    }
-    let (line, character) = scan_position(source, offset);
-    Position {
-        line: line as u32,
-        character: character as u32,
+pub fn offset_to_position(source: &str, offset: usize) -> (r: Position)
+    ensures
+        opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) ==> position_placed(
+            source@,
+            offset as nat,
+            r,
+        ),
+{
+    match scoped::position(source, offset) {
+        Some(position) => position,
+        None => {
+            let (line, character) = scan_position(source, offset);
+            proof {
+                opentide_spec::lemma_lengths_bounded(source@);
+            }
+            Position { line: line as u32, character: character as u32 }
+        },
     }
 }
+
+/// The LSP range of `span` in `source`. Each call scans `source` from its
+/// start, unless [`with_line_index`] has installed the line table of this very
+/// `source`: an engine that reports many findings runs its analysis inside
+/// [`with_line_index`], so that converting them all stays linear.
+///
+/// Proved: for a text within the 4 GiB bound, each end is `position_placed`.
+pub fn span_to_range(source: &str, span: ByteSpan) -> (r: Range)
+    ensures
+        opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) ==> {
+            &&& position_placed(source@, span.start as nat, r.start)
+            &&& position_placed(source@, span.end as nat, r.end)
+        },
+{
+    Range { start: offset_to_position(source, span.start), end: offset_to_position(source, span.end) }
+}
+
+/// Line starts of a text, for many offset-to-position conversions: each is a
+/// binary search instead of [`offset_to_position`]'s scan from the start, so
+/// converting every token of a large query stays linear.
+///
+/// Its table is the text's, whatever the text (`LineTable::wf`, the type's
+/// invariant), as `LineIndex::from_hint`, the only constructor, proves.
+pub struct LineIndex<'a> {
+    source: &'a str,
+    table: LineTable,
+}
+
+#[expect(
+    clippy::elidable_lifetime_names,
+    reason = "Verus needs the lifetime named in a spec fn's impl"
+)]
+impl<'a> LineIndex<'a> {
+    #[verifier::type_invariant]
+    spec fn wf(self) -> bool {
+        self.table.wf(self.source@)
+    }
+
+    /// The text the index is of.
+    pub closed spec fn text(&self) -> Seq<char> {
+        self.source@
+    }
+}
+
+impl<'a> LineIndex<'a> {
+    /// The index of `source`; `lines` is only a capacity hint for the table's
+    /// per-line vectors (`LineTable::build`): any value builds the same table.
+    fn from_hint(source: &'a str, lines: usize) -> (r: Self)
+        ensures
+            r.text() == source@,
+    {
+        let table = LineTable::build(source, lines);
+        LineIndex { source, table }
+    }
+
+    /// The position of byte `offset`: [`offset_to_position`]'s result, by
+    /// binary search (`LineTable::position_of`).
+    ///
+    /// Proved: for a text within the 4 GiB bound, `position_placed`.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
+    )]
+    pub fn position(&self, offset: usize) -> (r: Position)
+        ensures
+            opentide_spec::text_within_bound(opentide_spec::utf8_len(self.text())) ==> position_placed(
+                self.text(),
+                offset as nat,
+                r,
+            ),
+    {
+        proof {
+            use_type_invariant(self);
+            opentide_spec::lemma_lengths_bounded(self.source@);
+        }
+        let (line, character) = self.table.position_of(self.source, offset);
+        Position { line: line as u32, character: character as u32 }
+    }
+
+    /// Same result as [`span_to_range`]: each end is [`LineIndex::position`]'s.
+    pub fn range(&self, span: ByteSpan) -> (r: Range)
+        ensures
+            opentide_spec::text_within_bound(opentide_spec::utf8_len(self.text())) ==> {
+                &&& position_placed(self.text(), span.start as nat, r.start)
+                &&& position_placed(self.text(), span.end as nat, r.end)
+            },
+    {
+        Range { start: self.position(span.start), end: self.position(span.end) }
+    }
+}
+
+} // verus!
 
 /// Convert an LSP position (UTF-16 columns) to a UTF-8 byte offset, the
 /// inverse of [`offset_to_position`]. A column past the end of its line
@@ -2477,34 +3419,17 @@ pub fn position_to_offset(source: &str, position: Position) -> usize {
     scan_offset(source, position.line, position.character)
 }
 
-/// The LSP range of `span` in `source`. Each call scans `source` from its
-/// start, unless [`with_line_index`] has installed the line table of this very
-/// `source`: an engine that reports many findings runs its analysis inside
-/// [`with_line_index`], so that converting them all stays linear.
-pub fn span_to_range(source: &str, span: ByteSpan) -> Range {
-    Range {
-        start: offset_to_position(source, span.start),
-        end: offset_to_position(source, span.end),
-    }
-}
-
-/// Line starts of a text, for many offset-to-position conversions: each is a
-/// binary search instead of [`offset_to_position`]'s scan from the start, so
-/// converting every token of a large query stays linear.
-pub struct LineIndex<'a> {
-    source: &'a str,
-    /// Built from `source` by [`LineIndex::new`], the only constructor: the
-    /// table's proofs require that it is `source`'s.
-    table: LineTable,
-}
-
 impl LineTable {
     fn new(source: &str) -> Self {
         scoped::TABLES.with(|tables| tables.set(tables.get() + 1));
-        // The lines, one more than the `\n` bytes, counted ahead of the
-        // build (vectorised) so that its per-line vectors are reserved once.
-        let lines = memchr::memchr_iter(b'\n', source.as_bytes()).count() + 1;
-        Self::build(source, lines)
+        Self::build(source, Self::line_hint(source))
+    }
+
+    /// The lines, at most one more than the `\n` and `\r` bytes, counted
+    /// ahead of the build (vectorised) so that its per-line vectors are
+    /// reserved once.
+    fn line_hint(source: &str) -> usize {
+        memchr::memchr2_iter(b'\n', b'\r', source.as_bytes()).count() + 1
     }
 
     /// The position of `offset` in `source`, the text the table was built
@@ -2524,15 +3449,8 @@ impl LineTable {
 
 impl<'a> LineIndex<'a> {
     pub fn new(source: &'a str) -> Self {
-        Self {
-            source,
-            table: LineTable::new(source),
-        }
-    }
-
-    /// Same result as [`offset_to_position`].
-    pub fn position(&self, offset: usize) -> Position {
-        self.table.position(self.source, offset)
+        scoped::TABLES.with(|tables| tables.set(tables.get() + 1));
+        Self::from_hint(source, LineTable::line_hint(source))
     }
 
     /// Same result as [`position_to_offset`]: the byte offset of an LSP
@@ -2542,14 +3460,6 @@ impl<'a> LineIndex<'a> {
     pub fn offset(&self, position: Position) -> usize {
         self.table
             .offset_of(self.source, position.line, position.character)
-    }
-
-    /// Same result as [`span_to_range`].
-    pub fn range(&self, span: ByteSpan) -> Range {
-        Range {
-            start: self.position(span.start),
-            end: self.position(span.end),
-        }
     }
 }
 
@@ -2593,6 +3503,7 @@ pub fn line_tables_built() -> usize {
 mod scoped {
     use super::{LineTable, Position};
     use std::cell::{Cell, RefCell};
+    use vstd::prelude::*;
 
     /// The installed table and the text it is for, by address and length.
     /// While [`with`] runs, that text is borrowed, so no other text can have
@@ -2649,9 +3560,21 @@ mod scoped {
         })
     }
 
+    verus! {
+
     /// The position of `offset` from the installed table, if it is
     /// `source`'s; otherwise `None`, counted as a scan from the start.
-    pub(super) fn position(source: &str, offset: usize) -> Option<Position> {
+    ///
+    /// Trusted (docs/internal/proofs.md): the installed table is the one
+    /// `with` built for the text at this address and length, borrowed while
+    /// it is installed, so it is `source`'s and `LineTable::position_of`
+    /// (proved) gives `position_placed`.
+    #[verifier::external_body]
+    pub(super) fn position(source: &str, offset: usize) -> (r: Option<Position>)
+        ensures
+            opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) ==> (r is Some
+                ==> super::position_placed(source@, offset as nat, r->Some_0)),
+    {
         let found = INSTALLED.with(|installed| {
             installed
                 .borrow()
@@ -2664,6 +3587,8 @@ mod scoped {
         }
         found
     }
+
+    } // verus!
 }
 
 /// The length of `text` in UTF-16 code units, the unit of an LSP column.
@@ -2739,6 +3664,10 @@ pub struct CompletionItem {
     /// label: a vocabulary value with its name and aliases.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter_text: Option<String>,
+    /// The text accepting the item inserts, when it is not the label: a
+    /// Sysdig policy listed as `<name> · <type> · <id>` inserts its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insert_text: Option<String>,
 }
 
 impl CompletionItem {
@@ -2750,7 +3679,15 @@ impl CompletionItem {
             documentation: None,
             label_detail: None,
             filter_text: None,
+            insert_text: None,
         }
+    }
+
+    /// The item inserting `text` rather than its label.
+    #[must_use]
+    pub fn with_insert_text(mut self, text: impl Into<String>) -> Self {
+        self.insert_text = Some(text.into());
+        self
     }
 
     /// The item with `label_detail` shown beside its label.
@@ -2862,6 +3799,7 @@ pub mod mask;
 pub mod node;
 pub mod std_specs;
 pub mod suggest;
+pub mod sysdig;
 pub mod text;
 pub mod text_bound;
 pub mod tree;
@@ -3193,11 +4131,11 @@ pub mod codes {
         // Falco conditions (sysdig-1.0, "Falco language").
         FALCO_PARSE_ERROR = "falco_parse_error" => "The Falco condition does not parse.";
         FALCO_UNKNOWN_FIELD = "falco_unknown_field" suggests Replacement
-            => "The field is not one Falco or its plugins define for the rule's event source; a plugin the engine does not know may add it.";
+            => "The field is not one Falco or its plugins define for the rule's event source; in a Sysdig rule, not one Sysdig serves for the block's source. A warning where Sysdig runs no field validator for the source (`azure_platformlogs`).";
         FALCO_UNKNOWN_MACRO = "falco_unknown_macro" suggests Replacement
-            => "The name is not a macro of the block or of the Falco default rules; the tenant may define it, as Sysdig does for its managed macros.";
+            => "The name is not a macro of the block or of the Falco default rules; the tenant may define it, as Sysdig does for its managed macros. With a committed Sysdig snapshot (`opentide sync sysdig`) the name must be a macro of the block or of each tenant's snapshot, and one a tenant lacks is an error that names it.";
         FALCO_UNKNOWN_LIST = "falco_unknown_list"
-            => "The name after a list operator, without parentheses, is not a list of the block or of the Falco default rules, so it is compared as a single value.";
+            => "The name after a list operator, without parentheses, is not a list of the block or of the Falco default rules, so it is compared as a single value. With a committed Sysdig snapshot (`opentide sync sysdig`) a list name, bare or inside parentheses, must be a list of the block or of each tenant's snapshot, and one a tenant lacks is an error that names it.";
         FALCO_MISPLACED_LIST = "falco_misplaced_list"
             => "A list is used where its expansion breaks the condition: as a macro, or as a single value; a list belongs inside a value list, `in (name)`.";
         FALCO_FIELD_ARGUMENT = "falco_field_argument"
@@ -3232,11 +4170,13 @@ pub mod codes {
         FALCO_UNKNOWN_EVENT = "falco_unknown_event" suggests Replacement
             => "The event type is not in the driver's event table nor a syscall name; libsinsp refuses it.";
         FALCO_UNKNOWN_SOURCE = "falco_unknown_source"
-            => "The event source is not one Falco or its published plugins define, so its fields are not checked.";
+            => "Reserved: an event source the engine had no field catalogue for. No longer reported, since every source a Sysdig custom rule may name has one; an unknown source is `sysdig_source_unknown`.";
         FALCO_APPEND_CONDITION = "falco_append_condition"
             => "A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not.";
         FALCO_UNKNOWN_RULE = "falco_unknown_rule" suggests Replacement
             => "A tuning (`append_to_rule`) names a rule the Falco default rules do not define: Falco refuses the append, and on Sysdig the tenant must have that rule.";
+        FALCO_BARE_LIST_OPERAND = "falco_bare_list_operand" suggests Step
+            => "In a Sysdig rule of source `k8s_audit`, `in`, `intersects` or `pmatch` takes a bare word or list name instead of a list in parentheses: libsinsp accepts it, but Sysdig's `k8s_audit` validator refuses the rule at deploy. Write `in (create)`.";
         // Sysdig block constraint codes (sysdig-1.0, Constraints), as opentide names them.
         SYSDIG_RULE_SHAPE = "sysdig_rule_shape"
             => "A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both.";
@@ -3244,8 +4184,18 @@ pub mod codes {
             => "A tuning (`append_to_rule`) inherits `output`, `priority`, `policies`, `source`, and `name` from the rule it tunes, so it must not set them.";
         SYSDIG_PRIORITY = "sysdig_priority"
             => "`priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively.";
-        SYSDIG_SOURCE = "sysdig_source"
-            => "`source` is not an event source name (`[a-z][a-z0-9_]*`).";
+        SYSDIG_SOURCE_UNKNOWN = "sysdig_source_unknown" suggests Replacement
+            => "`source` is not an event source Sysdig runs (`awscloudtrail`, not the upstream plugin's `aws_cloudtrail`): Sysdig stores such a rule but never validates nor runs it.";
+        SYSDIG_SOURCE_MANAGED_ONLY = "sysdig_source_managed_only"
+            => "`source` is one only Sysdig-managed policies hold (`observation`): Sysdig refuses a custom rule of it.";
+        SYSDIG_POLICY_ID = "sysdig_policy_id"
+            => "An item of `policies` is not a Sysdig policy id (an integer of at least 1), or an id is named twice.";
+        SYSDIG_POLICY_REQUIRED = "sysdig_policy_required"
+            => "A new Sysdig rule joins no policy: `policies` is empty, or neither the block nor the tenant names one; Sysdig runs only the rules a policy holds.";
+        SYSDIG_TENANT_POLICIES = "sysdig_tenant_policies"
+            => "A Sysdig tenant's `policies` is not a table of the policy types a custom rule joins, each an array of `{ id, name }` with distinct integer ids.";
+        SYSDIG_POLICY_RENAMED = "sysdig_policy_renamed"
+            => "The tenant's name for a Sysdig policy differs from the label the tenant setup gives it; the policy is still addressed by its id.";
         SYSDIG_EXCEPTION_SHAPE = "sysdig_exception_shape"
             => "An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`).";
         SYSDIG_DEFINITION_NAME = "sysdig_definition_name"
@@ -3258,6 +4208,18 @@ pub mod codes {
             => "A block list name appears in an exception value where Falco's expansion would not produce a value list.";
         SYSDIG_LIST_SELF_REFERENCE = "sysdig_list_self_reference"
             => "A block list names itself: Falco keeps the name as a literal item, which on Sysdig resolves against a tenant list of that name, not this one.";
+        // The language server's checks of `policies` against the tenants'
+        // snapshots (`opentide sync sysdig`, #3453): the editor's, not validate's.
+        SYSDIG_POLICY_UNKNOWN = "sysdig_policy_unknown"
+            => "A policy id is not in a tenant's snapshot (`opentide sync sysdig`): the tenant has no such policy, or the snapshot is older than the policy.";
+        SYSDIG_POLICY_TYPE = "sysdig_policy_type"
+            => "A policy's type does not fit the block's `source` (`syscall` and `observation` fit `falco`, another source the type of its name): Sysdig refuses the rule in that policy.";
+        SYSDIG_POLICY_MANAGED = "sysdig_policy_managed"
+            => "A policy is Sysdig-managed: Sysdig changes it with its own releases and does not take a custom rule into it.";
+        // A desired policy switched off on the tenant (#3451's preflight and
+        // doctor --live; the editor's snapshot check, #3453, reports it too).
+        SYSDIG_POLICY_DISABLED = "sysdig_policy_disabled"
+            => "A policy is disabled on a tenant: the rule deploys into it but raises no event there until the policy is enabled.";
 
         // --- Bitdefender GravityZone (YARA profile).
         // Bitdefender GravityZone block codes (bitdefender-1.0, Constraints and
@@ -3669,62 +4631,87 @@ pub mod codes {
 
         // The Datadog search syntax (rfc-datadog-cloud-siem, §6.7). Errors are
         // datadog_parse_error through datadog_range (a range's mixed bounds are a
-        // warning); datadog_unknown_attribute is a hint; the rest are warnings.
+        // warning), datadog_unescaped_colon, datadog_full_text_in_rule and
+        // datadog_comparison_without_colon; datadog_unknown_attribute is a hint; the rest
+        // are warnings. The last five are forms Datadog accepts yet never matches as
+        // written (the probes of #1918).
         DATADOG_PARSE_ERROR = "datadog_parse_error"
             => "The Datadog search does not parse: an unbalanced bracket, a dangling operator, an empty group, a field with no value, two modifiers in a row, or an unclosed phrase.";
         DATADOG_UNESCAPED_SPECIAL = "datadog_unescaped_special"
-            => "A Datadog search term holds an unescaped `!`, `<` or `>`, or a value starts with an unescaped `-`, which Datadog reads as an exclusion: escape it with `\\`.";
+            => "A Datadog search term holds an unescaped `!`, or a value starts with an unescaped `-`, which Datadog reads as an exclusion: escape it with `\\`.";
         DATADOG_REGEX = "datadog_regex"
             => "A Datadog search term holds `~` or `^`: the search syntax has no regular expression, fuzzy or boost operator.";
         DATADOG_CIDR = "datadog_cidr"
             => "A Datadog `CIDR()` call does not name an `@attribute` first, has no block, or has an argument that is not an IPv4 or IPv6 CIDR block.";
         DATADOG_RANGE = "datadog_range"
-            => "A Datadog range is malformed (a missing bound, a lower-case `to`), or mixes an inclusive and an exclusive bound.";
+            => "A Datadog range is malformed (a missing bound, a lower-case `to`), has an open bound (`*`) in a Logs Search, or mixes an inclusive and an exclusive bound.";
         DATADOG_MIXED_BOOLEAN = "datadog_mixed_boolean"
-            => "A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, as VRL reads it (unverified on Cloud SIEM).";
+            => "A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, so the AND group is one operand of the OR.";
         DATADOG_LOWERCASE_OPERATOR = "datadog_lowercase_operator"
             => "A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator.";
         DATADOG_CURLY_QUOTE = "datadog_curly_quote"
             => "A Datadog search holds a curly quote, which is not a quote: the words around it are searched as separate terms.";
         DATADOG_WILDCARD_IN_PHRASE = "datadog_wildcard_in_phrase"
-            => "A `*` or `?` touches a word inside a quoted phrase, where it is punctuation, not a wildcard.";
+            => "A `*` or `?` touches a word inside a quoted phrase, where it is a literal character, not a wildcard: the phrase never matches what it seems to.";
         DATADOG_UNESCAPED_COLON = "datadog_unescaped_colon"
-            => "A Datadog search value holds an unescaped `:`, which Datadog's docs say to escape.";
+            => "A Datadog search value holds an unescaped `:`, which Datadog refuses: only a field's `:` stands unescaped; escape it (`\\:`).";
         DATADOG_SYMBOL_OPERATOR = "datadog_symbol_operator"
-            => "`&&` or `||` stands between Datadog search clauses: Datadog's docs list them as characters to escape; write AND or OR.";
+            => "`&&`, `||` or `!` stands as a Datadog search operator: Datadog reads them as AND, OR and NOT, but its docs list them as characters to escape; write AND, OR or NOT.";
         DATADOG_DETACHED_OPERATOR = "datadog_detached_operator"
             => "A Datadog exclusion `-` is followed by a space.";
         DATADOG_FULL_TEXT_IN_RULE = "datadog_full_text_in_rule"
-            => "A detection rule's query searches every attribute with `*:term`, which Datadog documents for monitors, dashboards and notebooks, not for detection rules.";
+            => "A detection rule's query searches every attribute with `*:term`, which Datadog refuses in a detection rule (`The syntax *: is not supported here`).";
         DATADOG_CALCULATED_FIELD_IN_RULE = "datadog_calculated_field_in_rule"
-            => "A detection rule's query names a calculated field (`#name`): real-time detection rules have none.";
+            => "A detection rule's query names a calculated field (`#name`): real-time detection rules have none, so the clause never matches.";
         DATADOG_PIPELINES_ONLY = "datadog_pipelines_only"
             => "A Datadog search uses Observability Pipelines syntax (`_exists_:`, `_missing_:`, a quoted field name), which log search does not read the same way.";
         DATADOG_UNKNOWN_ATTRIBUTE = "datadog_unknown_attribute"
             => "A Datadog search field is a dotted bare key, searched as a tag, where an `@attribute` was probably meant.";
+        DATADOG_COMPARISON_WITHOUT_COLON = "datadog_comparison_without_colon"
+            => "A Datadog comparison is written without its colon (`@port>400`): Datadog accepts it but never matches it; write `@port:>400`.";
+        DATADOG_DURATION_IN_RULE = "datadog_duration_in_rule"
+            => "A detection rule's comparison carries a duration unit (`@duration:>1s`): a rule never matches it; write the number in the attribute's own unit.";
+        DATADOG_CIDR_AS_VALUE = "datadog_cidr_as_value"
+            => "A detection rule's query writes a CIDR block as a value (`@ip:10.0.0.0/8`), which is compared as text and never matches an address: use `CIDR(@ip, 10.0.0.0/8)`.";
+        DATADOG_SLASH_REGEX = "datadog_slash_regex"
+            => "A Datadog search value is written as a regular expression (`/ab+c/`): the search syntax has none, so it is searched as that literal text.";
+        DATADOG_OR_FREE_TEXT = "datadog_or_free_text"
+            => "A bare word follows `OR` right after a field clause (`@a:x OR y`): it is searched as free text, not as a value of the field; write `@a:(x OR y)`.";
         // Datadog block constraint codes and the advisory (rfc-datadog-cloud-siem, §5.9).
         DATADOG_METHOD_UNSUPPORTED = "datadog_method_unsupported"
-            => "A Datadog detection method is not threshold, new_value, anomaly or impossible_travel.";
+            => "A Datadog detection method is not threshold, new_value, anomaly, impossible_travel, third_party or sequence (`hardcoded` is Datadog's own and cannot be created).";
         DATADOG_DURATION = "datadog_duration"
             => "A Datadog duration is not one of the values its key accepts (a window, a bucket, a learning period, forget_after).";
         DATADOG_WINDOW_ORDER = "datadog_window_order"
             => "A Datadog detection window is longer than the signal's keep_alive or max_duration.";
         DATADOG_QUERY_NAME = "datadog_query_name"
-            => "A Datadog query name is not [a-z][a-z0-9_]*, is a duplicate, or is set on a new_value query.";
+            => "A Datadog query name is not [a-z][a-z0-9_]*, or is a duplicate.";
         DATADOG_MEASURE = "datadog_measure"
-            => "A Datadog query sets more than one measure, or new_value does not match the detection method.";
+            => "A Datadog query sets more than one measure, or new_value or location does not match the detection method.";
         DATADOG_DETECTION_OPTION = "datadog_detection_option"
-            => "A Datadog detection key the method does not take, or a new_value rule without forget_after.";
+            => "A Datadog detection key the method does not take, or a new_value setting Datadog refuses: a window, no forget_after, forget_after shorter than learning, learning_threshold not 0 or 1.";
         DATADOG_SIGNAL_GROUP_BY = "datadog_signal_group_by"
             => "A Datadog signal.group_by field is in no query's group_by.";
         DATADOG_CONDITION = "datadog_condition"
-            => "A Datadog case condition does not parse, names an unknown query, or does not suit the detection method.";
+            => "A Datadog case condition does not parse, names an unknown query, does not suit the detection method or the window, or a query is in no condition.";
         DATADOG_SEVERITY = "datadog_severity"
             => "A Datadog case severity is not info, low, medium, high or critical.";
+        DATADOG_CASE_NAME = "datadog_case_name"
+            => "A Datadog rule with more than one case leaves a case unnamed, or names two cases alike.";
         DATADOG_TAG = "datadog_tag"
-            => "A Datadog tag would be refused or rewritten: upper case, a character outside a-z 0-9 _ - : . /, or longer than 200 characters.";
+            => "A Datadog tag would be refused: a character outside ASCII letters, digits and _ - : . /, a first character that is not a letter or a digit, a trailing :, or longer than 200 characters.";
+        DATADOG_THIRD_PARTY = "datadog_third_party"
+            => "A Datadog third-party rule's query sets more than query and group_by, a case has no query, or a case of another method has one.";
+        DATADOG_SEQUENCE = "datadog_sequence"
+            => "A Datadog sequence has fewer than two or more than ten steps, a step named twice, a step condition over an unknown query, a query in no step, or a step after the first without within.";
+        DATADOG_SCHEDULE = "datadog_schedule"
+            => "A Datadog schedule's rrule is not an RFC 5545 recurrence rule, its timezone is not an IANA time zone, or its start is not YYYY-MM-DDThh:mm:ss.";
+        DATADOG_CALCULATED_FIELD = "datadog_calculated_field"
+            => "A Datadog calculated field is set on a rule with no schedule, has no name or expression, or shares its name with another.";
+        DATADOG_RULE_REFERENCE = "datadog_rule_reference"
+            => "A Datadog signals query's rules names no rule of the workspace with a datadog block, the rule itself, or a rule with no Datadog id on the tenant; or rules is on a query that is not from: signals.";
         DATADOG_CONDITION_MIXED = "datadog_condition_mixed"
-            => "A Datadog case condition mixes && and ||, whose precedence Datadog does not document.";
+            => "A Datadog case condition mixes && and || in one group without parentheses, whose precedence Datadog does not document.";
         DATADOG_MESSAGE_TEMPLATE = "datadog_message_template"
             => "A Datadog signal message holds a tag that is a conditional or a helper by its form (`{{#is_mtach ...}}`, `{{evl \"...\"}}`) which Datadog's notification pages do not list.";
     }
@@ -3739,8 +4726,27 @@ pub enum EngineError {
 #[cfg(test)]
 mod tests {
     use super::{
-        CharLines, char_offset, end_on_last_line, nonempty_range, utf16_prefix, utf16_to_points,
+        CharLines, CompletionItem, char_offset, end_on_last_line, nonempty_range, utf16_prefix,
+        utf16_to_points,
     };
+
+    /// An item inserts its label unless it says otherwise, and its insert
+    /// text is serialised only when it has one (#3453).
+    #[test]
+    fn an_item_inserts_its_own_text_when_it_has_one() {
+        let plain = CompletionItem::new("101", "value");
+        assert_eq!(plain.insert_text, None);
+        assert!(
+            !serde_json::to_string(&plain)
+                .unwrap()
+                .contains("insert_text")
+        );
+        let policy = CompletionItem::new("Runtime · falco · 101", "value")
+            .with_insert_text("101  # Runtime");
+        assert_eq!(policy.insert_text.as_deref(), Some("101  # Runtime"));
+        let json = serde_json::to_value(&policy).unwrap();
+        assert_eq!(json["insert_text"], "101  # Runtime");
+    }
 
     const TEXTS: [&str; 6] = ["", "a", "é😀b", "a\r\nb\n", "😀😀\n\né", "x\ny😀z\n"];
 
@@ -3773,19 +4779,154 @@ mod tests {
         }
     }
 
+    /// Texts with every kind of line break (#2849): `\n`, `\r\n`, a lone `\r`,
+    /// a `\r` before a `\r\n`, and breaks at the ends and next to wide chars.
+    const BREAKS: [&str; 11] = [
+        "",
+        "\r",
+        "\n",
+        "\r\n",
+        "a\rb",
+        "a\r\nb\n",
+        "a\r\r\nb",
+        "\r\n\r\n",
+        "x\r\n\u{e9}\r\u{1F600}\nz\r",
+        "\u{1F600}\r\u{1F600}\r\n\u{e9}",
+        "ab\n\r",
+    ];
+
+    /// LSP 3.17's lines, written out from its text and independent of the
+    /// proved code: `(start, content end)` in bytes, a line ending at `\n`, at
+    /// `\r\n` (one break) or at a lone `\r`, and a last line after a final break.
+    fn lsp_lines(text: &str) -> Vec<(usize, usize)> {
+        let bytes = text.as_bytes();
+        let (mut lines, mut start, mut i) = (Vec::new(), 0, 0);
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\n' => {
+                    lines.push((start, i));
+                    i += 1;
+                    start = i;
+                }
+                b'\r' => {
+                    lines.push((start, i));
+                    i += if bytes.get(i + 1) == Some(&b'\n') {
+                        2
+                    } else {
+                        1
+                    };
+                    start = i;
+                }
+                _ => i += 1,
+            }
+        }
+        lines.push((start, bytes.len()));
+        lines
+    }
+
+    /// What a client that follows LSP 3.17 reads at byte `offset` (floored to a
+    /// char boundary): the line, the UTF-16 column and the code-point column.
+    /// An offset between a `\r` and its `\n` is no position: the line's end.
+    fn lsp_position(text: &str, offset: usize) -> (usize, usize, usize) {
+        let floored = text.floor_char_boundary(offset);
+        let lines = lsp_lines(text);
+        let line = lines
+            .iter()
+            .rposition(|&(start, _)| start <= floored)
+            .unwrap();
+        let (start, end) = lines[line];
+        let content = text.get(start..floored.min(end)).unwrap();
+        (
+            line,
+            content.encode_utf16().count(),
+            content.chars().count(),
+        )
+    }
+
+    /// The byte of `(line, column)` in UTF-16 units as a client reads it: a
+    /// column past the line is its end, a line past the text is the text's end.
+    fn lsp_offset(text: &str, line: usize, column: usize) -> usize {
+        let lines = lsp_lines(text);
+        let Some(&(start, end)) = lines.get(line) else {
+            return text.len();
+        };
+        let mut units = 0;
+        for (at, ch) in text.get(start..end).unwrap().char_indices() {
+            if units >= column {
+                return start + at;
+            }
+            units += ch.len_utf16();
+        }
+        end
+    }
+
+    /// Every converter reads the lines as LSP 3.17 does: a lone `\r` ends a
+    /// line, `\r\n` is one break, a CRLF line's range ends before its `\r`,
+    /// and the offset between the two is the line's end.
+    #[test]
+    fn positions_follow_lsp_lines_for_every_break() {
+        for text in BREAKS {
+            let index = LineIndex::new(text);
+            for offset in 0..=text.len() + 2 {
+                let (line, units, _) = lsp_position(text, offset);
+                let want =
+                    Position::new(u32::try_from(line).unwrap(), u32::try_from(units).unwrap());
+                assert_eq!(
+                    offset_to_position(text, offset),
+                    want,
+                    "{text:?} @ {offset}"
+                );
+                assert_eq!(index.position(offset), want, "{text:?} @ {offset} (table)");
+            }
+            for line in 0..lsp_lines(text).len() + 2 {
+                for column in 0..8 {
+                    let want = lsp_offset(text, line, column);
+                    let p =
+                        Position::new(u32::try_from(line).unwrap(), u32::try_from(column).unwrap());
+                    assert_eq!(
+                        position_to_offset(text, p),
+                        want,
+                        "{text:?} @ {line}:{column}"
+                    );
+                    assert_eq!(index.offset(p), want, "{text:?} @ {line}:{column} (table)");
+                }
+            }
+        }
+    }
+
+    /// An offset reads back as itself, but between a `\r` and its `\n`, which
+    /// has no position: it reads back as the `\r`'s.
+    #[test]
+    fn positions_read_back_but_inside_a_crlf() {
+        for text in BREAKS {
+            for offset in (0..=text.len()).filter(|&o| text.is_char_boundary(o)) {
+                let back = position_to_offset(text, offset_to_position(text, offset));
+                let inside = offset > 0
+                    && text.as_bytes().get(offset) == Some(&b'\n')
+                    && text.as_bytes()[offset - 1] == b'\r';
+                assert_eq!(
+                    back,
+                    if inside { offset - 1 } else { offset },
+                    "{text:?} @ {offset}"
+                );
+            }
+        }
+    }
+
     /// A mark is the char count, line and code-point column of the offset
-    /// floored to a char boundary.
+    /// floored to a char boundary (the column of the `\r` between a `\r` and
+    /// its `\n`), lines as LSP 3.17 ends them.
     #[test]
     fn a_mark_is_the_floored_offsets_chars_line_and_column() {
-        for text in TEXTS {
+        for text in TEXTS.into_iter().chain(BREAKS) {
             let lines = CharLines::new(text);
             for offset in 0..text.len() + 3 {
-                let before = text.get(..text.floor_char_boundary(offset)).unwrap();
-                let line = before.matches('\n').count();
-                let column = before.rsplit('\n').next().unwrap_or("").chars().count();
+                let floored = text.floor_char_boundary(offset);
+                let (line, _, column) = lsp_position(text, offset);
+                let chars = text.get(..floored).unwrap().chars().count();
                 assert_eq!(
                     lines.mark(text, offset),
-                    (before.chars().count(), line, column),
+                    (chars, line, column),
                     "{text:?} {offset}"
                 );
             }
@@ -3880,6 +5021,18 @@ x😀é
         // Byte 3 is inside `é` (bytes 2..4): its column is `é`'s start, 2.
         assert_eq!(offset_to_position(src, 3), Position::new(0, 2));
         let _ = span_to_range(src, ByteSpan::new(1, 4));
+    }
+
+    /// The table's per-line vectors are reserved once, from the count of
+    /// breaks ahead of the build (`LineTable::line_hint`): five lines of
+    /// `\n` reserve five entries, no more and no growth.
+    #[test]
+    fn the_line_table_reserves_its_lines_once() {
+        let table = LineTable::new("a\nb\nc\nd\ne");
+        assert_eq!(table.starts.len(), 5);
+        assert_eq!(table.starts.capacity(), 5);
+        assert_eq!(table.ascii.capacity(), 5);
+        assert_eq!(LineTable::line_hint("a\nb\r\nc\rd"), 5);
     }
 
     #[test]

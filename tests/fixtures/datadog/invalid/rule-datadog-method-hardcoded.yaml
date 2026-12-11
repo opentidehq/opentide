@@ -1,0 +1,23 @@
+# A hardcoded rule, which Datadog creates for itself alone.
+# Expected constraint code: datadog_method_unsupported.
+name: Datadog hardcoded method
+metadata:
+  uuid: 00000000-0000-4000-8004-000000000103
+  schema: rule::1.0
+  version: 1
+  created: "2026-12-11"
+  modified: "2026-12-11"
+  tlp: clear
+  author: Detection Engineering
+description: |
+  A hardcoded rule, which Datadog creates for itself alone.
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: STAGING
+    queries:
+      - query: source:okta @evt.outcome:FAILURE
+    detection:
+      method: hardcoded
+    cases:
+      - condition: a > 5

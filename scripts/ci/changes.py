@@ -3,25 +3,27 @@
 A pull request is checked where it changed: the files it touches map to the
 jobs that test them, and a change in a workspace crate to that crate and every
 crate that depends on it (its reverse dependencies, read from ``cargo
-metadata``). A push to a base branch, the nightly and Run workflow check
-everything. A file this script does not know marks everything: an unknown
-path fails open, never closed.
+metadata``). A push to a base branch and Run workflow check everything. A
+file this script does not know marks everything: an unknown path fails open,
+never closed.
 
 Usage (ci.yml sets the environment)::
 
     python scripts/ci/changes.py              # writes to $GITHUB_OUTPUT
     python scripts/ci/changes.py --explain    # the same, printed, for a person
+    python scripts/ci/changes.py --features   # the workspace's test features alone
+                                              # (nightly.yml's engine tests)
 
 Environment:
 
 - ``EVENT``: the event that started the run (``pull_request``, ``merge_group``, ``push``,
-  ``schedule``, ``workflow_dispatch``);
-- ``SCOPE``: Run workflow's ``scope`` input (``full``, ``nightly``, ``release``);
+  ``workflow_dispatch``);
 - ``BASE_SHA`` and ``HEAD_SHA``: a pull request's base and head commits (a merge group's: the
   base branch's tip and the group's commit, which holds the pull requests queued ahead);
 - ``BASE_REF``, ``HEAD_REF`` and ``LABELS`` (a JSON list of label names): a
   pull request's base and head branches and labels, which say whether it is a
-  release pull request.
+  release pull request (which checks everything here; its packages are
+  release-check.yml's).
 
 The standard library only: the job runs it before anything is installed.
 """
@@ -30,6 +32,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import math
 import os
 import subprocess
 import sys
@@ -132,6 +135,8 @@ RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("scripts/engine/wasm-smoke.mjs", ("wasm",), ()),
     ("scripts/engine/wasi-run.mjs", ("wasm",), ()),
     ("scripts/engine/check-npm-packs.mjs", ("wasm",), ()),
+    # The locks outside the workspace that `cargo deny` also reads (ci.yml, `deny`).
+    ("scripts/engine/oracles/datadog/Cargo.*", ("deny",), ALL),
     ("scripts/engine/*.py", ("pylint",), ALL),
     ("scripts/engine/*", (), ALL),
     ("scripts/build/*", ("python", "pylint"), ()),
@@ -378,12 +383,54 @@ FEATURES: Mapping[str, str] = {
 #: pull request's packages.
 ANCHORS = ("opentide-connectors", "opentide-workspace")
 
-#: `cargo xtask throughput --check` (the `throughput` job) runs when the crate
-#: the bench measures is affected (any crate the analysis is built from), or
-#: when one of these, the bench, its budgets and the command, changes.
-THROUGHPUT_CRATE = "opentide-analysis"
+#: The Rust tests of a pull request run in up to SHARDS jobs (ci.yml's `rust-tests`), each building
+#: and testing its share of the affected crates: sccache caches no test binary, and the test
+#: targets' compiles were 60% of a warm build (2026-12). A shard costs about four minutes before
+#: its crates (the runner, the restored cache, the dependencies); one more pays off past
+#: SHARD_MINUTES of crate work. A push runs one job with every test (profile `ci`), which saves
+#: the compiler cache the shards restore.
+SHARDS = 6
+SHARD_MINUTES = 1.0
+#: Each crate's weight in minutes (scripts/ci/shard_weights.py says how it is measured); a crate
+#: the file does not name weighs DEFAULT_WEIGHT.
+WEIGHTS: Mapping[str, float] = json.loads(
+    (ROOT / "scripts" / "ci" / "shard-weights.json").read_text(encoding="utf-8")
+)["minutes"]
+DEFAULT_WEIGHT = 0.5
+#: Crates kept in one shard: xtask writes the CLI snapshots' generated workspaces (ci.yml).
+TOGETHER: tuple[tuple[str, ...], ...] = (("opentide-cli", "xtask"),)
+
+
+def shard_crates(crates: Iterable[str]) -> list[list[str]]:
+    """The affected crates in shards of about equal weight (heaviest first, each into the
+    lightest shard), TOGETHER's crates in one."""
+    pending = set(crates)
+    groups: list[list[str]] = []
+    for together in TOGETHER:
+        if pending & set(together):
+            groups.append(sorted(pending & set(together)))
+            pending -= set(together)
+    groups += [[c] for c in sorted(pending)]
+    weight = {tuple(g): sum(WEIGHTS.get(c, DEFAULT_WEIGHT) for c in g) for g in groups}
+    total = sum(weight.values())
+    count = max(1, min(SHARDS, len(groups), math.ceil(total / SHARD_MINUTES)))
+    shards: list[list[str]] = [[] for _ in range(count)]
+    loads = [0.0] * count
+    for group in sorted(groups, key=lambda g: (-weight[tuple(g)], g)):
+        lightest = loads.index(min(loads))
+        shards[lightest] += group
+        loads[lightest] += weight[tuple(group)]
+    return [sorted(s) for s in shards if s]
+
+
+#: `cargo xtask throughput --check` (the `throughput` job) runs when a crate
+#: the benches measure is affected (any crate the analysis or the modifiers are
+#: built from), or when one of these, the benches, their budgets and the
+#: command, changes.
+THROUGHPUT_CRATES = ("opentide-analysis", "opentide-compile")
 THROUGHPUT_PATHS = (
     "crates/opentide-analysis/benches/*",
+    "crates/opentide-compile/benches/*",
     "tests/bench/instructions.toml",
     "xtask/src/throughput.rs",
     "xtask/src/parallel.rs",
@@ -398,7 +445,6 @@ class Plan:
     """What a run checks."""
 
     mode: str
-    release: bool = False
     areas: set[str] = field(default_factory=set)
     crates: set[str] = field(default_factory=set)
     checks: set[str] = field(default_factory=set)
@@ -407,25 +453,49 @@ class Plan:
     #: (a push, or the pin or the command changed).
     proofs: set[str] | None = None
 
+    def shards(self, members: list[str]) -> list[dict[str, str]]:
+        """`rust-tests`' matrix: what each job builds (its crates and the anchors) and the
+        nextest filter of the tests it runs (its crates'). A full run is one job: the whole
+        workspace, which saves the compiler cache."""
+        if not self.crates:
+            return []
+        if self.mode == "full":
+            return [
+                {
+                    "name": "all",
+                    "crates": " ".join(members),
+                    "packages": "--workspace",
+                    "features": _features(members),
+                    "filter": "all()",
+                }
+            ]
+        out = []
+        groups = shard_crates(self.crates)
+        for index, group in enumerate(groups, 1):
+            built = sorted(set(group) | (set(ANCHORS) & set(members)))
+            out.append(
+                {
+                    "name": f"{index}/{len(groups)}",
+                    "crates": " ".join(group),
+                    "packages": " ".join(f"-p {c}" for c in built),
+                    "features": _features(built),
+                    "filter": " | ".join(f"package(={c})" for c in group),
+                }
+            )
+        return out
+
     def outputs(self, workspace: Iterable[str]) -> dict[str, str]:
         """The `changes` job's outputs."""
         members = sorted(workspace)
         crates = sorted(self.crates)
-        everything = set(crates) == set(members)
-        built = sorted(set(crates) | (set(ANCHORS) & set(members))) if crates else []
         rust = "rust" in self.areas or bool(crates)
         python = "python" in self.areas
         out = {
             "mode": self.mode,
-            "release": _bool(self.release),
             "crates": " ".join(crates),
-            # What the build compiles (the affected crates and the anchors)
-            # and the nextest filter of the tests it runs (the affected crates').
-            "packages": "--workspace" if everything else " ".join(f"-p {c}" for c in built),
-            "features": _features(members if everything else built),
-            "filter": "all()"
-            if everything
-            else " | ".join(f"package(={c})" for c in crates) or "none()",
+            # The Rust tests' jobs (`rust-tests`) and the nextest profile they run.
+            "shards": json.dumps(self.shards(members)),
+            "profile": "ci" if self.mode == "full" else "pr",
             "rust": _bool(rust),
             "python": _bool(python),
             # The `_native` extension's build, for the Python jobs.
@@ -447,7 +517,9 @@ class Plan:
         )
         # The instruction counts change with any crate the analysis is built
         # from: opentide-analysis is in the reverse closure of each of them.
-        out["throughput"] = _bool("throughput" in self.checks or THROUGHPUT_CRATE in crates)
+        out["throughput"] = _bool(
+            "throughput" in self.checks or any(crate in crates for crate in THROUGHPUT_CRATES)
+        )
         return out
 
 
@@ -643,11 +715,10 @@ def plan_run(env: Mapping[str, str], metadata: Mapping[str, Any]) -> Plan:
     dirs, rdeps = workspace_graph(metadata)
     members = list(dirs)
     event = env.get("EVENT", "")
-    scope = env.get("SCOPE", "") or "full"
     if event in ("pull_request", "merge_group"):
         # toJSON of a missing list is `null`; a merge group has no labels, and its base ref is
         # the full `refs/heads/<branch>`. The queue runs the gate on the group: a release pull
-        # request ran its own release tier before it was queued.
+        # request ran its packages' check (release-check.yml) before it was queued.
         labels = json.loads(env.get("LABELS", "[]") or "[]") or []
         base_ref = env.get("BASE_REF", "").removeprefix("refs/heads/")
         release = is_release_pr(base_ref, env.get("HEAD_REF", ""), labels)
@@ -659,19 +730,28 @@ def plan_run(env: Mapping[str, str], metadata: Mapping[str, Any]) -> Plan:
         else:
             plan = plan_for_paths(paths, dirs, rdeps)
         if release:
-            # A release pull request checks everything, then the packages.
+            # A release pull request checks everything here; release-check.yml
+            # builds and smoke-tests its packages on every OS.
             plan = everything(plan, members, "a release pull request: everything runs")
-        plan.release = release
         return plan
-    if event == "schedule" or (event == "workflow_dispatch" and scope == "nightly"):
-        return everything(Plan(mode="nightly"), members, f"{event}: the nightly")
-    plan = everything(Plan(mode="full"), members, f"{event}: everything, Linux")
-    plan.release = event == "workflow_dispatch" and scope == "release"
-    return plan
+    return everything(Plan(mode="full"), members, f"{event}: everything, Linux")
+
+
+def all_features(metadata: Mapping[str, Any]) -> str:
+    """The test features of the whole workspace (a full run's `features` output)."""
+    dirs, _ = workspace_graph(metadata)
+    return _features(dirs)
 
 
 def main(argv: list[str]) -> int:
     metadata = cargo_metadata()
+    if "--features" in argv:
+        line = f"features={all_features(metadata)}"
+        print(line)
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        return 0
     plan = plan_run(os.environ, metadata)
     dirs, _ = workspace_graph(metadata)
     outputs = plan.outputs(dirs)

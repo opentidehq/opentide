@@ -66,7 +66,8 @@ pub struct RuleConfigurations {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(dive)]
     pub elastic: Option<ElasticConfig>,
-    /// Sysdig Secure or Falco rule (`platform::sysdig::1.0`).
+    /// Sysdig Secure or Falco rule (`platform::sysdig::1.1`; a block that
+    /// declares `platform::sysdig::1.0` is read under 1.1's rules).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(dive)]
     pub sysdig: Option<SysdigConfig>,

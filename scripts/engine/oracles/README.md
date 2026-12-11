@@ -165,3 +165,17 @@ python3 scripts/engine/oracles/datadog/oracle.py --report report.json
 
 `scripts/engine/ci-oracle.sh --manifests-only` refuses a shipped manifest that depends on the oracle tool, and `scripts/engine/license-scan.sh` refuses an artifact that holds VRL's grammar.
 
+**Cloud SIEM and Logs Search, live.** `datadog/live.py` (standard library only) sends each probe of `crates/testdata/oracles/datadog/*.datadog` to a Datadog organisation:
+- as a threshold rule's query to `POST /api/v2/security_monitoring/rules/test`, with the probe's events from `events.json`;
+- to Logs Search.
+
+It records both verdicts and the events the rule matched in `expected.tsv` (`--write`), or compares with it. `crates/opentide-datadog/tests/live_verdicts.rs` holds the engine to the file without an organisation.
+
+`datadog/tenant_rules.py` downloads an organisation's rules (`fetch`, to a file outside the repository: Datadog's content is proprietary) and sends every distinct query to Logs Search (`search`). `crates/opentide-datadog/tests/tenant_rules.rs` (ignored) runs the engine over the dump. Both scripts need `DD_API_KEY` and `DD_APP_KEY`, an application key with `security_monitoring_rules_read`, `security_monitoring_rules_write` and `logs_read_data`, and Cloud SIEM activated; `DD_SITE` defaults to `datadoghq.eu`.
+
+```bash
+DD_API_KEY=... DD_APP_KEY=... python3 -I scripts/engine/oracles/datadog/live.py
+DD_API_KEY=... DD_APP_KEY=... python3 -I scripts/engine/oracles/datadog/tenant_rules.py fetch --out /tmp/dd/rules.json
+DATADOG_RULES=/tmp/dd/rules.json cargo test -p opentide-datadog --test tenant_rules -- --ignored --nocapture
+```
+

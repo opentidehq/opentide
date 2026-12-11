@@ -9,8 +9,9 @@ use crate::server::{collect_objects, workspace_root};
 use crate::uri::uri_to_path;
 use lsp_server::{Message, Notification, ReqQueue, Response};
 use opentide_analysis::{
-    AnalyzeRequest, AnalyzeResponse, IndexedObject, VISIBILITY_CONFIGURATION, WorkspaceHost,
-    analyze, install_visibility, is_configuration_path, place_configuration_issues,
+    AnalyzeRequest, AnalyzeResponse, IndexedObject, SysdigPolicy, SysdigTenantPolicies,
+    VISIBILITY_CONFIGURATION, WorkspaceHost, analyze, install_visibility, is_configuration_path,
+    place_configuration_issues,
 };
 use opentide_core::LanguageId;
 use rayon::prelude::*;
@@ -118,6 +119,15 @@ pub(crate) struct Root {
     pub visibility: Option<String>,
     /// Whether this root's catalog may have changed (#198).
     catalog: CatalogState,
+    /// The root's snapshotted Sysdig tenants (`.opentide/catalogs/sysdig/`),
+    /// read on the first request that needs them (sysdig-1.1 1.7, #3493):
+    /// `Some(None)` when no tenant has a snapshot. Dropped when a file there
+    /// changes, or every batch when no watcher reports changes.
+    #[expect(
+        clippy::option_option,
+        reason = "None: not read yet; Some(None): read, no snapshot; Some(Some(tenants)): read"
+    )]
+    sysdig: RefCell<Option<Option<Arc<opentide_core::sysdig::Tenants>>>>,
     /// The last `visibility.toml` text that parsed: a buffer that is not
     /// TOML yet (mid-edit) keeps these declarations.
     #[expect(
@@ -156,6 +166,28 @@ struct ClosedMemo {
 }
 
 impl Root {
+    /// A file under `.opentide/catalogs/sysdig/` changed: the tenants are
+    /// read again on the next request.
+    pub(crate) fn drop_sysdig(&self) {
+        self.sysdig.borrow_mut().take();
+    }
+
+    /// The root's snapshotted Sysdig tenants, read once ([`Root::sysdig`]);
+    /// `warn` hears of each snapshot that does not read, once per read.
+    fn sysdig_tenants(&self, warn: impl Fn(&str)) -> Option<Arc<opentide_core::sysdig::Tenants>> {
+        if let Some(read) = self.sysdig.borrow().as_ref() {
+            return read.clone();
+        }
+        let tenants = opentide_workspace::catalogs::sysdig::tenant_names(
+            &opentide_workspace::OsFs,
+            &self.path,
+            |tenant, error| warn(&format!("Sysdig snapshot of {tenant} not read: {error}")),
+        );
+        let read = (!tenants.is_empty()).then(|| Arc::new(tenants));
+        *self.sysdig.borrow_mut() = Some(read.clone());
+        read
+    }
+
     pub(crate) fn new(path: PathBuf) -> Self {
         Self {
             path,
@@ -165,6 +197,7 @@ impl Root {
             base: RefCell::default(),
             visibility: None,
             catalog: CatalogState::default(),
+            sysdig: RefCell::default(),
             good_visibility: RefCell::default(),
             disk_visibility: RefCell::default(),
             checks: RefCell::default(),
@@ -350,7 +383,7 @@ fn object_digest(object: &IndexedObject) -> u64 {
 /// (`  schema: rule::1.0`), read line by line so a half-typed document counts.
 pub(crate) fn names_tide_schema(text: &str) -> bool {
     let mut in_metadata = false;
-    for line in text.lines() {
+    for line in opentide_core::text::lines(text) {
         if !line.starts_with([' ', '\t']) {
             in_metadata = line.trim_end() == "metadata:";
             continue;
@@ -1044,6 +1077,10 @@ pub(crate) struct Session {
     /// [`env_epoch`](Self::env_epoch), so typing in one object does not run
     /// the engine on every other open one again (#1943).
     engine_cache: RefCell<HashMap<String, EngineAnalysis>>,
+    /// Each root's Sysdig tenants' policies (`.opentide/catalogs/sysdig/`,
+    /// #3453), read once per [`env_epoch`](Self::env_epoch): a snapshot
+    /// written by `opentide sync sysdig` is a watched file, which bumps it.
+    sysdig_cache: RefCell<HashMap<Option<usize>, SysdigCached>>,
     /// The last [`Document::serial`] handed out.
     text_serial: Cell<u64>,
     /// How many analyses ran, for the tests (`opentide/__stats`).
@@ -1195,6 +1232,10 @@ pub(crate) const VIRTUAL_ROOT: &str = "C:\\opentide-virtual";
 #[cfg(not(windows))]
 pub(crate) const VIRTUAL_ROOT: &str = "/opentide-virtual";
 
+/// A root's Sysdig tenants' policies and the [`Session::env_epoch`] they
+/// were read in.
+type SysdigCached = (u64, Arc<[SysdigTenantPolicies]>);
+
 /// What a request sees of the workspace: the open documents, the object
 /// files of one root on disk, and their index.
 pub(crate) struct SessionHost<'a> {
@@ -1238,6 +1279,10 @@ impl WorkspaceHost for SessionHost<'_> {
         files
     }
 
+    fn sysdig_policies(&self) -> Arc<[SysdigTenantPolicies]> {
+        self.session.sysdig_policies(self.root)
+    }
+
     /// What [`documents`](WorkspaceHost::documents) would hold at the
     /// configuration's path, without copying the other documents (#1943):
     /// the first open document of the root there, else the root's file.
@@ -1261,6 +1306,12 @@ impl WorkspaceHost for SessionHost<'_> {
 
     fn indexed_objects(&self) -> Option<Arc<[IndexedObject]>> {
         Some(self.indexed().0)
+    }
+
+    fn sysdig_tenants(&self) -> Option<Arc<opentide_core::sysdig::Tenants>> {
+        self.root
+            .and_then(|i| self.session.roots.get(i))
+            .and_then(|root| root.sysdig_tenants(|message| self.session.log_warning(message)))
     }
 }
 
@@ -1440,6 +1491,10 @@ impl Session {
             && r.checked.get() != self.batch.get()
         {
             r.checked.set(self.batch.get());
+            if !self.caps.watch_files {
+                // Nothing reports a sync: the snapshots are read again.
+                r.drop_sysdig();
+            }
             let mut disk = r.disk.borrow_mut();
             if !disk.loaded || !self.caps.watch_files {
                 let first = !disk.loaded;
@@ -2001,6 +2056,8 @@ impl Session {
         if !self.caps.watch_files {
             self.cache.borrow_mut().clear();
             self.engine_cache.borrow_mut().clear();
+            // No watcher reports a sync: the snapshots are read again.
+            self.sysdig_cache.borrow_mut().clear();
         }
     }
 
@@ -2880,6 +2937,54 @@ impl Session {
         self.roots.iter().position(|r| r.holds_folder(path))
     }
 
+    /// The policies of each Sysdig tenant that has a snapshot under `root`
+    /// (`opentide sync sysdig`), sorted by tenant; none without a root. A
+    /// snapshot that cannot be read is left out, and logged once per epoch.
+    pub(crate) fn sysdig_policies(&self, root: Option<usize>) -> Arc<[SysdigTenantPolicies]> {
+        let epoch = self.env_epoch.get();
+        if let Some((at, kept)) = self.sysdig_cache.borrow().get(&root)
+            && *at == epoch
+        {
+            return Arc::clone(kept);
+        }
+        let read: Arc<[SysdigTenantPolicies]> = match root.and_then(|root| self.roots.get(root)) {
+            None => Arc::from([]),
+            Some(r) => {
+                use opentide_workspace::catalogs::sysdig;
+                let fs = opentide_workspace::OsFs;
+                sysdig::tenants(&fs, &r.path)
+                    .into_iter()
+                    .filter_map(|tenant| match sysdig::policies(&fs, &r.path, &tenant) {
+                        Ok(Some(policies)) => Some(SysdigTenantPolicies {
+                            tenant,
+                            policies: policies
+                                .into_iter()
+                                .map(|policy| SysdigPolicy {
+                                    id: policy.id,
+                                    name: policy.name,
+                                    kind: policy.kind,
+                                    enabled: policy.enabled,
+                                    managed: policy.managed,
+                                })
+                                .collect(),
+                        }),
+                        Ok(None) => None,
+                        Err(error) => {
+                            self.log_warning(&format!(
+                                "Sysdig snapshot of {tenant} not read: {error}"
+                            ));
+                            None
+                        }
+                    })
+                    .collect()
+            }
+        };
+        self.sysdig_cache
+            .borrow_mut()
+            .insert(root, (epoch, Arc::clone(&read)));
+        read
+    }
+
     /// `.opentide/configurations/platforms/elastic.toml` of a root, from the
     /// editor when it is open, else from disk: its tenants decide the stack
     /// Elastic queries are checked against.
@@ -3318,10 +3423,73 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    /// #3313: a lone `\r` ends the `metadata:` line, so its block is found.
+    #[test]
+    fn names_tide_schema_reads_lone_cr_lines() {
+        assert!(super::names_tide_schema("metadata:\r  schema: rule::1.0\r"));
+        assert!(super::names_tide_schema(
+            "metadata:\r\n  schema: rule::1.0\r\n"
+        ));
+        assert!(!super::names_tide_schema("other:\r  schema: rule::1.0\r"));
+    }
+
     use super::{
         Arc, CatalogSightings, DiskObjects, HashMap, Ordering, Root, Session, Sighting,
         VISIBILITY_CONFIGURATION, glob_path, path_key, root_key,
     };
+
+    /// #3493 (c): a root reads its Sysdig snapshots once, and again after
+    /// a change under `.opentide/catalogs/sysdig/` drops them.
+    #[test]
+    fn a_roots_sysdig_snapshots_are_read_once_until_dropped() {
+        let dir = std::env::temp_dir().join(format!(
+            "opentide-lsp-sysdig-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tenant = dir.join(".opentide/catalogs/sysdig/eu3");
+        std::fs::create_dir_all(&tenant).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(tenant.join(name), text).unwrap();
+        write(
+            "meta.json",
+            r#"{"taken": "t", "tenant": "eu3", "url": "https://sysdig.invalid"}"#,
+        );
+        for name in ["policies.json", "rules.json", "lists.json"] {
+            write(name, "[]");
+        }
+        write("macros.json", r#"[{"condition": "x", "name": "first"}]"#);
+        let root = Root::new(dir.clone());
+        let macros = |root: &Root| -> Vec<String> {
+            root.sysdig_tenants(|message| panic!("{message}"))
+                .map(|t| t["eu3"].macros.keys().cloned().collect())
+                .unwrap_or_default()
+        };
+        assert_eq!(macros(&root), ["first"]);
+        write("macros.json", r#"[{"condition": "x", "name": "second"}]"#);
+        // Kept until a change is reported.
+        assert_eq!(macros(&root), ["first"]);
+        root.drop_sysdig();
+        assert_eq!(macros(&root), ["second"]);
+        std::fs::remove_dir_all(dir.join(".opentide")).unwrap();
+        root.drop_sysdig();
+        assert!(root.sysdig_tenants(|message| panic!("{message}")).is_none());
+        // A snapshot that does not read is logged, once per read.
+        std::fs::create_dir_all(&tenant).unwrap();
+        write("meta.json", "{");
+        root.drop_sysdig();
+        let warned = std::cell::RefCell::new(Vec::new());
+        let warn = |message: &str| warned.borrow_mut().push(message.to_owned());
+        assert!(root.sysdig_tenants(warn).is_none());
+        assert!(root.sysdig_tenants(warn).is_none());
+        let warned = warned.into_inner();
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(
+            warned[0].starts_with("Sysdig snapshot of eu3 not read"),
+            "{warned:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_folder_is_a_glob_that_matches_it_and_nothing_else() {

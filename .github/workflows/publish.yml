@@ -372,7 +372,7 @@ jobs:
           PY
 
   # Everything this run ships, from the guard's commit, through the one
-  # release pipeline ci.yml's release tier and the nightly run too
+  # release pipeline release-check.yml (a release pull request, the nightly) runs too
   # (release-pipeline.yml): built once per platform, assembled (the GitHub
   # Release's assets with SHA256SUMS, the npm packages, the PyPI dist's shape),
   # smoke-tested on each platform and from source, and scanned by the

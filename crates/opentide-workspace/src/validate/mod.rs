@@ -6,8 +6,8 @@
 //! | --- | --- |
 //! | `id-uniqueness` | `duplicate_id` |
 //! | `uuid-format` | `invalid_uuid` |
-//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `platform_not_enabled` |
-//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`; warnings `asset_unknown` |
+//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `platform_not_enabled` |
+//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `modifier_legacy_syntax`, `modifier_invalid`; warnings `asset_unknown` |
 //! | `sharing-config` | `sharing.toml`'s codes |
 //! | `queries` | the query engines' codes, from the host's [`QueryCheck`] (UC-2.5, #820) |
 //! | `schema`, once nothing else failed (the codes are the check's own) | `compile_missing_field`, `compile_invalid_value`, `compile_empty_block`, `compile_invalid_rule`, `compile_failed`, from the host's [`CompileCheck`] |
@@ -21,6 +21,7 @@
 //! without them it reports nothing.
 
 pub mod annotate;
+pub mod modified;
 pub(crate) mod names;
 pub mod objects;
 pub mod scope;
@@ -127,6 +128,7 @@ impl Check {
                 "deployment_state_uuid_mismatch",
                 "deployment_state_platform",
                 "deployment_state_shape",
+                modified::CODE,
                 // The compile check's, which the `schema` check runs once
                 // nothing else failed (#1909).
                 "compile_missing_field",
@@ -161,6 +163,8 @@ impl Check {
                 "unknown_key",
                 "schema_validation",
                 "promotion_target_unknown",
+                "modifier_legacy_syntax",
+                "modifier_invalid",
                 "config_parse",
                 "retired_configuration_file",
             ],
@@ -206,6 +210,9 @@ pub const VALIDATION_CODES: &[&str] = &[
     "microsoft_defender_placeholder_limit",
     "missing_field",
     "missing_uuid",
+    "modifier_invalid",
+    "modifier_invalid_block",
+    "modifier_legacy_syntax",
     "name_invalid",
     "nested_object_file",
     "not_a_configuration_file",
@@ -923,6 +930,59 @@ fn exabeam_names(
             diagnostic = diagnostic.with("value", value);
         }
         out.push(diagnostic);
+    }
+    out
+}
+
+/// `datadog_rule_reference`: each rule in scope whose Datadog block's
+/// `from: signals` query names, under `rules`, a UUID that is no rule of the
+/// workspace, a rule with no `datadog` block, or the rule itself.
+fn datadog_rule_references(index: &Index, work: &[Subject<'_>]) -> Vec<Diagnostic> {
+    use opentide_schema::objects::platform::datadog::{RULE_REFERENCE, rule_references};
+    let mut out = Vec::new();
+    for subject in work.iter().filter(|subject| subject.family == "rule") {
+        let Some(root) = subject.document.root_node() else {
+            continue;
+        };
+        for (query, item, uuid) in rule_references(root) {
+            let problem = if uuid.eq_ignore_ascii_case(subject.uuid) {
+                format!("{uuid} is this rule: a rule counts the signals of others")
+            } else {
+                match index.get("rule", &uuid) {
+                    None => format!("{uuid} names no rule of the workspace"),
+                    Some(named) => {
+                        let has_block = named
+                            .root()
+                            .and_then(|root| root.get("configurations"))
+                            .and_then(|configurations| configurations.get("datadog"))
+                            .is_some();
+                        if has_block {
+                            continue;
+                        }
+                        format!(
+                            "rule {uuid} has no datadog block: it raises no Datadog signals to count"
+                        )
+                    }
+                }
+            };
+            let mut diagnostic = Diagnostic::error(RULE_REFERENCE, problem)
+                .object(subject.uuid, "rule")
+                .file(subject.path)
+                .at([
+                    "configurations".to_owned(),
+                    "datadog".to_owned(),
+                    "queries".to_owned(),
+                    query.to_string(),
+                    "rules".to_owned(),
+                    item.to_string(),
+                ])
+                .suggest(Some(
+                    "Name the UUID of another rule of the workspace that has a datadog block"
+                        .to_owned(),
+                ));
+            diagnostic.yaml_line = subject.document.locator().yaml_line(&diagnostic.field_path);
+            out.push(diagnostic);
+        }
     }
     out
 }
@@ -1921,6 +1981,11 @@ impl<'a> Run<'a> {
         let (fs, root) = (self.fs, self.root);
         let (enabled, misspelled) =
             enabled_platforms(self.ws.configuration().resolved.get("platforms"));
+        graph.modifiers = modified::configured(
+            self.ws.configuration().resolved.get("platforms"),
+            &enabled,
+            &graph.statuses,
+        );
         graph.enabled = Some(enabled);
         for platform in misspelled.keys() {
             let file = root
@@ -2021,6 +2086,7 @@ impl<'a> Run<'a> {
             warnings.extend(title_duplicates(index, groups, work));
             issues.extend(exabeam_names(index, groups, work, &displaced));
             issues.extend(name_duplicates(index, groups, work));
+            issues.extend(datadog_rule_references(index, work));
         }
     }
 
@@ -3293,24 +3359,42 @@ mod tests {
         ("datadog_calculated_field_in_rule", "engine"),
         ("datadog_pipelines_only", "engine"),
         ("datadog_unknown_attribute", "engine"),
+        ("datadog_comparison_without_colon", "engine"),
+        ("datadog_duration_in_rule", "engine"),
+        ("datadog_cidr_as_value", "engine"),
+        ("datadog_slash_regex", "engine"),
+        ("datadog_or_free_text", "engine"),
         // Named checks that report their codes inside one
         // `schema_validation` finding (`<Model> validation failed with
         // code(s): ...`), which the `schema` check fails on.
         ("sysdig_rule_shape", "schema_validation"),
         ("sysdig_tuning_keys", "schema_validation"),
         ("sysdig_priority", "schema_validation"),
-        ("sysdig_source", "schema_validation"),
         ("sysdig_exception_shape", "schema_validation"),
         ("sysdig_definition_name", "schema_validation"),
         ("sysdig_definition_duplicate", "schema_validation"),
         ("sysdig_definition_order", "schema_validation"),
         ("sysdig_list_in_value", "schema_validation"),
         ("sysdig_list_self_reference", "schema_validation"),
+        // The language server's checks against the tenants' snapshots
+        // (#3453): no workspace check reads a snapshot.
+        ("sysdig_policy_unknown", "editor"),
+        ("sysdig_policy_type", "editor"),
+        // Deploy's preflight and doctor --live, from the tenant's policies
+        // (#3451), and the editor, from the snapshots (#3453): no workspace
+        // check reads a tenant.
+        ("sysdig_policy_managed", "deploy and editor"),
+        ("sysdig_policy_disabled", "deploy and editor"),
         ("harfanglab_rule_kind", "schema_validation"),
         ("harfanglab_yara_form", "schema_validation"),
         ("harfanglab_yara_section_header", "schema_validation"),
         ("harfanglab_yara_import", "schema_validation"),
         ("harfanglab_yara_rule_name", "schema_validation"),
+        // A Sysdig tenant's `[tenants.setup.policies]`: the `configuration`
+        // check's finding, and deploy's warning on a label the tenant names
+        // otherwise (#3447).
+        ("sysdig_tenant_policies", "configuration"),
+        ("sysdig_policy_renamed", "deploy"),
     ];
 
     /// Every platform's code in `opentide_core::codes::ALL` (named

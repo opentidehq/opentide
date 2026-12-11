@@ -127,11 +127,23 @@ pub struct DeployRequest {
     /// when the rule is absent (Microsoft Defender, #1891: its update sends
     /// explicit defaults a create omits). `None` creates from `body`.
     pub create_body: Option<Vec<u8>>,
-    /// Sysdig's runtime policies for the rule: `None` takes the tenant's
-    /// (its setup's `policies`), `Some` exactly these, as `opentide deploy`
-    /// takes a block's own `policies` first (a deploy plan's Sysdig entry
-    /// carries them). Other platforms read none.
+    /// Sysdig's runtime policies for the rule, each a Sysdig policy id as
+    /// canonical decimal text (`"101"`, sysdig-1.1;
+    /// [`DeployRequest::with_policy_ids`] writes them from integers): `None`
+    /// takes the tenant's for the policy type of the rule's source (its
+    /// setup's `[tenants.setup.policies]`), `Some` exactly these, as
+    /// `opentide deploy` takes a block's own `policies` first (a deploy
+    /// plan's Sysdig entry carries them). Any other text, a policy name
+    /// included, fails the rule with `sysdig_policy_id` before any write.
+    /// Other platforms
+    /// read none.
     pub policies: Option<Vec<String>>,
+    /// What deployment state records for the rule beside its id, on Sysdig
+    /// (sysdig-1.1, Deployment state): the name it was deployed under and
+    /// the policies deploy put it in, which it reconciles against. `None`
+    /// when the rule has no binding: no policy is left. Other platforms read
+    /// none.
+    pub recorded: Option<opentide_workspace::state::sysdig::Recorded>,
     /// The time the deploy runs at, which a platform stamps on what it
     /// writes (Carbon Black Cloud's report `timestamp`): `None` is now. A run
     /// reads one clock for every rule, and a test fixes it.
@@ -163,6 +175,7 @@ impl DeployRequest {
             body: body.into(),
             create_body: None,
             policies: None,
+            recorded: None,
             now: None,
             recreate_refusal: None,
             state: TenantState::none(),
@@ -186,12 +199,33 @@ impl DeployRequest {
         Self::new(rule_id, Operation::Delete, Vec::new())
     }
 
-    /// The same request with Sysdig's runtime `policies`: `None` takes the
-    /// tenant's, `Some` exactly these.
+    /// The same request with Sysdig's runtime `policies`, Sysdig policy ids
+    /// as decimal text: `None` takes the tenant's, `Some` exactly these.
     #[must_use]
     pub fn with_policies(mut self, policies: Option<Vec<String>>) -> Self {
         self.policies = policies;
         self
+    }
+
+    /// The same request with what deployment state records for the rule
+    /// beside its id ([`DeployRequest::recorded`]).
+    #[must_use]
+    pub fn with_recorded(
+        mut self,
+        recorded: Option<opentide_workspace::state::sysdig::Recorded>,
+    ) -> Self {
+        self.recorded = recorded;
+        self
+    }
+
+    /// The same request with Sysdig's runtime policies given by id, as a
+    /// deploy plan's Sysdig entry holds them (`"policies": [101]`), written
+    /// as the canonical decimal text [`DeployRequest::policies`] carries.
+    #[must_use]
+    pub fn with_policy_ids(self, ids: impl IntoIterator<Item = i64>) -> Self {
+        self.with_policies(Some(
+            ids.into_iter().map(crate::sysdig::policy_id_text).collect(),
+        ))
     }
 
     /// The same request, run at `now` ([`DeployRequest::now`]).
@@ -285,6 +319,12 @@ pub struct DeployOutcome {
     /// deployment state follows it rather than decoding `remote_id`. `None`
     /// for the other platforms and for a plugin, whose `remote_id` is read.
     pub(crate) id_change: Option<crate::deploy::outcome::IdChange>,
+    /// The Sysdig binding the deploy leaves (sysdig-1.1, Deployment state):
+    /// the rule id, its name and the policies that hold it as recorded,
+    /// written to deployment state beside the id change, a failed deploy's
+    /// progress included. `None` for the other platforms, and when the
+    /// binding stays as it was.
+    pub(crate) sysdig: Option<opentide_workspace::state::sysdig::SysdigBinding>,
 }
 
 /// Equal when what the SDK sees is equal: `id_change`, the crate's own
@@ -298,6 +338,7 @@ impl PartialEq for DeployOutcome {
             warnings,
             events,
             id_change: _,
+            sysdig: _,
         } = self;
         *remote_id == other.remote_id
             && *operation == other.operation
@@ -316,6 +357,7 @@ impl DeployOutcome {
             warnings: Vec::new(),
             events: Vec::new(),
             id_change: None,
+            sysdig: None,
         }
     }
 
@@ -331,6 +373,28 @@ impl DeployOutcome {
             id_change: Some(change.clone()),
             ..Self::new(change.remote_id(rule_id), operation)
         }
+    }
+
+    /// The Sysdig binding the deploy leaves, which deployment state records
+    /// beside the id (#3448): the rule id, its name and the policies that
+    /// hold it as deploy recorded them. `None` for the other platforms, and
+    /// when the binding stays as it was.
+    #[must_use]
+    pub fn sysdig(&self) -> Option<&opentide_workspace::state::sysdig::SysdigBinding> {
+        self.sysdig.as_ref()
+    }
+
+    /// The same outcome leaving the Sysdig *binding*: a deployer of the
+    /// `sysdig` platform states one for each rule it creates or updates,
+    /// since deployment state records a Sysdig rule's name and policies
+    /// beside its id, and refuses to record the id alone.
+    #[must_use]
+    pub fn with_sysdig(
+        mut self,
+        binding: opentide_workspace::state::sysdig::SysdigBinding,
+    ) -> Self {
+        self.sysdig = Some(binding);
+        self
     }
 
     /// The same outcome with `warnings`.
@@ -555,8 +619,10 @@ impl DeployError {
     #[must_use]
     pub fn with_partial(mut self, mut partial: DeployOutcome) -> Self {
         partial.id_change = None;
-        let empty =
-            partial.remote_id.is_none() && partial.warnings.is_empty() && partial.events.is_empty();
+        let empty = partial.remote_id.is_none()
+            && partial.warnings.is_empty()
+            && partial.events.is_empty()
+            && partial.sysdig.is_none();
         self.partial = (!empty).then(|| Box::new(partial));
         self
     }
@@ -611,7 +677,8 @@ impl From<ConnectorError> for DeployError {
     fn from(error: ConnectorError) -> Self {
         let (code, scope) = deploy_code(&error);
         let status = match &error {
-            ConnectorError::Gateway { status, .. } => Some(*status),
+            ConnectorError::Gateway { status, .. }
+            | ConnectorError::Inconclusive { status, .. } => Some(*status),
             _ => None,
         };
         Self {
@@ -700,6 +767,7 @@ fn deploy_code(error: &ConnectorError) -> (&'static str, DeployScope) {
         ConnectorError::Authentication { .. } => ("authentication_failed", Tenant),
         ConnectorError::QueryTimedOut { .. } => ("query_timed_out", Rule),
         ConnectorError::Gateway { .. } => ("tenant_gateway", Tenant),
+        ConnectorError::Inconclusive { .. } => ("query_inconclusive", Rule),
         ConnectorError::Cancelled => ("interrupted", Tenant),
         ConnectorError::NetworkUnavailable { .. } => ("network_unavailable", Tenant),
     }
@@ -746,6 +814,12 @@ fn located(error: &ConnectorError) -> Vec<(String, String)> {
             ..
         }
         | ConnectorError::QueryTimedOut {
+            platform,
+            tenant,
+            detail,
+            ..
+        }
+        | ConnectorError::Inconclusive {
             platform,
             tenant,
             detail,
@@ -1189,6 +1263,35 @@ pub trait Prober: Send + Sync {
     /// credentials), `tenant_refused` (any other non-2xx answer),
     /// `tenant_gateway`.
     fn probe<'a>(&'a self, cx: TenantContext<'a>) -> BoxFuture<'a, Result<(), DeployError>>;
+
+    /// After a [`probe`](Self::probe) that passed, checks what the tenant's
+    /// setup names against the tenant, reading only (`doctor --live`):
+    /// Sysdig's runtime policies. `Ok(None)` (the default) when the platform
+    /// has nothing to check beyond the probe; `Ok(Some(findings))`, empty
+    /// when every check passed.
+    ///
+    /// # Errors
+    ///
+    /// As [`probe`](Self::probe): the read that the checks need failed.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<Option<Vec<SetupFinding>>, DeployError>> {
+        let _ = cx;
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// One finding of [`Prober::audit`]: a tenant setup's value the tenant does
+/// not bear out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetupFinding {
+    /// Its code (`sysdig_policy_missing`).
+    pub code: &'static str,
+    /// Whether it is an error, which fails the check; else a warning.
+    pub error: bool,
+    /// What was found.
+    pub message: String,
 }
 
 /// The `failure.code` of a probe that found the tenant has **no credentials
@@ -1485,6 +1588,55 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
+    /// A plan's integer policy ids travel as their canonical decimal text.
+    #[test]
+    fn policy_ids_are_written_as_their_decimal_text() {
+        let request = super::DeployRequest::new("1", super::Operation::Create, Vec::new())
+            .with_policy_ids([101, 9_223_372_036_854_775_807]);
+        assert_eq!(
+            request.policies,
+            Some(vec!["101".to_owned(), "9223372036854775807".to_owned()])
+        );
+        let none = super::DeployRequest::new("1", super::Operation::Create, Vec::new())
+            .with_policy_ids([]);
+        assert_eq!(none.policies, Some(Vec::new()));
+    }
+
+    /// A deploy's outcomes are equal when each of what the SDK sees is:
+    /// one field that differs, the others equal, makes them unequal; the
+    /// crate's own `id_change` note does not.
+    #[test]
+    fn outcomes_are_equal_field_by_field_and_ignore_the_id_change() {
+        use super::{DeployEvent, DeployOutcome, DeployWarning, Operation};
+        let base = || {
+            let mut outcome = DeployOutcome::new(Some("id-1".to_owned()), Operation::Update);
+            outcome.warnings = vec![DeployWarning::new("code", "message")];
+            outcome.events = vec![DeployEvent::new("event")];
+            outcome
+        };
+        assert_eq!(base(), base());
+
+        let mut other_id = base();
+        other_id.remote_id = Some("id-2".to_owned());
+        assert_ne!(base(), other_id);
+
+        let mut other_operation = base();
+        other_operation.operation = Operation::Delete;
+        assert_ne!(base(), other_operation);
+
+        let mut other_warnings = base();
+        other_warnings.warnings = Vec::new();
+        assert_ne!(base(), other_warnings);
+
+        let mut other_events = base();
+        other_events.events = Vec::new();
+        assert_ne!(base(), other_events);
+
+        let mut noted = base();
+        noted.id_change = Some(crate::deploy::outcome::IdChange::Forget);
+        assert_eq!(base(), noted);
+    }
+
     /// #2947: whole seconds, truncated toward zero, at least one; a window
     /// across the epoch keeps every second (the old sum of differences
     /// gave 2 for `-1.5 s` to `1.5 s`).
@@ -1590,6 +1742,28 @@ mod tests {
         assert_eq!(
             (gateway.failure.code, gateway.failure.status),
             ("tenant_gateway", Some(502))
+        );
+        let server: DeployError = ConnectorError::inconclusive(
+            "sentinel",
+            "soc",
+            503,
+            "Log Analytics answered HTTP 503 on soc",
+            Some("Unexpected Error".into()),
+        )
+        .into();
+        assert_eq!(server.scope, DeployScope::Rule);
+        assert_eq!(
+            (server.failure.code, server.failure.status),
+            ("query_inconclusive", Some(503))
+        );
+        assert_eq!(
+            server.failure.fields,
+            [
+                ("platform", "sentinel"),
+                ("tenant", "soc"),
+                ("detail", "Unexpected Error")
+            ]
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
         );
         let unset: DeployError = ConnectorError::MissingCredential {
             platform: "splunk".into(),

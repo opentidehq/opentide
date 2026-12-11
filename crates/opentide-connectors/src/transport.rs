@@ -346,6 +346,18 @@ impl RequestBuilder {
         })
     }
 
+    /// Marks the request idempotent whatever its method
+    /// ([`Request::set_idempotent`]): a query `POST` that only reads, so a
+    /// transient answer (408, 429, 502, 503, 504) is sent again as a `GET`'s
+    /// is (#3425).
+    #[must_use]
+    pub fn idempotent(self) -> Self {
+        self.with(|request| {
+            request.idempotent = Some(true);
+            Ok(())
+        })
+    }
+
     /// Sets this request's own timeout, in place of the tenant's read timeout.
     #[must_use]
     pub fn timeout(self, timeout: Duration) -> Self {
@@ -964,6 +976,29 @@ impl Transport for ReqwestTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A query `POST` marked idempotent is retried as a `GET` is; one not
+    /// marked keeps its method's rule, and the mark changes nothing else.
+    #[test]
+    fn a_post_marked_idempotent_is_idempotent() {
+        let url = "https://tenant.invalid/v1/query";
+        let plain = RequestBuilder::new(Method::POST, url).build().unwrap();
+        assert!(!plain.is_idempotent());
+        let marked = RequestBuilder::new(Method::POST, url)
+            .idempotent()
+            .build()
+            .unwrap();
+        assert!(marked.is_idempotent());
+        assert!(!marked.is_read_only());
+        assert_eq!(marked.method(), &Method::POST);
+        // A builder that already failed stays failed.
+        assert!(
+            RequestBuilder::new(Method::POST, "mailto:x")
+                .idempotent()
+                .build()
+                .is_err()
+        );
+    }
 
     /// The model of `opentide_compile::path`'s proof against the `url`
     /// crate: a segment appended to a path is one more segment of it; an

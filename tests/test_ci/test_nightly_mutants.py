@@ -378,8 +378,15 @@ def test_a_shards_arguments_come_from_the_plan(
 class FakeGh:
     """gh, answering `api <path>` from a table; records what it was asked and filed."""
 
-    def __init__(self, answers: dict[str, str] | None = None, issues: list[str] = ()) -> None:
+    def __init__(
+        self,
+        answers: dict[str, str] | None = None,
+        issues: list[str] = (),
+        closed: list[str] = (),
+    ) -> None:
         self.answers = answers or {}
+        #: Bodies of closed issues: served only to `state=all`.
+        self.closed = list(closed)
         #: The bodies of the issues already labelled `mutants`, served 100 a page.
         self.existing = list(issues)
         self.calls: list[tuple[str, ...]] = []
@@ -406,7 +413,8 @@ class FakeGh:
             return "mutants\n"
         if "/issues?labels=" in argv[1]:
             page = int(argv[1].rsplit("page=", 1)[1])
-            bodies = self.existing[(page - 1) * 100 : page * 100]
+            held = self.existing if "state=open" in argv[1] else [*self.existing, *self.closed]
+            bodies = held[(page - 1) * 100 : page * 100]
             return "".join(json.dumps(body) + "\n" for body in bodies)
         for prefix, answer in self.answers.items():
             if argv[1].startswith(prefix):
@@ -876,3 +884,31 @@ def test_a_diff_with_backticks_cannot_close_its_fence() -> None:
     _, body = nm.render_issue(nm.Group(title="", reference="#1", mutants=[mutant]),
                               nm.keys([mutant]), CONTEXT)  # fmt: skip
     assert "`````diff\n-```\n+````x\n`````" in body
+
+
+def test_a_flaky_baseline_is_listed_and_filed_once(night: dict[str, Any]) -> None:
+    """A baseline that failed and passed on its re-run reaches a human: a heading in the
+    summary and an issue a test, deduplicated as the survivors' are."""
+    (night["args"].shards / "mutants-shard-1" / "flaky").write_text(
+        "opentide-cli::mcp_stdio flaky_one\n", encoding="utf-8"
+    )
+    gh = report(night)
+    titles = [issue["title"] for issue in gh.issues]
+    assert "Flaky baseline: opentide-cli::mcp_stdio flaky_one" in titles
+    summary = night["summary"].read_text(encoding="utf-8")
+    assert "### Flaky baseline" in summary and "mcp_stdio flaky_one" in summary
+    flaky = next(i for i in gh.issues if i["title"].startswith("Flaky baseline"))
+    assert flaky["labels"] == ["mutants"] and len(nm.KEY_MARKER.findall(flaky["body"])) == 1
+    # Still open: not filed again.
+    again = report(night, FakeGh(issues=[*night["known"], *(i["body"] for i in gh.issues)]))
+    assert not any(i["title"].startswith("Flaky baseline") for i in again.issues)
+    assert "already reported" in night["summary"].read_text(encoding="utf-8")
+    # Closed as fixed, and back: filed again (the survivors' known keys stay known).
+    flaky_body = flaky["body"]
+    back = report(night, FakeGh(issues=night["known"], closed=[flaky_body]))
+    assert any(i["title"].startswith("Flaky baseline") for i in back.issues)
+
+
+def test_no_flaky_section_when_no_baseline_flaked(night: dict[str, Any]) -> None:
+    report(night)
+    assert "Flaky baseline" not in night["summary"].read_text(encoding="utf-8")

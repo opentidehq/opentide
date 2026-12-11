@@ -1,0 +1,28 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: sync/json/none/help
+---
+args: opentide --json sync --help
+exit: 0
+
+━━━ stdout
+Read a tenant's catalogue into the workspace
+
+Writes what a platform's tenant holds (for Sysdig Secure: its runtime
+policies, macros, lists and rule names) under .opentide/catalogs/, for
+validation and the editor to read. Read-only on the tenant.
+
+Usage: opentide sync <COMMAND>
+
+Commands:
+  sysdig  Write each Sysdig tenant's policies, macros, lists and rule names into the workspace
+
+Options:
+      --help
+          Print help
+
+Examples:
+  $ opentide sync sysdig
+  $ opentide sync sysdig --tenant prod --check
+
+━━━ stderr · empty

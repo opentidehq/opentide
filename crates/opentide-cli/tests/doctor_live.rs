@@ -47,6 +47,8 @@ enum Read {
     /// Presses Ctrl-C on the first request, then holds it until the run
     /// cancels it (or 60 seconds, which the tests call a failure).
     Hold,
+    /// 200 with this body.
+    Body(&'static str),
 }
 
 /// What the metadata host `metadata.google.internal` does.
@@ -234,6 +236,7 @@ impl Transport for Wire {
                     Ok((if refused { 401 } else { 200 }, b"{}".to_vec()))
                 }
                 Read::Hold => Ok((200, b"{}".to_vec())),
+                Read::Body(body) => Ok((200, body.as_bytes().to_vec())),
             }
         };
         Box::pin(async move {
@@ -706,6 +709,181 @@ fn bitdefender_is_not_supported_whatever_its_variables_are() {
             wire.seen()
         );
     }
+}
+
+/// A Sysdig tenant whose setup names three policies, by name as a setup
+/// still lists them until they are keyed by type (stand-in variable name).
+const SYSDIG: &str = r#"
+[platform]
+enabled = true
+name = "Sysdig Secure"
+
+[[tenants]]
+name = "eu3"
+strategies = ["PREVIEW"]
+[tenants.setup]
+ssl = true
+url = "https://sysdig.stand-in.invalid"
+api_token = "$STAND_IN_SYSDIG_TOKEN"
+policies = { falco = [{ id = 101, name = "opentide runtime" }, { id = 102, name = "Gone" }, { id = 103, name = "Sysdig Runtime Threat Detection" }] }
+"#;
+
+/// The stand-in tenant's policies: 101 a custom `falco` policy, 103 one
+/// Sysdig manages, 104 a `malware` policy; no 102 (labelled `Gone`).
+const SYSDIG_POLICIES: &str = r#"[
+  {"id": 101, "name": "opentide runtime", "type": "falco", "isDefault": false, "templateId": 0},
+  {"id": 103, "name": "Sysdig Runtime Threat Detection", "type": "falco", "isDefault": true, "templateId": 6},
+  {"id": 104, "name": "Malware", "type": "malware", "isDefault": false, "templateId": 0}
+]"#;
+
+/// sysdig-1.1 (#3451): `doctor --live` checks each policy the tenant setup
+/// names, from the one policy listing the probe reads, and reports them as
+/// the tenant's `tenant_setup` check; nothing is written.
+#[test]
+fn a_sysdig_tenant_setup_is_checked_against_its_policies() {
+    let token = [("STAND_IN_SYSDIG_TOKEN", "stand-in-token-value")];
+    let (_scratch, ws) = workspace();
+    platform(&ws, "sysdig", SYSDIG);
+    let wire = Wire::new(Read::Body(SYSDIG_POLICIES));
+    let ran = doctor(&ws, &["--live"], &token, Some(&wire));
+    assert_eq!(ran.code, 1, "{}", ran.document);
+    assert_eq!(ran.status("connectivity", "sysdig/eu3"), "pass");
+    assert_eq!(ran.status("tenant_setup", "sysdig/eu3"), "fail");
+    assert_eq!(
+        ran.message("tenant_setup", "sysdig/eu3"),
+        "sysdig/eu3: sysdig_policy_missing: policy 102 is not on the tenant; \
+         sysdig_policy_managed: policy 103 ('Sysdig Runtime Threat Detection') is \
+         Sysdig-managed (isDefault, or a templateId other than 0), and takes no custom rule"
+    );
+    assert_eq!(
+        ran.check("tenant_setup", "sysdig/eu3")["fix"],
+        "change the tenant setup to name what the tenant holds (opentide explain \
+         sysdig_policy_missing)"
+    );
+    assert_eq!(
+        wire.seen(),
+        [
+            "GET sysdig.stand-in.invalid/api/v2/policies",
+            "GET sysdig.stand-in.invalid/api/v2/policies"
+        ],
+        "the probe's read, then the listing the checks read; nothing written"
+    );
+
+    let (_scratch, ws) = workspace();
+    platform(
+        &ws,
+        "sysdig",
+        &SYSDIG.replace(
+            r#"[{ id = 101, name = "opentide runtime" }, { id = 102, name = "Gone" }, { id = 103, name = "Sysdig Runtime Threat Detection" }]"#,
+            r#"[{ id = 101, name = "opentide runtime" }]"#,
+        ),
+    );
+    let ran = doctor(&ws, &["--live"], &token, Some(&wire));
+    assert_eq!(ran.code, 0, "{}", ran.document);
+    assert_eq!(ran.status("tenant_setup", "sysdig/eu3"), "pass");
+    assert_eq!(
+        ran.message("tenant_setup", "sysdig/eu3"),
+        "sysdig/eu3: what the tenant setup names is on the tenant"
+    );
+
+    let (_scratch, ws) = workspace();
+    platform(
+        &ws,
+        "sysdig",
+        &SYSDIG.replace(
+            r#"[{ id = 101, name = "opentide runtime" }, { id = 102, name = "Gone" }, { id = 103, name = "Sysdig Runtime Threat Detection" }]"#,
+            r#"[{ id = 104, name = "Malware" }]"#,
+        ),
+    );
+    let ran = doctor(&ws, &["--live"], &token, Some(&wire));
+    assert_eq!(ran.status("tenant_setup", "sysdig/eu3"), "fail");
+    assert!(
+        ran.message("tenant_setup", "sysdig/eu3")
+            .starts_with("sysdig/eu3: sysdig_policy_type_mismatch: policy 104 ('Malware')"),
+        "{}",
+        ran.document
+    );
+}
+
+/// #3451's review: a policy switched off on the tenant is a warning (the
+/// rule would deploy, but raise no event there), and a listing the checks
+/// cannot read fails the setup check, not `connectivity`: the tenant was
+/// reached.
+#[test]
+fn a_sysdig_setup_check_warns_a_disabled_policy_and_owns_its_own_failure() {
+    let token = [("STAND_IN_SYSDIG_TOKEN", "stand-in-token-value")];
+    let (_scratch, ws) = workspace();
+    platform(
+        &ws,
+        "sysdig",
+        &SYSDIG.replace(
+            r#"[{ id = 101, name = "opentide runtime" }, { id = 102, name = "Gone" }, { id = 103, name = "Sysdig Runtime Threat Detection" }]"#,
+            r#"[{ id = 105, name = "Quiet" }]"#,
+        ),
+    );
+    let wire = Wire::new(Read::Body(
+        r#"[{"id": 105, "name": "Quiet", "type": "falco", "isDefault": false, "templateId": 0, "enabled": false}]"#,
+    ));
+    let ran = doctor(&ws, &["--live"], &token, Some(&wire));
+    assert_eq!(ran.code, 0, "a warning: {}", ran.document);
+    assert_eq!(ran.status("tenant_setup", "sysdig/eu3"), "warn");
+    assert_eq!(
+        ran.message("tenant_setup", "sysdig/eu3"),
+        "sysdig/eu3: sysdig_policy_disabled: policy 105 ('Quiet') is disabled: a rule joins \
+         it, but raises no event there until it is enabled"
+    );
+
+    let (_scratch, ws) = workspace();
+    platform(&ws, "sysdig", SYSDIG);
+    let wire = Wire::new(Read::Body(r#""not a list""#));
+    let ran = doctor(&ws, &["--live"], &token, Some(&wire));
+    assert_eq!(ran.code, 1, "{}", ran.document);
+    assert_eq!(ran.status("connectivity", "sysdig/eu3"), "pass");
+    assert_eq!(ran.status("tenant_setup", "sysdig/eu3"), "fail");
+    assert!(
+        ran.message("tenant_setup", "sysdig/eu3").starts_with(
+            "sysdig/eu3: the tenant setup could not be checked (sysdig_request_failed): list \
+             policies: "
+        ),
+        "{}",
+        ran.document
+    );
+}
+
+/// A platform with nothing to check beyond its probe has no `tenant_setup`
+/// check, and a Sysdig tenant that refuses the token has none either.
+#[test]
+fn only_a_reached_tenant_of_a_platform_that_checks_its_setup_has_a_setup_check() {
+    let (_scratch, ws) = workspace();
+    let ran = doctor(
+        &ws,
+        &["--live"],
+        &CREDENTIALS,
+        Some(&Wire::new(Read::Status(200))),
+    );
+    let setup = ran.document["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|check| check["code"] == "tenant_setup")
+        .count();
+    assert_eq!(setup, 0, "{}", ran.document);
+
+    let (_scratch, ws) = workspace();
+    platform(&ws, "sysdig", SYSDIG);
+    let token = [("STAND_IN_SYSDIG_TOKEN", "stand-in-token-value")];
+    let ran = doctor(
+        &ws,
+        &["--live"],
+        &token,
+        Some(&Wire::new(Read::Status(401))),
+    );
+    assert_eq!(ran.status("connectivity", "sysdig/eu3"), "fail");
+    assert!(
+        !ran.document.to_string().contains("tenant_setup"),
+        "{}",
+        ran.document
+    );
 }
 
 const TWO_ELASTIC: &str = r#"

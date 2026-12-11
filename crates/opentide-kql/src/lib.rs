@@ -60,8 +60,8 @@ pub use assist::{completions, hover, signature_help};
 use assist::{innermost_call, parameters_from_signature, text_after_operator, word_at};
 use rows_model::TypeRow;
 pub use rows_model::{
-    ColumnRow, FunctionRow, OperatorOption, OperatorRow, ParamRow, PluginRow, ScalarOperatorRow,
-    TableRow,
+    ColumnName, ColumnRow, FunctionRow, OperatorOption, OperatorRow, ParamRow, PluginRow,
+    ScalarOperatorRow, TableRow,
 };
 
 #[cfg(test)]
@@ -387,8 +387,8 @@ struct Lazy {
 }
 
 /// What reading a catalog builds once and keeps on it, shared by every
-/// thread: the lower-cased name indexes of its operators, functions, scalar
-/// operators and plugins ([`Catalog::by_name`]), the schemas of its tables
+/// thread: the name indexes of its operators, functions, scalar operators
+/// and plugins ([`Catalog::by_name`]), the schemas of its tables
 /// and ASIM parsers (`schema::table_schema`), its table names prepared for
 /// [`Catalog::suggest_table`] and the names of its hand-written columns.
 /// Each is built on first
@@ -943,10 +943,12 @@ impl Catalog {
         self.by_name(1, &self.functions, |f| &f.name, name)
     }
 
-    /// The first of `rows` whose name is `name`, ASCII case ignored, looked
-    /// up in the index of `rows` this catalog builds on first use (its memo's
+    /// The first of `rows` whose name is exactly `name`, looked up in the
+    /// index of `rows` this catalog builds on first use (its memo's
     /// `names[slot]`): a scan of the hundreds of functions for each name a
-    /// query uses was a tenth of its analysis.
+    /// query uses was a tenth of its analysis. KQL's names are case-sensitive
+    /// (`ToLower` is not `tolower`, #3405): [`other_case`] finds the name a
+    /// query meant.
     fn by_name<'a, T>(
         &self,
         slot: usize,
@@ -957,19 +959,60 @@ impl Catalog {
         let index = self.memo.names.get(slot)?.get_or_init(|| {
             let mut by_name = HashMap::with_capacity(rows.len());
             for (i, row) in rows.iter().enumerate() {
-                by_name
-                    .entry(name_of(row).to_ascii_lowercase())
-                    .or_insert(i);
+                by_name.entry(name_of(row).clone()).or_insert(i);
             }
             by_name
         });
-        // Most names are lower case already: no copy to look them up.
-        let found = if name.bytes().any(|b| b.is_ascii_uppercase()) {
-            index.get(&name.to_ascii_lowercase())
-        } else {
-            index.get(name)
-        };
-        found.and_then(|&i| rows.get(i))
+        index.get(name).and_then(|&i| rows.get(i))
+    }
+
+    /// The built-in function, aggregation or typed-literal type `name` is
+    /// once ASCII case is ignored, when it is not `name` itself (`ToLower`
+    /// for `tolower`, `DATETIME` for `datetime`): Kusto rejects the call
+    /// (#3405). `None` for a name the catalog has: no two of its names differ
+    /// only in case.
+    pub fn function_in_other_case(&self, name: &str) -> Option<&str> {
+        other_case(
+            name,
+            self.functions
+                .iter()
+                .map(|f| f.name.as_str())
+                .chain(TYPED_LITERAL_TYPES.iter().copied()),
+        )
+    }
+
+    /// The tabular operator `name` is once ASCII case is ignored, when it is
+    /// not `name` itself (`WHERE` for `where`), as
+    /// [`Catalog::function_in_other_case`].
+    pub fn operator_in_other_case(&self, name: &str) -> Option<&str> {
+        other_case(name, self.operators.iter().map(|o| o.name.as_str()))
+    }
+
+    /// The `evaluate` plugin `name` is once ASCII case is ignored, when it is
+    /// not `name` itself (`BAG_UNPACK` for `bag_unpack`), as
+    /// [`Catalog::function_in_other_case`].
+    pub fn plugin_in_other_case(&self, name: &str) -> Option<&str> {
+        other_case(name, self.plugins.iter().map(|p| p.name.as_str()))
+    }
+
+    /// The catalog table or ASIM parser a query names as a table, once ASCII
+    /// case is ignored, when it is not `name` itself (`securityevent` for
+    /// `SecurityEvent`, `_im_dns` for `_Im_Dns`), as
+    /// [`Catalog::function_in_other_case`]. Only a name a query can write
+    /// bare is offered, as for [`Catalog::suggest_table`].
+    fn source_in_other_case(&self, name: &str) -> Option<&str> {
+        // The tables through their lower-cased index: an unknown table is
+        // looked up for every reference to it.
+        let table = self
+            .table_by_lower(&name.to_ascii_lowercase())
+            .and_then(|i| self.tables.get(i))
+            .map(|t| t.name.as_str())
+            .filter(|t| *t != name && is_bare_identifier(t));
+        table.or_else(|| {
+            let parsers = (self.profile == Dialect::Sentinel)
+                .then(|| catalog::asim().parsers.keys().map(String::as_str));
+            other_case(name, parsers.into_iter().flatten())
+        })
     }
 
     pub fn table(&self, name: &str) -> Option<&TableRow> {
@@ -1388,6 +1431,7 @@ fn check_table_named(
     range: Range,
     catalog: &Catalog,
     binds: impl Fn(&str) -> bool,
+    bound_in_other_case: impl Fn(&str) -> Option<String>,
     out: &mut Vec<Diagnostic>,
 ) {
     if is_bound_or_known_function(table, catalog, &binds) {
@@ -1396,14 +1440,17 @@ fn check_table_named(
     let known = catalog.table(table).is_some();
     let platform = catalog.profile.platform();
     let datasets = opentide_core::datasets::current();
-    // Without declarations, a name that starts with a lower-case letter is
-    // more likely a workspace function; `_CL` still marks a custom table
-    // (#149). With them, a workspace function is declared like a table, so
-    // every name is checked whatever its case.
+    // A catalog name in another case is reported whatever its first letter.
+    // Otherwise, without declarations, a name that starts with a lower-case
+    // letter is more likely a workspace function; `_CL` still marks a custom
+    // table (#149). With them, a workspace function is declared like a table,
+    // so every name is checked whatever its case.
     if !known
-        && !datasets.declares(platform)
-        && table.starts_with(|c: char| c.is_ascii_lowercase())
-        && !table.ends_with("_CL")
+        && (table_in_other_case(table, range, catalog, out)
+            || let_in_other_case(table, range, catalog, bound_in_other_case, out)
+            || (!datasets.declares(platform)
+                && table.starts_with(|c: char| c.is_ascii_lowercase())
+                && !table.ends_with("_CL")))
     {
         return;
     }
@@ -1516,6 +1563,73 @@ fn check_table_named(
     out.push(d);
 }
 
+/// Whether `table` is a `let` name or tabular parameter in another case
+/// (`bound_in_other_case` finds the one in scope), reported unless the
+/// workspace declares `table`, by a pattern too: KQL's names are
+/// case-sensitive, so Kusto finds no such table (KS204, #3442). Asked after
+/// [`table_in_other_case`], which takes a catalog table in another case, and,
+/// like it, before the lower-case name a workspace without declarations may
+/// hold as a function: a binding in scope in another case is evidence of a
+/// typo.
+fn let_in_other_case(
+    table: &str,
+    range: Range,
+    catalog: &Catalog,
+    bound_in_other_case: impl Fn(&str) -> Option<String>,
+    out: &mut Vec<Diagnostic>,
+) -> bool {
+    let Some(meant) = bound_in_other_case(table) else {
+        return false;
+    };
+    // A name the workspace declares, by a pattern too, may be its own table
+    // or function: the binding is then no evidence of a typo.
+    let declared = opentide_core::datasets::current().status(catalog.profile.platform(), table)
+        == Declaration::Declared;
+    if !declared {
+        out.push(
+            Diagnostic::error(
+                codes::KQL_TABLE_MISSPELT,
+                format!(
+                    "'{table}' is not a table or a `let` name; KQL names are \
+                     case-sensitive: did you mean '{meant}'?"
+                ),
+                range,
+            )
+            .with_suggestion(meant),
+        );
+    }
+    true
+}
+
+/// Whether `table` is a catalog table or ASIM parser written in another
+/// case, reported unless the workspace declares `table` exactly (a pattern,
+/// `Sec*`, declares no name of its own): KQL's names are case-sensitive, so
+/// Kusto finds no such table, whatever case the name starts with (#3405).
+fn table_in_other_case(
+    table: &str,
+    range: Range,
+    catalog: &Catalog,
+    out: &mut Vec<Diagnostic>,
+) -> bool {
+    let Some(meant) = catalog.source_in_other_case(table) else {
+        return false;
+    };
+    if !declares_exactly(catalog, table) {
+        out.push(
+            Diagnostic::error(
+                codes::KQL_TABLE_MISSPELT,
+                format!(
+                    "'{table}' is not a table opentide knows; KQL names are case-sensitive: \
+                     did you mean '{meant}'?"
+                ),
+                range,
+            )
+            .with_suggestion(meant.to_string()),
+        );
+    }
+    true
+}
+
 /// Whether `table` is a `let` binding, a tabular parameter, a function the
 /// engine knows (`_GetWatchlist`) or an ASIM parser: not a table.
 fn is_bound_or_known_function(
@@ -1528,11 +1642,7 @@ fn is_bound_or_known_function(
         || catalog.asim_parser(table).is_some()
         || (catalog.profile == Dialect::Sentinel && asim_shaped(table))
         || catalog.operator(table).is_some()
-        // A function of exactly this name: the first of any case, else a scan
-        // for one of another case (the catalog has none).
-        || catalog.function(table).is_some_and(|f| {
-            f.name == table || catalog.functions.iter().any(|f| f.name == table)
-        })
+        || catalog.function(table).is_some()
 }
 
 /// The edits within which an unknown Sentinel table is a typo of a known one
@@ -1543,6 +1653,26 @@ fn is_bound_or_known_function(
 fn misspelt_edits(name: &str) -> usize {
     let length = name.chars().count();
     (if length <= 7 { 1 } else { 2 }).min(suggest::max_edits(length))
+}
+
+/// Whether the workspace declares a log source of exactly the name `name`
+/// for the catalog's platform, in `visibility.toml`: a function it saved or a
+/// table it holds by that name. Only the exact name counts: a pattern
+/// (`Device*`) declares tables, not a name of its own.
+pub(crate) fn declares_exactly(catalog: &Catalog, name: &str) -> bool {
+    opentide_core::datasets::current()
+        .names(catalog.profile.platform())
+        .iter()
+        .any(|declared| declared == name)
+}
+
+/// The first of `candidates` that is `name` once ASCII case is ignored but is
+/// not `name` itself: the name a query meant when it wrote `name` in another
+/// case. KQL's names are case-sensitive, so Kusto rejects it (#3405).
+fn other_case<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    candidates
+        .into_iter()
+        .find(|c| *c != name && c.eq_ignore_ascii_case(name))
 }
 
 /// Whether `name` is written bare in a KQL query: `[A-Za-z_][A-Za-z0-9_]*`.
@@ -2707,8 +2837,7 @@ mod tests {
     fn the_name_indexes_find_what_a_scan_finds() {
         // The row a scan finds, as its index.
         fn scan<T>(rows: &[T], name_of: impl Fn(&T) -> &String, name: &str) -> Option<usize> {
-            rows.iter()
-                .position(|row| name_of(row).eq_ignore_ascii_case(name))
+            rows.iter().position(|row| name_of(row) == name)
         }
         // The row found, as its index in `rows`.
         fn index<T>(rows: &[T], found: Option<&T>) -> Option<usize> {
@@ -2968,6 +3097,448 @@ mod tests {
             "{:?}",
             r.diagnostics
         );
+    }
+
+    /// A `datatable` or `externaldata` is an argument for a function's
+    /// tabular parameter, as Kusto takes it (#3462); a pipe or another
+    /// source there Kusto rejects, and so does the parser.
+    #[test]
+    fn a_tabular_literal_is_a_function_argument() {
+        let errors = |query: &str| {
+            analyze(query, Dialect::Sentinel)
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.severity == opentide_core::Severity::Error)
+                .map(|d| d.code)
+                .collect::<Vec<_>>()
+        };
+        for query in [
+            "let f = (T:(A:long)) { T | where A > 0 }; f(datatable(A:long)[1])",
+            "let f = (T:(*)) { T | take 1 }; f(datatable(A:long, B:string)[1, 'x'])",
+            "let f = (T:(*), n:long) { T | take n }; f(datatable(A:long)[1], 2)",
+            "let f = (T:(*)) { T | take 1 }; f(externaldata(A:long)[\"https://example.com/a.csv\"])",
+            "let f = (T:(*)) { T | take 1 }; \
+             f(externaldata(A:long)[\"https://example.com/a.csv\"] with (format = \"csv\"))",
+        ] {
+            assert_eq!(errors(query), Vec::<String>::new(), "{query}");
+        }
+        for query in [
+            "let f = (T:(A:long)) { T | where A > 0 }; f(datatable(A:long)[1] | where A > 0)",
+            "let f = (T:(*)) { T | take 1 }; f(print A = 1)",
+        ] {
+            assert_eq!(errors(query), [codes::KQL_PARSE_ERROR], "{query}");
+        }
+    }
+
+    /// A real with no digit after its dot (`1.`, `1.e3`) is a number, as
+    /// Kusto reads it, and a range's `..` after a number is still one (#3464);
+    /// a dot with no digit before it, or an exponent with none after, is not.
+    #[test]
+    fn a_real_may_end_in_its_dot() {
+        let errors = |query: &str| {
+            analyze(query, Dialect::Sentinel)
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.severity == opentide_core::Severity::Error)
+                .map(|d| d.code)
+                .collect::<Vec<_>>()
+        };
+        for query in [
+            "print a = 1., b = 1.e3, c = 2.E-1 | where a between (1..10) and b between (1. .. 1000.)",
+            "let T = datatable(A:real)[1., 2.]; T | where A in (1., 2.) and A > 0.",
+            "SigninLogs | make-graph UserPrincipalName --> IPAddress \
+             | graph-match (a)-[e*1..3]->(b) project a",
+        ] {
+            assert_eq!(errors(query), Vec::<String>::new(), "{query}");
+        }
+        for query in ["print a = .5", "print a = 1.0e"] {
+            assert!(!errors(query).is_empty(), "{query}");
+        }
+    }
+
+    /// `typeof(…)` takes Kusto's type names only, in their own case: any
+    /// other is an error, with the lower-case name when only the case differs
+    /// (#3441). Kusto's semantic check (12.4.1, KS160) rejects each.
+    #[test]
+    fn typeof_takes_kustos_type_names_in_their_own_case() {
+        for (query, word, meant) in [
+            ("print x = typeof(STRING)", "STRING", Some("string")),
+            ("print x = typeof(Int)", "Int", Some("int")),
+            ("print x = typeof(Dynamic)", "Dynamic", Some("dynamic")),
+            ("print x = typeof(foo)", "foo", None),
+            (
+                "print d = dynamic([1]) | mv-expand d to typeof(LONG)",
+                "LONG",
+                Some("long"),
+            ),
+            (
+                "print d = dynamic([1]) | mv-expand d to typeof(foo)",
+                "foo",
+                None,
+            ),
+        ] {
+            let found = analyze(query, Dialect::Sentinel).diagnostics;
+            assert_eq!(
+                found
+                    .iter()
+                    .map(|d| (d.code.as_str(), d.suggestion.as_deref()))
+                    .collect::<Vec<_>>(),
+                [(codes::KQL_PARSE_ERROR, meant)],
+                "{query}: {found:?}"
+            );
+            assert!(
+                found[0]
+                    .message
+                    .starts_with(&format!("`{word}` is not a type")),
+                "{query}: {}",
+                found[0].message
+            );
+        }
+        for name in [
+            "string", "int", "long", "int64", "int8", "int16", "int32", "float", "double", "real",
+            "decimal", "bool", "boolean", "date", "datetime", "time", "timespan", "guid",
+            "uniqueid", "dynamic", "uint", "ulong",
+        ] {
+            for query in [
+                format!("print x = typeof({name})"),
+                format!("print d = dynamic([1]) | mv-expand d to typeof({name})"),
+            ] {
+                let found = analyze(&query, Dialect::Sentinel).diagnostics;
+                assert!(found.is_empty(), "{query}: {found:?}");
+            }
+        }
+        // A type a column or parameter declares is the parser's to check: its
+        // syntax error alone, not `typeof`'s finding joined to it.
+        for (query, word) in [
+            ("datatable(a:LONG)[1]", "LONG"),
+            ("let f = (x:Long) { x }; print f(1)", "Long"),
+        ] {
+            let found = analyze(query, Dialect::Sentinel).diagnostics;
+            assert_eq!(
+                found.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+                [format!("KQL syntax error: `{word}` is not a type")],
+                "{query}"
+            );
+        }
+    }
+
+    /// No two of a catalog's names differ only in case, so a name it has is
+    /// never also another's in another case: the `*_in_other_case` lookups
+    /// (#3405) are `None` for every name it has, and the exact-case indexes
+    /// find each row.
+    #[test]
+    fn no_two_catalog_names_differ_only_in_case() {
+        fn distinct<'a>(what: &str, names: impl IntoIterator<Item = &'a str>) {
+            let mut seen: HashMap<String, &str> = HashMap::new();
+            for name in names {
+                if let Some(other) = seen.insert(name.to_ascii_lowercase(), name) {
+                    assert_eq!(other, name, "{what}: '{other}' and '{name}'");
+                }
+            }
+        }
+        for profile in [Dialect::Core, Dialect::Sentinel, Dialect::Defender] {
+            let c = Catalog::cached(profile);
+            distinct("operators", c.operators.iter().map(|o| o.name.as_str()));
+            distinct(
+                "functions",
+                c.functions
+                    .iter()
+                    .map(|f| f.name.as_str())
+                    .chain(TYPED_LITERAL_TYPES.iter().copied()),
+            );
+            distinct("plugins", c.plugins.iter().map(|p| p.name.as_str()));
+            distinct(
+                "tables",
+                c.tables
+                    .iter()
+                    .map(|t| t.name.as_str())
+                    .chain(catalog::asim().parsers.keys().map(String::as_str)),
+            );
+            for o in &c.operators {
+                assert_eq!(c.operator_in_other_case(&o.name), None, "{}", o.name);
+            }
+            for f in &c.functions {
+                assert_eq!(c.function_in_other_case(&f.name), None, "{}", f.name);
+            }
+            for p in &c.plugins {
+                assert_eq!(c.plugin_in_other_case(&p.name), None, "{}", p.name);
+            }
+            for t in &c.tables {
+                assert_eq!(c.source_in_other_case(&t.name), None, "{}", t.name);
+            }
+        }
+    }
+
+    /// A built-in name written in another case is an error with its own
+    /// spelling as the fix, as Kusto rejects it: KQL's names are
+    /// case-sensitive (#3405). Each was silent before.
+    #[test]
+    fn a_name_in_another_case_is_an_error_naming_its_spelling() {
+        for (query, code, meant) in [
+            (
+                "SecurityEvent | WHERE EventID == 4624",
+                codes::KQL_UNKNOWN_OPERATOR,
+                "where",
+            ),
+            (
+                "SecurityEvent | Take 1",
+                codes::KQL_UNKNOWN_OPERATOR,
+                "take",
+            ),
+            (
+                "SecurityEvent | GETSCHEMA",
+                codes::KQL_UNKNOWN_OPERATOR,
+                "getschema",
+            ),
+            (
+                "SecurityEvent | extend x = ToLower(Account)",
+                codes::KQL_UNKNOWN_FUNCTION,
+                "tolower",
+            ),
+            (
+                "SecurityEvent | where NOT(EventID == 1)",
+                codes::KQL_UNKNOWN_FUNCTION,
+                "not",
+            ),
+            (
+                "print x = Pack_Array(1, 2)",
+                codes::KQL_UNKNOWN_FUNCTION,
+                "pack_array",
+            ),
+            (
+                "SecurityEvent | summarize TAKE_ANY(Account, Activity) by Computer",
+                codes::KQL_UNKNOWN_FUNCTION,
+                "take_any",
+            ),
+            // `any` is deprecated: the case is the finding, not the deprecation.
+            (
+                "SecurityEvent | summarize ANY(Account)",
+                codes::KQL_UNKNOWN_FUNCTION,
+                "any",
+            ),
+            (
+                "print x = DateTime(2024-01-01)",
+                codes::KQL_UNKNOWN_FUNCTION,
+                "datetime",
+            ),
+            (
+                "print x = TIMESPAN(1d)",
+                codes::KQL_UNKNOWN_FUNCTION,
+                "timespan",
+            ),
+            (
+                "_getwatchlist('w')",
+                codes::KQL_UNKNOWN_FUNCTION,
+                "_GetWatchlist",
+            ),
+            (
+                "print d = dynamic({}) | evaluate BAG_UNPACK(d)",
+                codes::KQL_UNKNOWN_FUNCTION,
+                "bag_unpack",
+            ),
+        ] {
+            let found = analyze(query, Dialect::Sentinel).diagnostics;
+            assert_eq!(found.len(), 1, "{query}: {found:?}");
+            let d = &found[0];
+            assert_eq!(d.code, code, "{query}: {found:?}");
+            assert_eq!(d.severity, opentide_core::Severity::Error, "{query}");
+            assert_eq!(d.suggestion.as_deref(), Some(meant), "{query}");
+            assert!(
+                d.message.ends_with(&format!(
+                    "KQL names are case-sensitive: did you mean '{meant}'?"
+                )),
+                "{query}: {}",
+                d.message
+            );
+        }
+    }
+
+    /// A table or ASIM parser in another case is a misspelt table, whatever
+    /// case it starts with and under every dialect (#3405).
+    #[test]
+    fn a_table_in_another_case_is_misspelt() {
+        for (query, profile, meant) in [
+            // A name that starts in lower case is checked too (#149 skips
+            // other lower-case names: they may be workspace functions).
+            ("securityevent | take 1", Dialect::Sentinel, "SecurityEvent"),
+            ("securityEvent | take 1", Dialect::Sentinel, "SecurityEvent"),
+            (
+                "SecurityEvent | join (signinlogs) on $left.Account == $right.UserPrincipalName",
+                Dialect::Sentinel,
+                "SigninLogs",
+            ),
+            (
+                "union securityevent, SigninLogs",
+                Dialect::Sentinel,
+                "SecurityEvent",
+            ),
+            (
+                "_im_networksession | take 1",
+                Dialect::Sentinel,
+                "_Im_NetworkSession",
+            ),
+            // Defender's tables too, a closed schema.
+            (
+                "deviceprocessevents | take 1",
+                Dialect::Defender,
+                "DeviceProcessEvents",
+            ),
+        ] {
+            let found = analyze(query, profile).diagnostics;
+            assert_eq!(
+                found
+                    .iter()
+                    .map(|d| (d.code.as_str(), d.severity, d.suggestion.as_deref()))
+                    .collect::<Vec<_>>(),
+                [(
+                    codes::KQL_TABLE_MISSPELT,
+                    opentide_core::Severity::Error,
+                    Some(meant)
+                )],
+                "{query}"
+            );
+            assert!(
+                found[0].message.ends_with(&format!(
+                    "KQL names are case-sensitive: did you mean '{meant}'?"
+                )),
+                "{query}: {}",
+                found[0].message
+            );
+        }
+    }
+
+    /// The names Kusto takes as written stay silent: each in its own case,
+    /// and a name the query or the workspace gives itself in any case.
+    #[test]
+    fn a_name_in_its_own_case_or_the_querys_own_is_not_reported() {
+        for query in [
+            "SecurityEvent | where EventID == 4624 | extend x = tolower(Account) | take 1",
+            "SecurityEvent | summarize take_any(Account, Activity) by Computer",
+            "print x = datetime(2024-01-01), d = dynamic({}) | evaluate bag_unpack(d)",
+            "_Im_NetworkSession | take 1",
+            "_GetWatchlist('w')",
+            // The query's own names, whatever their case.
+            "let ToLower = (s:string) { s }; print x = ToLower('A')",
+            "let securityevent = SecurityEvent; securityevent | take 1",
+            // Another database's table, and a fuzzy union's, are not checked.
+            "database('d').securityevent | take 1",
+            "union isfuzzy=true securityevent, SecurityEvent",
+            // A lower-case name the catalog does not have in any case may be a
+            // workspace function (#149).
+            "myfunction | take 1",
+        ] {
+            let found = analyze(query, Dialect::Sentinel).diagnostics;
+            assert!(found.is_empty(), "{query}: {found:?}");
+        }
+        // Defender's own functions, and its operators and functions in a table's
+        // place, are not tables (with declarations, a lower-case name is checked).
+        let defender = |name: &str| {
+            opentide_core::datasets::DeclaredDatasets::from_visibility(&format!(
+                "[[logsources]]\nname = \"{name}\"\nsystem = \"microsoft_defender\"\n"
+            ))
+            .unwrap()
+        };
+        let _scope = opentide_core::datasets::scope_thread(Some(defender("DeviceEvents")));
+        for query in [
+            "DeviceFromIP | take 1",
+            "union filter, DeviceEvents | take 1",
+            "DeviceEvents | invoke FileProfile()",
+        ] {
+            let found = analyze(query, Dialect::Defender).diagnostics;
+            assert!(found.is_empty(), "{query}: {found:?}");
+        }
+        let found = analyze("DeviceEvents | invoke fileprofile()", Dialect::Defender).diagnostics;
+        assert_eq!(
+            found
+                .iter()
+                .map(|d| d.suggestion.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("FileProfile")]
+        );
+    }
+
+    /// A name the workspace declares by exactly that name is its own: a
+    /// function it saved (not a near typo of a built-in either), a table it
+    /// holds. A pattern declares no name of its own.
+    #[test]
+    fn a_name_the_workspace_declares_exactly_is_its_own() {
+        let declared = |names: &[&str]| {
+            let toml = names
+                .iter()
+                .map(|n| format!("[[logsources]]\nname = \"{n}\"\nsystem = \"sentinel\"\n"))
+                .collect::<Vec<_>>()
+                .concat();
+            opentide_core::datasets::DeclaredDatasets::from_visibility(&toml).unwrap()
+        };
+        let queries = [
+            "print x = ToLower('A')",
+            "print x = tolowr('A')",
+            "securityevent | take 1",
+        ];
+        {
+            let _scope = opentide_core::datasets::scope_thread(Some(declared(&[
+                "ToLower",
+                "tolowr",
+                "securityevent",
+            ])));
+            for query in queries {
+                let found = analyze(query, Dialect::Sentinel).diagnostics;
+                assert!(found.is_empty(), "{query}: {found:?}");
+            }
+        }
+        let _scope = opentide_core::datasets::scope_thread(Some(declared(&["Sec*", "*"])));
+        for (query, meant) in queries
+            .into_iter()
+            .zip(["tolower", "tolower", "SecurityEvent"])
+        {
+            let found = analyze(query, Dialect::Sentinel).diagnostics;
+            assert!(
+                found.iter().any(|d| d.suggestion.as_deref() == Some(meant)),
+                "{query}: {found:?}"
+            );
+        }
+    }
+
+    /// A hyphenated operator in another case is replaced whole: `Project-Away`,
+    /// whose name the lexer reads as `Project`, is `project-away`, never
+    /// `project`, which would change what the stage does.
+    #[test]
+    fn a_hyphenated_operator_in_another_case_is_fixed_whole() {
+        for (query, word, meant) in [
+            (
+                "SecurityEvent | Project-Away Account",
+                "Project-Away",
+                Some("project-away"),
+            ),
+            (
+                "SecurityEvent | Parse-Where Account with * 'a' x",
+                "Parse-Where",
+                Some("parse-where"),
+            ),
+            (
+                "SecurityEvent | Top-Nested 3 of Account by count()",
+                "Top-Nested",
+                Some("top-nested"),
+            ),
+            (
+                "SecurityEvent | MV-Expand Account",
+                "MV-Expand",
+                Some("mv-expand"),
+            ),
+        ] {
+            let found = analyze(query, Dialect::Sentinel).diagnostics;
+            let d = found
+                .iter()
+                .find(|d| d.code == codes::KQL_UNKNOWN_OPERATOR)
+                .unwrap_or_else(|| panic!("{query}: {found:?}"));
+            assert_eq!(d.suggestion.as_deref(), meant, "{query}");
+            assert!(
+                d.message
+                    .starts_with(&format!("unknown tabular operator '{word}'")),
+                "{query}: {}",
+                d.message
+            );
+        }
     }
 
     /// A Sentinel table that is a near miss of a known one is a typo: an error
@@ -3404,6 +3975,14 @@ mod tests {
         assert!(
             items.iter().any(|i| i.label == "timechart"),
             "render chart types complete after the operator, got {:?}",
+            items.iter().map(|i| &i.label).collect::<Vec<_>>()
+        );
+        // `render`'s `with (…)` properties are not options after it (#3439).
+        assert!(
+            !items
+                .iter()
+                .any(|i| i.label == "title=" || i.label == "title"),
+            "a `with` property completes after render: {:?}",
             items.iter().map(|i| &i.label).collect::<Vec<_>>()
         );
         assert!(

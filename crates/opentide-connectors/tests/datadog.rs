@@ -25,7 +25,7 @@ use opentide_connectors::pace::Clock;
 use opentide_connectors::transport::Method;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Tenant};
 use tokio_util::sync::CancellationToken;
-use wiremock::matchers::{body_json, body_partial_json, header, method, path};
+use wiremock::matchers::{body_json, body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const RULES: &str = "/api/v2/security_monitoring/rules";
@@ -296,6 +296,56 @@ async fn an_unchanged_rule_sends_no_put() {
     );
 }
 
+/// An anomaly rule and a new value rule as Datadog answers them once
+/// created compare unchanged (#3409): Datadog stores an anomaly rule's
+/// window as 1800 whatever was sent, and fills in its methods' defaults
+/// (`instantaneousBaseline`, `instantaneousBaselineTimeoutMinutes`,
+/// `learningThreshold`, …). Through 1.2 the anomaly rule was updated on
+/// every deploy.
+#[tokio::test]
+async fn a_rule_datadog_stored_in_its_own_form_sends_no_put() {
+    let anomaly = (
+        serde_json::json!({"detectionMethod": "anomaly_detection", "evaluationWindow": 300,
+            "keepAlive": 3600, "maxSignalDuration": 86400,
+            "anomalyDetectionOptions": {}}),
+        serde_json::json!({"evaluationWindow": 1800, "detectionMethod": "anomaly_detection",
+            "maxSignalDuration": 86400, "keepAlive": 3600,
+            "anomalyDetectionOptions": {"bucketDuration": 300, "learningDuration": 24,
+                "detectionTolerance": 5, "instantaneousBaseline": false,
+                "instantaneousBaselineTimeoutMinutes": 30}}),
+    );
+    let new_value = (
+        serde_json::json!({"detectionMethod": "new_value", "keepAlive": 3600,
+            "maxSignalDuration": 86400,
+            "newValueOptions": {"forgetAfter": 28, "learningMethod": "duration",
+                "learningDuration": 7}}),
+        serde_json::json!({"evaluationWindow": 0, "detectionMethod": "new_value",
+            "maxSignalDuration": 86400, "keepAlive": 3600,
+            "newValueOptions": {"forgetAfter": 28, "learningDuration": 7,
+                "learningThreshold": 0, "learningMethod": "duration",
+                "instantaneousBaseline": false, "instantaneousBaselineTimeoutMinutes": 30}}),
+    );
+    for (compiled_options, stored_options) in [anomaly, new_value] {
+        let stand = Stand::start().await;
+        let mut rule = stored(3);
+        rule["options"] = stored_options;
+        stand.stored(rule).await;
+        stand.validation(204, 0).await;
+        stand.no_writes().await;
+        let mut body = as_json(&golden());
+        body["options"] = compiled_options;
+        let deploy = RuleDeploy {
+            body: serde_json::from_value(body).unwrap(),
+            ..update()
+        };
+        let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
+        assert_eq!(outcome.failure, None);
+        assert_eq!(outcome.changed, Vec::<&str>::new());
+        assert_eq!(outcome.done, Some(("rule_unchanged", ID.to_owned())));
+        assert_eq!(outcome.calls, ["GET"]);
+    }
+}
+
 #[tokio::test]
 async fn a_changed_rule_is_validated_and_put_with_the_version_read() {
     let stand = Stand::start().await;
@@ -311,6 +361,9 @@ async fn a_changed_rule_is_validated_and_put_with_the_version_read() {
     for query in expected["queries"].as_array_mut().unwrap() {
         query["hasOptionalGroupByFields"] = false.into();
     }
+    // A rule without a schedule clears one the tenant's rule has (RFC 0031).
+    expected["schedulingOptions"] = serde_json::Value::Null;
+    expected["calculatedFields"] = serde_json::json!([]);
     expected["version"] = 7.into();
     Mock::given(method("PUT"))
         .and(path(format!("{RULES}/{ID}")))
@@ -448,8 +501,44 @@ async fn a_reset_too_large_for_a_duration_is_not_waited_for() {
     assert!(stand.slept().is_empty());
 }
 
+/// Datadog answers a stale `version` with `409` and its
+/// `ConcurrentModification` (#3410, seen on a live organisation).
 #[tokio::test]
 async fn a_stale_version_is_a_concurrent_modification_not_a_refused_key() {
+    let stand = Stand::start().await;
+    let mut drifted = stored(4);
+    drifted["message"] = "edited".into();
+    stand.stored(drifted).await;
+    stand.validation(204, 1).await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+            "error": {"code": "ConcurrentModification",
+                      "message": "The rule was modified by another request"}
+        })))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let outcome = deploy_rule(&stand.session(), &update()).await.unwrap();
+    assert_eq!(
+        failure_code(&outcome),
+        Some("datadog_concurrent_modification")
+    );
+    let failure = outcome.failure.as_ref().unwrap();
+    assert!(failure.message.contains("HTTP 409"), "{}", failure.message);
+    assert_eq!(
+        failure.fields,
+        [(
+            "detail",
+            "The rule was modified by another request".to_owned()
+        )]
+    );
+    assert_eq!(outcome.state, IdChange::Keep);
+}
+
+/// A `401` on the update is a refused key, as on any other request: it
+/// stops the tenant (#3410; through 1.2 it read as a stale version).
+#[tokio::test]
+async fn a_401_on_the_update_is_a_refused_key() {
     let stand = Stand::start().await;
     let mut drifted = stored(4);
     drifted["message"] = "edited".into();
@@ -463,12 +552,92 @@ async fn a_stale_version_is_a_concurrent_modification_not_a_refused_key() {
         .expect(1)
         .mount(&stand.server)
         .await;
-    let outcome = deploy_rule(&stand.session(), &update()).await.unwrap();
-    assert_eq!(
-        failure_code(&outcome),
-        Some("datadog_concurrent_modification")
+    let failed = deploy_rule(&stand.session(), &update()).await.unwrap_err();
+    assert_eq!(failed.code, "datadog_tenant_unauthorized");
+    assert!(
+        failed.message.contains("HTTP 401 (Unauthorized)"),
+        "{}",
+        failed.message
     );
-    assert_eq!(outcome.state, IdChange::Keep);
+    // Only a 403 carries the scopes' hint.
+    assert!(
+        !failed.message.contains("security_monitoring_rules_write"),
+        "{}",
+        failed.message
+    );
+}
+
+/// Each of the three shapes Datadog's APIs refuse in reaches the rule's
+/// failure as text, a detail's `target` as the block's field (#3410).
+#[tokio::test]
+async fn each_shape_of_a_refusal_is_read() {
+    for (body, errors) in [
+        (
+            serde_json::json!({"error": {"code": "InvalidArgument",
+                "message": "Invalid rule configuration",
+                "details": [
+                    {"code": "InvalidArgument", "target": "evaluationWindow",
+                     "message": "Invalid evaluation window. New value rules do not use evaluation window and it should be omitted."},
+                    {"code": "InvalidArgument", "target": "cases[1].condition",
+                     "message": "Case condition is invalid - Case condition is unparseable"},
+                    {"code": "InvalidArgument", "target": "queries[0].query",
+                     "message": "Invalid query"},
+                    {"code": "InvalidArgument", "target": "somethingNew[2]",
+                     "message": "New"},
+                    {"code": "InvalidArgument", "message": "No target"}]}}),
+            vec![
+                "detection.window: Invalid evaluation window. New value rules do not use evaluation window and it should be omitted.",
+                "cases.1.condition: Case condition is invalid - Case condition is unparseable",
+                "queries.0.query: Invalid query",
+                "somethingNew[2]: New",
+                "No target",
+            ],
+        ),
+        (
+            serde_json::json!({"error": {"code": "InvalidArgument", "message": "Invalid rule configuration"}}),
+            vec!["Invalid rule configuration"],
+        ),
+        (
+            serde_json::json!({"title": "Bad Request", "detail": "The body is not a rule"}),
+            vec!["The body is not a rule"],
+        ),
+        (
+            serde_json::json!({"errors": ["Invalid query: unbalanced parenthesis"]}),
+            vec!["Invalid query: unbalanced parenthesis"],
+        ),
+    ] {
+        let stand = Stand::start().await;
+        Mock::given(method("POST"))
+            .and(path(VALIDATION))
+            .respond_with(ResponseTemplate::new(400).set_body_json(body.clone()))
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+        let outcome = deploy_rule(&stand.session(), &rule(Action::Create))
+            .await
+            .unwrap();
+        let failure = outcome.failure.as_ref().unwrap();
+        assert_eq!(failure.code, "datadog_rule_invalid", "{body}");
+        assert_eq!(
+            failure.message,
+            format!(
+                "POST /api/v2/security_monitoring/rules/validation: HTTP 400: {}",
+                errors.join("; ")
+            ),
+            "{body}"
+        );
+        let listed: Vec<String> = serde_json::from_str(
+            &failure
+                .fields
+                .iter()
+                .find(|(key, _)| *key == "errors")
+                .unwrap()
+                .1,
+        )
+        .unwrap();
+        assert_eq!(listed, errors, "{body}");
+        assert!(!failure.message.contains('{'), "{}", failure.message);
+    }
 }
 
 #[tokio::test]
@@ -622,13 +791,61 @@ async fn a_deletion_reads_the_rule_then_deletes_it() {
     assert_eq!(outcome.calls, ["GET", "DELETE"]);
 }
 
+const UUID_TAG: &str = "opentide_uuid:2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11";
+
+/// A rule of the org's listing.
+fn listed(id: &str, tags: &[&str]) -> serde_json::Value {
+    serde_json::json!({"id": id, "name": id, "tags": tags, "isDefault": false})
+}
+
+impl Stand {
+    /// Answers the creates with `statuses`, one after another, a `200`'s
+    /// with the rule `id`.
+    async fn creates(&self, statuses: &[u16], id: &str) {
+        for (at, status) in statuses.iter().enumerate() {
+            let mut answer = ResponseTemplate::new(*status);
+            if *status == 200 {
+                let mut rule = stored(1);
+                rule["id"] = id.into();
+                answer = answer.set_body_json(rule);
+            }
+            Mock::given(method("POST"))
+                .and(path(RULES))
+                .respond_with(answer)
+                .up_to_n_times(1)
+                .with_priority(u8::try_from(at + 1).unwrap())
+                .expect(1)
+                .mount(&self.server)
+                .await;
+        }
+    }
+
+    /// Answers the listing's page `number` with `rules`.
+    async fn page(&self, number: usize, rules: Vec<serde_json::Value>) {
+        Mock::given(method("GET"))
+            .and(path(RULES))
+            .and(query_param("page[size]", "100"))
+            .and(query_param("page[number]", number.to_string()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": rules,
+                "meta": {"page": {"total_count": 0}},
+            })))
+            .expect(1)
+            .mount(&self.server)
+            .await;
+    }
+}
+
+/// #3433: a create that got a 5xx is looked for in the org's listing; a
+/// listing that fails keeps it unconfirmed, and it is never sent again.
 #[tokio::test]
-async fn a_create_that_gets_a_5xx_is_unconfirmed_and_not_sent_again() {
+async fn a_create_unconfirmed_whose_listing_fails_stays_unconfirmed() {
     let stand = Stand::start().await;
     stand.validation(204, 1).await;
-    Mock::given(method("POST"))
+    stand.creates(&[503], ID).await;
+    Mock::given(method("GET"))
         .and(path(RULES))
-        .respond_with(ResponseTemplate::new(503))
+        .respond_with(ResponseTemplate::new(500))
         .expect(1)
         .mount(&stand.server)
         .await;
@@ -636,8 +853,253 @@ async fn a_create_that_gets_a_5xx_is_unconfirmed_and_not_sent_again() {
         .await
         .unwrap();
     assert_eq!(failure_code(&outcome), Some("datadog_create_unconfirmed"));
+    let failure = outcome.failure.as_ref().unwrap();
+    assert!(failure.message.contains("got HTTP 503"), "{failure:?}");
+    let listing = failure
+        .fields
+        .iter()
+        .find(|(key, _)| *key == "listing")
+        .map(|(_, value)| value.as_str())
+        .unwrap();
+    assert!(listing.contains("HTTP 500"), "{listing}");
     assert_eq!(outcome.state, IdChange::Keep);
+    assert_eq!(outcome.calls, ["POST validation", "POST", "GET rules"]);
     assert!(stand.slept().is_empty());
+}
+
+/// #3433: no rule of the org holds the uuid tag, so the create is sent once
+/// more; a default rule that holds it, and rules tagged with another uuid,
+/// are not the rule.
+#[tokio::test]
+async fn a_create_unconfirmed_and_not_listed_is_sent_once_more() {
+    let stand = Stand::start().await;
+    stand.validation(204, 1).await;
+    stand.creates(&[503, 200], "second-id").await;
+    let mut default = listed("default-id", &[UUID_TAG]);
+    default["isDefault"] = true.into();
+    stand
+        .page(
+            0,
+            vec![
+                listed(
+                    "other-id",
+                    &["opentide_uuid:00000000-0000-4000-8000-000000000000"],
+                ),
+                default,
+            ],
+        )
+        .await;
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Create))
+        .await
+        .unwrap();
+    assert_eq!(outcome.failure, None);
+    assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+    assert_eq!(
+        outcome.done,
+        Some(("datadog_rule_created", "second-id".to_owned()))
+    );
+    assert_eq!(outcome.state, IdChange::Record("second-id".to_owned()));
+    assert_eq!(
+        outcome.calls,
+        ["POST validation", "POST", "GET rules", "POST"]
+    );
+}
+
+/// #3433: the create sent once more goes unanswered too: unconfirmed, and
+/// not sent a third time.
+#[tokio::test]
+async fn a_create_sent_once_more_and_unconfirmed_again_fails() {
+    let stand = Stand::start().await;
+    stand.validation(204, 1).await;
+    stand.creates(&[503, 504], ID).await;
+    stand.page(0, Vec::new()).await;
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Create))
+        .await
+        .unwrap();
+    assert_eq!(failure_code(&outcome), Some("datadog_create_unconfirmed"));
+    assert!(
+        outcome
+            .failure
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("got HTTP 504"),
+        "{:?}",
+        outcome.failure
+    );
+    assert_eq!(outcome.state, IdChange::Keep);
+    assert_eq!(stand.requests("POST", RULES).await.len(), 2);
+}
+
+/// #3433: one rule of the org holds the uuid tag (on the listing's second
+/// page): its id is recorded as the create's, with a warning, and nothing
+/// is sent again.
+#[tokio::test]
+async fn a_create_unconfirmed_and_listed_once_records_that_rule() {
+    let stand = Stand::start().await;
+    stand.validation(204, 1).await;
+    stand.creates(&[502], ID).await;
+    let full: Vec<serde_json::Value> = (0..100)
+        .map(|at| listed(&format!("rule-{at}"), &["source:okta"]))
+        .collect();
+    stand.page(0, full).await;
+    // Datadog's tags are lower case; the match ignores case and spaces.
+    stand
+        .page(
+            1,
+            vec![listed(
+                "found-id",
+                &["source:okta", &UUID_TAG.to_uppercase()],
+            )],
+        )
+        .await;
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Create))
+        .await
+        .unwrap();
+    assert_eq!(outcome.failure, None);
+    assert_eq!(warnings(&outcome), ["datadog_create_confirmed"]);
+    let warning = &outcome.warnings[0];
+    assert!(
+        warning.message.contains("Datadog rule found-id"),
+        "{warning:?}"
+    );
+    assert!(
+        warning
+            .fields
+            .iter()
+            .any(|(key, value)| *key == "detail" && value.contains("HTTP 502")),
+        "{warning:?}"
+    );
+    assert_eq!(
+        outcome.done,
+        Some(("datadog_rule_created", "found-id".to_owned()))
+    );
+    assert_eq!(outcome.state, IdChange::Record("found-id".to_owned()));
+    assert_eq!(outcome.calls, ["POST validation", "POST", "GET rules"]);
+}
+
+/// #3433: two rules of the org hold the uuid tag: the rule fails naming
+/// both, and records neither.
+#[tokio::test]
+async fn a_create_unconfirmed_and_listed_twice_fails_naming_both() {
+    let stand = Stand::start().await;
+    stand.validation(204, 1).await;
+    stand.creates(&[503], ID).await;
+    stand
+        .page(
+            0,
+            vec![
+                listed("first-id", &[UUID_TAG]),
+                listed("second-id", &[UUID_TAG]),
+            ],
+        )
+        .await;
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Create))
+        .await
+        .unwrap();
+    assert_eq!(failure_code(&outcome), Some("datadog_rule_duplicated"));
+    let message = &outcome.failure.as_ref().unwrap().message;
+    assert!(message.contains("hold 2 tagged"), "{message}");
+    assert!(message.contains("first-id, second-id"), "{message}");
+    assert_eq!(outcome.state, IdChange::Keep);
+    assert_eq!(outcome.done, None);
+}
+
+/// #3433: a create that got no answer at all is looked for too.
+#[tokio::test]
+async fn a_create_with_no_answer_is_looked_for_in_the_listing() {
+    let stand = Stand::start().await;
+    stand.validation(204, 1).await;
+    Mock::given(method("POST"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(5)))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    stand.page(0, vec![listed("found-id", &[UUID_TAG])]).await;
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "ssl = true\nsite = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\n\
+         app_key = \"$DD_APP_KEY\"\napi_url = \"{}/\"\n",
+        stand.server.uri()
+    ))
+    .unwrap();
+    let defaults = opentide_connectors::http::HttpSettings {
+        timeout: Duration::from_millis(300),
+        ..datadog::http_defaults()
+    };
+    let tenant = Tenant::from_setup(
+        "datadog",
+        "datadog-eu",
+        &setup,
+        &Stand::env(),
+        Resolve::Required,
+        &defaults,
+    )
+    .unwrap();
+    let http = HttpClient::new(&tenant.label, &tenant.http, &Stand::env(), None).unwrap();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &stand.cancel,
+    };
+    let session = Session::new(cx, Arc::clone(&stand.clock) as Arc<dyn Clock>).unwrap();
+    let outcome = deploy_rule(&session, &rule(Action::Create)).await.unwrap();
+    assert_eq!(warnings(&outcome), ["datadog_create_confirmed"]);
+    assert_eq!(outcome.state, IdChange::Record("found-id".to_owned()));
+}
+
+/// A create cancelled (Ctrl-C) stops the tenant as cancelled: it is not
+/// read as unconfirmed, even for a rule that carries no uuid tag to look for.
+#[tokio::test]
+async fn a_cancelled_create_stops_the_tenant_and_is_not_unconfirmed() {
+    let stand = Stand::start().await;
+    stand.validation(204, 1).await;
+    Mock::given(method("POST"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(30)))
+        .mount(&stand.server)
+        .await;
+    let mut untagged = rule(Action::Create);
+    if let Json::Object(body) = &mut untagged.body {
+        body.insert("tags".into(), Json::Array(Vec::new()));
+    }
+    let cancel = stand.cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        cancel.cancel();
+    });
+    let stopped = deploy_rule(&stand.session(), &untagged).await.unwrap_err();
+    assert!(
+        matches!(stopped.error.as_deref(), Some(ConnectorError::Cancelled)),
+        "{stopped:?}"
+    );
+    assert!(stand.requests("GET", RULES).await.is_empty());
+}
+
+/// #3433: a listing that is not one keeps the create unconfirmed.
+#[tokio::test]
+async fn a_listing_that_is_not_a_list_keeps_the_create_unconfirmed() {
+    let stand = Stand::start().await;
+    stand.validation(204, 1).await;
+    stand.creates(&[503], ID).await;
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": {}})))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Create))
+        .await
+        .unwrap();
+    assert_eq!(failure_code(&outcome), Some("datadog_create_unconfirmed"));
+    let failure = outcome.failure.as_ref().unwrap();
+    assert!(
+        failure
+            .fields
+            .iter()
+            .any(|(key, value)| *key == "listing" && value.contains("not a list of rules")),
+        "{failure:?}"
+    );
 }
 
 #[tokio::test]
@@ -675,6 +1137,58 @@ async fn a_429_waits_out_the_reset_and_sends_the_same_request_again() {
             Duration::from_secs(3)
         ]
     );
+}
+
+/// #3415: rules deployed at once each wait out their own `429` and send
+/// the same request again; the others are not held back, and the run's
+/// listings are shared.
+#[tokio::test]
+async fn rules_deployed_at_once_each_wait_out_their_own_rate_limit() {
+    let stand = Stand::start().await;
+    stand.validation(204, 2).await;
+    let limited = rule(Action::Create);
+    let mut other = rule(Action::Create);
+    if let Json::Object(body) = &mut other.body {
+        body.insert("name".into(), Json::Str("Other".to_owned()));
+    }
+    Mock::given(method("POST"))
+        .and(path(RULES))
+        .and(body_partial_json(serde_json::json!({"name": "Other"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json({
+            let mut rule = stored(1);
+            rule["id"] = "other-id".into();
+            rule
+        }))
+        .expect(1)
+        .with_priority(1)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(429).insert_header("X-RateLimit-Reset", "4"))
+        .up_to_n_times(1)
+        .with_priority(2)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(200).set_body_json(stored(1)))
+        .expect(1)
+        .with_priority(3)
+        .mount(&stand.server)
+        .await;
+    let listings = datadog::Listings::default();
+    let first = stand.session();
+    let second = stand.session();
+    let (limited, other) = tokio::join!(
+        datadog::deploy_rule_with(&first, &limited, &listings),
+        datadog::deploy_rule_with(&second, &other, &listings),
+    );
+    let (limited, other) = (limited.unwrap(), other.unwrap());
+    assert_eq!(limited.state, IdChange::Record(ID.to_owned()));
+    assert_eq!(other.state, IdChange::Record("other-id".to_owned()));
+    assert_eq!(stand.slept(), [Duration::from_secs(4)]);
+    assert_eq!(stand.requests("POST", RULES).await.len(), 3);
 }
 
 #[tokio::test]
@@ -918,11 +1432,55 @@ async fn a_rate_limit_that_outlasts_the_waits_fails_the_live_check_of_a_rule() {
     );
 }
 
-/// A search with 10,000 events or more is cut at 10,000 and says so.
+/// A search reads one event more than the limit, at most the limit every
+/// platform shares (#3416: `MAX_QUERY_LIMIT`, which `opentide query --limit`
+/// refuses past), so a cut search says `truncated`; Logs Search's pages are
+/// 5,000 events at most.
 #[tokio::test]
-async fn a_search_cut_at_the_most_events_it_reads_carries_a_warning() {
+async fn a_search_reads_one_event_past_the_shared_limit_and_says_it_is_cut() {
+    use opentide_connectors::connector::MAX_QUERY_LIMIT;
+    for (limit, shown) in [
+        (MAX_QUERY_LIMIT, MAX_QUERY_LIMIT),
+        // A caller past the cap (the SDK and the command line refuse one)
+        // reads no more.
+        (MAX_QUERY_LIMIT + 7, MAX_QUERY_LIMIT),
+    ] {
+        let stand = Stand::start().await;
+        let events: Vec<serde_json::Value> = (0..=MAX_QUERY_LIMIT + 3)
+            .map(|n| serde_json::json!({"id": format!("e{n}"), "attributes": {"service": "okta"}}))
+            .collect();
+        Mock::given(method("POST"))
+            .and(path(SEARCH))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": events,
+                "meta": {"page": {"after": "next"}},
+            })))
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+        let request = QueryRequest {
+            limit,
+            ..QueryRequest::new("source:okta", "datadog", window())
+        };
+        let outcome = datadog::run_query(&stand.session(), &request)
+            .await
+            .unwrap();
+        assert_eq!(outcome.rows.len(), shown, "{limit}");
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+        assert!(outcome.truncated, "{limit}");
+        let names: Vec<&str> = outcome.columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["id", "service"]);
+        let sent = stand.requests("POST", SEARCH).await;
+        let body: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        assert_eq!(body["page"]["limit"], 5000, "{limit}");
+    }
+}
+
+/// A search that holds exactly the limit is not cut.
+#[tokio::test]
+async fn a_search_that_holds_exactly_the_limit_is_not_cut() {
     let stand = Stand::start().await;
-    let events: Vec<serde_json::Value> = (0..datadog::MAX_ROWS)
+    let events: Vec<serde_json::Value> = (0..3)
         .map(|n| serde_json::json!({"id": format!("e{n}"), "attributes": {"service": "okta"}}))
         .collect();
     Mock::given(method("POST"))
@@ -930,24 +1488,27 @@ async fn a_search_cut_at_the_most_events_it_reads_carries_a_warning() {
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "data": events,
         })))
-        .expect(1)
+        .expect(2)
         .mount(&stand.server)
         .await;
     let request = QueryRequest {
-        limit: datadog::MAX_ROWS,
+        limit: 3,
         ..QueryRequest::new("source:okta", "datadog", window())
     };
     let outcome = datadog::run_query(&stand.session(), &request)
         .await
         .unwrap();
-    assert_eq!(outcome.rows.len(), datadog::MAX_ROWS);
-    assert_eq!(
-        outcome.warnings,
-        ["opentide reads at most 10000 Datadog events per search"]
-    );
+    assert_eq!(outcome.rows.len(), 3);
     assert!(!outcome.truncated);
-    let names: Vec<&str> = outcome.columns.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(names, ["id", "service"]);
+    let request = QueryRequest {
+        limit: 2,
+        ..QueryRequest::new("source:okta", "datadog", window())
+    };
+    let outcome = datadog::run_query(&stand.session(), &request)
+        .await
+        .unwrap();
+    assert_eq!(outcome.rows.len(), 2);
+    assert!(outcome.truncated);
 }
 
 /// The live check of a search keeps the one event it read: its columns,
@@ -995,6 +1556,13 @@ async fn a_refused_key_stops_the_tenant() {
             .await;
         let failed = deploy_rule(&stand.session(), &update()).await.unwrap_err();
         assert_eq!(failed.code, "datadog_tenant_unauthorized", "{status}");
+        // A 403 names the scopes and Cloud SIEM's activation (#3415).
+        assert_eq!(
+            failed.message.contains(datadog::FORBIDDEN_HINT),
+            status == 403,
+            "{}",
+            failed.message
+        );
     }
 }
 
@@ -1384,4 +1952,333 @@ async fn a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
         received[0].url
     );
     assert_eq!(received[0].url.query(), None);
+}
+
+/// The `body` of a fixture request (`tests/fixtures/datadog/<name>`).
+fn fixture_body(name: &str) -> Json {
+    let text = std::fs::read_to_string(fixtures().join(name)).unwrap();
+    let request: Json = serde_json::from_str(&text).unwrap();
+    request.get("body").unwrap().clone()
+}
+
+/// `body` as Datadog holds it once created: with its id, version and what
+/// it adds, and a third-party rule's derived queries and cases as it stores
+/// them (RFC 0031, read back from the rules created).
+fn stored_form(body: &Json, version: i64) -> serde_json::Value {
+    let mut rule = as_json(body);
+    let fields = rule.as_object_mut().unwrap();
+    fields.remove("type");
+    fields.insert("type".into(), "log_detection".into());
+    fields.insert("id".into(), ID.into());
+    fields.insert("version".into(), version.into());
+    fields.insert("isDefault".into(), false.into());
+    fields.insert("isDeleted".into(), false.into());
+    fields
+        .entry("groupSignalsBy")
+        .or_insert_with(|| serde_json::json!([]));
+    // A third-party rule is sent without `queries` and `cases`; Datadog
+    // derives them from its `thirdPartyCases` (RFC 0031, read back).
+    let third_party = fields
+        .get("thirdPartyCases")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if !third_party.is_empty() {
+        let queries: Vec<serde_json::Value> = third_party
+            .iter()
+            .map(|case| {
+                serde_json::json!({"name": "", "query": case["query"], "dataSource": "logs",
+                    "aggregation": "none", "groupByFields": [], "distinctFields": []})
+            })
+            .collect();
+        let cases: Vec<serde_json::Value> = third_party
+            .iter()
+            .map(|case| {
+                serde_json::json!({"name": case["name"], "status": case["status"],
+                    "notifications": case["notifications"]})
+            })
+            .collect();
+        fields.insert("queries".into(), queries.into());
+        fields.insert("cases".into(), cases.into());
+    }
+    fields
+        .entry("thirdPartyCases")
+        .or_insert_with(|| serde_json::json!([]));
+    fields["tags"].as_array_mut().unwrap().reverse();
+    for query in fields["queries"].as_array_mut().unwrap() {
+        query["hasOptionalGroupByFields"] = false.into();
+        query["metrics"] = serde_json::json!([]);
+    }
+    rule
+}
+
+/// Each 1.2 form (RFC 0031) records its id on create, and a redeploy reads
+/// it by that id: unchanged, it sends nothing; changed, it is updated in
+/// place with a `PUT`, never created again.
+#[tokio::test]
+async fn the_1_2_forms_record_their_id_and_are_updated_in_place() {
+    for name in [
+        "rule-datadog-third-party-1.2.create.api.json",
+        "rule-datadog-sequence-1.2.create.api.json",
+        "rule-datadog-scheduled-1.2.create.api.json",
+        "rule-datadog-signal-correlation-1.2.create.api.json",
+    ] {
+        let body = fixture_body(name);
+        let deploy = |action: Action| RuleDeploy {
+            action,
+            body: body.clone(),
+            disable: false,
+            recreate_refusal: None,
+        };
+        // The create records the id.
+        let stand = Stand::start().await;
+        stand.validation(204, 1).await;
+        Mock::given(method("POST"))
+            .and(path(RULES))
+            .and(body_json(as_json(&body)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(stored_form(&body, 1)))
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+        let outcome = deploy_rule(&stand.session(), &deploy(Action::Create))
+            .await
+            .unwrap();
+        assert_eq!(outcome.failure, None, "{name}");
+        assert_eq!(outcome.state, IdChange::Record(ID.to_owned()), "{name}");
+        // A redeploy of the rule as Datadog stores it sends nothing.
+        let stand = Stand::start().await;
+        stand.stored(stored_form(&body, 1)).await;
+        stand.validation(204, 0).await;
+        stand.no_writes().await;
+        let outcome = deploy_rule(&stand.session(), &deploy(Action::Update(ID.to_owned())))
+            .await
+            .unwrap();
+        assert_eq!(outcome.failure, None, "{name}");
+        assert_eq!(outcome.changed, Vec::<&str>::new(), "{name}");
+        assert_eq!(outcome.calls, ["GET"], "{name}");
+        assert_eq!(outcome.state, IdChange::Keep, "{name}");
+        // A rule changed on the tenant is put back in place by its id.
+        let stand = Stand::start().await;
+        let mut drifted = stored_form(&body, 3);
+        drifted["message"] = "edited in the UI".into();
+        stand.stored(drifted).await;
+        stand.validation(204, 1).await;
+        let mut expected = as_json(&body);
+        expected.as_object_mut().unwrap().remove("type");
+        let expected = as_json(&Json::Object(datadog::update_body(
+            &serde_json::from_value(expected).unwrap(),
+            Json::Int(3),
+        )));
+        Mock::given(method("PUT"))
+            .and(path(format!("{RULES}/{ID}")))
+            .and(body_json(expected))
+            .respond_with(ResponseTemplate::new(200).set_body_json(stored_form(&body, 4)))
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(RULES))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&stand.server)
+            .await;
+        let outcome = deploy_rule(&stand.session(), &deploy(Action::Update(ID.to_owned())))
+            .await
+            .unwrap();
+        assert_eq!(outcome.failure, None, "{name}");
+        assert_eq!(outcome.changed, ["message"], "{name}");
+        assert_eq!(outcome.calls, ["GET", "POST validation", "PUT"], "{name}");
+        assert_eq!(outcome.state, IdChange::Keep, "{name}");
+    }
+}
+
+/// The spec's third-party update golden is the update body: Datadog's
+/// defaults, no schedule, no `type`, and the version read.
+#[test]
+fn the_third_party_update_is_the_spec_s() {
+    let golden: Json = serde_json::from_str(
+        &std::fs::read_to_string(fixtures().join("rule-datadog-third-party-1.2.update.api.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    let body = datadog::update_body(
+        &fixture_body("rule-datadog-third-party-1.2.create.api.json"),
+        Json::Int(3),
+    );
+    let ours = Json::Object(body);
+    assert_eq!(as_json(&ours), as_json(golden.get("body").unwrap()));
+    assert_eq!(
+        ours.to_compact(),
+        golden.get("body").unwrap().to_compact(),
+        "key order"
+    );
+}
+
+/// What each drift of a 1.2 form is: a schedule added or removed on the
+/// tenant, a calculated field, a third-party case.
+#[test]
+fn a_schedule_or_a_third_party_case_changed_on_the_tenant_is_a_difference() {
+    let plain = golden();
+    let mut stored_rule: serde_json::Value = stored(3);
+    let unchanged = |stored_rule: &serde_json::Value| {
+        datadog::differences(
+            &plain,
+            serde_json::from_value::<Json>(stored_rule.clone())
+                .unwrap()
+                .as_object()
+                .unwrap(),
+        )
+    };
+    assert_eq!(unchanged(&stored_rule), Vec::<&str>::new());
+    stored_rule["schedulingOptions"] = serde_json::Value::Null;
+    stored_rule["calculatedFields"] = serde_json::json!([]);
+    stored_rule["thirdPartyCases"] = serde_json::json!([]);
+    assert_eq!(unchanged(&stored_rule), Vec::<&str>::new());
+    stored_rule["schedulingOptions"] =
+        serde_json::json!({"rrule": "FREQ=HOURLY", "timezone": "UTC"});
+    stored_rule["calculatedFields"] = serde_json::json!([{"name": "a", "expression": "b"}]);
+    stored_rule["thirdPartyCases"] = serde_json::json!([{"name": "x", "query": "y"}]);
+    assert_eq!(
+        unchanged(&stored_rule),
+        ["thirdPartyCases", "schedulingOptions", "calculatedFields"]
+    );
+    let scheduled = fixture_body("rule-datadog-scheduled-1.2.create.api.json");
+    let mut stored_rule = stored_form(&scheduled, 2);
+    stored_rule["schedulingOptions"]["timezone"] = "UTC".into();
+    assert_eq!(
+        datadog::differences(
+            &scheduled,
+            serde_json::from_value::<Json>(stored_rule)
+                .unwrap()
+                .as_object()
+                .unwrap()
+        ),
+        ["schedulingOptions"]
+    );
+    // A third-party rule's derived queries and cases are Datadog's: whatever
+    // it stores there is not a difference; its third-party cases are.
+    let third_party = fixture_body("rule-datadog-third-party-1.2.create.api.json");
+    assert!(third_party.get("queries").is_none() && third_party.get("cases").is_none());
+    let differences = |stored_rule: serde_json::Value| {
+        datadog::differences(
+            &third_party,
+            serde_json::from_value::<Json>(stored_rule)
+                .unwrap()
+                .as_object()
+                .unwrap(),
+        )
+    };
+    let mut stored_rule = stored_form(&third_party, 2);
+    assert_eq!(differences(stored_rule.clone()), Vec::<&str>::new());
+    stored_rule["queries"] = serde_json::json!([{"name": "z", "query": "other"}]);
+    stored_rule["cases"] = serde_json::json!([]);
+    assert_eq!(differences(stored_rule.clone()), Vec::<&str>::new());
+    stored_rule["thirdPartyCases"][0]["status"] = "info".into();
+    assert_eq!(differences(stored_rule), ["thirdPartyCases"]);
+    // Another method's queries and cases are compared.
+    let mut threshold = stored(3);
+    threshold["cases"] = serde_json::json!([]);
+    assert_eq!(
+        datadog::differences(
+            &plain,
+            serde_json::from_value::<Json>(threshold)
+                .unwrap()
+                .as_object()
+                .unwrap()
+        ),
+        ["cases"]
+    );
+}
+
+/// A refusal's target in a 1.2 form names the block's field.
+#[test]
+fn the_1_2_targets_name_the_block_s_fields() {
+    for (target, field) in [
+        // A list's index that is not a number names no field.
+        ("thirdPartyCases[x]", None),
+        ("options.thirdPartyRuleOptions.rootQueries[x]", None),
+        ("options.thirdPartyRuleOptions.rootQueries[x].query", None),
+        ("options.sequenceDetectionOptions.steps[x]", None),
+        ("options.sequenceDetectionOptions.steps[x].name", None),
+        ("options.sequenceDetectionOptions.stepTransitions[x]", None),
+        ("calculatedFields[x]", None),
+        ("calculatedFields[x].name", None),
+        ("thirdPartyCases[x].query", None),
+        (
+            "options.thirdPartyOptions.rootQueries[0].query",
+            Some("queries.0.query"),
+        ),
+        (
+            "options.thirdPartyRuleOptions.rootQueries[1].groupByFields",
+            Some("queries.1.group_by"),
+        ),
+        (
+            "options.thirdPartyRuleOptions.rootQueries[1]",
+            Some("queries.1"),
+        ),
+        ("options.thirdPartyRuleOptions.rootQueries[1].x", None),
+        ("options.thirdPartyRuleOptions.rootQueries", Some("queries")),
+        (
+            "options.thirdPartyRuleOptions.defaultStatus",
+            Some("detection.default_severity"),
+        ),
+        (
+            "options.thirdPartyRuleOptions.signalTitleTemplate",
+            Some("detection.signal_title"),
+        ),
+        (
+            "options.thirdPartyRuleOptions.defaultNotifications",
+            Some("detection.default_notify"),
+        ),
+        ("thirdPartyCases[2].query", Some("cases.2.query")),
+        ("thirdPartyCases[2].status", Some("cases.2.severity")),
+        ("thirdPartyCases[2]", Some("cases.2")),
+        ("thirdPartyCases", Some("cases")),
+        ("cases[0].query", None),
+        (
+            "options.sequenceDetectionOptions.steps[1].condition",
+            Some("detection.steps.1.condition"),
+        ),
+        (
+            "options.sequenceDetectionOptions.steps[1].name",
+            Some("detection.steps.1.name"),
+        ),
+        (
+            "options.sequenceDetectionOptions.steps[0].evaluationWindow",
+            Some("detection.steps.0.window"),
+        ),
+        ("options.sequenceDetectionOptions.steps[0].x", None),
+        (
+            "options.sequenceDetectionOptions.steps[0]",
+            Some("detection.steps.0"),
+        ),
+        (
+            "options.sequenceDetectionOptions.steps",
+            Some("detection.steps"),
+        ),
+        (
+            "stepTransitions[0].parent",
+            Some("detection.steps.1.within"),
+        ),
+        (
+            "options.sequenceDetectionOptions.stepTransitions[2].evaluationWindow",
+            Some("detection.steps.3.within"),
+        ),
+        ("stepTransitions", Some("detection.steps")),
+        ("schedulingOptions.timezone", Some("schedule.timezone")),
+        ("schedulingOptions.rrule", Some("schedule.rrule")),
+        ("schedulingOptions.start", Some("schedule.start")),
+        ("schedulingOptions.x", None),
+        ("schedulingOptions", Some("schedule")),
+        (
+            "calculatedFields[0].expression",
+            Some("calculated_fields.0.expression"),
+        ),
+        ("calculatedFields[0].name", Some("calculated_fields.0.name")),
+        ("calculatedFields[0].x", None),
+        ("calculatedFields[0]", Some("calculated_fields.0")),
+        ("calculatedFields", Some("calculated_fields")),
+    ] {
+        assert_eq!(datadog::block_path(target).as_deref(), field, "{target}");
+    }
 }

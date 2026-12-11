@@ -160,7 +160,7 @@ the full contract. In short:
    runner that died) leaves the base where it was, so the next night tests the whole window again.
    Files the box did not reach are carried for 7 days.
 
-Only `development`'s nights file issues and move the base: a `scope: nightly` run on another branch
+Only `development`'s nights file issues and move the base: a Run workflow of nightly.yml on another branch
 files nothing. A night with more than 300 new survivors files them as one issue.
 
 **A shard that dies is not a time-box problem.** `The runner has received a shutdown signal` well
@@ -174,6 +174,22 @@ under the cap too: a test that needs more fails the baseline (exit 4) and so the
 gets its own wrapper in that profile (opentide-lucene's million-field test has 4096 MiB). The shard
 log names every outcome (`--caught --unviable`) and prints memory and disk every five minutes, so a
 lost shard still shows how far it got. The report recovers either way, because the base stays put.
+
+**A shard is red only for its own error, and the step is a script.** The step is
+`scripts/ci/mutants-shard.sh`, whose every exit `tests/test_ci/test_mutants_shard.py` runs against a
+stand-in for cargo-mutants: 0, 2, 3, 124 and 137 are green and leave `status`; 1, 4 or any other is
+red, with the failing baseline tests named as annotations. The tests run without `GITHUB_OUTPUT` and
+the other step files (a test that wrote a malformed line there failed run 47961310901's shard 14
+after the box). A failing baseline (4) is run once more when more than ten minutes of the box are
+left, the build being warm: a pass the second time is a `::warning::` naming the test, twice is red
+(run 47728115977's one-off stdio test). A new rule about a shard's exit goes in the script and its
+test, never back into the workflow's YAML.
+
+**A test that cannot run under the cap is found on the pull request.** nextest's `ci` profile wraps
+the tests in the same three wrappers as `mutants` (held equal by `tests/test_ci/test_nextest_cap.py`;
+the pull requests' `pr` profile inherits them), and ci.yml's `cargo nextest` step sets the same `MUTANTS_TEST_AS_MB`: no added time (the
+wrapper only sets a limit), so a test that maps more than the cap (a 4 GiB zeroed `Vec`, a million
+fields) fails the PR that adds it. Give such a test its own `--as-mb` wrapper in **both** profiles.
 
 A shard that **does** reach the box is a cost problem: its mutants were slower than the plan
 estimated. `--shuffle` makes what it reached a sample, and the rest are carried. The report's
@@ -209,9 +225,9 @@ For **each** survivor, give one verdict:
 |---|---|---|
 | **Killed** | A test can tell the mutant from the code | The test, in the mutated package, that fails with the mutant and passes without it |
 | **Bug fixed** | The mutant shows the code is wrong (the mutant behaves *better*, or both are wrong) | The fix, its regression test, and a changelog fragment if a user sees it |
-| **Equivalent** | No input can tell them apart | The reason: why the two are the same for every input (e.g. "every `LEGACY_KEYS` list is empty") |
+| **Gone (removed here)** | The mutant shows the code is redundant (a `max` that cannot matter, an unreachable branch, a guard a later check repeats, an offset whose value does not matter). **The first answer to a mutant that looks equivalent** | The removal, and why behaviour cannot change. It is a production change: the review checks the argument |
+| **Equivalent** | No input can tell them apart, **and** no simpler code exists without the mutated operator (say why not) | The reason: why the two are the same for every input (e.g. "every `LEGACY_KEYS` list is empty"), and what holds its key (below) |
 | **Gone** | The code no longer exists on `development` | Where it went, or the PR that removed it |
-| **Gone (removed here)** | The mutant shows the code is redundant (a `max` that cannot matter, an unreachable branch) | The removal, and why behaviour cannot change. It is a production change: the review checks the argument |
 | **Platform-only** | Observable only on another platform: `cfg(windows)` or `wasm32` code, or code that compiles everywhere but only Windows can reach (std yields `Component::Prefix` only there) | A `cfg(windows)` test, a `cfg(not(windows))` companion for the Linux behaviour, and a tightly anchored `exclude_re` with its reason, checked with `--list` (`prefix_of`, #2728) |
 
 Write a test that kills the mutant, not one that only runs the line:
@@ -236,11 +252,25 @@ you mark killed must now be `caught`. Put the run's counts in the PR body, as #1
 
 ### Equivalent mutants and skipping
 
+- **An equivalent mutant is redundant code: remove the code, not the report.** If no input can
+  tell the mutant from the code, the mutated operator, guard or arm does nothing, and a simpler
+  form without it exists almost every time: drop a guard that a later `get`/`checked_*` repeats,
+  compute a `max`/`min` once instead of clamping twice, start a scan at the byte instead of
+  `i + 1` when the byte is stepped over anyway, use `split_once`/`strip_suffix` instead of index
+  arithmetic with two bounds. The mutant then no longer exists, on any night, under any key. #3381
+  removed nine "equivalent" mutants this way (#3363, #3367, and the ones #3309 and #3315 had only
+  explained), every test unchanged. Call a mutant equivalent only when you can say why no simpler
+  form exists.
+- **A comment holds nothing.** A comment beside the code explaining why a mutant is equivalent
+  does not stop the nightly: the line is mutated again whenever the code around it changes, and
+  filed again. #3315 commented `parens.rs:81`'s `i + 1`; the next night filed it as #3367.
 - **No `#[mutants::skip]`.** The workspace has no `mutants` crate dependency, so the attribute does
-  not compile (the `cfg_attr(test, ...)` form fails the same way under `cargo test`). A one-off
-  equivalent is answered in the PR body or on the issue. Its key is held because the issue that
-  listed it exists, open or closed, so the report never files it again; close the issue as
-  completed once every row has a verdict. A renamed function gets a new key, and comes back.
+  not compile (the `cfg_attr(test, ...)` form fails the same way under `cargo test`). What holds an
+  equivalent's key: **only a row of an issue the nightly filed** (open or closed), so answer a
+  nightly row on its issue and close the issue as completed once every row has a verdict. An
+  equivalent found anywhere else (a PR's own run, a by-hand run over a whole file) is in no issue,
+  so nothing holds it: remove the code, or give it a tightly anchored `exclude_re` (below). A
+  renamed function gets a new key, and comes back.
 - A mutant that will come back every night under a **new key** (generated-like code, a `Debug` impl
   no one reads) can go in `.cargo/mutants.toml` as an `exclude_re`, with a comment giving the reason.
   The regex matches the name `cargo mutants --list` prints. Anchor it tightly, because an
@@ -293,8 +323,31 @@ cargo mutants --in-diff: 20 mutants tested in 3m: 20 caught
 cargo mutants --in-diff: not needed: a move, proven with scripts/ast_equivalence.py
 ```
 
-A miss with `equivalent:` that the nightly would file again also gets its `exclude_re` in the same
-pull request. The check reads the description through the API: after editing it, **Re-run failed
+A mutant a pull request's own run calls equivalent is in no issue, so the nightly files it the
+next time the code changes: remove the code (section 5, "Gone (removed here)"), or, where no
+simpler form exists, give it its `exclude_re` in the same pull request. `PR gate` fails a
+description that calls a mutant equivalent, on the line or anywhere else, when the pull request
+leaves `.cargo/mutants.toml` alone: #3354 put its three on the line, #3385 left its three out of
+the count and wrote `0 missed`, and the next night filed both again (#3420, #3421). Leaving a
+mutant out of the count is the same as calling it caught: the count is every mutant the run
+tested.
+
+What the run must cover, or the nightly finds what it skipped:
+
+- **Every function the diff adds or changes.** A `-F` narrowed to some of them leaves the rest to
+  the nightly. Name the functions covered in the line.
+- **A miss counts only from every test of the package.** The nightly runs the integration tests
+  too; a `-- --lib` run reports as missed what an integration test catches, and the author then
+  writes a test or a verdict for a mutant that was never alive. Its unit tests are a subset of the
+  package's, so a `--lib` run with `0 missed` is a proof (and the cheap one where a package's
+  integration tests are slow); a miss from it is not: run that mutant again without `--lib`.
+  `PR gate` fails a `--lib` line with a miss or an equivalence.
+- **`not needed` only for what is not mutated**: tests, a move or rename proven with
+  `ast_equivalence.py`, comments and docs. Code inside `verus!` is not mutated, but its callers
+  and everything else the diff touches outside the macro is (#3208 wrote "not run: the kernels
+  are inside `verus!`"; the nightly filed 6 survivors in its callers as #3362).
+- **The survivors a run finds outside the diff**, in the files it touched, are killed or removed
+  in the same pull request or a follow-up: they are filed the next time anyone edits those lines. The check reads the description through the API: after editing it, **Re-run failed
 jobs** (never an empty commit, nor a close and reopen). It is not a substitute for the run: a line written without one is found the next night, with the
 pull request's number on the issue. A run that is too slow
 for the whole diff (`opentide-cli`, the connectors) is narrowed with `-F` to the functions the
@@ -373,6 +426,26 @@ So, while writing the code, for each function you add or change:
      #3291 were these. Give such a rule a name and a test on crafted input (`collect` reads its
      members through a closure for that); a rule that holds for every input (`is_any`, true of
      every type) goes.
+   - **A pure helper is not held by the census either.** The rule above is not only for filters
+     written inline: `cql::plain` and `catalog::callable` were already functions, yet `c == '_'`
+     survived, because the catalogue holds no name that starts with `_` or a digit. A helper that
+     decides over catalogue data, or a condition inside a `get_or_init` closure (`kql`'s row filter,
+     `||` of three reasons), needs its own test on crafted input, one case per side
+     (`left_out(true, false, ..)`, `(false, true, ..)`, `(false, false, "a-b")`). #3361 had
+     both: 3 of its 6 fuzz rows.
+   - **No code after a loop that always returns, no normalisation the next step repeats.** A
+     fallback that no input reaches (`weighted`'s last line: `at` is below the sum of the
+     weights, so an item always takes it) and a trim the callee does anyway (`swap_names` trimmed
+     quotes that `slugify` drops) change nothing the draws write, so they survive as mutants whatever
+     the census does. Write the code without them (`split_last`: the last item is what is left; no
+     trim), and let the digest, unchanged, prove the bytes are the same.
+   - **Harness code that writes nothing is tested directly.** The census sees only what a generator
+     writes. `random.rs`'s `Watchdog` writes nothing and ends the process, so `> deadline` and
+     `disarm` survived. Split the decision from the effect: the deadline test is a pure function of
+     `(running, now, deadline)` and is tested at the deadline and one nanosecond after it
+     (`overdue`), the message is a function (`overdue_message`), and the action is a closure passed in
+     (`Watchdog::start_with`), so a test arms, disarms and waits past the deadline with a channel in
+     place of `abort`. Never read a real clock for a boundary.
    - What a census hands to `written.add` is everything the draws produce (`{:?}` of a
      workspace, of a fault and the value it broke), and the draws only read compiled-in data that
      is the same on every platform: a fixture a generator's pool compiles in is `-text` in
@@ -387,6 +460,10 @@ So, while writing the code, for each function you add or change:
 - `assert!(x.is_some())`, `assert!(!v.is_empty())` or a snapshot of unrelated output written to
   "touch" the line.
 - Calling a mutant equivalent without a reason, or with "the CLI covers it".
+- Calling a mutant equivalent when the code it mutates could be removed, or answering one with a
+  comment in the code (#3315's comment on `parens.rs:81` became #3367 the next night).
+- Answering a miss from a `-- --lib` run, or proving with a `-F` that leaves out functions the
+  diff changed.
 - A broad `exclude_re` (`"tree.rs"`, `"replace .* with"`) to make an issue go away.
 - Raising the nightly's time box because a shard's runner died.
 - Committing after an interrupted `--in-place` run without checking `git status`, or while a run is
@@ -400,6 +477,8 @@ So, while writing the code, for each function you add or change:
 - A `cargo mutants --in-diff` line in a PR description with no run behind it.
 - A generator choice written as `match d.below(n)` or `match *weighted(…)`, or logic inside a
   `choose!` arm where no mutant can reach it.
+- A comment that says a branch is equivalent, where a simpler form of the code has no such branch
+  (#3367 re-filed what #3315 had only commented): simplify the code.
 - A shape test per arm of a generator: the census holds every arm; a test asserts a property.
 - A census that hands nothing (or a summary, a count) to `written.add`: the digest pins only what
   it is given.

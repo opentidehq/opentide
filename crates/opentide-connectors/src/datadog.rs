@@ -4,9 +4,9 @@
 //!
 //! One [`Session`] serves one tenant: every request carries the tenant's
 //! `DD-API-KEY` and `DD-APPLICATION-KEY` and goes to `https://api.<site>`
-//! (or the tenant's `api_url`). A `403`, or a `401` that is not a `PUT`'s,
-//! stops the tenant (`datadog_tenant_unauthorized`); a `401` on a `PUT` is
-//! Datadog's answer to a stale `version` (`datadog_concurrent_modification`).
+//! (or the tenant's `api_url`). A `401` or a `403` stops the tenant
+//! (`datadog_tenant_unauthorized`); a `409` on a `PUT` is Datadog's answer
+//! to a stale `version` (`datadog_concurrent_modification`).
 //!
 //! **Rate limits.** A `429` is waited out for the seconds its
 //! `X-RateLimit-Reset` gives and the same request sent again, at most three
@@ -17,8 +17,13 @@
 //! two never stack; a `GET` or a `DELETE` that got a gateway's `502`, `503`
 //! or `504`, or that could not connect, is sent again on the shared policy's
 //! waits ([`RetryPolicy::standard`]). A `POST` and a `PUT` (which carries the
-//! `version`) are sent once; a create that got no answer, or a `5xx`, is not
-//! resent (`datadog_create_unconfirmed`).
+//! `version`) are sent once. A create that got no answer, or a `5xx`, is
+//! looked for (#3433): the org's custom rules are listed (one listing a run
+//! per tenant, taken after the create was sent) and matched by the rule's
+//! `opentide_uuid:<uuid>` tag. None: the create is sent once more. One: its
+//! id is recorded, as a create's, with `datadog_create_confirmed`. More
+//! than one: the rule fails `datadog_rule_duplicated`, naming them. A
+//! listing that fails keeps the rule `datadog_create_unconfirmed`.
 //!
 //! **Deploy** (§8.2, §8.3). Every write is planned from deployment state:
 //!
@@ -123,10 +128,16 @@ pub(crate) fn rate_limited(reset: Option<u128>) -> (r: RateLimited)
 const _: () = assert!(RetryPolicy::standard().max_retries == MAX_RATE_LIMITED);
 const _: () = assert!(MAX_RATE_LIMIT_WAIT.as_nanos() == MAX_RATE_LIMIT_WAIT_NANOS);
 const _: () = assert!(DEFAULT_RATE_LIMIT_WAIT.as_nanos() == DEFAULT_RATE_LIMIT_WAIT_NANOS);
-/// The most events a search returns, over its pages.
-pub const MAX_ROWS: usize = 10_000;
 
-/// A `403`, or a `401` that is not a concurrent modification.
+/// What a `403` means on Datadog once the keys are valid ones, as a refused
+/// tenant's message and its advice say (#3415).
+pub const FORBIDDEN_HINT: &str = "Datadog answers 403 for a key it does not know, for an \
+     application key without the scopes opentide uses (security_monitoring_rules_read, \
+     security_monitoring_rules_write, logs_read_data), and on the rules API while Cloud SIEM is \
+     not activated in the organisation (Security > Cloud SIEM in Datadog)";
+
+/// A `401` or a `403`: a refused key, a missing scope, or Cloud SIEM not
+/// activated in the organisation.
 pub const UNAUTHORIZED: &str = "datadog_tenant_unauthorized";
 /// DNS, TLS or a timeout.
 pub const UNREACHABLE: &str = "datadog_tenant_unreachable";
@@ -136,12 +147,30 @@ pub const SITE: &str = "datadog_site";
 pub const RATE_LIMITED: &str = "datadog_rate_limited";
 /// A `400` from validation or a write.
 pub const RULE_INVALID: &str = "datadog_rule_invalid";
-/// A create that got no answer, or a `5xx`; it is not resent.
+/// A create that got no answer, or a `5xx`, that the listing could not
+/// settle: the listing failed, or the create sent once more went unanswered
+/// too.
 pub const CREATE_UNCONFIRMED: &str = "datadog_create_unconfirmed";
-/// A `401` on a `PUT`: the rule changed since the `GET`.
+/// A create that got no answer, or a `5xx`, whose rule the listing found:
+/// its id is recorded.
+pub const CREATE_CONFIRMED: &str = "datadog_create_confirmed";
+/// More than one rule of the org holds the rule's `opentide_uuid` tag.
+pub const RULE_DUPLICATED: &str = "datadog_rule_duplicated";
+/// The rules of one tenant deployed at once (#3415): their requests go
+/// together, and each rule is reported in plan order.
+pub const RULES_AT_ONCE: usize = 4;
+/// The rules a page of the org's listing asks for: Datadog's largest page.
+pub const LISTING_PAGE: usize = 100;
+/// The most pages of the org's listing read: a listing longer than
+/// [`LISTING_PAGE`] times this fails.
+pub const LISTING_PAGES: usize = 1000;
+/// A `409` on a `PUT`: the rule changed since the `GET` (Datadog's
+/// `ConcurrentModification`).
 pub const CONCURRENT_MODIFICATION: &str = "datadog_concurrent_modification";
 /// The stored id is gone (on DELETION or DISABLEMENT).
 pub const RULE_MISSING: &str = "datadog_rule_missing";
+/// The event of a rule created (a create, or a rule created again).
+pub const RULE_CREATED: &str = "datadog_rule_created";
 /// The stored id was gone, and deploy created a new rule.
 pub const RULE_RECREATED: &str = "datadog_rule_recreated";
 /// The stored id is a default rule: opentide never changes one.
@@ -150,12 +179,15 @@ pub const RULE_DEFAULT: &str = "datadog_rule_default";
 pub const REQUEST_FAILED: &str = "datadog_request_failed";
 
 /// The properties of a rule opentide writes, and compares (RFC §8.2).
-pub const OWNED: [&str; 9] = [
+pub const OWNED: [&str; 12] = [
     "name",
     "isEnabled",
     "queries",
     "cases",
+    "thirdPartyCases",
     "options",
+    "schedulingOptions",
+    "calculatedFields",
     "message",
     "tags",
     "groupSignalsBy",
@@ -256,21 +288,24 @@ impl From<ConnectorError> for Failure {
     }
 }
 
-/// The [`ApiError`] a non-2xx answer reports, with Datadog's `errors[]`
-/// (strings, or objects with a `detail` or `title`).
+/// The [`ApiError`] a non-2xx answer reports, with Datadog's reasons read
+/// from each of the three shapes its APIs answer (#3410):
+///
+/// - `{"error": {"code", "message", "details": [{"code", "message",
+///   "target"}]}}` (the rule API's validation, create and update): each
+///   detail's `message`, after the block's field its `target` names
+///   ([`block_path`]), else after the `target` as Datadog wrote it; the
+///   `message` (else the `code`) when there are no details;
+/// - `{"title", "detail"}` (some `4xx`): the `detail`, else the `title`;
+/// - `{"errors": [...]}`: each entry, a text or an object's `detail`,
+///   `title` or `message` (else its JSON).
+///
+/// Every text is read from the answer with the request's credentials masked.
 pub fn api_error(action: &str, answer: &Answer) -> ApiError {
     let mut error = ApiError::new(action, answer.status, "");
-    if let Some(refusal) = answer.read::<Refusal>() {
-        error.errors = refusal
-            .errors
-            .iter()
-            .map(|entry| match answer.quoted(entry) {
-                Json::Object(fields) => ["detail", "title", "message"]
-                    .iter()
-                    .find_map(|key| fields.get(*key).filter(|value| value.is_filled()))
-                    .map_or_else(|| Json::Object(fields.clone()).to_compact(), Json::to_text),
-                other => Json::to_text(&other),
-            })
+    if let Some(body) = answer.quotable_json() {
+        error.errors = reasons(&body)
+            .into_iter()
             .filter(|text| !text.trim().is_empty())
             .collect();
     }
@@ -286,12 +321,211 @@ pub fn api_error(action: &str, answer: &Answer) -> ApiError {
     error
 }
 
-/// What Datadog answers to a request it refuses: its `errors`, each an object
-/// or a text.
-#[derive(Default, Deserialize)]
-struct Refusal {
-    #[serde(default, deserialize_with = "lenient")]
-    errors: Vec<Json>,
+/// The first of `keys` whose value in `fields` holds something, as text.
+fn first_text(fields: &Object, keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .find_map(|key| fields.get(*key).filter(|value| value.is_filled()))
+        .map(Json::to_text)
+}
+
+/// The reasons of a refusal's body, in the first of [`api_error`]'s shapes
+/// that holds any; none for a body of another shape.
+fn reasons(body: &Json) -> Vec<String> {
+    let Json::Object(fields) = body else {
+        return Vec::new();
+    };
+    if let Some(Json::Array(errors)) = fields.get("errors") {
+        let entries: Vec<String> = errors
+            .iter()
+            .map(|entry| match entry {
+                Json::Object(entry) => first_text(entry, &["detail", "title", "message"])
+                    .unwrap_or_else(|| Json::Object(entry.clone()).to_compact()),
+                other => other.to_text(),
+            })
+            .collect();
+        if entries.iter().any(|entry| !entry.trim().is_empty()) {
+            return entries;
+        }
+    }
+    match fields.get("error") {
+        Some(Json::Object(error)) => {
+            let details: Vec<String> = match error.get("details") {
+                Some(Json::Array(details)) => details.iter().filter_map(detail_text).collect(),
+                _ => Vec::new(),
+            };
+            if !details.is_empty() {
+                return details;
+            }
+            if let Some(message) = first_text(error, &["message", "code"]) {
+                return vec![message];
+            }
+        }
+        Some(Json::Str(message)) if !message.trim().is_empty() => return vec![message.clone()],
+        _ => {}
+    }
+    first_text(fields, &["detail", "title"])
+        .into_iter()
+        .collect()
+}
+
+/// One entry of `error.details[]`: its `message` (else its `code`), after the
+/// field its `target` names; `None` when it says nothing.
+fn detail_text(detail: &Json) -> Option<String> {
+    let Json::Object(detail) = detail else {
+        return Some(detail.to_text()).filter(|text| !text.trim().is_empty() && text != "null");
+    };
+    let message = first_text(detail, &["message", "code"])?;
+    Some(match detail.get("target").map(Json::to_text) {
+        Some(target) if !target.trim().is_empty() && target != "null" => {
+            let at = block_path(&target).unwrap_or_else(|| target.trim().to_owned());
+            format!("{at}: {message}")
+        }
+        _ => message,
+    })
+}
+
+/// The block's field (`configurations.datadog`) that a rule API `target`
+/// names, as the block writes it (`evaluationWindow` is `detection.window`,
+/// `cases[1].condition` is `cases.1.condition`); `None` for a target no
+/// field of the block writes, which a message keeps as Datadog wrote it. The
+/// mapping is presentational: it points the reader at the line to change.
+/// A target under `options` or under a method's options
+/// (`options.newValueOptions.forgetAfter`) is read as its last property.
+pub fn block_path(target: &str) -> Option<String> {
+    let mut segments: Vec<&str> = Vec::new();
+    for part in target.trim().split('.') {
+        // `cases[0]` is `cases`, then `0`.
+        let mut pieces = part.split('[');
+        segments.push(pieces.next()?);
+        // An index that is not a number names no field: the match below
+        // takes only a number where a list's index goes.
+        for index in pieces {
+            segments.push(index.strip_suffix(']')?);
+        }
+    }
+    let first = segments.first().copied()?;
+    if first == "options" {
+        segments.remove(0);
+        if segments.first().is_some_and(|options| {
+            matches!(
+                *options,
+                "newValueOptions"
+                    | "anomalyDetectionOptions"
+                    | "impossibleTravelOptions"
+                    | "thirdPartyRuleOptions"
+                    | "thirdPartyOptions"
+                    | "sequenceDetectionOptions"
+            )
+        }) {
+            segments.remove(0);
+        }
+    }
+    let index = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit()) && !text.is_empty();
+    match segments.as_slice() {
+        [property] => top_level_path(property).map(str::to_owned),
+        [list @ ("cases" | "queries"), at] if index(at) => Some(format!("{list}.{at}")),
+        ["thirdPartyCases", at] if index(at) => Some(format!("cases.{at}")),
+        ["rootQueries", at] if index(at) => Some(format!("queries.{at}")),
+        ["rootQueries", at, property] if index(at) => {
+            let field = match *property {
+                "query" => "query",
+                "groupByFields" => "group_by",
+                _ => return None,
+            };
+            Some(format!("queries.{at}.{field}"))
+        }
+        ["steps", at] if index(at) => Some(format!("detection.steps.{at}")),
+        ["steps", at, property] if index(at) => {
+            let field = match *property {
+                "name" => "name",
+                "condition" => "condition",
+                "evaluationWindow" => "window",
+                _ => return None,
+            };
+            Some(format!("detection.steps.{at}.{field}"))
+        }
+        // A transition's child is the step after it, whose `within` it is.
+        ["stepTransitions", at, ..] => {
+            let child = at.parse::<usize>().ok()?.checked_add(1)?;
+            Some(format!("detection.steps.{child}.within"))
+        }
+        ["schedulingOptions", property] => {
+            let field = match *property {
+                "rrule" => "rrule",
+                "timezone" => "timezone",
+                "start" => "start",
+                _ => return None,
+            };
+            Some(format!("schedule.{field}"))
+        }
+        ["calculatedFields", at] if index(at) => Some(format!("calculated_fields.{at}")),
+        ["calculatedFields", at, property] if index(at) => {
+            let field = match *property {
+                "name" => "name",
+                "expression" => "expression",
+                _ => return None,
+            };
+            Some(format!("calculated_fields.{at}.{field}"))
+        }
+        [list @ ("cases" | "thirdPartyCases"), at, property] if index(at) => {
+            let field = match *property {
+                "query" if *list == "thirdPartyCases" => "query",
+                "condition" => "condition",
+                "name" => "name",
+                "status" => "severity",
+                "notifications" => "notify",
+                _ => return None,
+            };
+            Some(format!("cases.{at}.{field}"))
+        }
+        ["queries", at, property] if index(at) => {
+            let field = match *property {
+                "query" => "query",
+                "name" => "name",
+                "dataSource" => "from",
+                "groupByFields" => "group_by",
+                "hasOptionalGroupByFields" => "keep_missing_groups",
+                "distinctFields" => "count_distinct",
+                "metrics" | "metric" => return Some(format!("queries.{at}")),
+                _ => return None,
+            };
+            Some(format!("queries.{at}.{field}"))
+        }
+        _ => None,
+    }
+}
+
+/// The block's field a rule property or option outside a list writes.
+fn top_level_path(property: &str) -> Option<&'static str> {
+    Some(match property {
+        "queries" => "queries",
+        "cases" => "cases",
+        "message" => "message",
+        "tags" => "tags",
+        "detectionMethod" => "detection.method",
+        "evaluationWindow" => "detection.window",
+        "learningDuration" | "baselineUserLocationsDuration" => "detection.learning",
+        "baselineUserLocations" => "detection.baseline_user_locations",
+        "learningThreshold" | "learningMethod" => "detection.learning_threshold",
+        "forgetAfter" => "detection.forget_after",
+        "bucketDuration" => "detection.bucket",
+        "detectionTolerance" => "detection.tolerance",
+        "detectIpTransition" => "detection.detect_ip_transitions",
+        "keepAlive" => "signal.keep_alive",
+        "maxSignalDuration" => "signal.max_duration",
+        "groupSignalsBy" => "signal.group_by",
+        "decreaseCriticalityBasedOnEnv" => "signal.downgrade_non_production",
+        "hasExtendedTitle" => "signal.group_in_notification_title",
+        "thirdPartyCases" => "cases",
+        "steps" | "stepTransitions" => "detection.steps",
+        "defaultStatus" => "detection.default_severity",
+        "signalTitleTemplate" => "detection.signal_title",
+        "defaultNotifications" => "detection.default_notify",
+        "rootQueries" => "queries",
+        "schedulingOptions" => "schedule",
+        "calculatedFields" => "calculated_fields",
+        _ => return None,
+    })
 }
 
 /// The status's reason phrase.
@@ -406,8 +640,8 @@ impl<'a> Session<'a> {
     }
 
     /// One request, with `429`s waited out and a `GET`'s or `DELETE`'s
-    /// transient failures retried. A `403` and a `401` (but a `PUT`'s) stop
-    /// the tenant; every other answer is the caller's to judge.
+    /// transient failures retried. A `401` and a `403` stop the tenant;
+    /// every other answer is the caller's to judge.
     pub async fn request(
         &self,
         method: &crate::transport::Method,
@@ -471,7 +705,7 @@ impl<'a> Session<'a> {
                             retry_after: None,
                         }
                     } else {
-                        return self.judged(reply, method, &action);
+                        return self.judged(reply, &action);
                     };
                     last = Some((ended, Ok(reply)));
                 }
@@ -487,22 +721,16 @@ impl<'a> Session<'a> {
                         sends.retried()
                     )));
                 }
-                Step::Stop(Ok(reply)) => return self.judged(reply, method, &action),
+                Step::Stop(Ok(reply)) => return self.judged(reply, &action),
             }
         }
     }
 
-    /// The answer to a request, judged: a `403` and a `401` (but a `PUT`'s)
-    /// stop the tenant; every other answer is the caller's to judge.
-    fn judged(
-        &self,
-        reply: Reply,
-        method: &crate::transport::Method,
-        action: &str,
-    ) -> Result<Reply, Failure> {
-        let status = reply.answer.status;
-        let put = *method == crate::transport::Method::PUT;
-        if status == 403 || (status == 401 && !put) {
+    /// The answer to a request, judged: a `401` or a `403` stops the tenant,
+    /// whatever the method (#3410: a stale `version` is a `409`, never a
+    /// `401`); every other answer is the caller's to judge.
+    fn judged(&self, reply: Reply, action: &str) -> Result<Reply, Failure> {
+        if matches!(reply.answer.status, 401 | 403) {
             return Err(self.refused(&reply, action).into());
         }
         Ok(reply)
@@ -582,6 +810,9 @@ impl<'a> Session<'a> {
         if !detail.trim().is_empty() {
             message.push_str(&format!(" ({})", detail.trim()));
         }
+        if reply.answer.status == 403 {
+            message.push_str(&format!(": {FORBIDDEN_HINT}"));
+        }
         TenantError {
             code: UNAUTHORIZED,
             message,
@@ -650,7 +881,7 @@ impl<'a> Session<'a> {
     }
 
     /// `PUT /security_monitoring/rules/{id}`: the answer whatever its
-    /// status (a `401` is a concurrent modification, not a refused key).
+    /// status but a refused key (a `409` is a concurrent modification).
     pub async fn update_rule(&self, rule_id: &str, body: &Json) -> Result<Reply, Failure> {
         self.request(
             &crate::transport::Method::PUT,
@@ -675,6 +906,49 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// `GET /security_monitoring/rules`, page after page: the org's custom
+    /// rules (a default rule or one deleted is left out), with their tags.
+    pub async fn list_rules(&self) -> Result<Vec<Listed>, Failure> {
+        let mut rules = Vec::new();
+        for number in 0..LISTING_PAGES {
+            let path =
+                format!("{RULES_PATH}?page%5Bsize%5D={LISTING_PAGE}&page%5Bnumber%5D={number}");
+            let action = format!("GET {path}");
+            let reply = self
+                .request(&crate::transport::Method::GET, &path, None, None)
+                .await?;
+            if reply.answer.status >= 300 {
+                return Err(api_error(&action, &reply.answer).into());
+            }
+            let page = match reply.answer.json() {
+                Some(Json::Object(mut page)) => page.shift_remove("data"),
+                _ => None,
+            };
+            let Some(Json::Array(data)) = page else {
+                return Err(ApiError::new(
+                    action,
+                    reply.answer.status,
+                    "the answer is not a list of rules",
+                )
+                .into());
+            };
+            let read = data.len();
+            rules.extend(data.into_iter().filter_map(listed));
+            if read < LISTING_PAGE {
+                return Ok(rules);
+            }
+        }
+        Err(ApiError::new(
+            format!("GET {RULES_PATH}"),
+            200,
+            format!(
+                "the org holds more than {} rules, more than deploy lists",
+                LISTING_PAGE * LISTING_PAGES
+            ),
+        )
+        .into())
+    }
+
     /// `POST /logs/events/search`; the answer whatever its status.
     pub async fn search(&self, body: &Json, timeout: Option<Duration>) -> Result<Reply, Failure> {
         self.request(
@@ -684,6 +958,95 @@ impl<'a> Session<'a> {
             timeout,
         )
         .await
+    }
+}
+
+/// A custom rule of the org's listing: its id and its tags.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    /// The rule's id.
+    pub id: String,
+    /// Its tags, as Datadog holds them.
+    pub tags: Vec<String>,
+}
+
+/// A rule of a listing's page, when it is a custom rule with an id.
+fn listed(rule: Json) -> Option<Listed> {
+    let Json::Object(rule) = rule else {
+        return None;
+    };
+    if rule.get("isDefault") == Some(&Json::Bool(true))
+        || rule.get("isDeleted") == Some(&Json::Bool(true))
+    {
+        return None;
+    }
+    let id = rule.get("id").map(Json::to_text)?.trim().to_owned();
+    if id.is_empty() {
+        return None;
+    }
+    let tags = match rule.get("tags") {
+        Some(Json::Array(tags)) => tags.iter().map(Json::to_text).collect(),
+        _ => Vec::new(),
+    };
+    Some(Listed { id, tags })
+}
+
+/// The org's listings a run took, one a tenant, and the order of the
+/// creates and listings (#3433). A listing settles a create only when it
+/// was begun after the create was sent: one begun earlier may miss the rule
+/// the create made, and sending it once more would make two.
+#[derive(Debug, Default)]
+pub struct Listings {
+    ticks: std::sync::atomic::AtomicU64,
+    taken: std::sync::Mutex<Taken>,
+}
+
+/// The listings kept, by tenant: the tick each began at, and its rules.
+type Taken = std::collections::BTreeMap<String, (u64, Arc<Vec<Listed>>)>;
+
+impl Listings {
+    /// The next tick: a create sent, or a listing begun.
+    fn tick(&self) -> u64 {
+        self.ticks
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            .saturating_add(1)
+    }
+
+    fn taken(&self) -> std::sync::MutexGuard<'_, Taken> {
+        self.taken
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The custom rules of the tenant *key*, listed after the tick `sent`:
+    /// the run's listing when it was begun after it, else *list*'s (kept,
+    /// unless a later one was).
+    async fn after<F>(
+        &self,
+        key: &str,
+        sent: u64,
+        list: impl FnOnce() -> F,
+    ) -> Result<Arc<Vec<Listed>>, Failure>
+    where
+        F: std::future::Future<Output = Result<Vec<Listed>, Failure>>,
+    {
+        if let Some((begun, rules)) = self.taken().get(key)
+            && *begun > sent
+        {
+            return Ok(Arc::clone(rules));
+        }
+        let begun = self.tick();
+        let rules = Arc::new(list().await?);
+        // The listing begun last is kept: one begun earlier that ends later
+        // serves fewer creates.
+        let mut taken = self.taken();
+        let read = (begun, Arc::clone(&rules));
+        let newest = match taken.remove(key) {
+            Some(kept) => std::cmp::max_by_key(kept, read, |(tick, _)| *tick),
+            None => read,
+        };
+        taken.insert(key.to_owned(), newest);
+        Ok(rules)
     }
 }
 
@@ -750,13 +1113,31 @@ fn tag_set(value: Option<&Json>) -> std::collections::BTreeSet<String> {
     }
 }
 
+/// What Datadog stores in `anomalyDetectionOptions` for an option the rule
+/// leaves out (#3409, read back from every anomaly rule created).
+pub const ANOMALY_DEFAULTS: [(&str, i64); 4] = [
+    ("bucketDuration", 300),
+    ("learningDuration", 24),
+    ("detectionTolerance", 5),
+    ("instantaneousBaselineTimeoutMinutes", 30),
+];
+
+/// What Datadog stores in `newValueOptions` for an option the rule leaves
+/// out (#3409, read back from every new value rule).
+pub const NEW_VALUE_DEFAULTS: [(&str, i64); 2] = [
+    ("learningThreshold", 0),
+    ("instantaneousBaselineTimeoutMinutes", 30),
+];
+
 /// The compiled body with the defaults Datadog holds for what it leaves out
 /// written in (RFC §8.2, "absent equals default"): every query's
-/// `hasOptionalGroupByFields: false`, `groupSignalsBy: []`, and an
-/// impossible travel rule's `detectIpTransition: false`. The comparison reads
-/// it, so a value set on the tenant (a signal grouping, an optional group-by
-/// field turned on in the UI) is a difference; the update sends it, so the
-/// difference is cleared and the next deploy finds the rule unchanged.
+/// `hasOptionalGroupByFields: false`, `groupSignalsBy: []`, an impossible
+/// travel rule's `detectIpTransition: false`, an anomaly rule's
+/// [`ANOMALY_DEFAULTS`] and a new value rule's [`NEW_VALUE_DEFAULTS`], each
+/// with `instantaneousBaseline: false`. The comparison reads it, so a value
+/// set on the tenant (a signal grouping, an optional group-by field turned
+/// on in the UI) is a difference; the update sends it, so the difference is
+/// cleared and the next deploy finds the rule unchanged.
 pub fn with_defaults(compiled: &Json) -> Json {
     let Json::Object(fields) = compiled else {
         return compiled.clone();
@@ -778,6 +1159,31 @@ pub fn with_defaults(compiled: &Json) -> Json {
             .entry("detectIpTransition".to_owned())
             .or_insert(Json::Bool(false));
     }
+    if let Some(Json::Object(options)) = fields.get_mut("options") {
+        for (key, defaults) in [
+            ("anomalyDetectionOptions", &ANOMALY_DEFAULTS[..]),
+            ("newValueOptions", &NEW_VALUE_DEFAULTS[..]),
+        ] {
+            if let Some(Json::Object(method)) = options.get_mut(key) {
+                method
+                    .entry("instantaneousBaseline".to_owned())
+                    .or_insert(Json::Bool(false));
+                for (name, value) in defaults {
+                    method
+                        .entry((*name).to_owned())
+                        .or_insert(Json::Int(*value));
+                }
+            }
+        }
+    }
+    // A `PUT` that leaves a schedule out keeps it: a rule without one clears
+    // it (RFC 0031, probed).
+    if !fields.contains_key("schedulingOptions") {
+        fields.insert("schedulingOptions".to_owned(), Json::Null);
+        fields
+            .entry("calculatedFields".to_owned())
+            .or_insert_with(|| Json::Array(Vec::new()));
+    }
     fields
         .entry("groupSignalsBy".to_owned())
         .or_insert_with(|| Json::Array(Vec::new()));
@@ -788,12 +1194,30 @@ pub fn with_defaults(compiled: &Json) -> Json {
 /// differs from the compiled body, in [`OWNED`]'s order: empty when the rule
 /// is unchanged. Tags are a set; queries and cases keep their order; a
 /// property the body leaves out equals Datadog's default, and what the
-/// answer adds (`id`, `version`, `defaultTags`, …) is not compared.
+/// answer adds (`id`, `version`, `defaultTags`, …) is not compared. An
+/// anomaly rule's `evaluationWindow` is not compared either: Datadog stores
+/// 1800 on every anomaly rule it creates, whatever was sent, and an older
+/// rule keeps its own (#3409), so comparing it would update the rule on
+/// every deploy. A third-party rule's `queries` and `cases` are Datadog's,
+/// derived from its `thirdPartyCases` (RFC 0031), and not compared.
 pub fn differences(compiled: &Json, stored: &Object) -> Vec<&'static str> {
-    let compiled = &with_defaults(compiled);
+    let mut compiled = with_defaults(compiled);
+    let method = compiled
+        .get("options")
+        .and_then(|options| options.get("detectionMethod"))
+        .and_then(Json::as_str)
+        .map(str::to_owned);
+    if method.as_deref() == Some("anomaly_detection")
+        && let Some(Json::Object(options)) = compiled.get_mut("options")
+    {
+        options.shift_remove("evaluationWindow");
+    }
+    let third_party = method.as_deref() == Some("third_party");
+    let compiled = &compiled;
     OWNED
         .iter()
         .copied()
+        .filter(|key| !(third_party && matches!(*key, "queries" | "cases")))
         .filter(|key| {
             let ours = compiled.get(key);
             let theirs = stored.get(*key);
@@ -980,8 +1404,18 @@ pub async fn deploy_rule(
     session: &Session<'_>,
     rule: &RuleDeploy,
 ) -> Result<RuleOutcome, TenantFailure> {
+    deploy_rule_with(session, rule, &Listings::default()).await
+}
+
+/// [`deploy_rule`], an unconfirmed create looked for in *listings* (the
+/// run's).
+pub async fn deploy_rule_with(
+    session: &Session<'_>,
+    rule: &RuleDeploy,
+    listings: &Listings,
+) -> Result<RuleOutcome, TenantFailure> {
     let mut outcome = RuleOutcome::new();
-    match run(session, rule, &mut outcome).await {
+    match run(session, rule, &mut outcome, listings).await {
         Ok(()) => Ok(outcome),
         Err(failure) => Err(TenantFailure::of(failure)),
     }
@@ -991,9 +1425,10 @@ async fn run(
     session: &Session<'_>,
     rule: &RuleDeploy,
     outcome: &mut RuleOutcome,
+    listings: &Listings,
 ) -> Result<(), Failure> {
     let rule_id = match &rule.action {
-        Action::Create => return create(session, rule, outcome).await,
+        Action::Create => return create(session, rule, outcome, listings).await,
         Action::Update(rule_id) | Action::Delete(rule_id) => rule_id,
     };
     outcome.calls.push("GET");
@@ -1005,7 +1440,7 @@ async fn run(
         }
     };
     let Some(stored) = stored else {
-        return gone(session, rule, rule_id, outcome).await;
+        return gone(session, rule, rule_id, outcome, listings).await;
     };
     if stored.get("isDefault") == Some(&Json::Bool(true)) {
         outcome.failure = Some(Event::new(
@@ -1067,14 +1502,14 @@ async fn run(
         }
     };
     if reply.answer.status == 404 {
-        return gone(session, rule, rule_id, outcome).await;
+        return gone(session, rule, rule_id, outcome, listings).await;
     }
     put_answered(&reply, rule, rule_id, outcome);
     Ok(())
 }
 
 /// What the `PUT`'s answer makes of the rule: updated (or disabled), a
-/// concurrent modification (`401`), or Datadog's refusal.
+/// concurrent modification (`409`), or Datadog's refusal.
 fn put_answered(reply: &Reply, rule: &RuleDeploy, rule_id: &str, outcome: &mut RuleOutcome) {
     let action = format!("PUT {RULES_PATH}/{rule_id}");
     match reply.answer.status {
@@ -1088,12 +1523,12 @@ fn put_answered(reply: &Reply, rule: &RuleDeploy, rule_id: &str, outcome: &mut R
                 rule_id.to_owned(),
             ));
         }
-        401 => {
+        409 => {
             outcome.failure = Some(
                 Event::new(
                     CONCURRENT_MODIFICATION,
                     format!(
-                        "Datadog rule {rule_id} changed after deploy read it (HTTP 401 on the \
+                        "Datadog rule {rule_id} changed after deploy read it (HTTP 409 on the \
                          update, which carries the version read): run the deploy again"
                     ),
                 )
@@ -1131,6 +1566,7 @@ async fn gone(
     rule: &RuleDeploy,
     rule_id: &str,
     outcome: &mut RuleOutcome,
+    listings: &Listings,
 ) -> Result<(), Failure> {
     if rule.disable || matches!(rule.action, Action::Delete(_)) {
         outcome.warnings.push(missing(rule_id));
@@ -1145,14 +1581,85 @@ async fn gone(
         outcome.failure = Some(Event::new(code, message.clone()));
         return Ok(());
     }
-    create(session, rule, outcome).await
+    create(session, rule, outcome, listings).await
 }
 
-/// Validation, then the create; the id Datadog answers is recorded.
+/// What a create's `POST` came to.
+enum Posted {
+    /// Datadog created the rule with this id.
+    Created(String),
+    /// No answer, a `5xx`, or an answer with no rule: Datadog may have
+    /// created it.
+    Unconfirmed(Event),
+    /// Datadog refused it.
+    Failed(Event),
+}
+
+/// The create's `POST` of the rule called *quoted*.
+async fn post(session: &Session<'_>, rule: &RuleDeploy, quoted: &str) -> Result<Posted, Failure> {
+    let unconfirmed = |how: &str| {
+        format!(
+            "the create of {quoted} {how}, so Datadog may have created it with an id opentide \
+             does not know; it is not sent again. Find the rule in Datadog: delete it, or record \
+             its id in .opentide/states/deployment/"
+        )
+    };
+    let created = match session.create_rule(&rule.body).await {
+        Ok(created) => created,
+        Err(Failure::NoAnswer(error)) if !matches!(error, ConnectorError::Cancelled) => {
+            return Ok(Posted::Unconfirmed(
+                Event::new(CREATE_UNCONFIRMED, unconfirmed("got no answer"))
+                    .with("detail", error.text()),
+            ));
+        }
+        Err(Failure::Api(error)) if error.status >= 500 || (200..300).contains(&error.status) => {
+            let how = if error.status >= 500 {
+                format!("got HTTP {}", error.status)
+            } else {
+                "was answered with no rule".to_owned()
+            };
+            return Ok(Posted::Unconfirmed(
+                Event::new(CREATE_UNCONFIRMED, unconfirmed(&how)).with("detail", error.to_string()),
+            ));
+        }
+        Err(failure) => return Ok(Posted::Failed(rule_failure(failure)?)),
+    };
+    Ok(
+        match created
+            .get("id")
+            .map(Json::to_text)
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty())
+        {
+            Some(rule_id) => Posted::Created(rule_id),
+            None => Posted::Unconfirmed(Event::new(
+                CREATE_UNCONFIRMED,
+                unconfirmed("was answered with no rule id"),
+            )),
+        },
+    )
+}
+
+/// The rule's `opentide_uuid:<uuid>` tag, lower case, as the body carries
+/// it.
+fn uuid_tag(body: &Json) -> Option<String> {
+    let Some(Json::Array(tags)) = body.get("tags") else {
+        return None;
+    };
+    let head = format!("{}:", opentide_compile::datadog::UUID_TAG);
+    tags.iter()
+        .map(|tag| tag.to_text().trim().to_lowercase())
+        .find(|tag| tag.len() > head.len() && tag.starts_with(&head))
+}
+
+/// Validation, then the create; the id Datadog answers is recorded. A create
+/// Datadog may have made without saying so is looked for in the org's
+/// listing (#3433, [`recover`]).
 async fn create(
     session: &Session<'_>,
     rule: &RuleDeploy,
     outcome: &mut RuleOutcome,
+    listings: &Listings,
 ) -> Result<(), Failure> {
     outcome.calls.push("POST validation");
     if let Err(failure) = session.validate_rule(&rule.body).await {
@@ -1161,53 +1668,105 @@ async fn create(
     }
     let name = rule.body.get("name").map(Json::to_text).unwrap_or_default();
     let quoted = opentide_schema::configuration::repr::quote(&name);
-    let unconfirmed = |how: &str| {
-        format!(
-            "the create of {quoted} {how}, so Datadog may have created it with an id opentide \
-             does not know; it is not sent again. Find the rule in Datadog: delete it, or record \
-             its id in .opentide/states/deployment/"
-        )
-    };
     outcome.calls.push("POST");
-    let created = match session.create_rule(&rule.body).await {
-        Ok(created) => created,
-        Err(Failure::NoAnswer(error)) if !matches!(error, ConnectorError::Cancelled) => {
-            outcome.failure = Some(
-                Event::new(CREATE_UNCONFIRMED, unconfirmed("got no answer"))
-                    .with("detail", error.text()),
-            );
-            return Ok(());
+    let sent = listings.tick();
+    match post(session, rule, &quoted).await? {
+        Posted::Created(rule_id) => created(outcome, rule_id),
+        Posted::Failed(failure) => outcome.failure = Some(failure),
+        Posted::Unconfirmed(unconfirmed) => {
+            recover(
+                session,
+                rule,
+                outcome,
+                (listings, sent),
+                (&quoted, unconfirmed),
+            )
+            .await?;
         }
-        Err(Failure::Api(error)) if error.status >= 500 || (200..300).contains(&error.status) => {
-            let how = if error.status >= 500 {
-                format!("got HTTP {}", error.status)
-            } else {
-                "was answered with no rule".to_owned()
-            };
-            outcome.failure = Some(
-                Event::new(CREATE_UNCONFIRMED, unconfirmed(&how)).with("detail", error.to_string()),
-            );
-            return Ok(());
-        }
-        Err(failure) => {
-            outcome.failure = Some(rule_failure(failure)?);
-            return Ok(());
-        }
-    };
-    let Some(rule_id) = created
-        .get("id")
-        .map(Json::to_text)
-        .map(|id| id.trim().to_owned())
-        .filter(|id| !id.is_empty())
-    else {
-        outcome.failure = Some(Event::new(
-            CREATE_UNCONFIRMED,
-            unconfirmed("was answered with no rule id"),
-        ));
+    }
+    Ok(())
+}
+
+/// A rule created with this id: recorded.
+fn created(outcome: &mut RuleOutcome, rule_id: String) {
+    outcome.done = Some((RULE_CREATED, rule_id.clone()));
+    outcome.state = IdChange::Record(rule_id);
+}
+
+/// A create Datadog did not confirm, looked for among the org's custom
+/// rules listed after it was sent (`sent`), by the rule's uuid tag: none, it
+/// is sent once more; one, its id is recorded ([`CREATE_CONFIRMED`]); more,
+/// the rule fails naming them ([`RULE_DUPLICATED`]). A listing that fails
+/// leaves the create *unconfirmed*.
+async fn recover(
+    session: &Session<'_>,
+    rule: &RuleDeploy,
+    outcome: &mut RuleOutcome,
+    (listings, sent): (&Listings, u64),
+    (quoted, unconfirmed): (&str, Event),
+) -> Result<(), Failure> {
+    let Some(tag) = uuid_tag(&rule.body) else {
+        outcome.failure = Some(unconfirmed);
         return Ok(());
     };
-    outcome.done = Some(("datadog_rule_created", rule_id.clone()));
-    outcome.state = IdChange::Record(rule_id);
+    outcome.calls.push("GET rules");
+    let key = format!("{}\n{}", session.tenant(), session.base());
+    let listed = match listings.after(&key, sent, || session.list_rules()).await {
+        Ok(listed) => listed,
+        Err(Failure::NoAnswer(ConnectorError::Cancelled)) => {
+            return Err(Failure::NoAnswer(ConnectorError::Cancelled));
+        }
+        Err(failure) => {
+            outcome.failure = Some(unconfirmed.with("listing", TenantFailure::of(failure).message));
+            return Ok(());
+        }
+    };
+    let found: Vec<&str> = listed
+        .iter()
+        .filter(|listed| {
+            listed
+                .tags
+                .iter()
+                .any(|held| held.trim().eq_ignore_ascii_case(&tag))
+        })
+        .map(|listed| listed.id.as_str())
+        .collect();
+    match found.as_slice() {
+        [] => {
+            outcome.calls.push("POST");
+            match post(session, rule, quoted).await? {
+                Posted::Created(rule_id) => created(outcome, rule_id),
+                Posted::Failed(failure) | Posted::Unconfirmed(failure) => {
+                    outcome.failure = Some(failure);
+                }
+            }
+        }
+        [rule_id] => {
+            outcome.warnings.push(
+                Event::new(
+                    CREATE_CONFIRMED,
+                    format!(
+                        "the create of {quoted} was not confirmed, and the org's rules hold one \
+                         tagged {tag}: Datadog rule {rule_id}, whose id is recorded"
+                    ),
+                )
+                .with("detail", unconfirmed.message),
+            );
+            created(outcome, (*rule_id).to_owned());
+        }
+        many => {
+            outcome.failure = Some(Event::new(
+                RULE_DUPLICATED,
+                format!(
+                    "the create of {quoted} was not confirmed, and the org's rules hold {} tagged \
+                     {tag}: {}. Delete all but one in Datadog and record its id in \
+                     .opentide/states/deployment/, or delete them all and deploy again",
+                    many.len(),
+                    many.join(", ")
+                ),
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -1386,8 +1945,13 @@ async fn search(
     }
 }
 
-/// Runs `request` through Logs Search: pages by `meta.page.after` until the
-/// limit, at most [`MAX_ROWS`] events. `--index` names the indexes.
+/// Runs `request` through Logs Search: pages by `meta.page.after` until it
+/// holds one event more than the limit (so a cut search reads `truncated`),
+/// whatever the limit at most [`MAX_QUERY_LIMIT`]` + 1`, the cap `opentide
+/// query --limit` and the SDK share with every platform (#3416). `--index`
+/// names the indexes.
+///
+/// [`MAX_QUERY_LIMIT`]: crate::connector::MAX_QUERY_LIMIT
 ///
 /// # Errors
 ///
@@ -1396,7 +1960,8 @@ pub async fn run_query(
     session: &Session<'_>,
     request: &QueryRequest,
 ) -> Result<QueryOutcome, ConnectorError> {
-    let wanted = request.limit.saturating_add(1).min(MAX_ROWS);
+    let limit = request.limit.min(crate::connector::MAX_QUERY_LIMIT);
+    let wanted = limit.saturating_add(1);
     let mut rows: Vec<Row> = Vec::new();
     // Read on only after a page that brought rows, while fewer than `wanted`
     // are held (`paging::Rows`, proved): at most `wanted` pages, whatever
@@ -1436,18 +2001,11 @@ pub async fn run_query(
             _ => break,
         }
     }
-    let shown: Vec<Row> = rows.iter().take(request.limit).cloned().collect();
-    let mut warnings = Vec::new();
-    if request.limit >= MAX_ROWS && rows.len() >= MAX_ROWS {
-        warnings.push(format!(
-            "opentide reads at most {MAX_ROWS} Datadog events per search"
-        ));
-    }
+    let shown: Vec<Row> = rows.iter().take(limit).cloned().collect();
     Ok(QueryOutcome {
         columns: columns_of(&shown),
-        truncated: rows.len() > request.limit,
+        truncated: rows.len() > shown.len(),
         rows: shown,
-        warnings,
         language: Some("datadog".to_owned()),
         ..QueryOutcome::default()
     })
@@ -1501,6 +2059,8 @@ pub fn check_window(end: jiff::Timestamp) -> crate::connector::TimeWindow {
 /// The platform: a deployer, a prober, a live validator and a query runner.
 pub struct Datadog {
     clock: Arc<dyn Clock>,
+    /// The org's listings of the run, by tenant (#3433).
+    listings: Listings,
 }
 
 impl std::fmt::Debug for Datadog {
@@ -1523,7 +2083,10 @@ impl Datadog {
 
     /// The platform, waiting on `clock` (a test's).
     pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
-        Self { clock }
+        Self {
+            clock,
+            listings: Listings::default(),
+        }
     }
 
     /// A session for `cx`.
@@ -1636,7 +2199,9 @@ impl Deployer for Datadog {
                 Err(Failure::NoAnswer(error)) => return Err(DeployError::from(error)),
                 Err(failure) => return Err(tenant_failed(TenantFailure::of(failure))),
             };
-            let outcome = deploy_rule(&session, &rule).await.map_err(tenant_failed)?;
+            let outcome = deploy_rule_with(&session, &rule, &self.listings)
+                .await
+                .map_err(tenant_failed)?;
             let done = DeployOutcome::with_id_change(
                 outcome.state.clone(),
                 &request.rule_id,
@@ -1788,6 +2353,154 @@ impl crate::connector::Auditor for Datadog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rules(ids: &[&str]) -> Vec<Listed> {
+        ids.iter()
+            .map(|id| Listed {
+                id: (*id).to_owned(),
+                tags: Vec::new(),
+            })
+            .collect()
+    }
+
+    fn ids(listed: &[Listed]) -> Vec<&str> {
+        listed.iter().map(|listed| listed.id.as_str()).collect()
+    }
+
+    /// A listing serves a create only when it was begun after the create
+    /// was sent, and each tenant keeps its own (#3433).
+    #[tokio::test]
+    async fn a_listing_serves_only_the_creates_sent_before_it_began() {
+        let listings = Listings::default();
+        let first = listings.tick();
+        let second = listings.tick();
+        let listed = listings
+            .after("lab", first, || async { Ok(rules(&["a"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["a"]);
+        // Sent before that listing began: it is the run's.
+        let listed = listings
+            .after("lab", second, || async { Ok(rules(&["unused"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["a"]);
+        // Sent after it began: listed again, and that one is kept.
+        let third = listings.tick();
+        let listed = listings
+            .after("lab", third, || async { Ok(rules(&["a", "b"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["a", "b"]);
+        let listed = listings
+            .after("lab", third, || async { Ok(rules(&["unused"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["a", "b"]);
+        // Another tenant lists its own.
+        let listed = listings
+            .after("prod", first, || async { Ok(rules(&["p"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["p"]);
+        // A listing that fails keeps nothing.
+        let fourth = listings.tick();
+        let failed = listings
+            .after("lab", fourth, || async {
+                Err(Failure::RateLimited("held".to_owned()))
+            })
+            .await;
+        assert!(matches!(failed, Err(Failure::RateLimited(_))));
+        let listed = listings
+            .after("lab", fourth, || async { Ok(rules(&["c"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["c"]);
+    }
+
+    /// A listing begun earlier that ends later does not replace a later
+    /// one's.
+    #[tokio::test]
+    async fn a_listing_begun_earlier_never_replaces_a_later_one() {
+        let listings = Listings::default();
+        let sent = listings.tick();
+        let later = listings.tick();
+        listings
+            .taken()
+            .insert("lab".to_owned(), (later, Arc::new(rules(&["later"]))));
+        // `sent` is before `later`, so the kept listing serves it.
+        let listed = listings
+            .after("lab", sent, || async { Ok(rules(&["unused"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["later"]);
+        // One begun now, for a create sent after `later`, replaces it.
+        let listed = listings
+            .after("lab", later, || async { Ok(rules(&["now"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["now"]);
+        assert_eq!(ids(&listings.taken()["lab"].1), ["now"]);
+        // A listing that began before the kept one does not replace it.
+        let kept = listings.taken()["lab"].0;
+        listings
+            .taken()
+            .insert("lab".to_owned(), (kept + 10, Arc::new(rules(&["newer"]))));
+        let listed = listings
+            .after("lab", kept + 10, || async { Ok(rules(&["older"])) })
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed), ["older"]);
+        assert_eq!(ids(&listings.taken()["lab"].1), ["newer"]);
+    }
+
+    #[test]
+    fn a_listing_keeps_the_custom_rules_with_an_id() {
+        assert_eq!(
+            listed(json(r#"{"id": " a ", "tags": ["x:1", "opentide_uuid:u"]}"#)),
+            Some(Listed {
+                id: "a".to_owned(),
+                tags: vec!["x:1".to_owned(), "opentide_uuid:u".to_owned()],
+            })
+        );
+        assert_eq!(
+            listed(json(r#"{"id": "a"}"#)),
+            Some(Listed {
+                id: "a".to_owned(),
+                tags: Vec::new(),
+            })
+        );
+        for left_out in [
+            r#"{"id": "a", "isDefault": true}"#,
+            r#"{"id": "a", "isDeleted": true}"#,
+            r#"{"id": " "}"#,
+            r#"{"tags": []}"#,
+            r#"["a"]"#,
+        ] {
+            assert_eq!(listed(json(left_out)), None, "{left_out}");
+        }
+        assert!(
+            listed(json(
+                r#"{"id": "a", "isDefault": false, "isDeleted": false}"#
+            ))
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn the_uuid_tag_is_read_from_the_body() {
+        assert_eq!(
+            uuid_tag(&json(
+                r#"{"tags": ["source:okta", " OPENTIDE_UUID:AB-1 "]}"#
+            ))
+            .as_deref(),
+            Some("opentide_uuid:ab-1")
+        );
+        assert_eq!(uuid_tag(&json(r#"{"tags": ["opentide_uuid:"]}"#)), None);
+        assert_eq!(uuid_tag(&json(r#"{"tags": ["source:okta"]}"#)), None);
+        assert_eq!(uuid_tag(&json(r#"{"tags": "opentide_uuid:a"}"#)), None);
+        assert_eq!(uuid_tag(&json(r#"{}"#)), None);
+    }
 
     fn json(text: &str) -> Json {
         serde_json::from_str(text).unwrap_or(Json::Null)
@@ -2047,6 +2760,297 @@ mod tests {
                 "groupSignalsBy"
             ]
         );
+    }
+
+    /// An anomaly rule as opentide compiles it, and as Datadog answers it
+    /// once created (#3409, read back from a live organisation): the window
+    /// it stores is 1800 whatever was sent, and the defaults of
+    /// `anomalyDetectionOptions` filled in.
+    fn anomaly(window: i64) -> (Json, Object) {
+        let compiled = json(&format!(
+            r#"{{"name": "r", "type": "log_detection", "isEnabled": true,
+                "queries": [{{"name": "failed", "query": "source:sshd", "dataSource": "logs",
+                             "aggregation": "count", "groupByFields": [], "distinctFields": []}}],
+                "cases": [{{"name": "", "status": "low", "condition": "failed > 0.99",
+                           "notifications": []}}],
+                "options": {{"detectionMethod": "anomaly_detection", "evaluationWindow": {window},
+                            "keepAlive": 3600, "maxSignalDuration": 86400,
+                            "decreaseCriticalityBasedOnEnv": false,
+                            "anomalyDetectionOptions": {{}}}},
+                "hasExtendedTitle": false, "message": "m", "tags": ["a:1"]}}"#
+        ));
+        let stored = object(
+            r#"{"id": "ks2-z1a-sj2", "version": 2, "name": "r", "isEnabled": true,
+                "isDefault": false, "isDeleted": false,
+                "queries": [{"query": "source:sshd", "groupByFields": [],
+                             "hasOptionalGroupByFields": false, "distinctFields": [],
+                             "aggregation": "count", "name": "failed", "dataSource": "logs"}],
+                "options": {"evaluationWindow": 1800, "detectionMethod": "anomaly_detection",
+                            "maxSignalDuration": 86400, "keepAlive": 3600,
+                            "anomalyDetectionOptions": {"bucketDuration": 300,
+                                "learningDuration": 24, "detectionTolerance": 5,
+                                "instantaneousBaseline": false,
+                                "instantaneousBaselineTimeoutMinutes": 30},
+                            "decreaseCriticalityBasedOnEnv": false},
+                "cases": [{"name": "", "status": "low", "notifications": [],
+                           "condition": "failed > 0.99"}],
+                "tags": ["a:1"], "hasExtendedTitle": false, "type": "log_detection",
+                "filters": [], "groupSignalsBy": [], "message": "m"}"#,
+        );
+        (compiled, stored)
+    }
+
+    #[test]
+    fn an_anomaly_rule_datadog_stored_with_its_own_window_is_unchanged() {
+        for window in [300, 900, 1800, 3600] {
+            let (compiled, stored) = anomaly(window);
+            assert_eq!(
+                differences(&compiled, &stored),
+                Vec::<&str>::new(),
+                "{window}"
+            );
+        }
+        // An existing rule keeps the window it holds: still unchanged.
+        let (compiled, mut stored) = anomaly(1800);
+        if let Some(Json::Object(options)) = stored.get_mut("options") {
+            options.insert("evaluationWindow".into(), Json::Int(3600));
+        }
+        assert_eq!(differences(&compiled, &stored), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn an_anomaly_option_changed_on_the_tenant_is_a_difference() {
+        for (key, value) in [
+            ("instantaneousBaseline", Json::Bool(true)),
+            ("instantaneousBaselineTimeoutMinutes", Json::Int(60)),
+            ("bucketDuration", Json::Int(1800)),
+            ("learningDuration", Json::Int(168)),
+            ("detectionTolerance", Json::Int(3)),
+        ] {
+            let (compiled, mut stored) = anomaly(1800);
+            if let Some(Json::Object(options)) = stored.get_mut("options")
+                && let Some(Json::Object(method)) = options.get_mut("anomalyDetectionOptions")
+            {
+                method.insert(key.into(), value);
+            }
+            assert_eq!(differences(&compiled, &stored), ["options"], "{key}");
+        }
+        // Another method's window is still compared.
+        let (mut compiled, stored) = anomaly(1800);
+        if let Some(Json::Object(options)) = compiled.get_mut("options") {
+            options.insert("detectionMethod".into(), Json::str("threshold"));
+            options.insert("evaluationWindow".into(), Json::Int(300));
+        }
+        assert_eq!(differences(&compiled, &stored), ["options"]);
+    }
+
+    /// A method's options in a body, as compact JSON.
+    fn at(body: &Json, method: &str) -> String {
+        body.get("options")
+            .and_then(|options| options.get(method))
+            .map(Json::to_compact)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_defaults_written_in_are_datadogs() {
+        let (compiled, _) = anomaly(1800);
+        let filled = with_defaults(&compiled);
+        assert_eq!(
+            at(&filled, "anomalyDetectionOptions"),
+            r#"{"instantaneousBaseline":false,"bucketDuration":300,"learningDuration":24,"detectionTolerance":5,"instantaneousBaselineTimeoutMinutes":30}"#
+        );
+        // What the block sets is kept.
+        let set = json(
+            r#"{"options": {"newValueOptions": {"forgetAfter": 7, "learningThreshold": 1,
+                "instantaneousBaseline": true},
+                "anomalyDetectionOptions": {"bucketDuration": 1800}}}"#,
+        );
+        let filled = with_defaults(&set);
+        assert_eq!(
+            at(&filled, "newValueOptions"),
+            r#"{"forgetAfter":7,"learningThreshold":1,"instantaneousBaseline":true,"instantaneousBaselineTimeoutMinutes":30}"#
+        );
+        assert_eq!(
+            filled
+                .get("options")
+                .and_then(|options| options.get("anomalyDetectionOptions"))
+                .and_then(|method| method.get("bucketDuration")),
+            Some(&Json::Int(1800))
+        );
+        // A rule of no method has none.
+        let plain = with_defaults(&json(r#"{"options": {"keepAlive": 60}}"#));
+        assert_eq!(
+            plain
+                .get("options")
+                .map(Json::to_compact)
+                .unwrap_or_default(),
+            r#"{"keepAlive":60}"#
+        );
+    }
+
+    #[test]
+    fn a_new_value_rule_datadog_stored_with_its_defaults_is_unchanged() {
+        let compiled = json(
+            r#"{"name": "r", "isEnabled": true,
+                "options": {"detectionMethod": "new_value", "keepAlive": 3600,
+                            "maxSignalDuration": 86400,
+                            "newValueOptions": {"forgetAfter": 7, "learningMethod": "duration",
+                                                "learningDuration": 7}}}"#,
+        );
+        let stored = object(
+            r#"{"name": "r", "isEnabled": true,
+                "options": {"evaluationWindow": 0, "detectionMethod": "new_value",
+                            "maxSignalDuration": 86400, "keepAlive": 3600,
+                            "newValueOptions": {"forgetAfter": 7, "learningDuration": 7,
+                                "learningThreshold": 0, "learningMethod": "duration",
+                                "instantaneousBaseline": false,
+                                "instantaneousBaselineTimeoutMinutes": 30}}}"#,
+        );
+        assert_eq!(differences(&compiled, &stored), Vec::<&str>::new());
+        let mut edited = stored.clone();
+        if let Some(Json::Object(options)) = edited.get_mut("options")
+            && let Some(Json::Object(method)) = options.get_mut("newValueOptions")
+        {
+            method.insert("learningThreshold".into(), Json::Int(1));
+        }
+        assert_eq!(differences(&compiled, &edited), ["options"]);
+    }
+
+    #[test]
+    fn a_target_is_the_block_field_it_names() {
+        for (target, path) in [
+            ("evaluationWindow", Some("detection.window")),
+            ("options.evaluationWindow", Some("detection.window")),
+            (
+                "options.newValueOptions.learningThreshold",
+                Some("detection.learning_threshold"),
+            ),
+            ("learningThreshold", Some("detection.learning_threshold")),
+            ("learningMethod", Some("detection.learning_threshold")),
+            ("learningDuration", Some("detection.learning")),
+            (
+                "baselineUserLocations",
+                Some("detection.baseline_user_locations"),
+            ),
+            ("baselineUserLocationsDuration", Some("detection.learning")),
+            ("forgetAfter", Some("detection.forget_after")),
+            ("bucketDuration", Some("detection.bucket")),
+            ("detectionTolerance", Some("detection.tolerance")),
+            (
+                "detectIpTransition",
+                Some("detection.detect_ip_transitions"),
+            ),
+            ("detectionMethod", Some("detection.method")),
+            ("keepAlive", Some("signal.keep_alive")),
+            ("maxSignalDuration", Some("signal.max_duration")),
+            ("groupSignalsBy", Some("signal.group_by")),
+            (
+                "decreaseCriticalityBasedOnEnv",
+                Some("signal.downgrade_non_production"),
+            ),
+            (
+                "hasExtendedTitle",
+                Some("signal.group_in_notification_title"),
+            ),
+            ("tags", Some("tags")),
+            ("message", Some("message")),
+            ("cases", Some("cases")),
+            ("queries", Some("queries")),
+            ("cases[0]", Some("cases.0")),
+            ("queries[12]", Some("queries.12")),
+            ("cases[0].condition", Some("cases.0.condition")),
+            // A dotted index reads as a bracketed one.
+            ("cases.0.condition", Some("cases.0.condition")),
+            ("cases.x.condition", None),
+            ("queries.1x", None),
+            ("queries[x].query", None),
+            ("cases[1].name", Some("cases.1.name")),
+            ("cases[2].status", Some("cases.2.severity")),
+            ("cases[3].notifications", Some("cases.3.notify")),
+            ("queries[1].query", Some("queries.1.query")),
+            ("queries[1].name", Some("queries.1.name")),
+            ("queries[1].dataSource", Some("queries.1.from")),
+            ("queries[1].groupByFields", Some("queries.1.group_by")),
+            (
+                "queries[1].hasOptionalGroupByFields",
+                Some("queries.1.keep_missing_groups"),
+            ),
+            (
+                "queries[1].distinctFields",
+                Some("queries.1.count_distinct"),
+            ),
+            ("queries[1].metrics", Some("queries.1")),
+            ("queries[1].metric", Some("queries.1")),
+            (" tags ", Some("tags")),
+            // Unknown, or not a target: the caller keeps Datadog's text.
+            ("queries[1].aggregation", None),
+            ("cases[0].actions", None),
+            ("cases[x].condition", None),
+            ("cases[].condition", None),
+            ("cases[0", None),
+            ("cases[0][1]", None),
+            ("filters", None),
+            ("options", None),
+            ("options.newValueOptions", None),
+            ("newValueOptions.forgetAfter", None),
+            ("", None),
+            ("name", None),
+        ] {
+            assert_eq!(block_path(target).as_deref(), path, "{target:?}");
+        }
+    }
+
+    #[test]
+    fn a_detail_reads_its_message_after_its_target() {
+        let text = |detail: &str| detail_text(&json(detail));
+        assert_eq!(
+            text(r#"{"code":"c","message":"m","target":"tags"}"#).as_deref(),
+            Some("tags: m")
+        );
+        assert_eq!(
+            text(r#"{"code":"c","target":"x[1]"}"#).as_deref(),
+            Some("x[1]: c")
+        );
+        assert_eq!(text(r#"{"message":"m","target":""}"#).as_deref(), Some("m"));
+        assert_eq!(
+            text(r#"{"message":"m","target":null}"#).as_deref(),
+            Some("m")
+        );
+        assert_eq!(
+            text(r#"{"message":"m","target":7}"#).as_deref(),
+            Some("7: m")
+        );
+        assert_eq!(text(r#"{"target":"tags"}"#), None);
+        assert_eq!(text(r#""plain""#).as_deref(), Some("plain"));
+        assert_eq!(text("null"), None);
+        assert_eq!(text(r#""  ""#), None);
+    }
+
+    #[test]
+    fn a_refusal_is_read_in_the_first_shape_that_holds_a_reason() {
+        let read = |body: &str| reasons(&json(body));
+        // `errors[]` first, while it says something.
+        assert_eq!(
+            read(r#"{"errors":["a"],"error":{"message":"b"},"detail":"c"}"#),
+            ["a"]
+        );
+        assert_eq!(
+            read(r#"{"errors":[""],"error":{"message":"b"},"detail":"c"}"#),
+            ["b"]
+        );
+        assert_eq!(
+            read(r#"{"error":{"details":[],"message":"b"},"detail":"c"}"#),
+            ["b"]
+        );
+        assert_eq!(read(r#"{"error":{"details":"x","code":"C"}}"#), ["C"]);
+        assert_eq!(read(r#"{"error":{}, "title":"t"}"#), ["t"]);
+        assert_eq!(read(r#"{"error":"e"}"#), ["e"]);
+        assert_eq!(read(r#"{"error":" ","detail":"d"}"#), ["d"]);
+        assert_eq!(read(r#"{"error":7,"detail":"d","title":"t"}"#), ["d"]);
+        assert_eq!(read(r#"{"detail":"","title":"t"}"#), ["t"]);
+        assert!(read(r#"{"message":"m"}"#).is_empty());
+        assert!(read("[1]").is_empty());
     }
 
     #[test]

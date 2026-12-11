@@ -1,11 +1,16 @@
 """Catch slow drift in the throughput counts (nightly.yml's `throughput-drift`, #2507).
 
-`cargo xtask throughput --check` holds each count to its budget within 3%. A
-count that creeps up a few tenths of a percent a merge stays inside that for
-weeks, and the next record absorbs it (#2505 re-recorded 41 counts that had
-risen by up to 3.0%, none of them from a recent merge). This looks at what the
-gate lets through: a count more than THRESHOLD_PERCENT away from its budget,
-on the same side, in each of the last RUNS counted pushes to the base branch.
+`cargo xtask throughput --check` holds each count to its budget within
+`DRIFT_TOLERANCE` (xtask/src/throughput.rs), over and under, where the budgets
+were recorded. A gain or a creep must be recorded in the pull request that
+made it, so on the pinned image this finds nothing; it is the backstop for what
+the gate cannot see: two pull requests that each pass against the base and
+together do not, a push straight to the base branch, a budget file that went
+stale after a change to the runner image, or the gate's 3% band on an
+environment other than the one the budgets name. It looks at what gets
+through: a count more than THRESHOLD_PERCENT away from its budget, on the same
+side, in each of the last RUNS counted pushes to the base branch (#2507). The
+threshold is the gate's: tests/test_ci/test_throughput_drift.py holds them equal.
 
 Each push whose throughput job ran leaves ``counts.json`` (xtask's
 ``counts_json``: every count beside the budget it was held to) as the
@@ -44,7 +49,8 @@ ARTIFACT = "throughput-counts"
 #: The file inside it, and the layout xtask writes (`COUNTS_SCHEMA`).
 COUNTS_FILE = "counts.json"
 SCHEMA = 1
-#: How far from its budget a count is before it drifts: a third of the gate's 3%.
+#: How far from its budget a count is before it drifts: the gate's own
+#: DRIFT_TOLERANCE (1%), so a count the gate would refuse is one this reports.
 THRESHOLD_PERCENT = 1.0
 #: How many consecutive counted pushes it takes.
 RUNS = 3
@@ -137,8 +143,9 @@ def report(
     lines = [
         f"{len(drifted)} throughput count(s) stayed more than {threshold:g}% off their "
         f"budget in each of the last {len(documents)} counted pushes ({shas}). The gate "
-        "allows 3%, so a count can creep up inside it for weeks and the next record "
-        "absorbs it (#2507).",
+        "refuses that in the pull request that moves it, so one of these got through: "
+        "two pull requests that passed apart, a push to the base branch without a "
+        "record, or a change of the runner image (#2507).",
         "",
         "| language | pass | direction | change per run, newest first |",
         "|---|---|---|---|",
@@ -152,8 +159,9 @@ def report(
         "Find the merge that moved each rising count (the Throughput job's table on each "
         "push to the base branch shows every count; `cargo xtask throughput --language "
         "<name>` counts one language), recover it if it was not intended, or record the "
-        "budgets again with the reason (ADR 0014, `docs/engine/THROUGHPUT.md`, "
-        '"Drift"). A falling count is a gain to record.',
+        "budgets again with the reason: `cargo xtask throughput --record` on the pinned "
+        'image (ADR 0014, `docs/engine/THROUGHPUT.md`, "Record the budgets"). A '
+        "falling count is a gain to record the same way.",
     ]
     return "\n".join(lines) + "\n"
 

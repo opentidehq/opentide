@@ -1,0 +1,1 @@
+SigninLogs | join kind=leftouter hint.strategy=SHUFFLE hint.remote=Local (SigninLogs | project UserPrincipalName, AppId) on $left.UserPrincipalName == $right.UserPrincipalName | sort hint.strategy=splitBlock by TimeGenerated | top hint.progressive_top=true 10 by TimeGenerated

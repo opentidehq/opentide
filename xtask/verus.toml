@@ -79,7 +79,9 @@ verified = [
   "opentide-cassette",
   # `regexp`: every automaton is well formed, `determinize` gives a
   # deterministic one and `totalize` a total one, so `minimize_9` indexes
-  # nothing out of range and its refinement ends within `n` rounds (#2648);
+  # nothing out of range, and its refinement (Hopcroft's, #3487) indexes only
+  # states, blocks and cells, ends within its work budget and numbers each
+  # block below `n` (#2648);
   # `graylog`: a regex body's scan panics on none, its findings are whole
   # characters at their byte offsets, and the masked copy keeps every
   # character's byte offset (#2647); `scan`, `lexer`: the phrase and
@@ -143,7 +145,10 @@ verified = [
   # versions order by number and read back, and migration moves forward and ends;
   # the revision dispatch is the module doc's table, and the family's newest is its greatest version;
   # the configuration merge's run of tables, its keys in first-appearance order and their
-  # chains, and its plan is the documented pairwise merge folded left.
+  # chains, and its plan is the documented pairwise merge folded left;
+  # `configuration::modifiers::edit`: each modifier edit meets its law (set reads back,
+  # fill only over absent or null, prefix and suffix add the exact text, unset is local)
+  # and changes nothing off its path.
   "opentide-schema",
   # the deploy gates and routing; status promotion's splices; the link and
   # folder walks end and visit each once; Splunk's schedules and lookbacks;

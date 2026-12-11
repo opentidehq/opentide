@@ -582,25 +582,31 @@ pub struct PlatformIdentity {
     pub description: String,
 }
 
-/// `[modifiers.conditions]`.
+/// `[modifiers.conditions]`: every condition set must hold. The checks the
+/// model cannot state (an empty list, `default` beside another condition, a
+/// status or tenant that does not exist) are
+/// [`super::modifiers::read`]'s.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModifierConditions {
-    /// Statuses it applies to: the `status` of the rule's platform block.
+    /// Statuses it applies to: the `status` of the rule's platform block is one of them.
     #[serde(default)]
     pub status: Option<Vec<String>>,
-    /// Flags it applies to: any one of the `flags` of the rule's platform block.
+    /// Flags it applies to: the rule's platform block has one of them in its `flags`.
     #[serde(default)]
     pub flags: Option<Vec<String>>,
     /// Names of the tenants it applies to.
     #[serde(default)]
     pub tenants: Option<Vec<String>>,
-    /// Apply to every rule, when no other condition is set.
+    /// `true` alone: apply to every rule.
     #[serde(default)]
     pub default: Option<bool>,
 }
 
-/// `[[modifiers]]`.
+/// `[[modifiers]]`: edits of a rule's platform block, made as the rule is
+/// sent to a tenant, when the conditions hold. Each operation is a table of
+/// the block's fields, nested as the block nests them
+/// ([`super::modifiers`]).
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Modifier {
@@ -612,10 +618,26 @@ pub struct Modifier {
     pub description: Option<String>,
     /// When the modifier applies.
     pub conditions: ModifierConditions,
-    /// Rule values to set, keyed by dotted platform field path.
-    #[serde(skip_serializing)]
-    #[schemars(with = "BTreeMap<String, serde_json::Value>")]
-    pub modifications: BTreeMap<String, NodeRef>,
+    /// Fields to set to these values.
+    #[serde(default, skip_serializing)]
+    #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
+    pub set: Option<BTreeMap<String, NodeRef>>,
+    /// Fields to set to these values where the rule leaves them unset.
+    #[serde(default, skip_serializing)]
+    #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
+    pub fill: Option<BTreeMap<String, NodeRef>>,
+    /// Text fields to write this text before.
+    #[serde(default, skip_serializing)]
+    #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
+    pub prefix: Option<BTreeMap<String, NodeRef>>,
+    /// Text fields to write this text after.
+    #[serde(default, skip_serializing)]
+    #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
+    pub suffix: Option<BTreeMap<String, NodeRef>>,
+    /// Fields to remove: `<field> = true`.
+    #[serde(default, skip_serializing)]
+    #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
+    pub unset: Option<BTreeMap<String, NodeRef>>,
 }
 
 /// A tenant `ssl`: a boolean, a `$NAME` placeholder, or a boolean word.
@@ -1375,13 +1397,189 @@ pub struct SysdigSetup {
     pub url: String,
     /// API token: a `$NAME` placeholder.
     pub api_token: EnvPlaceholder,
-    /// Runtime policies every new rule joins.
+    /// Runtime policies every new rule joins when its block names none,
+    /// keyed by policy type: `{ id, name }` each, `name` a label only
+    /// (sysdig-1.1, Tenant setup).
     #[serde(default)]
-    pub policies: Vec<String>,
+    #[from_node(with = "sysdig_tenant_policies")]
+    #[schemars(schema_with = "sysdig_tenant_policies_schema")]
+    pub policies: SysdigTenantPolicies,
     /// Tags added to every rule.
     #[serde(default)]
     pub tags: Option<Vec<String>>,
 }
+
+/// One policy of `[tenants.setup.policies]`: its Sysdig id and, for readers
+/// of the file, a label. Deploy addresses the policy by `id` alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SysdigTenantPolicy {
+    /// The Sysdig policy id, a positive integer.
+    #[schemars(range(min = 1))]
+    pub id: i64,
+    /// A label: the policy's name on the tenant, as the file's reader knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// `[tenants.setup.policies]`: each policy type a custom rule may join
+/// ([`opentide_core::sysdig::TARGET_POLICY_TYPES`]) to its policies, in file
+/// order.
+pub type SysdigTenantPolicies = indexmap::IndexMap<String, Vec<SysdigTenantPolicy>>;
+
+/// The editor schema of [`SysdigTenantPolicies`]: a table whose keys are
+/// the ten policy types, each an array of [`SysdigTenantPolicy`].
+fn sysdig_tenant_policies_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let entry = generator.subschema_for::<SysdigTenantPolicy>();
+    schemars::json_schema!({
+        "type": "object",
+        "propertyNames": { "enum": opentide_core::sysdig::TARGET_POLICY_TYPES },
+        "additionalProperties": { "type": "array", "items": entry },
+    })
+}
+
+/// `[tenants.setup.policies]` (sysdig-1.1, Tenant setup). Anything but a
+/// table of the policy types a rule may join, each an array of `{ id, name }`
+/// (a list of policy names included), a key that is not such a type, an
+/// entry without an integer `id` of at least 1, an entry key other than `id`
+/// and `name`, a `name` that is not a string, or an id repeated within one
+/// type, is `sysdig_tenant_policies`, at the value it concerns.
+pub fn sysdig_tenant_policies(node: Node<'_>, cx: &mut Context) -> Option<SysdigTenantPolicies> {
+    // A configuration is TOML, which has no null: an absent `policies` is
+    // the field's default, and anything else not a table is refused.
+    let Value::Map(entries) = node.value() else {
+        tenant_policies_error(
+            cx,
+            "policies is a table of policy types, each an array of { id, name }",
+            node,
+        );
+        return None;
+    };
+    let mut policies = SysdigTenantPolicies::new();
+    let mut valid = true;
+    for entry in entries {
+        let kind = entry.key.as_str().unwrap_or_default().to_owned();
+        let listed = cx
+            .child(PathSegment::Key(kind.clone()), entry.value, |value, cx| {
+                if opentide_core::sysdig::is_target(&kind) {
+                    return tenant_policies_of_type(&kind, value, cx);
+                }
+                tenant_policies_error(
+                    cx,
+                    format!(
+                        "{} is not a policy type a custom rule joins; expected one of: {}",
+                        super::repr::quote(&kind),
+                        opentide_core::sysdig::TARGET_POLICY_TYPES.join(", ")
+                    ),
+                    value,
+                );
+                None
+            })
+            .flatten();
+        match listed {
+            Some(listed) => {
+                policies.insert(kind, listed);
+            }
+            None => valid = false,
+        }
+    }
+    valid.then_some(policies)
+}
+
+/// A `sysdig_tenant_policies` error at `node`.
+fn tenant_policies_error(cx: &mut Context, message: impl Into<String>, node: Node<'_>) {
+    cx.error(
+        ErrorKind::Constraint("sysdig_tenant_policies"),
+        message,
+        node,
+    );
+}
+
+/// One policy type's array of [`sysdig_tenant_policies`].
+fn tenant_policies_of_type(
+    kind: &str,
+    node: Node<'_>,
+    cx: &mut Context,
+) -> Option<Vec<SysdigTenantPolicy>> {
+    let Value::Seq(items) = node.value() else {
+        tenant_policies_error(
+            cx,
+            format!("policies.{kind} is an array of {{ id, name }}"),
+            node,
+        );
+        return None;
+    };
+    let mut listed: Vec<SysdigTenantPolicy> = Vec::new();
+    let mut valid = true;
+    for (index, item) in items.iter().enumerate() {
+        let read = cx
+            .child(PathSegment::Index(index), item, |item, cx| {
+                let policy = tenant_policy(kind, item, cx)?;
+                if listed.iter().any(|held| held.id == policy.id) {
+                    tenant_policies_error(
+                        cx,
+                        format!("policies.{kind} names policy {} twice", policy.id),
+                        item,
+                    );
+                    return None;
+                }
+                Some(policy)
+            })
+            .flatten();
+        match read {
+            Some(policy) => listed.push(policy),
+            None => valid = false,
+        }
+    }
+    valid.then_some(listed)
+}
+
+/// One `{ id, name }` of [`tenant_policies_of_type`].
+fn tenant_policy(kind: &str, node: Node<'_>, cx: &mut Context) -> Option<SysdigTenantPolicy> {
+    let Value::Map(entries) = node.value() else {
+        tenant_policies_error(
+            cx,
+            format!("each policy of policies.{kind} is a table {{ id, name }}"),
+            node,
+        );
+        return None;
+    };
+    let mut id = None;
+    let mut name = None;
+    let mut valid = true;
+    for entry in entries {
+        let key = entry.key.as_str().unwrap_or_default().to_owned();
+        let read = cx.child(PathSegment::Key(key.clone()), entry.value, |value, cx| {
+            let message = match (key.as_str(), value.value()) {
+                ("id", Value::Int(read)) if read >= 1 => {
+                    id = Some(read);
+                    return true;
+                }
+                ("name", Value::Str(text)) => {
+                    name = Some(text.to_owned());
+                    return true;
+                }
+                ("id", _) => "id is a Sysdig policy id, an integer of at least 1".to_owned(),
+                ("name", _) => "name is a string, the policy's label".to_owned(),
+                (other, _) => format!(
+                    "{} is not a key of a policy; a policy is {{ id, name }}",
+                    super::repr::quote(other)
+                ),
+            };
+            tenant_policies_error(cx, message, value);
+            false
+        });
+        valid &= read == Some(true);
+    }
+    if !valid {
+        return None;
+    }
+    if id.is_none() {
+        tenant_policies_error(cx, format!("a policy of policies.{kind} has no id"), node);
+    }
+    Some(SysdigTenantPolicy { id: id?, name })
+}
+
 tenant!(
     /// `[[tenants]]` for Sysdig Secure.
     SysdigTenant, "SysdigTenant", SysdigSetup

@@ -14,17 +14,18 @@ const SEARCH_SYNTAX: &str = "https://docs.datadoghq.com/logs/explorer/search_syn
 pub const KEYWORDS: [(&str, &str); 5] = [
     (
         "AND",
-        "Both sides match. Juxtaposition is AND too (`a b`). AND binds tighter than OR, as VRL \
-         reads it (unverified on Cloud SIEM).",
+        "Both sides match. Juxtaposition is AND too (`a b`). AND binds tighter than OR, in \
+         detection rules and in Logs Search.",
     ),
     ("OR", "Either side matches."),
     (
         "NOT",
-        "The clause after it does not match; `-` before a clause is the same exclusion.",
+        "The clause after it does not match; `-` or `!` against a clause is the same exclusion.",
     ),
     (
         "TO",
-        "Separates a range's bounds: `[400 TO 499]` (inclusive), `{200 TO 299}` (exclusive).",
+        "Separates a range's bounds: `[400 TO 499]` (inclusive), `{200 TO 299}` (exclusive). A \
+         detection rule takes `*` for an open end; Logs Search refuses it.",
     ),
     (
         "CIDR",
@@ -403,6 +404,14 @@ mod tests {
         );
         // Unclosed: the rest of the text, as before.
         assert_eq!(source_values(r#""nginx"#), vec!["nginx"]);
+    }
+
+    /// A nested group's `)` lowers the depth by one, so the key's own `)` ends the walk: the
+    /// value after the group is not the key's.
+    #[test]
+    fn a_nested_source_group_closes_before_the_next_value() {
+        assert_eq!(source_values("((nginx)) apache"), vec!["nginx"]);
+        assert_eq!(source_values("(a (b (c)) d) e"), vec!["a", "b", "c", "d"]);
     }
 
     #[test]

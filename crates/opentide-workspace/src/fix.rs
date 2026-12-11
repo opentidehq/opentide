@@ -627,8 +627,11 @@ fn only_change(before: Option<Node<'_>>, after: Option<Node<'_>>, old: &str, new
     changed_scalars(before, after, &old, &new) == Some(1)
 }
 
+/// `text` as YAML folds a plain scalar's lines: each trimmed, joined by a
+/// space; `\n`, `\r\n` and a lone `\r` all break a line.
 fn folded(text: &str) -> String {
-    text.split('\n')
+    opentide_core::text::universal_newlines(text)
+        .split('\n')
         .map(str::trim)
         .collect::<Vec<_>>()
         .join(" ")
@@ -1302,5 +1305,29 @@ mod tests {
             unified_diff("r.yaml", "severity: high\n", "severity: High\n")
         );
         assert!(plan.diff().contains("+severity: High\n"));
+    }
+
+    /// #3359: a plain scalar written over lines ending in `\n`, `\r\n` or a
+    /// lone `\r` reads back with the breaks folded to spaces, so the fix that
+    /// replaces it is kept, not refused.
+    #[test]
+    fn a_multi_line_plain_scalar_folds_at_every_line_break() {
+        for break_ in ["\n", "\r\n", "\r"] {
+            let old = format!("a{break_}  b");
+            assert_eq!(folded(&old), "a b", "{break_:?}");
+            let before = node::load(&format!("k: {old}{break_}")).unwrap();
+            let after = node::load(&format!("k: c{break_}  d{break_}")).unwrap();
+            assert!(
+                only_change(
+                    before.root_node(),
+                    after.root_node(),
+                    &old,
+                    &format!("c{break_}  d")
+                ),
+                "{break_:?}"
+            );
+        }
+        // A final break keeps its (trimmed) empty line, as `\n` does.
+        assert_eq!(folded("a\r"), "a ");
     }
 }

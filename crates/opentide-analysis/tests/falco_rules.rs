@@ -110,7 +110,7 @@ fn the_converted_rules_cover_the_sources_and_a_tuning() {
     assert!(all.len() >= 9, "{}", all.len());
     for needle in [
         "source: k8s_audit",
-        "source: aws_cloudtrail",
+        "source: awscloudtrail",
         "append_to_rule:",
         "macros:",
         "lists:",
@@ -390,13 +390,14 @@ fn faults_are_reported_where_they_are_written() {
             codes::FALCO_VALUE_TYPE,
             "abc",
         ),
-        // An event source no plugin defines.
+        // Another Sysdig source: its catalogue does not hold the `ka.*` fields
+        // the rule was written for (#3454).
         (
             "attach-or-exec-into-a-pod.yaml",
             "source: k8s_audit",
-            "source: k8s_audits",
-            codes::FALCO_UNKNOWN_SOURCE,
-            "source",
+            "source: guardduty",
+            codes::FALCO_UNKNOWN_FIELD,
+            "",
         ),
     ];
     for (file, from, to, code, at) in cases {
@@ -407,6 +408,198 @@ fn faults_are_reported_where_they_are_written() {
                 .iter()
                 .any(|(c, a)| c == code && (at.is_empty() || a == at)),
             "{file}: expected {code} on `{at}`, got {found:?}"
+        );
+    }
+}
+
+/// #3494: in a Sysdig `k8s_audit` rule, a list operator with a bare right
+/// side is the error Sysdig's validator would give at deploy, on the word.
+#[test]
+fn a_bare_list_operand_in_a_k8s_audit_rule_is_an_error() {
+    let file = "attach-or-exec-into-a-pod.yaml";
+    let text = rule(file).replacen(
+        "ka.target.subresource in (exec,attach)",
+        "ka.target.subresource in exec",
+        1,
+    );
+    let found = falco_codes(&format!("objects/rules/{file}"), &text);
+    assert_eq!(
+        found,
+        [(codes::FALCO_BARE_LIST_OPERAND.to_owned(), "exec".to_owned())]
+    );
+    // In parentheses, as the fixture writes it, the rule is clean.
+    assert!(falco_codes(&format!("objects/rules/{file}"), &rule(file)).is_empty());
+}
+
+/// #3494: the block's own macro is expanded into the condition Sysdig
+/// validates, so a bare list operand in `macros[].condition` of a
+/// `k8s_audit` block is the same error, on the macro's word.
+#[test]
+fn a_bare_list_operand_in_a_k8s_audit_macro_is_an_error() {
+    let file = "attach-or-exec-into-a-pod.yaml";
+    let text = rule(file).replacen(
+        "    source: k8s_audit\n",
+        "    source: k8s_audit\n    macros:\n    - name: exec_verbs\n      \
+         condition: ka.verb in create\n",
+        1,
+    );
+    let found = falco_codes(&format!("objects/rules/{file}"), &text);
+    assert_eq!(
+        found,
+        [(
+            codes::FALCO_BARE_LIST_OPERAND.to_owned(),
+            "create".to_owned()
+        )]
+    );
+}
+
+/// #3494: a tuning is judged on the tuned rule's condition with it appended;
+/// the finding still lands on the tuning's own word.
+#[test]
+fn a_bare_list_operand_in_a_k8s_audit_tuning_is_reported_on_the_tuning() {
+    let file = "attach-or-exec-into-a-pod.yaml";
+    let text = rule(file)
+        .replacen(
+            "    name: Attach/Exec Pod\n",
+            "    append_to_rule: Attach/Exec Pod\n",
+            1,
+        )
+        .replacen(
+            "    condition: >\n      kevt_started and pod_subresource and (kcreate or kget)\n      \
+             and ka.target.subresource in (exec,attach) and not user_known_exec_pod_activities\n",
+            "    condition: and ka.verb in create\n",
+            1,
+        );
+    assert!(text.contains("condition: and ka.verb in create"), "{text}");
+    let found = falco_codes(&format!("objects/rules/{file}"), &text);
+    assert!(
+        found.contains(&(
+            codes::FALCO_BARE_LIST_OPERAND.to_owned(),
+            "create".to_owned()
+        )),
+        "{found:?}"
+    );
+    assert_eq!(
+        found
+            .iter()
+            .filter(|(c, _)| c == codes::FALCO_BARE_LIST_OPERAND)
+            .count(),
+        1,
+        "{found:?}"
+    );
+}
+
+/// #3446: an `awscloudtrail` rule's fields are the ones Sysdig serves for
+/// it, so a typo is reported where it is written.
+#[test]
+fn an_awscloudtrail_field_typo_is_reported() {
+    let file = "console-login-without-mfa.yaml";
+    let text = rule(file).replacen("ct.user.identitytype", "ct.user.identitytyp", 1);
+    let found = falco_codes(&format!("objects/rules/{file}"), &text);
+    assert!(
+        found
+            .iter()
+            .any(|(c, a)| c == codes::FALCO_UNKNOWN_FIELD && a == "ct.user.identitytyp"),
+        "{found:?}"
+    );
+    assert!(
+        falco_codes(&format!("objects/rules/{file}"), &rule(file)).is_empty(),
+        "the rule as written is clean"
+    );
+}
+
+/// #3446 review: each field only Sysdig has for `awscloudtrail` is known in a
+/// condition (where libsinsp's class order would let the plugin's shorter
+/// `ct.request` swallow `ct.request.rolename`), in an exception's `fields`
+/// and in `output`; the plugin's `ct.time`, which Sysdig does not serve, is
+/// refused with Sysdig's name for the source.
+#[test]
+fn the_sysdig_only_awscloudtrail_fields_are_known_everywhere() {
+    let file = "console-login-without-mfa.yaml";
+    let base = rule(file);
+    for field in ["ct.request.rolename", "ct.targetaccountid", "ct.db"] {
+        let text = base
+            .replacen(
+                "ct.name=\"ConsoleLogin\"",
+                &format!("ct.name=\"ConsoleLogin\" and {field} startswith adm"),
+                1,
+            )
+            .replacen(
+                "AWS region=%ct.region)",
+                &format!("AWS region=%ct.region, x=%{field})\n    exceptions:\n    - name: e\n      fields: [{field}]\n      comps: [=]\n      values: [[adm]]"),
+                1,
+            );
+        assert!(text.contains(&format!("fields: [{field}]")), "{text}");
+        let found = falco_codes(&format!("objects/rules/{file}"), &text);
+        assert!(found.is_empty(), "{field}: {found:?}");
+    }
+    let text = base.replacen("ct.name=", "ct.time exists and ct.name=", 1);
+    let found = falco_codes(&format!("objects/rules/{file}"), &text);
+    assert!(
+        found
+            .iter()
+            .any(|(c, a)| c == codes::FALCO_UNKNOWN_FIELD && a == "ct.time"),
+        "{found:?}"
+    );
+}
+
+/// A Sysdig block's condition is judged as Sysdig's (`Context::sysdig`): a
+/// field of the CloudTrail events in a `syscall` rule names the source as a
+/// Sysdig rule writes it, `awscloudtrail`, not the plugin's `aws_cloudtrail`.
+#[test]
+fn a_sysdig_block_names_sources_as_sysdig_does() {
+    let file = "contact-k8s-api-server-from-container.yaml";
+    let path = format!("objects/rules/{file}");
+    let text = rule(file).replacen(
+        "evt.type=connect and",
+        "evt.type=connect and ct.name = x and",
+        1,
+    );
+    let host = MemoryWorkspace {
+        files: vec![(path.clone(), text.clone())],
+    };
+    let messages: Vec<String> = analyze(
+        &host,
+        AnalyzeRequest {
+            uri: path,
+            language: LanguageId::TideYaml,
+            text,
+        },
+    )
+    .diagnostics
+    .into_iter()
+    .filter(|d| d.code == codes::FALCO_UNKNOWN_FIELD)
+    .map(|d| d.message)
+    .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("is a field of the `awscloudtrail` source")),
+        "{messages:?}"
+    );
+}
+
+/// Every source Sysdig runs has a field catalogue (#3454), so a Sysdig block
+/// never gets `falco_unknown_source`, which is reserved: not for a custom
+/// source, not for one only Sysdig-managed policies hold (the model's
+/// `sysdig_source_managed_only`), and not for one Sysdig does not run (the
+/// model's `sysdig_source_unknown`).
+#[test]
+fn no_sysdig_source_gets_falco_unknown_source() {
+    let file = "attach-or-exec-into-a-pod.yaml";
+    let unknown = |to: &str| {
+        let text = rule(file).replacen("source: k8s_audit", to, 1);
+        falco_codes(&format!("objects/rules/{file}"), &text)
+            .iter()
+            .any(|(c, _)| c == codes::FALCO_UNKNOWN_SOURCE)
+    };
+    assert!(!unknown("source: observation"));
+    assert!(!unknown("source: my_plugin"));
+    for source in &opentide_core::sysdig::SOURCES {
+        assert!(
+            !unknown(&format!("source: {}", source.name)),
+            "{}",
+            source.name
         );
     }
 }
@@ -464,4 +657,170 @@ fn the_condition_is_highlighted_in_the_object() {
     let list = text.find("allowed_debug_images)").unwrap();
     let list_token = tokens.iter().find(|t| t.span.start == list).expect("list");
     assert_eq!(list_token.capture, "variable");
+}
+
+/// A host with the files of [`MemoryWorkspace`] and snapshotted Sysdig
+/// tenants (#3493).
+struct Snapshotted {
+    files: MemoryWorkspace,
+    tenants: std::sync::Arc<opentide_core::sysdig::Tenants>,
+}
+
+impl opentide_analysis::WorkspaceHost for Snapshotted {
+    fn document(&self, uri: &str) -> Option<String> {
+        opentide_analysis::WorkspaceHost::document(&self.files, uri)
+    }
+    fn documents(&self) -> Vec<(String, String)> {
+        opentide_analysis::WorkspaceHost::documents(&self.files)
+    }
+    fn sysdig_tenants(&self) -> Option<std::sync::Arc<opentide_core::sysdig::Tenants>> {
+        Some(std::sync::Arc::clone(&self.tenants))
+    }
+}
+
+/// The `falco_*` findings with a level, through `analyze` and
+/// `analyze_blocks`, of `text` on a host with `tenants`.
+fn snapshotted_codes(
+    text: &str,
+    tenants: &[(&str, opentide_core::sysdig::TenantNames)],
+) -> Vec<(String, opentide_analysis::Severity, String)> {
+    let path = "objects/rules/r.yaml";
+    let host = Snapshotted {
+        files: MemoryWorkspace {
+            files: vec![(path.into(), text.into())],
+        },
+        tenants: std::sync::Arc::new(
+            tenants
+                .iter()
+                .map(|(t, n)| ((*t).to_owned(), std::sync::Arc::new(n.clone())))
+                .collect(),
+        ),
+    };
+    analyze(
+        &host,
+        AnalyzeRequest {
+            uri: path.into(),
+            language: LanguageId::TideYaml,
+            text: text.into(),
+        },
+    )
+    .diagnostics
+    .into_iter()
+    .chain(analyze_blocks(&host, text))
+    .filter(|d| d.code.starts_with("falco_"))
+    .map(|d| (d.code, d.severity, d.message))
+    .collect()
+}
+
+/// #3493 (c), sysdig-1.1 1.7: with a committed snapshot, a Sysdig block's
+/// names resolve against the snapshots of the tenants it deploys to (its
+/// `tenants`, else every snapshotted one), never the bundled defaults.
+#[test]
+fn a_snapshot_resolves_a_blocks_names_against_its_tenants() {
+    let names = |macros: &[&str], rules: &[&str]| opentide_core::sysdig::TenantNames {
+        macros: macros
+            .iter()
+            .map(|m| ((*m).to_owned(), "evt.type = execve".to_owned()))
+            .collect(),
+        rules: rules.iter().map(|r| (*r).to_owned()).collect(),
+        ..Default::default()
+    };
+    let file = "terminal-shell-in-container.yaml";
+    let text = rule(file);
+    // The converted rule names Falco default macros: on a tenant whose
+    // snapshot has them it is clean, on one that lacks one it is an error.
+    let all_macros: Vec<&str> = opentide_falco::Catalog::cached()
+        .macros
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert!(snapshotted_codes(&text, &[("eu3", names(&all_macros, &[]))]).is_empty());
+    let found = snapshotted_codes(&text, &[("eu3", names(&[], &[]))]);
+    assert!(!found.is_empty());
+    assert!(
+        found.iter().all(
+            |(code, severity, message)| code == codes::FALCO_UNKNOWN_MACRO
+                && *severity == opentide_analysis::Severity::Error
+                && message.contains("tenant `eu3`")
+        ),
+        "{found:?}"
+    );
+    // The block's `tenants` picks the snapshots: a tenant it does not
+    // deploy to is not asked.
+    let pinned = text.replacen("  sysdig:\n", "  sysdig:\n    tenants: [eu3]\n", 1);
+    assert_ne!(pinned, text, "the fixture has a sysdig block");
+    assert!(
+        snapshotted_codes(
+            &pinned,
+            &[("eu3", names(&all_macros, &[])), ("us2", names(&[], &[]))]
+        )
+        .is_empty()
+    );
+    // A tuning's `append_to_rule` must be a rule of the snapshot.
+    let tuning = rule("terminal-shell-in-container-ci-runners-excluded.yaml");
+    let on = |rules: &[&str]| {
+        snapshotted_codes(&tuning, &[("eu3", names(&all_macros, rules))])
+            .into_iter()
+            .filter(|(code, ..)| code == codes::FALCO_UNKNOWN_RULE)
+            .collect::<Vec<_>>()
+    };
+    assert!(on(&["Terminal shell in container"]).is_empty());
+    let missing = on(&["Terminal shell in containers"]);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(missing[0].1, opentide_analysis::Severity::Error);
+    assert!(missing[0].2.contains("tenant `eu3`"), "{}", missing[0].2);
+    // Without a snapshot: unchanged.
+    assert!(snapshotted_codes(&text, &[]).is_empty());
+}
+
+/// #3493 (c): hover and completion in a Sysdig block's condition read the
+/// host's snapshots: a tenant macro shows its condition, and completion
+/// offers the tenant's macros instead of the bundled defaults.
+#[test]
+fn hover_and_completion_read_the_hosts_snapshots() {
+    let text = "name: R\nconfigurations:\n  sysdig:\n    source: syscall\n    condition: tenant_spawn and proc.name = bash\n";
+    let mut names = opentide_core::sysdig::TenantNames::default();
+    names
+        .macros
+        .insert("tenant_spawn".to_owned(), "evt.type = execve".to_owned());
+    let host = Snapshotted {
+        files: MemoryWorkspace { files: Vec::new() },
+        tenants: std::sync::Arc::new(
+            [("eu3".to_owned(), std::sync::Arc::new(names))]
+                .into_iter()
+                .collect(),
+        ),
+    };
+    let none = MemoryWorkspace { files: Vec::new() };
+    let at = text.find("tenant_spawn").unwrap() + 1;
+    assert_eq!(
+        opentide_analysis::hover(&host, LanguageId::TideYaml, text, at).as_deref(),
+        Some(
+            "**`tenant_spawn`** (macro, snapshot of tenant `eu3`)\n\n```falco\nevt.type = execve\n```"
+        )
+    );
+    assert_eq!(
+        opentide_analysis::hover(&none, LanguageId::TideYaml, text, at),
+        None
+    );
+    // Completing a macro after `and `: the tenant's, not the defaults'.
+    let typed = text.replacen(" and proc.name = bash", " and ", 1);
+    let end = typed.trim_end_matches('\n').len();
+    let macros = |host: &dyn opentide_analysis::WorkspaceHost| -> Vec<String> {
+        opentide_analysis::completions(host, LanguageId::TideYaml, &typed, end)
+            .into_iter()
+            .filter(|item| item.kind == "macro")
+            .map(|item| item.label)
+            .collect()
+    };
+    assert_eq!(macros(&host), ["tenant_spawn"]);
+    let defaults = macros(&none);
+    assert!(
+        defaults.iter().any(|m| m == "spawned_process"),
+        "{defaults:?}"
+    );
+    assert!(
+        !defaults.iter().any(|m| m == "tenant_spawn"),
+        "{defaults:?}"
+    );
 }

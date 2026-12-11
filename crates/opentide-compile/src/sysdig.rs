@@ -19,7 +19,7 @@ use crate::config::Tenant;
 use crate::deploy;
 use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
-use crate::rule::{CompileError, Rule};
+use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::set;
 use crate::{Context, attack, typed};
@@ -73,25 +73,11 @@ fn api_priority(priority: &str) -> Option<&'static str> {
     })
 }
 
-/// The fields written after the rule name when `output` is omitted.
+/// The fields written after the rule name when `output` is omitted: the
+/// source's own in Sysdig's source registry (`opentide_core::sysdig`), none
+/// for a source it does not run.
 fn default_output_fields(source: &str) -> &'static str {
-    match source {
-        "syscall" => {
-            " | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name \
-             proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline \
-             terminal=%proc.tty container_id=%container.id container_name=%container.name \
-             image=%container.image.repository"
-        }
-        "k8s_audit" => {
-            " | user=%ka.user.name verb=%ka.verb uri=%ka.uri resource=%ka.target.resource \
-             namespace=%ka.target.namespace name=%ka.target.name response=%ka.response.code"
-        }
-        "aws_cloudtrail" => {
-            " | user=%ct.user region=%ct.region event=%ct.name source_ip=%ct.srcip \
-             account=%ct.user.accountid"
-        }
-        _ => "",
-    }
+    opentide_core::sysdig::source(source).map_or("", |source| source.output_fields)
 }
 
 /// The Falco maturity tag of a status strategy.
@@ -280,20 +266,21 @@ impl Expander {
         place: &str,
     ) -> Result<String, CompileError> {
         let mut written = 0usize;
-        let mut over = false;
         let out = substitute_macros(text, |name| {
-            if over || !visible.contains(&name) {
+            if !visible.contains(&name) {
                 return None;
             }
             let (_, condition) = self.macros.iter().find(|(known, _)| known == name)?;
             written += condition.len() + 2;
-            if written > MAX_EXPANDED_BYTES {
-                over = true;
-                return None;
-            }
-            Some(format!("({condition})"))
+            // Past the cap every later macro is refused too, as `written`
+            // only grows.
+            (written <= MAX_EXPANDED_BYTES).then(|| format!("({condition})"))
         });
-        if over { Err(too_large(place)) } else { Ok(out) }
+        if written > MAX_EXPANDED_BYTES {
+            Err(too_large(place))
+        } else {
+            Ok(out)
+        }
     }
 
     /// `condition` on one line, with the block's lists and macros written in.
@@ -643,9 +630,9 @@ pub fn tenant_tags(tenant: &Tenant) -> Vec<String> {
     deploy::texts(tenant.setup.get("tags"))
 }
 
-/// The runtime policies the rule's block names (`policies`), which a deploy
-/// takes before the tenant's; `None` when it names none.
-pub fn block_policies(rule: &Rule) -> Result<Option<Vec<String>>, CompileError> {
+/// The Sysdig policy ids the rule's block names (`policies`, sysdig-1.1),
+/// which a deploy takes instead of the tenant's; `None` when it names none.
+pub fn block_policies(rule: &Rule) -> Result<Option<Vec<i64>>, CompileError> {
     Ok(config_of(rule)?.policies)
 }
 
@@ -673,17 +660,100 @@ fn body_of(
 
 /// What a deploy sends for `rule` on `tenant` (none for a dry run): the body
 /// ([`compile_body`]) and the policies the block names ([`block_policies`]),
-/// from one read of the block.
+/// from one read of the block. On a tenant, a rule whose status joins
+/// policies (every strategy but `DISABLEMENT`) and that is not a tuning
+/// must join one: the block's, else the tenant's for its source's policy
+/// type ([`tenant_policies`]); with neither it is `sysdig_policy_required`
+/// (sysdig-1.1, Policy resolution).
 pub fn compile_deployment(
     cx: &Context<'_>,
     rule: &Rule,
     tenant: Option<&Tenant>,
 ) -> Result<SysdigRule, CompileError> {
     let config = config_of(rule)?;
+    if let Some(tenant) = tenant {
+        joins_a_policy(cx, &config, tenant)?;
+    }
     Ok(SysdigRule {
         body: body_of(cx, rule, &config, tenant)?,
         policies: config.policies,
     })
+}
+
+/// sysdig-1.1, Policy resolution: whether the rule would join a policy on
+/// `tenant`, its block's or else the tenant's for its source's type; a
+/// tuning and a rule to disable join none and pass. `sysdig_policy_required`
+/// when it would join none. `validate` asks it of each tenant a rule
+/// reaches.
+///
+/// # Errors
+///
+/// `sysdig_policy_required`, or the block's own fault (its model, its
+/// status).
+pub fn policies_required(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenant: &Tenant,
+) -> Result<(), CompileError> {
+    joins_a_policy(cx, &config_of(rule)?, tenant)
+}
+
+/// [`policies_required`], of `config`, the rule's block read by the model.
+fn joins_a_policy(
+    cx: &Context<'_>,
+    config: &SysdigConfig,
+    tenant: &Tenant,
+) -> Result<(), CompileError> {
+    if config.append_to_rule.is_some()
+        || config.policies.is_some()
+        || status_strategy(cx, config)? == StatusStrategy::Disablement
+    {
+        return Ok(());
+    }
+    let source = config.source.as_deref().unwrap_or(DEFAULT_SOURCE);
+    if tenant_policies(tenant, source).is_empty() {
+        return Err(policy_required(tenant, source));
+    }
+    Ok(())
+}
+
+/// The Sysdig policy ids the tenant setup names for the policy type of
+/// `source` (`[tenants.setup.policies]`, sysdig-1.1): a rule whose block
+/// names no `policies` joins these. None for a source Sysdig does not run.
+pub fn tenant_policies(tenant: &Tenant, source: &str) -> Vec<i64> {
+    let Some(kind) = opentide_core::sysdig::policy_type(source) else {
+        return Vec::new();
+    };
+    deploy::setup(tenant, "policies")
+        .and_then(|policies| policies.get(kind))
+        .and_then(Json::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("id").and_then(Json::as_i64))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `sysdig_policy_required`: a rule of `source` that would join no policy
+/// on `tenant`.
+fn policy_required(tenant: &Tenant, source: &str) -> CompileError {
+    let kind = opentide_core::sysdig::policy_type(source).unwrap_or("falco");
+    CompileError::new(
+        CompileCode::SysdigPolicyRequired,
+        format!(
+            "tenant {:?}: the rule joins no Sysdig policy: its block names no policies, and the \
+             tenant names none of type {kind} (its source is {source}); Sysdig runs only the \
+             rules a policy holds",
+            deploy::tenant_name(tenant)
+        ),
+        Some(
+            "name a policy id in the block's policies, or add one to the tenant's \
+             [tenants.setup.policies] under its type",
+        ),
+    )
+    .at(&["configurations", PLATFORM, "policies"])
 }
 
 /// What a Sysdig deploy sends for a rule on one tenant
@@ -692,10 +762,10 @@ pub fn compile_deployment(
 pub struct SysdigRule {
     /// The `/api/secure/rules` body ([`compile_body`]).
     pub body: Json,
-    /// The runtime policies the block names ([`block_policies`]), which the
-    /// deploy adds the rule to before the tenant's; `None` when it names
+    /// The Sysdig policy ids the block names ([`block_policies`]), which the
+    /// deploy adds the rule to instead of the tenant's; `None` when it names
     /// none, and the tenant's `policies` are taken.
-    pub policies: Option<Vec<String>>,
+    pub policies: Option<Vec<i64>>,
 }
 
 /// The `/api/secure/rules` payload (`api_body`, sysdig-1.0 "Deploy: api").
@@ -759,4 +829,40 @@ pub fn api_body(compiled: &FalcoRule) -> Result<Json, CompileError> {
     body.insert("tags".into(), compiled.tags.clone().into());
     body.insert("details".into(), Json::Object(details));
     Ok(Json::Object(body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_severity_has_its_falco_priority() {
+        for (severity, priority) in [
+            ("critical", "CRITICAL"),
+            ("high", "ERROR"),
+            ("medium", "WARNING"),
+            ("low", "NOTICE"),
+            ("informational", "INFORMATIONAL"),
+        ] {
+            assert_eq!(severity_priority(severity), Some(priority), "{severity}");
+        }
+        assert_eq!(severity_priority("severe"), None);
+    }
+
+    #[test]
+    fn every_falco_priority_has_its_api_value() {
+        for (priority, api) in [
+            ("EMERGENCY", "emergency"),
+            ("ALERT", "alert"),
+            ("CRITICAL", "critical"),
+            ("ERROR", "error"),
+            ("WARNING", "warning"),
+            ("NOTICE", "notice"),
+            ("INFORMATIONAL", "info"),
+            ("DEBUG", "debug"),
+        ] {
+            assert_eq!(api_priority(priority), Some(api), "{priority}");
+        }
+        assert_eq!(api_priority("PANIC"), None);
+    }
 }

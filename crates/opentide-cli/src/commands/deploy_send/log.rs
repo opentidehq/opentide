@@ -36,6 +36,13 @@ pub(super) struct RuleResult {
     pub(super) removed: Vec<String>,
     /// A rule whose file is gone, retired by `--prune` (#1713).
     pub(super) retired: bool,
+    /// The properties an update changed, where the platform says (Datadog's
+    /// drift comparison, #3415).
+    pub(super) changed: Vec<String>,
+    /// The vendor id the deploy recorded in deployment state: a create's, or
+    /// a lost rule's created again (#3455). On the row, so a CI log keeps it
+    /// whatever happens to the job.
+    pub(super) external_id: Option<String>,
     started: Instant,
 }
 
@@ -53,6 +60,8 @@ impl RuleResult {
             reason: None,
             removed: Vec::new(),
             retired: false,
+            changed: Vec::new(),
+            external_id: None,
             started: Instant::now(),
         }
     }
@@ -63,6 +72,12 @@ impl RuleResult {
             self.status = "failed";
             self.error = Some(bounded(error));
         }
+    }
+
+    /// Says why a deployed rule reads as it does (a lost rule created
+    /// again, #3455), its status left as it is.
+    pub(super) fn note(&mut self, reason: &str) {
+        self.reason = Some(reason.to_owned());
     }
 
     /// Records that the engine chose not to send it (`skip`).
@@ -102,6 +117,17 @@ impl RuleResult {
         // Only a rule whose file is gone says so (#1713).
         if self.retired {
             members.push(("retired", Json::Bool(true)));
+        }
+        // Only an update that names what it changed says so (#3415).
+        if !self.changed.is_empty() {
+            members.push((
+                "changed",
+                Json::Array(self.changed.iter().map(Json::str).collect()),
+            ));
+        }
+        // Only a rule whose vendor id the deploy recorded says it (#3455).
+        if let Some(id) = &self.external_id {
+            members.push(("external_id", Json::str(id)));
         }
         Json::object(members)
     }
@@ -214,7 +240,7 @@ pub(super) fn outcome_message(results: &[RuleResult], seconds: f64, failed: bool
         parts.push(done.join(", "));
     } else {
         parts.push(format!(
-            "Deployed {} to {}",
+            "Applied {} to {}",
             plural(rules.len(), "rule", None),
             plural(tenants.len(), "tenant", None)
         ));
@@ -338,8 +364,48 @@ impl<'l> DeployLog<'l> {
                 &result.id,
             ));
         }
+        self.event(&result);
         self.print(&result);
-        self.results.push(result);
+        // A rule sent at once with one that failed its tenant (#3415) was
+        // reported not attempted when the tenant failed; what the tenant
+        // did with it takes that row's place.
+        let unreached = self.results.iter().position(|kept| {
+            kept.status == "not_attempted"
+                && kept.platform == result.platform
+                && kept.tenant == result.tenant
+                && kept.id == result.id
+        });
+        match unreached {
+            Some(at) => self.results[at] = result,
+            None => self.results.push(result),
+        }
+    }
+
+    /// A rule's `rule` event under `OPENTIDE_PROGRESS=json`, in every mode,
+    /// for every row the run reports (sent, skipped, not attempted, or
+    /// deployed by a platform's engine as a whole): the line a `--json` run
+    /// writes as each rule finishes, so a CI log keeps the vendor id
+    /// recorded even when the job is killed before its document (#3455).
+    fn event(&self, result: &RuleResult) {
+        if !self.lines.progress {
+            return;
+        }
+        let text = |value: &Option<String>| value.as_ref().map_or(Json::Null, Json::str);
+        let mut members = vec![
+            ("event", Json::str("rule")),
+            ("platform", Json::str(&result.platform)),
+            ("tenant", text(&result.tenant)),
+            ("id", Json::str(&result.id)),
+            ("status", Json::str(result.status)),
+            ("action", text(&result.action)),
+            ("reason", text(&result.reason)),
+            ("error", text(&result.error)),
+        ];
+        if let Some(id) = &result.external_id {
+            members.push(("external_id", Json::str(id)));
+        }
+        self.lines
+            .write(&crate::render::progress::event_line(&Json::object(members)));
     }
 
     /// The plan's action for a rule on a tenant (else on its platform).
@@ -432,6 +498,9 @@ impl<'l> DeployLog<'l> {
                     added.push(result);
                 }
             }
+            for result in &added {
+                self.event(result);
+            }
             self.results.extend(added);
             return;
         }
@@ -507,6 +576,7 @@ impl<'l> DeployLog<'l> {
             }
         }
         for result in missing {
+            self.event(&result);
             self.print(&result);
             self.results.push(result);
         }
@@ -650,6 +720,11 @@ pub(super) fn result_line(
     line.push_str("  ");
     if failed {
         let mut detail = result.error.clone().unwrap_or_else(|| "failed".to_owned());
+        // A rule created before a later step failed keeps its recorded id:
+        // the row says it, as a CI log must keep it (#3455).
+        if let Some(id) = &result.external_id {
+            detail = format!("id {id} {} {detail}", glyphs::SEPARATOR);
+        }
         if let Some(width) = width {
             let lead = line.as_plain().chars().count();
             let mut pieces: Vec<String> =
@@ -675,10 +750,174 @@ pub(super) fn result_line(
             &Style::new().dimmed(),
         );
     } else {
+        // The id recorded and why the row reads as it does, then the time:
+        // `id 4321 · recreated: missing on tenant · 0.4s` (#3455).
+        let mut detail: Vec<String> = Vec::new();
+        if let Some(id) = &result.external_id {
+            detail.push(format!("id {id}"));
+        }
+        detail.extend(result.reason.clone());
+        detail.push(seconds_text(result.seconds.unwrap_or(0.0)));
         line.append(
-            &seconds_text(result.seconds.unwrap_or(0.0)),
+            &detail.join(&format!(" {} ", glyphs::SEPARATOR)),
             &Style::new().dimmed(),
         );
     }
     line
+}
+
+#[cfg(test)]
+mod settle_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn change(uuid: &str, action: &'static str) -> Change {
+        Change {
+            platform: "splunk".into(),
+            tenant: Some("lab".into()),
+            uuid: uuid.into(),
+            name: format!("Rule {uuid}"),
+            status: "STAGING".into(),
+            action,
+            fails: false,
+            retired: false,
+        }
+    }
+
+    fn lines(sink: &Sink) -> Lines {
+        Lines {
+            sink: Arc::new(Mutex::new(sink.clone())),
+            console: crate::render::outcome::Console {
+                colour: crate::render::text::Colour::None,
+                width: None,
+            },
+            silent: true,
+            quiet: false,
+            progress: true,
+            terminal: false,
+            live: None,
+        }
+    }
+
+    fn events(sink: &Sink) -> Vec<Json> {
+        String::from_utf8(sink.0.lock().unwrap().clone())
+            .unwrap()
+            .lines()
+            .map(|line| Json::parse(line).unwrap())
+            .collect()
+    }
+
+    /// A platform deployed as a whole reports no rule: each planned rule is
+    /// a deployed row, with its `rule` event (#3455).
+    #[test]
+    fn a_platform_that_reports_no_rule_has_a_deployed_row_and_event_per_rule() {
+        let sink = Sink::default();
+        let lines = lines(&sink);
+        let plan = LogPlan::new(&[change("a", "upsert"), change("b", "delete")]);
+        let mut log = DeployLog::new(&lines, &plan);
+        log.settle("splunk");
+        let rows: Vec<(&str, Option<&str>)> = log
+            .results
+            .iter()
+            .map(|result| (result.status, result.action.as_deref()))
+            .collect();
+        assert_eq!(
+            rows,
+            [("deployed", Some("upsert")), ("deployed", Some("delete"))]
+        );
+        let events = events(&sink);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].get("id").and_then(Json::as_str), Some("a"));
+        assert_eq!(
+            events[1].get("action").and_then(Json::as_str),
+            Some("delete")
+        );
+        assert_eq!(events[1].get("tenant").and_then(Json::as_str), Some("lab"));
+    }
+
+    /// A rule sent at once with one that failed its tenant (#3415): its row
+    /// takes the place of the not-attempted row the failure wrote, in place.
+    /// A row of the same rule on another platform or tenant, or of another
+    /// rule, is a row of its own, and so is a second row of a rule that was
+    /// not reported not attempted.
+    #[test]
+    fn a_row_takes_the_place_of_its_own_not_attempted_row_only() {
+        let sink = Sink::default();
+        let lines = lines(&sink);
+        let plan = LogPlan::new(&[change("a", "create")]);
+        let mut log = DeployLog::new(&lines, &plan);
+        let mut unreached = RuleResult::new("splunk", Some("lab"), "a", "Rule a");
+        unreached.status = "not_attempted";
+        log.finished(unreached);
+        log.finished(RuleResult::new("sentinel", Some("lab"), "a", "Rule a"));
+        log.finished(RuleResult::new("splunk", Some("prod"), "a", "Rule a"));
+        log.finished(RuleResult::new("splunk", Some("lab"), "b", "Rule b"));
+        assert_eq!(log.results.len(), 4);
+        log.finished(RuleResult::new("splunk", Some("lab"), "a", "Rule a"));
+        let rows: Vec<(&str, Option<&str>, &str, &str)> = log
+            .results
+            .iter()
+            .map(|result| {
+                (
+                    result.platform.as_str(),
+                    result.tenant.as_deref(),
+                    result.id.as_str(),
+                    result.status,
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("splunk", Some("lab"), "a", "deployed"),
+                ("sentinel", Some("lab"), "a", "deployed"),
+                ("splunk", Some("prod"), "a", "deployed"),
+                ("splunk", Some("lab"), "b", "deployed"),
+            ]
+        );
+        // The sentinel row was never not attempted: a second one is its own.
+        log.finished(RuleResult::new("sentinel", Some("lab"), "a", "Rule a"));
+        assert_eq!(log.results.len(), 5);
+    }
+
+    /// After a failed rule, the rules the platform did not report are not
+    /// attempted; without one, they are skipped: each with its event.
+    #[test]
+    fn the_rules_a_platform_did_not_report_are_unreached_with_their_events() {
+        for (status, unreached) in [("failed", "not_attempted"), ("deployed", "skipped")] {
+            let sink = Sink::default();
+            let lines = lines(&sink);
+            let plan = LogPlan::new(&[change("a", "create"), change("b", "create")]);
+            let mut log = DeployLog::new(&lines, &plan);
+            let mut first = RuleResult::new("splunk", Some("lab"), "a", "Rule a");
+            if status == "failed" {
+                first.fail("refused");
+            }
+            log.finished(first);
+            log.settle("splunk");
+            assert_eq!(log.results.len(), 2);
+            assert_eq!(log.results[1].status, unreached);
+            let events = events(&sink);
+            assert_eq!(events.len(), 2, "{status}");
+            assert_eq!(
+                events[1].get("status").and_then(Json::as_str),
+                Some(unreached)
+            );
+            assert!(events[1].get("reason").and_then(Json::as_str).is_some());
+        }
+    }
 }

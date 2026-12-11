@@ -545,11 +545,7 @@ fn swap_names(draw: &mut Draw<'_, '_>, entries: &mut [Entry]) {
         let line = text
             .lines()
             .find_map(|line| line.trim_start_matches('\u{feff}').strip_prefix("name:"))?;
-        Some(
-            line.trim()
-                .trim_matches(|c| c == '"' || c == '\'')
-                .to_owned(),
-        )
+        Some(line.trim().to_owned())
     };
     let (Some(folder_a), Some(folder_b)) = (folder(&entries[a]), folder(&entries[b])) else {
         return;
@@ -807,7 +803,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("workspace.rs"),
-            0x0aa1_243b_a110_3aa4,
+            0xd168_e89c_b451_098d,
             |written| {
                 for seed in 0..300 {
                     written.add(&drawn(&spread(seed)));

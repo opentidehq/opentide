@@ -9,7 +9,7 @@ use crate::{AnalyzeResult, Dialect, carbon_black, cut, graylog, parser, regexp};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes};
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans, tokens_in};
 #[cfg(verus_keep_ghost)]
-use opentide_spec::{ascii_alnum, backslashes_before, starts_escape};
+use opentide_spec::{ascii_alnum, backslashes_before, splice, starts_escape};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -198,10 +198,7 @@ fn parse_error(tree: &Tree, err: &opentide_parse::SyntaxError, source: &str) -> 
         .find(|n| n.kind() == K::Error && usize::from(n.text_range().start()) >= end);
     let span = node.map_or(point(end), |n| {
         let r = n.text_range();
-        ByteSpan::new(
-            usize::from(r.start()),
-            usize::from(r.end()).max(usize::from(r.start()) + 1),
-        )
+        ByteSpan::new(usize::from(r.start()), usize::from(r.end()))
     });
     // The nesting limit: the parser's own words, never the query it stopped on
     // (the error node holds the rest of it).
@@ -224,10 +221,11 @@ fn parse_error(tree: &Tree, err: &opentide_parse::SyntaxError, source: &str) -> 
 fn unclosed_at(tree: &Tree, source: &str, at: usize) -> Option<(String, ByteSpan)> {
     let offset = rowan::TextSize::from(u32::try_from(at).ok()?);
     let token = tree.root.token_at_offset(offset).right_biased()?;
-    if token.kind() != K::ErrorToken || token.text_range().start() != offset {
+    if token.kind() != K::ErrorToken {
         return None;
     }
-    let span = ByteSpan::new(at, source.len().max(at + 1));
+    // The error token is a byte at `at` (one `"` or `/`), so `at < source.len()`.
+    let span = ByteSpan::new(at, source.len());
     if token.text() == "\"" {
         return Some((
             "Lucene syntax error: a quoted phrase is never closed".into(),
@@ -394,7 +392,11 @@ fn escapes(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
                     ),
                     cx.range(ByteSpan::new(at, at + 2)),
                 )
-                .with_suggestion(format!("\\\\{next}")),
+                .with_suggestion(
+                    // `dropped_fix` (proved, `lemma_dropped_fix_reads_back`):
+                    // the bytes that read back as `\` and the letter.
+                    dropped_fix(letter).iter().copied().map(char::from).collect::<String>(),
+                ),
             );
         }
         // A range bound is taken up to the next space, so `[a\ TO b]` leaves
@@ -571,6 +573,158 @@ fn is_alnum(c: u8) -> (r: bool)
         r == ascii_alnum(c),
 {
     (b'0' <= c && c <= b'9') || (b'A' <= c && c <= b'Z') || (b'a' <= c && c <= b'z')
+}
+
+/// The text the `escapes` quick fix writes over a dropped `\{letter}`: two
+/// backslashes and the letter.
+pub(crate) open spec fn dropped_fix_text(letter: u8) -> Seq<u8> {
+    seq![0x5cu8, 0x5cu8, letter]
+}
+
+/// The bytes of the quick fix for a dropped backslash before `letter`
+/// (`\\{letter}`): the call site `escapes` writes them as the suggestion.
+pub(crate) fn dropped_fix(letter: u8) -> (r: [u8; 3])
+    ensures
+        r@ == dropped_fix_text(letter),
+{
+    [b'\\', b'\\', letter]
+}
+
+/// An even run of backslashes ends just before `j` and before `a`, no
+/// matter how the text reads after `j`: the escapes read as pairs from `a`
+/// land on `j`, so the value up to `j` is the value of the text cut at `j`.
+proof fn lemma_value_split(t: Seq<u8>, a: int, j: int)
+    requires
+        0 <= a <= j <= t.len(),
+        backslashes_before(t, a) % 2 == 0,
+        backslashes_before(t, j) % 2 == 0,
+    ensures
+        crate::ecs::lucene_value_from(t, a) == crate::ecs::lucene_value_from(t.take(j), a) + crate::ecs::lucene_value_from(t, j),
+    decreases j - a,
+{
+    let c = t.take(j);
+    if a == j {
+        assert(crate::ecs::lucene_value_from(c, a) =~= Seq::<u8>::empty());
+        assert(Seq::<u8>::empty() + crate::ecs::lucene_value_from(t, j) =~= crate::ecs::lucene_value_from(t, j));
+    } else if t[a] != 92u8 {
+        assert(backslashes_before(t, a + 1) == 0);
+        lemma_value_split(t, a + 1, j);
+        assert(c[a] == t[a]);
+        assert(seq![t[a]] + (crate::ecs::lucene_value_from(c, a + 1) + crate::ecs::lucene_value_from(t, j)) =~= (seq![
+            t[a],
+        ] + crate::ecs::lucene_value_from(c, a + 1)) + crate::ecs::lucene_value_from(t, j));
+    } else {
+        // A `\` right before `j` would make its run odd: the pair fits.
+        assert(backslashes_before(t, a + 1) == backslashes_before(t, a) + 1);
+        assert(a + 1 < j);
+        if t[a + 1] == 92u8 {
+            assert(backslashes_before(t, a + 2) == backslashes_before(t, a + 1) + 1);
+        } else {
+            assert(backslashes_before(t, a + 2) == 0);
+        }
+        lemma_value_split(t, a + 2, j);
+        assert(c[a] == t[a] && c[a + 1] == t[a + 1]);
+        assert(seq![t[a + 1]] + (crate::ecs::lucene_value_from(c, a + 2) + crate::ecs::lucene_value_from(t, j))
+            =~= (seq![t[a + 1]] + crate::ecs::lucene_value_from(c, a + 2)) + crate::ecs::lucene_value_from(t, j));
+    }
+}
+
+/// The run of backslashes before `j` is the same in two texts that agree
+/// before `j`.
+proof fn lemma_run_prefix(t: Seq<u8>, u: Seq<u8>, j: int)
+    requires
+        0 <= j <= t.len(),
+        j <= u.len(),
+        forall|k: int| 0 <= k < j ==> #[trigger] t[k] == u[k],
+    ensures
+        backslashes_before(t, j) == backslashes_before(u, j),
+    decreases j,
+{
+    if j > 0 {
+        assert(t[j - 1] == u[j - 1]);
+        lemma_run_prefix(t, u, j - 1);
+    }
+}
+
+/// Two texts that agree from `i` and `k` on have the same value from there.
+proof fn lemma_value_shift(t: Seq<u8>, u: Seq<u8>, i: int, k: int)
+    requires
+        0 <= i,
+        0 <= k,
+        t.len() - i == u.len() - k,
+        forall|d: int| 0 <= d < t.len() - i ==> #[trigger] t[i + d] == u[k + d],
+    ensures
+        crate::ecs::lucene_value_from(t, i) == crate::ecs::lucene_value_from(u, k),
+    decreases t.len() - i,
+{
+    if i < t.len() {
+        assert(t[i + 0] == u[k + 0]);
+        if t[i] == 92u8 && i + 1 < t.len() {
+            assert(t[i + 1] == u[k + 1]);
+            assert forall|d: int| 0 <= d < t.len() - (i + 2) implies #[trigger] t[(i + 2) + d]
+                == u[(k + 2) + d] by {
+                assert(t[i + (d + 2)] == u[k + (d + 2)]);
+            }
+            lemma_value_shift(t, u, i + 2, k + 2);
+        } else if t[i] != 92u8 {
+            assert forall|d: int| 0 <= d < t.len() - (i + 1) implies #[trigger] t[(i + 1) + d]
+                == u[(k + 1) + d] by {
+                assert(t[i + (d + 1)] == u[k + (d + 1)]);
+            }
+            lemma_value_shift(t, u, i + 1, k + 1);
+        }
+    }
+}
+
+/// The fix reads back as what the author meant (#2926). `escapes` flags a
+/// phrase's `\x` (`flagged`: the `\` starts an escape, `x` an ASCII letter
+/// or digit other than `u`); Lucene drops the `\` (the text's value has `x`
+/// there), and the fix writes `\\x` over it (`dropped_fix_text`), which
+/// `lucene_value_from` reads as a backslash and `x`. Everything else in the
+/// phrase reads as it did: the value of the fixed text is the value of the
+/// text with a literal backslash put before that `x`.
+pub(crate) proof fn lemma_dropped_fix_reads_back(t: Seq<u8>, i: int, x: u8)
+    requires
+        flagged(t, i, true),
+        x == t[i + 1],
+        x != 0x75u8,
+    ensures
+        ({
+            let fixed = splice(t, i, i + 2, dropped_fix_text(x));
+            let before = crate::ecs::lucene_value_from(t.take(i), 0);
+            let after = crate::ecs::lucene_value_from(t, i + 2);
+            &&& crate::ecs::lucene_value_from(t, 0) == before + seq![x] + after
+            &&& crate::ecs::lucene_value_from(fixed, 0) == before + seq![0x5cu8, x] + after
+        }),
+{
+    let fixed = splice(t, i, i + 2, dropped_fix_text(x));
+    assert(ascii_alnum(x));
+    assert(x != 0x5cu8);
+    assert(starts_escape(t, i));
+    assert(fixed.len() == t.len() + 1);
+    assert(fixed[i] == 0x5cu8 && fixed[i + 1] == 0x5cu8 && fixed[i + 2] == x);
+    assert forall|k: int| 0 <= k < i implies #[trigger] t[k] == fixed[k] by {
+        assert(fixed[k] == t.take(i)[k]);
+    }
+    lemma_run_prefix(t, fixed, i);
+    assert(backslashes_before(t, 0) == 0);
+    assert(backslashes_before(fixed, 0) == 0);
+    lemma_value_split(t, 0, i);
+    lemma_value_split(fixed, 0, i);
+    assert(fixed.take(i) =~= t.take(i));
+    assert forall|d: int| 0 <= d < fixed.len() - (i + 3) implies #[trigger] fixed[(i + 3) + d]
+        == t[(i + 2) + d] by {
+        assert(fixed[(i + 3) + d] == t.skip(i + 2)[d]);
+    }
+    lemma_value_shift(fixed, t, i + 3, i + 2);
+    assert(crate::ecs::lucene_value_from(t, i) =~= seq![x] + crate::ecs::lucene_value_from(
+        t,
+        i + 2,
+    ));
+    assert(crate::ecs::lucene_value_from(fixed, i + 2) =~= seq![x]
+        + crate::ecs::lucene_value_from(fixed, i + 3));
+    assert(crate::ecs::lucene_value_from(fixed, i) =~= seq![0x5cu8]
+        + crate::ecs::lucene_value_from(fixed, i + 2));
 }
 
 } // verus!
@@ -822,18 +976,12 @@ fn java_float(s: &str) -> JavaFloat {
     let negative = s.starts_with('-');
     let signed = |v: f32| JavaFloat::Value(if negative { -v } else { v });
     let body = unsigned.strip_suffix(['F', 'D']).unwrap_or(unsigned);
-    let (mantissa, exponent) = match body.split_once('E') {
-        Some((m, e)) => (m, Some(e)),
-        None => (body, None),
-    };
+    // The exponent is left to `parse` below, which rejects a malformed one.
+    let mantissa = body.split_once('E').map_or(body, |(m, _)| m);
     let (whole, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let digits = |d: &str| d.chars().all(|c| c.is_ascii_digit());
     let mantissa_ok = digits(whole) && digits(frac) && !(whole.is_empty() && frac.is_empty());
-    let exponent_ok = exponent.is_none_or(|e| {
-        let e = e.strip_prefix(['+', '-']).unwrap_or(e);
-        !e.is_empty() && digits(e)
-    });
-    if !mantissa_ok || !exponent_ok {
+    if !mantissa_ok {
         return JavaFloat::Invalid;
     }
     let normalized = body.replace('E', "e");
@@ -860,9 +1008,6 @@ fn regexp_body(
     let source = cx.source;
     // The lexer closes a regexp token: `/` at both ends.
     let t = node.text(source);
-    if t.len() < 2 {
-        return;
-    }
     let body = t.strip_prefix('/').unwrap_or(t);
     let body = body.strip_suffix('/').unwrap_or(body);
     let start = node.start() + 1;
@@ -1114,7 +1259,37 @@ fn highlight(spec: &HighlightSpec, root: &syntax::SyntaxNode, source: &str) -> V
 
 #[cfg(test)]
 mod tests {
-    use super::{EscapeFinding, escape_finding};
+    use super::{Cx, EscapeFinding, escape_finding, regexp_pcre_habits};
+    use crate::Dialect;
+    use opentide_core::LineIndex;
+
+    /// `regexp_body` hands the habit scan only bodies the regexp check found
+    /// no syntax error in, so a quote or a class the body ends inside never
+    /// reaches it there: the scan itself stops at the end all the same.
+    #[test]
+    fn the_habit_scan_stops_at_the_end_of_a_body_that_ends_inside_a_quote_or_a_class() {
+        let scan = |body: &str| {
+            let lines = LineIndex::new(body);
+            let cx = Cx {
+                source: body,
+                lines: &lines,
+            };
+            let mut out = Vec::new();
+            regexp_pcre_habits(body, 0, cx, Dialect::CarbonBlack, true, &mut out);
+            out.iter()
+                .map(|d| (d.severity, d.range.start.character))
+                .collect::<Vec<_>>()
+        };
+        let hint = |at| vec![(opentide_core::Severity::Hint, at)];
+        assert_eq!(scan("\"Ab"), hint(1));
+        assert_eq!(scan("[aAb"), hint(2));
+        assert_eq!(scan("[^aAb"), hint(3));
+        assert_eq!(scan("[Ab"), vec![]);
+        assert_eq!(scan("["), vec![]);
+        assert_eq!(scan("[^"), vec![]);
+        assert_eq!(scan("a["), vec![]);
+        assert_eq!(scan("a\\"), vec![]);
+    }
 
     /// The scan `escape_finding` replaced (#2926), as it read a value's
     /// text.

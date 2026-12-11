@@ -244,6 +244,10 @@ pub struct Profiles {
     /// The workspace's Graylog tenants ([`GRAYLOG_CONFIGURATION`]); none when
     /// the file is missing or is not TOML (the configuration check reports it).
     pub graylog_tenants: Vec<ConfiguredTenant>,
+    /// The workspace's snapshotted Sysdig tenants (`opentide sync sysdig`),
+    /// which a Sysdig block's names resolve against (sysdig-1.1 1.7, #3493);
+    /// `None` when no tenant has one.
+    pub sysdig_tenants: Option<std::sync::Arc<opentide_core::sysdig::Tenants>>,
 }
 
 /// Why a workspace file that sets a profile could not be read
@@ -300,11 +304,20 @@ impl Profiles {
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
+        let sysdig_tenants = root
+            .map(|root| {
+                opentide_workspace::catalogs::sysdig::tenant_names(fs, root, |tenant, error| {
+                    tracing::warn!("the Sysdig snapshot of {tenant} was not read: {error}");
+                })
+            })
+            .filter(|tenants| !tenants.is_empty())
+            .map(std::sync::Arc::new);
         Self {
             host: MemoryWorkspace { files },
             datasets,
             visibility_problem,
             graylog_tenants,
+            sysdig_tenants,
         }
     }
 
@@ -314,9 +327,11 @@ impl Profiles {
         let text = universal_newlines(text);
         let lines = LineStarts::new(&text);
         let styles = crate::tide::ShownStyles::new(&text);
-        let reports = self
-            .datasets
-            .scope(|| crate::analyze_queries(&self.host, &text));
+        let reports = self.datasets.scope(|| {
+            crate::tide::with_sysdig_tenants(self.sysdig_tenants.clone(), || {
+                crate::analyze_queries(&self.host, &text)
+            })
+        });
         let mut checked: Vec<CheckedQuery> = reports
             .into_iter()
             .map(|report| {
@@ -406,17 +421,19 @@ impl Profiles {
         let lines = LineStarts::new(&text);
         let styles = crate::tide::ShownStyles::new(&text);
         let (response, blocks) = self.datasets.scope(|| {
-            (
-                crate::analyze(
-                    &self.host,
-                    crate::AnalyzeRequest {
-                        uri: path.to_string_lossy().into_owned(),
-                        language: crate::LanguageId::TideYaml,
-                        text: text.clone().into_owned(),
-                    },
-                ),
-                crate::analyze_blocks(&self.host, &text),
-            )
+            crate::tide::with_sysdig_tenants(self.sysdig_tenants.clone(), || {
+                (
+                    crate::analyze(
+                        &self.host,
+                        crate::AnalyzeRequest {
+                            uri: path.to_string_lossy().into_owned(),
+                            language: crate::LanguageId::TideYaml,
+                            text: text.clone().into_owned(),
+                        },
+                    ),
+                    crate::analyze_blocks(&self.host, &text),
+                )
+            })
         });
         response
             .diagnostics
@@ -439,10 +456,12 @@ impl Profiles {
         let styles = crate::tide::ShownStyles::new(text);
         // The workspace's datasets, on the thread of lint's job (#1142).
         let (response, blocks) = self.datasets.scope(|| {
-            (
-                crate::analyze_tide_parsed(&self.host, &path.to_string_lossy(), text, document),
-                crate::analyze_blocks_parsed(&self.host, text, document),
-            )
+            crate::tide::with_sysdig_tenants(self.sysdig_tenants.clone(), || {
+                (
+                    crate::analyze_tide_parsed(&self.host, &path.to_string_lossy(), text, document),
+                    crate::analyze_blocks_parsed(&self.host, text, document),
+                )
+            })
         });
         response
             .diagnostics
@@ -585,6 +604,46 @@ impl opentide_workspace::lint::LintQueryCheck for EngineLintQueries {
     {
         Ok(self.findings(file, relative, uuid, text, Some(document)))
     }
+
+    /// A query file's warnings and notes (#3416): checked as `validate
+    /// --file` checks it without `--platform`, in the language its extension
+    /// names, as a search. Its errors are `validate`'s, as an object's are.
+    fn check_query_file(
+        &self,
+        file: &Path,
+        relative: &str,
+        text: &str,
+    ) -> Result<Vec<opentide_workspace::lint::LintFinding>, opentide_workspace::lint::LintCheckError>
+    {
+        let Some(language) = query_file_language(file) else {
+            return Ok(Vec::new());
+        };
+        Ok(self
+            .profiles
+            .check_query(text, language, None, None, crate::QueryPosition::Search)
+            .iter()
+            .filter(|item| item.severity != EngineSeverity::Error && lint_owned(&item.code))
+            .map(|item| {
+                let severity = if item.severity == EngineSeverity::Warning {
+                    Severity::Warning
+                } else {
+                    Severity::Info
+                };
+                let diagnostic = engine_diagnostic(item, severity, file, relative.to_owned());
+                opentide_workspace::lint::LintFinding::from_engine(relative, None, diagnostic)
+            })
+            .collect())
+    }
+}
+
+/// The language a query file's extension names, in any case (`.KQL` as
+/// `.kql`): one of the platforms' query file suffixes, or none.
+pub fn query_file_language(file: &Path) -> Option<crate::LanguageId> {
+    let extension = file.extension()?.to_str()?.to_ascii_lowercase();
+    opentide_schema::platforms::query_file_suffixes()
+        .contains(&extension.as_str())
+        .then(|| crate::LanguageId::from_extension(&extension))
+        .flatten()
 }
 
 impl EngineLintQueries {
@@ -610,7 +669,7 @@ impl EngineLintQueries {
                 loaded.as_ref()
             }
         };
-        let lines: Vec<&str> = text.lines().collect();
+        let lines: Vec<&str> = opentide_core::text::lines(&text).collect();
         let marked: Vec<usize> = lines
             .iter()
             .enumerate()
@@ -804,20 +863,24 @@ fn signature_lines<'v>(
     node: opentide_schema::tree::Node<'_>,
     value: &'v str,
 ) -> impl Fn(usize) -> usize + 'v {
-    // A block scalar's node starts at its content; its indicator (`|`, `|-`,
-    // after any anchor or tag) ends the line before.
-    let before: String = text.chars().take(node.start().index()).collect();
-    let header = before
-        .trim_end_matches([' ', '\t'])
-        .strip_suffix('\n')
-        .and_then(|head| head.rsplit('\n').next())
-        .unwrap_or_default();
-    let literal = header
-        .split('#')
-        .next()
-        .and_then(|head| head.split_whitespace().last())
-        .is_some_and(|token| token.starts_with('|'));
-    let first = node.start().line().saturating_sub(1);
+    // A block scalar's node starts at its header: any anchor and tag, then
+    // its indicator (`|`, `|-`, `>2+`); its content starts on the next line.
+    let header: String = text
+        .chars()
+        .skip(node.start().index())
+        .take_while(|c| !matches!(c, '\n' | '\r'))
+        .collect();
+    let indicator = header
+        .split_whitespace()
+        .find(|token| !token.starts_with(['&', '!']));
+    let block = indicator.is_some_and(|token| token.starts_with(['|', '>']));
+    let literal = indicator.is_some_and(|token| token.starts_with('|'));
+    // Lines from 0: the node's own line, or for a block the line after it.
+    let first = if block {
+        node.start().line()
+    } else {
+        node.start().line().saturating_sub(1)
+    };
     move |offset: usize| {
         if literal {
             // Newlines are single bytes, so an offset inside a character
@@ -933,6 +996,18 @@ pub fn finding_in(
     }
 }
 
+/// The text of 0-based line `index` of `text`, without its break: LSP 3.17's
+/// lines (`\n`, `\r\n` as one break, a lone `\r`), which include the empty
+/// line after a final break.
+fn lsp_line(text: &str, index: usize) -> Option<&str> {
+    opentide_core::text::lines(text).nth(index).or_else(|| {
+        // `lines` leaves out the empty line after a final break (or of an
+        // empty text): it is the next one, when the text has `index` lines.
+        let empty = text.is_empty() || text.ends_with(['\n', '\r']);
+        (empty && opentide_core::text::lines(text).count() == index).then_some("")
+    })
+}
+
 /// The end of a span on the line of its last character. The engine's end is
 /// exclusive, so a span whose last character is a line's newline (an
 /// "unexpected end" after `| where (`) ends at column 1 of the next line,
@@ -949,15 +1024,9 @@ fn span_end(
     let last = end_line.wrapping_sub(1);
     // The chars of line `last`, without its `\r`, when the end moves there.
     let last_length = (end_column == 1 && end_line > line && last > 0)
-        .then(|| text.split('\n').nth(last - 1))
+        .then(|| lsp_line(text, last - 1))
         .flatten()
-        .map(|content| {
-            content
-                .strip_suffix('\r')
-                .unwrap_or(content)
-                .chars()
-                .count()
-        });
+        .map(|content| content.chars().count());
     opentide_core::end_on_last_line(line, column, end_line, end_column, last_length)
 }
 
@@ -1152,6 +1221,63 @@ impl QueryCheck for EngineQueries {
 mod tests {
     use super::*;
 
+    /// #3416: a query file's language is its extension's, in any case, among
+    /// the platforms' query file suffixes; any other file has none.
+    #[test]
+    fn a_query_files_language_is_its_extensions() {
+        let of = |name: &str| query_file_language(Path::new(name));
+        assert_eq!(of("hunt.datadog"), Some(crate::LanguageId::Datadog));
+        assert_eq!(of("a/b.KQL"), Some(crate::LanguageId::Kql));
+        assert_eq!(of("r.yaml"), None);
+        assert_eq!(of("datadog"), None);
+        assert_eq!(of("notes.txt"), None);
+    }
+
+    /// #3416: lint's check of a query file keeps the search's warnings, as
+    /// warnings, at their place, under the path shown; its errors are
+    /// validate's, and a file of no query language gets nothing.
+    #[test]
+    fn lint_checks_a_query_file_as_a_search() {
+        use opentide_workspace::lint::LintQueryCheck as _;
+        let fs = opentide_workspace::MemoryFs::new();
+        let check = EngineLintQueries::install(&fs, Path::new("/ws"));
+        let found = check
+            .check_query_file(
+                Path::new("/ws/h.datadog"),
+                "h.datadog",
+                "*:x service:web and status:error\n",
+            )
+            .unwrap();
+        let [finding] = found.as_slice() else {
+            panic!("{found:?}")
+        };
+        assert_eq!(
+            (finding.code(), finding.severity(), finding.path()),
+            ("datadog_lowercase_operator", "warning", "h.datadog")
+        );
+        assert_eq!(
+            (finding.entry.line, finding.entry.column),
+            (Some(1), Some(17))
+        );
+        // An unclosed group is an error: validate's, not lint's.
+        assert!(
+            check
+                .check_query_file(
+                    Path::new("/ws/b.datadog"),
+                    "b.datadog",
+                    "service:(web OR api\n"
+                )
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            check
+                .check_query_file(Path::new("/ws/h.txt"), "h.txt", "a and b\n")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     /// #3125 (review of #3178): each shown fix finds its offset through the
     /// file's line table; `position_to_offset` scanned the file from its
     /// start once per fix, so many fixes cost time quadratic in the file.
@@ -1186,6 +1312,7 @@ mod tests {
             datasets: crate::Datasets::of_workspace(None).unwrap(),
             visibility_problem: None,
             graylog_tenants: Vec::new(),
+            sysdig_tenants: None,
         };
         let queries = profiles.check_object(text);
         assert_eq!(queries.len(), 2, "{queries:?}");
@@ -1226,6 +1353,7 @@ mod tests {
             datasets: crate::Datasets::of_workspace(None).unwrap(),
             visibility_problem: None,
             graylog_tenants: Vec::new(),
+            sysdig_tenants: None,
         };
         let queries = profiles.check_object(text);
         let rule = queries
@@ -1325,6 +1453,93 @@ mod tests {
         assert_eq!(line_of("é".len() + 1), 2, "inside 😀");
         assert_eq!(line_of(value.find("rule").unwrap()), 3);
         assert_eq!(line_of(value.len() + 10), 4);
+    }
+
+    /// #3313: the YAML marks count lines as LSP 3.17 does (`\n`, `\r\n` as
+    /// one break, a lone `\r`), so a node's line indexes the lines of
+    /// `opentide_core::text::lines` and needs no conversion where it is used.
+    #[test]
+    fn yaml_node_lines_are_lsp_lines() {
+        let text = "a: 1\rb: 2\r\nc: 3\rd: 4\n";
+        let document = opentide_schema::node::load(text).unwrap();
+        let root = document.root_node().unwrap();
+        let lines: Vec<&str> = opentide_core::text::lines(text).collect();
+        for (key, line) in [("a", 1), ("b", 2), ("c", 3), ("d", 4)] {
+            let node = root.get(key).unwrap();
+            assert_eq!(node.start().line(), line, "{key}");
+            assert!(lines[line - 1].starts_with(key), "{key}: {lines:?}");
+        }
+    }
+
+    /// #3313: a literal block's indicator is found, and its lines counted,
+    /// when the lines end in a lone `\r` or `\r\n`.
+    #[test]
+    fn a_signature_on_lines_ending_in_cr_is_on_its_own_lines() {
+        for break_ in ["\r", "\r\n"] {
+            let text = "yara:\n  signature: |\n    é😀\n    rule x {}\n".replace('\n', break_);
+            let document = opentide_schema::node::load(&text).unwrap();
+            let signature = document
+                .root_node()
+                .unwrap()
+                .get("yara")
+                .unwrap()
+                .get("signature")
+                .unwrap();
+            let value = signature.as_str().unwrap();
+            let line_of = signature_lines(&text, signature, value);
+            assert_eq!(line_of(0), 2, "{break_:?}");
+            assert_eq!(line_of(value.find("rule").unwrap()), 3, "{break_:?}");
+            assert_eq!(line_of(value.len() + 10), 4, "{break_:?}");
+        }
+    }
+
+    /// saphyr 0.4 starts a block scalar's node at its header: an anchor or a
+    /// tag before the indicator is still a block, its content on the next
+    /// line; a folded block puts every offset on its first content line, and
+    /// a plain scalar on its own line.
+    #[test]
+    fn a_signature_header_with_properties_or_folded_still_counts_its_lines() {
+        // The line of the signature's text at the offset `at` picks.
+        fn line_at(text: &str, at: fn(&str) -> usize) -> usize {
+            let document = opentide_schema::node::load(text).unwrap();
+            let signature = document
+                .root_node()
+                .unwrap()
+                .get("yara")
+                .unwrap()
+                .get("signature")
+                .unwrap();
+            let value = signature.as_str().unwrap();
+            signature_lines(text, signature, value)(at(value))
+        }
+        let start: fn(&str) -> usize = |_| 0;
+        let rule: fn(&str) -> usize = |value| value.find("rule").unwrap();
+        for header in ["&s |", "!!str |-", "&s !!str |2"] {
+            let text = format!("yara:\n  signature: {header}\n    a\n    rule x {{}}\n");
+            assert_eq!(line_at(&text, start), 2, "{header}");
+            assert_eq!(line_at(&text, rule), 3, "{header}");
+        }
+        let folded = "yara:\n  signature: >\n    a\n    rule x {}\n";
+        assert_eq!(line_at(folded, start), 2);
+        assert_eq!(line_at(folded, rule), 2);
+        assert_eq!(line_at("yara:\n  signature: rule x {}\n", str::len), 1);
+    }
+
+    /// #3313: a span that ends after a lone `\r` ends on its own line.
+    #[test]
+    fn a_span_ending_after_a_lone_cr_ends_on_its_own_line() {
+        let text = "a\r| where (\rnext\r";
+        assert_eq!(span_end(2, 9, 3, 1, text), (2, 10));
+        assert_eq!(span_end(1, 1, 3, 1, text), (2, 10));
+        assert_eq!(span_end(2, 3, 3, 2, text), (3, 2));
+        // CRLF, and the empty line after a final break.
+        assert_eq!(span_end(2, 9, 3, 1, "a\r\n| where (\r\nnext"), (2, 10));
+        assert_eq!(span_end(1, 1, 3, 1, "a\r\n"), span_end(1, 1, 3, 1, "a\n"));
+        assert_eq!(span_end(2, 1, 3, 1, "a\r\r"), span_end(2, 1, 3, 1, "a\n\n"));
+        // An empty text has the one empty line the span ends on.
+        assert_eq!(span_end(1, 1, 2, 1, ""), (1, 2));
+        // Lines are 1-based: an end on line 1 has no line before it.
+        assert_eq!(span_end(0, 1, 1, 1, "x"), (0, 2));
     }
 
     #[test]
@@ -1513,7 +1728,7 @@ mod tests {
     fn a_finding_in_a_marked_stand_in_is_the_placeholders_check_s() {
         let text = "a:\n  query: ...  # opentide:placeholder\n  b: |  # opentide:placeholder\n    \
                     ...\n  c: |  # opentide:placeholder\n    written ...\n  d: ...\n";
-        let lines: Vec<&str> = text.lines().collect();
+        let lines: Vec<&str> = opentide_core::text::lines(text).collect();
         let marked: Vec<usize> = lines
             .iter()
             .enumerate()
@@ -1567,6 +1782,7 @@ mod tests {
             datasets: crate::Datasets::of_workspace(visibility).unwrap(),
             visibility_problem: None,
             graylog_tenants: Vec::new(),
+            sysdig_tenants: None,
         };
         let workspace = profiles(Some(&declares("Declared_CL")));
         let objects: Vec<String> = (0..64)
@@ -1622,6 +1838,81 @@ mod tests {
             .install(|| crate::declared_datasets().declares("sentinel"));
         assert!(crate::declared_datasets().declares("sentinel"));
         assert!(!on_the_pool);
+    }
+
+    /// #3493 (c): the profiles read the workspace's committed Sysdig
+    /// snapshots, and a Sysdig rule's condition then resolves its macros
+    /// against them: one the tenant lacks is an error.
+    #[test]
+    fn a_committed_snapshot_makes_an_unknown_macro_an_error() {
+        let fs = opentide_workspace::MemoryFs::new();
+        let snapshot = "/ws/.opentide/catalogs/sysdig/eu3";
+        fs.write(
+            format!("{snapshot}/meta.json"),
+            r#"{"taken": "t", "tenant": "eu3", "url": "https://sysdig.invalid"}"#,
+        );
+        fs.write(format!("{snapshot}/policies.json"), "[]");
+        fs.write(format!("{snapshot}/rules.json"), "[]");
+        fs.write(format!("{snapshot}/lists.json"), "[]");
+        fs.write(
+            format!("{snapshot}/macros.json"),
+            r#"[{"condition": "evt.type = execve", "name": "tenant_spawn"}]"#,
+        );
+        let profiles = Profiles::install(&fs, Some(Path::new("/ws")));
+        assert_eq!(
+            profiles
+                .sysdig_tenants
+                .as_ref()
+                .map(|t| t.keys().cloned().collect::<Vec<_>>()),
+            Some(vec!["eu3".to_owned()])
+        );
+        let rule = |condition: &str| {
+            format!(
+                "name: R\nconfigurations:\n  sysdig:\n    status: DESIGN\n    source: syscall\n    condition: {condition}\n"
+            )
+        };
+        let codes = |profiles: &Profiles, condition: &str| -> Vec<(String, EngineSeverity)> {
+            profiles
+                .check_object(&rule(condition))
+                .into_iter()
+                .flat_map(|query| query.findings)
+                .map(|finding| (finding.code, finding.severity))
+                .collect()
+        };
+        assert_eq!(codes(&profiles, "tenant_spawn and proc.name = bash"), []);
+        assert_eq!(
+            codes(&profiles, "spawned_process and proc.name = bash"),
+            [("falco_unknown_macro".to_owned(), EngineSeverity::Error)]
+        );
+        // A block fault (`append_to_rule`) on lint's path, which reads the
+        // host's parse: the snapshot's rules are the ones asked.
+        let tuning = "name: R\nconfigurations:\n  sysdig:\n    status: DESIGN\n    append_to_rule: Not a tenant rule\n    condition: and proc.name = bash\n";
+        let document = opentide_core::node::load(tuning).expect("the tuning parses");
+        let unknown_rule = |profiles: &Profiles| -> Vec<(String, EngineSeverity)> {
+            let path = Path::new("/ws/objects/rules/r.yaml");
+            let only = |findings: Vec<Finding>| -> Vec<(String, EngineSeverity)> {
+                findings
+                    .into_iter()
+                    .filter(|finding| finding.code == "falco_unknown_rule")
+                    .map(|finding| (finding.code, finding.severity))
+                    .collect()
+            };
+            let parsed = only(profiles.check_parsed(path, tuning, &document));
+            assert_eq!(parsed, only(profiles.check_file(path, tuning)));
+            parsed
+        };
+        assert_eq!(
+            unknown_rule(&profiles),
+            [("falco_unknown_rule".to_owned(), EngineSeverity::Error)]
+        );
+        // Without a snapshot, the bundled default is known.
+        let none = Profiles::install(&opentide_workspace::MemoryFs::new(), Some(Path::new("/ws")));
+        assert!(none.sysdig_tenants.is_none());
+        assert!(codes(&none, "spawned_process and proc.name = bash").is_empty());
+        assert_eq!(
+            unknown_rule(&none),
+            [("falco_unknown_rule".to_owned(), EngineSeverity::Warning)]
+        );
     }
 
     /// #1950: why the declared datasets could not be read is a typed error

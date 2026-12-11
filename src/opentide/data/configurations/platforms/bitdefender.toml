@@ -3,12 +3,17 @@ enabled = false
 name = "Bitdefender GravityZone"
 description = "Custom detection and YARA detection rules for GravityZone EDR/XDR."
 
+# Modifiers edit a rule's block for one tenant before it deploys. The conditions
+# pick the rules (status, tenants, flags, all of which must hold; or default = true
+# alone); the tables edit the block's own fields: set, fill (only where the field
+# is absent or null), prefix and suffix (free text), unset (field = true).
+# `opentide validate` checks every path and value against the block's model.
 #[[modifiers]]
 #name = "Modifier Demo"
 #description = "Example of using modifiers as a development lifecycle automation"
 #[modifiers.conditions]
 #status = ["STAGING"]
-#[modifiers.modifications]
+#[modifiers.set]
 #severity = "Low"
 
 # GravityZone custom detection rules, through the Incidents API (JSON-RPC). The

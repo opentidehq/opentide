@@ -1,0 +1,1 @@
+let f = (T:(A:long)) { T | where A > 0 }; let g = (T:(*)) { T | take 1 }; union f(datatable(A:long)[1]), g(externaldata(A:long)["https://example.com/a.csv"])

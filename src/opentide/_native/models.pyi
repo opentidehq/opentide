@@ -10,7 +10,7 @@
 
 from typing import Any, Final, SupportsIndex, final
 
-__all__ = ["ValidationError", "BitdefenderActions", "BitdefenderConfig", "BitdefenderCriterion", "BitdefenderDetection", "BitdefenderProcessScope", "BitdefenderTargets", "BitdefenderYara", "CarbonBlackConfig", "CrowdstrikeConfig", "CrowdstrikeDetails", "CrowdstrikeSchedule", "DatadogCase", "DatadogConfig", "DatadogDetection", "DatadogQuery", "DatadogSignal", "DefenderAccountMapping", "DefenderAccountObjectTarget", "DefenderAccountSidTarget", "DefenderActions", "DefenderAlert", "DefenderAmazonResourceMapping", "DefenderAzureResourceMapping", "DefenderCloudApplicationMapping", "DefenderDeviceTarget", "DefenderDnsMapping", "DefenderEmailTarget", "DefenderEntities", "DefenderExclusion", "DefenderFileMapping", "DefenderFileTarget", "DefenderGoogleCloudResourceMapping", "DefenderHostMapping", "DefenderIncident", "DefenderIpMapping", "DefenderIsolationTarget", "DefenderMailClusterMapping", "DefenderMailMessageMapping", "DefenderMailboxMapping", "DefenderOAuthApplicationMapping", "DefenderProcessMapping", "DefenderQuarantineTarget", "DefenderRegistryValueMapping", "DefenderSchedule", "DefenderScope", "DefenderSecurityGroupMapping", "DefenderUrlMapping", "DetectionExample", "DetectionObjective", "DetectionRule", "DetectionRule_v1_1", "DetectionSignal", "ElasticActions", "ElasticCardinality", "ElasticConfig", "ElasticEql", "ElasticExceptionList", "ElasticExceptions", "ElasticFilter", "ElasticGuide", "ElasticIntegration", "ElasticMachineLearning", "ElasticNewTerms", "ElasticOverrides", "ElasticRequiredField", "ElasticRisk", "ElasticRiskScoreMapping", "ElasticScheduling", "ElasticSeverity", "ElasticSeverityMapping", "ElasticSuppression", "ElasticThreatEntry", "ElasticThreatGroup", "ElasticThreatMatch", "ElasticThreshold", "ElasticTimeline", "ExabeamConfig", "ExabeamCorrelation", "ExabeamEmail", "ExabeamRecurrence", "ExabeamSequence", "ExabeamSuppression", "ExabeamThreshold", "ExternalDetector", "GoogleSecopsConfig", "GoogleSecopsMatch", "GoogleSecopsOptions", "GoogleSecopsSchedule", "GraylogAggregation", "GraylogConfig", "GraylogEventLookup", "GraylogEventTemplate", "GraylogLookupTable", "GraylogSchedule", "HarfangLabConfig", "HarfangLabSigma", "HarfangLabSigmaLogSource", "HarfangLabSigmaSelection", "HarfangLabYara", "HarfangLabYaraMeta", "MicrosoftDefenderConfig", "ObjectMetadata", "ObjectReferences", "ObjectiveBody", "ObjectiveComposition", "Organisation", "ResponseProcedure", "ResponseSearch", "RuleConfigurations", "RuleMetadata", "RuleResponse", "SentinelAlert", "SentinelAlertGrouping", "SentinelConfig", "SentinelCustomDetails", "SentinelDynamicProperties", "SentinelEntityMapping", "SentinelExclusion", "SentinelGrouping", "SentinelMappingEntry", "SentinelOneCondition", "SentinelOneConfig", "SentinelOneCorrelation", "SentinelOneDetails", "SentinelOneResponse", "SentinelOneSingleEvent", "SentinelOneSubQuery", "SentinelScheduling", "SentinelTemplate", "SentinelTrigger", "SignalData", "SplunkActions", "SplunkConfig", "SplunkEmail", "SplunkEmailInclude", "SplunkNotable", "SplunkNotableDrilldown", "SplunkNotableEvent", "SplunkRisk", "SplunkRiskObject", "SplunkSchedule", "SplunkScheduling", "SplunkThreatObject", "SplunkThrottling", "SplunkTimerange", "SplunkTrigger", "SysdigConfig", "SysdigException", "SysdigList", "SysdigMacro", "ThreatActor", "ThreatBody", "ThreatVector"]
+__all__ = ["ValidationError", "BitdefenderActions", "BitdefenderConfig", "BitdefenderCriterion", "BitdefenderDetection", "BitdefenderProcessScope", "BitdefenderTargets", "BitdefenderYara", "CarbonBlackConfig", "CrowdstrikeConfig", "CrowdstrikeDetails", "CrowdstrikeSchedule", "DatadogCalculatedField", "DatadogCase", "DatadogConfig", "DatadogDetection", "DatadogQuery", "DatadogSchedule", "DatadogSignal", "DatadogStep", "DefenderAccountMapping", "DefenderAccountObjectTarget", "DefenderAccountSidTarget", "DefenderActions", "DefenderAlert", "DefenderAmazonResourceMapping", "DefenderAzureResourceMapping", "DefenderCloudApplicationMapping", "DefenderDeviceTarget", "DefenderDnsMapping", "DefenderEmailTarget", "DefenderEntities", "DefenderExclusion", "DefenderFileMapping", "DefenderFileTarget", "DefenderGoogleCloudResourceMapping", "DefenderHostMapping", "DefenderIncident", "DefenderIpMapping", "DefenderIsolationTarget", "DefenderMailClusterMapping", "DefenderMailMessageMapping", "DefenderMailboxMapping", "DefenderOAuthApplicationMapping", "DefenderProcessMapping", "DefenderQuarantineTarget", "DefenderRegistryValueMapping", "DefenderSchedule", "DefenderScope", "DefenderSecurityGroupMapping", "DefenderUrlMapping", "DetectionExample", "DetectionObjective", "DetectionRule", "DetectionRule_v1_1", "DetectionSignal", "ElasticActions", "ElasticCardinality", "ElasticConfig", "ElasticEql", "ElasticExceptionList", "ElasticExceptions", "ElasticFilter", "ElasticGuide", "ElasticIntegration", "ElasticMachineLearning", "ElasticNewTerms", "ElasticOverrides", "ElasticRequiredField", "ElasticRisk", "ElasticRiskScoreMapping", "ElasticScheduling", "ElasticSeverity", "ElasticSeverityMapping", "ElasticSuppression", "ElasticThreatEntry", "ElasticThreatGroup", "ElasticThreatMatch", "ElasticThreshold", "ElasticTimeline", "ExabeamConfig", "ExabeamCorrelation", "ExabeamEmail", "ExabeamRecurrence", "ExabeamSequence", "ExabeamSuppression", "ExabeamThreshold", "ExternalDetector", "GoogleSecopsConfig", "GoogleSecopsMatch", "GoogleSecopsOptions", "GoogleSecopsSchedule", "GraylogAggregation", "GraylogConfig", "GraylogEventLookup", "GraylogEventTemplate", "GraylogLookupTable", "GraylogSchedule", "HarfangLabConfig", "HarfangLabSigma", "HarfangLabSigmaLogSource", "HarfangLabSigmaSelection", "HarfangLabYara", "HarfangLabYaraMeta", "MicrosoftDefenderConfig", "ObjectMetadata", "ObjectReferences", "ObjectiveBody", "ObjectiveComposition", "Organisation", "ResponseProcedure", "ResponseSearch", "RuleConfigurations", "RuleMetadata", "RuleResponse", "SentinelAlert", "SentinelAlertGrouping", "SentinelConfig", "SentinelCustomDetails", "SentinelDynamicProperties", "SentinelEntityMapping", "SentinelExclusion", "SentinelGrouping", "SentinelMappingEntry", "SentinelOneCondition", "SentinelOneConfig", "SentinelOneCorrelation", "SentinelOneDetails", "SentinelOneResponse", "SentinelOneSingleEvent", "SentinelOneSubQuery", "SentinelScheduling", "SentinelTemplate", "SentinelTrigger", "SignalData", "SplunkActions", "SplunkConfig", "SplunkEmail", "SplunkEmailInclude", "SplunkNotable", "SplunkNotableDrilldown", "SplunkNotableEvent", "SplunkRisk", "SplunkRiskObject", "SplunkSchedule", "SplunkScheduling", "SplunkThreatObject", "SplunkThrottling", "SplunkTimerange", "SplunkTrigger", "SysdigConfig", "SysdigException", "SysdigList", "SysdigMacro", "ThreatActor", "ThreatBody", "ThreatVector"]
 
 ValidationError: Final[type[ValueError]]
 """
@@ -931,6 +931,66 @@ class CrowdstrikeSchedule:
         """
 
 @final
+class DatadogCalculatedField:
+    """
+    A field computed from each event of a scheduled rule (`DatadogCalculatedField`).
+    """
+    __tide_fields__: Final[list[tuple[str, str]]]
+    """
+    Each field's attribute and serialised name, in order.
+    """
+    def __eq__(self, value: object, /) -> bool: ...
+    def __hash__(self, /) -> int: ...
+    def __ne__(self, value: object, /) -> bool: ...
+    def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def expression(self, /) -> str:
+        """
+        How the field is computed from the event, in Datadog's calculated field syntax:
+        `lower(@network.client.host)`.
+        """
+    def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DatadogCalculatedField:
+        """
+        A copy, with `update`'s fields replaced; the result is
+        validated. Models are frozen, so `deep` changes nothing.
+        """
+    def model_dump(self, /, *, mode: str = "python", by_alias: bool = False, exclude_none: bool = False) -> dict:
+        """
+        The fields as a dict: attribute names (`by_alias`: the
+        serialised ones), nested models as dicts. `mode` is
+        `"python"` or `"json"`, which give the same values.
+        """
+    def model_dump_json(self, /, *, by_alias: bool = False, exclude_none: bool = False, indent: SupportsIndex | None = None) -> str:
+        """
+        `model_dump` as JSON text, non-ASCII characters as they are.
+        """
+    @classmethod
+    def model_json_schema(cls, /, by_alias: bool = True, mode: str = "validation") -> dict:
+        """
+        The model's JSON Schema, the fields under their serialised
+        names (`by_alias=True` only); `mode` is `"validation"` or
+        `"serialization"`, which describe the same document.
+        """
+    @classmethod
+    def model_validate(cls, /, obj: Any) -> DatadogCalculatedField:
+        """
+        Builds the model from a dict (or a model), checked; raises
+        `ValidationError` with every error.
+        """
+    @classmethod
+    def model_validate_json(cls, /, json_data: str) -> DatadogCalculatedField:
+        """
+        `model_validate` of a JSON document.
+        """
+    @property
+    def name(self, /) -> str:
+        """
+        What queries call the field, as `#name` in a search or in `group_by`: a letter, then letters,
+        digits, `_`, `.`, or `-`; unique in the block.
+        """
+
+@final
 class DatadogCase:
     """
     When a match becomes a signal (`DatadogCase`).
@@ -947,9 +1007,11 @@ class DatadogCase:
     @property
     def condition(self, /) -> str | None:
         """
-        Comparisons of query names with numbers, joined by `&&` or `||`: `failed > 10 && success > 0`.
-        Required with `threshold` and `anomaly`; under `anomaly`, the number is a percentile between 0
-        and 1.
+        Comparisons of query names with whole numbers or other queries, joined by `&&` or `||`, grouped
+        by parentheses, two conditions ordered by `THEN`: `failed > 10 && success > 0`. Required with
+        `threshold` and `sequence` (whose conditions name steps); under `anomaly`, the number is a
+        percentile (0.95, 0.99, 0.995, or 0.999); none with `new_value`, `impossible_travel`, or
+        `third_party`.
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DatadogCase:
         """
@@ -987,12 +1049,19 @@ class DatadogCase:
     @property
     def name(self, /) -> str | None:
         """
-        The case's name.
+        The case's name. Required, and unique, when the block has more than one case, but under
+        `third_party`.
         """
     @property
     def notify(self, /) -> list[str] | None:
         """
         Tenant notification aliases or raw `@handles`. Left out in a `PREVIEW` deploy.
+        """
+    @property
+    def query(self, /) -> str | None:
+        """
+        `third_party` only, required there: the findings of the root queries this case takes, in the
+        Datadog search syntax.
         """
     @property
     def severity(self, /) -> str | None:
@@ -1016,6 +1085,11 @@ class DatadogConfig:
     def __ne__(self, value: object, /) -> bool: ...
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
+    @property
+    def calculated_fields(self, /) -> list[DatadogCalculatedField] | None:
+        """
+        Fields computed from each event, which the queries read as `#name`. Scheduled rules only.
+        """
     @property
     def cases(self, /) -> list[DatadogCase]:
         """
@@ -1096,6 +1170,11 @@ class DatadogConfig:
         One or more searches, each with the name conditions call it by.
         """
     @property
+    def schedule(self, /) -> DatadogSchedule | None:
+        """
+        Run the rule on a schedule instead of in real time. Default: real time.
+        """
+    @property
     def schema(self, /) -> str | None:
         """
         The serialised name of the schema identifier field,
@@ -1120,7 +1199,8 @@ class DatadogConfig:
     @property
     def tags(self, /) -> list[str] | None:
         """
-        Datadog tags, added to the derived ones: lower case, such as `team:identity`.
+        Datadog tags, added to the derived ones, such as `team:identity`. Datadog keeps their case on the
+        rule; signals show them in lower case.
         """
     @property
     def tenants(self, /) -> list[str] | None:
@@ -1143,10 +1223,27 @@ class DatadogDetection:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
+    def baseline_user_locations(self, /) -> bool | None:
+        """
+        `impossible_travel` only: learn each user's usual locations first. Default: `true` when
+        `learning` is set (its duration), else `false`; `true` alone takes Datadog's duration.
+        """
+    @property
     def bucket(self, /) -> str | None:
         """
         `anomaly` only: the time bucket the baseline is computed on: `5m`, `10m`, `15m`, `30m`, `1h`,
         or `3h`.
+        """
+    @property
+    def default_notify(self, /) -> list[str] | None:
+        """
+        `third_party` only: who is notified of a finding no case matches, as a case's `notify`.
+        """
+    @property
+    def default_severity(self, /) -> str | None:
+        """
+        `third_party` only: the severity of a finding no case matches. Default: from
+        `response.alert_severity`, else `info`.
         """
     @property
     def detect_ip_transitions(self, /) -> bool | None:
@@ -1156,7 +1253,8 @@ class DatadogDetection:
     @property
     def forget_after(self, /) -> str | None:
         """
-        `new_value` only, required: a learned value unseen for this long is new again, `1d` to `30d`.
+        `new_value` only, required: a learned value unseen for this long is new again, `1d` to `30d`,
+        at least `learning`.
         """
     @property
     def learning(self, /) -> str | None:
@@ -1166,9 +1264,16 @@ class DatadogDetection:
         a baseline of each user's locations.
         """
     @property
+    def learning_threshold(self, /) -> int | None:
+        """
+        `new_value` only, instead of `learning`: learn until a value has been seen this many times,
+        `0` or `1`.
+        """
+    @property
     def method(self, /) -> str | None:
         """
-        `threshold`, `new_value`, `anomaly`, or `impossible_travel`. Default: `threshold`.
+        `threshold`, `new_value`, `anomaly`, `impossible_travel`, `third_party`, or `sequence`. Default:
+        `threshold`.
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DatadogDetection:
         """
@@ -1204,6 +1309,16 @@ class DatadogDetection:
         `model_validate` of a JSON document.
         """
     @property
+    def signal_title(self, /) -> str | None:
+        """
+        `third_party` only: the signal's title, with template variables such as `{{@title}}`.
+        """
+    @property
+    def steps(self, /) -> list[DatadogStep] | None:
+        """
+        `sequence` only: two to ten steps, in the order they must match.
+        """
+    @property
     def tolerance(self, /) -> int | None:
         """
         `anomaly` only: how far above the baseline counts as anomalous, 1 to 5.
@@ -1212,7 +1327,8 @@ class DatadogDetection:
     def window(self, /) -> str | None:
         """
         The sliding window the cases are tested over: `0`, `1m`, `5m`, `10m`, `15m`, `30m`, `1h`,
-        `2h`, `3h`, `6h`, `12h`, or `1d`. Default: `5m`.
+        `2h`, `3h`, `6h`, `12h`, or `1d`. Default: `5m`. `anomaly`: `30m` only, the window Datadog
+        stores. Not set with `new_value` or `sequence`, which have none.
         """
 
 @final
@@ -1249,6 +1365,12 @@ class DatadogQuery:
         """
         Keep an event that lacks a `group_by` value, grouped as `N/A`, instead of dropping it.
         Default: `false`.
+        """
+    @property
+    def location(self, /) -> str | None:
+        """
+        `method: impossible_travel` only: the field whose geolocation is compared between two
+        events of a user. Default: `@network.client.geoip`.
         """
     @property
     def max(self, /) -> str | None:
@@ -1292,7 +1414,7 @@ class DatadogQuery:
     def name(self, /) -> str | None:
         """
         What conditions call the query: `[a-z][a-z0-9_]*`, unique in the block. Default: `a`, `b`, …
-        by position. Not allowed on a `new_value` query.
+        by position; a `new_value` query has none unless it is set.
         """
     @property
     def new_value(self, /) -> list[str] | None:
@@ -1305,9 +1427,80 @@ class DatadogQuery:
         The Datadog search syntax, profile `rule`. Multiline in YAML.
         """
     @property
+    def rules(self, /) -> list[str] | None:
+        """
+        `from: signals` only: the UUIDs of other opentide rules whose signals the query counts.
+        Deploy matches their Datadog ids.
+        """
+    @property
     def sum(self, /) -> str | None:
         """
         The cases compare this numeric field's sum.
+        """
+
+@final
+class DatadogSchedule:
+    """
+    When a scheduled rule runs (`DatadogSchedule`).
+    """
+    __tide_fields__: Final[list[tuple[str, str]]]
+    """
+    Each field's attribute and serialised name, in order.
+    """
+    def __eq__(self, value: object, /) -> bool: ...
+    def __hash__(self, /) -> int: ...
+    def __ne__(self, value: object, /) -> bool: ...
+    def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
+    def __repr__(self, /) -> str: ...
+    def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DatadogSchedule:
+        """
+        A copy, with `update`'s fields replaced; the result is
+        validated. Models are frozen, so `deep` changes nothing.
+        """
+    def model_dump(self, /, *, mode: str = "python", by_alias: bool = False, exclude_none: bool = False) -> dict:
+        """
+        The fields as a dict: attribute names (`by_alias`: the
+        serialised ones), nested models as dicts. `mode` is
+        `"python"` or `"json"`, which give the same values.
+        """
+    def model_dump_json(self, /, *, by_alias: bool = False, exclude_none: bool = False, indent: SupportsIndex | None = None) -> str:
+        """
+        `model_dump` as JSON text, non-ASCII characters as they are.
+        """
+    @classmethod
+    def model_json_schema(cls, /, by_alias: bool = True, mode: str = "validation") -> dict:
+        """
+        The model's JSON Schema, the fields under their serialised
+        names (`by_alias=True` only); `mode` is `"validation"` or
+        `"serialization"`, which describe the same document.
+        """
+    @classmethod
+    def model_validate(cls, /, obj: Any) -> DatadogSchedule:
+        """
+        Builds the model from a dict (or a model), checked; raises
+        `ValidationError` with every error.
+        """
+    @classmethod
+    def model_validate_json(cls, /, json_data: str) -> DatadogSchedule:
+        """
+        `model_validate` of a JSON document.
+        """
+    @property
+    def rrule(self, /) -> str:
+        """
+        When the rule runs: an RFC 5545 recurrence rule without its `RRULE:` prefix, in upper case:
+        `FREQ=HOURLY;INTERVAL=1`.
+        """
+    @property
+    def start(self, /) -> str | None:
+        """
+        The first run, local time in `timezone`, as `YYYY-MM-DDThh:mm:ss`. With `start`, runs are at
+        least 30 minutes apart.
+        """
+    @property
+    def timezone(self, /) -> str:
+        """
+        The IANA time zone the rule's times are read in: `UTC`, `Europe/Brussels`.
         """
 
 @final
@@ -1385,6 +1578,76 @@ class DatadogSignal:
     def model_validate_json(cls, /, json_data: str) -> DatadogSignal:
         """
         `model_validate` of a JSON document.
+        """
+
+@final
+class DatadogStep:
+    """
+    One step of a sequence (`DatadogStep`).
+    """
+    __tide_fields__: Final[list[tuple[str, str]]]
+    """
+    Each field's attribute and serialised name, in order.
+    """
+    def __eq__(self, value: object, /) -> bool: ...
+    def __hash__(self, /) -> int: ...
+    def __ne__(self, value: object, /) -> bool: ...
+    def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def condition(self, /) -> str:
+        """
+        Comparisons of query names, in the condition grammar, with whole numbers: `failed > 5`.
+        """
+    def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DatadogStep:
+        """
+        A copy, with `update`'s fields replaced; the result is
+        validated. Models are frozen, so `deep` changes nothing.
+        """
+    def model_dump(self, /, *, mode: str = "python", by_alias: bool = False, exclude_none: bool = False) -> dict:
+        """
+        The fields as a dict: attribute names (`by_alias`: the
+        serialised ones), nested models as dicts. `mode` is
+        `"python"` or `"json"`, which give the same values.
+        """
+    def model_dump_json(self, /, *, by_alias: bool = False, exclude_none: bool = False, indent: SupportsIndex | None = None) -> str:
+        """
+        `model_dump` as JSON text, non-ASCII characters as they are.
+        """
+    @classmethod
+    def model_json_schema(cls, /, by_alias: bool = True, mode: str = "validation") -> dict:
+        """
+        The model's JSON Schema, the fields under their serialised
+        names (`by_alias=True` only); `mode` is `"validation"` or
+        `"serialization"`, which describe the same document.
+        """
+    @classmethod
+    def model_validate(cls, /, obj: Any) -> DatadogStep:
+        """
+        Builds the model from a dict (or a model), checked; raises
+        `ValidationError` with every error.
+        """
+    @classmethod
+    def model_validate_json(cls, /, json_data: str) -> DatadogStep:
+        """
+        `model_validate` of a JSON document.
+        """
+    @property
+    def name(self, /) -> str:
+        """
+        What case conditions call the step: `[a-z][a-z0-9_]*`, unique among the steps.
+        """
+    @property
+    def window(self, /) -> str:
+        """
+        The window the step's condition is tested over: `1m` to `1d`, a `detection.window` value
+        other than `0`.
+        """
+    @property
+    def within(self, /) -> str | None:
+        """
+        Every step but the first: how soon after the step before it this one must match, `1m` to
+        `1d`. Not set on the first step.
         """
 
 @final
@@ -1726,7 +1989,7 @@ class DefenderAlert:
     @property
     def custom_details(self, /) -> dict[str, str] | None:
         """
-        Alert custom details: detail name to result column. Not sent when unset.
+        Alert custom details: detail name to result column. Unset: not sent on create, `{}` on update.
         """
     @property
     def description(self, /) -> str | None:
@@ -3200,7 +3463,8 @@ class DefenderSchedule:
     @property
     def lookback(self, /) -> str | None:
         """
-        **Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency.
+        **Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency;
+        an update then sends the one Defender applies, when it has one (Request body).
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderSchedule:
         """
@@ -8270,7 +8534,8 @@ class RuleConfigurations:
     @property
     def sysdig(self, /) -> SysdigConfig | None:
         """
-        Sysdig Secure or Falco rule (`platform::sysdig::1.0`).
+        Sysdig Secure or Falco rule (`platform::sysdig::1.1`; a block that
+        declares `platform::sysdig::1.0` is read under 1.1's rules).
         """
 
 @final
@@ -9877,6 +10142,13 @@ class SplunkActions:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
+    def allowed(self, /) -> list[str] | None:
+        """
+        The actions of the tenant's `actions_enabled` (its `default_actions` included) this
+        rule may trigger. Unset: every one. `[]`: none. A name the tenant does not enable is
+        ignored. A modifier sets it to narrow a rule's actions by status, flag or tenant.
+        """
+    @property
     def email(self, /) -> SplunkEmail | None:
         """
         Email action.
@@ -11047,10 +11319,12 @@ class SysdigConfig:
         Platform schema identifier, for example `platform::sentinel::1.0`.
         """
     @property
-    def policies(self, /) -> list[str] | None:
+    def policies(self, /) -> list[int] | None:
         """
-        Names of Sysdig runtime policies the rule joins. Default: the tenant
-        `policies`.
+        Sysdig policy ids the rule joins, on every tenant the block deploys
+        to: a non-empty list of distinct positive integers, which replaces the
+        tenant's `policies` for this rule (sysdig-1.1). Editors write each
+        policy's name as a trailing comment.
         """
     @property
     def priority(self, /) -> str | None:
@@ -11072,8 +11346,10 @@ class SysdigConfig:
     @property
     def source(self, /) -> str | None:
         """
-        Falco event source: `syscall` (the default), `k8s_audit`, `aws_cloudtrail`,
-        `gcp_auditlog`, `azure_platformlogs`, `okta`, `github`, or another plugin's source.
+        Event source, as Sysdig names it: `syscall` (the default), `awscloudtrail`,
+        `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`,
+        `guardduty` or `windows`. Not the upstream plugin's `aws_cloudtrail`, which Sysdig
+        never runs, nor `observation`, which only Sysdig-managed policies hold.
         """
     @property
     def status(self, /) -> str:

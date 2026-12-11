@@ -9,14 +9,23 @@
 //! checked as a whole: its advisories, its Elasticsearch checks and a preview
 //! of the rule deploy would create. A refusal fails that query, a query that
 //! gets no answer in time fails itself, and three in a row (or a tenant that
-//! answers nothing) report the tenant unreachable.
+//! answers nothing) report the tenant unreachable. An answer that says
+//! nothing about the query (a server error, or a rate limit still there after
+//! the retries) leaves it unverified: a run with no other failure exits 2,
+//! as a check that could not run (#3425).
 //!
 //! Nothing here writes to the workspace. The run's result is a
 //! [`CommandResult`] ([`Live::result`]): its own keys in a fixed order,
 //! and the status, exit code and failure the envelope takes from it.
+//!
+//! `.datadog` query files are checked as searches on the Datadog tenants'
+//! Logs Search (`searches`, #3416).
 
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+mod hunts;
+mod searches;
 
 use super::interrupt::watched;
 use indexmap::IndexMap;
@@ -50,6 +59,9 @@ pub const UNREACHABLE_AFTER_TIMEOUTS: usize = 3;
 pub const QUERY_CHECK_TIMEOUT: &str = "query_check_timeout";
 /// The code of a query a tenant refused as invalid.
 pub const QUERY_REJECTED: &str = "query_rejected";
+/// The code of a check whose answer says nothing about the query: a server
+/// error, or a 408 or 429 still there after the retries (#3425).
+pub const QUERY_UNVERIFIED: &str = "query_unverified";
 /// The code of a setup whose credentials are unset (the connectors').
 pub const CREDENTIAL_UNSET: &str = "credential_unset";
 /// The code of a tenant that cannot be reached (the connectors').
@@ -480,6 +492,9 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
         Ok(owned) => owned,
         Err(result) => return Live::of(*result),
     };
+    if super::validate_query::live_searches(args) {
+        return searches::run(args, &owned.config, cx);
+    }
     let runs = match run_strategies(args, platform, &owned) {
         Ok(runs) => runs,
         Err(result) => return Live::of(*result),
@@ -518,13 +533,7 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
         Ok(batches) => batches,
         Err(message) => return Live::of(failed(Some(platform), &message, ExitCode::Failure)),
     };
-    let reach = Reach {
-        runs: &runs,
-        tenants: batches
-            .iter()
-            .map(|batch| (batch.tenant.name.clone(), batch.rules.len()))
-            .collect(),
-    };
+    let reach = Reach::of(&runs, platform, &batches);
     if reach.tenants.is_empty() {
         let reaches_any = runs != strategy::DEPLOYABLE.to_vec()
             && batches_reach_any(platform, uuids, &tables, args.wide, workspace, &compile_cx);
@@ -538,8 +547,9 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
     step.unit = "rule".into();
     step.count = Some(uuids.len());
     let started = Instant::now();
+    let root = workspace.root();
     let (mut report, checked, refused) =
-        check_batches(platform, &batches, timeout, cx, &compile_cx);
+        check_batches(platform, &batches, timeout, cx, &compile_cx, root);
     step.seconds = started.elapsed().as_secs_f64();
     let findings: Vec<Diagnostic>;
     let result = match checked {
@@ -780,7 +790,24 @@ struct Reach<'a> {
     tenants: Vec<(String, usize)>,
 }
 
-impl Reach<'_> {
+impl<'a> Reach<'a> {
+    /// The tenants of `batches`, each with the queries its check sends
+    /// ([`queries_sent`]).
+    fn of(runs: &'a RunStrategies, platform: &str, batches: &[Batch]) -> Self {
+        Self {
+            runs,
+            tenants: batches
+                .iter()
+                .map(|batch| {
+                    (
+                        batch.tenant.name.clone(),
+                        queries_sent(platform, &batch.rules),
+                    )
+                })
+                .collect(),
+        }
+    }
+
     /// The queries sent, over every tenant.
     fn queries(&self) -> usize {
         self.tenants.iter().map(|(_, count)| count).sum()
@@ -846,6 +873,7 @@ fn stopped_result(
     if let Some(rejected) = rejected_json(platform, report) {
         result.data.insert("rejected".into(), rejected);
     }
+    push_unverified(&mut result, report);
     if !refused.is_empty() {
         result
             .data
@@ -883,11 +911,7 @@ fn refused_result(
     }
     if !report.checks.is_empty() {
         extra.insert("queries_validated".into(), Json::from(report.checks.len()));
-        let rejected = report
-            .checks
-            .iter()
-            .filter(|check| !check.errors.is_empty())
-            .count();
+        let rejected = report.checks.iter().filter(|check| check.fails()).count();
         extra.insert("queries_rejected".into(), Json::from(rejected));
     }
     if let Some(rejected) = rejected_json(platform, report) {
@@ -896,7 +920,7 @@ fn refused_result(
     let timed_out: Vec<&RuleCheck> = report
         .checks
         .iter()
-        .filter(|check| check.code.is_some())
+        .filter(|check| check.code == Some(QUERY_CHECK_TIMEOUT))
         .collect();
     if !timed_out.is_empty() {
         extra.insert("check_timeout".into(), Json::Float(timeout));
@@ -905,6 +929,7 @@ fn refused_result(
             Json::Array(timed_out.iter().map(|check| check.to_json()).collect()),
         );
     }
+    push_unverified(&mut result, report);
     if report.checks.iter().any(|check| !check.warnings.is_empty()) {
         result.warnings = vec![format!("Query validation reported warnings for {platform}")];
     }
@@ -912,26 +937,36 @@ fn refused_result(
 }
 
 /// The result of a check every tenant answered: passed, or failed with the
-/// rejected queries; the checks that timed out, and the warnings.
+/// rejected queries; the checks that timed out, and the warnings. A run
+/// whose only failures are unverified checks exits 2 (`query_unverified`):
+/// it could not tell whether those queries run; a rejection or a timeout
+/// still exits 1 (#3425).
 fn checked_result(
     platform: &str,
     report: &CheckReport,
     reach: &Reach<'_>,
     timeout: f64,
 ) -> CommandResult {
-    let failed_any = report.checks.iter().any(|check| !check.errors.is_empty());
+    let failed_any = report.checks.iter().any(RuleCheck::fails);
+    let unverified = report
+        .checks
+        .iter()
+        .filter(|check| check.is_unverified())
+        .count();
     let warned = report.checks.iter().any(|check| !check.warnings.is_empty());
     let queries = reach.queries();
     let tenants = plural(reach.tenants.len(), "tenant", "tenants");
     let mut message = if failed_any {
         format!("Queries rejected on {platform} · {queries} checked on {tenants}")
+    } else if unverified > 0 {
+        format!("Queries unverified on {platform} · {queries} checked on {tenants}")
     } else {
         format!("{} valid on {tenants}", plural(queries, "query", "queries"))
     };
     let timed_out: Vec<&RuleCheck> = report
         .checks
         .iter()
-        .filter(|check| check.code.is_some())
+        .filter(|check| check.code == Some(QUERY_CHECK_TIMEOUT))
         .collect();
     if !timed_out.is_empty() {
         message.push_str(&format!(
@@ -940,17 +975,19 @@ fn checked_result(
             timeout
         ));
     }
+    if unverified > 0 {
+        message.push_str(&format!(" · {unverified} unverified"));
+    }
+    let (status, exit) = if failed_any {
+        (Status::Failed, ExitCode::Failure)
+    } else if unverified > 0 {
+        (Status::Failed, ExitCode::Usage)
+    } else {
+        (Status::Passed, ExitCode::Success)
+    };
     let mut result = CommandResult {
-        status: if failed_any {
-            Status::Failed
-        } else {
-            Status::Passed
-        },
-        exit: if failed_any {
-            ExitCode::Failure
-        } else {
-            ExitCode::Success
-        },
+        status,
+        exit,
         summary: Object::from([
             ("queries".into(), Json::from(queries)),
             ("tenants".into(), Json::from(reach.tenants.len())),
@@ -969,7 +1006,13 @@ fn checked_result(
             .code
             .get_or_insert_with(|| QUERY_REJECTED.to_owned());
     }
-    if failed_any {
+    if push_unverified(&mut result, report) {
+        result
+            .failure
+            .code
+            .get_or_insert_with(|| QUERY_UNVERIFIED.to_owned());
+    }
+    if failed_any || unverified > 0 {
         result.data.insert("error".into(), Json::str(&message));
     }
     if warned {
@@ -977,6 +1020,33 @@ fn checked_result(
     }
     result.message = Some(message);
     result
+}
+
+/// `unverified`, the checks whose answer said nothing about the query, and
+/// the advice, unless the result already gives one; whether there were any.
+fn push_unverified(result: &mut CommandResult, report: &CheckReport) -> bool {
+    let unverified: Vec<Json> = report
+        .checks
+        .iter()
+        .filter(|check| check.is_unverified())
+        .map(RuleCheck::to_json)
+        .collect();
+    if unverified.is_empty() {
+        return false;
+    }
+    result
+        .data
+        .insert("unverified".into(), Json::Array(unverified));
+    if !result.data.contains_key("advice") {
+        result.data.insert(
+            "advice".into(),
+            Json::str(
+                "the tenant answered with a server error or a rate limit, which says nothing \
+                 about the query: run the check again",
+            ),
+        );
+    }
+    true
 }
 
 /// A `query_rejected` finding for each query a tenant refused, on the rule's
@@ -1045,12 +1115,8 @@ fn push_timed_out(
              queries cheaper"
         )),
     );
-    let rejected = report
-        .checks
-        .iter()
-        .filter(|check| !check.errors.is_empty())
-        .count();
-    if timed_out.len() == rejected {
+    let failed = report.checks.iter().filter(|check| check.fails()).count();
+    if timed_out.len() == failed {
         result.failure.code = Some(QUERY_CHECK_TIMEOUT.to_owned());
     }
 }
@@ -1109,7 +1175,11 @@ pub(crate) fn batches(
         let (block, strategy) = block_strategy(&rule, platform, cx)?;
         for tenant in opentide_compile::plan::rule_tenants(&tenants, &block, strategy, runs, wide) {
             let sent =
-                opentide_compile::modifiers::rule_for_tenant(modifiers, &key, &rule, &tenant.name);
+                opentide_compile::modifiers::rule_for_tenant(modifiers, &key, &rule, &tenant.name)
+                    .map_err(|error| {
+                        format!("rule {uuid} on tenant '{}': {}", tenant.name, error.reason)
+                    })?
+                    .into_owned();
             let entry = out.entry(tenant.name.clone()).or_insert_with(|| {
                 let position = tenants
                     .iter()
@@ -1155,6 +1225,21 @@ fn batches_reach_any(
 }
 
 // ---------------------------------------------------------------- the checks
+
+/// The queries a tenant's check sends: one a rule, and on Datadog one more
+/// for each of its rules' `system: datadog` hunts (#3416).
+fn queries_sent(platform: &str, rules: &[Sent]) -> usize {
+    let hunts: usize = if platform == hunts::PLATFORM {
+        rules
+            .iter()
+            .filter(|sent| sent.rule.block(platform).is_some())
+            .map(|sent| hunts::of(&sent.rule).len())
+            .sum()
+    } else {
+        0
+    };
+    rules.len() + hunts
+}
 
 /// Where a rule is written: its file, and the line of its query's key.
 #[derive(Clone, Debug, Default)]
@@ -1214,6 +1299,8 @@ impl RuleCheck {
                 "status".to_owned(),
                 Json::str(if self.errors.is_empty() {
                     "passed"
+                } else if self.is_unverified() {
+                    "unverified"
                 } else {
                     "failed"
                 }),
@@ -1240,6 +1327,17 @@ impl RuleCheck {
     /// want of an answer.
     fn is_rejected(&self) -> bool {
         !self.errors.is_empty() && self.code.is_none()
+    }
+
+    /// Whether the tenant's answer said nothing about the query (#3425).
+    fn is_unverified(&self) -> bool {
+        self.code == Some(QUERY_UNVERIFIED)
+    }
+
+    /// Whether the check failed the run (exit 1): the query was rejected or
+    /// got no answer in time. An unverified check does not.
+    fn fails(&self) -> bool {
+        !self.errors.is_empty() && !self.is_unverified()
     }
 
     /// The entry of `rejected`: the check, with where the rule is, on which
@@ -1334,15 +1432,28 @@ impl Refused {
         result.data.insert("host".into(), Json::str(&self.host));
         result.data.insert(
             "advice".into(),
-            Json::str(format!(
-                "check the credentials of the '{}' tenant in {} (the environment variables its \
-                 setup names) and the account's rights on the tenant",
-                self.tenant,
-                config_path(platform)
-            )),
+            Json::str(refused_advice(platform, &self.tenant)),
         );
         result
     }
+}
+
+/// What to check on a tenant that refused the check: on Datadog, what a
+/// `403` means with valid keys (#3415); elsewhere the credentials and the
+/// account's rights.
+fn refused_advice(platform: &str, tenant: &str) -> String {
+    if platform == opentide_connectors::datadog::PLATFORM {
+        return format!(
+            "{} ('{tenant}' in {})",
+            super::doctor::DATADOG_KEYS_FIX,
+            config_path(platform)
+        );
+    }
+    format!(
+        "check the credentials of the '{tenant}' tenant in {} (the environment variables its \
+         setup names) and the account's rights on the tenant",
+        config_path(platform)
+    )
 }
 
 /// Why the check stopped before it finished.
@@ -1424,9 +1535,9 @@ impl Streak {
 
     /// The streak after *found*, what a query of the tenant got, and whether
     /// it stops the tenant's check: a gateway or a read that timed out
-    /// counts toward the streak, an answer (a refusal or a search that ran
-    /// out of time included) ends it, and any other connector error stops
-    /// the check. Logs nothing: [`Asked::outcome`] reports the query.
+    /// counts toward the streak, an answer (a refusal, an inconclusive
+    /// answer or a search that ran out of time included) ends it, and any
+    /// other connector error stops the check. Logs nothing: [`Asked::outcome`] reports the query.
     fn step(
         &mut self,
         found: &Result<LiveCheck, ConnectorError>,
@@ -1434,7 +1545,12 @@ impl Streak {
         tenant: &str,
     ) -> Result<(), Early> {
         match found {
-            Ok(_) | Err(ConnectorError::QueryTimedOut { .. } | ConnectorError::Refused { .. }) => {
+            Ok(_)
+            | Err(
+                ConnectorError::QueryTimedOut { .. }
+                | ConnectorError::Refused { .. }
+                | ConnectorError::Inconclusive { .. },
+            ) => {
                 self.answered();
                 Ok(())
             }
@@ -1593,6 +1709,7 @@ fn check_batches(
     timeout: f64,
     cx: &Context<'_>,
     compile: &opentide_compile::Context<'_>,
+    root: &Path,
 ) -> (CheckReport, Result<(), Early>, Vec<Refused>) {
     let dispatch = tracing::dispatcher::get_default(Clone::clone);
     // The tenants that refused the check, kept outside the report so that a
@@ -1609,7 +1726,7 @@ fn check_batches(
                 } else if platform == "google_secops" {
                     google_secops(batches, timeout, cx, compile, &refusals, &mut report).await
                 } else if platform == "datadog" {
-                    datadog(batches, timeout, cx, compile, &refusals, &mut report).await
+                    datadog(batches, timeout, cx, compile, root, &refusals, &mut report).await
                 } else {
                     generic(platform, batches, timeout, cx, &refusals, &mut report).await
                 }
@@ -2017,6 +2134,9 @@ impl Asked<'_> {
             Err(refused @ ConnectorError::Refused { .. }) => {
                 rejected(platform, rule, tenant, label.clone(), &refused.text())
             }
+            Err(answer @ ConnectorError::Inconclusive { .. }) => {
+                unverified(platform, rule, tenant, label.clone(), &answer.text())
+            }
             Err(ConnectorError::Timeout {
                 address, seconds, ..
             }) => timed_out(&read_timeout_text(&address, seconds)),
@@ -2381,12 +2501,14 @@ fn datadog_outcome(
 /// the rule (`datadog_rule_invalid`); a rule that does not compile for the
 /// tenant (an alias it lacks) fails with the compiler's reason. A refused
 /// key fails the tenant: the check stops there, and no query counts as
-/// rejected.
+/// rejected. A rule's `rules` resolve to the ids the deployment state
+/// records on the tenant; one not deployed there fails the rule.
 async fn datadog(
     batches: &[Batch],
     timeout: f64,
     cx: &Context<'_>,
     compile: &opentide_compile::Context<'_>,
+    root: &Path,
     refusals: &Refusals,
     report: &mut CheckReport,
 ) -> Result<(), Early> {
@@ -2444,26 +2566,41 @@ async fn datadog(
                 tenant = tenant.name.as_str(),
                 "validating_query"
             );
-            let compiled = match opentide_compile::datadog::compile_deployment(
+            let ids = opentide_compile::datadog::recorded_ids(&OsFs, root, &tenant.name, rule);
+            let references = opentide_compile::datadog::References::Tenant {
+                tenant: &tenant.name,
+                ids: &ids,
+            };
+            match opentide_compile::datadog::compile_deployment_with(
                 compile,
                 rule,
                 Some(&batch.table),
+                references,
             ) {
-                Ok(compiled) => compiled,
+                Ok(compiled) => {
+                    let found = watched(
+                        check_rule(&session, &compiled.body),
+                        &cancel,
+                        cx.interrupted,
+                    )
+                    .await;
+                    if let Next::Tenant = datadog_outcome(&mut run, rule, found, report)? {
+                        break;
+                    }
+                }
                 Err(error) => {
+                    // The compiler's code (an alias the tenant lacks, a named
+                    // rule with no id there) leads the reason.
+                    let reason = format!("{}: {}", error.code, error.reason);
                     report
                         .checks
-                        .push(rejected(platform, rule, &tenant.name, None, &error.reason));
-                    continue;
+                        .push(rejected(platform, rule, &tenant.name, None, &reason));
                 }
-            };
-            let found = watched(
-                check_rule(&session, &compiled.body),
-                &cancel,
-                cx.interrupted,
-            )
-            .await;
-            if let Next::Tenant = datadog_outcome(&mut run, rule, found, report)? {
+            }
+            // Its hunts after it, on Logs Search (#3416).
+            if let Next::Tenant =
+                hunts::check(&session, &mut run, rule, cx, &cancel, report).await?
+            {
                 break;
             }
         }
@@ -2524,6 +2661,36 @@ fn rejected(
         errors: vec![error.to_owned()],
         warnings: Vec::new(),
         code: None,
+    }
+}
+
+/// A check the tenant answered with what says nothing about the query
+/// (`unverified`, #3425): logged as a warning, not a rejection.
+fn unverified(
+    platform: &str,
+    rule: &opentide_compile::Rule,
+    tenant: &str,
+    label: Option<String>,
+    error: &str,
+) -> RuleCheck {
+    tracing::warn!(
+        detail = format!(
+            "{} ({}) on {platform} tenant {tenant}",
+            rule.name, rule.uuid
+        )
+        .as_str(),
+        reason = error,
+        "query_unverified"
+    );
+    RuleCheck {
+        rule: rule.uuid.clone(),
+        place: Place::of(rule, platform),
+        name: rule.name.clone(),
+        tenant: tenant.to_owned(),
+        label,
+        errors: vec![error.to_owned()],
+        warnings: Vec::new(),
+        code: Some(QUERY_UNVERIFIED),
     }
 }
 
@@ -3007,9 +3174,49 @@ fn tenant_names(batches: &[Batch]) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_refused_datadog_tenant_is_advised_on_its_scopes_and_cloud_siem() {
+        let advice = refused_advice("datadog", "eu");
+        assert!(
+            advice.contains("security_monitoring_rules_write"),
+            "{advice}"
+        );
+        assert!(advice.contains("Cloud SIEM is activated"), "{advice}");
+        assert!(
+            advice.ends_with("('eu' in .opentide/configurations/platforms/datadog.toml)"),
+            "{advice}"
+        );
+        assert_eq!(
+            refused_advice("splunk", "eu"),
+            "check the credentials of the 'eu' tenant in \
+             .opentide/configurations/platforms/splunk.toml (the environment variables its setup \
+             names) and the account's rights on the tenant"
+        );
+    }
+
     fn rule(yaml: &str) -> opentide_compile::Rule {
         let document = opentide_schema::node::load(yaml).unwrap();
         opentide_compile::Rule::new(document.root_node().unwrap(), None)
+    }
+
+    /// #3416: a tenant's Datadog check sends one query a rule and one a
+    /// `system: datadog` hunt of its rules with a block; another platform's
+    /// sends one a rule, whatever hunts its rules carry.
+    #[test]
+    fn a_datadog_check_counts_each_rules_datadog_hunts() {
+        let hunts = "response:\n  procedure:\n    searches:\n      - system: datadog\n        \
+                     query: a\n      - system: datadog\n        query: b\n";
+        let sent = |yaml: String| Sent { rule: rule(&yaml) };
+        let rules = [
+            sent(format!(
+                "name: A\nconfigurations:\n  datadog: {{}}\n  splunk: {{}}\n{hunts}"
+            )),
+            sent("name: B\nconfigurations:\n  datadog: {}\n".to_owned()),
+            sent(format!("name: C\nconfigurations:\n  splunk: {{}}\n{hunts}")),
+        ];
+        assert_eq!(queries_sent("datadog", &rules), 5);
+        assert_eq!(queries_sent("splunk", &rules), 3);
+        assert_eq!(queries_sent("datadog", &[]), 0);
     }
 
     fn rejected_check(file: Option<&str>) -> RuleCheck {

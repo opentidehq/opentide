@@ -138,7 +138,7 @@ fn tokens_of(scalar: &Scalar, syntax: FieldSyntax) -> Option<FieldTokens> {
 /// Whether `from..to` is a token of `text` to colour: not empty, inside the text on character
 /// boundaries, and on one line (a colour does not span a line break).
 fn one_line_token(text: &str, from: usize, to: usize) -> bool {
-    from < to && !text.get(from..to).unwrap_or("\n").contains('\n')
+    from < to && !text.get(from..to).unwrap_or("\n").contains(['\n', '\r'])
 }
 
 fn graylog_capture(class: graylog::condition::TokenClass) -> Capture {
@@ -162,6 +162,7 @@ fn datadog_capture(class: datadog::condition::TokenClass) -> Capture {
         C::QueryName | C::BadName => Capture::VARIABLE,
         C::Number => Capture::NUMBER,
         C::Comparison | C::Logic => Capture::OPERATOR,
+        C::Paren => Capture::BRACKET,
     }
 }
 
@@ -319,5 +320,13 @@ mod tests {
         // A `condition` that is another platform's field, or outside a block, is not read.
         assert!(named("configurations:\n  sysdig:\n    condition: a and b\n").is_empty());
         assert!(named("condition: a and b\nmessage: hi {{x}}\n").is_empty());
+    }
+
+    /// #3378: a lone `\r` breaks a line too: a token across one is not coloured.
+    #[test]
+    fn a_token_across_a_lone_cr_is_not_on_one_line() {
+        assert!(!one_line_token("a\rb", 0, 3));
+        assert!(!one_line_token("a\r\nb", 0, 4));
+        assert!(one_line_token("a\rb", 0, 1));
     }
 }

@@ -278,7 +278,7 @@ py_model! {
         harfanglab: Option<schema::objects::platform::harfanglab::HarfangLabConfig> = "HarfangLab Sigma or YARA rule (`platform::harfanglab::1.0`).",
         carbon_black_cloud: Option<schema::objects::platform::carbon_black::CarbonBlackConfig> = "Carbon Black Cloud watchlist report (`platform::carbon_black_cloud::1.0`).",
         elastic: Option<schema::objects::platform::elastic::ElasticConfig> = "Elastic Security detection rule (`platform::elastic::1.0`).",
-        sysdig: Option<schema::objects::platform::sysdig::SysdigConfig> = "Sysdig Secure or Falco rule (`platform::sysdig::1.0`).",
+        sysdig: Option<schema::objects::platform::sysdig::SysdigConfig> = "Sysdig Secure or Falco rule (`platform::sysdig::1.1`; a block that\ndeclares `platform::sysdig::1.0` is read under 1.1's rules).",
         bitdefender: Option<schema::objects::platform::bitdefender::BitdefenderConfig> = "Bitdefender GravityZone custom detection rule (`platform::bitdefender::1.0`).",
         graylog: Option<schema::objects::platform::graylog::GraylogConfig> = "Graylog event definition (`platform::graylog::1.0`).",
         exabeam: Option<schema::objects::platform::exabeam::ExabeamConfig> = "Exabeam New-Scale SIEM correlation rule (`platform::exabeam::1.0`).",
@@ -817,7 +817,7 @@ py_model! {
     rule = ;
     fields {
         frequency: String = "`NRT`, `<n>H`, or `<n>D`, `n` a positive integer without a leading zero.",
-        lookback: Option<String> = "**Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency.",
+        lookback: Option<String> = "**Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency;\nan update then sends the one Defender applies, when it has one (Request body).",
     }
 }
 
@@ -832,7 +832,7 @@ py_model! {
         severity: Option<String> = "`Informational`, `Low`, `Medium`, `High`, or `Critical`, sent lower-cased; `Critical` is\nsent as `high`.",
         recommendation: Option<String> = "Recommended actions text. Not sent when unset. No Graph constraint.",
         techniques: Option<Vec<String>> = "MITRE ATT&CK technique or sub-technique ids (`T1528`, `T1059.001`). An empty list counts\nas unset. Left out, the techniques of the rule's objective are used. Sent grouped by\ntactic (ATT&CK).",
-        custom_details: Option<IndexMap<String,String>> = "Alert custom details: detail name to result column. Not sent when unset.",
+        custom_details: Option<IndexMap<String,String>> = "Alert custom details: detail name to result column. Unset: not sent on create, `{}` on update.",
         grouping: Option<schema::objects::platform::microsoft_defender::DefenderGrouping> = "**Beta-only.** `alert_per_event` (sent as `alertPerEvent`) or `single_alert`\n(`singleAlert`). `single_alert` groups the events of one run into one alert; it does not\nmerge alerts across runs. Omitted, Defender creates one alert per event.",
     }
 }
@@ -1794,6 +1794,7 @@ py_model! {
         notable: Option<schema::objects::platform::splunk::SplunkNotable> = "Enterprise Security notable event. Sent only when the tenant has Enterprise Security\nenabled.",
         risk: Option<schema::objects::platform::splunk::SplunkRisk> = "Enterprise Security risk action. Sent only when the tenant has Enterprise Security\nenabled.",
         email: Option<schema::objects::platform::splunk::SplunkEmail> = "Email action.",
+        allowed: Option<Vec<String>> = "The actions of the tenant's `actions_enabled` (its `default_actions` included) this\nrule may trigger. Unset: every one. `[]`: none. A name the tenant does not enable is\nignored. A modifier sets it to narrow a rule's actions by status, flag or tenant.",
     }
 }
 
@@ -1847,14 +1848,14 @@ py_model! {
         contributors: Option<Vec<String>> = "Platform contributors.",
         condition: Option<String> = "Falco condition. Required for a new rule. With `append_to_rule`, the text appended to the\ntuned rule's condition, usually starting with `and not`. Multiline; deploy joins lines with\nsingle spaces.",
         append_to_rule: Option<String> = "Name of an existing Falco or Sysdig rule this block tunes.",
-        source: Option<String> = "Falco event source: `syscall` (the default), `k8s_audit`, `aws_cloudtrail`,\n`gcp_auditlog`, `azure_platformlogs`, `okta`, `github`, or another plugin's source.",
+        source: Option<String> = "Event source, as Sysdig names it: `syscall` (the default), `awscloudtrail`,\n`azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`,\n`guardduty` or `windows`. Not the upstream plugin's `aws_cloudtrail`, which Sysdig\nnever runs, nor `observation`, which only Sysdig-managed policies hold.",
         output: Option<String> = "Falco output template, with `%field` references. Derived from the event source when\nomitted.",
         priority: Option<String> = "Falco priority: `EMERGENCY`, `ALERT`, `CRITICAL`, `ERROR`, `WARNING`, `NOTICE`,\n`INFORMATIONAL`, or `DEBUG`. Derived from `response.alert_severity` when omitted.",
         tags: Option<Vec<String>> = "Extra Falco tags. Deploy adds the derived ATT&CK, maturity, and tenant tags.",
         exceptions: Option<Vec<schema::objects::platform::sysdig::SysdigException>> = "Falco exceptions.",
         macros: Option<Vec<schema::objects::platform::sysdig::SysdigMacro>> = "Macros only this rule uses, expanded into the condition at deploy.",
         lists: Option<Vec<schema::objects::platform::sysdig::SysdigList>> = "Lists only this rule uses, expanded into the condition at deploy.",
-        policies: Option<Vec<String>> = "Names of Sysdig runtime policies the rule joins. Default: the tenant\n`policies`.",
+        policies: Option<Vec<i64>> = "Sysdig policy ids the rule joins, on every tenant the block deploys\nto: a non-empty list of distinct positive integers, which replaces the\ntenant's `policies` for this rule (sysdig-1.1). Editors write each\npolicy's name as a trailing comment.",
         minimum_engine_version: Option<i64> = "Minimum Falco engine version the rule needs, as Sysdig's integer\n`minimumEngineVersion`. Omitted when unset.",
     }
 }
@@ -2120,7 +2121,7 @@ py_model! {
     rule = ;
     fields {
         query: String = "The Datadog search syntax, profile `rule`. Multiline in YAML.",
-        name: Option<String> = "What conditions call the query: `[a-z][a-z0-9_]*`, unique in the block. Default: `a`, `b`, …\nby position. Not allowed on a `new_value` query.",
+        name: Option<String> = "What conditions call the query: `[a-z][a-z0-9_]*`, unique in the block. Default: `a`, `b`, …\nby position; a `new_value` query has none unless it is set.",
         from_: Option<schema::objects::platform::datadog::DatadogSource> = "`logs`, `audit`, `events`, or `signals` (security signals). Default: `logs`.",
         group_by: Option<Vec<String>> = "Matches are counted per distinct combination of these fields' values.",
         keep_missing_groups: Option<bool> = "Keep an event that lacks a `group_by` value, grouped as `N/A`, instead of dropping it.\nDefault: `false`.",
@@ -2128,6 +2129,21 @@ py_model! {
         sum: Option<String> = "The cases compare this numeric field's sum.",
         max: Option<String> = "The cases compare this numeric field's maximum.",
         new_value: Option<Vec<String>> = "`method: new_value` only: one to five fields whose unseen values trigger.",
+        location: Option<String> = "`method: impossible_travel` only: the field whose geolocation is compared between two\nevents of a user. Default: `@network.client.geoip`.",
+        rules: Option<Vec<String>> = "`from: signals` only: the UUIDs of other opentide rules whose signals the query counts.\nDeploy matches their Datadog ids.",
+    }
+}
+
+py_model! {
+    DatadogStep = schema::objects::platform::datadog::DatadogStep, "DatadogStep", "One step of a sequence (`DatadogStep`).";
+    identifier = ;
+    schema_alias = ;
+    rule = ;
+    fields {
+        name: String = "What case conditions call the step: `[a-z][a-z0-9_]*`, unique among the steps.",
+        condition: String = "Comparisons of query names, in the condition grammar, with whole numbers: `failed > 5`.",
+        window: String = "The window the step's condition is tested over: `1m` to `1d`, a `detection.window` value\nother than `0`.",
+        within: Option<String> = "Every step but the first: how soon after the step before it this one must match, `1m` to\n`1d`. Not set on the first step.",
     }
 }
 
@@ -2137,13 +2153,19 @@ py_model! {
     schema_alias = ;
     rule = ;
     fields {
-        method: Option<schema::objects::platform::datadog::DatadogMethod> = "`threshold`, `new_value`, `anomaly`, or `impossible_travel`. Default: `threshold`.",
-        window: Option<String> = "The sliding window the cases are tested over: `0`, `1m`, `5m`, `10m`, `15m`, `30m`, `1h`,\n`2h`, `3h`, `6h`, `12h`, or `1d`. Default: `5m`.",
+        method: Option<schema::objects::platform::datadog::DatadogMethod> = "`threshold`, `new_value`, `anomaly`, `impossible_travel`, `third_party`, or `sequence`. Default:\n`threshold`.",
+        window: Option<String> = "The sliding window the cases are tested over: `0`, `1m`, `5m`, `10m`, `15m`, `30m`, `1h`,\n`2h`, `3h`, `6h`, `12h`, or `1d`. Default: `5m`. `anomaly`: `30m` only, the window Datadog\nstores. Not set with `new_value` or `sequence`, which have none.",
         learning: Option<String> = "How long Datadog learns what is normal. `new_value`: `0d` to `30d` (default `1d`).\n`anomaly`: `1h`, `6h`, `12h`, `1d`, `2d`, `7d`, or `14d`. `impossible_travel`: `1d` to `30d`,\na baseline of each user's locations.",
-        forget_after: Option<String> = "`new_value` only, required: a learned value unseen for this long is new again, `1d` to `30d`.",
+        learning_threshold: Option<i64> = "`new_value` only, instead of `learning`: learn until a value has been seen this many times,\n`0` or `1`.",
+        forget_after: Option<String> = "`new_value` only, required: a learned value unseen for this long is new again, `1d` to `30d`,\nat least `learning`.",
         bucket: Option<String> = "`anomaly` only: the time bucket the baseline is computed on: `5m`, `10m`, `15m`, `30m`, `1h`,\nor `3h`.",
         tolerance: Option<i64> = "`anomaly` only: how far above the baseline counts as anomalous, 1 to 5.",
+        baseline_user_locations: Option<bool> = "`impossible_travel` only: learn each user's usual locations first. Default: `true` when\n`learning` is set (its duration), else `false`; `true` alone takes Datadog's duration.",
         detect_ip_transitions: Option<bool> = "`impossible_travel` only: detect transitions between IP addresses of the same user.",
+        signal_title: Option<String> = "`third_party` only: the signal's title, with template variables such as `{{@title}}`.",
+        default_severity: Option<schema::objects::platform::datadog::DatadogSeverity> = "`third_party` only: the severity of a finding no case matches. Default: from\n`response.alert_severity`, else `info`.",
+        default_notify: Option<Vec<String>> = "`third_party` only: who is notified of a finding no case matches, as a case's `notify`.",
+        steps: Option<Vec<schema::objects::platform::datadog::DatadogStep>> = "`sequence` only: two to ten steps, in the order they must match.",
     }
 }
 
@@ -2153,8 +2175,9 @@ py_model! {
     schema_alias = ;
     rule = ;
     fields {
-        condition: Option<String> = "Comparisons of query names with numbers, joined by `&&` or `||`: `failed > 10 && success > 0`.\nRequired with `threshold` and `anomaly`; under `anomaly`, the number is a percentile between 0\nand 1.",
-        name: Option<String> = "The case's name.",
+        condition: Option<String> = "Comparisons of query names with whole numbers or other queries, joined by `&&` or `||`, grouped\nby parentheses, two conditions ordered by `THEN`: `failed > 10 && success > 0`. Required with\n`threshold` and `sequence` (whose conditions name steps); under `anomaly`, the number is a\npercentile (0.95, 0.99, 0.995, or 0.999); none with `new_value`, `impossible_travel`, or\n`third_party`.",
+        name: Option<String> = "The case's name. Required, and unique, when the block has more than one case, but under\n`third_party`.",
+        query: Option<String> = "`third_party` only, required there: the findings of the root queries this case takes, in the\nDatadog search syntax.",
         severity: Option<schema::objects::platform::datadog::DatadogSeverity> = "`info`, `low`, `medium`, `high`, or `critical`. Default: from `response.alert_severity`, else\n`info`.",
         notify: Option<Vec<String>> = "Tenant notification aliases or raw `@handles`. Left out in a `PREVIEW` deploy.",
     }
@@ -2171,6 +2194,29 @@ py_model! {
         max_duration: Option<String> = "The signal closes this long after its first match: a `detection.window` value, at least the\nwindow. Default: `1d`.",
         downgrade_non_production: Option<bool> = "One severity level lower when the `env` tag starts with `staging`, `test`, or `dev`. Default:\n`false`.",
         group_in_notification_title: Option<bool> = "Notifications put the group-by values in their title. Default: `false`.",
+    }
+}
+
+py_model! {
+    DatadogSchedule = schema::objects::platform::datadog::DatadogSchedule, "DatadogSchedule", "When a scheduled rule runs (`DatadogSchedule`).";
+    identifier = ;
+    schema_alias = ;
+    rule = ;
+    fields {
+        rrule: String = "When the rule runs: an RFC 5545 recurrence rule without its `RRULE:` prefix, in upper case:\n`FREQ=HOURLY;INTERVAL=1`.",
+        timezone: String = "The IANA time zone the rule's times are read in: `UTC`, `Europe/Brussels`.",
+        start: Option<String> = "The first run, local time in `timezone`, as `YYYY-MM-DDThh:mm:ss`. With `start`, runs are at\nleast 30 minutes apart.",
+    }
+}
+
+py_model! {
+    DatadogCalculatedField = schema::objects::platform::datadog::DatadogCalculatedField, "DatadogCalculatedField", "A field computed from each event of a scheduled rule (`DatadogCalculatedField`).";
+    identifier = ;
+    schema_alias = ;
+    rule = ;
+    fields {
+        name: String = "What queries call the field, as `#name` in a search or in `group_by`: a letter, then letters,\ndigits, `_`, `.`, or `-`; unique in the block.",
+        expression: String = "How the field is computed from the event, in Datadog's calculated field syntax:\n`lower(@network.client.host)`.",
     }
 }
 
@@ -2192,7 +2238,9 @@ py_model! {
         cases: Vec<schema::objects::platform::datadog::DatadogCase> = "One or more cases, tested in order: the first that matches creates or updates the signal.",
         signal: Option<schema::objects::platform::datadog::DatadogSignal> = "What happens to the signal: grouping, how long it stays open, how it reads.",
         message: Option<String> = "The signal's message: Markdown with Datadog template variables. Default: derived from the\nrule's description and response.",
-        tags: Option<Vec<String>> = "Datadog tags, added to the derived ones: lower case, such as `team:identity`.",
+        tags: Option<Vec<String>> = "Datadog tags, added to the derived ones, such as `team:identity`. Datadog keeps their case on the\nrule; signals show them in lower case.",
+        schedule: Option<schema::objects::platform::datadog::DatadogSchedule> = "Run the rule on a schedule instead of in real time. Default: real time.",
+        calculated_fields: Option<Vec<schema::objects::platform::datadog::DatadogCalculatedField>> = "Fields computed from each event, which the queries read as `#name`. Scheduled rules only.",
     }
 }
 
@@ -2224,6 +2272,8 @@ pub mod models {
     #[pymodule_export]
     use super::CrowdstrikeSchedule;
     #[pymodule_export]
+    use super::DatadogCalculatedField;
+    #[pymodule_export]
     use super::DatadogCase;
     #[pymodule_export]
     use super::DatadogConfig;
@@ -2232,7 +2282,11 @@ pub mod models {
     #[pymodule_export]
     use super::DatadogQuery;
     #[pymodule_export]
+    use super::DatadogSchedule;
+    #[pymodule_export]
     use super::DatadogSignal;
+    #[pymodule_export]
+    use super::DatadogStep;
     #[pymodule_export]
     use super::DefenderAccountMapping;
     #[pymodule_export]

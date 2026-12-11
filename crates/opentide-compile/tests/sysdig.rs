@@ -140,6 +140,31 @@ fn a_condition_that_uses_a_large_macro_often_is_refused_too() {
     );
 }
 
+/// A block whose macro `big` is `len` bytes, used twice by the rule's condition.
+fn big_macro_used_twice(len: usize) -> String {
+    format!(
+        "    status: STAGING\n    condition: big or big\n    macros:\n    - name: big\n      \
+         condition: {}\n",
+        "a".repeat(len)
+    )
+}
+
+/// The cap is on the bytes written in, each use costing the macro's length
+/// and its two parentheses: two uses of a macro of 524286 bytes come to
+/// exactly 1048576, which fits; one byte more is refused.
+#[test]
+fn the_cap_counts_each_use_at_the_macros_length_plus_its_parentheses() {
+    let text = body(&big_macro_used_twice(524_286)).unwrap();
+    let used = format!("({})", "a".repeat(524_286));
+    assert_eq!(text.matches(&used).count(), 2);
+    let (code, reason) = body(&big_macro_used_twice(524_287)).unwrap_err();
+    assert_eq!(code, "compile_failed");
+    assert!(
+        reason.contains("the rule's condition expands to more than 1048576 bytes"),
+        "{reason}"
+    );
+}
+
 #[test]
 fn a_macro_cannot_use_itself() {
     let (code, reason) = body(
@@ -431,9 +456,9 @@ fn a_rule_without_a_block_fails() {
     }
 }
 
-/// A dry run's entry lists the runtime policies the block names, beside its
-/// body: a deploy takes them before the tenant's. A block that names none
-/// lists none.
+/// A dry run's entry lists the Sysdig policy ids the block names, beside its
+/// body (sysdig-1.1): a deploy takes them instead of the tenant's. A block
+/// that names none lists none.
 #[test]
 fn the_preview_lists_the_blocks_own_policies() {
     let entry = |block: &str| {
@@ -449,10 +474,11 @@ fn the_preview_lists_the_blocks_own_policies() {
         let rule = Rule::new(object.root().unwrap(), None);
         preview::preview(&cx, &PlatformKey::new("sysdig"), &rule)
     };
-    let named = entry("    status: STAGING\n    condition: proc.name = x\n    policies: [a, b]\n");
+    let named =
+        entry("    status: STAGING\n    condition: proc.name = x\n    policies: [101, 102]\n");
     assert_eq!(
         named.get("policies").map(Json::to_compact).as_deref(),
-        Some(r#"["a","b"]"#)
+        Some("[101,102]")
     );
     let unnamed = entry("    status: STAGING\n    condition: proc.name = x\n");
     assert!(
@@ -462,11 +488,10 @@ fn the_preview_lists_the_blocks_own_policies() {
     );
 }
 
-/// `policies: []` names no policy, which is not the same as naming none: the
-/// block's list, empty, replaces the tenant's (`block_policies` is
-/// `Some([])`, and a deploy joins no policy), and a dry run lists it.
+/// A block's ids are read as written (`block_policies`), and a dry run lists
+/// them; `policies: []` is refused (`sysdig_policy_required`, sysdig-1.1).
 #[test]
-fn an_empty_policies_list_replaces_the_tenants_policies_with_none() {
+fn the_blocks_policy_ids_are_read_as_written() {
     let policies = |block: &str| {
         let workspace = workspace(block);
         let index = workspace.index().clone();
@@ -476,15 +501,11 @@ fn an_empty_policies_list_replaces_the_tenants_policies_with_none() {
     let base = "    status: STAGING\n    condition: proc.name = x\n";
     assert_eq!(policies(base), None);
     assert_eq!(
-        policies(&format!("{base}    policies: []\n")),
-        Some(Vec::new())
-    );
-    assert_eq!(
-        policies(&format!("{base}    policies: [a, b]\n")),
-        Some(vec!["a".to_owned(), "b".to_owned()])
+        policies(&format!("{base}    policies: [101, 102]\n")),
+        Some(vec![101, 102])
     );
 
-    let workspace = workspace(&format!("{base}    policies: []\n"));
+    let workspace = workspace(&format!("{base}    policies: [101]\n"));
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
@@ -500,7 +521,7 @@ fn an_empty_policies_list_replaces_the_tenants_policies_with_none() {
     );
     assert_eq!(
         entry.get("policies").map(Json::to_compact).as_deref(),
-        Some("[]")
+        Some("[101]")
     );
 }
 
@@ -589,7 +610,8 @@ fn workspace_with_modifiers(block: &str, modifiers: &str) -> Workspace {
         format!(
             "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\n\
              strategies = [\"PREVIEW\"]\n[tenants.setup]\nurl = \"https://lab.invalid\"\n\
-             api_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\n{modifiers}"
+             api_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7 }}] }}\n\n\
+             {modifiers}"
         ),
     );
     Workspace::open(
@@ -626,12 +648,12 @@ fn entries(block: &str, modifiers: &str, tenants: &[&str]) -> (Json, Json) {
     )
 }
 
-/// A `[[modifiers]]` table for the tenant `lab` with `modifications` (TOML
+/// A `[[modifiers]]` table for the tenant `lab` that sets `fields` (TOML
 /// lines).
-fn modifier(modifications: &str) -> String {
+fn modifier(fields: &str) -> String {
     format!(
         "[[modifiers]]\nname = \"lab\"\n[modifiers.conditions]\ntenants = [\"lab\"]\n\
-         [modifiers.modifications]\n{modifications}\n"
+         [modifiers.set]\n{fields}\n"
     )
 }
 

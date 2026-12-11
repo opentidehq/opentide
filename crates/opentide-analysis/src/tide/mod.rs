@@ -27,6 +27,7 @@ mod refs;
 mod repair;
 mod span_map;
 mod sysdig;
+pub mod sysdig_policies;
 #[expect(
     dead_code,
     reason = "build.rs includes this file and calls `parse_vocab`; the crate itself reads the pre-parsed blob"
@@ -51,7 +52,7 @@ use std::sync::Arc;
 use yaml::YamlNode;
 
 pub use elastic::{ElasticTenant, duration_millis, elastic_query_language, elastic_tenants};
-pub use falco::falco_context;
+pub use falco::{falco_context, with_sysdig_tenants};
 pub use field_tokens::{FieldSyntax, platform_field_syntax};
 pub use injection::hunt_query_language;
 pub use intel::{
@@ -139,7 +140,8 @@ pub fn platform_field_language(platform: PlatformId, field: &[&str]) -> Option<L
         // A Datadog Cloud SIEM rule's queries (RFC rfc-datadog-cloud-siem §6.8),
         // profile `rule`.
         PlatformId::Datadog => match field {
-            ["queries", item, "query"]
+            // A third-party rule's cases take a query (datadog-1.0 §1.2).
+            ["queries" | "cases", item, "query"]
                 if !item.is_empty() && item.bytes().all(|b| b.is_ascii_digit()) =>
             {
                 Some(LanguageId::Datadog)
@@ -339,9 +341,8 @@ pub(crate) fn reads_back(
     expected: &str,
     budget: &mut ReadBack,
 ) -> bool {
-    if span.start < place.start || span.end > place.end {
-        return false;
-    }
+    // A fix outside the scalar has a reversed range (`place.start..span.start` or
+    // `span.end..place.end`) below, which `get` answers with `None`.
     let (Some(before), Some(after)) = (
         source.get(place.start..span.start),
         source.get(span.end..place.end),
@@ -413,25 +414,39 @@ fn edit_span(code: &str, inner: &str, start: usize, end: usize) -> (usize, usize
 }
 
 /// The style of every scalar value of a source, by place: what a shown
-/// suggestion is read back through. Built once per file (one pass over
-/// its keys), so a file's findings show their fixes in linear time (#3125,
-/// review of #3178).
-pub struct ShownStyles(Vec<(ScalarPlace, ScalarStyle)>);
+/// suggestion is read back through. Read on first use and then once per file
+/// (one pass over its keys), so a file's findings show their fixes in linear
+/// time (#3125, review of #3178) and a file without a suggestion costs no
+/// pass at all (`validate` and `lint` build one per rule file, #3489).
+pub struct ShownStyles {
+    source: Box<str>,
+    places: std::sync::OnceLock<Vec<(ScalarPlace, ScalarStyle)>>,
+}
 
 impl ShownStyles {
-    /// The scalar values of `source`, in order.
+    /// The scalar values of `source`, in order, read when first asked for.
     #[must_use]
     pub fn new(source: &str) -> Self {
-        let mut places: Vec<(ScalarPlace, ScalarStyle)> = yaml_scalar::mapping_keys(source)
-            .iter()
-            .filter_map(|key| {
-                let place = ScalarPlace::of(source, key)?;
-                let first = source.get(place.start..)?.chars().next()?;
-                Some((place, ScalarStyle::of(first)))
-            })
-            .collect();
-        places.sort_by_key(|(place, _)| place.start);
-        Self(places)
+        Self {
+            source: source.into(),
+            places: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn places(&self) -> &[(ScalarPlace, ScalarStyle)] {
+        self.places.get_or_init(|| {
+            let source: &str = &self.source;
+            let mut places: Vec<(ScalarPlace, ScalarStyle)> = yaml_scalar::mapping_keys(source)
+                .iter()
+                .filter_map(|key| {
+                    let place = ScalarPlace::of(source, key)?;
+                    let first = source.get(place.start..)?.chars().next()?;
+                    Some((place, ScalarStyle::of(first)))
+                })
+                .collect();
+            places.sort_by_key(|(place, _)| place.start);
+            places
+        })
     }
 
     /// The text a suggestion shows (a code action's title, the CLI's
@@ -441,10 +456,11 @@ impl ShownStyles {
     /// `'`; elsewhere it is shown as it is.
     #[must_use]
     pub fn shown(&self, offset: usize, written: &str) -> String {
-        let at = self.0.partition_point(|(place, _)| place.start <= offset);
+        let places = self.places();
+        let at = places.partition_point(|(place, _)| place.start <= offset);
         let style = at
             .checked_sub(1)
-            .and_then(|i| self.0.get(i))
+            .and_then(|i| places.get(i))
             .filter(|(place, _)| offset <= place.end)
             .map(|(_, style)| *style);
         match style {
@@ -550,12 +566,13 @@ fn assembled_line_end<'s>(
     offset: usize,
     new_lines: bool,
 ) -> Option<(usize, &'s str)> {
-    // A line feed is one byte, and no byte of a multi-byte character is one.
+    // A line break (`\n`, `\r\n`, a lone `\r`) ends in one byte, and no byte of a
+    // multi-byte character is one.
     let column = |at: usize| {
         at - source
             .bytes()
             .take(at)
-            .rposition(|byte| byte == b'\n')
+            .rposition(|byte| byte == b'\n' || byte == b'\r')
             .map_or(0, |i| i + 1)
     };
     let written =
@@ -584,7 +601,7 @@ fn assembled_line_end<'s>(
             .filter(|q| q.field_path == p.field_path)
             .filter_map(|q| inj.host_map.get(q.start).map(|&at| column(at)))
             .min()?;
-        let typed = gap.len() - gap.rfind('\n').map_or(0, |i| i + 1);
+        let typed = gap.len() - gap.rfind(['\n', '\r']).map_or(0, |i| i + 1);
         (typed >= indent).then_some((p.end, gap))
     })
 }
@@ -1063,9 +1080,6 @@ fn blocks_of(source: &str, root: Node<'_>, workspace: &[IndexedObject]) -> Vec<D
     }
     if let Some(block) = configurations.and_then(|c| c.get("sysdig")) {
         let carried = carried(source, SYSDIG_CONDITION);
-        if !carried {
-            out.extend(falco::source_diagnostics(source, block));
-        }
         out.extend(falco::tuning_diagnostics(source, block));
         out.extend(sysdig::list_self_references(source, block));
         if !carried {
@@ -1160,9 +1174,6 @@ fn attach_to_queries(source: &str, configurations: Option<Node<'_>>, out: &mut [
     if let Some(block) = configurations.and_then(|c| c.get("sysdig"))
         && let Some(at) = carrier(out, SYSDIG_CONDITION)
     {
-        out[at]
-            .diagnostics
-            .extend(falco::source_diagnostics(source, block));
         out[at]
             .diagnostics
             .extend(exceptions_beyond_the_model(source, block));
@@ -1417,10 +1428,61 @@ fn engine_findings(
         // sequence filter is the `rule` profile) and Datadog (a block's
         // query is a detection rule's, RFC rfc-datadog-cloud-siem §6.1).
         _ => {
-            let r = checked();
+            let mut r = checked();
+            keep_undefined_calculated_fields(configurations, inj, &mut r.diagnostics);
             (r.diagnostics, r.tokens)
         }
     }
+}
+
+/// A scheduled Datadog rule's queries read the calculated fields its block
+/// defines (`#name`): `datadog_calculated_field_in_rule`, which only a
+/// Datadog block's query carries, stays only on the others.
+fn keep_undefined_calculated_fields(
+    configurations: Option<Node<'_>>,
+    inj: &InjectedQuery,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let defined = datadog_calculated_fields(configurations);
+    if defined.is_empty() {
+        return;
+    }
+    let lines = opentide_core::LineIndex::new(&inj.inner);
+    diagnostics.retain(|d| {
+        d.code != opentide_core::codes::DATADOG_CALCULATED_FIELD_IN_RULE
+            || !names_defined(&inj.inner, &lines, d, &defined)
+    });
+}
+
+/// The calculated fields a scheduled Datadog block defines (`schedule` and
+/// `calculated_fields[].name`); none without a schedule, where Datadog
+/// refuses them.
+fn datadog_calculated_fields(configurations: Option<Node<'_>>) -> Vec<String> {
+    let block = configurations.and_then(|c| c.get("datadog"));
+    if block.and_then(|b| b.get("schedule")).is_none() {
+        return Vec::new();
+    }
+    block
+        .and_then(|b| b.get("calculated_fields"))
+        .and_then(Node::items)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|field| field.get("name")?.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Whether finding `d` is on `#name` for a `name` in `defined`.
+fn names_defined(
+    inner: &str,
+    lines: &opentide_core::LineIndex<'_>,
+    d: &Diagnostic,
+    defined: &[String],
+) -> bool {
+    let text = inner
+        .get(lines.offset(d.range.start)..lines.offset(d.range.end))
+        .unwrap_or_default();
+    text.strip_prefix('#')
+        .is_some_and(|name| defined.iter().any(|known| known == name))
 }
 
 /// Whether `inj` is a text section of the Google SecOps block.
@@ -1442,14 +1504,15 @@ fn remap_diagnostic(
     // An empty finding (an error at the end of a query) stays empty: one
     // character wide, it took the blank or comment after the query.
     let width = usize::from(d.range.end != d.range.start);
-    let mut end = inner.offset(d.range.end).max(start + width);
+    let mut end = inner.offset(d.range.end);
     // A finding stays inside the part it starts in.
     if let Some(part) = inj.part_at(start) {
-        end = end.min(part.end).max(start + width);
+        end = end.min(part.end);
         if d.field_path.is_none() {
             d.field_path = Some(part.field_path.clone());
         }
     }
+    let end = end.max(start + width);
     let span = remap_span(inj, ByteSpan::new(start, end));
     d.range = lines.range(span);
     // The engine suggests query text; the file holds it in a YAML scalar:
@@ -1520,8 +1583,8 @@ fn overlaps(skip: &[ByteSpan], start: usize, end: usize) -> bool {
 
 /// `spans` with `start..end` as `capture`, unless it is empty or overlaps a
 /// span of `skip` ([`merged`]) or one in `spans`. `spans` is kept in order
-/// and without overlaps, so only the spans on each side of `start..end` are
-/// read (#3220).
+/// and without overlaps, so only the first span that ends after `start` can
+/// overlap `start..end` (#3220).
 fn push_span(
     spans: &mut Vec<(ByteSpan, &'static str)>,
     skip: &[ByteSpan],
@@ -1532,13 +1595,8 @@ fn push_span(
     if start >= end || overlaps(skip, start, end) {
         return;
     }
-    let at = spans.partition_point(|(span, _)| span.start < start);
-    let before = at
-        .checked_sub(1)
-        .and_then(|i| spans.get(i))
-        .is_some_and(|(span, _)| start < span.end);
-    let after = spans.get(at).is_some_and(|(span, _)| end > span.start);
-    if before || after {
+    let at = spans.partition_point(|(span, _)| span.end <= start);
+    if spans.get(at).is_some_and(|(span, _)| span.start < end) {
         return;
     }
     spans.insert(at, (ByteSpan::new(start, end), capture));
@@ -1787,7 +1845,7 @@ fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<
     let mut stack: Vec<(usize, String, bool)> = Vec::new();
     let mut block = BlockScalar::default();
     let mut byte = 0usize;
-    for line in source.split_inclusive('\n') {
+    for line in yaml_path::lines_inclusive(source) {
         let indent = line.bytes().take_while(|b| *b == b' ').count();
         let trimmed = line.trim();
         if block.open && !trimmed.is_empty() && indent <= block.indent {
@@ -2006,7 +2064,9 @@ fn name_range(source: &str, name: &str) -> Range {
     let Some(after) = source.get(key.end..) else {
         return span_to_range(source, key);
     };
-    let line = after.split_once('\n').map_or(after, |(line, _)| line);
+    let line = after
+        .find(['\n', '\r'])
+        .map_or(after, |end| after.split_at(end).0);
     let span = (!name.is_empty())
         .then(|| line.find(name))
         .flatten()
@@ -2046,7 +2106,19 @@ pub fn workspace_symbols<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{ByteSpan, merged, overlaps, push_span};
+    use super::{ByteSpan, ShownStyles, merged, overlaps, push_span};
+
+    /// #3489: the styles of a file's scalars are read when a suggestion is
+    /// shown, not when the file's findings are placed: `validate` and `lint`
+    /// build them for every rule file, most of which have no suggestion.
+    #[test]
+    fn shown_styles_read_the_source_only_when_a_suggestion_is_shown() {
+        let source = "query: \"a\\tb\"\n";
+        let styles = ShownStyles::new(source);
+        assert!(styles.places.get().is_none());
+        assert_eq!(styles.shown(10, "x\\ty"), "x\ty");
+        assert!(styles.places.get().is_some());
+    }
 
     /// #3220: `push_span` reads the neighbours of a span, not all of them;
     /// it keeps what the scan of every span kept, whatever the order the
@@ -2092,6 +2164,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn push_span_takes_a_span_that_touches_its_neighbours() {
+        let mut spans = vec![(ByteSpan::new(0, 2), "a"), (ByteSpan::new(8, 10), "c")];
+        push_span(&mut spans, &[], 2, 8, "b");
+        assert_eq!(
+            spans,
+            [
+                (ByteSpan::new(0, 2), "a"),
+                (ByteSpan::new(2, 8), "b"),
+                (ByteSpan::new(8, 10), "c")
+            ]
+        );
+        push_span(&mut spans, &[], 1, 3, "x");
+        push_span(&mut spans, &[], 7, 9, "x");
+        push_span(&mut spans, &[], 2, 8, "x");
+        push_span(&mut spans, &[], 3, 3, "x");
+        assert_eq!(spans.len(), 3);
     }
 
     #[test]
@@ -3103,5 +3194,98 @@ configurations:
         let range = super::name_range(source, "Règle 😀");
         assert_eq!((range.start.line, range.start.character), (1, 7));
         assert_eq!(range.end.character, 7 + 8);
+    }
+
+    /// #3359: what is typed after a decomposed line is read on lines ended by
+    /// a lone `\r`: the column of the block's lines and of the new line. The
+    /// injections come from the `\r` text itself (#3378).
+    #[test]
+    fn completion_sees_what_is_typed_on_lines_ending_in_cr() {
+        let head = "name: R\nconfigurations:\n  harfanglab:\n    yara:\n      strings: |\n        $cmd = \"cmd.exe\" ascii\n      condition: |\n";
+        let typed_at = |tail: &str| {
+            let lf = format!("{head}{tail}");
+            let cr = lf.replace('\n', "\r");
+            let inj = extract_injections(&cr).into_iter().next().unwrap();
+            assembled_line_end(&cr, &inj, cr.len(), true).map(|(_, typed)| typed.to_owned())
+        };
+        assert_eq!(
+            typed_at("        $cmd and\n        ").as_deref(),
+            Some("\r        ")
+        );
+        // Less indented than the block (by one column, and by two): the next
+        // key's line, not the rule.
+        assert_eq!(typed_at("        $cmd and\n       "), None);
+        assert_eq!(typed_at("        $cmd and\n      "), None);
+    }
+
+    /// #3359: highlighting numbers the lines of a document as LSP 3.17 does:
+    /// the tokens are the same where the lines end in `\n`, `\r\n` or a
+    /// lone `\r` (a comment's end, a key's value, a block's lines).
+    #[test]
+    fn highlight_reads_lines_ending_in_cr() {
+        let spec = HighlightSpec::shared().expect("spec");
+        let lf = "# c\nname: R\nmetadata:\n  tlp: clear\n  uuid: 00000000-0000-4000-8003-000000000001\nconfigurations:\n  sentinel:\n    query: |\n      T\n";
+        let want = highlight_tide(spec, lf, &[]);
+        assert!(want.len() > 4, "{want:?}");
+        for break_ in ["\r", "\r\n"] {
+            let text = lf.replace('\n', break_);
+            let got = highlight_tide(spec, &text, &[]);
+            assert_eq!(got.len(), want.len(), "{break_:?}: {got:?}");
+            let extra = break_.len() - 1;
+            for (g, w) in got.iter().zip(&want) {
+                let shift =
+                    |at: usize| at + lf.bytes().take(at).filter(|b| *b == b'\n').count() * extra;
+                assert_eq!(
+                    g.span,
+                    ByteSpan::new(shift(w.span.start), shift(w.span.end))
+                );
+                assert_eq!(g.capture, w.capture, "{break_:?}");
+                assert_eq!(g.range.start.line, w.range.start.line, "{break_:?}");
+            }
+        }
+    }
+
+    /// #3359: the `name` value is looked for on the key's own line, which a
+    /// lone `\r` ends.
+    #[test]
+    fn the_name_is_looked_for_on_the_keys_line_ending_in_cr() {
+        let source = "name:\rdescription: Rule\r";
+        let range = super::name_range(source, "Rule");
+        assert_eq!(range, span_to_range(source, ByteSpan::new(0, 4)));
+    }
+
+    /// #3378: the same queries, at the same LSP positions, whether the lines
+    /// end in `\n`, `\r\n` or a lone `\r`: a literal, a folded, a plain, a
+    /// double-quoted and a single-quoted scalar, with empty lines, and a
+    /// HarfangLab rule assembled from several fields.
+    #[test]
+    fn injections_are_the_same_whatever_ends_the_lines() {
+        let lf = "name: R\nconfigurations:\n  sentinel:\n    query: |\n      T\n\n      | where a == 1\n  splunk:\n    query: >-\n      index=a\n\n      | head 1\n  elastic:\n    type: query\n    language: kuery\n    query: \"message: a\n      b\n\n      c\"\n  crowdstrike:\n    query: 'x\n\n      y'\n  graylog:\n    query: a\n      b\n  harfanglab:\n    yara:\n      strings: |\n        $cmd = \"cmd.exe\" ascii\n      condition: |\n        $cmd\n";
+        let want = extract_injections(lf);
+        assert!(want.len() >= 5, "{want:?}");
+        for break_ in ["\r\n", "\r"] {
+            let text = lf.replace('\n', break_);
+            let got = extract_injections(&text);
+            assert_eq!(got.len(), want.len(), "{break_:?}");
+            for (g, w) in got.iter().zip(&want) {
+                assert_eq!(g.field_path, w.field_path, "{break_:?}");
+                assert_eq!(g.inner, w.inner, "{break_:?}");
+                assert_eq!(g.language, w.language, "{break_:?}");
+                // Where each query is, as an editor counts it: the lines
+                // and columns of its extent and of every byte it maps.
+                let at = |text: &str, span: ByteSpan| span_to_range(text, span);
+                assert_eq!(at(&text, g.host_span), at(lf, w.host_span), "{break_:?}");
+                assert_eq!(g.host_map.len(), w.host_map.len(), "{break_:?}");
+                for (gm, wm) in g.host_map.iter().zip(&w.host_map) {
+                    let (gr, wr) = (
+                        at(&text, ByteSpan::new(*gm, *gm)),
+                        at(lf, ByteSpan::new(*wm, *wm)),
+                    );
+                    // A folded line's break maps to a position on the line
+                    // it ends: the same line and column in every copy.
+                    assert_eq!(gr, wr, "{break_:?} {} {gm} {wm}", g.inner);
+                }
+            }
+        }
     }
 }

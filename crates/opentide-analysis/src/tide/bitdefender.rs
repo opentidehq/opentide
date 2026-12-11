@@ -319,7 +319,7 @@ fn key_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 
 /// The lines under the block's `bitdefender:` key, and that key's indent.
 fn block_lines(source: &str) -> Option<(usize, Vec<&str>)> {
-    let lines: Vec<&str> = source.lines().collect();
+    let lines: Vec<&str> = opentide_core::text::lines(source).collect();
     let start = lines
         .iter()
         .position(|line| line.trim_start().starts_with("bitdefender:") && indent(line) > 0)?;
@@ -388,7 +388,7 @@ fn criteria_fields(source: &str) -> Vec<String> {
         })
         .filter_map(|key| {
             let rest = key.tail(source);
-            let line = rest.split_once('\n').map_or(rest, |(line, _)| line);
+            let line = opentide_core::text::lines(rest).next().unwrap_or("");
             key_value(line, "field").map(str::to_owned)
         })
         .collect()
@@ -419,13 +419,11 @@ fn key_items(keys: &[(&str, &str, &str)], existing: &dyn Fn(&str) -> bool) -> Ve
 /// The `field` of the list item at `offset`.
 fn item_field(source: &str, offset: usize) -> Option<String> {
     let offset = offset.min(source.len());
-    let lines: Vec<(usize, &str)> = source
-        .split_inclusive('\n')
-        .scan(0usize, |at, line| {
-            let start = *at;
-            *at += line.len();
-            Some((start, line.trim_end_matches(['\n', '\r'])))
-        })
+    // The lines are LSP 3.17's (`\n`, `\r\n`, a lone `\r`), each with where it
+    // starts.
+    let lines: Vec<(usize, &str)> = opentide_core::text::line_bounds(source)
+        .into_iter()
+        .filter_map(|(start, end)| Some((start, source.get(start..end)?)))
         .collect();
     let here = lines
         .iter()
@@ -739,6 +737,40 @@ mod tests {
     }
 
     #[test]
+    fn the_field_of_an_item_is_read_at_any_line_of_it_and_after_a_final_break() {
+        for source in [
+            "- field: a\n  op: x\n",
+            "- field: a\r\n  op: x\r\n",
+            "- field: a\r  op: x\r",
+            "- field: a\n\n  op: x\n\n",
+        ] {
+            for offset in [0, 3, source.len() - 1, source.len(), source.len() + 5] {
+                assert_eq!(
+                    item_field(source, offset).as_deref(),
+                    Some("a"),
+                    "{source:?} at {offset}"
+                );
+            }
+        }
+        // The item ends at the next line that is no deeper than its dash; a
+        // blank line does not end it; the field is at most two columns in.
+        assert_eq!(item_field("- op: x\n- field: b\n", 3), None);
+        assert_eq!(item_field("- op: x\n  field: a\n", 0).as_deref(), Some("a"));
+        assert_eq!(
+            item_field("- op: x\n\n  field: a\n", 0).as_deref(),
+            Some("a")
+        );
+        assert_eq!(item_field("- op: x\n   field: a\n", 0), None);
+        assert_eq!(
+            item_field("- op: x\n- field: b\n", 12).as_deref(),
+            Some("b")
+        );
+        assert_eq!(item_field("", 0), None);
+        assert_eq!(item_field("\n", 1), None);
+        assert_eq!(item_field("- op: x\n", 8), None);
+    }
+
+    #[test]
     fn only_criteria_fields_unlock_process_actions() {
         let source = "configurations:
   bitdefender:
@@ -765,6 +797,58 @@ mod tests {
         let actions = complete(&unlocked, "actions:\n      ");
         assert!(actions.contains(&"kill_process".to_owned()), "{actions:?}");
         assert_eq!(criteria_fields(source), ["Registry.Key"]);
+    }
+
+    /// #3313: the block's lines end at a lone `\r` as at `\n`.
+    #[test]
+    fn the_block_is_read_over_lines_ending_in_cr() {
+        let source = "configurations:\n  bitdefender:\n    status: STAGING\n    detection:\n      \
+                      target: registry\n      criteria:\n      - field: Registry.Key\n        \
+                      is: HKLM\\Run\n      - field: Registry.Value\n        is: x\n";
+        for break_ in ["\r", "\r\n"] {
+            let source = source.replace('\n', break_);
+            assert_eq!(
+                current_target(&source).as_deref(),
+                Some("registry"),
+                "{break_:?}"
+            );
+            assert_eq!(
+                criteria_fields(&source),
+                ["Registry.Key", "Registry.Value"],
+                "{break_:?}"
+            );
+            let at = source.find("Registry.Value").unwrap();
+            assert_eq!(
+                item_field(&source, at).as_deref(),
+                Some("Registry.Value"),
+                "{break_:?}"
+            );
+        }
+    }
+
+    /// #3313: an item on the text's last line, with no break after it, is its
+    /// own item; the empty line after a final break is no line of its own.
+    #[test]
+    fn the_last_item_is_found_with_or_without_a_final_break() {
+        for tail in ["", "\r", "\r\n", "\n"] {
+            let source = format!(
+                "configurations:\r  bitdefender:\r    detection:\r      criteria:\r      \
+                 - field: Registry.Key\r      - field: Registry.Value{tail}"
+            );
+            for field in ["Registry.Key", "Registry.Value"] {
+                let at = source.rfind(field).unwrap() + 1;
+                assert_eq!(
+                    item_field(&source, at).as_deref(),
+                    Some(field),
+                    "{tail:?} {field}"
+                );
+            }
+            assert_eq!(
+                item_field(&source, source.len()).as_deref(),
+                Some("Registry.Value"),
+                "{tail:?}"
+            );
+        }
     }
 
     #[test]

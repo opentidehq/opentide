@@ -2364,6 +2364,8 @@ impl FunctionCall {
             "arguments",
             self.arguments(),
             &[
+                SyntaxKind::DATATABLE_EXPRESSION as u16,
+                SyntaxKind::EXTERNALDATA_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::STAR_ARG as u16,
@@ -4067,7 +4069,7 @@ impl LimitOperator {
     }
 }
 
-/// `TopOperator = 'top' count:Expr 'by' SortItem (',' SortItem)*`
+/// `TopOperator = 'top' HintOption* count:Expr 'by' SortItem (',' SortItem)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TopOperator {
     syntax: SyntaxNode,
@@ -4089,6 +4091,11 @@ impl AstNode for TopOperator {
 impl TopOperator {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("top_token", self.top_token(), &[T![top] as u16]);
+        probe.nodes(
+            "hint_options",
+            self.hint_options(),
+            &[SyntaxKind::HINT_OPTION as u16],
+        );
         probe.node(
             "count",
             self.count(),
@@ -4125,6 +4132,10 @@ impl TopOperator {
     /// The token child.
     pub fn top_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![top])
+    }
+    /// The `HintOption` children.
+    pub fn hint_options(&self) -> AstChildren<HintOption> {
+        support::children(&self.syntax)
     }
     /// The `Expr` child.
     pub fn count(&self) -> Option<Expr> {
@@ -4529,7 +4540,7 @@ impl EvaluateOperator {
     }
 }
 
-/// `SortOperator = name:('sort' | 'order') 'by'? SortItem (',' SortItem)*`
+/// `SortOperator = name:('sort' | 'order') HintOption* 'by'? SortItem (',' SortItem)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SortOperator {
     syntax: SyntaxNode,
@@ -4551,6 +4562,11 @@ impl AstNode for SortOperator {
 impl SortOperator {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("name", self.name(), &[T![sort] as u16, T![order] as u16]);
+        probe.nodes(
+            "hint_options",
+            self.hint_options(),
+            &[SyntaxKind::HINT_OPTION as u16],
+        );
         probe.token("by_token", self.by_token(), &[T![by] as u16]);
         probe.nodes(
             "sort_items",
@@ -4562,6 +4578,10 @@ impl SortOperator {
     /// The token child.
     pub fn name(&self) -> Option<SyntaxToken> {
         support::token_in(&self.syntax, &[T![sort], T![order]])
+    }
+    /// The `HintOption` children.
+    pub fn hint_options(&self) -> AstChildren<HintOption> {
+        support::children(&self.syntax)
     }
     /// The token child.
     pub fn by_token(&self) -> Option<SyntaxToken> {
@@ -6157,7 +6177,7 @@ impl GraphMarkComponentsOperator {
     }
 }
 
-/// `KeywordOperator = name:('invoke' | 'getschema' | 'sample' | 'externaldata' | 'consume') args:Expr?`
+/// `KeywordOperator = name:('invoke' | 'getschema' | 'sample' | 'externaldata' | 'consume') OperatorOption? args:Expr?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeywordOperator {
     syntax: SyntaxNode,
@@ -6188,6 +6208,11 @@ impl KeywordOperator {
                 T![externaldata] as u16,
                 T![consume] as u16,
             ],
+        );
+        probe.node(
+            "operator_option",
+            self.operator_option(),
+            &[SyntaxKind::OPERATOR_OPTION as u16],
         );
         probe.node(
             "args",
@@ -6227,6 +6252,10 @@ impl KeywordOperator {
                 T![consume],
             ],
         )
+    }
+    /// The `OperatorOption` child.
+    pub fn operator_option(&self) -> Option<OperatorOption> {
+        support::child(&self.syntax)
     }
     /// The `Expr` child.
     pub fn args(&self) -> Option<Expr> {
@@ -9803,6 +9832,8 @@ impl ArgumentList {
             "arguments",
             self.arguments(),
             &[
+                SyntaxKind::DATATABLE_EXPRESSION as u16,
+                SyntaxKind::EXTERNALDATA_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::STAR_ARG as u16,
@@ -9847,13 +9878,17 @@ impl ArgumentList {
     }
 }
 
-/// `Argument = NamedArgument | StarArg | Expr`
+/// `Argument = NamedArgument | StarArg | DatatableExpression | ExternaldataExpression | Expr`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Argument {
     /// A `NamedArgument`.
     NamedArgument(NamedArgument),
     /// A `StarArg`.
     StarArg(StarArg),
+    /// A `DatatableExpression`.
+    DatatableExpression(DatatableExpression),
+    /// A `ExternaldataExpression`.
+    ExternaldataExpression(ExternaldataExpression),
     /// A `Expr`.
     Expr(Expr),
 }
@@ -9861,12 +9896,22 @@ pub enum Argument {
 impl AstNode for Argument {
     type Language = Lang;
     fn can_cast(kind: SyntaxKind) -> bool {
-        NamedArgument::can_cast(kind) || StarArg::can_cast(kind) || Expr::can_cast(kind)
+        NamedArgument::can_cast(kind)
+            || StarArg::can_cast(kind)
+            || DatatableExpression::can_cast(kind)
+            || ExternaldataExpression::can_cast(kind)
+            || Expr::can_cast(kind)
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         let node = match syntax.kind() {
             SyntaxKind::NAMED_ARGUMENT => Self::NamedArgument(NamedArgument { syntax }),
             SyntaxKind::STAR_ARG => Self::StarArg(StarArg { syntax }),
+            SyntaxKind::DATATABLE_EXPRESSION => {
+                Self::DatatableExpression(DatatableExpression { syntax })
+            }
+            SyntaxKind::EXTERNALDATA_EXPRESSION => {
+                Self::ExternaldataExpression(ExternaldataExpression { syntax })
+            }
             _ => return Expr::cast(syntax.clone()).map(Self::Expr),
         };
         Some(node)
@@ -9875,6 +9920,8 @@ impl AstNode for Argument {
         match self {
             Self::NamedArgument(it) => it.syntax(),
             Self::StarArg(it) => it.syntax(),
+            Self::DatatableExpression(it) => it.syntax(),
+            Self::ExternaldataExpression(it) => it.syntax(),
             Self::Expr(it) => it.syntax(),
         }
     }
@@ -9889,6 +9936,18 @@ impl From<NamedArgument> for Argument {
 impl From<StarArg> for Argument {
     fn from(node: StarArg) -> Self {
         Self::StarArg(node)
+    }
+}
+
+impl From<DatatableExpression> for Argument {
+    fn from(node: DatatableExpression) -> Self {
+        Self::DatatableExpression(node)
+    }
+}
+
+impl From<ExternaldataExpression> for Argument {
+    fn from(node: ExternaldataExpression) -> Self {
+        Self::ExternaldataExpression(node)
     }
 }
 
@@ -12286,6 +12345,8 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::NAMED_ARGUMENT as u16),
                     Rule::Kind(SyntaxKind::STAR_ARG as u16),
+                    Rule::Kind(SyntaxKind::DATATABLE_EXPRESSION as u16),
+                    Rule::Kind(SyntaxKind::EXTERNALDATA_EXPRESSION as u16),
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -12313,6 +12374,8 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::NAMED_ARGUMENT as u16),
                         Rule::Kind(SyntaxKind::STAR_ARG as u16),
+                        Rule::Kind(SyntaxKind::DATATABLE_EXPRESSION as u16),
+                        Rule::Kind(SyntaxKind::EXTERNALDATA_EXPRESSION as u16),
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -13208,9 +13271,10 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::TOP_OPERATOR as u16,
         name: "TopOperator",
-        text: "'top' count:Expr 'by' SortItem (',' SortItem)*",
+        text: "'top' HintOption* count:Expr 'by' SortItem (',' SortItem)*",
         rule: Rule::Seq(&[
             Rule::Kind(T![top] as u16),
+            Rule::Rep(&Rule::Kind(SyntaxKind::HINT_OPTION as u16)),
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -13552,9 +13616,10 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SORT_OPERATOR as u16,
         name: "SortOperator",
-        text: "name:('sort' | 'order') 'by'? SortItem (',' SortItem)*",
+        text: "name:('sort' | 'order') HintOption* 'by'? SortItem (',' SortItem)*",
         rule: Rule::Seq(&[
             Rule::Alt(&[Rule::Kind(T![sort] as u16), Rule::Kind(T![order] as u16)]),
+            Rule::Rep(&Rule::Kind(SyntaxKind::HINT_OPTION as u16)),
             Rule::Opt(&Rule::Kind(T![by] as u16)),
             Rule::Kind(SyntaxKind::SORT_ITEM as u16),
             Rule::Rep(&Rule::Seq(&[
@@ -14308,7 +14373,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::KEYWORD_OPERATOR as u16,
         name: "KeywordOperator",
-        text: "name:('invoke' | 'getschema' | 'sample' | 'externaldata' | 'consume') args:Expr?",
+        text: "name:('invoke' | 'getschema' | 'sample' | 'externaldata' | 'consume') OperatorOption? args:Expr?",
         rule: Rule::Seq(&[
             Rule::Alt(&[
                 Rule::Kind(T![invoke] as u16),
@@ -14317,6 +14382,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(T![externaldata] as u16),
                 Rule::Kind(T![consume] as u16),
             ]),
+            Rule::Opt(&Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16)),
             Rule::Opt(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -15952,6 +16018,8 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::NAMED_ARGUMENT as u16),
                     Rule::Kind(SyntaxKind::STAR_ARG as u16),
+                    Rule::Kind(SyntaxKind::DATATABLE_EXPRESSION as u16),
+                    Rule::Kind(SyntaxKind::EXTERNALDATA_EXPRESSION as u16),
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -15979,6 +16047,8 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::NAMED_ARGUMENT as u16),
                         Rule::Kind(SyntaxKind::STAR_ARG as u16),
+                        Rule::Kind(SyntaxKind::DATATABLE_EXPRESSION as u16),
+                        Rule::Kind(SyntaxKind::EXTERNALDATA_EXPRESSION as u16),
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),

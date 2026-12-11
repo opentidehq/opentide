@@ -14,10 +14,11 @@ merges cleanly into its base, and no review thread waits on you.
 |-------|--------------|-------------------|
 | **Lint** | ruff check + format, ty, `uv build`, `twine check`, vocab drift gate (only when bundled vocab/pins/lockfile change) | `scripts/ci-local.sh --quick` |
 | **Test (3.11 … 3.15)** | unit suite, `-n 4`; coverage gate on 3.14 only | `scripts/ci-local.sh` (`--full` adds the gate) |
-| **E2E (3.14, shard N/4)** | `cli_e2e` + `cli_smoke`, split by `.test_durations_e2e` | `uv run pytest tests/ -m "cli_e2e or cli_smoke" -q --no-cov -n 4 --splits 4 --group N --durations-path .test_durations_e2e` |
+| **E2E (3.14)** | `cli_e2e` + `cli_smoke` | `uv run pytest tests/ -m "cli_e2e or cli_smoke" -q --no-cov -n 4` |
 | **GitLab CI lint** | glint + gitlab-ci-verify on rendered pipelines | `scripts/ci-local.sh --full` (installs the linters; offline it uses `.cache/gitlab-ci-linters` or `OPENTIDE_GITLAB_CI_LINTERS_MIRROR`, else skips the lint and says so) |
 | **CLI Windows smoke** | console launcher + promotion keeping CRLF on NTFS | no local equivalent; reason about it (below) |
 | **CodeQL** | Python + Actions, `security-extended` | [`codeql`](../codeql/SKILL.md) |
+| **Throughput (instructions)** | `cargo xtask throughput --check`: every instruction count within 1% of `tests/bench/instructions.toml`, over **and under** | a count over is a regression: recover it. A count under is a gain, and a rise made on purpose is a cost: run `cargo xtask throughput --record` on an ubuntu-24.04 host with valgrind 3.22 (the file's environment line must not change), commit the file, and give the reason in the PR. Never edit the numbers by hand or loosen the band; [`THROUGHPUT.md`](../../../docs/engine/THROUGHPUT.md), "Record the budgets" |
 
 Serial output is easier to read: `PYTEST_WORKERS=0 scripts/ci-local.sh`.
 

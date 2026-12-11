@@ -10,7 +10,7 @@ use crate::syntax::SyntaxElement;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::syntax_util::{is_operator, legacy_kind, span, text, token_at};
 use crate::{
-    Catalog, CatalogRef, Hir, HirOp, TYPED_LITERAL_TYPES, ast, check_table_named,
+    Catalog, CatalogRef, Hir, HirOp, TYPED_LITERAL_TYPES, ast, check_table_named, declares_exactly,
     overlay_catalog_captures, perf, schema,
 };
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes, suggest};
@@ -27,6 +27,8 @@ use rowan::NodeOrToken;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use vstd::prelude::*;
+
+mod options;
 
 /// An analysis on the new parser.
 pub(crate) struct Analysis {
@@ -82,6 +84,8 @@ pub(crate) fn analyze(source: &str, catalog: &Catalog) -> Analysis {
     let lets = let_names(nodes);
     functions(nodes, &lines, catalog, &lets, &mut diagnostics);
     scalar_operators(nodes, &lines, catalog, &mut diagnostics);
+    options::check(nodes, source, &lines, catalog, &mut diagnostics);
+    mv_expand_types(nodes, &lines, &mut diagnostics);
     let _ = tables(&walked, &lines, catalog, &lets, &mut diagnostics);
     // What the later passes need of the nodes, taken now, so that the nodes
     // are freed before the column pass.
@@ -488,14 +492,26 @@ fn operators(
                     .flatten()
                     .map(|t| t.text().to_owned())
                     .unwrap_or_default();
-                if catalog.operator(&name).is_none() {
-                    let mut d = Diagnostic::error(
+                if catalog.operator(&name).is_some() {
+                    continue;
+                }
+                // The word a fix replaces: `Project-Away`, whose name the
+                // lexer reads as `Project` (its hyphenated keywords are lower
+                // case), is replaced whole, so it is the word looked up.
+                let word = hyphenated_word(node, &name);
+                let range = range_of(lines, node.text_range());
+                let what = format!("unknown tabular operator '{word}'");
+                if let Some(meant) = catalog.operator_in_other_case(&word) {
+                    out.push(in_other_case(
                         codes::KQL_UNKNOWN_OPERATOR,
-                        format!("unknown tabular operator '{name}'"),
-                        range_of(lines, node.text_range()),
-                    );
+                        what,
+                        meant,
+                        range,
+                    ));
+                } else {
+                    let mut d = Diagnostic::error(codes::KQL_UNKNOWN_OPERATOR, what, range);
                     if let Some(s) =
-                        suggest::closest(&name, catalog.operators.iter().map(|o| o.name.as_str()))
+                        suggest::closest(&word, catalog.operators.iter().map(|o| o.name.as_str()))
                     {
                         d = d.with_suggestion(s);
                     }
@@ -510,6 +526,33 @@ fn operators(
             _ => {}
         }
     }
+}
+
+/// The operator word an unknown operator `node` starts with: its `name`,
+/// with the `-part`s written directly after it (`Project-Away`), as an
+/// editor's fix replaces it.
+fn hyphenated_word(node: &SyntaxNode, name: &str) -> String {
+    let text = node.text().to_string();
+    let Some(rest) = text.trim_start().strip_prefix(name) else {
+        return name.to_owned();
+    };
+    let tail = rest
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .next()
+        .unwrap_or_default();
+    format!("{name}{}", tail.trim_end_matches('-'))
+}
+
+/// An error for a built-in name written in another case (`WHERE`,
+/// `ToLower`): KQL's names are case-sensitive, so Kusto does not find it
+/// (#3405). `meant` is the name's own spelling, offered as the fix.
+fn in_other_case(code: &'static str, what: String, meant: &str, range: Range) -> Diagnostic {
+    Diagnostic::error(
+        code,
+        format!("{what}; KQL names are case-sensitive: did you mean '{meant}'?"),
+        range,
+    )
+    .with_suggestion(meant.to_string())
 }
 
 /// Names bound by `let` or `declare query_parameters` anywhere in the query.
@@ -556,6 +599,13 @@ fn functions(
         };
         let name = name_token.text().to_owned();
         let name_range = range_of(lines, name_token.text_range());
+        if name == "typeof" {
+            for argument in node.children().filter(|a| a.kind() == K::NAME_REF) {
+                if let Some(type_token) = argument.first_token() {
+                    type_name(&type_token, lines, out);
+                }
+            }
+        }
         let parent = node.parent();
         // `evaluate plugin(...)`: the call is the operator's `plugin`.
         let is_plugin = parent
@@ -579,7 +629,15 @@ fn functions(
                 range_of(lines, node.text_range()),
             ));
         } else if is_plugin {
-            if catalog.plugin(&name).is_none() {
+            if catalog.plugin(&name).is_some() {
+            } else if let Some(meant) = catalog.plugin_in_other_case(&name) {
+                out.push(in_other_case(
+                    codes::KQL_UNKNOWN_FUNCTION,
+                    format!("unknown evaluate plugin '{name}'"),
+                    meant,
+                    name_range,
+                ));
+            } else {
                 let mut d = Diagnostic::error(
                     codes::KQL_UNKNOWN_FUNCTION,
                     format!("unknown evaluate plugin '{name}'"),
@@ -603,12 +661,8 @@ fn functions(
             );
         } else if function.is_none() && catalog.unavailable_function(&name).is_some() {
             // A workspace can save a function of its own under the name, declared as a
-            // log source like any workspace function: then the call is that one's. Only
-            // the exact name counts: a pattern (`Device*`) declares tables.
-            let declared = opentide_core::datasets::current()
-                .names("sentinel")
-                .contains(&name);
-            if !declared {
+            // log source like any workspace function: then the call is that one's.
+            if !declares_exactly(catalog, &name) {
                 out.push(Diagnostic::warning(
                     codes::KQL_FUNCTION_UNAVAILABLE,
                     format!(
@@ -618,33 +672,53 @@ fn functions(
                     name_range,
                 ));
             }
-        } else if function.is_none() && catalog.operator(&name).is_none() {
-            // Only a likely typo of a known function: within two edits. The
-            // distance is at least the difference in length, and at least the
-            // characters one has that the other lacks: a name too far by
-            // either is not measured.
-            let length = name.chars().count();
-            if let Some(suggestion) = suggest::best(
-                &name,
-                catalog
-                    .functions
-                    .iter()
-                    .filter(|f| f.deprecated.is_none())
-                    .map(|f| f.name.as_str())
-                    .filter(|f| f.chars().count().abs_diff(length) <= 2)
-                    .filter(|f| suggest::bag_distance(f, &name).is_none_or(|d| d <= 2))
-                    .filter(|f| (1..=2).contains(&strsim::levenshtein(f, &name))),
-            ) {
-                out.push(
-                    Diagnostic::error(
-                        codes::KQL_UNKNOWN_FUNCTION,
-                        format!("unknown function '{name}'"),
-                        name_range,
-                    )
-                    .with_suggestion(suggestion),
-                );
-            }
+        } else if function.is_none()
+            && catalog.operator(&name).is_none()
+            && !declares_exactly(catalog, &name)
+        {
+            unknown_function(&name, name_range, catalog, out);
         }
+    }
+}
+
+/// A call of `name`, which is neither a function the catalog has, an operator,
+/// nor a function the workspace declares: an error when it is a built-in in
+/// another case, or a likely typo of one.
+fn unknown_function(name: &str, name_range: Range, catalog: &Catalog, out: &mut Vec<Diagnostic>) {
+    // A built-in written in another case (`ToLower`, `TAKE_ANY`, `DATETIME(`):
+    // KQL's names are case-sensitive (#3405).
+    if let Some(meant) = catalog.function_in_other_case(name) {
+        out.push(in_other_case(
+            codes::KQL_UNKNOWN_FUNCTION,
+            format!("unknown function '{name}'"),
+            meant,
+            name_range,
+        ));
+        return;
+    }
+    // Only a likely typo of a known function: within two edits. The distance
+    // is at least the difference in length, and at least the characters one
+    // has that the other lacks: a name too far by either is not measured.
+    let length = name.chars().count();
+    if let Some(suggestion) = suggest::best(
+        name,
+        catalog
+            .functions
+            .iter()
+            .filter(|f| f.deprecated.is_none())
+            .map(|f| f.name.as_str())
+            .filter(|f| f.chars().count().abs_diff(length) <= 2)
+            .filter(|f| suggest::bag_distance(f, name).is_none_or(|d| d <= 2))
+            .filter(|f| (1..=2).contains(&strsim::levenshtein(f, name))),
+    ) {
+        out.push(
+            Diagnostic::error(
+                codes::KQL_UNKNOWN_FUNCTION,
+                format!("unknown function '{name}'"),
+                name_range,
+            )
+            .with_suggestion(suggestion),
+        );
     }
 }
 
@@ -682,6 +756,47 @@ fn scalar_operators(
             }
         }
     }
+}
+
+/// The type names `typeof(…)` takes, in a call (`typeof(long)`, read with
+/// the other calls in [`functions`]) and after `mv-expand … to` (`to
+/// typeof(string)`): Kusto's semantic check rejects any other (KS160), its
+/// case included (`typeof(STRING)`, #3441). Its parser takes any name there,
+/// so the parser does too. The parser checks a type a column or parameter
+/// declares ([`crate::parser::reserved::is_type`]): a second finding there
+/// would join its syntax error's message.
+fn mv_expand_types(nodes: &[SyntaxNode], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
+    // The type nodes are in `nodes` already: reading their children from
+    // every item would make them again (#3441's allocations).
+    for name in nodes
+        .iter()
+        .filter(|n| n.kind() == K::TYPE)
+        .filter(|n| n.parent().is_some_and(|p| p.kind() == K::MV_EXPAND_ITEM))
+        .flat_map(SyntaxNode::children_with_tokens)
+        .filter_map(NodeOrToken::into_token)
+        .filter(|t| t.kind() == K::IDENT)
+    {
+        type_name(&name, lines, out);
+    }
+}
+
+/// An error for `name` in `typeof(name)` unless it is one of Kusto's type
+/// names, with the name suggested when only its case differs.
+fn type_name(name: &SyntaxToken, lines: &LineIndex, out: &mut Vec<Diagnostic>) {
+    let text = name.text();
+    if text == "dynamic" || crate::parser::reserved::is_type(text, true) {
+        return;
+    }
+    let lower = text.to_ascii_lowercase();
+    let message = format!("`{text}` is not a type");
+    let range = range_of(lines, name.text_range());
+    out.push(
+        if lower == "dynamic" || crate::parser::reserved::is_type(&lower, true) {
+            in_other_case(codes::KQL_PARSE_ERROR, message, &lower, range)
+        } else {
+            Diagnostic::error(codes::KQL_PARSE_ERROR, message, range)
+        },
+    );
 }
 
 /// Parameters of a function definition that take a table, `(T:(x:string))`
@@ -2296,11 +2411,43 @@ fn tables(
                             .is_some_and(|names| names.contains(name))
                     })
             };
+            // Only a binding in scope here: a `let` before this statement,
+            // at its level or one that holds it, or a parameter of a
+            // function around it (#3442).
+            let at = node.text_range().start();
+            let bound_in_other_case = |name: &str| {
+                let same = |bound: &str| bound.eq_ignore_ascii_case(name);
+                // The walk's parents: `parent()` makes a node each call.
+                // A `let` with none is at the top, whose scope is the rest.
+                nodes
+                    .iter()
+                    .enumerate()
+                    .filter(|&(j, n)| {
+                        n.kind() == K::LET_STATEMENT
+                            && n.text_range().end() <= at
+                            && walk
+                                .parent(j)
+                                .and_then(|p| nodes.get(p))
+                                .is_none_or(|p| p.text_range().contains(at))
+                    })
+                    .find_map(|(_, n)| {
+                        with_ast(n, |s: ast::LetStatement| s.name())
+                            .flatten()
+                            .filter(|t| same(t.text()))
+                            .map(|t| t.text().to_owned())
+                    })
+                    .or_else(|| {
+                        over.iter().find_map(|&j| {
+                            params.get(j)?.as_ref()?.iter().find(|p| same(p)).cloned()
+                        })
+                    })
+            };
             check_table_named(
                 crate::schema::unquote_name(name.text()),
                 range_of(lines, node.text_range()),
                 catalog,
                 binds,
+                bound_in_other_case,
                 out,
             );
         }

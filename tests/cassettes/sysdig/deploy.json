@@ -2,46 +2,16 @@
   "format": 1,
   "scenario": "sysdig/deploy",
   "recorded_from": [
-    "{python}",
-    "tests/cassettes/sysdig/client.py"
+    "cargo",
+    "run",
+    "-q",
+    "-p",
+    "opentide-connectors",
+    "--example",
+    "sysdig_client"
   ],
-  "digest": "sha256:4917c4d5ca4aadee8b96721ca6757679ea6e58e981df39b66738b8ef9a9d4d96",
+  "digest": "sha256:5b762bb8e6d5ace7a578b1a86d99bcc51fe533f3bd50034cc74ad523fbd5d1bf",
   "interactions": [
-    {
-      "request": {
-        "method": "POST",
-        "url": "https://sysdig-tenant.invalid/api/secure/rules",
-        "headers": [
-          [
-            "accept",
-            "application/json"
-          ],
-          [
-            "authorization",
-            "Bearer REDACTED"
-          ],
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "body": "{\"name\": \"Sysdig Falco Rule\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}}"
-      },
-      "response": {
-        "status": 201,
-        "headers": [
-          [
-            "server",
-            "sysdig-stand-in"
-          ],
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "body": "{\"name\": \"Sysdig Falco Rule\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 42, \"version\": 1}"
-      }
-    },
     {
       "request": {
         "method": "GET",
@@ -79,6 +49,111 @@
     },
     {
       "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules/groups?name=Sysdig+Falco+Rule",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[]"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"name\":\"Sysdig Falco Rule\",\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_incubating\",\"team-blue\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"warning\"}}"
+      },
+      "response": {
+        "status": 201,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"name\": \"Sysdig Falco Rule\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 42, \"version\": 1}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies/7",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\"], \"type\": \"falco\", \"version\": 2}"
+      }
+    },
+    {
+      "request": {
         "method": "PUT",
         "url": "https://sysdig-tenant.invalid/api/v2/policies/7",
         "headers": [
@@ -95,7 +170,42 @@
             "application/json"
           ]
         ],
-        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\"], \"type\": \"falco\", \"version\": 2}"
+        "body": "{\"id\":7,\"name\":\"opentide managed detections\",\"ruleNames\":[\"Other rule\",\"Sysdig Falco Rule\"],\"type\":\"falco\",\"version\":2}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\"], \"type\": \"falco\", \"version\": 3}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies/7",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
       },
       "response": {
         "status": 200,
@@ -149,6 +259,41 @@
     },
     {
       "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\"], \"type\": \"falco\", \"version\": 3}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
+      }
+    },
+    {
+      "request": {
         "method": "PUT",
         "url": "https://sysdig-tenant.invalid/api/secure/rules/42",
         "headers": [
@@ -165,7 +310,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\": \"Sysdig Falco Rule\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 42, \"version\": 1}"
+        "body": "{\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"details\":{\"append\":false,\"condition\":{\"components\":[],\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\"},\"output\":\"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository (updated)\",\"priority\":\"warning\",\"ruleType\":\"FALCO\",\"source\":\"syscall\"},\"name\":\"Sysdig Falco Rule\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_incubating\",\"team-blue\"],\"id\":42,\"version\":1}"
       },
       "response": {
         "status": 200,
@@ -179,7 +324,77 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\": \"Sysdig Falco Rule\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 42, \"version\": 2}"
+        "body": "{\"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"details\": {\"append\": false, \"condition\": {\"components\": [], \"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\"}, \"output\": \"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository (updated)\", \"priority\": \"warning\", \"ruleType\": \"FALCO\", \"source\": \"syscall\"}, \"name\": \"Sysdig Falco Rule\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"id\": 42, \"version\": 2}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies/7",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\"], \"type\": \"falco\", \"version\": 3}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules/42",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"details\": {\"append\": false, \"condition\": {\"components\": [], \"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\"}, \"output\": \"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository (updated)\", \"priority\": \"warning\", \"ruleType\": \"FALCO\", \"source\": \"syscall\"}, \"name\": \"Sysdig Falco Rule\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"id\": 42, \"version\": 2}"
       }
     },
     {
@@ -220,7 +435,7 @@
     {
       "request": {
         "method": "GET",
-        "url": "https://sysdig-tenant.invalid/api/secure/rules/42",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules/groups?name=Sysdig+Falco+Rule+%28renamed%29",
         "headers": [
           [
             "accept",
@@ -249,13 +464,13 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\": \"Sysdig Falco Rule\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 42, \"version\": 2}"
+        "body": "[]"
       }
     },
     {
       "request": {
-        "method": "PUT",
-        "url": "https://sysdig-tenant.invalid/api/secure/rules/42",
+        "method": "POST",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules",
         "headers": [
           [
             "accept",
@@ -270,10 +485,10 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\": \"Sysdig Falco Rule (renamed)\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule (renamed) | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 42, \"version\": 2}"
+        "body": "{\"name\":\"Sysdig Falco Rule (renamed)\",\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_incubating\",\"team-blue\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig Falco Rule (renamed) | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"warning\"}}"
       },
       "response": {
-        "status": 200,
+        "status": 201,
         "headers": [
           [
             "server",
@@ -284,13 +499,13 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\": \"Sysdig Falco Rule (renamed)\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule (renamed) | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 42, \"version\": 3}"
+        "body": "{\"name\": \"Sysdig Falco Rule (renamed)\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule (renamed) | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 43, \"version\": 1}"
       }
     },
     {
       "request": {
         "method": "GET",
-        "url": "https://sysdig-tenant.invalid/api/v2/policies",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies/7",
         "headers": [
           [
             "accept",
@@ -319,7 +534,7 @@
             "application/json"
           ]
         ],
-        "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\"], \"type\": \"falco\", \"version\": 3}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
+        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\"], \"type\": \"falco\", \"version\": 3}"
       }
     },
     {
@@ -340,7 +555,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule (renamed)\"], \"type\": \"falco\", \"version\": 3}"
+        "body": "{\"id\":7,\"name\":\"opentide managed detections\",\"ruleNames\":[\"Other rule\",\"Sysdig Falco Rule\",\"Sysdig Falco Rule (renamed)\"],\"type\":\"falco\",\"version\":3}"
       },
       "response": {
         "status": 200,
@@ -354,13 +569,13 @@
             "application/json"
           ]
         ],
-        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule (renamed)\"], \"type\": \"falco\", \"version\": 4}"
+        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\", \"Sysdig Falco Rule (renamed)\"], \"type\": \"falco\", \"version\": 4}"
       }
     },
     {
       "request": {
         "method": "GET",
-        "url": "https://sysdig-tenant.invalid/api/v2/policies",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies/7",
         "headers": [
           [
             "accept",
@@ -389,13 +604,13 @@
             "application/json"
           ]
         ],
-        "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule (renamed)\"], \"type\": \"falco\", \"version\": 4}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
+        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\", \"Sysdig Falco Rule (renamed)\"], \"type\": \"falco\", \"version\": 4}"
       }
     },
     {
       "request": {
         "method": "GET",
-        "url": "https://sysdig-tenant.invalid/api/secure/rules/42",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies/7",
         "headers": [
           [
             "accept",
@@ -424,77 +639,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\": \"Sysdig Falco Rule (renamed)\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule (renamed) | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 42, \"version\": 3}"
-      }
-    },
-    {
-      "request": {
-        "method": "PUT",
-        "url": "https://sysdig-tenant.invalid/api/secure/rules/42",
-        "headers": [
-          [
-            "accept",
-            "application/json"
-          ],
-          [
-            "authorization",
-            "Bearer REDACTED"
-          ],
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "body": "{\"name\": \"Sysdig Falco Rule (renamed)\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_sandbox\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule (renamed) | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 42, \"version\": 3}"
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "server",
-            "sysdig-stand-in"
-          ],
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "body": "{\"name\": \"Sysdig Falco Rule (renamed)\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_sandbox\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule (renamed) | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 42, \"version\": 4}"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "url": "https://sysdig-tenant.invalid/api/v2/policies",
-        "headers": [
-          [
-            "accept",
-            "application/json"
-          ],
-          [
-            "authorization",
-            "Bearer REDACTED"
-          ],
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "body": ""
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "server",
-            "sysdig-stand-in"
-          ],
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule (renamed)\"], \"type\": \"falco\", \"version\": 4}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
+        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\", \"Sysdig Falco Rule (renamed)\"], \"type\": \"falco\", \"version\": 4}"
       }
     },
     {
@@ -515,7 +660,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\"], \"type\": \"falco\", \"version\": 4}"
+        "body": "{\"id\":7,\"name\":\"opentide managed detections\",\"ruleNames\":[\"Other rule\",\"Sysdig Falco Rule (renamed)\"],\"type\":\"falco\",\"version\":4}"
       },
       "response": {
         "status": 200,
@@ -529,13 +674,13 @@
             "application/json"
           ]
         ],
-        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\"], \"type\": \"falco\", \"version\": 5}"
+        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule (renamed)\"], \"type\": \"falco\", \"version\": 5}"
       }
     },
     {
       "request": {
         "method": "GET",
-        "url": "https://sysdig-tenant.invalid/api/v2/policies",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies/7",
         "headers": [
           [
             "accept",
@@ -564,7 +709,7 @@
             "application/json"
           ]
         ],
-        "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\"], \"type\": \"falco\", \"version\": 5}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
+        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule (renamed)\"], \"type\": \"falco\", \"version\": 5}"
       }
     },
     {
@@ -601,7 +746,7 @@
     {
       "request": {
         "method": "GET",
-        "url": "https://sysdig-tenant.invalid/api/secure/rules/42",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules/43",
         "headers": [
           [
             "accept",
@@ -619,7 +764,7 @@
         "body": ""
       },
       "response": {
-        "status": 404,
+        "status": 200,
         "headers": [
           [
             "server",
@@ -630,42 +775,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"message\": \"not found\"}"
-      }
-    },
-    {
-      "request": {
-        "method": "POST",
-        "url": "https://sysdig-tenant.invalid/api/secure/rules",
-        "headers": [
-          [
-            "accept",
-            "application/json"
-          ],
-          [
-            "authorization",
-            "Bearer REDACTED"
-          ],
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "body": "{\"name\": \"Sysdig Falco Rule\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}}"
-      },
-      "response": {
-        "status": 201,
-        "headers": [
-          [
-            "server",
-            "sysdig-stand-in"
-          ],
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "body": "{\"name\": \"Sysdig Falco Rule\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 43, \"version\": 1}"
+        "body": "{\"name\": \"Sysdig Falco Rule (renamed)\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule (renamed) | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 43, \"version\": 1}"
       }
     },
     {
@@ -700,7 +810,77 @@
             "application/json"
           ]
         ],
-        "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\"], \"type\": \"falco\", \"version\": 5}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
+        "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule (renamed)\"], \"type\": \"falco\", \"version\": 5}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules/43",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"name\":\"Sysdig Falco Rule (renamed)\",\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_sandbox\",\"team-blue\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig Falco Rule (renamed) | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"warning\"},\"id\":43,\"version\":1}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"name\": \"Sysdig Falco Rule (renamed)\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_sandbox\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule (renamed) | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 43, \"version\": 2}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies/7",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule (renamed)\"], \"type\": \"falco\", \"version\": 5}"
       }
     },
     {
@@ -721,7 +901,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\"], \"type\": \"falco\", \"version\": 5}"
+        "body": "{\"id\":7,\"name\":\"opentide managed detections\",\"ruleNames\":[\"Other rule\"],\"type\":\"falco\",\"version\":5}"
       },
       "response": {
         "status": 200,
@@ -735,7 +915,353 @@
             "application/json"
           ]
         ],
-        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\"], \"type\": \"falco\", \"version\": 6}"
+        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\"], \"type\": \"falco\", \"version\": 6}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies/7",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\"], \"type\": \"falco\", \"version\": 6}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\"], \"type\": \"falco\", \"version\": 6}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules/43",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 204,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ]
+        ],
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules/43",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 404,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"message\": \"not found\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\"], \"type\": \"falco\", \"version\": 6}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules/groups?name=Sysdig+Falco+Rule",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[]"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"name\":\"Sysdig Falco Rule\",\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_incubating\",\"team-blue\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"warning\"}}"
+      },
+      "response": {
+        "status": 201,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"name\": \"Sysdig Falco Rule\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 44, \"version\": 1}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies/7",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\"], \"type\": \"falco\", \"version\": 6}"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies/7",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\":7,\"name\":\"opentide managed detections\",\"ruleNames\":[\"Other rule\",\"Sysdig Falco Rule\"],\"type\":\"falco\",\"version\":6}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\"], \"type\": \"falco\", \"version\": 7}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies/7",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\"], \"type\": \"falco\", \"version\": 7}"
       }
     },
     {
@@ -775,8 +1301,8 @@
     },
     {
       "request": {
-        "method": "POST",
-        "url": "https://sysdig-tenant.invalid/api/secure/rules",
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies",
         "headers": [
           [
             "accept",
@@ -791,10 +1317,10 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\": \"Sysdig Falco Rule\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}}"
+        "body": ""
       },
       "response": {
-        "status": 201,
+        "status": 200,
         "headers": [
           [
             "server",
@@ -805,7 +1331,42 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\": \"Sysdig Falco Rule\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 44, \"version\": 1}"
+        "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\"], \"type\": \"falco\", \"version\": 7}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules/groups?name=Sysdig+Falco+Rule",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[{\"name\": \"Sysdig Falco Rule\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}, \"id\": 44, \"version\": 1}]"
       }
     },
     {
@@ -840,7 +1401,77 @@
             "application/json"
           ]
         ],
-        "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\"], \"type\": \"falco\", \"version\": 6}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
+        "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\"], \"type\": \"falco\", \"version\": 7}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\", \"Sysdig Falco Rule\"], \"type\": \"falco\", \"version\": 7}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules/groups?name=Rejected+rule",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[]"
       }
     },
     {
@@ -861,10 +1492,10 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\": \"Rejected rule\", \"description\": \"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\", \"tags\": [\"container\", \"shell\", \"T1059.004\", \"mitre_execution\", \"maturity_incubating\", \"team-blue\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Rejected rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"warning\"}}"
+        "body": "{\"name\":\"Rejected rule\",\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_incubating\",\"team-blue\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Rejected rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"warning\"}}"
       },
       "response": {
-        "status": 422,
+        "status": 400,
         "headers": [
           [
             "server",
@@ -875,7 +1506,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"errors\": [{\"reason\": \"condition does not compile\"}]}"
+        "body": "{\"message\": \"Error parsing condition: unexpected token at position 12\"}"
       }
     },
     {

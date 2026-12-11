@@ -21,17 +21,33 @@
       #max: 
       #new_value:
         #- 
+      #location: 
+      #rules:
+        #- 
   #detection:
     #method: threshold
     #window: 5m
     #learning: 
+    #learning_threshold: 0
     #forget_after: 
     #bucket: 
     #tolerance: 3
+    #baseline_user_locations: false
     #detect_ip_transitions: false
+    #signal_title: 
+    #default_severity: info
+    #default_notify:
+      #- 
+    #steps:
+      #- name: 
+        #condition: 
+        #window: 1m
+        #within: 1m
   cases:
     - condition: 
       #name: 
+      #query: |
+        #...
       #severity: info
       #notify:
         #- 
@@ -46,3 +62,10 @@
     #...
   #tags:
     #- 
+  #schedule:
+    #rrule: "FREQ=HOURLY;INTERVAL=1"
+    #timezone: UTC
+    #start: 
+  #calculated_fields:
+    #- name: 
+      #expression: 

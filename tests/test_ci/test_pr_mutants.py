@@ -129,6 +129,53 @@ def test_zero_missed_passes(line: str) -> None:
     assert verdict.ok, verdict.message
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cargo mutants --in-diff -- --lib: 12 caught, 2 missed",
+        "`cargo mutants --in-place --in-diff x.diff -- --lib`: 12 caught, 1 missed",
+        "cargo mutants --in-diff (-F 'reads_back') -- --lib --bins: 12 caught, 1 missed",
+        "cargo mutants --in-diff -- --lib: 12 caught, 1 missed (equivalent: the guard repeats)",
+    ],
+)
+def test_a_miss_from_the_unit_tests_only_fails(line: str) -> None:
+    verdict = pr_mutants.judge(f"Intro\n{line}", RUST, excludes=True)
+    assert not verdict.ok
+    assert "--lib" in verdict.message
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cargo mutants --in-diff -- --lib: 12 caught, 0 missed",
+        "`cargo mutants --in-place --in-diff x.diff -- --lib`: 12 caught",
+        "cargo mutants --in-diff (-F 'reads_back') -- --lib --bins: 12 caught, 0 missed",
+    ],
+)
+def test_nothing_missed_by_the_unit_tests_only_passes(line: str) -> None:
+    # The unit tests are a subset of the package's: what they catch, the nightly catches.
+    verdict = pr_mutants.judge(f"Intro\n{line}", RUST)
+    assert verdict.ok, verdict.message
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cargo mutants --in-diff (in place, no --lib): 12 caught, 0 missed",
+        "cargo mutants --in-diff (-F 'f', no `--lib`): 12 caught, 0 missed",
+        "cargo mutants --in-diff -- --test regexp: 12 caught, 0 missed",
+    ],
+)
+def test_saying_no_lib_or_naming_a_test_target_passes(line: str) -> None:
+    verdict = pr_mutants.judge(line, RUST)
+    assert verdict.ok, verdict.message
+
+
+def test_lib_in_the_verdict_text_is_not_a_flag() -> None:
+    verdict = pr_mutants.judge("cargo mutants --in-diff: 3 caught (the --library helper)", RUST)
+    assert verdict.ok, verdict.message
+
+
 def test_the_count_caught_is_reported() -> None:
     assert pr_mutants.judge("cargo mutants --in-diff: 41 caught, 0 missed", RUST).message == (
         "41 caught, 0 missed."
@@ -165,19 +212,49 @@ def test_a_line_without_in_diff_is_not_the_line() -> None:
     assert not pr_mutants.judge("cargo mutants -p x: 4 caught, 0 missed", RUST).ok
 
 
-def test_a_miss_with_an_equivalence_reason_passes() -> None:
+def test_a_miss_with_an_equivalence_reason_and_its_exclusion_passes() -> None:
     body = (
         "cargo mutants --in-diff: 40 caught, 2 missed (equivalent: both arms write the same text)"
     )
-    verdict = pr_mutants.judge(body, RUST)
+    verdict = pr_mutants.judge(body, RUST, excludes=True)
     assert verdict.ok
     assert verdict.message == "40 caught, 2 missed, each equivalent."
 
 
 def test_an_equivalence_needs_a_real_reason() -> None:
     assert not pr_mutants.judge(
-        "cargo mutants --in-diff: 4 caught, 1 missed (equivalent: x)", RUST
+        "cargo mutants --in-diff: 4 caught, 1 missed (equivalent: x)", RUST, excludes=True
     ).ok
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # #3354: on the line.
+        "cargo mutants --in-diff: 34 caught, 3 missed (equivalent: see below), 1 unviable",
+        # #3385: left out of the count, named in prose.
+        "cargo mutants --in-diff: 124 caught, 0 missed\n\n"
+        "131 mutants: 124 caught, 4 unviable, 3 equivalent, not counted as missed.",
+        "cargo mutants --in-diff: 5 caught, 0 missed\n| `f` `+`→`-` | Equivalent | why |",
+    ],
+)
+def test_an_equivalent_without_an_exclusion_fails(body: str) -> None:
+    verdict = pr_mutants.judge(body, RUST)
+    assert not verdict.ok
+    assert "exclude_re" in verdict.message
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "cargo mutants --in-diff: 5 caught, 0 missed\nNo equivalent: each one is killed.",
+        "cargo mutants --in-diff: 5 caught, 0 missed\nKilled, not by calling them equivalent.",
+        "cargo mutants --in-diff: 5 caught, 0 missed\nNo equivalents; ast_equivalence.py holds",
+    ],
+)
+def test_denying_an_equivalent_is_no_claim(body: str) -> None:
+    verdict = pr_mutants.judge(body, RUST)
+    assert verdict.ok, verdict.message
 
 
 def test_not_needed_takes_a_reason_of_ten_characters() -> None:
@@ -240,6 +317,14 @@ def test_main_reads_the_files_and_the_description_through_the_api(
 
     assert pr_mutants.main(Api(files, "cargo mutants --in-diff: 5 caught, 0 missed")) == 0
     assert capsys.readouterr().out == "5 caught, 0 missed.\n"
+
+
+@pytest.mark.usefixtures("pull")
+def test_main_lets_an_equivalent_through_with_its_exclusion() -> None:
+    body = "cargo mutants --in-diff: 5 caught, 1 missed (equivalent: both arms are the same)"
+    rust = [("modified", "crates/opentide-yaral/src/assist.rs")]
+    assert pr_mutants.main(Api(rust, body)) == 1
+    assert pr_mutants.main(Api([*rust, ("modified", ".cargo/mutants.toml")], body)) == 0
 
 
 @pytest.mark.usefixtures("pull")

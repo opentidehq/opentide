@@ -597,12 +597,17 @@ pub enum NotModelled {
     ReadOnly,
     /// Graph deprecated it; deploy never sends it.
     Deprecated,
+    /// A tenant returns it, but the Graph beta reference does not list it;
+    /// deploy never sends it, and a drift check ignores it (#3426).
+    Undocumented,
 }
 
 /// Every writable property of the Graph beta API the block does not model,
 /// as `type.property`, and why (microsoft-defender-1.0, Beta properties not
 /// modelled). Every other property of the API's types is a key of the block.
-pub const NOT_MODELLED: [(&str, NotModelled); 26] = [
+/// A [`NotModelled::Undocumented`] row is a property a tenant answers with
+/// that the reference does not list yet.
+pub const NOT_MODELLED: [(&str, NotModelled); 27] = [
     ("detectionRule.id", NotModelled::SetByDeploy),
     ("detectionRule.displayName", NotModelled::SetByDeploy),
     ("detectionRule.description", NotModelled::SetByDeploy),
@@ -614,6 +619,7 @@ pub const NOT_MODELLED: [(&str, NotModelled); 26] = [
     ("detectionRule.detectorId", NotModelled::Deprecated),
     ("detectionRule.isEnabled", NotModelled::Deprecated),
     ("detectionRule.lastRunDetails", NotModelled::Deprecated),
+    ("detectionRule.contentProvenance", NotModelled::Undocumented),
     ("queryCondition.queryText", NotModelled::SetByDeploy),
     (
         "queryCondition.lastModifiedDateTime",
@@ -1119,7 +1125,8 @@ pub struct DefenderSchedule {
     /// `NRT`, `<n>H`, or `<n>D`, `n` a positive integer without a leading zero.
     #[schemars(extend("examples" = ["1H", "NRT", "1D"]))]
     pub frequency: String,
-    /// **Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency.
+    /// **Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency;
+    /// an update then sends the one Defender applies, when it has one (Request body).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lookback: Option<String>,
 }
@@ -1151,7 +1158,7 @@ pub struct DefenderAlert {
     /// tactic (ATT&CK).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub techniques: Option<Vec<String>>,
-    /// Alert custom details: detail name to result column. Not sent when unset.
+    /// Alert custom details: detail name to result column. Unset: not sent on create, `{}` on update.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_details: Option<IndexMap<String, String>>,
     /// **Beta-only.** `alert_per_event` (sent as `alertPerEvent`) or `single_alert`

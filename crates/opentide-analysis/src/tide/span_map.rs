@@ -48,11 +48,9 @@ use vstd::utf8::{encode_utf8, encode_utf8_concat, encode_utf8_push};
 
 verus! {
 
-// opentide-core's `ByteSpan`: two public offsets, read through its fields.
-// Trusted: docs/internal/proofs.md.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-pub struct ExByteSpan(ByteSpan);
+// opentide-core's `ByteSpan`: two public offsets, read through its fields. Declared once,
+// in opentide-core (`ExByteSpan`; Verus refuses a second declaration in a crate
+// that depends on it). Trusted: docs/internal/proofs.md.
 
 /// The largest position a map holds.
 pub const MAX_POS: usize = usize::MAX / 4;

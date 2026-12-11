@@ -72,6 +72,7 @@ Workspace:
   setup     Set up a detection repository and its tooling
   doctor    Check the installation, the workspace and its integrations
   migrate   Rewrite objects for a newer opentide model
+  sync      Read a tenant's catalogue into the workspace
   tui       Browse the catalogue and its diagnostics in a terminal UI
 
 Agents and integrations:

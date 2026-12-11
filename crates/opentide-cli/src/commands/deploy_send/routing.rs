@@ -161,6 +161,22 @@ pub(super) fn select(
         }
     };
     plan_warnings.extend(selection.warnings.iter().cloned());
+    if args.all && args.keep_deprecated.is_none() {
+        let options = SelectOptions {
+            runs,
+            wide: args.wide,
+            keep_deprecated: true,
+            enabled: &enabled,
+            folder: &reads.folder,
+            log: false,
+        };
+        let kept = quietly(|| plan::select(&owned.statuses, &reads.scope, &read, &options));
+        plan_warnings.extend(deprecated_note(
+            &selection,
+            kept.ok().as_ref(),
+            args.platform.as_deref(),
+        ));
+    }
     // `--platform`: another platform's blocks are not this run's to count
     // as left out (#1662, D11).
     plan_skipped.extend(
@@ -171,6 +187,83 @@ pub(super) fn select(
             .cloned(),
     );
     Ok(selection)
+}
+
+/// `f`, with nothing it logs written: a second reading of the plan, whose
+/// warnings the first one already gave.
+pub(crate) fn quietly<T>(f: impl FnOnce() -> T) -> T {
+    tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), f)
+}
+
+/// What `--all` leaves out without `--keep-deprecated` (#3415): the note
+/// naming how many blocks whose status maps to DISABLEMENT or DELETION
+/// `kept` (the same plan with them kept) deploys and `selection` does not,
+/// on `platform` alone when the run names one; `None` when there are none.
+pub(crate) fn deprecated_note(
+    selection: &plan::Selection,
+    kept: Option<&plan::Selection>,
+    platform: Option<&str>,
+) -> Option<String> {
+    let kept = kept?;
+    let left_out = kept
+        .platforms
+        .iter()
+        .filter(|(name, _)| platform.is_none_or(|platform| platform == name.as_str()))
+        .map(|(name, uuids)| {
+            let chosen = selection.platforms.get(name);
+            uuids
+                .iter()
+                .filter(|uuid| chosen.is_none_or(|chosen| !chosen.contains(uuid)))
+                .count()
+        })
+        .sum::<usize>();
+    (left_out > 0).then(|| {
+        format!(
+            "--all left out {} whose status maps to DISABLEMENT or DELETION, so their rules are \
+             not disabled or deleted on the tenants; --keep-deprecated includes them",
+            plan::plural(left_out, "platform block")
+        )
+    })
+}
+
+/// [`deprecated_note`] for a dry run of `--all` (which plans every rule of
+/// the rules folder): `None` when the run keeps those blocks, or when its
+/// strategies or its rules do not read (the dry run reports that itself).
+pub(crate) fn dry_run_deprecated_note(
+    workspace: &Workspace,
+    owned: &opentide_compile::Owned,
+    args: &super::super::deploy::Args,
+) -> Option<String> {
+    if !args.all || args.keep_deprecated.is_some() {
+        return None;
+    }
+    let runs = opentide_compile::strategy::parse_strategies(
+        &args.strategies,
+        &owned.statuses,
+        "--strategy",
+    )
+    .ok()?;
+    let fs = workspace.fs().as_ref();
+    let (rules_dir, folder) = opentide_compile::dry_run::rules_folder(workspace);
+    let scope = plan::local_scope(fs, &rules_dir, &folder);
+    let enabled = plan::enabled_with(&owned.config, &crate::plugins::plugin_ids());
+    let read = |path: &Path| plan::read_object_file(fs, path);
+    let select = |keep_deprecated: bool| {
+        let options = SelectOptions {
+            runs: &runs,
+            wide: args.wide,
+            keep_deprecated,
+            enabled: &enabled,
+            folder: &folder,
+            log: false,
+        };
+        quietly(|| plan::select(&owned.statuses, &scope, &read, &options)).ok()
+    };
+    deprecated_note(
+        &select(false)?,
+        select(true).as_ref(),
+        args.platform.as_deref(),
+    )
 }
 
 /// The rules deployed earlier whose file is gone (#1713): warned about,

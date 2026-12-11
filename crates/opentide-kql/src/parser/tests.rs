@@ -488,6 +488,41 @@ snapshots! {
     statement_without_semicolon: "declare query_parameters(p:string = \"x\");\nlet y = 1";
 }
 
+/// `3Dchart`, Kusto's chart type that starts with a digit, is a chart name
+/// (#3440); the lexer reads it as `3` and `Dchart`. Kusto (12.4.1) rejects
+/// `3dchart` and `3 Dchart`, and a `3Dchart` anywhere else.
+#[test]
+fn render_3dchart_is_a_chart_name() {
+    for source in [
+        "T | render 3Dchart",
+        "T | render 3Dchart with (title=\"x\")",
+        "T | render 3Dchart kind=stacked | take 1",
+    ] {
+        assert_eq!(errors(source), Vec::<String>::new(), "{source}");
+        let tree = SyntaxNode::new_root(parse(source).green);
+        let render = tree
+            .descendants()
+            .find(|n| n.kind() == K::RENDER_OPERATOR)
+            .unwrap_or_else(|| panic!("{source}"));
+        let name: String = render
+            .children_with_tokens()
+            .filter_map(rowan::NodeOrToken::into_token)
+            .filter(|t| t.kind() == K::IDENT)
+            .map(|t| t.text().to_owned())
+            .collect();
+        assert_eq!(name, "3Dchart", "{source}");
+    }
+    for source in [
+        "T | render 3dchart",
+        "T | render 3 Dchart",
+        "T | render 4Dchart",
+        "T | render 3Chart",
+        "print 3Dchart",
+    ] {
+        assert!(!errors(source).is_empty(), "{source} parses");
+    }
+}
+
 #[test]
 fn legacy_render_signed_options_and_a_last_statement_without_semicolon() {
     for source in [

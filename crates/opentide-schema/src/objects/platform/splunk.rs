@@ -487,6 +487,10 @@ optional_model! {
         risk: SplunkRisk,
         /// Email action.
         email: SplunkEmail,
+        /// The actions of the tenant's `actions_enabled` (its `default_actions` included) this
+        /// rule may trigger. Unset: every one. `[]`: none. A name the tenant does not enable is
+        /// ignored. A modifier sets it to narrow a rule's actions by status, flag or tenant.
+        allowed: Vec<String>,
     }
 }
 

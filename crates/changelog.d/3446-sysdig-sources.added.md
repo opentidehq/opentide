@@ -1,0 +1,2 @@
+#### `opentide-falco`
+- **The Falco engine knows Sysdig's `awscloudtrail` source** ([#3446](https://github.com/opentidehq/opentide/issues/3446)). Its fields are the names Sysdig's field reference serves for it (`data/catalogs/sysdig/fields.toml`): completion offers them, and any other name is `falco_unknown_field`. `falco_unknown_source` now warns only on a source Sysdig runs that has no field catalogue yet; a source Sysdig does not run is the model's `sysdig_source_unknown` error.

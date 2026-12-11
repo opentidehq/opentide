@@ -1,0 +1,159 @@
+{
+  "method": "GET",
+  "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8003-0000000000d0",
+  "status": 200,
+  "body": {
+    "id": "opentide-00000000-0000-4000-8003-0000000000d0",
+    "displayName": "Microsoft Defender block",
+    "description": "Encoded PowerShell started by a valid cloud account, on the Graph beta custom detection contract.\n",
+    "status": "enabled",
+    "isEnabled": true,
+    "detectorId": "00000000-0000-0000-0000-000000000000",
+    "contentProvenance": null,
+    "createdBy": "opentide-app-id",
+    "createdDateTime": "2026-12-01T09:00:00.000Z",
+    "lastModifiedBy": "opentide-app-id",
+    "lastModifiedDateTime": "2026-12-01T09:00:00.000Z",
+    "lastRunDetails": null,
+    "queryCondition": {
+      "queryText": "DeviceProcessEvents\n| where FileName =~ \"powershell.exe\" and ProcessCommandLine has \"-enc\"\n",
+      "lastModifiedDateTime": "2026-12-01T09:00:00.000Z"
+    },
+    "schedule": {
+      "frequency": "PT1H",
+      "lookback": "PT4H",
+      "period": "1H",
+      "nextRunDateTime": "2026-12-01T10:00:00.000Z"
+    },
+    "detectionAction": {
+      "alertTemplate": {
+        "title": "Encoded PowerShell",
+        "description": "Encoded PowerShell started by a valid cloud account, on the Graph beta custom detection contract.\n",
+        "severity": "high",
+        "recommendedActions": "Review the command line and isolate the device if it is malicious.",
+        "tactics": [
+          {
+            "tactic": "InitialAccess",
+            "techniques": [
+              {
+                "technique": "T1078",
+                "subTechniques": [
+                  "T1078.004"
+                ]
+              }
+            ]
+          },
+          {
+            "tactic": "Execution",
+            "techniques": [
+              {
+                "technique": "T1059",
+                "subTechniques": [
+                  "T1059.001"
+                ]
+              }
+            ]
+          },
+          {
+            "tactic": "Persistence",
+            "techniques": [
+              {
+                "technique": "T1078",
+                "subTechniques": [
+                  "T1078.004"
+                ]
+              }
+            ]
+          },
+          {
+            "tactic": "PrivilegeEscalation",
+            "techniques": [
+              {
+                "technique": "T1078",
+                "subTechniques": [
+                  "T1078.004"
+                ]
+              }
+            ]
+          },
+          {
+            "tactic": "DefenseEvasion",
+            "techniques": [
+              {
+                "technique": "T1078",
+                "subTechniques": [
+                  "T1078.004"
+                ]
+              }
+            ]
+          }
+        ],
+        "entityMappings": {
+          "hosts": [
+            {
+              "deviceIdColumn": "DeviceId",
+              "nameColumn": "DeviceName"
+            }
+          ],
+          "accounts": [
+            {
+              "sidColumn": "AccountSid",
+              "nameColumn": "AccountName",
+              "ntDomainColumn": "AccountDomain"
+            }
+          ],
+          "processes": [
+            {
+              "sha256Column": "SHA256"
+            }
+          ]
+        },
+        "customDetails": {
+          "CommandLine": "ProcessCommandLine"
+        },
+        "eventGroupingKind": "singleAlert",
+        "category": null,
+        "mitreTechniques": [],
+        "impactedAssets": [
+          {
+            "@odata.type": "#microsoft.graph.security.impactedDeviceAsset",
+            "identifier": "deviceId"
+          },
+          {
+            "@odata.type": "#microsoft.graph.security.impactedUserAsset",
+            "identifier": "accountSid"
+          }
+        ]
+      },
+      "automatedActions": {
+        "isolateDevices": [
+          {
+            "deviceIdColumn": "DeviceId",
+            "isolationType": "full"
+          }
+        ],
+        "collectInvestigationPackages": [
+          {
+            "deviceIdColumn": "DeviceId"
+          }
+        ],
+        "blockFiles": [
+          {
+            "sha256Column": "SHA256",
+            "deviceGroupNames": [
+              "Tier 0"
+            ]
+          }
+        ]
+      },
+      "organizationalScope": {
+        "deviceGroups": [
+          "Tier 0"
+        ]
+      },
+      "incidentConfiguration": {
+        "isExcludedFromIncidentCorrelation": true
+      }
+    }
+  }
+}

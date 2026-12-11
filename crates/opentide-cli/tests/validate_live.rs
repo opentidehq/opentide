@@ -79,12 +79,26 @@ fn live(
     variable: &str,
     registry: &Registry,
 ) -> (Live, Vec<opentide_cassette::Mismatch>) {
+    live_with(ws, platform, cassette(scenario), variable, registry)
+}
+
+/// The cassette `scenario` (`sentinel/validate`).
+fn cassette(scenario: &str) -> Cassette {
     let text =
         std::fs::read_to_string(repo().join(format!("tests/cassettes/{scenario}.json"))).unwrap();
+    Cassette::parse(&text).unwrap()
+}
+
+/// [`live`], the network the proxy replaying `cassette`.
+fn live_with(
+    ws: &Path,
+    platform: &str,
+    cassette: Cassette,
+    variable: &str,
+    registry: &Registry,
+) -> (Live, Vec<opentide_cassette::Mismatch>) {
     let proxy = Proxy::start(
-        Mode::Replay {
-            cassette: Cassette::parse(&text).unwrap(),
-        },
+        Mode::Replay { cassette },
         Redaction::new([SECRET.to_owned()]),
     )
     .unwrap();
@@ -304,6 +318,176 @@ fn sentinel_signs_in_once_and_searches_each_rule() {
             ("tenants".to_owned(), Json::Int(1))
         ])
     );
+}
+
+/// The workspace of `sentinel/validate`: two Sentinel rules, one tenant.
+fn sentinel_rules() -> tempfile::TempDir {
+    workspace(
+        "sentinel",
+        "ssl = true\nresource_group = \"soc-rg\"\nworkspace_name = \"soc workspace\"\nworkspace_id \
+         = \"11111111-2222-4333-8444-555555555555\"\nazure_tenant_id = \
+         \"contoso-tenant-id\"\nazure_subscription_id = \"sub-0001\"\nazure_client_id = \
+         \"opentide-app-id\"\nazure_client_secret = \"$AZURE_CLIENT_SECRET\"\n",
+        &[
+            (
+                "a-process.yaml",
+                rule(
+                    "Sentinel process rule",
+                    "00000000-0000-4000-8046-000000000104",
+                    "  sentinel:\n    status: STAGING\n    query: |\n      SecurityEvent\n      | \
+                     where EventID == 4688\n",
+                ),
+            ),
+            (
+                "b-signins.yaml",
+                rule(
+                    "Sentinel sign-in rule",
+                    "00000000-0000-4000-8046-000000000105",
+                    "  sentinel:\n    status: STAGING\n    query: |\n      SigninLogs\n      | \
+                     project TimeGenerated, Computer\n",
+                ),
+            ),
+        ],
+    )
+}
+
+/// Log Analytics' answer when it is down for a moment.
+const UNAVAILABLE: &str = r#"{"error":{"code":"ServiceUnavailable","message":"Unexpected Error"}}"#;
+/// Log Analytics' answer to a server error.
+const INTERNAL: &str = r#"{"error":{"code":"InternalServerError","message":"Unexpected Error"}}"#;
+/// Log Analytics' answer to a query that names no table or column it has.
+const SEMANTIC: &str = r#"{"error":{"code":"BadArgumentError","message":"The request had some invalid properties","innererror":{"code":"SemanticError","message":"A semantic error occurred.","innererror":{"code":"SEM0100","message":"'whre' operator: Failed to resolve table or column expression named 'whre'"}}}}"#;
+
+/// `validate query --live` on [`sentinel_rules`], Log Analytics answering
+/// each send of a query as `sends` says, in order: the rule (0 or 1), and
+/// the status and body of its answer (the recorded rows for a 200). Every
+/// request sent is the cassette's.
+fn sentinel_answering(sends: &[(usize, u16, &str)]) -> Live {
+    let full = cassette("sentinel/validate");
+    let mut interactions = full.interactions[..2].to_vec();
+    for &(rule, status, body) in sends {
+        let mut send = full.interactions[2 + rule].clone();
+        if status != 200 {
+            send.response.status = status;
+            send.response.body = opentide_cassette::cassette::Body::Text(body.to_owned());
+        }
+        interactions.push(send);
+    }
+    let answering = Cassette::new(&full.scenario, full.recorded_from, interactions);
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(opentide_connectors::sentinel::Sentinel::new()))
+        .unwrap();
+    let ws = sentinel_rules();
+    let (live, mismatches) = live_with(
+        ws.path(),
+        "sentinel",
+        answering,
+        "AZURE_CLIENT_SECRET",
+        &registry,
+    );
+    assert_eq!(mismatches, Vec::new());
+    live
+}
+
+/// The list at `key`.
+fn list(live: &Live, key: &str) -> Vec<Json> {
+    match value(live, key) {
+        Json::Array(items) => items,
+        other => panic!("{key} is not a list: {other:?}"),
+    }
+}
+
+/// A query Log Analytics answers with a 503 and then a 200 is sent again
+/// once, and passes (#3425).
+#[test]
+fn a_query_answered_503_then_200_passes_after_one_retry() {
+    let live = sentinel_answering(&[(0, 503, UNAVAILABLE), (0, 200, ""), (1, 200, "")]);
+    assert_eq!(&value(&live, "status"), &Json::str("passed"));
+    assert_eq!(
+        &value(&live, "message"),
+        &Json::str("2 queries valid on 1 tenant")
+    );
+    assert_eq!(live.result.exit, ExitCode::Success);
+    assert!(!has(&live, "unverified"));
+    assert!(!has(&live, "error"));
+}
+
+/// A server error says nothing about the query: the check is unverified,
+/// not rejected, and a run with no other failure exits 2 (#3425).
+#[test]
+fn a_server_error_on_every_send_leaves_the_queries_unverified() {
+    let live = sentinel_answering(&[(0, 500, INTERNAL), (1, 500, INTERNAL)]);
+    assert_eq!(&value(&live, "status"), &Json::str("failed"));
+    assert_eq!(
+        &value(&live, "message"),
+        &Json::str("Queries unverified on sentinel · 2 checked on 1 tenant · 2 unverified")
+    );
+    assert_eq!(live.result.exit, ExitCode::Usage);
+    assert_eq!(failure_code(&live), Some("query_unverified"));
+    assert_eq!(
+        &value(&live, "error"),
+        &Json::str("Queries unverified on sentinel · 2 checked on 1 tenant · 2 unverified")
+    );
+    let unverified = list(&live, "unverified");
+    assert_eq!(unverified.len(), 2);
+    assert_eq!(
+        unverified[0].get("code"),
+        Some(&Json::str("query_unverified"))
+    );
+    assert_eq!(unverified[0].get("status"), Some(&Json::str("unverified")));
+    assert_eq!(
+        unverified[0].get("errors"),
+        Some(&Json::Array(vec![Json::str(
+            "Log Analytics answered HTTP 500 (InternalServerError) on lab: Unexpected Error"
+        )]))
+    );
+    assert!(!has(&live, "rejected"));
+    assert!(live.findings.is_empty());
+    let Json::Str(advice) = value(&live, "advice") else {
+        panic!("advice")
+    };
+    assert!(advice.contains("run the check again"), "{advice}");
+    assert_eq!(
+        live.step.as_ref().unwrap().status,
+        opentide_cli::render::progress::StepStatus::Failed
+    );
+    let report = live.report(&Env::from_pairs(Vec::<(String, String)>::new()));
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+}
+
+/// A 400 about the query is still a rejection, exit 1.
+#[test]
+fn a_semantic_error_is_still_a_rejection() {
+    let live = sentinel_answering(&[(0, 400, SEMANTIC), (1, 200, "")]);
+    assert_eq!(live.result.exit, ExitCode::Failure);
+    assert_eq!(failure_code(&live), Some("query_rejected"));
+    let rejected = list(&live, "rejected");
+    assert_eq!(rejected.len(), 1);
+    assert_eq!(
+        rejected[0].get("message"),
+        Some(&Json::str(
+            "Log Analytics refused the query with HTTP 400 (BadArgumentError) on lab: 'whre' \
+             operator: Failed to resolve table or column expression named 'whre'"
+        ))
+    );
+    assert!(!has(&live, "unverified"));
+}
+
+/// A run with a rejected query and an unverified one fails on the rejection:
+/// exit 1, `query_rejected`, and the unverified check still listed.
+#[test]
+fn a_rejection_wins_over_an_unverified_query() {
+    let live = sentinel_answering(&[(0, 400, SEMANTIC), (1, 500, INTERNAL)]);
+    assert_eq!(live.result.exit, ExitCode::Failure);
+    assert_eq!(failure_code(&live), Some("query_rejected"));
+    assert_eq!(
+        &value(&live, "message"),
+        &Json::str("Queries rejected on sentinel · 2 checked on 1 tenant · 1 unverified")
+    );
+    assert_eq!(list(&live, "rejected").len(), 1);
+    assert_eq!(list(&live, "unverified").len(), 1);
+    assert_eq!(live.findings.len(), 1);
 }
 
 /// A platform whose checks answer in turn what the test scripted, without
@@ -579,6 +763,87 @@ fn checks_that_only_timed_out_name_their_code() {
         vec![Err(read_timeout()), Ok(LiveCheck::default())],
     );
     assert_eq!(failure_code(&live), Some("query_check_timeout"));
+}
+
+fn inconclusive(status: u16) -> ConnectorError {
+    ConnectorError::inconclusive(
+        "splunk",
+        "lab",
+        status,
+        format!("Splunk's parser answered HTTP {status} on lab"),
+        None,
+    )
+}
+
+/// A run whose failures are timeouts and unverified checks fails on the
+/// timeouts (exit 1, `query_check_timeout`); an inconclusive answer is an
+/// answer, so it ends a streak of timeouts (#3425).
+#[test]
+fn timeouts_and_unverified_checks_fail_on_the_timeouts() {
+    let ws = splunk_rules(4);
+    let live = scripted(
+        ws.path(),
+        vec![
+            Err(read_timeout()),
+            Err(read_timeout()),
+            Err(inconclusive(429)),
+            Err(read_timeout()),
+        ],
+    );
+    assert_eq!(failure_code(&live), Some("query_check_timeout"));
+    assert_eq!(live.result.exit, ExitCode::Failure);
+    assert_eq!(
+        &value(&live, "message"),
+        &Json::str(
+            "Queries rejected on splunk · 4 checked on 1 tenant · 3 with no answer within 5s · 1 \
+             unverified"
+        )
+    );
+    let Json::Array(timed_out) = &value(&live, "timed_out") else {
+        panic!("timed_out is a list")
+    };
+    assert_eq!(timed_out.len(), 3);
+    let Json::Array(unverified) = &value(&live, "unverified") else {
+        panic!("unverified is a list")
+    };
+    assert_eq!(
+        unverified[0].get("errors"),
+        Some(&Json::Array(vec![Json::str(
+            "Splunk's parser answered HTTP 429 on lab"
+        )]))
+    );
+    // The timeouts' advice, not the unverified checks'.
+    let Json::Str(advice) = value(&live, "advice") else {
+        panic!("advice")
+    };
+    assert!(advice.starts_with("raise the check timeout"), "{advice}");
+}
+
+/// A tenant that refuses the check after an unverified query keeps it
+/// listed, and the queries it rejected count only the rejections.
+#[test]
+fn a_refused_tenant_keeps_the_unverified_checks_before_it() {
+    let ws = splunk_rules(3);
+    let live = scripted(
+        ws.path(),
+        vec![
+            Err(inconclusive(503)),
+            Err(refused("Unknown search command 'bad'.", None)),
+            Err(ConnectorError::authentication(
+                "splunk",
+                "lab",
+                "Cannot authenticate with the tenant configuration",
+            )),
+        ],
+    );
+    assert_eq!(failure_code(&live), Some("authentication_failed"));
+    assert_eq!(&value(&live, "queries_validated"), &Json::Int(2));
+    assert_eq!(&value(&live, "queries_rejected"), &Json::Int(1));
+    let Json::Array(unverified) = &value(&live, "unverified") else {
+        panic!("unverified is a list")
+    };
+    assert_eq!(unverified.len(), 1);
+    assert!(!has(&live, "timed_out"));
 }
 
 #[test]
@@ -1666,4 +1931,378 @@ fn a_stalled_tenant_stops_the_tenants_not_yet_started() {
             "{later} was asked after lab stopped the check"
         );
     }
+}
+
+/// Runs `validate query --platform datadog --live --file …` in `ws` with the
+/// Datadog keys set.
+fn datadog_files(ws: &Path, files: &[&str]) -> Live {
+    let env = Env::from_pairs([("DD_API_KEY", "api"), ("DD_APP_KEY", "app")]);
+    let never = || false;
+    run(
+        &Args {
+            platform: Some("datadog".to_owned()),
+            live: true,
+            files: files.iter().map(|file| (*file).to_owned()).collect(),
+            ..Args::default()
+        },
+        &Context {
+            repo: Some(ws.to_str().unwrap()),
+            env: &env,
+            cwd: ws,
+            proxy: None,
+            interrupted: &never,
+            now: now(),
+            registry: &opentide_connectors::builtin(),
+            debug: false,
+        },
+    )
+}
+
+/// A workspace whose Datadog tenant `lab` is `server`.
+fn datadog_workspace(server: &wiremock::MockServer) -> tempfile::TempDir {
+    workspace(
+        "datadog",
+        &format!(
+            "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \"$DD_APP_KEY\"\n\
+             api_url = \"{}/\"\n",
+            server.uri()
+        ),
+        &[],
+    )
+}
+
+/// A Datadog rule whose `from: signals` query names another rule is checked
+/// with the id deployment state records for it on the tenant (datadog-1.2);
+/// with none recorded, the rule fails with `datadog_rule_reference` and
+/// nothing is sent for it.
+#[test]
+fn a_datadog_rule_naming_another_is_checked_with_its_recorded_id() {
+    use wiremock::matchers::{body_partial_json, method, path};
+    const NAMED: &str = "00000000-0000-4000-8099-0000000000f1";
+    const NAMING: &str = "00000000-0000-4000-8099-0000000000f2";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let ws = workspace(
+        "datadog",
+        &format!(
+            "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \"$DD_APP_KEY\"\n\
+             api_url = \"{}/\"\n",
+            server.uri()
+        ),
+        &[
+            (
+                "a.yaml",
+                rule(
+                    "Correlated",
+                    NAMING,
+                    &format!(
+                        "  datadog:\n    status: STAGING\n    queries:\n      - name: seen\n        \
+                         from: signals\n        rules: [{NAMED}]\n        query: \"*\"\n    \
+                         cases:\n      - condition: seen > 0\n"
+                    ),
+                ),
+            ),
+            (
+                "b.yaml",
+                rule(
+                    "Failed logins",
+                    NAMED,
+                    "  datadog:\n    status: STAGING\n    queries:\n      - query: source:okta\n    \
+                     cases:\n      - condition: a > 5\n",
+                ),
+            ),
+        ],
+    );
+    let states = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&states).unwrap();
+    std::fs::write(
+        states.join(format!("{NAMED}.json")),
+        serde_json::json!({
+            "schema": "deployment.state::1.0",
+            "object_uuid": NAMED,
+            "platforms": {"datadog": {"lab": "id-named"}},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    // No file: every rule of the workspace is checked.
+    let check = || datadog_files(ws.path(), &[]);
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .and(body_partial_json(serde_json::json!({
+                "name": "Correlated",
+                "queries": [{"query": "@workflow.rule.id:(id-named)"}],
+            })))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .and(body_partial_json(
+                serde_json::json!({"name": "Failed logins"}),
+            ))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(2)
+            .mount(&server)
+            .await;
+    });
+    let passed = check();
+    assert_eq!(passed.result.exit, ExitCode::Success, "{:?}", passed.result);
+    // Nothing recorded: the naming rule fails, and only the other is sent.
+    std::fs::remove_file(states.join(format!("{NAMED}.json"))).unwrap();
+    let failed = check();
+    rt.block_on(server.verify());
+    assert_eq!(failed.result.exit, ExitCode::Failure);
+    let rejected = value(&failed, "rejected").to_text();
+    assert!(rejected.contains(NAMING), "{rejected}");
+    assert!(
+        rejected.contains("no Datadog id on tenant lab"),
+        "{rejected}"
+    );
+    assert!(rejected.contains("datadog_rule_reference"), "{rejected}");
+}
+
+/// A `.datadog` file is checked as a search on the tenant's Logs Search
+/// (#3416, RFC rfc-datadog-cloud-siem §8.2): one event over the minute
+/// before now; a search Datadog answers with a 400 is rejected with
+/// Datadog's reason, on the file at line 1, and one it runs passes.
+#[test]
+fn datadog_query_files_are_checked_as_searches_on_logs_search() {
+    use wiremock::matchers::{body_partial_json, header, method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let ws = datadog_workspace(&server);
+    std::fs::write(ws.path().join("good.datadog"), "\nsource:nginx\n").unwrap();
+    std::fs::write(ws.path().join("bad.datadog"), "@port:[443 TO *]\n").unwrap();
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/logs/events/search"))
+            .and(header("DD-API-KEY", "api"))
+            .and(body_partial_json(serde_json::json!({
+                "filter": {
+                    "query": "source:nginx",
+                    "from": "2026-10-27T07:59:00Z",
+                    "to": "2026-10-27T08:00:00Z",
+                },
+                "page": {"limit": 1},
+            })))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"data": [], "meta": {}})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/logs/events/search"))
+            .and(body_partial_json(serde_json::json!({
+                "filter": {"query": "@port:[443 TO *]"},
+            })))
+            .respond_with(wiremock::ResponseTemplate::new(400).set_body_json(
+                serde_json::json!({"errors": ["Invalid query: wildcard in a range"]}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+    let live = datadog_files(ws.path(), &["good.datadog", "bad.datadog"]);
+    rt.block_on(server.verify());
+    assert_eq!(live.result.exit, ExitCode::Failure, "{:?}", live.result);
+    assert_eq!(failure_code(&live), Some("query_rejected"));
+    assert_eq!(&value(&live, "queries_validated"), &Json::from(2_usize));
+    let Json::Array(rejected) = value(&live, "rejected") else {
+        panic!("{:?}", live.result)
+    };
+    assert_eq!(rejected.len(), 1);
+    let entry = &rejected[0];
+    assert_eq!(entry.get("file"), Some(&Json::str("bad.datadog")));
+    assert_eq!(entry.get("line"), Some(&Json::from(1_usize)));
+    assert_eq!(entry.get("tenant"), Some(&Json::str("lab")));
+    let message = entry.get("message").unwrap().to_text();
+    assert!(
+        message.contains("Datadog refused the query on lab")
+            && message.contains("Invalid query: wildcard in a range"),
+        "{message}"
+    );
+    assert_eq!(live.findings.len(), 1);
+    assert_eq!(live.findings[0].line, Some(1));
+    assert_eq!(live.findings[0].path.as_deref(), Some("bad.datadog"));
+    // A rejected search fails the step, though no tenant refused the check.
+    assert_eq!(
+        live.step.as_ref().unwrap().status,
+        opentide_cli::render::progress::StepStatus::Failed
+    );
+    // The good one alone passes.
+    rt.block_on(server.reset());
+    rt.block_on(
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/logs/events/search"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"data": [], "meta": {}})),
+            )
+            .mount(&server),
+    );
+    let good = datadog_files(ws.path(), &["good.datadog"]);
+    assert_eq!(good.result.exit, ExitCode::Success, "{:?}", good.result);
+    assert_eq!(
+        good.step.as_ref().unwrap().status,
+        opentide_cli::render::progress::StepStatus::Ok
+    );
+    assert_eq!(
+        &value(&good, "message"),
+        &Json::str("1 query valid on 1 tenant")
+    );
+}
+
+/// A Datadog rule's `system: datadog` hunts are checked on Logs Search after
+/// the rule, on the tenant the rule reaches (#3416): each is one of the
+/// rule's checks, labelled by its place in `searches`, rejected at its
+/// `query` line with Datadog's reason; another system's hunt is not sent.
+#[test]
+fn a_datadog_rules_hunts_are_checked_on_logs_search_after_the_rule() {
+    use wiremock::matchers::{body_partial_json, method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let uuid = "00000000-0000-4000-8099-0000000000d7";
+    let text = format!(
+        "name: Failed logins\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n  version: 1\n  \
+         created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: d.\n\
+         response:\n  alert_severity: High\n  procedure:\n    searches:\n      - purpose: \
+         p\n        system: splunk\n        query: index=main\n      - purpose: p\n        \
+         system: datadog\n        query: source:okta\n      - purpose: p\n        system: \
+         datadog\n        query: '@port:[443 TO *]'\nconfigurations:\n  datadog:\n    \
+         schema: platform::datadog::1.0\n    status: STAGING\n    queries:\n      - query: \
+         source:okta @evt.outcome:FAILURE\n    cases:\n      - condition: a > 5\n"
+    );
+    let ws = workspace(
+        "datadog",
+        &format!(
+            "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \"$DD_APP_KEY\"\n\
+             api_url = \"{}/\"\n",
+            server.uri()
+        ),
+        &[("a.yaml", text)],
+    );
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/logs/events/search"))
+            .and(body_partial_json(serde_json::json!({
+                "filter": {"query": "source:okta"},
+                "page": {"limit": 1},
+            })))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"data": [], "meta": {}})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/logs/events/search"))
+            .and(body_partial_json(serde_json::json!({
+                "filter": {"query": "@port:[443 TO *]"},
+            })))
+            .respond_with(wiremock::ResponseTemplate::new(400).set_body_json(
+                serde_json::json!({"errors": ["Invalid query: wildcard in a range"]}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+    let env = Env::from_pairs([("DD_API_KEY", "api"), ("DD_APP_KEY", "app")]);
+    let never = || false;
+    let live = run(
+        &Args {
+            platform: Some("datadog".to_owned()),
+            live: true,
+            ..Args::default()
+        },
+        &Context {
+            repo: Some(ws.path().to_str().unwrap()),
+            env: &env,
+            cwd: ws.path(),
+            proxy: None,
+            interrupted: &never,
+            now: now(),
+            registry: &opentide_connectors::builtin(),
+            debug: false,
+        },
+    );
+    rt.block_on(server.verify());
+    assert_eq!(live.result.exit, ExitCode::Failure, "{:?}", live.result);
+    assert_eq!(failure_code(&live), Some("query_rejected"));
+    // The rule and its two Datadog hunts.
+    assert_eq!(&value(&live, "queries_validated"), &Json::from(3_usize));
+    let Json::Array(rejected) = value(&live, "rejected") else {
+        panic!("{:?}", live.result)
+    };
+    assert_eq!(rejected.len(), 1);
+    let entry = &rejected[0];
+    assert_eq!(entry.get("rule"), Some(&Json::str(uuid)));
+    assert_eq!(entry.get("name"), Some(&Json::str("Failed logins")));
+    assert_eq!(entry.get("label"), Some(&Json::str("hunt 3")));
+    assert_eq!(entry.get("file"), Some(&Json::str("objects/rules/a.yaml")));
+    assert_eq!(entry.get("line"), Some(&Json::from(22_usize)));
+    let message = entry.get("message").unwrap().to_text();
+    assert!(
+        message.contains("Invalid query: wildcard in a range"),
+        "{message}"
+    );
+    assert_eq!(live.findings.len(), 1);
+    assert_eq!(live.findings[0].line, Some(22));
+    assert_eq!(live.findings[0].label.as_deref(), Some("hunt 3"));
+}
+
+/// A key Datadog refuses on the search fails the tenant, not the file, with
+/// what a 403 means on Datadog (#3415); a file that is not there is a usage
+/// error before any request.
+#[test]
+fn a_datadog_tenant_refusing_the_search_fails_the_tenant() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let ws = datadog_workspace(&server);
+    std::fs::write(ws.path().join("a.datadog"), "source:nginx").unwrap();
+    std::fs::write(ws.path().join("b.datadog"), "source:okta").unwrap();
+    rt.block_on(
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/logs/events/search"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(403)
+                    .set_body_json(serde_json::json!({"errors": ["Forbidden"]})),
+            )
+            .expect(1)
+            .mount(&server),
+    );
+    let live = datadog_files(ws.path(), &["a.datadog", "b.datadog"]);
+    rt.block_on(server.verify());
+    assert_eq!(live.result.exit, ExitCode::Failure);
+    assert_eq!(failure_code(&live), Some("authentication_failed"));
+    assert_eq!(&value(&live, "tenant"), &Json::str("lab"));
+    let message = value(&live, "message").to_text();
+    assert!(
+        message.contains(opentide_connectors::datadog::FORBIDDEN_HINT),
+        "{message}"
+    );
+    assert!(
+        value(&live, "advice").to_text().contains("logs_read_data"),
+        "{:?}",
+        live.result
+    );
+    assert!(!has(&live, "rejected"));
+    let missing = datadog_files(ws.path(), &["gone.datadog"]);
+    assert_eq!(missing.result.exit, ExitCode::Usage);
+    assert_eq!(
+        &value(&missing, "message"),
+        &Json::str("No such query file: gone.datadog")
+    );
 }

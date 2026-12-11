@@ -158,11 +158,12 @@ fn query<const TN: bool>(p: &mut Parser<'_>) {
 /// `}` next) is text, the value `not`. Before 9.6 the query fails there. The
 /// lexer's mask already makes a `not` with no white space after it a word,
 /// so a `not` keyword before one of the three had white space after it.
+/// Asked of the current token only once it is a `not` keyword: this reads the
+/// token after it.
 fn trailing_not(p: &Parser<'_>) -> bool {
-    p.current() == K::NotKw.raw()
-        && [K::Eof, K::RParen, K::RBrace]
-            .iter()
-            .any(|k| p.nth(1) == k.raw())
+    [K::Eof, K::RParen, K::RBrace]
+        .iter()
+        .any(|k| p.nth(1) == k.raw())
 }
 
 /// `operand (op operand)*` as one node of `kind` when an `op` follows.
@@ -181,7 +182,7 @@ fn chain(p: &mut Parser<'_>, op: K, kind: K, operand: fn(&mut Parser<'_>)) {
 }
 
 fn unary<const TN: bool>(p: &mut Parser<'_>) {
-    if !(TN && trailing_not(p)) && at(p, K::NotKw) {
+    if at(p, K::NotKw) && !(TN && trailing_not(p)) {
         let m = p.start();
         p.bump();
         sub_query::<TN>(p);
@@ -315,7 +316,7 @@ fn value_list<const TN: bool>(p: &mut Parser<'_>) {
 }
 
 fn list_unary<const TN: bool>(p: &mut Parser<'_>) {
-    let m = (!(TN && trailing_not(p)) && at(p, K::NotKw)).then(|| {
+    let m = (at(p, K::NotKw) && !(TN && trailing_not(p))).then(|| {
         let m = p.start();
         p.bump();
         m

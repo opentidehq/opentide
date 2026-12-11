@@ -8,7 +8,10 @@
 //! [`code_span`] and [`markdown_lines`] are the one copy for every place
 //! that writes Markdown, the command line's job summaries included (#1957).
 
-use std::collections::HashSet;
+mod blocks;
+mod containers;
+mod html;
+mod markdown;
 
 use opentide_schema::std_specs::string_with_capacity;
 use vstd::prelude::*;
@@ -16,7 +19,7 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Whitespace runs collapsed to one space, the ends trimmed.
-pub fn collapse(text: &str) -> String {
+pub(crate) fn collapse(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -37,58 +40,18 @@ pub fn collapse(text: &str) -> String {
 /// inline structure only (a line that starts a block, such as `#` or a list
 /// marker, is not escaped).
 pub fn markdown_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    loop {
-        let mut chars = rest.chars();
-        let Some(c) = chars.next() else {
-            break;
-        };
-        if c == '`' {
-            let after = rest.trim_start_matches('`');
-            let run = rest.len() - after.len();
-            rest = after;
-            match closing_code_span(after, run) {
-                // A span on one line: CommonMark reads it as code.
-                Some((code, tail)) if !code.contains(['\n', '\r']) => {
-                    out.extend(std::iter::repeat_n('`', run));
-                    out.push_str(code);
-                    rest = tail;
-                }
-                // A span across a line break may end at the paragraph's end:
-                // the backticks are escaped, so no later run pairs with them.
-                Some(_) => {
-                    for _ in 0..run {
-                        out.push_str("\\`");
-                    }
-                }
-                // No closing run: the backticks are text, as CommonMark reads them.
-                None => out.extend(std::iter::repeat_n('`', run)),
-            }
-            continue;
-        }
-        // `_` between two letters or digits is no emphasis (CommonMark), so a
-        // snake_case name stays as it is; everywhere else it is escaped.
-        let intraword = c == '_'
-            && out.chars().next_back().is_some_and(char::is_alphanumeric)
-            && chars
-                .as_str()
-                .chars()
-                .next()
-                .is_some_and(char::is_alphanumeric);
-        if matches!(c, '\\' | '[' | ']' | '<' | '>' | '*' | '~') || (c == '_' && !intraword) {
-            out.push('\\');
-        }
-        out.push(c);
-        rest = chars.as_str();
-    }
-    out
+    // The bytes are the text's characters and ASCII, so UTF-8; `markdown`
+    // proves what they say, not their encoding, so the conversion keeps a
+    // fallback that is never taken.
+    String::from_utf8(markdown::markdown_bytes(text))
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
 }
 
 /// `text` cut after the first run of exactly `length` backticks: the code and
 /// that closing run, then what follows; `None` when no run closes the span.
 /// The cut is [`closing_cut`], proved (#2923): a char boundary, and the end of
 /// the first maximal run of `length` backticks, found in one pass.
+#[cfg(test)]
 fn closing_code_span(text: &str, length: usize) -> Option<(&str, &str)> {
     let cut = closing_cut(text, length)?;
     text.split_at_checked(cut)
@@ -281,7 +244,7 @@ proof fn lemma_run_of_end(s: Seq<char>, d: char, c: char)
 /// longer than one of them (so no longer than it needs to be). `requires`
 /// holds for every Rust string: it has fewer characters than bytes, and at
 /// most `isize::MAX` bytes.
-pub fn fence_len(text: &str) -> (r: usize)
+pub(crate) fn fence_len(text: &str) -> (r: usize)
     requires
         text@.len() < usize::MAX,
     ensures
@@ -385,7 +348,7 @@ pub open spec fn pipes_safe(s: Seq<char>) -> bool {
     clippy::manual_is_multiple_of,
     reason = "Verus has no specification of `is_multiple_of`"
 )]
-pub fn escape_pipes(text: &str) -> (r: String)
+pub(crate) fn escape_pipes(text: &str) -> (r: String)
     requires
         text@.len() < usize::MAX,
     ensures
@@ -492,7 +455,7 @@ pub fn markdown_lines(text: &str) -> impl Iterator<Item = &str> {
 
 /// `text` without ATT&CK's inline `(Citation: …)` markers, and the blanks
 /// before each.
-pub fn strip_citations(text: &str) -> String {
+pub(crate) fn strip_citations(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((before, marker)) = rest.split_once("(Citation:") {
@@ -524,7 +487,7 @@ fn ends_with_abbreviation(candidate: &str) -> bool {
 /// The opening sentence of `text`, citations removed, at most `limit`
 /// characters: it ends at `.`, `!` or `?` followed by a blank and a capital,
 /// a `[` or a `(`.
-pub fn first_sentence(text: &str, limit: usize) -> String {
+pub(crate) fn first_sentence(text: &str, limit: usize) -> String {
     let collapsed = collapse(&strip_citations(text));
     if collapsed.is_empty() {
         return String::new();
@@ -555,7 +518,7 @@ pub fn first_sentence(text: &str, limit: usize) -> String {
 
 /// `text`, whitespace collapsed, cut at `limit` characters on a word
 /// boundary, with an ellipsis.
-pub fn truncate(text: &str, limit: usize) -> String {
+pub(crate) fn truncate(text: &str, limit: usize) -> String {
     let collapsed = collapse(text);
     if collapsed.chars().count() <= limit {
         return collapsed;
@@ -566,17 +529,17 @@ pub fn truncate(text: &str, limit: usize) -> String {
 }
 
 /// `1 rule`, `3 rules`.
-pub fn plural(count: usize, singular: &str) -> String {
+pub(crate) fn plural(count: usize, singular: &str) -> String {
     plural_as(count, singular, &format!("{singular}s"))
 }
 
 /// `1 entry`, `3 entries`.
-pub fn plural_as(count: usize, singular: &str, plural: &str) -> String {
+pub(crate) fn plural_as(count: usize, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })
 }
 
 /// Values one per line inside a table cell.
-pub fn join_lines<I, S>(values: I) -> String
+pub(crate) fn join_lines<I, S>(values: I) -> String
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
@@ -591,7 +554,7 @@ where
 
 /// Markdown blocks separated by exactly one blank line: each without its
 /// leading and trailing newlines, blank ones left out.
-pub fn join<I, S>(parts: I) -> String
+pub(crate) fn join<I, S>(parts: I) -> String
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
@@ -623,43 +586,32 @@ where
 /// an email) stays: it is the author's content and every renderer reads it
 /// the same. An angle autolink (`<https://…>`) is escaped, as it looks like
 /// a tag.
-pub fn escape_html(text: &str) -> String {
+///
+/// The text is read as a block inside a page, and as Markdown without
+/// metadata blocks. A `---` or `+++` block is front matter only at the start
+/// of a document, in every reader the pages are for (GitHub, GitLab, the site's
+/// front matter plugin); the writer's fence rules do not model it, so
+/// `---\n```\n---\n<script>` read with metadata blocks leaves its `<script>`
+/// raw. `pulldown-cmark`'s metadata option is not that reading: it takes such a
+/// block after any block, not only at the start. The text cannot start a page
+/// (its one caller, `prose`, sits in a section or a lead, after the page's own
+/// front matter or title: `page::Page::render`), and `text::tests` holds the
+/// limit, the claim and the reader's difference.
+/// A new caller must not use it for a whole file or document: its text would start
+/// the document, and a leading `---` or `+++` block is front matter.
+pub(crate) fn escape_html(text: &str) -> String {
     // Renderers disagree on a lone CR (CommonMark ends a line with it, others
     // do not), so no fence or span in such text is certain: escape them all.
-    if has_lone_cr(text) {
-        return escape_tags(text, false, &mut HashSet::new());
-    }
-    let mut out = String::with_capacity(text.len());
-    // Lengths of backtick runs that an earlier line left unpaired: one of
-    // them can pair with a later run of its length, anywhere in the block.
-    let mut open_runs: HashSet<usize> = HashSet::new();
-    // The fence that is open: its character and length.
-    let mut fence: Option<(char, usize)> = None;
-    // Set by a fence the renderer may open or close where this does not (one
-    // indented or inside a list or quote): which later line opens a fence is
-    // then in doubt, so none is trusted.
-    let mut fences_in_doubt = false;
-    for line in text.split_inclusive('\n') {
-        match fence {
-            Some(open) => {
-                out.push_str(line);
-                if fence_closes(line, open) {
-                    fence = None;
-                }
-            }
-            None => {
-                let marker = fence_marker(line).filter(|_| !fences_in_doubt);
-                if let Some(marker) = marker {
-                    out.push_str(line);
-                    fence = Some(marker);
-                } else {
-                    fences_in_doubt |= looks_like_fence(line);
-                    out.push_str(&escape_line(line, &mut open_runs));
-                }
-            }
-        }
-    }
-    out
+    let bytes = if has_lone_cr(text) {
+        html::tags_bytes(text.as_bytes(), false).0
+    } else {
+        blocks::escape_blocks(text.as_bytes())
+    };
+    // The bytes are the text's, with `&lt;` for some `<`: UTF-8, as `blocks`
+    // and `html` prove what they say, not their encoding, so the conversion
+    // keeps a fallback that is never taken.
+    String::from_utf8(bytes)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
 }
 
 /// Whether `text` has a `\r` that no `\n` follows.
@@ -675,130 +627,8 @@ fn has_lone_cr(text: &str) -> bool {
     false
 }
 
-/// The fence character and length when `line` opens a fenced code block:
-/// three or more backticks or tildes at the start of the line. A fence
-/// indented, or inside a list item or a quote, ends with its container, so
-/// only one at column 0 is trusted. A backtick fence's info string cannot
-/// hold a backtick (`` ```x` `` is a paragraph, not a fence); a tilde
-/// fence's can.
-fn fence_marker(line: &str) -> Option<(char, usize)> {
-    let body = line.trim_end_matches(['\n', '\r']);
-    let c = body.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let run = body.chars().take_while(|d| *d == c).count();
-    let info = body.trim_start_matches(c);
-    (run >= 3 && !(c == '`' && info.contains('`'))).then_some((c, run))
-}
-
-/// Whether `line` could open a fence in a renderer: three backticks or tildes
-/// after white space, quote marks and list markers of any depth.
-fn looks_like_fence(line: &str) -> bool {
-    let mut rest = line.trim_start_matches([' ', '\t']);
-    loop {
-        let body = if let Some(tail) = rest.strip_prefix(['>', '-', '*', '+']) {
-            tail
-        } else {
-            let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-            match digits.strip_prefix(['.', ')']) {
-                Some(tail) if digits.len() < rest.len() => tail,
-                _ => break,
-            }
-        };
-        rest = body.trim_start_matches([' ', '\t']);
-    }
-    ["```", "~~~"].iter().any(|fence| rest.starts_with(fence))
-}
-
-/// Whether `line` closes the fence `(c, n)`: at most three spaces, a run of
-/// `c` at least `n` long, then only spaces and tabs.
-fn fence_closes(line: &str, (c, n): (char, usize)) -> bool {
-    let body = line.trim_end_matches(['\n', '\r']);
-    let trimmed = body.trim_start_matches(' ');
-    if body.len() - trimmed.len() > 3 {
-        return false;
-    }
-    let rest = trimmed.trim_start_matches(c);
-    trimmed.len() - rest.len() >= n && rest.trim_matches([' ', '\t']).is_empty()
-}
-
-/// The lengths of the maximal backtick runs of `line`.
-fn backtick_runs(line: &str) -> Vec<usize> {
-    let mut runs = Vec::new();
-    let mut rest = line;
-    while let Some((_, from)) = rest.split_once('`') {
-        let after = from.trim_start_matches('`');
-        runs.push(from.len() - after.len() + 1);
-        rest = after;
-    }
-    runs
-}
-
-/// [`escape_html`] over one line outside fenced code; `open_runs` carries the
-/// backtick runs earlier lines left unpaired.
-fn escape_line(line: &str, open_runs: &mut HashSet<usize>) -> String {
-    let runs = backtick_runs(line);
-    let doubtful = line.contains('|')
-        || line.contains("\\`")
-        || runs.iter().any(|run| open_runs.contains(run));
-    if doubtful {
-        // A backslash before a run escapes its first backtick: the run that
-        // is left is one shorter.
-        open_runs.extend(runs.iter().flat_map(|run| [*run, run.saturating_sub(1)]));
-        return escape_tags(line, false, open_runs);
-    }
-    escape_tags(line, true, open_runs)
-}
-
-/// `line` with each `<` that opens a tag escaped; with `spans`, a code span on
-/// the line is kept and a run that pairs with nothing is added to `open_runs`.
-fn escape_tags(line: &str, spans: bool, open_runs: &mut HashSet<usize>) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(c) = rest.chars().next() {
-        let mut chars = rest.chars();
-        chars.next();
-        let after_c = chars.as_str();
-        match c {
-            '`' if spans => {
-                let after = rest.trim_start_matches('`');
-                let run = rest.len() - after.len();
-                out.extend(std::iter::repeat_n('`', run));
-                rest = after;
-                if let Some((code, tail)) = closing_code_span(after, run) {
-                    out.push_str(code);
-                    rest = tail;
-                } else {
-                    open_runs.insert(run);
-                }
-            }
-            '\\' => {
-                out.push('\\');
-                rest = after_c;
-                if let Some(next) = rest.chars().next() {
-                    out.push(next);
-                    let mut chars = rest.chars();
-                    chars.next();
-                    rest = chars.as_str();
-                }
-            }
-            '<' if after_c
-                .chars()
-                .next()
-                .is_some_and(|n| n.is_ascii_alphabetic() || matches!(n, '/' | '!' | '?')) =>
-            {
-                out.push_str("&lt;");
-                rest = after_c;
-            }
-            _ => {
-                out.push(c);
-                rest = after_c;
-            }
-        }
-    }
-    out
-}
-
 /// `str.title()` for the type and direction words tables show.
-pub fn title_case(text: &str) -> String {
+pub(crate) fn title_case(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut start = true;
     for c in text.chars() {
@@ -822,6 +652,7 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    use std::collections::HashSet;
 
     /// The scan `closing_cut` replaced (#2923): split at each backtick and
     /// read the run after it.
@@ -871,6 +702,341 @@ mod tests {
         let text = "``a".repeat(500_000) + "```";
         assert_eq!(closing_cut(&text, 3), Some(text.len()));
         assert_eq!(closing_cut(&"``a".repeat(500_000), 3), None);
+    }
+
+    /// `escape_html` as it was before its block reading moved onto bytes
+    /// (#3318): `str` scans and a `HashSet` of open runs. The tests hold the
+    /// bytes version to it.
+    fn old_escape_html(text: &str) -> String {
+        // Renderers disagree on a lone CR (CommonMark ends a line with it, others
+        // do not), so no fence or span in such text is certain: escape them all.
+        if has_lone_cr(text) {
+            return escape_tags(text, false, &mut HashSet::new());
+        }
+        let mut out = String::with_capacity(text.len());
+        // Lengths of backtick runs that an earlier line left unpaired: one of
+        // them can pair with a later run of its length, anywhere in the block.
+        let mut open_runs: HashSet<usize> = HashSet::new();
+        // The fence that is open: its character and length.
+        let mut fence: Option<(char, usize)> = None;
+        // Set by a fence the renderer may open or close where this does not (one
+        // indented or inside a list or quote): which later line opens a fence is
+        // then in doubt, so none is trusted.
+        let mut fences_in_doubt = false;
+        for line in text.split_inclusive('\n') {
+            match fence {
+                Some(open) => {
+                    out.push_str(line);
+                    if fence_closes(line, open) {
+                        fence = None;
+                    }
+                }
+                None => {
+                    let marker = fence_marker(line).filter(|_| !fences_in_doubt);
+                    if let Some(marker) = marker {
+                        out.push_str(line);
+                        fence = Some(marker);
+                    } else {
+                        fences_in_doubt |= looks_like_fence(line);
+                        out.push_str(&escape_line(line, &mut open_runs));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The fence character and length when `line` opens a fenced code block:
+    /// three or more backticks or tildes at the start of the line. A fence
+    /// indented, or inside a list item or a quote, ends with its container, so
+    /// only one at column 0 is trusted. A backtick fence's info string cannot
+    /// hold a backtick (`` ```x` `` is a paragraph, not a fence); a tilde
+    /// fence's can.
+    fn fence_marker(line: &str) -> Option<(char, usize)> {
+        let body = line.trim_end_matches(['\n', '\r']);
+        let c = body.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+        let run = body.chars().take_while(|d| *d == c).count();
+        let info = body.trim_start_matches(c);
+        (run >= 3 && !(c == '`' && info.contains('`'))).then_some((c, run))
+    }
+
+    /// Whether `line` could open a fence in a renderer: three backticks or tildes
+    /// after white space, quote marks and list markers of any depth.
+    fn looks_like_fence(line: &str) -> bool {
+        // A footnote label (#3347) may open on an earlier line, so any `]:` that
+        // a fence-looking rest follows counts.
+        plain_looks_like_fence(line)
+            || line
+                .match_indices("]:")
+                .any(|(at, _)| line.get(at + 2..).is_some_and(plain_looks_like_fence))
+    }
+
+    /// [`looks_like_fence`] with no footnote label.
+    fn plain_looks_like_fence(line: &str) -> bool {
+        let mut rest = line.trim_start_matches([' ', '\t']);
+        loop {
+            let body = if let Some(tail) = rest.strip_prefix(['>', '-', '*', '+']) {
+                tail
+            } else {
+                let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+                match digits.strip_prefix(['.', ')']) {
+                    Some(tail) if digits.len() < rest.len() => tail,
+                    _ => break,
+                }
+            };
+            rest = body.trim_start_matches([' ', '\t']);
+        }
+        ["```", "~~~"].iter().any(|fence| rest.starts_with(fence))
+    }
+
+    /// Whether `line` closes the fence `(c, n)`: at most three spaces, a run of
+    /// `c` at least `n` long, then only spaces and tabs.
+    fn fence_closes(line: &str, (c, n): (char, usize)) -> bool {
+        let body = line.trim_end_matches(['\n', '\r']);
+        let trimmed = body.trim_start_matches(' ');
+        if body.len() - trimmed.len() > 3 {
+            return false;
+        }
+        let rest = trimmed.trim_start_matches(c);
+        trimmed.len() - rest.len() >= n && rest.trim_matches([' ', '\t']).is_empty()
+    }
+
+    /// The lengths of the maximal backtick runs of `line`.
+    fn backtick_runs(line: &str) -> Vec<usize> {
+        let mut runs = Vec::new();
+        let mut rest = line;
+        while let Some((_, from)) = rest.split_once('`') {
+            let after = from.trim_start_matches('`');
+            runs.push(from.len() - after.len() + 1);
+            rest = after;
+        }
+        runs
+    }
+
+    /// [`escape_html`] over one line outside fenced code; `open_runs` carries the
+    /// backtick runs earlier lines left unpaired.
+    fn escape_line(line: &str, open_runs: &mut HashSet<usize>) -> String {
+        let runs = backtick_runs(line);
+        let doubtful = line.contains('|')
+            || line.contains("\\`")
+            || runs.iter().any(|run| open_runs.contains(run));
+        if doubtful {
+            // A backslash before a run escapes its first backtick: the run that
+            // is left is one shorter.
+            open_runs.extend(runs.iter().flat_map(|run| [*run, run.saturating_sub(1)]));
+            return escape_tags(line, false, open_runs);
+        }
+        escape_tags(line, true, open_runs)
+    }
+
+    /// `line` with each `<` that opens a tag escaped; with `spans`, a code span on
+    /// the line is kept and a run that pairs with nothing is added to `open_runs`.
+    fn escape_tags(line: &str, spans: bool, open_runs: &mut HashSet<usize>) -> String {
+        // The bytes are the line's, with `&lt;` for some `<`: UTF-8, as `html`
+        // proves what they say, not their encoding, so the conversion keeps a
+        // fallback that is never taken.
+        let (bytes, unpaired) = html::tags_bytes(line.as_bytes(), spans);
+        open_runs.extend(unpaired);
+        String::from_utf8(bytes)
+            .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
+    }
+
+    /// `escape_tags` before it was proved (#2923), character by character.
+    fn old_escape_tags(line: &str, spans: bool, open_runs: &mut HashSet<usize>) -> String {
+        let mut out = String::with_capacity(line.len());
+        let mut rest = line;
+        while let Some(c) = rest.chars().next() {
+            let mut chars = rest.chars();
+            chars.next();
+            let after_c = chars.as_str();
+            match c {
+                '`' if spans => {
+                    let after = rest.trim_start_matches('`');
+                    let run = rest.len() - after.len();
+                    out.extend(std::iter::repeat_n('`', run));
+                    rest = after;
+                    if let Some((code, tail)) = closing_code_span(after, run) {
+                        out.push_str(code);
+                        rest = tail;
+                    } else {
+                        open_runs.insert(run);
+                    }
+                }
+                '\\' => {
+                    out.push('\\');
+                    rest = after_c;
+                    if let Some(next) = rest.chars().next() {
+                        out.push(next);
+                        let mut chars = rest.chars();
+                        chars.next();
+                        rest = chars.as_str();
+                    }
+                }
+                '<' if after_c
+                    .chars()
+                    .next()
+                    .is_some_and(|n| n.is_ascii_alphabetic() || matches!(n, '/' | '!' | '?')) =>
+                {
+                    out.push_str("&lt;");
+                    rest = after_c;
+                }
+                _ => {
+                    out.push(c);
+                    rest = after_c;
+                }
+            }
+        }
+        out
+    }
+
+    /// Every line of up to six characters from a set that holds each case of
+    /// the writer (a tag opener of each kind, a `<` that opens none, a
+    /// backslash, a backtick, a two-byte character), with and without code
+    /// spans, is written as the old loop wrote it, and leaves the same runs
+    /// unpaired.
+    #[test]
+    fn the_proved_tags_are_the_old_ones() {
+        let alphabet = ['<', 'a', '/', '!', '?', '\\', '`', 'é', ' '];
+        let mut level = vec![String::new()];
+        let mut texts = level.clone();
+        for _ in 0..6 {
+            level = level
+                .iter()
+                .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+            texts.extend(level.iter().cloned());
+        }
+        for text in &texts {
+            for spans in [false, true] {
+                let (mut new_runs, mut old_runs) = (HashSet::new(), HashSet::new());
+                assert_eq!(
+                    escape_tags(text, spans, &mut new_runs),
+                    old_escape_tags(text, spans, &mut old_runs),
+                    "{text:?} spans={spans}"
+                );
+                assert_eq!(new_runs, old_runs, "{text:?} spans={spans}");
+            }
+        }
+    }
+
+    /// Every document of up to five pieces from a set that holds each case of
+    /// the block reading (fences of both characters and of two lengths, an
+    /// indented or listed fence, line breaks and a lone `\r`, backtick runs of
+    /// three lengths, a `|`, a backslash, a tag opener) is written as the old
+    /// loop wrote it, and a random one of up to forty characters as well.
+    #[test]
+    fn the_bytes_loop_is_the_old_one() {
+        let pieces = [
+            "`", "``", "```", "~~~", "\n", "\r", "<b", "|", "\\", " ", "- ", "a",
+        ];
+        let mut level = vec![String::new()];
+        for _ in 0..5 {
+            level = level
+                .iter()
+                .flat_map(|t| pieces.iter().map(move |p| format!("{t}{p}")))
+                .collect();
+            for text in &level {
+                assert_eq!(escape_html(text), old_escape_html(text), "{text:?}");
+            }
+        }
+        let mut runner = proptest::test_runner::TestRunner::default();
+        runner
+            .run(&"[`~<b/!?|\\\n\r 1.>*a-]{0,40}", |text| {
+                prop_assert_eq!(escape_html(&text), old_escape_html(&text));
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    /// A fence after a footnote label is a fence to a renderer (`[^a]: ```` opens
+    /// one in remark-gfm and pulldown-cmark, #3347): the writer trusts no fence
+    /// after it, so a fence at column 0 does not hide the `<b>` after it.
+    #[test]
+    fn a_fence_after_a_footnote_label_puts_later_fences_in_doubt() {
+        let doc = "[^a]: ```\n<b>\n```\n<b>\n";
+        assert_eq!(escape_html(doc), "[^a]: ```\n&lt;b>\n```\n&lt;b>\n");
+        let out = escape_html(doc);
+        assert!(!has_raw_html(&out, page_options()), "{out:?}");
+        assert_eq!(escape_html("- [^a]: ~~~\n<b>\n"), "- [^a]: ~~~\n&lt;b>\n");
+        // A backslash may or may not escape the `]` that ends the label, and a
+        // `[` may end it: a fence after any `]:` is a fence in doubt.
+        for label in ["[^a\\]]:", "[^a\\]b]:", "[^a\\]:", "[^a[b]]:", "[^a\\\\]:"] {
+            let doc = format!("{label} ```\n<b>\n```\n<b>\n");
+            let out = escape_html(&doc);
+            assert_eq!(
+                out,
+                format!("{label} ```\n&lt;b>\n```\n&lt;b>\n"),
+                "{doc:?}"
+            );
+            assert!(!has_raw_html(&out, page_options()), "{out:?}");
+        }
+        assert_eq!(escape_html("[^a ~~~\n~~~\n<b>\n"), "[^a ~~~\n~~~\n<b>\n");
+    }
+
+    /// The readers the pages are for: every extension, but not
+    /// `pulldown-cmark`'s metadata blocks, which are not front matter (they
+    /// are read after any block, not only at the start of a document).
+    fn page_options() -> Options {
+        Options::all()
+            - Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+            - Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
+    }
+
+    /// The script of the test documents is read as HTML (a page's own
+    /// generated-by comment is HTML too, and is not looked for).
+    fn has_raw_html(markdown: &str, options: Options) -> bool {
+        Parser::new_ext(markdown, options).any(|event| match event {
+            Event::Html(html) | Event::InlineHtml(html) => html.contains("<script"),
+            _ => false,
+        })
+    }
+
+    const METADATA_FENCES: [&str; 2] = ["---", "+++"];
+
+    fn metadata_doc(fence: &str) -> String {
+        format!("{fence}\n```\n{fence}\n<script>x</script>\n```\n")
+    }
+
+    /// The limit of `escape_html`: text that starts a whole document is read
+    /// with front matter at its start, which the fence rules do not model.
+    #[test]
+    fn escape_html_is_for_text_inside_a_page() {
+        for fence in METADATA_FENCES {
+            let doc = metadata_doc(fence);
+            assert!(has_raw_html(&escape_html(&doc), Options::all()), "{doc:?}");
+        }
+    }
+
+    /// The claim that makes the limit harmless: a page's prose follows its
+    /// front matter or its title, so a `---` or `+++` block in prose is not the
+    /// document's front matter.
+    #[test]
+    fn prose_never_starts_a_page() {
+        use super::super::flavor::Flavor;
+        use super::super::page::{Page, Section};
+        for fence in METADATA_FENCES {
+            let prose = escape_html(&metadata_doc(fence));
+            for frontmatter in [false, true] {
+                let mut page = Page::new(Flavor::Generic, "T", frontmatter, "crumb\n".to_owned());
+                page.add_lead([prose.clone()]);
+                page.add(Section::new("S", [prose.clone()]));
+                let rendered = page.render();
+                assert!(
+                    rendered.starts_with(if frontmatter { "---\ntitle: " } else { "crumb" }),
+                    "{rendered:?}"
+                );
+                assert!(!has_raw_html(&rendered, page_options()), "{rendered:?}");
+            }
+        }
+    }
+
+    /// `pulldown-cmark`'s metadata option reads the block after a title, which
+    /// no page reader does: why `page_options` leaves it out.
+    #[test]
+    fn pulldown_reads_metadata_blocks_after_the_start() {
+        let doc = format!("# T\n\n{}", escape_html(&metadata_doc("---")));
+        assert!(has_raw_html(&doc, Options::all()), "{doc:?}");
+        assert!(!has_raw_html(&doc, page_options()), "{doc:?}");
     }
 
     #[test]
@@ -954,6 +1120,12 @@ mod tests {
         for closer in ["``", "``  ", "~~~", "``` x", "    ```"] {
             let text = format!("```\n{closer}\n<b>\n");
             assert_eq!(escape_html(&text), text, "{closer:?}");
+        }
+        // A fence of four is not closed by a run of three (a run shorter than
+        // the opening one, of either character).
+        for (opener, closer) in [("````", "```"), ("~~~~~", "~~~~"), ("`````", "````")] {
+            let text = format!("{opener}\n{closer}\n<b>\n");
+            assert_eq!(escape_html(&text), text, "{opener:?} {closer:?}");
         }
         // Longer, three spaces in, trailing white space: it closes.
         for closer in ["````", "   ```", "```  "] {
@@ -1071,6 +1243,128 @@ mod tests {
         assert_eq!(heading(1, &markdown_text("a\n\nb\r\nc")), "# a  b c\n");
     }
 
+    /// `markdown_text` as it was before its proof (#2923), with `fixed` for the
+    /// one change the proof made: a single backtick that no later single run
+    /// closes is escaped when a line break follows it. Left as it was, a run
+    /// written escaped after it (a span across a line break) made a single
+    /// backtick for CommonMark to close it with.
+    fn old_markdown_text(text: &str, fixed: bool) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        loop {
+            let mut chars = rest.chars();
+            let Some(c) = chars.next() else {
+                break;
+            };
+            if c == '`' {
+                let after = rest.trim_start_matches('`');
+                let run = rest.len() - after.len();
+                rest = after;
+                match old_closing_code_span(after, run) {
+                    Some((code, tail)) if !code.contains(['\n', '\r']) => {
+                        out.extend(std::iter::repeat_n('`', run));
+                        out.push_str(code);
+                        rest = tail;
+                    }
+                    Some(_) => {
+                        for _ in 0..run {
+                            out.push_str("\\`");
+                        }
+                    }
+                    None if fixed && run == 1 && after.contains(['\n', '\r']) => {
+                        out.push_str("\\`");
+                    }
+                    None => out.extend(std::iter::repeat_n('`', run)),
+                }
+                continue;
+            }
+            let intraword = c == '_'
+                && out
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_alphanumeric())
+                && chars
+                    .as_str()
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphanumeric());
+            if matches!(c, '\\' | '[' | ']' | '<' | '>' | '*' | '~') || (c == '_' && !intraword) {
+                out.push('\\');
+            }
+            out.push(c);
+            rest = chars.as_str();
+        }
+        out
+    }
+
+    /// Every text of up to six characters from backticks, `a`, `_`, `[`, a
+    /// backslash, a line break, a carriage return and `é`: the proved writer
+    /// is the old one with its one change, and the old one on every text
+    /// without a line ending, which is what every caller gives it.
+    #[test]
+    fn the_proved_writer_is_the_old_one_with_one_change() {
+        let alphabet = ['`', '`', 'a', '_', '[', '\\', '\n', '\r', 'é'];
+        let mut texts = vec![String::new()];
+        let mut level = texts.clone();
+        for _ in 0..6 {
+            level = level
+                .iter()
+                .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+            texts.extend(level.iter().cloned());
+        }
+        let mut changed = 0;
+        for text in &texts {
+            let new = markdown_text(text);
+            assert_eq!(new, old_markdown_text(text, true), "{text:?}");
+            let old = old_markdown_text(text, false);
+            if !text.contains(['\n', '\r']) {
+                assert_eq!(new, old, "{text:?}");
+            } else if new != old {
+                changed += 1;
+                assert!(text.contains('`'), "{text:?}");
+            }
+        }
+        assert!(changed > 0, "the change is exercised");
+    }
+
+    /// The writer keeps a `_` between two ASCII letters or digits and no other
+    /// character (#3319): the old writer, which asked `is_ascii_alphanumeric`
+    /// of each, agrees on every `char`, either side of the `_`.
+    #[test]
+    fn the_word_rule_is_ascii_alphanumeric_for_each_character() {
+        for c in (0..=char::MAX as u32).filter_map(char::from_u32) {
+            for text in [format!("é_{c}"), format!("{c}_é"), format!("{c}_{c}")] {
+                assert_eq!(
+                    markdown_text(&text),
+                    old_markdown_text(&text, true),
+                    "{text:?}"
+                );
+            }
+        }
+    }
+
+    /// A single backtick that nothing closes stays one, and a run written
+    /// escaped after it does not close it (#2923): CommonMark does not let a
+    /// backslash hide a backtick from the search for the closing run, so the
+    /// old writer's `` ` \`\`a `` read as a code span holding a backslash.
+    #[test]
+    fn an_escaped_run_does_not_close_an_earlier_backtick() {
+        let has_code = |text: &str| Parser::new(text).any(|event| matches!(event, Event::Code(_)));
+        let text = "` ``a\nb``";
+        let old = old_markdown_text(text, false);
+        assert_eq!(old, "` \\`\\`a\nb``");
+        assert!(has_code(&old), "the old text pairs: {old:?}");
+        let new = markdown_text(text);
+        assert_eq!(new, "\\` \\`\\`a\nb``");
+        assert!(!has_code(&new), "{new:?}");
+        // Nothing changes without a line break after the backtick.
+        assert_eq!(markdown_text("a ` b"), "a ` b");
+        assert_eq!(markdown_text("` `` b"), "` `` b");
+        assert_eq!(markdown_text("a\n` b"), "a\n` b");
+        assert_eq!(markdown_text("` a\n"), "\\` a\n");
+    }
+
     /// The characters Markdown and HTML are made of, and a few others.
     const ALPHABET: &[&str] = &[
         "`",
@@ -1150,6 +1444,26 @@ mod tests {
         assert_eq!(markdown_text("_x_"), "\\_x\\_");
     }
 
+    /// `markdown_text` leaves a `_` bare only between ASCII letters or digits
+    /// (#3319). A symbol that `char::is_alphanumeric` takes (`Ⓐ`, a circled
+    /// letter) does not make a `_` intraword for CommonMark's flanking rule
+    /// (6.2, about punctuation and white space), so the renderer read emphasis
+    /// in `Ⓐ_a_Ⓐ` while the `_` was bare; it is escaped now.
+    #[test]
+    fn an_alphabetic_symbol_around_an_underscore_is_not_emphasis() {
+        for name in ["Ⓐ_a_Ⓐ", "Ⓐ_Ⓐ", "a_Ⓐ_a", "é_é_é", "x_é"] {
+            let written = markdown_text(name);
+            assert_ne!(written, name, "{name:?}");
+            let paragraph = format!("w {written} z");
+            assert!(
+                !Parser::new(&paragraph)
+                    .any(|event| matches!(event, Event::Start(Tag::Emphasis | Tag::Strong))),
+                "{name:?}: {paragraph:?}"
+            );
+        }
+        assert_eq!(markdown_text("snake_case_2"), "snake_case_2");
+    }
+
     /// Markup `events` must not hold: HTML (block or inline), links, images
     /// and footnotes, which only text from a rule would add.
     fn markup(events: &[Event<'_>]) -> Option<String> {
@@ -1176,6 +1490,68 @@ mod tests {
                 )
             })
             .count()
+    }
+
+    const CONTAINER_PARTS: &[&str] = &[
+        "> ",
+        ">",
+        "- ",
+        "* ",
+        "+ ",
+        "1. ",
+        "2) ",
+        " ",
+        "  ",
+        "    ",
+        "\t",
+        "```",
+        "~~~",
+        "``",
+        "x",
+        "|",
+        "`",
+        "\n",
+        "\n",
+        "\n",
+        "[^a]: ",
+        "[^a\\]]: ",
+        "[^a\\]b]: ",
+        "[^a\\",
+        "[^a[b]]: ",
+        "]: ",
+        "<",
+        "# ",
+    ];
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(8192))]
+
+        /// A renderer opens a fenced code block, inside a block quote or a list
+        /// item or at the start of a line, only on a line `lf` flags
+        /// (`containers.rs`, `lemma_ropen`): the container markers it strips
+        /// before a fence are the ones `lf` skips.
+        #[test]
+        fn a_renderer_opens_a_fence_only_where_lf_flags(
+            parts in proptest::collection::vec(proptest::sample::select(CONTAINER_PARTS), 0..24)
+        ) {
+            let doc = parts.concat();
+            // Definition lists are pulldown-cmark's own extension; remark-gfm,
+            // the site's reader, has footnotes and no definition lists.
+            let options = page_options() - Options::ENABLE_DEFINITION_LIST;
+            for (event, range) in Parser::new_ext(&doc, options).into_offset_iter() {
+                if let Event::Start(Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(_))) = event {
+                    let bytes = doc.as_bytes();
+                    let start = bytes[..range.start].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+                    let end = bytes[start..].iter().position(|&b| b == b'\n').map_or(bytes.len(), |i| start + i + 1);
+                    prop_assert!(
+                        blocks::looks_like_fence(bytes, start, end),
+                        "{:?}: fence on {:?}",
+                        doc,
+                        String::from_utf8_lossy(&bytes[start..end])
+                    );
+                }
+            }
+        }
     }
 
     proptest! {

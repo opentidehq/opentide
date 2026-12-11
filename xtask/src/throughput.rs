@@ -2,6 +2,10 @@
 //! callgrind in instructions and in allocator calls, and held to
 //! `tests/bench/instructions.toml` (#1571, ADR 0014).
 //!
+//! The tables of [`TABLES`] are counted the same way, a case at a time: the
+//! first use of each embedded dataset, and a deploy plan's modifiers
+//! (`crates/opentide-compile/benches/modifiers.rs`, #3401).
+//!
 //! The bench binary `crates/opentide-analysis/benches/throughput.rs` lists
 //! the languages (`--list`) and runs one counted pass of a language, mode
 //! (`parse`, `analyze`) and input set (`corpus`, `external`) after its
@@ -13,9 +17,10 @@
 //! for and the allocation order (each process seeds its hash maps): with them,
 //! one pass differed from the next by 1.5% and from CI's by 3%; without them,
 //! by under 0.1%. Each pass is still counted [`RUNS`] times: the check holds
-//! the lowest to its budget within [`TOLERANCE`], and a record writes the
-//! highest. A count that falls further asks for the budgets to be recorded
-//! again (`--record`), so that the gain is kept. The budgets file names the
+//! the lowest to its budget within [`DRIFT_TOLERANCE`], and a record writes the
+//! highest. A count that falls further fails the check as well, and asks for the
+//! budgets to be recorded again (`--record`) in the same pull request, so that
+//! the gain is kept. The budgets file names the
 //! environment it was recorded in (valgrind, glibc, the architecture), and a
 //! check elsewhere warns.
 //!
@@ -40,7 +45,20 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 /// How far a count may rise above its budget before the check fails, and fall
-/// below it before the check asks for the budgets to be recorded again.
+/// below it before the check fails too, where the budgets were recorded
+/// (`ubuntu-24.04`, the environment the file names). There two runs differ by
+/// under 0.1%, so a bigger step is a change of the code: a rise is a
+/// regression to recover or to record on purpose, a fall a gain to record. Both
+/// are asked for in the pull request that made them: a gain that merged
+/// unrecorded is a stale budget, and a rise inside a wider band would add up
+/// with the next (#2505 re-recorded 41 counts that had crept up by 3.0%).
+/// `scripts/ci/throughput_drift.py` reads the same number as its threshold, as
+/// a backstop for what two pull requests do together; a test holds them equal.
+pub const DRIFT_TOLERANCE: f64 = 0.01;
+
+/// The wider band of a check on an environment other than the one the budgets
+/// were recorded in (a local run): a glibc or valgrind of another version
+/// moves every count by several percent, which says nothing of the code.
 pub const TOLERANCE: f64 = 0.03;
 
 /// How many allocator calls a count may differ from its budget by. The count
@@ -73,8 +91,9 @@ const SETS: [&str; 2] = ["corpus", "external"];
 /// `cargo xtask throughput` arguments.
 #[derive(Debug, clap::Args)]
 pub struct ThroughputArgs {
-    /// Hold the counts to the budgets: exit 1 when an instruction count rises
-    /// more than 3%, or an allocator-call count rises more than its slack.
+    /// Hold the counts to the budgets: exit 1 when an instruction count is
+    /// more than 1% over or under its budget (3% where the budgets were not
+    /// recorded), or an allocator-call count is more than its slack off.
     #[arg(long, conflicts_with = "record")]
     pub check: bool,
     /// Write the counts as the new budgets.
@@ -103,7 +122,7 @@ struct Count {
 
 /// Runs `cargo xtask throughput`.
 pub fn main(args: &ThroughputArgs) -> ExitCode {
-    match run(args) {
+    match run(args, Path::new(PROFILES), &output) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(error) => {
@@ -113,8 +132,17 @@ pub fn main(args: &ThroughputArgs) -> ExitCode {
     }
 }
 
-fn run(args: &ThroughputArgs) -> Result<bool> {
-    let counts = counts(args)?;
+/// Counts, then records or checks: true when the counts are recorded or
+/// within their budgets. A check with no budgets file stops before counting,
+/// which takes minutes.
+fn run(args: &ThroughputArgs, profiles: &Path, run_command: Run) -> Result<bool> {
+    if !args.record && !args.budgets.exists() {
+        bail!(
+            "no budgets at {}: record them with `cargo xtask throughput --record`",
+            args.budgets.display()
+        );
+    }
+    let counts = counts(args, profiles, run_command)?;
     let environment = environment();
     if args.record {
         record(args, &counts, &environment)?;
@@ -123,20 +151,35 @@ fn run(args: &ThroughputArgs) -> Result<bool> {
     check(args, &counts, &environment)
 }
 
+/// Runs a command and returns what it printed: [`output`], or a fake in the
+/// tests, so that what is built and counted is tested without cargo or
+/// valgrind.
+type Run<'a> = &'a (dyn Fn(&mut Command) -> Result<String> + Sync);
+
+/// Whether `name` is one of the [`TABLES`] rather than a language.
+fn is_table(name: &str) -> bool {
+    TABLES.iter().any(|t| t.name == name)
+}
+
 /// Every pass of the languages asked for, counted `args.runs` times: the
-/// lowest for a check, the highest for a record.
-fn counts(args: &ThroughputArgs) -> Result<Vec<Count>> {
-    let binary = build("throughput")?;
-    let listed = output(Command::new(&binary).arg("--list"))?;
+/// lowest for a check, the highest for a record. The callgrind profiles go
+/// to `profiles`, cleared first.
+fn counts(args: &ThroughputArgs, profiles: &Path, run: Run) -> Result<Vec<Count>> {
+    let binary = build(run, "opentide-analysis", &["queries"], "throughput")?;
+    let listed = run(Command::new(&binary).arg("--list"))?;
     let listed: Vec<&str> = listed.lines().collect();
-    // `datasets` is not a language: the first use of each embedded dataset,
-    // counted by the `datasets` bench (below).
-    let wanted: Vec<&String> = args.languages.iter().filter(|l| *l != DATASETS).collect();
-    let datasets_wanted = args.languages.is_empty() || wanted.len() != args.languages.len();
+    // A table is not a language: its bench's cases, each counted whole
+    // ([`TABLES`], below).
+    let wanted: Vec<&String> = args.languages.iter().filter(|l| !is_table(l)).collect();
+    let tables: Vec<&Table> = TABLES
+        .iter()
+        .filter(|t| args.languages.is_empty() || args.languages.iter().any(|l| l == t.name))
+        .collect();
     if let Some(unknown) = wanted.iter().find(|l| !listed.contains(&l.as_str())) {
         bail!(
-            "unknown language {unknown:?}: the bench lists {}, and `{DATASETS}`",
-            listed.join(", ")
+            "unknown language {unknown:?}: the bench lists {}, and the tables {}",
+            listed.join(", "),
+            TABLES.map(|t| format!("`{}`", t.name)).join(", ")
         );
     }
     let languages: Vec<&str> = listed
@@ -160,27 +203,25 @@ fn counts(args: &ThroughputArgs) -> Result<Vec<Count>> {
         .collect();
     // The profiles are kept, to trace a count that moved (CI uploads them
     // when the check fails); each run starts the directory afresh.
-    let profiles = Path::new(PROFILES);
     if profiles.exists() {
         std::fs::remove_dir_all(profiles)
             .with_context(|| format!("clearing {}", profiles.display()))?;
     }
     std::fs::create_dir_all(profiles)
         .with_context(|| format!("creating {}", profiles.display()))?;
-    let runs = crate::parallel::in_order(&cases, |&(language, mode, set, run)| {
-        count(&binary, profiles, language, mode, set, run)
+    let runs = crate::parallel::in_order(&cases, |&(language, mode, set, pass)| {
+        count(run, &binary, profiles, language, mode, set, pass)
     })
     .into_iter()
     .collect::<Result<Vec<_>>>()?;
-    let dataset_runs = if datasets_wanted {
-        dataset_counts(args, profiles)?
-    } else {
-        Vec::new()
-    };
+    let mut table_runs = Vec::new();
+    for table in tables {
+        table_runs.extend(table_counts(args, table, profiles, run)?);
+    }
     // Each pass's runs (its instructions, then its allocations, a run after
     // the other): the lowest for a check, the highest for a record.
     let mut counts: Vec<Count> = Vec::new();
-    for run in runs.into_iter().flatten().chain(dataset_runs) {
+    for run in runs.into_iter().flatten().chain(table_runs) {
         match counts
             .iter_mut()
             .find(|c| c.language == run.language && c.key == run.key)
@@ -225,8 +266,8 @@ fn record(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<
     Ok(())
 }
 
-/// Holds the counts to the budgets: false when one is over, has none, or a
-/// budget is stale (and `--check` is given).
+/// Holds the counts to the budgets: false when one is over or under, has none,
+/// or a budget is stale (and `--check` is given).
 fn check(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<bool> {
     let text = std::fs::read_to_string(&args.budgets)
         .with_context(|| format!("reading {}", args.budgets.display()))?;
@@ -239,6 +280,7 @@ fn check(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<b
             recorded.as_deref().unwrap_or("an unnamed environment")
         );
     }
+    let tolerance = tolerance_for(recorded.as_deref(), environment);
     let mut ok = true;
     let mut report = String::from(
         "| language | pass | instructions | per byte | budget | change |\n|---|---|---:|---:|---:|---:|\n",
@@ -250,14 +292,9 @@ fn check(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<b
             .copied();
         let (shown, verdict) = match budget {
             None => ("—".to_owned(), Verdict::Missing),
-            Some(b) => (b.to_string(), judge(&c.key, c.instructions, b)),
+            Some(b) => (b.to_string(), judge(&c.key, c.instructions, b, tolerance)),
         };
-        #[expect(clippy::cast_precision_loss, reason = "a ratio for the report")]
-        let per_byte = if c.key.ends_with("_allocations") || c.language == DATASETS {
-            String::new()
-        } else {
-            format!("{:.0}", c.instructions as f64 / c.bytes.max(1) as f64)
-        };
+        let per_byte = per_byte(c);
         let change = budget.map_or_else(String::new, |b| change(&c.key, c.instructions, b));
         report.push_str(&format!(
             "| {} | {} | {} | {per_byte} | {shown} | {change} {} |\n",
@@ -266,13 +303,8 @@ fn check(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<b
             c.instructions,
             verdict.mark()
         ));
-        match verdict {
-            Verdict::Over | Verdict::Missing => ok &= !args.check,
-            Verdict::Under => println!(
-                "::warning::throughput: {} {} is {change} under its budget: record the budgets again",
-                c.language, c.key
-            ),
-            Verdict::Within => {}
+        if verdict.fails() {
+            ok &= !args.check;
         }
     }
     // A budget no pass counted: a language or a pass gone from the bench.
@@ -300,11 +332,14 @@ fn check(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<b
     }
     if !ok {
         eprintln!(
-            "throughput: an instruction count is over its budget by more than {:.0}%, an \
-             allocator-call count is over its budget by more than {ALLOCATION_SLACK}, a count has no budget, or a \
-             budget is stale; fix the regression, or record the budgets again on purpose \
-             (`cargo xtask throughput --record`, ADR 0014)",
-            TOLERANCE * 100.0
+            "throughput: an instruction count is more than {:.0}% off its budget (over it, or \
+             under it), an allocator-call count is more than {ALLOCATION_SLACK} off, a count has \
+             no budget, or a budget is stale. A rise is a regression: recover it. A fall is a \
+             gain, and a rise made on purpose is a cost: in this pull request, record the budgets \
+             again with `cargo xtask throughput --record` (on the image the budgets are recorded \
+             on, `ubuntu-24.04`: docs/engine/THROUGHPUT.md, \"Record the budgets\") and give the \
+             reason in the pull request (ADR 0014)",
+            tolerance * 100.0
         );
     }
     Ok(ok)
@@ -385,11 +420,17 @@ enum Verdict {
 }
 
 impl Verdict {
+    /// Whether `--check` fails on it: a fall as much as a rise, since a gain
+    /// left unrecorded is a stale budget the drift check finds days later.
+    fn fails(self) -> bool {
+        !matches!(self, Self::Within)
+    }
+
     fn mark(self) -> &'static str {
         match self {
             Self::Within => "",
             Self::Over => "**over**",
-            Self::Under => "(lower: record again)",
+            Self::Under => "**under: record again**",
             Self::Missing => "**no budget**",
         }
     }
@@ -410,9 +451,19 @@ fn verdict(count: u64, budget: u64, tolerance: f64) -> Verdict {
     }
 }
 
-/// A count against its budget: an instruction count within [`TOLERANCE`],
+/// The band an instruction count is held to: [`DRIFT_TOLERANCE`] where the
+/// budgets were recorded, [`TOLERANCE`] anywhere else.
+fn tolerance_for(recorded: Option<&str>, environment: &str) -> f64 {
+    if recorded == Some(environment) {
+        DRIFT_TOLERANCE
+    } else {
+        TOLERANCE
+    }
+}
+
+/// A count against its budget: an instruction count within `tolerance`,
 /// an allocator-call count within [`ALLOCATION_SLACK`] calls.
-fn judge(key: &str, count: u64, budget: u64) -> Verdict {
+fn judge(key: &str, count: u64, budget: u64, tolerance: f64) -> Verdict {
     if key.ends_with("_allocations") {
         if count > budget + ALLOCATION_SLACK {
             Verdict::Over
@@ -422,7 +473,7 @@ fn judge(key: &str, count: u64, budget: u64) -> Verdict {
             Verdict::Within
         }
     } else {
-        verdict(count, budget, TOLERANCE)
+        verdict(count, budget, tolerance)
     }
 }
 
@@ -442,25 +493,28 @@ fn change(key: &str, count: u64, budget: u64) -> String {
     )
 }
 
+/// A pass's instructions per byte of its input, for the report: none for an
+/// allocator count or a table's case, which reads no input of its own.
+fn per_byte(c: &Count) -> String {
+    if c.key.ends_with("_allocations") || is_table(&c.language) {
+        return String::new();
+    }
+    #[expect(clippy::cast_precision_loss, reason = "a ratio for the report")]
+    let ratio = c.instructions as f64 / c.bytes.max(1) as f64;
+    format!("{ratio:.0}")
+}
+
 /// Builds the bench binary, symbols kept (callgrind names `counted` by them),
 /// and returns its path.
-fn build(bench: &str) -> Result<PathBuf> {
-    let text = output(
-        Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-            .args([
-                "bench",
-                "--no-run",
-                "--locked",
-                "-p",
-                "opentide-analysis",
-                "--features",
-                "queries",
-                "--bench",
-                bench,
-                "--message-format=json",
-            ])
-            .env("CARGO_PROFILE_BENCH_STRIP", "none"),
-    )?;
+fn build(run: Run, package: &str, features: &[&str], bench: &str) -> Result<PathBuf> {
+    let mut command = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    command.args(["bench", "--no-run", "--locked", "-p", package]);
+    if !features.is_empty() {
+        command.args(["--features", &features.join(",")]);
+    }
+    let text = run(command
+        .args(["--bench", bench, "--message-format=json"])
+        .env("CARGO_PROFILE_BENCH_STRIP", "none"))?;
     text.lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter(|v| v["target"]["name"] == bench)
@@ -472,37 +526,80 @@ fn build(bench: &str) -> Result<PathBuf> {
 /// the name `--language` gives it.
 pub const DATASETS: &str = "datasets";
 
-/// Every case of the `datasets` bench, counted `args.runs` times: the first
-/// use of a dataset in a process, its decode (and, for the vocabularies the
-/// editor reads, the parse a build used to leave to run time) included.
-fn dataset_counts(args: &ThroughputArgs, scratch: &Path) -> Result<Vec<Count>> {
-    let binary = build(DATASETS)?;
-    let listed = output(Command::new(&binary).arg("--list"))?;
+/// The budgets' table for a deploy plan's modifiers (#3401), and the name
+/// `--language` gives it.
+pub const MODIFIERS: &str = "modifiers";
+
+/// A bench whose cases are counted whole, each a key of its own table of the
+/// budgets: its binary lists the cases (`--list`) and runs one inside its
+/// `counted` function (`--count CASE`), which callgrind's
+/// `--toggle-collect=<bench>::counted` counts alone.
+pub struct Table {
+    /// The table, the bench's name and the name `--language` gives it.
+    pub name: &'static str,
+    /// The package the bench is in.
+    pub package: &'static str,
+    /// The features it is built with.
+    pub features: &'static [&'static str],
+}
+
+/// The tables: the first use of each embedded dataset
+/// (`crates/opentide-analysis/benches/datasets.rs`), and a deploy plan's
+/// modifiers (`crates/opentide-compile/benches/modifiers.rs`).
+pub const TABLES: [Table; 2] = [
+    Table {
+        name: DATASETS,
+        package: "opentide-analysis",
+        features: &["queries"],
+    },
+    Table {
+        name: MODIFIERS,
+        package: "opentide-compile",
+        features: &[],
+    },
+];
+
+/// Every case of `table`'s bench, counted `args.runs` times.
+fn table_counts(
+    args: &ThroughputArgs,
+    table: &Table,
+    scratch: &Path,
+    run: Run,
+) -> Result<Vec<Count>> {
+    let binary = build(run, table.package, table.features, table.name)?;
+    let listed = run(Command::new(&binary).arg("--list"))?;
     let cases: Vec<(&str, usize)> = listed
         .lines()
-        .flat_map(|case| (0..args.runs).map(move |run| (case, run)))
+        .flat_map(|case| (0..args.runs).map(move |pass| (case, pass)))
         .collect();
-    let runs = crate::parallel::in_order(&cases, |&(case, run)| {
-        count_dataset(&binary, scratch, case, run)
+    let runs = crate::parallel::in_order(&cases, |&(case, pass)| {
+        count_case(run, table.name, &binary, scratch, case, pass)
     })
     .into_iter()
     .collect::<Result<Vec<_>>>()?;
     Ok(runs.into_iter().flatten().collect())
 }
 
-/// One dataset's first use under callgrind.
-fn count_dataset(binary: &Path, scratch: &Path, case: &str, run: usize) -> Result<[Count; 2]> {
-    let out = scratch.join(format!("{DATASETS}.{case}.{run}.callgrind"));
-    output(
+/// One case of the table `name` under callgrind.
+fn count_case(
+    run_command: Run,
+    name: &str,
+    binary: &Path,
+    scratch: &Path,
+    case: &str,
+    run: usize,
+) -> Result<[Count; 2]> {
+    let out = scratch.join(format!("{name}.{case}.{run}.callgrind"));
+    run_command(
         Command::new("valgrind")
             .arg("--tool=callgrind")
-            .arg("--toggle-collect=datasets::counted")
+            .arg(format!("--toggle-collect={name}::counted"))
             .args(["--dump-instr=yes", "--dump-line=no", "--compress-pos=no"])
             .arg(format!("--callgrind-out-file={}", out.display()))
             .arg(binary)
             .args(["--count", case]),
     )
-    .with_context(|| format!("valgrind on dataset {case} (is valgrind installed?)"))?;
+    .with_context(|| format!("valgrind on {name} {case} (is valgrind installed?)"))?;
     let profile =
         std::fs::read_to_string(&out).with_context(|| format!("reading {}", out.display()))?;
     let Own {
@@ -511,19 +608,19 @@ fn count_dataset(binary: &Path, scratch: &Path, case: &str, run: usize) -> Resul
     } = own_cost(&profile, binary);
     if instructions == 0 || allocations == 0 {
         bail!(
-            "dataset {case}: callgrind counted no instruction or allocation of the bench in \
-             `datasets::counted` (were its symbols stripped?)"
+            "{name} {case}: callgrind counted no instruction or allocation of the bench in \
+             `{name}::counted` (were its symbols stripped?)"
         );
     }
     Ok([
         Count {
-            language: DATASETS.to_owned(),
+            language: name.to_owned(),
             key: case.to_owned(),
             instructions,
             bytes: 0,
         },
         Count {
-            language: DATASETS.to_owned(),
+            language: name.to_owned(),
             key: format!("{case}_allocations"),
             instructions: allocations,
             bytes: 0,
@@ -533,6 +630,7 @@ fn count_dataset(binary: &Path, scratch: &Path, case: &str, run: usize) -> Resul
 
 /// One counted pass under callgrind (the bench stops on an empty input set).
 fn count(
+    run_command: Run,
     binary: &Path,
     scratch: &Path,
     language: &str,
@@ -541,7 +639,7 @@ fn count(
     run: usize,
 ) -> Result<[Count; 2]> {
     let out = scratch.join(format!("{language}.{mode}.{set}.{run}.callgrind"));
-    let printed = output(
+    let printed = run_command(
         Command::new("valgrind")
             .arg("--tool=callgrind")
             .arg("--toggle-collect=throughput::counted")
@@ -749,7 +847,9 @@ fn budgets_toml(budgets: &Budgets, environment: &str) -> String {
          # public rules. `<pass>` is the bench binary's own instructions in the\n\
          # counted pass (glibc and the loader left out), held within 3%;\n\
          # `<pass>_allocations` its entries into the allocator in the counted\n\
-         # pass, held within a few calls. Written by\n\
+         # pass, held within a few calls. Two tables are not languages:\n\
+         # `[datasets]`, each embedded dataset's first use, and `[modifiers]`, a\n\
+         # deploy plan's modifiers (#3401). Written by\n\
          # `cargo xtask throughput --record`, the highest of several runs. Record\n\
          # again when a change lowers counts on purpose, or raises them on purpose\n\
          # with the reason in its PR.\n",
@@ -883,16 +983,124 @@ fn=(1)
         assert_eq!(verdict(969, 1_000, TOLERANCE), Verdict::Under);
         // Allocator calls: within ALLOCATION_SLACK calls, whatever the size.
         let allocations = "parse_corpus_allocations";
-        assert_eq!(judge(allocations, 1_002, 1_000), Verdict::Within);
-        assert_eq!(judge(allocations, 1_003, 1_000), Verdict::Over);
-        assert_eq!(judge(allocations, 998, 1_000), Verdict::Within);
-        assert_eq!(judge(allocations, 997, 1_000), Verdict::Under);
-        assert_eq!(judge(allocations, 1_000_003, 1_000_000), Verdict::Over);
-        // Instructions: within TOLERANCE.
-        assert_eq!(judge("parse_corpus", 1_029, 1_000), Verdict::Within);
-        assert_eq!(judge("parse_corpus", 1_031, 1_000), Verdict::Over);
+        let t = TOLERANCE;
+        assert_eq!(judge(allocations, 1_002, 1_000, t), Verdict::Within);
+        assert_eq!(judge(allocations, 1_003, 1_000, t), Verdict::Over);
+        assert_eq!(judge(allocations, 998, 1_000, t), Verdict::Within);
+        assert_eq!(judge(allocations, 997, 1_000, t), Verdict::Under);
+        assert_eq!(judge(allocations, 1_000_003, 1_000_000, t), Verdict::Over);
+        // Instructions: within the band given.
+        assert_eq!(judge("parse_corpus", 1_029, 1_000, t), Verdict::Within);
+        assert_eq!(judge("parse_corpus", 1_031, 1_000, t), Verdict::Over);
         assert_eq!(change("parse_corpus_allocations", 220_053, 219_819), "+234");
         assert_eq!(change("parse_corpus", 1_050, 1_000), "+5.0%");
+    }
+
+    #[test]
+    fn a_pinned_check_holds_the_band_the_drift_check_reads_both_ways() {
+        // Where the budgets were recorded the band is DRIFT_TOLERANCE (1%):
+        // the nightly's threshold, so a count the drift check would flag
+        // three pushes on is refused in the pull request that moved it.
+        let env = "valgrind-3.22.0, glibc 2.39, x86_64";
+        let pinned = tolerance_for(Some(env), env);
+        assert!((pinned - DRIFT_TOLERANCE).abs() < f64::EPSILON);
+        assert_eq!(judge("parse_corpus", 1_010, 1_000, pinned), Verdict::Within);
+        assert_eq!(judge("parse_corpus", 1_011, 1_000, pinned), Verdict::Over);
+        assert_eq!(judge("parse_corpus", 990, 1_000, pinned), Verdict::Within);
+        assert_eq!(judge("parse_corpus", 989, 1_000, pinned), Verdict::Under);
+        // A gain of 50% (datadog's, exabeam's on 2026-12-08) fails the check.
+        assert!(judge("parse_corpus", 500, 1_000, pinned).fails());
+        assert!(judge("parse_corpus", 1_020, 1_000, pinned).fails());
+        assert!(!judge("parse_corpus", 1_005, 1_000, pinned).fails());
+        assert!(Verdict::Missing.fails());
+        // Elsewhere (another valgrind or glibc, or no environment named) 3%.
+        for recorded in [Some("valgrind-3.26.0, glibc 2.43, x86_64"), None] {
+            let wide = tolerance_for(recorded, env);
+            assert!((wide - TOLERANCE).abs() < f64::EPSILON);
+            assert_eq!(judge("parse_corpus", 1_029, 1_000, wide), Verdict::Within);
+            assert_eq!(judge("parse_corpus", 969, 1_000, wide), Verdict::Under);
+        }
+    }
+
+    /// `check` against a budgets file recorded at 1_000 instructions here.
+    fn checked(instructions: u64, check: bool) -> bool {
+        let env = "valgrind-3.22.0, glibc 2.39, x86_64";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("instructions.toml");
+        let mut budgets = Budgets::new();
+        budgets
+            .entry("kql".into())
+            .or_default()
+            .insert("parse_corpus".into(), 1_000);
+        std::fs::write(&file, budgets_toml(&budgets, env)).expect("write");
+        let args = ThroughputArgs {
+            check,
+            record: false,
+            budgets: file,
+            languages: vec!["kql".into()],
+            runs: 1,
+        };
+        let counts = [Count {
+            language: "kql".into(),
+            key: "parse_corpus".into(),
+            instructions,
+            bytes: 1,
+        }];
+        super::check(&args, &counts, env).expect("check")
+    }
+
+    #[test]
+    fn check_fails_a_rise_and_a_fall_only_when_asked_to() {
+        assert!(checked(1_000, true));
+        assert!(checked(1_009, true));
+        assert!(checked(991, true));
+        // Over and under by more than 1%: the gate fails, as a gain recorded
+        // late is what the nightly's drift check reported four nights running.
+        assert!(!checked(1_011, true));
+        assert!(!checked(900, true));
+        assert!(!checked(500, true));
+        // Without --check the table is only printed.
+        assert!(checked(1_011, false));
+        assert!(checked(500, false));
+    }
+
+    #[test]
+    fn the_counts_the_nightly_flagged_on_2026_12_08_fail_the_pull_request_gate() {
+        // The drift check's table of job 147124278217 (change from budget, in
+        // percent, over a budget of 1_000_000): every one stayed in the gate
+        // when it merged, as a warning or inside 3%. Each fails it now.
+        let env = "valgrind-3.22.0, glibc 2.39, x86_64";
+        let pinned = tolerance_for(Some(env), env);
+        for (pass, change) in [
+            ("datadog parse_corpus", -51.68),
+            ("datadog analyze_corpus", -53.28),
+            ("exabeam parse_corpus", -46.30),
+            ("kuery analyze_corpus", -57.53),
+            ("cql parse_corpus", -24.68),
+            ("eql parse_corpus", -6.41),
+            ("yara parse_corpus", -2.43),
+            ("eql analyze_external", 1.39),
+            ("yaral parse_external", 1.98),
+        ] {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a test count"
+            )]
+            let count = (1_000_000.0 * (1.0 + change / 100.0)) as u64;
+            assert!(
+                judge("parse_corpus", count, 1_000_000, pinned).fails(),
+                "{pass} {change}%"
+            );
+        }
+    }
+
+    #[test]
+    fn a_verdict_names_itself_in_the_table() {
+        assert_eq!(Verdict::Within.mark(), "");
+        assert_eq!(Verdict::Over.mark(), "**over**");
+        assert_eq!(Verdict::Under.mark(), "**under: record again**");
+        assert_eq!(Verdict::Missing.mark(), "**no budget**");
     }
 
     #[test]
@@ -950,5 +1158,298 @@ fn=(1)
             recorded_environment(&budgets_toml(&written, "here")).as_deref(),
             Some("here")
         );
+    }
+
+    /// Stands in for cargo, the bench binaries and valgrind, and keeps every
+    /// command it was given. A bench binary is `/fake/<bench>`; its `--list`
+    /// is `lists`'s; valgrind writes a profile that counts `100 + 10 * run`
+    /// instructions and `3` allocations, and prints the language passes'
+    /// `calls bytes` (`2 50`).
+    struct Fake {
+        commands: std::sync::Mutex<Vec<Vec<String>>>,
+    }
+
+    impl Fake {
+        fn new() -> Self {
+            Self {
+                commands: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+
+        fn run(&self, command: &mut Command) -> Result<String> {
+            let program = command.get_program().to_string_lossy().into_owned();
+            let args: Vec<String> = command
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let mut line = vec![program.clone()];
+            line.extend(args.iter().cloned());
+            self.commands.lock().expect("lock").push(line);
+            if args.first().map(String::as_str) == Some("bench") {
+                let at = args.iter().position(|a| a == "--bench").expect("--bench");
+                let bench = &args[at + 1];
+                return Ok(format!(
+                    "{{\"reason\":\"compiler-artifact\",\"target\":{{\"name\":\"other\"}},\"executable\":\"/fake/other\"}}\n\
+                     not json\n\
+                     {{\"reason\":\"compiler-artifact\",\"target\":{{\"name\":\"{bench}\"}},\"executable\":\"/fake/{bench}\"}}\n"
+                ));
+            }
+            if let Some(bench) = program.strip_prefix("/fake/") {
+                assert_eq!(args, ["--list"]);
+                return Ok(match bench {
+                    "throughput" => "kql\nspl\n",
+                    "datasets" => "attack\n",
+                    "modifiers" => "deploy-plan\n",
+                    other => bail!("no bench {other}"),
+                }
+                .to_owned());
+            }
+            if program == "valgrind" {
+                let out = args
+                    .iter()
+                    .find_map(|a| a.strip_prefix("--callgrind-out-file="))
+                    .expect("an output file");
+                let binary = args
+                    .iter()
+                    .find(|a| a.starts_with("/fake/"))
+                    .expect("the bench");
+                let run: u64 = out
+                    .trim_end_matches(".callgrind")
+                    .rsplit('.')
+                    .next()
+                    .and_then(|r| r.parse().ok())
+                    .expect("the run");
+                std::fs::write(
+                    out,
+                    format!(
+                        "events: Ir\nob=(1) /usr/lib/libc.so.6\nfn=(1) malloc\n0xad750 3\n\
+                         ob=(2) {binary}\nfn=(2) counted\n0x1000 {}\n",
+                        100 + 10 * run
+                    ),
+                )?;
+                return Ok(if binary == "/fake/throughput" {
+                    "2 50\n".to_owned()
+                } else {
+                    String::new()
+                });
+            }
+            bail!("unexpected command {program} {args:?}")
+        }
+
+        /// The packages built, each with its features.
+        fn built(&self) -> Vec<String> {
+            self.commands
+                .lock()
+                .expect("lock")
+                .iter()
+                .filter(|c| c.get(1).map(String::as_str) == Some("bench"))
+                .map(|c| c[2..].join(" "))
+                .collect()
+        }
+    }
+
+    fn args(languages: &[&str], record: bool) -> ThroughputArgs {
+        ThroughputArgs {
+            check: !record,
+            record,
+            budgets: PathBuf::from("unused.toml"),
+            languages: languages.iter().map(|l| (*l).to_owned()).collect(),
+            runs: 2,
+        }
+    }
+
+    /// (language, key, instructions) of each count, sorted.
+    fn rows(counts: &[Count]) -> Vec<(String, String, u64)> {
+        let mut rows: Vec<_> = counts
+            .iter()
+            .map(|c| (c.language.clone(), c.key.clone(), c.instructions))
+            .collect();
+        rows.sort();
+        rows
+    }
+
+    #[test]
+    fn every_language_and_table_is_counted_when_none_is_named() {
+        let fake = Fake::new();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let profiles = dir.path().join("profiles");
+        std::fs::create_dir_all(&profiles).expect("mkdir");
+        std::fs::write(profiles.join("stale"), "").expect("write");
+        let counts = counts(&args(&[], false), &profiles, &|c| fake.run(c)).expect("counts");
+        let rows = rows(&counts);
+        let mut expected = Vec::new();
+        for language in ["kql", "spl"] {
+            for mode in MODES {
+                for set in SETS {
+                    // The lowest of the two runs: 100 and 110 instructions.
+                    expected.push((language.to_owned(), format!("{mode}_{set}"), 100));
+                    expected.push((language.to_owned(), format!("{mode}_{set}_allocations"), 3));
+                }
+            }
+        }
+        expected.push(("datasets".to_owned(), "attack".to_owned(), 100));
+        expected.push(("datasets".to_owned(), "attack_allocations".to_owned(), 3));
+        expected.push(("modifiers".to_owned(), "deploy-plan".to_owned(), 100));
+        expected.push((
+            "modifiers".to_owned(),
+            "deploy-plan_allocations".to_owned(),
+            3,
+        ));
+        expected.sort();
+        assert_eq!(rows, expected);
+        // Each bench built once, from its package, with its features, symbols kept.
+        assert_eq!(
+            fake.built(),
+            [
+                "--no-run --locked -p opentide-analysis --features queries --bench throughput --message-format=json",
+                "--no-run --locked -p opentide-analysis --features queries --bench datasets --message-format=json",
+                "--no-run --locked -p opentide-compile --bench modifiers --message-format=json",
+            ]
+        );
+        // The language passes report their bytes; the profiles were cleared.
+        assert!(
+            counts
+                .iter()
+                .all(|c| c.bytes == if is_table(&c.language) { 0 } else { 50 })
+        );
+        assert!(!profiles.join("stale").exists());
+        assert!(profiles.join("modifiers.deploy-plan.1.callgrind").exists());
+    }
+
+    #[test]
+    fn a_record_keeps_the_highest_run() {
+        let fake = Fake::new();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let counts =
+            counts(&args(&["modifiers"], true), dir.path(), &|c| fake.run(c)).expect("counts");
+        assert_eq!(
+            rows(&counts),
+            [
+                ("modifiers".to_owned(), "deploy-plan".to_owned(), 110),
+                (
+                    "modifiers".to_owned(),
+                    "deploy-plan_allocations".to_owned(),
+                    3
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_named_table_counts_that_table_alone() {
+        let fake = Fake::new();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let counts =
+            counts(&args(&["modifiers"], false), dir.path(), &|c| fake.run(c)).expect("counts");
+        let languages: std::collections::BTreeSet<_> =
+            counts.iter().map(|c| c.language.as_str()).collect();
+        assert_eq!(languages.into_iter().collect::<Vec<_>>(), ["modifiers"]);
+    }
+
+    #[test]
+    fn a_named_language_counts_that_language_alone() {
+        let fake = Fake::new();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let counts = counts(&args(&["spl"], false), dir.path(), &|c| fake.run(c)).expect("counts");
+        let languages: std::collections::BTreeSet<_> =
+            counts.iter().map(|c| c.language.as_str()).collect();
+        assert_eq!(languages.into_iter().collect::<Vec<_>>(), ["spl"]);
+        assert_eq!(counts.len(), MODES.len() * SETS.len() * 2);
+        // No table's bench is built.
+        assert_eq!(fake.built().len(), 1);
+    }
+
+    #[test]
+    fn an_unknown_language_is_refused_naming_the_tables() {
+        let fake = Fake::new();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let error = counts(&args(&["cobol"], false), dir.path(), &|c| fake.run(c))
+            .expect_err("unknown")
+            .to_string();
+        assert_eq!(
+            error,
+            "unknown language \"cobol\": the bench lists kql, spl, and the tables `datasets`, `modifiers`"
+        );
+    }
+
+    #[test]
+    fn a_build_without_the_bench_binary_fails() {
+        let fake = |_: &mut Command| {
+            Ok("{\"target\":{\"name\":\"other\"},\"executable\":\"/x\"}\n".to_owned())
+        };
+        let error = build(&fake, "opentide-compile", &[], "modifiers")
+            .expect_err("no binary")
+            .to_string();
+        assert_eq!(error, "cargo built no `modifiers` bench binary");
+    }
+
+    #[test]
+    fn the_tables_are_not_languages() {
+        assert!(is_table("datasets"));
+        assert!(is_table("modifiers"));
+        assert!(!is_table("kql"));
+    }
+
+    #[test]
+    fn per_byte_is_shown_for_a_language_pass_alone() {
+        let count = |language: &str, key: &str| Count {
+            language: language.to_owned(),
+            key: key.to_owned(),
+            instructions: 1000,
+            bytes: 8,
+        };
+        assert_eq!(per_byte(&count("kql", "parse_corpus")), "125");
+        assert_eq!(per_byte(&count("kql", "parse_corpus_allocations")), "");
+        assert_eq!(per_byte(&count("modifiers", "deploy-plan")), "");
+        assert_eq!(
+            per_byte(&Count {
+                bytes: 0,
+                ..count("kql", "parse_corpus")
+            }),
+            "1000"
+        );
+    }
+
+    #[test]
+    fn a_record_is_then_within_its_budgets_and_a_check_finds_a_change() {
+        let fake = Fake::new();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let budgets = dir.path().join("instructions.toml");
+        let profiles = dir.path().join("profiles");
+        let ask = |record: bool, runs: usize| ThroughputArgs {
+            budgets: budgets.clone(),
+            runs,
+            ..args(&["modifiers"], record)
+        };
+        // Recorded from one run: 100 instructions, then checked against it.
+        assert!(run(&ask(true, 1), &profiles, &|c| fake.run(c)).expect("record"));
+        let written = std::fs::read_to_string(&budgets).expect("budgets");
+        assert!(written.contains("[modifiers]\ndeploy-plan = 100\ndeploy-plan_allocations = 3\n"));
+        assert!(run(&ask(false, 1), &profiles, &|c| fake.run(c)).expect("check"));
+        // Recorded from two runs, the highest (110): one run's 100 is 9% under.
+        assert!(run(&ask(true, 2), &profiles, &|c| fake.run(c)).expect("record"));
+        assert!(!run(&ask(false, 1), &profiles, &|c| fake.run(c)).expect("check"));
+    }
+
+    #[test]
+    fn a_check_without_budgets_stops_before_counting_and_exits_2() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("none.toml");
+        let ask = ThroughputArgs {
+            budgets: missing.clone(),
+            ..args(&["modifiers"], false)
+        };
+        // Nothing is built or run: the runner is never called.
+        let error = run(&ask, dir.path(), &|_| panic!("counted"))
+            .expect_err("no budgets")
+            .to_string();
+        assert_eq!(
+            error,
+            format!(
+                "no budgets at {}: record them with `cargo xtask throughput --record`",
+                missing.display()
+            )
+        );
+        assert_eq!(main(&ask), ExitCode::from(2));
     }
 }

@@ -47,7 +47,7 @@ Build both artifacts with `scripts/engine/build-wasm.sh` (`ci.yml` job `wasm`, a
 Only the WASI command line (`build-wasm.sh cli`) links C: `ring`, built with the wasi-sdk the script pins and fetches for that target alone. Do not add a C dependency (a `cc` build, a `*-sys` crate) to the browser or the language server's graph: the browser module must import nothing but wasm-bindgen's glue, which `wasm-smoke.mjs imports` checks.
 
 ```bash
-bash scripts/engine/build-wasm.sh            # both; needs node, and wasm-bindgen-cli 0.2.128 for the highlight() check
+bash scripts/engine/build-wasm.sh            # both; needs node, and wasm-bindgen-cli 0.2.130 for the highlight() check
 bash scripts/engine/build-wasm.sh browser
 ```
 
@@ -90,7 +90,7 @@ The client is TypeScript ESM (`"type": "module"`). Do not add a compile step or 
 
 The engine's one Python binding is `bindings/python/` (PyO3), which maturin compiles into the `opentide` package (`[tool.maturin]` in `pyproject.toml`); the `opentide` command wraps the server (`opentide lsp start`). Do not add another Python package, or PyO3, to the engine crates.
 
-The native binary ships on crates.io (`cargo install opentide-lsp`) and as per-target binaries on each GitHub Release. CI job `sources` (`release-pipeline.yml`, which ci.yml's `release` and publish.yml call) runs `scripts/engine/release.py vendor` and `cargo package --workspace --exclude opentide-native`, which builds every crate from its packaged sources. A crate that reads a file outside `OPENTIDE_ASSETS` fails that job.
+The native binary ships on crates.io (`cargo install opentide-lsp`) and as per-target binaries on each GitHub Release. CI job `sources` (`release-pipeline.yml`, which release-check.yml and publish.yml call) runs `scripts/engine/release.py vendor` and `cargo package --workspace --exclude opentide-native`, which builds every crate from its packaged sources. A crate that reads a file outside `OPENTIDE_ASSETS` fails that job.
 
 Releases go out with the release train (`.github/workflows/publish.yml`), with the rest of opentide at one version: `.agents/skills/release-management/SKILL.md`.
 

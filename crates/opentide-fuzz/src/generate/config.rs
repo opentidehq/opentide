@@ -212,7 +212,15 @@ fn setup(draw: &mut Draw<'_, '_>, platform: &str) -> Json {
             entries.push(("url", Json::Str(draw.url())));
             entries.push(("api_token", secret(draw, "SYSDIG_SECURE_API_TOKEN")));
             if draw.flip() {
-                entries.push(("policies", list(&["opentide managed detections"])));
+                // sysdig-1.1: by policy type, each `{ id, name }`.
+                let policy = Json::object([
+                    ("id", Json::Int(7)),
+                    ("name", s("opentide managed detections")),
+                ]);
+                entries.push((
+                    "policies",
+                    Json::object([("falco", Json::Array(vec![policy]))]),
+                ));
             }
             if draw.flip() {
                 entries.push(("tags", list(&["opentide"])));
@@ -284,22 +292,44 @@ fn tenant(draw: &mut Draw<'_, '_>, platform: &str) -> Json {
     tenant
 }
 
-/// A modifier: conditions, and the keys it sets.
-fn modifier(draw: &mut Draw<'_, '_>) -> Json {
+/// The one edit a modifier of `platform` makes: an operation table, the
+/// field and its value. The field is optional in the platform's block model,
+/// or text, so the edit is one the model accepts (`unset` of an optional
+/// field; Crowdstrike's blocks have none, so it prefixes the `query`).
+fn edit(platform: &str) -> (&'static str, &'static str, Json) {
+    let field = match platform {
+        "sentinel" => "template",
+        "microsoft_defender" => "alert",
+        "splunk" => "trigger",
+        "sentinel_one" => "response",
+        "crowdstrike" => return ("prefix", "query", s("Staging ")),
+        "elastic" => "query",
+        "graylog" => "priority",
+        "exabeam" => "delay",
+        "google_secops" => "setup",
+        "datadog" => "message",
+        // harfanglab, carbon_black_cloud, sysdig, bitdefender
+        _ => "tags",
+    };
+    ("unset", field, Json::Bool(true))
+}
+
+/// A modifier of `platform`: conditions, and one edit. A status condition
+/// names the statuses every drawn `deployment.toml` has: a status the
+/// workspace does not define is `modifier_invalid`.
+fn modifier(draw: &mut Draw<'_, '_>, platform: &str) -> Json {
     let conditions = choose!(*draw;
         1 => Json::object([("default", Json::Bool(true))]),
-        1 => Json::object([("status", list(&["STAGING"]))]),
+        1 => Json::object([("status", list(&["PRODUCTION"]))]),
         else 1 => Json::object([
-            ("status", list(&["DEVELOPMENT", "STAGING"])),
+            ("status", list(&["DEVELOPMENT", "PRODUCTION"])),
             ("flags", list(&["noisy"])),
         ]),
     );
+    let (operation, field, value) = edit(platform);
     let mut modifier = Json::object([
         ("conditions", conditions),
-        (
-            "modifications",
-            Json::object([("severity", s("low")), ("title", s("prefix::Staging "))]),
-        ),
+        (operation, Json::object([(field, value)])),
     ]);
     if let Json::Object(map) = &mut modifier {
         if draw.flip() {
@@ -326,7 +356,7 @@ fn platform_file(draw: &mut Draw<'_, '_>, platform: &str) -> Json {
     if let Json::Object(map) = &mut file {
         if draw.chance(1, 2) {
             let count = 1 + draw.below(2);
-            let modifiers = (0..count).map(|_| modifier(draw)).collect();
+            let modifiers = (0..count).map(|_| modifier(draw, platform)).collect();
             map.insert("modifiers".to_owned(), Json::Array(modifiers));
         }
         if draw.chance(2, 3) {
@@ -583,7 +613,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("config.rs"),
-            0x7fd6_7a82_88a0_777f,
+            0x14cb_f799_b40a_1ead,
             |written| {
                 for seed in 0..3_000 {
                     let data = seeded(seed);
@@ -694,9 +724,27 @@ mod tests {
     }
 
     #[test]
+    fn a_modifier_of_every_platform_is_one_its_model_accepts() {
+        use opentide_schema::configuration::modifiers::{Scope, read};
+        for platform in opentide_schema::platforms::PLATFORMS {
+            for modifier in over_seeds(|d| modifier(d, platform.id)) {
+                let (read, findings) = read(
+                    &Json::Array(vec![modifier]),
+                    Scope {
+                        platform: opentide_schema::platforms::PlatformId::parse(platform.id),
+                        ..Scope::default()
+                    },
+                );
+                assert!(findings.is_empty(), "{}: {findings:?}", platform.id);
+                assert_eq!(read.len(), 1);
+            }
+        }
+    }
+
+    #[test]
     fn a_modifier_has_one_of_three_conditions() {
         let mut seen: BTreeSet<Vec<String>> = BTreeSet::new();
-        for modifier in over_seeds(modifier) {
+        for modifier in over_seeds(|d| modifier(d, "splunk")) {
             let conditions = modifier.get("conditions").expect("conditions");
             seen.insert(keys(conditions));
         }
@@ -707,7 +755,7 @@ mod tests {
         ]
         .into();
         assert_eq!(seen, want);
-        for status in over_seeds(modifier)
+        for status in over_seeds(|d| modifier(d, "splunk"))
             .iter()
             .filter_map(|m| m.get("conditions")?.get("status")?.as_array())
         {

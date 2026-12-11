@@ -38,11 +38,12 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "migrate",
             "new",
             "rules",
+            "sync",
         ],
-        29,
+        30,
     ),
     ("explain", &["explain"], 7),
-    ("validate", &["validate"], 78),
+    ("validate", &["validate"], 80),
     // The read-only reports, and the protocol commands' help and refusals.
     (
         "reports_and_protocols",
@@ -112,9 +113,11 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
         84,
     ),
     // Dry runs, and sends to tenants served from cassettes.
-    ("deploy", &["deploy", "deploy.migrate-state"], 66),
+    ("deploy", &["deploy", "deploy.migrate-state"], 72),
     // Offline, and against tenants served from cassettes.
-    ("query", &["query", "validate.query"], 73),
+    // The commands that read a tenant: `query`, `validate query --live` and
+    // `sync sysdig` (#3452).
+    ("query", &["query", "validate.query", "sync.sysdig"], 82),
     // The MISP destinations served from cassettes.
     (
         "share",

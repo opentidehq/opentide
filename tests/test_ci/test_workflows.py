@@ -26,15 +26,11 @@ PUBLISH = WORKFLOWS / "publish.yml"
 ALL = sorted(WORKFLOWS.glob("*.yml"))
 COMPOSITES = sorted((ROOT / ".github" / "actions").glob("*/action.yml"))
 
-NIGHTLY = "needs.changes.outputs.mode == 'nightly'"
-
 #: The jobs that may hold each write permission (workflow, job). Every other
 #: permission is read, at the workflow or the job.
 WRITES = {
     ("ci.yml", "python"): {"checks", "code-quality"},  # test report, coverage upload
-    ("ci.yml", "nightly-report"): {"issues"},
-    # The cap on nightly.yml's jobs: only its `mutants-report` uses it.
-    ("ci.yml", "nightly"): {"issues"},
+    ("nightly.yml", "report"): {"issues"},  # the nightly-failure issue
     ("nightly.yml", "mutants-report"): {"issues"},
     # The cap on engine-fuzz.yml's jobs: only its `report` uses it.
     ("nightly.yml", "fuzz"): {"issues"},
@@ -87,32 +83,81 @@ def ci_jobs() -> dict[str, Any]:
     return load(CI)["jobs"]
 
 
-def nightly_only(job: dict[str, Any]) -> bool:
-    """The nightly's, whether or not it runs after a failed need (`always() && …`)."""
-    return str(job.get("if", "")).strip() in {NIGHTLY, f"always() && {NIGHTLY}"}
-
-
 # --- The one required check ------------------------------------------------
 
 
 #: Jobs that run beside the gate, not in it: none (the PR fuzzing joined it in #2978, on the
 #: evidence in .github/AGENTS.md, "PR fuzzing").
-OUTSIDE_THE_GATE: set[str] = set()
-#: The PR fuzzing's jobs: in the gate, and held to the rules of a job a fork's pull request runs.
+#: The PR fuzzing's jobs: held to the rules of a job a fork's pull request runs, and outside the
+#: gate (its build alone takes most of the gate's ten minutes): they report beside it.
 PR_FUZZ_JOBS = {"fuzz-pr-select", "fuzz-pr"}
+#: Jobs that report beside `PR gate`, over its ten-minute budget: the PR fuzzing, and the
+#: instruction counts (`throughput`, a p90 of 12.8 min).
+OUTSIDE_THE_GATE: set[str] = {*PR_FUZZ_JOBS, "throughput"}
 
 
-def test_the_gate_needs_every_job_that_is_not_the_nightlys() -> None:
+#: The labels CI reads: `release` (scripts/ci/changes.py), `semver-breaking` (the two semver
+#: jobs) and the fuzz floors' waiver (xtask/src/fuzz_floors.rs). A `labeled` event for any other
+#: label only skips (`changes` and the gate), so it cannot cancel the run that checks the PR.
+LABELS_CI_READS = ["release", "semver-breaking", "fuzz-floor-lowered"]
+NOOP_LABEL_EVENT = (
+    "(github.event.action == 'labeled' && !contains(fromJSON('"
+    + json.dumps(LABELS_CI_READS, separators=(",", ":"))
+    + "'), github.event.label.name))"
+)
+
+
+def test_the_labels_ci_reads_are_the_ones_a_label_event_runs_for() -> None:
+    text = CI.read_text(encoding="utf-8")
+    # Where a label is read: a new reader is a new place to list its label above.
+    assert text.count("github.event.pull_request.labels") == 4, (
+        "ci.yml reads pull request labels somewhere new: add its label to LABELS_CI_READS here "
+        "and in the workflow's expressions, or a bot adding it would not run CI"
+    )
+    read = set(re.findall(r'index\("([\w-]+)"\)', text))
+    changes = (ROOT / "scripts" / "ci" / "changes.py").read_text(encoding="utf-8")
+    read |= set(re.findall(r'"([\w-]+)" in labels', changes))
+    floors = (ROOT / "xtask" / "src" / "fuzz_floors.rs").read_text(encoding="utf-8")
+    read |= set(re.findall(r'pub const LABEL: &str = "([\w-]+)"', floors))
+    assert read == set(LABELS_CI_READS), read
+    # The workflow's own expressions name exactly this list.
+    assert (
+        text.count(NOOP_LABEL_EVENT) == 6
+    )  # group, cancel, changes, fuzz-pr-select, gate name, gate if
+    assert ci_jobs()["changes"]["if"] == f"${{{{ !{NOOP_LABEL_EVENT} }}}}"
+
+
+def test_every_job_skips_for_a_label_event_ci_does_not_read() -> None:
+    """The run of such an event skips whole: each job needs `changes` (which skips), or says so."""
+    jobs = ci_jobs()
+
+    def skips(job_id: str) -> bool:
+        """True for `changes`, a job naming the event itself, or one needing a job that skips."""
+        if job_id == "changes" or NOOP_LABEL_EVENT in " ".join(
+            str(jobs[job_id].get("if", "")).split()
+        ):
+            return True
+        needs = jobs[job_id].get("needs") or []
+        needs = [needs] if isinstance(needs, str) else needs
+        return any(skips(n) for n in needs)
+
+    for job_id in jobs:
+        if job_id in {"changes", "gate"}:
+            continue
+        assert skips(job_id), (
+            f"{job_id} runs for a label event CI does not read: it needs a path to `changes`, or "
+            "`!` + NOOP_LABEL_EVENT in its `if`"
+        )
+
+
+def test_the_gate_needs_every_job() -> None:
     jobs = ci_jobs()
     gated = set(jobs["gate"]["needs"])
-    expected = {
-        job_id
-        for job_id, job in jobs.items()
-        if job_id not in {"gate", "nightly-report"} | OUTSIDE_THE_GATE and not nightly_only(job)
-    }
+    expected = set(jobs) - {"gate"} - OUTSIDE_THE_GATE
     assert gated == expected, {"missing": expected - gated, "extra": gated - expected}
-    assert jobs["gate"]["name"] == "PR gate"
-    assert jobs["gate"]["if"] == "always()"
+    # The required check's name; a label-only run renames its (skipped) gate.
+    assert jobs["gate"]["name"].endswith("|| 'PR gate' }}")
+    assert jobs["gate"]["if"] == f"${{{{ !cancelled() && !{NOOP_LABEL_EVENT} }}}}"
     # The branch rules require it alone; the guide lists what they require.
     guide = (ROOT / ".github" / "AGENTS.md").read_text(encoding="utf-8")
     block = guide.split("<!-- required-checks -->", 1)[1].split("```text\n", 1)[1]
@@ -173,18 +218,17 @@ def test_engine_lint_runs_the_licence_scan_alone_for_a_legal_file() -> None:
     assert "if" not in scan
 
 
-#: Gate jobs pinned to one Linux image: `throughput`'s instruction budgets
+#: Jobs pinned to one Linux image: `throughput`'s instruction budgets
 #: (tests/bench/instructions.toml) are recorded under one valgrind and glibc, so
 #: they are checked on that image, as bench.yml's timings are on theirs.
 PINNED_RUNNERS = {"throughput": "ubuntu-24.04"}
 
 
 def test_the_gates_jobs_run_on_linux_and_only_the_build_compiles() -> None:
-    """A pull request's jobs run on Linux; `build` builds and runs the Rust tests and
+    """A pull request's jobs run on Linux; `rust-tests` builds and runs the Rust tests and
     `native` builds the wheel the Python jobs install: no other job compiles again."""
     for job_id, job in ci_jobs().items():
-        release_or_nightly = "release" in str(job.get("if", "")) or nightly_only(job)
-        if not release_or_nightly and "runs-on" in job:
+        if "runs-on" in job:
             assert job["runs-on"] == PINNED_RUNNERS.get(job_id, "ubuntu-latest"), job_id
     compiles = re.compile(
         r"\bcargo (?:build|test|nextest run)\b|\bmaturin\b|\buv (?:sync|build)\b(?!.*--no-install)"
@@ -289,6 +333,26 @@ def test_the_deny_job_fails_on_an_exception_that_no_longer_matches() -> None:
     assert "2786" not in deny
 
 
+def test_the_deny_job_reads_every_tracked_cargo_lock() -> None:
+    """A Cargo.lock cargo-deny does not read is audited only by the daily run (#3161): a yanked
+    crate or an advisory there reaches nobody until the nightly issue. The root lock is the
+    workspace's own run; every other one needs a `--manifest-path` run in the deny job."""
+    job = ci_jobs()["deny"]
+    commands = " ".join(str(step["run"]) for step in job["steps"] if "run" in step)
+    locks = subprocess.run(
+        ["git", "ls-files", "-z", "--", ":(glob)**/Cargo.lock"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split("\0")
+    for lock in filter(None, locks):
+        if lock == "Cargo.lock":
+            continue
+        manifest = lock.removesuffix("Cargo.lock") + "Cargo.toml"
+        assert f"--manifest-path {manifest} " in commands + " ", f"{lock}: no cargo deny run"
+
+
 # --- What no workflow does ---------------------------------------------------
 
 
@@ -346,12 +410,21 @@ def test_permissions_are_least_privilege_and_checkouts_keep_no_credentials(path:
 
 
 def test_runs_are_grouped_and_a_pull_request_cancels_its_stale_run() -> None:
-    for name in ("ci.yml", "codeql.yml"):
-        group = load(WORKFLOWS / name)["concurrency"]
-        assert group["group"].endswith(
-            "${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
-        ), name
-        assert group["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    codeql = load(WORKFLOWS / "codeql.yml")["concurrency"]
+    assert codeql["group"].endswith(
+        "${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
+    )
+    assert codeql["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    ci = load(CI)["concurrency"]
+    # A label CI does not read leaves the pull request's group (its own, the run id) and
+    # cancels nothing, so a bot's labels after `opened` stop killing the real run.
+    assert ci["group"].endswith(
+        "${{ github.event_name == 'pull_request' && !" + NOOP_LABEL_EVENT + " && github.ref"
+        " || github.run_id }}"
+    )
+    assert ci["cancel-in-progress"] == (
+        "${{ github.event_name == 'pull_request' && !" + NOOP_LABEL_EVENT + " }}"
+    )
     publish = load(PUBLISH)["concurrency"]
     assert publish == {"group": "publish", "cancel-in-progress": False}
 
@@ -364,7 +437,7 @@ def test_the_pr_gate_runs_on_the_merge_queue_without_a_run_never_cancelled_or_sk
     for variable in ("BASE_SHA", "HEAD_SHA", "BASE_REF"):
         assert "github.event.merge_group." in step["env"][variable], variable
     # The gate is required whatever happened: it has no `if` that the event could turn off.
-    assert ci_jobs()["gate"]["if"] == "always()"
+    assert ci_jobs()["gate"]["if"] == f"${{{{ !cancelled() && !{NOOP_LABEL_EVENT} }}}}"
     # No other workflow is a required check: none needs the event.
     for path in WORKFLOWS.glob("*.yml"):
         if path != CI:
@@ -406,28 +479,85 @@ def called_workflows(name: str) -> set[str]:
     return called
 
 
-def test_the_nightly_is_one_workflow() -> None:
-    """What ci.yml's nightly calls, nightly.yml and below, has no schedule of its own:
-    a failure there is the nightly's, which `nightly-report` files."""
-    called = called_workflows("ci.yml")
-    assert {"nightly.yml", "coverage.yml", "bench.yml", "oracle.yml", "engine-fuzz.yml"} <= called
+def test_each_workflow_has_one_cadence_and_ci_calls_none() -> None:
+    """ci.yml is a change's checks (pull request, merge queue, push) and calls no workflow:
+    a called workflow's jobs are drawn in every run's graph, skipped or not. The nightly and
+    the release check are workflows of their own; what they call has no schedule of its own,
+    so a failure there is the nightly's, which its `report` files."""
+    assert called_workflows("ci.yml") == set()
+    assert set(triggers(load(CI))) == {"push", "pull_request", "merge_group", "workflow_dispatch"}
+    assert set(triggers(load(WORKFLOWS / "nightly.yml"))) == {"schedule", "workflow_dispatch"}
+    called = called_workflows("nightly.yml")
+    assert {
+        "coverage.yml",
+        "bench.yml",
+        "oracle.yml",
+        "engine-fuzz.yml",
+        "release-check.yml",
+        "release-pipeline.yml",
+    } <= called
     for name in called:
-        assert set(triggers(load(WORKFLOWS / name))) <= {"workflow_call", "workflow_dispatch"}
-    jobs = ci_jobs()
-    assert jobs["nightly"]["uses"] == "./.github/workflows/nightly.yml"
-    assert nightly_only(jobs["nightly"])
-    # nightly-report reads the run's failed jobs: one still running when it starts
-    # is missed, so it waits for every nightly job and the gate.
-    nightly = {job_id for job_id, job in jobs.items() if nightly_only(job)} - {"nightly-report"}
-    assert nightly | {"gate"} <= set(jobs["nightly-report"]["needs"])
+        on = set(triggers(load(WORKFLOWS / name)))
+        assert "workflow_call" in on and not on & {"schedule", "push", "merge_group"}, name
+    # The release check runs on a release pull request, on demand and in the nightly: no schedule.
+    assert "schedule" not in triggers(load(WORKFLOWS / "release-check.yml"))
+
+
+def test_the_nightly_report_waits_for_every_job_and_closes_its_issue_on_a_pass() -> None:
+    jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
+    report = jobs["report"]
+    # It reads the run's failed jobs: one still running when it starts is missed.
+    assert set(report["needs"]) == set(jobs) - {"report"}
+    assert report["if"] == "always()"
+    # The jobs that take the packages' artifacts run whatever else in them failed.
+    for job_id in ("cli-windows-smoke", "engine-release-consumers"):
+        assert jobs[job_id]["needs"] == "packages", job_id
+        assert jobs[job_id]["if"] == "${{ !cancelled() }}", job_id
+    assert jobs["packages"]["uses"] == "./.github/workflows/release-check.yml"
+    assert jobs["packages"]["with"]["av-gate"] is False
     # A passing nightly on the base branch closes the open failure issue; one on another
     # branch (a Run workflow) never does (#2584 stayed open after its last failure).
-    script = "\n".join(str(s.get("run", "")) for s in jobs["nightly-report"]["steps"])
+    script = "\n".join(str(s.get("run", "")) for s in report["steps"])
     passed = script.index('echo "The nightly passed."')
     closing = script.index('gh issue close "${issue}" --reason completed')
     assert passed < closing < script.index("exit 0", passed)
     assert script.index('if [[ "${REF}" == "development" ]]', passed) < closing
     assert script.index('select(.title == "Nightly CI failure")', passed) < closing
+    # The engine tests build with a push's features (changes.py), not an input to forget.
+    steps = jobs["engine-test-os"]["steps"]
+    assert any("scripts/ci/changes.py --features" in str(s.get("run", "")) for s in steps)
+
+
+def test_the_release_check_runs_on_release_pull_requests_only() -> None:
+    """A release pull request (a release/* branch into development, or the `release` label,
+    which ci.yml's changes.py reads too) builds every package; any other pull request skips
+    the run whole, and a label other than `release` neither runs nor cancels it."""
+    workflow = load(WORKFLOWS / "release-check.yml")
+    on = triggers(workflow)
+    assert "labeled" in on["pull_request"]["types"]
+    jobs = workflow["jobs"]
+    condition = " ".join(str(jobs["release"]["if"]).split())
+    assert condition.startswith("github.event_name != 'pull_request' ||")
+    assert "contains(github.event.pull_request.labels.*.name, 'release')" in condition
+    assert "startsWith(github.head_ref, 'release/')" in condition
+    assert "github.event.label.name == 'release'" in condition
+    assert "release" in LABELS_CI_READS
+    noop = "!(github.event.action == 'labeled' && github.event.label.name != 'release')"
+    assert noop in workflow["concurrency"]["group"]
+    assert workflow["concurrency"]["cancel-in-progress"] == (
+        f"${{{{ github.event_name == 'pull_request' && {noop} }}}}"
+    )
+    assert jobs["release"]["uses"] == "./.github/workflows/release-pipeline.yml"
+    # The antivirus gate: a release pull request's and Run workflow's, not the nightly's.
+    assert jobs["release"]["with"]["av-gate"] == (
+        "${{ github.event_name == 'pull_request' || inputs.av-gate }}"
+    )
+    # The Python matrix runs on the pipeline's wheel: nothing else builds one.
+    matrix = jobs["python-matrix"]
+    assert matrix["needs"] == "release"
+    assert matrix["if"] == "${{ !cancelled() && needs.release.result == 'success' }}"
+    downloads = [s for s in matrix["steps"] if "download-artifact" in str(s.get("uses", ""))]
+    assert [s["with"]["name"] for s in downloads] == ["wheels-linux-x64"]
 
 
 def order_of(job: dict[Any, Any], name: str) -> int:
@@ -562,10 +692,12 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
     )
     assert shards["strategy"]["fail-fast"] is False
     assert shards["strategy"]["max-parallel"] <= 12
-    script = next(
-        str(s["run"]) for s in shards["steps"] if "cargo mutants" in str(s.get("run", ""))
-    )
-    assert 'timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m"' in script
+    # The step is scripts/ci/mutants-shard.sh; test_mutants_shard.py runs every exit of it.
+    step = next(s for s in shards["steps"] if s.get("name") == "The shard's mutants, time-boxed")
+    assert step["run"].strip() == "scripts/ci/mutants-shard.sh"
+    script = (ROOT / "scripts" / "ci" / "mutants-shard.sh").read_text(encoding="utf-8")
+    assert 'timeout --signal=INT --kill-after=10m "$1"' in script
+    assert 'mutants "${MUTANTS_MINUTES}m"' in script
     # The tests run without the step's output files: a line a test appends there fails the
     # step (run 47961310901, shard 14).
     assert "env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY" in script
@@ -763,14 +895,14 @@ def test_the_av_gates_clamav_job_scans_both_trees_and_extracts_first() -> None:
     assert (ROOT / "scripts" / "av" / "clamav-scan.sh").is_file()
 
 
-def test_the_pr_fuzzing_has_no_secret_and_no_write_and_is_in_the_gate() -> None:
+def test_the_pr_fuzzing_has_no_secret_and_no_write_and_reports_beside_the_gate() -> None:
     """A fork's pull request runs it: a read-only token, no secret, no `pull_request_target`,
     nothing saved to a cache. Both jobs run on a pull request only (#2766)."""
     jobs = ci_jobs()
     text = CI.read_text(encoding="utf-8")
     for job_id in PR_FUZZ_JOBS:
         job = jobs[job_id]
-        assert job_id in jobs["gate"]["needs"], "joined in #2978"
+        assert job_id not in jobs["gate"]["needs"], "left the gate in 2026-12 (its budget)"
         assert set(job["permissions"].values()) == {"read"}, job_id
         assert "secrets." not in json.dumps(job), job_id
         assert not any("sccache-save" in str(s.get("uses", "")) for s in job["steps"]), job_id
@@ -782,8 +914,9 @@ def test_the_pr_fuzzing_has_no_secret_and_no_write_and_is_in_the_gate() -> None:
     # or the nightly (a skipped need passes the gate), and no label to ask for it.
     gate = " ".join(str(jobs["fuzz-pr-select"]["if"]).split())
     assert gate == (
-        "github.event_name == 'pull_request' "
-        "|| (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')"
+        "(github.event_name == 'pull_request' "
+        "|| (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')) "
+        f"&& !{NOOP_LABEL_EVENT}"
     )
     assert "labels" not in gate
     triggers = yaml.safe_load(CI.read_text(encoding="utf-8"))[True]
@@ -792,7 +925,6 @@ def test_the_pr_fuzzing_has_no_secret_and_no_write_and_is_in_the_gate() -> None:
     # Nothing else runs it: no other job needs the selection, and `fuzz-pr` waits for it.
     assert [j for j, job in jobs.items() if "fuzz-pr-select" in str(job.get("needs"))] == [
         "fuzz-pr",
-        "gate",
     ]
     assert jobs["fuzz-pr"]["needs"] == "fuzz-pr-select"
     assert "pull_request_target" not in text
@@ -908,13 +1040,150 @@ def test_the_pr_tiers_shard_runs_the_built_xtask() -> None:
     assert step["env"][nf.XTASK_BINARY_VAR] == "${{ github.workspace }}/target/debug/xtask"
 
 
-def test_the_pr_fuzzing_in_the_gate_passes_when_skipped_and_fails_otherwise() -> None:
-    """#2978: the gate takes a skipped need as a pass (a push, the merge queue, a change that
-    reaches no fuzzed code), and a failed or cancelled one as a failure."""
-    gate = ci_jobs()["gate"]
-    script = next(s["run"] for s in gate["steps"] if s.get("name") == "Every needed job passed")
-    assert 'not in ("success", "skipped")' in script
-    needs = gate["needs"]
-    assert "fuzz-pr-select" in needs and "fuzz-pr" in needs
-    # `fuzz-pr` runs only when the selection says so, so a clean change skips it.
+def test_the_pr_fuzzing_runs_only_when_its_selection_says_so() -> None:
+    """`fuzz-pr` runs only when the selection says so, so a clean change skips it."""
     assert ci_jobs()["fuzz-pr"]["if"] == "needs.fuzz-pr-select.outputs.any == 'true'"
+
+
+FACADE_FEATURES = (
+    "opentide/analysis,opentide/cli,opentide/connectors,opentide/lsp,"
+    "opentide/plugins,opentide/queries"
+)
+
+
+def test_the_pr_cross_checks_the_windows_and_macos_targets_beside_the_build() -> None:
+    """The nightly's Engine tests fail on Windows or macOS for code that compiles on Linux
+    only (dead code behind a cfg, a harness-less test with no `main`, E0601), four nights
+    running. `engine-lint-cross` lints every target for both OSes on the pull request, in
+    parallel with `build` (it waits for `changes` alone), only when Rust changes."""
+    job = ci_jobs()["engine-lint-cross"]
+    assert job["needs"] == "changes"
+    assert job["if"] == "needs.changes.outputs.rust == 'true'"
+    assert job["runs-on"] == "ubuntu-latest"
+    assert job["env"]["RUSTFLAGS"] == "-Dwarnings"
+    runs = "\n".join(str(step.get("run", "")) for step in job["steps"])
+    assert "scripts/ci/cross-check.sh" in runs
+    # sccache would wrap the C stand-ins (the cc crate does) and fail their compiles.
+    assert "RUSTC_WRAPPER" not in job["env"]
+    assert "unset RUSTC_WRAPPER" in (ROOT / "scripts/ci/cross-check.sh").read_text(encoding="utf-8")
+    script = (ROOT / "scripts" / "ci" / "cross-check.sh").read_text(encoding="utf-8")
+    nightly = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"))
+    matrix = nightly["jobs"]["engine-test-os"]["strategy"]["matrix"]["os"]
+    assert sorted(matrix) == ["macos-latest", "windows-latest"]
+    # One target per OS the nightly tests on, linted over every target of the workspace.
+    assert "x86_64-pc-windows-msvc aarch64-apple-darwin" in script
+    assert "clippy --workspace --all-targets --locked" in script
+    assert "-- -D warnings" in script
+    # The features the nightly builds with (changes.py), whatever crates the change touches.
+    assert f'features="{FACADE_FEATURES}"' in script
+
+
+def test_the_cross_check_uses_the_features_the_tests_build_with() -> None:
+    changes = (ROOT / "scripts" / "ci" / "changes.py").read_text(encoding="utf-8")
+    declared = "".join(re.findall(r'"(opentide/[a-z,/]*)"', changes.split("FEATURES:", 1)[1][:200]))
+    assert declared == FACADE_FEATURES
+
+
+# --- Compiler caches -------------------------------------------------------------------
+
+
+def test_compiler_caches_are_saved_per_run_and_restored_newest_first() -> None:
+    """A save's key ends in the run, so the restore never matches exactly and takes this
+    week's newest copy, else the family's: a copy a push saved mid-week, when the week's
+    first had gone stale, is the one the next run restores."""
+    setup = load(ROOT / ".github" / "actions" / "rust-setup" / "action.yml")
+    steps = {step.get("id"): step for step in setup["runs"]["steps"]}
+    key = steps["key"]["run"]
+    assert 'week="${PREFIX}$(date -u +%G-W%V)-"' in key
+    assert 'echo "key=${week}${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"' in key
+    restore = steps["restore"]["with"]
+    assert restore["restore-keys"].splitlines() == [
+        "${{ steps.key.outputs.week }}",
+        "${{ steps.key.outputs.prefix }}",
+    ]
+    # A pull request saves only when it found no copy of the family at all.
+    assert "steps.restore.outputs.cache-matched-key == ''" in setup["outputs"]["save"]["value"]
+
+    save = load(ROOT / ".github" / "actions" / "sccache-save" / "action.yml")
+    stats, store = save["runs"]["steps"]
+    assert stats["id"] == "stats"
+    assert store["if"] == "steps.stats.outputs.save == 'true'"
+    assert store["with"]["key"] == "${{ inputs.key }}"
+    script = stats["run"]
+    # No copy, a copy of an earlier week, or a stale one: the three reasons to save.
+    assert '-z "${SCCACHE_MATCHED_KEY:-}"' in script
+    assert '"${SCCACHE_MATCHED_KEY}" != "${SCCACHE_WEEK_PREFIX:-}"*' in script
+    assert "hits * 100 < STALE_PERCENT * (hits + misses)" in script
+    assert stats["env"]["SAVE"] == "${{ inputs.save }}"
+
+
+def test_the_rust_tests_run_in_the_shards_changes_plans() -> None:
+    """One job per shard of `changes`' plan (scripts/ci/changes.py `shard_crates`): each builds
+    its crates with the anchors and runs its crates' tests under the plan's profile (`pr` on a
+    pull request, without the slow tests; `ci` on a push). One shard saves the compiler cache."""
+    jobs = ci_jobs()
+    job = jobs["rust-tests"]
+    assert "rust-tests" in jobs["gate"]["needs"]
+    assert job["strategy"]["matrix"]["shard"] == "${{ fromJSON(needs.changes.outputs.shards) }}"
+    assert job["strategy"]["fail-fast"] is False
+    assert job["env"]["PROFILE"] == "${{ needs.changes.outputs.profile }}"
+    for key in ("crates", "packages", "features", "filter"):
+        assert job["env"][key.upper()] == f"${{{{ matrix.shard.{key} }}}}"
+    nextest = next(s for s in job["steps"] if s.get("name") == "cargo nextest")
+    assert '--profile "${PROFILE}"' in nextest["run"]
+    assert '-E "${FILTER}"' in nextest["run"]
+    save = next(s for s in job["steps"] if s.get("name") == "Save the compiler cache")
+    assert "strategy.job-index == 0" in save["with"]["save"]
+    # Saved right after the build passed: the tests (24 minutes on a push) and a failed
+    # test or check neither delay nor hold back the refresh.
+    names = [s.get("name") for s in job["steps"]]
+    assert names.index("Save the compiler cache") == names.index("Build the Rust tests") + 1
+    assert "if" not in save
+    outputs = jobs["changes"]["outputs"]
+    assert {"shards", "profile"} <= set(outputs)
+    assert not {"packages", "features", "filter"} & set(outputs)
+
+
+def test_the_checks_against_the_specifications_run_after_the_tests() -> None:
+    """They read opentidehq/specifications' `main`, which can drift without this repository
+    changing: a drift must not stop a shard before its tests run (2026-12: one did)."""
+    names = [s.get("name") for s in ci_jobs()["rust-tests"]["steps"]]
+    nextest = names.index("cargo nextest")
+    for name in ("Checkout specifications", "Vocabulary and pin sync drift"):
+        assert names.index(name) > nextest, name
+    assert names.index("Model field descriptions against the specifications") > nextest
+
+
+def test_the_npm_pack_check_installs_every_package_it_packs() -> None:
+    """check-npm-packs.mjs packs each package, which builds it with its own tsc."""
+    packs = (ROOT / "scripts" / "engine" / "check-npm-packs.mjs").read_text(encoding="utf-8")
+    listed = set(re.findall(r"'([\w-]+)'", packs.split("for (const name of [", 1)[1].split("]")[0]))
+    step = next(
+        s for s in ci_jobs()["wasm"]["steps"] if s.get("name") == "npm packages build and pack"
+    )
+    installed = set(step["run"].split("for p in ", 1)[1].split(";", 1)[0].split())
+    assert listed <= installed, listed - installed
+
+
+def test_the_wheel_is_built_from_the_commit_the_python_tests_check_out() -> None:
+    """`python` tests the head (its coverage maps to the diff): a wheel of the merge commit held
+    the base's newer code under the head's tests and failed them when the base moved."""
+    jobs = ci_jobs()
+
+    def ref(job_id: str) -> str | None:
+        checkout = next(
+            s for s in jobs[job_id]["steps"] if "actions/checkout" in str(s.get("uses", ""))
+        )
+        return (checkout.get("with") or {}).get("ref")
+
+    assert (
+        ref("native") == ref("python") == "${{ github.event.pull_request.head.sha || github.sha }}"
+    )
+
+
+def test_a_nightly_off_development_never_writes_to_the_issue() -> None:
+    """Run workflow from a feature branch reports in its summary; the issue is development's."""
+    report = load(WORKFLOWS / "nightly.yml")["jobs"]["report"]
+    script = report["steps"][0]["run"]
+    guard = script.index('if [[ "${REF}" != "development" ]]; then')
+    assert guard < script.index("gh issue comment") and guard < script.index("gh issue create")

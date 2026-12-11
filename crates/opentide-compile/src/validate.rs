@@ -12,17 +12,17 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use opentide_schema::platforms::PlatformId;
+use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::Workspace;
 use opentide_workspace::validate::{CompileCheck, CompileFailure, CompileRule};
 
 use crate::harfanglab;
 use crate::json::Json;
-use crate::preview;
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::{Context, Owned};
+use crate::{plan, preview};
 
 /// The strategies whose rules a deploy compiles: an
 /// inert rule is never sent, and a deleted one is removed by its vendor id.
@@ -114,9 +114,48 @@ pub fn failures(
         }
         if let Some(Err(error)) = preview::compile_offline(cx, platform, &compiled) {
             found.push(failure(platform.as_str(), error));
+        } else if platform == PlatformId::Sysdig {
+            found.extend(sysdig_policies(cx, &compiled));
         }
     }
     found
+}
+
+/// sysdig-1.1, Requirements: with a tenant configured, each new rule's
+/// policies are resolved on every tenant it reaches (as a deploy of its
+/// status routes it, [`plan::rule_tenants`]), with that tenant's modifiers,
+/// and a rule that would join none is `sysdig_policy_required`, once per
+/// such tenant. The offline compile has no tenant, so it cannot say.
+fn sysdig_policies(cx: &Context<'_>, rule: &Rule) -> Vec<CompileFailure> {
+    let key = PlatformKey::from(PlatformId::Sysdig);
+    let Some(block) = rule.block(PlatformId::Sysdig.as_str()) else {
+        return Vec::new();
+    };
+    let Ok(strategy) = crate::sysdig::strategy(cx, rule) else {
+        return Vec::new();
+    };
+    let tenants: Vec<plan::Tenant> = plan::tenants(cx.config, &key)
+        .iter()
+        .map(plan::Tenant::from_config)
+        .collect();
+    plan::rule_tenants(&tenants, block, strategy, &[strategy], false)
+        .into_iter()
+        .filter_map(|tenant| {
+            let table = crate::deploy::tenant(cx, &key, &tenant.name)?;
+            let sent = crate::modifiers::rule_for_tenant(
+                crate::modifiers::of_platform(cx.config, &key),
+                &key,
+                rule,
+                &tenant.name,
+            )
+            .ok()?;
+            // Asked only once the offline compile passed, so the block's
+            // own faults are not met again here: only `sysdig_policy_required`.
+            crate::sysdig::policies_required(cx, &sent, table)
+                .err()
+                .map(|error| failure(PlatformId::Sysdig.as_str(), error))
+        })
+        .collect()
 }
 
 /// Whether a deploy compiles `block`: a mapping whose status

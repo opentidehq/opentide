@@ -67,6 +67,12 @@ pub enum Verdict {
     /// Nested deeper than [`MAX_DEPTH`] levels: past what this checker
     /// reads (Lucene's own parser has no limit of its own but the stack).
     TooDeep,
+    /// Building or determinizing it needs more work than this checker spends
+    /// on one regexp (`WORK_BUDGET`): no verdict on its complexity. Lucene
+    /// itself refuses most such regexps as too complex, or takes seconds on
+    /// them, but not all: an intersection with a short literal can be cheap
+    /// for Lucene and still exceed the budget here (#2899).
+    Unchecked,
 }
 
 /// The deepest expression the checker reads, in levels of operators: each
@@ -214,6 +220,7 @@ fn memo() -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<Pro
 
 thread_local! {
     static COMPUTED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static WORKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// How many times this thread has found a body's problems rather than remembered them
@@ -224,11 +231,20 @@ pub fn problems_computed_here() -> u64 {
     COMPUTED.with(std::cell::Cell::get)
 }
 
+/// The work units ([`check_counted`]) this thread's [`elasticsearch_problems`] spent on the
+/// bodies it found the problems of: what a test holds to a bound, which a clock cannot.
+/// Not part of the API.
+#[doc(hidden)]
+pub fn problems_work_here() -> u64 {
+    WORKED.with(std::cell::Cell::get)
+}
+
 fn find_problems(body: &str) -> Vec<Problem> {
     use opentide_core::Severity;
     COMPUTED.with(|n| n.set(n.get() + 1));
-    let es9 = check(body, Stack::Es9);
-    let es8 = check(body, Stack::Es8);
+    let (es9, work9) = check_counted(body, Stack::Es9);
+    let (es8, work8) = check_counted(body, Stack::Es8);
+    WORKED.with(|n| n.set(n.get().saturating_add(work9).saturating_add(work8)));
     let deep = |stack: &str| {
         format!(
             "{stack} reads it this far, but it nests more than {MAX_DEPTH} levels, which opentide does not check"
@@ -281,33 +297,7 @@ fn find_problems(body: &str) -> Vec<Problem> {
             syntax: true,
         }];
     }
-    let mut out = Vec::new();
-    let rejected9 = es9 == Verdict::TooComplex;
-    let rejected8 = matches!(es8, Verdict::TooComplex | Verdict::TooLarge);
-    let cause = if es8 == Verdict::TooLarge && !rejected9 {
-        "its matches can be longer than Lucene 9's 1000-state recursion limit"
-    } else {
-        "determinizing it needs more work than `max_determinized_states` (10000) allows; narrow bounded repeats such as `.{1,128}`"
-    };
-    match (rejected8, rejected9) {
-        (true, true) => out.push(Problem {
-            severity: Severity::Error,
-            at: None,
-            message: format!("Elasticsearch cannot compile this regular expression: {cause}"),
-            syntax: false,
-        }),
-        (true, false) | (false, true) => out.push(Problem {
-            severity: Severity::Warning,
-            at: None,
-            message: format!(
-                "Elasticsearch {} cannot compile this regular expression ({cause}); {} accepts it",
-                if rejected9 { "9.x" } else { "8.19" },
-                if rejected9 { "8.19" } else { "9.x" },
-            ),
-            syntax: false,
-        }),
-        (false, false) => {}
-    }
+    let mut out: Vec<Problem> = complexity_problem(&es8, &es9).into_iter().collect();
     // Elasticsearch's default `index.max_regex_length`.
     if body.encode_utf16().count() > 1000 {
         out.push(Problem {
@@ -320,13 +310,76 @@ fn find_problems(body: &str) -> Vec<Problem> {
     out
 }
 
-/// The compile verdict, or `None` when the construction is too large (or
-/// uses `<n-m>`) to evaluate here.
+/// The finding for the complexity verdicts of the two stacks, if any.
+fn complexity_problem(es8: &Verdict, es9: &Verdict) -> Option<Problem> {
+    use opentide_core::Severity;
+    let rejected9 = *es9 == Verdict::TooComplex;
+    let rejected8 = matches!(es8, Verdict::TooComplex | Verdict::TooLarge);
+    let cause = if *es8 == Verdict::TooLarge && !rejected9 {
+        "its matches can be longer than Lucene 9's 1000-state recursion limit"
+    } else {
+        "determinizing it needs more work than `max_determinized_states` (10000) allows; narrow bounded repeats such as `.{1,128}`"
+    };
+    // 9.x's check ran out of `WORK_BUDGET` (#2899). Lucene 10 refuses most such
+    // regexps, or takes seconds on them, so this is a finding rather than
+    // nothing; but not all, so it says the regexp was not checked rather than
+    // that it is refused. An 8.19 check that runs out stays silent: Lucene 9's
+    // minimizing runs out on long bodies it accepts, such as `.{10000,}`.
+    let unchecked9 = *es9 == Verdict::Unchecked;
+    let too_large_to_check = "too large for opentide to check against 9.x's `max_determinized_states` (10000); nested repetitions such as `((a+)+)+` and intersections (`&`) double the work at each level";
+    match (rejected8, rejected9) {
+        (true, false) if unchecked9 => Some(Problem {
+            severity: Severity::Warning,
+            at: None,
+            message: format!(
+                "Elasticsearch 8.19 cannot compile this regular expression ({cause}); it is {too_large_to_check}"
+            ),
+            syntax: false,
+        }),
+        (false, false) if unchecked9 => Some(Problem {
+            severity: Severity::Warning,
+            at: None,
+            message: format!(
+                "Elasticsearch 9.x may refuse this regular expression as too complex: it is {too_large_to_check}"
+            ),
+            syntax: false,
+        }),
+        (true, true) => Some(Problem {
+            severity: Severity::Error,
+            at: None,
+            message: format!("Elasticsearch cannot compile this regular expression: {cause}"),
+            syntax: false,
+        }),
+        (true, false) | (false, true) => Some(Problem {
+            severity: Severity::Warning,
+            at: None,
+            message: format!(
+                "Elasticsearch {} cannot compile this regular expression ({cause}); {}",
+                if rejected9 { "9.x" } else { "8.19" },
+                match (rejected9, es8) {
+                    // 8.19's check ran out of `WORK_BUDGET`: not an acceptance.
+                    (true, Verdict::Unchecked) => "8.19 is too large for opentide to check",
+                    (true, _) => "8.19 accepts it",
+                    (false, _) => "9.x accepts it",
+                },
+            ),
+            syntax: false,
+        }),
+        (false, false) => None,
+    }
+}
+
+/// The compile verdict: `Unchecked` when the construction ran out of
+/// `WORK_BUDGET`, `None` when it is too large to build (`MAX_STATES`) or uses
+/// `<n-m>`.
 fn too_complex(re: &Re, stack: Stack, total: &mut u64) -> Option<Verdict> {
     // The work this check has done, against `WORK_BUDGET`; the caller's total
     // gets it when the check is over.
     let mut work = 0u64;
-    let verdict = too_complex_with(re, stack, &mut work);
+    let verdict = match too_complex_with(re, stack, &mut work) {
+        None if over_budget(work) => Some(Verdict::Unchecked),
+        verdict => verdict,
+    };
     spend(total, work);
     verdict
 }
@@ -1018,8 +1071,9 @@ impl<'a> Parser<'a> {
 // non-empty interval within `0..=MAX_CODE_POINT`, a state's transitions in
 // the order of their first code point. `determinize` gives a deterministic
 // automaton and `totalize` one each of whose states covers every code point,
-// so `minimize_9` indexes nothing out of range, and its refinement ends
-// within `n` rounds. Every loop carries a `decreases`.
+// so `minimize_9` indexes nothing out of range, and its refinement indexes
+// only states, blocks and cells and numbers each block below `n`. Every loop
+// carries a `decreases`.
 
 verus! {
 
@@ -1977,15 +2031,6 @@ impl<K: std::hash::Hash + Eq, V: Copy> Table<K, V> {
         Table { map: std::collections::HashMap::new() }
     }
 
-    /// How many keys the table holds.
-    #[verifier::external_body]
-    fn len(&self) -> (r: usize)
-        ensures
-            r == self@.len(),
-    {
-        self.map.len()
-    }
-
     /// The value stored under `k`, if any.
     #[verifier::external_body]
     fn get(&self, k: &K) -> (r: Option<V>)
@@ -2006,17 +2051,6 @@ impl<K: std::hash::Hash + Eq, V: Copy> Table<K, V> {
             final(self)@ == old(self)@.insert(k, v),
     {
         self.map.insert(k, v);
-    }
-
-    /// The value stored under `k`, or else `v`, stored under `k`: one
-    /// look-up (the entry API).
-    #[verifier::external_body]
-    fn intern(&mut self, k: K, v: V) -> (r: V)
-        ensures
-            old(self)@.contains_key(k) ==> r == old(self)@[k] && final(self)@ == old(self)@,
-            !old(self)@.contains_key(k) ==> r == v && final(self)@ == old(self)@.insert(k, v),
-    {
-        *self.map.entry(k).or_insert(v)
     }
 }
 
@@ -4011,7 +4045,14 @@ fn end_points(a: &Automaton, set: &[usize], points: &mut Vec<Point>)
     }
 }
 
-/// `points` sorted, which orders them by code point.
+/// `points` sorted by code point alone. [`apply`] reads only the points of one
+/// code point together, and their order among themselves changes nothing: a
+/// close (`max + 1`) follows its open (`min`) at a strictly later code point,
+/// because every `edge` has `min <= max`, so a count never goes below zero
+/// within a code point and ends the same in any order. So the destinations and
+/// signs are not compared: with few distinct code points, as a set's
+/// transitions usually have, the sort's partitions put equal keys aside at once
+/// instead of ordering every destination (#3351).
 fn sort_points(points: &mut [Point], Ghost(n): Ghost<int>)
     requires
         points_ok(old(points)@, n),
@@ -4022,7 +4063,11 @@ fn sort_points(points: &mut [Point], Ghost(n): Ghost<int>)
     broadcast use vstd::laws_cmp::group_laws_cmp, vstd::seq_lib::group_to_multiset_ensures;
 
     let ghost before = points@;
-    points.sort_unstable();
+    let key = |p: &Point| -> (k: u64)
+        ensures
+            k == p.0,
+        { p.0 };
+    points.sort_unstable_by_key(key);
     proof {
         assert forall|k: int| 0 <= k < points@.len() implies point_ok(#[trigger] points@[k], n) by {
             assert(points@.contains(points@[k]));
@@ -4031,7 +4076,10 @@ fn sort_points(points: &mut [Point], Ghost(n): Ghost<int>)
         }
         assert forall|k: int, l: int| #![trigger points@[k], points@[l]] 0 <= k < l < points@.len()
             implies points@[k].0 <= points@[l].0 by {
-            assert(vstd::std_specs::slice::cmp_le(points@[k], points@[l]));
+            let (x, y) = (points@[k], points@[l]);
+            assert(key.ensures((&x,), x.0));
+            assert(key.ensures((&y,), y.0));
+            assert(vstd::std_specs::slice::key_le(key, x, y));
         }
     };
 }
@@ -4233,6 +4281,7 @@ spec fn all_det(trans: Seq<Vec<Edge>>) -> bool {
 /// is deterministic (#2648): each state's transitions are emitted in the
 /// order of their code points, between consecutive end points.
 #[verifier::loop_isolation(false)]
+#[verifier::spinoff_prover]
 #[expect(
     clippy::cast_possible_truncation,
     reason = "u32 interval ends widened to u64 for `max + 1`; each emitted end is a code point (proved)"
@@ -4460,6 +4509,7 @@ fn step_table(t: &Automaton, points: &[u32]) -> (table: Vec<Vec<usize>>)
         table.len() == t.accept.len(),
         forall|s: int| 0 <= s < table.len() ==> below_n(#[trigger] table[s]@, t.accept.len() as
             int),
+        forall|s: int| 0 <= s < table.len() ==> (#[trigger] table[s]@).len() == points.len(),
 {
     proof {
         use_type_invariant(t);
@@ -4476,6 +4526,7 @@ fn step_table(t: &Automaton, points: &[u32]) -> (table: Vec<Vec<usize>>)
             table.len() == s,
             s <= n,
             forall|u: int| 0 <= u < table.len() ==> below_n(#[trigger] table[u]@, n as int),
+            forall|u: int| 0 <= u < table.len() ==> (#[trigger] table[u]@).len() == points.len(),
         decreases n - s,
     {
         let ts = &t.trans[s];
@@ -4492,6 +4543,8 @@ fn step_table(t: &Automaton, points: &[u32]) -> (table: Vec<Vec<usize>>)
                 edges(ts@, n as int),
                 k < ts.len(),
                 below_n(row@, n as int),
+                row.len() == i,
+                i <= points.len(),
             decreases points.len() - i,
         {
             let c = points[i];
@@ -4514,24 +4567,64 @@ fn step_table(t: &Automaton, points: &[u32]) -> (table: Vec<Vec<usize>>)
     table
 }
 
-/// Some element of `next[..s]` is `v`.
-spec fn named(next: Seq<usize>, s: int, v: int) -> bool {
-    exists|u: int| 0 <= u < s && next[u] == v
+/// `row * cols + col` names one of `rows * cols` cells.
+proof fn lemma_cell(row: int, col: int, rows: int, cols: int)
+    requires
+        0 <= row < rows,
+        0 <= col < cols,
+    ensures
+        0 <= row * cols + col < rows * cols,
+        row * cols + cols == (row + 1) * cols,
+{
+    assert(row * cols + col < rows * cols) by (nonlinear_arith)
+        requires
+            0 <= row < rows,
+            0 <= col < cols,
+    ;
+    assert(0 <= row * cols) by (nonlinear_arith)
+        requires
+            0 <= row,
+            0 <= cols,
+    ;
+    assert(row * cols + cols == (row + 1) * cols) by (nonlinear_arith);
 }
 
-/// The distinct values of `b`.
-spec fn vals(b: Seq<usize>) -> Set<usize> {
-    b.to_set()
+/// `rows * cols + cols` is `(rows + 1) * cols`.
+proof fn lemma_next_row(rows: int, cols: int)
+    ensures
+        rows * cols + cols == (rows + 1) * cols,
+{
+    assert(rows * cols + cols == (rows + 1) * cols) by (nonlinear_arith);
 }
 
-/// Moore's refinement from acceptance: two states stay in one block while
-/// they agree on acceptance and, at each point, on their successor's block.
-/// Each round that is not the last splits a block, so it ends within `n`
-/// rounds (#2648). `None` when the work is over budget.
+/// Each of the blocks `first.len()` names holds the places
+/// `first[y]..past[y]` of a list of `m`.
+spec fn ranges(first: Seq<usize>, past: Seq<usize>, m: int) -> bool {
+    &&& first.len() == past.len()
+    &&& forall|y: int| 0 <= y < first.len() ==> #[trigger] first[y] <= past[y] && past[y] <= m
+}
+
+/// No block has more states marked than it holds.
+spec fn marks(marked: Seq<usize>, first: Seq<usize>, past: Seq<usize>) -> bool {
+    &&& marked.len() == first.len()
+    &&& forall|y: int| 0 <= y < first.len() ==> #[trigger] marked[y] <= past[y] - first[y]
+}
+
+/// Hopcroft's refinement from acceptance, as Lucene's `minimize` runs it:
+/// a worklist of splitters (a block and a point), each splitting every block
+/// some of whose states, but not all, lead into it. A block is split into
+/// its states that lead into the splitter and the rest, and the smaller part
+/// becomes the splitter of the points not already waiting, so the work is
+/// `O(width · n log n)`, where Moore's rounds took `O(width · n²)` on a chain
+/// of states, as a long regexp body builds (#3487). The partition is the
+/// coarsest one that respects acceptance and the transitions, the one
+/// Moore's refinement gives, and the blocks are numbered in the order of
+/// their first state. `None` when the work is over budget.
 #[verifier::loop_isolation(false)]
+#[verifier::spinoff_prover]
 #[expect(
     clippy::too_many_lines,
-    reason = "the refinement and the proof that it ends within `n` rounds"
+    reason = "Hopcroft's refinement: the predecessor lists, the worklist and the renumbering, each loop with its invariants"
 )]
 fn refine(t: &Automaton, table: &[Vec<usize>], width: usize, work: &mut u64) -> (r: Option<
     Vec<usize>,
@@ -4541,188 +4634,480 @@ fn refine(t: &Automaton, table: &[Vec<usize>], width: usize, work: &mut u64) -> 
         t.accept.len() > 0,
         forall|s: int| 0 <= s < table.len() ==> below_n(#[trigger] table[s]@, t.accept.len() as
             int),
+        forall|s: int| 0 <= s < table.len() ==> (#[trigger] table[s]@).len() == width,
     ensures
         r matches Some(b) ==> b.len() == t.accept.len() && below_n(b@, t.accept.len() as int),
 {
-    broadcast use vstd::set_lib::range_set_properties, vstd::seq_lib::group_seq_lib_default;
-
     let n = t.accept.len();
-    let mut block: Vec<usize> = Vec::with_capacity(n);
-    let mut some_accept = false;
-    let mut some_reject = false;
-    let ghost mut at_accept: int = 0;
-    let ghost mut at_reject: int = 0;
-    let mut s = 0;
-    while s < n
+    let cells = n.checked_mul(width)?;
+    spend(work, cells as u64);
+    if over_budget(*work) {
+        return None;
+    }
+    // The states that lead to `q` on point `c`, as a list per cell
+    // `q * width + c`: `head` holds its last transition plus one (0 for
+    // none), `link` each transition's previous one in the list plus one,
+    // `src` the state it leaves. A transition's predecessor in its list was
+    // numbered before it, so a walk down a list ends.
+    let mut head: Vec<usize> = vec![0usize; cells];
+    let mut link: Vec<usize> = Vec::with_capacity(cells);
+    let mut src: Vec<usize> = Vec::with_capacity(cells);
+    let mut p: usize = 0;
+    while p < n
         invariant
-            block.len() == s,
-            s <= n,
-            some_accept ==> 0 <= at_accept < s && block@[at_accept] == 1,
-            some_reject ==> 0 <= at_reject < s && block@[at_reject] == 0,
-            s > 0 ==> some_accept || some_reject,
-        decreases n - s,
+            n == t.accept.len(),
+            n == table.len(),
+            cells == n * width,
+            head.len() == cells,
+            p <= n,
+            link.len() == p * width,
+            src.len() == link.len(),
+            forall|k: int| 0 <= k < head.len() ==> #[trigger] head@[k] <= link.len(),
+            forall|e: int| 0 <= e < link.len() ==> #[trigger] link@[e] <= e,
+            below_n(src@, n as int),
+            forall|s: int| 0 <= s < table.len() ==> below_n(#[trigger] table[s]@, n as int),
+            forall|s: int| 0 <= s < table.len() ==> (#[trigger] table[s]@).len() == width,
+        decreases n - p,
     {
-        if t.accept[s] {
-            block.push(1);
-            some_accept = true;
+        let row = &table[p];
+        let mut c: usize = 0;
+        while c < width
+            invariant
+                n == t.accept.len(),
+                cells == n * width,
+                head.len() == cells,
+                p < n,
+                c <= width,
+                row@.len() == width,
+                below_n(row@, n as int),
+                link.len() == p * width + c,
+                src.len() == link.len(),
+                forall|k: int| 0 <= k < head.len() ==> #[trigger] head@[k] <= link.len(),
+                forall|e: int| 0 <= e < link.len() ==> #[trigger] link@[e] <= e,
+                below_n(src@, n as int),
+            decreases width - c,
+        {
+            let q = row[c];
             proof {
-                at_accept = s as int;
-            };
-        } else {
-            block.push(0);
-            some_reject = true;
-            proof {
-                at_reject = s as int;
-            };
+                lemma_cell(q as int, c as int, n as int, width as int);
+                lemma_cell(p as int, c as int, n as int, width as int);
+            }
+            let key = q * width + c;
+            let e = link.len();
+            link.push(head[key]);
+            src.push(p);
+            head.set(key, e + 1);
+            c += 1;
         }
-        s += 1;
-    }
-    // How many blocks there are: the distinct values of `block`.
-    let mut count: usize = 0;
-    if some_accept {
-        count += 1;
-    }
-    if some_reject {
-        count += 1;
-    }
-    proof {
-        block@.lemma_cardinality_of_set();
-        if some_accept {
-            assert(vals(block@).contains(block@[at_accept]));
-        }
-        if some_reject {
-            assert(vals(block@).contains(block@[at_reject]));
-        }
-        if some_accept && some_reject {
-            vstd::set_lib::lemma_len_subset(set![0usize, 1usize], vals(block@));
-        } else if some_accept {
-            vstd::set_lib::lemma_len_subset(set![1usize], vals(block@));
-        } else {
-            vstd::set_lib::lemma_len_subset(set![0usize], vals(block@));
-        }
-    }
-    let ghost mut rounds: nat = 0;
-    loop
-        invariant
-            block.len() == n,
-            1 <= count <= vals(block@).len() <= n,
-            rounds < count,
-            rounds > 0 ==> below_n(block@, n as int),
-        decreases n - count,
-    {
         proof {
-            rounds = rounds + 1;
+            lemma_next_row(p as int, width as int);
         }
-        spend(work, (n as u64).saturating_mul((width as u64).saturating_add(1)));
-        if over_budget(*work) {
-            return None;
-        }
-        let mut ids: Table<(usize, Vec<usize>), usize> = Table::new();
-        let mut next: Vec<usize> = vec![0usize; n];
-        // Which block each id came from.
-        let ghost mut owner: Seq<usize> = Seq::empty();
-        let mut s = 0;
+        p += 1;
+    }
+    // The partition: `elems` holds the states block by block, block `b` at
+    // `first[b]..past[b]`, `loc` each state's place in it and `block` its
+    // block. The rejecting states come first, then the accepting ones.
+    let mut elems: Vec<usize> = Vec::with_capacity(n);
+    let mut block: Vec<usize> = vec![0usize; n];
+    let mut group: usize = 0;
+    while group < 2
+        invariant
+            n == t.accept.len(),
+            block.len() == n,
+            below_n(elems@, n as int),
+            below_n(block@, 2),
+        decreases 2 - group,
+    {
+        let accepting = group == 1;
+        let mut s: usize = 0;
         while s < n
             invariant
-                next.len() == n,
-                s <= n,
-                owner.len() == ids@.len(),
-                forall|k: (usize, Vec<usize>)| #[trigger] ids@.contains_key(k) ==> ids@[k] <
-                    owner.len()
-                    && owner[ids@[k] as int] == k.0,
-                forall|u: int| 0 <= u < s ==> #[trigger] next@[u] < owner.len() && owner[next@[u]
-                    as int]
-                    == block@[u],
-                forall|v: int| 0 <= v < owner.len() ==> #[trigger] named(next@, s as int, v),
+                n == t.accept.len(),
+                block.len() == n,
+                below_n(elems@, n as int),
+                below_n(block@, 2),
             decreases n - s,
         {
-            let row = &table[s];
-            let mut sig: Vec<usize> = Vec::with_capacity(row.len());
-            let mut k = 0;
-            while k < row.len()
-                invariant
-                    below_n(row@, n as int),
-                    block.len() == n,
-                decreases row.len() - k,
-            {
-                sig.push(block[row[k]]);
-                k += 1;
-            }
-            let len = ids.len();
-            let key = (block[s], sig);
-            let ghost was = ids@;
-            let id = ids.intern(key, len);
-            proof {
-                if !was.contains_key(key) {
-                    owner = owner.push(block@[s as int]);
-                    assert(ids@.dom() == was.dom().insert(key));
-                }
-            }
-            let ghost before = next@;
-            next.set(s, id);
-            proof {
-                assert forall|u: int| 0 <= u < s + 1 implies #[trigger] next@[u] < owner.len()
-                    && owner[next@[u] as int] == block@[u] by {
-                    if u == s {
-                        assert(ids@.contains_key(key));
-                    }
-                }
-                assert forall|v: int| 0 <= v < owner.len() implies #[trigger] named(
-                    next@,
-                    s + 1,
-                    v,
-                ) by {
-                    if v == owner.len() - 1 && !was.contains_key(key) {
-                        assert(next@[s as int] == v);
-                    } else {
-                        assert(named(before, s as int, v));
-                        let u = choose|u: int| 0 <= u < s && before[u] == v;
-                        assert(next@[u] == v);
-                    }
-                }
+            if t.accept[s] == accepting {
+                block.set(s, group);
+                elems.push(s);
             }
             s += 1;
         }
-        let blocks = ids.len();
+        group += 1;
+    }
+    let m = elems.len();
+    let mut rejecting: usize = 0;
+    let mut s: usize = 0;
+    while s < n
+        invariant
+            n == t.accept.len(),
+            rejecting <= s <= n,
+        decreases n - s,
+    {
+        if !t.accept[s] {
+            rejecting += 1;
+        }
+        s += 1;
+    }
+    if rejecting == 0 || rejecting >= m {
+        // One acceptance: every state of a total automaton accepts every
+        // string, or none does.
+        return Some(vec![0usize; n]);
+    }
+    let mut loc: Vec<usize> = vec![0usize; n];
+    let mut i: usize = 0;
+    while i < m
+        invariant
+            n == t.accept.len(),
+            elems.len() == m,
+            0 < m,
+            loc.len() == n,
+            below_n(elems@, n as int),
+            below_n(loc@, m as int),
+        decreases m - i,
+    {
+        loc.set(elems[i], i);
+        i += 1;
+    }
+    let mut first: Vec<usize> = vec![0, rejecting];
+    let mut past: Vec<usize> = vec![rejecting, m];
+    // How many states of each block lead into the splitter at hand: they
+    // are moved to the front of the block's range.
+    let mut marked: Vec<usize> = vec![0, 0];
+    // Whether the splitter `(b, c)` waits, at `b * width + c`.
+    let mut waiting: Vec<bool> = Vec::new();
+    let mut i: usize = 0;
+    while i < 2
+        invariant
+            waiting.len() == i * width,
+            i <= 2,
+        decreases 2 - i,
+    {
+        let mut c: usize = 0;
+        while c < width
+            invariant
+                waiting.len() == i * width + c,
+                c <= width,
+                i < 2,
+            decreases width - c,
+        {
+            waiting.push(false);
+            c += 1;
+        }
         proof {
-            let range = Set::<usize>::range(0, blocks);
-            assert(vals(next@) =~= range) by {
-                assert forall|v: usize| vals(next@).contains(v) implies
-                    #[trigger] range.contains(v) by {
-                    let u = choose|u: int| 0 <= u < n && next@[u] == v;
+            lemma_next_row(i as int, width as int);
+        }
+        i += 1;
+    }
+    // The smaller of the two blocks splits on every point.
+    #[expect(
+        clippy::bool_to_int_with_if,
+        reason = "Verus has no specification of `usize::from(bool)`: the proof needs `smaller < 2`"
+    )]
+    let smaller: usize = if rejecting <= m - rejecting {
+        0
+    } else {
+        1
+    };
+    let mut splitters: Vec<(usize, usize)> = Vec::new();
+    let mut c: usize = 0;
+    while c < width
+        invariant
+            first.len() == 2,
+            waiting.len() == first.len() * width,
+            smaller < 2,
+            c <= width,
+            forall|j: int|
+                0 <= j < splitters.len() ==> (#[trigger] splitters@[j]).0 < first.len()
+                    && splitters@[j].1 < width,
+        decreases width - c,
+    {
+        proof {
+            lemma_cell(smaller as int, c as int, 2, width as int);
+        }
+        waiting.set(smaller * width + c, true);
+        splitters.push((smaller, c));
+        c += 1;
+    }
+    let mut steps = 0u64;
+    let mut leading: Vec<usize> = Vec::new();
+    let mut touched: Vec<usize> = Vec::new();
+    while let Some((b, c)) = splitters.pop()
+        invariant
+            n == t.accept.len(),
+            cells == n * width,
+            head.len() == cells,
+            src.len() == link.len(),
+            forall|k: int| 0 <= k < head.len() ==> #[trigger] head@[k] <= link.len(),
+            forall|e: int| 0 <= e < link.len() ==> #[trigger] link@[e] <= e,
+            below_n(src@, n as int),
+            elems.len() == m,
+            loc.len() == n,
+            block.len() == n,
+            below_n(elems@, n as int),
+            below_n(loc@, m as int),
+            first.len() == past.len(),
+            marked.len() == first.len(),
+            below_n(block@, first.len() as int),
+            ranges(first@, past@, m as int),
+            marks(marked@, first@, past@),
+            waiting.len() == first.len() * width,
+            forall|j: int|
+                0 <= j < splitters.len() ==> (#[trigger] splitters@[j]).0 < first.len()
+                    && splitters@[j].1 < width,
+            steps <= WORK_BUDGET,
+        decreases WORK_BUDGET - steps,
+    {
+        let ghost before = steps;
+        proof {
+            lemma_cell(b as int, c as int, first.len() as int, width as int);
+        }
+        waiting.set(b * width + c, false);
+        // The states that lead into block `b` on point `c`.
+        leading.clear();
+        let mut i = first[b];
+        while i < past[b]
+            invariant
+                n == t.accept.len(),
+                cells == n * width,
+                head.len() == cells,
+                src.len() == link.len(),
+                forall|k: int| 0 <= k < head.len() ==> #[trigger] head@[k] <= link.len(),
+                forall|e: int| 0 <= e < link.len() ==> #[trigger] link@[e] <= e,
+                below_n(src@, n as int),
+                elems.len() == m,
+                below_n(elems@, n as int),
+                b < first.len(),
+                first.len() == past.len(),
+                past@[b as int] <= m,
+                c < width,
+                below_n(leading@, n as int),
+            decreases past[b as int] - i,
+        {
+            let q = elems[i];
+            proof {
+                lemma_cell(q as int, c as int, n as int, width as int);
+            }
+            let mut at = head[q * width + c];
+            while at > 0
+                invariant
+                    at <= link.len(),
+                    src.len() == link.len(),
+                    forall|e: int| 0 <= e < link.len() ==> #[trigger] link@[e] <= e,
+                    below_n(src@, n as int),
+                    below_n(leading@, n as int),
+                decreases at,
+            {
+                leading.push(src[at - 1]);
+                at = link[at - 1];
+            }
+            i += 1;
+        }
+        let cost = ((past[b] - first[b]) as u64).saturating_add(leading.len() as u64).saturating_add(1);
+        steps = steps.saturating_add(cost);
+        spend(work, cost);
+        if steps >= WORK_BUDGET || over_budget(*work) {
+            return None;
+        }
+        // Move each such state to the front of its block's range.
+        touched.clear();
+        let mut k: usize = 0;
+        while k < leading.len()
+            invariant
+                n == t.accept.len(),
+                elems.len() == m,
+                loc.len() == n,
+                block.len() == n,
+                below_n(elems@, n as int),
+                below_n(loc@, m as int),
+                below_n(leading@, n as int),
+                first.len() == past.len(),
+                marked.len() == first.len(),
+                below_n(block@, first.len() as int),
+                below_n(touched@, first.len() as int),
+                ranges(first@, past@, m as int),
+                marks(marked@, first@, past@),
+            decreases leading.len() - k,
+        {
+            let p = leading[k];
+            let y = block[p];
+            if marked[y] < past[y] - first[y] {
+                if marked[y] == 0 {
+                    touched.push(y);
                 }
-                assert forall|v: usize| #[trigger] range.contains(v) implies
-                    vals(next@).contains(v) by {
-                    assert(named(next@, n as int, v as int));
-                    let u = choose|u: int| 0 <= u < n && next@[u] == v as int;
-                    assert(next@.contains(v));
+                let to = first[y] + marked[y];
+                let from = loc[p];
+                let other = elems[to];
+                elems.set(from, other);
+                elems.set(to, p);
+                loc.set(other, from);
+                loc.set(p, to);
+                marked.set(y, marked[y] + 1);
+            }
+            k += 1;
+        }
+        // Split each block some of whose states, but not all, lead in.
+        let mut k: usize = 0;
+        while k < touched.len()
+            invariant
+                n == t.accept.len(),
+                elems.len() == m,
+                block.len() == n,
+                below_n(elems@, n as int),
+                first.len() == past.len(),
+                marked.len() == first.len(),
+                below_n(block@, first.len() as int),
+                below_n(touched@, first.len() as int),
+                ranges(first@, past@, m as int),
+                marks(marked@, first@, past@),
+                waiting.len() == first.len() * width,
+                forall|j: int|
+                    0 <= j < splitters.len() ==> (#[trigger] splitters@[j]).0 < first.len()
+                        && splitters@[j].1 < width,
+                before < steps <= WORK_BUDGET,
+            decreases touched.len() - k,
+        {
+            let y = touched[k];
+            let moved = marked[y];
+            proof {
+                assert(first@[y as int] <= past@[y as int] && past@[y as int] <= m);
+                assert(moved <= past@[y as int] - first@[y as int]);
+            }
+            marked.set(y, 0);
+            let size = past[y] - first[y];
+            if moved < size {
+                let cost = (moved as u64).saturating_add(width as u64);
+                steps = steps.saturating_add(cost);
+                spend(work, cost);
+                if steps >= WORK_BUDGET || over_budget(*work) {
+                    return None;
+                }
+                // The states that lead in become block `fresh`.
+                let fresh = first.len();
+                let start = first[y];
+                let ghost f0 = first@;
+                let ghost p0 = past@;
+                let ghost k0 = marked@;
+                proof {
+                    assert(ranges(f0, p0, m as int));
+                    assert(marks(k0, f0, p0));
+                }
+                first.push(start);
+                past.push(start + moved);
+                marked.push(0);
+                first.set(y, start + moved);
+                proof {
+                    assert forall|z: int| 0 <= z < first.len() implies #[trigger] first@[z]
+                        <= past@[z] && past@[z] <= m by {
+                        if z < fresh && z != y {
+                            assert(f0[z] == first@[z] && p0[z] == past@[z]);
+                            assert(f0[z] <= p0[z] && p0[z] <= m);
+                        }
+                    }
+                    assert forall|z: int| 0 <= z < first.len() implies #[trigger] marked@[z]
+                        <= past@[z] - first@[z] by {
+                        if z < fresh && z != y {
+                            assert(f0[z] == first@[z] && p0[z] == past@[z]);
+                            assert(k0[z] == marked@[z]);
+                            assert(k0[z] <= p0[z] - f0[z]);
+                        }
+                    }
+                    assert(ranges(first@, past@, m as int));
+                    assert(marks(marked@, first@, past@));
+                }
+                let mut i = start;
+                while i < start + moved
+                    invariant
+                        n == t.accept.len(),
+                        elems.len() == m,
+                        block.len() == n,
+                        below_n(elems@, n as int),
+                        start + moved <= m,
+                        fresh < first.len(),
+                        below_n(block@, first.len() as int),
+                        ranges(first@, past@, m as int),
+                        marks(marked@, first@, past@),
+                    decreases start + moved - i,
+                {
+                    block.set(elems[i], fresh);
+                    i += 1;
+                }
+                let mut d: usize = 0;
+                while d < width
+                    invariant
+                        waiting.len() == fresh * width + d,
+                        d <= width,
+                        ranges(first@, past@, m as int),
+                        marks(marked@, first@, past@),
+                    decreases width - d,
+                {
+                    waiting.push(false);
+                    d += 1;
+                }
+                proof {
+                    lemma_next_row(fresh as int, width as int);
+                }
+                // A waiting splitter `(y, d)` is now two; otherwise the
+                // smaller part is enough.
+                let mut d: usize = 0;
+                while d < width
+                    invariant
+                        y < fresh,
+                        fresh + 1 == first.len(),
+                        ranges(first@, past@, m as int),
+                        marks(marked@, first@, past@),
+                        waiting.len() == first.len() * width,
+                        d <= width,
+                        forall|j: int|
+                            0 <= j < splitters.len() ==> (#[trigger] splitters@[j]).0
+                                < first.len() && splitters@[j].1 < width,
+                    decreases width - d,
+                {
+                    proof {
+                        lemma_cell(y as int, d as int, first.len() as int, width as int);
+                        lemma_cell(fresh as int, d as int, first.len() as int, width as int);
+                    }
+                    let pick = if waiting[y * width + d] || moved <= size - moved {
+                        fresh
+                    } else {
+                        y
+                    };
+                    waiting.set(pick * width + d, true);
+                    splitters.push((pick, d));
+                    d += 1;
                 }
             }
-            let f = |v: usize| owner[v as int];
-            assert(vals(block@).subset_of(vals(next@).map(f))) by {
-                assert forall|b: usize| #[trigger] vals(block@).contains(b) implies
-                    vals(next@).map(f).contains(b) by {
-                    let u = choose|u: int| 0 <= u < n && block@[u] == b;
-                    assert(vals(next@).contains(next@[u]));
-                    assert(f(next@[u]) == b);
-                }
-            }
-            vstd::set_lib::lemma_map_size_bound(vals(next@), vals(next@).map(f), f);
-            vstd::set_lib::lemma_len_subset(vals(block@), vals(next@).map(f));
-            next@.lemma_cardinality_of_set();
+            k += 1;
         }
-        let stable = blocks == count;
-        block = next;
-        if stable {
-            break;
+    }
+    // Number the blocks in the order of their first state.
+    let mut order: Vec<usize> = vec![usize::MAX; first.len()];
+    let mut out: Vec<usize> = Vec::with_capacity(n);
+    let mut next = 0usize;
+    let mut s: usize = 0;
+    while s < n
+        invariant
+            n == t.accept.len(),
+            block.len() == n,
+            below_n(block@, order.len() as int),
+            out.len() == s,
+            s <= n,
+            next <= s,
+            below_n(out@, next as int),
+            forall|y: int|
+                0 <= y < order.len() ==> #[trigger] order@[y] == usize::MAX || order@[y] < next,
+        decreases n - s,
+    {
+        let y = block[s];
+        if order[y] == usize::MAX {
+            order.set(y, next);
+            next += 1;
         }
-        count = blocks;
+        out.push(order[y]);
+        s += 1;
     }
-    proof {
-        // The refinement ended within `n` rounds.
-        assert(rounds <= n);
-    }
-    Some(block)
+    Some(out)
 }
 
 /// The state numbered for block `b`, made on its first request.
@@ -4753,8 +5138,7 @@ fn assign(order: &mut Vec<usize>, b: usize, out: &mut Builder, work: &mut u64) -
 }
 
 /// Lucene 9's `minimize`: determinize (counting effort), then the minimal
-/// DFA without its dead state. The minimal DFA is unique up to renumbering,
-/// so Moore's refinement gives the automaton Hopcroft's algorithm gives.
+/// DFA without its dead state, by Hopcroft's refinement as Lucene's.
 #[expect(
     clippy::too_many_lines,
     reason = "Lucene 9's `minimize` steps, each loop with its invariants"
@@ -5087,6 +5471,182 @@ mod tests {
     fn collapse_matches_elasticsearch() {
         assert_eq!(collapse_quantifiers("a+?b**c?+"), "a*b*c*");
         assert_eq!(collapse_quantifiers("[+*]\"**\"a\\++"), "[+*]\"**\"a\\++");
+    }
+
+    /// Every order of `items`.
+    fn permutations(items: &[Point]) -> Vec<Vec<Point>> {
+        if items.len() <= 1 {
+            return vec![items.to_vec()];
+        }
+        let mut all = Vec::new();
+        for (i, first) in items.iter().enumerate() {
+            let mut rest = items.to_vec();
+            rest.remove(i);
+            for mut tail in permutations(&rest) {
+                tail.insert(0, *first);
+                all.push(tail);
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn the_points_of_one_code_point_apply_alike_in_any_order() {
+        // #3351: `sort_points` orders by code point alone, so the points of one
+        // code point reach `apply` in any order. Destinations 0, 1 and 3 are
+        // open (1 and 3 twice) from code point 5; at 9, 0 closes and opens
+        // again, 1 closes once, 3 closes twice (2 to 0), 2 opens: every order
+        // leaves the same counts and open set.
+        let opened = [(5, 0, 1), (5, 1, 1), (5, 1, 1), (5, 3, 1), (5, 3, 1)];
+        let at_nine = [
+            (9, 0, -1),
+            (9, 0, 1),
+            (9, 1, -1),
+            (9, 2, 1),
+            (9, 3, -1),
+            (9, 3, -1),
+        ];
+        for order in permutations(&at_nine) {
+            let points: Vec<Point> = opened.iter().copied().chain(order).collect();
+            let (mut counts, mut open) = (vec![0u32; 4], Vec::new());
+            let next = apply(&points, 0, &mut counts, &mut open);
+            assert_eq!(next, opened.len());
+            assert_eq!(apply(&points, next, &mut counts, &mut open), points.len());
+            assert_eq!(
+                (counts, open),
+                (vec![1, 1, 1, 0], vec![0, 1, 2]),
+                "{points:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_intersection_of_any_strings_keeps_its_verdict_and_its_work() {
+        // #3351: the nightly's 2 s timeout on `query_at`. Sorting the end points
+        // by code point alone made this check about 2.3 times faster; the
+        // verdicts and the work counted are what they were. (8.19's work was
+        // 39,540 before its minimization moved to Hopcroft's refinement: #3487.)
+        let body = "(@i).ai+++++++*********.......+&i@@@@@.:********+&i@@K@@.:*";
+        assert_eq!(
+            check_counted(body, Stack::Es9),
+            (Verdict::TooComplex, 6_451_580)
+        );
+        assert_eq!(check_counted(body, Stack::Es8), (Verdict::Ok, 20_031));
+    }
+
+    /// The coarsest partition of the states of a total automaton (`accept`, and
+    /// `table[s][c]` the state `s` leads to on point `c`) that respects
+    /// acceptance and the transitions, by Moore's rounds, numbered in the order
+    /// of each block's first state: what `refine` gave before #3487.
+    fn moore(accept: &[bool], table: &[Vec<usize>]) -> Vec<usize> {
+        let mut block: Vec<usize> = accept.iter().map(|&a| usize::from(a)).collect();
+        loop {
+            let mut ids: std::collections::HashMap<(usize, Vec<usize>), usize> =
+                std::collections::HashMap::new();
+            let next: Vec<usize> = (0..accept.len())
+                .map(|s| {
+                    let key = (block[s], table[s].iter().map(|&d| block[d]).collect());
+                    let len = ids.len();
+                    *ids.entry(key).or_insert(len)
+                })
+                .collect();
+            let stable = next.iter().max() == block.iter().max()
+                && (0..accept.len())
+                    .all(|s| (0..s).all(|u| (block[s] == block[u]) == (next[s] == next[u])));
+            block = next;
+            if stable {
+                return block;
+            }
+        }
+    }
+
+    /// `refine` on the total automaton `accept`, `table`.
+    fn hopcroft(accept: &[bool], table: &[Vec<usize>], width: usize) -> Option<Vec<usize>> {
+        let t = Automaton {
+            accept: accept.to_vec(),
+            trans: vec![Vec::new(); accept.len()],
+        };
+        refine(&t, table, width, &mut 0)
+    }
+
+    #[test]
+    fn refinement_is_the_coarsest_partition_numbered_by_first_state() {
+        // Random total automata of up to 40 states on up to 5 points, and
+        // chains (a long literal), cycles and all-accepting ones among them.
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut draw = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % below as u64).unwrap_or(0)
+        };
+        for round in 0..2000 {
+            let n = 1 + draw(40);
+            let width = 1 + draw(5);
+            let accept: Vec<bool> = (0..n).map(|_| draw(3) == 0).collect();
+            let table: Vec<Vec<usize>> = (0..n)
+                .map(|s| {
+                    (0..width)
+                        .map(|c| match round % 4 {
+                            // A chain into a dead last state.
+                            0 if c == 0 => (s + 1).min(n - 1),
+                            0 => n - 1,
+                            // A cycle.
+                            1 => (s + 1 + c) % n,
+                            _ => draw(n),
+                        })
+                        .collect()
+                })
+                .collect();
+            assert_eq!(
+                hopcroft(&accept, &table, width),
+                Some(moore(&accept, &table)),
+                "{accept:?} {table:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_chain_is_split_one_state_at_a_time_in_less_than_quadratic_work() {
+        // #3487: a chain of n states with one accepting end, the automaton of
+        // a long literal, needs n - 1 of Moore's rounds of n · (width + 1)
+        // units each: 40 million units at 2,000 states on 10 points, past
+        // `WORK_BUDGET`. Hopcroft's refinement splits it within about
+        // `width · n log n`.
+        let (n, width) = (2000, 10);
+        let accept: Vec<bool> = (0..n).map(|s| s == n - 2).collect();
+        let table: Vec<Vec<usize>> = (0..n)
+            .map(|s| {
+                (0..width)
+                    .map(|c| if c == 0 { (s + 1).min(n - 1) } else { n - 1 })
+                    .collect()
+            })
+            .collect();
+        let t = Automaton {
+            accept: accept.clone(),
+            trans: vec![Vec::new(); n],
+        };
+        let mut work = 0;
+        let block = refine(&t, &table, width, &mut work);
+        assert_eq!(block, Some((0..n).collect::<Vec<_>>()));
+        assert!(work < 1_000_000, "{work}");
+    }
+
+    #[test]
+    fn a_long_body_is_checked_in_work_linear_in_its_length() {
+        // #3487: a JSON line read as one `/.../` body, a concatenation of
+        // hundreds of characters, groups and quoted strings, took 8.19's
+        // minimization past `WORK_BUDGET` (8 million units, about 30 ms) by
+        // Moore's rounds; four of them in a query took the lucene fuzz target
+        // past a second.
+        let body = [
+            r#"checkpoint_harmony_email_and_collaboration_overview.json"}"#,
+            r#"{"query": "(-@event.security_event.security_event_action.action_type:* OR @event.security_event.security_event_action.action_type:(send_email_to* OR phishing_found_event) OR @event.security_event.entity_payload.current_state:(detected OR Detected)) -@event.security_event.security_event_action.action_type:(block_user OR auto_restore OR quarantine_email OR quarantine_file OR move_to_spam OR inline_attachment_change OR add_spam_header OR add_graymail_header OR add_smart_banner OR subject_body_change_set)", "context": "other", "licence": "BSD-3-Clause", "source": "https:"#,
+        ]
+        .join("\n");
+        let (verdict, work) = check_counted(&body, Stack::Es8);
+        assert_eq!(verdict, Verdict::Ok);
+        assert!(work < 1_000_000, "{work}");
     }
 
     #[test]

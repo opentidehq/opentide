@@ -12,7 +12,9 @@
 //! `application/json`, `elastic-api-version: 2023-10-31` and, with a key,
 //! `Authorization: ApiKey <api_key>`; Kibana's writes add `kbn-xsrf: true`.
 //! The client retries as every connector does ([`RetryPolicy::standard`]):
-//! a rule create, a search or a preview (`POST`) is never sent twice.
+//! a rule create or a preview (a Kibana `POST`) is never sent twice; a
+//! search or a check on Elasticsearch only reads, so its transient answer is
+//! sent again, as the Python client did (#3425).
 //!
 //! The tenant's `index` (a list) is not a [`crate::Tenant`] setup value:
 //! the calls that fall back on it take it as an argument.
@@ -372,9 +374,12 @@ impl Client {
         if xsrf {
             builder = builder.header("kbn-xsrf", "true");
         } else {
-            // Elasticsearch is only read: its checks (`POST /_query` among
-            // them) write no rule (`HttpClient::writes_taken`).
-            builder = builder.read_only();
+            // Elasticsearch is only read: its checks and searches (`POST
+            // /_query`, `_search`, `_eql/search` among them) write no rule
+            // (`HttpClient::writes_taken`), so sending one twice is safe: a
+            // 408, a 429 or a gateway's 502, 503 or 504 is sent again
+            // (`crate::retry`, #3425).
+            builder = builder.read_only().idempotent();
         }
         if let Some(body) = body {
             builder =

@@ -119,7 +119,8 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
         "identifier" | "bare_string" => {
             if let Some(condition) = ctx.macros.get(word) {
                 return Some(format!(
-                    "**`{word}`** (macro, this block)\n\n```falco\n{condition}\n```"
+                    "**`{word}`** (macro, this block)\n\n{}",
+                    fenced(condition)
                 ));
             }
             if let Some(items) = ctx.lists.get(word) {
@@ -128,12 +129,27 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
                     items.join(", ")
                 ));
             }
+            if ctx.snapshotted() {
+                // With a snapshot, the tenants' definitions, never the
+                // bundled defaults (sysdig-1.1 1.7).
+                if kind == "identifier"
+                    && let Some(shown) = tenant_hover(word, "macro", ctx)
+                {
+                    return Some(shown);
+                }
+                if let Some(shown) = tenant_hover(word, "list", ctx) {
+                    return Some(shown);
+                }
+                return catalog
+                    .event(word)
+                    .map(|kind| format!("**`{word}`** (Falco {kind} event)"));
+            }
             if kind == "identifier"
                 && let Some(m) = catalog.macros.get(word)
             {
                 return Some(format!(
-                    "**`{word}`** (macro, Falco default rules)\n\n```falco\n{}\n```\n\nDefined in `{}`.{}",
-                    m.condition,
+                    "**`{word}`** (macro, Falco default rules)\n\n{}\n\nDefined in `{}`.{}",
+                    fenced(&m.condition),
                     m.origin,
                     also_defined(&m.also)
                 ));
@@ -157,6 +173,133 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
     }
 }
 
+/// `condition` in a Markdown code block of Falco, fenced with more
+/// backticks than any run of them it holds, so a condition from a snapshot
+/// cannot close the block early.
+fn fenced(condition: &str) -> String {
+    let longest = condition
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{fence}falco\n{condition}\n{fence}")
+}
+
+/// Hover of the tenant macro or list (`what`) `word`: each distinct
+/// definition with the tenants whose snapshot gives it, then the tenants
+/// whose snapshot lacks it. `None` when no tenant defines it.
+fn tenant_hover(word: &str, what: &str, ctx: &Context) -> Option<String> {
+    let shown = |definition: String| -> String {
+        if what == "macro" {
+            fenced(&definition)
+        } else {
+            format!("`{definition}`")
+        }
+    };
+    let definitions: Vec<(String, Vec<&str>)> = if what == "macro" {
+        ctx.tenant_macro(word)
+            .into_iter()
+            .map(|(condition, tenants)| (condition.to_owned(), tenants))
+            .collect()
+    } else {
+        ctx.tenant_list(word)
+            .into_iter()
+            .map(|(items, tenants)| (items.join(", "), tenants))
+            .collect()
+    };
+    let lacking = if what == "macro" {
+        ctx.lacking_macro(word)
+    } else {
+        ctx.lacking_list(word)
+    };
+    let mut out = match definitions.as_slice() {
+        [] => return None,
+        [(definition, tenants)] => format!(
+            "**`{word}`** ({what}, snapshot of {})\n\n{}",
+            crate::tenants_shown(tenants),
+            shown(definition.clone())
+        ),
+        _ => {
+            let parts: Vec<String> = definitions
+                .iter()
+                .map(|(definition, tenants)| {
+                    format!(
+                        "In the snapshot of {}:\n\n{}",
+                        crate::tenants_shown(tenants),
+                        shown(definition.clone())
+                    )
+                })
+                .collect();
+            format!(
+                "**`{word}`** ({what}, defined differently by the tenants)\n\n{}",
+                parts.join("\n\n")
+            )
+        }
+    };
+    if !lacking.is_empty() {
+        out.push_str(&format!(
+            "\n\nNot in the snapshot of {}: Sysdig refuses the rule there.",
+            crate::tenants_shown(&lacking)
+        ));
+    }
+    Some(out)
+}
+
+/// A completion item's detail and documentation for the tenant macro or
+/// list `name` that every snapshotted tenant defines, from `definitions`
+/// ([`Context::tenant_macro`], [`Context::tenant_list`]).
+fn tenant_item(
+    name: &str,
+    kind: &str,
+    what: &str,
+    definitions: &[(String, Vec<&str>)],
+) -> CompletionItem {
+    let mut item = CompletionItem::new(name.to_owned(), kind);
+    match definitions {
+        [(definition, tenants)] => {
+            item.detail = Some(format!(
+                "{what} (snapshot of {})",
+                crate::tenants_shown(tenants)
+            ));
+            item.documentation = Some(definition.clone());
+        }
+        _ => {
+            item.detail = Some(format!("{what} (defined differently by the tenants)"));
+            let parts: Vec<String> = definitions
+                .iter()
+                .map(|(definition, tenants)| {
+                    format!("{}: {definition}", crate::tenants_shown(tenants))
+                })
+                .collect();
+            item.documentation = Some(parts.join("\n"));
+        }
+    }
+    item
+}
+
+/// The names of the tenant macros (`lists` false) or lists that every
+/// snapshotted tenant defines, sorted, without those the block defines.
+fn tenant_names(ctx: &Context, lists: bool) -> std::collections::BTreeSet<&str> {
+    ctx.tenants
+        .iter()
+        .flat_map(|(_, names)| {
+            if lists {
+                names.lists.keys().map(String::as_str).collect::<Vec<_>>()
+            } else {
+                names.macros.keys().map(String::as_str).collect()
+            }
+        })
+        .filter(|name| {
+            if lists {
+                !ctx.lists.contains_key(*name) && ctx.lacking_list(name).is_empty()
+            } else {
+                !ctx.macros.contains_key(*name) && ctx.lacking_macro(name).is_empty()
+            }
+        })
+        .collect()
+}
+
 /// The differing definitions later default rules files give a name, for hover.
 fn also_defined(also: &[String]) -> String {
     if also.is_empty() {
@@ -171,14 +314,29 @@ fn also_defined(also: &[String]) -> String {
 
 fn field_hover(name: &str, ctx: &Context) -> Option<String> {
     let catalog = Catalog::cached();
-    let field = match catalog.lookup(name, ctx.source()) {
+    // The catalogue key the field resolves against (`k8s_audit+sysdig` in a
+    // Sysdig block); the block's own name for the source is shown.
+    let key = ctx.field_source();
+    let field = match catalog.lookup(name, &key) {
         Lookup::Known(f) | Lookup::OtherSource(f) => f,
         Lookup::Unknown => return None,
     };
-    let sources = if field.sources.iter().any(|s| s == "*") {
+    let catalog_ref: &Catalog = catalog;
+    let sources = if crate::check::agent_only(field, ctx.sysdig) {
+        "a Sysdig agent only (not Falco)".to_string()
+    } else if catalog.sysdig.contains_key(key.as_ref()) && catalog.applies(field, &key) {
+        // Sysdig's name for the source, which the block writes.
+        ctx.source().to_string()
+    } else if crate::check::serves_upstream(catalog_ref, &key, field) {
+        format!(
+            "{} (Sysdig does not serve it for `{}`)",
+            crate::check::field_sources(field, false).join(", "),
+            ctx.source()
+        )
+    } else if field.sources.iter().any(|s| s == "*") {
         "every source".to_string()
     } else {
-        field.sources.join(", ")
+        crate::check::field_sources(field, ctx.sysdig).join(", ")
     };
     Some(format!(
         "**`{}`** `{}`\n\n{}\n\nSource: {sources} ({})",
@@ -459,7 +617,7 @@ fn resolve_field<'c>(toks: &[Tok], at: Option<usize>, ctx: &Context) -> Option<&
         return None;
     };
     let name = w.split('[').next().unwrap_or(w);
-    match Catalog::cached().lookup(name, ctx.source()) {
+    match Catalog::cached().lookup(name, &ctx.field_source()) {
         Lookup::Known(f) => Some(f),
         _ => None,
     }
@@ -489,15 +647,25 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
     let mut items = Vec::new();
     match spot(&toks) {
         Spot::Check => {
-            items.extend(catalog.fields_for(ctx.source()).map(field_item));
+            let key = ctx.field_source();
+            items.extend(catalog.fields_for(&key).map(field_item));
             for (name, condition) in &ctx.macros {
                 let mut item = CompletionItem::new(name.clone(), "macro");
                 item.detail = Some("macro (this block)".into());
                 item.documentation = Some(condition.clone());
                 items.push(item);
             }
+            for name in tenant_names(ctx, false) {
+                let definitions: Vec<(String, Vec<&str>)> = ctx
+                    .tenant_macro(name)
+                    .into_iter()
+                    .map(|(condition, tenants)| (condition.to_owned(), tenants))
+                    .collect();
+                items.push(tenant_item(name, "macro", "macro", &definitions));
+            }
             for (name, m) in &catalog.macros {
-                if ctx.macros.contains_key(name) {
+                // With a snapshot, the bundled defaults are not offered.
+                if ctx.macros.contains_key(name) || ctx.snapshotted() {
                     continue;
                 }
                 let mut item = CompletionItem::new(name.clone(), "macro");
@@ -523,8 +691,16 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
                 item.detail = Some("list (this block)".into());
                 items.push(item);
             }
+            for name in tenant_names(ctx, true) {
+                let definitions: Vec<(String, Vec<&str>)> = ctx
+                    .tenant_list(name)
+                    .into_iter()
+                    .map(|(items, tenants)| (items.join(", "), tenants))
+                    .collect();
+                items.push(tenant_item(name, "variable", "list", &definitions));
+            }
             for (name, l) in &catalog.lists {
-                if ctx.lists.contains_key(name) {
+                if ctx.lists.contains_key(name) || ctx.snapshotted() {
                     continue;
                 }
                 let mut item = CompletionItem::new(name.clone(), "variable");
@@ -568,8 +744,9 @@ pub fn output_completions(text: &str, offset: usize, ctx: &Context) -> Vec<Compl
     if !(head.ends_with('%') || head.ends_with("%(")) {
         return Vec::new();
     }
+    let key = ctx.field_source();
     Catalog::cached()
-        .fields_for(ctx.source())
+        .fields_for(&key)
         .filter(|f| !f.filter_only && f.name.starts_with(prefix))
         .map(field_item)
         .collect()

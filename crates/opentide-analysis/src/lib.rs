@@ -28,6 +28,7 @@ pub mod config;
 pub mod queries;
 pub mod tide;
 mod yara;
+pub use crate::tide::sysdig_policies::{PolicyHint, SysdigPolicy, SysdigTenantPolicies};
 pub use crate::tide::{DocumentSymbol, ElasticTenant, IndexEntry, IndexedObject};
 pub use config::{
     CONFIGURATIONS_DIRECTORY, ConfigIssue, ConfigurationSchemas, SchemasError,
@@ -83,6 +84,37 @@ pub trait WorkspaceHost {
             .find(|(path, _)| is_elastic_configuration(path))
             .map(|(_, text)| text)
     }
+
+    /// The workspace's snapshotted Sysdig tenants, each with what its
+    /// committed snapshot defines (`opentide sync sysdig`, read by
+    /// `opentide_workspace::catalogs::sysdig::tenant_names`). A Sysdig
+    /// block's names then resolve against the snapshots of the tenants it
+    /// deploys to, and one they lack is an error (sysdig-1.1 1.7, #3493).
+    /// `None` (the default): no snapshot, the bundled Falco defaults, and
+    /// warnings.
+    fn sysdig_tenants(&self) -> Option<std::sync::Arc<opentide_core::sysdig::Tenants>> {
+        None
+    }
+
+    /// The policies of each Sysdig tenant's snapshot (`opentide sync
+    /// sysdig`, `.opentide/catalogs/sysdig/<tenant>/`) that a rule's
+    /// `configurations.sysdig.policies` is completed and checked against
+    /// (#3453). By default none: nothing is offered or checked.
+    fn sysdig_policies(&self) -> std::sync::Arc<[SysdigTenantPolicies]> {
+        std::sync::Arc::from([])
+    }
+}
+
+/// The host's Sysdig policies for `text`, `None` when `text` names no Sysdig
+/// block or the host has no snapshot: what neither has costs nothing more.
+fn sysdig_policies_for(
+    host: &dyn WorkspaceHost,
+    text: &str,
+) -> Option<std::sync::Arc<[SysdigTenantPolicies]>> {
+    if !text.contains("sysdig") {
+        return None;
+    }
+    Some(host.sysdig_policies()).filter(|policies| !policies.is_empty())
 }
 
 /// Whether `path` is the Elastic platform configuration
@@ -185,13 +217,21 @@ pub fn analyze(host: &dyn WorkspaceHost, request: AnalyzeRequest) -> AnalyzeResp
             }
         }
         LanguageId::TideYaml => {
-            let r: TideAnalyzeResult = crate::tide::analyze(crate::tide::AnalyzeInput {
-                path: &request.uri,
-                source: &request.text,
-                elastic_tenants: &elastic_tenants(host),
-            });
+            let r: TideAnalyzeResult =
+                crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {
+                    crate::tide::analyze(crate::tide::AnalyzeInput {
+                        path: &request.uri,
+                        source: &request.text,
+                        elastic_tenants: &elastic_tenants(host),
+                    })
+                });
+            let mut diagnostics = r.diagnostics;
+            let text = opentide_core::strip_bom(&request.text);
+            if let Some(policies) = sysdig_policies_for(host, text) {
+                diagnostics.extend(crate::tide::sysdig_policies::diagnostics(text, &policies));
+            }
             AnalyzeResponse {
-                diagnostics: r.diagnostics,
+                diagnostics,
                 tokens: r.tokens,
                 symbols: r.symbols,
             }
@@ -257,17 +297,19 @@ pub fn analyze_queries(host: &dyn WorkspaceHost, text: &str) -> Vec<QueryReport>
     // Ranges are those of the text after a byte-order mark, as an editor shows them.
     let text = opentide_core::strip_bom(text);
     let lines = opentide_core::LineIndex::new(text);
-    crate::tide::analyze_queries(text, &elastic_tenants(host))
-        .into_iter()
-        .map(|query| QueryReport {
-            placeholder: crate::tide::is_placeholder_query(text, &query.query),
-            language: query.query.language,
-            platform: query.query.platform,
-            field_path: query.query.field_path,
-            range: lines.range(query.query.host_span),
-            diagnostics: query.diagnostics,
-        })
-        .collect()
+    crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {
+        crate::tide::analyze_queries(text, &elastic_tenants(host))
+    })
+    .into_iter()
+    .map(|query| QueryReport {
+        placeholder: crate::tide::is_placeholder_query(text, &query.query),
+        language: query.query.language,
+        platform: query.query.platform,
+        field_path: query.query.field_path,
+        range: lines.range(query.query.host_span),
+        diagnostics: query.diagnostics,
+    })
+    .collect()
 }
 
 /// What the Tide object `text`'s platform blocks say, apart from the queries
@@ -280,7 +322,9 @@ pub fn analyze_queries(host: &dyn WorkspaceHost, text: &str) -> Vec<QueryReport>
 /// server, which publishes `validate`'s and `lint`'s findings, does not
 /// report a block fault twice (UC-2.6, #821).
 pub fn analyze_blocks(host: &dyn WorkspaceHost, text: &str) -> Vec<Diagnostic> {
-    crate::tide::block_diagnostics(text, &workspace_index(host))
+    crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {
+        crate::tide::block_diagnostics(text, &workspace_index(host))
+    })
 }
 
 /// [`analyze_blocks`] on `document`, the host's parse of `text` after its
@@ -291,7 +335,9 @@ pub fn analyze_blocks_parsed(
     text: &str,
     document: &opentide_core::node::Document,
 ) -> Vec<Diagnostic> {
-    crate::tide::block_diagnostics_parsed(text, document, &workspace_index(host))
+    crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {
+        crate::tide::block_diagnostics_parsed(text, document, &workspace_index(host))
+    })
 }
 
 /// [`analyze`] of the Tide object `text` ([`LanguageId::TideYaml`]) at
@@ -303,14 +349,16 @@ pub fn analyze_tide_parsed(
     text: &str,
     document: &opentide_core::node::Document,
 ) -> AnalyzeResponse {
-    let r = crate::tide::analyze_parsed(
-        crate::tide::AnalyzeInput {
-            path: uri,
-            source: text,
-            elastic_tenants: &elastic_tenants(host),
-        },
-        document,
-    );
+    let r = crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {
+        crate::tide::analyze_parsed(
+            crate::tide::AnalyzeInput {
+                path: uri,
+                source: text,
+                elastic_tenants: &elastic_tenants(host),
+            },
+            document,
+        )
+    });
     AnalyzeResponse {
         diagnostics: r.diagnostics,
         tokens: r.tokens,
@@ -802,10 +850,23 @@ pub fn hover(
             let (text, offset) = opentide_core::strip_bom_at(text, offset);
             if let Some((inj, inner)) = crate::tide::injection_at_offset(text, offset) {
                 if inj.language == LanguageId::Falco {
-                    let ctx = crate::tide::falco_context(text, &inj.field_path);
+                    // The snapshotted tenants' macros and lists (#3493 (c)).
+                    let ctx = crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {
+                        crate::tide::falco_context(text, &inj.field_path)
+                    });
                     return opentide_falco::hover(&inj.inner, inner, &ctx);
                 }
                 return query_hover(inj.language, &inj.inner, inner, &inj.platform);
+            }
+            // Only a Sysdig rule, and only with snapshots, pays for the
+            // cursor and the policies (the throughput budgets).
+            if let Some(policies) = sysdig_policies_for(host, text) {
+                let cursor = crate::tide::yaml_cursor(text, offset);
+                if let Some(md) =
+                    crate::tide::sysdig_policies::hover(text, offset, &cursor, &policies)
+                {
+                    return Some(md);
+                }
             }
             let workspace = workspace_index(host);
             crate::tide::hover_tide(text, offset, &workspace)
@@ -858,7 +919,9 @@ pub fn completions(
             let (text, offset) = opentide_core::strip_bom_at(text, offset);
             if let Some((inj, inner, typed)) = crate::tide::injection_typed_at(text, offset) {
                 if inj.language == LanguageId::Falco {
-                    let ctx = crate::tide::falco_context(text, &inj.field_path);
+                    let ctx = crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {
+                        crate::tide::falco_context(text, &inj.field_path)
+                    });
                     // Blanks typed after the scalar's end, which YAML drops:
                     // they tell completion a new word starts.
                     let mut query = inj.inner.clone();
@@ -885,6 +948,14 @@ pub fn completions(
                 query.insert_str(inner, &typed);
                 let at = inner + typed.len();
                 return query_completions(inj.language, &query, at, &inj.platform);
+            }
+            if let Some(policies) = sysdig_policies_for(host, text) {
+                let cursor = crate::tide::yaml_cursor(text, offset);
+                if let Some(items) =
+                    crate::tide::sysdig_policies::completions(text, offset, &cursor, &policies)
+                {
+                    return items;
+                }
             }
             let workspace = workspace_index(host);
             crate::tide::completions_tide(text, offset, &workspace)
@@ -962,6 +1033,70 @@ fn query_signature_help(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A host with one Sysdig tenant's policies.
+    struct SnapshotHost(std::sync::Arc<[SysdigTenantPolicies]>);
+
+    impl WorkspaceHost for SnapshotHost {
+        fn document(&self, _uri: &str) -> Option<String> {
+            None
+        }
+        fn documents(&self) -> Vec<(String, String)> {
+            Vec::new()
+        }
+        fn sysdig_policies(&self) -> std::sync::Arc<[SysdigTenantPolicies]> {
+            std::sync::Arc::clone(&self.0)
+        }
+    }
+
+    /// A Sysdig rule is analysed, hovered and completed against the host's
+    /// snapshots; without snapshots, or in an object that names no Sysdig
+    /// block, nothing of them is asked for (#3453).
+    #[test]
+    fn a_sysdig_rule_reads_the_hosts_snapshots() {
+        let policy = |id, name: &str, enabled| SysdigPolicy {
+            id,
+            name: name.to_owned(),
+            kind: "falco".to_owned(),
+            enabled,
+            managed: false,
+        };
+        let host = SnapshotHost(std::sync::Arc::from([SysdigTenantPolicies {
+            tenant: "eu3".to_owned(),
+            policies: vec![policy(101, "Runtime", true), policy(102, "Quiet", false)],
+        }]));
+        let empty = SnapshotHost(std::sync::Arc::from([]));
+        let text = "name: r\nconfigurations:\n  sysdig:\n    policies:\n      - 102\n      - \n";
+        let request = || AnalyzeRequest {
+            uri: "objects/rules/r.yaml".to_owned(),
+            language: LanguageId::TideYaml,
+            text: text.to_owned(),
+        };
+        let codes = |host: &dyn WorkspaceHost| -> Vec<String> {
+            analyze(host, request())
+                .diagnostics
+                .into_iter()
+                .map(|d| d.code)
+                .filter(|code| code.starts_with("sysdig_policy_"))
+                .collect()
+        };
+        assert_eq!(codes(&host), ["sysdig_policy_disabled"]);
+        assert!(codes(&empty).is_empty());
+        let at = text.find("102").unwrap() + 1;
+        assert!(
+            hover(&host, LanguageId::TideYaml, text, at).is_some_and(|md| md.contains("Quiet"))
+        );
+        let end = text.len() - 1;
+        let labels: Vec<String> = completions(&host, LanguageId::TideYaml, text, end)
+            .into_iter()
+            .map(|item| item.label)
+            .collect();
+        assert_eq!(labels, ["Runtime · falco · 101"]);
+        // An object that names no Sysdig block is not checked against them.
+        assert!(sysdig_policies_for(&host, "name: r\n").is_none());
+        assert!(sysdig_policies_for(&empty, text).is_none());
+        assert!(sysdig_policies_for(&host, text).is_some());
+    }
 
     #[test]
     fn a_kql_query_with_no_exclusions_compiles_to_its_own_text() {

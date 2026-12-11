@@ -64,7 +64,95 @@ updates:
       # Must match the Verus release xtask/verus.toml pins; moved together
       # with it (.agents/skills/verus/SKILL.md).
       - dependency-name: "vstd"
+      # One copy of each in the shipped graph, or cargo deny refuses the second
+      # (#3374, #3375): crossterm 0.29 (inquire, ratatui) is on signal-hook 0.3
+      # and garde 0.23 on compact_str 0.9, both their newest releases. Lift each
+      # when that crate moves.
+      - dependency-name: "signal-hook"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "compact_str"
+        update-types: ["version-update:semver-major"]
     groups:
+      # saphyr, saphyr-parser and serde-saphyr share one parser: a bump of one
+      # alone leaves two saphyr-parser versions in the graph and does not
+      # compile (#3343, #3357). Listed first so it claims them before `cargo`,
+      # and with every update type, a major bump included.
+      saphyr:
+        patterns: ["saphyr*", "serde-saphyr"]
       cargo:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # The Cargo.lock files outside the workspace: the pest tool of the Datadog
+  # oracle and the crates.io name placeholder. Neither is shipped, but each is
+  # read by `cargo audit` (rust-audit.yml) and a stale lock there sat on open
+  # advisories (#3161) because only the root had an entry. Security updates
+  # come immediately whatever the schedule; this entry also keeps them current.
+  # tests/test_ci/test_dependabot.py fails for a tracked lock without an entry.
+  - package-ecosystem: "cargo"
+    directories:
+      - "/scripts/engine/oracles/datadog"
+      - "/publishing/placeholders/crates/opentide"
+    target-branch: "development"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps-dev)"
+    groups:
+      cargo-tools:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # Every package-lock.json: the napi-rs binding (its own entry below), the editor and WebAssembly
+  # packages (packages/), and the engine's test tooling (highlights/test, the
+  # local npm registry, the Elastic oracle). One grouped PR for minor and patch
+  # bumps; a major bump gets its own.
+  - package-ecosystem: "npm"
+    directories:
+      - "/highlights/test"
+      - "/packages/lsp-client"
+      - "/packages/lsp-worker"
+      - "/packages/wasi-host"
+      - "/scripts/engine/npm-local-registry"
+      - "/scripts/engine/oracles/elastic"
+    target-branch: "development"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+      prefix-development: "chore(deps-dev)"
+    ignore:
+      # verdaccio 7 needs Node 24; the release smoke (release-pipeline.yml,
+      # scripts/build/smoke_release.sh) runs the local-registry test on Node 22,
+      # the oldest runtime it installs the npm package on. Lift this with that.
+      - dependency-name: "verdaccio"
+        update-types: ["version-update:semver-major"]
+    groups:
+      npm:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # bindings/node pins its own @opentide/* packages (the six native packages and
+  # the alias) to 0.0.0 on purpose: the release train writes the product's
+  # version into them (scripts/engine/release.py npm-version) and checks the
+  # lockstep (release.py lockstep --npm). A bump to a published version is not
+  # an update, so Dependabot ignores them. This entry is split from the one
+  # above only so the ignore stays scoped to this directory.
+  - package-ecosystem: "npm"
+    directory: "/bindings/node"
+    target-branch: "development"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+      prefix-development: "chore(deps-dev)"
+    ignore:
+      - dependency-name: "@opentide/*"
+      # The types follow Node 22, the runtime CI builds and tests the binding
+      # on: a newer major would type-check APIs Node 22 does not have.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+    groups:
+      npm-node-binding:
         patterns: ["*"]
         update-types: ["minor", "patch"]

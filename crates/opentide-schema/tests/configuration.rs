@@ -1279,6 +1279,65 @@ fn an_empty_visibility_table_is_skipped_and_no_other() {
     }
 }
 
+#[test]
+fn the_workspace_check_reads_modifiers_with_their_own_reader() {
+    // #2672: `validate --check configuration` reports a modifier's fault
+    // under the modifier codes, as the editor does, and never as the model's
+    // `unknown_key` on `modifiers`; a status condition names a status of the
+    // workspace's `deployment.toml`.
+    let modifier_findings = |text: &str| -> Vec<(String, String)> {
+        let resolved = config_toml::parse(text).unwrap();
+        checks::workspace_issues(resolved.node())
+            .into_iter()
+            .filter(|issue| {
+                issue
+                    .field_path
+                    .first()
+                    .is_some_and(|key| key == "modifiers")
+            })
+            .map(|issue| (issue.code, issue.message))
+            .collect()
+    };
+    let legacy = modifier_findings(
+        "[[platforms.sentinel.modifiers]]\nconditions = { default = true }\n\
+         modifications = { query = \"q\" }\n",
+    );
+    assert_eq!(legacy.len(), 1, "{legacy:?}");
+    assert_eq!(legacy[0].0, "modifier_legacy_syntax");
+    assert!(
+        legacy[0]
+            .1
+            .starts_with("platforms/sentinel.toml.modifiers.0"),
+        "{legacy:?}"
+    );
+    let protected = modifier_findings(
+        "[[platforms.sentinel.modifiers]]\nconditions = { default = true }\n\
+         set = { status = \"x\" }\n",
+    );
+    assert_eq!(protected.len(), 1, "{protected:?}");
+    assert_eq!(protected[0].0, "modifier_invalid");
+    let statuses = "[[platforms.sentinel.modifiers]]\nconditions = { status = [\"LIVE\"] }\n\
+                    set = { query = \"q\" }\n";
+    let bundled = modifier_findings(statuses);
+    assert_eq!(bundled.len(), 1, "{bundled:?}");
+    assert_eq!(bundled[0].0, "modifier_invalid");
+    assert!(
+        bundled[0].1.contains("No status is named `LIVE`"),
+        "{bundled:?}"
+    );
+    let own = modifier_findings(&format!(
+        "[deployment]\nstatuses = [{{ name = \"LIVE\" }}]\n{statuses}"
+    ));
+    assert_eq!(own, [], "the workspace's own status is known");
+    assert_eq!(
+        modifier_findings(
+            "[[platforms.sentinel.modifiers]]\nconditions = { default = true }\n\
+             set = { query = \"q\" }\n"
+        ),
+        []
+    );
+}
+
 /// `merge_sharing` over one `sharing.toml` layer, with the bundled statuses
 /// and tlp names.
 fn sharing_of(text: &str) -> opentide_schema::configuration::sharing::Sharing {
@@ -1546,6 +1605,161 @@ fn bitdefender_tenant_targets_set_exactly_one_list() {
         assert_eq!(errors[0].field_path(), ["targets"], "{targets}");
         assert!(errors[0].message.contains(SHAPE), "{targets}: {errors:?}");
     }
+}
+
+/// sysdig-1.1, Tenant setup: `policies` is a table of the policy types a
+/// custom rule joins, each an array of `{ id, name }` with distinct ids of
+/// at least 1, `name` a label only. Every other shape, a list of names
+/// included, is `sysdig_tenant_policies`, at the value it concerns, with the
+/// finding's code the constraint's own.
+#[test]
+fn sysdig_tenant_policies_are_keyed_by_policy_type() {
+    use opentide_schema::configuration::models::{SysdigSetup, SysdigTenantPolicy};
+    const SETUP: &str = "url = \"https://s\"\napi_token = \"$SYSDIG\"\n";
+    let setup: SysdigSetup = read_model(SETUP);
+    assert!(setup.policies.is_empty());
+    let setup: SysdigSetup = read_model(&format!(
+        "{SETUP}[policies]\nfalco = [{{ id = 101, name = \"runtime\" }}, {{ id = 103 }}]\n\
+         awscloudtrail = [{{ id = 102 }}]\nokta = []\n"
+    ));
+    assert_eq!(
+        setup.policies.keys().collect::<Vec<_>>(),
+        ["falco", "awscloudtrail", "okta"]
+    );
+    assert_eq!(
+        setup.policies["falco"],
+        [
+            SysdigTenantPolicy {
+                id: 101,
+                name: Some("runtime".to_owned())
+            },
+            SysdigTenantPolicy {
+                id: 103,
+                name: None
+            },
+        ]
+    );
+}
+
+/// The editor schema of a Sysdig tenant's `policies`: a table whose keys are
+/// the ten policy types a custom rule joins, each an array of `{ id, name }`,
+/// so an editor completes the types and flags another key.
+#[test]
+fn sysdig_tenant_policies_editor_schema_names_the_policy_types() {
+    let schemas = opentide_schema::generate::configuration::configuration_schemas();
+    let (_, schema) = schemas
+        .iter()
+        .find(|(name, _)| name.contains("sysdig"))
+        .expect("a sysdig configuration schema");
+    let policies = &schema["$defs"]["SysdigSetup"]["properties"]["policies"];
+    assert_eq!(policies["type"], "object", "{policies}");
+    let types: Vec<&str> = policies["propertyNames"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    assert_eq!(types, opentide_core::sysdig::TARGET_POLICY_TYPES);
+    assert_eq!(policies["additionalProperties"]["type"], "array");
+    assert!(
+        policies["additionalProperties"]["items"]["$ref"]
+            .as_str()
+            .is_some_and(|reference| reference.ends_with("SysdigTenantPolicy")),
+        "{policies}"
+    );
+}
+
+/// [`sysdig_tenant_policies_are_keyed_by_policy_type`]: each shape refused,
+/// by its code, at its path.
+#[test]
+fn sysdig_tenant_policies_refuse_every_other_shape() {
+    use opentide_schema::configuration::errors::code_of;
+    use opentide_schema::configuration::models::SysdigSetup;
+    const SETUP: &str = "url = \"https://s\"\napi_token = \"$SYSDIG\"\n";
+    for (policies, code, path, message) in [
+        (
+            "policies = [\"runtime\"]\n",
+            "sysdig_tenant_policies",
+            &["policies"][..],
+            "policies is a table of policy types",
+        ),
+        (
+            "policies = 7\n",
+            "sysdig_tenant_policies",
+            &["policies"][..],
+            "policies is a table of policy types",
+        ),
+        (
+            "[policies]\nmalware = [{ id = 1 }]\n",
+            "sysdig_tenant_policies",
+            &["policies", "malware"][..],
+            "\"malware\" is not a policy type a custom rule joins",
+        ),
+        (
+            "[policies]\nfalco = { id = 1 }\n",
+            "sysdig_tenant_policies",
+            &["policies", "falco"][..],
+            "policies.falco is an array",
+        ),
+        (
+            "[policies]\nfalco = [1]\n",
+            "sysdig_tenant_policies",
+            &["policies", "falco", "0"][..],
+            "each policy of policies.falco is a table",
+        ),
+        (
+            "[policies]\nfalco = [{ name = \"x\" }]\n",
+            "sysdig_tenant_policies",
+            &["policies", "falco", "0"][..],
+            "a policy of policies.falco has no id",
+        ),
+        (
+            "[policies]\nfalco = [{ id = 0 }]\n",
+            "sysdig_tenant_policies",
+            &["policies", "falco", "0", "id"][..],
+            "id is a Sysdig policy id",
+        ),
+        (
+            "[policies]\nfalco = [{ id = \"101\" }]\n",
+            "sysdig_tenant_policies",
+            &["policies", "falco", "0", "id"][..],
+            "id is a Sysdig policy id",
+        ),
+        (
+            "[policies]\nfalco = [{ id = 1, name = 2 }]\n",
+            "sysdig_tenant_policies",
+            &["policies", "falco", "0", "name"][..],
+            "name is a string",
+        ),
+        (
+            "[policies]\nfalco = [{ id = 1, type = \"falco\" }]\n",
+            "sysdig_tenant_policies",
+            &["policies", "falco", "0", "type"][..],
+            "\"type\" is not a key of a policy",
+        ),
+        (
+            "[policies]\nfalco = [{ id = 1 }, { id = 1 }]\n",
+            "sysdig_tenant_policies",
+            &["policies", "falco", "1"][..],
+            "policies.falco names policy 1 twice",
+        ),
+    ] {
+        let (value, errors) = model_of::<SysdigSetup>(&format!("{SETUP}{policies}"));
+        assert!(value.is_none(), "{policies}");
+        assert_eq!(errors.len(), 1, "{policies}: {errors:?}");
+        assert_eq!(code_of(errors[0].kind), code, "{policies}");
+        assert_eq!(errors[0].field_path(), path, "{policies}");
+        assert!(
+            errors[0].message.contains(message),
+            "{policies}: {}",
+            errors[0].message
+        );
+    }
+    // An entry whose `id` is wrong and that has a stray key reports both.
+    let (_, errors) = model_of::<SysdigSetup>(&format!(
+        "{SETUP}[policies]\nfalco = [{{ id = -1, x = 1 }}]\nokta = [{{}}]\n"
+    ));
+    assert_eq!(errors.len(), 3, "{errors:?}");
 }
 
 #[test]

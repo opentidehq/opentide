@@ -195,6 +195,16 @@ fn each_rule_is_read_back_by_the_id_a_deploy_addresses_and_reported() {
                 "drifted".into()
             ),
             (
+                "eu".into(),
+                "00000000-0000-4000-8051-000000000004".into(),
+                "not_deployed".into()
+            ),
+            (
+                "eu".into(),
+                "00000000-0000-4000-8051-000000000005".into(),
+                "not_deployed".into()
+            ),
+            (
                 "us".into(),
                 "00000000-0000-4000-8051-000000000001".into(),
                 "not_deployed".into()
@@ -203,6 +213,16 @@ fn each_rule_is_read_back_by_the_id_a_deploy_addresses_and_reported() {
                 "us".into(),
                 "00000000-0000-4000-8051-000000000003".into(),
                 "lingering".into()
+            ),
+            (
+                "us".into(),
+                "00000000-0000-4000-8051-000000000004".into(),
+                "not_deployed".into()
+            ),
+            (
+                "us".into(),
+                "00000000-0000-4000-8051-000000000005".into(),
+                "not_deployed".into()
             ),
         ]
     );
@@ -222,7 +242,7 @@ fn each_rule_is_read_back_by_the_id_a_deploy_addresses_and_reported() {
     );
     assert_eq!(
         *at(&report.outcome.data["summary"], "rules"),
-        Json::from(5usize)
+        Json::from(9usize)
     );
     let drifted = at(&report.outcome.data["findings"], "1");
     assert_eq!(*at(drifted, "expect"), Json::str("disabled"));
@@ -249,7 +269,7 @@ fn the_markdown_report_is_written_for_an_issue_and_drift_can_be_allowed() {
     assert_eq!(report.outcome.status, Status::Issues);
     let text = std::fs::read_to_string(ws.path().join("drift.md")).unwrap();
     assert!(
-        text.starts_with("<!-- opentide-drift -->\n# opentide drift: 4 rules out of step"),
+        text.starts_with("<!-- opentide-drift -->\n# opentide drift: 8 rules out of step"),
         "{text}"
     );
     assert!(text.contains("## Changed on the tenant (1)"), "{text}");
@@ -257,7 +277,7 @@ fn the_markdown_report_is_written_for_an_issue_and_drift_can_be_allowed() {
         text.contains("| `isEnabled` | changed | `false` | `true` |"),
         "{text}"
     );
-    assert!(text.contains("## Never recorded as deployed (2)"), "{text}");
+    assert!(text.contains("## Never recorded as deployed (6)"), "{text}");
 }
 
 #[test]
@@ -268,7 +288,7 @@ fn a_platform_without_read_back_is_unsupported_never_a_pass() {
     assert_eq!(report.outcome.exit_code, ExitCode::Success);
     assert_eq!(
         *at(&report.outcome.data["summary"], "unsupported"),
-        Json::from(5usize)
+        Json::from(9usize)
     );
     assert_eq!(
         *at(&report.outcome.data["platforms"], "0/supported"),

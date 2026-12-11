@@ -5,13 +5,22 @@ The recorder starts it on a free loopback port (printed on the first line of std
 routes ``login.microsoftonline.com`` and ``graph.microsoft.com`` to it. It holds custom
 detection rules by their client-provided ``id`` (``opentide-`` and the rule's uuid, #1886):
 
+- ``GET {base}/{id}`` answers a rule it holds as Graph stores it (200; microsoft-defender-1.3,
+  Stored rule comparison): with the members Graph writes itself (``createdBy``,
+  ``lastModifiedDateTime``, ``schedule.period``, ``impactedAssets``, ...), 24 hours as
+  ``P1D``, a lookback the rule did not send as the one Graph fixes for the frequency, and
+  the empty entity and action kinds dropped; and 404 for an id it does not hold. It holds
+  ``opentide-...0000d2`` with its frequency and host mapping changed on the tenant,
+  ``...0000d6`` with an earlier query, and ``...0000d8`` as the deploy sends it; and it
+  refuses to read ``...0000d9`` (403, an app registration without the permission), which
+  a dry run reports as ``microsoft_defender_rule_unread`` (#3437);
 - ``PATCH {base}/{id}`` refuses a query holding ``// refused`` (400), updates a rule it
   holds (200), and answers 404 with no body for an id it does not hold;
 - ``POST {base}`` creates the rule under its ``id`` (201), or answers 409 when that id
   exists or another rule holds its display name or alert title; the id ``opentide-...0000d3``
-  is created by "another run" when its first ``PATCH`` answers 404, so its ``POST`` meets
-  the 409; the rule ``...0000d7`` opentide 1.0.0 left under its bare uuid, renamed since,
-  still holds the alert title ``Defender name held rule``;
+  is created by "another run" when its ``GET`` answers 404, so its ``POST`` meets the 409;
+  the rule ``...0000d7`` opentide 1.0.0 left under its bare uuid, renamed since, still holds
+  the alert title ``Defender name held rule``;
 - ``DELETE {base}/{id}`` deletes a rule (204), or answers 404;
 - ``GET {base}`` lists the rules ``generate extract`` imports, in the beta shape, over two
   pages: one opentide deployed (``opentide-<uuid>``) and the copy 1.0.0 left of it under the
@@ -42,18 +51,162 @@ DEFAULT_SCHEMA = [
     ("DeviceName", "String"),
     ("ReportId", "Int64"),
 ]
-# The rules the tenant holds, by id: the golden deploy's update target, and a rule opentide
-# 1.0.0 deployed under its bare uuid, renamed since, whose alert title is still the one the
-# golden deploy's rule d7 sends (#1886).
+# The golden deploy's rules as an earlier deploy wrote them (the PATCH body): each kind of
+# entity and action sent, empty when unset.
+ENTITY_KINDS = [
+    "hosts", "accounts", "mailboxes", "files", "processes", "ips", "urls", "dns",
+    "registryValues", "mailMessages", "mailClusters", "cloudApplications",
+    "oAuthApplications", "securityGroups", "azureResources", "amazonResources",
+    "googleCloudResources",
+]  # fmt: skip
+ACTION_KINDS = [
+    "isolateDevices", "collectInvestigationPackages", "runAntivirusScans",
+    "initiateInvestigations", "restrictAppExecutions", "allowFiles", "blockFiles",
+    "stopAndQuarantineFiles", "disableUsers", "forceUserPasswordResets",
+    "markUsersAsCompromised", "softDeleteEmails", "hardDeleteEmails",
+    "moveEmailsToDeletedItems", "moveEmailsToInbox", "moveEmailsToJunk",
+]  # fmt: skip
+GOLDEN = "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; "
+
+
+def _written(
+    name: str, said: str, query: str, frequency: str, lookback: str, host: dict[str, str]
+) -> dict[str, Any]:
+    """A golden rule as a deploy's PATCH wrote it: *said* ends its description."""
+    entities: dict[str, list[Any]] = {kind: [] for kind in ENTITY_KINDS}
+    entities["hosts"] = [host]
+    description = GOLDEN + said + "\n"
+    return {
+        "displayName": name,
+        "description": description,
+        "status": "enabled",
+        "queryCondition": {"queryText": query},
+        "schedule": {"frequency": frequency, "lookback": lookback},
+        "detectionAction": {
+            "alertTemplate": {
+                "title": name,
+                "description": description,
+                "severity": "high",
+                "entityMappings": entities,
+                "customDetails": {},
+                "eventGroupingKind": "alertPerEvent",
+            },
+            "automatedActions": {kind: [] for kind in ACTION_KINDS},
+            "organizationalScope": {"deviceGroups": []},
+            "incidentConfiguration": {"isExcludedFromIncidentCorrelation": False},
+        },
+    }
+
+
+# The rules the tenant holds, by id: the golden deploy's rule d2, whose frequency and host
+# mapping an analyst changed on the tenant; d6 with the query it had before; d8 as the
+# deploy sends it; and a rule opentide 1.0.0 deployed under its bare uuid, renamed since,
+# whose alert title is still the one the golden deploy's rule d7 sends (#1886).
 CREATED: dict[str, dict[str, Any]] = {
-    "opentide-00000000-0000-4000-8047-0000000000d2": {},
+    "opentide-00000000-0000-4000-8047-0000000000d2": _written(
+        "Defender update rule",
+        "the tenant holds it with its frequency and host mapping changed on the tenant: "
+        "a GET, then one PATCH naming both.",
+        "DeviceProcessEvents\n| take 1\n",
+        "PT3H",
+        "PT4H",
+        {"deviceIdColumn": "DeviceId", "nameColumn": "DeviceName"},
+    ),
+    "opentide-00000000-0000-4000-8047-0000000000d6": _written(
+        "Defender refused rule",
+        "the tenant holds an earlier query and refuses the update (400): the rule fails and "
+        "the run goes on.",
+        "DeviceProcessEvents\n| take 1\n",
+        "PT1H",
+        "PT4H",
+        {"deviceIdColumn": "DeviceId"},
+    ),
+    "opentide-00000000-0000-4000-8047-0000000000d8": _written(
+        "Defender unchanged rule",
+        "the tenant holds it as the body has it, in Graph's own form (P1D for 24 hours, empty "
+        "kinds dropped, the members Graph writes): a GET, and nothing written.",
+        "DeviceProcessEvents\n| take 1\n",
+        "PT24H",
+        "P30D",
+        {"deviceIdColumn": "DeviceId"},
+    ),
     "00000000-0000-4000-8047-0000000000d7": {
         "displayName": "Defender name held rule (1.0.0)",
         "detectionAction": {"alertTemplate": {"title": "Defender name held rule"}},
     },
 }
-# Ids another run creates as soon as this run's PATCH has found none.
+# Ids whose GET Graph refuses (403): a dry run warns that it could not read them (#3437).
+READ_REFUSED = {"opentide-00000000-0000-4000-8047-0000000000d9"}
+# Ids another run creates as soon as this run's GET has found none.
 RACING = {"opentide-00000000-0000-4000-8047-0000000000d3"}
+# How Graph stores a frequency, and the `period` it derives from it.
+FREQUENCIES = {
+    "PT0S": ("PT0S", "0"),
+    "PT0H": ("PT0S", "0"),
+    "PT1H": ("PT1H", "1H"),
+    "PT3H": ("PT3H", "3H"),
+    "PT12H": ("PT12H", "12H"),
+    "PT24H": ("P1D", "24H"),
+    "P1D": ("P1D", "24H"),
+}
+# The lookback Graph fixes for a frequency when the rule sends none.
+LOOKBACKS = {"0": "PT0S", "1H": "PT4H", "3H": "PT12H", "12H": "P2D", "24H": "P30D"}
+# The impacted asset Graph mirrors from a host mapping.
+IMPACTED_DEVICE = {
+    "@odata.type": "#microsoft.graph.security.impactedDeviceAsset",
+    "identifier": "deviceId",
+}
+
+
+def _filled(members: dict[str, Any]) -> dict[str, Any]:
+    """*members* without the empty ones, as Graph answers the kinds a rule leaves empty."""
+    return {key: value for key, value in members.items() if value not in ([], {}, None, "")}
+
+
+def _stored(remote: str, rule: dict[str, Any]) -> dict[str, Any]:
+    """*rule* as Graph answers ``GET {base}/{id}``: its own members and forms."""
+    schedule = dict(rule.get("schedule", {}))
+    frequency, period = FREQUENCIES.get(schedule.get("frequency", ""), ("PT1H", "1H"))
+    schedule.update(
+        frequency=frequency,
+        lookback=schedule.get("lookback") or LOOKBACKS[period],
+        period=period,
+        nextRunDateTime="2099-01-01T01:00:00Z",
+    )
+    action = dict(rule.get("detectionAction", {}))
+    template = dict(action.get("alertTemplate", {}))
+    entities = _filled(template.get("entityMappings", {}))
+    template.update(
+        entityMappings=entities,
+        category=None,
+        mitreTechniques=[],
+        impactedAssets=[IMPACTED_DEVICE] if "hosts" in entities else [],
+    )
+    action.update(alertTemplate=template)
+    for kinds in ("automatedActions", "organizationalScope"):
+        if kinds in action:
+            action[kinds] = _filled(action[kinds])
+    stored = {key: value for key, value in rule.items() if key != "id"}
+    stored.update(
+        schedule=schedule,
+        detectionAction=_filled(action),
+        queryCondition={
+            **rule.get("queryCondition", {}),
+            "lastModifiedDateTime": "2099-01-01T00:00:00Z",
+        },
+    )
+    return {
+        "id": remote,
+        **stored,
+        "isEnabled": rule.get("status") == "enabled",
+        "detectorId": "00000000-0000-0000-0000-000000000000",
+        "contentProvenance": None,
+        "createdBy": "00000000-0000-4000-8000-00000000c11d",
+        "createdDateTime": "2099-01-01T00:00:00Z",
+        "lastModifiedBy": "00000000-0000-4000-8000-00000000c11d",
+        "lastModifiedDateTime": "2099-01-01T00:00:00Z",
+        "lastRunDetails": None,
+    }
 
 
 def _held(rule: dict[str, Any]) -> set[str]:
@@ -189,11 +342,25 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def do_GET(self) -> None:
-        # The custom detection rules `generate extract defender` lists (UC-4.4b):
-        # two pages, the second through `@odata.nextLink`.
+        # One rule, read before deploy writes it (#3404); or the custom detection rules
+        # `generate extract defender` lists (UC-4.4b): two pages, the second through
+        # `@odata.nextLink`.
         if not self._authorised():
             return
-        if self.path == RULES:
+        if self.path.startswith(RULES + "/"):
+            remote = self.path.removeprefix(RULES + "/")
+            if remote in READ_REFUSED:
+                self._error(403, "Forbidden", "Insufficient privileges to complete the operation.")
+                return
+            if remote in CREATED:
+                self._json(200, _stored(remote, CREATED[remote]))
+                return
+            if remote in RACING:
+                # Another run creates it now: this run's POST meets a 409.
+                RACING.discard(remote)
+                CREATED[remote] = {}
+            self._error(404, "NotFound", f"Detection rule {remote} was not found.")
+        elif self.path == RULES:
             self._json(
                 200,
                 {
@@ -270,10 +437,6 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, "BadRequest", "The query is not valid for a custom detection.")
             return
         if remote not in CREATED:
-            if remote in RACING:
-                # Another run creates it now: this run's POST meets a 409.
-                RACING.discard(remote)
-                CREATED[remote] = {}
             # Graph's answer to an id it does not know: no body at all.
             self._send(404, b"")
             return

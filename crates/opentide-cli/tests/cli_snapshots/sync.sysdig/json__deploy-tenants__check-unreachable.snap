@@ -1,0 +1,49 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: sync.sysdig/json/deploy-tenants/check-unreachable
+---
+args: opentide --json sync sysdig --check
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "check": true,
+  "command": "sync sysdig",
+  "duration_ms": 0,
+  "error": "Sysdig sync failed on lab: Cannot reach sysdig tenant 'lab' at https://sysdig-tenant.invalid: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "sysdig_sync_failed",
+    "crash_log": null,
+    "message": "Sysdig sync failed on lab: Cannot reach sysdig tenant 'lab' at https://sysdig-tenant.invalid: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)",
+    "suggestion": null
+  },
+  "message": "Sysdig sync failed on lab: Cannot reach sysdig tenant 'lab' at https://sysdig-tenant.invalid: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)",
+  "next_actions": [],
+  "ok": false,
+  "platform": "sysdig",
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {
+    "changed": 0,
+    "failed": 1,
+    "requests": 0,
+    "tenants": 1,
+    "unchanged": 0
+  },
+  "tenants": [
+    {
+      "changed": [],
+      "counts": null,
+      "error": "Cannot reach sysdig tenant 'lab' at https://sysdig-tenant.invalid: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)",
+      "folder": ".opentide/catalogs/sysdig/lab",
+      "requests": 0,
+      "seconds": 0.0,
+      "status": "failed",
+      "tenant": "lab"
+    }
+  ]
+}
+
+━━━ stderr · empty

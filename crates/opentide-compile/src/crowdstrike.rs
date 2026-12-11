@@ -62,7 +62,7 @@ pub fn fix_datetime(timestamp: &str) -> String {
         return at.to_string();
     }
     if let Ok(at) = joined.parse::<jiff::civil::DateTime>()
-        && let Ok(at) = at.to_zoned(jiff::tz::TimeZone::UTC)
+        && let Ok(at) = at.to_zoned_datetime(jiff::tz::TimeZone::UTC)
     {
         return at.timestamp().to_string();
     }

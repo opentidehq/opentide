@@ -11,18 +11,22 @@ use crate::generate::Draw;
 /// When `items` is empty.
 pub fn weighted<'t, T>(draw: &mut Draw<'_, '_>, items: &'t [(u32, T)]) -> &'t T {
     let total: usize = items.iter().map(|(weight, _)| *weight as usize).sum();
+    let Some(((_, last), rest)) = items.split_last() else {
+        panic!("weighted: no items");
+    };
     if total == 0 {
         return &items[0].1;
     }
     let mut at = draw.below(total);
-    for (weight, item) in items {
+    // `at` is below the sum of the weights, so when no earlier item takes it the last does.
+    for (weight, item) in rest {
         let weight = *weight as usize;
         if at < weight {
             return item;
         }
         at -= weight;
     }
-    &items[items.len() - 1].1
+    last
 }
 
 /// A list of `min` to `max` items. The length is drawn first, then each item:

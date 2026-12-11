@@ -13,6 +13,73 @@ use opentide_falco::{Catalog, Context};
 
 use crate::tide::yaml::YamlNode;
 
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use opentide_core::sysdig::{TenantNames, Tenants};
+
+thread_local! {
+    /// The workspace's snapshotted Sysdig tenants for the analysis running
+    /// on this thread ([`with_sysdig_tenants`]).
+    static SYSDIG_TENANTS: RefCell<Option<Arc<Tenants>>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with `tenants` as the workspace's snapshotted Sysdig tenants
+/// (sysdig-1.1 1.7, #3493): a Sysdig block's condition, macros and
+/// `append_to_rule` then resolve against the snapshots of the tenants the
+/// rule deploys to. `None` keeps what an enclosing call set (a host with
+/// no snapshots of its own inside one that read them); outside every call,
+/// no snapshot, as before.
+///
+/// The scope is the calling thread's, as `opentide_ecs::with_declared_fields`'s
+/// is: each entry point of this crate sets it from its host
+/// ([`crate::WorkspaceHost::sysdig_tenants`]) around the work it does, on
+/// the thread that does it. So the language server sets it per request,
+/// from the request's root, on whichever of its threads analyses the
+/// document (its `SessionHost`), and `lint`'s rayon jobs set it per file,
+/// from `queries::Profiles`. Nothing set on one thread is seen on another,
+/// and nothing outlives the call that set it.
+pub fn with_sysdig_tenants<R>(tenants: Option<Arc<Tenants>>, f: impl FnOnce() -> R) -> R {
+    let Some(tenants) = tenants else {
+        return f();
+    };
+    let tenants = Some(tenants);
+    struct Restore(Option<Arc<Tenants>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            SYSDIG_TENANTS.with(|cell| *cell.borrow_mut() = previous);
+        }
+    }
+    let previous = SYSDIG_TENANTS.with(|cell| cell.replace(tenants));
+    let _restore = Restore(previous);
+    f()
+}
+
+/// The snapshotted tenants a block deploys to: those its `tenants` names,
+/// else every one with a snapshot.
+pub(crate) fn block_tenants(block: Node<'_>) -> Vec<(String, Arc<TenantNames>)> {
+    SYSDIG_TENANTS.with(|cell| {
+        let Some(all) = cell.borrow().clone() else {
+            return Vec::new();
+        };
+        let named: Option<Vec<String>> =
+            block
+                .get("tenants")
+                .and_then(|t| t.as_sequence())
+                .map(|tenants| {
+                    tenants
+                        .iter()
+                        .filter_map(|t| t.as_str().map(str::to_owned))
+                        .collect()
+                });
+        all.iter()
+            .filter(|(tenant, _)| named.as_ref().is_none_or(|named| named.contains(*tenant)))
+            .map(|(tenant, names)| (tenant.clone(), Arc::clone(names)))
+            .collect()
+    })
+}
+
 /// The Falco context of the value at `field_path` in the object `source`.
 pub fn falco_context(source: &str, field_path: &[String]) -> Context {
     let object = crate::tide::yaml::parse(opentide_core::strip_bom(source));
@@ -28,8 +95,11 @@ pub(crate) fn context_for(block: Option<Node<'_>>, field_path: &[String]) -> Con
         return Context::default();
     };
     let text = |v: Option<Node<'_>>| v.and_then(|v| v.as_str()).map(str::to_string);
+    // A Sysdig block's condition: the Sysdig agent's profile (sysdig-1.1).
     let mut ctx = Context {
         source: text(block.get("source")).filter(|s| !s.trim().is_empty()),
+        sysdig: true,
+        tenants: block_tenants(block),
         ..Context::default()
     };
     if let Some(macros) = block.get("macros").and_then(|m| m.as_sequence()) {
@@ -65,34 +135,6 @@ pub(crate) fn context_for(block: Option<Node<'_>>, field_path: &[String]) -> Con
     ctx
 }
 
-/// `falco_unknown_source` on the block's `source` when no Falco plugin the
-/// engine knows defines it: its fields are then not checked.
-pub(crate) fn source_diagnostics(source: &str, block: Node<'_>) -> Vec<Diagnostic> {
-    let Some(name) = block.get("source").and_then(|s| s.as_str()) else {
-        return Vec::new();
-    };
-    if Catalog::cached().source(name).is_some() {
-        return Vec::new();
-    }
-    let path = ["configurations", "sysdig", "source"];
-    let known: Vec<String> = Catalog::cached()
-        .sources
-        .iter()
-        .map(|s| format!("`{}`", s.name))
-        .collect();
-    vec![
-        Diagnostic::warning(
-            codes::FALCO_UNKNOWN_SOURCE,
-            format!(
-                "`{name}` is not an event source the engine knows ({}); its fields are not checked",
-                known.join(", ")
-            ),
-            crate::tide::elastic::path_range(source, &path),
-        )
-        .with_field_path(path.iter().map(|p| p.to_string()).collect()),
-    ]
-}
-
 /// `falco_unknown_rule` on `append_to_rule` when the Falco default rules have
 /// no rule by that name. Falco OSS refuses the append; on a Sysdig tenant it may
 /// tune a rule Sysdig manages, so it is a warning.
@@ -100,7 +142,19 @@ pub(crate) fn tuning_diagnostics(source: &str, block: Node<'_>) -> Vec<Diagnosti
     let Some(name) = block.get("append_to_rule").and_then(|s| s.as_str()) else {
         return Vec::new();
     };
-    if name.trim().is_empty() || Catalog::cached().rules.contains_key(name) {
+    if name.trim().is_empty() {
+        return Vec::new();
+    }
+    // With a snapshot, the rule must be one each tenant has (sysdig-1.1 1.7).
+    let tenants = block_tenants(block);
+    let lacking: Vec<&str> = tenants
+        .iter()
+        .filter(|(_, names)| !names.rules.contains(name))
+        .map(|(tenant, _)| tenant.as_str())
+        .collect();
+    if tenants.is_empty() && Catalog::cached().rules.contains_key(name)
+        || !tenants.is_empty() && lacking.is_empty()
+    {
         return Vec::new();
     }
     let path = ["configurations", "sysdig", "append_to_rule"];
@@ -112,23 +166,41 @@ pub(crate) fn tuning_diagnostics(source: &str, block: Node<'_>) -> Vec<Diagnosti
         || crate::tide::elastic::path_range(source, &path),
         |(span, _, _)| opentide_core::span_to_range(source, span),
     );
-    let mut d = Diagnostic::warning(
-        codes::FALCO_UNKNOWN_RULE,
-        format!(
-            "`{name}` is not a rule of the Falco default rules: Falco refuses to append to it, and on Sysdig it must be a rule the tenant has"
-        ),
-        range,
-    )
+    let mut d = if tenants.is_empty() {
+        Diagnostic::warning(
+            codes::FALCO_UNKNOWN_RULE,
+            format!(
+                "`{name}` is not a rule of the Falco default rules: Falco refuses to append to it, and on Sysdig it must be a rule the tenant has"
+            ),
+            range,
+        )
+    } else {
+        Diagnostic::error(
+            codes::FALCO_UNKNOWN_RULE,
+            format!(
+                "`{name}` is not a rule of the snapshot of {}: Sysdig refuses to append to a rule its tenant lacks",
+                opentide_falco::tenants_shown(&lacking)
+            ),
+            range,
+        )
+    }
     .with_field_path(field_path.clone());
-    if let Some(near) =
-        opentide_falco::near_miss(name, Catalog::cached().rules.keys().map(String::as_str))
+    let candidates: Vec<&str> = if tenants.is_empty() {
+        Catalog::cached().rules.keys().map(String::as_str).collect()
+    } else {
+        tenants
+            .iter()
+            .flat_map(|(_, names)| names.rules.iter().map(String::as_str))
+            .collect()
+    };
+    if let Some(near) = opentide_falco::near_miss(name, candidates.into_iter())
         && let Some((span, style, place)) = value
         && let Some(written) = crate::tide::yaml_fix(
             source,
             (style, Some(place)),
             span,
             (&near, &near),
-            span.start == place.start,
+            true,
             &mut crate::tide::ReadBack::of(place),
         )
     {
@@ -238,4 +310,66 @@ pub(crate) fn exception_diagnostics(source: &str, block: Node<'_>) -> Vec<Diagno
             d.with_field_path(path.iter().map(|p| p.to_string()).collect())
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{block_tenants, value_span, with_sysdig_tenants};
+    use opentide_core::sysdig::{TenantNames, Tenants};
+    use std::sync::Arc;
+
+    /// #3493 (c): a nested `None` (a host with no snapshot of its own) keeps
+    /// the enclosing scope's tenants, a nested `Some` replaces them until it
+    /// returns, and leaving the outer scope leaves none.
+    #[test]
+    fn a_nested_none_keeps_the_outer_scopes_tenants() {
+        let tenants = |names: &[&str]| -> Arc<Tenants> {
+            Arc::new(
+                names
+                    .iter()
+                    .map(|name| ((*name).to_owned(), Arc::new(TenantNames::default())))
+                    .collect(),
+            )
+        };
+        let object = crate::tide::yaml::parse("configurations:\n  sysdig:\n    source: syscall\n")
+            .expect("the object");
+        let block = object
+            .node()
+            .get("configurations")
+            .and_then(|c| c.get("sysdig"))
+            .expect("the block");
+        let seen = || -> Vec<String> { block_tenants(block).into_iter().map(|(t, _)| t).collect() };
+        assert!(seen().is_empty());
+        with_sysdig_tenants(Some(tenants(&["eu3"])), || {
+            assert_eq!(seen(), ["eu3"]);
+            with_sysdig_tenants(None, || assert_eq!(seen(), ["eu3"]));
+            with_sysdig_tenants(Some(tenants(&["us2"])), || assert_eq!(seen(), ["us2"]));
+            assert_eq!(seen(), ["eu3"]);
+        });
+        assert!(seen().is_empty());
+        with_sysdig_tenants(None, || assert!(seen().is_empty()));
+    }
+
+    const PATH: [&str; 3] = ["configurations", "sysdig", "append_to_rule"];
+
+    #[test]
+    fn a_value_span_is_the_scalar_that_holds_the_text() {
+        let source = "configurations:\n  sysdig:\n    append_to_rule: \"Terminal shell\"\n";
+        let (span, _, place) = value_span(source, &PATH, "Terminal shell").expect("the value");
+        assert_eq!(source.get(span.start..span.end), Some("Terminal shell"));
+        assert_eq!(
+            source.get(place.start..place.end),
+            Some("\"Terminal shell\"")
+        );
+    }
+
+    #[test]
+    fn a_value_span_is_none_for_other_text_and_for_an_empty_value() {
+        let source = "configurations:\n  sysdig:\n    append_to_rule: Terminal shell\n";
+        assert!(value_span(source, &PATH, "Terminal shell").is_some());
+        assert!(value_span(source, &PATH, "Other rule").is_none());
+        assert!(value_span(source, &PATH, "").is_none());
+        let empty = "configurations:\n  sysdig:\n    append_to_rule: \"\"\n";
+        assert!(value_span(empty, &PATH, "").is_none());
+    }
 }

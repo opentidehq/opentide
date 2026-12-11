@@ -107,7 +107,9 @@ class OpentideError(Exception):
         partial: DeployOutcome | None = None,
         more_failures: Sequence[OpentideError] = (),
     ) -> None:
-        super().__init__(f"{code}: {message}")
+        # A connector's message may already lead with its code
+        # (``sysdig_policy_id: policy '0' ...``): it is not said twice.
+        super().__init__(message if message.startswith(f"{code}: ") else f"{code}: {message}")
         self.code = code
         self.message = message
         self.detail = detail
@@ -418,6 +420,23 @@ class Workspace:
         ``usage_invalid_choice`` for a *platform* ``--platform`` refuses
         (neither built in nor a loaded platform plugin's)."""
         return [TenantConfig._wrap(tenant) for tenant in _call(self._inner.tenants, platform)]
+
+    def sysdig_tenants(self) -> list[str]:
+        """The tenants with a Sysdig snapshot in the workspace, written by
+        ``opentide sync sysdig`` to ``.opentide/catalogs/sysdig/<tenant>/``,
+        sorted."""
+        return list(_call(self._inner.sysdig_tenants))
+
+    def sysdig_snapshot(self, tenant: str) -> Document | None:
+        """*tenant*'s Sysdig snapshot (sysdig-1.1): ``meta`` (``tenant``,
+        ``url``, ``taken``), ``policies``, ``rules``, ``macros`` and ``lists``,
+        as ``opentide sync sysdig`` wrote them; ``None`` when the workspace
+        has none. Raises :class:`OpentideError` ``sysdig_snapshot_invalid``
+        for a file that is not what a sync writes, ``io_error`` for one that
+        cannot be read, and ``usage_invalid_value`` for a *tenant* that cannot
+        name a folder."""
+        text = _call(self._inner.sysdig_snapshot, tenant)
+        return None if text is None else json.loads(text)
 
     def run_json(self, argv: Sequence[str]) -> Any:
         """:func:`run_json` on this workspace: ``opentide --json --repo
@@ -787,7 +806,7 @@ class Connection:
         operation: OperationName,
         body: bytes | None = None,
         *,
-        policies: Sequence[str] | None = None,
+        policies: Sequence[int | str] | None = None,
     ) -> DeployOutcome:
         """Applies *operation* to the rule *rule_id* on the tenant, sending
         *body* (a deploy plan's payload for this tenant) as its bytes. Returns
@@ -797,9 +816,11 @@ class Connection:
         (``{"kind": "Sigma"}``); the other operations raise
         ``usage_invalid_value`` without one.
 
-        *policies* are a Sysdig rule's runtime policies (the plan entry's
-        ``policies``, which a block that names its own carries); ``None``
-        takes the tenant's, as ``opentide deploy`` does.
+        *policies* are a Sysdig rule's runtime policies, Sysdig policy ids as
+        integers or decimal text (the plan entry's ``policies``, which a
+        block that names its own carries); ``None`` takes the tenant's for
+        the rule's source, as ``opentide deploy`` does. A policy name fails
+        the rule with ``sysdig_policy_id`` before any write.
 
         A whole deploy run (the plan, the deployment state, the retirements) is
         ``Workspace.run_json(["deploy", ...])``; this deploys one compiled rule.

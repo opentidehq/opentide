@@ -99,8 +99,8 @@ impl Reply {
 
     /// What a failed parser check is, read from the masked
     /// text: a 307 "Network Error" is the parser's timeout, a 502 to 504
-    /// that is not JSON a gateway's, a 401 the credential's, anything else a
-    /// refusal.
+    /// that is not JSON a gateway's, a 401 the credential's, any other 5xx,
+    /// 408 or 429 inconclusive (#3425), anything else a refusal.
     fn check_failure(&self, tenant: &str) -> Result<LiveCheck, ConnectorError> {
         let status = self.answer.status;
         let text = self.answer.text();
@@ -136,11 +136,23 @@ impl Reply {
                 format!("Splunk refused the credential (HTTP 401){reason}"),
             ));
         }
+        let detail = (!all.is_empty()).then_some(all);
+        if crate::error::is_inconclusive(status) {
+            // A server error, or a 408 or 429 still there after the
+            // retries, says nothing about the query (#3425).
+            return Err(ConnectorError::inconclusive(
+                PLATFORM,
+                tenant,
+                status,
+                format!("Splunk's parser answered HTTP {status} on {tenant}"),
+                detail,
+            ));
+        }
         Err(ConnectorError::refused(
             PLATFORM,
             tenant,
             format!("Splunk refused the query on {tenant}"),
-            (!all.is_empty()).then_some(all),
+            detail,
         ))
     }
 
@@ -286,6 +298,8 @@ fn entity_name(name: &str) -> String {
 
 /// The path of the saved searches under a namespace.
 const SAVED_SEARCHES: &str = "saved/searches/";
+/// The v2 search parser, under the namespace: a `POST` that only reads the query.
+const PARSER_V2: &str = "search/v2/parser";
 
 /// A saved search the tenant holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -559,6 +573,11 @@ impl Splunk {
             builder = builder
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .body(body);
+        }
+        if path.ends_with(PARSER_V2) {
+            // The parser only reads the query: a 408, a 429 or a gateway's
+            // 502, 503 or 504 is sent again (`crate::retry`, #3425).
+            builder = builder.idempotent();
         }
         let answer = crate::answer::exchange(cx, builder).await?;
         if looks_like_html(&answer) {
@@ -1118,7 +1137,7 @@ impl Splunk {
             .finish();
         let namespace = Self::namespace(cx)?;
         let reply = if v2 {
-            let path = format!("{namespace}search/v2/parser");
+            let path = format!("{namespace}{PARSER_V2}");
             Self::send(cx, crate::transport::Method::POST, &path, Some(form)).await?
         } else {
             let path = format!("{namespace}search/parser?{form}");
@@ -1789,6 +1808,55 @@ mod tests {
         );
         let error = reply(400, body).check_failure("lab").unwrap_err();
         assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    }
+
+    /// A parser check answered with a server error, or a 408 or 429 still
+    /// there after the retries, is inconclusive, not a refusal (#3425); a
+    /// gateway's page stays the gateway's.
+    #[test]
+    fn a_parser_check_answered_with_a_server_error_is_inconclusive() {
+        let reply = |status, body: &[u8]| Reply {
+            answer: Answer {
+                status,
+                content_type: None,
+                body: body.to_vec(),
+                elapsed: Duration::ZERO,
+                credentials: crate::answer::Credentials::default(),
+            },
+        };
+        let body = br#"{"messages":[{"type":"ERROR","text":"Search head is busy"}]}"#;
+        let error = reply(503, body).check_failure("lab").unwrap_err();
+        assert_eq!(
+            error.text(),
+            "Splunk's parser answered HTTP 503 on lab: Search head is busy"
+        );
+        let ConnectorError::Inconclusive { status, .. } = error else {
+            panic!("{error:?}")
+        };
+        assert_eq!(status, 503);
+        let bare = reply(500, b"{}").check_failure("lab").unwrap_err();
+        assert!(
+            matches!(&bare, ConnectorError::Inconclusive { detail: None, .. }),
+            "{bare:?}"
+        );
+        for (status, inconclusive) in [
+            (400, false),
+            (407, false),
+            (408, true),
+            (429, true),
+            (499, false),
+        ] {
+            let error = reply(status, body).check_failure("lab").unwrap_err();
+            assert_eq!(
+                matches!(error, ConnectorError::Inconclusive { .. }),
+                inconclusive,
+                "{status}"
+            );
+        }
+        let page = reply(504, b"<html>504</html>")
+            .check_failure("lab")
+            .unwrap_err();
+        assert!(matches!(page, ConnectorError::Gateway { .. }), "{page:?}");
     }
 
     /// A saved search call refused with HTTP 401 refuses the token: the

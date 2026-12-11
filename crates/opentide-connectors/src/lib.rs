@@ -65,6 +65,7 @@ pub mod sentinel_one;
 pub mod share;
 pub mod splunk;
 pub mod sysdig;
+pub mod sysdig_catalog;
 pub mod tenant;
 pub mod tenant_codes;
 pub mod tls;
@@ -225,7 +226,7 @@ pub fn builtin_with(environment: &Environment) -> Registry {
         Box::new(harfanglab::HarfangLab),
         Box::new(carbon_black::CarbonBlack),
         Box::new(elastic::Elastic),
-        Box::new(sysdig::Sysdig),
+        Box::new(sysdig::Sysdig::default()),
         Box::new(bitdefender::Bitdefender),
         Box::new(graylog::Graylog::new()),
         Box::new(exabeam::Exabeam::new()),

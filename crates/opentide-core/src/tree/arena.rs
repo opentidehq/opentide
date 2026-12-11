@@ -1252,6 +1252,279 @@ impl Writer {
     }
 }
 
+/// `memo` holds a copy of the node `i`.
+pub(crate) open spec fn holds(memo: Seq<Option<NodeId>>, i: int) -> bool {
+    0 <= i < memo.len() && memo[i] is Some
+}
+
+/// The walk finds the copy of `id`: `id` is shared, and `entry`, the memo the copy began with, or
+/// an earlier step of the walk (`seen`, the shared nodes it has copied) holds its copy.
+pub(crate) open spec fn found(
+    recs: Seq<Rec>,
+    entry: Seq<Option<NodeId>>,
+    seen: Set<int>,
+    id: NodeId,
+) -> bool {
+    &&& (id as int) < recs.len()
+    &&& recs[id as int].meta & SHARED != 0
+    &&& (holds(entry, id as int) || seen.contains(id as int))
+}
+
+/// `seen` once the walk has copied `id`: a shared node is then in the memo, any other is not.
+pub(crate) open spec fn seen_after(recs: Seq<Rec>, seen: Set<int>, id: NodeId) -> Set<int> {
+    if (id as int) < recs.len() && recs[id as int].meta & SHARED != 0 {
+        seen.insert(id as int)
+    } else {
+        seen
+    }
+}
+
+/// The walk of copying `id`, written from the source alone: the records it writes, and the
+/// shared nodes it has copied by then. A node found costs nothing, so a shared node costs its
+/// subtree once, and no more however many places read it; any other node is copied each time it
+/// is read. A collection is copied after its children, and a shared node enters `seen` then.
+pub(crate) open spec fn walk(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    entry: Seq<Option<NodeId>>,
+    seen: Set<int>,
+    id: NodeId,
+) -> (nat, Set<int>)
+    decreases 2 * (id as int) + 1, 1int,
+{
+    if found(recs, entry, seen, id) {
+        (0, seen)
+    } else if (id as int) < recs.len() && is_collection(kind_of(recs[id as int].meta)) {
+        let (c, s) = kids_walk(
+            recs,
+            kids,
+            entry,
+            seen,
+            id,
+            pair_spec(recs[id as int].payload).0 as int,
+            (pair_spec(recs[id as int].payload).0 + child_count(recs[id as int])) as int,
+        );
+        (1 + c, seen_after(recs, s, id))
+    } else {
+        (1, seen_after(recs, seen, id))
+    }
+}
+
+/// The walk of copying the children `from..to` of the collection `bound`, one after another.
+pub(crate) open spec fn kids_walk(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    entry: Seq<Option<NodeId>>,
+    seen: Set<int>,
+    bound: NodeId,
+    from: int,
+    to: int,
+) -> (nat, Set<int>)
+    decreases 2 * (bound as int), if from < to { to - from } else { 0int },
+{
+    if 0 <= from && from < to && from < kids.len() {
+        let (c1, s1) = if kids[from] < bound {
+            walk(recs, kids, entry, seen, kids[from])
+        } else {
+            (0nat, seen)
+        };
+        let (c2, s2) = kids_walk(recs, kids, entry, s1, bound, from + 1, to);
+        (c1 + c2, s2)
+    } else {
+        (0, seen)
+    }
+}
+
+/// What a frame has left to do: its children from `next`, then the copy of the collection.
+spec fn frame_walk(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    entry: Seq<Option<NodeId>>,
+    seen: Set<int>,
+    f: Open,
+) -> (nat, Set<int>) {
+    if (f.id as int) < recs.len() {
+        let (c, s) = kids_walk(
+            recs,
+            kids,
+            entry,
+            seen,
+            f.id,
+            (pair_spec(recs[f.id as int].payload).0 + f.next) as int,
+            (pair_spec(recs[f.id as int].payload).0 + child_count(recs[f.id as int])) as int,
+        );
+        (1 + c, seen_after(recs, s, f.id))
+    } else {
+        (1, seen)
+    }
+}
+
+/// What every open frame has left to do, the innermost first.
+spec fn left_walk(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    entry: Seq<Option<NodeId>>,
+    seen: Set<int>,
+    open: Seq<Open>,
+) -> (nat, Set<int>)
+    decreases open.len(),
+{
+    if open.len() == 0 {
+        (0, seen)
+    } else {
+        let (c1, s1) = frame_walk(recs, kids, entry, seen, open.last());
+        let (c2, s2) = left_walk(recs, kids, entry, s1, open.drop_last());
+        (c1 + c2, s2)
+    }
+}
+
+/// What is left to do with `current` about to be read and `open` frames waiting.
+spec fn rest_walk(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    entry: Seq<Option<NodeId>>,
+    seen: Set<int>,
+    current: NodeId,
+    open: Seq<Open>,
+) -> (nat, Set<int>) {
+    let (c1, s1) = walk(recs, kids, entry, seen, current);
+    let (c2, s2) = left_walk(recs, kids, entry, s1, open);
+    (c1 + c2, s2)
+}
+
+/// `memo` holds a copy of exactly the nodes `entry` held and the walk has copied.
+pub(crate) open spec fn memo_rel(
+    recs: Seq<Rec>,
+    memo: Seq<Option<NodeId>>,
+    entry: Seq<Option<NodeId>>,
+    seen: Set<int>,
+) -> bool {
+    forall|i: int|
+        0 <= i < recs.len() ==> (#[trigger] holds(memo, i)) == (holds(entry, i) || seen.contains(i))
+}
+
+/// `remember` adds the copy of `id`, as the walk does.
+proof fn lemma_remember_rel(
+    recs: Seq<Rec>,
+    entry: Seq<Option<NodeId>>,
+    old_memo: Seq<Option<NodeId>>,
+    new_memo: Seq<Option<NodeId>>,
+    seen: Set<int>,
+    id: NodeId,
+    copied: NodeId,
+)
+    requires
+        (id as int) < recs.len(),
+        old_memo.len() == 0 || old_memo.len() == recs.len(),
+        new_memo.len() == recs.len(),
+        forall|i: int|
+            0 <= i < recs.len() ==> #[trigger] new_memo[i] == if i == id as int {
+                Some(copied)
+            } else if old_memo.len() == 0 {
+                None
+            } else {
+                old_memo[i]
+            },
+        memo_rel(recs, old_memo, entry, seen),
+    ensures
+        memo_rel(recs, new_memo, entry, seen.insert(id as int)),
+{
+    assert forall|i: int| 0 <= i < recs.len() implies (#[trigger] holds(new_memo, i)) == (holds(
+        entry,
+        i,
+    ) || seen.insert(id as int).contains(i)) by {
+        if i != id as int {
+            assert(holds(old_memo, i) == (holds(entry, i) || seen.contains(i)));
+        }
+    }
+}
+
+/// A frame with a child left: the child's walk, then the frame's walk after it.
+proof fn lemma_frame_walk_step(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    bytes: Seq<u8>,
+    entry: Seq<Option<NodeId>>,
+    seen: Set<int>,
+    f: Open,
+    child: NodeId,
+)
+    requires
+        nodes_wf(recs, kids, bytes),
+        frame_wf(recs, f),
+        f.next < child_count(recs[f.id as int]),
+        child == kids[pair_spec(recs[f.id as int].payload).0 + f.next],
+    ensures
+        ({
+            let (c1, s1) = walk(recs, kids, entry, seen, child);
+            let next = Open { id: f.id, next: (f.next + 1) as usize, base: f.base };
+            frame_walk(recs, kids, entry, seen, f) == (
+                (c1 + frame_walk(recs, kids, entry, s1, next).0) as nat,
+                frame_walk(recs, kids, entry, s1, next).1,
+            )
+        }),
+{
+    assert(rec_wf(recs, kids, bytes, f.id as int));
+}
+
+/// The frames' walk is the innermost's, then the rest's.
+proof fn lemma_left_walk_unfold(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    entry: Seq<Option<NodeId>>,
+    seen: Set<int>,
+    open: Seq<Open>,
+)
+    requires
+        open.len() > 0,
+    ensures
+        left_walk(recs, kids, entry, seen, open) == ({
+            let (c1, s1) = frame_walk(recs, kids, entry, seen, open.last());
+            let (c2, s2) = left_walk(recs, kids, entry, s1, open.drop_last());
+            ((c1 + c2) as nat, s2)
+        }),
+{
+}
+
+/// A frame with no child left only copies its collection.
+proof fn lemma_frame_walk_done(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    entry: Seq<Option<NodeId>>,
+    seen: Set<int>,
+    f: Open,
+)
+    requires
+        frame_wf(recs, f),
+        f.next >= child_count(recs[f.id as int]),
+    ensures
+        frame_walk(recs, kids, entry, seen, f) == (1nat, seen_after(recs, seen, f.id)),
+{
+}
+
+/// A node not found, which is a collection, is its frame with no child read.
+proof fn lemma_walk_open(
+    recs: Seq<Rec>,
+    kids: Seq<NodeId>,
+    entry: Seq<Option<NodeId>>,
+    seen: Set<int>,
+    id: NodeId,
+)
+    requires
+        (id as int) < recs.len(),
+        !found(recs, entry, seen, id),
+        is_collection(kind_of(recs[id as int].meta)),
+    ensures
+        walk(recs, kids, entry, seen, id) == frame_walk(
+            recs,
+            kids,
+            entry,
+            seen,
+            Open { id, next: 0, base: 0 },
+        ),
+{
+}
+
 /// Every copy `memo` holds is a node below `n`.
 pub(crate) open spec fn memo_below(memo: Seq<Option<NodeId>>, n: nat) -> bool {
     forall|i: int| 0 <= i < memo.len() ==> (#[trigger] memo[i]) is Some ==> (memo[i]->Some_0 as int) < n
@@ -1848,6 +2121,7 @@ impl Writer {
             final(self).grew_from(old(self)),
             r is Ok ==> (r->Ok_0 as int) < final(self).count(),
             r is Ok ==> same_tree(src.buf(), id, final(self).buf(), r->Ok_0),
+            r is Ok ==> final(self).count() == old(self).count() + 1,
             final(self).stack() == old(self).stack(),
     {
         proof {
@@ -1953,6 +2227,19 @@ impl Writer {
             final(self).grew_from(old(self)),
             r is Ok ==> (r->Ok_0 as int) < final(self).count(),
             r is Ok ==> same_tree(src.buf(), root, final(self).buf(), r->Ok_0),
+            r is Ok ==> final(self).count() as int - old(self).count() as int == walk(
+                src.recs(),
+                src.kids(),
+                old(memo)@,
+                Set::empty(),
+                root,
+            ).0 as int,
+            r is Ok ==> memo_rel(
+                src.recs(),
+                final(memo)@,
+                old(memo)@,
+                walk(src.recs(), src.kids(), old(memo)@, Set::empty(), root).1,
+            ),
             memo_same(final(memo)@, src.buf(), final(self).buf()),
     {
         proof {
@@ -1962,6 +2249,12 @@ impl Writer {
         let ghost recs = src.recs@;
         let ghost kids = src.kids@;
         let ghost bytes = encode_utf8(src.text@);
+        let ghost count0 = self.count();
+        let ghost entry = old(memo)@;
+        let ghost total = walk(recs, kids, entry, Set::empty(), root);
+        let ghost mut seen: Set<int> = Set::empty();
+        assert(count0 == old(self).count());
+        assert(memo_rel(recs, memo@, entry, seen));
         let mut open: Vec<Open> = Vec::new();
         let mut current = root;
         loop
@@ -1972,6 +2265,19 @@ impl Writer {
                 recs == src.recs@,
                 kids == src.kids@,
                 s == src.buf(),
+                count0 == old(self).count(),
+                entry == old(memo)@,
+                total == walk(src.recs(), src.kids(), old(memo)@, Set::empty(), root),
+                memo_rel(recs, memo@, entry, seen),
+                self.count() as int - count0 as int + rest_walk(
+                    recs,
+                    kids,
+                    entry,
+                    seen,
+                    current,
+                    open@,
+                ).0 as int == total.0 as int,
+                rest_walk(recs, kids, entry, seen, current, open@).1 == total.1,
                 (current as int) < src.recs().len(),
                 memo@.len() == 0 || memo@.len() == src.recs().len(),
                 memo_below(memo@, self.count()),
@@ -1998,14 +2304,37 @@ impl Writer {
             };
             let ghost mut fsrc = current;
             let mut finished = match known {
-                Some(copied) => Some(copied),
+                Some(copied) => {
+                    proof {
+                        assert(holds(memo@, current as int));
+                        assert(found(recs, entry, seen, current));
+                        assert(walk(recs, kids, entry, seen, current) == (0nat, seen));
+                    };
+                    Some(copied)
+                },
                 None => {
+                    proof {
+                        assert(holds(memo@, current as int) == (holds(entry, current as int)
+                            || seen.contains(current as int)));
+                        assert(!found(recs, entry, seen, current));
+                    };
                     if kind == SEQ || kind == MAP {
                         let base = self.begin();
                         proof {
                             let f = Open { id: current, next: 0, base };
                             assert(open@.push(f).drop_last() =~= open@);
                             assert(is_collection(kind_of(recs[current as int].meta)));
+                            lemma_walk_open(recs, kids, entry, seen, current);
+                            assert(open@.push(f).last() == f);
+                            lemma_left_walk_unfold(recs, kids, entry, seen, open@.push(f));
+                            assert(left_walk(recs, kids, entry, seen, open@.push(f)) == rest_walk(
+                                recs,
+                                kids,
+                                entry,
+                                seen,
+                                current,
+                                open@,
+                            ));
                             lemma_frames_open(s, self.buf(), self.stack(), open@, f);
                             if open@.len() > 0 {
                                 assert(open@.push(f)[0] == open@[0]);
@@ -2016,6 +2345,7 @@ impl Writer {
                     } else {
                         let ghost w0 = self.buf();
                         let ghost stack0 = self.stack();
+                        let ghost c0 = self.count();
                         let res = self.copy_scalar(src, current);
                         proof {
                             lemma_memo_grows(memo@, s, w0, self.buf());
@@ -2034,8 +2364,12 @@ impl Writer {
                                     current,
                                     copied,
                                 );
+                                lemma_remember_rel(recs, entry, old_memo, memo@, seen, current, copied);
                             };
                         }
+                        proof {
+                            seen = seen_after(recs, seen, current);
+                        };
                         Some(copied)
                     }
                 },
@@ -2049,6 +2383,14 @@ impl Writer {
             // Attach what is finished; close what has no child left; stop at the next child.
             loop
                 invariant_except_break
+                    self.count() as int - count0 as int + left_walk(
+                        recs,
+                        kids,
+                        entry,
+                        seen,
+                        open@,
+                    ).0 as int == total.0 as int,
+                    left_walk(recs, kids, entry, seen, open@).1 == total.1,
                     frames_ok(s, self.buf(), self.stack(), open@, if finished is Some {
                         1int
                     } else {
@@ -2067,10 +2409,14 @@ impl Writer {
                     recs == src.recs@,
                     kids == src.kids@,
                     s == src.buf(),
+                    count0 == old(self).count(),
+                    entry == old(memo)@,
+                    total == walk(src.recs(), src.kids(), old(memo)@, Set::empty(), root),
                     (current as int) < src.recs().len(),
                     memo@.len() == 0 || memo@.len() == src.recs().len(),
                     memo_below(memo@, self.count()),
                     memo_same(memo@, s, self.buf()),
+                    memo_rel(recs, memo@, entry, seen),
                     forall|k: int| 0 <= k < open@.len() ==> frame_wf(recs, #[trigger] open@[k]),
                     open@.len() > 0 ==> open@[0].id == root,
                     finished is Some ==> (finished->Some_0 as int) < self.count(),
@@ -2078,6 +2424,15 @@ impl Writer {
                     left_of(recs, kids, open@) < m0,
                 ensures
                     open@.len() > 0,
+                    self.count() as int - count0 as int + rest_walk(
+                        recs,
+                        kids,
+                        entry,
+                        seen,
+                        current,
+                        open@,
+                    ).0 as int == total.0 as int,
+                    rest_walk(recs, kids, entry, seen, current, open@).1 == total.1,
                     tree_size(recs, kids, current) + left_of(recs, kids, open@) < m0,
                     frames_ok(s, self.buf(), self.stack(), open@, 1),
                     open@.len() > 0 ==> current == s.kids[frame_first(s, open@.last())
@@ -2086,6 +2441,9 @@ impl Writer {
             {
                 if let Some(id) = finished {
                     if open.len() == 0 {
+                        proof {
+                            assert(left_walk(recs, kids, entry, seen, open@) == (0nat, seen));
+                        };
                         return Ok(id);
                     }
                     proof {
@@ -2101,6 +2459,18 @@ impl Writer {
                     let ghost next = Open { id: top.id, next: (top.next + 1) as usize, base: top.base };
                     proof {
                         lemma_frame_step(recs, kids, bytes, top, child);
+                        lemma_frame_walk_step(recs, kids, bytes, entry, seen, top, child);
+                        assert(open@.last() == top);
+                        assert(open@.update(at as int, next).drop_last() =~= open@.drop_last());
+                        assert(open@.update(at as int, next).last() == next);
+                        lemma_left_walk_unfold(recs, kids, entry, seen, open@);
+                        lemma_left_walk_unfold(
+                            recs,
+                            kids,
+                            entry,
+                            walk(recs, kids, entry, seen, child).1,
+                            open@.update(at as int, next),
+                        );
                         assert(open@.update(at as int, next).drop_last() =~= open@.drop_last());
                         lemma_frames_take(s, self.buf(), self.stack(), open@);
                         if at > 0 {
@@ -2113,7 +2483,11 @@ impl Writer {
                 }
                 proof {
                     lemma_frame_done(recs, kids, top);
+                    assert(open@.last() == top);
+                    lemma_frame_walk_done(recs, kids, entry, seen, top);
+                    lemma_left_walk_unfold(recs, kids, entry, seen, open@);
                 }
+                let ghost count_a = self.count();
                 let ghost wa = self.buf();
                 let ghost stack_a = self.stack();
                 let ghost open_a = open@;
@@ -2143,7 +2517,11 @@ impl Writer {
                     remember(memo, src.len(), top.id, copied);
                     proof {
                         lemma_memo_remember(old_memo, memo@, s, self.buf(), top.id, copied);
+                        lemma_remember_rel(recs, entry, old_memo, memo@, seen, top.id, copied);
                     };
+                }
+                proof {
+                    seen = seen_after(recs, seen, top.id);
                 }
                 finished = Some(copied);
                 proof {

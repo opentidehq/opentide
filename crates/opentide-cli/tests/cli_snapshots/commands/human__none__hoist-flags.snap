@@ -45,6 +45,8 @@ exit: 0
 ␛[1m  status         Compare the local ledger with object versions␛[0m
 ␛[1m  retract        Unpublish or delete a shared event␛[0m
 ␛[1m  targets        List sharing destinations, never their API keys␛[0m
+␛[1msync             Read a tenant's catalogue into the workspace␛[0m
+␛[1m  sysdig         Write each Sysdig tenant's policies, macros, lists and rule names into the workspace␛[0m
 ␛[1msetup            Set up a detection repository and its tooling␛[0m
 ␛[1m  repo           Scaffold a detection repository␛[0m
 ␛[1m  platforms      Enable platform configuration files␛[0m
@@ -67,6 +69,6 @@ exit: 0
 ␛[1mlsp              Serve the language server for editors␛[0m
 ␛[1m  start          Serve LSP on stdio until the editor closes stdin␛[0m
 ␛[1mserve            Run CLI commands in one warm process, for editors␛[0m
-␛[1m✓␛[0m 60 commands
+␛[1m✓␛[0m 62 commands
 
 ━━━ stderr · empty

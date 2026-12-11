@@ -57,7 +57,10 @@ exit: 0
     "tenants": 1,
     "update": 0,
     "upsert": 0
-  }
+  },
+  "warnings": [
+    "--all left out 2 platform blocks whose status maps to DISABLEMENT or DELETION, so their rules are not disabled or deleted on the tenants; --keep-deprecated includes them"
+  ]
 }
 
 ━━━ stderr · empty

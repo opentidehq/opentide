@@ -144,12 +144,23 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
       oracle or checker seen to fail, in the package that holds the code, test tooling included
       ([`mutants`](../mutants/SKILL.md) section 6 has the seven habits and why: #2872).
 - [ ] **The PR body has its mutation counts, from a run on this diff** for new or changed Rust
-      logic: `cargo mutants --in-diff` (narrowed with `-F` where slow), `0 missed` or each miss
-      with `equivalent:` and its reason. `PR gate` checks that the line is
+      logic: `cargo mutants --in-diff` (narrowed with `-F` where slow, to **every** function the
+      diff changes; a miss counts only from a run without `-- --lib`), `0 missed` or each miss
+      with `equivalent:` and its reason.
+      `PR gate` checks that the line is
       there; the reviewer checks that it is true: **run it on the one function of the diff whose
       breakage would cost most** (`cargo mutants -p <crate> -F '<fn>'`, minutes), and on any test
       that only touches a line. A miss the author did not report is a finding, and the line is
-      re-run before merging.
+      re-run before merging. `not needed` is only for tests, proven moves, comments and docs
+      (callers of a `verus!` kernel are mutated: #3362).
+- [ ] **No equivalent mutant is left where the code can be simpler.** An `equivalent:` miss
+      means the mutated guard, operator or arm does nothing: ask for the code without it (a
+      guard a later `get` repeats, a clamp applied twice, an `i + 1` whose value does not matter)
+      before accepting the verdict. A comment in the code explaining an equivalent mutant is a
+      finding: it holds nothing, and the nightly files the mutant again when the line changes
+      ([`mutants`](../mutants/SKILL.md) section 5, "Equivalent mutants"; #3315 → #3367). `PR
+      gate` fails a description that calls a mutant equivalent without an `exclude_re` in the
+      same pull request (#3385 → #3421); a count that leaves mutants out is a finding.
 - [ ] **A fuzz generator's choices are `choose!` or `dispatch!`**, each arm a `format!` or a call
       (a condition or a loop in a named function), and its file's census test still passes and
       sees each guard both ways, with its pinned digest unchanged unless the PR says the
@@ -160,6 +171,13 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
       (`.cargo/mutants.toml`), so the review is their check: each new check says what engine
       fault it fails on, and was seen failing once (on the fault it was written for, or by
       hand).
+- [ ] **A `cfg` gate is whole.** Each item gated by `cfg(unix)`, `target_os` or `target_arch` has
+      its callers gated alike (no `dead_code` on the other OS), a `harness = false` test target
+      has a `main` on every platform, and a test that reads a file by bytes reads a file that is
+      LF on Windows too (`.gitattributes`: every text file `eol=lf`, a file with a CR `-text`).
+      `scripts/ci/cross-check.sh` lints the Windows and macOS targets from Linux (the rust skill,
+      "Other OSes, from Linux"); behaviour that differs by OS is not seen there, so say how the
+      change was checked on it, or what the nightly's Engine tests will see.
 - [ ] **Errors keep their meaning.** A public error is a typed enum mapped to a stable code, or in
       an engine crate an `opentide_core::Diagnostic` with its code; `anyhow` stays in binaries. A
       diagnostic code is a constant in `opentide_core::codes`, never a second string at the call
