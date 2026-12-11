@@ -1040,6 +1040,45 @@ impl MicrosoftDefender {
         }
     }
 
+    /// What a deploy of *body* to the rule *id* would do, read and never
+    /// written (microsoft-defender-1.5, Dry run): `GET {base}/{id}` alone, a
+    /// `GET`, so the retry policy sends it again after a transient answer.
+    /// A `404` is [`Sent::Created`], or [`Sent::Absent`] for a *disabling*
+    /// (DISABLEMENT) body; a stored rule that is the body ([`changes`]) is
+    /// [`Sent::Unchanged`]; any other is [`Sent::Updated`], with the paths a
+    /// write would replace. Any other answer is the read's failure, as a
+    /// deploy's (`tenant_refused`, verb `read`).
+    ///
+    /// # Errors
+    ///
+    /// The `GET` was not sent, or Graph answered it other than `200` or
+    /// `404`.
+    pub async fn preview(
+        &self,
+        cx: TenantContext<'_>,
+        id: &str,
+        body: &Json,
+        disabling: bool,
+    ) -> Result<Deployed, crate::connector::DeployError> {
+        let url = opentide_compile::microsoft_defender::rule_url(id);
+        let Some(held) = self.stored(cx, id, &url).await? else {
+            return Ok(Deployed::just(if disabling {
+                Sent::Absent
+            } else {
+                Sent::Created
+            }));
+        };
+        let changed = changes(&held, body);
+        Ok(if changed.is_empty() {
+            Deployed::just(Sent::Unchanged)
+        } else {
+            Deployed {
+                sent: Sent::Updated,
+                changed,
+            }
+        })
+    }
+
     /// A DELETION: `DELETE {base}/{id}`. A `404` (the rule already gone) is a
     /// failure with status `404`, which `opentide deploy` reports as skipped.
     pub async fn delete(

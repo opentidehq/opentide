@@ -224,7 +224,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     };
 
     let catalog = Catalog::cached();
-    let mut compiler = compile::Compiler::new(catalog, ctx.source());
+    let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
     compiler.sysdig = ctx.sysdig;
     compiler.condition(ast);
     for f in compiler.findings {
@@ -350,21 +350,25 @@ pub(crate) fn unknown_field_finding(
     span: expr::Span,
 ) -> compile::Finding {
     let catalog = Catalog::cached();
+    let shown = crate::catalog::display_source(source);
     let message = match catalog.lookup(name, source) {
         // A field of the upstream plugin of a Sysdig source's own events that
         // the tenant does not serve (`ct.time` for `awscloudtrail`).
+        Lookup::OtherSource(field) if agent_only(field, sysdig) => {
+            format!("`{name}` is a Sysdig agent field, not a Falco one")
+        }
         Lookup::OtherSource(field) if serves_upstream(catalog, source, field) => {
-            format!("`{name}` is not a field Sysdig serves for the `{source}` source")
+            format!("`{name}` is not a field Sysdig serves for the `{shown}` source")
         }
         Lookup::OtherSource(field) => format!(
-            "`{name}` is a field of the {} source, not of `{source}`",
+            "`{name}` is a field of the {} source, not of `{shown}`",
             field_sources(field, sysdig)
                 .iter()
-                .map(|s| format!("`{s}`"))
+                .map(|s| format!("`{}`", crate::catalog::display_source(s)))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        _ => format!("`{name}` is not a Falco field of the `{source}` source"),
+        _ => format!("`{name}` is not a Falco field of the `{shown}` source"),
     };
     compile::Finding {
         code: codes::FALCO_UNKNOWN_FIELD,
@@ -393,13 +397,21 @@ pub(crate) fn field_sources(field: &crate::Field, sysdig: bool) -> Vec<&str> {
         .sources
         .iter()
         .map(|source| {
+            // A profile's key (`syscall+sysdig`) is the source it profiles.
+            let source = crate::catalog::display_source(source);
             if sysdig {
                 opentide_core::sysdig::alias(source).unwrap_or(source)
             } else {
-                source.as_str()
+                source
             }
         })
         .collect()
+}
+
+/// A field only a Sysdig agent has (`dns.server_ip`), met outside a Sysdig
+/// block: plain Falco has no such field for any source.
+pub(crate) fn agent_only(field: &crate::Field, sysdig: bool) -> bool {
+    !sysdig && field.origin == "sysdig"
 }
 
 /// A source's field names, prepared once for suggestions ([`near_miss`]).
@@ -556,7 +568,7 @@ pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
         let mut chosen: Option<usize> = None;
         let mut first_failure: Option<(expr::Expr, Vec<compile::Finding>)> = None;
         for (expr, consumed) in compile::output_prefixes(rest) {
-            let mut compiler = compile::Compiler::new(catalog, ctx.source());
+            let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
             compiler.sysdig = ctx.sysdig;
             let ok = compiler.output_token(&expr);
             if ok {

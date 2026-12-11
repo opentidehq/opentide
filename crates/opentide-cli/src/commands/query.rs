@@ -271,10 +271,33 @@ fn query_text(args: &Args, cx: &Context<'_>) -> Result<Option<String>, Box<Repor
     Ok(args.query.clone())
 }
 
-/// An ISO 8601 date or time as UTC; a time without an offset is UTC
-/// (`parse_instant`).
-fn parse_instant(value: &str, flag: &str) -> Result<jiff::Timestamp, String> {
+/// An ISO 8601 date or time as UTC (a time without an offset is UTC), or a
+/// time relative to `now` as Datadog writes one (#3416): `now` (in any
+/// case), or `now-` and a duration as `--since` takes it (`now-15m`,
+/// `now-7d`, `now-PT1H`) (`parse_instant`).
+fn parse_instant(value: &str, flag: &str, now: jiff::Timestamp) -> Result<jiff::Timestamp, String> {
     let text = value.trim();
+    let refused = || {
+        format!(
+            "{flag} {value:?} is not an ISO-8601 time or one relative to now, such as \
+             2026-10-27T08:00:00Z or now-7d"
+        )
+    };
+    let relative = text
+        .get(..3)
+        .filter(|head| head.eq_ignore_ascii_case("now"))
+        .and_then(|_| text.get(3..));
+    if relative == Some("") {
+        return Ok(now);
+    }
+    if let Some(back) = relative.and_then(|rest| rest.strip_prefix('-')) {
+        return opentide_compile::duration::elastic_seconds(back, false)
+            .ok()
+            .and_then(|seconds| i64::try_from(seconds).ok())
+            .and_then(|seconds| jiff::SignedDuration::from_secs(seconds).checked_neg())
+            .and_then(|back| now.checked_add(back).ok())
+            .ok_or_else(refused);
+    }
     let text = match text.strip_suffix(['Z', 'z']) {
         Some(rest) => format!("{rest}+00:00"),
         None => text.to_owned(),
@@ -295,9 +318,7 @@ fn parse_instant(value: &str, flag: &str) -> Result<jiff::Timestamp, String> {
     {
         return Ok(moment.timestamp());
     }
-    Err(format!(
-        "{flag} {value:?} is not an ISO-8601 time, such as 2026-10-27T08:00:00Z"
-    ))
+    Err(refused())
 }
 
 /// The window `--since` or `--from`/`--to` name (`resolve_window`), or the
@@ -314,11 +335,13 @@ fn resolve_window(
         return Err(("--since cannot be combined with --from".into(), "--since"));
     }
     let finish = match end.filter(|value| !value.is_empty()) {
-        Some(end) => parse_instant(end, "--to").map_err(|message| (message, "--to"))?,
+        Some(end) => parse_instant(end, "--to", now).map_err(|message| (message, "--to"))?,
         None => now,
     };
     let begin = match start {
-        Some(start) => parse_instant(start, "--from").map_err(|message| (message, "--from"))?,
+        Some(start) => {
+            parse_instant(start, "--from", now).map_err(|message| (message, "--from"))?
+        }
         None => {
             let lookback = since.unwrap_or(DEFAULT_SINCE);
             let not_a_duration = || {
@@ -1577,7 +1600,8 @@ mod tests {
             resolve_window(None, Some("yesterday"), None, now)
                 .unwrap_err()
                 .0,
-            "--from \"yesterday\" is not an ISO-8601 time, such as 2026-10-27T08:00:00Z"
+            "--from \"yesterday\" is not an ISO-8601 time or one relative to now, such as \
+             2026-10-27T08:00:00Z or now-7d"
         );
     }
 
@@ -2290,14 +2314,49 @@ mod tests {
 
     #[test]
     fn instants_read_as_parse_instant_reads_them() {
-        let utc = |text: &str| TimeWindow::utc_z(parse_instant(text, "--from").unwrap());
+        let now = at("2026-10-27T12:00:00Z");
+        let utc = |text: &str| TimeWindow::utc_z(parse_instant(text, "--from", now).unwrap());
         assert_eq!(utc("2026-10-27"), "2026-10-27T00:00:00.000Z");
         assert_eq!(utc(" 2026-10-27T08:00:00z "), "2026-10-27T08:00:00.000Z");
         assert_eq!(utc("2026-10-27T10:00:00+02:00"), "2026-10-27T08:00:00.000Z");
         assert_eq!(utc("2026-10-27T08:00:00"), "2026-10-27T08:00:00.000Z");
         assert_eq!(
-            parse_instant("27/10/2026", "--to").unwrap_err(),
-            "--to \"27/10/2026\" is not an ISO-8601 time, such as 2026-10-27T08:00:00Z"
+            parse_instant("27/10/2026", "--to", now).unwrap_err(),
+            "--to \"27/10/2026\" is not an ISO-8601 time or one relative to now, such as \
+             2026-10-27T08:00:00Z or now-7d"
+        );
+    }
+
+    /// #3416: Datadog's relative times, `now` (in any case) and
+    /// `now-<duration>` with a duration as `--since` takes it; anything else
+    /// after `now` is refused as any other text is.
+    #[test]
+    fn a_time_relative_to_now_is_read_as_datadog_writes_it() {
+        let now = at("2026-10-27T12:00:00Z");
+        let utc = |text: &str| TimeWindow::utc_z(parse_instant(text, "--from", now).unwrap());
+        assert_eq!(utc("now"), "2026-10-27T12:00:00.000Z");
+        assert_eq!(utc(" NOW "), "2026-10-27T12:00:00.000Z");
+        assert_eq!(utc("now-15m"), "2026-10-27T11:45:00.000Z");
+        assert_eq!(utc("now-1h"), "2026-10-27T11:00:00.000Z");
+        assert_eq!(utc("Now-7d"), "2026-10-20T12:00:00.000Z");
+        assert_eq!(utc("now-1h30m"), "2026-10-27T10:30:00.000Z");
+        assert_eq!(utc("now-PT2H"), "2026-10-27T10:00:00.000Z");
+        for refused in ["now-", "now-0m", "now-7x", "now+1h", "now-1h-1h", "nowish"] {
+            assert_eq!(
+                parse_instant(refused, "--from", now).unwrap_err(),
+                format!(
+                    "--from {refused:?} is not an ISO-8601 time or one relative to now, such \
+                     as 2026-10-27T08:00:00Z or now-7d"
+                ),
+                "{refused}"
+            );
+        }
+        let window = resolve_window(None, Some("now-7d"), Some("now-1d"), now).unwrap();
+        assert_eq!(TimeWindow::utc_z(window.start), "2026-10-20T12:00:00.000Z");
+        assert_eq!(TimeWindow::utc_z(window.end), "2026-10-26T12:00:00.000Z");
+        assert_eq!(
+            resolve_window(None, Some("now"), None, now).unwrap_err(),
+            ("--from must be earlier than --to".to_owned(), "--from")
         );
     }
 

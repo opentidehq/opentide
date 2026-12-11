@@ -1613,10 +1613,13 @@ pub struct QueryArgs {
     pub since: Option<String>,
     #[arg(
         long = "from",
-        help = "Start of the window, ISO-8601 (UTC unless it names an offset)"
+        help = "Start of the window: ISO-8601 (UTC unless it names an offset), or relative to now (now-7d, now-15m)"
     )]
     pub start: Option<String>,
-    #[arg(long = "to", help = "End of the window, ISO-8601. Default: now")]
+    #[arg(
+        long = "to",
+        help = "End of the window: ISO-8601, now, or relative to now (now-1h). Default: now"
+    )]
     pub end: Option<String>,
     #[arg(
         long = "limit",

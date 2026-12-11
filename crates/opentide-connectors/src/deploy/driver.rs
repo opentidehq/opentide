@@ -22,6 +22,7 @@ use super::outcome::{Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle};
 use crate::connector::{
     DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, TenantContext,
 };
+use crate::error::ConnectorError;
 
 /// Where a rule's deployment state is written: the rule, its platform and
 /// tenant, the workspace and the filesystem it writes through.
@@ -203,6 +204,11 @@ pub enum Prepare {
     Next,
     /// The host reported the rule, and the tenant's other rules are left out.
     Stop,
+    /// The host reports the rule when its turn comes ([`TenantHost::report`]):
+    /// after the rules before it end, though they are sent at once with the
+    /// rules after it ([`drive_tenant_at_once`]). The tenant goes on with the
+    /// next.
+    Report,
     /// Send the request.
     Send(Box<Prepared>),
 }
@@ -225,7 +231,10 @@ pub trait TenantHost {
     type Rule;
     /// What stops the run (an interrupt), raised by the host.
     type Error;
-    /// A rule begins: what was sent before is earlier rules'.
+    /// A rule begins: what was sent before is earlier rules'. Called before
+    /// the rule is prepared and, when rules before it in its window were sent
+    /// at once with it ([`drive_tenant_at_once`]), again before it ends:
+    /// what those rules sent is then theirs.
     fn begin(&mut self, rule: &Self::Rule);
     /// Builds the rule's request, or reports why it has none.
     ///
@@ -235,6 +244,21 @@ pub trait TenantHost {
     fn prepare(&mut self, rule: &Self::Rule) -> Result<Prepare, Self::Error>;
     /// Sends *request* and waits for the answer.
     fn send(&mut self, request: &DeployRequest) -> Result<DeployOutcome, DeployError>;
+    /// Sends *requests* at once and waits for every answer, in their order:
+    /// by default one after another ([`send`](Self::send)).
+    fn send_all(&mut self, requests: &[&DeployRequest]) -> Vec<Result<DeployOutcome, DeployError>> {
+        requests.iter().map(|request| self.send(request)).collect()
+    }
+    /// Reports a rule its [`prepare`](Self::prepare) left for later
+    /// ([`Prepare::Report`]); says whether the tenant goes on.
+    ///
+    /// # Errors
+    ///
+    /// The run stops.
+    fn report(&mut self, rule: &Self::Rule) -> Result<Flow, Self::Error> {
+        let _ = rule;
+        Ok(Flow::Continue)
+    }
     /// Renders how the rule ended; says whether the tenant goes on.
     ///
     /// # Errors
@@ -256,33 +280,129 @@ pub fn drive_tenant<H: TenantHost>(
     fs: &dyn WriteFs,
     root: &Path,
 ) -> Result<(), H::Error> {
-    for rule in rules {
-        host.begin(&rule);
-        let prepared = match host.prepare(&rule)? {
-            Prepare::Next => continue,
-            Prepare::Stop => break,
-            Prepare::Send(prepared) => prepared,
-        };
-        let ended = host.send(&prepared.request);
-        let plan = Plan {
-            stored: prepared.stored.as_deref(),
-            keeps: prepared.keeps,
-            refusal: prepared.refusal.as_ref(),
-            absent_on_not_found: prepared.absent_on_not_found,
-        };
-        let target = StateTarget {
-            fs,
-            root,
-            uuid: &prepared.uuid,
-            platform: &prepared.platform,
-            tenant: &prepared.tenant,
-        };
-        let driven = drive(ended, &plan, &target);
-        if host.ended(&rule, driven)? == Flow::Stop {
-            break;
+    drive_tenant_at_once(rules, host, fs, root, 1)
+}
+
+/// [`drive_tenant`], up to *width* rules' requests sent at once (#3415):
+/// the rules are begun and prepared in order until *width* requests are
+/// ready (or the rules end), the requests go together
+/// ([`TenantHost::send_all`]), and each rule is settled, its state written
+/// and rendered in plan order, before the next window is prepared. With a
+/// width of 1 it is [`drive_tenant`].
+///
+/// A host that reports a rule in [`TenantHost::prepare`] ([`Prepare::Next`],
+/// [`Prepare::Stop`]) reports it before the rules prepared ahead of it in its
+/// window end: one that keeps plan order answers [`Prepare::Report`]. When a
+/// rule fails the tenant ([`Flow::Stop`]), the rules sent at once with it
+/// still have their state written, so an id a tenant gave is never lost,
+/// and those the tenant took are rendered; the others are left to the host,
+/// as rules not attempted. A host that raises stops the rendering, never the
+/// state.
+///
+/// # Errors
+///
+/// What the host raised to stop the run.
+pub fn drive_tenant_at_once<H: TenantHost>(
+    rules: impl IntoIterator<Item = H::Rule>,
+    host: &mut H,
+    fs: &dyn WriteFs,
+    root: &Path,
+    width: usize,
+) -> Result<(), H::Error> {
+    let width = width.max(1);
+    let mut rules = rules.into_iter();
+    loop {
+        let mut window: Vec<(H::Rule, Option<Box<Prepared>>)> = Vec::new();
+        let mut sends = 0;
+        let mut last = false;
+        while sends < width {
+            let Some(rule) = rules.next() else {
+                last = true;
+                break;
+            };
+            host.begin(&rule);
+            match host.prepare(&rule)? {
+                Prepare::Next => {}
+                Prepare::Stop => {
+                    last = true;
+                    break;
+                }
+                Prepare::Report => window.push((rule, None)),
+                Prepare::Send(prepared) => {
+                    window.push((rule, Some(prepared)));
+                    sends += 1;
+                }
+            }
+        }
+        let requests: Vec<&DeployRequest> = window
+            .iter()
+            .filter_map(|(_, prepared)| prepared.as_ref().map(|prepared| &prepared.request))
+            .collect();
+        let mut answers = if requests.is_empty() {
+            Vec::new()
+        } else {
+            host.send_all(&requests)
+        }
+        .into_iter();
+        let mut flow: Result<Flow, H::Error> = Ok(Flow::Continue);
+        for (at, (rule, prepared)) in window.into_iter().enumerate() {
+            let going = matches!(flow, Ok(Flow::Continue));
+            let Some(prepared) = prepared else {
+                if going {
+                    if at > 0 {
+                        host.begin(&rule);
+                    }
+                    flow = host.report(&rule);
+                }
+                continue;
+            };
+            let answer = answers.next().unwrap_or_else(|| {
+                Err(DeployError::from(ConnectorError::Crashed {
+                    platform: prepared.platform.clone(),
+                    tenant: prepared.tenant.clone(),
+                    message: "the host gave no answer to the request".to_owned(),
+                }))
+            });
+            let driven = drive(answer, &prepared.plan(), &prepared.target(fs, root));
+            if going {
+                if at > 0 {
+                    host.begin(&rule);
+                }
+                flow = host.ended(&rule, driven);
+            } else if matches!(flow, Ok(Flow::Stop))
+                && matches!(driven.outcome, RuleOutcome::Done { .. })
+                && let Err(raised) = host.ended(&rule, driven)
+            {
+                flow = Err(raised);
+            }
+        }
+        if flow? == Flow::Stop || last {
+            return Ok(());
         }
     }
-    Ok(())
+}
+
+impl Prepared {
+    /// What settling the rule's result needs.
+    fn plan(&self) -> Plan<'_> {
+        Plan {
+            stored: self.stored.as_deref(),
+            keeps: self.keeps,
+            refusal: self.refusal.as_ref(),
+            absent_on_not_found: self.absent_on_not_found,
+        }
+    }
+
+    /// Where the rule's state is written.
+    fn target<'a>(&'a self, fs: &'a dyn WriteFs, root: &'a Path) -> StateTarget<'a> {
+        StateTarget {
+            fs,
+            root,
+            uuid: &self.uuid,
+            platform: &self.platform,
+            tenant: &self.tenant,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -361,6 +481,7 @@ mod tests {
         root: std::path::PathBuf,
         answers: Vec<Result<DeployOutcome, DeployError>>,
         stop_on: Option<usize>,
+        raise_on: Option<usize>,
     }
 
     impl TenantHost for Script {
@@ -373,6 +494,8 @@ mod tests {
             self.calls.push(format!("prepare {rule}"));
             match rule {
                 0 => Ok(Prepare::Next),
+                5 => Ok(Prepare::Report),
+                7 => Ok(Prepare::Stop),
                 9 => Err("interrupted".into()),
                 _ => Ok(Prepare::Send(Box::new(Prepared {
                     request: DeployRequest::delete(REMOTE.to_owned()),
@@ -393,16 +516,31 @@ mod tests {
             self.calls.push("send".into());
             self.answers.remove(0)
         }
+        fn send_all(
+            &mut self,
+            requests: &[&DeployRequest],
+        ) -> Vec<Result<DeployOutcome, DeployError>> {
+            self.calls.push(format!("send {}", requests.len()));
+            let answers = self.answers.drain(..requests.len().min(self.answers.len()));
+            answers.collect()
+        }
         fn ended(&mut self, rule: &usize, driven: Driven) -> Result<Flow, String> {
             self.calls.push(format!(
                 "ended {rule} {}",
                 matches!(driven.effect, Some(StateEffect::Forgotten))
             ));
+            if self.raise_on == Some(*rule) {
+                return Err("raised".into());
+            }
             Ok(if self.stop_on == Some(*rule) {
                 Flow::Stop
             } else {
                 Flow::Continue
             })
+        }
+        fn report(&mut self, rule: &usize) -> Result<Flow, String> {
+            self.calls.push(format!("report {rule}"));
+            Ok(Flow::Continue)
         }
     }
 
@@ -416,7 +554,258 @@ mod tests {
                 Ok(DeployOutcome::new(None, Operation::Delete)),
             ],
             stop_on,
+            raise_on: None,
         }
+    }
+
+    fn deleted() -> Result<DeployOutcome, DeployError> {
+        Ok(DeployOutcome::new(None, Operation::Delete))
+    }
+
+    fn refused() -> Result<DeployOutcome, DeployError> {
+        Err(DeployError::rule(DeployFailure::new("c", "m")))
+    }
+
+    /// Two rules' requests go at once; each rule is begun again, then ends,
+    /// in plan order, and a rule reported later is reported in its turn.
+    #[test]
+    fn a_window_sends_its_requests_at_once_and_ends_them_in_plan_order() {
+        let mut host = script(None);
+        host.answers = vec![deleted(), deleted(), deleted()];
+        let root = host.root.clone();
+        drive_tenant_at_once([1, 0, 5, 2, 3], &mut host, &OsFs, &root, 2).unwrap();
+        assert_eq!(
+            host.calls,
+            [
+                "begin 1",
+                "prepare 1",
+                "begin 0",
+                "prepare 0",
+                "begin 5",
+                "prepare 5",
+                "begin 2",
+                "prepare 2",
+                "send 2",
+                "ended 1 true",
+                "begin 5",
+                "report 5",
+                "begin 2",
+                "ended 2 true",
+                "begin 3",
+                "prepare 3",
+                "send 1",
+                "ended 3 true",
+            ]
+        );
+    }
+
+    /// A rule reported later that opens its window is not begun again: no
+    /// rule before it was sent with it.
+    #[test]
+    fn a_rule_reported_first_in_its_window_is_begun_once() {
+        let mut host = script(None);
+        let root = host.root.clone();
+        drive_tenant_at_once([5, 1], &mut host, &OsFs, &root, 2).unwrap();
+        assert_eq!(
+            host.calls,
+            [
+                "begin 5",
+                "prepare 5",
+                "begin 1",
+                "prepare 1",
+                "send 1",
+                "report 5",
+                "begin 1",
+                "ended 1 true"
+            ]
+        );
+    }
+
+    /// A host that keeps the default `send_all` sends a window's requests
+    /// one after another, each answered.
+    #[test]
+    fn the_default_send_all_sends_each_request_in_turn() {
+        struct OneByOne(Script);
+        impl TenantHost for OneByOne {
+            type Rule = usize;
+            type Error = String;
+            fn begin(&mut self, rule: &usize) {
+                self.0.begin(rule);
+            }
+            fn prepare(&mut self, rule: &usize) -> Result<Prepare, String> {
+                self.0.prepare(rule)
+            }
+            fn send(&mut self, request: &DeployRequest) -> Result<DeployOutcome, DeployError> {
+                self.0.send(request)
+            }
+            fn ended(&mut self, rule: &usize, driven: Driven) -> Result<Flow, String> {
+                self.0.ended(rule, driven)
+            }
+        }
+        let mut host = OneByOne(script(None));
+        let root = host.0.root.clone();
+        drive_tenant_at_once([1, 2], &mut host, &OsFs, &root, 2).unwrap();
+        assert_eq!(
+            host.0.calls,
+            [
+                "begin 1",
+                "prepare 1",
+                "begin 2",
+                "prepare 2",
+                "send",
+                "send",
+                "ended 1 true",
+                "begin 2",
+                "ended 2 true"
+            ]
+        );
+        // The default report goes on with the next rule.
+        assert_eq!(host.report(&5), Ok(Flow::Continue));
+    }
+
+    /// A width of 0 is 1, and a width of 1 sends as `drive_tenant` does.
+    #[test]
+    fn a_width_of_one_sends_one_rule_at_a_time() {
+        for width in [0, 1] {
+            let mut host = script(None);
+            let root = host.root.clone();
+            drive_tenant_at_once([1, 2], &mut host, &OsFs, &root, width).unwrap();
+            assert_eq!(
+                host.calls,
+                [
+                    "begin 1",
+                    "prepare 1",
+                    "send 1",
+                    "ended 1 true",
+                    "begin 2",
+                    "prepare 2",
+                    "send 1",
+                    "ended 2 true",
+                ],
+                "{width}"
+            );
+        }
+    }
+
+    /// A rule that fails the tenant: the rules sent with it have their
+    /// state written, the ones the tenant took are rendered, the others are
+    /// not, and no rule after the window is prepared.
+    #[test]
+    fn a_stop_in_a_window_writes_every_state_and_renders_what_was_taken() {
+        let mut host = script(Some(1));
+        host.answers = vec![deleted(), refused(), deleted()];
+        let root = host.root.clone();
+        let shard = |root: &Path| {
+            opentide_workspace::state::shard::state_dir(root).join(format!("{UUID}.json"))
+        };
+        record_created(
+            &OsFs,
+            &root,
+            UUID,
+            "graylog",
+            "lab",
+            &ExternalId::Text(REMOTE.into()),
+        )
+        .unwrap();
+        drive_tenant_at_once([1, 2, 5, 3, 4], &mut host, &OsFs, &root, 3).unwrap();
+        assert_eq!(
+            host.calls,
+            [
+                "begin 1",
+                "prepare 1",
+                "begin 2",
+                "prepare 2",
+                "begin 5",
+                "prepare 5",
+                "begin 3",
+                "prepare 3",
+                "send 3",
+                "ended 1 true",
+                "ended 3 true",
+            ]
+        );
+        // The last delete's state was written though rule 1 stopped the tenant.
+        assert!(
+            !std::fs::read_to_string(shard(&root))
+                .unwrap_or_default()
+                .contains(REMOTE)
+        );
+    }
+
+    /// A host that raises on a rule's end: the rules sent with it still have
+    /// their state written, and none is rendered after it.
+    #[test]
+    fn a_raise_in_a_window_still_writes_the_state_of_the_rules_sent_with_it() {
+        let mut host = script(None);
+        host.raise_on = Some(1);
+        host.answers = vec![deleted(), deleted()];
+        let root = host.root.clone();
+        record_created(
+            &OsFs,
+            &root,
+            UUID,
+            "graylog",
+            "lab",
+            &ExternalId::Text(REMOTE.into()),
+        )
+        .unwrap();
+        // Rule 1's delete forgets the id; rule 2's would too: written, not rendered.
+        let raised = drive_tenant_at_once([1, 2, 3], &mut host, &OsFs, &root, 2).unwrap_err();
+        assert_eq!(raised, "raised");
+        assert_eq!(
+            host.calls,
+            [
+                "begin 1",
+                "prepare 1",
+                "begin 2",
+                "prepare 2",
+                "send 2",
+                "ended 1 true"
+            ]
+        );
+    }
+
+    /// A host that answers fewer requests than it was sent: the rule without
+    /// an answer fails, and nothing is recorded for it.
+    #[test]
+    fn a_request_the_host_did_not_answer_fails_its_rule() {
+        let mut host = script(None);
+        host.answers = vec![deleted()];
+        let root = host.root.clone();
+        drive_tenant_at_once([1, 2], &mut host, &OsFs, &root, 2).unwrap();
+        assert_eq!(
+            host.calls,
+            [
+                "begin 1",
+                "prepare 1",
+                "begin 2",
+                "prepare 2",
+                "send 2",
+                "ended 1 true",
+                "begin 2",
+                "ended 2 false"
+            ]
+        );
+    }
+
+    /// A rule whose preparation stops the tenant: the rules prepared ahead of
+    /// it in its window are still sent and end, and no rule after it begins.
+    #[test]
+    fn a_stop_while_preparing_sends_the_window_prepared_so_far() {
+        let mut host = script(None);
+        let root = host.root.clone();
+        drive_tenant_at_once([1, 7, 2], &mut host, &OsFs, &root, 4).unwrap();
+        assert_eq!(
+            host.calls,
+            [
+                "begin 1",
+                "prepare 1",
+                "begin 7",
+                "prepare 7",
+                "send 1",
+                "ended 1 true"
+            ]
+        );
     }
 
     #[test]
@@ -431,7 +820,7 @@ mod tests {
                 "prepare 0",
                 "begin 1",
                 "prepare 1",
-                "send",
+                "send 1",
                 "ended 1 true",
             ]
         );
