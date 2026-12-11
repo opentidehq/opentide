@@ -216,3 +216,56 @@ fn the_file_is_reported_once_and_only_for_itself() {
     let all = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
     assert!(!all.to_string().contains("sysdig_falco_tenant"), "{all}");
 }
+
+/// The Falco in the file's strings is sent as semantic tokens, at the bytes
+/// the file wrote it with: a basic string with an escaped quote, a literal
+/// string, a multi-line string, and a list's items.
+#[test]
+fn the_falco_in_the_strings_is_highlighted() {
+    let (_scratch, root) = workspace("tokens");
+    let folder = root.join(".opentide/configurations/platforms");
+    let text = "[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\ncondition = \"proc.name in (\\\"a b\\\") and some_macro\"\n\n[[macros]]\nname = \"n\"\ntenants = [\"eu3\"]\ncondition = '''\n  evt.type = open\n  and other_macro\n'''\n\n[[lists]]\nname = \"l\"\ntenants = [\"eu3\"]\nitems = [\"gitlab-runner\", 8080]\n";
+    std::fs::write(folder.join("sysdig-falco.toml"), text).unwrap();
+    let uri = file_uri(&folder.join("sysdig-falco.toml"));
+    let mut lsp = start(&root);
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "toml", "version": 1, "text": text } }),
+    );
+    let _ = published_for(&mut lsp, &uri);
+    let reply = lsp.request(
+        "textDocument/semanticTokens/full",
+        json!({ "textDocument": { "uri": uri } }),
+    );
+    let data: Vec<usize> = reply["result"]["data"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{reply}"))
+        .iter()
+        .map(|n| usize::try_from(n.as_u64().unwrap()).unwrap())
+        .collect();
+    let lines: Vec<&str> = text.lines().collect();
+    // (the text each token covers, its type index), decoded from the deltas.
+    let mut found: Vec<(String, usize)> = Vec::new();
+    let (mut line, mut start) = (0usize, 0usize);
+    for token in data.chunks(5) {
+        line += token[0];
+        start = if token[0] == 0 {
+            start + token[1]
+        } else {
+            token[1]
+        };
+        let covered: String = lines[line].chars().skip(start).take(token[2]).collect();
+        found.push((covered, token[3]));
+    }
+    let covers = |needle: &str| found.iter().any(|(t, _)| t == needle);
+    assert!(covers("proc.name"), "{found:?}");
+    assert!(covers("some_macro"), "{found:?}");
+    assert!(covers("\\\"a b\\\""), "{found:?}");
+    assert!(covers("evt.type"), "{found:?}");
+    assert!(covers("other_macro"), "{found:?}");
+    assert!(covers("gitlab-runner"), "{found:?}");
+    assert!(covers("8080"), "{found:?}");
+    // A token on every line the strings are on, none on `name =` or a key.
+    assert!(!covers("name"), "{found:?}");
+    assert!(!covers("tenants"), "{found:?}");
+}

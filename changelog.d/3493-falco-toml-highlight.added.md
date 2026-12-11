@@ -1,0 +1,1 @@
+- **Falco is highlighted in `platforms/sysdig-falco.toml`** ([#3493](https://github.com/opentidehq/opentide/issues/3493)). The language server sends semantic tokens for a macro's `condition` as the Falco engine highlights it, and for each list item as a value, placed at the bytes of the file that wrote them: basic and literal strings, on one line or many.

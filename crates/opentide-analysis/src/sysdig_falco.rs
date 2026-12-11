@@ -410,6 +410,104 @@ mod tests {
     }
 }
 
+/// The semantic tokens of the Falco in `platforms/sysdig-falco.toml`: each
+/// macro's `condition` as the Falco engine highlights it, and each list item
+/// as a value (`number` or `string`), every token at the bytes of the file
+/// that wrote it, whether the string is basic or literal, on one line or
+/// many ([`crate::toml_string`]). A string the file does not write well, and
+/// a token that would span two lines, get none.
+pub fn highlight_tokens(text: &str) -> Vec<opentide_highlight::HighlightToken> {
+    use opentide_core::ByteSpan;
+    use toml_edit::{Document, Item, Value};
+
+    let Ok(document) = Document::parse(text) else {
+        return Vec::new();
+    };
+    let mut spans: Vec<(ByteSpan, &'static str)> = Vec::new();
+    let mut place = |range: std::ops::Range<usize>, capture: &'static str| {
+        let one_line = text
+            .get(range.clone())
+            .is_some_and(|written| !written.contains('\n'));
+        if one_line && range.start < range.end {
+            spans.push((ByteSpan::new(range.start, range.end), capture));
+        }
+    };
+    let decoded = |value: &Value| -> Option<crate::toml_string::Decoded> {
+        let span = value.span()?;
+        crate::toml_string::decode(text.get(span.clone())?, span.start)
+    };
+    let tables = |name: &str| {
+        document
+            .get(name)
+            .and_then(Item::as_array_of_tables)
+            .map(|tables| tables.iter().collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    for table in tables("macros") {
+        let append = table.get("append").and_then(Item::as_bool).unwrap_or(false);
+        let Some(condition) = table.get("condition").and_then(Item::as_value) else {
+            continue;
+        };
+        let Some(decoded) = decoded(condition) else {
+            continue;
+        };
+        let context = opentide_falco::Context {
+            sysdig: true,
+            macro_condition: true,
+            append: (!append).then_some(false),
+            ..opentide_falco::Context::default()
+        };
+        for token in opentide_falco::analyze_with(&decoded.text, &context).tokens {
+            let Some(span) = decoded.source_span(token.span.start, token.span.end) else {
+                continue;
+            };
+            let capture = token.capture.as_str();
+            if let Some(known) = FALCO_CAPTURES.iter().find(|known| **known == capture) {
+                place(span, known);
+            }
+        }
+    }
+    for table in tables("lists") {
+        let Some(items) = table.get("items").and_then(Item::as_array) else {
+            continue;
+        };
+        for item in items {
+            match item {
+                Value::String(_) => {
+                    let Some(decoded) = decoded(item) else {
+                        continue;
+                    };
+                    let capture = if decoded.text.trim().parse::<f64>().is_ok() {
+                        "number"
+                    } else {
+                        "string"
+                    };
+                    if let Some(span) = decoded.source_span(0, decoded.text.len()) {
+                        place(span, capture);
+                    }
+                }
+                Value::Integer(_) | Value::Float(_) => {
+                    if let Some(span) = item.span() {
+                        place(span, "number");
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let Ok(spec) = opentide_highlight::HighlightSpec::shared() else {
+        return Vec::new();
+    };
+    opentide_highlight::tokens_from_spans(spec, text, &spans).unwrap_or_default()
+}
+
+/// The captures of the Falco engine's tokens that a condition in the file
+/// gets: the ones the LSP legend colours.
+const FALCO_CAPTURES: [&str; 11] = [
+    "property", "keyword", "operator", "string", "number", "macro", "function", "constant",
+    "boolean", "variable", "comment",
+];
+
 /// One diagnostic of `platforms/sysdig-falco.toml`, at a byte span of its
 /// text.
 #[cfg(feature = "queries")]
@@ -519,5 +617,85 @@ mod file_tests {
             )
             .is_empty()
         );
+    }
+}
+
+#[cfg(test)]
+mod highlight_tests {
+    use super::*;
+
+    /// `(text the token covers, capture)` of each token of `text`.
+    fn tokens(text: &str) -> Vec<(String, String)> {
+        highlight_tokens(text)
+            .into_iter()
+            .map(|t| {
+                (
+                    text.get(t.span.start..t.span.end).unwrap().to_owned(),
+                    t.capture,
+                )
+            })
+            .collect()
+    }
+
+    fn has(found: &[(String, String)], text: &str, capture: &str) -> bool {
+        found.iter().any(|(t, c)| t == text && c == capture)
+    }
+
+    #[test]
+    fn a_condition_is_highlighted_where_a_basic_or_a_literal_string_wrote_it() {
+        let basic = "[[macros]]\nname = \"m\"\ncondition = \"proc.name in (\\\"a b\\\", 8080) and some_macro\"\n";
+        let found = tokens(basic);
+        assert!(has(&found, "proc.name", "property"), "{found:?}");
+        assert!(has(&found, "in", "keyword"), "{found:?}");
+        // A quoted value is written with its escaped quotes.
+        assert!(has(&found, "\\\"a b\\\"", "string"), "{found:?}");
+        assert!(has(&found, "8080", "number"), "{found:?}");
+        assert!(has(&found, "some_macro", "macro"), "{found:?}");
+
+        let literal = "[[macros]]\nname = 'm'\ncondition = 'proc.name = \"x\" and some_macro'\n";
+        let found = tokens(literal);
+        assert!(has(&found, "proc.name", "property"), "{found:?}");
+        assert!(has(&found, "\"x\"", "string"), "{found:?}");
+        assert!(has(&found, "some_macro", "macro"), "{found:?}");
+    }
+
+    #[test]
+    fn a_multi_line_condition_is_highlighted_line_by_line() {
+        let text = "[[macros]]\nname = \"m\"\ncondition = \"\"\"\n  proc.name = x\n  and \\\n  some_macro\n\"\"\"\n";
+        let found = tokens(text);
+        assert!(has(&found, "proc.name", "property"), "{found:?}");
+        assert!(has(&found, "and", "keyword"), "{found:?}");
+        assert!(has(&found, "some_macro", "macro"), "{found:?}");
+        let lines: Vec<u32> = highlight_tokens(text)
+            .iter()
+            .filter(|t| t.capture == "macro")
+            .map(|t| t.range.start.line)
+            .collect();
+        assert_eq!(lines, [5]);
+    }
+
+    #[test]
+    fn an_append_is_a_fragment_and_list_items_are_values() {
+        let text = "[[macros]]\nname = \"m\"\nappend = true\ncondition = \"and proc.name = x\"\n\n[[lists]]\nname = \"l\"\nitems = [\"gitlab-runner\", 8080, 1.5, '42', true, \"a\\tb\"]\n";
+        let found = tokens(text);
+        assert!(has(&found, "and", "keyword"), "{found:?}");
+        assert!(
+            has(&found, "\"gitlab-runner\"", "string") || has(&found, "gitlab-runner", "string"),
+            "{found:?}"
+        );
+        assert!(has(&found, "8080", "number"), "{found:?}");
+        assert!(has(&found, "1.5", "number"), "{found:?}");
+        assert!(has(&found, "42", "number"), "{found:?}");
+        assert!(has(&found, "a\\tb", "string"), "{found:?}");
+        // A boolean is no item of a list.
+        assert!(!found.iter().any(|(t, _)| t == "true"), "{found:?}");
+    }
+
+    #[test]
+    fn a_file_that_is_not_toml_or_a_string_that_is_not_one_has_none() {
+        assert!(highlight_tokens("[[macros\n").is_empty());
+        assert!(highlight_tokens("").is_empty());
+        assert!(highlight_tokens("[[macros]]\nname = \"m\"\ncondition = 5\n").is_empty());
+        assert!(highlight_tokens("[[macros]]\nname = \"m\"\ncondition = \"a\\qb\"\n").is_empty());
     }
 }

@@ -2164,10 +2164,17 @@ impl Session {
                 response.diagnostics.splice(0..0, found);
                 Arc::new(response)
             }
-            LanguageId::Config => Arc::new(AnalyzeResponse {
-                diagnostics: self.configuration_findings(uri, doc),
-                ..AnalyzeResponse::clone(&engine)
-            }),
+            LanguageId::Config => {
+                let mut response = AnalyzeResponse {
+                    diagnostics: self.configuration_findings(uri, doc),
+                    ..AnalyzeResponse::clone(&engine)
+                };
+                // The Falco in the Falco file's strings (#3493).
+                if crate::falco_config::is_falco_configuration(&uri_to_path(uri)) {
+                    response.tokens = opentide_analysis::sysdig_falco::highlight_tokens(&doc.text);
+                }
+                Arc::new(response)
+            }
             _ => engine,
         };
         self.analyses.set(self.analyses.get() + 1);
