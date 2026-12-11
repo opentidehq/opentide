@@ -966,6 +966,133 @@ fn sysdig_a_create_whose_connection_drops_after_sending_is_unconfirmed() {
     );
 }
 
+/// A create that never left (the tenant stopped listening after the name
+/// check: the connection is refused) took nothing, so it is the tenant's
+/// `sysdig_tenant_unreachable`, not an unconfirmed create.
+#[test]
+fn sysdig_a_create_that_never_left_is_the_tenant_unreachable() {
+    use opentide_connectors::connector::{DeployRequest, DeployScope, Operation};
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let served = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                  Content-Length: 2\r\nConnection: close\r\n\r\n[]",
+            )
+            .unwrap();
+        // The listener closes with this thread: the create is refused.
+    });
+    let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n"
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        "sysdig",
+        "staging",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &sysdig::http_defaults(),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let (_, body, _) = compiled("STAGING", None);
+    let request = DeployRequest::new("", Operation::Create, body).with_policies(Some(Vec::new()));
+    let deployed = block_on(async { sysdig::Sysdig::default().deploy(cx, &request).await });
+    served.join().unwrap();
+    let error = deployed.unwrap().unwrap_err();
+    assert_eq!(error.scope, DeployScope::Tenant, "{error:?}");
+    assert_eq!(error.failure.code, sysdig::TENANT_UNREACHABLE, "{error:?}");
+}
+
+/// Ctrl-C after a create: the created id is kept, and the partial deploy's
+/// cause is `interrupted`, not a request that failed.
+#[test]
+fn sysdig_an_interrupt_after_a_create_keeps_the_id_and_says_interrupted() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let cancel = CancellationToken::new();
+    let pressed = cancel.clone();
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(
+                r#"[{"id": 7, "name": "opentide managed detections", "type": "falco"}]"#,
+            ))
+            .mount(&server)
+            .await;
+        mount_groups(&server).await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/secure/rules"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(r#"{"id": 43}"#))
+            .mount(&server)
+            .await;
+        // Ctrl-C while the policy is read.
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies/7"))
+            .respond_with(move |_: &wiremock::Request| {
+                pressed.cancel();
+                wiremock::ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_secs(5))
+                    .set_body_string("{}")
+            })
+            .mount(&server)
+            .await;
+    });
+    let (tenant, http) = local(&server);
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let (_, body, _) = compiled("STAGING", None);
+    let request =
+        DeployRequest::new("", Operation::Create, body).with_policies(Some(vec!["7".to_owned()]));
+    let error = block_on(async { sysdig::Sysdig::default().deploy(cx, &request).await })
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.failure.code, sysdig::DEPLOY_PARTIAL, "{error:?}");
+    assert_eq!(error.failure.field("cause"), Some("interrupted"));
+    assert_eq!(
+        error
+            .partial
+            .as_deref()
+            .and_then(|partial| partial.remote_id.as_deref()),
+        Some("43")
+    );
+}
+
+/// The preflight's name check on a stand-in: no rule holds the name.
+async fn mount_groups(server: &wiremock::MockServer) {
+    use wiremock::matchers::{method, path};
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/secure/rules/groups"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
+        .mount(server)
+        .await;
+}
+
 /// #3451's review: a rule update that landed, then a token refused on the
 /// policy read, is the rule's partial deploy (the update kept in what was
 /// applied), not the tenant's failure with nothing said of the update.
