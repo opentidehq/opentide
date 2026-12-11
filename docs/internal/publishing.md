@@ -148,7 +148,7 @@ Antivirus engines flagged opentide's distributables in November 2026 (the VS Cod
 
 Nothing is uploaded to a scanner (VirusTotal and the like publish the file and hand it to vendors): every engine runs on the runner, against signatures the runner fetched, and the engine and signature versions are in each job's log.
 
-It runs only in the release tier: ci.yml's `release` job passes `av-gate` when `changes` found a release pull request (the `release` label, a pull request from the release branches) or Run workflow with `scope: release`, and publish.yml's `build` job always (so a candidate, a dry run and a release are all scanned). [`release-pipeline.yml`](../../.github/workflows/release-pipeline.yml) runs it once per run, over every artifact (the wheels, npm packages, sdist, crates and the Release's assets): `av-scan` (markers, sizes, PE imports, entropy, ClamAV, YARA) and `av-defender` (Microsoft Defender); a failure fails that workflow, and every job of publish.yml that tags, attests or publishes needs `build`. An ordinary pull request and the nightly never run it.
+It runs only in the release check and the release train: release-check.yml's `release` job passes `av-gate` on a release pull request (the `release` label, a pull request from the release branches) and on its Run workflow (on by default; the nightly's call turns it off), and publish.yml's `build` job always (so a candidate, a dry run and a release are all scanned). [`release-pipeline.yml`](../../.github/workflows/release-pipeline.yml) runs it once per run, over every artifact (the wheels, npm packages, sdist, crates and the Release's assets): `av-scan` (markers, sizes, PE imports, entropy, ClamAV, YARA) and `av-defender` (Microsoft Defender); a failure fails that workflow, and every job of publish.yml that tags, attests or publishes needs `build`. An ordinary pull request and the nightly never run it.
 
 **A detection.** Read the job's log: the engine, the signature or rule, the file. A real detection of a string in a dataset means a dataset is plain text again (the marker check names it); fix the build. A false positive of one engine is reported to its vendor (Microsoft: the WDSI file submission portal; ClamAV: its false-positive report; the routes and what to send are in the investigation, section 7), with the file's SHA-256 from `SHA256SUMS`; never upload the file to a public scanner. A YARA hunting rule that matches noise is added to `yara-allowlist.toml` with its reason, in a pull request a second person reviews.
 
@@ -187,7 +187,7 @@ For the Rust-core transition ([#790](https://github.com/opentidehq/opentide/issu
 | GitHub | The tag `vX.Y.Z-rc.N` and a **pre-release** (never Latest) with every asset: the binaries, the installer, the engine assets, the SBOMs, `SHA256SUMS`, and the attestations, signed by `publish.yml` on the branch it ran from |
 | PyPI | `X.Y.ZrcN`, a pre-release on **pypi.org** (environment `pypi`, the same trusted publisher as a release; no TestPyPI). pip and uv skip it unless asked: `pip install --pre opentide`, `uv pip install --prerelease=allow opentide`, or the exact version (`opentide==1.0.0rc1`) |
 | crates.io | Every crate at `X.Y.Z-rc.N`, a SemVer pre-release, in dependency order: the workflow runs `release.py bump X.Y.Z-rc.N` in its own checkout (the branch keeps `X.Y.Z`) before it packages and publishes. Cargo skips a pre-release unless it is asked for (`cargo install opentide --version 1.0.0-rc.1 --features cli`). **A crates.io version can be yanked, never deleted**, and the first candidate **claims every new crate name**: `opentide`, `opentide-parse`, `opentide-schema`, `opentide-schema-derive`, `opentide-workspace`, `opentide-compile`, `opentide-connectors` and `opentide-cli` (none of them is on crates.io: the `opentide` placeholder was never published) |
-| npm | All eleven packages at `X.Y.Z-rc.N` (the SemVer pre-release, as the crates), published with `npm publish --provenance --tag next`, **never `latest`**, with OIDC trusted publishing: `npm install @opentide/opentide@next`, or the exact version (`npm install @opentide/opentide@1.0.0-rc.3`). **Every package must exist on npm, with `publish.yml` registered as its trusted publisher, before the run** ([step 10.5](#10-at-uc-55-publishyml)); the guard checks that they exist ([below](#the-npm-pre-flight-check)). Before `1.0.0-rc.3`, a candidate published nothing to npm; ci.yml's `release` artifacts still carry the tarballs to test ([Testing a build without publishing](#testing-a-build-without-publishing)) |
+| npm | All eleven packages at `X.Y.Z-rc.N` (the SemVer pre-release, as the crates), published with `npm publish --provenance --tag next`, **never `latest`**, with OIDC trusted publishing: `npm install @opentide/opentide@next`, or the exact version (`npm install @opentide/opentide@1.0.0-rc.3`). **Every package must exist on npm, with `publish.yml` registered as its trusted publisher, before the run** ([step 10.5](#10-at-uc-55-publishyml)); the guard checks that they exist ([below](#the-npm-pre-flight-check)). Before `1.0.0-rc.3`, a candidate published nothing to npm; release-check.yml's artifacts still carry the tarballs to test ([Testing a build without publishing](#testing-a-build-without-publishing)) |
 
 The guard runs `scripts/build/release.py check-candidate`, which refuses a candidate whose version is not above the newest dated `CHANGELOG.md` heading, and every smoke test passes before anything is attested or published. A candidate's GitHub notes are its own short file, `.github/release-notes/vX.Y.Z-rc.N.md`, when there is one (the summary; the full list stays in `CHANGELOG.md`), else they quote `## [Unreleased]`.
 
@@ -246,7 +246,7 @@ CI proves the connectors against recorded cassettes and stand-in servers, never 
 
 ### Testing a build without publishing
 
-ci.yml's `release` job (the nightly, a release pull request, and Run workflow with `scope: release` on any branch) runs [`release-pipeline.yml`](../../.github/workflows/release-pipeline.yml), the build `publish.yml` uses (and, outside the nightly, [the antivirus gate](#the-antivirus-gate) over every artifact), at a development version of the workspace's (PyPI `X.Y.Z.devN`, npm `X.Y.Z-dev.N`, N the run number), and keeps the result for 14 days as the run's artifacts:
+release-check.yml's `release` job (the nightly, a release pull request, and Run workflow of release-check.yml on any branch) runs [`release-pipeline.yml`](../../.github/workflows/release-pipeline.yml), the build `publish.yml` uses (and, outside the nightly, [the antivirus gate](#the-antivirus-gate) over every artifact), at a development version of the workspace's (PyPI `X.Y.Z.devN`, npm `X.Y.Z-dev.N`, N the run number), and keeps the result for 14 days as the run's artifacts:
 
 | Artifact | Holds |
 |----------|-------|
@@ -254,7 +254,7 @@ ci.yml's `release` job (the nightly, a release pull request, and Run workflow wi
 | `npm-packages` | Every npm tarball: `1-native/` (one native package per platform), `2-package/` (`@opentide/opentide`), `3-alias/`, `4-lsp/` |
 
 ```bash
-# A run of ci.yml that ran the release job (nightly, release PR, scope: release): Actions, CI, the run's page (its id is in the URL)
+# A run of release-check.yml (release PR, Run workflow) or nightly.yml: Actions, the workflow, the run's page (its id is in the URL)
 gh run download <run-id> -R opentidehq/opentide -n wheels-linux-x64
 uv venv && uv pip install opentide-*.whl        # or: python -m pip install opentide-*.whl
 .venv/bin/opentide --version
@@ -295,7 +295,7 @@ npm resolves the native package from the local tarball; it may print a warning f
 
 Verdaccio and TypeScript come from the test's own [`package-lock.json`](../../scripts/engine/npm-local-registry/package-lock.json) (`npm ci --ignore-scripts`, from the default registry, into the work folder). Nothing is published anywhere else, and the work folder is deleted afterwards (`--keep` leaves it).
 
-It runs in `release-pipeline.yml`'s `smoke` (which `publish.yml` and ci.yml's `release` call), on each of the six platforms, against the tarballs its `assemble` job packed, before `attest` and so before anything is published; ci.yml's `release` runs it on every release pull request and in the nightly. To run it locally (Node.js 22 or later), from the repository root:
+It runs in `release-pipeline.yml`'s `smoke` (which `publish.yml` and release-check.yml's `release` call), on each of the six platforms, against the tarballs its `assemble` job packed, before `attest` and so before anything is published; ci.yml's `release` runs it on every release pull request and in the nightly. To run it locally (Node.js 22 or later), from the repository root:
 
 ```bash
 cd bindings/node && npm ci && cd ../..
