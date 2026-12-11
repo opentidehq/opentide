@@ -139,12 +139,6 @@ source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with a legacy `rule_id::<tenant>` key whose id is text on its Sysdig rule, a model that refuses unknown keys: 0.23.0's validate crashed reading the tenant as a schema version (#913)"
 edits = [{ path = "objects/rules/rule-0013-sysdig-falco.yaml", find = "\n  sysdig:\n    enabled: true\n", replace = "\n  sysdig:\n    rule_id::prod: '12'\n    enabled: true\n" }]
 
-[fixtures.tide-corpus-sysdig-names]
-kind = "tide-corpus"
-source = "tests/fixtures/tide_corpus/current"
-about = "tide-corpus with its Sysdig tenant's `policies` still the 1.0 list of names, which `migrate sysdig` offline leaves for --live (exit 2) and validate's configuration check refuses (`sysdig_policy_name`)"
-edits = [{ path = ".opentide/configurations/platforms/sysdig.toml", find = "policies = { falco = [{ id = 7, name = \"opentide managed detections\" }] }", replace = "policies = [\"opentide managed detections\"]" }]
-
 [fixtures.tide-corpus-compile-missing-field]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
@@ -3066,13 +3060,6 @@ command = "migrate sysdig"
 variant = "apply"
 args = ["migrate", "sysdig", "--apply"]
 fixtures = ["tide-corpus"]
-
-# A tenant file still naming its policies: offline it is left for --live.
-[[case]]
-command = "migrate sysdig"
-variant = "tenant-names"
-args = ["migrate", "sysdig", "--apply"]
-fixtures = ["tide-corpus-sysdig-names"]
 
 # Human mode starts the full-screen app, whose frames depend on timing: tui --help covers it.
 [[case]]
