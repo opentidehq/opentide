@@ -496,6 +496,66 @@ mod tests {
         assert!(scan(&fs, Path::new("/w")).is_empty());
     }
 
+    /// A Sysdig binding is the object sysdig-1.1 writes, or the bare id
+    /// sysdig-1.0 wrote; an object out of shape, or with its id out of
+    /// shape, is `deployment_state_shape` (#3448).
+    #[test]
+    fn a_sysdig_binding_object_and_a_bare_id_both_pass() {
+        let body = |binding: &str| {
+            format!(
+                r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{{"sysdig":{{"t":{binding}}}}}}}"#
+            )
+        };
+        for good in [
+            r#""12""#,
+            r#"{"id":"12","name":"Shell","policies":[103,7]}"#,
+            r#"{"id":"12","name":"New","policies":[],"replaces":"11","replaces_name":"Old"}"#,
+        ] {
+            let (fs, _) = shard(&body(good));
+            assert!(scan(&fs, Path::new("/w")).is_empty(), "{good}");
+        }
+        for (bad, says) in [
+            (
+                r#"{"id":"012","name":"n","policies":[]}"#,
+                "canonical decimal",
+            ),
+            (r#"{"id":"12","name":"n","policies":[0]}"#, "lists policy 0"),
+            (r#"{"id":"12","policies":[]}"#, "has no string name"),
+            (
+                r#"{"id":"12","name":"n","policies":[],"x":1}"#,
+                "has key \"x\"",
+            ),
+            (
+                "[1]",
+                "is an array, not a string or a Sysdig binding object",
+            ),
+        ] {
+            let (fs, _) = shard(&body(bad));
+            let errors = scan(&fs, Path::new("/w"));
+            assert_eq!(errors.len(), 1, "{bad}");
+            assert_eq!(errors[0].code, "deployment_state_shape", "{bad}");
+            assert!(
+                errors[0].message.contains("platforms.sysdig.t"),
+                "{}",
+                errors[0].message
+            );
+            assert!(
+                errors[0].message.contains(says),
+                "{bad}: {}",
+                errors[0].message
+            );
+        }
+        // Another platform's id is never read as an object.
+        let (fs, _) = shard(&format!(
+            r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{{"sentinel_one":{{"t":{{"id":"12","name":"n","policies":[]}}}}}}}}"#
+        ));
+        assert!(
+            scan(&fs, Path::new("/w"))[0]
+                .message
+                .contains("is an object, not a string")
+        );
+    }
+
     /// Bitdefender stores GravityZone rule ids, 24 lowercase hex digits: its
     /// row's pattern is enforced where `validate` reads a shard.
     #[test]

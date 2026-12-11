@@ -406,6 +406,54 @@ mod tests {
         assert!(text.contains("\"soc\": \"2\""), "{text}");
     }
 
+    /// A Sysdig binding whose policies alone this run changed is replayed
+    /// whole (#3448); one a concurrent run moved to other policies under the
+    /// same id takes this run's, with no conflict; a 1.0 bare id this run
+    /// did not touch stays bare.
+    #[test]
+    fn a_sysdig_binding_s_policies_are_replayed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let bound = |policies: &str| {
+            format!("{{\"id\": \"5\", \"name\": \"Shell\", \"policies\": [{policies}]}}")
+        };
+        git_in(root, &["init", "-q"]);
+        write(
+            root,
+            &shard(&format!(
+                "{{\"sysdig\": {{\"lab\": {}, \"old\": \"8\"}}}}",
+                bound("101")
+            )),
+        );
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-qm", "base"]);
+        write(
+            root,
+            &shard(&format!(
+                "{{\"sysdig\": {{\"lab\": {}, \"old\": \"8\"}}}}",
+                bound("102")
+            )),
+        );
+        git_in(root, &["commit", "-qam", "ours"]);
+        write(
+            root,
+            &shard(&format!(
+                "{{\"sysdig\": {{\"lab\": {}, \"old\": \"8\"}}}}",
+                bound("103")
+            )),
+        );
+        let result = replay(root, &no_env(), "HEAD").unwrap();
+        assert!(result.conflicts.is_empty(), "{:?}", result.conflicts);
+        assert_eq!(result.written.len(), 1);
+        let tip = Shard::load(&OsFs, root, UUID).unwrap();
+        assert_eq!(
+            tip.sysdig_recorded("lab").map(|recorded| recorded.policies),
+            Some(vec![102])
+        );
+        assert_eq!(tip.get("sysdig", "old"), Some("8"));
+        assert_eq!(tip.sysdig_recorded("old"), None);
+    }
+
     /// The same binding changed both ways: this run's id is kept, and the
     /// conflict names both; a binding removed leaves no shard.
     #[test]

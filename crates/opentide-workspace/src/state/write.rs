@@ -250,6 +250,100 @@ mod tests {
         assert!(!state_dir(dir.path()).join(format!("{UUID}.json")).exists());
     }
 
+    fn binding(id: &str, policies: &[i64]) -> SysdigBinding {
+        SysdigBinding {
+            id: id.to_owned(),
+            recorded: super::super::sysdig::Recorded {
+                name: "Shell".to_owned(),
+                policies: policies.to_vec(),
+                replaces: None,
+            },
+        }
+    }
+
+    #[test]
+    fn a_sysdig_binding_is_written_whole_and_the_rest_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = state_dir(dir.path()).join(format!("{UUID}.json"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            shard_text(r#"{"sysdig": {"eu": "5", "us": "6"}, "sentinel_one": {"s1": "9"}}"#),
+        )
+        .unwrap();
+        let stored =
+            record_sysdig(&OsFs, dir.path(), UUID, " eu ", &binding("5", &[102, 101])).unwrap();
+        assert_eq!(stored, "5");
+        let shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+        assert_eq!(shard.sysdig_binding("eu"), Some(binding("5", &[101, 102])));
+        // The other tenant's bare id, and the other platform, as they were.
+        assert_eq!(shard.get("sysdig", "us"), Some("6"));
+        assert_eq!(shard.sysdig_recorded("us"), None);
+        assert_eq!(shard.get("sentinel_one", "s1"), Some("9"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(r#""us": "6""#), "{text}");
+    }
+
+    #[test]
+    fn a_sysdig_binding_already_held_is_not_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        record_sysdig(&OsFs, dir.path(), UUID, "eu", &binding("5", &[7])).unwrap();
+        let path = state_dir(dir.path()).join(format!("{UUID}.json"));
+        // Hand-formatted: a write would render it again.
+        let compact = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace(['\n', ' '], "");
+        std::fs::write(&path, &compact).unwrap();
+        record_sysdig(&OsFs, dir.path(), UUID, "eu", &binding("5", &[7])).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), compact);
+        record_sysdig(&OsFs, dir.path(), UUID, "eu", &binding("5", &[8])).unwrap();
+        assert_ne!(std::fs::read_to_string(&path).unwrap(), compact);
+    }
+
+    #[test]
+    fn a_sysdig_binding_refused_names_the_rule_id_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut blank = binding("5", &[7]);
+        blank.recorded.name = " ".to_owned();
+        let refused = record_sysdig(&OsFs, dir.path(), UUID, "eu", &blank).unwrap_err();
+        assert_eq!(refused.code, "deployment_state_write_failed");
+        assert!(
+            refused.message.contains("holds rule 5 for"),
+            "{}",
+            refused.message
+        );
+        assert!(
+            refused.message.contains("policies [7]"),
+            "{}",
+            refused.message
+        );
+        assert!(
+            refused.message.contains("has a blank name"),
+            "{}",
+            refused.message
+        );
+        assert!(!state_dir(dir.path()).join(format!("{UUID}.json")).exists());
+    }
+
+    #[test]
+    fn a_sysdig_delete_drops_the_binding_object_too() {
+        let dir = tempfile::tempdir().unwrap();
+        record_sysdig(&OsFs, dir.path(), UUID, "eu", &binding("5", &[7])).unwrap();
+        record_created(
+            &OsFs,
+            dir.path(),
+            UUID,
+            "sentinel_one",
+            "s1",
+            &ExternalId::Int(9),
+        )
+        .unwrap();
+        record_deleted(&OsFs, dir.path(), UUID, "sysdig", " eu").unwrap();
+        let shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+        assert!(shard.sysdig.is_empty(), "{:?}", shard.sysdig);
+        assert_eq!(shard.get("sysdig", "eu"), None);
+    }
+
     #[test]
     fn a_missing_shard_is_an_empty_state_and_a_write_creates_it() {
         let dir = tempfile::tempdir().unwrap();
