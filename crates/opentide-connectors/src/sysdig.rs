@@ -1178,14 +1178,35 @@ async fn run(
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     // A policy that is no id is refused before any write (sysdig-1.1).
-    policy_refs(policies(rule))?;
+    let wanted = policies(rule);
+    policy_refs(wanted)?;
+    // A rule to run in no policy never alerts: one that names none (the
+    // block's, else the tenant's) is refused before any write; a tuning
+    // joins none, and a rule to disable leaves its policies.
+    if wanted.items.is_empty()
+        && !rule.tuning
+        && !rule.disable
+        && !matches!(rule.action, Action::Delete(_))
+    {
+        return Err(ApiError {
+            code: POLICY_REQUIRED,
+            status: None,
+            message: format!(
+                "sysdig_policy_required: the rule '{}' names no runtime policy, and the tenant's \
+                 setup names none; Sysdig runs only the rules a policy holds. Name its policy \
+                 ids in the block's or the tenant's `policies`; nothing was changed",
+                rule.name
+            ),
+        }
+        .into());
+    }
     let rule_id = match &rule.action {
         Action::Delete(rule_id) => {
             retire(client, rule_id, &rule.name, rule.tuning).await?;
             outcome.state = IdChange::Forget;
             return Ok(());
         }
-        Action::Create => return create(client, rule, outcome).await,
+        Action::Create => return create(client, rule, &[], outcome).await,
         Action::Update(rule_id) => rule_id,
     };
     let Some(remote) = client.get_rule(rule_id).await? else {
@@ -1243,9 +1264,13 @@ async fn run(
     reconcile(client, rule, recorded, outcome).await
 }
 
+/// Creates the rule, then reconciles its policies against *recorded*: none
+/// for a new rule; for one created again, the policies its binding recorded,
+/// which hold the new rule by its name (Sysdig policies hold rules by name).
 async fn create(
     client: &Client<'_>,
     rule: &RuleDeploy,
+    recorded: &[i64],
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     let created = client.create_rule(&rule.body).await?;
@@ -1267,7 +1292,7 @@ async fn create(
     // next deploy updates (sysdig-1.1, Lifecycle).
     outcome.state = IdChange::Record(id);
     outcome.binding = Some(binding(&rule.name, BTreeSet::new()));
-    reconcile(client, rule, &[], outcome).await
+    reconcile(client, rule, recorded, outcome).await
 }
 
 /// The binding of the rule *name*, recorded in *held*.
@@ -1291,7 +1316,7 @@ fn binding(name: &str, held: BTreeSet<i64>) -> Recorded {
 /// - a policy that holds the rule and is neither recorded nor desired was
 ///   joined by hand: it is left alone and named by `sysdig_policy_unrecorded`.
 ///
-/// A tuning joins no policy and records none.
+/// A tuning joins and leaves no policy, and records none.
 async fn reconcile(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -1305,7 +1330,13 @@ async fn reconcile(
         named(client, wanted).await?
     };
     let desired_ids: BTreeSet<i64> = desired.iter().map(|(id, _)| *id).collect();
-    let recorded: BTreeSet<i64> = recorded.iter().copied().collect();
+    // A tuning's name is its base rule's: it leaves no policy, which would
+    // take the base rule out, and records none.
+    let recorded: BTreeSet<i64> = if rule.tuning {
+        BTreeSet::new()
+    } else {
+        recorded.iter().copied().collect()
+    };
     let mut held = recorded.clone();
     outcome.binding = Some(binding(&rule.name, held.clone()));
     let leaving: BTreeSet<i64> = if rule.disable {
@@ -1456,7 +1487,11 @@ async fn recreate(
     if let Some(refusal) = &rule.recreate_refusal {
         return Err(ApiError::request(None, refusal.clone()).into());
     }
-    create(client, rule, outcome).await
+    let recorded = rule
+        .recorded
+        .as_ref()
+        .map_or(&[][..], |recorded| recorded.policies.as_slice());
+    create(client, rule, recorded, outcome).await
 }
 
 /// A policy a request names: a Sysdig policy id, or a name.
@@ -1833,6 +1868,10 @@ pub const RULE_IN_USE: &str = "sysdig_rule_in_use";
 /// The warning naming the policies that hold a rule and that deployment
 /// state does not record: deploy leaves them alone (sysdig-1.1, Reconcile).
 pub const POLICY_UNRECORDED: &str = "sysdig_policy_unrecorded";
+
+/// A rule to run that names no runtime policy, the block's or the tenant's
+/// (sysdig-1.1, Policy resolution): refused before any write.
+pub const POLICY_REQUIRED: &str = "sysdig_policy_required";
 
 /// A tenant's failure from [`deploy_rule`]: refused credentials, an
 /// unreachable tenant. Each of its rules would fail the same way.

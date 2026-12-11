@@ -116,6 +116,9 @@ pub fn read(value: &Value) -> Result<(String, Recorded), String> {
         (None, Some(_)) => return Err("has replaces_name without replaces".into()),
         (Some(other), _) => return Err(format!("replaces is {}, not a string", kind(other))),
     };
+    if let Some(replaced) = &replaces {
+        return Err(replacement_refused(id, replaced));
+    }
     Ok((
         id.clone(),
         Recorded {
@@ -166,6 +169,20 @@ pub fn object(id: &str, recorded: &Recorded) -> Value {
         object.insert("replaces_name".into(), replaced.name.clone().into());
     }
     Value::Object(object)
+}
+
+/// Why a binding with `replaces` is refused: a rule cannot replace itself,
+/// and this opentide cannot finish a replacement (#3449), which it would
+/// otherwise drop on its next write, leaving the replaced rule running.
+fn replacement_refused(id: &str, replaced: &Replaced) -> String {
+    if replaced.id == id {
+        return format!("replaces rule {id}, itself");
+    }
+    format!(
+        "replaces rule {} ('{}'): a replacement is pending, which this opentide cannot finish \
+         (#3449); delete that rule in Sysdig Secure and remove replaces and replaces_name",
+        replaced.id, replaced.name
+    )
 }
 
 /// `deployment_state_shape`: a binding a deploy would write is not one.
@@ -231,11 +248,24 @@ impl Shard {
             }
             normalise_external_id(PLATFORM, &ExternalId::Text(replaced.id.clone()))
                 .map_err(|error| refused(tenant, &format!("replaces: {}", error.message)))?;
+            return Err(refused(tenant, &replacement_refused(&binding.id, replaced)));
         }
         let stored = self.set(PLATFORM, tenant, &ExternalId::Text(binding.id.clone()))?;
         self.sysdig
             .insert(tenant_key(tenant).to_owned(), object(&stored, recorded));
         Ok(stored)
+    }
+
+    /// Removes the tenant's binding of *platform*, and a Sysdig one's object
+    /// with it, so a later [`Shard::set`] of the same id cannot bring the
+    /// old name and policies back; the id removed. Prefer it to
+    /// [`Shard::remove`], which leaves the object.
+    pub fn unbind(&mut self, platform: &str, tenant: &str) -> Option<String> {
+        let removed = self.remove(platform, tenant);
+        if platform == PLATFORM {
+            self.sysdig.remove(tenant_key(tenant));
+        }
+        removed
     }
 
     /// The tenant's binding as the file writes it: another platform's bare
@@ -379,25 +409,46 @@ mod tests {
         }
     }
 
+    /// A pending replacement is refused, read or written, until #3449 can
+    /// finish it; a rule replacing itself is refused too.
     #[test]
-    fn a_replacement_reads_and_writes_both_its_keys() {
+    fn a_replacement_is_refused_until_it_can_be_finished() {
         let fs = MemoryFs::new();
-        let shard = shard_with(
-            &fs,
-            r#"{"id": "9", "name": "New", "policies": [], "replaces": "8", "replaces_name": "Old"}"#,
-        )
-        .unwrap();
-        let replaced = Replaced {
-            id: "8".into(),
-            name: "Old".into(),
-        };
-        assert_eq!(
-            shard.sysdig_recorded("eu3").and_then(|held| held.replaces),
-            Some(replaced)
-        );
-        let text = shard.render().unwrap();
-        assert!(text.contains(r#""replaces": "8","#), "{text}");
-        assert!(text.contains(r#""replaces_name": "Old""#), "{text}");
+        for (binding, says) in [
+            (
+                r#"{"id": "9", "name": "New", "policies": [], "replaces": "8", "replaces_name": "Old"}"#,
+                "replaces rule 8 ('Old'): a replacement is pending",
+            ),
+            (
+                r#"{"id": "9", "name": "New", "policies": [], "replaces": "9", "replaces_name": "Old"}"#,
+                "replaces rule 9, itself",
+            ),
+        ] {
+            let refused = shard_with(&fs, binding).unwrap_err();
+            assert_eq!(refused.code, "deployment_state_shape");
+            assert!(refused.message.contains(says), "{}", refused.message);
+        }
+        let mut shard = shard_with(&fs, r#"{"id": "5", "name": "n", "policies": []}"#).unwrap();
+        for (replaced, says) in [("8", "a replacement is pending"), ("9", "itself")] {
+            let refused = shard
+                .set_sysdig(
+                    "eu3",
+                    &SysdigBinding {
+                        id: "9".into(),
+                        recorded: Recorded {
+                            replaces: Some(Replaced {
+                                id: replaced.into(),
+                                name: "Old".into(),
+                            }),
+                            ..recorded("New", &[])
+                        },
+                    },
+                )
+                .unwrap_err();
+            assert_eq!(refused.code, "deployment_state_shape");
+            assert!(refused.message.contains(says), "{}", refused.message);
+        }
+        assert_eq!(shard.get(PLATFORM, "eu3"), Some("5"));
     }
 
     #[test]
@@ -482,6 +533,21 @@ mod tests {
         // No bare id the next read would refuse: the write fails instead.
         let refused = shard.render().unwrap_err();
         assert!(refused.to_string().contains("(rule 6)"), "{refused}");
+    }
+
+    #[test]
+    fn unbind_drops_the_object_so_a_later_set_brings_nothing_back() {
+        let fs = MemoryFs::new();
+        let mut shard = shard_with(&fs, r#"{"id": "5", "name": "n", "policies": [1]}"#).unwrap();
+        assert_eq!(shard.unbind(PLATFORM, " eu3 ").as_deref(), Some("5"));
+        shard
+            .set(PLATFORM, "eu3", &ExternalId::Text("5".into()))
+            .unwrap();
+        assert_eq!(shard.sysdig_recorded("eu3"), None);
+        // Another platform's unbind leaves Sysdig's object alone.
+        let mut other = shard_with(&fs, r#"{"id": "5", "name": "n", "policies": [1]}"#).unwrap();
+        assert_eq!(other.unbind("sentinel_one", "eu3"), None);
+        assert!(other.sysdig_recorded("eu3").is_some());
     }
 
     #[test]

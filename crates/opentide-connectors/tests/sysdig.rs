@@ -315,12 +315,14 @@ fn sysdig_the_generic_deployer_reports_a_rule_created_again() {
         cancel: &cancel,
     };
     let (_, body, _) = compiled("STAGING", None);
+    // Policy 7 holds the rule's name already: the recreated rule is in it.
+    holding_policy_7(&rt, &server, &body);
     let request = opentide_connectors::connector::DeployRequest::new(
         "42".to_owned(),
         opentide_connectors::connector::Operation::Update,
         body,
     )
-    .with_policies(Some(Vec::new()));
+    .with_policies(Some(vec!["7".to_owned()]));
     let platform = sysdig::Sysdig::default();
     let outcome = block_on(async { platform.deployer().unwrap().deploy(cx, &request).await })
         .unwrap()
@@ -373,7 +375,7 @@ fn sysdig_the_generic_deployer_refuses_to_create_again_with_the_requests_refusal
         "deployment state is not kept here, so the new id would be lost",
     );
     let request = DeployRequest::new("42".to_owned(), Operation::Update, body)
-        .with_policies(Some(Vec::new()))
+        .with_policies(Some(vec!["7".to_owned()]))
         .refusing_recreate(refusal.clone());
     let error = block_on(async {
         sysdig::Sysdig::default()
@@ -436,7 +438,7 @@ fn sysdig_a_create_answered_with_a_blank_id_fails_the_rule() {
         };
         let (_, body, _) = compiled("STAGING", None);
         let request = DeployRequest::new("42".to_owned(), Operation::Update, body)
-            .with_policies(Some(Vec::new()));
+            .with_policies(Some(vec!["7".to_owned()]));
         let error = block_on(async {
             sysdig::Sysdig::default()
                 .deployer()
@@ -864,6 +866,9 @@ fn sysdig_a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
     use wiremock::matchers::method;
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
+    let (_, body, _) = compiled("STAGING", None);
+    // The policy the recreated rule is in, mounted before the catch-all.
+    holding_policy_7(&rt, &server, &body);
     rt.block_on(async {
         wiremock::Mock::given(method("GET"))
             .respond_with(
@@ -883,13 +888,12 @@ fn sysdig_a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
         http: &http,
         cancel: &cancel,
     };
-    let (_, body, _) = compiled("STAGING", None);
     let request = opentide_connectors::connector::DeployRequest::new(
         "a/b?c#d".to_owned(),
         opentide_connectors::connector::Operation::Update,
         body,
     )
-    .with_policies(Some(Vec::new()));
+    .with_policies(Some(vec!["7".to_owned()]));
     let platform = sysdig::Sysdig::default();
     block_on(async { platform.deployer().unwrap().deploy(cx, &request).await })
         .unwrap()
@@ -897,7 +901,9 @@ fn sysdig_a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
     let received = rt.block_on(server.received_requests()).unwrap();
     let read: Vec<_> = received
         .iter()
-        .filter(|request| request.method.as_str() == "GET")
+        .filter(|request| {
+            request.method.as_str() == "GET" && !request.url.path().starts_with("/api/v2/policies")
+        })
         .collect();
     assert_eq!(read.len(), 1, "{received:?}");
     assert_eq!(read[0].url.path(), "/api/secure/rules/a%2Fb%3Fc%23d");
@@ -1687,4 +1693,30 @@ fn sysdig_a_policy_is_found_by_its_id_and_a_malformed_id_is_refused() {
         assert_eq!(error.failure.code, sysdig::POLICY_ID, "{refused}");
         assert!(requests.is_empty(), "{:?}", sent(&requests));
     }
+}
+
+/// Mounts policy 7 on *server*, listed and read by id, already holding the
+/// name of the rule *body* compiles to (Sysdig policies hold rules by name).
+fn holding_policy_7(rt: &tokio::runtime::Runtime, server: &wiremock::MockServer, body: &[u8]) {
+    use wiremock::matchers::{method, path};
+    let rule: serde_json::Value = serde_json::from_slice(body).unwrap();
+    let name = rule["name"].clone();
+    let policy = serde_json::json!({
+        "id": 7, "name": "policy 7", "type": "falco", "version": 1,
+        "ruleNames": [name], "rules": [{"ruleName": name, "enabled": true}],
+    });
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([policy])),
+            )
+            .mount(server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies/7"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(&policy))
+            .mount(server)
+            .await;
+    });
 }

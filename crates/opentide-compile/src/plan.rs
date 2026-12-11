@@ -2854,9 +2854,6 @@ pub fn state_ids(
     {
         return None;
     }
-    // A Sysdig binding is an object (the rule id, its name and policies,
-    // #3448), read as the workspace reads it.
-    let raw: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     let mut found = IndexMap::new();
     for (name, tenants) in payload.get("platforms")?.as_object()? {
         if !opentide_workspace::state::stores_ids(name) {
@@ -2866,8 +2863,10 @@ pub fn state_ids(
         let mut ids = IndexMap::new();
         for (key, id) in tenants.as_object()? {
             let id = if sysdig {
-                let value = raw.get("platforms")?.get(name)?.get(key)?;
-                opentide_workspace::state::sysdig::read(value).ok()?.0
+                // A Sysdig binding is an object (the rule id, its name and
+                // policies, #3448), read as the workspace reads it.
+                let value = serde_json::to_value(id).ok()?;
+                opentide_workspace::state::sysdig::read(&value).ok()?.0
             } else {
                 id.as_str()?.to_owned()
             };
