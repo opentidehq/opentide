@@ -233,12 +233,44 @@ struct Definition {
     condition: Option<ConditionIn>,
     #[serde(default)]
     items: Option<ItemsIn>,
+    /// Who wrote it: `Sysdig` for an entry Sysdig manages, `Secure UI` for
+    /// one made in the console or through the API (RFC 0029, F10).
+    #[serde(default)]
+    origin: Option<String>,
 }
 
 impl Definition {
     fn appends(&self) -> bool {
         self.append || self.details.as_ref().is_some_and(|details| details.append)
     }
+
+    /// Whether Sysdig manages it: deploy never writes such an entry.
+    fn managed(&self) -> bool {
+        self.origin.as_deref() == Some(MANAGED_ORIGIN)
+    }
+}
+
+/// The `origin` of an entry Sysdig manages.
+const MANAGED_ORIGIN: &str = "Sysdig";
+
+/// The ids of a name's entries: every one, those that append, and those
+/// Sysdig manages, each sorted.
+fn entry_ids(definitions: &[Definition]) -> (Vec<i64>, Vec<i64>, Vec<i64>) {
+    let sorted = |mut ids: Vec<i64>| {
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    };
+    let of = |keep: fn(&Definition) -> bool| {
+        sorted(
+            definitions
+                .iter()
+                .filter(|definition| keep(definition))
+                .map(|definition| definition.id)
+                .collect(),
+        )
+    };
+    (of(|_| true), of(Definition::appends), of(Definition::managed))
 }
 
 /// The tenant's window as its last answer gave it.
@@ -621,6 +653,7 @@ fn policy(read: PolicyIn) -> Policy {
 /// them.
 fn macro_of(name: String, definitions: Vec<Definition>) -> Macro {
     let mut read = Macro::default();
+    (read.ids, read.appends, read.managed) = entry_ids(&definitions);
     read.condition = in_order(definitions)
         .into_iter()
         .filter_map(|definition| definition.condition.map(|condition| condition.condition))
@@ -635,6 +668,7 @@ fn macro_of(name: String, definitions: Vec<Definition>) -> Macro {
 /// those it appends to.
 fn list_of(name: String, definitions: Vec<Definition>) -> List {
     let mut list = List::default();
+    (list.ids, list.appends, list.managed) = entry_ids(&definitions);
     list.items = in_order(definitions)
         .into_iter()
         .flat_map(|definition| definition.items.unwrap_or_default().items)
@@ -866,6 +900,9 @@ mod tests {
         );
         assert_eq!(read.condition, "x and a and b");
         assert_eq!(read.name, "m");
+        assert_eq!(read.ids, [5, 7, 8, 9]);
+        assert_eq!(read.appends, [5, 9]);
+        assert!(read.managed.is_empty());
         let list = list_of(
             "l".into(),
             vec![
@@ -874,8 +911,31 @@ mod tests {
             ],
         );
         assert_eq!(list.items, ["b", "a", "c"]);
+        assert_eq!(list.ids, [1, 2]);
+        assert_eq!(list.appends, [2]);
         let empty = list_of("e".into(), vec![definition(r#"{"id": 3, "name": "e"}"#)]);
         assert!(empty.items.is_empty());
+    }
+
+    #[test]
+    fn an_entry_sysdig_wrote_is_managed() {
+        let read = list_of(
+            "shells".into(),
+            vec![
+                definition(
+                    r#"{"id": 8, "name": "shells", "origin": "Sysdig", "items": {"items": ["sh"]}}"#,
+                ),
+                definition(
+                    r#"{"id": 12, "name": "shells", "origin": "Secure UI", "append": true,
+                       "items": {"items": ["zsh"]}}"#,
+                ),
+                definition(r#"{"id": 3, "name": "shells", "append": true}"#),
+            ],
+        );
+        assert_eq!(read.ids, [3, 8, 12]);
+        assert_eq!(read.appends, [3, 12]);
+        assert_eq!(read.managed, [8]);
+        assert_eq!(read.items, ["sh", "zsh"]);
     }
 
     #[test]
