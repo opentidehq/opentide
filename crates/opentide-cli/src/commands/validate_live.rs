@@ -552,8 +552,9 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
     step.unit = "rule".into();
     step.count = Some(uuids.len());
     let started = Instant::now();
+    let root = workspace.root();
     let (mut report, checked, refused) =
-        check_batches(platform, &batches, timeout, cx, &compile_cx);
+        check_batches(platform, &batches, timeout, cx, &compile_cx, root);
     step.seconds = started.elapsed().as_secs_f64();
     let findings: Vec<Diagnostic>;
     let result = match checked {
@@ -1681,6 +1682,7 @@ fn check_batches(
     timeout: f64,
     cx: &Context<'_>,
     compile: &opentide_compile::Context<'_>,
+    root: &Path,
 ) -> (CheckReport, Result<(), Early>, Vec<Refused>) {
     let dispatch = tracing::dispatcher::get_default(Clone::clone);
     // The tenants that refused the check, kept outside the report so that a
@@ -1697,7 +1699,7 @@ fn check_batches(
                 } else if platform == "google_secops" {
                     google_secops(batches, timeout, cx, compile, &refusals, &mut report).await
                 } else if platform == "datadog" {
-                    datadog(batches, timeout, cx, compile, &refusals, &mut report).await
+                    datadog(batches, timeout, cx, compile, root, &refusals, &mut report).await
                 } else {
                     generic(platform, batches, timeout, cx, &refusals, &mut report).await
                 }
@@ -2472,12 +2474,14 @@ fn datadog_outcome(
 /// the rule (`datadog_rule_invalid`); a rule that does not compile for the
 /// tenant (an alias it lacks) fails with the compiler's reason. A refused
 /// key fails the tenant: the check stops there, and no query counts as
-/// rejected.
+/// rejected. A rule's `rules` resolve to the ids the deployment state
+/// records on the tenant; one not deployed there fails the rule.
 async fn datadog(
     batches: &[Batch],
     timeout: f64,
     cx: &Context<'_>,
     compile: &opentide_compile::Context<'_>,
+    root: &Path,
     refusals: &Refusals,
     report: &mut CheckReport,
 ) -> Result<(), Early> {
@@ -2535,16 +2539,25 @@ async fn datadog(
                 tenant = tenant.name.as_str(),
                 "validating_query"
             );
-            let compiled = match opentide_compile::datadog::compile_deployment(
+            let ids = opentide_compile::datadog::recorded_ids(&OsFs, root, &tenant.name, rule);
+            let references = opentide_compile::datadog::References::Tenant {
+                tenant: &tenant.name,
+                ids: &ids,
+            };
+            let compiled = match opentide_compile::datadog::compile_deployment_with(
                 compile,
                 rule,
                 Some(&batch.table),
+                references,
             ) {
                 Ok(compiled) => compiled,
                 Err(error) => {
+                    // The compiler's code (an alias the tenant lacks, a named
+                    // rule with no id there) leads the reason.
+                    let reason = format!("{}: {}", error.code, error.reason);
                     report
                         .checks
-                        .push(rejected(platform, rule, &tenant.name, None, &error.reason));
+                        .push(rejected(platform, rule, &tenant.name, None, &reason));
                     continue;
                 }
             };

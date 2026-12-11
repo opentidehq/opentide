@@ -82,8 +82,88 @@ fn only_a_query_s_query_is_the_search_syntax() {
             &["configurations", "datadog", "cases", "0", "condition"],
             None,
         ),
+        (
+            &["configurations", "datadog", "cases", "0", "query"],
+            Some(LanguageId::Datadog),
+        ),
         (&["configurations", "datadog", "message"], None),
     ] {
         assert_eq!(language_for_field_path(path), expected, "{path:?}");
     }
+}
+
+/// A scheduled rule's queries read the calculated fields it defines: `#name`
+/// for one of them is not flagged, another `#name` is, and without a
+/// schedule every one is.
+#[test]
+fn a_scheduled_rule_s_calculated_fields_are_not_flagged() {
+    let scheduled = "\
+name: r
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: STAGING
+    schedule:
+      rrule: FREQ=HOURLY
+      timezone: UTC
+    calculated_fields:
+      - name: dom
+        expression: lower(@domain)
+    queries:
+      - name: seen
+        query: '#dom:example.com #other:x'
+        group_by: ['#dom']
+    cases:
+      - condition: seen > 0
+";
+    assert_eq!(
+        queries(scheduled),
+        [(
+            "configurations.datadog.queries.0.query".to_owned(),
+            "datadog".to_owned(),
+            vec!["datadog_calculated_field_in_rule".to_owned()]
+        )]
+    );
+    let flagged = |source: &str| -> usize {
+        analyze_queries(source, &[])
+            .into_iter()
+            .flat_map(|query| query.diagnostics)
+            .filter(|d| d.code == "datadog_calculated_field_in_rule")
+            .count()
+    };
+    assert_eq!(flagged(scheduled), 1);
+    let unscheduled = scheduled.replace(
+        "    schedule:\n      rrule: FREQ=HOURLY\n      timezone: UTC\n",
+        "",
+    );
+    assert_eq!(flagged(&unscheduled), 2);
+}
+
+/// A third-party rule's case query is the search syntax, under the rule
+/// profile.
+#[test]
+fn a_third_party_case_query_is_a_rule_query() {
+    let third_party = "\
+name: r
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: STAGING
+    queries:
+      - query: source:guardduty
+    detection:
+      method: third_party
+      default_severity: info
+    cases:
+      - severity: high
+        query: '*:x'
+";
+    assert_eq!(
+        queries(third_party)[1],
+        (
+            "configurations.datadog.cases.0.query".to_owned(),
+            "datadog".to_owned(),
+            vec!["datadog_full_text_in_rule".to_owned()]
+        )
+    );
 }

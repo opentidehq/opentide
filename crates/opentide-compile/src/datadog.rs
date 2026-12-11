@@ -19,14 +19,19 @@
 //! `new_value` learns for a duration (`learningMethod: duration`) or until a
 //! count (`learningMethod: threshold`).
 
+use std::collections::BTreeMap;
+use std::path::Path;
+
 use opentide_schema::objects::platform::datadog::{
     ANOMALY_WINDOW, DEFAULT_KEEP_ALIVE, DEFAULT_LOCATION, DEFAULT_MAX_DURATION, DEFAULT_METHOD,
     DEFAULT_NEW_VALUE_LEARNING, DEFAULT_WINDOW, DatadogCase, DatadogConfig, DatadogDetection,
-    DatadogMethod, DatadogQuery, anomaly_learning_hours, bucket_seconds, days, default_query_name,
-    tag_problem, window_seconds,
+    DatadogMethod, DatadogQuery, DatadogStep, anomaly_learning_hours, bucket_seconds, days,
+    default_query_name, tag_problem, window_seconds,
 };
 use opentide_schema::std_specs::string_with_capacity;
 use opentide_schema::vocab::technique;
+use opentide_workspace::FileSystem;
+use opentide_workspace::state::shard::Shard;
 use serde::Serialize;
 use vstd::prelude::*;
 
@@ -84,8 +89,133 @@ fn alert_severity(name: &str) -> Option<&'static str> {
 fn detection_method(method: &str) -> &str {
     match method {
         "anomaly" => "anomaly_detection",
+        "sequence" => "sequence_detection",
         other => other,
     }
+}
+
+/// The attribute every Datadog signal carries for the rule that created it.
+pub const RULE_ID_ATTRIBUTE: &str = "@workflow.rule.id";
+
+/// The Datadog ids of the rules `from: signals` queries name, by their
+/// opentide UUID, on one tenant.
+pub type RuleIds = BTreeMap<String, String>;
+
+/// How the rules a `from: signals` query names become Datadog ids: shown as
+/// `<rule:UUID>` in a dry run, or read from a tenant's deployment state.
+#[derive(Debug, Clone, Copy)]
+pub enum References<'a> {
+    /// No tenant: each id is shown as `<rule:UUID>`.
+    Placeholders,
+    /// The ids recorded on the tenant named; a rule with none fails the
+    /// compile with `datadog_rule_reference`.
+    Tenant {
+        /// The tenant's name, for the error.
+        tenant: &'a str,
+        /// The ids recorded on it.
+        ids: &'a RuleIds,
+    },
+}
+
+/// A dry run's stand-in for the Datadog id of the rule `uuid`.
+pub fn rule_placeholder(uuid: &str) -> String {
+    format!("<rule:{uuid}>")
+}
+
+/// The UUIDs the `rules` of a rule's `from: signals` queries name, each
+/// once, in order (none for a block that does not read).
+pub fn referenced_rules(rule: &Rule) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let queries = rule
+        .block(PLATFORM)
+        .and_then(|block| block.get("queries"))
+        .and_then(Json::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    for query in queries {
+        let listed = query
+            .get("rules")
+            .and_then(Json::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        for uuid in listed.iter().filter_map(Json::as_str) {
+            let uuid = uuid.to_lowercase();
+            if !found.contains(&uuid) {
+                found.push(uuid);
+            }
+        }
+    }
+    found
+}
+
+/// The ids the workspace's deployment state records on `tenant` for the
+/// rules `rule` names. A rule with no id, or whose shard does not read, is
+/// left out: the compile names it.
+pub fn recorded_ids(fs: &dyn FileSystem, workspace: &Path, tenant: &str, rule: &Rule) -> RuleIds {
+    referenced_rules(rule)
+        .into_iter()
+        .filter_map(|uuid| {
+            let shard = Shard::load(fs, workspace, &uuid).ok()?;
+            let id = shard.get(PLATFORM, tenant.trim())?.to_owned();
+            Some((uuid, id))
+        })
+        .collect()
+}
+
+/// The order a tenant's rules deploy in: every rule another names in `rules`
+/// before it, the rest in their order. `rules[i]` is a rule's UUID and the
+/// UUIDs it names. Rules in a cycle, and the rules that need them, keep their
+/// order, after the others.
+pub fn reference_order(rules: &[(String, Vec<String>)]) -> Vec<usize> {
+    let mut placed = vec![false; rules.len()];
+    let mut order = Vec::with_capacity(rules.len());
+    let needs = |index: usize, placed: &[bool]| {
+        rules[index].1.iter().any(|named| {
+            rules.iter().enumerate().any(|(other, (uuid, _))| {
+                other != index && !placed[other] && uuid.eq_ignore_ascii_case(named)
+            })
+        })
+    };
+    while let Some(next) = (0..rules.len()).find(|&index| !placed[index] && !needs(index, &placed))
+    {
+        placed[next] = true;
+        order.push(next);
+    }
+    order.extend((0..rules.len()).filter(|&index| !placed[index]));
+    order
+}
+
+/// The Datadog id of the rule `uuid` that `rule` names, under `references`.
+fn reference_id(
+    cx: &Context<'_>,
+    rule: &Rule,
+    uuid: &str,
+    references: References<'_>,
+) -> Result<String, CompileError> {
+    let References::Tenant { tenant, ids } = references else {
+        return Ok(rule_placeholder(uuid));
+    };
+    if let Some(id) = ids.get(&uuid.to_lowercase()) {
+        return Ok(id.clone());
+    }
+    let named = cx
+        .index
+        .get("rule", uuid)
+        .and_then(|object| object.root())
+        .map(|root| Rule::new(root, None).name)
+        .filter(|name| !name.is_empty())
+        .map_or_else(String::new, |name| format!(" ({name})"));
+    Err(CompileError::new(
+        CompileCode::DatadogRuleReference,
+        format!(
+            "{DISPLAY}: rule {} ({}) counts the signals of rule {uuid}{named}, which has no \
+             Datadog id on tenant {} in deployment state",
+            rule.uuid,
+            rule.name,
+            tenant.trim()
+        ),
+        Some(&format!("Deploy rule {uuid} to that tenant first")),
+    ))
 }
 
 /// `queries[].from` → `dataSource`.
@@ -176,6 +306,8 @@ fn method(block: &DatadogConfig) -> &'static str {
         Some(DatadogMethod::NewValue) => "new_value",
         Some(DatadogMethod::Anomaly) => "anomaly",
         Some(DatadogMethod::ImpossibleTravel) => "impossible_travel",
+        Some(DatadogMethod::ThirdParty) => "third_party",
+        Some(DatadogMethod::Sequence) => "sequence",
     }
 }
 
@@ -186,7 +318,22 @@ fn seconds(value: &str, key: &str) -> Result<Json, CompileError> {
         .ok_or_else(|| failed(&format!("{key} {value:?} is not a Datadog window")))
 }
 
-fn query(index: usize, query: &DatadogQuery, method: &str) -> Json {
+/// A query's search as sent: with `rules`, the clause on the named rules'
+/// ids ANDed with it, or alone when the search is `*`.
+fn search_text(query: &DatadogQuery, ids: &[String]) -> String {
+    let search = query.query.trim();
+    if ids.is_empty() {
+        return search.to_owned();
+    }
+    let clause = format!("{RULE_ID_ATTRIBUTE}:({})", ids.join(" OR "));
+    if search == "*" {
+        clause
+    } else {
+        format!("{clause} ({search})")
+    }
+}
+
+fn query(index: usize, query: &DatadogQuery, method: &str, ids: &[String]) -> Json {
     let mut out = Object::new();
     // A new_value query is named only when the block names it (#3414);
     // Datadog's own carry a name or none.
@@ -198,7 +345,7 @@ fn query(index: usize, query: &DatadogQuery, method: &str) -> Json {
     if let Some(name) = name {
         out.insert("name".into(), name.into());
     }
-    out.insert("query".into(), query.query.trim().into());
+    out.insert("query".into(), search_text(query, ids).into());
     let from = query
         .from_
         .as_ref()
@@ -240,9 +387,13 @@ fn query(index: usize, query: &DatadogQuery, method: &str) -> Json {
 /// A case's `status`: its `severity`, else `response.alert_severity`'s, else
 /// `info`.
 pub fn case_status(rule: &Rule, case: &DatadogCase) -> String {
-    if let Some(severity) = &case.severity {
-        return literal(severity);
-    }
+    case.severity
+        .as_ref()
+        .map_or_else(|| derived_status(rule), literal)
+}
+
+/// The status `response.alert_severity` names, else `info`.
+fn derived_status(rule: &Rule) -> String {
     rule.response()
         .and_then(|response| response.get("alert_severity"))
         .and_then(|severity| alert_severity(&Json::to_text(severity).trim().to_lowercase()))
@@ -306,6 +457,130 @@ fn case(
     Ok(Json::Object(out))
 }
 
+/// A list of `notify` entries as handles: none under `PREVIEW`.
+fn notifications(
+    rule: &Rule,
+    entries: Option<&Vec<String>>,
+    strategy: StatusStrategy,
+    tenant: Option<&Tenant>,
+) -> Result<Json, CompileError> {
+    if strategy == StatusStrategy::Preview {
+        return Ok(Json::Array(Vec::new()));
+    }
+    entries
+        .into_iter()
+        .flatten()
+        .map(|entry| notification(entry, tenant, &rule.uuid).map(Json::Str))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Json::Array)
+}
+
+/// A third-party case as Datadog takes it (`thirdPartyCases[]`): its name,
+/// status, query and notifications.
+fn third_party_case(compiled: &Json, case: &DatadogCase) -> Json {
+    let mut out = Object::new();
+    for key in ["name", "status"] {
+        out.insert(key.into(), compiled.get(key).cloned().unwrap_or(Json::Null));
+    }
+    out.insert(
+        "query".into(),
+        set(case.query.as_ref()).map_or("", str::trim).into(),
+    );
+    out.insert(
+        "notifications".into(),
+        compiled
+            .get("notifications")
+            .cloned()
+            .unwrap_or_else(|| Json::Array(Vec::new())),
+    );
+    Json::Object(out)
+}
+
+/// `options.thirdPartyRuleOptions`: the signal title, the default status and
+/// notifications, and the root queries.
+fn third_party_options(
+    rule: &Rule,
+    block: &DatadogConfig,
+    strategy: StatusStrategy,
+    tenant: Option<&Tenant>,
+) -> Result<Json, CompileError> {
+    let detection = block.detection.as_ref();
+    let mut out = Object::new();
+    if let Some(title) = detection.and_then(|detection| set(detection.signal_title.as_ref())) {
+        out.insert("signalTitleTemplate".into(), title.into());
+    }
+    let status = match detection.and_then(|detection| detection.default_severity.as_ref()) {
+        Some(severity) => literal(severity),
+        None => derived_status(rule),
+    };
+    out.insert("defaultStatus".into(), status.into());
+    out.insert(
+        "defaultNotifications".into(),
+        notifications(
+            rule,
+            detection.and_then(|detection| detection.default_notify.as_ref()),
+            strategy,
+            tenant,
+        )?,
+    );
+    out.insert(
+        "rootQueries".into(),
+        Json::Array(
+            block
+                .queries
+                .iter()
+                .map(|query| {
+                    let mut root = Object::new();
+                    root.insert("query".into(), query.query.trim().into());
+                    root.insert(
+                        "groupByFields".into(),
+                        strings(query.group_by.as_deref().unwrap_or_default()),
+                    );
+                    Json::Object(root)
+                })
+                .collect(),
+        ),
+    );
+    Ok(Json::Object(out))
+}
+
+/// `options.sequenceDetectionOptions`: the steps, and a transition from each
+/// step to the next, within the next one's `within`.
+fn sequence_options(steps: &[DatadogStep]) -> Result<Json, CompileError> {
+    let mut compiled = Vec::with_capacity(steps.len());
+    let mut transitions = Vec::with_capacity(steps.len().saturating_sub(1));
+    for (index, step) in steps.iter().enumerate() {
+        let mut out = Object::new();
+        out.insert("name".into(), step.name.as_str().into());
+        out.insert("condition".into(), step.condition.trim().into());
+        out.insert(
+            "evaluationWindow".into(),
+            seconds(&step.window, "a step's window")?,
+        );
+        compiled.push(Json::Object(out));
+        if let Some(previous) = index.checked_sub(1).and_then(|at| steps.get(at)) {
+            let within = set(step.within.as_ref()).ok_or_else(|| {
+                failed(&format!(
+                    "step {} follows step {}: it needs within",
+                    step.name, previous.name
+                ))
+            })?;
+            let mut transition = Object::new();
+            transition.insert("parent".into(), previous.name.as_str().into());
+            transition.insert("child".into(), step.name.as_str().into());
+            transition.insert(
+                "evaluationWindow".into(),
+                seconds(within, "a step's within")?,
+            );
+            transitions.push(Json::Object(transition));
+        }
+    }
+    let mut out = Object::new();
+    out.insert("steps".into(), Json::Array(compiled));
+    out.insert("stepTransitions".into(), Json::Array(transitions));
+    Ok(Json::Object(out))
+}
+
 fn options(block: &DatadogConfig) -> Result<Json, CompileError> {
     let detection = block.detection.as_ref();
     let signal = block.signal.as_ref();
@@ -350,9 +625,9 @@ fn evaluation_window(
 ) -> Result<Json, CompileError> {
     let written = detection.and_then(|detection| detection.window.as_deref());
     match (method, written) {
-        ("new_value", None) => Ok(Json::Int(0)),
-        ("new_value", Some(window)) => Err(failed(&format!(
-            "method: new_value has no window: remove detection.window ({window:?})"
+        ("new_value" | "sequence", None) => Ok(Json::Int(0)),
+        ("new_value" | "sequence", Some(window)) => Err(failed(&format!(
+            "method: {method} has no window: remove detection.window ({window:?})"
         ))),
         ("anomaly", Some(window)) if window != ANOMALY_WINDOW => Err(failed(&format!(
             "under anomaly, detection.window is {ANOMALY_WINDOW}, the window Datadog stores, \
@@ -366,7 +641,7 @@ fn evaluation_window(
 /// The window the derived message names: none for `new_value`.
 fn window_text<'a>(method: &str, detection: Option<&'a DatadogDetection>) -> Option<&'a str> {
     match method {
-        "new_value" => None,
+        "new_value" | "sequence" => None,
         "anomaly" => Some(ANOMALY_WINDOW),
         _ => Some(
             detection
@@ -454,34 +729,54 @@ fn method_options(
             out.insert("anomalyDetectionOptions".into(), Json::Object(anomaly));
         }
         "impossible_travel" => {
-            let mut travel = Object::new();
-            // The baseline is on when the block says so, else when `learning`
-            // sets its duration; on without `learning`, Datadog picks the
-            // duration (#3414).
-            let baseline = detection
-                .and_then(|detection| detection.baseline_user_locations)
-                .unwrap_or(learning.is_some());
-            if !baseline && learning.is_some() {
-                return Err(failed(
-                    "detection.learning is the location baseline's duration: it does not go \
-                     with baseline_user_locations: false",
-                ));
-            }
-            travel.insert("baselineUserLocations".into(), Json::Bool(baseline));
-            if let Some(learning) = learning {
-                travel.insert(
-                    "baselineUserLocationsDuration".into(),
-                    day_count(learning, 1, "detection.learning")?,
-                );
-            }
-            if detection.is_some_and(|detection| detection.detect_ip_transitions == Some(true)) {
-                travel.insert("detectIpTransition".into(), Json::Bool(true));
-            }
-            out.insert("impossibleTravelOptions".into(), Json::Object(travel));
+            out.insert(
+                "impossibleTravelOptions".into(),
+                travel_options(detection, learning)?,
+            );
+        }
+        "sequence" => {
+            let steps = detection
+                .and_then(|detection| detection.steps.as_deref())
+                .ok_or_else(|| failed("method: sequence needs detection.steps"))?;
+            out.insert("sequenceDetectionOptions".into(), sequence_options(steps)?);
         }
         _ => {}
     }
     Ok(())
+}
+
+/// `impossibleTravelOptions`: the location baseline, on when the block says
+/// so, else when `learning` sets its duration (on without `learning`,
+/// Datadog picks the duration, #3414), and IP transitions when asked.
+fn travel_options(
+    detection: Option<&DatadogDetection>,
+    learning: Option<&str>,
+) -> Result<Json, CompileError> {
+    let mut travel = Object::new();
+    let baseline = detection
+        .and_then(|detection| detection.baseline_user_locations)
+        .unwrap_or(learning.is_some());
+    if !baseline && learning.is_some() {
+        return Err(failed(
+            "detection.learning is the location baseline's duration: it does not go \
+             with baseline_user_locations: false",
+        ));
+    }
+    travel.insert("baselineUserLocations".into(), Json::Bool(baseline));
+    if let Some(learning) = learning {
+        travel.insert(
+            "baselineUserLocationsDuration".into(),
+            days(learning, 1).map(Json::Int).ok_or_else(|| {
+                failed(&format!(
+                    "detection.learning {learning:?} is not a number of days"
+                ))
+            })?,
+        );
+    }
+    if detection.is_some_and(|detection| detection.detect_ip_transitions == Some(true)) {
+        travel.insert("detectIpTransition".into(), Json::Bool(true));
+    }
+    Ok(Json::Object(travel))
 }
 
 verus! {
@@ -636,16 +931,18 @@ fn strategy_text(block: &DatadogConfig) -> String {
     let method = method(block);
     let mut lines = Vec::new();
     for (index, query) in block.queries.iter().enumerate() {
+        let search = escape_template(query.query.trim()).replace('`', "'");
+        if method == "third_party" {
+            lines.push(format!("- Root query searches logs: `{search}`"));
+            continue;
+        }
         let name =
             set(query.name.as_ref()).map_or_else(|| default_query_name(index), str::to_owned);
         let from = query
             .from_
             .as_ref()
             .map_or_else(|| "logs".to_owned(), literal);
-        lines.push(format!(
-            "- Query `{name}` searches {from}: `{}`",
-            escape_template(query.query.trim()).replace('`', "'")
-        ));
+        lines.push(format!("- Query `{name}` searches {from}: `{search}`"));
     }
     match window_text(method, block.detection.as_ref()) {
         Some(window) => lines.push(format!(
@@ -653,15 +950,50 @@ fn strategy_text(block: &DatadogConfig) -> String {
         )),
         None => lines.push(format!("- Detection method: {method}.")),
     }
+    let steps = block
+        .detection
+        .as_ref()
+        .and_then(|detection| detection.steps.as_deref())
+        .unwrap_or_default();
+    for (index, step) in steps.iter().enumerate() {
+        let line = format!(
+            "- Step `{}`: `{}` over {}",
+            step.name,
+            escape_template(step.condition.trim()),
+            step.window
+        );
+        match index.checked_sub(1).and_then(|at| steps.get(at)) {
+            Some(previous) => lines.push(format!(
+                "{line}, within {} of `{}`.",
+                step.within.as_deref().unwrap_or_default(),
+                previous.name
+            )),
+            None => lines.push(format!("{line}.")),
+        }
+    }
+    if let Some(schedule) = &block.schedule {
+        lines.push(format!(
+            "- Runs on the schedule `{}` ({}).",
+            escape_template(&schedule.rrule),
+            escape_template(&schedule.timezone)
+        ));
+    }
     for case in &block.cases {
         let label = set(case.name.as_ref()).unwrap_or("A case");
-        match set(case.condition.as_ref()) {
-            Some(condition) => lines.push(format!(
+        if let Some(condition) = set(case.condition.as_ref()) {
+            lines.push(format!(
                 "- {}: `{}`",
                 escape_template(label),
                 escape_template(condition.trim())
-            )),
-            None => lines.push(format!("- {}.", escape_template(label))),
+            ));
+        } else if let Some(query) = set(case.query.as_ref()) {
+            lines.push(format!(
+                "- {}: query `{}`",
+                escape_template(label),
+                escape_template(query.trim()).replace('`', "'")
+            ));
+        } else {
+            lines.push(format!("- {}.", escape_template(label)));
         }
     }
     lines.join("\n")
@@ -879,6 +1211,18 @@ pub fn compile_body(
     strategy: StatusStrategy,
     tenant: Option<&Tenant>,
 ) -> Result<Json, CompileError> {
+    compile_body_with(cx, rule, strategy, tenant, References::Placeholders)
+}
+
+/// [`compile_body`], with the ids of the rules `from: signals` queries name
+/// read as `references` says.
+pub fn compile_body_with(
+    cx: &Context<'_>,
+    rule: &Rule,
+    strategy: StatusStrategy,
+    tenant: Option<&Tenant>,
+    references: References<'_>,
+) -> Result<Json, CompileError> {
     let block = typed_block(rule)?;
     let method = method(&block);
     let mut body = Object::new();
@@ -888,28 +1232,78 @@ pub fn compile_body(
         "isEnabled".into(),
         Json::Bool(strategy != StatusStrategy::Disablement),
     );
-    body.insert(
-        "queries".into(),
-        Json::Array(
-            block
-                .queries
+    let cases = block
+        .cases
+        .iter()
+        .map(|entry| case(rule, entry, strategy, tenant))
+        .collect::<Result<Vec<_>, _>>()?;
+    let third_party: Vec<Json> = if method == "third_party" {
+        cases
+            .iter()
+            .zip(&block.cases)
+            .map(|(compiled, case)| third_party_case(compiled, case))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if method == "third_party" {
+        // Datadog derives `queries` and `cases` from `thirdPartyCases`, and
+        // an update that sends them is refused ("Cannot define both
+        // thirdPartyCases and queries or cases").
+        body.insert("thirdPartyCases".into(), Json::Array(third_party));
+    } else {
+        let mut queries = Vec::with_capacity(block.queries.len());
+        for (index, entry) in block.queries.iter().enumerate() {
+            let ids = entry
+                .rules
                 .iter()
-                .enumerate()
-                .map(|(index, entry)| query(index, entry, method))
-                .collect(),
-        ),
-    );
-    body.insert(
-        "cases".into(),
-        Json::Array(
-            block
-                .cases
-                .iter()
-                .map(|entry| case(rule, entry, strategy, tenant))
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
-    );
-    body.insert("options".into(), options(&block)?);
+                .flatten()
+                .map(|uuid| reference_id(cx, rule, uuid, references))
+                .collect::<Result<Vec<_>, _>>()?;
+            queries.push(query(index, entry, method, &ids));
+        }
+        body.insert("queries".into(), Json::Array(queries));
+        body.insert("cases".into(), Json::Array(cases));
+    }
+    let mut options = options(&block)?;
+    if method == "third_party"
+        && let Json::Object(fields) = &mut options
+    {
+        fields.insert(
+            "thirdPartyRuleOptions".into(),
+            third_party_options(rule, &block, strategy, tenant)?,
+        );
+    }
+    body.insert("options".into(), options);
+    if let Some(schedule) = &block.schedule {
+        let mut out = Object::new();
+        out.insert("rrule".into(), schedule.rrule.as_str().into());
+        out.insert("timezone".into(), schedule.timezone.as_str().into());
+        if let Some(start) = set(schedule.start.as_ref()) {
+            out.insert("start".into(), start.into());
+        }
+        body.insert("schedulingOptions".into(), Json::Object(out));
+    }
+    if let Some(fields) = block
+        .calculated_fields
+        .as_ref()
+        .filter(|fields| !fields.is_empty())
+    {
+        body.insert(
+            "calculatedFields".into(),
+            Json::Array(
+                fields
+                    .iter()
+                    .map(|field| {
+                        let mut out = Object::new();
+                        out.insert("name".into(), field.name.as_str().into());
+                        out.insert("expression".into(), field.expression.as_str().into());
+                        Json::Object(out)
+                    })
+                    .collect(),
+            ),
+        );
+    }
     let signal = block.signal.as_ref();
     let group_signals = signal
         .and_then(|signal| signal.group_by.as_deref())
@@ -940,7 +1334,19 @@ pub fn compile_rule(
     strategy: StatusStrategy,
     tenant: Option<&Tenant>,
 ) -> Result<DatadogRule, CompileError> {
-    let body = compile_body(cx, rule, strategy, tenant)?;
+    compile_rule_with(cx, rule, strategy, tenant, References::Placeholders)
+}
+
+/// [`compile_rule`], with the ids of the rules `from: signals` queries name
+/// read as `references` says.
+pub fn compile_rule_with(
+    cx: &Context<'_>,
+    rule: &Rule,
+    strategy: StatusStrategy,
+    tenant: Option<&Tenant>,
+    references: References<'_>,
+) -> Result<DatadogRule, CompileError> {
+    let body = compile_body_with(cx, rule, strategy, tenant, references)?;
     let name = body
         .get("name")
         .and_then(Json::as_str)
@@ -960,8 +1366,19 @@ pub fn compile_deployment(
     rule: &Rule,
     tenant: Option<&Tenant>,
 ) -> Result<DatadogRule, CompileError> {
+    compile_deployment_with(cx, rule, tenant, References::Placeholders)
+}
+
+/// [`compile_deployment`], with the ids of the rules `from: signals` queries
+/// name read as `references` says.
+pub fn compile_deployment_with(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenant: Option<&Tenant>,
+    references: References<'_>,
+) -> Result<DatadogRule, CompileError> {
     let strategy = strategy(cx, rule)?;
-    compile_rule(cx, rule, strategy, tenant)
+    compile_rule_with(cx, rule, strategy, tenant, references)
 }
 
 fn request(method: &str, path: String, body: Json) -> Json {

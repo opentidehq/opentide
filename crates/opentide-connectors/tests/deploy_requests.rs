@@ -104,7 +104,15 @@ fn a_delete_names_the_stored_id_and_compiles_nothing_to_send() {
         assert!(bitdefender.body.is_empty());
         // Datadog and Exabeam name the id with a JSON `null` body.
         for request in [
-            datadog_request(cx, rule, table, &delete, strategy).unwrap(),
+            datadog_request(
+                cx,
+                rule,
+                table,
+                &delete,
+                strategy,
+                opentide_compile::datadog::References::Placeholders,
+            )
+            .unwrap(),
             exabeam_request(cx, rule, table, &delete, strategy).unwrap(),
         ] {
             assert_eq!(

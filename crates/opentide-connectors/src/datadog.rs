@@ -159,12 +159,15 @@ pub const RULE_DEFAULT: &str = "datadog_rule_default";
 pub const REQUEST_FAILED: &str = "datadog_request_failed";
 
 /// The properties of a rule opentide writes, and compares (RFC §8.2).
-pub const OWNED: [&str; 9] = [
+pub const OWNED: [&str; 12] = [
     "name",
     "isEnabled",
     "queries",
     "cases",
+    "thirdPartyCases",
     "options",
+    "schedulingOptions",
+    "calculatedFields",
     "message",
     "tags",
     "groupSignalsBy",
@@ -386,7 +389,12 @@ pub fn block_path(target: &str) -> Option<String> {
         if segments.first().is_some_and(|options| {
             matches!(
                 *options,
-                "newValueOptions" | "anomalyDetectionOptions" | "impossibleTravelOptions"
+                "newValueOptions"
+                    | "anomalyDetectionOptions"
+                    | "impossibleTravelOptions"
+                    | "thirdPartyRuleOptions"
+                    | "thirdPartyOptions"
+                    | "sequenceDetectionOptions"
             )
         }) {
             segments.remove(0);
@@ -396,8 +404,52 @@ pub fn block_path(target: &str) -> Option<String> {
     match segments.as_slice() {
         [property] => top_level_path(property).map(str::to_owned),
         [list @ ("cases" | "queries"), at] if index(at) => Some(format!("{list}.{at}")),
-        ["cases", at, property] if index(at) => {
+        ["thirdPartyCases", at] if index(at) => Some(format!("cases.{at}")),
+        ["rootQueries", at] if index(at) => Some(format!("queries.{at}")),
+        ["rootQueries", at, property] if index(at) => {
             let field = match *property {
+                "query" => "query",
+                "groupByFields" => "group_by",
+                _ => return None,
+            };
+            Some(format!("queries.{at}.{field}"))
+        }
+        ["steps", at] if index(at) => Some(format!("detection.steps.{at}")),
+        ["steps", at, property] if index(at) => {
+            let field = match *property {
+                "name" => "name",
+                "condition" => "condition",
+                "evaluationWindow" => "window",
+                _ => return None,
+            };
+            Some(format!("detection.steps.{at}.{field}"))
+        }
+        // A transition's child is the step after it, whose `within` it is.
+        ["stepTransitions", at, ..] if index(at) => {
+            let child = at.parse::<usize>().ok()?.checked_add(1)?;
+            Some(format!("detection.steps.{child}.within"))
+        }
+        ["schedulingOptions", property] => {
+            let field = match *property {
+                "rrule" => "rrule",
+                "timezone" => "timezone",
+                "start" => "start",
+                _ => return None,
+            };
+            Some(format!("schedule.{field}"))
+        }
+        ["calculatedFields", at] if index(at) => Some(format!("calculated_fields.{at}")),
+        ["calculatedFields", at, property] if index(at) => {
+            let field = match *property {
+                "name" => "name",
+                "expression" => "expression",
+                _ => return None,
+            };
+            Some(format!("calculated_fields.{at}.{field}"))
+        }
+        [list @ ("cases" | "thirdPartyCases"), at, property] if index(at) => {
+            let field = match *property {
+                "query" if *list == "thirdPartyCases" => "query",
                 "condition" => "condition",
                 "name" => "name",
                 "status" => "severity",
@@ -444,6 +496,14 @@ fn top_level_path(property: &str) -> Option<&'static str> {
         "groupSignalsBy" => "signal.group_by",
         "decreaseCriticalityBasedOnEnv" => "signal.downgrade_non_production",
         "hasExtendedTitle" => "signal.group_in_notification_title",
+        "thirdPartyCases" => "cases",
+        "steps" | "stepTransitions" => "detection.steps",
+        "defaultStatus" => "detection.default_severity",
+        "signalTitleTemplate" => "detection.signal_title",
+        "defaultNotifications" => "detection.default_notify",
+        "rootQueries" => "queries",
+        "schedulingOptions" => "schedule",
+        "calculatedFields" => "calculated_fields",
         _ => return None,
     })
 }
@@ -964,6 +1024,14 @@ pub fn with_defaults(compiled: &Json) -> Json {
             }
         }
     }
+    // A `PUT` that leaves a schedule out keeps it: a rule without one clears
+    // it (RFC 0030, probed).
+    if !fields.contains_key("schedulingOptions") {
+        fields.insert("schedulingOptions".to_owned(), Json::Null);
+        fields
+            .entry("calculatedFields".to_owned())
+            .or_insert_with(|| Json::Array(Vec::new()));
+    }
     fields
         .entry("groupSignalsBy".to_owned())
         .or_insert_with(|| Json::Array(Vec::new()));
@@ -978,18 +1046,26 @@ pub fn with_defaults(compiled: &Json) -> Json {
 /// anomaly rule's `evaluationWindow` is not compared either: Datadog stores
 /// 1800 on every anomaly rule it creates, whatever was sent, and an older
 /// rule keeps its own (#3409), so comparing it would update the rule on
-/// every deploy.
+/// every deploy. A third-party rule's `queries` and `cases` are Datadog's,
+/// derived from its `thirdPartyCases` (RFC 0030), and not compared.
 pub fn differences(compiled: &Json, stored: &Object) -> Vec<&'static str> {
     let mut compiled = with_defaults(compiled);
-    if let Some(Json::Object(options)) = compiled.get_mut("options")
-        && options.get("detectionMethod") == Some(&Json::Str("anomaly_detection".to_owned()))
+    let method = compiled
+        .get("options")
+        .and_then(|options| options.get("detectionMethod"))
+        .and_then(Json::as_str)
+        .map(str::to_owned);
+    if method.as_deref() == Some("anomaly_detection")
+        && let Some(Json::Object(options)) = compiled.get_mut("options")
     {
         options.shift_remove("evaluationWindow");
     }
+    let third_party = method.as_deref() == Some("third_party");
     let compiled = &compiled;
     OWNED
         .iter()
         .copied()
+        .filter(|key| !(third_party && matches!(*key, "queries" | "cases")))
         .filter(|key| {
             let ours = compiled.get(key);
             let theirs = stored.get(*key);

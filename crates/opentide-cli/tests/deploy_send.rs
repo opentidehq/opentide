@@ -2181,6 +2181,179 @@ fn datadog_records_a_created_rule_and_leaves_an_unchanged_one_alone() {
     );
 }
 
+/// A Datadog block whose signals query names rule `named` (datadog-1.2).
+fn datadog_signals_block(named: &str) -> String {
+    format!(
+        "  datadog:\n    schema: platform::datadog::1.0\n    status: PRODUCTION\n    queries:\n      \
+         - name: seen\n        from: signals\n        rules: [{named}]\n        query: \"*\"\n    \
+         detection:\n      window: 1h\n    cases:\n      - condition: seen > 0\n"
+    )
+}
+
+/// A rule whose `from: signals` query names another rule of the run
+/// (datadog-1.2): the rule named deploys first, though its file comes
+/// later, and the query filters on the id its create recorded.
+#[test]
+fn datadog_deploys_a_named_rule_first_and_filters_on_its_id() {
+    use wiremock::matchers::{body_partial_json, method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, env) = datadog_stand(&server);
+    let named = "00000000-0000-4000-8099-0000000000e1";
+    let naming = "00000000-0000-4000-8099-0000000000e2";
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[
+            (
+                "a.yaml",
+                rule(
+                    "Correlated",
+                    naming,
+                    "Correlated.",
+                    &datadog_signals_block(named),
+                ),
+            ),
+            (
+                "b.yaml",
+                rule("Failed logins", named, "Failed logins.", DATADOG_BLOCK),
+            ),
+        ],
+    );
+    let order: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
+    let kept = std::sync::Arc::clone(&order);
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(2)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules"))
+            .and(body_partial_json(serde_json::json!({
+                "name": "Correlated",
+                "queries": [{"query": "@workflow.rule.id:(id-named)", "dataSource": "security_signals"}],
+            })))
+            .respond_with({
+                let kept = std::sync::Arc::clone(&kept);
+                move |request: &wiremock::Request| {
+                    kept.lock().unwrap().push("Correlated".to_owned());
+                    let mut stored: serde_json::Value =
+                        serde_json::from_slice(&request.body).unwrap();
+                    stored["id"] = "id-naming".into();
+                    stored["version"] = 1.into();
+                    wiremock::ResponseTemplate::new(200).set_body_json(stored)
+                }
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules"))
+            .and(body_partial_json(serde_json::json!({"name": "Failed logins"})))
+            .respond_with(move |request: &wiremock::Request| {
+                kept.lock().unwrap().push("Failed logins".to_owned());
+                let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                stored["id"] = "id-named".into();
+                stored["version"] = 1.into();
+                wiremock::ResponseTemplate::new(200).set_body_json(stored)
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+    let (sent, _) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    assert!(
+        rows(&sent).iter().all(|(status, _)| status == "deployed"),
+        "{:?}",
+        rows(&sent)
+    );
+    assert_eq!(*order.lock().unwrap(), ["Failed logins", "Correlated"]);
+}
+
+/// A rule whose `from: signals` query names a rule with no id on the
+/// tenant (its create failed) is refused with `datadog_rule_reference`
+/// before any request of its own.
+#[test]
+fn datadog_refuses_a_rule_naming_one_with_no_id_before_any_request() {
+    use wiremock::matchers::{body_partial_json, method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, env) = datadog_stand(&server);
+    let named = "00000000-0000-4000-8099-0000000000e3";
+    let naming = "00000000-0000-4000-8099-0000000000e4";
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[
+            (
+                "a.yaml",
+                rule(
+                    "Correlated",
+                    naming,
+                    "Correlated.",
+                    &datadog_signals_block(named),
+                ),
+            ),
+            (
+                "b.yaml",
+                rule("Failed logins", named, "Failed logins.", DATADOG_BLOCK),
+            ),
+        ],
+    );
+    rt.block_on(async {
+        // Only the named rule is validated and sent; Datadog refuses it.
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .and(body_partial_json(
+                serde_json::json!({"name": "Failed logins"}),
+            ))
+            .respond_with(
+                wiremock::ResponseTemplate::new(400)
+                    .set_body_json(serde_json::json!({"errors": ["refused"]})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(body_partial_json(serde_json::json!({"name": "Correlated"})))
+            .respond_with(wiremock::ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+    });
+    let (sent, _) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    let rows = rows(&sent);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let refused = rows
+        .iter()
+        .find(|(_, error)| {
+            error
+                .as_deref()
+                .is_some_and(|e| e.contains("datadog_rule_reference"))
+        })
+        .unwrap_or_else(|| panic!("{rows:?}"));
+    assert_eq!(refused.0, "failed");
+    assert!(refused.1.as_deref().unwrap().contains(named), "{refused:?}");
+}
+
 /// A Datadog rule the tenant lost is created again (#3415): its row says
 /// `create`, what was done, not the `update` the run planned, and the new
 /// id is recorded.

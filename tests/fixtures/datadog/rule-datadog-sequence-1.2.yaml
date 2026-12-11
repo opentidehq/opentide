@@ -1,0 +1,41 @@
+name: Okta brute force, then a successful login, in sequence
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000141
+  schema: rule::1.0
+  version: 1
+  created: "2026-12-11"
+  modified: "2026-12-11"
+  tlp: clear
+  author: Detection Engineering
+description: |
+  Many failed Okta logins for a user, then, within two hours, a successful
+  login for the same user.
+techniques:
+  - T1110
+response:
+  alert_severity: High
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: PRODUCTION
+    queries:
+      - name: failed_logins
+        query: source:okta @evt.name:user.session.start @evt.outcome:FAILURE
+        group_by: ["@usr.email"]
+      - name: logins
+        query: source:okta @evt.name:user.session.start @evt.outcome:SUCCESS
+        group_by: ["@usr.email"]
+    detection:
+      method: sequence
+      steps:
+        - name: brute_force
+          condition: failed_logins > 10
+          window: 1h
+        - name: login
+          condition: logins > 0
+          window: 1h
+          within: 2h
+    cases:
+      - condition: login > 0
+    signal:
+      group_by: ["@usr.email"]

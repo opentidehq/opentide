@@ -361,6 +361,9 @@ async fn a_changed_rule_is_validated_and_put_with_the_version_read() {
     for query in expected["queries"].as_array_mut().unwrap() {
         query["hasOptionalGroupByFields"] = false.into();
     }
+    // A rule without a schedule clears one the tenant's rule has (RFC 0030).
+    expected["schedulingOptions"] = serde_json::Value::Null;
+    expected["calculatedFields"] = serde_json::json!([]);
     expected["version"] = 7.into();
     Mock::given(method("PUT"))
         .and(path(format!("{RULES}/{ID}")))
@@ -1604,4 +1607,323 @@ async fn a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
         received[0].url
     );
     assert_eq!(received[0].url.query(), None);
+}
+
+/// The `body` of a fixture request (`tests/fixtures/datadog/<name>`).
+fn fixture_body(name: &str) -> Json {
+    let text = std::fs::read_to_string(fixtures().join(name)).unwrap();
+    let request: Json = serde_json::from_str(&text).unwrap();
+    request.get("body").unwrap().clone()
+}
+
+/// `body` as Datadog holds it once created: with its id, version and what
+/// it adds, and a third-party rule's derived queries and cases as it stores
+/// them (RFC 0030, read back from the rules created).
+fn stored_form(body: &Json, version: i64) -> serde_json::Value {
+    let mut rule = as_json(body);
+    let fields = rule.as_object_mut().unwrap();
+    fields.remove("type");
+    fields.insert("type".into(), "log_detection".into());
+    fields.insert("id".into(), ID.into());
+    fields.insert("version".into(), version.into());
+    fields.insert("isDefault".into(), false.into());
+    fields.insert("isDeleted".into(), false.into());
+    fields
+        .entry("groupSignalsBy")
+        .or_insert_with(|| serde_json::json!([]));
+    // A third-party rule is sent without `queries` and `cases`; Datadog
+    // derives them from its `thirdPartyCases` (RFC 0030, read back).
+    let third_party = fields
+        .get("thirdPartyCases")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if !third_party.is_empty() {
+        let queries: Vec<serde_json::Value> = third_party
+            .iter()
+            .map(|case| {
+                serde_json::json!({"name": "", "query": case["query"], "dataSource": "logs",
+                    "aggregation": "none", "groupByFields": [], "distinctFields": []})
+            })
+            .collect();
+        let cases: Vec<serde_json::Value> = third_party
+            .iter()
+            .map(|case| {
+                serde_json::json!({"name": case["name"], "status": case["status"],
+                    "notifications": case["notifications"]})
+            })
+            .collect();
+        fields.insert("queries".into(), queries.into());
+        fields.insert("cases".into(), cases.into());
+    }
+    fields
+        .entry("thirdPartyCases")
+        .or_insert_with(|| serde_json::json!([]));
+    fields["tags"].as_array_mut().unwrap().reverse();
+    for query in fields["queries"].as_array_mut().unwrap() {
+        query["hasOptionalGroupByFields"] = false.into();
+        query["metrics"] = serde_json::json!([]);
+    }
+    rule
+}
+
+/// Each 1.2 form (RFC 0030) records its id on create, and a redeploy reads
+/// it by that id: unchanged, it sends nothing; changed, it is updated in
+/// place with a `PUT`, never created again.
+#[tokio::test]
+async fn the_1_2_forms_record_their_id_and_are_updated_in_place() {
+    for name in [
+        "rule-datadog-third-party-1.2.create.api.json",
+        "rule-datadog-sequence-1.2.create.api.json",
+        "rule-datadog-scheduled-1.2.create.api.json",
+        "rule-datadog-signal-correlation-1.2.create.api.json",
+    ] {
+        let body = fixture_body(name);
+        let deploy = |action: Action| RuleDeploy {
+            action,
+            body: body.clone(),
+            disable: false,
+            recreate_refusal: None,
+        };
+        // The create records the id.
+        let stand = Stand::start().await;
+        stand.validation(204, 1).await;
+        Mock::given(method("POST"))
+            .and(path(RULES))
+            .and(body_json(as_json(&body)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(stored_form(&body, 1)))
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+        let outcome = deploy_rule(&stand.session(), &deploy(Action::Create))
+            .await
+            .unwrap();
+        assert_eq!(outcome.failure, None, "{name}");
+        assert_eq!(outcome.state, IdChange::Record(ID.to_owned()), "{name}");
+        // A redeploy of the rule as Datadog stores it sends nothing.
+        let stand = Stand::start().await;
+        stand.stored(stored_form(&body, 1)).await;
+        stand.validation(204, 0).await;
+        stand.no_writes().await;
+        let outcome = deploy_rule(&stand.session(), &deploy(Action::Update(ID.to_owned())))
+            .await
+            .unwrap();
+        assert_eq!(outcome.failure, None, "{name}");
+        assert_eq!(outcome.changed, Vec::<&str>::new(), "{name}");
+        assert_eq!(outcome.calls, ["GET"], "{name}");
+        assert_eq!(outcome.state, IdChange::Keep, "{name}");
+        // A rule changed on the tenant is put back in place by its id.
+        let stand = Stand::start().await;
+        let mut drifted = stored_form(&body, 3);
+        drifted["message"] = "edited in the UI".into();
+        stand.stored(drifted).await;
+        stand.validation(204, 1).await;
+        let mut expected = as_json(&body);
+        expected.as_object_mut().unwrap().remove("type");
+        let expected = as_json(&Json::Object(datadog::update_body(
+            &serde_json::from_value(expected).unwrap(),
+            Json::Int(3),
+        )));
+        Mock::given(method("PUT"))
+            .and(path(format!("{RULES}/{ID}")))
+            .and(body_json(expected))
+            .respond_with(ResponseTemplate::new(200).set_body_json(stored_form(&body, 4)))
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(RULES))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&stand.server)
+            .await;
+        let outcome = deploy_rule(&stand.session(), &deploy(Action::Update(ID.to_owned())))
+            .await
+            .unwrap();
+        assert_eq!(outcome.failure, None, "{name}");
+        assert_eq!(outcome.changed, ["message"], "{name}");
+        assert_eq!(outcome.calls, ["GET", "POST validation", "PUT"], "{name}");
+        assert_eq!(outcome.state, IdChange::Keep, "{name}");
+    }
+}
+
+/// The spec's third-party update golden is the update body: Datadog's
+/// defaults, no schedule, no `type`, and the version read.
+#[test]
+fn the_third_party_update_is_the_spec_s() {
+    let golden: Json = serde_json::from_str(
+        &std::fs::read_to_string(fixtures().join("rule-datadog-third-party-1.2.update.api.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    let body = datadog::update_body(
+        &fixture_body("rule-datadog-third-party-1.2.create.api.json"),
+        Json::Int(3),
+    );
+    let ours = Json::Object(body);
+    assert_eq!(as_json(&ours), as_json(golden.get("body").unwrap()));
+    assert_eq!(
+        ours.to_compact(),
+        golden.get("body").unwrap().to_compact(),
+        "key order"
+    );
+}
+
+/// What each drift of a 1.2 form is: a schedule added or removed on the
+/// tenant, a calculated field, a third-party case.
+#[test]
+fn a_schedule_or_a_third_party_case_changed_on_the_tenant_is_a_difference() {
+    let plain = golden();
+    let mut stored_rule: serde_json::Value = stored(3);
+    let unchanged = |stored_rule: &serde_json::Value| {
+        datadog::differences(
+            &plain,
+            serde_json::from_value::<Json>(stored_rule.clone())
+                .unwrap()
+                .as_object()
+                .unwrap(),
+        )
+    };
+    assert_eq!(unchanged(&stored_rule), Vec::<&str>::new());
+    stored_rule["schedulingOptions"] = serde_json::Value::Null;
+    stored_rule["calculatedFields"] = serde_json::json!([]);
+    stored_rule["thirdPartyCases"] = serde_json::json!([]);
+    assert_eq!(unchanged(&stored_rule), Vec::<&str>::new());
+    stored_rule["schedulingOptions"] =
+        serde_json::json!({"rrule": "FREQ=HOURLY", "timezone": "UTC"});
+    stored_rule["calculatedFields"] = serde_json::json!([{"name": "a", "expression": "b"}]);
+    stored_rule["thirdPartyCases"] = serde_json::json!([{"name": "x", "query": "y"}]);
+    assert_eq!(
+        unchanged(&stored_rule),
+        ["thirdPartyCases", "schedulingOptions", "calculatedFields"]
+    );
+    let scheduled = fixture_body("rule-datadog-scheduled-1.2.create.api.json");
+    let mut stored_rule = stored_form(&scheduled, 2);
+    stored_rule["schedulingOptions"]["timezone"] = "UTC".into();
+    assert_eq!(
+        datadog::differences(
+            &scheduled,
+            serde_json::from_value::<Json>(stored_rule)
+                .unwrap()
+                .as_object()
+                .unwrap()
+        ),
+        ["schedulingOptions"]
+    );
+    // A third-party rule's derived queries and cases are Datadog's: whatever
+    // it stores there is not a difference; its third-party cases are.
+    let third_party = fixture_body("rule-datadog-third-party-1.2.create.api.json");
+    assert!(third_party.get("queries").is_none() && third_party.get("cases").is_none());
+    let differences = |stored_rule: serde_json::Value| {
+        datadog::differences(
+            &third_party,
+            serde_json::from_value::<Json>(stored_rule)
+                .unwrap()
+                .as_object()
+                .unwrap(),
+        )
+    };
+    let mut stored_rule = stored_form(&third_party, 2);
+    assert_eq!(differences(stored_rule.clone()), Vec::<&str>::new());
+    stored_rule["queries"] = serde_json::json!([{"name": "z", "query": "other"}]);
+    stored_rule["cases"] = serde_json::json!([]);
+    assert_eq!(differences(stored_rule.clone()), Vec::<&str>::new());
+    stored_rule["thirdPartyCases"][0]["status"] = "info".into();
+    assert_eq!(differences(stored_rule), ["thirdPartyCases"]);
+    // Another method's queries and cases are compared.
+    let mut threshold = stored(3);
+    threshold["cases"] = serde_json::json!([]);
+    assert_eq!(
+        datadog::differences(
+            &plain,
+            serde_json::from_value::<Json>(threshold)
+                .unwrap()
+                .as_object()
+                .unwrap()
+        ),
+        ["cases"]
+    );
+}
+
+/// A refusal's target in a 1.2 form names the block's field.
+#[test]
+fn the_1_2_targets_name_the_block_s_fields() {
+    for (target, field) in [
+        (
+            "options.thirdPartyOptions.rootQueries[0].query",
+            Some("queries.0.query"),
+        ),
+        (
+            "options.thirdPartyRuleOptions.rootQueries[1].groupByFields",
+            Some("queries.1.group_by"),
+        ),
+        (
+            "options.thirdPartyRuleOptions.rootQueries[1]",
+            Some("queries.1"),
+        ),
+        ("options.thirdPartyRuleOptions.rootQueries[1].x", None),
+        ("options.thirdPartyRuleOptions.rootQueries", Some("queries")),
+        (
+            "options.thirdPartyRuleOptions.defaultStatus",
+            Some("detection.default_severity"),
+        ),
+        (
+            "options.thirdPartyRuleOptions.signalTitleTemplate",
+            Some("detection.signal_title"),
+        ),
+        (
+            "options.thirdPartyRuleOptions.defaultNotifications",
+            Some("detection.default_notify"),
+        ),
+        ("thirdPartyCases[2].query", Some("cases.2.query")),
+        ("thirdPartyCases[2].status", Some("cases.2.severity")),
+        ("thirdPartyCases[2]", Some("cases.2")),
+        ("thirdPartyCases", Some("cases")),
+        ("cases[0].query", None),
+        (
+            "options.sequenceDetectionOptions.steps[1].condition",
+            Some("detection.steps.1.condition"),
+        ),
+        (
+            "options.sequenceDetectionOptions.steps[1].name",
+            Some("detection.steps.1.name"),
+        ),
+        (
+            "options.sequenceDetectionOptions.steps[0].evaluationWindow",
+            Some("detection.steps.0.window"),
+        ),
+        ("options.sequenceDetectionOptions.steps[0].x", None),
+        (
+            "options.sequenceDetectionOptions.steps[0]",
+            Some("detection.steps.0"),
+        ),
+        (
+            "options.sequenceDetectionOptions.steps",
+            Some("detection.steps"),
+        ),
+        (
+            "stepTransitions[0].parent",
+            Some("detection.steps.1.within"),
+        ),
+        (
+            "options.sequenceDetectionOptions.stepTransitions[2].evaluationWindow",
+            Some("detection.steps.3.within"),
+        ),
+        ("stepTransitions", Some("detection.steps")),
+        ("schedulingOptions.timezone", Some("schedule.timezone")),
+        ("schedulingOptions.rrule", Some("schedule.rrule")),
+        ("schedulingOptions.start", Some("schedule.start")),
+        ("schedulingOptions.x", None),
+        ("schedulingOptions", Some("schedule")),
+        (
+            "calculatedFields[0].expression",
+            Some("calculated_fields.0.expression"),
+        ),
+        ("calculatedFields[0].name", Some("calculated_fields.0.name")),
+        ("calculatedFields[0].x", None),
+        ("calculatedFields[0]", Some("calculated_fields.0")),
+        ("calculatedFields", Some("calculated_fields")),
+    ] {
+        assert_eq!(datadog::block_path(target).as_deref(), field, "{target}");
+    }
 }

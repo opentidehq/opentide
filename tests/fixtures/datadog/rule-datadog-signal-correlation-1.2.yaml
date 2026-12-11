@@ -1,0 +1,37 @@
+name: Okta brute force signal, then a sequence signal for the same user
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000143
+  schema: rule::1.0
+  version: 1
+  created: "2026-12-11"
+  modified: "2026-12-11"
+  tlp: clear
+  author: Detection Engineering
+description: |
+  The Okta brute force rule fires for a user, then the brute-force-then-login
+  sequence fires for the same user within the hour.
+techniques:
+  - T1110
+response:
+  alert_severity: Critical
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: PRODUCTION
+    queries:
+      - name: brute_force
+        from: signals
+        rules: [00000000-0000-4000-8003-000000000110]
+        query: "*"
+        group_by: ["@usr.email"]
+      - name: takeover
+        from: signals
+        rules: [00000000-0000-4000-8003-000000000141]
+        query: "@status:(high OR critical)"
+        group_by: ["@usr.email"]
+    detection:
+      window: 1h
+    cases:
+      - condition: brute_force > 0 THEN takeover > 0
+    signal:
+      group_by: ["@usr.email"]

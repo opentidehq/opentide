@@ -758,3 +758,250 @@ fn the_logs_search_bodies() {
         5000
     );
 }
+
+/// Every key of `ours` in the order of `theirs`, at every level.
+fn same_order(ours: &Json, theirs: &Json, at: &str) {
+    match (ours, theirs) {
+        (Json::Object(_), Json::Object(_)) => {
+            assert_eq!(keys(ours), keys(theirs), "{at}");
+            for key in keys(ours) {
+                same_order(
+                    ours.get(&key).unwrap(),
+                    theirs.get(&key).unwrap(),
+                    &format!("{at}.{key}"),
+                );
+            }
+        }
+        (Json::Array(ours), Json::Array(theirs)) => {
+            for (index, (ours, theirs)) in ours.iter().zip(theirs).enumerate() {
+                same_order(ours, theirs, &format!("{at}[{index}]"));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The spec's tenant: the `soc` alias and the `managed-by:opentide` tag.
+fn spec_tenant() -> opentide_compile::config::Tenant {
+    opentide_compile::config::Tenant::from_json(
+        &serde_json::from_value(serde_json::json!({
+            "name": "datadog-eu",
+            "setup": {
+                "site": "datadoghq.eu",
+                "tags": ["managed-by:opentide"],
+                "notifications": {"soc": "@slack-soc-alerts"},
+            },
+        }))
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+/// The ids the spec's goldens give the rules the signal-correlation fixture
+/// names.
+fn spec_ids() -> datadog::RuleIds {
+    [
+        ("00000000-0000-4000-8003-000000000110", "q7x-2mf-k9d"),
+        ("00000000-0000-4000-8003-000000000141", "k2p-8vn-4cx"),
+    ]
+    .into_iter()
+    .map(|(uuid, id)| (uuid.to_owned(), id.to_owned()))
+    .collect()
+}
+
+/// Datadog 1.2 (specifications RFC 0030): each new form's first deploy is
+/// the spec's golden, byte for byte in its key order.
+#[test]
+fn the_1_2_forms_compile_to_the_spec_s_requests() {
+    let tenant = spec_tenant();
+    let ids = spec_ids();
+    for name in [
+        "rule-datadog-third-party-1.2",
+        "rule-datadog-sequence-1.2",
+        "rule-datadog-scheduled-1.2",
+        "rule-datadog-signal-correlation-1.2",
+    ] {
+        let text = fixture(&format!("{name}.yaml"));
+        let golden: Json =
+            serde_json::from_str(&fixture(&format!("{name}.create.api.json"))).unwrap();
+        let request = with_rule(&text, |cx, rule| {
+            let compiled = datadog::compile_deployment_with(
+                cx,
+                rule,
+                Some(&tenant),
+                datadog::References::Tenant {
+                    tenant: "datadog-eu",
+                    ids: &ids,
+                },
+            )
+            .unwrap();
+            create_request(&compiled)
+        });
+        assert_eq!(json(&request), json(&golden), "{name}");
+        same_order(&request, &golden, name);
+    }
+}
+
+/// A dry run shows each rule a `from: signals` query names as
+/// `<rule:UUID>`; a deploy whose tenant records no id for one fails with
+/// `datadog_rule_reference`, naming both rules and the tenant.
+#[test]
+fn rule_references_resolve_or_fail() {
+    let text = fixture("rule-datadog-signal-correlation-1.2.yaml");
+    let dry = body(&text, StatusStrategy::Release, None);
+    let queries = json(dry.get("queries").unwrap());
+    assert_eq!(
+        queries[0]["query"],
+        "@workflow.rule.id:(<rule:00000000-0000-4000-8003-000000000110>)"
+    );
+    assert_eq!(
+        queries[1]["query"],
+        "@workflow.rule.id:(<rule:00000000-0000-4000-8003-000000000141>) (@status:(high OR \
+         critical))"
+    );
+    let mut ids = spec_ids();
+    ids.remove("00000000-0000-4000-8003-000000000141");
+    let error = with_rule(&text, |cx, rule| {
+        datadog::compile_rule_with(
+            cx,
+            rule,
+            StatusStrategy::Release,
+            Some(&spec_tenant()),
+            datadog::References::Tenant {
+                tenant: " datadog-eu ",
+                ids: &ids,
+            },
+        )
+        .unwrap_err()
+    });
+    assert_eq!(
+        error.code,
+        opentide_compile::CompileCode::DatadogRuleReference
+    );
+    assert_eq!(error.code.as_str(), "datadog_rule_reference");
+    for part in [
+        "rule 00000000-0000-4000-8003-000000000143 (Okta brute force signal",
+        "rule 00000000-0000-4000-8003-000000000141, which",
+        "on tenant datadog-eu in",
+    ] {
+        assert!(error.reason.contains(part), "{part}: {}", error.reason);
+    }
+    assert!(
+        error
+            .to_string()
+            .contains("Deploy rule 00000000-0000-4000-8003-000000000141 to that tenant first"),
+        "{error}"
+    );
+    // Two rules named in one query are ORed, in the order of `rules`, and an
+    // upper-case UUID finds its id.
+    let two = block_rule(
+        "    queries:\n      - query: '@severity:high'\n        from: signals\n        rules: \
+         [00000000-0000-4000-8003-000000000141, 00000000-0000-4000-8003-000000000110]\n    \
+         cases:\n      - condition: a > 0\n",
+        "",
+    );
+    let sent = with_rule(&two, |cx, rule| {
+        assert_eq!(
+            datadog::referenced_rules(rule),
+            vec![
+                "00000000-0000-4000-8003-000000000141",
+                "00000000-0000-4000-8003-000000000110"
+            ]
+        );
+        datadog::compile_body_with(
+            cx,
+            rule,
+            StatusStrategy::Release,
+            None,
+            datadog::References::Tenant {
+                tenant: "datadog-eu",
+                ids: &spec_ids(),
+            },
+        )
+        .unwrap()
+    });
+    assert_eq!(
+        json(sent.get("queries").unwrap())[0]["query"],
+        "@workflow.rule.id:(k2p-8vn-4cx OR q7x-2mf-k9d) (@severity:high)"
+    );
+}
+
+/// The rules another names go first; the rest, and a cycle, keep their order.
+#[test]
+fn rules_named_by_others_deploy_first() {
+    let rules = |list: &[(&str, &[&str])]| -> Vec<(String, Vec<String>)> {
+        list.iter()
+            .map(|(uuid, named)| {
+                (
+                    (*uuid).to_owned(),
+                    named.iter().map(|named| (*named).to_owned()).collect(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(datadog::reference_order(&[]), Vec::<usize>::new());
+    assert_eq!(
+        datadog::reference_order(&rules(&[("a", &[]), ("b", &[]), ("c", &[])])),
+        vec![0, 1, 2]
+    );
+    assert_eq!(
+        datadog::reference_order(&rules(&[("a", &["c"]), ("b", &[]), ("c", &["b"])])),
+        vec![1, 2, 0]
+    );
+    // A rule not in the run, and the rule itself, are not waited for; the
+    // case of a UUID does not matter.
+    assert_eq!(
+        datadog::reference_order(&rules(&[("a", &["z", "a"]), ("B", &[]), ("c", &["b"])])),
+        vec![0, 1, 2]
+    );
+    assert_eq!(
+        datadog::reference_order(&rules(&[("c", &["b"]), ("B", &[])])),
+        vec![1, 0]
+    );
+    assert_eq!(
+        datadog::reference_order(&rules(&[
+            ("a", &["b"]),
+            ("b", &["a"]),
+            ("c", &[]),
+            ("d", &["a"])
+        ])),
+        vec![2, 0, 1, 3]
+    );
+}
+
+/// The ids deployment state records on the tenant for the rules a rule
+/// names; a rule with none, or another tenant's, is left out.
+#[test]
+fn recorded_ids_read_the_named_rules_shards() {
+    let text = fixture("rule-datadog-signal-correlation-1.2.yaml");
+    let fs = MemoryFs::new();
+    fs.create_dir("/ws/.opentide/states/deployment");
+    fs.write(
+        "/ws/.opentide/states/deployment/00000000-0000-4000-8003-000000000110.json",
+        serde_json::json!({
+            "schema": "deployment.state::1.0",
+            "object_uuid": "00000000-0000-4000-8003-000000000110",
+            "platforms": {"datadog": {"datadog-eu": "q7x-2mf-k9d", "datadog-us": "zzz"}},
+        })
+        .to_string(),
+    );
+    fs.write(
+        "/ws/.opentide/states/deployment/00000000-0000-4000-8003-000000000141.json",
+        serde_json::json!({
+            "schema": "deployment.state::1.0",
+            "object_uuid": "00000000-0000-4000-8003-000000000141",
+            "platforms": {"datadog": {"datadog-us": "k2p-8vn-4cx"}},
+        })
+        .to_string(),
+    );
+    let ids = with_rule(&text, |_, rule| {
+        datadog::recorded_ids(&fs, Path::new("/ws"), " datadog-eu", rule)
+    });
+    assert_eq!(
+        ids.into_iter().collect::<Vec<_>>(),
+        vec![(
+            "00000000-0000-4000-8003-000000000110".to_owned(),
+            "q7x-2mf-k9d".to_owned()
+        )]
+    );
+}
