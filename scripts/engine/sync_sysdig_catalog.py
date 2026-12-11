@@ -167,7 +167,7 @@ def owning_class(name: str, upstream_rows: list[dict], base: str | None) -> str:
     return best
 
 
-def field_row(name: str, sources: list[str], entry: dict, klass: str) -> str:
+def field_row(name: str, sources: list[str], entry: dict[str, object], klass: str) -> str:
     """A Falco catalogue row for a field only Sysdig has, with the type, list and
     argument the tenant gives (a string with no argument when it gives none).
 
@@ -209,7 +209,7 @@ def render(cache: Path) -> str:
         "# its row there.",
         "",
     ]
-    extra: dict[str, tuple[list[str], dict, str]] = {}
+    extra: dict[str, tuple[list[str], dict[str, object], str]] = {}
     for name, base, description in SOURCES:
         entries = served(cache, name)
         out.append("[[sources]]")
@@ -228,7 +228,15 @@ def render(cache: Path) -> str:
         out.append("")
         for entry in entries:
             if entry["name"] not in upstream:
-                klass = owning_class(entry["name"], upstream_rows, base)
+                # A profile that extends libsinsp keeps the agent's rows in a
+                # class of their own: libsinsp's classes are read by scanners
+                # that never see added rows, and a plugin's (`container`) is
+                # not the agent's.
+                klass = (
+                    "sysdig"
+                    if name in EXTENDS
+                    else owning_class(entry["name"], upstream_rows, base)
+                )
                 sources, _, _ = extra.setdefault(entry["name"], ([], entry, klass))
                 sources.append(name)
     for field in sorted(extra):

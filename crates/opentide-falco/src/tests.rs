@@ -1360,3 +1360,104 @@ fn the_sysdig_profile_still_refuses_what_is_wrong() {
             .contains(&(codes::FALCO_UNKNOWN_EVENT.into(), Severity::Warning))
     );
 }
+
+/// #3478 review: under Sysdig, a list-shaped name the field's type cannot hold
+/// is `falco_unknown_list` (a warning: a tenant list the condition depends
+/// on), inside a value list or as a bare right-hand side; never silent, never
+/// a type error. A value that is not a name is still checked.
+#[test]
+fn a_tenant_list_name_is_an_unknown_list_warning_under_sysdig() {
+    use opentide_core::Severity;
+    let sysdig = sysdig_ctx();
+    for text in [
+        "evt.type = connect and fd.sip in (c2_sever_ip_list)",
+        "evt.type = connect and fd.sport in (my_ports, 80)",
+        "evt.type = connect and fd.sip in c2_server_ip_list",
+    ] {
+        let found = levels(text, &sysdig);
+        assert!(
+            found.contains(&(codes::FALCO_UNKNOWN_LIST.into(), Severity::Warning)),
+            "{text}: {found:?}"
+        );
+        assert!(
+            !found.iter().any(|(_, s)| *s == Severity::Error),
+            "{text}: {found:?}"
+        );
+    }
+    // A digit-first token is not a name: judged as a value of the field's
+    // type (libsinsp reads the leading digits, with a warning), never as a
+    // list.
+    for text in [
+        "evt.type = connect and fd.sport in (1abc)",
+        "evt.type = connect and fd.sip in (1.2.3.300)",
+    ] {
+        let found = levels(text, &sysdig);
+        assert!(
+            found.iter().any(|(c, _)| c == codes::FALCO_VALUE_TYPE),
+            "{text}: {found:?}"
+        );
+        assert!(
+            !found.iter().any(|(c, _)| c == codes::FALCO_UNKNOWN_LIST),
+            "{text}: {found:?}"
+        );
+    }
+    // A string field's word is a value, not a list.
+    let found = levels("evt.type = execve and proc.name in (bash, zsh)", &sysdig);
+    assert!(
+        !found.iter().any(|(c, _)| c == codes::FALCO_UNKNOWN_LIST),
+        "{found:?}"
+    );
+}
+
+/// #3478 review: plain Falco names an agent field for what it is, in the
+/// finding and on hover, and never shows the profile's internal key.
+#[test]
+fn plain_falco_names_an_agent_field_and_hides_the_profile_key() {
+    let plain = crate::Context::default();
+    let message = crate::analyze_with("evt.type = connect and dns.server_ip = 1.2.3.4", &plain)
+        .diagnostics
+        .into_iter()
+        .find(|d| d.code == codes::FALCO_UNKNOWN_FIELD)
+        .map(|d| d.message)
+        .unwrap_or_default();
+    assert_eq!(
+        message,
+        "`dns.server_ip` is a Sysdig agent field, not a Falco one"
+    );
+    for ctx in [plain, sysdig_ctx()] {
+        let hover = crate::hover("dns.domain exists", 1, &ctx).unwrap_or_default();
+        assert!(!hover.contains("+sysdig"), "{hover}");
+        assert!(hover.contains("(sysdig)"), "the agent's class: {hover}");
+    }
+    let hover =
+        crate::hover("dns.domain exists", 1, &crate::Context::default()).unwrap_or_default();
+    assert!(
+        hover.contains("Source: a Sysdig agent only (not Falco)"),
+        "{hover}"
+    );
+    let hover = crate::hover("dns.domain exists", 1, &sysdig_ctx()).unwrap_or_default();
+    assert!(hover.contains("Source: syscall ("), "{hover}");
+}
+
+/// A libsinsp field of a generic class with an argument it does not take is
+/// refused as libsinsp's generic parse does ("takes no argument"); only a
+/// plugin's or Sysdig's field is parsed as a plugin's.
+#[test]
+fn a_generic_field_refuses_an_argument_as_libsinsp_does() {
+    let message = crate::analyze("evt.type = execve and user.name[1] = root")
+        .diagnostics
+        .into_iter()
+        .find(|d| d.code == codes::FALCO_FIELD_ARGUMENT)
+        .map(|d| d.message)
+        .unwrap_or_default();
+    assert!(message.contains("takes no argument"), "{message}");
+    // Sysdig's own field takes its index as a plugin's does.
+    let sysdig = sysdig_ctx();
+    let found = levels("evt.type = connect and dns.response.domain[0] = x", &sysdig);
+    assert!(
+        !found
+            .iter()
+            .any(|(_, s)| *s == opentide_core::Severity::Error),
+        "{found:?}"
+    );
+}

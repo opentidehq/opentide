@@ -1032,13 +1032,31 @@ impl<'c> Compiler<'c> {
         };
         let (base, _) = split_op(op);
         let in_list = matches!(right, Expr::List(..));
+        let list_operator = in_list || opentide_core::falco::LIST_OPERATORS.contains(&base);
         for (value, span) in values {
-            // A bare name in a Sysdig rule's value list is most likely a
-            // tenant list (`fd.sip in (c2_server_ip_list)`): Sysdig expands
-            // it before the agent sees the condition, so it is not a value
-            // of the field's type. Resolving it against the tenant's lists is
-            // `falco_unknown_list`'s (#3454).
-            if self.sysdig && in_list && is_list_name(&value) {
+            // In a Sysdig rule, a name in a value position that the field's
+            // type cannot hold cleanly is most likely a tenant list
+            // (`fd.sip in (c2_server_ip_list)`): Sysdig expands tenant lists
+            // before the agent compiles the rule, and the block's and the
+            // default rules' lists are expanded already. So it is not a value
+            // of the wrong type, but a list the condition depends on, which
+            // `falco_unknown_list` reports as a warning (sysdig-1.1) until the
+            // tenant's lists are known. A bare right-hand side has that
+            // warning from the loader's checks already.
+            if self.sysdig
+                && list_operator
+                && is_list_name(&value)
+                && !matches!(parse_value(&value, &check.ty.name), Ok(None))
+            {
+                if in_list {
+                    self.warn(
+                        codes::FALCO_UNKNOWN_LIST,
+                        format!(
+                            "`{value}` is not a list of this block or of the Falco default rules: on Sysdig it must be a tenant list, or it is compared as the value '{value}'"
+                        ),
+                        span,
+                    );
+                }
                 continue;
             }
             self.value_warnings(base, &value, span);

@@ -354,6 +354,9 @@ pub(crate) fn unknown_field_finding(
     let message = match catalog.lookup(name, source) {
         // A field of the upstream plugin of a Sysdig source's own events that
         // the tenant does not serve (`ct.time` for `awscloudtrail`).
+        Lookup::OtherSource(field) if agent_only(field, sysdig) => {
+            format!("`{name}` is a Sysdig agent field, not a Falco one")
+        }
         Lookup::OtherSource(field) if serves_upstream(catalog, source, field) => {
             format!("`{name}` is not a field Sysdig serves for the `{shown}` source")
         }
@@ -394,13 +397,21 @@ pub(crate) fn field_sources(field: &crate::Field, sysdig: bool) -> Vec<&str> {
         .sources
         .iter()
         .map(|source| {
+            // A profile's key (`syscall+sysdig`) is the source it profiles.
+            let source = crate::catalog::display_source(source);
             if sysdig {
                 opentide_core::sysdig::alias(source).unwrap_or(source)
             } else {
-                source.as_str()
+                source
             }
         })
         .collect()
+}
+
+/// A field only a Sysdig agent has (`dns.server_ip`), met outside a Sysdig
+/// block: plain Falco has no such field for any source.
+pub(crate) fn agent_only(field: &crate::Field, sysdig: bool) -> bool {
+    !sysdig && field.origin == "sysdig"
 }
 
 /// A source's field names, prepared once for suggestions ([`near_miss`]).

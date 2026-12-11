@@ -1257,10 +1257,12 @@ fn sysdig_lists_follow_falcos_load_order_over_stdio() {
             .any(|c| c.starts_with("falco_") || c.starts_with("sysdig_")),
         "{codes:?}"
     );
-    // l1 names itself: the name stays literal, so as an event it is unknown.
-    // The advisory on the item itself (`sysdig_list_self_reference`) is
-    // `opentide lint`'s, and the block's constraints are `validate`'s: the
-    // editor publishes no `sysdig_*` code of its own (UC-2.6, #821).
+    // l1 names itself: the name stays literal, an event type libsinsp lacks.
+    // In a Sysdig block that is `falco_unknown_event` as a warning (the agent
+    // may know it, sysdig-1.1), which `opentide lint` reports; the advisory on
+    // the item itself (`sysdig_list_self_reference`) is lint's too, and the
+    // block's constraints are `validate`'s. So the editor, which publishes
+    // what `validate` reports (UC-2.6, #821), shows no Falco or Sysdig code.
     let codes = published_codes(
         &mut lsp,
         "file:///tmp/objects/rules/lists-self.yaml",
@@ -1268,10 +1270,11 @@ fn sysdig_lists_follow_falcos_load_order_over_stdio() {
         &rule("    - name: l1\n      items: [l1, execve]\n"),
     );
     assert!(
-        codes.iter().any(|c| c == "falco_unknown_event"),
+        !codes
+            .iter()
+            .any(|c| c.starts_with("falco_") || c.starts_with("sysdig_")),
         "{codes:?}"
     );
-    assert!(!codes.iter().any(|c| c.starts_with("sysdig_")), "{codes:?}");
 }
 
 #[test]
