@@ -1,7 +1,9 @@
 //! Datadog Cloud SIEM's sender: the [`Sender`] methods that deploy the
 //! rules of `--platform datadog`.
 
+use opentide_compile::datadog::{References, recorded_ids, reference_order, referenced_rules};
 use opentide_connectors::connector::{DeployError, DeployFailure, Deployer, TenantContext};
+use opentide_workspace::OsFs;
 
 use super::{
     Batch, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
@@ -34,7 +36,7 @@ impl Sender<'_, '_> {
     ) -> Result<(), Raised> {
         let platform = opentide_compile::datadog::PLATFORM;
         let tenant = batch.tenant.name.clone();
-        let planned = self.screen(platform, batch, log);
+        let planned = in_reference_order(self.screen(platform, batch, log));
         if planned.is_empty() {
             return Ok(());
         }
@@ -103,17 +105,38 @@ impl Sender<'_, '_> {
             Err(raised) => return Ok(Prep::Report(Box::new((result, raised)))),
         };
         // The dry run's compile ([`Compiler`]), so it shows this body. A
-        // disable is compiled without the tenant there (RFC §8.2).
+        // disable is compiled without the tenant there (RFC §8.2). The rules
+        // its `from: signals` queries name are read from deployment state
+        // now: a rule created earlier in this run has recorded its id.
+        let ids = recorded_ids(&OsFs, self.workspace.root(), &tenant, rule);
         let request = match opentide_connectors::deploy::datadog_request(
             self.compile,
             rule,
             &batch.table,
             action,
             strategy,
+            References::Tenant {
+                tenant: &tenant,
+                ids: &ids,
+            },
         ) {
             Ok(request) => request,
             Err(error) => {
-                let raised = Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name));
+                // The rule fails with the compiler's code (an alias the
+                // tenant lacks, a named rule with no id there) leading.
+                tracing::error!(
+                    uuid = rule.uuid.as_str(),
+                    tenant = tenant.as_str(),
+                    name = rule.name.as_str(),
+                    code = error.code.as_str(),
+                    error = error.reason.as_str(),
+                    "{}",
+                    error.code
+                );
+                let raised = Raised::new(format!(
+                    "{}: Rule {} ({}): {error}",
+                    error.code, rule.uuid, rule.name
+                ));
                 return Ok(Prep::Report(Box::new((result, raised))));
             }
         };
@@ -135,4 +158,22 @@ impl Sender<'_, '_> {
             verb: "",
         })))
     }
+}
+
+/// A tenant's planned rules in the order they deploy in: every rule another
+/// names in `rules` first, so it has recorded its id when the rule that names
+/// it compiles ([`reference_order`]).
+fn in_reference_order<T>(
+    planned: Vec<(&opentide_compile::Rule, T)>,
+) -> Vec<(&opentide_compile::Rule, T)> {
+    let named: Vec<(String, Vec<String>)> = planned
+        .iter()
+        .map(|(rule, _)| (rule.uuid.clone(), referenced_rules(rule)))
+        .collect();
+    let mut slots: Vec<Option<(&opentide_compile::Rule, T)>> =
+        planned.into_iter().map(Some).collect();
+    reference_order(&named)
+        .into_iter()
+        .filter_map(|index| slots.get_mut(index).and_then(Option::take))
+        .collect()
 }

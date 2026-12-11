@@ -714,6 +714,26 @@ ssl = true
         assert_eq!(parse_errors(&tenant("serverless")), 0);
     }
 
+    /// A hunt's search is not a rule (ADR 0015 §4): the tenants' stack targets the Elastic block's
+    /// queries only, so a search keeps the finding of the oldest tracked Kibana whatever the
+    /// tenants declare (#3488: `rule && targeted` as `rule || targeted` survived).
+    #[test]
+    fn a_hunts_kibana_kql_is_not_targeted_by_the_tenants() {
+        let hunt = "name: r\nresponse:\n  procedure:\n    searches:\n      - purpose: p\n        system: elastic\n        language: kuery\n        query: \"message: cannot run\"\n";
+        let tenants = elastic_tenants(
+            "[platform]\nidentifier = \"elastic\"\n\n[[tenants]]\nname = \"prod\"\n[tenants.setup]\nversion = \"9.6\"\n",
+        );
+        let parse_errors = |tenants: &[ElasticTenant]| {
+            crate::tide::analyze_queries(hunt, tenants)
+                .into_iter()
+                .flat_map(|q| q.diagnostics)
+                .filter(|d| d.code == codes::KUERY_PARSE_ERROR)
+                .count()
+        };
+        assert_eq!(parse_errors(&[]), 1);
+        assert_eq!(parse_errors(&tenants), 1);
+    }
+
     #[test]
     fn lookback_advisories() {
         assert_eq!(advisory_codes(&block(""), &[]), Vec::<String>::new());

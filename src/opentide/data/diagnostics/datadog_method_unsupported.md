@@ -2,7 +2,7 @@
 
 `detection.method` is not a detection method of `platform::datadog::1.0`.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). 1.0 takes `threshold`, `new_value`, `anomaly` and `impossible_travel`, written in lower case. Datadog no longer accepts new `signal_correlation` rules, and sequence rules, which correlate other rules' signals, wait for 1.x.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). The block takes `threshold`, `new_value`, `anomaly`, `impossible_travel`, `third_party` and `sequence`, written in lower case. `hardcoded` is the method of Datadog's own built-in rules: Datadog refuses to create one ("Cannot create rule with type log_detection & detection method hardcoded"), so no block can deploy it. Datadog no longer accepts new `signal_correlation` rules: to count other rules' signals, write a query `from: signals`, with `rules` naming them.
 
 ## Example
 
@@ -10,9 +10,9 @@ Severity: error. Reported by `opentide validate` on a `datadog` block (`platform
 configurations:
   datadog:
     detection:
-      method: sequence
+      method: hardcoded
 ```
 
 ## How to fix
 
-Use one of the four methods. To count another rule's signals, write a query `from: signals`.
+Use one of the six methods. To rebuild a built-in rule, write its query as a `threshold` rule.

@@ -1,0 +1,36 @@
+name: Many distinct DNS names under one domain
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000142
+  schema: rule::1.0
+  version: 1
+  created: "2026-12-11"
+  modified: "2026-12-11"
+  tlp: clear
+  author: Detection Engineering
+description: |
+  One client resolves more than five hundred distinct names under one
+  domain in an hour: a sign of DNS tunnelling. Runs every hour.
+techniques:
+  - T1071.004
+response:
+  alert_severity: Medium
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: PRODUCTION
+    queries:
+      - name: hostnames
+        query: "source:route53 #domain:*.*"
+        group_by: ["@network.client.ip", "#domain"]
+        count_distinct: "@dns.question.name"
+    detection:
+      window: 1h
+    cases:
+      - condition: hostnames > 500
+    schedule:
+      rrule: FREQ=HOURLY;INTERVAL=1
+      timezone: Europe/Brussels
+      start: "2027-01-04T00:00:00"
+    calculated_fields:
+      - name: domain
+        expression: lower(@dns.question.name)
