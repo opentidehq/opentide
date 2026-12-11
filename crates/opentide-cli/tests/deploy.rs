@@ -685,13 +685,18 @@ fn a_rule_without_a_status_logs_the_recorded_event_as_json_under_json() {
 /// The deploy state of [`GOOD`] on Sysdig's tenant `one`: rule `41`,
 /// deployed under the name *name*.
 fn bind_good(ws: &Path, name: &str) {
+    bind_good_as(ws, name, "");
+}
+
+/// [`bind_good`], with *extra* members in the binding (`, "tuning": true`).
+fn bind_good_as(ws: &Path, name: &str, extra: &str) {
     let dir = ws.join(".opentide/states/deployment");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join(format!("{GOOD}.json")),
         format!(
             "{{\"object_uuid\": \"{GOOD}\", \"platforms\": {{\"sysdig\": {{\"one\": \
-             {{\"id\": \"41\", \"name\": \"{name}\", \"policies\": []}}}}}}, \
+             {{\"id\": \"41\", \"name\": \"{name}\", \"policies\": []{extra}}}}}}}, \
              \"schema\": \"deployment.state::1.0\"}}\n"
         ),
     )
@@ -767,5 +772,24 @@ fn a_dry_run_shows_a_renamed_sysdig_rule_as_a_replacement() {
     assert_eq!(changes[0].get("action"), Some(&Json::str("update")));
     assert_eq!(changes[0].get("replaces"), None, "{}", json.stdout);
     assert_eq!(changes[0].get("replaces_name"), None, "{}", json.stdout);
+    // Bound as a tuning under the same name: the block stopped being one, so
+    // the rule is replaced.
+    bind_good_as(&ws, "Rule b2", ", \"tuning\": true");
+    let json = deploy(
+        &ws,
+        &[&["--json"], &args[..]].concat(),
+        &[("SYSDIG_TOKEN", "set".to_owned())],
+    );
+    let document = Json::parse(&json.stdout).unwrap();
+    let Some(Json::Array(changes)) = document.get("changes") else {
+        panic!("{}", json.stdout);
+    };
+    assert_eq!(
+        changes[0].get("replaces"),
+        Some(&Json::str("41")),
+        "{}",
+        json.stdout
+    );
+    assert_eq!(changes[0].get("replaces_name"), Some(&Json::str("Rule b2")));
     let _ = std::fs::remove_dir_all(&ws);
 }

@@ -23,13 +23,11 @@ pub(crate) struct Replaced {
 
 /// The rule a deploy would replace on the tenant whose binding is *bound*,
 /// for a block compiled to the rule *name*, a tuning when *tuning*: the
-/// bound rule when the names differ, or when the bound rule's kind is known
-/// (*held_tuning*) and differs from the block's, as a deploy decides from
-/// the rule it reads. A block to disable that is a tuning is deleted, not
-/// replaced (*disabling*).
+/// bound rule when its name differs, or when the binding's `tuning` differs
+/// from the block's, as a deploy decides. A block to disable that is a
+/// tuning is deleted, not replaced (*disabling*).
 pub(crate) fn replacement(
     bound: &SysdigBinding,
-    held_tuning: Option<bool>,
     name: &str,
     tuning: bool,
     disabling: bool,
@@ -38,7 +36,7 @@ pub(crate) fn replacement(
         return None;
     }
     let renamed = bound.recorded.name != name;
-    let flipped = held_tuning.is_some_and(|held| held != tuning);
+    let flipped = bound.recorded.tuning != tuning;
     (renamed || flipped).then(|| Replaced {
         id: bound.id.clone(),
         name: bound.recorded.name.clone(),
@@ -104,10 +102,7 @@ fn row_replacement(
     let (uuid, tenant) = (text("uuid")?, text("tenant")?);
     let bound = binding(uuid, tenant)?;
     let (name, tuning) = compiled(payloads, uuid, tenant)?;
-    // The binding does not record whether the rule it holds is a tuning: a
-    // block whose kind changes under the same name is replaced by the deploy,
-    // which reads the rule, and planned here as an update.
-    replacement(&bound, None, &name, tuning, disabling)
+    replacement(&bound, &name, tuning, disabling)
 }
 
 /// The rows of *changes* a deploy would replace, each with the rule it
@@ -182,6 +177,11 @@ mod tests {
         SysdigBinding::new(id, Recorded::new(name, vec![7]))
     }
 
+    /// A binding of a tuning of the rule *name*.
+    fn bound_tuning(id: &str, name: &str) -> SysdigBinding {
+        SysdigBinding::new(id, Recorded::new(name, Vec::new()).with_tuning(true))
+    }
+
     fn row(action: &str, tenant: &str) -> Json {
         json(&format!(
             r#"{{"action":"{action}","name":"Rule","platform":"sysdig","status":"STAGING","tenant":"{tenant}","uuid":"{UUID}"}}"#
@@ -204,12 +204,12 @@ mod tests {
     #[test]
     fn a_rename_is_a_replacement_of_the_bound_rule() {
         assert_eq!(
-            replacement(&bound("98", "Old"), None, "New", false, false),
+            replacement(&bound("98", "Old"), "New", false, false),
             replaced("98", "Old")
         );
         // A rename disabled is replaced as well.
         assert_eq!(
-            replacement(&bound("98", "Old"), None, "New", false, true),
+            replacement(&bound("98", "Old"), "New", false, true),
             replaced("98", "Old")
         );
     }
@@ -217,20 +217,13 @@ mod tests {
     #[test]
     fn the_same_name_and_kind_is_no_replacement() {
         assert_eq!(
-            replacement(&bound("98", "Same"), None, "Same", false, false),
+            replacement(&bound("98", "Same"), "Same", false, false),
             None
         );
+        assert_eq!(replacement(&bound("98", "Same"), "Same", false, true), None);
+        // A tuning still a tuning of the same rule.
         assert_eq!(
-            replacement(&bound("98", "Same"), Some(false), "Same", false, false),
-            None
-        );
-        assert_eq!(
-            replacement(&bound("98", "Same"), Some(true), "Same", true, false),
-            None
-        );
-        // A tuning still a tuning, its kind unknown.
-        assert_eq!(
-            replacement(&bound("98", "Same"), None, "Same", true, false),
+            replacement(&bound_tuning("98", "Same"), "Same", true, false),
             None
         );
     }
@@ -238,24 +231,30 @@ mod tests {
     #[test]
     fn a_block_that_becomes_or_stops_being_a_tuning_is_a_replacement() {
         assert_eq!(
-            replacement(&bound("98", "Same"), Some(false), "Same", true, false),
+            replacement(&bound("98", "Same"), "Same", true, false),
             replaced("98", "Same")
         );
         assert_eq!(
-            replacement(&bound("98", "Same"), Some(true), "Same", false, false),
-            replaced("98", "Same")
+            replacement(&bound_tuning("97", "Same"), "Same", false, false),
+            replaced("97", "Same")
+        );
+        // Disabled, a block that stops being a tuning is replaced too.
+        assert_eq!(
+            replacement(&bound_tuning("97", "Same"), "Same", false, true),
+            replaced("97", "Same")
         );
     }
 
     #[test]
     fn a_tuning_to_disable_is_deleted_not_replaced() {
+        assert_eq!(replacement(&bound("98", "Old"), "New", true, true), None);
         assert_eq!(
-            replacement(&bound("98", "Old"), None, "New", true, true),
+            replacement(&bound_tuning("98", "Same"), "Same", true, true),
             None
         );
         // Enabled, the same rename is replaced.
         assert_eq!(
-            replacement(&bound("98", "Old"), None, "New", true, false),
+            replacement(&bound("98", "Old"), "New", true, false),
             replaced("98", "Old")
         );
     }
@@ -314,6 +313,12 @@ mod tests {
         }
         // Not compiled for the tenant.
         assert_eq!(row_replacement(&row("update", "lab"), None, &binding), None);
+        // Unrenamed, the block now a tuning of the rule it held.
+        let flipped = payloads("Old", true);
+        assert_eq!(
+            row_replacement(&row("update", "lab"), Some(&flipped), &binding),
+            replaced("98", "Old")
+        );
         // Unrenamed.
         let same = payloads("Old", false);
         assert_eq!(
