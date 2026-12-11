@@ -456,14 +456,38 @@ pub fn live_usage(args: &Args, env: &Env) -> Option<Report> {
             ));
         }
     }
-    if args.files.iter().any(|target| is_query_file(target)) {
-        return Some(usage(
-            "a query file is checked offline: --live sends the queries of rules to tenants",
-            "--file",
-            code::USAGE_ERROR,
-        ));
+    if args.files.iter().any(|target| is_query_file(target)) && !live_searches(args) {
+        let message = if args.platform.as_deref() == Some("datadog") {
+            "a query file is checked offline: --live sends the queries of rules to tenants, and \
+             a Datadog tenant's Logs Search checks .datadog files on their own (no rule file, \
+             --uuid or --changed with them)"
+        } else {
+            "a query file is checked offline: --live sends the queries of rules to tenants"
+        };
+        return Some(usage(message, "--file", code::USAGE_ERROR));
     }
     None
+}
+
+/// Whether a `--live` run checks the searches of `.datadog` query files on
+/// the Datadog tenants' Logs Search (RFC rfc-datadog-cloud-siem §8.2, #3416):
+/// `--platform datadog` and `--file` naming only `.datadog` files, with no
+/// `--uuid` or `--changed`.
+pub fn live_searches(args: &Args) -> bool {
+    args.platform.as_deref() == Some("datadog")
+        && !args.files.is_empty()
+        && args.uuids.is_empty()
+        && !args.changed
+        && args
+            .files
+            .iter()
+            .all(|target| query_file_language(target) == Some(LanguageId::Datadog))
+}
+
+/// An I/O error in the words the operating system gives (`os_problem`), for
+/// the live check of a query file.
+pub(crate) fn read_problem(error: &std::io::Error) -> String {
+    os_problem(error)
 }
 
 /// `OPENTIDE_QUERY_CHECK_TIMEOUT`: the check timeout when `--check-timeout`
@@ -1557,6 +1581,57 @@ mod tests {
         assert_eq!(failure.argument.as_deref(), Some("--strict"));
     }
 
+    /// `--live` takes `.datadog` files on their own with `--platform
+    /// datadog`: Logs Search checks them (#3416). Any other query file, or
+    /// one mixed with a rule's scope, is checked offline.
+    #[test]
+    fn only_datadog_files_alone_are_checked_live() {
+        let live = |platform: &str, files: &[&str], uuids: &[&str], changed: bool| Args {
+            platform: Some(platform.to_owned()),
+            live: true,
+            files: files.iter().map(|file| (*file).to_owned()).collect(),
+            uuids: uuids.iter().map(|uuid| (*uuid).to_owned()).collect(),
+            changed,
+            ..Args::default()
+        };
+        let env = Env::default();
+        let message = |args: &Args| {
+            live_usage(args, &env).map(|report| {
+                let failure = report.outcome.failure.unwrap();
+                assert_eq!(failure.argument.as_deref(), Some("--file"));
+                failure.message
+            })
+        };
+        for args in [
+            live("datadog", &["a.datadog"], &[], false),
+            live("datadog", &["a.DATADOG", "b/c.datadog"], &[], false),
+        ] {
+            assert!(live_searches(&args));
+            assert_eq!(message(&args), None);
+        }
+        let mixed = "a query file is checked offline: --live sends the queries of rules to \
+                     tenants, and a Datadog tenant's Logs Search checks .datadog files on their \
+                     own (no rule file, --uuid or --changed with them)";
+        for args in [
+            live("datadog", &["a.datadog", "rule.yaml"], &[], false),
+            live("datadog", &["a.datadog"], &["u"], false),
+            live("datadog", &["a.datadog"], &[], true),
+            live("datadog", &["a.kql"], &[], false),
+        ] {
+            assert!(!live_searches(&args));
+            assert_eq!(message(&args).as_deref(), Some(mixed));
+        }
+        let elsewhere = live("splunk", &["a.datadog"], &[], false);
+        assert!(!live_searches(&elsewhere));
+        assert_eq!(
+            message(&elsewhere).as_deref(),
+            Some("a query file is checked offline: --live sends the queries of rules to tenants")
+        );
+        // Rules alone are not searches.
+        assert!(!live_searches(&live("datadog", &["rule.yaml"], &[], false)));
+        assert!(!live_searches(&live("datadog", &[], &[], false)));
+    }
+
     #[test]
     fn outcome_lines_count_what_was_found() {
         assert_eq!(
@@ -1623,6 +1698,11 @@ mod tests {
         assert!(!problem.is_empty());
         assert_eq!(format!("{problem} (os error {code})"), error.to_string());
         assert_eq!(os_problem(&std::io::Error::other("gone")), "gone");
+        // The live check of a query file says it in the same words.
+        assert_eq!(
+            read_problem(&std::io::Error::other("fichier absent (os error 2)")),
+            "fichier absent"
+        );
         // #1946: words in any script before the suffix.
         assert_eq!(
             os_problem(&std::io::Error::other("fichier é😀 absent (os error 2)")),

@@ -3787,6 +3787,7 @@ pub mod mask;
 pub mod node;
 pub mod std_specs;
 pub mod suggest;
+pub mod sysdig;
 pub mod text;
 pub mod text_bound;
 pub mod tree;
@@ -4169,8 +4170,10 @@ pub mod codes {
             => "A tuning (`append_to_rule`) inherits `output`, `priority`, `policies`, `source`, and `name` from the rule it tunes, so it must not set them.";
         SYSDIG_PRIORITY = "sysdig_priority"
             => "`priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively.";
-        SYSDIG_SOURCE = "sysdig_source"
-            => "`source` is not an event source name (`[a-z][a-z0-9_]*`).";
+        SYSDIG_SOURCE_UNKNOWN = "sysdig_source_unknown" suggests Replacement
+            => "`source` is not an event source Sysdig runs (`awscloudtrail`, not the upstream plugin's `aws_cloudtrail`): Sysdig stores such a rule but never validates nor runs it.";
+        SYSDIG_SOURCE_MANAGED_ONLY = "sysdig_source_managed_only"
+            => "`source` is one only Sysdig-managed policies hold (`observation`): Sysdig refuses a custom rule of it.";
         SYSDIG_EXCEPTION_SHAPE = "sysdig_exception_shape"
             => "An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`).";
         SYSDIG_DEFINITION_NAME = "sysdig_definition_name"
@@ -4594,39 +4597,52 @@ pub mod codes {
 
         // The Datadog search syntax (rfc-datadog-cloud-siem, §6.7). Errors are
         // datadog_parse_error through datadog_range (a range's mixed bounds are a
-        // warning); datadog_unknown_attribute is a hint; the rest are warnings.
+        // warning), datadog_unescaped_colon, datadog_full_text_in_rule and
+        // datadog_comparison_without_colon; datadog_unknown_attribute is a hint; the rest
+        // are warnings. The last five are forms Datadog accepts yet never matches as
+        // written (the probes of #1918).
         DATADOG_PARSE_ERROR = "datadog_parse_error"
             => "The Datadog search does not parse: an unbalanced bracket, a dangling operator, an empty group, a field with no value, two modifiers in a row, or an unclosed phrase.";
         DATADOG_UNESCAPED_SPECIAL = "datadog_unescaped_special"
-            => "A Datadog search term holds an unescaped `!`, `<` or `>`, or a value starts with an unescaped `-`, which Datadog reads as an exclusion: escape it with `\\`.";
+            => "A Datadog search term holds an unescaped `!`, or a value starts with an unescaped `-`, which Datadog reads as an exclusion: escape it with `\\`.";
         DATADOG_REGEX = "datadog_regex"
             => "A Datadog search term holds `~` or `^`: the search syntax has no regular expression, fuzzy or boost operator.";
         DATADOG_CIDR = "datadog_cidr"
             => "A Datadog `CIDR()` call does not name an `@attribute` first, has no block, or has an argument that is not an IPv4 or IPv6 CIDR block.";
         DATADOG_RANGE = "datadog_range"
-            => "A Datadog range is malformed (a missing bound, a lower-case `to`), or mixes an inclusive and an exclusive bound.";
+            => "A Datadog range is malformed (a missing bound, a lower-case `to`), has an open bound (`*`) in a Logs Search, or mixes an inclusive and an exclusive bound.";
         DATADOG_MIXED_BOOLEAN = "datadog_mixed_boolean"
-            => "A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, as VRL reads it (unverified on Cloud SIEM).";
+            => "A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, so the AND group is one operand of the OR.";
         DATADOG_LOWERCASE_OPERATOR = "datadog_lowercase_operator"
             => "A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator.";
         DATADOG_CURLY_QUOTE = "datadog_curly_quote"
             => "A Datadog search holds a curly quote, which is not a quote: the words around it are searched as separate terms.";
         DATADOG_WILDCARD_IN_PHRASE = "datadog_wildcard_in_phrase"
-            => "A `*` or `?` touches a word inside a quoted phrase, where it is punctuation, not a wildcard.";
+            => "A `*` or `?` touches a word inside a quoted phrase, where it is a literal character, not a wildcard: the phrase never matches what it seems to.";
         DATADOG_UNESCAPED_COLON = "datadog_unescaped_colon"
-            => "A Datadog search value holds an unescaped `:`, which Datadog's docs say to escape.";
+            => "A Datadog search value holds an unescaped `:`, which Datadog refuses: only a field's `:` stands unescaped; escape it (`\\:`).";
         DATADOG_SYMBOL_OPERATOR = "datadog_symbol_operator"
-            => "`&&` or `||` stands between Datadog search clauses: Datadog's docs list them as characters to escape; write AND or OR.";
+            => "`&&`, `||` or `!` stands as a Datadog search operator: Datadog reads them as AND, OR and NOT, but its docs list them as characters to escape; write AND, OR or NOT.";
         DATADOG_DETACHED_OPERATOR = "datadog_detached_operator"
             => "A Datadog exclusion `-` is followed by a space.";
         DATADOG_FULL_TEXT_IN_RULE = "datadog_full_text_in_rule"
-            => "A detection rule's query searches every attribute with `*:term`, which Datadog documents for monitors, dashboards and notebooks, not for detection rules.";
+            => "A detection rule's query searches every attribute with `*:term`, which Datadog refuses in a detection rule (`The syntax *: is not supported here`).";
         DATADOG_CALCULATED_FIELD_IN_RULE = "datadog_calculated_field_in_rule"
-            => "A detection rule's query names a calculated field (`#name`): real-time detection rules have none.";
+            => "A detection rule's query names a calculated field (`#name`): real-time detection rules have none, so the clause never matches.";
         DATADOG_PIPELINES_ONLY = "datadog_pipelines_only"
             => "A Datadog search uses Observability Pipelines syntax (`_exists_:`, `_missing_:`, a quoted field name), which log search does not read the same way.";
         DATADOG_UNKNOWN_ATTRIBUTE = "datadog_unknown_attribute"
             => "A Datadog search field is a dotted bare key, searched as a tag, where an `@attribute` was probably meant.";
+        DATADOG_COMPARISON_WITHOUT_COLON = "datadog_comparison_without_colon"
+            => "A Datadog comparison is written without its colon (`@port>400`): Datadog accepts it but never matches it; write `@port:>400`.";
+        DATADOG_DURATION_IN_RULE = "datadog_duration_in_rule"
+            => "A detection rule's comparison carries a duration unit (`@duration:>1s`): a rule never matches it; write the number in the attribute's own unit.";
+        DATADOG_CIDR_AS_VALUE = "datadog_cidr_as_value"
+            => "A detection rule's query writes a CIDR block as a value (`@ip:10.0.0.0/8`), which is compared as text and never matches an address: use `CIDR(@ip, 10.0.0.0/8)`.";
+        DATADOG_SLASH_REGEX = "datadog_slash_regex"
+            => "A Datadog search value is written as a regular expression (`/ab+c/`): the search syntax has none, so it is searched as that literal text.";
+        DATADOG_OR_FREE_TEXT = "datadog_or_free_text"
+            => "A bare word follows `OR` right after a field clause (`@a:x OR y`): it is searched as free text, not as a value of the field; write `@a:(x OR y)`.";
         // Datadog block constraint codes and the advisory (rfc-datadog-cloud-siem, §5.9).
         DATADOG_METHOD_UNSUPPORTED = "datadog_method_unsupported"
             => "A Datadog detection method is not threshold, new_value, anomaly or impossible_travel.";
@@ -4635,21 +4651,23 @@ pub mod codes {
         DATADOG_WINDOW_ORDER = "datadog_window_order"
             => "A Datadog detection window is longer than the signal's keep_alive or max_duration.";
         DATADOG_QUERY_NAME = "datadog_query_name"
-            => "A Datadog query name is not [a-z][a-z0-9_]*, is a duplicate, or is set on a new_value query.";
+            => "A Datadog query name is not [a-z][a-z0-9_]*, or is a duplicate.";
         DATADOG_MEASURE = "datadog_measure"
-            => "A Datadog query sets more than one measure, or new_value does not match the detection method.";
+            => "A Datadog query sets more than one measure, or new_value or location does not match the detection method.";
         DATADOG_DETECTION_OPTION = "datadog_detection_option"
-            => "A Datadog detection key the method does not take, or a new_value rule without forget_after.";
+            => "A Datadog detection key the method does not take, or a new_value setting Datadog refuses: a window, no forget_after, forget_after shorter than learning, learning_threshold not 0 or 1.";
         DATADOG_SIGNAL_GROUP_BY = "datadog_signal_group_by"
             => "A Datadog signal.group_by field is in no query's group_by.";
         DATADOG_CONDITION = "datadog_condition"
-            => "A Datadog case condition does not parse, names an unknown query, or does not suit the detection method.";
+            => "A Datadog case condition does not parse, names an unknown query, does not suit the detection method or the window, or a query is in no condition.";
         DATADOG_SEVERITY = "datadog_severity"
             => "A Datadog case severity is not info, low, medium, high or critical.";
+        DATADOG_CASE_NAME = "datadog_case_name"
+            => "A Datadog rule with more than one case leaves a case unnamed, or names two cases alike.";
         DATADOG_TAG = "datadog_tag"
-            => "A Datadog tag would be refused or rewritten: upper case, a character outside a-z 0-9 _ - : . /, or longer than 200 characters.";
+            => "A Datadog tag would be refused: a character outside ASCII letters, digits and _ - : . /, a first character that is not a letter or a digit, a trailing :, or longer than 200 characters.";
         DATADOG_CONDITION_MIXED = "datadog_condition_mixed"
-            => "A Datadog case condition mixes && and ||, whose precedence Datadog does not document.";
+            => "A Datadog case condition mixes && and || in one group without parentheses, whose precedence Datadog does not document.";
         DATADOG_MESSAGE_TEMPLATE = "datadog_message_template"
             => "A Datadog signal message holds a tag that is a conditional or a helper by its form (`{{#is_mtach ...}}`, `{{evl \"...\"}}`) which Datadog's notification pages do not list.";
     }

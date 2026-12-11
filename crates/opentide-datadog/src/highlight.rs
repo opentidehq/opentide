@@ -34,7 +34,7 @@ pub(crate) fn capture(token: &SyntaxToken, parent: K) -> Option<Capture> {
         K::COLON | K::COMMA | K::EQ | K::PLUS | K::MINUS if parent == K::TERM => Capture::STRING,
         K::COLON if matches!(parent, K::FIELD_CLAUSE | K::MATCH_ALL) => Capture::OPERATOR,
         K::STAR | K::QUESTION => Capture::OPERATOR,
-        K::MINUS | K::PLUS if matches!(parent, K::NOT_EXPR | K::VALUE_NOT_EXPR) => {
+        K::MINUS | K::PLUS | K::BANG if matches!(parent, K::NOT_EXPR | K::VALUE_NOT_EXPR) => {
             Capture::OPERATOR
         }
         K::GT | K::GT_EQ | K::LT | K::LT_EQ if parent == K::COMPARISON => Capture::OPERATOR,

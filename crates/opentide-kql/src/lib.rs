@@ -60,8 +60,8 @@ pub use assist::{completions, hover, signature_help};
 use assist::{innermost_call, parameters_from_signature, text_after_operator, word_at};
 use rows_model::TypeRow;
 pub use rows_model::{
-    ColumnRow, FunctionRow, OperatorOption, OperatorRow, ParamRow, PluginRow, ScalarOperatorRow,
-    TableRow,
+    ColumnName, ColumnRow, FunctionRow, OperatorOption, OperatorRow, ParamRow, PluginRow,
+    ScalarOperatorRow, TableRow,
 };
 
 #[cfg(test)]
@@ -1431,6 +1431,7 @@ fn check_table_named(
     range: Range,
     catalog: &Catalog,
     binds: impl Fn(&str) -> bool,
+    bound_in_other_case: impl Fn(&str) -> Option<String>,
     out: &mut Vec<Diagnostic>,
 ) {
     if is_bound_or_known_function(table, catalog, &binds) {
@@ -1446,6 +1447,7 @@ fn check_table_named(
     // so every name is checked whatever its case.
     if !known
         && (table_in_other_case(table, range, catalog, out)
+            || let_in_other_case(table, range, catalog, bound_in_other_case, out)
             || (!datasets.declares(platform)
                 && table.starts_with(|c: char| c.is_ascii_lowercase())
                 && !table.ends_with("_CL")))
@@ -1559,6 +1561,44 @@ fn check_table_named(
         d = d.with_suggestion(s);
     }
     out.push(d);
+}
+
+/// Whether `table` is a `let` name or tabular parameter in another case
+/// (`bound_in_other_case` finds the one in scope), reported unless the
+/// workspace declares `table`, by a pattern too: KQL's names are
+/// case-sensitive, so Kusto finds no such table (KS204, #3442). Asked after
+/// [`table_in_other_case`], which takes a catalog table in another case, and,
+/// like it, before the lower-case name a workspace without declarations may
+/// hold as a function: a binding in scope in another case is evidence of a
+/// typo.
+fn let_in_other_case(
+    table: &str,
+    range: Range,
+    catalog: &Catalog,
+    bound_in_other_case: impl Fn(&str) -> Option<String>,
+    out: &mut Vec<Diagnostic>,
+) -> bool {
+    let Some(meant) = bound_in_other_case(table) else {
+        return false;
+    };
+    // A name the workspace declares, by a pattern too, may be its own table
+    // or function: the binding is then no evidence of a typo.
+    let declared = opentide_core::datasets::current().status(catalog.profile.platform(), table)
+        == Declaration::Declared;
+    if !declared {
+        out.push(
+            Diagnostic::error(
+                codes::KQL_TABLE_MISSPELT,
+                format!(
+                    "'{table}' is not a table or a `let` name; KQL names are \
+                     case-sensitive: did you mean '{meant}'?"
+                ),
+                range,
+            )
+            .with_suggestion(meant),
+        );
+    }
+    true
 }
 
 /// Whether `table` is a catalog table or ASIM parser written in another
@@ -3059,6 +3099,129 @@ mod tests {
         );
     }
 
+    /// A `datatable` or `externaldata` is an argument for a function's
+    /// tabular parameter, as Kusto takes it (#3462); a pipe or another
+    /// source there Kusto rejects, and so does the parser.
+    #[test]
+    fn a_tabular_literal_is_a_function_argument() {
+        let errors = |query: &str| {
+            analyze(query, Dialect::Sentinel)
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.severity == opentide_core::Severity::Error)
+                .map(|d| d.code)
+                .collect::<Vec<_>>()
+        };
+        for query in [
+            "let f = (T:(A:long)) { T | where A > 0 }; f(datatable(A:long)[1])",
+            "let f = (T:(*)) { T | take 1 }; f(datatable(A:long, B:string)[1, 'x'])",
+            "let f = (T:(*), n:long) { T | take n }; f(datatable(A:long)[1], 2)",
+            "let f = (T:(*)) { T | take 1 }; f(externaldata(A:long)[\"https://example.com/a.csv\"])",
+            "let f = (T:(*)) { T | take 1 }; \
+             f(externaldata(A:long)[\"https://example.com/a.csv\"] with (format = \"csv\"))",
+        ] {
+            assert_eq!(errors(query), Vec::<String>::new(), "{query}");
+        }
+        for query in [
+            "let f = (T:(A:long)) { T | where A > 0 }; f(datatable(A:long)[1] | where A > 0)",
+            "let f = (T:(*)) { T | take 1 }; f(print A = 1)",
+        ] {
+            assert_eq!(errors(query), [codes::KQL_PARSE_ERROR], "{query}");
+        }
+    }
+
+    /// A real with no digit after its dot (`1.`, `1.e3`) is a number, as
+    /// Kusto reads it, and a range's `..` after a number is still one (#3464);
+    /// a dot with no digit before it, or an exponent with none after, is not.
+    #[test]
+    fn a_real_may_end_in_its_dot() {
+        let errors = |query: &str| {
+            analyze(query, Dialect::Sentinel)
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.severity == opentide_core::Severity::Error)
+                .map(|d| d.code)
+                .collect::<Vec<_>>()
+        };
+        for query in [
+            "print a = 1., b = 1.e3, c = 2.E-1 | where a between (1..10) and b between (1. .. 1000.)",
+            "let T = datatable(A:real)[1., 2.]; T | where A in (1., 2.) and A > 0.",
+            "SigninLogs | make-graph UserPrincipalName --> IPAddress \
+             | graph-match (a)-[e*1..3]->(b) project a",
+        ] {
+            assert_eq!(errors(query), Vec::<String>::new(), "{query}");
+        }
+        for query in ["print a = .5", "print a = 1.0e"] {
+            assert!(!errors(query).is_empty(), "{query}");
+        }
+    }
+
+    /// `typeof(…)` takes Kusto's type names only, in their own case: any
+    /// other is an error, with the lower-case name when only the case differs
+    /// (#3441). Kusto's semantic check (12.4.1, KS160) rejects each.
+    #[test]
+    fn typeof_takes_kustos_type_names_in_their_own_case() {
+        for (query, word, meant) in [
+            ("print x = typeof(STRING)", "STRING", Some("string")),
+            ("print x = typeof(Int)", "Int", Some("int")),
+            ("print x = typeof(Dynamic)", "Dynamic", Some("dynamic")),
+            ("print x = typeof(foo)", "foo", None),
+            (
+                "print d = dynamic([1]) | mv-expand d to typeof(LONG)",
+                "LONG",
+                Some("long"),
+            ),
+            (
+                "print d = dynamic([1]) | mv-expand d to typeof(foo)",
+                "foo",
+                None,
+            ),
+        ] {
+            let found = analyze(query, Dialect::Sentinel).diagnostics;
+            assert_eq!(
+                found
+                    .iter()
+                    .map(|d| (d.code.as_str(), d.suggestion.as_deref()))
+                    .collect::<Vec<_>>(),
+                [(codes::KQL_PARSE_ERROR, meant)],
+                "{query}: {found:?}"
+            );
+            assert!(
+                found[0]
+                    .message
+                    .starts_with(&format!("`{word}` is not a type")),
+                "{query}: {}",
+                found[0].message
+            );
+        }
+        for name in [
+            "string", "int", "long", "int64", "int8", "int16", "int32", "float", "double", "real",
+            "decimal", "bool", "boolean", "date", "datetime", "time", "timespan", "guid",
+            "uniqueid", "dynamic", "uint", "ulong",
+        ] {
+            for query in [
+                format!("print x = typeof({name})"),
+                format!("print d = dynamic([1]) | mv-expand d to typeof({name})"),
+            ] {
+                let found = analyze(&query, Dialect::Sentinel).diagnostics;
+                assert!(found.is_empty(), "{query}: {found:?}");
+            }
+        }
+        // A type a column or parameter declares is the parser's to check: its
+        // syntax error alone, not `typeof`'s finding joined to it.
+        for (query, word) in [
+            ("datatable(a:LONG)[1]", "LONG"),
+            ("let f = (x:Long) { x }; print f(1)", "Long"),
+        ] {
+            let found = analyze(query, Dialect::Sentinel).diagnostics;
+            assert_eq!(
+                found.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+                [format!("KQL syntax error: `{word}` is not a type")],
+                "{query}"
+            );
+        }
+    }
+
     /// No two of a catalog's names differ only in case, so a name it has is
     /// never also another's in another case: the `*_in_other_case` lookups
     /// (#3405) are `None` for every name it has, and the exact-case indexes
@@ -3812,6 +3975,14 @@ mod tests {
         assert!(
             items.iter().any(|i| i.label == "timechart"),
             "render chart types complete after the operator, got {:?}",
+            items.iter().map(|i| &i.label).collect::<Vec<_>>()
+        );
+        // `render`'s `with (…)` properties are not options after it (#3439).
+        assert!(
+            !items
+                .iter()
+                .any(|i| i.label == "title=" || i.label == "title"),
+            "a `with` property completes after render: {:?}",
             items.iter().map(|i| &i.label).collect::<Vec<_>>()
         );
         assert!(

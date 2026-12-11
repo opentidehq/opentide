@@ -18,7 +18,7 @@ configurations:
     enabled: true
     schema: platform::sysdig::1.0
     status: PRODUCTION
-    source: aws_cloudtrail
+    source: awscloudtrail
     condition: >
       ct.name="ConsoleLogin" and not ct.error exists
       and ct.user.identitytype!="AssumedRole"

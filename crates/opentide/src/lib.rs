@@ -160,6 +160,8 @@ pub mod lint;
 #[cfg(feature = "workspace")]
 pub mod queries;
 #[cfg(feature = "workspace")]
+pub mod sysdig;
+#[cfg(feature = "workspace")]
 pub mod validate;
 #[cfg(feature = "workspace")]
 mod workspace;

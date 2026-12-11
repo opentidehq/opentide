@@ -16,19 +16,21 @@ use crate::index::{Index, posix};
 use crate::load::{FailureKind, Parsed};
 
 /// Codes whose `suggestion` is a replacement for the value at fault.
-const VALUE_SUGGESTION_CODES: [&str; 4] = [
+const VALUE_SUGGESTION_CODES: [&str; 5] = [
     "vocab_unknown",
     "invalid_ref",
     "chaining_relation_unknown",
     "config_enum_unknown",
+    "sysdig_source_unknown",
 ];
 
 /// Codes whose fix may be `safe`. A reference fix never is: its suggestion
 /// is a near match on an object's name.
-const SAFE_FIX_CODES: [&str; 3] = [
+const SAFE_FIX_CODES: [&str; 4] = [
     "vocab_unknown",
     "chaining_relation_unknown",
     "config_enum_unknown",
+    "sysdig_source_unknown",
 ];
 
 /// Help for codes whose finding carries no suggestion, so the frame still

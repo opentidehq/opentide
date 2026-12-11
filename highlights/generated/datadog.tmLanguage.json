@@ -39,6 +39,11 @@
     },
     {
       "comment": "capture:operator",
+      "match": "!",
+      "name": "keyword.operator.opentide"
+    },
+    {
+      "comment": "capture:operator",
       "match": "\\*",
       "name": "keyword.operator.opentide"
     },

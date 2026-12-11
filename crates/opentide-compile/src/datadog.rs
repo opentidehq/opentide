@@ -12,14 +12,18 @@
 //! rules.
 //!
 //! Facts the RFC marks unverified are not filled in: the anomaly options are
-//! sent only as the block sets them, `detectIpTransition` only when `true`,
-//! and `learningMethod: duration` is the one `new_value` learning the RFC
-//! maps.
+//! sent only as the block sets them, and `detectIpTransition` only when
+//! `true`. What a live organisation answered settles the rest (#1918): a
+//! `new_value` rule sends `evaluationWindow: 0`, as Datadog's own store it, an
+//! `anomaly` rule sends the 30 minutes Datadog stores whatever is sent, and
+//! `new_value` learns for a duration (`learningMethod: duration`) or until a
+//! count (`learningMethod: threshold`).
 
 use opentide_schema::objects::platform::datadog::{
-    DEFAULT_KEEP_ALIVE, DEFAULT_MAX_DURATION, DEFAULT_METHOD, DEFAULT_NEW_VALUE_LEARNING,
-    DEFAULT_WINDOW, DatadogCase, DatadogConfig, DatadogDetection, DatadogMethod, DatadogQuery,
-    anomaly_learning_hours, bucket_seconds, days, default_query_name, tag_problem, window_seconds,
+    ANOMALY_WINDOW, DEFAULT_KEEP_ALIVE, DEFAULT_LOCATION, DEFAULT_MAX_DURATION, DEFAULT_METHOD,
+    DEFAULT_NEW_VALUE_LEARNING, DEFAULT_WINDOW, DatadogCase, DatadogConfig, DatadogDetection,
+    DatadogMethod, DatadogQuery, anomaly_learning_hours, bucket_seconds, days, default_query_name,
+    tag_problem, window_seconds,
 };
 use opentide_schema::std_specs::string_with_capacity;
 use opentide_schema::vocab::technique;
@@ -56,8 +60,9 @@ pub const PREVIEW_TAG: &str = "opentide_strategy:preview";
 /// The tag that names the opentide rule (advisory only: the deployment state
 /// is the proof).
 pub const UUID_TAG: &str = "opentide_uuid";
-/// The field impossible travel measures.
-pub const GEO_FIELD: &str = "@network.client.geoip";
+/// The field impossible travel measures when the query names none
+/// (`queries[].location`).
+pub const GEO_FIELD: &str = DEFAULT_LOCATION;
 /// The minutes the `--live` search of a query looks back.
 pub const LIVE_WINDOW_MINUTES: i64 = 1;
 /// The most events Logs Search returns in a page.
@@ -183,10 +188,14 @@ fn seconds(value: &str, key: &str) -> Result<Json, CompileError> {
 
 fn query(index: usize, query: &DatadogQuery, method: &str) -> Json {
     let mut out = Object::new();
-    let is_new_value = query.new_value.is_some();
-    if !is_new_value {
-        let name =
-            set(query.name.as_ref()).map_or_else(|| default_query_name(index), str::to_owned);
+    // A new_value query is named only when the block names it (#3414);
+    // Datadog's own carry a name or none.
+    let name = match set(query.name.as_ref()) {
+        Some(name) => Some(name.to_owned()),
+        None if query.new_value.is_none() => Some(default_query_name(index)),
+        None => None,
+    };
+    if let Some(name) = name {
         out.insert("name".into(), name.into());
     }
     out.insert("query".into(), query.query.trim().into());
@@ -197,7 +206,8 @@ fn query(index: usize, query: &DatadogQuery, method: &str) -> Json {
     out.insert("dataSource".into(), data_source(&from).into());
     let (aggregation, metrics, distinct): (&str, Option<Json>, Option<Json>) =
         if method == "impossible_travel" {
-            ("geo_data", Some(vec![GEO_FIELD.to_owned()].into()), None)
+            let location = set(query.location.as_ref()).map_or(GEO_FIELD, str::trim);
+            ("geo_data", Some(vec![location.to_owned()].into()), None)
         } else if let Some(new_value) = &query.new_value {
             ("new_value", Some(strings(new_value)), None)
         } else if let Some(field) = set(query.count_distinct.as_ref()) {
@@ -302,12 +312,9 @@ fn options(block: &DatadogConfig) -> Result<Json, CompileError> {
     let method = method(block);
     let mut out = Object::new();
     out.insert("detectionMethod".into(), detection_method(method).into());
-    let window = detection
-        .and_then(|detection| detection.window.as_deref())
-        .unwrap_or(DEFAULT_WINDOW);
     out.insert(
         "evaluationWindow".into(),
-        seconds(window, "detection.window")?,
+        evaluation_window(method, detection)?,
     );
     let keep_alive = signal
         .and_then(|signal| signal.keep_alive.as_deref())
@@ -329,6 +336,44 @@ fn options(block: &DatadogConfig) -> Result<Json, CompileError> {
     );
     method_options(method, detection, &mut out)?;
     Ok(Json::Object(out))
+}
+
+/// `options.evaluationWindow`: `detection.window`, else the method's default;
+/// `0` under `new_value`, which has no window ("New value rules do not use
+/// evaluation window", and Datadog's own store 0); 30 minutes under
+/// `anomaly`, which Datadog stores whatever is sent. A window the method does
+/// not take is refused, as `validate` refuses it: sent, it would be refused
+/// (`new_value`) or drift forever (`anomaly`).
+fn evaluation_window(
+    method: &str,
+    detection: Option<&DatadogDetection>,
+) -> Result<Json, CompileError> {
+    let written = detection.and_then(|detection| detection.window.as_deref());
+    match (method, written) {
+        ("new_value", None) => Ok(Json::Int(0)),
+        ("new_value", Some(window)) => Err(failed(&format!(
+            "method: new_value has no window: remove detection.window ({window:?})"
+        ))),
+        ("anomaly", Some(window)) if window != ANOMALY_WINDOW => Err(failed(&format!(
+            "under anomaly, detection.window is {ANOMALY_WINDOW}, the window Datadog stores, \
+             not {window:?}"
+        ))),
+        ("anomaly", _) => seconds(ANOMALY_WINDOW, "detection.window"),
+        (_, window) => seconds(window.unwrap_or(DEFAULT_WINDOW), "detection.window"),
+    }
+}
+
+/// The window the derived message names: none for `new_value`.
+fn window_text<'a>(method: &str, detection: Option<&'a DatadogDetection>) -> Option<&'a str> {
+    match method {
+        "new_value" => None,
+        "anomaly" => Some(ANOMALY_WINDOW),
+        _ => Some(
+            detection
+                .and_then(|detection| detection.window.as_deref())
+                .unwrap_or(DEFAULT_WINDOW),
+        ),
+    }
 }
 
 /// The method's own options (RFC §5.4), each in the unit its API property
@@ -355,15 +400,29 @@ fn method_options(
                 "forgetAfter".into(),
                 day_count(forget, 1, "detection.forget_after")?,
             );
-            new_value.insert("learningMethod".into(), "duration".into());
-            new_value.insert(
-                "learningDuration".into(),
-                day_count(
-                    learning.unwrap_or(DEFAULT_NEW_VALUE_LEARNING),
-                    0,
-                    "detection.learning",
-                )?,
-            );
+            match detection.and_then(|detection| detection.learning_threshold) {
+                Some(threshold) => {
+                    if learning.is_some() {
+                        return Err(failed(
+                            "method: new_value takes detection.learning or \
+                             detection.learning_threshold, not both",
+                        ));
+                    }
+                    new_value.insert("learningMethod".into(), "threshold".into());
+                    new_value.insert("learningThreshold".into(), Json::Int(threshold));
+                }
+                None => {
+                    new_value.insert("learningMethod".into(), "duration".into());
+                    new_value.insert(
+                        "learningDuration".into(),
+                        day_count(
+                            learning.unwrap_or(DEFAULT_NEW_VALUE_LEARNING),
+                            0,
+                            "detection.learning",
+                        )?,
+                    );
+                }
+            }
             out.insert("newValueOptions".into(), Json::Object(new_value));
         }
         "anomaly" => {
@@ -396,10 +455,19 @@ fn method_options(
         }
         "impossible_travel" => {
             let mut travel = Object::new();
-            travel.insert(
-                "baselineUserLocations".into(),
-                Json::Bool(learning.is_some()),
-            );
+            // The baseline is on when the block says so, else when `learning`
+            // sets its duration; on without `learning`, Datadog picks the
+            // duration (#3414).
+            let baseline = detection
+                .and_then(|detection| detection.baseline_user_locations)
+                .unwrap_or(learning.is_some());
+            if !baseline && learning.is_some() {
+                return Err(failed(
+                    "detection.learning is the location baseline's duration: it does not go \
+                     with baseline_user_locations: false",
+                ));
+            }
+            travel.insert("baselineUserLocations".into(), Json::Bool(baseline));
             if let Some(learning) = learning {
                 travel.insert(
                     "baselineUserLocationsDuration".into(),
@@ -579,14 +647,12 @@ fn strategy_text(block: &DatadogConfig) -> String {
             escape_template(query.query.trim()).replace('`', "'")
         ));
     }
-    let window = block
-        .detection
-        .as_ref()
-        .and_then(|detection| detection.window.as_deref())
-        .unwrap_or(DEFAULT_WINDOW);
-    lines.push(format!(
-        "- Detection method: {method}, over a {window} window."
-    ));
+    match window_text(method, block.detection.as_ref()) {
+        Some(window) => lines.push(format!(
+            "- Detection method: {method}, over a {window} window."
+        )),
+        None => lines.push(format!("- Detection method: {method}.")),
+    }
     for case in &block.cases {
         let label = set(case.name.as_ref()).unwrap_or("A case");
         match set(case.condition.as_ref()) {
@@ -697,10 +763,14 @@ fn plain_sources<'q>(searches: impl IntoIterator<Item = &'q str>) -> Vec<String>
     found
 }
 
+/// The prefix of Datadog's rule category tag.
+const CATEGORY: &str = "security:";
+
 /// The derived tags (RFC §7.4): `source:`, `tactic:`, `technique:`,
 /// `security:attack` and `opentide_uuid:`, all lower case. Techniques come
 /// from the rule and the objectives it inherits, sub-techniques as their
-/// parents.
+/// parents. `security:` is Datadog's rule category: a block that names one
+/// (`security:compliance`) keeps it alone.
 pub fn derived_tags(cx: &Context<'_>, rule: &Rule, block: &DatadogConfig) -> Vec<String> {
     // A source Datadog would rewrite as a tag is left out: the tag the rule
     // holds would never equal the one compiled.
@@ -741,7 +811,13 @@ pub fn derived_tags(cx: &Context<'_>, rule: &Rule, block: &DatadogConfig) -> Vec
             .map(|(name, id)| format!("tactic:{}-{}", id.to_lowercase(), slug(name))),
     );
     tags.extend(technique_tags);
-    tags.push("security:attack".to_owned());
+    let has_category = block.tags.iter().flatten().any(|tag| {
+        tag.get(..CATEGORY.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(CATEGORY))
+    });
+    if !has_category {
+        tags.push("security:attack".to_owned());
+    }
     tags.push(format!("{UUID_TAG}:{}", rule.uuid.to_lowercase()));
     tags
 }

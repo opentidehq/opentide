@@ -264,7 +264,7 @@ fn an_exabeam_or_datadog_search_is_a_search_under_its_platform() {
         "{:?}",
         rule.diagnostics
     );
-    // `*:term` is a warning only in a detection rule's query.
+    // `*:term` is reported only in a detection rule's query (an error there, #3412).
     let datadog = "*:mimikatz";
     for platform in [None, Some("datadog")] {
         let found = analyze_query(&request(LanguageId::Datadog, platform, datadog));

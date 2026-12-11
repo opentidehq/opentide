@@ -1,11 +1,11 @@
 diff --git a/crates/opentide-kql/src/schema/new_tree.rs b/crates/opentide-kql/src/schema/new_tree.rs
-index f872ab1..0427d37 100644
+index 1daf63e..78c56e4 100644
 --- a/crates/opentide-kql/src/schema/new_tree.rs
 +++ b/crates/opentide-kql/src/schema/new_tree.rs
-@@ -1360,10 +1360,7 @@ impl<'a> Pass<'a> {
+@@ -1336,10 +1336,7 @@ impl<'a> Pass<'a> {
+                     // column, returns no column for `a` to name: the output
                      // is unknown, as when the columns cannot be worked out
                      // (#2272), and so with more names than columns.
-                     // `drop_by_keys` keeps the first column.
 -                    if columns.len() < names.len() {
 -                        out.make_open();
 -                        continue;

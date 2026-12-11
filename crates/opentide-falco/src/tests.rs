@@ -1126,3 +1126,124 @@ fn a_tuning_that_does_not_parse_is_refused_at_its_own_text() {
     );
     assert_eq!(refusal.range.start.line, 0);
 }
+
+/// #3446 review: under a Sysdig source, a field of the upstream plugin that
+/// Sysdig does not serve names Sysdig's source, not the plugin's.
+#[test]
+fn a_field_sysdig_does_not_serve_names_sysdigs_source() {
+    let ctx = crate::Context {
+        source: Some("awscloudtrail".into()),
+        ..crate::Context::default()
+    };
+    let result = crate::analyze_with("ct.time exists", &ctx);
+    let messages: Vec<&str> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == opentide_core::codes::FALCO_UNKNOWN_FIELD)
+        .map(|d| d.message.as_str())
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("is not a field Sysdig serves for the `awscloudtrail` source")),
+        "{messages:?}"
+    );
+    assert!(
+        !messages.iter().any(|m| m.contains("aws_cloudtrail")),
+        "{messages:?}"
+    );
+}
+
+/// The hover's `Source:` line names the source the block writes: Sysdig's
+/// name for a field Sysdig serves for it, the field's own sources otherwise,
+/// and "every source" only for a field of every source.
+#[test]
+fn the_hover_names_the_source_of_the_field() {
+    let source_line = |text: &str, source: &str| {
+        let ctx = crate::Context {
+            source: Some(source.into()),
+            ..crate::Context::default()
+        };
+        let hover = crate::hover(text, 1, &ctx).unwrap_or_default();
+        hover
+            .lines()
+            .find(|line| line.starts_with("Source: "))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert!(
+        source_line("ct.name exists", "awscloudtrail").starts_with("Source: awscloudtrail ("),
+        "a served field: Sysdig's name"
+    );
+    assert!(
+        source_line("ct.time exists", "awscloudtrail").starts_with("Source: aws_cloudtrail ("),
+        "an unserved field: the plugin's own"
+    );
+    assert!(
+        source_line("ct.name exists", "aws_cloudtrail").starts_with("Source: aws_cloudtrail (")
+    );
+    assert!(source_line("proc.name exists", "syscall").starts_with("Source: syscall ("));
+    assert!(source_line("evt.num exists", "syscall").starts_with("Source: every source ("));
+}
+
+/// A field of another upstream source keeps naming that source: only a
+/// Sysdig source's own fields read "not a field Sysdig serves".
+#[test]
+fn a_field_of_another_source_names_that_source() {
+    let ctx = crate::Context {
+        source: Some("syscall".into()),
+        ..crate::Context::default()
+    };
+    let result = crate::analyze_with("ka.verb = get", &ctx);
+    let message = result
+        .diagnostics
+        .iter()
+        .find(|d| d.code == opentide_core::codes::FALCO_UNKNOWN_FIELD)
+        .map(|d| d.message.clone())
+        .unwrap_or_default();
+    assert!(
+        message.contains("is a field of the `k8s_audit` source"),
+        "{message}"
+    );
+    assert!(!message.contains("Sysdig serves"), "{message}");
+}
+
+/// #3468 review: a field of another source names that source, by Sysdig's
+/// name in a Sysdig block; only the upstream plugin's own unserved fields
+/// read "not a field Sysdig serves".
+#[test]
+fn other_source_messages_name_the_source_as_the_block_writes_it() {
+    let message = |text: &str, source: &str, sysdig: bool| {
+        let ctx = crate::Context {
+            source: Some(source.into()),
+            sysdig,
+            ..crate::Context::default()
+        };
+        crate::analyze_with(text, &ctx)
+            .diagnostics
+            .into_iter()
+            .find(|d| d.code == opentide_core::codes::FALCO_UNKNOWN_FIELD)
+            .map(|d| d.message)
+            .unwrap_or_default()
+    };
+    let proc = message("proc.name = x", "awscloudtrail", true);
+    assert!(
+        proc.contains("is a field of the `syscall` source"),
+        "{proc}"
+    );
+    let ct = message("ct.name = x", "syscall", true);
+    assert!(
+        ct.contains("is a field of the `awscloudtrail` source"),
+        "{ct}"
+    );
+    let plain = message("ct.name = x", "syscall", false);
+    assert!(
+        plain.contains("is a field of the `aws_cloudtrail` source"),
+        "{plain}"
+    );
+    let unserved = message("ct.time exists", "awscloudtrail", true);
+    assert!(
+        unserved.contains("is not a field Sysdig serves for the `awscloudtrail` source"),
+        "{unserved}"
+    );
+}

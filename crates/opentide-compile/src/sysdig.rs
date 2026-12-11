@@ -73,25 +73,11 @@ fn api_priority(priority: &str) -> Option<&'static str> {
     })
 }
 
-/// The fields written after the rule name when `output` is omitted.
+/// The fields written after the rule name when `output` is omitted: the
+/// source's own in Sysdig's source registry (`opentide_core::sysdig`), none
+/// for a source it does not run.
 fn default_output_fields(source: &str) -> &'static str {
-    match source {
-        "syscall" => {
-            " | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name \
-             proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline \
-             terminal=%proc.tty container_id=%container.id container_name=%container.name \
-             image=%container.image.repository"
-        }
-        "k8s_audit" => {
-            " | user=%ka.user.name verb=%ka.verb uri=%ka.uri resource=%ka.target.resource \
-             namespace=%ka.target.namespace name=%ka.target.name response=%ka.response.code"
-        }
-        "aws_cloudtrail" => {
-            " | user=%ct.user region=%ct.region event=%ct.name source_ip=%ct.srcip \
-             account=%ct.user.accountid"
-        }
-        _ => "",
-    }
+    opentide_core::sysdig::source(source).map_or("", |source| source.output_fields)
 }
 
 /// The Falco maturity tag of a status strategy.

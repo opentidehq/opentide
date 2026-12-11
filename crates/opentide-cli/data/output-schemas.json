@@ -259,6 +259,19 @@
         }
       ]
     },
+    "sync": {
+      "$ref": "#/$defs/CommandError"
+    },
+    "sync sysdig": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SyncSysdigResult"
+        },
+        {
+          "$ref": "#/$defs/CommandError"
+        }
+      ]
+    },
     "deploy": {
       "anyOf": [
         {
@@ -6479,7 +6492,7 @@
               "type": "null"
             }
           ],
-          "description": "The plan's action; an Elastic `upsert` reads `create` or `update` once sent, and a rule the tenant already held reads `unchanged`.",
+          "description": "The plan's action; an Elastic `upsert` reads `create` or `update` once sent, a Datadog `update` whose rule the tenant had lost, created again, reads `create`, and a rule the tenant already held reads `unchanged`.",
           "title": "Action"
         },
         "status": {
@@ -6542,6 +6555,22 @@
           "default": null,
           "description": "true for a rule whose file is gone, retired by --prune (#1713); absent otherwise",
           "title": "Retired"
+        },
+        "changed": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The rule's properties on the tenant an update changed because they differed from the compiled rule, as the platform names them (Datadog: name, isEnabled, queries, cases, options, message, tags, groupSignalsBy, hasExtendedTitle) (#3415); absent when the platform does not say",
+          "title": "Changed"
         }
       },
       "required": [
@@ -11221,6 +11250,230 @@
         "admitted"
       ],
       "title": "VocabularyRevision",
+      "type": "object"
+    },
+    "SyncSysdigResult": {
+      "additionalProperties": true,
+      "description": "``opentide sync sysdig``: each Sysdig tenant's snapshot, written or checked.",
+      "properties": {
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "status": {
+          "description": "completed, passed, issues, skipped or failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "platform": {
+          "const": "sysdig",
+          "title": "Platform",
+          "type": "string"
+        },
+        "check": {
+          "description": "Whether the run was --check: nothing written",
+          "title": "Check",
+          "type": "boolean"
+        },
+        "tenants": {
+          "items": {
+            "$ref": "#/$defs/SyncSysdigTenant"
+          },
+          "title": "Tenants",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "summary",
+        "next_actions",
+        "failure"
+      ],
+      "title": "SyncSysdigResult",
+      "type": "object"
+    },
+    "SyncSysdigCounts": {
+      "properties": {
+        "policies": {
+          "title": "Policies",
+          "type": "integer"
+        },
+        "macros": {
+          "title": "Macros",
+          "type": "integer"
+        },
+        "lists": {
+          "title": "Lists",
+          "type": "integer"
+        },
+        "rules": {
+          "title": "Rules",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "policies",
+        "macros",
+        "lists",
+        "rules"
+      ],
+      "title": "SyncSysdigCounts",
+      "type": "object"
+    },
+    "SyncSysdigTenant": {
+      "description": "One tenant's sync.",
+      "properties": {
+        "tenant": {
+          "title": "Tenant",
+          "type": "string"
+        },
+        "folder": {
+          "description": "The snapshot's folder, relative to the workspace",
+          "title": "Folder",
+          "type": "string"
+        },
+        "status": {
+          "description": "changed, unchanged, drift (--check) or failed",
+          "enum": [
+            "changed",
+            "unchanged",
+            "drift",
+            "failed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "counts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SyncSysdigCounts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the tenant holds; null when it could not be read"
+        },
+        "changed": {
+          "description": "The files written, or under --check that would be, in the order written",
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed",
+          "type": "array"
+        },
+        "requests": {
+          "description": "GET requests sent to the tenant",
+          "title": "Requests",
+          "type": "integer"
+        },
+        "seconds": {
+          "title": "Seconds",
+          "type": "number"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the tenant failed",
+          "title": "Error"
+        }
+      },
+      "required": [
+        "tenant",
+        "folder",
+        "status",
+        "counts",
+        "changed",
+        "requests",
+        "seconds",
+        "error"
+      ],
+      "title": "SyncSysdigTenant",
       "type": "object"
     }
   }

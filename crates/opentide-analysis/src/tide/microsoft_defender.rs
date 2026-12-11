@@ -795,7 +795,7 @@ mod tests {
             "MyTable_CL | project A, B",
             "DeviceEvents | evaluate bag_unpack(AdditionalFields)",
             "MyFunction() | where x == 1",
-            "DeviceEvents | project tolower(DeviceName)",
+            "DeviceEvents | project MyFunction(DeviceName)",
             "union DeviceEvents, Unknown_CL",
             "DeviceEvents | project",
         ] {

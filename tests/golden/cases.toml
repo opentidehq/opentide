@@ -127,6 +127,12 @@ source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with an `advanced` table on its Splunk rule: a custom alert action's parameters, which 0.21.0 to 0.23.0 refused as a splunk::2.x key and 0.24.0 validates and deploys again"
 edits = [{ path = "objects/rules/rule-0003-splunk-spl.yaml", find = "\n    query: index=main | head 1\n", replace = "\n    query: index=main | head 1\n    advanced:\n      action.misp_alert_create_event.param.title: \"Canary token triggered\"\n      action.misp_alert_create_event.param.distribution: 0\n      action.misp_alert_create_event.param.publish_on_creation: false\n      action.misp_alert_create_event.param.tags:\n" }]
 
+[fixtures.tide-corpus-sysdig-upstream-source]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus whose Sysdig rule names the upstream Falco plugin's `aws_cloudtrail`, which Sysdig stores but never runs (#3446): `sysdig_source_unknown` at `source`, with `awscloudtrail` as its safe fix"
+edits = [{ path = "objects/rules/rule-0013-sysdig-falco.yaml", find = "    status: STAGING\n    condition: >\n      spawned_process and container\n      and proc.name in (corpus_shells)\n", replace = "    status: STAGING\n    source: aws_cloudtrail\n    condition: >\n      ct.name in (corpus_shells)\n" }]
+
 [fixtures.tide-corpus-legacy-text-id]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
@@ -752,6 +758,18 @@ args = ["migrate", "--help"]
 fixtures = ["none"]
 
 [[case]]
+command = "sync"
+variant = "help"
+args = ["sync", "--help"]
+fixtures = ["none"]
+
+[[case]]
+command = "sync sysdig"
+variant = "help"
+args = ["sync", "sysdig", "--help"]
+fixtures = ["none"]
+
+[[case]]
 command = "migrate vocab-scope"
 variant = "help"
 args = ["migrate", "vocab-scope", "--help"]
@@ -1328,6 +1346,56 @@ variant = "live-unreachable-elastic"
 args = ["validate", "query", "--live", "--platform", "elastic"]
 fixtures = ["live-tenants"]
 env = { ELASTIC_API_KEY = "golden-stand-in-credential" }
+
+# ---- sync ----
+
+# #3452: `sync sysdig`. A sync from the stand-in tenant (the
+# `golden/sync-sysdig` cassette), then, without a cassette: no workspace, no
+# Sysdig tenant, an unknown --tenant, a token unset, and the stand-in tenant
+# unreachable, which fails the run and writes no snapshot, with or without
+# --check. The other paths (a second sync writing nothing, --check on drift)
+# are crates/opentide-cli/tests/sync_sysdig.rs's.
+[[case]]
+command = "sync sysdig"
+variant = "no-tenants"
+args = ["sync", "sysdig"]
+fixtures = ["empty", "none"]
+
+# The success path, from the `golden/sync-sysdig` cassette: the snapshot's
+# files as written and the --json document.
+[[case]]
+command = "sync sysdig"
+variant = "synced"
+args = ["sync", "sysdig"]
+fixtures = ["deploy-tenants"]
+env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential" }
+cassette = "golden/sync-sysdig"
+
+[[case]]
+command = "sync sysdig"
+variant = "unknown-tenant"
+args = ["sync", "sysdig", "--tenant", "lap"]
+fixtures = ["deploy-tenants"]
+
+[[case]]
+command = "sync sysdig"
+variant = "unreachable"
+args = ["sync", "sysdig"]
+fixtures = ["deploy-tenants"]
+env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential" }
+
+[[case]]
+command = "sync sysdig"
+variant = "check-unreachable"
+args = ["sync", "sysdig", "--check"]
+fixtures = ["deploy-tenants"]
+env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential" }
+
+[[case]]
+command = "sync sysdig"
+variant = "token-unset"
+args = ["sync", "sysdig"]
+fixtures = ["deploy-tenants", "tide-corpus"]
 
 # ---- query ----
 
@@ -2250,6 +2318,18 @@ args = ["deploy", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy",
 fixtures = ["deploy-tenants"]
 normalise = ["live-frames"]
 env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential" }
+cassette = "golden/deploy-sysdig"
+
+# #3455: under OPENTIDE_PROGRESS=json a deploy writes a `rule` event per
+# finished rule on stderr, with the vendor id it recorded: the line a --json
+# run's CI log keeps when the job is killed before the document.
+[[case]]
+command = "deploy"
+variant = "send-sysdig-progress"
+args = ["deploy", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-tenants"]
+normalise = ["live-frames"]
+env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential", OPENTIDE_PROGRESS = "json" }
 cassette = "golden/deploy-sysdig"
 
 [[case]]
@@ -3202,6 +3282,20 @@ command = "validate"
 variant = "typo"
 args = ["validate"]
 fixtures = ["tide-corpus-typo"]
+
+# #3446: Sysdig's name for a source, not the upstream plugin's: the finding
+# names `awscloudtrail`, and `--fix` writes it.
+[[case]]
+command = "validate"
+variant = "sysdig-upstream-source"
+args = ["validate"]
+fixtures = ["tide-corpus-sysdig-upstream-source"]
+
+[[case]]
+command = "validate"
+variant = "fix-sysdig-upstream-source"
+args = ["validate", "--fix"]
+fixtures = ["tide-corpus-sysdig-upstream-source"]
 
 # A value the model does not take: the help writes what the field takes, in
 # YAML's spelling (`false`, not Python's `False`), and `--json` carries it as

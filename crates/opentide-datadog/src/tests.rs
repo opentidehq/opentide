@@ -256,7 +256,6 @@ fn unescaped_special() {
         vec![codes::DATADOG_UNESCAPED_SPECIAL]
     );
     assert_eq!(search("@x:-1"), vec![codes::DATADOG_UNESCAPED_SPECIAL]);
-    assert_eq!(search("a<b>c"), vec![codes::DATADOG_UNESCAPED_SPECIAL]);
     assert!(search(r"@x:\-1").is_empty());
     assert!(search(r"foo\!bar").is_empty());
     assert!(search("@x:>-1").is_empty());
@@ -288,7 +287,7 @@ fn cidr() {
 fn range() {
     assert!(search("@x:[1 TO 5]").is_empty());
     assert!(search("@x:{1 TO 5}").is_empty());
-    assert!(search("@x:[* TO 5]").is_empty());
+    assert!(rule("@x:[* TO 5]").is_empty());
     assert!(search("@t:[2024-01-01T00:00:00 TO now]").is_empty());
     assert_eq!(search("@x:[1 to 5]"), vec![codes::DATADOG_RANGE]);
     let mixed = findings("@x:[1 TO 5}", Profile::Search);
@@ -313,9 +312,12 @@ fn mixed_boolean() {
     assert!(search("(a b) OR c").is_empty());
     assert!(search("a OR b OR c").is_empty());
     assert!(search("a b c").is_empty());
+    // The precedence is settled (#3417): the message states it, with no caveat.
     let message = &findings("a OR b c", Profile::Search)[0].message;
     assert!(
-        message.contains("`b c`") && message.contains("unverified"),
+        message.contains("`b c`")
+            && message.contains("binds tighter than OR")
+            && !message.contains("unverified"),
         "{message}"
     );
 }
@@ -353,6 +355,9 @@ fn wildcard_in_phrase() {
         search(r#""*mimikatz*""#),
         vec![codes::DATADOG_WILDCARD_IN_PHRASE]
     );
+    // A `*` in quotes matches the literal `*` (#1918): the message says it never matches.
+    let message = &findings(r#"@cmd:"*New-Object*""#, Profile::Rule)[0].message;
+    assert!(message.contains("never matches"), "{message}");
     assert_eq!(
         search(r#"@a:"a?b""#),
         vec![codes::DATADOG_WILDCARD_IN_PHRASE]
@@ -367,6 +372,17 @@ fn unescaped_colon() {
         search("@usr.id:system:serviceaccount:x"),
         vec![codes::DATADOG_UNESCAPED_COLON]
     );
+    // Both APIs refuse it (#3412): an error in both profiles, which says how to escape it.
+    for profile in [Profile::Rule, Profile::Search] {
+        for query in ["@url:http://example.com:8080/x", "@msg2:a:b"] {
+            let found = findings(query, profile);
+            assert_eq!(found.len(), 1, "{query}: {found:?}");
+            assert_eq!(found[0].code, codes::DATADOG_UNESCAPED_COLON);
+            assert_eq!(found[0].severity, Severity::Error, "{query}");
+            assert!(found[0].message.contains(r"`\:`"), "{}", found[0].message);
+        }
+    }
+    assert!(search(r"@url:http\://example.com\:8080/x").is_empty());
     assert!(search(r"@my_attribute:hello\:world").is_empty());
     // A tag's value is no exception: the log docs escape it (`tags:(env\:prod OR env\:test)`).
     assert_eq!(
@@ -384,7 +400,16 @@ fn symbol_operator() {
         shape("a && b || c"),
         "(QUERY (OR_EXPR (AND_EXPR TERM TERM) TERM))"
     );
-    assert!(search("a&&b").is_empty());
+    // Datadog reads them as operators (#1918): the message says so, and asks for the word.
+    let message = &findings("a && b", Profile::Rule)[0].message;
+    assert!(
+        message.contains("read as an operator") && message.contains("`AND`"),
+        "{message}"
+    );
+    let message = &findings("a || b", Profile::Rule)[0].message;
+    assert!(message.contains("write `OR`"), "{message}");
+    let message = &findings("!a", Profile::Rule)[0].message;
+    assert!(message.contains("write `NOT` or `-`"), "{message}");
 }
 
 #[test]
@@ -399,6 +424,20 @@ fn detached_operator() {
 #[test]
 fn full_text_and_calculated_fields_in_a_rule() {
     assert_eq!(rule("*:mimikatz"), vec![codes::DATADOG_FULL_TEXT_IN_RULE]);
+    // Datadog refuses `*:` in a rule (#3412); Logs Search takes it.
+    for query in ["*:alice", "*:8443"] {
+        let found = findings(query, Profile::Rule);
+        assert_eq!(found[0].severity, Severity::Error, "{query}");
+        assert!(search(query).is_empty(), "{query}");
+    }
+    // A calculated field never matches in a rule: a warning that says so (#3417).
+    let found = findings("#env:probe", Profile::Rule);
+    assert_eq!(found[0].severity, Severity::Warning);
+    assert!(
+        found[0].message.contains("never matches"),
+        "{}",
+        found[0].message
+    );
     assert!(search("*:mimikatz").is_empty());
     assert!(rule("*:*").is_empty());
     assert_eq!(
@@ -472,6 +511,355 @@ fn the_documented_examples_are_clean() {
     }
 }
 
+// ---- What a live organisation settles (#1918: #3411, #3412, #3417, #3418) ------------------
+
+/// The errors of `source` under `profile`.
+fn errors(source: &str, profile: Profile) -> Vec<&'static str> {
+    findings(source, profile)
+        .into_iter()
+        .filter(|f| f.severity == Severity::Error)
+        .map(|f| f.code)
+        .collect()
+}
+
+/// `!` is NOT in rules and in Logs Search (`!@pa:y` matches the events without `pa:y`): a
+/// modifier, as `-` and `NOT` are, with no error and no colon in a value (#3411).
+#[test]
+fn a_bang_is_not() {
+    assert_eq!(
+        shape("!@pa:y"),
+        "(QUERY (NOT_EXPR (FIELD_CLAUSE ATTRIBUTE TERM)))"
+    );
+    assert_eq!(
+        shape(r#"a !@evt.name:"Add unit""#),
+        "(QUERY (AND_EXPR TERM (NOT_EXPR (FIELD_CLAUSE ATTRIBUTE PHRASE))))"
+    );
+    assert_eq!(
+        shape("!(a OR b)"),
+        "(QUERY (NOT_EXPR (GROUP (OR_EXPR TERM TERM))))"
+    );
+    assert_eq!(
+        shape("@a:(!x y)"),
+        "(QUERY (FIELD_CLAUSE ATTRIBUTE (VALUE_GROUP (VALUE_AND_EXPR (VALUE_NOT_EXPR TERM) TERM))))"
+    );
+    for profile in [Profile::Rule, Profile::Search] {
+        for query in ["!@pa:y", r#"!@evt.name:"Add unit""#, "a !b", "@a:(!x)"] {
+            assert_eq!(
+                codes_of(query, profile),
+                vec![codes::DATADOG_SYMBOL_OPERATOR],
+                "{query}"
+            );
+            assert!(errors(query, profile).is_empty(), "{query}");
+        }
+    }
+    let message = &findings("!@pa:y", Profile::Rule)[0].message;
+    assert!(message.contains("`NOT` or `-`"), "{message}");
+    // Modifiers still do not stack; `!` touches what it negates; a `!` inside a term is
+    // still refused.
+    for broken in ["!-a", "NOT !a", "!!a", "! @pa:y", "@a:(! x)", "a ! b"] {
+        assert_eq!(search(broken), vec![codes::DATADOG_PARSE_ERROR], "{broken}");
+    }
+    let message = &findings("! @pa:y", Profile::Rule)[0].message;
+    assert!(message.contains("a space after `!`"), "{message}");
+    assert_eq!(search("foo!bar"), vec![codes::DATADOG_UNESCAPED_SPECIAL]);
+    // Right after a colon, `!` is refused by both APIs: the message says where it goes.
+    let found = findings("@a:!x", Profile::Search);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].code, codes::DATADOG_UNESCAPED_SPECIAL);
+    assert!(found[0].message.contains("`!@a:x`"), "{}", found[0].message);
+}
+
+/// `<`, `<=`, `>` and `>=` inside a term are literal (`@q:*<script*` matches `a=<script>x`,
+/// `@a:a<b` matches `a<b`); only at the start of a value are they a comparison (#3411).
+#[test]
+fn a_comparison_sign_inside_a_term_is_literal() {
+    for query in [
+        "@q:*<script*",
+        "@q:(*<script* OR *%3cscript* OR *<iframe*)",
+        "*>=x?",
+        "@q:a<b*",
+        "@q:a<b",
+        "a<b>c",
+        "@a:x>=y",
+    ] {
+        assert!(search(query).is_empty(), "{query}: {:?}", search(query));
+        assert!(rule(query).is_empty(), "{query}: {:?}", rule(query));
+    }
+    // A `!` inside a term is NOT of what follows, so the term never matches its text: still
+    // an error, whose message says so.
+    assert_eq!(
+        search("message:*!*"),
+        vec![codes::DATADOG_UNESCAPED_SPECIAL]
+    );
+    let message = &findings("@a:foo!bar", Profile::Rule)[0].message;
+    assert!(message.contains("never matches"), "{message}");
+}
+
+/// `@port>400` is taken by Datadog and never matches: an error with its own code, which says
+/// so and writes the comparison with its colon (#3411).
+#[test]
+fn a_comparison_without_its_colon() {
+    for (query, fix) in [
+        ("@port>400", "`@port:>400`"),
+        (
+            "@scamalytics.risk_score>50",
+            "`@scamalytics.risk_score:>50`",
+        ),
+        ("@d<=-1", "`@d:<=-1`"),
+        ("status>=500", "`status:>=500`"),
+    ] {
+        for profile in [Profile::Rule, Profile::Search] {
+            let found = findings(query, profile);
+            assert_eq!(found.len(), 1, "{query}: {found:?}");
+            assert_eq!(found[0].code, codes::DATADOG_COMPARISON_WITHOUT_COLON);
+            assert_eq!(found[0].severity, Severity::Error);
+            assert!(
+                found[0].message.contains(fix) && found[0].message.contains("never matches"),
+                "{}",
+                found[0].message
+            );
+        }
+    }
+    // Not a field compared to a value: the character stays an unescaped special.
+    // A comparison's value is not a field compared to a value either (`@a:>x>5`).
+    for query in ["a<b>c", "x>y", "@a>", "@q>*x", "@a:>x>5", "@a:<@b>5"] {
+        assert!(
+            !codes_of(query, Profile::Rule).contains(&codes::DATADOG_COMPARISON_WITHOUT_COLON),
+            "{query}"
+        );
+    }
+    assert!(rule("@port:>400").is_empty());
+}
+
+/// `&&` or `||` touching a term: Datadog takes it (`a&&b` is AND between free-text words,
+/// `@pa:y&&x` matches only `y&&x`, `a||b` is no OR), so a warning that says to put spaces
+/// around it; where it leaves a field clause's colon in a value (`@pa:y&&@pb:y`), both APIs
+/// refuse the query: one error, which says the same (#3412).
+#[test]
+fn an_operator_touching_a_term() {
+    for profile in [Profile::Rule, Profile::Search] {
+        for query in ["a&&b", "@pa:y&&x", "a||b", "a&& b", "a ||b", "x&&@pa:y"] {
+            let found = findings(query, profile);
+            assert_eq!(found.len(), 1, "{query}: {found:?}");
+            assert_eq!(found[0].code, codes::DATADOG_SYMBOL_OPERATOR, "{query}");
+            assert_eq!(found[0].severity, Severity::Warning);
+            assert!(
+                found[0].message.contains("put spaces around it"),
+                "{}",
+                found[0].message
+            );
+        }
+        for query in ["@pa:y&&@pb:y", "@pa:y||@pb:y"] {
+            let found = findings(query, profile);
+            assert_eq!(found.len(), 1, "{query}: {found:?}");
+            assert_eq!(found[0].code, codes::DATADOG_UNESCAPED_COLON, "{query}");
+            assert_eq!(found[0].severity, Severity::Error);
+            assert!(
+                found[0].message.contains("put spaces around the operator"),
+                "{}",
+                found[0].message
+            );
+        }
+    }
+    assert!(search(r"a\&\&b").is_empty());
+    assert!(search(r#""a&&b""#).is_empty());
+}
+
+/// In a value group, `key:value` names another field: Datadog refuses it (`illegal field
+/// re-specification`) but under `tags`, where it is a tag (`tags:(env:prod)` matches the tag).
+#[test]
+fn a_colon_in_a_value_group() {
+    for clean in [
+        "tags:(env:probe)",
+        "tags:(security-group:sg-123 AND role:common-node)",
+        "tags:(env:prod OR x:y) @a:b",
+    ] {
+        assert!(rule(clean).is_empty(), "{clean}: {:?}", rule(clean));
+    }
+    for query in [
+        "@a:(b:c)",
+        "source:(a:b)",
+        "@a:(x y:z)",
+        "tags:(a) @b:(c:d)",
+    ] {
+        let found = findings(query, Profile::Rule);
+        assert_eq!(found.len(), 1, "{query}: {found:?}");
+        assert_eq!(found[0].code, codes::DATADOG_UNESCAPED_COLON);
+        assert_eq!(found[0].severity, Severity::Error);
+        assert!(
+            found[0].message.contains("re-specification"),
+            "{}",
+            found[0].message
+        );
+    }
+    // Outside a group, a tag's value holds no colon either.
+    assert_eq!(rule("tags:env:prod"), vec![codes::DATADOG_UNESCAPED_COLON]);
+}
+
+/// Logs Search refuses an open range bound (`incomplete range query`); a rule takes it
+/// (#3418). The message writes the comparison to use instead.
+#[test]
+fn an_open_range_bound_is_refused_in_a_search_only() {
+    for (query, fix) in [
+        ("@port:[443 TO *]", "`>=443`"),
+        ("@port:{443 TO *}", "`>443`"),
+        ("@port:[* TO 5]", "`<=5`"),
+        ("@port:{* TO 5}", "`<5`"),
+        ("@port:[* TO *]", "`@attribute:*`"),
+        ("@port:(>1 OR [443 TO *])", "`>=443`"),
+    ] {
+        let found = findings(query, Profile::Search);
+        assert_eq!(found.len(), 1, "{query}: {found:?}");
+        assert_eq!(found[0].code, codes::DATADOG_RANGE);
+        assert_eq!(found[0].severity, Severity::Error);
+        assert!(found[0].message.contains(fix), "{}", found[0].message);
+        assert!(rule(query).is_empty(), "{query}: {:?}", rule(query));
+    }
+    assert!(search("@port:[443 TO 8443]").is_empty());
+}
+
+/// A comparison with a duration unit never matches in a rule (Log Explorer converts it): a
+/// warning under profile `rule` only (#3417).
+#[test]
+fn a_duration_unit_in_a_rule() {
+    for query in [
+        "@duration:>1s",
+        "@elapsed:>100ms",
+        "@d:(>=5m <1h)",
+        "@d:<-2days",
+    ] {
+        let found = findings(query, Profile::Rule);
+        assert!(
+            !found.is_empty()
+                && found
+                    .iter()
+                    .all(|f| f.code == codes::DATADOG_DURATION_IN_RULE
+                        && f.severity == Severity::Warning),
+            "{query}: {found:?}"
+        );
+        assert!(search(query).is_empty(), "{query}");
+    }
+    assert_eq!(rule("@d:(>=5m <1h)").len(), 2);
+    // A range with units never matches in a rule either; Logs Search converts them.
+    assert_eq!(
+        rule("@duration:[1s TO 5s]"),
+        vec![codes::DATADOG_DURATION_IN_RULE]
+    );
+    assert!(search("@duration:[1s TO 5s]").is_empty());
+    assert!(rule("@duration:[1 TO 5000000000]").is_empty());
+    for clean in [
+        "@duration:>1000000000",
+        "@d:>=1E5",
+        "@d:>1.5",
+        "@v:1s",
+        "@x:>abc",
+    ] {
+        assert!(rule(clean).is_empty(), "{clean}: {:?}", rule(clean));
+    }
+}
+
+/// A CIDR block written as a value is compared as text and never matches an address in a
+/// rule: a warning that names `CIDR()` (#3417).
+#[test]
+fn a_cidr_block_as_a_value_in_a_rule() {
+    let found = findings("@network.client.ip:192.168.0.0/16", Profile::Rule);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, codes::DATADOG_CIDR_AS_VALUE);
+    assert_eq!(found[0].severity, Severity::Warning);
+    assert!(
+        found[0]
+            .message
+            .contains("`CIDR(@network.client.ip, 192.168.0.0/16)`"),
+        "{}",
+        found[0].message
+    );
+    let found = findings("@ip:(10.0.0.0/8 OR 1.2.3.4)", Profile::Rule);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].message.contains("`CIDR(@attribute, 10.0.0.0/8)`"));
+    // An IPv6 block's colons are escaped in a value: the block is what is compared.
+    let found = findings(r"@ip:fc00\:\:/7", Profile::Rule);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].message.contains("`CIDR(@ip, fc00::/7)`"),
+        "{found:?}"
+    );
+    // Unescaped, the colons are the error; a wildcard makes it a pattern, not a block.
+    assert_eq!(rule("@ip:fc00::/7"), vec![codes::DATADOG_UNESCAPED_COLON]);
+    assert!(rule("@ip:10.0.0.0/8*").is_empty());
+    for clean in [
+        "@ip:10.0.0.1",
+        "@ip:10.1.*",
+        "CIDR(@ip, 10.0.0.0/8)",
+        "@path:/a/b",
+        "@v:1/2",
+    ] {
+        assert!(rule(clean).is_empty(), "{clean}: {:?}", rule(clean));
+    }
+    assert!(search("@ip:10.0.0.0/8").is_empty());
+}
+
+/// A regular expression between slashes is searched as literal text (#3417); a path is not
+/// one.
+#[test]
+fn a_regular_expression_between_slashes() {
+    for query in ["@x:/ab+c/", r"@x:/\d$/", "@x:(/a|b/ OR c)", "@x:/a.*/"] {
+        for profile in [Profile::Rule, Profile::Search] {
+            assert_eq!(
+                codes_of(query, profile),
+                vec![codes::DATADOG_SLASH_REGEX],
+                "{query}"
+            );
+        }
+    }
+    for clean in [
+        "@path:/var/log/",
+        "@path:/var/log/*",
+        "@p:/",
+        "@p://",
+        "/a+b/",
+    ] {
+        assert!(rule(clean).is_empty(), "{clean}: {:?}", rule(clean));
+    }
+}
+
+/// `@a:x OR y`: the bare word is free text, not a value of `@a` (#3417). One finding per OR.
+#[test]
+fn a_bare_word_after_or_and_a_field_clause() {
+    for profile in [Profile::Rule, Profile::Search] {
+        let found = findings("@evt.name:StopLogging OR DeleteTrail", profile);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].code, codes::DATADOG_OR_FREE_TEXT);
+        assert_eq!(found[0].severity, Severity::Warning);
+        assert!(
+            found[0]
+                .message
+                .contains("`@evt.name:(StopLogging OR DeleteTrail)`"),
+            "{}",
+            found[0].message
+        );
+    }
+    assert_eq!(
+        search("source:x OR y OR z"),
+        vec![codes::DATADOG_OR_FREE_TEXT]
+    );
+    assert_eq!(
+        search(r#"@a:"x y" OR 42"#),
+        vec![codes::DATADOG_OR_FREE_TEXT]
+    );
+    for clean in [
+        "@a:x OR @b:y",
+        "a OR b",
+        "@a:x OR y*",
+        "@a:x OR \"y\"",
+        "@a:(x OR y)",
+        "@a:(x OR y) OR z",
+        "@a:[1 TO 2] OR z",
+        "y OR @a:x",
+    ] {
+        assert!(search(clean).is_empty(), "{clean}: {:?}", search(clean));
+    }
+}
+
 // ---- The single walk -----------------------------------------------------------------------
 
 /// The walk visits each element of the tree once (ADR 0014 §5a): checks and highlight share it.
@@ -522,6 +910,18 @@ fn the_highlight_has_the_captures_of_the_rfc() {
     assert_eq!(capture_of("FAILURE").as_deref(), Some("string"));
     assert_eq!(capture_of("w*").as_deref(), Some("string"));
     let _ = K::QUERY;
+    // `-`, `+` and `!` are operators as modifiers only: a bound's sign is not one.
+    let source = "!a -b @x:[-5 TO 5]";
+    let tokens = crate::highlight(spec, source);
+    let capture_at = |start: usize| {
+        tokens
+            .iter()
+            .find(|t| t.span.start == start)
+            .map(|t| spec.legend[t.token_type as usize].clone())
+    };
+    assert_eq!(capture_at(0).as_deref(), Some("operator"));
+    assert_eq!(capture_at(3).as_deref(), Some("operator"));
+    assert_ne!(capture_at(10).as_deref(), Some("operator"));
 }
 
 // ---- Regressions from the adversarial review -----------------------------------------------

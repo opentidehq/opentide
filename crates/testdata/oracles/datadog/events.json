@@ -1,0 +1,1189 @@
+{
+ "and_not.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "and_then_or.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "attribute_without_at.datadog": [
+  {
+   "evt": {
+    "name": "StopLogging"
+   }
+  },
+  {
+   "evt": {
+    "name": "GetObject"
+   }
+  }
+ ],
+ "bang_inside_term.datadog": [
+  {
+   "a": "foo!bar"
+  },
+  {
+   "a": "foo",
+   "message": "bar"
+  }
+ ],
+ "bare_tag.datadog": [
+  {}
+ ],
+ "cidr_as_value.datadog": [
+  {
+   "network": {
+    "client": {
+     "ip": "192.168.10.7"
+    }
+   }
+  },
+  {
+   "network": {
+    "client": {
+     "ip": "8.8.8.8"
+    }
+   }
+  }
+ ],
+ "cidr_function.datadog": [
+  {
+   "network": {
+    "client": {
+     "ip": "192.168.10.7"
+    }
+   }
+  },
+  {
+   "network": {
+    "client": {
+     "ip": "8.8.8.8"
+    }
+   }
+  }
+ ],
+ "colon_escaped.datadog": [
+  {
+   "url": "http://example.com:8080/x"
+  },
+  {
+   "url": "http://example.com"
+  }
+ ],
+ "colon_in_value.datadog": [
+  {
+   "url": "http://example.com:8080/x"
+  },
+  {
+   "url": "http://example.com"
+  }
+ ],
+ "colon_twice.datadog": [
+  {
+   "msg2": "a:b"
+  },
+  {
+   "msg2": "a"
+  }
+ ],
+ "comparison_colon_in_value.datadog": [
+  {
+   "t": "2025-01-01T00:00:00"
+  }
+ ],
+ "comparison_gte.datadog": [
+  {
+   "port": 22
+  },
+  {
+   "port": 443
+  }
+ ],
+ "comparison_no_colon.datadog": [
+  {
+   "port": 22
+  },
+  {
+   "port": 443
+  }
+ ],
+ "comparison_no_colon_tag.datadog": [
+  {
+   "port": 443
+  }
+ ],
+ "curly_quotes.datadog": [
+  {
+   "p": "quoted"
+  }
+ ],
+ "dangling_and.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  }
+ ],
+ "duration_nanoseconds.datadog": [
+  {
+   "duration": 1500000000
+  },
+  {
+   "duration": 5000000
+  }
+ ],
+ "duration_unit_ms.datadog": [
+  {
+   "elapsed": 250
+  },
+  {
+   "elapsed": 5
+  }
+ ],
+ "duration_unit_s.datadog": [
+  {
+   "duration": 1500000000
+  },
+  {
+   "duration": 5000000
+  }
+ ],
+ "empty_group.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  }
+ ],
+ "escaped_hash.datadog": [
+  {
+   "cmd": "rundll32 x,#250"
+  },
+  {
+   "cmd": "rundll32"
+  }
+ ],
+ "escaped_quote_in_phrase.datadog": [
+  {
+   "q": "he said \"hi\""
+  }
+ ],
+ "escaped_space.datadog": [
+  {
+   "user": "alice smith"
+  },
+  {
+   "user": "alice"
+  }
+ ],
+ "exists_field.datadog": [
+  {
+   "maybe": "x"
+  },
+  {}
+ ],
+ "field_star.datadog": [
+  {
+   "maybe": "x"
+  },
+  {}
+ ],
+ "full_text_lowercase.datadog": [
+  {}
+ ],
+ "full_text_uppercase.datadog": [
+  {}
+ ],
+ "group_field_respecification.datadog": [
+  {
+   "a": "b:c"
+  }
+ ],
+ "hash_tag.datadog": [
+  {}
+ ],
+ "hash_tag_wildcard.datadog": [
+  {}
+ ],
+ "implicit_and_in_value_group.datadog": [
+  {
+   "f": "a.exe"
+  },
+  {
+   "f": "a.rar"
+  },
+  {
+   "f": "a.7z"
+  }
+ ],
+ "implicit_and_then_or.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "ip_wildcard.datadog": [
+  {
+   "ip": "10.1.2.3"
+  },
+  {
+   "ip": "10.2.0.1"
+  }
+ ],
+ "less_than_inside_term.datadog": [
+  {
+   "a": "a<b"
+  },
+  {
+   "a": "a"
+  }
+ ],
+ "lowercase_and.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "lowercase_not.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "lowercase_or.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "minus_not.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "not_field_star.datadog": [
+  {
+   "maybe": "x"
+  },
+  {}
+ ],
+ "not_group.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "not_then_or.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "or_then_and.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "or_then_implicit_and.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "path_wildcard.datadog": [
+  {
+   "path": "/var/log/auth.log"
+  },
+  {
+   "path": "/etc/passwd"
+  }
+ ],
+ "phrase_star_suffix.datadog": [
+  {
+   "cmd": "HKLM\\lsa\\JD"
+  },
+  {
+   "cmd": "*lsa\\JD"
+  }
+ ],
+ "phrase_value.datadog": [
+  {
+   "user": "alice smith"
+  },
+  {
+   "user": "alice"
+  }
+ ],
+ "phrase_wrapped_in_stars.datadog": [
+  {
+   "cmd": "IEX New-Object Net"
+  },
+  {
+   "cmd": "*New-Object*"
+  },
+  {
+   "cmd": "New-Object"
+  }
+ ],
+ "range_duration_units.datadog": [
+  {
+   "duration": 2000000000
+  },
+  {
+   "duration": 2
+  }
+ ],
+ "range_exclusive.datadog": [
+  {
+   "port": 22
+  },
+  {
+   "port": 100
+  },
+  {
+   "port": 443
+  }
+ ],
+ "range_inclusive.datadog": [
+  {
+   "port": 22
+  },
+  {
+   "port": 443
+  },
+  {
+   "port": 8443
+  }
+ ],
+ "range_mixed_bounds.datadog": [
+  {
+   "port": 22
+  },
+  {
+   "port": 443
+  }
+ ],
+ "range_open_lower.datadog": [
+  {
+   "port": 22
+  },
+  {
+   "port": 8443
+  }
+ ],
+ "range_open_upper.datadog": [
+  {
+   "port": 22
+  },
+  {
+   "port": 8443
+  }
+ ],
+ "slash_regex.datadog": [
+  {
+   "x": "abbc"
+  },
+  {
+   "x": "ac"
+  }
+ ],
+ "source_lowercase.datadog": [
+  {}
+ ],
+ "source_uppercase.datadog": [
+  {}
+ ],
+ "space_after_colon.datadog": [
+  {
+   "user": "alice"
+  },
+  {
+   "user": "bob"
+  }
+ ],
+ "star_field_number.datadog": [
+  {
+   "port": 8443
+  },
+  {
+   "port": 22
+  }
+ ],
+ "star_field_term.datadog": [
+  {
+   "user": "alice"
+  },
+  {
+   "user": "bob"
+  }
+ ],
+ "symbol_and.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "symbol_and_glued_free_text.datadog": [
+  {
+   "message": "beta alpha"
+  },
+  {
+   "message": "beta"
+  }
+ ],
+ "symbol_and_glued_value.datadog": [
+  {
+   "pa": "y&&x"
+  },
+  {
+   "pa": "y",
+   "pb": "x"
+  }
+ ],
+ "symbol_and_unspaced.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "symbol_not.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "symbol_not_after_colon.datadog": [
+  {
+   "pa": "n"
+  }
+ ],
+ "symbol_not_attribute_phrase.datadog": [
+  {
+   "evt": {
+    "name": "Add unit"
+   }
+  },
+  {
+   "evt": {
+    "name": "Other"
+   }
+  }
+ ],
+ "symbol_not_detached.datadog": [
+  {
+   "pa": "y"
+  },
+  {
+   "pa": "n"
+  }
+ ],
+ "symbol_not_value_group.datadog": [
+  {
+   "pa": "y"
+  },
+  {
+   "pa": "n"
+  }
+ ],
+ "symbol_or.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "symbol_or_glued_free_text.datadog": [
+  {
+   "message": "alpha||beta"
+  },
+  {
+   "message": "alpha"
+  }
+ ],
+ "symbol_or_then_and.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "y",
+   "pb": "n",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "y",
+   "pc": "n"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "y"
+  },
+  {
+   "pa": "n",
+   "pb": "n",
+   "pc": "n"
+  }
+ ],
+ "tags_group_colon.datadog": [
+  {},
+  {
+   "ddtags": "env:other"
+  }
+ ],
+ "trailing_wildcard.datadog": [
+  {
+   "user": "alice smith"
+  },
+  {
+   "user": "bob"
+  }
+ ],
+ "unclosed_group.datadog": [
+  {
+   "pa": "y",
+   "pb": "y",
+   "pc": "y"
+  }
+ ],
+ "unclosed_phrase.datadog": [
+  {
+   "user": "alice"
+  }
+ ],
+ "value_group.datadog": [
+  {
+   "evt": {
+    "name": "StopLogging"
+   }
+  },
+  {
+   "evt": {
+    "name": "GetObject"
+   }
+  }
+ ],
+ "value_lowercase.datadog": [
+  {
+   "word": "MiXeD"
+  },
+  {
+   "word": "mixed"
+  }
+ ],
+ "value_mixed_case.datadog": [
+  {
+   "word": "MiXeD"
+  },
+  {
+   "word": "mixed"
+  }
+ ],
+ "value_or_full_text.datadog": [
+  {
+   "evt": {
+    "name": "StopLogging"
+   }
+  },
+  {
+   "evt": {
+    "name": "DeleteTrail"
+   }
+  }
+ ],
+ "wildcard_dash.datadog": [
+  {
+   "cmd": "powershell -enc AAA"
+  },
+  {
+   "cmd": "powershell"
+  }
+ ],
+ "wildcard_escaped_dash.datadog": [
+  {
+   "cmd": "powershell -enc AAA"
+  },
+  {
+   "cmd": "powershell"
+  }
+ ],
+ "wildcard_in_phrase.datadog": [
+  {
+   "cmd": "powershell -enc AAA"
+  },
+  {
+   "cmd": "powershell -enc*"
+  }
+ ],
+ "wildcard_less_than.datadog": [
+  {
+   "q": "a=<script>x"
+  },
+  {
+   "q": "plain"
+  }
+ ]
+}

@@ -84,27 +84,32 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`credentials`](#credentials) | Per configured tenant, whether every `$VARIABLE` its setup names is set. |
 | [`crowdstrike_unsupported`](#crowdstrike_unsupported) | Retired in engine 0.12.0; CrowdStrike queries are now checked as CQL: see the `cql_*` codes. |
 | [`cve_lookup_unavailable`](#cve_lookup_unavailable) | A threat lists CVE identifiers, but Vulnerability-Lookup could not be reached to check them. |
-| [`datadog_calculated_field_in_rule`](#datadog_calculated_field_in_rule) | A detection rule's query names a calculated field (`#name`): real-time detection rules have none. |
+| [`datadog_calculated_field_in_rule`](#datadog_calculated_field_in_rule) | A detection rule's query names a calculated field (`#name`): real-time detection rules have none, so the clause never matches. |
+| [`datadog_case_name`](#datadog_case_name) | A Datadog rule with more than one case leaves a case unnamed, or names two cases alike. |
 | [`datadog_cidr`](#datadog_cidr) | A Datadog `CIDR()` call does not name an `@attribute` first, has no block, or has an argument that is not an IPv4 or IPv6 CIDR block. |
+| [`datadog_cidr_as_value`](#datadog_cidr_as_value) | A detection rule's query writes a CIDR block as a value (`@ip:10.0.0.0/8`), which is compared as text and never matches an address: use `CIDR(@ip, 10.0.0.0/8)`. |
+| [`datadog_comparison_without_colon`](#datadog_comparison_without_colon) | A Datadog comparison is written without its colon (`@port>400`): Datadog accepts it but never matches it; write `@port:>400`. |
 | [`datadog_concurrent_modification`](#datadog_concurrent_modification) | The Datadog rule changed between deploy's read and its update. |
-| [`datadog_condition`](#datadog_condition) | A case's condition does not parse, names an unknown query, or does not suit the method. |
-| [`datadog_condition_mixed`](#datadog_condition_mixed) | A condition mixes `&&` and `||`, whose precedence Datadog does not document. |
+| [`datadog_condition`](#datadog_condition) | A case's condition does not parse, names an unknown query, does not suit the method or the window, or a query is in no condition. |
+| [`datadog_condition_mixed`](#datadog_condition_mixed) | A condition mixes `&&` and `||` without parentheses, and Datadog does not document their precedence in a condition. |
 | [`datadog_create_unconfirmed`](#datadog_create_unconfirmed) | A Datadog create got no answer, or a server error, so it may or may not have happened. |
 | [`datadog_curly_quote`](#datadog_curly_quote) | A Datadog search holds a curly quote, which is not a quote: the words around it are searched as separate terms. |
 | [`datadog_detached_operator`](#datadog_detached_operator) | A Datadog exclusion `-` is followed by a space. |
-| [`datadog_detection_option`](#datadog_detection_option) | A `detection` key the method does not take, or `new_value` without `forget_after`. |
+| [`datadog_detection_option`](#datadog_detection_option) | A `detection` key the method does not take, or a `new_value` setting Datadog refuses. |
 | [`datadog_duration`](#datadog_duration) | A duration is not one of the values its key accepts. |
-| [`datadog_full_text_in_rule`](#datadog_full_text_in_rule) | A detection rule's query searches every attribute with `*:term`, which Datadog documents for monitors, dashboards and notebooks, not for detection rules. |
+| [`datadog_duration_in_rule`](#datadog_duration_in_rule) | A detection rule's comparison carries a duration unit (`@duration:>1s`): a rule never matches it; write the number in the attribute's own unit. |
+| [`datadog_full_text_in_rule`](#datadog_full_text_in_rule) | A detection rule's query searches every attribute with `*:term`, which Datadog refuses in a detection rule (`The syntax *: is not supported here`). |
 | [`datadog_lowercase_operator`](#datadog_lowercase_operator) | A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator. |
-| [`datadog_measure`](#datadog_measure) | A query sets more than one measure, or `new_value` does not match the method. |
+| [`datadog_measure`](#datadog_measure) | A query sets more than one measure, or a measure does not match the method. |
 | [`datadog_message_template`](#datadog_message_template) | A Datadog signal `message` holds a tag that is a conditional or a helper by its form, which Datadog's notification pages do not list. |
 | [`datadog_method_unsupported`](#datadog_method_unsupported) | `detection.method` is not a detection method of `platform::datadog::1.0`. |
-| [`datadog_mixed_boolean`](#datadog_mixed_boolean) | A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, as VRL reads it (unverified on Cloud SIEM). |
+| [`datadog_mixed_boolean`](#datadog_mixed_boolean) | A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, so the AND group is one operand of the OR. |
 | [`datadog_notification_alias`](#datadog_notification_alias) | A case's `notify` names an alias the tenant does not define. |
+| [`datadog_or_free_text`](#datadog_or_free_text) | A bare word follows `OR` right after a field clause (`@a:x OR y`): it is searched as free text, not as a value of the field; write `@a:(x OR y)`. |
 | [`datadog_parse_error`](#datadog_parse_error) | The Datadog search does not parse: an unbalanced bracket, a dangling operator, an empty group, a field with no value, two modifiers in a row, or an unclosed phrase. |
 | [`datadog_pipelines_only`](#datadog_pipelines_only) | A Datadog search uses Observability Pipelines syntax (`_exists_:`, `_missing_:`, a quoted field name), which log search does not read the same way. |
-| [`datadog_query_name`](#datadog_query_name) | A query name is not `[a-z][a-z0-9_]*`, is a duplicate, or is set on a `new_value` query. |
-| [`datadog_range`](#datadog_range) | A Datadog range is malformed (a missing bound, a lower-case `to`), or mixes an inclusive and an exclusive bound. |
+| [`datadog_query_name`](#datadog_query_name) | A query name is not `[a-z][a-z0-9_]*`, or is a duplicate. |
+| [`datadog_range`](#datadog_range) | A Datadog range is malformed (a missing bound, a lower-case `to`), has an open bound (`*`) in a Logs Search, or mixes an inclusive and an exclusive bound. |
 | [`datadog_rate_limited`](#datadog_rate_limited) | Datadog's rate limit held after the waits a deploy allows. |
 | [`datadog_regex`](#datadog_regex) | A Datadog search term holds `~` or `^`: the search syntax has no regular expression, fuzzy or boost operator. |
 | [`datadog_request_failed`](#datadog_request_failed) | Datadog answered a rule's request with an error other than a refusal of the rule. |
@@ -115,15 +120,16 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_severity`](#datadog_severity) | A case severity is not one of Datadog's five statuses. |
 | [`datadog_signal_group_by`](#datadog_signal_group_by) | A `signal.group_by` field is in no query's `group_by`. |
 | [`datadog_site`](#datadog_site) | A tenant's `site` is not a Datadog site, and no `api_url` is set. |
-| [`datadog_symbol_operator`](#datadog_symbol_operator) | `&&` or `||` stands between Datadog search clauses: Datadog's docs list them as characters to escape; write AND or OR. |
-| [`datadog_tag`](#datadog_tag) | A tag Datadog would refuse or rewrite. |
+| [`datadog_slash_regex`](#datadog_slash_regex) | A Datadog search value is written as a regular expression (`/ab+c/`): the search syntax has none, so it is searched as that literal text. |
+| [`datadog_symbol_operator`](#datadog_symbol_operator) | `&&`, `||` or `!` stands as a Datadog search operator: Datadog reads them as AND, OR and NOT, but its docs list them as characters to escape; write AND, OR or NOT. |
+| [`datadog_tag`](#datadog_tag) | A tag Datadog would refuse. |
 | [`datadog_tenant_unauthorized`](#datadog_tenant_unauthorized) | Datadog refused the tenant's API or application key. |
 | [`datadog_tenant_unreachable`](#datadog_tenant_unreachable) | The Datadog tenant did not answer. |
-| [`datadog_unescaped_colon`](#datadog_unescaped_colon) | A Datadog search value holds an unescaped `:`, which Datadog's docs say to escape. |
-| [`datadog_unescaped_special`](#datadog_unescaped_special) | A Datadog search term holds an unescaped `!`, `<` or `>`, or a value starts with an unescaped `-`, which Datadog reads as an exclusion: escape it with `\`. |
+| [`datadog_unescaped_colon`](#datadog_unescaped_colon) | A Datadog search value holds an unescaped `:`, which Datadog refuses: only a field's `:` stands unescaped; escape it (`\:`). |
+| [`datadog_unescaped_special`](#datadog_unescaped_special) | A Datadog search term holds an unescaped `!`, or a value starts with an unescaped `-`, which Datadog reads as an exclusion: escape it with `\`. |
 | [`datadog_unknown_attribute`](#datadog_unknown_attribute) | A Datadog search field is a dotted bare key, searched as a tag, where an `@attribute` was probably meant. |
-| [`datadog_wildcard_in_phrase`](#datadog_wildcard_in_phrase) | A `*` or `?` touches a word inside a quoted phrase, where it is punctuation, not a wildcard. |
-| [`datadog_window_order`](#datadog_window_order) | `detection.window` is longer than `signal.keep_alive` or `signal.max_duration`. |
+| [`datadog_wildcard_in_phrase`](#datadog_wildcard_in_phrase) | A `*` or `?` touches a word inside a quoted phrase, where it is a literal character, not a wildcard: the phrase never matches what it seems to. |
+| [`datadog_window_order`](#datadog_window_order) | The signal durations do not fit the window: `detection.window` is longer than `signal.keep_alive` or `signal.max_duration`, `signal.keep_alive` is longer than `signal.max_duration`, or a threshold window of `0` keeps a signal open. |
 | [`defender_output_columns`](#defender_output_columns) | A Defender custom detection must return the columns Defender requires. |
 | [`deploy_bulk_refused`](#deploy_bulk_refused) | `deploy` would change more rules on a tenant than `max_changed_rules` allows, and was not asked to. |
 | [`deployment_state_platform`](#deployment_state_platform) | A deployment state shard names a platform that stores no external ids. |
@@ -482,9 +488,16 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_exception_shape`](#sysdig_exception_shape) | An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`). |
 | [`sysdig_list_in_value`](#sysdig_list_in_value) | A block list name appears in an exception value where Falco's expansion would not produce a value list. |
 | [`sysdig_list_self_reference`](#sysdig_list_self_reference) | A block list names itself as one of its items, so its own name stays in the expanded condition. |
+| [`sysdig_policy_write_conflict`](#sysdig_policy_write_conflict) | A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either. |
 | [`sysdig_priority`](#sysdig_priority) | `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively. |
+| [`sysdig_rate_limited`](#sysdig_rate_limited) | Sysdig's rate limit held after the waits a deploy allows. |
 | [`sysdig_rule_shape`](#sysdig_rule_shape) | A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both. |
-| [`sysdig_source`](#sysdig_source) | `source` is not an event source name (`[a-z][a-z0-9_]*`). |
+| [`sysdig_rule_write_dropped`](#sysdig_rule_write_dropped) | Sysdig answered a rule update without applying it. |
+| [`sysdig_snapshot_drift`](#sysdig_snapshot_drift) | A Sysdig tenant's snapshot in the workspace differs from the tenant. |
+| [`sysdig_source`](#sysdig_source) | Retired in opentide 1.3.0; `sysdig_source_unknown`, at the block's `source`, with the source to write (sysdig-1.1). |
+| [`sysdig_source_managed_only`](#sysdig_source_managed_only) | The Sysdig block's `source` is one only Sysdig-managed policies hold. |
+| [`sysdig_source_unknown`](#sysdig_source_unknown) | The Sysdig block's `source` is not an event source Sysdig runs. |
+| [`sysdig_sync_failed`](#sysdig_sync_failed) | A Sysdig tenant's snapshot could not be read from the tenant, or written into the workspace. |
 | [`sysdig_tuning_keys`](#sysdig_tuning_keys) | A tuning (`append_to_rule`) inherits `output`, `priority`, `policies`, `source`, and `name` from the rule it tunes, so it must not set them. |
 | [`technique_not_enterprise`](#technique_not_enterprise) | The ATT&CK technique is not in the Enterprise matrix that Elastic maps. |
 | [`template_missing`](#template_missing) | `opentide new` found no generated template or schema for the object type it was asked for. |
@@ -1861,11 +1874,11 @@ Check network access to https://vulnerability.circl.lu (or the configured lookup
 
 ## datadog_calculated_field_in_rule
 
-A detection rule's query names a calculated field (`#name`): real-time detection rules have none.
+A detection rule's query names a calculated field (`#name`): real-time detection rules have none, so the clause never matches.
 
-Severity: warning. Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
+Severity: warning. Reported by the analysis engine on a `datadog` block's queries (profile `rule`), in `opentide validate` and the editor; a `.datadog` file or a `system: datadog` hunt (profile `search`, Logs Search) does not report it.
 
-Calculated fields are defined in a Log Explorer view; a real-time detection rule evaluates incoming logs, which carry none. In a `.datadog` file (profile `search`) `#name` is allowed.
+Calculated fields are defined in a Log Explorer view; a real-time detection rule evaluates incoming logs, which carry none. Datadog takes the rule, but the clause never matches: `#env:probe` matches no event where `env:probe` does (probes `hash_tag` and `hash_tag_wildcard`, #1918). In a `.datadog` file (profile `search`) `#name` is allowed.
 
 ### Example
 
@@ -1875,7 +1888,28 @@ Calculated fields are defined in a Log Explorer view; a real-time detection rule
 
 ### How to fix
 
-Use the attribute the calculated field is computed from: `@duration:>500ms`.
+Use the attribute the calculated field is computed from (`@duration:>500000000`), or, for a tag, write it without `#` (`env:prod`).
+
+## datadog_case_name
+
+A Datadog rule with more than one case leaves a case unnamed, or names two cases alike.
+
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A block with one case may leave it unnamed. With two or more, Datadog refuses a rule whose case has no name or a blank one ("Case name cannot be empty when there are multiple cases"), and a rule with two cases of one name ("Case name must be unique"). The name shows in the signal and the notification, which tells the cases apart.
+
+### Example
+
+```yaml
+configurations:
+  datadog:
+    cases:
+      - name: many failures
+        condition: a > 5
+      - condition: a > 50
+```
+
+### How to fix
+
+Give every case its own name: `name: very many failures` on the second case here.
 
 ## datadog_cidr
 
@@ -1896,16 +1930,52 @@ CIDR(@network.client.ip, 10.0.0.300)
 
 Name the attribute with `@` and write each block as an address and prefix: `CIDR(@network.client.ip, 10.0.0.0/8)`.
 
-## datadog_concurrent_modification
+## datadog_cidr_as_value
 
-The Datadog rule changed between deploy's read and its update.
+A detection rule's query writes a CIDR block as a value (`@ip:10.0.0.0/8`), which is compared as text and never matches an address: use `CIDR(@ip, 10.0.0.0/8)`.
 
-Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). An update sends the `version` the `GET` returned; Datadog answers a stale version with `401`, which opentide reports as this code rather than as a refused key. Someone or something changed the rule meanwhile.
+Severity: warning. Reported by the analysis engine on a `datadog` block's queries (profile `rule`), in `opentide validate` and the editor; a `.datadog` file or a `system: datadog` hunt (profile `search`, Logs Search) does not report it.
+
+A value is compared as text: `@network.client.ip:192.168.0.0/16` matches only the text `192.168.0.0/16`, never an address in that block (probe `cidr_as_value`, #1918). The `CIDR()` function tests the block: `CIDR(@network.client.ip, 192.168.0.0/16)` matches `192.168.1.10` (probe `cidr_function`).
 
 ### Example
 
 ```text illustrative
-datadog_concurrent_modification: Datadog rule abc-def-ghi changed after deploy read it (HTTP 401 on the update, which carries the version read)
+@network.client.ip:192.168.0.0/16
+```
+
+### How to fix
+
+Use `CIDR()`: `CIDR(@network.client.ip, 192.168.0.0/16)`. It takes several blocks: `CIDR(@network.client.ip, 10.0.0.0/8, 192.168.0.0/16)`.
+
+## datadog_comparison_without_colon
+
+A Datadog comparison is written without its colon (`@port>400`): Datadog accepts it but never matches it; write `@port:>400`.
+
+Severity: error. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
+
+A comparison goes right after the field's colon. Without it Datadog takes the query, in a rule and in Logs Search, but no event matches it: a rule with `@port>400`, or `port>400`, never fires on `port: 443` (probes `comparison_no_colon` and `comparison_no_colon_tag`, #3411). The engine reports it as an error on purpose, since such a rule never fires. The engine reports a word followed by one comparison and a value that starts with `@` or is a number.
+
+### Example
+
+```text illustrative
+@scamalytics.risk_score>50
+```
+
+### How to fix
+
+Put the colon between the field and the comparison: `@scamalytics.risk_score:>50`.
+
+## datadog_concurrent_modification
+
+The Datadog rule changed between deploy's read and its update.
+
+Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). An update sends the `version` the `GET` returned; Datadog answers a stale version with `409` (`{"error": {"code": "ConcurrentModification"}}`). Someone or something changed the rule meanwhile. Through 1.2 opentide read a `401` on an update as this code; a `401` is now a refused key (`datadog_tenant_unauthorized`).
+
+### Example
+
+```text illustrative
+datadog_concurrent_modification: Datadog rule abc-def-ghi changed after deploy read it (HTTP 409 on the update, which carries the version read): run the deploy again
 ```
 
 ### How to fix
@@ -1914,9 +1984,11 @@ Deploy again. If the rule keeps changing, find what else edits it (the UI, Terra
 
 ## datadog_condition
 
-A case's condition does not parse, names an unknown query, or does not suit the method.
+A case's condition does not parse, names an unknown query, does not suit the method or the window, or a query is in no condition.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A condition compares query names with numbers, joined by `&&` or `||`: `failed > 10 && success > 0`. The query name comes first (Datadog allows `a > 3`, not `3 < a`). `threshold` and `anomaly` cases need a condition. Under `anomaly` the number is a percentile between 0 and 1 (`a > 0.995`), and `<` and `<=` are documented for threshold rules only. Parentheses and `==` are not documented.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A condition compares query names with numbers or with other queries (`>`, `>=`, `<`, `<=`), joined by `&&` or `||` and grouped by parentheses: `(failed > 10 || denied > 10) && success > 0`. One upper-case `THEN` orders two conditions: `failed > 4 THEN success > 0`. The query name comes first (Datadog allows `a > 3`, not `3 < a`). Datadog refuses `=`, `==`, `!=`, `!`, `and`, a lower-case `then`, a second `THEN`, signs and exponents, and `THEN` when `detection.window` is `0`.
+
+Each method has its own rule. `threshold` cases need a condition, and compare with whole numbers (Datadog refuses `a > 0.5`). `anomaly` cases may have none; a condition compares with a percentile, `0.95`, `0.99`, `0.995` or `0.999`, using `>` or `>=`. `new_value` cases take none. Every query is used by at least one condition, on either side of a comparison: Datadog refuses a rule with a query no case uses (reported at the query).
 
 ### Example
 
@@ -1932,13 +2004,13 @@ configurations:
 
 ### How to fix
 
-Put the query name first (`failed > 3`), name a query the block has, and under `anomaly` compare with a fraction.
+Put the query name first (`failed > 3`), name a query the block has, use every query in some case, and under `anomaly` compare with one of the four percentiles.
 
 ## datadog_condition_mixed
 
-A condition mixes `&&` and `||`, whose precedence Datadog does not document.
+A condition mixes `&&` and `||` without parentheses, and Datadog does not document their precedence in a condition.
 
-Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `datadog` block (`platform::datadog::1.0`). Datadog documents both operators but not which binds tighter, so `a > 1 || b > 1 && c > 1` may not mean what it reads as. It is an advisory: the rule validates and deploys.
+Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `datadog` block (`platform::datadog::1.0`). Datadog documents both operators but not which binds tighter in a case condition, so `a > 1 || b > 1 && c > 1` may not mean what it reads as. Parentheses settle it: `(a > 1 || b > 1) && c > 1` is not reported, nor are two sides of `THEN` that each keep to one operator. It is an advisory: the rule validates and deploys.
 
 ### Example
 
@@ -1951,7 +2023,7 @@ configurations:
 
 ### How to fix
 
-Split the condition into two cases, which Datadog tests in order, or keep to one operator.
+Add parentheses (`a > 1 || (b > 1 && c > 1)`), split the condition into two cases, which Datadog tests in order, or keep to one operator.
 
 ## datadog_create_unconfirmed
 
@@ -2007,9 +2079,11 @@ Remove the space: `-@login_type:k`.
 
 ## datadog_detection_option
 
-A `detection` key the method does not take, or `new_value` without `forget_after`.
+A `detection` key the method does not take, or a `new_value` setting Datadog refuses.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). `learning` goes with `new_value`, `anomaly` and `impossible_travel`; `forget_after` with `new_value`, where it is required; `bucket` and `tolerance` (a whole number, 1 to 5) with `anomaly`; `detect_ip_transitions` with `impossible_travel`. `threshold` takes only `method` and `window`.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). `learning` goes with `new_value`, `anomaly` and `impossible_travel`; `forget_after` and `learning_threshold` with `new_value`; `bucket` and `tolerance` (a whole number, 1 to 5) with `anomaly`; `baseline_user_locations` and `detect_ip_transitions` with `impossible_travel`. `threshold` takes only `method` and `window`.
+
+A `new_value` rule has no `window` (Datadog refuses one), needs `forget_after`, at least as long as `learning`, and learns either for a duration (`learning`) or until a value is seen a number of times (`learning_threshold`, `0` or `1`), not both. An `impossible_travel` rule with `baseline_user_locations: false` sets no `learning`, which is the baseline's duration.
 
 ### Example
 
@@ -2017,19 +2091,20 @@ Severity: error. Reported by `opentide validate` on a `datadog` block (`platform
 configurations:
   datadog:
     detection:
-      method: threshold
-      bucket: 5m
+      method: new_value
+      window: 5m
+      forget_after: 7d
 ```
 
 ### How to fix
 
-Remove the key, or use the method it belongs to. A `new_value` rule needs `forget_after`.
+Remove the key, or use the method it belongs to. A `new_value` rule needs `forget_after`, no shorter than `learning`.
 
 ## datadog_duration
 
 A duration is not one of the values its key accepts.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). `detection.window`, `signal.keep_alive` and `signal.max_duration` take `0`, `1m`, `5m`, `10m`, `15m`, `30m`, `1h`, `2h`, `3h`, `6h`, `12h` or `1d`. `detection.bucket` takes `5m`, `10m`, `15m`, `30m`, `1h` or `3h`. `detection.learning` takes `0d` to `30d` under `new_value`, `1h`, `6h`, `12h`, `1d`, `2d`, `7d` or `14d` under `anomaly`, and `1d` to `30d` under `impossible_travel`. `detection.forget_after` takes `1d` to `30d`. Datadog's API takes only these values.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). `detection.window`, `signal.keep_alive` and `signal.max_duration` take `0`, `1m`, `5m`, `10m`, `15m`, `30m`, `1h`, `2h`, `3h`, `6h`, `12h` or `1d`. Under `anomaly`, `detection.window` is `30m` only (its default): Datadog stores 30 minutes on every anomaly rule, whatever is sent, so another value would never match what the tenant holds. `detection.bucket` takes `5m`, `10m`, `15m`, `30m`, `1h` or `3h`. `detection.learning` takes `0d` to `30d` under `new_value`, `1h`, `6h`, `12h`, `1d`, `2d`, `7d` or `14d` under `anomaly`, and `1d` to `30d` under `impossible_travel`. `detection.forget_after` takes `1d` to `30d`. Datadog's API takes only these values.
 
 ### Example
 
@@ -2042,15 +2117,34 @@ configurations:
 
 ### How to fix
 
-Pick the nearest value the key takes: `5m` or `10m` here.
+Pick the nearest value the key takes: `5m` or `10m` here. Under `anomaly`, remove `window` or write `30m`.
+
+## datadog_duration_in_rule
+
+A detection rule's comparison carries a duration unit (`@duration:>1s`): a rule never matches it; write the number in the attribute's own unit.
+
+Severity: warning. Reported by the analysis engine on a `datadog` block's queries (profile `rule`), in `opentide validate` and the editor; a `.datadog` file or a `system: datadog` hunt (profile `search`, Logs Search) does not report it.
+
+The Log Explorer converts a duration unit (`ns`, `us`, `ms`, `s`, `m`, `h`, `d`, `w` and their spellings) to the attribute's own unit, so `@duration:>1s` finds the logs that took over a second there. A detection rule does not: Datadog takes the rule, but neither the comparison nor a range with units ever matches (probes `duration_unit_s`, `duration_unit_ms` and `range_duration_units`, #1918), while `@duration:>1000000000` does.
+
+### Example
+
+```text illustrative
+@duration:>1s
+@http.elapsed:[100ms TO 2s]
+```
+
+### How to fix
+
+Write the number in the attribute's unit. Datadog's standard `@duration` is in nanoseconds: `@duration:>1000000000` for one second.
 
 ## datadog_full_text_in_rule
 
-A detection rule's query searches every attribute with `*:term`, which Datadog documents for monitors, dashboards and notebooks, not for detection rules.
+A detection rule's query searches every attribute with `*:term`, which Datadog refuses in a detection rule (`The syntax *: is not supported here`).
 
-Severity: warning. Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
+Severity: error. Reported by the analysis engine on a `datadog` block's queries (profile `rule`), in `opentide validate` and the editor; a `.datadog` file or a `system: datadog` hunt (profile `search`, Logs Search) does not report it.
 
-Datadog's search syntax page documents `*:term` for Log Management's monitor, dashboard and notebook queries; detection rules are not on that list. `*:*` (every event) is not reported. In a `.datadog` file (profile `search`) `*:term` is allowed.
+Datadog's search syntax page documents `*:term` for Log Management's searches, and Logs Search takes it, but a detection rule refuses it with a 400 (`The syntax *: is not supported here`, probes `star_field_term` and `star_field_number`, #3412). `*:*` (every event) is not reported. In a `.datadog` file (profile `search`) `*:term` is allowed.
 
 ### Example
 
@@ -2082,9 +2176,9 @@ Write the operator in upper case: `@login_type:(k OR n OR E)`.
 
 ## datadog_measure
 
-A query sets more than one measure, or `new_value` does not match the method.
+A query sets more than one measure, or a measure does not match the method.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A query sets at most one of `count_distinct`, `sum`, `max` and `new_value`; with none it counts events. `new_value` lists one to five fields and goes with `method: new_value`, and every query of a `new_value` rule sets it. An `impossible_travel` query takes no measure: it measures the distance between logins itself.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A query sets at most one of `count_distinct`, `sum`, `max` and `new_value`; with none it counts events. `new_value` lists one to five fields and goes with `method: new_value`, and every query of a `new_value` rule sets it. An `impossible_travel` query takes no measure: it measures the distance between the locations of its `location` field (`@network.client.geoip` by default), and `location` goes with `impossible_travel` only.
 
 ### Example
 
@@ -2099,7 +2193,7 @@ configurations:
 
 ### How to fix
 
-Keep one measure per query, and set `new_value` only under `method: new_value`.
+Keep one measure per query, set `new_value` only under `method: new_value`, and `location` only under `method: impossible_travel`.
 
 ## datadog_message_template
 
@@ -2141,11 +2235,11 @@ Use one of the four methods. To count another rule's signals, write a query `fro
 
 ## datadog_mixed_boolean
 
-A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, as VRL reads it (unverified on Cloud SIEM).
+A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, so the AND group is one operand of the OR.
 
-Severity: warning. Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
+Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
 
-In Datadog's search syntax, a space between two clauses is AND, and AND binds tighter than OR, so `service:x status:error OR warning` reads as `(service:x status:error) OR warning`: any log containing the word `warning` matches. The precedence is VRL's (the library behind Datadog's Observability Pipelines) and is not yet verified on Cloud SIEM, so this is a warning. The same holds inside a value group: `@SourceFileName:(*.exe OR *.rar *.7z)` asks for a name ending in both `.rar` and `.7z`.
+In Datadog's search syntax, a space between two clauses is AND, and AND binds tighter than OR, in detection rules and in Logs Search alike (probes `or_then_and` and `implicit_and_then_or`, #1918). `service:x status:error OR warning` reads as `(service:x status:error) OR warning`: any log containing the word `warning` matches. The same holds inside a value group: `@SourceFileName:(*.exe OR *.rar *.7z)` asks for a name ending in both `.rar` and `.7z`, so `a.rar` is not matched. The query does what Datadog says it does, rarely what it seems to: a warning.
 
 ### Example
 
@@ -2174,6 +2268,24 @@ soc = "@slack-soc-alerts"
 ### How to fix
 
 Add the alias to the tenant's `notifications`, or write the `@handle` itself.
+
+## datadog_or_free_text
+
+A bare word follows `OR` right after a field clause (`@a:x OR y`): it is searched as free text, not as a value of the field; write `@a:(x OR y)`.
+
+Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
+
+OR does not carry a field over to the next word: `@evt.name:StopLogging OR DeleteTrail` is `@evt.name:StopLogging` or any log whose text holds `DeleteTrail`, so an event with `evt.name: DeleteTrail` is not matched (probe `value_or_full_text`, #1918). The engine reports the first bare word (no field, wildcard or quotes) that follows `OR` right after a field clause whose value is a term or a phrase.
+
+### Example
+
+```text illustrative
+@evt.name:StopLogging OR DeleteTrail
+```
+
+### How to fix
+
+Put the values in a value group: `@evt.name:(StopLogging OR DeleteTrail)`, or repeat the field: `@evt.name:StopLogging OR @evt.name:DeleteTrail`.
 
 ## datadog_parse_error
 
@@ -2216,9 +2328,9 @@ Write the log search form: `service:*`, `service.status:disabled` (as a tag) or 
 
 ## datadog_query_name
 
-A query name is not `[a-z][a-z0-9_]*`, is a duplicate, or is set on a `new_value` query.
+A query name is not `[a-z][a-z0-9_]*`, or is a duplicate.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). Conditions call queries by name. An unnamed query is called `a`, `b`, … by its position, so a query named `a` after an unnamed first query clashes with it. A `new_value` query takes no name: Datadog's own provider calls the two not compatible.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). Conditions call queries by name. An unnamed query is called `a`, `b`, … by its position, so a query named `a` after an unnamed first query clashes with it. A `new_value` query may be named, as Datadog's own are; it is sent without a name when it has none.
 
 ### Example
 
@@ -2236,22 +2348,23 @@ Use lower-case letters, digits and underscores, starting with a letter (`failed_
 
 ## datadog_range
 
-A Datadog range is malformed (a missing bound, a lower-case `to`), or mixes an inclusive and an exclusive bound.
+A Datadog range is malformed (a missing bound, a lower-case `to`), has an open bound (`*`) in a Logs Search, or mixes an inclusive and an exclusive bound.
 
-Severity: error (a malformed range); warning (mixed bounds). Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
+Severity: error (a malformed range, an open bound in profile `search`); warning (mixed bounds). Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
 
-A range is `[low TO high]` (inclusive) or `{low TO high}` (exclusive), with `TO` in upper case and `*` for an open end. A range that is never closed, or has no `TO`, is an error. `[1 TO 5}`, which mixes the two, is a warning: Datadog does not document it.
+A range is `[low TO high]` (inclusive) or `{low TO high}` (exclusive), with `TO` in upper case. A range that is never closed, or has no `TO`, is an error. `*` for an open end is taken by a detection rule but refused by Logs Search (`Found incomplete range query`, probes `range_open_upper` and `range_open_lower`, #3418), so it is an error in a `.datadog` file, a hunt and `opentide query` (profile `search`) only. `[1 TO 5}`, which mixes the two brackets, is a warning: Datadog does not document it.
 
 ### Example
 
 ```text illustrative
 @http.status_code:[400 to 499]
 @http.status_code:[400 TO 499}
+@network.destination.port:[443 TO *]
 ```
 
 ### How to fix
 
-Write `TO` in upper case and the same bracket on both ends: `@http.status_code:[400 TO 499]`.
+Write `TO` in upper case and the same bracket on both ends: `@http.status_code:[400 TO 499]`. For an open end, write a comparison: `@network.destination.port:>=443` (`>443` for `{443 TO *}`, `<=5` for `[* TO 5]`).
 
 ## datadog_rate_limited
 
@@ -2426,47 +2539,67 @@ site = "app.datadoghq.eu"
 
 Write the site, not the web address (`datadoghq.eu`), or set `api_url` for a new site or a proxy.
 
+## datadog_slash_regex
+
+A Datadog search value is written as a regular expression (`/ab+c/`): the search syntax has none, so it is searched as that literal text.
+
+Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
+
+Datadog's search syntax has no regular expression: `/` is an ordinary character, so `@x:/ab+c/` matches only the text `/ab+c/`, slashes included, and in a rule it never matches `abbc` (probe `slash_regex`, #1918). The engine reports a value that starts and ends with `/` and holds a character a pattern uses and a path does not (`+`, `|`, `$`, `.*`, `\d`, ...), so `@path:/var/log/` is not reported.
+
+### Example
+
+```text illustrative
+@x:/ab+c/
+```
+
+### How to fix
+
+Use wildcards (`*`, `?`) in a term, or list the values in a value group: `@x:(abc OR abbc)`.
+
 ## datadog_symbol_operator
 
-`&&` or `||` stands between Datadog search clauses: Datadog's docs list them as characters to escape; write AND or OR.
+`&&`, `||` or `!` stands as a Datadog search operator: Datadog reads them as AND, OR and NOT, but its docs list them as characters to escape; write AND, OR or NOT.
 
-Severity: warning. Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
+Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
 
-VRL (Observability Pipelines) reads `&&` and `||` as AND and OR, and so does the engine, but Datadog's log search documents them as characters to escape, not as operators.
+Between clauses, Datadog reads `&&` as AND, `||` as OR and `!` (touching what it negates) as NOT, in rules and in Logs Search alike (#1918), but its documentation lists them among the characters to escape, not the operators. Touching a term they are not what they look like: `a&&b` is AND between free-text words, but `@pa:y&&x` matches only the value `y&&x`, and `a||b` does not match `a` (probes `symbol_and_glued_free_text`, `symbol_and_glued_value`, `symbol_or_glued_free_text`). Where such an operator leaves the next field clause's colon in a value (`@pa:y&&@pb:y`), Datadog refuses the query: that is `datadog_unescaped_colon`. A space after `!` is a syntax error (`datadog_parse_error`).
 
 ### Example
 
 ```text illustrative
 source:okta && @evt.outcome:FAILURE
+!@evt.name:ConsoleLogin
+@pa:y&&x
 ```
 
 ### How to fix
 
-Write the operator: `source:okta AND @evt.outcome:FAILURE`.
+Write the operator: `source:okta AND @evt.outcome:FAILURE`, `NOT @evt.name:ConsoleLogin` or `-@evt.name:ConsoleLogin`. To search for the characters, escape them: `@pa:y\&\&x`.
 
 ## datadog_tag
 
-A tag Datadog would refuse or rewrite.
+A tag Datadog would refuse.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). Also reported by `opentide deploy` for a tenant's `tags`. A tag starts with a lower-case letter, holds only `a-z`, `0-9`, `_`, `-`, `:`, `.` and `/`, and is at most 200 characters. Datadog lowers upper case and replaces other characters, so the rule it holds would differ from the one opentide compiled.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). Also reported by `opentide deploy` for a tenant's `tags`. A tag starts with a letter or a digit, holds only ASCII letters, digits, `_`, `-`, `:`, `.` and `/`, does not end with `:`, and is at most 200 characters. Datadog refuses any other (`a b`, `env:`, `:x`, `é:x`). Upper case is allowed: Datadog keeps a rule tag as written (`Team:SecOps`), and only signals show it in lower case.
 
 ### Example
 
 ```yaml
 configurations:
   datadog:
-    tags: ["Team:Identity"]
+    tags: ["team identity"]
 ```
 
 ### How to fix
 
-Write the tag in lower case with the allowed characters: `team:identity`.
+Write the tag with the allowed characters, and give a `key:` its value: `team:identity`.
 
 ## datadog_tenant_unauthorized
 
 Datadog refused the tenant's API or application key.
 
-Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). Also reported by `validate query --live` and `opentide query`. Datadog answered `403`, or `401` on a request that is not an update. The application key needs `security_monitoring_rules_read` and `security_monitoring_rules_write` (validation needs write), and `logs_read_data` for queries. The tenant's other rules are not attempted.
+Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). Also reported by `validate query --live` and `opentide query`. Datadog answered `401` or `403`. Datadog answers `403` for a key it does not know, for an application key without the scopes opentide uses, and on the rules API while Cloud SIEM is not activated in the organisation; the message says so. The application key needs `security_monitoring_rules_read` and `security_monitoring_rules_write` (validation needs write), and `logs_read_data` for queries and for checking `.datadog` files live. The tenant's other rules are not attempted.
 
 ### Example
 
@@ -2476,7 +2609,7 @@ datadog_tenant_unauthorized: tenant datadog-eu refused GET /api/v2/security_moni
 
 ### How to fix
 
-Check `$DD_API_KEY` and `$DD_APP_KEY`, the scopes of the application key, and that the tenant's `site` is the organisation's.
+Check `$DD_API_KEY` and `$DD_APP_KEY`, the scopes of the application key, that the tenant's `site` is the organisation's, and that Cloud SIEM is activated (Security > Cloud SIEM in Datadog).
 
 ## datadog_tenant_unreachable
 
@@ -2496,29 +2629,31 @@ Check the tenant's `site` or `api_url`, the network and the proxy, then deploy a
 
 ## datadog_unescaped_colon
 
-A Datadog search value holds an unescaped `:`, which Datadog's docs say to escape.
+A Datadog search value holds an unescaped `:`, which Datadog refuses: only a field's `:` stands unescaped; escape it (`\:`).
 
-Severity: warning. Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
+Severity: error. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
 
-A field is everything before the first unescaped colon, so a colon in the value is ambiguous; Datadog's docs list `:` among the characters to escape, though its own content does not always. A value of `tags` is no exception: the log docs write `tags:(env\:prod OR env\:test)`.
+A field is everything before the first unescaped colon. A second one in a value is a syntax error on both Datadog APIs: a detection rule answers 400 (`mismatched input ':'`) and Logs Search refuses the query (probes `colon_in_value` and `colon_twice`, #3412). In a value group, `key:value` names another field, which Datadog refuses (`illegal field re-specification`, probe `group_field_respecification`) for every field but `tags`: `tags:(env:prod)` searches the tag `env:prod` (probe `tags_group_colon`). When `&&` or `||` touches the terms around it (`@pa:y&&@pb:y`), the next field clause's colon lands in the value: the message then says to put spaces around the operator.
 
 ### Example
 
 ```text illustrative
 @usr.id:system:serviceaccount:x
+@a:(b:c)
+@pa:y&&@pb:y
 ```
 
 ### How to fix
 
-Escape the colons: `@usr.id:system\:serviceaccount\:x`, or quote the value.
+Escape the colons: `@usr.id:system\:serviceaccount\:x`, `@a:(b\:c)`. Put spaces around an operator: `@pa:y && @pb:y`, or better `@pa:y AND @pb:y`.
 
 ## datadog_unescaped_special
 
-A Datadog search term holds an unescaped `!`, `<` or `>`, or a value starts with an unescaped `-`, which Datadog reads as an exclusion: escape it with `\`.
+A Datadog search term holds an unescaped `!`, or a value starts with an unescaped `-`, which Datadog reads as an exclusion: escape it with `\`.
 
-Severity: error. Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
+Severity: error. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
 
-Datadog's search syntax reserves `!`, `<` and `>` (comparisons go right after a field's colon: `@x:>=5`), and a `-` before a value excludes it. A negative number in a comparison is fine (`@x:>-1`).
+Inside a term, Datadog reads `!` as NOT of what follows: `@a:foo!bar` is `@a:foo` without the word `bar`, so it never matches the value `foo!bar` (probe `bang_inside_term`, #1918); the engine reports it as an error on purpose. Before a clause, touching it, `!` is NOT (`!@a:b`, see `datadog_symbol_operator`). A value cannot start with an unescaped `!` (`@a:!x`): Datadog refuses it (probe `symbol_not_after_colon`); put `!` before the field (`!@a:x`), or escape it (`\!`). A `-` before a value excludes it. `<`, `>`, `<=` and `>=` inside a term are literal characters (`@q:*<script*`, `@a:a<b`); only right after a field's colon are they a comparison (`@x:>=5`), and a negative number there is fine (`@x:>-1`).
 
 ### Example
 
@@ -2551,11 +2686,11 @@ Add `@` to search the attribute: `@evt.name:ConsoleLogin`. If the tag is meant, 
 
 ## datadog_wildcard_in_phrase
 
-A `*` or `?` touches a word inside a quoted phrase, where it is punctuation, not a wildcard.
+A `*` or `?` touches a word inside a quoted phrase, where it is a literal character, not a wildcard: the phrase never matches what it seems to.
 
-Severity: warning. Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
+Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
 
-Wildcards work in terms only. Inside quotes, `"*mimikatz*"` searches for the word `mimikatz`, with the asterisks as punctuation.
+Wildcards work in terms only. Inside quotes, `"*mimikatz*"` matches only text holding the asterisks themselves, so in a detection rule it never matches a command line that merely contains `mimikatz` (probes `phrase_wrapped_in_stars` and `wildcard_in_phrase`, #1918). Datadog takes the query, so this is a warning.
 
 ### Example
 
@@ -2569,9 +2704,9 @@ Take the wildcard out of the quotes, escaping any space: `*mimikatz*`, `*my\ tes
 
 ## datadog_window_order
 
-`detection.window` is longer than `signal.keep_alive` or `signal.max_duration`.
+The signal durations do not fit the window: `detection.window` is longer than `signal.keep_alive` or `signal.max_duration`, `signal.keep_alive` is longer than `signal.max_duration`, or a threshold window of `0` keeps a signal open.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A signal would close before the window its cases are tested over ends. `keep_alive` defaults to `1h` and `max_duration` to `1d`, so a window of `2h` or more needs a longer `keep_alive`.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A signal would close before the window its cases are tested over ends, and Datadog refuses each of these. `keep_alive` defaults to `1h` and `max_duration` to `1d`, so a window of `2h` or more needs a longer `keep_alive`. An `anomaly` window is `30m`. A `new_value` rule has no window, so only the order of `keep_alive` and `max_duration` is checked there (`0` and `0`, as on Datadog's own rules, is fine). A `threshold` rule with `window: 0` needs `keep_alive: 0` and `max_duration: 0`.
 
 ### Example
 
@@ -2586,7 +2721,7 @@ configurations:
 
 ### How to fix
 
-Make `signal.keep_alive` and `signal.max_duration` at least as long as `detection.window`, or shorten the window.
+Make `signal.keep_alive` and `signal.max_duration` at least as long as `detection.window`, and `max_duration` at least `keep_alive`, or shorten the window.
 
 ## defender_output_columns
 
@@ -8945,6 +9080,22 @@ Remove the item, or name the other list you meant. To extend a list with another
         items: [bash, zsh, more_shells]   # deploys as proc.name in ( bash, zsh, fish, ksh )
 ```
 
+## sysdig_policy_write_conflict
+
+A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.0`). Sysdig applies a policy update that names a version older than the policy's (a lost update), so deploy reads each policy by id just before it writes it, with the version it read, and reads it back after. When the read-back lacks the rule's join or leave, or Sysdig answers `409`, deploy reads, writes and reads back once more, then fails the rule. The read-back confirms only deploy's own edit: an edit someone else made between deploy's read and its write can still be lost, and the short gap between the two is what keeps that unlikely. A rule created before the failure keeps its id in deployment state.
+
+### Example
+
+```text illustrative
+sysdig_policy_write_conflict: update policy 'opentide managed detections': adding rule 'Shell in container' did not hold after a retry (the policy read back without it): the policy is being changed on the tenant meanwhile; deploy again
+```
+
+### How to fix
+
+Something else is editing the policy at the same time: someone in the Sysdig Secure console, Terraform, or another deploy. Wait for it to finish, then deploy again; the next deploy joins or leaves the policy where this one did not.
+
 ## sysdig_priority
 
 `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively.
@@ -8960,6 +9111,22 @@ opentide validate
 ### How to fix
 
 Change the file where the frame points, then run `opentide validate` again.
+
+## sysdig_rate_limited
+
+Sysdig's rate limit held after the waits a deploy allows.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.0`). Sysdig answers `429` when a token has spent its requests for the window (the `X-Ratelimit-*` headers). A rate-limited request was not executed, so it is sent again whatever its method, a create or a policy update included, after the seconds its `Retry-After` gives, else until its `X-RateLimit-Reset`, else after 5 seconds, at most three times and never more than 120 seconds at once. The rule fails; the next rule is tried.
+
+### Example
+
+```text illustrative
+sysdig_rate_limited: create rule: still rate limited after 3 retries: Too many requests, retry in 5 seconds
+```
+
+### How to fix
+
+Deploy again later, or deploy fewer rules in one run. Other clients that share the token (Terraform, scripts) spend the same limit.
 
 ## sysdig_rule_shape
 
@@ -8977,21 +9144,116 @@ opentide validate
 
 Change the file where the frame points, then run `opentide validate` again.
 
-## sysdig_source
+## sysdig_rule_write_dropped
 
-`source` is not an event source name (`[a-z][a-z0-9_]*`).
+Sysdig answered a rule update without applying it.
 
-Named by `opentide validate`: the Sysdig block's model check reports a `schema_validation` finding on the object whose message lists the codes it broke (`SysdigConfig validation failed with code(s): ...`), and an editor running `opentide lsp start` shows that finding. The analysis engine reported it a second time until UC-2.6; `opentide validate` is the one authority for the block's constraints.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.0`). Deploy reads the rule and sends the update with the version it read. Sysdig answers `200` to an update whose version is no longer the rule's and keeps the rule as it was, so deploy checks the answer: it must carry a higher version and the rule sent, compared as sysdig-1.1 normalises it: text with trailing white space ignored, `tags` as a set, a missing `source` as `syscall`, `priority` without case, exceptions with Falco's defaults, and Sysdig's own additions left out. An answer without them, or a `409`, fails the rule rather than report it updated. Sysdig also keeps a rule's name: an update that renames a rule is reported here.
 
 ### Example
 
-```text
-opentide validate
+```text illustrative
+sysdig_rule_write_dropped: update rule 10188574: the tenant answered HTTP 200 without the update (its details.output is not the one sent): the rule changed on the tenant since it was read; deploy again
 ```
 
 ### How to fix
 
-Change the file where the frame points, then run `opentide validate` again.
+Deploy again: the next deploy reads the rule's current version. If it keeps failing, something else changes the rule between the read and the write (the console, Terraform, another deploy); stop it first. A renamed block's rule is kept under its old name on Sysdig.
+
+## sysdig_snapshot_drift
+
+A Sysdig tenant's snapshot in the workspace differs from the tenant.
+
+Severity: error. Reported by `opentide sync sysdig --check` (exit `1`) when a tenant's snapshot under `.opentide/catalogs/sysdig/<tenant>/` is missing, or would change if synced: a policy, rule, macro or list changed on the tenant, or `meta.json` names another tenant or URL. `--check` writes nothing. Each drifted row of the `--json` document's `tenants` lists the files that would change in `changed`. Line endings alone (a checkout with `core.autocrlf`) are no difference.
+
+### Example
+
+```text illustrative
+The Sysdig snapshot of prod differs from the tenant: run opentide sync sysdig
+```
+
+### How to fix
+
+Run `opentide sync sysdig --tenant <tenant>`, review what changed on the tenant with `git diff .opentide/catalogs/sysdig/`, and commit the snapshot. In CI, run `--check` to know when the committed snapshot is out of date.
+
+## sysdig_source
+
+Retired in opentide 1.3.0; `sysdig_source_unknown`, at the block's `source`, with the source to write (sysdig-1.1).
+
+Severity: error, while it was reported. The Sysdig block's `source` was not an event source name (`[a-z][a-z0-9_]*`).
+
+Until opentide 1.3.0, `opentide validate` named it in the Sysdig block's `schema_validation` finding (`SysdigConfig validation failed with code(s): ...`). sysdig-1.1 names the sources Sysdig runs, so any other value, malformed or not, is `sysdig_source_unknown` at `configurations.sysdig.source`, with the closest source suggested (`K8s-Audit`: `k8s_audit`). No command reports `sysdig_source` now.
+
+### Example
+
+```text
+opentide explain sysdig_source_unknown
+```
+
+### How to fix
+
+Nothing to fix: no command reports this code any more. A suppression list or SARIF baseline that names it can drop it.
+
+## sysdig_source_managed_only
+
+The Sysdig block's `source` is one only Sysdig-managed policies hold.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at `configurations.sysdig.source`, and shown by an editor running `opentide lsp start`. Sysdig's `observation` rules (`obs.occurs`, `obs.link`) belong to the policies Sysdig maintains; Sysdig refuses to create or change a custom rule of that source (`400 Rules with a source=observation can not be created in or modified by individual updates`), so the deploy would fail.
+
+### Example
+
+```yaml
+configurations:
+  sysdig:
+    source: observation
+    condition: obs.occurs["..."]
+```
+
+### How to fix
+
+Write the rule against a source a custom rule may name, usually `syscall` (its process, file and network fields), and leave Sysdig's managed `observation` rules to Sysdig.
+
+## sysdig_source_unknown
+
+The Sysdig block's `source` is not an event source Sysdig runs.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at `configurations.sysdig.source`, and shown by an editor running `opentide lsp start`. Sysdig runs these sources: `syscall` (the default), `awscloudtrail`, `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`, `guardduty` and `windows`. The commonest case is `aws_cloudtrail`, the upstream Falco plugin's name: Sysdig accepts a rule of that source with `200`, but never validates nor runs it, hides it from its rule summaries, and refuses to join it to an `awscloudtrail` policy, so the deploy that follows fails too. A malformed name (`K8s-Audit`) is the same finding: since sysdig-1.1 it replaces `sysdig_source`, which only checked the name's shape. When the name is that alias or a near miss of a source, the finding suggests the source; `opentide validate --fix` applies a suggestion that spells the same name in another case or with other separators (`aws_cloudtrail` to `awscloudtrail`, `AzureEntra` to `azure_entra`); one with a digit in it (`K8s-Audit` to `k8s_audit`), or a near miss with other letters (`gcp_auditlogs`), is offered as a fix to review, not applied.
+
+### Example
+
+```yaml
+configurations:
+  sysdig:
+    source: aws_cloudtrail   # the upstream plugin's name; Sysdig never runs it
+    condition: ct.name = "DeleteTrail"
+```
+
+### How to fix
+
+Write the source as Sysdig names it, or run `opentide validate --fix`:
+
+```yaml
+configurations:
+  sysdig:
+    source: awscloudtrail
+    condition: ct.name = "DeleteTrail"
+```
+
+## sysdig_sync_failed
+
+A Sysdig tenant's snapshot could not be read from the tenant, or written into the workspace.
+
+Severity: error. Reported by `opentide sync sysdig` (exit `1`) when a tenant refuses the API token, cannot be reached, stays rate limited (30 resends of one request, or ten minutes of waits in all), answers a request with an error or with something that is not Sysdig's listing, or when its snapshot's folder cannot be written. The tenant's name must also name a folder on every system. The tenant's snapshot under `.opentide/catalogs/sysdig/<tenant>/` is left as it was: nothing of a partial read is written. The other tenants of the run are still synced. Each failed row of the `--json` document's `tenants` has the reason in `error`.
+
+### Example
+
+```text illustrative
+Sysdig sync failed on prod: GET /api/secure/falco/lists/groups?name=shells: HTTP 500: down
+```
+
+### How to fix
+
+Read the row's `error`. For a refused token, check `api_token` in `.opentide/configurations/platforms/sysdig.toml` and the variable it names; it needs read access to policies, rules, macros and lists. For a rate limit, sync later, or when other clients that share the token (Terraform, scripts) are idle. For a tenant name such as `../x`, `CON` or `prod.`, rename the tenant. Then run `opentide sync sysdig --tenant <tenant>` again.
 
 ## sysdig_tuning_keys
 
