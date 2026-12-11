@@ -6,15 +6,15 @@
 //! The plan is made once, offline, from the workspace and deployment state:
 //!
 //! - a definition deploys to the tenants its block names (every Sysdig tenant
-//!   when it names none), as a rule's block does ([`rule_tenants`]);
+//!   when it names none), as a rule's block does (`plan::rule_tenants`);
 //! - its status's strategy decides what the run does: `PREVIEW`, `RELEASE`
 //!   and `UNIVERSAL` create or update (a changed name, kind or append flag is
 //!   a replacement), `DISABLEMENT` and `DELETION` delete an append and only
-//!   report a base retirable ([`Item::action`]);
+//!   report a base retirable (`Item::action`);
 //! - an object whose file is gone is an orphan: its shard, found by
 //!   `--all`, is treated as `DELETION`;
 //! - per tenant, lists go before macros, bases before their appends, and a
-//!   definition after the workspace definitions it names ([`order`]).
+//!   definition after the workspace definitions it names (`order`).
 //!
 //! The run's sends are [`super::deploy_send`]'s `definitions` methods.
 
