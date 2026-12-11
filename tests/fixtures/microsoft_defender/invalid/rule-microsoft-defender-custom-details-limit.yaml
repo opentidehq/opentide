@@ -1,0 +1,47 @@
+# 21 custom details. Expected constraint code: microsoft_defender_custom_details_limit.
+name: Microsoft Defender invalid block (rule-microsoft-defender-custom-details-limit.yaml)
+metadata:
+  uuid: 03b75cb5-6718-49e4-b5ef-26e521608c8c
+  schema: rule::1.0
+  version: 1
+  created: "2026-11-24"
+  modified: "2026-11-24"
+  tlp: clear
+description: |
+  Invalid Microsoft Defender block fixture.
+response:
+  alert_severity: Medium
+configurations:
+  microsoft_defender:
+    enabled: true
+    schema: platform::microsoft_defender::1.0
+    status: STAGING
+    query: DeviceProcessEvents | take 1
+    schedule:
+      frequency: 1H
+    entities:
+      hosts:
+        - device_id: DeviceId
+    alert:
+      custom_details:
+        Detail01: FileName
+        Detail02: FileName
+        Detail03: FileName
+        Detail04: FileName
+        Detail05: FileName
+        Detail06: FileName
+        Detail07: FileName
+        Detail08: FileName
+        Detail09: FileName
+        Detail10: FileName
+        Detail11: FileName
+        Detail12: FileName
+        Detail13: FileName
+        Detail14: FileName
+        Detail15: FileName
+        Detail16: FileName
+        Detail17: FileName
+        Detail18: FileName
+        Detail19: FileName
+        Detail20: FileName
+        Detail21: FileName

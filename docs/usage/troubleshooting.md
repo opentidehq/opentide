@@ -411,7 +411,7 @@ A rule's `status` (or a platform block's `status`) is not defined in the merged 
 
 ### Warnings fail my build but pass locally
 
-Warnings alone exit `0` by default and are listed in `--json` output under `warnings`. Pass `--strict` to fail the run with exit `1`; `platform_not_enabled`, `microsoft_defender_impacted_asset_identifier`, `microsoft_defender_custom_details_limit` and `microsoft_defender_placeholder_limit` are the warnings `--strict` ignores. If your pipeline uses `--strict`, reproduce it locally with the same flag:
+Warnings alone exit `0` by default and are listed in `--json` output under `warnings`. Pass `--strict` to fail the run with exit `1`; `platform_not_enabled` is the one warning `--strict` ignores. If your pipeline uses `--strict`, reproduce it locally with the same flag:
 
 ```bash
 opentide validate --strict
@@ -449,9 +449,9 @@ pip install 'opentide==1.2.0'
 pip install 'opentide==1.2.0'
 ```
 
-### Microsoft Defender refuses a rule: `does not include a required identifier`
+### Microsoft Defender refuses a rule when it enables it: `must be mapped with between 1 and 4 identifiers`
 
-Through **1.0.0** `validate` passed a `registry_values` entity mapping that sets `value_name` without `key`, and Graph refused the rule at deploy ([#1884](https://github.com/opentidehq/opentide/issues/1884)). **1.1.0** reports it as `microsoft_defender_entity_identifier`. Add `key`, set to the column that holds the registry key (`RegistryKey`), and have the query return that column.
+Graph creates a rule whose entity mapping sets five or more fields and refuses it at the enable, with `Entity 'Machine' must be mapped with between 1 and 4 identifiers, but has 5.` (`'User'` for `accounts`; [#3500](https://github.com/opentidehq/opentide/issues/3500)). `validate` reports it as `microsoft_defender_entity_identifier`, an error on `entities.<kind>.<N>`. Split the mapping in two, each with at most four fields (`hosts: [{device_id: DeviceId, name: DeviceName, dns_domain: DeviceDnsDomain}, {netbios_name: DeviceNetBiosName, nt_domain: DeviceNtDomain}]`). The same release makes more than 20 custom details, more than three `{{Column}}` columns in the title or the description, and a lookback over 30 days errors too: Graph refuses each when it creates or enables the rule. A `registry_values` mapping with `value_name` and no `key`, which 1.1.0 to 1.2.0 refused, is valid again.
 
 ```bash
 pip install 'opentide==1.2.0'

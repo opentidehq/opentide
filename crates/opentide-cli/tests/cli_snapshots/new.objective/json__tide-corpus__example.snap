@@ -2524,14 +2524,14 @@ objective:
       #- device_id: DeviceId
         #name: DeviceName
         #dns_domain: DeviceDnsDomain
-        #netbios_name: DeviceNetBiosName
+      #- netbios_name: DeviceNetBiosName
         #nt_domain: DeviceNtDomain
     #accounts:
       #- aad_user_id: AccountObjectId
         #sid: AccountSid
         #upn: AccountUpn
         #upn_suffix: AccountUpnSuffix
-        #name: AccountName
+      #- name: AccountName
         #nt_domain: AccountDomain
         #dns_domain: AccountDnsDomain
     #mailboxes:

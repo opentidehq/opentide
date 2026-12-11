@@ -1582,11 +1582,11 @@ exit: 0
     },
     {
       "code": "microsoft_defender_custom_details_limit",
-      "meaning": "A Microsoft Defender block's `alert.custom_details` is past the limits Microsoft documents."
+      "meaning": "A Microsoft Defender block's `alert.custom_details` is past the limits Graph and Microsoft set."
     },
     {
       "code": "microsoft_defender_entity_identifier",
-      "meaning": "A Microsoft Defender entity mapping lacks an identifier Graph requires of its kind."
+      "meaning": "A Microsoft Defender entity mapping sets more than the four identifier fields Graph accepts."
     },
     {
       "code": "microsoft_defender_entity_kind",
@@ -1618,7 +1618,7 @@ exit: 0
     },
     {
       "code": "microsoft_defender_lookback",
-      "meaning": "A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, or is shorter than its frequency."
+      "meaning": "A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, is shorter than its frequency, or is over 30 days."
     },
     {
       "code": "microsoft_defender_no_entities",
@@ -1630,7 +1630,7 @@ exit: 0
     },
     {
       "code": "microsoft_defender_placeholder_limit",
-      "meaning": "A Microsoft Defender alert title or description references more than three columns."
+      "meaning": "A Microsoft Defender alert title or description references more than the three columns Graph accepts."
     },
     {
       "code": "microsoft_defender_required_columns",
@@ -1662,7 +1662,7 @@ exit: 0
     },
     {
       "code": "microsoft_defender_xdr_schedule",
-      "meaning": "A Microsoft Defender rule whose query reads Defender XDR data has a `schedule.frequency` Defender does not run it at, or a `schedule.lookback` Defender does not take."
+      "meaning": "Retired in opentide 1.3.0; Graph accepts a frequency or lookback outside the ones Microsoft documents, so nothing reports one (microsoft-defender-1.0 1.6)."
     },
     {
       "code": "missing_author",

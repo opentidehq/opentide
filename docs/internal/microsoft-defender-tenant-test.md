@@ -233,11 +233,11 @@ which columns each kind needed to show an entity in the alert: the docs list non
 
 ## 7. Frequencies and lookback bounds
 
-`validate` accepts any `NRT`, `<n>H` or `<n>D`, and checks only that `lookback` is at least
-`frequency` and absent with NRT. For a query that names a Defender XDR table, `lint` and the
-editor also warn (`microsoft_defender_xdr_schedule`, #1890) on a frequency other than `NRT`,
-`1H`, `3H`, `12H` and `24H`, and on a lookback other than the one the docs fix for the frequency
-(4, 12, 48 hours and 30 days).
+`validate` accepts any `NRT`, `<n>H` or `<n>D`, and checks that `lookback` is at least
+`frequency`, at most 30 days and absent with NRT. The probes of 2026-12-11 (#3500) found Graph
+accepting `PT2H`, `PT6H` and `P2D` on a Defender XDR table (stored as `period: Custom`) and refusing
+`P31D` at the enable, so the warning `microsoft_defender_xdr_schedule` (#1890) is retired and the
+30-day bound is an error.
 
 1. Create rules with frequency `PT1H`, `PT3H`, `PT12H`, `PT24H`, `P1D`, then `PT2H`, `PT6H`, `P2D`.
 2. Create rules with `frequency: PT1H` and lookback `PT1H`, `P7D`, `P14D`, `P30D`, `P31D`.
@@ -253,8 +253,8 @@ Graph refuses or ignores a lookback other than the fixed one on a Defender XDR t
 `PT1H`; the rule's `schedule.lookback` in the read-back shows which). If Graph accepts only the
 documented frequencies, the spec can tighten `microsoft_defender_frequency`; the check is
 `schedule` in `crates/opentide-schema/src/objects/platform/microsoft_defender/checks.rs`. If it
-refuses what the warning names, `microsoft_defender_xdr_schedule` becomes an error; if it accepts
-and applies it, the warning goes.
+refuses a frequency, `microsoft_defender_frequency` can say so. Answered on 2026-12-11: the
+warning went and the upper bound came.
 
 ## 8. The client id
 
@@ -289,13 +289,12 @@ the identity model (RFC 0021, Identity).
    alert, and read the alert's title.
 
 **Expected:** record the largest count accepted, and which names are refused, with Graph's message.
-Microsoft documents 20 details per rule and three columns per field (#1890), which `validate`
-reports as the warnings `microsoft_defender_custom_details_limit` and
-`microsoft_defender_placeholder_limit`.
+Microsoft documents 20 details per rule and three columns per field (#1890). Graph refuses a 21st
+detail at the create and a fourth column at the enable (2026-12-11, #3500), so `validate` reports
+`microsoft_defender_custom_details_limit` and `microsoft_defender_placeholder_limit` as errors.
 
 **If not / to record:** limits found become `microsoft_defender_custom_details` constraints in the
-spec and in `checks.rs` (`custom_details`). If Graph refuses the 21st detail or the fourth column,
-the warning becomes an error.
+spec and in `checks.rs` (`custom_details`).
 
 ## 10. Name and alert title conflicts
 
@@ -324,13 +323,13 @@ changelog's Upgrade step, `docs/cli/deploy.md` and the opentidehq/skills Defende
 
 Graph's entity mapping types list their columns, not which are required. Graph checks a rule's
 mappings when it creates the rule and each time it enables it, but not on an update to a disabled
-rule (#1884); whether it checks a rule **created** disabled is an open question (step 1). One rule is
-known from production: a `registryValues` mapping with `valueNameColumn` and no `keyColumn` is
-refused with `HTTP 400 · Entity mapping for type 'RegistryValue' does not include a required
-identifier. Supported identifiers: RegKey | Name` (#1884). opentide enforces it
-(`microsoft_defender_entity_identifier`, the table `ENTITY_IDENTIFIERS` in
-`crates/opentide-schema/src/objects/platform/microsoft_defender.rs`); every other kind needs one
-of its fields.
+rule (#1884); a rule **created** disabled is checked at its enable, not at the create (2026-12-11,
+#3500). One rule is enforced: a mapping sets at most four fields (`Entity 'Machine' must be mapped
+with between 1 and 4 identifiers, but has 5.`), as `microsoft_defender_entity_identifier`. A
+`registryValues` mapping with `valueNameColumn` and no `keyColumn`, refused in #1884, was created
+and enabled in the newer probe, so no kind requires a field now (the table `ENTITY_IDENTIFIERS` in
+`crates/opentide-schema/src/objects/platform/microsoft_defender.rs`); every kind needs one of its
+fields.
 
 1. Create a **disabled** rule whose `registryValues` mapping sets `valueNameColumn` alone, and
    record whether the create is refused (the known 400) or accepted; if accepted, enable it and
@@ -355,8 +354,8 @@ single-column mapping is accepted at create and at enable, except `registryValue
 list names the kind's identifiers). Each becomes a row of `ENTITY_IDENTIFIERS` with
 `Evidence::Observed`, the message as its reference and the date, and a case in
 `crates/opentide-schema/tests/microsoft_defender.rs`; and a spec change (microsoft-defender-1.0,
-Constraints). Step 5 settles `microsoft_defender_impacted_asset_identifier`: it warns, without failing
-`--strict` (`STRICT_EXEMPT_WARNINGS`), on a `hosts` or `accounts` mapping with none of the
+Constraints). Step 5 settles `microsoft_defender_impacted_asset_identifier`: it warns, failing
+`--strict` as any warning does, on a `hosts` or `accounts` mapping with none of the
 columns the custom detection wizard maps to an impacted asset (`DeviceId`, `DeviceName`;
 `AccountObjectId`, `AccountSid`, `AccountUpn`) and none of Sentinel's strong combinations. If the
 weak mappings still show an impacted asset, drop the warning; if Graph refuses them, make it an
