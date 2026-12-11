@@ -3370,7 +3370,6 @@ mod tests {
         ("sysdig_rule_shape", "schema_validation"),
         ("sysdig_tuning_keys", "schema_validation"),
         ("sysdig_priority", "schema_validation"),
-        ("sysdig_source", "schema_validation"),
         ("sysdig_exception_shape", "schema_validation"),
         ("sysdig_definition_name", "schema_validation"),
         ("sysdig_definition_duplicate", "schema_validation"),

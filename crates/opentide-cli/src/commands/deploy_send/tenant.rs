@@ -7,7 +7,7 @@
 use opentide_connectors::connector::Deployer;
 use opentide_connectors::connector::{DeployError, DeployFailure, DeployOutcome, DeployRequest};
 use opentide_connectors::deploy::driver::{
-    Driven, Flow, Prepare, Prepared, TenantHost, drive_tenant,
+    Driven, Flow, Prepare, Prepared, TenantHost, drive_tenant_at_once,
 };
 use opentide_connectors::deploy::outcome::{IdKind, Keeps, keeps};
 use opentide_schema::platforms::PlatformId;
@@ -58,8 +58,20 @@ pub(super) enum Prep {
     Next,
     /// The rule was reported and the tenant's other rules are left out.
     Stop,
+    /// The rule fails with this, reported in its turn: after the rules
+    /// before it, which may still be on the wire ([`Sender::run_tenant_at_once`]).
+    Report(Box<(RuleResult, Raised)>),
     /// Send the request.
     Send(Box<Outgoing>),
+}
+
+/// A rule prepared and not yet reported, in plan order.
+enum Pending {
+    /// Sent: its row, the refusal it carried, whether a failure names the
+    /// rule, and its verb.
+    Sent(RuleResult, Option<StateError>, bool, &'static str),
+    /// Failed before it was sent.
+    Report(RuleResult, Raised),
 }
 
 /// What a platform's deployment state keeps, for a platform plugin too: a
@@ -91,8 +103,8 @@ struct Run<'r, 's, 'c, 'l, 'f, R> {
     /// scope the connector gave it).
     call_fails_tenant: bool,
     prepare: &'r mut Prepare2<'f, 's, 'c, 'l, R>,
-    /// The rule being sent.
-    pending: Option<(RuleResult, Option<StateError>, bool, &'static str)>,
+    /// The rules prepared and not yet reported, in plan order.
+    pending: std::collections::VecDeque<Pending>,
 }
 
 impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
@@ -103,16 +115,36 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         self.connection.rule_begins();
     }
 
+    /// A Datadog rule whose `from: signals` queries name a rule of its
+    /// window waits for it: it reads the id that rule records.
+    fn waits_for(&mut self, rule: &R, window: &[&R]) -> bool {
+        if self.platform != opentide_compile::datadog::PLATFORM {
+            return false;
+        }
+        let named = opentide_compile::datadog::referenced_rules(rule.rule());
+        !named.is_empty()
+            && window
+                .iter()
+                .any(|before| named.iter().any(|uuid| *uuid == before.rule().uuid))
+    }
+
     fn prepare(&mut self, rule: &R) -> Result<Prepare, Raised> {
-        let prepared = (self.prepare)(self.sender, self.connection, self.log, rule)?;
-        let Prep::Send(out) = prepared else {
-            return Ok(match prepared {
-                Prep::Stop => Prepare::Stop,
-                _ => Prepare::Next,
-            });
+        let out = match (self.prepare)(self.sender, self.connection, self.log, rule)? {
+            Prep::Next => return Ok(Prepare::Next),
+            Prep::Stop => return Ok(Prepare::Stop),
+            Prep::Report(failed) => {
+                let (result, raised) = *failed;
+                self.pending.push_back(Pending::Report(result, raised));
+                return Ok(Prepare::Report);
+            }
+            Prep::Send(out) => *out,
         };
-        let out = *out;
-        self.pending = Some((out.result, out.refusal.clone(), out.names_rule, out.verb));
+        self.pending.push_back(Pending::Sent(
+            out.result,
+            out.refusal.clone(),
+            out.names_rule,
+            out.verb,
+        ));
         Ok(Prepare::Send(Box::new(Prepared {
             request: out.request,
             stored: out.stored,
@@ -150,8 +182,58 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
             })
     }
 
+    /// The requests of a window at once (#3415), each with the tenant's
+    /// context, awaited together with Ctrl-C watched.
+    fn send_all(&mut self, requests: &[&DeployRequest]) -> Vec<Result<DeployOutcome, DeployError>> {
+        if let [request] = requests {
+            return vec![self.send(request)];
+        }
+        let context = self.sender.context(self.connection);
+        let deployer = self.deployer;
+        let call_fails_tenant = self.call_fails_tenant;
+        let sends = requests
+            .iter()
+            .map(|request| deployer.deploy(context, request))
+            .collect();
+        let answers = self
+            .sender
+            .block(async { Ok(opentide_connectors::runtime::all(sends).await) });
+        match answers {
+            Ok(answers) => answers
+                .into_iter()
+                .zip(requests)
+                .map(|(answer, request)| {
+                    answer.map(|mut done| {
+                        done.operation = request.operation;
+                        done
+                    })
+                })
+                .collect(),
+            // Interrupted, or the runtime failed: no request has an answer.
+            Err(error) => requests
+                .iter()
+                .map(|_| {
+                    let mut failed = DeployError::from(again(&error));
+                    if call_fails_tenant {
+                        failed.scope = opentide_connectors::connector::DeployScope::Tenant;
+                    }
+                    Err(failed)
+                })
+                .collect(),
+        }
+    }
+
+    fn report(&mut self, _: &R) -> Result<Flow, Raised> {
+        let Some(Pending::Report(result, raised)) = self.pending.pop_front() else {
+            return Ok(Flow::Continue);
+        };
+        self.sender.close(self.log, result, Err(raised))?;
+        Ok(Flow::Continue)
+    }
+
     fn ended(&mut self, rule: &R, driven: Driven) -> Result<Flow, Raised> {
-        let Some((result, refusal, names_rule, verb)) = self.pending.take() else {
+        let Some(Pending::Sent(result, refusal, names_rule, verb)) = self.pending.pop_front()
+        else {
             return Ok(Flow::Continue);
         };
         let at = At {
@@ -188,6 +270,39 @@ impl<'s, 'c> Sender<'s, 'c> {
         call_fails_tenant: bool,
         prepare: &mut Prepare2<'_, 's, 'c, 'l, R>,
     ) -> Result<(), Raised> {
+        self.run_tenant_at_once(
+            platform,
+            tenant,
+            connection,
+            deployer,
+            rules,
+            log,
+            call_fails_tenant,
+            prepare,
+            1,
+        )
+    }
+
+    /// [`run_tenant`](Self::run_tenant), up to *width* rules' requests sent
+    /// at once and each rule reported in plan order (#3415): a rule that
+    /// fails before it is sent answers [`Prep::Report`], to be reported in
+    /// its turn.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "run_tenant's arguments and the width"
+    )]
+    pub(super) fn run_tenant_at_once<'l, R: Ruled>(
+        &mut self,
+        platform: &str,
+        tenant: &str,
+        connection: &Connection,
+        deployer: &dyn Deployer,
+        rules: impl IntoIterator<Item = R>,
+        log: &mut DeployLog<'l>,
+        call_fails_tenant: bool,
+        prepare: &mut Prepare2<'_, 's, 'c, 'l, R>,
+        width: usize,
+    ) -> Result<(), Raised> {
         let root = self.workspace.root().to_path_buf();
         let mut run = Run {
             sender: self,
@@ -198,8 +313,23 @@ impl<'s, 'c> Sender<'s, 'c> {
             tenant,
             call_fails_tenant,
             prepare,
-            pending: None,
+            pending: std::collections::VecDeque::new(),
         };
-        drive_tenant(rules, &mut run, &OsFs, &root)
+        drive_tenant_at_once(rules, &mut run, &OsFs, &root, width)
+    }
+}
+
+/// The error of a window's sends, once more for each of its requests: an
+/// interrupt is one for each.
+fn again(error: &opentide_connectors::ConnectorError) -> opentide_connectors::ConnectorError {
+    match error {
+        opentide_connectors::ConnectorError::Cancelled => {
+            opentide_connectors::ConnectorError::Cancelled
+        }
+        other => opentide_connectors::ConnectorError::Crashed {
+            platform: String::new(),
+            tenant: String::new(),
+            message: other.text(),
+        },
     }
 }

@@ -3787,6 +3787,7 @@ pub mod mask;
 pub mod node;
 pub mod std_specs;
 pub mod suggest;
+pub mod sysdig;
 pub mod text;
 pub mod text_bound;
 pub mod tree;
@@ -4169,8 +4170,10 @@ pub mod codes {
             => "A tuning (`append_to_rule`) inherits `output`, `priority`, `policies`, `source`, and `name` from the rule it tunes, so it must not set them.";
         SYSDIG_PRIORITY = "sysdig_priority"
             => "`priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively.";
-        SYSDIG_SOURCE = "sysdig_source"
-            => "`source` is not an event source name (`[a-z][a-z0-9_]*`).";
+        SYSDIG_SOURCE_UNKNOWN = "sysdig_source_unknown" suggests Replacement
+            => "`source` is not an event source Sysdig runs (`awscloudtrail`, not the upstream plugin's `aws_cloudtrail`): Sysdig stores such a rule but never validates nor runs it.";
+        SYSDIG_SOURCE_MANAGED_ONLY = "sysdig_source_managed_only"
+            => "`source` is one only Sysdig-managed policies hold (`observation`): Sysdig refuses a custom rule of it.";
         SYSDIG_EXCEPTION_SHAPE = "sysdig_exception_shape"
             => "An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`).";
         SYSDIG_DEFINITION_NAME = "sysdig_definition_name"

@@ -24,6 +24,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod hunts;
 mod searches;
 
 use super::interrupt::watched;
@@ -532,13 +533,7 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
         Ok(batches) => batches,
         Err(message) => return Live::of(failed(Some(platform), &message, ExitCode::Failure)),
     };
-    let reach = Reach {
-        runs: &runs,
-        tenants: batches
-            .iter()
-            .map(|batch| (batch.tenant.name.clone(), batch.rules.len()))
-            .collect(),
-    };
+    let reach = Reach::of(&runs, platform, &batches);
     if reach.tenants.is_empty() {
         let reaches_any = runs != strategy::DEPLOYABLE.to_vec()
             && batches_reach_any(platform, uuids, &tables, args.wide, workspace, &compile_cx);
@@ -795,7 +790,24 @@ struct Reach<'a> {
     tenants: Vec<(String, usize)>,
 }
 
-impl Reach<'_> {
+impl<'a> Reach<'a> {
+    /// The tenants of `batches`, each with the queries its check sends
+    /// ([`queries_sent`]).
+    fn of(runs: &'a RunStrategies, platform: &str, batches: &[Batch]) -> Self {
+        Self {
+            runs,
+            tenants: batches
+                .iter()
+                .map(|batch| {
+                    (
+                        batch.tenant.name.clone(),
+                        queries_sent(platform, &batch.rules),
+                    )
+                })
+                .collect(),
+        }
+    }
+
     /// The queries sent, over every tenant.
     fn queries(&self) -> usize {
         self.tenants.iter().map(|(_, count)| count).sum()
@@ -1213,6 +1225,21 @@ fn batches_reach_any(
 }
 
 // ---------------------------------------------------------------- the checks
+
+/// The queries a tenant's check sends: one a rule, and on Datadog one more
+/// for each of its rules' `system: datadog` hunts (#3416).
+fn queries_sent(platform: &str, rules: &[Sent]) -> usize {
+    let hunts: usize = if platform == hunts::PLATFORM {
+        rules
+            .iter()
+            .filter(|sent| sent.rule.block(platform).is_some())
+            .map(|sent| hunts::of(&sent.rule).len())
+            .sum()
+    } else {
+        0
+    };
+    rules.len() + hunts
+}
 
 /// Where a rule is written: its file, and the line of its query's key.
 #[derive(Clone, Debug, Default)]
@@ -2544,13 +2571,23 @@ async fn datadog(
                 tenant: &tenant.name,
                 ids: &ids,
             };
-            let compiled = match opentide_compile::datadog::compile_deployment_with(
+            match opentide_compile::datadog::compile_deployment_with(
                 compile,
                 rule,
                 Some(&batch.table),
                 references,
             ) {
-                Ok(compiled) => compiled,
+                Ok(compiled) => {
+                    let found = watched(
+                        check_rule(&session, &compiled.body),
+                        &cancel,
+                        cx.interrupted,
+                    )
+                    .await;
+                    if let Next::Tenant = datadog_outcome(&mut run, rule, found, report)? {
+                        break;
+                    }
+                }
                 Err(error) => {
                     // The compiler's code (an alias the tenant lacks, a named
                     // rule with no id there) leads the reason.
@@ -2558,16 +2595,12 @@ async fn datadog(
                     report
                         .checks
                         .push(rejected(platform, rule, &tenant.name, None, &reason));
-                    continue;
                 }
-            };
-            let found = watched(
-                check_rule(&session, &compiled.body),
-                &cancel,
-                cx.interrupted,
-            )
-            .await;
-            if let Next::Tenant = datadog_outcome(&mut run, rule, found, report)? {
+            }
+            // Its hunts after it, on Logs Search (#3416).
+            if let Next::Tenant =
+                hunts::check(&session, &mut run, rule, cx, &cancel, report).await?
+            {
                 break;
             }
         }
@@ -3164,6 +3197,26 @@ mod tests {
     fn rule(yaml: &str) -> opentide_compile::Rule {
         let document = opentide_schema::node::load(yaml).unwrap();
         opentide_compile::Rule::new(document.root_node().unwrap(), None)
+    }
+
+    /// #3416: a tenant's Datadog check sends one query a rule and one a
+    /// `system: datadog` hunt of its rules with a block; another platform's
+    /// sends one a rule, whatever hunts its rules carry.
+    #[test]
+    fn a_datadog_check_counts_each_rules_datadog_hunts() {
+        let hunts = "response:\n  procedure:\n    searches:\n      - system: datadog\n        \
+                     query: a\n      - system: datadog\n        query: b\n";
+        let sent = |yaml: String| Sent { rule: rule(&yaml) };
+        let rules = [
+            sent(format!(
+                "name: A\nconfigurations:\n  datadog: {{}}\n  splunk: {{}}\n{hunts}"
+            )),
+            sent("name: B\nconfigurations:\n  datadog: {}\n".to_owned()),
+            sent(format!("name: C\nconfigurations:\n  splunk: {{}}\n{hunts}")),
+        ];
+        assert_eq!(queries_sent("datadog", &rules), 5);
+        assert_eq!(queries_sent("splunk", &rules), 3);
+        assert_eq!(queries_sent("datadog", &[]), 0);
     }
 
     fn rejected_check(file: Option<&str>) -> RuleCheck {

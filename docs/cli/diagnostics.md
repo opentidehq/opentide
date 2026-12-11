@@ -93,7 +93,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_concurrent_modification`](#datadog_concurrent_modification) | The Datadog rule changed between deploy's read and its update. |
 | [`datadog_condition`](#datadog_condition) | A case's condition does not parse, names an unknown query, does not suit the method or the window, or a query is in no condition. |
 | [`datadog_condition_mixed`](#datadog_condition_mixed) | A condition mixes `&&` and `||` without parentheses, and Datadog does not document their precedence in a condition. |
-| [`datadog_create_unconfirmed`](#datadog_create_unconfirmed) | A Datadog create got no answer, or a server error, so it may or may not have happened. |
+| [`datadog_create_confirmed`](#datadog_create_confirmed) | A Datadog create went unconfirmed, and the org's rules held the rule it made: its id is recorded. |
+| [`datadog_create_unconfirmed`](#datadog_create_unconfirmed) | A Datadog create got no answer, or a server error, and deploy could not find out whether it happened. |
 | [`datadog_curly_quote`](#datadog_curly_quote) | A Datadog search holds a curly quote, which is not a quote: the words around it are searched as separate terms. |
 | [`datadog_detached_operator`](#datadog_detached_operator) | A Datadog exclusion `-` is followed by a space. |
 | [`datadog_detection_option`](#datadog_detection_option) | A `detection` key the method does not take, or a `new_value` setting Datadog refuses. |
@@ -115,6 +116,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_regex`](#datadog_regex) | A Datadog search term holds `~` or `^`: the search syntax has no regular expression, fuzzy or boost operator. |
 | [`datadog_request_failed`](#datadog_request_failed) | Datadog answered a rule's request with an error other than a refusal of the rule. |
 | [`datadog_rule_default`](#datadog_rule_default) | The id a deployment state names is a Datadog default rule, which opentide never changes. |
+| [`datadog_rule_duplicated`](#datadog_rule_duplicated) | A Datadog create went unconfirmed, and more than one of the org's rules holds the rule's uuid tag. |
 | [`datadog_rule_invalid`](#datadog_rule_invalid) | Datadog refused the rule: its validation, or a write, answered `400`. |
 | [`datadog_rule_missing`](#datadog_rule_missing) | The rule a deployment state names no longer exists on the Datadog tenant. |
 | [`datadog_rule_recreated`](#datadog_rule_recreated) | The rule a deployment state names was gone, and deploy created it again. |
@@ -499,7 +501,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_rule_shape`](#sysdig_rule_shape) | A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both. |
 | [`sysdig_rule_write_dropped`](#sysdig_rule_write_dropped) | Sysdig answered a rule update without applying it. |
 | [`sysdig_snapshot_drift`](#sysdig_snapshot_drift) | A Sysdig tenant's snapshot in the workspace differs from the tenant. |
-| [`sysdig_source`](#sysdig_source) | `source` is not an event source name (`[a-z][a-z0-9_]*`). |
+| [`sysdig_source`](#sysdig_source) | Retired in opentide 1.3.0; `sysdig_source_unknown`, at the block's `source`, with the source to write (sysdig-1.1). |
+| [`sysdig_source_managed_only`](#sysdig_source_managed_only) | The Sysdig block's `source` is one only Sysdig-managed policies hold. |
+| [`sysdig_source_unknown`](#sysdig_source_unknown) | The Sysdig block's `source` is not an event source Sysdig runs. |
 | [`sysdig_sync_failed`](#sysdig_sync_failed) | A Sysdig tenant's snapshot could not be read from the tenant, or written into the workspace. |
 | [`sysdig_tuning_keys`](#sysdig_tuning_keys) | A tuning (`append_to_rule`) inherits `output`, `priority`, `policies`, `source`, and `name` from the rule it tunes, so it must not set them. |
 | [`technique_not_enterprise`](#technique_not_enterprise) | The ATT&CK technique is not in the Enterprise matrix that Elastic maps. |
@@ -2048,11 +2052,27 @@ configurations:
 
 Add parentheses (`a > 1 || (b > 1 && c > 1)`), split the condition into two cases, which Datadog tests in order, or keep to one operator.
 
+## datadog_create_confirmed
+
+A Datadog create went unconfirmed, and the org's rules held the rule it made: its id is recorded.
+
+Severity: warning. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). The create timed out, the connection was reset, or Datadog answered `5xx`. Deploy then listed the org's custom rules and found exactly one tagged `opentide_uuid:<uuid>` with the rule's uuid, so it recorded that rule's id as the create's, and sent nothing again.
+
+### Example
+
+```text illustrative
+datadog_create_confirmed: the create of 'Okta brute force followed by a successful login' was not confirmed, and the org's rules hold one tagged opentide_uuid:2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11: Datadog rule abc-def-ghi, whose id is recorded
+```
+
+### How to fix
+
+Nothing to fix: commit the updated `.opentide/states/deployment/` shard. The next deploy compares the recorded rule with the block and updates it if they differ.
+
 ## datadog_create_unconfirmed
 
-A Datadog create got no answer, or a server error, so it may or may not have happened.
+A Datadog create got no answer, or a server error, and deploy could not find out whether it happened.
 
-Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). The create timed out, the connection was reset, or Datadog answered `5xx`. Datadog may have created the rule, but its id never reached opentide. Deploy never sends a create again.
+Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). The create timed out, the connection was reset, or Datadog answered `5xx`, so Datadog may have created the rule without its id reaching opentide. Deploy then lists the org's custom rules to look for one tagged `opentide_uuid:<uuid>` (`datadog_create_confirmed`, `datadog_rule_duplicated`); this code is reported when that listing fails (its error is the line's `listing`), or when no rule was listed and the create sent once more went unanswered too. Deploy sends a create at most twice.
 
 ### Example
 
@@ -2454,6 +2474,22 @@ datadog_rule_default: Datadog rule def-000-u7q is a default rule, which opentide
 ### How to fix
 
 Remove the id from `.opentide/states/deployment/<uuid>.json`: the next deploy creates a rule of its own.
+
+## datadog_rule_duplicated
+
+A Datadog create went unconfirmed, and more than one of the org's rules holds the rule's uuid tag.
+
+Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). The create timed out, the connection was reset, or Datadog answered `5xx`. Deploy then listed the org's custom rules and found several tagged `opentide_uuid:<uuid>` with the rule's uuid, so it cannot tell which one is the rule. It records none, and sends nothing again.
+
+### Example
+
+```text illustrative
+datadog_rule_duplicated: the create of 'Okta brute force followed by a successful login' was not confirmed, and the org's rules hold 2 tagged opentide_uuid:2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11: abc-def-ghi, jkl-mno-pqr. Delete all but one in Datadog and record its id in .opentide/states/deployment/, or delete them all and deploy again
+```
+
+### How to fix
+
+In Datadog, delete every rule the message names but one, and record that one's id under `platforms.datadog.<tenant>` in `.opentide/states/deployment/<uuid>.json`. Or delete them all and deploy again.
 
 ## datadog_rule_invalid
 
@@ -9291,19 +9327,66 @@ Run `opentide sync sysdig --tenant <tenant>`, review what changed on the tenant 
 
 ## sysdig_source
 
-`source` is not an event source name (`[a-z][a-z0-9_]*`).
+Retired in opentide 1.3.0; `sysdig_source_unknown`, at the block's `source`, with the source to write (sysdig-1.1).
 
-Named by `opentide validate`: the Sysdig block's model check reports a `schema_validation` finding on the object whose message lists the codes it broke (`SysdigConfig validation failed with code(s): ...`), and an editor running `opentide lsp start` shows that finding. The analysis engine reported it a second time until UC-2.6; `opentide validate` is the one authority for the block's constraints.
+Severity: error, while it was reported. The Sysdig block's `source` was not an event source name (`[a-z][a-z0-9_]*`).
+
+Until opentide 1.3.0, `opentide validate` named it in the Sysdig block's `schema_validation` finding (`SysdigConfig validation failed with code(s): ...`). sysdig-1.1 names the sources Sysdig runs, so any other value, malformed or not, is `sysdig_source_unknown` at `configurations.sysdig.source`, with the closest source suggested (`K8s-Audit`: `k8s_audit`). No command reports `sysdig_source` now.
 
 ### Example
 
 ```text
-opentide validate
+opentide explain sysdig_source_unknown
 ```
 
 ### How to fix
 
-Change the file where the frame points, then run `opentide validate` again.
+Nothing to fix: no command reports this code any more. A suppression list or SARIF baseline that names it can drop it.
+
+## sysdig_source_managed_only
+
+The Sysdig block's `source` is one only Sysdig-managed policies hold.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at `configurations.sysdig.source`, and shown by an editor running `opentide lsp start`. Sysdig's `observation` rules (`obs.occurs`, `obs.link`) belong to the policies Sysdig maintains; Sysdig refuses to create or change a custom rule of that source (`400 Rules with a source=observation can not be created in or modified by individual updates`), so the deploy would fail.
+
+### Example
+
+```yaml
+configurations:
+  sysdig:
+    source: observation
+    condition: obs.occurs["..."]
+```
+
+### How to fix
+
+Write the rule against a source a custom rule may name, usually `syscall` (its process, file and network fields), and leave Sysdig's managed `observation` rules to Sysdig.
+
+## sysdig_source_unknown
+
+The Sysdig block's `source` is not an event source Sysdig runs.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at `configurations.sysdig.source`, and shown by an editor running `opentide lsp start`. Sysdig runs these sources: `syscall` (the default), `awscloudtrail`, `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`, `guardduty` and `windows`. The commonest case is `aws_cloudtrail`, the upstream Falco plugin's name: Sysdig accepts a rule of that source with `200`, but never validates nor runs it, hides it from its rule summaries, and refuses to join it to an `awscloudtrail` policy, so the deploy that follows fails too. A malformed name (`K8s-Audit`) is the same finding: since sysdig-1.1 it replaces `sysdig_source`, which only checked the name's shape. When the name is that alias or a near miss of a source, the finding suggests the source; `opentide validate --fix` applies a suggestion that spells the same name in another case or with other separators (`aws_cloudtrail` to `awscloudtrail`, `AzureEntra` to `azure_entra`); one with a digit in it (`K8s-Audit` to `k8s_audit`), or a near miss with other letters (`gcp_auditlogs`), is offered as a fix to review, not applied.
+
+### Example
+
+```yaml
+configurations:
+  sysdig:
+    source: aws_cloudtrail   # the upstream plugin's name; Sysdig never runs it
+    condition: ct.name = "DeleteTrail"
+```
+
+### How to fix
+
+Write the source as Sysdig names it, or run `opentide validate --fix`:
+
+```yaml
+configurations:
+  sysdig:
+    source: awscloudtrail
+    condition: ct.name = "DeleteTrail"
+```
 
 ## sysdig_sync_failed
 

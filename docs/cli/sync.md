@@ -42,7 +42,10 @@ git diff.
 A sync writes a tenant's folder as one change: it lays the new files out in a hidden folder
 beside it (the files that did not change linked or copied, so they keep their times) and puts that
 folder in the old one's place. A run stopped part way leaves the snapshot as it was, never new
-data beside an old `meta.json`; the next sync clears what it left. A tenant whose name cannot name a
+data beside an old `meta.json`. A run stopped between moving the old folder aside and moving the
+new one in leaves the snapshot in `.<tenant>.old-<pid>`: `--check` reads it there, and the next
+sync puts it back. The next sync then clears the rest of what the stopped run left (only that
+tenant's own `.<tenant>.staging-<pid>` and `.<tenant>.old-<pid>` folders). A tenant whose name cannot name a
 folder on every system (a path such as `../x`, a dot or space at its end, a character Windows
 refuses, or a device name such as `CON` or `NUL`) fails, and nothing is written for it.
 

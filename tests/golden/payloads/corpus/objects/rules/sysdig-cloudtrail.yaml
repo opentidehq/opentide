@@ -20,5 +20,5 @@ configurations:
     enabled: true
     schema: platform::sysdig::1.0
     status: DISABLED
-    source: aws_cloudtrail
+    source: awscloudtrail
     condition: ct.name = ConsoleLogin and ct.error exists

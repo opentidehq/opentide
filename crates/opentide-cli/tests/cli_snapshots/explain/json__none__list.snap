@@ -333,8 +333,12 @@ exit: 0
       "meaning": "A condition mixes `&&` and `||` without parentheses, and Datadog does not document their precedence in a condition."
     },
     {
+      "code": "datadog_create_confirmed",
+      "meaning": "A Datadog create went unconfirmed, and the org's rules held the rule it made: its id is recorded."
+    },
+    {
       "code": "datadog_create_unconfirmed",
-      "meaning": "A Datadog create got no answer, or a server error, so it may or may not have happened."
+      "meaning": "A Datadog create got no answer, or a server error, and deploy could not find out whether it happened."
     },
     {
       "code": "datadog_curly_quote",
@@ -419,6 +423,10 @@ exit: 0
     {
       "code": "datadog_rule_default",
       "meaning": "The id a deployment state names is a Datadog default rule, which opentide never changes."
+    },
+    {
+      "code": "datadog_rule_duplicated",
+      "meaning": "A Datadog create went unconfirmed, and more than one of the org's rules holds the rule's uuid tag."
     },
     {
       "code": "datadog_rule_invalid",
@@ -1958,7 +1966,15 @@ exit: 0
     },
     {
       "code": "sysdig_source",
-      "meaning": "`source` is not an event source name (`[a-z][a-z0-9_]*`)."
+      "meaning": "Retired in opentide 1.3.0; `sysdig_source_unknown`, at the block's `source`, with the source to write (sysdig-1.1)."
+    },
+    {
+      "code": "sysdig_source_managed_only",
+      "meaning": "The Sysdig block's `source` is one only Sysdig-managed policies hold."
+    },
+    {
+      "code": "sysdig_source_unknown",
+      "meaning": "The Sysdig block's `source` is not an event source Sysdig runs."
     },
     {
       "code": "sysdig_sync_failed",
@@ -2301,13 +2317,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "572 diagnostic codes",
+  "message": "576 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 572
+    "codes": 576
   }
 }
 
