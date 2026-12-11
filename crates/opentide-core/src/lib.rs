@@ -4710,8 +4710,27 @@ pub enum EngineError {
 #[cfg(test)]
 mod tests {
     use super::{
-        CharLines, char_offset, end_on_last_line, nonempty_range, utf16_prefix, utf16_to_points,
+        CharLines, CompletionItem, char_offset, end_on_last_line, nonempty_range, utf16_prefix,
+        utf16_to_points,
     };
+
+    /// An item inserts its label unless it says otherwise, and its insert
+    /// text is serialised only when it has one (#3453).
+    #[test]
+    fn an_item_inserts_its_own_text_when_it_has_one() {
+        let plain = CompletionItem::new("101", "value");
+        assert_eq!(plain.insert_text, None);
+        assert!(
+            !serde_json::to_string(&plain)
+                .unwrap()
+                .contains("insert_text")
+        );
+        let policy = CompletionItem::new("Runtime · falco · 101", "value")
+            .with_insert_text("101  # Runtime");
+        assert_eq!(policy.insert_text.as_deref(), Some("101  # Runtime"));
+        let json = serde_json::to_value(&policy).unwrap();
+        assert_eq!(json["insert_text"], "101  # Runtime");
+    }
 
     const TEXTS: [&str; 6] = ["", "a", "é😀b", "a\r\nb\n", "😀😀\n\né", "x\ny😀z\n"];
 
