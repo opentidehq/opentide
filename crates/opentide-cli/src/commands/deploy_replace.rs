@@ -131,11 +131,9 @@ fn replaced_rows(
     touched.then_some(rows)
 }
 
-/// The dry run's Sysdig replacements (#3509), in `changes`.
+/// The dry run's Sysdig replacements (#3509), in `changes`: a run that
+/// fails for another rule still shows them.
 pub(crate) fn with_replacements(dry: &mut DryRun, workspace: &opentide_workspace::Workspace) {
-    if !dry.outcome.ok() {
-        return;
-    }
     let Some(Json::Array(changes)) = dry.result.get("changes") else {
         return;
     };

@@ -700,7 +700,8 @@ fn bind_good(ws: &Path, name: &str) {
 
 /// #3509: Sysdig keeps a rule's name on update, so a deploy replaces a rule
 /// whose name differs from its binding's; the dry run says so, with the old
-/// and the new name, and `--json` names the rule it retires.
+/// and the new name, and `--json` names the rule it retires; a binding
+/// under the block's own name is an update.
 #[test]
 fn a_dry_run_shows_a_renamed_sysdig_rule_as_a_replacement() {
     let ws = workspace();
@@ -745,31 +746,26 @@ fn a_dry_run_shows_a_renamed_sysdig_rule_as_a_replacement() {
         changes[0].get("replaces_name"),
         Some(&Json::str("Old name"))
     );
-    let _ = std::fs::remove_dir_all(&ws);
-}
-
-/// #3509: a binding under the block's own name is an update, with no
-/// `replaces`.
-#[test]
-fn a_dry_run_shows_an_unrenamed_sysdig_rule_as_an_update() {
-    let ws = workspace();
+    // Bound under the block's own name: an update, with no `replaces`.
     bind_good(&ws, "Rule b2");
-    let args = [
-        "--json",
-        "deploy",
-        "--strategy",
-        "PREVIEW",
-        "--uuid",
-        GOOD,
-        "--dry-run",
-    ];
     let ran = deploy(&ws, &args, &[("SYSDIG_TOKEN", "set".to_owned())]);
-    let document = Json::parse(&ran.stdout).unwrap();
+    assert!(
+        ran.stdout
+            .contains("~ update  Rule b2  …0000000000b2  status STAGING\n"),
+        "{}",
+        ran.stdout
+    );
+    let json = deploy(
+        &ws,
+        &[&["--json"], &args[..]].concat(),
+        &[("SYSDIG_TOKEN", "set".to_owned())],
+    );
+    let document = Json::parse(&json.stdout).unwrap();
     let Some(Json::Array(changes)) = document.get("changes") else {
-        panic!("{}", ran.stdout);
+        panic!("{}", json.stdout);
     };
     assert_eq!(changes[0].get("action"), Some(&Json::str("update")));
-    assert_eq!(changes[0].get("replaces"), None, "{}", ran.stdout);
-    assert_eq!(changes[0].get("replaces_name"), None, "{}", ran.stdout);
+    assert_eq!(changes[0].get("replaces"), None, "{}", json.stdout);
+    assert_eq!(changes[0].get("replaces_name"), None, "{}", json.stdout);
     let _ = std::fs::remove_dir_all(&ws);
 }

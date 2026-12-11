@@ -934,12 +934,15 @@ fn plan_header(result: &Json, summary: &Object) -> Text {
 fn plan_row(row: &Json, payloads: Option<&Json>) -> Vec<Text> {
     let (bold, dim) = (Style::new().bold(), Style::new().dimmed());
     // A rule a dry run read (#3437) shows what a real run would do.
-    let mut action = json_text(row.get("outcome").or_else(|| row.get("action")));
+    let action = json_text(row.get("outcome").or_else(|| row.get("action")));
     let replace = super::deploy_replace::replace_note(row, payloads);
-    if replace.is_some() && action == "update" {
-        action = "replace".to_owned();
-    }
-    let (mut glyph, mut label, mut style) = row_style(&action);
+    // A Sysdig update that replaces its rule (#3509).
+    let shown = if replace.is_some() && action == "update" {
+        "replace"
+    } else {
+        action.as_str()
+    };
+    let (mut glyph, mut label, mut style) = row_style(shown);
     if row.get("fails") == Some(&Json::Bool(true)) {
         // Its frame prints below; the row must not promise a create.
         (glyph, label, style) = (
