@@ -1937,12 +1937,13 @@ ops = [
 [[kind]]
 id = "falco-unknown-event"
 codes = ["falco_unknown_event"]
-severity = "error"
-command = ["validate"]
+severity = "warning"
+command = ["lint"]
 target = { family = "rule", platform = "sysdig" }
 ops = [
     { op = "set", path = "configurations.sysdig.condition", value = "evt.type = opne and proc.name = bash\n" },
 ]
+note = "a warning in a Sysdig block (sysdig-1.1): an event type libsinsp lacks may be the Sysdig agent's own (#3454); plain Falco refuses it, which the engine's tests hold"
 
 [[kind]]
 id = "falco-unknown-field"

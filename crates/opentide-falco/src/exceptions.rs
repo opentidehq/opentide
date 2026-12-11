@@ -161,7 +161,8 @@ fn valid_lhs(field: &str, source: &str) -> Result<(), LhsError> {
 )]
 pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
     let mut out = Vec::new();
-    let source = ctx.source();
+    let field_source = ctx.field_source();
+    let source = field_source.as_ref();
     let known_source = Catalog::cached().source(source).is_some();
     let mut seen = std::collections::BTreeSet::new();
     for (index, ex) in exceptions.iter().enumerate() {

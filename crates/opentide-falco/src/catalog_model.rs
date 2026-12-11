@@ -23,6 +23,11 @@ pub struct SysdigSource {
     /// The upstream Falco source of the same events (`aws_cloudtrail`).
     #[serde(default)]
     pub upstream: Option<String>,
+    /// The profile extends the upstream source's fields with the names it
+    /// serves, instead of being those names alone (`syscall`): it applies to
+    /// a Sysdig block only ([`crate::catalog::sysdig_key`]).
+    #[serde(default)]
+    pub extends: bool,
     pub description: String,
     /// Where the field names were read, and when.
     pub provenance: String,
