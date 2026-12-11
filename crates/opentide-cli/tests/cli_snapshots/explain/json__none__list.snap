@@ -1889,6 +1889,10 @@ exit: 0
       "meaning": "A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event."
     },
     {
+      "code": "sysdig_create_unconfirmed",
+      "meaning": "A Sysdig rule create got no answer, or a server error, so whether the rule exists is unknown."
+    },
+    {
       "code": "sysdig_definition_duplicate",
       "meaning": "A name is defined more than once across the block's macros and lists."
     },
@@ -1899,6 +1903,10 @@ exit: 0
     {
       "code": "sysdig_definition_order",
       "meaning": "A block macro uses itself or a macro defined after it: Falco gives a macro no view of itself or later macros, and refuses it as an undefined macro."
+    },
+    {
+      "code": "sysdig_deploy_partial",
+      "meaning": "Some of a Sysdig rule's writes landed and some did not."
     },
     {
       "code": "sysdig_exception_shape",
@@ -1913,6 +1921,34 @@ exit: 0
       "meaning": "A block list names itself as one of its items, so its own name stays in the expanded condition."
     },
     {
+      "code": "sysdig_policy_id",
+      "meaning": "An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice."
+    },
+    {
+      "code": "sysdig_policy_managed",
+      "meaning": "A runtime policy a Sysdig rule should join is managed by Sysdig."
+    },
+    {
+      "code": "sysdig_policy_missing",
+      "meaning": "A runtime policy a Sysdig rule should join is not on the tenant."
+    },
+    {
+      "code": "sysdig_policy_name",
+      "meaning": "A Sysdig policy is given by its name, where sysdig-1.1 names a policy by its integer id."
+    },
+    {
+      "code": "sysdig_policy_renamed",
+      "meaning": "A runtime policy has another name on the tenant than its label in the tenant setup."
+    },
+    {
+      "code": "sysdig_policy_required",
+      "meaning": "A new Sysdig rule joins no runtime policy."
+    },
+    {
+      "code": "sysdig_policy_type_mismatch",
+      "meaning": "A runtime policy a Sysdig rule should join has a type that does not run the rule's source."
+    },
+    {
       "code": "sysdig_policy_write_conflict",
       "meaning": "A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either."
     },
@@ -1923,6 +1959,18 @@ exit: 0
     {
       "code": "sysdig_rate_limited",
       "meaning": "Sysdig's rate limit held after the waits a deploy allows."
+    },
+    {
+      "code": "sysdig_request_failed",
+      "meaning": "A Sysdig request failed for a reason no other Sysdig code names."
+    },
+    {
+      "code": "sysdig_rule_invalid",
+      "meaning": "Sysdig's server-side validation refused the rule."
+    },
+    {
+      "code": "sysdig_rule_name_taken",
+      "meaning": "Another rule on the Sysdig tenant already has the name of the rule deploy would create."
     },
     {
       "code": "sysdig_rule_shape",
@@ -1938,11 +1986,27 @@ exit: 0
     },
     {
       "code": "sysdig_source",
-      "meaning": "`source` is not an event source name (`[a-z][a-z0-9_]*`)."
+      "meaning": "Retired in opentide 1.3.0; `sysdig_source_unknown`, at the block's `source`, with the source to write (sysdig-1.1)."
+    },
+    {
+      "code": "sysdig_source_managed_only",
+      "meaning": "The Sysdig block's `source` is one only Sysdig-managed policies hold."
+    },
+    {
+      "code": "sysdig_source_unknown",
+      "meaning": "The Sysdig block's `source` is not an event source Sysdig runs."
     },
     {
       "code": "sysdig_sync_failed",
       "meaning": "A Sysdig tenant's snapshot could not be read from the tenant, or written into the workspace."
+    },
+    {
+      "code": "sysdig_tenant_unauthorized",
+      "meaning": "A Sysdig tenant refused the API token."
+    },
+    {
+      "code": "sysdig_tenant_unreachable",
+      "meaning": "A Sysdig tenant could not be reached."
     },
     {
       "code": "sysdig_tuning_keys",
@@ -2281,13 +2345,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "567 diagnostic codes",
+  "message": "583 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 567
+    "codes": 583
   }
 }
 
