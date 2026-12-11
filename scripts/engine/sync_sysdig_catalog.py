@@ -147,7 +147,8 @@ def owning_class(name: str, upstream_rows: list[dict], base: str | None) -> str:
     prefix with `name` (`ct.request` for `ct.request.rolename`): libsinsp tries a
     class's fields together, longest name first, so a Sysdig-only field must sit
     in the class whose shorter field would otherwise swallow it. `sysdig` when no
-    upstream field shares even the first segment."""
+    upstream field shares even the first segment. Rows of every source (`*`,
+    libsinsp's `evt.*`) are skipped: they are not `base`'s plugin's."""
     best, best_len = "sysdig", 0
     parts = name.split(".")
     for row in upstream_rows:

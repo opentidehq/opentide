@@ -1,0 +1,5 @@
+- **`opentide validate` reports a KQL name that names nothing, where Kusto rejects it** ([#3442](https://github.com/opentidehq/opentide/issues/3442)). `print y`, `let X = 1; print x`, `let X = 1; datatable(A:long)[1] | where A == x` and `let T = datatable(A:long)[1]; t | take 1` passed, though Kusto rejects each.
+  - **In `print`:** `print` reads no table, so a name there is now a `kql_unknown_column` unless it is a `let` name, a parameter, a function, or a name the workspace declares in `visibility.toml`. The same applies to a `print` item that reads the one before it (`print a = 1, b = a + 1`).
+  - **Case:** a name that matches a column, or a `let` name or parameter in scope, only once case is ignored is now an error wherever the columns are all known, and the right spelling is suggested. On a documented table, only a column in another case counts, since the table may have columns the catalog doesn't list.
+  - **Table names:** a table name that is a `let` name in scope in another case is now a `kql_table_misspelt`, unless the workspace declares it.
+  - **Not reported:** a name where the columns are not known (`Foo_CL`).

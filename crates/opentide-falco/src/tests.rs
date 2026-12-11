@@ -1208,6 +1208,46 @@ fn a_field_of_another_source_names_that_source() {
     assert!(!message.contains("Sysdig serves"), "{message}");
 }
 
+/// #3468 review: a field of another source names that source, by Sysdig's
+/// name in a Sysdig block; only the upstream plugin's own unserved fields
+/// read "not a field Sysdig serves".
+#[test]
+fn other_source_messages_name_the_source_as_the_block_writes_it() {
+    let message = |text: &str, source: &str, sysdig: bool| {
+        let ctx = crate::Context {
+            source: Some(source.into()),
+            sysdig,
+            ..crate::Context::default()
+        };
+        crate::analyze_with(text, &ctx)
+            .diagnostics
+            .into_iter()
+            .find(|d| d.code == opentide_core::codes::FALCO_UNKNOWN_FIELD)
+            .map(|d| d.message)
+            .unwrap_or_default()
+    };
+    let proc = message("proc.name = x", "awscloudtrail", true);
+    assert!(
+        proc.contains("is a field of the `syscall` source"),
+        "{proc}"
+    );
+    let ct = message("ct.name = x", "syscall", true);
+    assert!(
+        ct.contains("is a field of the `awscloudtrail` source"),
+        "{ct}"
+    );
+    let plain = message("ct.name = x", "syscall", false);
+    assert!(
+        plain.contains("is a field of the `aws_cloudtrail` source"),
+        "{plain}"
+    );
+    let unserved = message("ct.time exists", "awscloudtrail", true);
+    assert!(
+        unserved.contains("is not a field Sysdig serves for the `awscloudtrail` source"),
+        "{unserved}"
+    );
+}
+
 /// The codes and severities of a condition under a context.
 fn levels(text: &str, ctx: &crate::Context) -> Vec<(String, opentide_core::Severity)> {
     crate::analyze_with(text, ctx)

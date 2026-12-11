@@ -1,0 +1,1 @@
+- **A Sysdig rule deleted in the console and created again by the next deploy reads `create`, not `update`** ([#3455](https://github.com/opentidehq/opentide/issues/3455)). Its row says why (`reason`: `recreated: missing on tenant`), as a Datadog rule created again now does too, and the run's counts include it in `create`.

@@ -873,7 +873,8 @@ pub struct Compiler<'c> {
     /// Report fields of the condition (false for a source the catalogue lacks).
     pub check_fields: bool,
     /// A Sysdig block's condition: a bare name in a value list may be one of
-    /// the tenant's lists, which Sysdig expands before the agent compiles.
+    /// the tenant's lists, which Sysdig expands before the agent compiles,
+    /// and findings name sources as Sysdig does.
     pub sysdig: bool,
     pub findings: Vec<Finding>,
 }
@@ -1257,7 +1258,8 @@ impl<'c> Compiler<'c> {
                 None
             }
             Err(FieldError::Unknown) => {
-                let f = crate::check::unknown_field_finding(name, &self.source, name_span);
+                let f =
+                    crate::check::unknown_field_finding(name, &self.source, self.sysdig, name_span);
                 self.findings.push(f);
                 None
             }

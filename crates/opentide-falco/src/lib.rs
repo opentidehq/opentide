@@ -117,8 +117,9 @@ pub struct Context {
     pub list_order: Vec<String>,
     /// The condition is a Sysdig block's (sysdig-1.1): its fields are the
     /// Sysdig agent's profile of the source where one extends it
-    /// ([`Context::field_source`]), an unknown event type is a warning, and
-    /// a bare name in a value list may be a tenant list. `false`: plain
+    /// ([`Context::field_source`]), an unknown event type is a warning, a
+    /// bare name in a value list may be a tenant list, and findings and
+    /// hover name a source as Sysdig does (`awscloudtrail`). `false`: plain
     /// Falco (a raw `.falco` file).
     pub sysdig: bool,
 }

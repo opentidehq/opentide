@@ -1,0 +1,1 @@
+- **`opentide validate` accepts a `datatable` or `externaldata` passed to a function** ([#3462](https://github.com/opentidehq/opentide/issues/3462)). `let f = (T:(A:long)) { T | where A > 0 }; f(datatable(A:long)[1])` is valid KQL, but the engine reported a `kql_parse_error`. It is now accepted; a piped query in that place is still reported, since Kusto rejects it too.
