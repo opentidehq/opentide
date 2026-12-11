@@ -27,6 +27,7 @@ mod refs;
 mod repair;
 mod span_map;
 mod sysdig;
+pub mod sysdig_policies;
 #[expect(
     dead_code,
     reason = "build.rs includes this file and calls `parse_vocab`; the crate itself reads the pre-parsed blob"
