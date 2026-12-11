@@ -675,11 +675,24 @@ mod tests {
 
     #[test]
     fn a_macro_records_its_entries_ids_under_sorted_keys() {
-        let files = snapshot().files();
+        let mut snapshot = snapshot();
+        snapshot.macros[1].entries = vec![
+            MacroEntry {
+                id: 12,
+                condition: "b".into(),
+            },
+            MacroEntry {
+                id: 4,
+                condition: "a".into(),
+            },
+        ];
+        let files = snapshot.files();
         let (_, macros) = &files[2];
         assert!(
             macros.contains(
                 "\"appends\": [\n      12\n    ],\n    \"condition\": \"x\",\n    \
+                 \"entries\": [\n      {\n        \"condition\": \"a\",\n        \"id\": 4\n      },\n      \
+                 {\n        \"condition\": \"b\",\n        \"id\": 12\n      }\n    ],\n    \
                  \"ids\": [\n      4,\n      12\n    ],\n    \"managed\": [\n      4\n    ],\n    \
                  \"name\": \"m\""
             ),
