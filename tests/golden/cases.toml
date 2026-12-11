@@ -746,6 +746,18 @@ args = ["migrate", "--help"]
 fixtures = ["none"]
 
 [[case]]
+command = "sync"
+variant = "help"
+args = ["sync", "--help"]
+fixtures = ["none"]
+
+[[case]]
+command = "sync sysdig"
+variant = "help"
+args = ["sync", "sysdig", "--help"]
+fixtures = ["none"]
+
+[[case]]
 command = "migrate vocab-scope"
 variant = "help"
 args = ["migrate", "vocab-scope", "--help"]
@@ -1322,6 +1334,56 @@ variant = "live-unreachable-elastic"
 args = ["validate", "query", "--live", "--platform", "elastic"]
 fixtures = ["live-tenants"]
 env = { ELASTIC_API_KEY = "golden-stand-in-credential" }
+
+# ---- sync ----
+
+# #3452: `sync sysdig`. A sync from the stand-in tenant (the
+# `golden/sync-sysdig` cassette), then, without a cassette: no workspace, no
+# Sysdig tenant, an unknown --tenant, a token unset, and the stand-in tenant
+# unreachable, which fails the run and writes no snapshot, with or without
+# --check. The other paths (a second sync writing nothing, --check on drift)
+# are crates/opentide-cli/tests/sync_sysdig.rs's.
+[[case]]
+command = "sync sysdig"
+variant = "no-tenants"
+args = ["sync", "sysdig"]
+fixtures = ["empty", "none"]
+
+# The success path, from the `golden/sync-sysdig` cassette: the snapshot's
+# files as written and the --json document.
+[[case]]
+command = "sync sysdig"
+variant = "synced"
+args = ["sync", "sysdig"]
+fixtures = ["deploy-tenants"]
+env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential" }
+cassette = "golden/sync-sysdig"
+
+[[case]]
+command = "sync sysdig"
+variant = "unknown-tenant"
+args = ["sync", "sysdig", "--tenant", "lap"]
+fixtures = ["deploy-tenants"]
+
+[[case]]
+command = "sync sysdig"
+variant = "unreachable"
+args = ["sync", "sysdig"]
+fixtures = ["deploy-tenants"]
+env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential" }
+
+[[case]]
+command = "sync sysdig"
+variant = "check-unreachable"
+args = ["sync", "sysdig", "--check"]
+fixtures = ["deploy-tenants"]
+env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential" }
+
+[[case]]
+command = "sync sysdig"
+variant = "token-unset"
+args = ["sync", "sysdig"]
+fixtures = ["deploy-tenants", "tide-corpus"]
 
 # ---- query ----
 

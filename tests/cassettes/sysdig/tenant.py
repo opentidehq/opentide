@@ -8,7 +8,9 @@ custom Falco rules at ``/api/secure/rules`` (ids from 42, a version that an
 update must carry and that it bumps) and runtime policies at
 ``/api/v2/policies``, listed or read by id (#3450), whose update must carry a
 ``version`` (``400`` without one, as the live tenant answers). Rule 401 is one
-the token may not read. Standard library only; deterministic answers.
+the token may not read. For ``opentide sync sysdig`` (#3452) it also serves a
+synthetic catalogue: the rules', macros' and lists' summaries and their
+``groups?name=``. Standard library only; deterministic answers.
 """
 
 from __future__ import annotations
@@ -26,6 +28,64 @@ POLICIES: list[dict[str, Any]] = [
     {"id": 8, "name": "Ünïcode policy", "ruleNames": [], "type": "falco", "version": 1},
 ]
 STATE = {"next_id": 42}
+
+# The catalogue `opentide sync sysdig` reads (#3452), synthetic: one rule name
+# two rules share (a base rule and its tuning), one rule of its own, one macro
+# with an appending definition, one list. One name of each kind is read by
+# `groups?name=`, so the requests come in one order whatever runs at once.
+RULE_SUMMARIES = [
+    {
+        "ids": [3, 5],
+        "name": "Shell in container",
+        "ruleType": "FALCO",
+        "publishedBys": [{"origin": "Secure UI", "versionId": ""}],
+    },
+    {
+        "ids": [9],
+        "name": "Cloud trail tampering",
+        "source": "awscloudtrail",
+        "ruleType": "FALCO",
+        "publishedBys": [{"origin": "Sysdig", "versionId": "1.0.0"}],
+    },
+]
+RULE_GROUPS = {
+    "Shell in container": [
+        {"id": 3, "name": "Shell in container", "details": {"append": False}},
+        {"id": 5, "name": "Shell in container", "details": {"append": True}},
+    ],
+}
+MACROS = {
+    "spawned": [
+        {
+            "id": 11,
+            "name": "spawned",
+            "origin": "Sysdig",
+            "versionId": "1.2.0",
+            "append": False,
+            "condition": {"condition": "evt.type = execve"},
+        },
+        {
+            "id": 12,
+            "name": "spawned",
+            "origin": "Secure UI",
+            "versionId": None,
+            "append": True,
+            "condition": {"condition": "and proc.name != ünïcode"},
+        },
+    ],
+}
+LISTS = {
+    "shells": [
+        {
+            "id": 21,
+            "name": "shells",
+            "origin": "Sysdig",
+            "versionId": "1.2.0",
+            "append": False,
+            "items": {"items": ["bash", "sh"]},
+        },
+    ],
+}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -61,6 +121,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body() if method in ("POST", "PUT") else None
         path = self.path.split("?", 1)[0]
         parts = path.strip("/").split("/")
+        if method == "GET" and self._catalogue(path):
+            return
         if path == "/api/secure/rules" and method == "POST":
             if "Rejected" in str(body.get("name")):
                 self._answer(422, {"errors": [{"reason": "condition does not compile"}]})
@@ -117,6 +179,36 @@ class Handler(BaseHTTPRequestHandler):
                     self._answer(200, POLICIES[index])
                     return
         self._answer(404, {"message": f"no route for {method} {path}"})
+
+    def _catalogue(self, path: str) -> bool:
+        """The catalogue's summaries and groups; whether *path* was one."""
+        from urllib.parse import parse_qs, urlsplit
+
+        name = parse_qs(urlsplit(self.path).query).get("name", [""])[0]
+
+        def summary(named: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+            return [
+                {"ids": [each["id"] for each in definitions], "name": key, "publishedBys": []}
+                for key, definitions in named.items()
+            ]
+
+        summaries = {
+            "/api/secure/rules/summaries": RULE_SUMMARIES,
+            "/api/secure/falco/macros/summaries": summary(MACROS),
+            "/api/secure/falco/lists/summaries": summary(LISTS),
+        }
+        groups = {
+            "/api/secure/rules/groups": RULE_GROUPS,
+            "/api/secure/falco/macros/groups": MACROS,
+            "/api/secure/falco/lists/groups": LISTS,
+        }
+        if path in summaries:
+            self._answer(200, summaries[path])
+            return True
+        if path in groups:
+            self._answer(200, groups[path].get(name, []))
+            return True
+        return False
 
     def do_GET(self) -> None:
         self._handle("GET")

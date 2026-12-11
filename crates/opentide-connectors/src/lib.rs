@@ -64,6 +64,7 @@ pub mod sentinel_one;
 pub mod share;
 pub mod splunk;
 pub mod sysdig;
+pub mod sysdig_catalog;
 pub mod tenant;
 pub mod tenant_codes;
 pub mod tls;
