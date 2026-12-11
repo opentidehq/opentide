@@ -1135,3 +1135,24 @@ def test_the_rust_tests_run_in_the_shards_changes_plans() -> None:
     outputs = jobs["changes"]["outputs"]
     assert {"shards", "profile"} <= set(outputs)
     assert not {"packages", "features", "filter"} & set(outputs)
+
+
+def test_the_checks_against_the_specifications_run_after_the_tests() -> None:
+    """They read opentidehq/specifications' `main`, which can drift without this repository
+    changing: a drift must not stop a shard before its tests run (2026-12: one did)."""
+    names = [s.get("name") for s in ci_jobs()["rust-tests"]["steps"]]
+    nextest = names.index("cargo nextest")
+    for name in ("Checkout specifications", "Vocabulary and pin sync drift"):
+        assert names.index(name) > nextest, name
+    assert names.index("Model field descriptions against the specifications") > nextest
+
+
+def test_the_npm_pack_check_installs_every_package_it_packs() -> None:
+    """check-npm-packs.mjs packs each package, which builds it with its own tsc."""
+    packs = (ROOT / "scripts" / "engine" / "check-npm-packs.mjs").read_text(encoding="utf-8")
+    listed = set(re.findall(r"'([\w-]+)'", packs.split("for (const name of [", 1)[1].split("]")[0]))
+    step = next(
+        s for s in ci_jobs()["wasm"]["steps"] if s.get("name") == "npm packages build and pack"
+    )
+    installed = set(step["run"].split("for p in ", 1)[1].split(";", 1)[0].split())
+    assert listed <= installed, listed - installed

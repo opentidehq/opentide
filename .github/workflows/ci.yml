@@ -893,38 +893,6 @@ jobs:
         if: steps.bins.outputs.opentide-lsp == 'true'
         run: target/debug/opentide-lsp generate-highlights --check
 
-      # The vocabulary bundle and pins against the specifications repository,
-      # and the models' field descriptions against its field tables: when
-      # their inputs change (`vocab`, `fields`: scripts/ci/changes.py), and on
-      # every push.
-      - name: Checkout specifications
-        if: steps.bins.outputs.xtask == 'true' && (needs.changes.outputs.vocab == 'true' || needs.changes.outputs.fields == 'true')
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: opentidehq/specifications
-          ref: main
-          path: specifications
-          persist-credentials: false
-
-      # Without a specifications clone, --check would only compare the
-      # lockfile with the bundle.
-      - name: Vocabulary and pin sync drift
-        if: steps.bins.outputs.xtask == 'true' && needs.changes.outputs.vocab == 'true'
-        env:
-          OPENTIDE_SPECIFICATIONS_ROOT: ${{ github.workspace }}/specifications
-        run: target/debug/xtask vocab sync --check
-
-      # It exits 2 without a checkout and 1 when fewer than 100 rows match a
-      # field, so it cannot pass by not running.
-      - name: Model field descriptions against the specifications
-        if: steps.bins.outputs.xtask == 'true' && needs.changes.outputs.fields == 'true'
-        env:
-          OPENTIDE_SPECIFICATIONS_ROOT: ${{ github.workspace }}/specifications
-        run: target/debug/xtask spec-fields
-
-      # uv for the tests that provision a tool with it (nothing is synced),
-      # and the Python the test that compares with difflib runs
-      # (OPENTIDE_PYTHON): after the build, which reads PYO3_PYTHON only.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Set up Python
@@ -981,6 +949,38 @@ jobs:
           read -ra feature_args <<< "${FEATURES}"
           cargo test --locked --doc "${pkg_args[@]}" "${feature_args[@]}"
 
+      # The vocabulary bundle and pins against the specifications repository,
+      # and the models' field descriptions against its field tables: when
+      # their inputs change (`vocab`, `fields`: scripts/ci/changes.py), and on
+      # every push.
+      - name: Checkout specifications
+        if: steps.bins.outputs.xtask == 'true' && (needs.changes.outputs.vocab == 'true' || needs.changes.outputs.fields == 'true')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: opentidehq/specifications
+          ref: main
+          path: specifications
+          persist-credentials: false
+
+      # Without a specifications clone, --check would only compare the
+      # lockfile with the bundle.
+      - name: Vocabulary and pin sync drift
+        if: steps.bins.outputs.xtask == 'true' && needs.changes.outputs.vocab == 'true'
+        env:
+          OPENTIDE_SPECIFICATIONS_ROOT: ${{ github.workspace }}/specifications
+        run: target/debug/xtask vocab sync --check
+
+      # It exits 2 without a checkout and 1 when fewer than 100 rows match a
+      # field, so it cannot pass by not running.
+      - name: Model field descriptions against the specifications
+        if: steps.bins.outputs.xtask == 'true' && needs.changes.outputs.fields == 'true'
+        env:
+          OPENTIDE_SPECIFICATIONS_ROOT: ${{ github.workspace }}/specifications
+        run: target/debug/xtask spec-fields
+
+      # uv for the tests that provision a tool with it (nothing is synced),
+      # and the Python the test that compares with difflib runs
+      # (OPENTIDE_PYTHON): after the build, which reads PYO3_PYTHON only.
       - name: The checks and tests left the checkout as they found it
         run: |
           git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-after"
@@ -1801,7 +1801,7 @@ jobs:
 
       - name: npm packages build and pack
         run: |
-          for p in lsp-client lsp-worker; do (cd "packages/$p" && npm ci); done
+          for p in lsp-client lsp-worker wasi-host; do (cd "packages/$p" && npm ci); done
           node scripts/engine/check-npm-packs.mjs
 
       - name: Save the compiler cache
