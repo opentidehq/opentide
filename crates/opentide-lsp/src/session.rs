@@ -2014,6 +2014,8 @@ impl Session {
         if !self.caps.watch_files {
             self.cache.borrow_mut().clear();
             self.engine_cache.borrow_mut().clear();
+            // No watcher reports a sync: the snapshots are read again.
+            self.sysdig_cache.borrow_mut().clear();
         }
     }
 

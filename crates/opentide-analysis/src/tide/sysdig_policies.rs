@@ -166,6 +166,29 @@ fn quoted(tenants: &[&str]) -> String {
         .join(", ")
 }
 
+/// `name` on one line: a control character (a newline among them) becomes
+/// a space. A snapshot's names are the tenant's, written by anyone.
+fn one_line(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+/// `text` (on one line) as Markdown shows it, its markup characters escaped.
+fn markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in one_line(text).chars() {
+        if matches!(
+            c,
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '#' | '|' | '~'
+        ) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The findings of the block's `policies` against the tenants' snapshots.
 pub fn diagnostics(source: &str, tenants: &[SysdigTenantPolicies]) -> Vec<Diagnostic> {
     if tenants.is_empty() {
@@ -177,7 +200,10 @@ pub fn diagnostics(source: &str, tenants: &[SysdigTenantPolicies]) -> Vec<Diagno
     let reached = reached(&block.tenants, tenants);
     let mut out = Vec::new();
     for item in &block.items {
-        let Some(id) = item.id else { continue };
+        // An id below 1 is validate's `sysdig_policy_id`, not a snapshot's.
+        let Some(id) = item.id.filter(|id| *id >= 1) else {
+            continue;
+        };
         let path: Vec<String> = PATH
             .iter()
             .map(|part| (*part).to_owned())
@@ -203,16 +229,22 @@ pub fn diagnostics(source: &str, tenants: &[SysdigTenantPolicies]) -> Vec<Diagno
             .iter()
             .filter_map(|tenant| Some((tenant.tenant.as_str(), tenant.policy(id)?)))
             .collect();
-        if let Some((_, policy)) = found
+        let misfit: Vec<(&str, &SysdigPolicy)> = found
             .iter()
-            .find(|(_, policy)| !fits(&block.source, policy))
-        {
+            .filter(|(_, policy)| !fits(&block.source, policy))
+            .copied()
+            .collect();
+        if let Some((_, policy)) = misfit.first() {
             let wanted = opentide_core::sysdig::policy_type(&block.source).unwrap_or_default();
+            let on: Vec<&str> = misfit.iter().map(|(tenant, _)| *tenant).collect();
             push(Diagnostic::error(
                 codes::SYSDIG_POLICY_TYPE,
                 format!(
-                    "policy {id} ({}) is a `{}` policy: a rule of source `{}` joins a `{wanted}` policy",
-                    policy.name, policy.kind, block.source
+                    "policy {id} ({}) is a `{}` policy on {}: a rule of source `{}` joins a `{wanted}` policy",
+                    one_line(&policy.name),
+                    policy.kind,
+                    quoted(&on),
+                    block.source
                 ),
                 item.range,
             ));
@@ -319,9 +351,11 @@ pub fn completions(
     let (start, line) = line_at(source, offset);
     let after = line.get(offset.saturating_sub(start)..).unwrap_or_default();
     // A comment goes after an item of a block list, and only where the line
-    // has none yet: inside a flow list it would end the list.
+    // has none yet: inside a flow list it would end the list. On a bare line
+    // under `policies:`, the item is written whole.
+    let bare = line.trim().is_empty();
     let commented =
-        line.trim_start().starts_with('-') && !line.contains('[') && !after.contains('#');
+        (bare || line.trim_start().starts_with('-')) && !line.contains('[') && !after.contains('#');
     let mut seen: Vec<i64> = Vec::new();
     let mut items = Vec::new();
     let reached = reached(&listed, tenants);
@@ -350,23 +384,38 @@ pub fn completions(
             } else {
                 format!("Sysdig policy, disabled on {}", disabled.join(", "))
             };
-            let insert = if commented {
-                format!("{}  # {}", policy.id, policy.name)
-            } else {
-                policy.id.to_string()
+            let name = one_line(&policy.name);
+            let insert = match (bare, commented) {
+                (true, true) => format!("- {}  # {name}", policy.id),
+                (false, true) => format!("{}  # {name}", policy.id),
+                _ => policy.id.to_string(),
             };
             items.push(
-                CompletionItem::new(
-                    format!("{} · {} · {}", policy.name, policy.kind, policy.id),
-                    "value",
-                )
-                .with_detail(detail)
-                .with_filter_text(format!("{} {}", policy.name, policy.id))
-                .with_insert_text(insert),
+                CompletionItem::new(format!("{name} · {} · {}", policy.kind, policy.id), "value")
+                    .with_detail(detail)
+                    .with_filter_text(format!("{name} {}", policy.id))
+                    .with_insert_text(insert),
             );
         }
     }
     Some(items)
+}
+
+/// Where `offset` is, as the parser's marks place a node: its line, and its
+/// column in characters.
+fn position_at(source: &str, offset: usize) -> Position {
+    let (start, line) = line_at(source, offset);
+    let row = source
+        .get(..start)
+        .map_or(0, |before| before.matches('\n').count());
+    let column = line
+        .get(..offset.saturating_sub(start).min(line.len()))
+        .map_or(0, |before| before.chars().count());
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a Tide object has far fewer than u32::MAX lines and columns"
+    )]
+    Position::new(row as u32, column as u32)
 }
 
 /// The integer written at `offset` on its line, if any.
@@ -395,14 +444,33 @@ pub fn hover(
     if tenants.is_empty() || !in_policies(cursor) {
         return None;
     }
-    let id = id_at(source, offset)?;
-    let listed = read_block(source)
-        .map(|block| block.tenants)
-        .unwrap_or_default();
+    // The item under the cursor, by its range; the digits around the cursor
+    // only while the YAML does not parse yet.
+    let block = read_block(source);
+    let id = match &block {
+        Some(block) => {
+            let at = position_at(source, offset);
+            block
+                .items
+                .iter()
+                .find(|item| {
+                    let key = |p: Position| (p.line, p.character);
+                    key(item.range.start) <= key(at) && key(at) <= key(item.range.end)
+                })?
+                .id?
+        }
+        None => id_at(source, offset)?,
+    };
+    let listed = block.map(|block| block.tenants).unwrap_or_default();
     let reached = reached(&listed, tenants);
     let known = reached.iter().find_map(|tenant| tenant.policy(id));
     let mut md = match known {
-        Some(policy) => format!("**{}** · `{}` · {}\n", policy.name, policy.kind, policy.id),
+        Some(policy) => format!(
+            "**{}** · `{}` · {}\n",
+            markdown(&policy.name),
+            policy.kind,
+            policy.id
+        ),
         None => format!("Sysdig policy {id}\n"),
     };
     for tenant in &reached {
@@ -419,7 +487,7 @@ pub fn hover(
                     state.push_str(", Sysdig-managed");
                 }
                 if known.is_some_and(|known| known.name != policy.name) {
-                    state.push_str(&format!(", named {}", policy.name));
+                    state.push_str(&format!(", named {}", markdown(&policy.name)));
                 }
                 state
             }
@@ -457,7 +525,7 @@ pub fn inlay_hints(source: &str, tenants: &[SysdigTenantPolicies]) -> Vec<Policy
         let Some((_, comment)) = line.split_once('#') else {
             continue;
         };
-        let names: Option<Vec<&str>> = block
+        let names: Option<Vec<String>> = block
             .items
             .iter()
             .filter(|other| other.range.start.line == row)
@@ -466,7 +534,7 @@ pub fn inlay_hints(source: &str, tenants: &[SysdigTenantPolicies]) -> Vec<Policy
                 reached
                     .iter()
                     .find_map(|tenant| tenant.policy(id))
-                    .map(|policy| policy.name.as_str())
+                    .map(|policy| one_line(&policy.name))
             })
             .collect();
         let Some(names) = names else { continue };
@@ -683,6 +751,85 @@ mod tests {
                 .contains('#')),
             "{items:?}"
         );
+    }
+
+    #[test]
+    fn an_id_below_one_is_left_to_validate() {
+        assert!(found(&rule("    policies: [0, -3]\n")).is_empty());
+    }
+
+    #[test]
+    fn a_type_finding_names_its_tenants() {
+        let mut both = tenants();
+        both[1]
+            .policies
+            .push(policy(201, "Cloud", "awscloudtrail", true, false));
+        let messages: Vec<String> = diagnostics(&rule("    policies: [201]\n"), &both)
+            .into_iter()
+            .filter(|d| d.code == "sysdig_policy_type")
+            .map(|d| d.message)
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "policy 201 (Cloud) is a `awscloudtrail` policy on `eu3`, `lab`: a rule of source `syscall` joins a `falco` policy"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_bare_line_under_policies_gets_a_whole_item() {
+        let source = rule("    policies:\n      - 101\n      \n");
+        let offset = source.len() - 1;
+        let cursor = crate::tide::yaml_path::yaml_cursor(&source, offset);
+        let items = completions(&source, offset, &cursor, &tenants()).unwrap_or_default();
+        let inserts: Vec<&str> = items
+            .iter()
+            .filter_map(|item| item.insert_text.as_deref())
+            .collect();
+        assert_eq!(inserts, ["- 102  # Quiet"]);
+    }
+
+    #[test]
+    fn a_snapshot_name_is_shown_on_one_line_and_escaped() {
+        let odd = vec![SysdigTenantPolicies {
+            tenant: "eu3".to_owned(),
+            policies: vec![policy(7, "Bad\nname *x* `y`\t[z]", "falco", true, false)],
+        }];
+        let source = rule("    policies:\n      - \n");
+        let offset = source.len() - 1;
+        let cursor = crate::tide::yaml_path::yaml_cursor(&source, offset);
+        let items = completions(&source, offset, &cursor, &odd).unwrap();
+        assert_eq!(items[0].label, "Bad name *x* `y` [z] · falco · 7");
+        assert_eq!(
+            items[0].insert_text.as_deref(),
+            Some("7  # Bad name *x* `y` [z]")
+        );
+        let written = rule("    policies: [7]\n");
+        let at = written.find("[7]").unwrap() + 1;
+        let cursor = crate::tide::yaml_path::yaml_cursor(&written, at);
+        let md = hover(&written, at, &cursor, &odd).unwrap();
+        assert!(
+            md.starts_with("**Bad name \\*x\\* \\`y\\` \\[z\\]** · `falco` · 7"),
+            "{md}"
+        );
+        let stale = rule("    policies:\n      - 7  # old\n");
+        assert_eq!(
+            inlay_hints(&stale, &odd)[0].label,
+            "now: Bad name *x* `y` [z]"
+        );
+    }
+
+    #[test]
+    fn hover_is_the_item_under_the_cursor_not_any_digits() {
+        let source = rule("    policies:\n      - 101  # Runtime 77\n");
+        assert!(hover_at(&source, "77").is_none());
+        assert!(hover_at(&source, "101").is_some());
+        // While the YAML does not parse, the digits around the cursor.
+        let typing = rule("    policies: [101, \n");
+        let at = typing.find("101").unwrap() + 1;
+        let cursor = crate::tide::yaml_path::yaml_cursor(&typing, at);
+        assert!(hover(&typing, at, &cursor, &tenants()).is_some_and(|md| md.contains("Runtime")));
     }
 
     fn hover_at(source: &str, at: &str) -> Option<String> {

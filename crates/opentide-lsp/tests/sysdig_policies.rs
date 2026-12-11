@@ -23,6 +23,8 @@ fn policies(runtime: &str) -> String {
   {{"enabled": false, "id": 102, "managed": false, "name": "Quiet", "type": "falco"}},
   {{"enabled": true, "id": 103, "managed": true, "name": "Sysdig Runtime", "type": "falco"}},
   {{"enabled": true, "id": 104, "managed": false, "name": "Spare", "type": "falco"}},
+  {{"enabled": true, "id": 105, "managed": false, "name": "Runtime detections", "type": "falco"}},
+  {{"enabled": true, "id": 106, "managed": false, "name": "Détection réseau", "type": "falco"}},
   {{"enabled": true, "id": 201, "managed": false, "name": "Cloud", "type": "awscloudtrail"}}
 ]
 "#
@@ -57,19 +59,23 @@ fn workspace() -> (Scratch, std::path::PathBuf) {
 }
 
 fn start(root: &std::path::Path) -> Lsp {
+    start_with(
+        root,
+        json!({
+            "textDocument": { "diagnostic": { "dynamicRegistration": false } },
+            "workspace": {
+                "diagnostics": { "refreshSupport": true },
+                "didChangeWatchedFiles": { "dynamicRegistration": true, "relativePatternSupport": true }
+            }
+        }),
+    )
+}
+
+fn start_with(root: &std::path::Path, capabilities: Value) -> Lsp {
     let mut lsp = Lsp::spawn();
     lsp.request(
         "initialize",
-        json!({
-            "capabilities": {
-                "textDocument": { "diagnostic": { "dynamicRegistration": false } },
-                "workspace": {
-                    "diagnostics": { "refreshSupport": true },
-                    "didChangeWatchedFiles": { "dynamicRegistration": true, "relativePatternSupport": true }
-                }
-            },
-            "rootUri": file_uri(root)
-        }),
+        json!({ "capabilities": capabilities, "rootUri": file_uri(root) }),
     );
     lsp.notify("initialized", json!({}));
     lsp
@@ -182,7 +188,15 @@ fn a_rules_policies_are_completed_and_checked_against_the_snapshots() {
         .iter()
         .filter_map(|item| item["label"].as_str())
         .collect();
-    assert_eq!(labels, ["Spare · falco · 104"], "{reply}");
+    assert_eq!(
+        labels,
+        [
+            "Spare · falco · 104",
+            "Runtime detections · falco · 105",
+            "Détection réseau · falco · 106"
+        ],
+        "{reply}"
+    );
     let edit = &offered[0]["textEdit"];
     assert_eq!(edit["newText"], "104  # Spare", "{reply}");
     assert_eq!(edit["range"]["start"]["character"], 8, "{reply}");
@@ -260,5 +274,88 @@ fn a_workspace_without_snapshots_checks_nothing() {
             .iter()
             .all(|item| !item["label"].as_str().unwrap_or_default().contains(" · ")),
         "{reply}"
+    );
+}
+
+/// The item labelled `label` at the end of `line` (0-based), after `typed`.
+fn completed(lsp: &mut Lsp, uri: &str, line: u32, typed: &str, label: &str) -> Value {
+    let character = u32::try_from(typed.encode_utf16().count()).unwrap();
+    let reply = lsp.request(
+        "textDocument/completion",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": character } }),
+    );
+    // The client filters by `filterText`; the server offers every candidate.
+    items(&reply)
+        .into_iter()
+        .find(|item| item["label"] == label)
+        .unwrap_or_else(|| panic!("no {label}: {reply}"))
+}
+
+#[test]
+fn a_policy_searched_by_words_of_its_name_replaces_them_all() {
+    let (_scratch, root) = workspace();
+    let uri = file_uri(&root.join("objects/rules/probe.yaml"));
+    let mut lsp = start(&root);
+    for (version, typed, label, inserted) in [
+        (
+            1,
+            "      - Runtime det",
+            "Runtime detections · falco · 105",
+            "105  # Runtime detections",
+        ),
+        (
+            2,
+            "      - Détection ré",
+            "Détection réseau · falco · 106",
+            "106  # Détection réseau",
+        ),
+    ] {
+        let text = RULE.replace("      - \n", &format!("{typed}\n"));
+        if version == 1 {
+            open(&mut lsp, &uri, &text);
+        } else {
+            lsp.notify(
+                "textDocument/didChange",
+                json!({ "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": text }] }),
+            );
+        }
+        let item = completed(&mut lsp, &uri, 17, typed, label);
+        let edit = &item["textEdit"];
+        assert_eq!(edit["newText"], inserted, "{item}");
+        // From after `- ` to the cursor: the whole name typed so far.
+        assert_eq!(
+            edit["range"]["start"],
+            json!({ "line": 17, "character": 8 }),
+            "{item}"
+        );
+        let end = typed.encode_utf16().count();
+        assert_eq!(
+            edit["range"]["end"],
+            json!({ "line": 17, "character": end }),
+            "{item}"
+        );
+    }
+}
+
+/// A client that watches no files: the snapshots are read again with each
+/// batch, so a sync shows without an event.
+#[test]
+fn unwatched_a_synced_snapshot_reaches_the_next_request() {
+    let (_scratch, root) = workspace();
+    let uri = file_uri(&root.join("objects/rules/probe.yaml"));
+    let mut lsp = start_with(
+        &root,
+        json!({ "textDocument": { "diagnostic": { "dynamicRegistration": false } } }),
+    );
+    open(&mut lsp, &uri, RULE);
+    assert_eq!(hints(&mut lsp, &uri), [(12, "now: Runtime".to_owned())]);
+    std::fs::write(
+        root.join(".opentide/catalogs/sysdig/eu3/policies.json"),
+        policies("Old name"),
+    )
+    .unwrap();
+    assert!(
+        hints(&mut lsp, &uri).is_empty(),
+        "the snapshot read before the sync"
     );
 }
