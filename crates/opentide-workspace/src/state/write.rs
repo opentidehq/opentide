@@ -326,6 +326,24 @@ mod tests {
     }
 
     #[test]
+    fn another_platforms_delete_keeps_a_same_named_sysdig_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        record_sysdig(&OsFs, dir.path(), UUID, "eu", &binding("5", &[7])).unwrap();
+        record_created(
+            &OsFs,
+            dir.path(),
+            UUID,
+            "sentinel_one",
+            "eu",
+            &ExternalId::Int(9),
+        )
+        .unwrap();
+        record_deleted(&OsFs, dir.path(), UUID, "sentinel_one", "eu").unwrap();
+        let shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+        assert_eq!(shard.sysdig_binding("eu"), Some(binding("5", &[7])));
+    }
+
+    #[test]
     fn a_sysdig_delete_drops_the_binding_object_too() {
         let dir = tempfile::tempdir().unwrap();
         record_sysdig(&OsFs, dir.path(), UUID, "eu", &binding("5", &[7])).unwrap();

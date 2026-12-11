@@ -643,3 +643,26 @@ fn a_failed_deploy_hands_back_the_binding_it_reached() {
     assert_eq!(binding.id, "43");
     assert_eq!(binding.recorded.policies, [101]);
 }
+
+/// An update that fails at a join leaves no new id, warning or event: its
+/// partial still carries the binding, the policies joined before included.
+#[test]
+fn a_failed_update_hands_back_the_binding_alone() {
+    let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
+        held.broken.insert(102);
+    });
+    let request = DeployRequest::new(
+        "42",
+        Operation::Update,
+        serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["101".to_owned(), "102".to_owned()]))
+    .with_recorded(recorded(&[]));
+    let error = through_deployer(&stand, "", request).unwrap_err();
+    let partial = error.partial.as_deref().unwrap();
+    assert_eq!(partial.remote_id, None);
+    assert_eq!(partial.warnings, []);
+    let binding = partial.sysdig().unwrap();
+    assert_eq!(binding.id, "42");
+    assert_eq!(binding.recorded.policies, [101]);
+}
