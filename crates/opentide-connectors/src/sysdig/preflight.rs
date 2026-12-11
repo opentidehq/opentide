@@ -25,15 +25,15 @@ use opentide_compile::json::Object;
 use super::{ApiError, PolicyRef};
 
 /// The code of a desired policy the tenant does not have.
-pub const POLICY_MISSING: &str = "sysdig_policy_missing";
+pub const POLICY_MISSING: &str = opentide_core::codes::SYSDIG_POLICY_MISSING;
 
 /// The code of a desired policy whose type is not the one the rule's source
 /// joins.
-pub const POLICY_TYPE_MISMATCH: &str = "sysdig_policy_type_mismatch";
+pub const POLICY_TYPE_MISMATCH: &str = opentide_core::codes::SYSDIG_POLICY_TYPE_MISMATCH;
 
 /// The code of a desired policy Sysdig manages, which cannot take a custom
-/// rule.
-pub const POLICY_MANAGED: &str = "sysdig_policy_managed";
+/// rule. The editor reports the same code from a snapshot.
+pub const POLICY_MANAGED: &str = opentide_core::codes::SYSDIG_POLICY_MANAGED;
 
 /// The code (a warning) of a tenant setup's policy whose name on the tenant
 /// is not its label.
