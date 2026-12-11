@@ -412,6 +412,34 @@ pub fn shown_url(url: &str) -> String {
     })
 }
 
+/// `tenant`'s policies (`policies.json`) in the workspace at `root`, `None`
+/// when it has no snapshot (no `meta.json`): what an editor offers and
+/// checks a rule's `policies` against, without reading the snapshot's
+/// rules, macros and lists.
+///
+/// # Errors
+///
+/// As [`read`]: [`SnapshotError::Name`], [`SnapshotError::Read`] (a missing
+/// `policies.json` beside `meta.json` too) and [`SnapshotError::Parse`].
+pub fn policies(
+    fs: &dyn FileSystem,
+    root: &Path,
+    tenant: &str,
+) -> Result<Option<Vec<Policy>>, SnapshotError> {
+    if !is_folder_name(tenant) {
+        return Err(SnapshotError::Name(tenant.to_owned()));
+    }
+    if read_file::<serde::de::IgnoredAny>(fs, root, tenant, META_FILE)?.is_none() {
+        return Ok(None);
+    }
+    read_file(fs, root, tenant, "policies.json")?
+        .ok_or_else(|| SnapshotError::Read {
+            path: shown(tenant, "policies.json"),
+            message: "missing: run opentide sync sysdig again".to_owned(),
+        })
+        .map(Some)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -607,6 +635,31 @@ mod tests {
         assert_eq!(eu3.lists["l"], ["z", "a"]);
         assert_eq!(eu3.rules.iter().collect::<Vec<_>>(), ["a", "b"]);
         assert!(tenant_names(&MemoryFs::new(), root).is_empty());
+    }
+
+    #[test]
+    fn the_policies_read_alone() {
+        let root = Path::new("/ws");
+        let fs = written(&snapshot(), "eu3");
+        let policies = policies(&fs, root, "eu3").unwrap().unwrap();
+        assert_eq!(policies, snapshot().sorted().policies);
+        assert_eq!(super::policies(&fs, root, "lab").unwrap(), None);
+        assert!(matches!(
+            super::policies(&fs, root, "../x"),
+            Err(SnapshotError::Name(_))
+        ));
+        fs.remove(folder(root, "eu3").join("rules.json"));
+        assert!(super::policies(&fs, root, "eu3").is_ok());
+        fs.remove(folder(root, "eu3").join("policies.json"));
+        assert!(matches!(
+            super::policies(&fs, root, "eu3"),
+            Err(SnapshotError::Read { .. })
+        ));
+        fs.write(folder(root, "eu3").join("policies.json"), "{");
+        assert!(matches!(
+            super::policies(&fs, root, "eu3"),
+            Err(SnapshotError::Parse { .. })
+        ));
     }
 
     #[test]

@@ -405,9 +405,10 @@ fn classes_for(catalog: &Catalog, source: &str) -> Vec<String> {
         }
         seen
     };
-    // A profile of `syscall` (`syscall+sysdig`) resolves through libsinsp's
+    // A profile of `syscall` (`syscall+sysdig`), or a Sysdig source whose
+    // fields include libsinsp's own (`windows`), resolves through libsinsp's
     // classes too, then the plugin and Sysdig classes of its own fields.
-    if crate::catalog::display_source(source) == "syscall" {
+    if crate::catalog::display_source(source) == "syscall" || reads_libsinsp(catalog, source) {
         let mut out = catalog.classes.clone();
         out.extend(plugin_classes());
         out
@@ -416,6 +417,15 @@ fn classes_for(catalog: &Catalog, source: &str) -> Vec<String> {
         out.extend(plugin_classes());
         out
     }
+}
+
+/// Whether a Sysdig source's fields include a libsinsp field beyond the
+/// generic event class (`proc.name` for `windows`).
+fn reads_libsinsp(catalog: &Catalog, source: &str) -> bool {
+    catalog
+        .sysdig
+        .get(source)
+        .is_some_and(|sysdig| sysdig.reads_libsinsp)
 }
 
 /// Each class [`classes_for`] gives *source*, in its order, with the fields
@@ -535,11 +545,13 @@ fn class_parse<'c>(
     fields: ClassFields<'c, '_>,
     class: &str,
     full: &str,
+    keyed_args: bool,
 ) -> ClassParse<'c> {
     let scan = ClassScan {
         catalog,
         fields,
         full,
+        keyed_args,
     };
     match class {
         "event" => scan.event(),
@@ -562,6 +574,9 @@ struct ClassScan<'c, 'f, 's> {
     catalog: &'c Catalog,
     fields: ClassFields<'c, 'f>,
     full: &'s str,
+    /// An event's arguments are named by the source's own agent, not by
+    /// libsinsp's syscall table (`evt.arg[filename]` on `windows`).
+    keyed_args: bool,
 }
 
 impl<'c> ClassScan<'c, '_, '_> {
@@ -607,7 +622,7 @@ impl<'c> ClassScan<'c, '_, '_> {
                     if !scanf_int(num) {
                         return ClassParse::Throw(format!("{num} is not a valid number"));
                     }
-                } else if !scanf_int(num) {
+                } else if !(scanf_int(num) || (self.keyed_args && !num.trim().is_empty())) {
                     return ClassParse::Throw(format!("{num} is not a valid number"));
                 }
                 ClassParse::Len((end + 1).min(full.len() + 1), field, None)
@@ -617,6 +632,16 @@ impl<'c> ClassScan<'c, '_, '_> {
                     return ClassParse::Throw("wrong syntax for evt.around".into());
                 }
                 let rest = self.from(name.len() + 1, full.len());
+                if self.keyed_args {
+                    // The agent's own argument name: up to the first
+                    // character no name holds.
+                    let len = rest
+                        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .unwrap_or(rest.len());
+                    if len > 0 {
+                        return ClassParse::Len(name.len() + len + 1, field, None);
+                    }
+                }
                 match longest_param(self.catalog, rest) {
                     Some(p) => ClassParse::Len(
                         name.len() + p.name.len() + 1,
@@ -656,6 +681,16 @@ impl<'c> ClassScan<'c, '_, '_> {
             let Some(field) = self.named("evt.type.is") else {
                 return ClassParse::NoMatch;
             };
+            // The Windows agent writes its own event names in brackets
+            // (`evt.type.is[ReadFile]`), which libsinsp's table never holds.
+            if self.keyed_args && self.after("evt.type.is") == Some(b'[') {
+                return match full.find(']') {
+                    Some(end) if end > "evt.type.is[".len() => {
+                        ClassParse::Len(end + 1, field, None)
+                    }
+                    _ => ClassParse::Throw(format!("filter syntax error: {full}")),
+                };
+            }
             if self.after("evt.type.is") != Some(b'.') {
                 return ClassParse::Throw(format!("filter syntax error: {full}"));
             }
@@ -760,6 +795,12 @@ fn plugin_parse<'c>(fields: ClassFields<'c, '_>, full: &str) -> ClassParse<'c> {
     let res = field.name.len();
     let val = full.split(' ').next().unwrap_or(full).trim();
     let Some(arg_pos) = val.find('[') else {
+        // A plugin's field takes its argument in brackets, never after a dot:
+        // `entra.user.name` is no field (Sysdig: "nonexistent field"), not
+        // `entra.user` misused.
+        if val.as_bytes().get(res) == Some(&b'.') {
+            return ClassParse::NoMatch;
+        }
         if field.arg == ArgRule::Required {
             return ClassParse::Throw(format!(
                 "filter '{val}': {} requires an argument but none provided",
@@ -820,13 +861,17 @@ pub fn resolve<'c>(
         Some(a) => format!("{name}[{a}]"),
         None => name.to_string(),
     };
+    // A Sysdig source that reads libsinsp's event class but is not a profile
+    // of `syscall` (`windows`) names its events' arguments itself.
+    let keyed_args =
+        crate::catalog::display_source(source) != "syscall" && reads_libsinsp(catalog, source);
     for (class, indices) in class_fields(catalog, source).iter() {
         let fields = ClassFields { catalog, indices };
         // The indices come from this catalog's own fields: none is missing.
         if indices.is_empty() {
             continue;
         }
-        match class_parse(catalog, fields, class, &full) {
+        match class_parse(catalog, fields, class, &full, keyed_args) {
             ClassParse::NoMatch => {}
             ClassParse::Throw(message) => return Err(FieldError::Argument(message)),
             ClassParse::Len(len, field, ty) => {

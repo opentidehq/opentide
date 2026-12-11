@@ -1,6 +1,8 @@
 # Converted from the Falco k8saudit rule "Create Privileged Pod"
 # (falcosecurity/plugins, plugins/k8saudit/rules/k8s_audit_rules.yaml,
-# Apache-2.0). Unmodified.
+# Apache-2.0). Unmodified, but for its output: Sysdig's k8s_audit serves no
+# `ka.req.pod.initContainers.image` nor `ka.req.pod.ephemeralContainers.image`
+# (newer k8saudit fields), so they are left out of the template.
 name: Create Privileged Pod
 metadata:
   uuid: 9ff7cdba-8648-4839-b826-560d47845ab7
@@ -31,5 +33,4 @@ configurations:
     output: >-
       Pod started with privileged container (user=%ka.user.name pod=%ka.resp.name
       resource=%ka.target.resource ns=%ka.target.namespace
-      images=%ka.req.pod.containers.image init_images=%ka.req.pod.initContainers.image
-      ephemeral_images=%ka.req.pod.ephemeralContainers.image)
+      images=%ka.req.pod.containers.image)

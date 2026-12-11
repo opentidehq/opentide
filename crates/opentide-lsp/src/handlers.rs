@@ -784,9 +784,6 @@ fn initialized(session: &mut Session) {
         "**/objects".to_string(),
         "**/objects/**".to_string(),
         "**/.opentide/configurations/**/*.toml".to_string(),
-        // The Sysdig tenant snapshots `opentide sync sysdig` writes, which a
-        // Sysdig block's names resolve against (#3493).
-        "**/.opentide/catalogs/sysdig/**".to_string(),
         // The deployment state shards `validate` checks, at any depth: it
         // reports a shard in a folder below `deployment/` too.
         "**/.opentide/states/deployment/**".to_string(),
@@ -794,6 +791,13 @@ fn initialized(session: &mut Session) {
         // event, for the folder (a branch switch).
         "**/.opentide/states".to_string(),
         "**/.opentide/states/deployment".to_string(),
+        // The Sysdig tenants' snapshots `opentide sync sysdig` writes, which
+        // a rule's `policies` is completed and checked against (#3453) and a
+        // Sysdig block's names resolve against (#3493), and their folders: a
+        // sync swaps a tenant's folder in whole.
+        "**/.opentide/catalogs/sysdig/**".to_string(),
+        "**/.opentide/catalogs".to_string(),
+        "**/.opentide/catalogs/sysdig".to_string(),
     ]
     .into_iter()
     .map(|glob| lsp::FileSystemWatcher {
@@ -1153,9 +1157,10 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
         } else if normalized.contains(".opentide/configurations/") {
             configuration_changed(session, &path);
             everything = true;
-        } else if normalized.contains(".opentide/catalogs/sysdig/") {
-            // A sync changed a tenant's snapshot: a Sysdig block's names
-            // resolve against it (#3493).
+        } else if is_sysdig_snapshot(&normalized) {
+            // Every open Sysdig rule reads the snapshots: its analysis is
+            // out of date ([`Session::sysdig_policies`] reads them again), and
+            // its names resolve against them (#3493).
             if let Some(root) = session.root_for(&path).and_then(|i| session.roots.get(i)) {
                 root.drop_sysdig();
             }
@@ -1166,6 +1171,15 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
     if everything {
         session.mark_all();
     }
+}
+
+/// Whether `path` (with `/` separators) is a Sysdig tenant's snapshot or a
+/// folder holding them: anything under `.opentide/catalogs/sysdig/`, or one
+/// of the two folders above it.
+fn is_sysdig_snapshot(path: &str) -> bool {
+    path.ends_with("/.opentide/catalogs")
+        || path.ends_with("/.opentide/catalogs/sysdig")
+        || path.contains("/.opentide/catalogs/sysdig/")
 }
 
 /// The roots other than `skip` that layer the folder holding the file at
@@ -1758,6 +1772,26 @@ struct ItemData {
 /// both read from the text. The client's own column is not used: past the end
 /// of its line it names no character, while `offset` is clamped to the line
 /// (#2930). `offset` is the clamped caret, `word_start` at or before it.
+/// Where the value being typed at the end of `before` starts: after the
+/// last `[` or `,` of its line and the blanks after it (a flow list), else
+/// after a block list's `- `, else at `word_start`.
+fn value_start(before: &str, word_start: usize) -> usize {
+    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+    let line = crate::cut(before, line_start, before.len());
+    let skip_blanks = |from: usize| {
+        let rest = crate::cut(line, from, line.len());
+        line_start + from + (rest.len() - rest.trim_start_matches([' ', '\t']).len())
+    };
+    if let Some(at) = line.rfind(['[', ',']) {
+        return skip_blanks(at + 1);
+    }
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    if crate::cut(line, indent, line.len()).starts_with('-') {
+        return skip_blanks(indent + 1);
+    }
+    word_start
+}
+
 fn completion_edit_range(text: &str, word_start: usize, offset: usize) -> lsp::Range {
     span_range(text, ByteSpan::new(word_start, offset))
 }
@@ -1785,6 +1819,9 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
     });
     let dotted = crate::cut(before, word_start, before.len());
     let edit_range = completion_edit_range(&doc.text, word_start, offset);
+    // An item with its own insert text replaces the item's whole value typed
+    // so far: a policy searched by `Runtime det` or a non-ASCII name (#3453).
+    let value_range = completion_edit_range(&doc.text, value_start(before, word_start), offset);
     let found = if doc.language == LanguageId::Config {
         configuration_completions(
             crate::models::configuration_schemas(),
@@ -1803,7 +1840,11 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
             // Any label that extends the typed word replaces the whole of
             // it: a client that splits words at `.` would otherwise filter
             // and insert after the last dot.
-            let dotted_edit = !dotted.is_empty() && c.label.starts_with(dotted);
+            // An item with its own insert text replaces the typed word too:
+            // `10` typed for `Runtime · falco · 101` is a prefix of the id,
+            // not of the label.
+            let dotted_edit =
+                (!dotted.is_empty() && c.label.starts_with(dotted)) || c.insert_text.is_some();
             let field = (c.kind == "enum")
                 .then(|| c.detail.as_deref()?.split_once(' '))
                 .flatten();
@@ -1832,7 +1873,12 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
                     })
                 });
             let detail_resolved = resolvable && session.caps.resolve_completion_detail;
-            let new_text = insert_text(&c.label, c.label_detail.as_deref());
+            // An item that inserts other text than its label (a Sysdig
+            // policy's id, #3453) says so.
+            let new_text = c
+                .insert_text
+                .clone()
+                .unwrap_or_else(|| insert_text(&c.label, c.label_detail.as_deref()));
             // A client that shows no `labelDetails` reads the name as the detail.
             let named_detail = c
                 .label_detail
@@ -1862,7 +1908,11 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
                     .clone()
                     .or_else(|| dotted_edit.then(|| c.label.clone())),
                 text_edit: dotted_edit.then_some(lsp::CompletionTextEdit::Edit(lsp::TextEdit {
-                    range: edit_range,
+                    range: if c.insert_text.is_some() {
+                        value_range
+                    } else {
+                        edit_range
+                    },
                     new_text,
                 })),
                 data: serde_json::to_value(data).ok(),
@@ -3036,6 +3086,27 @@ fn handle_inlay(
                     data: None,
                 }
             })
+            .chain(
+                // A policy's current name after a stale `# <name>` (#3453).
+                opentide_analysis::tide::sysdig_policies::inlay_hints(
+                    &doc.text,
+                    &host.sysdig_policies(),
+                )
+                .into_iter()
+                .filter(|h| {
+                    h.position.line >= requested.start.line && h.position.line <= requested.end.line
+                })
+                .map(|h| lsp::InlayHint {
+                    position: lsp_position(h.position),
+                    label: lsp::InlayHintLabel::String(h.label),
+                    kind: None,
+                    text_edits: None,
+                    tooltip: None,
+                    padding_left: Some(true),
+                    padding_right: None,
+                    data: None,
+                }),
+            )
             .collect(),
     )
 }
@@ -3286,6 +3357,44 @@ fn handle_custom_highlight(params: custom::TextParams) -> Result<Value, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An item that inserts its own text replaces the value typed: after a
+    /// flow list's `[` or `,` and blanks, a block list's `- `, else the word.
+    #[test]
+    fn a_value_starts_after_its_list_marker() {
+        for (before, start) in [
+            ("x\n    - Runtime det", 8),
+            ("x\n    -  Dé", 9),
+            ("x\n    policies: [101,  Run", 23),
+            ("x\n    policies: [Run", 17),
+            ("x\n\tpolicies:[a, b", 16),
+            ("x\n    name: Run", 99),
+        ] {
+            assert_eq!(value_start(before, 99), start, "{before:?}");
+        }
+    }
+
+    /// A Sysdig snapshot, a tenant's folder, and the two folders above it
+    /// are snapshot changes; nothing else under `.opentide/catalogs/` is.
+    #[test]
+    fn a_snapshot_change_is_one_under_the_sysdig_catalogs() {
+        for path in [
+            "/ws/.opentide/catalogs",
+            "/ws/.opentide/catalogs/sysdig",
+            "/ws/.opentide/catalogs/sysdig/eu3",
+            "/ws/.opentide/catalogs/sysdig/eu3/policies.json",
+        ] {
+            assert!(is_sysdig_snapshot(path), "{path}");
+        }
+        for path in [
+            "/ws/.opentide/catalogs/other/x.json",
+            "/ws/.opentide/catalogs/sysdigs",
+            "/ws/objects/catalogs/sysdig.yaml",
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+        ] {
+            assert!(!is_sysdig_snapshot(path), "{path}");
+        }
+    }
 
     fn selection_range_of(text: &str, p: lsp::Position) -> lsp::SelectionRange {
         selection_ranges(text, &[p]).remove(0)

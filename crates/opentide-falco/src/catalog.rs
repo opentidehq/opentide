@@ -77,6 +77,24 @@ pub struct SysdigFields {
     pub names: BTreeSet<String>,
     /// The upstream source's fields apply too (`syscall`'s profile).
     pub extends: bool,
+    /// The fields Sysdig validates on create for the source.
+    pub validates: Validates,
+    /// The source serves a field of one of libsinsp's own classes (not
+    /// `gen_event`), so its fields resolve through those classes too
+    /// (`windows`): computed once, when the catalogue loads.
+    pub reads_libsinsp: bool,
+}
+
+/// What Sysdig checks a source's field names against on create.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Validates {
+    /// The condition's, the output's and the exceptions' fields.
+    Fields,
+    /// The condition's and the exceptions' fields, not the output's
+    /// (`awscloudtrail`).
+    ConditionsOnly,
+    /// No field (`azure_platformlogs`).
+    Nothing,
 }
 
 /// A field name, resolved for one event source.
@@ -134,12 +152,14 @@ impl Catalog {
             // Sysdig's sources are sources too, and the fields only Sysdig
             // has are fields: the generator writes each name once, never one
             // the Falco catalogue has (`sysdig_rows_are_new_names`).
-            // A profile that extends its upstream source has a key of its own
-            // (`syscall+sysdig`); its rows name that key.
+            // A Sysdig source named as an upstream one (`syscall`, `k8s_audit`)
+            // has a key of its own (`k8s_audit+sysdig`), so that plain Falco
+            // keeps the upstream source's fields; its rows name that key.
+            let upstream_names: BTreeSet<String> = sources.iter().map(|s| s.name.clone()).collect();
             let keys: BTreeMap<String, String> = sysdig_sources
                 .iter()
                 .map(|s| {
-                    let key = if s.extends {
+                    let key = if s.extends || upstream_names.contains(&s.name) {
                         sysdig_key(&s.name)
                     } else {
                         s.name.clone()
@@ -170,14 +190,30 @@ impl Catalog {
                         provenance: source.provenance,
                         names: source.fields.into_iter().collect(),
                         extends: source.extends,
+                        validates: if source.unvalidated {
+                            Validates::Nothing
+                        } else if source.outputs_unvalidated {
+                            Validates::ConditionsOnly
+                        } else {
+                            Validates::Fields
+                        },
+                        reads_libsinsp: false,
                     },
                 );
             }
-            let by_name = fields
+            let by_name: HashMap<String, usize> = fields
                 .iter()
                 .enumerate()
                 .map(|(i, f)| (f.name.clone(), i))
                 .collect();
+            for entry in sysdig.values_mut() {
+                entry.reads_libsinsp = entry.names.iter().any(|name| {
+                    by_name
+                        .get(name)
+                        .and_then(|&i| fields.get(i))
+                        .is_some_and(|f| f.origin == "libsinsp" && f.class != "gen_event")
+                });
+            }
             let all_codes = events
                 .iter()
                 .flat_map(|e| e.codes.iter().cloned())
@@ -231,8 +267,11 @@ impl Catalog {
         let mut candidate = name;
         let mut exact = true;
         loop {
+            // Only libsinsp's own classes read an argument after a dot
+            // (`evt.arg.flags`); a plugin's or a Sysdig cloud source's field
+            // takes it in brackets, so `entra.user.name` is no field.
             if let Some(field) = self.field(candidate)
-                && (exact || field.takes_arg())
+                && (exact || (field.takes_arg() && field.origin == "libsinsp"))
             {
                 return if self.applies(field, source) {
                     Lookup::Known(field)

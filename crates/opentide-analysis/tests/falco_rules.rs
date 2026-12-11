@@ -390,13 +390,14 @@ fn faults_are_reported_where_they_are_written() {
             codes::FALCO_VALUE_TYPE,
             "abc",
         ),
-        // A source Sysdig runs that the engine has no field catalogue for.
+        // Another Sysdig source: its catalogue does not hold the `ka.*` fields
+        // the rule was written for (#3454).
         (
             "attach-or-exec-into-a-pod.yaml",
             "source: k8s_audit",
-            "source: windows",
-            codes::FALCO_UNKNOWN_SOURCE,
-            "source",
+            "source: guardduty",
+            codes::FALCO_UNKNOWN_FIELD,
+            "",
         ),
     ];
     for (file, from, to, code, at) in cases {
@@ -501,11 +502,13 @@ fn a_sysdig_block_names_sources_as_sysdig_does() {
     );
 }
 
-/// #3468 review: a source only Sysdig-managed policies hold gets no word
-/// about its fields (the model's `sysdig_source_managed_only` covers it),
-/// while a custom source with no catalogue still does.
+/// Every source Sysdig runs has a field catalogue (#3454), so a Sysdig block
+/// never gets `falco_unknown_source`, which is reserved: not for a custom
+/// source, not for one only Sysdig-managed policies hold (the model's
+/// `sysdig_source_managed_only`), and not for one Sysdig does not run (the
+/// model's `sysdig_source_unknown`).
 #[test]
-fn falco_unknown_source_skips_a_managed_source() {
+fn no_sysdig_source_gets_falco_unknown_source() {
     let file = "attach-or-exec-into-a-pod.yaml";
     let unknown = |to: &str| {
         let text = rule(file).replacen("source: k8s_audit", to, 1);
@@ -514,7 +517,14 @@ fn falco_unknown_source_skips_a_managed_source() {
             .any(|(c, _)| c == codes::FALCO_UNKNOWN_SOURCE)
     };
     assert!(!unknown("source: observation"));
-    assert!(unknown("source: guardduty"));
+    assert!(!unknown("source: my_plugin"));
+    for source in &opentide_core::sysdig::SOURCES {
+        assert!(
+            !unknown(&format!("source: {}", source.name)),
+            "{}",
+            source.name
+        );
+    }
 }
 
 #[test]

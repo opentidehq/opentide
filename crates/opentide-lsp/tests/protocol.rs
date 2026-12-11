@@ -357,10 +357,12 @@ fn files_changed_on_disk_reach_the_open_documents() {
             "**/objects",
             "**/objects/**",
             "**/.opentide/configurations/**/*.toml",
-            "**/.opentide/catalogs/sysdig/**",
             "**/.opentide/states/deployment/**",
             "**/.opentide/states",
             "**/.opentide/states/deployment",
+            "**/.opentide/catalogs/sysdig/**",
+            "**/.opentide/catalogs",
+            "**/.opentide/catalogs/sysdig",
         ]
     );
     lsp.write(&json!({ "jsonrpc": "2.0", "id": register["id"], "result": null }));
@@ -4330,6 +4332,27 @@ fn an_attack_technique_is_offered_once_named_and_documented_on_resolve() {
         typed.iter().any(|item| item["label"] == "T1548.002"),
         "`bypass` does not find T1548.002: {typed:?}"
     );
+    // The label does not extend the word typed: the item replaces nothing,
+    // neither by its own edit nor by a range shared as a default.
+    let text = format!("{head}bypass");
+    let list = lsp.request(
+        "textDocument/completion",
+        json!({
+            "textDocument": { "uri": "file:///tmp/objects/threats/typed.yaml" },
+            "position": { "line": text.lines().count() - 1, "character": text.lines().last().unwrap().len() }
+        }),
+    );
+    assert!(
+        list["result"]["itemDefaults"]["editRange"].is_null(),
+        "{}",
+        list["result"]["itemDefaults"]
+    );
+    let uac = list["result"]["items"]
+        .as_array()
+        .or_else(|| list["result"].as_array())
+        .and_then(|items| items.iter().find(|item| item["label"] == "T1548.002"))
+        .unwrap();
+    assert!(uac.get("textEdit").is_none(), "{uac}");
 }
 
 /// An actor's `name` offers each actor once, named, and found by its aliases.
