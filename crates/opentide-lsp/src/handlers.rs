@@ -1753,9 +1753,11 @@ fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::
         (doc.language == LanguageId::Config
             && opentide_analysis::sysdig_falco::is_falco_configuration(&path))
         .then(|| {
-            opentide_analysis::sysdig_falco::hover(
+            let root = session.root_path(doc.root)?;
+            crate::falco_config::hover(
                 &doc.text,
                 offset,
+                &root,
                 &session.sysdig_configured_tenants(doc.root),
             )
         })
@@ -1975,9 +1977,11 @@ fn candidates(
         return items;
     }
     if opentide_analysis::sysdig_falco::is_falco_configuration(&path)
-        && let Some(items) = opentide_analysis::sysdig_falco::completions(
+        && let Some(root) = session.root_path(doc.root)
+        && let Some(items) = crate::falco_config::completions(
             &doc.text,
             offset,
+            &root,
             &session.sysdig_configured_tenants(doc.root),
         )
     {

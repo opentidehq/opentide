@@ -2795,15 +2795,19 @@ impl Session {
                 &self.sysdig_policies(doc.root),
             ));
         }
-        // An organisation's Falco macros and lists against the tenants
-        // `sysdig.toml` configures (#3493).
-        if opentide_analysis::sysdig_falco::is_falco_configuration(&path) {
-            issues.extend(opentide_analysis::sysdig_falco::issues(
+        let mut placed = place_configuration_issues(&doc.text, issues);
+        // An organisation's Falco macros and lists, read by the workspace's
+        // parser, against the tenants `sysdig.toml` configures (#3493).
+        if opentide_analysis::sysdig_falco::is_falco_configuration(&path)
+            && let Some(root) = doc.root.and_then(|root| self.roots.get(root))
+        {
+            placed.extend(crate::falco_config::diagnostics(
                 &doc.text,
+                &root.path,
                 &self.sysdig_configured_tenants(doc.root),
             ));
         }
-        place_configuration_issues(&doc.text, issues)
+        placed
     }
 
     /// The deepest root whose folder holds `path`, if one does: unlike
@@ -3069,6 +3073,12 @@ impl Session {
             return Some((path, doc.text.clone()));
         }
         read_text(&path).ok().map(|text| (path, text))
+    }
+
+    /// The folder of `root`, `None` without one.
+    pub(crate) fn root_path(&self, root: Option<usize>) -> Option<PathBuf> {
+        root.and_then(|root| self.roots.get(root))
+            .map(|root| root.path.clone())
     }
 
     /// The tenants the root's `platforms/sysdig.toml` configures, from the

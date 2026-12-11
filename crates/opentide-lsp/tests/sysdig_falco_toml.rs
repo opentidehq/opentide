@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 const SYSDIG: &str = "[[tenants]]\nname = \"eu3\"\nurl = \"https://eu3.invalid\"\n\n[[tenants]]\nname = \"lab\"\nurl = \"https://lab.invalid\"\n";
 
-const FALCO: &str = "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\", \"prod\"]\nitems = [\"gitlab-runner\", 8080]\n\n[[macros]]\nname = \"ci_build\"\ncondition = \"container.nope = 1\"\n\n[[lists]]\nname = \"ci_runners\"\nitems = [1]\n\n[[lists]]\nname = \"later\"\ntenants = [\"eu3\", ]\nitems = [1]\n";
+const FALCO: &str = "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\", \"prod\"]\nitems = [\"gitlab-runner\", 8080]\n\n[[macros]]\nname = \"ci_build\"\ntenants = [\"eu3\"]\ncondition = \"container.nope = 1\"\n\n[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\"]\nitems = [1]\n\n[[lists]]\nname = \"later\"\ntenants = [\"eu3\", ]\nitems = [1]\n";
 
 fn workspace(name: &str) -> (Scratch, std::path::PathBuf) {
     let scratch = Scratch::new(&format!("sysdig-falco-{name}"));
