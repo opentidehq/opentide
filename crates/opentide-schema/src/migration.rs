@@ -127,12 +127,14 @@ fn rule_v1_1(rule: Box<RuleV1_0>) -> Box<RuleV1_1> {
 }
 
 impl TideObject {
-    /// The object's family: `rule`, `threat`, `objective`, one number each.
+    /// The object's family: `rule`, `threat`, `objective`, `falco`, one
+    /// number each.
     pub open spec fn family_of(&self) -> int {
         match self {
             Self::RuleV1_0(_) | Self::RuleV1_1(_) => 0,
             Self::ThreatV1_0(_) => 1,
             Self::ObjectiveV1_0(_) => 2,
+            Self::FalcoV1_0(_) => 3,
         }
     }
 
@@ -141,7 +143,9 @@ impl TideObject {
         match self {
             Self::RuleV1_0(_) => Version { major: 1, minor: 0 },
             Self::RuleV1_1(_) => Version { major: 1, minor: 1 },
-            Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_) => Version { major: 1, minor: 0 },
+            Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_) | Self::FalcoV1_0(_) => {
+                Version { major: 1, minor: 0 }
+            },
         }
     }
 
@@ -162,7 +166,7 @@ impl TideObject {
         match self {
             Self::RuleV1_0(_) => Version::new(1, 0),
             Self::RuleV1_1(_) => Version::new(1, 1),
-            Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_) => Version::new(1, 0),
+            Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_) | Self::FalcoV1_0(_) => Version::new(1, 0),
         }
     }
 
@@ -185,7 +189,10 @@ impl TideObject {
     {
         match self {
             Self::RuleV1_0(rule) => Ok(Self::RuleV1_1(rule_v1_1(rule))),
-            newest @ (Self::RuleV1_1(_) | Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_)) => {
+            newest @ (Self::RuleV1_1(_)
+            | Self::ThreatV1_0(_)
+            | Self::ObjectiveV1_0(_)
+            | Self::FalcoV1_0(_)) => {
                 Err(newest)
             },
         }

@@ -16,7 +16,9 @@
 //!   every rule of that name and those among them that are tunings, by
 //!   name; never a rule's condition;
 //! - `macros.json` and `lists.json`: one entry per macro ([`Macro`]) and
-//!   list ([`List`]), by name.
+//!   list ([`List`]), by name: the joined condition or items, and the ids
+//!   of the name's entries, those that append and those Sysdig manages
+//!   (falco 1.0, RFC 0029).
 //!
 //! The snapshot holds what the tenant serves to the user's own workspace:
 //! it is never bundled with opentide.
@@ -78,9 +80,21 @@ pub struct Rule {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Macro {
+    /// The ids among [`ids`](Self::ids) that append (`append: true`).
+    /// Sorted. Empty in a snapshot taken before falco 1.0.
+    #[serde(default)]
+    pub appends: Vec<i64>,
     /// Its condition: a definition's, with those that append to it after
     /// it, as Falco joins them.
     pub condition: String,
+    /// The ids of every entry of the name: its base and its appends.
+    /// Sorted. Empty in a snapshot taken before falco 1.0.
+    #[serde(default)]
+    pub ids: Vec<i64>,
+    /// The ids among [`ids`](Self::ids) that Sysdig manages (`origin`
+    /// `Sysdig`): deploy never writes them. Sorted.
+    #[serde(default)]
+    pub managed: Vec<i64>,
     /// The name.
     pub name: String,
 }
@@ -89,9 +103,21 @@ pub struct Macro {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct List {
+    /// The ids among [`ids`](Self::ids) that append (`append: true`).
+    /// Sorted. Empty in a snapshot taken before falco 1.0.
+    #[serde(default)]
+    pub appends: Vec<i64>,
+    /// The ids of every entry of the name: its base and its appends.
+    /// Sorted. Empty in a snapshot taken before falco 1.0.
+    #[serde(default)]
+    pub ids: Vec<i64>,
     /// Its items, in the tenant's order, those of an appending definition
     /// after them.
     pub items: Vec<String>,
+    /// The ids among [`ids`](Self::ids) that Sysdig manages (`origin`
+    /// `Sysdig`): deploy never writes them. Sorted.
+    #[serde(default)]
+    pub managed: Vec<i64>,
     /// The name.
     pub name: String,
 }
@@ -483,16 +509,25 @@ mod tests {
             rules: vec![rule("b", &[9, 4], &[9]), rule("a", &[7], &[])],
             macros: vec![
                 Macro {
+                    appends: vec![],
                     condition: "y".into(),
+                    ids: vec![],
+                    managed: vec![],
                     name: "z".into(),
                 },
                 Macro {
+                    appends: vec![12],
                     condition: "x".into(),
+                    ids: vec![4, 12],
+                    managed: vec![4],
                     name: "m".into(),
                 },
             ],
             lists: vec![List {
+                appends: vec![],
+                ids: vec![7],
                 items: vec!["z".into(), "a".into()],
+                managed: vec![],
                 name: "l".into(),
             }],
         }
@@ -554,6 +589,31 @@ mod tests {
                 assert_eq!(keys, sorted);
             }
         }
+    }
+
+    #[test]
+    fn a_snapshot_taken_before_falco_1_0_reads_with_no_ids() {
+        let read: Vec<Macro> =
+            serde_json::from_str(r#"[{"condition": "x", "name": "m"}]"#).unwrap();
+        assert_eq!(read[0].condition, "x");
+        assert!(read[0].ids.is_empty() && read[0].appends.is_empty() && read[0].managed.is_empty());
+        let read: Vec<List> = serde_json::from_str(r#"[{"items": ["a"], "name": "l"}]"#).unwrap();
+        assert_eq!(read[0].items, ["a"]);
+        assert!(read[0].ids.is_empty());
+    }
+
+    #[test]
+    fn a_macro_records_its_entries_ids_under_sorted_keys() {
+        let files = snapshot().files();
+        let (_, macros) = &files[2];
+        assert!(
+            macros.contains(
+                "\"appends\": [\n      12\n    ],\n    \"condition\": \"x\",\n    \
+                 \"ids\": [\n      4,\n      12\n    ],\n    \"managed\": [\n      4\n    ],\n    \
+                 \"name\": \"m\""
+            ),
+            "{macros}"
+        );
     }
 
     #[test]

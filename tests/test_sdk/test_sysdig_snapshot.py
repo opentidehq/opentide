@@ -40,8 +40,18 @@ SNAPSHOT = {
         {"enabled": False, "id": 40, "managed": True, "name": "Okta", "type": "okta"},
     ],
     "rules.json": [{"ids": [3, 4], "name": "Shell", "source": "syscall", "tunings": [4]}],
-    "macros.json": [{"condition": "container.id != host", "name": "container"}],
-    "lists.json": [{"items": ["bash", "sh"], "name": "shells"}],
+    "macros.json": [
+        {
+            "appends": [8],
+            "condition": "container.id != host",
+            "ids": [7, 8],
+            "managed": [7],
+            "name": "container",
+        }
+    ],
+    "lists.json": [
+        {"appends": [], "ids": [9], "items": ["bash", "sh"], "managed": [], "name": "shells"}
+    ],
 }
 
 
@@ -57,6 +67,21 @@ def test_a_snapshot_reads_back_as_the_sync_wrote_it(tmp_path: Path) -> None:
     assert snapshot["rules"] == SNAPSHOT["rules.json"]
     assert snapshot["macros"] == SNAPSHOT["macros.json"]
     assert snapshot["lists"] == SNAPSHOT["lists.json"]
+
+
+def test_a_snapshot_taken_before_entry_ids_reads_with_empty_lists(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    older = {
+        **SNAPSHOT,
+        "macros.json": [{"condition": "container.id != host", "name": "container"}],
+        "lists.json": [{"items": ["bash", "sh"], "name": "shells"}],
+    }
+    _write(root, "eu3", older)
+    snapshot = Workspace.open(root).sysdig_snapshot("eu3")
+    assert snapshot is not None
+    empty = {"appends": [], "ids": [], "managed": []}
+    assert snapshot["macros"] == [{**older["macros.json"][0], **empty}]
+    assert snapshot["lists"] == [{**older["lists.json"][0], **empty}]
 
 
 def test_a_tenant_without_a_snapshot_is_none(tmp_path: Path) -> None:

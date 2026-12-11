@@ -32,7 +32,7 @@ Run `opentide --help` for the live command tree.
 | [`share`](./share.md) | Publish objects to a MISP destination |
 | [`info`](./info.md) | Repository and platform statistics |
 | [`tui`](./tui.md) | Terminal UI: catalogue tree, YAML and diagnostics, ATT&CK coverage, validate / generate / deploy dry run |
-| [`new`](./new.md) | Scaffold a threat, objective or rule from the generated template |
+| [`new`](./new.md) | Scaffold a threat, objective, rule or Falco definition from the generated template |
 | [`doctor`](./doctor.md) | Check the installation, the workspace and its integrations |
 | [`explain`](./explain.md) | What a diagnostic code means, an example, and how to fix it ([every code](./diagnostics.md)) |
 | [`commands`](./commands.md) | Every command with its options, defaults and an example; `--json` for the tree |

@@ -1,0 +1,18 @@
+# falco_definition_name: a name that is not a Falco identifier.
+# Expected constraint codes: falco_definition_name.
+name: List with a dash in its name
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000155
+  schema: falco::1.0
+  version: 1
+  created: '2026-12-11'
+  modified: '2026-12-11'
+  tlp: clear
+description: |
+  Falco names match ^[A-Za-z_][A-Za-z0-9_]*$.
+falco:
+  list: ci-runners
+  items: [gitlab-runner]
+configurations:
+  sysdig:
+    status: STAGING

@@ -25,7 +25,7 @@ pub const SKIPPED_FAMILIES: [&str; 2] = ["ram", "mdrv2"];
 const SHARING_FILE: &str = "sharing.toml";
 
 /// The families a `[paths.objects]` folder can name.
-const FOLDER_FAMILIES: [&str; 3] = ["threat", "objective", "rule"];
+const FOLDER_FAMILIES: [&str; 4] = ["threat", "objective", "rule", "falco"];
 
 /// Why a workspace's configuration cannot be used; every command stops on it.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]

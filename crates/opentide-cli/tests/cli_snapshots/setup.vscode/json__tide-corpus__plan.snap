@@ -11,7 +11,7 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "Plan: 23 files to write (23 new, 0 changed) · nothing written",
+  "message": "Plan: 25 files to write (25 new, 0 changed) · nothing written",
   "next_actions": [],
   "ok": true,
   "path": "<WS>",
@@ -28,6 +28,10 @@ exit: 0
         {
           "action": "create",
           "path": ".opentide/lsp/catalogs/generated/fields.json"
+        },
+        {
+          "action": "create",
+          "path": ".opentide/schemas/falco.1.0.schema.json"
         },
         {
           "action": "create",
@@ -52,6 +56,10 @@ exit: 0
         {
           "action": "create",
           "path": ".opentide/schemas/visibility.1.0.schema.json"
+        },
+        {
+          "action": "create",
+          "path": ".opentide/templates/falco.1.0.template.yaml"
         },
         {
           "action": "create",
@@ -119,7 +127,7 @@ exit: 0
     }
   ],
   "summary": {
-    "create": 23,
+    "create": 25,
     "delete": 0,
     "merge": 0,
     "skip": 0,
