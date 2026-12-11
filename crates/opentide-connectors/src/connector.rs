@@ -1213,6 +1213,35 @@ pub trait Prober: Send + Sync {
     /// credentials), `tenant_refused` (any other non-2xx answer),
     /// `tenant_gateway`.
     fn probe<'a>(&'a self, cx: TenantContext<'a>) -> BoxFuture<'a, Result<(), DeployError>>;
+
+    /// After a [`probe`](Self::probe) that passed, checks what the tenant's
+    /// setup names against the tenant, reading only (`doctor --live`):
+    /// Sysdig's runtime policies. `Ok(None)` (the default) when the platform
+    /// has nothing to check beyond the probe; `Ok(Some(findings))`, empty
+    /// when every check passed.
+    ///
+    /// # Errors
+    ///
+    /// As [`probe`](Self::probe): the read that the checks need failed.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<Option<Vec<SetupFinding>>, DeployError>> {
+        let _ = cx;
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// One finding of [`Prober::audit`]: a tenant setup's value the tenant does
+/// not bear out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetupFinding {
+    /// Its code (`sysdig_policy_missing`).
+    pub code: &'static str,
+    /// Whether it is an error, which fails the check; else a warning.
+    pub error: bool,
+    /// What was found.
+    pub message: String,
 }
 
 /// The `failure.code` of a probe that found the tenant has **no credentials
