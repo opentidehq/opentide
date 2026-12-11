@@ -22,14 +22,13 @@ use super::shard::{ExternalId, Shard, StateError, normalise_external_id, tenant_
 pub const PLATFORM: &str = "sysdig";
 
 /// The keys a binding object may hold.
-const KEYS: [&str; 7] = [
+const KEYS: [&str; 6] = [
     "id",
     "name",
     "policies",
     "tuning",
     "replaces",
     "replaces_name",
-    "replaces_tuning",
 ];
 
 /// The rule a replacement is retiring (sysdig-1.1, Replacement), until it is
@@ -40,9 +39,6 @@ pub struct Replaced {
     pub id: String,
     /// Its name, recorded at the replacement's create.
     pub name: String,
-    /// Whether it is a tuning (`replaces_tuning`), so its retire leaves no
-    /// policy (deployment-state 1.15).
-    pub tuning: bool,
 }
 
 /// What a Sysdig binding records beside the rule id.
@@ -90,8 +86,8 @@ pub fn read(value: &Value) -> Result<(String, Recorded), String> {
     };
     if let Some(key) = object.keys().find(|key| !KEYS.contains(&key.as_str())) {
         return Err(format!(
-            "has key {key:?}; a Sysdig binding holds only id, name, policies, tuning, replaces, \
-             replaces_name and replaces_tuning"
+            "has key {key:?}; a Sysdig binding holds only id, name, policies, tuning, replaces \
+             and replaces_name"
         ));
     }
     let Some(Value::String(id)) = object.get("id") else {
@@ -119,10 +115,6 @@ pub fn read(value: &Value) -> Result<(String, Recorded), String> {
     if tuning && !policies.is_empty() {
         return Err("is a tuning with policies; a tuning joins no policy".to_owned());
     }
-    let replaces_tuning = flag(object.get("replaces_tuning"), "replaces_tuning")?;
-    if replaces_tuning && object.get("replaces").is_none() {
-        return Err("has replaces_tuning without replaces".to_owned());
-    }
     let replaces = match (object.get("replaces"), object.get("replaces_name")) {
         (None, None) => None,
         (Some(Value::String(replaced)), Some(replaced_name)) => {
@@ -133,7 +125,6 @@ pub fn read(value: &Value) -> Result<(String, Recorded), String> {
             Some(Replaced {
                 id: replaced.clone(),
                 name: named(Some(replaced_name), "replaces_name")?,
-                tuning: replaces_tuning,
             })
         }
         (Some(Value::String(_)), None) => return Err("has replaces without replaces_name".into()),
@@ -208,9 +199,6 @@ pub fn object(id: &str, recorded: &Recorded) -> Value {
     if let Some(replaced) = &recorded.replaces {
         object.insert("replaces".into(), replaced.id.clone().into());
         object.insert("replaces_name".into(), replaced.name.clone().into());
-        if replaced.tuning {
-            object.insert("replaces_tuning".into(), true.into());
-        }
     }
     Value::Object(object)
 }
@@ -490,7 +478,6 @@ mod tests {
                             replaces: Some(Replaced {
                                 id: replaced.into(),
                                 name: "Old".into(),
-                                tuning: false,
                             }),
                             ..recorded("New", &[])
                         },
@@ -537,8 +524,7 @@ mod tests {
 
     /// A tuning's binding records `tuning: true` and no policy, read and
     /// written as deployment-state 1.15's valid fixture holds it; `false`, a
-    /// tuning with policies, another value, and `replaces_tuning` without
-    /// `replaces` are refused.
+    /// tuning with policies, and another value are refused.
     #[test]
     fn a_tuning_is_recorded_as_tuning_true_and_its_bad_shapes_refused() {
         let fs = MemoryFs::new();
@@ -568,10 +554,6 @@ mod tests {
             (
                 r#"{"id": "1", "name": "n", "policies": [], "tuning": "yes"}"#,
                 "tuning is a string, not true",
-            ),
-            (
-                r#"{"id": "1", "name": "n", "policies": [], "replaces_tuning": true}"#,
-                "has replaces_tuning without replaces",
             ),
         ] {
             let refused = shard_with(&fs, body).unwrap_err();
@@ -615,7 +597,6 @@ mod tests {
             replaces: Some(Replaced {
                 id: id.into(),
                 name: name.into(),
-                tuning: false,
             }),
             ..recorded("n", &[])
         };
