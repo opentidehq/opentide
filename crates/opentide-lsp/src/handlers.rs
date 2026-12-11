@@ -1721,7 +1721,20 @@ fn workspace_report(session: &Session) -> Vec<crate::session::ReportEntry> {
 
 fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::Hover> {
     let (uri, doc, offset) = at(session, &params.text_document_position_params)?;
-    let value = if doc.language == LanguageId::Config {
+    let path = uri_to_path(uri);
+    let setup = (doc.language == LanguageId::Config
+        && opentide_analysis::sysdig_setup::is_sysdig_configuration(&path))
+    .then(|| {
+        opentide_analysis::sysdig_setup::hover(
+            &doc.text,
+            offset,
+            &session.sysdig_policies(doc.root),
+        )
+    })
+    .flatten();
+    let value = if let Some(value) = setup {
+        value
+    } else if doc.language == LanguageId::Config {
         configuration_hover(
             crate::models::configuration_schemas(),
             &uri_to_path(uri),
@@ -1794,17 +1807,7 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
     });
     let dotted = crate::cut(before, word_start, before.len());
     let edit_range = completion_edit_range(&doc.text, word_start, offset);
-    let found = if doc.language == LanguageId::Config {
-        configuration_completions(
-            crate::models::configuration_schemas(),
-            &uri_to_path(uri),
-            &doc.text,
-            offset,
-        )
-    } else {
-        let host = session.host(doc.root);
-        completions(&host, doc.language, &doc.text, offset)
-    };
+    let found = candidates(session, uri, doc, offset);
     let plain = session.caps.plaintext_completion;
     let items = found
         .into_iter()
@@ -1890,6 +1893,37 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
         })
         .collect();
     Some(completion_response(session, items))
+}
+
+/// The items completion offers at `offset`, before the editor's shaping:
+/// `sysdig.toml`'s tenant policies from the snapshots (#3453), a
+/// configuration file's keys and values, or the engine's.
+fn candidates(
+    session: &Session,
+    uri: &str,
+    doc: &Document,
+    offset: usize,
+) -> Vec<opentide_core::CompletionItem> {
+    if doc.language != LanguageId::Config {
+        let host = session.host(doc.root);
+        return completions(&host, doc.language, &doc.text, offset);
+    }
+    let path = uri_to_path(uri);
+    if opentide_analysis::sysdig_setup::is_sysdig_configuration(&path)
+        && let Some(items) = opentide_analysis::sysdig_setup::completions(
+            &doc.text,
+            offset,
+            &session.sysdig_policies(doc.root),
+        )
+    {
+        return items;
+    }
+    configuration_completions(
+        crate::models::configuration_schemas(),
+        &path,
+        &doc.text,
+        offset,
+    )
 }
 
 /// Whether a vocabulary value is inserted with its entry's name as a YAML

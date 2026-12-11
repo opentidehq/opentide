@@ -9093,7 +9093,7 @@ Remove the item, or name the other list you meant. To extend a list with another
 
 A policy in a Sysdig block's `policies` is disabled on a tenant.
 
-Severity: warning. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, from the tenants' snapshots (`opentide sync sysdig`). The rule deploys into the policy, but a disabled policy raises no event: the rule cannot alert there until the policy is enabled. The message names the tenants where it is disabled.
+Severity: warning. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, from the tenants' snapshots (`opentide sync sysdig`). The rule deploys into the policy, but a disabled policy raises no event: the rule cannot alert there until the policy is enabled. The message names the tenants where it is disabled. The editor also checks each tenant's `[tenants.setup.policies]` in `sysdig.toml` against that tenant's snapshot, at the entry's `id`.
 
 ### Example
 
@@ -9134,7 +9134,7 @@ Name each policy once, by its Sysdig id: `policies: [101]`.
 
 A policy in a Sysdig block's `policies` is Sysdig-managed on a tenant.
 
-Severity: error. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, from the tenants' snapshots (`opentide sync sysdig`). Sysdig changes a managed policy with its own releases and does not take a custom rule into it. The message names the tenants where the policy is managed.
+Severity: error. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, from the tenants' snapshots (`opentide sync sysdig`). Sysdig changes a managed policy with its own releases and does not take a custom rule into it. The message names the tenants where the policy is managed. The editor also checks each tenant's `[tenants.setup.policies]` in `sysdig.toml` against that tenant's snapshot, at the entry's `id`.
 
 ### Example
 
@@ -9175,7 +9175,7 @@ Run `opentide migrate sysdig --live --apply`: it resolves each name to its id on
 
 The tenant's name for a Sysdig policy is not the label the tenant setup gives it.
 
-Severity: warning. Reported by `opentide deploy` for a rule that joins the tenant setup's policies (its block names none), when the run read the tenant's policies. A tenant setup names each policy by its `id`; its `name` is only a label for readers of the file, so deploy still joins the policy by id and carries on. The warning says the label is out of date: someone renamed the policy in Sysdig Secure, or the label was written wrong.
+Severity: warning. Reported by `opentide deploy` for a rule that joins the tenant setup's policies (its block names none), when the run read the tenant's policies. A tenant setup names each policy by its `id`; its `name` is only a label for readers of the file, so deploy still joins the policy by id and carries on. An editor running `opentide lsp start` shows it too, at the entry's `name` in `sysdig.toml`, from the tenant's snapshot (`opentide sync sysdig`). The warning says the label is out of date: someone renamed the policy in Sysdig Secure, or the label was written wrong.
 
 ### Example
 
@@ -9217,7 +9217,7 @@ falco = [{ id = 101, name = "opentide runtime detections" }]
 
 A policy in a Sysdig block's `policies` has a type that does not fit the block's `source`.
 
-Severity: error. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, from the tenants' snapshots (`opentide sync sysdig`). A rule of source `syscall` (the default) or `observation` joins a `falco` policy; a rule of any other source joins a policy of the type that bears its name (`awscloudtrail`, `okta`, ...). Sysdig refuses a rule in a policy of another type.
+Severity: error. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, from the tenants' snapshots (`opentide sync sysdig`). A rule of source `syscall` (the default) or `observation` joins a `falco` policy; a rule of any other source joins a policy of the type that bears its name (`awscloudtrail`, `okta`, ...). Sysdig refuses a rule in a policy of another type. The editor also checks each tenant's `[tenants.setup.policies]` in `sysdig.toml` against that tenant's snapshot, at the entry's `id`.
 
 ### Example
 
@@ -9238,7 +9238,7 @@ Name a policy of the type the source joins (completion offers only those), or se
 
 A policy id in a Sysdig block's `policies` is not in a tenant's snapshot.
 
-Severity: error. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, for each tenant the block reaches that has a snapshot (`opentide sync sysdig`, `.opentide/catalogs/sysdig/<tenant>/`): the block's `tenants` when it lists any, else every tenant with a snapshot. The message names the tenants that lack the id. `opentide validate` does not read snapshots, and a deploy reports a missing policy as `sysdig_policy_missing`.
+Severity: error. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, for each tenant the block reaches that has a snapshot (`opentide sync sysdig`, `.opentide/catalogs/sysdig/<tenant>/`): the block's `tenants` when it lists any, else every tenant with a snapshot. The message names the tenants that lack the id. `opentide validate` does not read snapshots, and a deploy reports a missing policy as `sysdig_policy_missing`. The editor also checks each tenant's `[tenants.setup.policies]` in `sysdig.toml` against that tenant's snapshot, at the entry's `id`.
 
 ### Example
 

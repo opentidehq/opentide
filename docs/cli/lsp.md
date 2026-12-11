@@ -45,6 +45,14 @@ In a rule's `configurations.sysdig.policies` (Sysdig policy ids, `platform::sysd
 - **Diagnostics:** [`sysdig_policy_unknown`](./diagnostics.md#sysdig_policy_unknown) (an id a tenant's snapshot does not have), [`sysdig_policy_type`](./diagnostics.md#sysdig_policy_type) (a type that does not fit the source) and [`sysdig_policy_managed`](./diagnostics.md#sysdig_policy_managed) are errors; [`sysdig_policy_disabled`](./diagnostics.md#sysdig_policy_disabled) is a warning (the rule deploys, but cannot alert there). `opentide validate` does not read snapshots: these are the editor's.
 - **Inlay hint:** a line whose `# <name>` comment no longer says its policies' names (the first tenant's that has them) gets `now: <name>` at its end.
 
+In `.opentide/configurations/platforms/sysdig.toml`, each tenant's `[tenants.setup.policies]` is read against that tenant's own snapshot (by its `name`), by id:
+
+- **Diagnostics:** at an entry's `id`, an id the snapshot does not have (`sysdig_policy_unknown`), a policy whose type is not its key (`sysdig_policy_type`: `falco = [{ id = 201 }]` for an `awscloudtrail` policy) and a Sysdig-managed policy (`sysdig_policy_managed`) are errors; a disabled policy (`sysdig_policy_disabled`) is a warning. At its `name`, a label the tenant names otherwise is the warning [`sysdig_policy_renamed`](./diagnostics.md#sysdig_policy_renamed), which deploy also gives.
+- **Hover** over an `id` shows the policy's name, type and state on the tenant.
+- **Completion** in a type's array (`falco = [`, or after an entry) lists the tenant's custom policies of that type not listed yet, `<name> · <type> · <id>`, found by name or id, and inserts `{ id = 104, name = "Spare" }`.
+
+A tenant without a snapshot is not checked.
+
 A sync that changes a snapshot reaches open rules at once when the editor watches files (the server asks to watch `.opentide/catalogs/sysdig/`); otherwise with the next request.
 
 
