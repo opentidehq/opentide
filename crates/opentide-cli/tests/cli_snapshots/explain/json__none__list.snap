@@ -1961,6 +1961,50 @@ exit: 0
       "meaning": "An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`)."
     },
     {
+      "code": "sysdig_falco_base_missing",
+      "meaning": "An append to a Falco macro or list has no base on the Sysdig tenant or in the run."
+    },
+    {
+      "code": "sysdig_falco_changed",
+      "meaning": "A Falco definition on the tenant was changed since the last deploy, and deploy overwrites it."
+    },
+    {
+      "code": "sysdig_falco_failed",
+      "meaning": "Sysdig refused a Falco definition's write, so the rules that name it are held back."
+    },
+    {
+      "code": "sysdig_falco_in_use",
+      "meaning": "A Falco base to delete is still named, or Sysdig refused the delete."
+    },
+    {
+      "code": "sysdig_falco_managed",
+      "meaning": "A Falco macro or list that deploy would write is managed by Sysdig."
+    },
+    {
+      "code": "sysdig_falco_name_taken",
+      "meaning": "A Falco macro or list base is already defined on the Sysdig tenant."
+    },
+    {
+      "code": "sysdig_falco_overwritten",
+      "meaning": "A Falco definition was written by someone else right after deploy's update."
+    },
+    {
+      "code": "sysdig_falco_recreated",
+      "meaning": "A Falco definition's entry was gone from the tenant, and deploy created it again."
+    },
+    {
+      "code": "sysdig_falco_retirable",
+      "meaning": "A Falco base is kept on the tenant until a run retires definitions."
+    },
+    {
+      "code": "sysdig_falco_retire_skipped",
+      "meaning": "A Falco base was not retired because a rule of the run failed on the tenant."
+    },
+    {
+      "code": "sysdig_falco_unverified",
+      "meaning": "A Falco base to retire is on a tenant with no committed snapshot."
+    },
+    {
       "code": "sysdig_list_in_value",
       "meaning": "A block list name appears in an exception value where Falco's expansion would not produce a value list."
     },
@@ -2405,13 +2449,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "598 diagnostic codes",
+  "message": "609 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 598
+    "codes": 609
   }
 }
 
