@@ -537,7 +537,12 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
         runs: &runs,
         tenants: batches
             .iter()
-            .map(|batch| (batch.tenant.name.clone(), queries_sent(platform, batch)))
+            .map(|batch| {
+                (
+                    batch.tenant.name.clone(),
+                    queries_sent(platform, &batch.rules),
+                )
+            })
             .collect(),
     };
     if reach.tenants.is_empty() {
@@ -1216,15 +1221,17 @@ fn batches_reach_any(
 
 /// The queries a tenant's check sends: one a rule, and on Datadog one more
 /// for each of its rules' `system: datadog` hunts (#3416).
-fn queries_sent(platform: &str, batch: &Batch) -> usize {
-    if platform != hunts::PLATFORM {
-        return batch.rules.len();
-    }
-    batch.rules.len()
-        + rules_with_block(batch, platform)
-            .into_iter()
-            .map(|rule| hunts::of(rule).len())
-            .sum::<usize>()
+fn queries_sent(platform: &str, rules: &[Sent]) -> usize {
+    let hunts: usize = if platform == hunts::PLATFORM {
+        rules
+            .iter()
+            .filter(|sent| sent.rule.block(platform).is_some())
+            .map(|sent| hunts::of(&sent.rule).len())
+            .sum()
+    } else {
+        0
+    };
+    rules.len() + hunts
 }
 
 /// Where a rule is written: its file, and the line of its query's key.
@@ -3167,6 +3174,26 @@ mod tests {
     fn rule(yaml: &str) -> opentide_compile::Rule {
         let document = opentide_schema::node::load(yaml).unwrap();
         opentide_compile::Rule::new(document.root_node().unwrap(), None)
+    }
+
+    /// #3416: a tenant's Datadog check sends one query a rule and one a
+    /// `system: datadog` hunt of its rules with a block; another platform's
+    /// sends one a rule, whatever hunts its rules carry.
+    #[test]
+    fn a_datadog_check_counts_each_rules_datadog_hunts() {
+        let hunts = "response:\n  procedure:\n    searches:\n      - system: datadog\n        \
+                     query: a\n      - system: datadog\n        query: b\n";
+        let sent = |yaml: String| Sent { rule: rule(&yaml) };
+        let rules = [
+            sent(format!(
+                "name: A\nconfigurations:\n  datadog: {{}}\n  splunk: {{}}\n{hunts}"
+            )),
+            sent("name: B\nconfigurations:\n  datadog: {}\n".to_owned()),
+            sent(format!("name: C\nconfigurations:\n  splunk: {{}}\n{hunts}")),
+        ];
+        assert_eq!(queries_sent("datadog", &rules), 5);
+        assert_eq!(queries_sent("splunk", &rules), 3);
+        assert_eq!(queries_sent("datadog", &[]), 0);
     }
 
     fn rejected_check(file: Option<&str>) -> RuleCheck {
