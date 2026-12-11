@@ -370,13 +370,41 @@ pub(crate) fn unknown_field_finding(
         ),
         _ => format!("`{name}` is not a Falco field of the `{shown}` source"),
     };
+    // A source Sysdig runs no field validator for deploys the rule all the
+    // same (`azure_platformlogs`): a warning, not a refusal.
+    let (level, message) = if sysdig && unvalidated(catalog, source) {
+        (
+            compile::Level::Warning,
+            format!("{message}; Sysdig runs no field validator for it, so the rule deploys"),
+        )
+    } else {
+        (compile::Level::Error, message)
+    };
     compile::Finding {
         code: codes::FALCO_UNKNOWN_FIELD,
-        level: compile::Level::Error,
+        level,
         message,
         span,
         suggestion: field_near_miss(catalog, name, source),
     }
+}
+
+/// Whether Sysdig deploys an output naming a field outside the catalogue key
+/// `source`'s list: it validates no field there, or no output field.
+pub(crate) fn outputs_unvalidated(catalog: &Catalog, source: &str) -> bool {
+    catalog
+        .sysdig
+        .get(source)
+        .is_some_and(|s| s.validates != crate::catalog::Validates::Fields)
+}
+
+/// Whether Sysdig runs no field validator for the catalogue key `source`
+/// ([`crate::catalog::Validates::Nothing`]).
+pub(crate) fn unvalidated(catalog: &Catalog, source: &str) -> bool {
+    catalog
+        .sysdig
+        .get(source)
+        .is_some_and(|s| s.validates == crate::catalog::Validates::Nothing)
 }
 
 /// Whether `field` is one of the upstream plugin's fields for the events a
@@ -623,7 +651,22 @@ pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
                         None,
                     ),
                 };
-                let mut d = if ctx.known_source() {
+                // Sysdig validates no output field of some sources
+                // (`awscloudtrail`): such an output deploys all the same.
+                let unchecked = code == codes::FALCO_UNKNOWN_FIELD
+                    && ctx.sysdig
+                    && outputs_unvalidated(catalog, &ctx.field_source());
+                // (An `azure_platformlogs` token never gets here: its unknown
+                // field is already a warning, so the token compiles.)
+                let mut d = if unchecked {
+                    Diagnostic::warning(
+                        code,
+                        format!(
+                            "{message}; Sysdig does not validate this source's output fields, so the rule deploys"
+                        ),
+                        range(text, span),
+                    )
+                } else if ctx.known_source() {
                     Diagnostic::error(code, message, range(text, span))
                 } else {
                     Diagnostic::warning(code, message, range(text, span))
