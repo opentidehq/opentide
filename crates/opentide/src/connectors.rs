@@ -574,7 +574,7 @@ impl Connection {
     ) -> Result<(TenantState, bool), Error> {
         let mut begun = self.begun.lock().await;
         if let Some((at, state)) = begun.as_ref()
-            && at.elapsed() < TENANT_STATE_TTL
+            && is_fresh(at.elapsed())
         {
             return Ok((state.clone(), true));
         }
@@ -601,6 +601,12 @@ impl Connection {
 /// How long a [`Connection`] keeps what it read of the tenant at its first
 /// deploy (a Sysdig tenant's policies) before it reads it again.
 const TENANT_STATE_TTL: Duration = Duration::from_secs(60);
+
+/// Whether state read `age` ago is still kept: strictly younger than
+/// [`TENANT_STATE_TTL`].
+fn is_fresh(age: Duration) -> bool {
+    age < TENANT_STATE_TTL
+}
 
 /// Cancels a [`Connection`]'s operations: the one running stops with the
 /// code `interrupted` (a search stopped on the tenant where the API allows
@@ -969,6 +975,13 @@ mod tests {
             twice.more_failures[0].code,
             "google_secops_deployment_failed"
         );
+    }
+
+    #[test]
+    fn kept_tenant_state_expires_at_its_ttl() {
+        assert!(is_fresh(Duration::from_secs(59)));
+        assert!(!is_fresh(TENANT_STATE_TTL));
+        assert!(!is_fresh(TENANT_STATE_TTL + Duration::from_nanos(1)));
     }
 
     #[test]
