@@ -1,0 +1,229 @@
+{
+  "format": 1,
+  "scenario": "golden/sync-sysdig",
+  "recorded_from": [
+    "/bin/sh",
+    "-c",
+    "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json sync sysdig"
+  ],
+  "digest": "sha256:e8ec2119ef29cd4079db4770a4ad2bcfb04af9a88bc5e7c204560b344d248024",
+  "interactions": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/v2/policies",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\"], \"type\": \"falco\", \"version\": 2}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules/summaries",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[{\"ids\": [3, 5], \"name\": \"Shell in container\", \"ruleType\": \"FALCO\", \"publishedBys\": [{\"origin\": \"Secure UI\", \"versionId\": \"\"}]}, {\"ids\": [9], \"name\": \"Cloud trail tampering\", \"source\": \"awscloudtrail\", \"ruleType\": \"FALCO\", \"publishedBys\": [{\"origin\": \"Sysdig\", \"versionId\": \"1.0.0\"}]}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules/groups?name=Shell+in+container",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[{\"id\": 3, \"name\": \"Shell in container\", \"details\": {\"append\": false}}, {\"id\": 5, \"name\": \"Shell in container\", \"details\": {\"append\": true}}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/secure/falco/macros/summaries",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[{\"ids\": [11, 12], \"name\": \"spawned\", \"publishedBys\": []}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/secure/falco/lists/summaries",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[{\"ids\": [21], \"name\": \"shells\", \"publishedBys\": []}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/secure/falco/macros/groups?name=spawned",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[{\"id\": 11, \"name\": \"spawned\", \"origin\": \"Sysdig\", \"versionId\": \"1.2.0\", \"append\": false, \"condition\": {\"condition\": \"evt.type = execve\"}}, {\"id\": 12, \"name\": \"spawned\", \"origin\": \"Secure UI\", \"versionId\": null, \"append\": true, \"condition\": {\"condition\": \"and proc.name != \\u00fcn\\u00efcode\"}}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/secure/falco/lists/groups?name=shells",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[{\"id\": 21, \"name\": \"shells\", \"origin\": \"Sysdig\", \"versionId\": \"1.2.0\", \"append\": false, \"items\": {\"items\": [\"bash\", \"sh\"]}}]"
+      }
+    }
+  ]
+}

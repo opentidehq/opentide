@@ -304,6 +304,8 @@ fn prefix_option_items(op: &str, options: &[&OperatorOption]) -> Vec<CompletionI
                     ));
                 }
             }
+            // `render`'s `with (…)` properties are offered nowhere else.
+            Some("with") => {}
             Some("token" | "alongside") => {
                 items.push(complete_item(
                     opt.name.clone(),

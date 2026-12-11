@@ -1279,6 +1279,42 @@ pub struct RulesArgs {
     pub command: Option<RulesCommand>,
 }
 
+/// `opentide sync`.
+#[derive(Debug, Args)]
+pub struct SyncArgs {
+    #[command(subcommand)]
+    pub command: Option<SyncCommand>,
+}
+
+/// The subcommands of `opentide sync`.
+#[derive(Debug, Subcommand)]
+pub enum SyncCommand {
+    #[command(
+        name = "sysdig",
+        about = "Write each Sysdig tenant's policies, macros, lists and rule names into the workspace",
+        long_about = "Write each Sysdig tenant's policies, macros, lists and rule names into the workspace\n\nReads each Sysdig Secure tenant with GET requests only and writes its snapshot\nto .opentide/catalogs/sysdig/<tenant>/: policies.json, macros.json, lists.json,\nrules.json and meta.json, sorted, so a sync shows what changed on the tenant as\na git diff. A file is written only when it changes. --check writes nothing and\nexits 1 when the snapshot differs from the tenant.",
+        after_help = "Examples:\n  $ opentide sync sysdig\n  $ opentide sync sysdig --tenant prod\n  $ opentide --json sync sysdig --check"
+    )]
+    Sysdig(SyncSysdigArgs),
+}
+
+/// `opentide sync sysdig`.
+#[derive(Debug, Args)]
+pub struct SyncSysdigArgs {
+    #[arg(
+        long = "tenant",
+        help = "Tenant to sync (repeatable; default: every Sysdig tenant)",
+        action = clap::ArgAction::Append,
+        value_name = "NAME"
+    )]
+    pub tenant: Vec<String>,
+    #[arg(
+        long = "check",
+        help = "Write nothing; exit 1 when the snapshot differs from the tenant"
+    )]
+    pub check: bool,
+}
+
 /// `opentide rules unreviewed`.
 #[derive(Debug, Args)]
 pub struct RulesUnreviewedArgs {
@@ -1859,6 +1895,16 @@ pub enum RootCommand {
         subcommand_value_name = "COMMAND"
     )]
     Share(ShareArgs),
+    #[command(
+        name = "sync",
+        about = "Read a tenant's catalogue into the workspace",
+        long_about = "Read a tenant's catalogue into the workspace\n\nWrites what a platform's tenant holds (for Sysdig Secure: its runtime\npolicies, macros, lists and rule names) under .opentide/catalogs/, for\nvalidation and the editor to read. Read-only on the tenant.",
+        after_help = "Examples:\n  $ opentide sync sysdig\n  $ opentide sync sysdig --tenant prod --check",
+        subcommand_required = true,
+        arg_required_else_help = true,
+        subcommand_value_name = "COMMAND"
+    )]
+    Sync(SyncArgs),
     #[command(
         name = "setup",
         about = "Set up a detection repository and its tooling",
