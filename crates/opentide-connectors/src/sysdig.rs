@@ -1856,8 +1856,8 @@ async fn retire_replaced(
             .map_or(&[][..], |recorded| recorded.policies.as_slice());
         let listed = client.listed_policies().await?;
         for (id, name) in holding(&listed, &old.name) {
-            let known = recorded.contains(&id)
-                || wanted.iter().any(|PolicyRef::Id(wanted)| *wanted == id);
+            let known =
+                recorded.contains(&id) || wanted.iter().any(|PolicyRef::Id(wanted)| *wanted == id);
             if report_unrecorded && !known {
                 outcome.warnings.push(Warning {
                     event: POLICY_UNRECORDED,
@@ -2086,7 +2086,7 @@ async fn recreate(
 }
 
 /// A policy a request or a tenant setup names: a Sysdig policy id
-/// (sysdig-1.1). The preflight ([`preflight`]) reads policies this way.
+/// (sysdig-1.1). The preflight (`preflight`) reads policies this way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PolicyRef {
     /// A Sysdig policy id.
@@ -2267,7 +2267,7 @@ impl Prober for Sysdig {
     /// /api/v2/policies` (sysdig-1.1, Tenant setup): each exists, has a type
     /// a custom rule can join, and is not Sysdig-managed ([`audit`]). The
     /// setup's policies are read by type, each id with its label
-    /// ([`setup_policies`]). Nothing is written.
+    /// (`setup_policies`). Nothing is written.
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,
