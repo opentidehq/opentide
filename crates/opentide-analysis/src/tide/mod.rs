@@ -1064,9 +1064,6 @@ fn blocks_of(source: &str, root: Node<'_>, workspace: &[IndexedObject]) -> Vec<D
     }
     if let Some(block) = configurations.and_then(|c| c.get("sysdig")) {
         let carried = carried(source, SYSDIG_CONDITION);
-        if !carried {
-            out.extend(falco::source_diagnostics(source, block));
-        }
         out.extend(falco::tuning_diagnostics(source, block));
         out.extend(sysdig::list_self_references(source, block));
         if !carried {
@@ -1161,9 +1158,6 @@ fn attach_to_queries(source: &str, configurations: Option<Node<'_>>, out: &mut [
     if let Some(block) = configurations.and_then(|c| c.get("sysdig"))
         && let Some(at) = carrier(out, SYSDIG_CONDITION)
     {
-        out[at]
-            .diagnostics
-            .extend(falco::source_diagnostics(source, block));
         out[at]
             .diagnostics
             .extend(exceptions_beyond_the_model(source, block));
