@@ -85,9 +85,11 @@ impl Sender<'_, '_> {
                 },
             )?;
         }
-        if self.stopped_tenants.iter().any(|(platform, tenant)| {
-            platform == PLATFORM && *tenant == batch.tenant.name
-        }) {
+        if self
+            .stopped_tenants
+            .iter()
+            .any(|(platform, tenant)| platform == PLATFORM && *tenant == batch.tenant.name)
+        {
             return Ok(());
         }
         self.definitions_finish(batch, &connection, &applied, log)

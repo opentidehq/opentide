@@ -137,7 +137,9 @@ impl DefinitionBinding {
 /// `kind`.
 #[must_use]
 pub fn is_definition(value: &Value) -> bool {
-    value.as_object().is_some_and(|object| object.contains_key("kind"))
+    value
+        .as_object()
+        .is_some_and(|object| object.contains_key("kind"))
 }
 
 /// A binding's value as a shard holds it.
@@ -320,7 +322,6 @@ impl Shard {
 mod tests {
     use super::*;
     use crate::MemoryFs;
-    use crate::fs::FileSystem;
     use std::path::Path;
 
     const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
@@ -365,7 +366,10 @@ mod tests {
                 r#"{"id": "1", "name": "n", "kind": "rule", "append": false}"#,
                 "neither",
             ),
-            (r#"{"id": "1", "name": "n", "kind": "list"}"#, "boolean append"),
+            (
+                r#"{"id": "1", "name": "n", "kind": "list"}"#,
+                "boolean append",
+            ),
             (
                 r#"{"id": "1", "name": "n", "kind": "list", "append": false, "policies": [1]}"#,
                 "policies",
@@ -401,8 +405,8 @@ mod tests {
     #[test]
     fn a_binding_set_is_written_in_its_object_form() {
         let mut shard = Shard::load(&MemoryFs::new(), Path::new("/ws"), UUID).unwrap();
-        let binding = DefinitionBinding::new("7301", "hook", EntryKind::Macro, true)
-            .with_version(Some(3));
+        let binding =
+            DefinitionBinding::new("7301", "hook", EntryKind::Macro, true).with_version(Some(3));
         assert_eq!(
             shard.set_sysdig_definition(" eu3 ", &binding).unwrap(),
             "7301"

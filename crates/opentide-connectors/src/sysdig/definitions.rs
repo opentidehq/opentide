@@ -518,12 +518,7 @@ impl Client<'_> {
     }
 
     /// Replaces the entry with *payload*; the entry as the tenant answers.
-    async fn put_entry(
-        &self,
-        kind: EntryKind,
-        id: &str,
-        payload: &Json,
-    ) -> Result<Entry, Failure> {
+    async fn put_entry(&self, kind: EntryKind, id: &str, payload: &Json) -> Result<Entry, Failure> {
         let action = format!("update {} {id}", kind.as_str());
         let bytes = self.serialise(payload)?;
         let answer = self
@@ -690,7 +685,9 @@ impl Client<'_> {
                 kind,
                 &def.name,
                 &bound.id,
-                &format!("it is at version {back_version}, above the {put_version} the update answered"),
+                &format!(
+                    "it is at version {back_version}, above the {put_version} the update answered"
+                ),
             )
             .into());
         }
@@ -793,7 +790,11 @@ impl Client<'_> {
                     kind.as_str(),
                     def.name,
                     taken.id_text(),
-                    if taken.managed() { ", managed by Sysdig" } else { "" }
+                    if taken.managed() {
+                        ", managed by Sysdig"
+                    } else {
+                        ""
+                    }
                 ),
             }
             .into());
@@ -910,7 +911,10 @@ impl Client<'_> {
         let mut referrers: Vec<String> = retire.referrers.clone();
         for entry in self.entries_named(kind, name).await? {
             if entry.append {
-                referrers.push(format!("append {} (not made by this workspace)", entry.id_text()));
+                referrers.push(format!(
+                    "append {} (not made by this workspace)",
+                    entry.id_text()
+                ));
             }
         }
         if !referrers.is_empty() {
@@ -1028,10 +1032,10 @@ pub fn identifiers(text: &str) -> Vec<String> {
         if ch.is_ascii_alphanumeric() || ch == '_' {
             word.push(ch);
         } else if !word.is_empty() {
-            if !word.starts_with(|c: char| c.is_ascii_digit()) {
-                found.push(std::mem::take(&mut word));
-            } else {
+            if word.starts_with(|c: char| c.is_ascii_digit()) {
                 word.clear();
+            } else {
+                found.push(std::mem::take(&mut word));
             }
         }
     }

@@ -20,6 +20,16 @@ use opentide_workspace::state::{record_deleted, record_sysdig_definition};
 use super::{Batch, Connection, DeployLog, Raised, RuleResult, Sender, Stops};
 use crate::commands::deploy_definitions::{self, Item, PLATFORM};
 
+/// What retiring bases asks of the entry a finish deletes.
+enum Retiring {
+    /// The finish does not go on (its row says why).
+    Refused,
+    /// An append is finished, or a base is left retirable.
+    Leave,
+    /// A base is retired, after these checks.
+    Retire(Retire),
+}
+
 /// What a tenant's definitions phase left: the binding each definition
 /// holds now (for the finish), and whether the tenant stopped.
 #[derive(Default)]
@@ -106,7 +116,10 @@ impl Sender<'_, '_> {
                 && result.status == "failed"
         });
         let mut skipped_retire = false;
-        for item in definitions.of(tenant).filter(|item| definitions.sends(item)) {
+        for item in definitions
+            .of(tenant)
+            .filter(|item| definitions.sends(item))
+        {
             if self.interrupted() {
                 return Err(Raised::new("interrupted").stopping(Stops::Run));
             }
@@ -119,7 +132,10 @@ impl Sender<'_, '_> {
                 else {
                     continue;
                 };
-                if binding.as_ref().is_none_or(|binding| binding.replaces.is_none()) {
+                if binding
+                    .as_ref()
+                    .is_none_or(|binding| binding.replaces.is_none())
+                {
                     continue;
                 }
                 (binding.clone(), *replaced)
@@ -127,15 +143,18 @@ impl Sender<'_, '_> {
                 (item.recorded.clone(), None)
             };
             let (binding, replaced) = bound;
-            let retire = self.retire_plan(
+            let retire = match self.retire_plan(
                 item,
-                &binding,
+                binding.as_ref(),
                 replaced,
                 rule_failed,
                 &mut skipped_retire,
                 log,
-            );
-            let Some(retire) = retire else { continue };
+            ) {
+                Retiring::Refused => continue,
+                Retiring::Leave => None,
+                Retiring::Retire(retire) => Some(retire),
+            };
             let finish = DefinitionFinish::new(binding.clone(), !item.writes())
                 .with_replaced_append(replaced)
                 .with_retire(retire);
@@ -152,7 +171,10 @@ impl Sender<'_, '_> {
                     .as_ref()
                     .and_then(|binding| binding.replaces.as_ref())
                     .map_or_else(|| item.name.clone(), |old| old.name.clone());
-                if let Some(old) = binding.as_ref().and_then(|binding| binding.replaces.as_ref()) {
+                if let Some(old) = binding
+                    .as_ref()
+                    .and_then(|binding| binding.replaces.as_ref())
+                {
                     result.definition = Some(super::log::Definition {
                         kind: old.kind.as_str(),
                         append: replaced.unwrap_or(false),
@@ -186,36 +208,35 @@ impl Sender<'_, '_> {
     }
 
     /// What retiring bases asks of the entry *item* finishes once the rules
-    /// ran: `None` when the retire is refused (its row says why); `Some(None)`
-    /// to leave a base retirable or finish an append; `Some(Some(retire))` to
-    /// retire a base.
+    /// ran.
     fn retire_plan(
         &mut self,
         item: &Item,
-        binding: &Option<DefinitionBinding>,
+        binding: Option<&DefinitionBinding>,
         replaced: Option<bool>,
         rule_failed: bool,
         skipped: &mut bool,
         log: &mut DeployLog<'_>,
-    ) -> Option<Option<Retire>> {
+    ) -> Retiring {
         let definitions = self.definitions;
         if !definitions.retire {
-            return Some(None);
+            return Retiring::Leave;
         }
         let tenant = item.tenant.as_str();
         // The base this finish may delete: the entry of a removed
         // definition, or the old entry of a replacement.
         let target = if item.writes() {
-            let old = binding.as_ref()?.replaces.as_ref()?;
+            let Some(old) = binding.and_then(|binding| binding.replaces.as_ref()) else {
+                return Retiring::Leave;
+            };
             if replaced == Some(true) {
-                return Some(None);
+                return Retiring::Leave;
             }
             (old.name.clone(), old.kind)
         } else {
-            let bound = binding.as_ref()?;
-            if bound.append {
-                return Some(None);
-            }
+            let Some(bound) = binding.filter(|bound| !bound.append) else {
+                return Retiring::Leave;
+            };
             (bound.name.clone(), bound.kind)
         };
         if rule_failed {
@@ -230,13 +251,13 @@ impl Sender<'_, '_> {
                     sysdig::FALCO_RETIRE_SKIPPED
                 );
             }
-            return Some(None);
+            return Retiring::Leave;
         }
         if !deploy_definitions::has_snapshot(self.workspace, tenant) {
             // An old base of a replacement waits, quietly; a base asked to
             // go is an error.
             if item.writes() {
-                return Some(None);
+                return Retiring::Leave;
             }
             let mut result = row(item);
             self.fail_definition(
@@ -250,14 +271,14 @@ impl Sender<'_, '_> {
                 ),
             );
             log.finished(result);
-            return None;
+            return Retiring::Refused;
         }
         let mut probe = item.clone();
         probe.name = target.0;
         probe.kind = target.1;
         probe.append = false;
         let referrers = deploy_definitions::referrers(&probe, definitions, self.workspace);
-        Some(Some(Retire::new(referrers)))
+        Retiring::Retire(Retire::new(referrers))
     }
 
     /// Writes what *outcome* changes in deployment state, logs its warnings,
@@ -283,7 +304,11 @@ impl Sender<'_, '_> {
                         held = Some(binding.clone());
                     }
                     Err(error) => {
-                        self.fail_definition(result, item, &format!("{}: {}", error.code, error.message));
+                        self.fail_definition(
+                            result,
+                            item,
+                            &format!("{}: {}", error.code, error.message),
+                        );
                     }
                 }
             }
@@ -291,7 +316,11 @@ impl Sender<'_, '_> {
                 match record_deleted(&OsFs, &root, &item.uuid, PLATFORM, tenant) {
                     Ok(()) => held = None,
                     Err(error) => {
-                        self.fail_definition(result, item, &format!("{}: {}", error.code, error.message));
+                        self.fail_definition(
+                            result,
+                            item,
+                            &format!("{}: {}", error.code, error.message),
+                        );
                     }
                 }
             }
@@ -307,7 +336,8 @@ impl Sender<'_, '_> {
                 warning.event
             );
             if warning.event == sysdig::FALCO_RETIRABLE {
-                let referrers = deploy_definitions::referrers(item, self.definitions, self.workspace);
+                let referrers =
+                    deploy_definitions::referrers(item, self.definitions, self.workspace);
                 if let Some(definition) = &mut result.definition {
                     definition.referrers = Some(referrers);
                 }
@@ -331,7 +361,8 @@ impl Sender<'_, '_> {
     /// The definition failed: its row, the run, and the rules that name it.
     fn fail_definition(&mut self, result: &mut RuleResult, item: &Item, message: &str) {
         self.rule_error(result, message);
-        self.definitions.hold(&result.tenant.clone().unwrap_or_default(), &item.name);
+        self.definitions
+            .hold(&result.tenant.clone().unwrap_or_default(), &item.name);
     }
 }
 

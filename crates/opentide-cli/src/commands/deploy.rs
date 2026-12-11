@@ -614,11 +614,7 @@ fn with_definitions(
 
 /// *rows* added to the plan's `changes`, *counted* added to its tally: the
 /// message, the summary and a plan of these rows alone, not a skipped run.
-fn append_changes(
-    dry: &mut DryRun,
-    rows: Vec<Json>,
-    counted: Vec<opentide_compile::plan::Change>,
-) {
+fn append_changes(dry: &mut DryRun, rows: Vec<Json>, counted: Vec<opentide_compile::plan::Change>) {
     let mut changes: Vec<Json> = match dry.result.get("changes") {
         Some(Json::Array(items)) => items.clone(),
         _ => Vec::new(),

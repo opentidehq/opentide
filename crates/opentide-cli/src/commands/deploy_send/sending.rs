@@ -175,8 +175,8 @@ fn platform_step(
     let mut sent = false;
     let mut halted = None;
     // A platform with no rule may still have definitions to deploy (#3457).
-    let definitions_here = system == crate::commands::deploy_definitions::PLATFORM
-        && !sender.definitions.is_empty();
+    let definitions_here =
+        system == crate::commands::deploy_definitions::PLATFORM && !sender.definitions.is_empty();
     let deployed_here = if uuids.is_empty() && !definitions_here {
         Ok(())
     } else {

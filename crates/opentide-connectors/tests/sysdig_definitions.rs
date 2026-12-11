@@ -67,6 +67,10 @@ impl Stand {
     }
 
     /// Holds an entry as the console made it (or Sysdig, for `origin`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "an entry's fields, each one a test sets"
+    )]
     fn hold(
         &self,
         kind: &str,
@@ -81,7 +85,11 @@ impl Stand {
             "id": id, "name": name, "append": append, "origin": origin,
             "version": version, "versionId": "", "filename": "falco_rules_local.yaml",
         });
-        let key = if kind == "macro" { "condition" } else { "items" };
+        let key = if kind == "macro" {
+            "condition"
+        } else {
+            "items"
+        };
         entry[key] = content;
         self.0
             .lock()
@@ -140,6 +148,10 @@ fn refused(message: &str) -> wiremock::ResponseTemplate {
 }
 
 impl wiremock::Respond for Stand {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the stand-in tenant's routes, one match"
+    )]
     fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
         let mut held = self.0.lock().unwrap();
         let verb = request.method.as_str();
@@ -159,7 +171,11 @@ impl wiremock::Respond for Stand {
         let Some(kind) = kind_of(&path) else {
             return answer(404, &json!({"message": "no route"}));
         };
-        let body_key = if kind == "macro" { "condition" } else { "items" };
+        let body_key = if kind == "macro" {
+            "condition"
+        } else {
+            "items"
+        };
         let rest = path
             .trim_start_matches("/api/secure/falco/macros")
             .trim_start_matches("/api/secure/falco/lists")
@@ -256,8 +272,9 @@ impl wiremock::Respond for Stand {
                 // Deleting a list base deletes its appends (F16).
                 held.entries.remove(&key);
                 if kind == "list" && entry["append"] == false {
-                    held.entries
-                        .retain(|(held, _), other| !(held == "list" && other["name"] == name.as_str()));
+                    held.entries.retain(|(held, _), other| {
+                        !(held == "list" && other["name"] == name.as_str())
+                    });
                 }
                 wiremock::ResponseTemplate::new(204)
             }
@@ -346,11 +363,19 @@ fn bound_list(id: &str, name: &str, version: Option<u64>) -> DefinitionBinding {
 }
 
 fn failure_code(outcome: &DefinitionOutcome) -> &'static str {
-    outcome.failure.as_ref().map(|failure| failure.code).unwrap()
+    outcome
+        .failure
+        .as_ref()
+        .map(|failure| failure.code)
+        .unwrap()
 }
 
 fn warning_events(outcome: &DefinitionOutcome) -> Vec<&'static str> {
-    outcome.warnings.iter().map(|warning| warning.event).collect()
+    outcome
+        .warnings
+        .iter()
+        .map(|warning| warning.event)
+        .collect()
 }
 
 const GROUPS_RUNNERS: &str = "GET /api/secure/falco/lists/groups?name=ci_runners";
@@ -358,7 +383,10 @@ const GROUPS_RUNNERS: &str = "GET /api/secure/falco/lists/groups?name=ci_runners
 #[test]
 fn a_base_is_created_after_a_name_check_and_its_id_and_version_are_recorded() {
     let stand = Stand::new();
-    let (outcome, sent) = apply(&stand, &list("ci_runners", &["gitlab-runner", "buildkite-agent"]));
+    let (outcome, sent) = apply(
+        &stand,
+        &list("ci_runners", &["gitlab-runner", "buildkite-agent"]),
+    );
     assert_eq!(sent, [GROUPS_RUNNERS, "POST /api/secure/falco/lists"]);
     assert_eq!(outcome.action, Some(DefinitionAction::Create));
     assert_eq!(
@@ -377,7 +405,15 @@ fn a_base_is_created_after_a_name_check_and_its_id_and_version_are_recorded() {
 fn a_second_base_of_a_name_is_refused_before_any_write_even_sysdigs() {
     for origin in ["Secure UI", "Sysdig"] {
         let stand = Stand::new();
-        stand.hold("list", 11, "ci_runners", false, json!({"items": ["x"]}), origin, 1);
+        stand.hold(
+            "list",
+            11,
+            "ci_runners",
+            false,
+            json!({"items": ["x"]}),
+            origin,
+            1,
+        );
         let (outcome, sent) = apply(&stand, &list("ci_runners", &["a"]));
         assert_eq!(sent, [GROUPS_RUNNERS], "{origin}");
         assert_eq!(failure_code(&outcome), sysdig::FALCO_NAME_TAKEN);
@@ -406,7 +442,15 @@ fn an_append_needs_a_base_on_the_tenant_or_earlier_in_the_run() {
     assert_eq!(failure_code(&outcome), sysdig::FALCO_BASE_MISSING);
     assert_eq!(stand.ids("macro"), Vec::<i64>::new());
     // With the base on the tenant, even Sysdig's, the append is created.
-    stand.hold("macro", 5, "user_hook", false, json!({"condition": "(never_true)"}), "Sysdig", 4);
+    stand.hold(
+        "macro",
+        5,
+        "user_hook",
+        false,
+        json!({"condition": "(never_true)"}),
+        "Sysdig",
+        4,
+    );
     let (outcome, _) = apply(&stand, &hook);
     assert_eq!(outcome.action, Some(DefinitionAction::Create));
     assert_eq!(
@@ -421,10 +465,22 @@ fn an_append_needs_a_base_on_the_tenant_or_earlier_in_the_run() {
 #[test]
 fn an_unchanged_entry_is_sent_no_write_and_its_version_is_recorded() {
     let stand = Stand::new();
-    stand.hold("list", 7311, "ci_runners", false, json!({"items": ["a", "b"]}), "Secure UI", 4);
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["a", "b"]}),
+        "Secure UI",
+        4,
+    );
     let (outcome, sent) = apply(
         &stand,
-        &list("ci_runners", &["a", "b"]).with_recorded(Some(bound_list("7311", "ci_runners", None))),
+        &list("ci_runners", &["a", "b"]).with_recorded(Some(bound_list(
+            "7311",
+            "ci_runners",
+            None,
+        ))),
     );
     assert_eq!(sent, ["GET /api/secure/falco/lists/7311"]);
     assert_eq!(outcome.action, Some(DefinitionAction::Unchanged));
@@ -435,7 +491,11 @@ fn an_unchanged_entry_is_sent_no_write_and_its_version_is_recorded() {
     // Items are compared in order: the same items reversed are an update.
     let (outcome, _) = apply(
         &stand,
-        &list("ci_runners", &["b", "a"]).with_recorded(Some(bound_list("7311", "ci_runners", Some(4)))),
+        &list("ci_runners", &["b", "a"]).with_recorded(Some(bound_list(
+            "7311",
+            "ci_runners",
+            Some(4),
+        ))),
     );
     assert_eq!(outcome.action, Some(DefinitionAction::Update));
 }
@@ -443,9 +503,20 @@ fn an_unchanged_entry_is_sent_no_write_and_its_version_is_recorded() {
 #[test]
 fn a_macros_trailing_white_space_is_not_a_change() {
     let stand = Stand::new();
-    stand.hold("macro", 9, "m", false, json!({"condition": "proc.name = sh  \n"}), "Secure UI", 2);
+    stand.hold(
+        "macro",
+        9,
+        "m",
+        false,
+        json!({"condition": "proc.name = sh  \n"}),
+        "Secure UI",
+        2,
+    );
     let bound = DefinitionBinding::new("9", "m", EntryKind::Macro, false).with_version(Some(2));
-    let (outcome, sent) = apply(&stand, &macro_of("m", false, "proc.name = sh").with_recorded(Some(bound)));
+    let (outcome, sent) = apply(
+        &stand,
+        &macro_of("m", false, "proc.name = sh").with_recorded(Some(bound)),
+    );
     assert_eq!(sent, ["GET /api/secure/falco/macros/9"]);
     assert_eq!(outcome.action, Some(DefinitionAction::Unchanged));
     assert_eq!(outcome.state, BindingChange::Keep);
@@ -454,12 +525,21 @@ fn a_macros_trailing_white_space_is_not_a_change() {
 #[test]
 fn an_update_reads_the_entry_writes_it_with_the_version_read_and_reads_it_back() {
     let stand = Stand::new();
-    stand.hold("list", 7311, "ci_runners", false, json!({"items": ["old"]}), "Secure UI", 2);
-    let (outcome, sent) = apply(
-        &stand,
-        &list("ci_runners", &["gitlab-runner", "buildkite-agent"])
-            .with_recorded(Some(bound_list("7311", "ci_runners", Some(2)))),
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["old"]}),
+        "Secure UI",
+        2,
     );
+    let (outcome, sent) =
+        apply(
+            &stand,
+            &list("ci_runners", &["gitlab-runner", "buildkite-agent"])
+                .with_recorded(Some(bound_list("7311", "ci_runners", Some(2)))),
+        );
     assert_eq!(
         sent,
         [
@@ -480,17 +560,36 @@ fn an_update_reads_the_entry_writes_it_with_the_version_read_and_reads_it_back()
 #[test]
 fn a_version_above_the_bindings_is_a_warning_and_the_entry_is_overwritten() {
     let stand = Stand::new();
-    stand.hold("list", 7311, "ci_runners", false, json!({"items": ["console"]}), "Secure UI", 5);
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["console"]}),
+        "Secure UI",
+        5,
+    );
     let (outcome, _) = apply(
         &stand,
         &list("ci_runners", &["a"]).with_recorded(Some(bound_list("7311", "ci_runners", Some(2)))),
     );
     assert_eq!(warning_events(&outcome), [sysdig::FALCO_CHANGED]);
     assert_eq!(outcome.action, Some(DefinitionAction::Update));
-    assert_eq!(stand.entry("list", 7311).unwrap()["items"], json!({"items": ["a"]}));
+    assert_eq!(
+        stand.entry("list", 7311).unwrap()["items"],
+        json!({"items": ["a"]})
+    );
     // A binding with no version (an adopted entry) gives no warning.
     let stand = Stand::new();
-    stand.hold("list", 7311, "ci_runners", false, json!({"items": ["console"]}), "Secure UI", 5);
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["console"]}),
+        "Secure UI",
+        5,
+    );
     let (outcome, _) = apply(
         &stand,
         &list("ci_runners", &["a"]).with_recorded(Some(bound_list("7311", "ci_runners", None))),
@@ -501,7 +600,15 @@ fn a_version_above_the_bindings_is_a_warning_and_the_entry_is_overwritten() {
 #[test]
 fn a_write_right_after_the_put_is_overwritten_and_the_binding_is_left() {
     let stand = Stand::new();
-    stand.hold("list", 7311, "ci_runners", false, json!({"items": ["old"]}), "Secure UI", 2);
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["old"]}),
+        "Secure UI",
+        2,
+    );
     stand.race_after_put(7311);
     let (outcome, sent) = apply(
         &stand,
@@ -537,7 +644,15 @@ fn a_lost_entry_is_created_again_with_a_warning() {
 #[test]
 fn an_entry_sysdig_manages_is_never_written() {
     let stand = Stand::new();
-    stand.hold("list", 7311, "ci_runners", false, json!({"items": ["a"]}), "Sysdig", 2);
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["a"]}),
+        "Sysdig",
+        2,
+    );
     let (outcome, sent) = apply(
         &stand,
         &list("ci_runners", &["b"]).with_recorded(Some(bound_list("7311", "ci_runners", Some(2)))),
@@ -551,7 +666,15 @@ fn an_entry_sysdig_manages_is_never_written() {
 #[test]
 fn an_adopted_entry_that_is_not_the_definitions_is_refused() {
     let stand = Stand::new();
-    stand.hold("list", 7311, "other_name", false, json!({"items": ["a"]}), "Secure UI", 2);
+    stand.hold(
+        "list",
+        7311,
+        "other_name",
+        false,
+        json!({"items": ["a"]}),
+        "Secure UI",
+        2,
+    );
     let (outcome, _) = apply(
         &stand,
         &list("ci_runners", &["a"]).with_recorded(Some(bound_list("7311", "ci_runners", None))),
@@ -585,16 +708,34 @@ fn any_other_refusal_is_a_failed_definition_with_sysdigs_message() {
     );
     let (outcome, _) = apply(&stand, &macro_of("m", false, "and"));
     assert_eq!(failure_code(&outcome), sysdig::FALCO_FAILED);
-    assert!(outcome.failure.unwrap().message.contains("syntax error near 'and'"));
+    assert!(
+        outcome
+            .failure
+            .unwrap()
+            .message
+            .contains("syntax error near 'and'")
+    );
 }
 
 #[test]
 fn a_rename_creates_the_new_entry_and_records_the_old_one_as_replaced() {
     let stand = Stand::new();
-    stand.hold("list", 5004, "ci_images", false, json!({"items": ["a"]}), "Secure UI", 1);
+    stand.hold(
+        "list",
+        5004,
+        "ci_images",
+        false,
+        json!({"items": ["a"]}),
+        "Secure UI",
+        1,
+    );
     let (outcome, sent) = apply(
         &stand,
-        &list("ci_runner_images", &["a"]).with_recorded(Some(bound_list("5004", "ci_images", Some(1)))),
+        &list("ci_runner_images", &["a"]).with_recorded(Some(bound_list(
+            "5004",
+            "ci_images",
+            Some(1),
+        ))),
     );
     assert_eq!(
         sent,
@@ -612,7 +753,10 @@ fn a_rename_creates_the_new_entry_and_records_the_old_one_as_replaced() {
     )));
     assert_eq!(outcome.state, BindingChange::Record(new.clone()));
     // The old base stays until a run retires definitions.
-    let (done, sent) = finish(&stand, &DefinitionFinish::new(Some(new.clone()), false).with_replaced_append(Some(false)));
+    let (done, sent) = finish(
+        &stand,
+        &DefinitionFinish::new(Some(new.clone()), false).with_replaced_append(Some(false)),
+    );
     assert_eq!(sent, Vec::<String>::new());
     assert_eq!(done.action, Some(DefinitionAction::Retirable));
     assert_eq!(warning_events(&done), [sysdig::FALCO_RETIRABLE]);
@@ -620,12 +764,31 @@ fn a_rename_creates_the_new_entry_and_records_the_old_one_as_replaced() {
     assert_eq!(stand.ids("list"), [5004, 7000]);
     // ...and an old append is deleted at once, the binding losing `replaces`.
     let stand = Stand::new();
-    stand.hold("macro", 5, "hook", false, json!({"condition": "(never_true)"}), "Sysdig", 1);
-    stand.hold("macro", 6, "hook", true, json!({"condition": "or a"}), "Secure UI", 1);
+    stand.hold(
+        "macro",
+        5,
+        "hook",
+        false,
+        json!({"condition": "(never_true)"}),
+        "Sysdig",
+        1,
+    );
+    stand.hold(
+        "macro",
+        6,
+        "hook",
+        true,
+        json!({"condition": "or a"}),
+        "Secure UI",
+        1,
+    );
     let old = DefinitionBinding::new("7001", "hook", EntryKind::Macro, true)
         .with_version(Some(1))
         .replacing(Some(ReplacedEntry::new("6", "hook", EntryKind::Macro)));
-    let (done, sent) = finish(&stand, &DefinitionFinish::new(Some(old.clone()), false).with_replaced_append(Some(true)));
+    let (done, sent) = finish(
+        &stand,
+        &DefinitionFinish::new(Some(old.clone()), false).with_replaced_append(Some(true)),
+    );
     assert_eq!(sent, ["DELETE /api/secure/falco/macros/6"]);
     assert_eq!(done.action, Some(DefinitionAction::Delete));
     assert_eq!(done.state, BindingChange::Record(old.replacing(None)));
@@ -634,17 +797,39 @@ fn a_rename_creates_the_new_entry_and_records_the_old_one_as_replaced() {
 #[test]
 fn a_pending_replacement_reads_the_old_entry_to_know_whether_it_appends() {
     let stand = Stand::new();
-    stand.hold("macro", 5, "hook", false, json!({"condition": "(never_true)"}), "Sysdig", 1);
-    stand.hold("macro", 6, "hook", true, json!({"condition": "or a"}), "Secure UI", 1);
+    stand.hold(
+        "macro",
+        5,
+        "hook",
+        false,
+        json!({"condition": "(never_true)"}),
+        "Sysdig",
+        1,
+    );
+    stand.hold(
+        "macro",
+        6,
+        "hook",
+        true,
+        json!({"condition": "or a"}),
+        "Secure UI",
+        1,
+    );
     let binding = DefinitionBinding::new("7001", "hook2", EntryKind::Macro, true)
         .with_version(Some(1))
         .replacing(Some(ReplacedEntry::new("6", "hook", EntryKind::Macro)));
     let (done, sent) = finish(&stand, &DefinitionFinish::new(Some(binding.clone()), false));
     assert_eq!(
         sent,
-        ["GET /api/secure/falco/macros/6", "DELETE /api/secure/falco/macros/6"]
+        [
+            "GET /api/secure/falco/macros/6",
+            "DELETE /api/secure/falco/macros/6"
+        ]
     );
-    assert_eq!(done.state, BindingChange::Record(binding.clone().replacing(None)));
+    assert_eq!(
+        done.state,
+        BindingChange::Record(binding.clone().replacing(None))
+    );
     // An old entry that is already gone finishes the replacement too.
     let (done, sent) = finish(&stand, &DefinitionFinish::new(Some(binding.clone()), false));
     assert_eq!(sent, ["GET /api/secure/falco/macros/6"]);
@@ -654,8 +839,24 @@ fn a_pending_replacement_reads_the_old_entry_to_know_whether_it_appends() {
 #[test]
 fn an_append_is_deleted_with_its_object_and_its_binding_forgotten() {
     let stand = Stand::new();
-    stand.hold("macro", 5, "hook", false, json!({"condition": "(never_true)"}), "Sysdig", 1);
-    stand.hold("macro", 6, "hook", true, json!({"condition": "or a"}), "Secure UI", 1);
+    stand.hold(
+        "macro",
+        5,
+        "hook",
+        false,
+        json!({"condition": "(never_true)"}),
+        "Sysdig",
+        1,
+    );
+    stand.hold(
+        "macro",
+        6,
+        "hook",
+        true,
+        json!({"condition": "or a"}),
+        "Secure UI",
+        1,
+    );
     let bound = DefinitionBinding::new("6", "hook", EntryKind::Macro, true).with_version(Some(1));
     let (done, sent) = finish(&stand, &DefinitionFinish::new(Some(bound.clone()), true));
     assert_eq!(sent, ["DELETE /api/secure/falco/macros/6"]);
@@ -680,7 +881,15 @@ fn a_definition_with_no_binding_has_nothing_to_delete() {
 #[test]
 fn a_base_is_only_reported_retirable_unless_the_run_retires_definitions() {
     let stand = Stand::new();
-    stand.hold("list", 7311, "ci_runners", false, json!({"items": ["a"]}), "Secure UI", 1);
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["a"]}),
+        "Secure UI",
+        1,
+    );
     let bound = bound_list("7311", "ci_runners", Some(1));
     let (done, sent) = finish(&stand, &DefinitionFinish::new(Some(bound), true));
     assert_eq!(sent, Vec::<String>::new());
@@ -693,11 +902,23 @@ fn a_base_is_only_reported_retirable_unless_the_run_retires_definitions() {
 #[test]
 fn a_base_is_retired_after_a_live_read_that_finds_no_foreign_append() {
     let stand = Stand::new();
-    stand.hold("list", 7311, "ci_runners", false, json!({"items": ["a"]}), "Secure UI", 1);
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["a"]}),
+        "Secure UI",
+        1,
+    );
     let bound = bound_list("7311", "ci_runners", Some(1));
-    let retire = DefinitionFinish::new(Some(bound.clone()), true).with_retire(Some(Retire::default()));
+    let retire =
+        DefinitionFinish::new(Some(bound.clone()), true).with_retire(Some(Retire::default()));
     let (done, sent) = finish(&stand, &retire);
-    assert_eq!(sent, [GROUPS_RUNNERS, "DELETE /api/secure/falco/lists/7311"]);
+    assert_eq!(
+        sent,
+        [GROUPS_RUNNERS, "DELETE /api/secure/falco/lists/7311"]
+    );
     assert_eq!(done.action, Some(DefinitionAction::Retire));
     assert_eq!(done.state, BindingChange::Forget);
     assert_eq!(stand.ids("list"), Vec::<i64>::new());
@@ -706,8 +927,24 @@ fn a_base_is_retired_after_a_live_read_that_finds_no_foreign_append() {
 #[test]
 fn a_base_something_names_or_someone_appended_to_is_not_retired() {
     let stand = Stand::new();
-    stand.hold("list", 7311, "ci_runners", false, json!({"items": ["a"]}), "Secure UI", 1);
-    stand.hold("list", 7312, "ci_runners", true, json!({"items": ["b"]}), "Secure UI", 1);
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["a"]}),
+        "Secure UI",
+        1,
+    );
+    stand.hold(
+        "list",
+        7312,
+        "ci_runners",
+        true,
+        json!({"items": ["b"]}),
+        "Secure UI",
+        1,
+    );
     let bound = bound_list("7311", "ci_runners", Some(1));
     // A foreign append, found by the live read.
     let (done, sent) = finish(
@@ -720,7 +957,15 @@ fn a_base_something_names_or_someone_appended_to_is_not_retired() {
     assert!(done.failure.unwrap().message.contains("7312"));
     // A referrer the run found: refused before any request but the read.
     let stand = Stand::new();
-    stand.hold("list", 7311, "ci_runners", false, json!({"items": ["a"]}), "Secure UI", 1);
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["a"]}),
+        "Secure UI",
+        1,
+    );
     let (done, _) = finish(
         &stand,
         &DefinitionFinish::new(Some(bound), true)
@@ -733,8 +978,24 @@ fn a_base_something_names_or_someone_appended_to_is_not_retired() {
 #[test]
 fn a_delete_a_rule_blocks_is_in_use_and_keeps_the_binding_to_be_retried() {
     let stand = Stand::new();
-    stand.hold("macro", 5, "hook", false, json!({"condition": "(never_true)"}), "Sysdig", 1);
-    stand.hold("macro", 6, "hook", true, json!({"condition": "or a"}), "Secure UI", 1);
+    stand.hold(
+        "macro",
+        5,
+        "hook",
+        false,
+        json!({"condition": "(never_true)"}),
+        "Sysdig",
+        1,
+    );
+    stand.hold(
+        "macro",
+        6,
+        "hook",
+        true,
+        json!({"condition": "or a"}),
+        "Secure UI",
+        1,
+    );
     stand.name_a_macro_in_a_rule("hook");
     let bound = DefinitionBinding::new("6", "hook", EntryKind::Macro, true).with_version(Some(1));
     let (done, sent) = finish(&stand, &DefinitionFinish::new(Some(bound), true));

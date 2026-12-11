@@ -51,8 +51,8 @@ use opentide_schema::platforms::{PlatformId, PlatformKey};
 
 mod bitdefender;
 mod by_uuid;
-mod definitions;
 mod datadog;
+mod definitions;
 mod elastic;
 mod ending;
 mod exabeam;
@@ -424,6 +424,7 @@ fn falco_definitions(
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
     plan_warnings: &mut Vec<String>,
+    retirable: &mut Option<Json>,
 ) -> deploy_definitions::Run {
     let rules: std::collections::HashSet<String> = workspace
         .index()
@@ -456,6 +457,17 @@ fn falco_definitions(
         });
     }
     plan_warnings.extend(run.warnings.iter().cloned());
+    // The orphans `--prune` would delete, reported beside the rules'
+    // (deployment 1.7).
+    let reported = deploy_definitions::reported(&run, workspace);
+    if !reported.is_empty() {
+        let mut listed = match retirable.take() {
+            Some(Json::Array(items)) => items,
+            _ => Vec::new(),
+        };
+        listed.extend(reported);
+        *retirable = Some(Json::Array(listed));
+    }
     run
 }
 
@@ -517,7 +529,7 @@ fn deploy(
     let found = retirements(args, cx, workspace, &owned, plan_warnings, retirable);
     // The workspace's Falco definitions (#3457): a run with none plans and
     // sends what it did before.
-    let definitions = falco_definitions(args, workspace, &owned, &runs, plan_warnings);
+    let definitions = falco_definitions(args, workspace, &owned, &runs, plan_warnings, retirable);
     let refused = !selection.refused.is_empty();
     let deployment = deployment(
         args,
@@ -544,7 +556,9 @@ fn deploy(
         order.entry(platform).or_default();
     }
     if !definitions.is_empty() {
-        order.entry(deploy_definitions::PLATFORM.to_owned()).or_default();
+        order
+            .entry(deploy_definitions::PLATFORM.to_owned())
+            .or_default();
     }
     bulk_guard(args, cx, &owned, &changes)?;
     // The Sysdig rules the run replaces, read before it sends anything and
@@ -556,16 +570,7 @@ fn deploy(
     );
     // A definition's change is its own row (falco-1.0, "Plan, dry run, and
     // `--json`"): the plan's keys, and what it is.
-    if !definitions.is_empty() {
-        replacing.retain(|row| {
-            !(row.get("platform").and_then(Json::as_str) == Some(deploy_definitions::PLATFORM)
-                && definitions
-                    .items
-                    .iter()
-                    .any(|item| row.get("uuid").and_then(Json::as_str) == Some(item.uuid.as_str())))
-        });
-        replacing.extend(deploy_definitions::rows(&definitions, workspace));
-    }
+    deploy_definitions::replace_rows(&mut replacing, &definitions, workspace);
     let tenant_count = tenant_count(&targets, &found);
     let started = Instant::now();
     header(cx, &runs, order.len(), tenant_count, &changes);

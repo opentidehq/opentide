@@ -83,9 +83,8 @@ impl Item {
             let Some(bound) = &self.recorded else {
                 return Some("create");
             };
-            let changed = bound.name != self.name
-                || bound.kind != self.kind
-                || bound.append != self.append;
+            let changed =
+                bound.name != self.name || bound.kind != self.kind || bound.append != self.append;
             return Some(if changed { "replace" } else { "update" });
         }
         let bound = self.recorded.as_ref()?;
@@ -131,11 +130,9 @@ impl Item {
             ("kind", Json::str(self.kind.as_str())),
             ("append", Json::Bool(self.append)),
         ];
-        if let Some(bound) = &self.recorded {
-            if action == "replace" {
-                members.push(("replaces", Json::str(&bound.id)));
-                members.push(("replaces_name", Json::str(&bound.name)));
-            }
+        if let (Some(bound), "replace") = (&self.recorded, action) {
+            members.push(("replaces", Json::str(&bound.id)));
+            members.push(("replaces_name", Json::str(&bound.name)));
         }
         if action == "retirable" || action == "retire" {
             members.push((
@@ -153,7 +150,9 @@ impl Item {
     fn reads(&self) -> Vec<String> {
         match &self.content {
             Some(Content::Condition(text)) => identifiers(text),
-            Some(Content::Items(items)) => items.iter().flat_map(|item| identifiers(item)).collect(),
+            Some(Content::Items(items)) => {
+                items.iter().flat_map(|item| identifiers(item)).collect()
+            }
             None => Vec::new(),
         }
     }
@@ -232,11 +231,17 @@ impl Run {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let names = held.get(tenant)?;
-        identifiers(text).into_iter().find(|word| names.contains(word))
+        identifiers(text)
+            .into_iter()
+            .find(|word| names.contains(word))
     }
 }
 
 /// What the plan reads.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the command's flags, each its own option"
+)]
 pub(crate) struct Search<'a> {
     /// The workspace.
     pub workspace: &'a Workspace,
@@ -271,7 +276,10 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
     }
     let workspace = search.workspace;
     let config = &search.owned.config;
-    if !plan::enabled_with(config, &[]).iter().any(|name| name == PLATFORM) {
+    if !plan::enabled_with(config, &[])
+        .iter()
+        .any(|name| name == PLATFORM)
+    {
         return run;
     }
     let root = workspace.root();
@@ -370,7 +378,12 @@ fn item_of(
 /// The shards of definitions whose object is gone (`--all`): each is a
 /// `DELETION` on the tenants it records. A shard that holds a rule's binding
 /// is a rule's, and the rules' retirement reads it.
-fn orphans(search: &Search<'_>, tenants: &[Tenant], present: &HashSet<&str>, items: &mut Vec<Item>) {
+fn orphans(
+    search: &Search<'_>,
+    tenants: &[Tenant],
+    present: &HashSet<&str>,
+    items: &mut Vec<Item>,
+) {
     let root = search.workspace.root();
     for uuid in deploy_state::recorded_uuids(&OsFs, root) {
         if present.contains(uuid.as_str()) || search.rules.contains(&uuid) {
@@ -429,8 +442,12 @@ pub(crate) fn order(items: Vec<Item>) -> Vec<Item> {
             .cloned()
             .collect();
         mine.sort_by(|a, b| {
-            (!a.writes(), a.kind == EntryKind::Macro, a.append, &a.path)
-                .cmp(&(!b.writes(), b.kind == EntryKind::Macro, b.append, &b.path))
+            (!a.writes(), a.kind == EntryKind::Macro, a.append, &a.path).cmp(&(
+                !b.writes(),
+                b.kind == EntryKind::Macro,
+                b.append,
+                &b.path,
+            ))
         });
         // A base created or updated earlier in the run: what an append needs.
         let bases: BTreeSet<(EntryKind, String)> = mine
@@ -509,8 +526,14 @@ pub(crate) fn referrers(item: &Item, run: &Run, workspace: &Workspace) -> Vec<St
         else {
             continue;
         };
-        if identifiers(&block.to_compact()).iter().any(|word| word == name) {
-            let title = data.get("name").and_then(CJson::as_str).unwrap_or(&rule.uuid);
+        if identifiers(&block.to_compact())
+            .iter()
+            .any(|word| word == name)
+        {
+            let title = data
+                .get("name")
+                .and_then(CJson::as_str)
+                .unwrap_or(&rule.uuid);
             found.push(format!("rule {} ({title})", rule.uuid));
         }
     }
@@ -530,7 +553,10 @@ pub(crate) fn referrers(item: &Item, run: &Run, workspace: &Workspace) -> Vec<St
         &item.tenant,
     ) {
         for entry in &snapshot.macros {
-            if entry.name != item.name && identifiers(&entry.condition).iter().any(|word| word == name)
+            if entry.name != item.name
+                && identifiers(&entry.condition)
+                    .iter()
+                    .any(|word| word == name)
             {
                 found.push(format!("macro {} (snapshot)", entry.name));
             }
@@ -544,7 +570,11 @@ pub(crate) fn referrers(item: &Item, run: &Run, workspace: &Workspace) -> Vec<St
 /// Whether *tenant* has a committed snapshot that reads.
 pub(crate) fn has_snapshot(workspace: &Workspace, tenant: &str) -> bool {
     matches!(
-        opentide_workspace::catalogs::sysdig::read(workspace.fs().as_ref(), workspace.root(), tenant),
+        opentide_workspace::catalogs::sysdig::read(
+            workspace.fs().as_ref(),
+            workspace.root(),
+            tenant
+        ),
         Ok(Some(_))
     )
 }
@@ -565,6 +595,22 @@ pub(crate) fn rows(run: &Run, workspace: &Workspace) -> Vec<Json> {
             Some(item.row(action, &referrers))
         })
         .collect()
+}
+
+/// *rows* (the plan's `changes`) with each definition's change replaced by
+/// its own row ([`rows`]).
+pub(crate) fn replace_rows(rows: &mut Vec<Json>, run: &Run, workspace: &Workspace) {
+    if run.is_empty() {
+        return;
+    }
+    rows.retain(|row| {
+        !(row.get("platform").and_then(Json::as_str) == Some(PLATFORM)
+            && run
+                .items
+                .iter()
+                .any(|item| row.get("uuid").and_then(Json::as_str) == Some(item.uuid.as_str())))
+    });
+    rows.extend(self::rows(run, workspace));
 }
 
 /// The rows of the orphans a run without `--prune` only reports
@@ -590,7 +636,13 @@ pub(crate) fn reported(run: &Run, workspace: &Workspace) -> Vec<Json> {
 mod tests {
     use super::*;
 
-    fn item(name: &str, kind: EntryKind, append: bool, content: Option<Content>, path: &str) -> Item {
+    fn item(
+        name: &str,
+        kind: EntryKind,
+        append: bool,
+        content: Option<Content>,
+        path: &str,
+    ) -> Item {
         Item {
             uuid: format!("00000000-0000-4000-8003-{:012}", path.len()),
             name: name.to_owned(),
@@ -614,9 +666,27 @@ mod tests {
     #[test]
     fn lists_go_before_macros_and_bases_before_their_appends() {
         let ordered = order(vec![
-            item("hook", EntryKind::Macro, true, Some(Content::Condition("or a".into())), "a-append"),
-            item("hook", EntryKind::Macro, false, Some(Content::Condition("b".into())), "b-base"),
-            item("ips", EntryKind::List, false, Some(Content::Items(vec!["1".into()])), "c-list"),
+            item(
+                "hook",
+                EntryKind::Macro,
+                true,
+                Some(Content::Condition("or a".into())),
+                "a-append",
+            ),
+            item(
+                "hook",
+                EntryKind::Macro,
+                false,
+                Some(Content::Condition("b".into())),
+                "b-base",
+            ),
+            item(
+                "ips",
+                EntryKind::List,
+                false,
+                Some(Content::Items(vec!["1".into()])),
+                "c-list",
+            ),
         ]);
         assert_eq!(names(&ordered), ["c-list", "b-base", "a-append"]);
         assert!(ordered[2].base_in_run, "an append sees the base in the run");
@@ -626,10 +696,34 @@ mod tests {
     #[test]
     fn a_definition_follows_the_definitions_it_names() {
         let ordered = order(vec![
-            item("a_macro", EntryKind::Macro, false, Some(Content::Condition("b_macro and c".into())), "1"),
-            item("b_macro", EntryKind::Macro, false, Some(Content::Condition("proc.name in (a_list)".into())), "2"),
-            item("a_list", EntryKind::List, false, Some(Content::Items(vec!["x".into(), "b_list".into()])), "3"),
-            item("b_list", EntryKind::List, false, Some(Content::Items(vec!["y".into()])), "4"),
+            item(
+                "a_macro",
+                EntryKind::Macro,
+                false,
+                Some(Content::Condition("b_macro and c".into())),
+                "1",
+            ),
+            item(
+                "b_macro",
+                EntryKind::Macro,
+                false,
+                Some(Content::Condition("proc.name in (a_list)".into())),
+                "2",
+            ),
+            item(
+                "a_list",
+                EntryKind::List,
+                false,
+                Some(Content::Items(vec!["x".into(), "b_list".into()])),
+                "3",
+            ),
+            item(
+                "b_list",
+                EntryKind::List,
+                false,
+                Some(Content::Items(vec!["y".into()])),
+                "4",
+            ),
         ]);
         assert_eq!(names(&ordered), ["4", "3", "2", "1"]);
     }
@@ -637,8 +731,20 @@ mod tests {
     #[test]
     fn a_cycle_does_not_loop() {
         let ordered = order(vec![
-            item("a", EntryKind::Macro, false, Some(Content::Condition("b".into())), "1"),
-            item("b", EntryKind::Macro, false, Some(Content::Condition("a".into())), "2"),
+            item(
+                "a",
+                EntryKind::Macro,
+                false,
+                Some(Content::Condition("b".into())),
+                "1",
+            ),
+            item(
+                "b",
+                EntryKind::Macro,
+                false,
+                Some(Content::Condition("a".into())),
+                "2",
+            ),
         ]);
         assert_eq!(ordered.len(), 2);
     }
@@ -649,7 +755,13 @@ mod tests {
         gone.strategy = StatusStrategy::Deletion;
         let ordered = order(vec![
             gone,
-            item("ips", EntryKind::List, false, Some(Content::Items(vec![])), "1"),
+            item(
+                "ips",
+                EntryKind::List,
+                false,
+                Some(Content::Items(vec![])),
+                "1",
+            ),
         ]);
         assert_eq!(names(&ordered), ["1", "0"]);
     }
@@ -659,12 +771,22 @@ mod tests {
         let bound = |append: bool| {
             DefinitionBinding::new("7", "x", EntryKind::List, append).with_version(Some(1))
         };
-        let mut writes = item("x", EntryKind::List, false, Some(Content::Items(vec![])), "p");
+        let mut writes = item(
+            "x",
+            EntryKind::List,
+            false,
+            Some(Content::Items(vec![])),
+            "p",
+        );
         assert_eq!(writes.action(false), Some("create"));
         writes.recorded = Some(bound(false));
         assert_eq!(writes.action(false), Some("update"));
         writes.recorded = Some(bound(true));
-        assert_eq!(writes.action(false), Some("replace"), "the append flag changed");
+        assert_eq!(
+            writes.action(false),
+            Some("replace"),
+            "the append flag changed"
+        );
         writes.recorded = Some(DefinitionBinding::new("7", "old", EntryKind::List, false));
         assert_eq!(writes.action(false), Some("replace"), "renamed");
         // A status that deletes: an append goes, a base waits, or retires.
@@ -680,7 +802,10 @@ mod tests {
         // A retirable base is no change of the plan.
         gone.recorded = Some(bound(false));
         assert!(gone.change(false).is_none());
-        assert_eq!(gone.change(true).map(|change| change.action), Some("delete"));
+        assert_eq!(
+            gone.change(true).map(|change| change.action),
+            Some("delete")
+        );
     }
 
     #[test]

@@ -9,9 +9,7 @@ use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::Workspace;
 
 use super::super::result::CommandResult;
-use super::{
-    Args, Context, Unpromote, failed, prune_refusal, retire_definitions_refusal, usage,
-};
+use super::{Args, Context, Unpromote, failed, prune_refusal, retire_definitions_refusal, usage};
 use crate::env::Env;
 use crate::envelope::code;
 use crate::json::{Json, Object};
