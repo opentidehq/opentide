@@ -1,0 +1,1256 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-defender-read-refused/dry-run-defender-read-refused
+---
+args: opentide --json deploy --dry-run --platform microsoft_defender --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "upsert",
+      "name": "Defender create rule",
+      "platform": "microsoft_defender",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d9"
+    },
+    {
+      "action": "upsert",
+      "changed": [
+        "schedule.frequency",
+        "detectionAction.alertTemplate.entityMappings"
+      ],
+      "name": "Defender update rule",
+      "outcome": "update",
+      "platform": "microsoft_defender",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d2"
+    },
+    {
+      "action": "upsert",
+      "name": "Defender concurrent create rule",
+      "outcome": "create",
+      "platform": "microsoft_defender",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d3"
+    },
+    {
+      "action": "disable",
+      "name": "Defender disable absent rule",
+      "outcome": "absent",
+      "platform": "microsoft_defender",
+      "status": "DISABLED",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d4"
+    },
+    {
+      "action": "delete",
+      "name": "Defender delete absent rule",
+      "platform": "microsoft_defender",
+      "status": "REMOVED",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d5"
+    },
+    {
+      "action": "upsert",
+      "changed": [
+        "queryCondition.queryText"
+      ],
+      "name": "Defender refused rule",
+      "outcome": "update",
+      "platform": "microsoft_defender",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d6"
+    },
+    {
+      "action": "upsert",
+      "name": "Defender name held rule",
+      "outcome": "create",
+      "platform": "microsoft_defender",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d7"
+    },
+    {
+      "action": "upsert",
+      "name": "Defender unchanged rule",
+      "outcome": "unchanged",
+      "platform": "microsoft_defender",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d8"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "microsoft_defender"
+  ],
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 0 to create, 0 to update, 6 to create or update, 1 to disable, 1 to delete",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {
+    "microsoft_defender": [
+      {
+        "api_request": [
+          {
+            "body": {
+              "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant does not hold it yet: GET answers 404, then POST creates it with its rule id as id.\n",
+              "detectionAction": {
+                "alertTemplate": {
+                  "customDetails": {},
+                  "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant does not hold it yet: GET answers 404, then POST creates it with its rule id as id.\n",
+                  "entityMappings": {
+                    "accounts": [],
+                    "amazonResources": [],
+                    "azureResources": [],
+                    "cloudApplications": [],
+                    "dns": [],
+                    "files": [],
+                    "googleCloudResources": [],
+                    "hosts": [
+                      {
+                        "deviceIdColumn": "DeviceId"
+                      }
+                    ],
+                    "ips": [],
+                    "mailClusters": [],
+                    "mailMessages": [],
+                    "mailboxes": [],
+                    "oAuthApplications": [],
+                    "processes": [],
+                    "registryValues": [],
+                    "securityGroups": [],
+                    "urls": []
+                  },
+                  "eventGroupingKind": "alertPerEvent",
+                  "severity": "high",
+                  "title": "Defender create rule"
+                },
+                "automatedActions": {
+                  "allowFiles": [],
+                  "blockFiles": [],
+                  "collectInvestigationPackages": [],
+                  "disableUsers": [],
+                  "forceUserPasswordResets": [],
+                  "hardDeleteEmails": [],
+                  "initiateInvestigations": [],
+                  "isolateDevices": [],
+                  "markUsersAsCompromised": [],
+                  "moveEmailsToDeletedItems": [],
+                  "moveEmailsToInbox": [],
+                  "moveEmailsToJunk": [],
+                  "restrictAppExecutions": [],
+                  "runAntivirusScans": [],
+                  "softDeleteEmails": [],
+                  "stopAndQuarantineFiles": []
+                },
+                "incidentConfiguration": {
+                  "isExcludedFromIncidentCorrelation": false
+                },
+                "organizationalScope": {
+                  "deviceGroups": []
+                }
+              },
+              "displayName": "Defender create rule",
+              "queryCondition": {
+                "queryText": "DeviceProcessEvents\n| take 1\n"
+              },
+              "schedule": {
+                "frequency": "PT1H",
+                "lookback": "PT4H"
+              },
+              "status": "enabled"
+            },
+            "method": "PATCH",
+            "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d9"
+          }
+        ],
+        "bodies": {
+          "lab": [
+            {
+              "body": {
+                "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant does not hold it yet: GET answers 404, then POST creates it with its rule id as id.\n",
+                "detectionAction": {
+                  "alertTemplate": {
+                    "customDetails": {},
+                    "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant does not hold it yet: GET answers 404, then POST creates it with its rule id as id.\n",
+                    "entityMappings": {
+                      "accounts": [],
+                      "amazonResources": [],
+                      "azureResources": [],
+                      "cloudApplications": [],
+                      "dns": [],
+                      "files": [],
+                      "googleCloudResources": [],
+                      "hosts": [
+                        {
+                          "deviceIdColumn": "DeviceId"
+                        }
+                      ],
+                      "ips": [],
+                      "mailClusters": [],
+                      "mailMessages": [],
+                      "mailboxes": [],
+                      "oAuthApplications": [],
+                      "processes": [],
+                      "registryValues": [],
+                      "securityGroups": [],
+                      "urls": []
+                    },
+                    "eventGroupingKind": "alertPerEvent",
+                    "severity": "high",
+                    "title": "Defender create rule"
+                  },
+                  "automatedActions": {
+                    "allowFiles": [],
+                    "blockFiles": [],
+                    "collectInvestigationPackages": [],
+                    "disableUsers": [],
+                    "forceUserPasswordResets": [],
+                    "hardDeleteEmails": [],
+                    "initiateInvestigations": [],
+                    "isolateDevices": [],
+                    "markUsersAsCompromised": [],
+                    "moveEmailsToDeletedItems": [],
+                    "moveEmailsToInbox": [],
+                    "moveEmailsToJunk": [],
+                    "restrictAppExecutions": [],
+                    "runAntivirusScans": [],
+                    "softDeleteEmails": [],
+                    "stopAndQuarantineFiles": []
+                  },
+                  "incidentConfiguration": {
+                    "isExcludedFromIncidentCorrelation": false
+                  },
+                  "organizationalScope": {
+                    "deviceGroups": []
+                  }
+                },
+                "displayName": "Defender create rule",
+                "queryCondition": {
+                  "queryText": "DeviceProcessEvents\n| take 1\n"
+                },
+                "schedule": {
+                  "frequency": "PT1H",
+                  "lookback": "PT4H"
+                },
+                "status": "enabled"
+              },
+              "method": "PATCH",
+              "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d9"
+            }
+          ]
+        },
+        "name": "Defender create rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-0000000000d9"
+      },
+      {
+        "api_request": [
+          {
+            "body": {
+              "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds it with its frequency and host mapping changed on the tenant: a GET, then one PATCH naming both.\n",
+              "detectionAction": {
+                "alertTemplate": {
+                  "customDetails": {},
+                  "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds it with its frequency and host mapping changed on the tenant: a GET, then one PATCH naming both.\n",
+                  "entityMappings": {
+                    "accounts": [],
+                    "amazonResources": [],
+                    "azureResources": [],
+                    "cloudApplications": [],
+                    "dns": [],
+                    "files": [],
+                    "googleCloudResources": [],
+                    "hosts": [
+                      {
+                        "deviceIdColumn": "DeviceId"
+                      }
+                    ],
+                    "ips": [],
+                    "mailClusters": [],
+                    "mailMessages": [],
+                    "mailboxes": [],
+                    "oAuthApplications": [],
+                    "processes": [],
+                    "registryValues": [],
+                    "securityGroups": [],
+                    "urls": []
+                  },
+                  "eventGroupingKind": "alertPerEvent",
+                  "severity": "high",
+                  "title": "Defender update rule"
+                },
+                "automatedActions": {
+                  "allowFiles": [],
+                  "blockFiles": [],
+                  "collectInvestigationPackages": [],
+                  "disableUsers": [],
+                  "forceUserPasswordResets": [],
+                  "hardDeleteEmails": [],
+                  "initiateInvestigations": [],
+                  "isolateDevices": [],
+                  "markUsersAsCompromised": [],
+                  "moveEmailsToDeletedItems": [],
+                  "moveEmailsToInbox": [],
+                  "moveEmailsToJunk": [],
+                  "restrictAppExecutions": [],
+                  "runAntivirusScans": [],
+                  "softDeleteEmails": [],
+                  "stopAndQuarantineFiles": []
+                },
+                "incidentConfiguration": {
+                  "isExcludedFromIncidentCorrelation": false
+                },
+                "organizationalScope": {
+                  "deviceGroups": []
+                }
+              },
+              "displayName": "Defender update rule",
+              "queryCondition": {
+                "queryText": "DeviceProcessEvents\n| take 1\n"
+              },
+              "schedule": {
+                "frequency": "PT1H",
+                "lookback": "PT4H"
+              },
+              "status": "enabled"
+            },
+            "method": "PATCH",
+            "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d2"
+          }
+        ],
+        "bodies": {
+          "lab": [
+            {
+              "body": {
+                "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds it with its frequency and host mapping changed on the tenant: a GET, then one PATCH naming both.\n",
+                "detectionAction": {
+                  "alertTemplate": {
+                    "customDetails": {},
+                    "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds it with its frequency and host mapping changed on the tenant: a GET, then one PATCH naming both.\n",
+                    "entityMappings": {
+                      "accounts": [],
+                      "amazonResources": [],
+                      "azureResources": [],
+                      "cloudApplications": [],
+                      "dns": [],
+                      "files": [],
+                      "googleCloudResources": [],
+                      "hosts": [
+                        {
+                          "deviceIdColumn": "DeviceId"
+                        }
+                      ],
+                      "ips": [],
+                      "mailClusters": [],
+                      "mailMessages": [],
+                      "mailboxes": [],
+                      "oAuthApplications": [],
+                      "processes": [],
+                      "registryValues": [],
+                      "securityGroups": [],
+                      "urls": []
+                    },
+                    "eventGroupingKind": "alertPerEvent",
+                    "severity": "high",
+                    "title": "Defender update rule"
+                  },
+                  "automatedActions": {
+                    "allowFiles": [],
+                    "blockFiles": [],
+                    "collectInvestigationPackages": [],
+                    "disableUsers": [],
+                    "forceUserPasswordResets": [],
+                    "hardDeleteEmails": [],
+                    "initiateInvestigations": [],
+                    "isolateDevices": [],
+                    "markUsersAsCompromised": [],
+                    "moveEmailsToDeletedItems": [],
+                    "moveEmailsToInbox": [],
+                    "moveEmailsToJunk": [],
+                    "restrictAppExecutions": [],
+                    "runAntivirusScans": [],
+                    "softDeleteEmails": [],
+                    "stopAndQuarantineFiles": []
+                  },
+                  "incidentConfiguration": {
+                    "isExcludedFromIncidentCorrelation": false
+                  },
+                  "organizationalScope": {
+                    "deviceGroups": []
+                  }
+                },
+                "displayName": "Defender update rule",
+                "queryCondition": {
+                  "queryText": "DeviceProcessEvents\n| take 1\n"
+                },
+                "schedule": {
+                  "frequency": "PT1H",
+                  "lookback": "PT4H"
+                },
+                "status": "enabled"
+              },
+              "method": "PATCH",
+              "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d2"
+            }
+          ]
+        },
+        "name": "Defender update rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-0000000000d2"
+      },
+      {
+        "api_request": [
+          {
+            "body": {
+              "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; another run creates it between this run's GET (404) and POST (409): one more PATCH updates it.\n",
+              "detectionAction": {
+                "alertTemplate": {
+                  "customDetails": {},
+                  "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; another run creates it between this run's GET (404) and POST (409): one more PATCH updates it.\n",
+                  "entityMappings": {
+                    "accounts": [],
+                    "amazonResources": [],
+                    "azureResources": [],
+                    "cloudApplications": [],
+                    "dns": [],
+                    "files": [],
+                    "googleCloudResources": [],
+                    "hosts": [
+                      {
+                        "deviceIdColumn": "DeviceId"
+                      }
+                    ],
+                    "ips": [],
+                    "mailClusters": [],
+                    "mailMessages": [],
+                    "mailboxes": [],
+                    "oAuthApplications": [],
+                    "processes": [],
+                    "registryValues": [],
+                    "securityGroups": [],
+                    "urls": []
+                  },
+                  "eventGroupingKind": "alertPerEvent",
+                  "severity": "high",
+                  "title": "Defender concurrent create rule"
+                },
+                "automatedActions": {
+                  "allowFiles": [],
+                  "blockFiles": [],
+                  "collectInvestigationPackages": [],
+                  "disableUsers": [],
+                  "forceUserPasswordResets": [],
+                  "hardDeleteEmails": [],
+                  "initiateInvestigations": [],
+                  "isolateDevices": [],
+                  "markUsersAsCompromised": [],
+                  "moveEmailsToDeletedItems": [],
+                  "moveEmailsToInbox": [],
+                  "moveEmailsToJunk": [],
+                  "restrictAppExecutions": [],
+                  "runAntivirusScans": [],
+                  "softDeleteEmails": [],
+                  "stopAndQuarantineFiles": []
+                },
+                "incidentConfiguration": {
+                  "isExcludedFromIncidentCorrelation": false
+                },
+                "organizationalScope": {
+                  "deviceGroups": []
+                }
+              },
+              "displayName": "Defender concurrent create rule",
+              "queryCondition": {
+                "queryText": "DeviceProcessEvents\n| take 1\n"
+              },
+              "schedule": {
+                "frequency": "PT1H",
+                "lookback": "PT4H"
+              },
+              "status": "enabled"
+            },
+            "method": "PATCH",
+            "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d3"
+          }
+        ],
+        "bodies": {
+          "lab": [
+            {
+              "body": {
+                "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; another run creates it between this run's GET (404) and POST (409): one more PATCH updates it.\n",
+                "detectionAction": {
+                  "alertTemplate": {
+                    "customDetails": {},
+                    "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; another run creates it between this run's GET (404) and POST (409): one more PATCH updates it.\n",
+                    "entityMappings": {
+                      "accounts": [],
+                      "amazonResources": [],
+                      "azureResources": [],
+                      "cloudApplications": [],
+                      "dns": [],
+                      "files": [],
+                      "googleCloudResources": [],
+                      "hosts": [
+                        {
+                          "deviceIdColumn": "DeviceId"
+                        }
+                      ],
+                      "ips": [],
+                      "mailClusters": [],
+                      "mailMessages": [],
+                      "mailboxes": [],
+                      "oAuthApplications": [],
+                      "processes": [],
+                      "registryValues": [],
+                      "securityGroups": [],
+                      "urls": []
+                    },
+                    "eventGroupingKind": "alertPerEvent",
+                    "severity": "high",
+                    "title": "Defender concurrent create rule"
+                  },
+                  "automatedActions": {
+                    "allowFiles": [],
+                    "blockFiles": [],
+                    "collectInvestigationPackages": [],
+                    "disableUsers": [],
+                    "forceUserPasswordResets": [],
+                    "hardDeleteEmails": [],
+                    "initiateInvestigations": [],
+                    "isolateDevices": [],
+                    "markUsersAsCompromised": [],
+                    "moveEmailsToDeletedItems": [],
+                    "moveEmailsToInbox": [],
+                    "moveEmailsToJunk": [],
+                    "restrictAppExecutions": [],
+                    "runAntivirusScans": [],
+                    "softDeleteEmails": [],
+                    "stopAndQuarantineFiles": []
+                  },
+                  "incidentConfiguration": {
+                    "isExcludedFromIncidentCorrelation": false
+                  },
+                  "organizationalScope": {
+                    "deviceGroups": []
+                  }
+                },
+                "displayName": "Defender concurrent create rule",
+                "queryCondition": {
+                  "queryText": "DeviceProcessEvents\n| take 1\n"
+                },
+                "schedule": {
+                  "frequency": "PT1H",
+                  "lookback": "PT4H"
+                },
+                "status": "enabled"
+              },
+              "method": "PATCH",
+              "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d3"
+            }
+          ]
+        },
+        "name": "Defender concurrent create rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-0000000000d3"
+      },
+      {
+        "api_request": [
+          {
+            "body": {
+              "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; to disable, but the tenant has no rule with its rule id (GET 404): microsoft_defender_rule_absent, nothing written.\n",
+              "detectionAction": {
+                "alertTemplate": {
+                  "customDetails": {},
+                  "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; to disable, but the tenant has no rule with its rule id (GET 404): microsoft_defender_rule_absent, nothing written.\n",
+                  "entityMappings": {
+                    "accounts": [],
+                    "amazonResources": [],
+                    "azureResources": [],
+                    "cloudApplications": [],
+                    "dns": [],
+                    "files": [],
+                    "googleCloudResources": [],
+                    "hosts": [
+                      {
+                        "deviceIdColumn": "DeviceId"
+                      }
+                    ],
+                    "ips": [],
+                    "mailClusters": [],
+                    "mailMessages": [],
+                    "mailboxes": [],
+                    "oAuthApplications": [],
+                    "processes": [],
+                    "registryValues": [],
+                    "securityGroups": [],
+                    "urls": []
+                  },
+                  "eventGroupingKind": "alertPerEvent",
+                  "severity": "high",
+                  "title": "Defender disable absent rule"
+                },
+                "automatedActions": {
+                  "allowFiles": [],
+                  "blockFiles": [],
+                  "collectInvestigationPackages": [],
+                  "disableUsers": [],
+                  "forceUserPasswordResets": [],
+                  "hardDeleteEmails": [],
+                  "initiateInvestigations": [],
+                  "isolateDevices": [],
+                  "markUsersAsCompromised": [],
+                  "moveEmailsToDeletedItems": [],
+                  "moveEmailsToInbox": [],
+                  "moveEmailsToJunk": [],
+                  "restrictAppExecutions": [],
+                  "runAntivirusScans": [],
+                  "softDeleteEmails": [],
+                  "stopAndQuarantineFiles": []
+                },
+                "incidentConfiguration": {
+                  "isExcludedFromIncidentCorrelation": false
+                },
+                "organizationalScope": {
+                  "deviceGroups": []
+                }
+              },
+              "displayName": "Defender disable absent rule",
+              "queryCondition": {
+                "queryText": "DeviceProcessEvents\n| take 1\n"
+              },
+              "schedule": {
+                "frequency": "PT1H",
+                "lookback": "PT4H"
+              },
+              "status": "disabled"
+            },
+            "method": "PATCH",
+            "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d4"
+          }
+        ],
+        "bodies": {
+          "lab": [
+            {
+              "body": {
+                "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; to disable, but the tenant has no rule with its rule id (GET 404): microsoft_defender_rule_absent, nothing written.\n",
+                "detectionAction": {
+                  "alertTemplate": {
+                    "customDetails": {},
+                    "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; to disable, but the tenant has no rule with its rule id (GET 404): microsoft_defender_rule_absent, nothing written.\n",
+                    "entityMappings": {
+                      "accounts": [],
+                      "amazonResources": [],
+                      "azureResources": [],
+                      "cloudApplications": [],
+                      "dns": [],
+                      "files": [],
+                      "googleCloudResources": [],
+                      "hosts": [
+                        {
+                          "deviceIdColumn": "DeviceId"
+                        }
+                      ],
+                      "ips": [],
+                      "mailClusters": [],
+                      "mailMessages": [],
+                      "mailboxes": [],
+                      "oAuthApplications": [],
+                      "processes": [],
+                      "registryValues": [],
+                      "securityGroups": [],
+                      "urls": []
+                    },
+                    "eventGroupingKind": "alertPerEvent",
+                    "severity": "high",
+                    "title": "Defender disable absent rule"
+                  },
+                  "automatedActions": {
+                    "allowFiles": [],
+                    "blockFiles": [],
+                    "collectInvestigationPackages": [],
+                    "disableUsers": [],
+                    "forceUserPasswordResets": [],
+                    "hardDeleteEmails": [],
+                    "initiateInvestigations": [],
+                    "isolateDevices": [],
+                    "markUsersAsCompromised": [],
+                    "moveEmailsToDeletedItems": [],
+                    "moveEmailsToInbox": [],
+                    "moveEmailsToJunk": [],
+                    "restrictAppExecutions": [],
+                    "runAntivirusScans": [],
+                    "softDeleteEmails": [],
+                    "stopAndQuarantineFiles": []
+                  },
+                  "incidentConfiguration": {
+                    "isExcludedFromIncidentCorrelation": false
+                  },
+                  "organizationalScope": {
+                    "deviceGroups": []
+                  }
+                },
+                "displayName": "Defender disable absent rule",
+                "queryCondition": {
+                  "queryText": "DeviceProcessEvents\n| take 1\n"
+                },
+                "schedule": {
+                  "frequency": "PT1H",
+                  "lookback": "PT4H"
+                },
+                "status": "disabled"
+              },
+              "method": "PATCH",
+              "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d4"
+            }
+          ]
+        },
+        "name": "Defender disable absent rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-0000000000d4"
+      },
+      {
+        "api_request": [
+          {
+            "body": null,
+            "method": "DELETE",
+            "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d5"
+          }
+        ],
+        "bodies": {
+          "lab": [
+            {
+              "body": null,
+              "method": "DELETE",
+              "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d5"
+            }
+          ]
+        },
+        "name": "Defender delete absent rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-0000000000d5"
+      },
+      {
+        "api_request": [
+          {
+            "body": {
+              "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds an earlier query and refuses the update (400): the rule fails and the run goes on.\n",
+              "detectionAction": {
+                "alertTemplate": {
+                  "customDetails": {},
+                  "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds an earlier query and refuses the update (400): the rule fails and the run goes on.\n",
+                  "entityMappings": {
+                    "accounts": [],
+                    "amazonResources": [],
+                    "azureResources": [],
+                    "cloudApplications": [],
+                    "dns": [],
+                    "files": [],
+                    "googleCloudResources": [],
+                    "hosts": [
+                      {
+                        "deviceIdColumn": "DeviceId"
+                      }
+                    ],
+                    "ips": [],
+                    "mailClusters": [],
+                    "mailMessages": [],
+                    "mailboxes": [],
+                    "oAuthApplications": [],
+                    "processes": [],
+                    "registryValues": [],
+                    "securityGroups": [],
+                    "urls": []
+                  },
+                  "eventGroupingKind": "alertPerEvent",
+                  "severity": "high",
+                  "title": "Defender refused rule"
+                },
+                "automatedActions": {
+                  "allowFiles": [],
+                  "blockFiles": [],
+                  "collectInvestigationPackages": [],
+                  "disableUsers": [],
+                  "forceUserPasswordResets": [],
+                  "hardDeleteEmails": [],
+                  "initiateInvestigations": [],
+                  "isolateDevices": [],
+                  "markUsersAsCompromised": [],
+                  "moveEmailsToDeletedItems": [],
+                  "moveEmailsToInbox": [],
+                  "moveEmailsToJunk": [],
+                  "restrictAppExecutions": [],
+                  "runAntivirusScans": [],
+                  "softDeleteEmails": [],
+                  "stopAndQuarantineFiles": []
+                },
+                "incidentConfiguration": {
+                  "isExcludedFromIncidentCorrelation": false
+                },
+                "organizationalScope": {
+                  "deviceGroups": []
+                }
+              },
+              "displayName": "Defender refused rule",
+              "queryCondition": {
+                "queryText": "DeviceProcessEvents\n// refused\n| take 1\n"
+              },
+              "schedule": {
+                "frequency": "PT1H",
+                "lookback": "PT4H"
+              },
+              "status": "enabled"
+            },
+            "method": "PATCH",
+            "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d6"
+          }
+        ],
+        "bodies": {
+          "lab": [
+            {
+              "body": {
+                "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds an earlier query and refuses the update (400): the rule fails and the run goes on.\n",
+                "detectionAction": {
+                  "alertTemplate": {
+                    "customDetails": {},
+                    "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds an earlier query and refuses the update (400): the rule fails and the run goes on.\n",
+                    "entityMappings": {
+                      "accounts": [],
+                      "amazonResources": [],
+                      "azureResources": [],
+                      "cloudApplications": [],
+                      "dns": [],
+                      "files": [],
+                      "googleCloudResources": [],
+                      "hosts": [
+                        {
+                          "deviceIdColumn": "DeviceId"
+                        }
+                      ],
+                      "ips": [],
+                      "mailClusters": [],
+                      "mailMessages": [],
+                      "mailboxes": [],
+                      "oAuthApplications": [],
+                      "processes": [],
+                      "registryValues": [],
+                      "securityGroups": [],
+                      "urls": []
+                    },
+                    "eventGroupingKind": "alertPerEvent",
+                    "severity": "high",
+                    "title": "Defender refused rule"
+                  },
+                  "automatedActions": {
+                    "allowFiles": [],
+                    "blockFiles": [],
+                    "collectInvestigationPackages": [],
+                    "disableUsers": [],
+                    "forceUserPasswordResets": [],
+                    "hardDeleteEmails": [],
+                    "initiateInvestigations": [],
+                    "isolateDevices": [],
+                    "markUsersAsCompromised": [],
+                    "moveEmailsToDeletedItems": [],
+                    "moveEmailsToInbox": [],
+                    "moveEmailsToJunk": [],
+                    "restrictAppExecutions": [],
+                    "runAntivirusScans": [],
+                    "softDeleteEmails": [],
+                    "stopAndQuarantineFiles": []
+                  },
+                  "incidentConfiguration": {
+                    "isExcludedFromIncidentCorrelation": false
+                  },
+                  "organizationalScope": {
+                    "deviceGroups": []
+                  }
+                },
+                "displayName": "Defender refused rule",
+                "queryCondition": {
+                  "queryText": "DeviceProcessEvents\n// refused\n| take 1\n"
+                },
+                "schedule": {
+                  "frequency": "PT1H",
+                  "lookback": "PT4H"
+                },
+                "status": "enabled"
+              },
+              "method": "PATCH",
+              "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d6"
+            }
+          ]
+        },
+        "name": "Defender refused rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-0000000000d6"
+      },
+      {
+        "api_request": [
+          {
+            "body": {
+              "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; opentide 1.0.0 left it under its bare uuid, renamed since but with its alert title unchanged: GET answers 404, POST 409 and PATCH 404, so the rule fails with microsoft_defender_rule_conflict and the run goes on.\n",
+              "detectionAction": {
+                "alertTemplate": {
+                  "customDetails": {},
+                  "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; opentide 1.0.0 left it under its bare uuid, renamed since but with its alert title unchanged: GET answers 404, POST 409 and PATCH 404, so the rule fails with microsoft_defender_rule_conflict and the run goes on.\n",
+                  "entityMappings": {
+                    "accounts": [],
+                    "amazonResources": [],
+                    "azureResources": [],
+                    "cloudApplications": [],
+                    "dns": [],
+                    "files": [],
+                    "googleCloudResources": [],
+                    "hosts": [
+                      {
+                        "deviceIdColumn": "DeviceId"
+                      }
+                    ],
+                    "ips": [],
+                    "mailClusters": [],
+                    "mailMessages": [],
+                    "mailboxes": [],
+                    "oAuthApplications": [],
+                    "processes": [],
+                    "registryValues": [],
+                    "securityGroups": [],
+                    "urls": []
+                  },
+                  "eventGroupingKind": "alertPerEvent",
+                  "severity": "high",
+                  "title": "Defender name held rule"
+                },
+                "automatedActions": {
+                  "allowFiles": [],
+                  "blockFiles": [],
+                  "collectInvestigationPackages": [],
+                  "disableUsers": [],
+                  "forceUserPasswordResets": [],
+                  "hardDeleteEmails": [],
+                  "initiateInvestigations": [],
+                  "isolateDevices": [],
+                  "markUsersAsCompromised": [],
+                  "moveEmailsToDeletedItems": [],
+                  "moveEmailsToInbox": [],
+                  "moveEmailsToJunk": [],
+                  "restrictAppExecutions": [],
+                  "runAntivirusScans": [],
+                  "softDeleteEmails": [],
+                  "stopAndQuarantineFiles": []
+                },
+                "incidentConfiguration": {
+                  "isExcludedFromIncidentCorrelation": false
+                },
+                "organizationalScope": {
+                  "deviceGroups": []
+                }
+              },
+              "displayName": "Defender name held rule",
+              "queryCondition": {
+                "queryText": "DeviceProcessEvents\n| take 1\n"
+              },
+              "schedule": {
+                "frequency": "PT1H",
+                "lookback": "PT4H"
+              },
+              "status": "enabled"
+            },
+            "method": "PATCH",
+            "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d7"
+          }
+        ],
+        "bodies": {
+          "lab": [
+            {
+              "body": {
+                "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; opentide 1.0.0 left it under its bare uuid, renamed since but with its alert title unchanged: GET answers 404, POST 409 and PATCH 404, so the rule fails with microsoft_defender_rule_conflict and the run goes on.\n",
+                "detectionAction": {
+                  "alertTemplate": {
+                    "customDetails": {},
+                    "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; opentide 1.0.0 left it under its bare uuid, renamed since but with its alert title unchanged: GET answers 404, POST 409 and PATCH 404, so the rule fails with microsoft_defender_rule_conflict and the run goes on.\n",
+                    "entityMappings": {
+                      "accounts": [],
+                      "amazonResources": [],
+                      "azureResources": [],
+                      "cloudApplications": [],
+                      "dns": [],
+                      "files": [],
+                      "googleCloudResources": [],
+                      "hosts": [
+                        {
+                          "deviceIdColumn": "DeviceId"
+                        }
+                      ],
+                      "ips": [],
+                      "mailClusters": [],
+                      "mailMessages": [],
+                      "mailboxes": [],
+                      "oAuthApplications": [],
+                      "processes": [],
+                      "registryValues": [],
+                      "securityGroups": [],
+                      "urls": []
+                    },
+                    "eventGroupingKind": "alertPerEvent",
+                    "severity": "high",
+                    "title": "Defender name held rule"
+                  },
+                  "automatedActions": {
+                    "allowFiles": [],
+                    "blockFiles": [],
+                    "collectInvestigationPackages": [],
+                    "disableUsers": [],
+                    "forceUserPasswordResets": [],
+                    "hardDeleteEmails": [],
+                    "initiateInvestigations": [],
+                    "isolateDevices": [],
+                    "markUsersAsCompromised": [],
+                    "moveEmailsToDeletedItems": [],
+                    "moveEmailsToInbox": [],
+                    "moveEmailsToJunk": [],
+                    "restrictAppExecutions": [],
+                    "runAntivirusScans": [],
+                    "softDeleteEmails": [],
+                    "stopAndQuarantineFiles": []
+                  },
+                  "incidentConfiguration": {
+                    "isExcludedFromIncidentCorrelation": false
+                  },
+                  "organizationalScope": {
+                    "deviceGroups": []
+                  }
+                },
+                "displayName": "Defender name held rule",
+                "queryCondition": {
+                  "queryText": "DeviceProcessEvents\n| take 1\n"
+                },
+                "schedule": {
+                  "frequency": "PT1H",
+                  "lookback": "PT4H"
+                },
+                "status": "enabled"
+              },
+              "method": "PATCH",
+              "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d7"
+            }
+          ]
+        },
+        "name": "Defender name held rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-0000000000d7"
+      },
+      {
+        "api_request": [
+          {
+            "body": {
+              "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds it as the body has it, in Graph's own form (P1D for 24 hours, empty kinds dropped, the members Graph writes): a GET, and nothing written.\n",
+              "detectionAction": {
+                "alertTemplate": {
+                  "customDetails": {},
+                  "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds it as the body has it, in Graph's own form (P1D for 24 hours, empty kinds dropped, the members Graph writes): a GET, and nothing written.\n",
+                  "entityMappings": {
+                    "accounts": [],
+                    "amazonResources": [],
+                    "azureResources": [],
+                    "cloudApplications": [],
+                    "dns": [],
+                    "files": [],
+                    "googleCloudResources": [],
+                    "hosts": [
+                      {
+                        "deviceIdColumn": "DeviceId"
+                      }
+                    ],
+                    "ips": [],
+                    "mailClusters": [],
+                    "mailMessages": [],
+                    "mailboxes": [],
+                    "oAuthApplications": [],
+                    "processes": [],
+                    "registryValues": [],
+                    "securityGroups": [],
+                    "urls": []
+                  },
+                  "eventGroupingKind": "alertPerEvent",
+                  "severity": "high",
+                  "title": "Defender unchanged rule"
+                },
+                "automatedActions": {
+                  "allowFiles": [],
+                  "blockFiles": [],
+                  "collectInvestigationPackages": [],
+                  "disableUsers": [],
+                  "forceUserPasswordResets": [],
+                  "hardDeleteEmails": [],
+                  "initiateInvestigations": [],
+                  "isolateDevices": [],
+                  "markUsersAsCompromised": [],
+                  "moveEmailsToDeletedItems": [],
+                  "moveEmailsToInbox": [],
+                  "moveEmailsToJunk": [],
+                  "restrictAppExecutions": [],
+                  "runAntivirusScans": [],
+                  "softDeleteEmails": [],
+                  "stopAndQuarantineFiles": []
+                },
+                "incidentConfiguration": {
+                  "isExcludedFromIncidentCorrelation": false
+                },
+                "organizationalScope": {
+                  "deviceGroups": []
+                }
+              },
+              "displayName": "Defender unchanged rule",
+              "queryCondition": {
+                "queryText": "DeviceProcessEvents\n| take 1\n"
+              },
+              "schedule": {
+                "frequency": "PT24H",
+                "lookback": "PT720H"
+              },
+              "status": "enabled"
+            },
+            "method": "PATCH",
+            "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d8"
+          }
+        ],
+        "bodies": {
+          "lab": [
+            {
+              "body": {
+                "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds it as the body has it, in Graph's own form (P1D for 24 hours, empty kinds dropped, the members Graph writes): a GET, and nothing written.\n",
+                "detectionAction": {
+                  "alertTemplate": {
+                    "customDetails": {},
+                    "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds it as the body has it, in Graph's own form (P1D for 24 hours, empty kinds dropped, the members Graph writes): a GET, and nothing written.\n",
+                    "entityMappings": {
+                      "accounts": [],
+                      "amazonResources": [],
+                      "azureResources": [],
+                      "cloudApplications": [],
+                      "dns": [],
+                      "files": [],
+                      "googleCloudResources": [],
+                      "hosts": [
+                        {
+                          "deviceIdColumn": "DeviceId"
+                        }
+                      ],
+                      "ips": [],
+                      "mailClusters": [],
+                      "mailMessages": [],
+                      "mailboxes": [],
+                      "oAuthApplications": [],
+                      "processes": [],
+                      "registryValues": [],
+                      "securityGroups": [],
+                      "urls": []
+                    },
+                    "eventGroupingKind": "alertPerEvent",
+                    "severity": "high",
+                    "title": "Defender unchanged rule"
+                  },
+                  "automatedActions": {
+                    "allowFiles": [],
+                    "blockFiles": [],
+                    "collectInvestigationPackages": [],
+                    "disableUsers": [],
+                    "forceUserPasswordResets": [],
+                    "hardDeleteEmails": [],
+                    "initiateInvestigations": [],
+                    "isolateDevices": [],
+                    "markUsersAsCompromised": [],
+                    "moveEmailsToDeletedItems": [],
+                    "moveEmailsToInbox": [],
+                    "moveEmailsToJunk": [],
+                    "restrictAppExecutions": [],
+                    "runAntivirusScans": [],
+                    "softDeleteEmails": [],
+                    "stopAndQuarantineFiles": []
+                  },
+                  "incidentConfiguration": {
+                    "isExcludedFromIncidentCorrelation": false
+                  },
+                  "organizationalScope": {
+                    "deviceGroups": []
+                  }
+                },
+                "displayName": "Defender unchanged rule",
+                "queryCondition": {
+                  "queryText": "DeviceProcessEvents\n| take 1\n"
+                },
+                "schedule": {
+                  "frequency": "PT24H",
+                  "lookback": "PT720H"
+                },
+                "status": "enabled"
+              },
+              "method": "PATCH",
+              "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d8"
+            }
+          ]
+        },
+        "name": "Defender unchanged rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-0000000000d8"
+      }
+    ]
+  },
+  "plan": {
+    "microsoft_defender": [
+      "00000000-0000-4000-8047-0000000000d9",
+      "00000000-0000-4000-8047-0000000000d2",
+      "00000000-0000-4000-8047-0000000000d3",
+      "00000000-0000-4000-8047-0000000000d4",
+      "00000000-0000-4000-8047-0000000000d5",
+      "00000000-0000-4000-8047-0000000000d6",
+      "00000000-0000-4000-8047-0000000000d7",
+      "00000000-0000-4000-8047-0000000000d8"
+    ]
+  },
+  "schema_version": 1,
+  "status": "completed",
+  "strategies": [
+    "PREVIEW",
+    "RELEASE"
+  ],
+  "summary": {
+    "create": 0,
+    "delete": 1,
+    "disable": 1,
+    "platforms": 1,
+    "tenants": 1,
+    "update": 0,
+    "upsert": 6
+  },
+  "tenants": {
+    "microsoft_defender": {
+      "lab": [
+        "00000000-0000-4000-8047-0000000000d9",
+        "00000000-0000-4000-8047-0000000000d2",
+        "00000000-0000-4000-8047-0000000000d3",
+        "00000000-0000-4000-8047-0000000000d4",
+        "00000000-0000-4000-8047-0000000000d5",
+        "00000000-0000-4000-8047-0000000000d6",
+        "00000000-0000-4000-8047-0000000000d7",
+        "00000000-0000-4000-8047-0000000000d8"
+      ]
+    }
+  },
+  "warnings": [
+    "microsoft_defender_rule_unread: Graph refused to read detection rule opentide-00000000-0000-4000-8047-0000000000d9 on tenant lab: HTTP 403 (Insufficient privileges to complete the operation.); the plan shows the write without what it would change"
+  ]
+}
+
+━━━ stderr · empty
