@@ -137,6 +137,13 @@ pub(crate) struct Root {
         reason = "None: not read yet; Some(None): read, no definitions; Some(Some(definitions)): read"
     )]
     falco: RefCell<Option<Option<Arc<opentide_core::sysdig::FalcoWorkspace>>>>,
+    /// The text of `platforms/sysdig.toml` on disk, read once, and again after
+    /// [`Root::drop_falco`] (`None` inside: there is no readable file).
+    #[expect(
+        clippy::option_option,
+        reason = "not read yet, or read and absent: two states"
+    )]
+    sysdig_toml: RefCell<Option<Option<Arc<str>>>>,
     /// The last `visibility.toml` text that parsed: a buffer that is not
     /// TOML yet (mid-edit) keeps these declarations.
     #[expect(
@@ -186,6 +193,22 @@ impl Root {
     /// again on the next request.
     pub(crate) fn drop_falco(&self) {
         self.falco.borrow_mut().take();
+        self.sysdig_toml.borrow_mut().take();
+    }
+
+    /// The text of the root's `platforms/sysdig.toml` on disk, read once.
+    pub(crate) fn sysdig_toml_on_disk(&self) -> Option<Arc<str>> {
+        if let Some(kept) = self.sysdig_toml.borrow().as_ref() {
+            return kept.clone();
+        }
+        let path = self
+            .path
+            .join(".opentide/configurations/platforms/sysdig.toml")
+            .display()
+            .to_string();
+        let read: Option<Arc<str>> = read_text(&path).ok().map(Arc::from);
+        *self.sysdig_toml.borrow_mut() = Some(read.clone());
+        read
     }
 
     /// The root's Falco definitions, read once ([`Root::falco`]).
@@ -238,6 +261,7 @@ impl Root {
             catalog: CatalogState::default(),
             sysdig: RefCell::default(),
             falco: RefCell::default(),
+            sysdig_toml: RefCell::default(),
             good_visibility: RefCell::default(),
             disk_visibility: RefCell::default(),
             checks: RefCell::default(),
@@ -3063,8 +3087,9 @@ impl Session {
     }
 
     /// The text of the root's `platforms/sysdig.toml`, from the editor when
-    /// it is open, else from disk: what the Falco file's tenants are
-    /// configured by. `None` without a root or a readable file.
+    /// it is open, else the file as last read (a watched change reads it
+    /// again): what the Falco file's tenants are configured by. `None`
+    /// without a root or a readable file.
     pub(crate) fn sysdig_toml(&self, root: Option<usize>) -> Option<String> {
         let r = self.roots.get(root?)?;
         let path = r
@@ -3074,7 +3099,7 @@ impl Session {
             .to_string();
         match self.open_at(&path_key(&path)) {
             Some(doc) => Some(doc.text.clone()),
-            None => read_text(&path).ok(),
+            None => r.sysdig_toml_on_disk().map(|text| text.to_string()),
         }
     }
 

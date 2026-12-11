@@ -216,3 +216,76 @@ fn the_file_is_reported_once_and_only_for_itself() {
     let all = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
     assert!(!all.to_string().contains("sysdig_falco_tenant"), "{all}");
 }
+
+/// Applying the completion of a tenant typed inside a string leaves a valid
+/// array: the string is the name, not `"lab""`.
+#[test]
+fn a_tenant_completed_inside_a_string_is_one_string() {
+    let (_scratch, root) = workspace("string");
+    let folder = root.join(".opentide/configurations/platforms");
+    let text = "[[lists]]\nname = \"a\"\ntenants = [\"eu3\", \"l\"]\nitems = [1]\n";
+    std::fs::write(folder.join("sysdig-falco.toml"), text).unwrap();
+    let uri = file_uri(&folder.join("sysdig-falco.toml"));
+    let mut lsp = start(&root);
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "toml", "version": 1, "text": text } }),
+    );
+    let _ = published_for(&mut lsp, &uri);
+    let line = 2;
+    let column = text.lines().nth(2).unwrap().find("l\"]").unwrap() + 1;
+    let reply = lsp.request(
+        "textDocument/completion",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": column } }),
+    );
+    let items = match &reply["result"] {
+        Value::Array(items) => items.clone(),
+        other => other["items"].as_array().cloned().unwrap_or_default(),
+    };
+    let item = items
+        .iter()
+        .find(|item| item["label"] == "lab")
+        .unwrap_or_else(|| panic!("{reply}"));
+    let edit = &item["textEdit"];
+    let start = usize::try_from(edit["range"]["start"]["character"].as_u64().unwrap()).unwrap();
+    let end = usize::try_from(edit["range"]["end"]["character"].as_u64().unwrap()).unwrap();
+    let source = text.lines().nth(2).unwrap();
+    let applied = format!(
+        "{}{}{}",
+        source.get(..start).unwrap(),
+        edit["newText"].as_str().unwrap(),
+        source.get(end..).unwrap()
+    );
+    assert_eq!(applied, "tenants = [\"eu3\", \"lab\"]", "{reply}");
+}
+
+/// A `sysdig.toml` still being typed does not make every tenant of the Falco
+/// file wrong.
+#[test]
+fn a_sysdig_toml_being_typed_judges_no_tenant() {
+    let (_scratch, root) = workspace("typing");
+    let folder = root.join(".opentide/configurations/platforms");
+    let falco = "[[lists]]\nname = \"a\"\ntenants = [\"eu3\"]\nitems = [1]\n";
+    std::fs::write(folder.join("sysdig-falco.toml"), falco).unwrap();
+    let uri = file_uri(&folder.join("sysdig-falco.toml"));
+    let mut lsp = start(&root);
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "toml", "version": 1, "text": falco } }),
+    );
+    assert!(published_for(&mut lsp, &uri).is_empty());
+    let sysdig_uri = file_uri(&folder.join("sysdig.toml"));
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": sysdig_uri, "languageId": "toml", "version": 1,
+            "text": "enabled = true\n[[tenants]\nname = \"eu3\"\n" } }),
+    );
+    let reply = lsp.request(
+        "textDocument/diagnostic",
+        json!({ "textDocument": { "uri": uri } }),
+    );
+    assert!(
+        !reply.to_string().contains("sysdig_falco_tenant"),
+        "{reply}"
+    );
+}

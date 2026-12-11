@@ -17,11 +17,15 @@
 use std::path::Path;
 
 use opentide_analysis::sysdig_falco::falco_entry_diagnostics;
+use opentide_analysis::toml_string::decode;
 use opentide_core::sysdig::{FalcoWorkspace, Tenants};
-use opentide_core::{ByteSpan, CompletionItem, Diagnostic, Severity, span_to_range};
+use opentide_core::{ByteSpan, CompletionItem, Diagnostic, LineIndex, Severity, span_to_range};
 use opentide_schema::configuration::checks::FALCO_FILE_KEY;
+use opentide_schema::configuration::checks::configured_sysdig_tenants;
 use opentide_workspace::MemoryFs;
 use opentide_workspace::catalogs::falco as catalog;
+use opentide_workspace::config;
+use opentide_workspace::root::Roots;
 use opentide_workspace::sysdig_falco::{self, Body, Entry, Read};
 
 /// Whether `path` is a workspace's Sysdig Falco configuration.
@@ -33,10 +37,15 @@ pub(crate) fn is_falco_configuration(path: &str) -> bool {
 pub(crate) struct Loaded {
     read: Read,
     workspace: FalcoWorkspace,
+    /// Whether the configuration could be used: when it could not (a
+    /// `sysdig.toml` being typed), no tenant is known, and the file's tenants
+    /// are not judged.
+    configured: bool,
 }
 
 /// `text` as the file, beside `sysdig_toml` (the root's `platforms/sysdig.toml`,
-/// when it has one), whose `[[tenants]]` the entries are checked against.
+/// when it has one), whose `[[tenants]]` the entries are checked against. The
+/// file is parsed once.
 pub(crate) fn load(text: &str, sysdig_toml: Option<&str>) -> Loaded {
     let root = Path::new("/workspace");
     let fs = MemoryFs::new();
@@ -47,11 +56,31 @@ pub(crate) fn load(text: &str, sysdig_toml: Option<&str>) -> Loaded {
             sysdig.as_bytes(),
         );
     }
-    // A configuration that cannot be used names no tenant and no entry: the
-    // file is then read against none, and its own findings stand.
-    let workspace = catalog::workspace(&fs, root).unwrap_or_default();
-    let read = sysdig_falco::read(&fs, root, &workspace.tenants);
-    Loaded { read, workspace }
+    let roots = Roots {
+        repo: root.to_path_buf(),
+        workspace: root.to_path_buf(),
+        tide_workspace: false,
+        ceilings: Vec::new(),
+    };
+    let tenants = config::load(&fs, &roots)
+        .map(|configuration| configured_sysdig_tenants(configuration.resolved.tree.node()));
+    let configured = tenants.is_ok();
+    let tenants = tenants.unwrap_or_default();
+    let read = sysdig_falco::read(&fs, root, &tenants);
+    let workspace = FalcoWorkspace {
+        definitions: read
+            .entries
+            .iter()
+            .filter(|entry| entry.enabled)
+            .map(catalog::definition)
+            .collect(),
+        tenants,
+    };
+    Loaded {
+        read,
+        workspace,
+        configured,
+    }
 }
 
 fn diagnostic(
@@ -77,7 +106,38 @@ fn diagnostic(
     }
 }
 
-/// Every finding of the file: the parser's, then the engine's.
+/// Where in the file the engine's finding on a macro's condition is: the
+/// token it names, when the condition is the text the engine read (a whole
+/// condition on one line); else the whole value.
+fn condition_span(
+    text: &str,
+    entry: &Entry,
+    condition: &str,
+    found: &Diagnostic,
+) -> sysdig_falco::Span {
+    let narrowed = (|| {
+        let Body::Condition(joined) = &entry.body else {
+            return None;
+        };
+        let decoded = decode(text.get(entry.body_span.clone())?, entry.body_span.start)?;
+        // The engine read the condition with its lines joined: the offsets
+        // of the text are the file's only where the two are one text.
+        if entry.append || decoded.text != *joined || decoded.text != condition {
+            return None;
+        }
+        let lines = LineIndex::new(&decoded.text);
+        let start = lines.offset(found.range.start);
+        let end = lines.offset(found.range.end).max(start + 1);
+        decoded.source_span(start, end.min(decoded.text.len()))
+    })();
+    narrowed.unwrap_or_else(|| entry.body_span.clone())
+}
+
+/// Every finding of the file: the parser's, then the engine's. An engine
+/// finding on a condition is dropped where the parser has already refused
+/// that value (an append that starts with neither `and` nor `or`, a blank
+/// condition): the rest of its findings are about text the author has yet to
+/// mend.
 pub(crate) fn diagnostics(
     text: &str,
     sysdig_toml: Option<&str>,
@@ -88,6 +148,9 @@ pub(crate) fn diagnostics(
         .read
         .issues
         .iter()
+        // Without a configuration to judge them by, the tenants are not
+        // wrong: `opentide validate` stops at the configuration itself.
+        .filter(|issue| loaded.configured || issue.code != "sysdig_falco_tenant")
         .map(|issue| {
             diagnostic(
                 text,
@@ -110,25 +173,28 @@ pub(crate) fn diagnostics(
         let Some(entry) = enabled.get(finding.entry) else {
             continue;
         };
-        let span = if finding.field == "name" {
-            &entry.name_span
-        } else {
-            &entry.body_span
-        };
         let found = finding.diagnostic;
-        // The parser reports an append that starts with neither `and` nor
-        // `or` at the same value: once is enough.
-        if loaded
-            .read
-            .issues
-            .iter()
-            .any(|issue| issue.code == found.code && issue.span == *span)
-        {
-            continue;
-        }
+        let span = if finding.field == "name" {
+            entry.name_span.clone()
+        } else {
+            if loaded
+                .read
+                .issues
+                .iter()
+                .any(|issue| issue.span == entry.body_span)
+            {
+                continue;
+            }
+            let condition = loaded
+                .workspace
+                .definitions
+                .get(finding.entry)
+                .map_or("", |definition| definition.condition.as_str());
+            condition_span(text, entry, condition, &found)
+        };
         out.push(diagnostic(
             text,
-            span,
+            &span,
             &found.code,
             found.severity,
             found.message,
@@ -182,29 +248,129 @@ pub(crate) fn hover(text: &str, offset: usize, sysdig_toml: Option<&str>) -> Opt
         .map(describe)
 }
 
+/// Where a `tenants` array is being typed: the tenants it names, and the
+/// string the cursor is in, when it is in one.
+struct TenantsArray {
+    named: Vec<String>,
+    /// The quote that opened the string at the cursor, and whether the same
+    /// quote closes it further on the line.
+    open_string: Option<(char, bool)>,
+}
+
+/// The `tenants = [` the cursor is inside, read from the text alone, so that
+/// an array still being typed (unclosed, a string unfinished) is found as
+/// well as a closed one. `None` outside one.
+fn tenants_array_at(text: &str, offset: usize) -> Option<TenantsArray> {
+    let before = text.get(..offset)?;
+    // The last line of the text before the cursor that starts a `tenants`
+    // array, and what follows its `[` up to the cursor.
+    let mut open_at = None;
+    let mut line_start = 0;
+    for line in before.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("tenants")
+            && let Some(rest) = rest.trim_start().strip_prefix('=')
+            && let Some(rest) = rest.trim_start().strip_prefix('[')
+        {
+            open_at = Some(line_start + (line.len() - rest.len()));
+        } else if trimmed.starts_with('[') {
+            // A table header: any array before it is over.
+            open_at = None;
+        }
+        line_start += line.len();
+    }
+    let from = open_at?;
+    // Strings and brackets from the `[` to the cursor: a `]` outside a
+    // string closes the array.
+    let mut quote: Option<char> = None;
+    for ch in before.get(from..)?.chars() {
+        match quote {
+            Some(open) if ch == open => quote = None,
+            Some(_) => {}
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch == ']' => return None,
+            None => {}
+        }
+    }
+    // What the array names, to its end (or the end of the line, unclosed).
+    let rest = text.get(from..)?;
+    let end = rest
+        .find(']')
+        .unwrap_or_else(|| rest.find('\n').unwrap_or(rest.len()));
+    let mut named = Vec::new();
+    let mut current: Option<(char, String)> = None;
+    for ch in rest.get(..end)?.chars() {
+        match current.take() {
+            Some((open, mut name)) => {
+                if ch == open {
+                    named.push(name);
+                } else {
+                    name.push(ch);
+                    current = Some((open, name));
+                }
+            }
+            None if ch == '"' || ch == '\'' => current = Some((ch, String::new())),
+            None => {}
+        }
+    }
+    let open_string = quote.map(|open| {
+        let after = text.get(offset..).unwrap_or_default();
+        let line = after.split('\n').next().unwrap_or_default();
+        (open, line.contains(open))
+    });
+    Some(TenantsArray { named, open_string })
+}
+
+/// The tenants the root's `sysdig.toml` configures: none when it cannot be
+/// used.
+fn configured_tenants(sysdig_toml: Option<&str>) -> Vec<String> {
+    let Some(sysdig) = sysdig_toml else {
+        return Vec::new();
+    };
+    let root = Path::new("/workspace");
+    let fs = MemoryFs::new();
+    fs.write(
+        root.join(".opentide/configurations/platforms/sysdig.toml"),
+        sysdig.as_bytes(),
+    );
+    let roots = Roots {
+        repo: root.to_path_buf(),
+        workspace: root.to_path_buf(),
+        tide_workspace: false,
+        ceilings: Vec::new(),
+    };
+    config::load(&fs, &roots)
+        .map(|configuration| configured_sysdig_tenants(configuration.resolved.tree.node()))
+        .unwrap_or_default()
+}
+
 /// Completion in a `tenants` array: the configured tenants it does not name
-/// yet, each as a TOML string; `None` outside one.
+/// yet. Typed after a quote the item is the name that quote opened (and the
+/// closing one, unless it is there already); typed apart from one, a quoted
+/// string. Found whether the array is closed or still being typed; `None`
+/// outside one.
 pub(crate) fn completions(
     text: &str,
     offset: usize,
     sysdig_toml: Option<&str>,
 ) -> Option<Vec<CompletionItem>> {
-    let loaded = load(text, sysdig_toml);
-    let entry = loaded
-        .read
-        .entries
-        .iter()
-        .find(|entry| entry.tenants_span.start < offset && offset < entry.tenants_span.end)?;
+    let array = tenants_array_at(text, offset)?;
     Some(
-        loaded
-            .workspace
-            .tenants
-            .iter()
-            .filter(|tenant| !entry.tenants.contains(tenant))
+        configured_tenants(sysdig_toml)
+            .into_iter()
+            .filter(|tenant| !array.named.contains(tenant))
             .map(|tenant| {
-                CompletionItem::new(tenant.clone(), "value")
+                let escaped = tenant.replace('"', "\\\"");
+                let insert = match array.open_string {
+                    // The edit replaces from the quote: it is written again.
+                    Some((quote, closed)) => {
+                        format!("{quote}{escaped}{}", if closed { "" } else { "\"" })
+                    }
+                    None => format!("\"{escaped}\""),
+                };
+                CompletionItem::new(tenant, "value")
                     .with_detail("Sysdig tenant")
-                    .with_insert_text(format!("\"{}\"", tenant.replace('"', "\\\"")))
+                    .with_insert_text(insert)
             })
             .collect(),
     )
@@ -267,46 +433,72 @@ mod tests {
         assert_eq!(found, [("sysdig_falco_base_missing".to_owned(), 1)]);
     }
 
+    /// Every code of the file's findings, sorted.
+    fn codes(text: &str) -> Vec<String> {
+        let mut codes: Vec<String> = found(text).into_iter().map(|(code, _)| code).collect();
+        codes.sort();
+        codes
+    }
+
     #[test]
-    fn an_appended_condition_is_one_finding_not_two() {
+    fn a_fault_in_an_append_is_one_finding() {
+        // The fragment starts with neither `and` nor `or`: the parser's
+        // finding stands, and the engine's on the same text does not add to it.
         let text = "[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"container.id != host\"\n";
-        let codes: Vec<String> = found(text).into_iter().map(|(code, _)| code).collect();
         assert_eq!(
-            codes
-                .iter()
-                .filter(|code| *code == "falco_append_condition")
-                .count(),
-            1,
-            "{codes:?}"
+            codes(text),
+            ["falco_append_condition", "sysdig_falco_base_missing"]
+        );
+        // A fragment that is right has no finding on its condition.
+        let right = text.replace("\"container", "\"and container");
+        assert_eq!(codes(&right), ["sysdig_falco_base_missing"]);
+    }
+
+    #[test]
+    fn a_finding_at_the_name_is_not_taken_for_one_at_the_condition() {
+        // An append with no base and a bad name: two findings at one value.
+        let text = "[[lists]]\nname = \"1bad\"\nappend = true\ntenants = [\"eu3\"]\nitems = [1]\n";
+        assert_eq!(
+            codes(text),
+            ["falco_definition_name", "sysdig_falco_base_missing"]
         );
     }
 
     #[test]
-    fn a_finding_is_dropped_only_where_the_parser_reports_the_same_code_at_the_same_value() {
-        // An append with no fragment: the parser's finding and the engine's,
-        // at one value, are given once.
-        let text = "[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"container.id != host\"\n";
-        let appends: Vec<u32> = found(text)
-            .into_iter()
-            .filter(|(code, _)| code == "falco_append_condition")
-            .map(|(_, line)| line)
-            .collect();
-        assert_eq!(appends, [4]);
-        // An append with no base and a bad name: two findings at one value.
-        let text = "[[lists]]\nname = \"1bad\"\nappend = true\ntenants = [\"eu3\"]\nitems = [1]\n";
-        let at_name: Vec<String> = found(text)
-            .into_iter()
-            .filter(|(_, line)| *line == 1)
-            .map(|(code, _)| code)
-            .collect();
-        assert!(
-            at_name.contains(&"falco_definition_name".to_owned()),
-            "{at_name:?}"
-        );
-        assert!(
-            at_name.contains(&"sysdig_falco_base_missing".to_owned()),
-            "{at_name:?}"
-        );
+    fn an_engine_finding_is_at_the_token_it_names_where_the_text_is_the_files() {
+        let text = "[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\ncondition = \"evt.type = open and container.nope = 1\"\n";
+        let found = diagnostics(text, Some(SYSDIG), None);
+        let field = found
+            .iter()
+            .find(|d| d.code == "falco_unknown_field" && d.message.contains("container.nope"))
+            .unwrap();
+        let line = text.lines().nth(3).unwrap();
+        let from = usize::try_from(field.range.start.character).unwrap();
+        let to = usize::try_from(field.range.end.character).unwrap();
+        assert_eq!(field.range.start.line, 3);
+        assert_eq!(line.get(from..to), Some("container.nope"));
+        // A condition written over several lines, or an append, is the whole value.
+        let many = "[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\ncondition = \"\"\"\n  evt.type = open\n  and container.nope = 1\n\"\"\"\n";
+        let found = diagnostics(many, Some(SYSDIG), None);
+        let field = found
+            .iter()
+            .find(|d| d.code == "falco_unknown_field" && d.message.contains("container.nope"))
+            .unwrap();
+        assert_eq!(field.range.start.line, 3);
+        assert_eq!(field.range.end.line, 6);
+    }
+
+    #[test]
+    fn a_configuration_that_is_being_typed_judges_no_tenant() {
+        let text = "[[lists]]\nname = \"a\"\ntenants = [\"eu3\", \"nope\"]\nitems = [1]\n";
+        assert_eq!(codes(text), ["sysdig_falco_tenant"]);
+        // `[[tenants]` is not TOML: the tenants are not known, so not wrong.
+        let typing = "enabled = true\n[[tenants]\nname = \"eu3\"\n";
+        assert!(diagnostics(text, Some(typing), None).is_empty());
+        // No `sysdig.toml` at all is a configuration with no tenant: wrong.
+        let none = diagnostics(text, None, None);
+        assert_eq!(none.len(), 2);
+        assert!(none.iter().all(|d| d.code == "sysdig_falco_tenant"));
     }
 
     #[test]
@@ -324,22 +516,65 @@ mod tests {
         assert_eq!(hover(text, at("items"), Some(SYSDIG)), None);
     }
 
+    /// The completion inserted at `|` in `with_cursor`, if any: the labels,
+    /// and the insert text of the first.
+    fn complete(with_cursor: &str) -> Option<(Vec<String>, Option<String>)> {
+        let offset = with_cursor.find('|').unwrap();
+        let text = with_cursor.replacen('|', "", 1);
+        let items = completions(&text, offset, Some(SYSDIG))?;
+        Some((
+            items.iter().map(|item| item.label.clone()).collect(),
+            items.first().and_then(|item| item.insert_text.clone()),
+        ))
+    }
+
     #[test]
     fn a_tenants_array_offers_the_configured_tenants_not_yet_named() {
-        let text = "[[lists]]\nname = \"a\"\ntenants = [\"eu3\", ]\nitems = [1]\n";
-        let at = text.find(", ]").unwrap() + 2;
-        let items = completions(text, at, Some(SYSDIG)).unwrap();
-        let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+        let head = "[[lists]]\nname = \"a\"\n";
+        let (labels, insert) = complete(&format!("{head}tenants = [\"eu3\", |]\n")).unwrap();
         assert_eq!(labels, ["lab"]);
-        assert_eq!(items[0].insert_text.as_deref(), Some("\"lab\""));
-        assert!(completions(text, 3, Some(SYSDIG)).is_none());
-        // Inside the array only: not on the `[`, not past the `]`.
-        let open = text.find("[\"eu3").unwrap();
-        let close = text.find(", ]").unwrap() + 3;
-        assert!(completions(text, open, Some(SYSDIG)).is_none());
-        assert!(completions(text, close, Some(SYSDIG)).is_none());
-        assert!(completions(text, open + 1, Some(SYSDIG)).is_some());
-        assert!(completions(text, close - 1, Some(SYSDIG)).is_some());
-        assert!(completions(text, text.find("items").unwrap() + 3, Some(SYSDIG)).is_none());
+        assert_eq!(insert.as_deref(), Some("\"lab\""));
+        // Not on the `[`, not past the `]`, not in another key.
+        assert!(complete(&format!("{head}tenants = |[\"eu3\"]\n")).is_none());
+        assert!(complete(&format!("{head}tenants = [\"eu3\"]|\n")).is_none());
+        assert!(complete(&format!("{head}tenants = [\"eu3\"]\nitems = [|1]\n")).is_none());
+        assert!(complete(&format!("{head}|tenants = [\"eu3\"]\n")).is_none());
+        assert!(
+            complete(&format!(
+                "{head}tenants = [\"eu3\"]\n[[lists]]\nname = [|\n"
+            ))
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn a_tenant_typed_inside_a_string_replaces_the_string_not_what_surrounds_it() {
+        let head = "[[lists]]\nname = \"a\"\n";
+        // The closing quote is there: the item is the name after the opening one.
+        let (_, insert) = complete(&format!("{head}tenants = [\"eu3\", \"l|\"]\n")).unwrap();
+        assert_eq!(insert.as_deref(), Some("\"lab"));
+        // It is not: the item closes it.
+        let (_, insert) = complete(&format!("{head}tenants = [\"eu3\", \"l|\n")).unwrap();
+        assert_eq!(insert.as_deref(), Some("\"lab\""));
+        let (_, insert) = complete(&format!("{head}tenants = ['l|']\n")).unwrap();
+        assert_eq!(insert.as_deref(), Some("'eu3"));
+    }
+
+    #[test]
+    fn an_array_still_being_typed_completes_too() {
+        let head = "[[lists]]\nname = \"a\"\n";
+        let (labels, insert) = complete(&format!("{head}tenants = [|\n")).unwrap();
+        assert_eq!(labels, ["eu3", "lab"]);
+        assert_eq!(insert.as_deref(), Some("\"eu3\""));
+        let (labels, _) = complete(&format!("{head}tenants = [\"eu3\", |\n")).unwrap();
+        assert_eq!(labels, ["lab"]);
+        // A name already in the array is not offered again, before or after.
+        let (labels, _) = complete(&format!("{head}tenants = [|, \"lab\"]\n")).unwrap();
+        assert_eq!(labels, ["eu3"]);
+        // A configuration that cannot be used offers none.
+        let offset = format!("{head}tenants = [").len();
+        let text = format!("{head}tenants = [\n");
+        let none = completions(&text, offset, Some("[[tenants]\n")).unwrap();
+        assert!(none.is_empty());
     }
 }
