@@ -2628,7 +2628,7 @@ fn datadog_records_the_rule_an_unconfirmed_create_made() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     let uuid = "00000000-0000-4000-8099-0000000000a1";
-    let (ws, env) = datadog_one(&server, uuid);
+    let (ws, _) = datadog_one(&server, uuid);
     rt.block_on(unconfirmed_create(
         &server,
         None,
