@@ -289,7 +289,7 @@ async fn a_deploy_sends_the_compiled_body() {
 }
 
 /// A Sysdig stand-in that takes a rule and holds one policy.
-async fn sysdig_stand_in() -> MockServer {
+async fn sysdig_stand_in() -> (MockServer, std::sync::Arc<std::sync::Mutex<Vec<i64>>>) {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/secure/rules"))
@@ -301,36 +301,52 @@ async fn sysdig_stand_in() -> MockServer {
         .respond_with(ResponseTemplate::new(200).set_body_string("[]"))
         .mount(&server)
         .await;
+    // The tenant's policies: ids that can grow while a connection is open,
+    // each holding what was last written to it, as a tenant does.
+    let ids = std::sync::Arc::new(std::sync::Mutex::new(vec![7_i64]));
+    let listed = std::sync::Arc::clone(&ids);
     Mock::given(method("GET"))
         .and(path("/api/v2/policies"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(
-            r#"[{"id": 7, "name": "opentide managed detections", "type": "falco"}]"#,
-        ))
-        .mount(&server)
-        .await;
-    // Policy 7 holds what was last written to it, as a tenant does.
-    let held = std::sync::Arc::new(std::sync::Mutex::new(
-        r#"{"id": 7, "name": "opentide managed detections", "type": "falco", "ruleNames": []}"#
-            .to_owned(),
-    ));
-    let read = std::sync::Arc::clone(&held);
-    Mock::given(method("GET"))
-        .and(path("/api/v2/policies/7"))
         .respond_with(move |_: &wiremock::Request| {
-            ResponseTemplate::new(200).set_body_string(read.lock().unwrap().clone())
+            let policies: Vec<String> = listed
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|id| format!(r#"{{"id": {id}, "name": "policy {id}", "type": "falco"}}"#))
+                .collect();
+            ResponseTemplate::new(200).set_body_string(format!("[{}]", policies.join(",")))
         })
         .mount(&server)
         .await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v2/policies/7"))
+    let held = std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::<
+        String,
+        String,
+    >::new()));
+    let read = std::sync::Arc::clone(&held);
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path_regex(r"^/api/v2/policies/\d+$"))
         .respond_with(move |request: &wiremock::Request| {
-            let body = String::from_utf8(request.body.clone()).unwrap();
-            held.lock().unwrap().clone_from(&body);
+            let id = request.url.path().rsplit('/').next().unwrap().to_owned();
+            let body = read.lock().unwrap().get(&id).cloned().unwrap_or_else(|| {
+                format!(
+                    r#"{{"id": {id}, "name": "policy {id}", "type": "falco", "ruleNames": []}}"#
+                )
+            });
             ResponseTemplate::new(200).set_body_string(body)
         })
         .mount(&server)
         .await;
-    server
+    Mock::given(method("PUT"))
+        .and(wiremock::matchers::path_regex(r"^/api/v2/policies/\d+$"))
+        .respond_with(move |request: &wiremock::Request| {
+            let id = request.url.path().rsplit('/').next().unwrap().to_owned();
+            let body = String::from_utf8(request.body.clone()).unwrap();
+            held.lock().unwrap().insert(id, body.clone());
+            ResponseTemplate::new(200).set_body_string(body)
+        })
+        .mount(&server)
+        .await;
+    (server, ids)
 }
 
 fn sysdig_connection(server: &MockServer) -> Connection {
@@ -366,7 +382,7 @@ fn sysdig_create(name: &str) -> DeployRequest {
 /// once per rule the SDK deploys through it.
 #[tokio::test(flavor = "multi_thread")]
 async fn sysdig_policies_are_listed_once_for_many_deploys() {
-    let server = sysdig_stand_in().await;
+    let (server, _) = sysdig_stand_in().await;
     let connection = sysdig_connection(&server);
     for name in ["First", "Second"] {
         let outcome = connection.deploy(&sysdig_create(name)).await.unwrap();
@@ -375,11 +391,28 @@ async fn sysdig_policies_are_listed_once_for_many_deploys() {
     assert_eq!(policy_listings(&server).await, 1, "once per connection");
 }
 
+/// A policy made on the tenant after the connection's first deploy is found:
+/// the kept listing is read again before the rule fails for lack of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_policy_made_after_the_first_deploy_is_found() {
+    let (server, ids) = sysdig_stand_in().await;
+    let connection = sysdig_connection(&server);
+    connection.deploy(&sysdig_create("First")).await.unwrap();
+    ids.lock().unwrap().push(8);
+    let request = sysdig_create("Second").with_policy_ids([8]);
+    connection.deploy(&request).await.unwrap();
+    assert_eq!(
+        policy_listings(&server).await,
+        2,
+        "listed again on the miss"
+    );
+}
+
 /// A request that carries a state of its own keeps it: it lists the policies
 /// into that state, not into the connection's.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_with_its_own_tenant_state_keeps_it() {
-    let server = sysdig_stand_in().await;
+    let (server, _) = sysdig_stand_in().await;
     let connection = sysdig_connection(&server);
     for name in ["First", "Second"] {
         let own = opentide_connectors::connector::TenantState::of(

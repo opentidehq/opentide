@@ -336,11 +336,14 @@ pub struct Connection {
     /// The tenant and its client as a deploy reaches it: the same
     /// credentials and TLS, `opentide deploy`'s timeout and retries.
     deploy: (Tenant, HttpClient),
-    /// What `Deployer::begin` read of the tenant, once, at the first
-    /// deploy: handed to every request that carries no state of its own, so
-    /// a platform reads the tenant once for the connection, not once per
-    /// rule (Sysdig's policy listing, Graylog's version).
-    begun: tokio::sync::OnceCell<TenantState>,
+    /// What `Deployer::begin` read of the tenant, and when: handed to every
+    /// request that carries no state of its own, so a platform reads the
+    /// tenant once per run of deploys, not once per rule (Sysdig's policy
+    /// listing, Graylog's version). It is kept for [`TENANT_STATE_TTL`] and
+    /// dropped when a deploy finds a policy missing from it, so a
+    /// long-lived connection does not read the tenant as it was at its
+    /// first deploy for good.
+    begun: tokio::sync::Mutex<Option<(std::time::Instant, TenantState)>>,
     registry: Registry,
     cancel: CancellationToken,
 }
@@ -413,7 +416,7 @@ impl Connection {
             tenant: resolved,
             http,
             deploy: (deployed, deploy_http),
-            begun: tokio::sync::OnceCell::new(),
+            begun: tokio::sync::Mutex::new(None),
             registry,
             cancel: CancellationToken::new(),
         })
@@ -542,20 +545,62 @@ impl Connection {
             http,
             cancel: &self.cancel,
         };
-        // The tenant is begun once, lazily, by the first deploy; a failed
-        // begin is not kept, so the next deploy begins again.
-        let state = self
-            .begun
-            .get_or_try_init(|| deployer.begin(cx))
-            .await
-            .map_err(Error::from)?;
+        let (state, reused) = self.tenant_state(deployer, cx).await?;
+        let outcome = self.deploy_with(deployer, cx, request, &state).await;
+        // A policy the kept listing lacks may have been made since: list once
+        // more before failing the rule. Only a failure before any write is
+        // retried (`partial` is none), so nothing is sent twice.
+        if reused
+            && let Err(error) = &outcome
+            && error.failure.code == "sysdig_policy_missing"
+            && error.partial.is_none()
+        {
+            *self.begun.lock().await = None;
+            let (state, _) = self.tenant_state(deployer, cx).await?;
+            return self
+                .deploy_with(deployer, cx, request, &state)
+                .await
+                .map_err(Error::from);
+        }
+        outcome.map_err(Error::from)
+    }
+
+    /// The tenant's state: the kept one while it is fresh, else a new
+    /// `begin` (a failed begin is not kept). `true` when it was kept.
+    async fn tenant_state(
+        &self,
+        deployer: &dyn opentide_connectors::connector::Deployer,
+        cx: opentide_connectors::connector::TenantContext<'_>,
+    ) -> Result<(TenantState, bool), Error> {
+        let mut begun = self.begun.lock().await;
+        if let Some((at, state)) = begun.as_ref()
+            && at.elapsed() < TENANT_STATE_TTL
+        {
+            return Ok((state.clone(), true));
+        }
+        let state = deployer.begin(cx).await.map_err(Error::from)?;
+        *begun = Some((std::time::Instant::now(), state.clone()));
+        Ok((state, false))
+    }
+
+    async fn deploy_with(
+        &self,
+        deployer: &dyn opentide_connectors::connector::Deployer,
+        cx: opentide_connectors::connector::TenantContext<'_>,
+        request: &DeployRequest,
+        state: &TenantState,
+    ) -> Result<DeployOutcome, opentide_connectors::connector::DeployError> {
         if request.state == TenantState::none() && *state != TenantState::none() {
             let request = request.clone().with_state(state.clone());
-            return deployer.deploy(cx, &request).await.map_err(Error::from);
+            return deployer.deploy(cx, &request).await;
         }
-        deployer.deploy(cx, request).await.map_err(Error::from)
+        deployer.deploy(cx, request).await
     }
 }
+
+/// How long a [`Connection`] keeps what it read of the tenant at its first
+/// deploy (a Sysdig tenant's policies) before it reads it again.
+const TENANT_STATE_TTL: Duration = Duration::from_secs(60);
 
 /// Cancels a [`Connection`]'s operations: the one running stops with the
 /// code `interrupted` (a search stopped on the tenant where the API allows
