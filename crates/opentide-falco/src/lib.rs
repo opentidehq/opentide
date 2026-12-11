@@ -115,6 +115,10 @@ pub struct Context {
     /// The block's list names in block order (Falco's load order for them).
     /// Empty: `lists` in name order.
     pub list_order: Vec<String>,
+    /// The condition is a Sysdig block's (sysdig-1.1): findings and hover
+    /// name a source as Sysdig does (`awscloudtrail`). `false`: plain Falco
+    /// (a raw `.falco` file).
+    pub sysdig: bool,
 }
 
 impl Context {

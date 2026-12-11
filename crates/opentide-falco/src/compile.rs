@@ -386,7 +386,10 @@ fn classes_for(catalog: &Catalog, source: &str) -> Vec<String> {
     let plugin_classes = || {
         let mut seen: Vec<String> = Vec::new();
         for f in &catalog.fields {
-            if f.origin == "plugin" && f.applies_to(source) && !seen.contains(&f.class) {
+            if matches!(f.origin.as_str(), "plugin" | "sysdig")
+                && catalog.applies(f, source)
+                && !seen.contains(&f.class)
+            {
                 seen.push(f.class.clone());
             }
         }
@@ -443,7 +446,7 @@ fn scan_classes(catalog: &Catalog, source: &str) -> Classes {
                 .fields
                 .iter()
                 .enumerate()
-                .filter(|(_, f)| f.class == class && f.applies_to(source))
+                .filter(|(_, f)| f.class == class && catalog.applies(f, source))
                 .map(|(i, _)| i)
                 .collect();
             (class, fields)
@@ -850,6 +853,8 @@ pub struct Compiler<'c> {
     pub source: String,
     /// Report fields of the condition (false for a source the catalogue lacks).
     pub check_fields: bool,
+    /// A Sysdig block's condition: findings name sources as Sysdig does.
+    pub sysdig: bool,
     pub findings: Vec<Finding>,
 }
 
@@ -859,6 +864,7 @@ impl<'c> Compiler<'c> {
             catalog,
             source: source.to_string(),
             check_fields: catalog.source(source).is_some(),
+            sysdig: false,
             findings: Vec::new(),
         }
     }
@@ -1212,7 +1218,8 @@ impl<'c> Compiler<'c> {
                 None
             }
             Err(FieldError::Unknown) => {
-                let f = crate::check::unknown_field_finding(name, &self.source, name_span);
+                let f =
+                    crate::check::unknown_field_finding(name, &self.source, self.sysdig, name_span);
                 self.findings.push(f);
                 None
             }
@@ -1559,6 +1566,46 @@ pub fn output_prefixes(rest: &str) -> Vec<(Expr, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
+    /// A plugin source resolves names through `gen_event` and the classes
+    /// of its own plugin and Sysdig fields, each once: a Sysdig source's
+    /// classes include Sysdig's own (`ct.targetaccountid`), and never one
+    /// whose fields belong to another source (#3446).
+    #[test]
+    fn a_source_has_its_own_classes_once() {
+        let catalog = Catalog::cached();
+        for source in ["awscloudtrail", "aws_cloudtrail", "k8s_audit", "okta"] {
+            let classes = classes_for(catalog, source);
+            assert_eq!(classes.first().map(String::as_str), Some("gen_event"));
+            let unique: BTreeSet<&String> = classes.iter().collect();
+            assert_eq!(unique.len(), classes.len(), "{source}: {classes:?}");
+            for class in &classes[1..] {
+                assert!(
+                    catalog
+                        .fields
+                        .iter()
+                        .any(|f| &f.class == class && catalog.applies(f, source)),
+                    "{source}: {class} has no field of the source"
+                );
+            }
+        }
+        // A Sysdig-only field resolves, though the plugin's `ct.request`
+        // is a prefix of it in the same class; under the plugin's source it
+        // is not a field.
+        for name in ["ct.request.rolename", "ct.targetaccountid", "ct.db"] {
+            assert!(
+                resolve(catalog, "awscloudtrail", name, None).is_ok(),
+                "{name}"
+            );
+            assert!(
+                resolve(catalog, "aws_cloudtrail", name, None).is_err(),
+                "{name}"
+            );
+        }
+        assert!(resolve(catalog, "awscloudtrail", "ct.request", None).is_ok());
+        assert!(resolve(catalog, "awscloudtrail", "ct.time", None).is_err());
+    }
 
     /// A source's classes and fields, kept from their first use, are what a
     /// scan gives: for every source the catalog lists, and one it does not.

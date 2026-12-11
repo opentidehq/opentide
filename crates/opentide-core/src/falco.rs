@@ -138,7 +138,8 @@ pub fn priority_ok(text: &str) -> bool {
     PRIORITIES.contains(&text.trim().to_lowercase().as_str())
 }
 
-/// `sysdig_source`: a Falco event source name, `[a-z][a-z0-9_]*`.
+/// A Falco event source name, `[a-z][a-z0-9_]*` (sysdig-1.0's `sysdig_source`;
+/// sysdig-1.1 names the sources instead, `crate::sysdig`).
 pub fn source_ok(text: &str) -> bool {
     let mut chars = text.chars();
     chars.next().is_some_and(|first| first.is_ascii_lowercase())

@@ -345,11 +345,9 @@ impl Workspace {
         )
     }
 
-    /// The workspace the domain crates load, for the facade's other modules.
-    #[cfg_attr(
-        all(not(feature = "compile"), not(test)),
-        expect(dead_code, reason = "deploy_plan's")
-    )]
+    /// The workspace the domain crates load, for the facade's other modules
+    /// (`deploy_plan`'s, and the Sysdig snapshot's under every `workspace`
+    /// build).
     pub(crate) fn inner(&self) -> &opentide_workspace::Workspace {
         &self.inner
     }

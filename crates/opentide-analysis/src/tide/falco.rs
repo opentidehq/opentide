@@ -28,8 +28,10 @@ pub(crate) fn context_for(block: Option<Node<'_>>, field_path: &[String]) -> Con
         return Context::default();
     };
     let text = |v: Option<Node<'_>>| v.and_then(|v| v.as_str()).map(str::to_string);
+    // A Sysdig block's condition (sysdig-1.1).
     let mut ctx = Context {
         source: text(block.get("source")).filter(|s| !s.trim().is_empty()),
+        sysdig: true,
         ..Context::default()
     };
     if let Some(macros) = block.get("macros").and_then(|m| m.as_sequence()) {
@@ -65,27 +67,29 @@ pub(crate) fn context_for(block: Option<Node<'_>>, field_path: &[String]) -> Con
     ctx
 }
 
-/// `falco_unknown_source` on the block's `source` when no Falco plugin the
-/// engine knows defines it: its fields are then not checked.
+/// `falco_unknown_source` on the block's `source` when it is a source Sysdig
+/// runs (`opentide_core::sysdig`) that the engine has no field catalogue for:
+/// its fields are then not checked. A source Sysdig does not run is the
+/// model's `sysdig_source_unknown`, an error `validate` reports, so it is not
+/// reported a second time here.
 pub(crate) fn source_diagnostics(source: &str, block: Node<'_>) -> Vec<Diagnostic> {
     let Some(name) = block.get("source").and_then(|s| s.as_str()) else {
         return Vec::new();
     };
-    if Catalog::cached().source(name).is_some() {
+    // A source no custom rule may name (`observation`) is the model's
+    // `sysdig_source_managed_only`, and needs no word about its fields.
+    if Catalog::cached().source(name).is_some()
+        || !opentide_core::sysdig::source(name).is_some_and(|s| s.custom_rules)
+    {
         return Vec::new();
     }
     let path = ["configurations", "sysdig", "source"];
-    let known: Vec<String> = Catalog::cached()
-        .sources
-        .iter()
-        .map(|s| format!("`{}`", s.name))
-        .collect();
     vec![
         Diagnostic::warning(
             codes::FALCO_UNKNOWN_SOURCE,
             format!(
-                "`{name}` is not an event source the engine knows ({}); its fields are not checked",
-                known.join(", ")
+                "`{name}` is a Sysdig source the engine has no field catalogue for yet; its \
+                 fields are not checked"
             ),
             crate::tide::elastic::path_range(source, &path),
         )

@@ -110,7 +110,7 @@ fn the_converted_rules_cover_the_sources_and_a_tuning() {
     assert!(all.len() >= 9, "{}", all.len());
     for needle in [
         "source: k8s_audit",
-        "source: aws_cloudtrail",
+        "source: awscloudtrail",
         "append_to_rule:",
         "macros:",
         "lists:",
@@ -390,11 +390,11 @@ fn faults_are_reported_where_they_are_written() {
             codes::FALCO_VALUE_TYPE,
             "abc",
         ),
-        // An event source no plugin defines.
+        // A source Sysdig runs that the engine has no field catalogue for.
         (
             "attach-or-exec-into-a-pod.yaml",
             "source: k8s_audit",
-            "source: k8s_audits",
+            "source: windows",
             codes::FALCO_UNKNOWN_SOURCE,
             "source",
         ),
@@ -409,6 +409,112 @@ fn faults_are_reported_where_they_are_written() {
             "{file}: expected {code} on `{at}`, got {found:?}"
         );
     }
+}
+
+/// #3446: an `awscloudtrail` rule's fields are the ones Sysdig serves for
+/// it, so a typo is reported where it is written.
+#[test]
+fn an_awscloudtrail_field_typo_is_reported() {
+    let file = "console-login-without-mfa.yaml";
+    let text = rule(file).replacen("ct.user.identitytype", "ct.user.identitytyp", 1);
+    let found = falco_codes(&format!("objects/rules/{file}"), &text);
+    assert!(
+        found
+            .iter()
+            .any(|(c, a)| c == codes::FALCO_UNKNOWN_FIELD && a == "ct.user.identitytyp"),
+        "{found:?}"
+    );
+    assert!(
+        falco_codes(&format!("objects/rules/{file}"), &rule(file)).is_empty(),
+        "the rule as written is clean"
+    );
+}
+
+/// #3446 review: each field only Sysdig has for `awscloudtrail` is known in a
+/// condition (where libsinsp's class order would let the plugin's shorter
+/// `ct.request` swallow `ct.request.rolename`), in an exception's `fields`
+/// and in `output`; the plugin's `ct.time`, which Sysdig does not serve, is
+/// refused with Sysdig's name for the source.
+#[test]
+fn the_sysdig_only_awscloudtrail_fields_are_known_everywhere() {
+    let file = "console-login-without-mfa.yaml";
+    let base = rule(file);
+    for field in ["ct.request.rolename", "ct.targetaccountid", "ct.db"] {
+        let text = base
+            .replacen(
+                "ct.name=\"ConsoleLogin\"",
+                &format!("ct.name=\"ConsoleLogin\" and {field} startswith adm"),
+                1,
+            )
+            .replacen(
+                "AWS region=%ct.region)",
+                &format!("AWS region=%ct.region, x=%{field})\n    exceptions:\n    - name: e\n      fields: [{field}]\n      comps: [=]\n      values: [[adm]]"),
+                1,
+            );
+        assert!(text.contains(&format!("fields: [{field}]")), "{text}");
+        let found = falco_codes(&format!("objects/rules/{file}"), &text);
+        assert!(found.is_empty(), "{field}: {found:?}");
+    }
+    let text = base.replacen("ct.name=", "ct.time exists and ct.name=", 1);
+    let found = falco_codes(&format!("objects/rules/{file}"), &text);
+    assert!(
+        found
+            .iter()
+            .any(|(c, a)| c == codes::FALCO_UNKNOWN_FIELD && a == "ct.time"),
+        "{found:?}"
+    );
+}
+
+/// A Sysdig block's condition is judged as Sysdig's (`Context::sysdig`): a
+/// field of the CloudTrail events in a `syscall` rule names the source as a
+/// Sysdig rule writes it, `awscloudtrail`, not the plugin's `aws_cloudtrail`.
+#[test]
+fn a_sysdig_block_names_sources_as_sysdig_does() {
+    let file = "contact-k8s-api-server-from-container.yaml";
+    let path = format!("objects/rules/{file}");
+    let text = rule(file).replacen(
+        "evt.type=connect and",
+        "evt.type=connect and ct.name = x and",
+        1,
+    );
+    let host = MemoryWorkspace {
+        files: vec![(path.clone(), text.clone())],
+    };
+    let messages: Vec<String> = analyze(
+        &host,
+        AnalyzeRequest {
+            uri: path,
+            language: LanguageId::TideYaml,
+            text,
+        },
+    )
+    .diagnostics
+    .into_iter()
+    .filter(|d| d.code == codes::FALCO_UNKNOWN_FIELD)
+    .map(|d| d.message)
+    .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("is a field of the `awscloudtrail` source")),
+        "{messages:?}"
+    );
+}
+
+/// #3468 review: a source only Sysdig-managed policies hold gets no word
+/// about its fields (the model's `sysdig_source_managed_only` covers it),
+/// while a custom source with no catalogue still does.
+#[test]
+fn falco_unknown_source_skips_a_managed_source() {
+    let file = "attach-or-exec-into-a-pod.yaml";
+    let unknown = |to: &str| {
+        let text = rule(file).replacen("source: k8s_audit", to, 1);
+        falco_codes(&format!("objects/rules/{file}"), &text)
+            .iter()
+            .any(|(c, _)| c == codes::FALCO_UNKNOWN_SOURCE)
+    };
+    assert!(!unknown("source: observation"));
+    assert!(unknown("source: guardduty"));
 }
 
 #[test]

@@ -5456,45 +5456,45 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     "errors": [
       {
         "ctx": {
-          "error": "SysdigConfig validation failed with code(s): sysdig_source"
+          "suggestion": "k8s_audit"
         },
         "field_path": [
           "configurations",
-          "sysdig"
+          "sysdig",
+          "source"
         ],
-        "input": null,
-        "msg": "SysdigConfig validation failed with code(s): sysdig_source",
+        "input": "k8s-audit",
+        "msg": "`k8s-audit` is not an event source Sysdig runs (one of `syscall`, `awscloudtrail`, `azure_platformlogs`, `gcp_auditlog`, `k8s_audit`, `windows`, `okta`, `azure_entra`, `github`, `guardduty`)",
         "span": [
-          11,
-          3,
-          9,
+          14,
+          13,
+          22,
           true
         ],
-        "type": "value_error",
-        "yaml_line": 11
+        "type": "sysdig_source_unknown",
+        "yaml_line": 13
       }
     ]
   },
   "platform-sysdig-source-digit": {
     "errors": [
       {
-        "ctx": {
-          "error": "SysdigConfig validation failed with code(s): sysdig_source"
-        },
+        "ctx": {},
         "field_path": [
           "configurations",
-          "sysdig"
+          "sysdig",
+          "source"
         ],
-        "input": null,
-        "msg": "SysdigConfig validation failed with code(s): sysdig_source",
+        "input": "1abc",
+        "msg": "`1abc` is not an event source Sysdig runs (one of `syscall`, `awscloudtrail`, `azure_platformlogs`, `gcp_auditlog`, `k8s_audit`, `windows`, `okta`, `azure_entra`, `github`, `guardduty`)",
         "span": [
-          11,
-          3,
-          9,
+          14,
+          13,
+          17,
           true
         ],
-        "type": "value_error",
-        "yaml_line": 11
+        "type": "sysdig_source_unknown",
+        "yaml_line": 13
       }
     ]
   },
@@ -5502,22 +5502,23 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     "errors": [
       {
         "ctx": {
-          "error": "SysdigConfig validation failed with code(s): sysdig_source"
+          "suggestion": "syscall"
         },
         "field_path": [
           "configurations",
-          "sysdig"
+          "sysdig",
+          "source"
         ],
-        "input": null,
-        "msg": "SysdigConfig validation failed with code(s): sysdig_source",
+        "input": "Syscall",
+        "msg": "`Syscall` is not an event source Sysdig runs (one of `syscall`, `awscloudtrail`, `azure_platformlogs`, `gcp_auditlog`, `k8s_audit`, `windows`, `okta`, `azure_entra`, `github`, `guardduty`)",
         "span": [
-          11,
-          3,
-          9,
+          14,
+          13,
+          20,
           true
         ],
-        "type": "value_error",
-        "yaml_line": 11
+        "type": "sysdig_source_unknown",
+        "yaml_line": 13
       }
     ]
   },
@@ -5629,14 +5630,14 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     "errors": [
       {
         "ctx": {
-          "error": "SysdigConfig validation failed with code(s): sysdig_source, sysdig_tuning_keys"
+          "error": "SysdigConfig validation failed with code(s): sysdig_tuning_keys"
         },
         "field_path": [
           "configurations",
           "sysdig"
         ],
         "input": null,
-        "msg": "SysdigConfig validation failed with code(s): sysdig_source, sysdig_tuning_keys",
+        "msg": "SysdigConfig validation failed with code(s): sysdig_tuning_keys",
         "span": [
           11,
           3,

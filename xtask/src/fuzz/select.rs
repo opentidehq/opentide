@@ -129,6 +129,8 @@ pub fn data_readers(path: &str) -> Readers {
                 "opentide-schema",
             ]),
             "tz" => Readers::Crates(vec!["opentide-schema"]),
+            // Sysdig's field catalogue: the Falco engine's build script reads it with Falco's.
+            "sysdig" => Readers::Crates(vec!["opentide-falco"]),
             _ => Readers::Unknown,
         };
     }
