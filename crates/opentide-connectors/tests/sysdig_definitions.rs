@@ -972,3 +972,238 @@ fn the_appends_the_state_file_records_go_with_the_base_and_are_no_one_elses() {
     assert_eq!(done.action, Some(DefinitionAction::Retire));
     assert!(stand.ids("list").is_empty());
 }
+
+#[test]
+fn an_action_names_itself_as_its_row_does() {
+    use opentide_connectors::sysdig::DefinitionAction as A;
+    for (action, name) in [
+        (A::Create, "create"),
+        (A::Update, "update"),
+        (A::Unchanged, "unchanged"),
+        (A::Delete, "delete"),
+        (A::Retirable, "retirable"),
+        (A::Retire, "retire"),
+    ] {
+        assert_eq!(action.as_str(), name);
+    }
+}
+
+/// Applies a new macro to a tenant that answers the name lookup, then either
+/// drops the connection after reading the create (`drop_create`) or stops
+/// listening, so the create never leaves.
+fn apply_to_a_tenant_that_goes_away(
+    drop_create: bool,
+) -> (
+    Result<DefinitionOutcome, opentide_connectors::ConnectorError>,
+    Vec<String>,
+) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let served = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        loop {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                if header.trim().is_empty() {
+                    break;
+                }
+                if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let request = line
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ");
+            seen.push(request.clone());
+            if request.starts_with("POST") {
+                drop(stream);
+                break;
+            }
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]",
+                )
+                .unwrap();
+            if !drop_create {
+                // The listener closes with this thread: the create is refused.
+                break;
+            }
+        }
+        seen
+    });
+    let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n"
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        "sysdig",
+        "staging",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &sysdig::http_defaults(),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let policies = PolicyIndex::default();
+    let client = Client::new(cx, &policies);
+    let outcome = block_on(async {
+        client
+            .apply_definition(&macro_of("m", false, "proc.name = sh"))
+            .await
+    })
+    .unwrap();
+    (outcome, served.join().unwrap())
+}
+
+#[test]
+fn a_create_whose_connection_drops_after_sending_is_unconfirmed_and_sent_once() {
+    let (outcome, seen) = apply_to_a_tenant_that_goes_away(true);
+    assert_eq!(failure_code(&outcome.unwrap()), sysdig::CREATE_UNCONFIRMED);
+    assert_eq!(
+        seen.iter().filter(|line| line.starts_with("POST")).count(),
+        1,
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn a_create_that_never_left_is_not_unconfirmed() {
+    let (outcome, _) = apply_to_a_tenant_that_goes_away(false);
+    assert!(
+        matches!(
+            outcome,
+            Err(opentide_connectors::ConnectorError::Unreachable { .. })
+        ),
+        "{outcome:?}"
+    );
+}
+
+/// A tenant that answers each request with the next of `replies`, then
+/// stops listening; what it was asked.
+fn apply_with_replies(
+    replies: Vec<String>,
+    def: &DefinitionDeploy,
+) -> (
+    Result<DefinitionOutcome, opentide_connectors::ConnectorError>,
+    Vec<String>,
+) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let served = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for reply in replies {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                if header.trim().is_empty() {
+                    break;
+                }
+                if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            seen.push(
+                line.split_whitespace()
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+        seen
+    });
+    let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n"
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        "sysdig",
+        "staging",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &sysdig::http_defaults(),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let policies = PolicyIndex::default();
+    let client = Client::new(cx, &policies);
+    let result = block_on(async { client.apply_definition(def).await }).unwrap();
+    (result, served.join().unwrap())
+}
+
+#[test]
+fn a_tenant_that_goes_away_after_a_write_landed_is_the_definitions_failure() {
+    let entry = |version: u64| {
+        json!({"id": 7, "name": "m", "append": false, "version": version,
+               "origin": "Secure UI", "condition": {"condition": "proc.name = sh"}})
+        .to_string()
+    };
+    let def = macro_of("m", false, "proc.name = bash").with_recorded(Some(recorded(
+        Kind::Macro,
+        "m",
+        false,
+        "7",
+        Some(3),
+    )));
+    // The read and the write are answered; the read-back finds nobody.
+    let (result, seen) = apply_with_replies(vec![entry(3), entry(4)], &def);
+    let outcome = result.expect("a landed write keeps the failure with the definition");
+    assert!(outcome.failure.is_some(), "{seen:?}");
+    assert_eq!(outcome.landed.len(), 1, "{seen:?}");
+}
+
+#[test]
+fn a_tenant_that_is_gone_before_any_write_is_the_tenants_failure() {
+    let def = macro_of("m", false, "proc.name = bash").with_recorded(Some(recorded(
+        Kind::Macro,
+        "m",
+        false,
+        "7",
+        Some(3),
+    )));
+    let (result, _) = apply_with_replies(Vec::new(), &def);
+    assert!(result.is_err());
+}

@@ -505,9 +505,7 @@ fn cycles(entries: &[Entry], issues: &mut Vec<Issue>) {
             edges
                 .entry(entry.name.as_str())
                 .or_default()
-                .extend(entry.reads().into_iter().filter(|read| {
-                    *read != entry.name && mine.iter().any(|other| other.name == *read)
-                }));
+                .extend(entry.reads().into_iter().filter(|read| *read != entry.name));
         }
         let mut state: BTreeMap<&str, u8> = BTreeMap::new();
         for start in edges.keys().copied() {
@@ -838,6 +836,14 @@ mod tests {
         assert!(one(disabled).is_empty());
         let longer = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"b\"\n[[macros]]\nname = \"b\"\ntenants = [\"eu3\"]\ncondition = \"c\"\n[[macros]]\nname = \"c\"\ntenants = [\"eu3\"]\ncondition = \"a\"\n";
         assert_eq!(one(longer), ["falco_definition_cycle"]);
+    }
+
+    #[test]
+    fn a_cycle_is_reported_at_the_name_it_starts_from() {
+        let text = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"b\"\n[[macros]]\nname = \"b\"\ntenants = [\"eu3\"]\ncondition = \"a\"\n";
+        let read = config(text);
+        let issue = &read.issues[0];
+        assert_eq!(text.get(issue.span.clone()), Some("\"a\""));
     }
 
     #[test]
