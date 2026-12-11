@@ -765,6 +765,8 @@ fn sysdig_a_pending_replacement_retires_nothing_until_its_join_lands() {
         "{message}"
     );
     assert_eq!(stand.rules(), [42, 43]);
+    // Nothing changed: the binding is left as it was.
+    assert_eq!(outcome.binding, None);
 }
 
 #[test]
@@ -960,4 +962,33 @@ fn sysdig_the_generic_deployer_replaces_a_renamed_rule_and_finishes_a_pending_on
     let error = error.unwrap_err();
     assert_eq!(error.failure.code, sysdig::DEPLOY_PARTIAL);
     assert_eq!(error.partial.unwrap().remote_id.as_deref(), Some("43"));
+}
+
+#[test]
+fn sysdig_a_replacement_finished_before_a_failure_is_dropped_from_the_binding() {
+    // The pending replacement is finished, then the rule's own update fails:
+    // the binding still drops `replaces`, so the next deploy does not
+    // retire again.
+    let stand = Stand::new(&[OLD, NEW], &[]);
+    stand.hold(42, OLD, false).hold(43, NEW, false);
+    stand.fail(
+        "PUT",
+        "/api/secure/rules/43",
+        500,
+        r#"{"message":"boom"}"#,
+        1,
+    );
+    let mut rule = replacing(update("43", NEW, &["7"]), &[7]);
+    let mut body: Value = serde_json::from_slice(&rule.body).unwrap();
+    body["details"]["output"] = "changed (proc.name=%proc.name)".into();
+    rule.body = serde_json::to_vec(&body).unwrap();
+    let (outcome, _) = deploy(&stand, &rule);
+    assert_eq!(
+        outcome.failure.unwrap().message,
+        "update rule 43: HTTP 500: boom"
+    );
+    assert_eq!(outcome.state, IdChange::Keep);
+    assert_eq!(outcome.replaces, None);
+    assert_eq!(outcome.binding, bound(&[7]));
+    assert_eq!(stand.rules(), [43]);
 }
