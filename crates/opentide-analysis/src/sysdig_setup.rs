@@ -19,7 +19,7 @@ use opentide_core::{CompletionItem, Severity, codes};
 use toml_edit::{Document, Item, TableLike, Value};
 
 use crate::ConfigIssue;
-use crate::tide::sysdig_policies::{SysdigPolicy, SysdigTenantPolicies};
+use crate::tide::sysdig_policies::{SysdigPolicy, SysdigTenantPolicies, markdown, one_line};
 
 /// The path of the file this module reads, under `.opentide/configurations/`.
 pub const SYSDIG_CONFIGURATION: &str = "platforms/sysdig.toml";
@@ -109,7 +109,10 @@ pub fn issues(text: &str, tenants: &[SysdigTenantPolicies]) -> Vec<ConfigIssue> 
     let (names, entries) = entries(&document);
     let mut out = Vec::new();
     for entry in &entries {
-        let Some(id) = entry.id else { continue };
+        // An id below 1 is the setup model's finding, not a snapshot's.
+        let Some(id) = entry.id.filter(|id| *id >= 1) else {
+            continue;
+        };
         let Some(snapshot) = snapshot_of(names.get(entry.tenant).copied().flatten(), tenants)
         else {
             continue;
@@ -152,7 +155,9 @@ pub fn issues(text: &str, tenants: &[SysdigTenantPolicies]) -> Vec<ConfigIssue> 
                 Severity::Error,
                 format!(
                     "policy {id} ({}) is a `{}` policy on `{tenant}`, listed under `{}`",
-                    found.name, found.kind, entry.kind
+                    one_line(&found.name),
+                    found.kind,
+                    entry.kind
                 ),
                 "id",
             ));
@@ -185,7 +190,7 @@ pub fn issues(text: &str, tenants: &[SysdigTenantPolicies]) -> Vec<ConfigIssue> 
                 Severity::Warning,
                 format!(
                     "policy {id} is named `{}` on `{tenant}`, not `{label}`: the name is only a label",
-                    found.name
+                    one_line(&found.name)
                 ),
                 "name",
             ));
@@ -222,7 +227,10 @@ pub fn hover(text: &str, offset: usize, tenants: &[SysdigTenantPolicies]) -> Opt
             }
             format!(
                 "**{}** · `{}` · {}\n\n`{}`: {state}",
-                found.name, found.kind, found.id, snapshot.tenant
+                markdown(&found.name),
+                found.kind,
+                found.id,
+                snapshot.tenant
             )
         }
     })
@@ -351,17 +359,15 @@ pub fn completions(
                 } else {
                     format!("Sysdig policy, disabled on {tenant}")
                 };
-                CompletionItem::new(
-                    format!("{} · {} · {}", policy.name, policy.kind, policy.id),
-                    "value",
-                )
-                .with_detail(detail)
-                .with_filter_text(format!("{} {}", policy.name, policy.id))
-                .with_insert_text(format!(
-                    "{{ id = {}, name = \"{}\" }}",
-                    policy.id,
-                    toml_string(&policy.name)
-                ))
+                let name = one_line(&policy.name);
+                CompletionItem::new(format!("{name} · {} · {}", policy.kind, policy.id), "value")
+                    .with_detail(detail)
+                    .with_filter_text(format!("{name} {}", policy.id))
+                    .with_insert_text(format!(
+                        "{{ id = {}, name = \"{}\" }}",
+                        policy.id,
+                        toml_string(&name)
+                    ))
             })
             .collect(),
     )
@@ -564,6 +570,30 @@ falco = [{ id = 5 }]
         let offset = named_after.find("[\n").unwrap() + 1;
         let items = completions(named_after, offset, &tenants()).unwrap_or_default();
         assert_eq!(items.len(), 1);
+    }
+
+    #[test]
+    fn a_snapshot_name_is_one_line_escaped_and_an_id_below_one_skipped() {
+        let odd = vec![SysdigTenantPolicies {
+            tenant: "eu3".to_owned(),
+            policies: vec![policy(7, "Bad\nname *x*", "falco", true, false)],
+        }];
+        let items = completions(&format!("{HEAD}falco = ["), HEAD.len() + 9, &odd).unwrap();
+        assert_eq!(items[0].label, "Bad name *x* · falco · 7");
+        assert_eq!(
+            items[0].insert_text.as_deref(),
+            Some("{ id = 7, name = \"Bad name *x*\" }")
+        );
+        let file = format!("{HEAD}falco = [{{ id = 7 }}, {{ id = 0 }}, {{ id = -2 }}]\n");
+        let offset = file.find("id = 7").unwrap() + 5;
+        assert_eq!(
+            hover(&file, offset, &odd).unwrap(),
+            "**Bad name \\*x\\*** · `falco` · 7\n\n`eu3`: enabled"
+        );
+        assert!(
+            issues(&file, &odd).is_empty(),
+            "0 and -2 are not the snapshot's"
+        );
     }
 
     #[test]

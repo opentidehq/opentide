@@ -1008,6 +1008,70 @@ fn query_signature_help(
 mod tests {
     use super::*;
 
+    /// A host with one Sysdig tenant's policies.
+    struct SnapshotHost(std::sync::Arc<[SysdigTenantPolicies]>);
+
+    impl WorkspaceHost for SnapshotHost {
+        fn document(&self, _uri: &str) -> Option<String> {
+            None
+        }
+        fn documents(&self) -> Vec<(String, String)> {
+            Vec::new()
+        }
+        fn sysdig_policies(&self) -> std::sync::Arc<[SysdigTenantPolicies]> {
+            std::sync::Arc::clone(&self.0)
+        }
+    }
+
+    /// A Sysdig rule is analysed, hovered and completed against the host's
+    /// snapshots; without snapshots, or in an object that names no Sysdig
+    /// block, nothing of them is asked for (#3453).
+    #[test]
+    fn a_sysdig_rule_reads_the_hosts_snapshots() {
+        let policy = |id, name: &str, enabled| SysdigPolicy {
+            id,
+            name: name.to_owned(),
+            kind: "falco".to_owned(),
+            enabled,
+            managed: false,
+        };
+        let host = SnapshotHost(std::sync::Arc::from([SysdigTenantPolicies {
+            tenant: "eu3".to_owned(),
+            policies: vec![policy(101, "Runtime", true), policy(102, "Quiet", false)],
+        }]));
+        let empty = SnapshotHost(std::sync::Arc::from([]));
+        let text = "name: r\nconfigurations:\n  sysdig:\n    policies:\n      - 102\n      - \n";
+        let request = || AnalyzeRequest {
+            uri: "objects/rules/r.yaml".to_owned(),
+            language: LanguageId::TideYaml,
+            text: text.to_owned(),
+        };
+        let codes = |host: &dyn WorkspaceHost| -> Vec<String> {
+            analyze(host, request())
+                .diagnostics
+                .into_iter()
+                .map(|d| d.code)
+                .filter(|code| code.starts_with("sysdig_policy_"))
+                .collect()
+        };
+        assert_eq!(codes(&host), ["sysdig_policy_disabled"]);
+        assert!(codes(&empty).is_empty());
+        let at = text.find("102").unwrap() + 1;
+        assert!(
+            hover(&host, LanguageId::TideYaml, text, at).is_some_and(|md| md.contains("Quiet"))
+        );
+        let end = text.len() - 1;
+        let labels: Vec<String> = completions(&host, LanguageId::TideYaml, text, end)
+            .into_iter()
+            .map(|item| item.label)
+            .collect();
+        assert_eq!(labels, ["Runtime · falco · 101"]);
+        // An object that names no Sysdig block is not checked against them.
+        assert!(sysdig_policies_for(&host, "name: r\n").is_none());
+        assert!(sysdig_policies_for(&empty, text).is_none());
+        assert!(sysdig_policies_for(&host, text).is_some());
+    }
+
     #[test]
     fn a_kql_query_with_no_exclusions_compiles_to_its_own_text() {
         let text = "SecurityEvent | where EventID == 4688 | take 1";

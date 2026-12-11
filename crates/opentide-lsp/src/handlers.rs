@@ -1780,6 +1780,26 @@ struct ItemData {
 /// both read from the text. The client's own column is not used: past the end
 /// of its line it names no character, while `offset` is clamped to the line
 /// (#2930). `offset` is the clamped caret, `word_start` at or before it.
+/// Where the value being typed at the end of `before` starts: after the
+/// last `[` or `,` of its line and the blanks after it (a flow list), else
+/// after a block list's `- `, else at `word_start`.
+fn value_start(before: &str, word_start: usize) -> usize {
+    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+    let line = crate::cut(before, line_start, before.len());
+    let skip_blanks = |from: usize| {
+        let rest = crate::cut(line, from, line.len());
+        line_start + from + (rest.len() - rest.trim_start_matches([' ', '\t']).len())
+    };
+    if let Some(at) = line.rfind(['[', ',']) {
+        return skip_blanks(at + 1);
+    }
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    if crate::cut(line, indent, line.len()).starts_with('-') {
+        return skip_blanks(indent + 1);
+    }
+    word_start
+}
+
 fn completion_edit_range(text: &str, word_start: usize, offset: usize) -> lsp::Range {
     span_range(text, ByteSpan::new(word_start, offset))
 }
@@ -1807,6 +1827,9 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
     });
     let dotted = crate::cut(before, word_start, before.len());
     let edit_range = completion_edit_range(&doc.text, word_start, offset);
+    // An item with its own insert text replaces the item's whole value typed
+    // so far: a policy searched by `Runtime det` or a non-ASCII name (#3453).
+    let value_range = completion_edit_range(&doc.text, value_start(before, word_start), offset);
     let found = candidates(session, uri, doc, offset);
     let plain = session.caps.plaintext_completion;
     let items = found
@@ -1883,7 +1906,11 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
                     .clone()
                     .or_else(|| dotted_edit.then(|| c.label.clone())),
                 text_edit: dotted_edit.then_some(lsp::CompletionTextEdit::Edit(lsp::TextEdit {
-                    range: edit_range,
+                    range: if c.insert_text.is_some() {
+                        value_range
+                    } else {
+                        edit_range
+                    },
                     new_text,
                 })),
                 data: serde_json::to_value(data).ok(),
@@ -3359,6 +3386,22 @@ fn handle_custom_highlight(params: custom::TextParams) -> Result<Value, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An item that inserts its own text replaces the value typed: after a
+    /// flow list's `[` or `,` and blanks, a block list's `- `, else the word.
+    #[test]
+    fn a_value_starts_after_its_list_marker() {
+        for (before, start) in [
+            ("x\n    - Runtime det", 8),
+            ("x\n    -  Dé", 9),
+            ("x\n    policies: [101,  Run", 23),
+            ("x\n    policies: [Run", 17),
+            ("x\n\tpolicies:[a, b", 16),
+            ("x\n    name: Run", 99),
+        ] {
+            assert_eq!(value_start(before, 99), start, "{before:?}");
+        }
+    }
 
     /// A Sysdig snapshot, a tenant's folder, and the two folders above it
     /// are snapshot changes; nothing else under `.opentide/catalogs/` is.
