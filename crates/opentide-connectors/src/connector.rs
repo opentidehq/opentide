@@ -127,10 +127,14 @@ pub struct DeployRequest {
     /// when the rule is absent (Microsoft Defender, #1891: its update sends
     /// explicit defaults a create omits). `None` creates from `body`.
     pub create_body: Option<Vec<u8>>,
-    /// Sysdig's runtime policies for the rule: `None` takes the tenant's
-    /// (its setup's `policies`), `Some` exactly these, as `opentide deploy`
-    /// takes a block's own `policies` first (a deploy plan's Sysdig entry
-    /// carries them). Other platforms read none.
+    /// Sysdig's runtime policies for the rule, each a Sysdig policy id as
+    /// canonical decimal text (`"101"`; sysdig-1.1): `None` takes the
+    /// tenant's for the policy type of the rule's source (its setup's
+    /// `[tenants.setup.policies]`), `Some` exactly these, as `opentide
+    /// deploy` takes a block's own `policies` first (a deploy plan's Sysdig
+    /// entry carries them). Any other text, a policy name included, fails
+    /// the rule with `sysdig_policy_name` before any write. Other platforms
+    /// read none.
     pub policies: Option<Vec<String>>,
     /// The time the deploy runs at, which a platform stamps on what it
     /// writes (Carbon Black Cloud's report `timestamp`): `None` is now. A run
@@ -186,8 +190,8 @@ impl DeployRequest {
         Self::new(rule_id, Operation::Delete, Vec::new())
     }
 
-    /// The same request with Sysdig's runtime `policies`: `None` takes the
-    /// tenant's, `Some` exactly these.
+    /// The same request with Sysdig's runtime `policies`, Sysdig policy ids
+    /// as decimal text: `None` takes the tenant's, `Some` exactly these.
     #[must_use]
     pub fn with_policies(mut self, policies: Option<Vec<String>>) -> Self {
         self.policies = policies;

@@ -231,10 +231,13 @@ export interface DeployOptions {
    */
   signal?: AbortSignal
   /**
-   * A Sysdig rule's runtime policies (a plan entry's `policies`); unset,
-   * the tenant's, as `opentide deploy` takes them.
+   * A Sysdig rule's runtime policies, Sysdig policy ids as numbers (a
+   * plan entry's `policies`) or decimal text; unset, the tenant's for the
+   * rule's source, as `opentide deploy` takes them. A policy name, or a
+   * number that is not a whole id, fails the rule with
+   * `sysdig_policy_name`.
    */
-  policies?: Array<string>
+  policies?: Array<number | string>
 }
 
 /** What `deploy` resolves to. */

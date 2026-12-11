@@ -180,9 +180,32 @@ pub struct DeployOptions<'a> {
     /// deploy aborted after the tenant received it may have been applied.
     #[napi(ts_type = "AbortSignal")]
     pub signal: Option<Object<'a>>,
-    /// A Sysdig rule's runtime policies (a plan entry's `policies`); unset,
-    /// the tenant's, as `opentide deploy` takes them.
-    pub policies: Option<Vec<String>>,
+    /// A Sysdig rule's runtime policies, Sysdig policy ids as numbers (a
+    /// plan entry's `policies`) or decimal text; unset, the tenant's for the
+    /// rule's source, as `opentide deploy` takes them. A policy name, or a
+    /// number that is not a whole id, fails the rule with
+    /// `sysdig_policy_name`.
+    pub policies: Option<Vec<Either<f64, String>>>,
+}
+
+/// A policy of [`DeployOptions::policies`] as the connector reads it: a
+/// whole number as its canonical decimal text, text as it is. A number that
+/// is not whole, or not a safe integer, keeps a form the connector refuses
+/// (`sysdig_policy_name`), never a rounded id.
+fn policy_id_text(policy: Either<f64, String>) -> String {
+    const SAFE: f64 = 9_007_199_254_740_991.0;
+    match policy {
+        Either::A(number) if number.fract() == 0.0 && number.abs() <= SAFE => {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "a whole number within JavaScript's safe integers fits in i64"
+            )]
+            let id = number as i64;
+            id.to_string()
+        }
+        Either::A(number) => number.to_string(),
+        Either::B(text) => text,
+    }
 }
 
 /// `QueryOptions` read on Node's thread: what the request is built from.
@@ -335,6 +358,7 @@ impl Connection {
         });
         let (signal, policies) =
             options.map_or((None, None), |options| (options.signal, options.policies));
+        let policies = policies.map(|policies| policies.into_iter().map(policy_id_text).collect());
         let abort = listen(*env, signal);
         let work = deploy_request(rule_id, &operation, body)
             .map(|request| run_deploy(Arc::clone(&self.inner), request.with_policies(policies)));
@@ -1531,5 +1555,21 @@ mod tests {
         assert_eq!(failure.scope, Some("tenant"));
         assert_eq!(failure.status, Some(502));
         assert_eq!(failure.fields[1], ("tenant".to_owned(), "soc".to_owned()));
+    }
+
+    /// A whole number is an id's canonical text; any other number keeps a
+    /// form the connector refuses, never a rounded id; text passes as it is.
+    #[test]
+    fn a_policy_number_is_an_id_only_when_whole_and_safe() {
+        assert_eq!(policy_id_text(Either::A(101.0)), "101");
+        assert_eq!(
+            policy_id_text(Either::A(9_007_199_254_740_991.0)),
+            "9007199254740991"
+        );
+        assert_eq!(policy_id_text(Either::A(1.5)), "1.5");
+        assert_eq!(policy_id_text(Either::A(-0.0)), "0");
+        assert!(policy_id_text(Either::A(1e300)).parse::<i64>().is_err());
+        assert_eq!(policy_id_text(Either::A(f64::NAN)), "NaN");
+        assert_eq!(policy_id_text(Either::B("007".to_owned())), "007");
     }
 }

@@ -46,25 +46,26 @@ Values are found by their path through the document, never by key name, so a Sen
 
 ## migrate sysdig
 
-Rewrites the rules' Sysdig blocks once for [sysdig-1.1](../usage/concepts/platforms.md), which names Sysdig policies by their integer id and refuses the 1.0 shapes:
+Rewrites the rules' Sysdig blocks and the Sysdig tenant file once for [sysdig-1.1](../usage/concepts/platforms.md), which names Sysdig policies by their integer id and refuses the 1.0 shapes:
 
 ```bash
 opentide migrate sysdig                  # report what would change (offline)
 opentide migrate sysdig --live           # also resolve policy names on the tenants
-opentide migrate sysdig --live --apply   # rewrite the objects
+opentide migrate sysdig --live --apply   # rewrite the objects and the tenant file
 ```
 
 - **Schema.** A block's `schema: platform::sysdig::1.0` becomes `platform::sysdig::1.1`. A 1.0 block is already read under 1.1's rules, so this only records what the block is.
 - **Source.** `source: aws_cloudtrail` becomes `awscloudtrail`: the upstream Falco name, which Sysdig stores but never runs (`sysdig_source_unknown`).
-- **Policies (`--live`).** Each name under a block's `policies` becomes its Sysdig policy id, with the name kept as a trailing comment (`- 101  # opentide runtime detections`). Migrate reads each Sysdig tenant's policies once and writes nothing to a tenant. A name is resolved on every tenant the block deploys to (its `tenants`, else every Sysdig tenant), by name and by the policy type of the block's source (`falco` for `syscall`), among the policies Sysdig does not manage; a managed match is skipped and reported. A name with no match, two matches on one tenant, or different ids on two tenants leaves the whole file unchanged and is reported for a person.
+- **Tenant policies (`--live`).** A tenant whose `[tenants.setup]` still lists `policies = ["Name", ...]` in `.opentide/configurations/platforms/sysdig.toml` gets them keyed by policy type, each `{ id, name }`, the name kept as the label: `policies = { falco = [{ id = 101, name = "opentide runtime detections" }] }`. Each name is resolved on that tenant by name, its type the matched policy's own, among the policies Sysdig does not manage; a name with no match or with several leaves the file unchanged and is reported for a person.
+- **Block policies (`--live`).** Each name under a block's `policies` becomes its Sysdig policy id, with the name kept as a trailing comment (`- 101  # opentide runtime detections`). Migrate reads each Sysdig tenant's policies once and writes nothing to a tenant. A name is resolved on every tenant the block deploys to (its `tenants`, else every Sysdig tenant), by name and by the policy type of the block's source (`falco` for `syscall`), among the policies Sysdig does not manage; a managed match is skipped and reported. A name with no match, two matches on one tenant, or different ids on two tenants leaves the whole file unchanged and is reported for a person.
 
-Offline, the schema and the source are still rewritten, and each policy name is reported with the hint to pass `--live`. Each value is replaced over the exact characters it occupies, and every rewritten file is read back and compared with the plan; a file that does not match is left unchanged and reported. The tenant setup's `policies` are not rewritten yet.
+Offline, the schema and the source are still rewritten, and each policy name is reported with the hint to pass `--live`. Each value is replaced over the exact characters it occupies, and every rewritten file is read back and compared with the plan; a file that does not match is left unchanged and reported. Offline, a tenant file that lists names is reported with the same hint and left as it is.
 
 ### Flags
 
 | Flag | Purpose |
 |------|---------|
-| `--apply` | Rewrite the objects (default: dry run) |
+| `--apply` | Rewrite the objects and the tenant file (default: dry run) |
 | `--live` | Resolve policy names to ids on the Sysdig tenants, with their credentials; reads only |
 | `--force` | Exit `0` even when policy names are left unresolved |
 
