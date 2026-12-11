@@ -110,6 +110,7 @@ pub struct Meta {
 }
 
 impl Meta {
+    #[doc(hidden)] // The sync writes with it; not the facade's API (#3474).
     /// The `meta.json` of `tenant`'s snapshot, at `url`, taken at `taken`.
     #[must_use]
     pub fn new(taken: String, tenant: String, url: String) -> Self {
@@ -146,6 +147,7 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    #[doc(hidden)] // The sync writes with it; not the facade's API (#3474).
     /// The snapshot in its order: policies by id; rules, macros and lists
     /// by name (each rule's ids and tunings sorted).
     #[must_use]
@@ -161,6 +163,7 @@ impl Snapshot {
         self
     }
 
+    #[doc(hidden)] // The sync writes with it; not the facade's API (#3474).
     /// The counts.
     #[must_use]
     pub fn counts(&self) -> Counts {
@@ -172,6 +175,7 @@ impl Snapshot {
         }
     }
 
+    #[doc(hidden)] // The sync writes with it; not the facade's API (#3474).
     /// The data files' names and texts, in [`DATA_FILES`]' order, of the
     /// snapshot as [`sorted`](Self::sorted) orders it.
     #[must_use]
@@ -255,7 +259,9 @@ pub enum SnapshotError {
     },
 }
 
-/// The tenants that have a snapshot in the workspace at `root`, sorted.
+/// The tenants that have a snapshot in the workspace at `root`, sorted: the
+/// folders that hold a `meta.json`, so [`read`] finds a snapshot (or a
+/// broken one) for each, never `None`.
 pub fn tenants(fs: &dyn FileSystem, root: &Path) -> Vec<String> {
     let Ok(entries) = fs.read_dir(&root.join(OPENTIDE_DIR).join(FOLDER)) else {
         return Vec::new();
@@ -263,6 +269,10 @@ pub fn tenants(fs: &dyn FileSystem, root: &Path) -> Vec<String> {
     let mut out: Vec<String> = entries
         .into_iter()
         .filter(|entry| entry.kind == EntryKind::Dir && is_folder_name(&entry.name))
+        .filter(|entry| {
+            fs.kind(&folder(root, &entry.name).join(META_FILE))
+                .is_ok_and(|kind| kind == EntryKind::File)
+        })
         .map(|entry| entry.name)
         .collect();
     out.sort();
@@ -328,7 +338,27 @@ pub fn read(
             .ok_or_else(|| required("macros.json"))?,
         lists: read_file(fs, root, tenant, "lists.json")?.ok_or_else(|| required("lists.json"))?,
     };
-    Ok(Some((snapshot, meta)))
+    let url = shown_url(&meta.url);
+    Ok(Some((snapshot, Meta { url, ..meta })))
+}
+
+/// *url* as a snapshot records and shows it: no user, password, query or
+/// fragment, and no trailing `/`; empty when it is not a URL. A sync writes
+/// `meta.json`'s `url` this way, and [`read`] applies it again, so a
+/// `meta.json` written by hand or by an earlier build never hands a
+/// credential to a reader.
+#[must_use]
+pub fn shown_url(url: &str) -> String {
+    url::Url::parse(url.trim()).map_or_else(
+        |_| String::new(),
+        |mut url| {
+            url.set_query(None);
+            url.set_fragment(None);
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
+            url.as_str().trim_end_matches('/').to_owned()
+        },
+    )
 }
 
 #[cfg(test)]
@@ -503,14 +533,49 @@ mod tests {
     }
 
     #[test]
+    fn a_url_with_credentials_reads_back_without_them() {
+        let root = Path::new("/ws");
+        let fs = written(&snapshot(), "eu3");
+        let meta = Meta::new(
+            "2026-12-10T00:00:00Z".into(),
+            "eu3".into(),
+            "https://user:secret@sysdig.invalid/api/?token=t#f".into(),
+        );
+        fs.write(folder(root, "eu3").join(META_FILE), text(&meta));
+        let (_, meta) = read(&fs, root, "eu3").unwrap().unwrap();
+        assert_eq!(meta.url, "https://sysdig.invalid/api");
+    }
+
+    #[test]
+    fn a_shown_url_drops_credentials_and_a_trailing_slash() {
+        assert_eq!(
+            shown_url(" https://u:p@app.eu3.sysdig.com/?q=1#x "),
+            "https://app.eu3.sysdig.com"
+        );
+        assert_eq!(
+            shown_url("https://app.eu3.sysdig.com"),
+            "https://app.eu3.sysdig.com"
+        );
+        assert_eq!(shown_url("https://u@host:8443/a/"), "https://host:8443/a");
+        assert_eq!(shown_url("u:p@not a url"), "");
+    }
+
+    #[test]
     fn only_a_folder_a_tenant_can_name_is_a_tenant() {
         let root = Path::new("/ws");
         let fs = written(&snapshot(), "eu3");
         let base = root.join(OPENTIDE_DIR).join(FOLDER);
         fs.write(base.join("README.md"), "not a tenant");
         fs.create_dir(base.join(".hidden"));
-        fs.create_dir(base.join("lab"));
+        fs.write(base.join(".hidden").join(META_FILE), "{}");
+        fs.write(base.join("lab").join(META_FILE), "{}");
+        // A folder without meta.json has no snapshot: read answers None.
+        fs.create_dir(base.join("stale"));
+        fs.write(base.join("half").join("policies.json"), "[]");
+        // A meta.json that is a folder is not a snapshot either.
+        fs.create_dir(base.join("odd").join(META_FILE));
         assert_eq!(tenants(&fs, root), ["eu3", "lab"]);
+        assert_eq!(read(&fs, root, "stale").unwrap(), None);
     }
 
     #[test]

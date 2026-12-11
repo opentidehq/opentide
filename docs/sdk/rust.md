@@ -138,7 +138,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### A Sysdig tenant's snapshot
 
-`Workspace::sysdig_tenants` lists the tenants that [`opentide sync sysdig`](../cli/sync.md) wrote a snapshot of, and `Workspace::sysdig_snapshot` reads one: `opentide::sysdig::SysdigSnapshot`, its `meta` and its `snapshot` (`policies`, `rules`, `macros`, `lists`), `None` for a tenant without one. A file that is not what a sync writes is `Error::Configuration` with the code `sysdig_snapshot_invalid`.
+`Workspace::sysdig_tenants` lists the tenants that [`opentide sync sysdig`](../cli/sync.md) wrote a snapshot of, and `Workspace::sysdig_snapshot` reads one: `opentide::sysdig::SysdigSnapshot`, its `meta` (its `url` without a user, password, query or fragment, even when `meta.json` has them) and its `snapshot` (`policies`, `rules`, `macros`, `lists`), `None` for a tenant without one. A file that is not what a sync writes is `Error::Configuration` with the code `sysdig_snapshot_invalid`.
 
 ```rust no_run
 use opentide::{Options, Workspace};

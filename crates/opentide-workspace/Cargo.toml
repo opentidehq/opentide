@@ -36,6 +36,8 @@ serde_json.workspace = true
 # opentide-schema checks `metadata.reviewed` with).
 jiff.workspace = true
 thiserror.workspace = true
+# A Sysdig snapshot's `meta.json` url, read back without credentials.
+url.workspace = true
 # The catalogue's text fallbacks and `$VAR` references, as opentide 0.23.0's
 # patterns; lint's placeholder markers and top-level keys; watch's UUID scan.
 regex.workspace = true

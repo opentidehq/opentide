@@ -6,9 +6,7 @@
 
 use serde::Serialize;
 
-pub use opentide_workspace::catalogs::sysdig::{
-    Counts, DEFAULT_SOURCE, List, Macro, Meta, Policy, Rule, Snapshot,
-};
+pub use opentide_workspace::catalogs::sysdig::{List, Macro, Meta, Policy, Rule, Snapshot};
 
 use crate::Error;
 
@@ -16,7 +14,8 @@ use crate::Error;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct SysdigSnapshot {
-    /// `meta.json`: the tenant, its URL and when the snapshot was taken.
+    /// `meta.json`: the tenant, its URL (without a user, password, query or
+    /// fragment, whatever the file holds) and when the snapshot was taken.
     pub meta: Meta,
     /// The policies, rules, macros and lists.
     #[serde(flatten)]
@@ -28,7 +27,9 @@ pub struct SysdigSnapshot {
 pub const SNAPSHOT_INVALID: &str = "sysdig_snapshot_invalid";
 
 impl crate::Workspace {
-    /// The tenants with a Sysdig snapshot in the workspace, sorted.
+    /// The tenants with a Sysdig snapshot in the workspace, sorted: the
+    /// folders that hold a `meta.json`, so [`Self::sysdig_snapshot`] never
+    /// answers `None` for one.
     ///
     /// ```
     /// let ws = opentide::Workspace::from_files("/ws", [
@@ -78,7 +79,7 @@ impl crate::Workspace {
                 message: error.to_string(),
             }),
             Err(SnapshotError::Read { path, message }) => Err(Error::Io {
-                path: path.into(),
+                path: self.inner().root().join(path),
                 message,
             }),
             Err(error @ SnapshotError::Parse { .. }) => Err(Error::Configuration {

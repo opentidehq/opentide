@@ -67,10 +67,29 @@ fn a_snapshot_reads_back_with_its_meta_and_its_parts() {
 }
 
 #[test]
+fn a_meta_url_with_credentials_reads_back_without_them() {
+    let mut files = complete("eu3");
+    files[0].1 = r#"{"taken": "2026-12-10T00:00:00Z", "tenant": "eu3", "url": "https://u:p@host/?q"}"#;
+    let synced = workspace(&files).sysdig_snapshot("eu3").unwrap().unwrap();
+    assert_eq!(synced.meta.url, "https://host");
+    let json = serde_json::to_string(&synced).unwrap();
+    assert!(!json.contains("u:p"), "{json}");
+}
+
+#[test]
 fn a_tenant_without_a_snapshot_is_none() {
     let ws = workspace(&[]);
     assert!(ws.sysdig_tenants().is_empty());
     assert_eq!(ws.sysdig_snapshot("eu3").unwrap(), None);
+}
+
+#[test]
+fn a_folder_without_meta_json_is_not_a_tenant() {
+    let mut files = complete("eu3");
+    files.push((file("stale", "policies.json"), "[]"));
+    let ws = workspace(&files);
+    assert_eq!(ws.sysdig_tenants(), ["eu3"]);
+    assert_eq!(ws.sysdig_snapshot("stale").unwrap(), None);
 }
 
 #[test]
@@ -84,8 +103,13 @@ fn each_broken_snapshot_maps_to_its_error() {
     // A data file missing beside meta.json: a file that cannot be read.
     let mut files = complete("eu3");
     files.retain(|(path, _)| !path.ends_with("lists.json"));
-    let error = workspace(&files).sysdig_snapshot("eu3").unwrap_err();
-    assert!(matches!(error, Error::Io { .. }), "{error:?}");
+    let ws = workspace(&files);
+    let error = ws.sysdig_snapshot("eu3").unwrap_err();
+    let Error::Io { path, .. } = &error else {
+        panic!("{error:?}");
+    };
+    // The path is the workspace's, as every other Error::Io's.
+    assert_eq!(path, &ws.root().join(file("eu3", "lists.json")));
     assert_eq!(error.code(), "io_error");
     assert!(error.to_string().contains("lists.json"), "{error}");
 

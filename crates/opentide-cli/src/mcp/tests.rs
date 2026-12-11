@@ -244,7 +244,7 @@ fn a_sysdig_snapshot_is_served_by_tenant() {
     for (name, text) in [
         (
             "meta.json",
-            r#"{"taken": "2026-12-10T00:00:00Z", "tenant": "eu3", "url": "https://sysdig.invalid"}"#,
+            r#"{"taken": "2026-12-10T00:00:00Z", "tenant": "eu3", "url": "https://user:hunter2@sysdig.invalid/?token=abc#f"}"#,
         ),
         (
             "policies.json",
@@ -261,7 +261,10 @@ fn a_sysdig_snapshot_is_served_by_tenant() {
     }
     let server = server(&ws);
     let snapshot = read(&server, "opentide://catalogs/sysdig/eu3");
+    // A credential a meta.json holds is never served.
     assert_eq!(snapshot["meta"]["url"], "https://sysdig.invalid");
+    let served = snapshot.to_string();
+    assert!(!served.contains("hunter2") && !served.contains("abc"), "{served}");
     assert_eq!(snapshot["policies"][0]["id"], 12);
     assert_eq!(snapshot["policies"][0]["type"], "falco");
     assert_eq!(snapshot["rules"][0]["tunings"], json!([4]));
@@ -270,7 +273,14 @@ fn a_sysdig_snapshot_is_served_by_tenant() {
     let missing = read(&server, "opentide://catalogs/sysdig/lab");
     assert_eq!(
         missing["error"],
-        "no Sysdig snapshot of tenant lab: run opentide sync sysdig --tenant lab"
+        r#"no Sysdig snapshot of tenant "lab": run opentide sync sysdig --tenant lab"#
+    );
+    assert_eq!(missing["available"], json!(["eu3"]));
+    // A decoded name is quoted in the command, never run as shell.
+    let quoted = read(&server, "opentide://catalogs/sysdig/x%3B%20rm%20-rf%20~");
+    assert_eq!(
+        quoted["error"],
+        r#"no Sysdig snapshot of tenant "x; rm -rf ~": run opentide sync sysdig --tenant 'x; rm -rf ~'"#
     );
     std::fs::write(folder.join("rules.json"), "{").unwrap();
     let broken = read(&server, "opentide://catalogs/sysdig/eu3");

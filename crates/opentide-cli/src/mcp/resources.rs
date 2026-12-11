@@ -188,9 +188,10 @@ fn one(workspace: &Workspace, family: &str, noun: &str, uuid: &str) -> Json {
 
 /// `tenant`'s Sysdig snapshot (#3452), as `opentide sync sysdig` wrote it:
 /// `meta`, `policies`, `rules`, `macros` and `lists`; an `error` when the
-/// workspace has none or a file is not what a sync writes.
+/// workspace has none (with the tenants that have one, `available`) or a
+/// file is not what a sync writes.
 fn sysdig_snapshot(workspace: &Workspace, tenant: &str) -> Json {
-    use opentide_workspace::catalogs::sysdig::read;
+    use opentide_workspace::catalogs::sysdig::{read, tenants};
     let error = |message: String| Json::object([("error", Json::Str(message))]);
     match read(workspace.fs().as_ref(), workspace.root(), tenant) {
         Ok(Some((snapshot, meta))) => {
@@ -203,9 +204,21 @@ fn sysdig_snapshot(workspace: &Workspace, tenant: &str) -> Json {
             });
             Json::parse(&members.to_string()).unwrap_or(Json::Null)
         }
-        Ok(None) => error(format!(
-            "no Sysdig snapshot of tenant {tenant}: run opentide sync sysdig --tenant {tenant}"
-        )),
+        Ok(None) => {
+            // The name came from a URI: quoted, the command is one to paste.
+            let command =
+                opentide_core::text::shell_line(["opentide", "sync", "sysdig", "--tenant", tenant]);
+            let available = tenants(workspace.fs().as_ref(), workspace.root());
+            Json::object([
+                (
+                    "error",
+                    Json::Str(format!(
+                        "no Sysdig snapshot of tenant {tenant:?}: run {command}"
+                    )),
+                ),
+                ("available", sorted_names(&available)),
+            ])
+        }
         Err(failed) => error(failed.to_string()),
     }
 }

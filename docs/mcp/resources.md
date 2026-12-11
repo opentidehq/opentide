@@ -19,7 +19,7 @@ Read-only resources registered on the opentide MCP server. Each is a JSON docume
 | `opentide://objectives` | All objectives |
 | `opentide://objectives/{uuid}` | Single objective body |
 | `opentide://schemas/{object_type}` | JSON Schema for `rule`, `threat`, or `objective` |
-| `opentide://catalogs/sysdig/{tenant}` | A Sysdig tenant's snapshot, as [`opentide sync sysdig`](../cli/sync.md) wrote it: `meta`, `policies`, `rules`, `macros` and `lists`; an `error` naming the command when the workspace has none |
+| `opentide://catalogs/sysdig/{tenant}` | A Sysdig tenant's snapshot, as [`opentide sync sysdig`](../cli/sync.md) wrote it ([shape](#sysdig-snapshot-resource-shape)) |
 | `opentide://templates/{object_type}` | The YAML template of an object family or revision (`rule`, `rule::1.0`); `systems`, every configured platform's block template |
 | `opentide://vocabularies` | Vocabulary index: `{name: {metadata, entry_count, uri}}` — entries are **not** inlined |
 | `opentide://vocabularies/{+name}` | Named vocabulary: `{metadata, entries}`. `{+name}` keeps the `&` in `att&ck` literal |
@@ -34,6 +34,7 @@ Read-only resources registered on the opentide MCP server. Each is a JSON docume
 | Check a field's allowed values | `opentide://vocabularies/{name}` |
 | See a template before authoring | `opentide://templates/{object_type}` |
 | Decide if a platform can validate queries | `opentide://platforms` |
+| Pick a Sysdig policy id for a rule's block, or check a macro or list name | `opentide://catalogs/sysdig/{tenant}` (after `opentide sync sysdig`) |
 
 Prefer a **single-object** URI (`.../rules/{uuid}`) over the collection URI when you only need one — the collection resources return every object and can be large.
 
@@ -54,6 +55,30 @@ Missing objects return:
 - Collection resources (`opentide://rules`, `opentide://threats`, `opentide://objectives`, `opentide://index`) dump every object and grow with the repo. On large catalogues they can be big — read a single-object URI, or use the `search` tool to narrow, before pulling a full collection into context.
 - There is no pagination; resources return the full payload. If a collection is too large for your context window, use `search` (tool) and then fetch specific objects by UUID.
 - Resources reflect the workspace the server read. If they look empty or stale, regenerate schemas (`opentide generate schemas`) and restart the server.
+
+## Sysdig snapshot resource shape
+
+`opentide://catalogs/sysdig/{tenant}` serves the files [`opentide sync sysdig`](../cli/sync.md) wrote into `.opentide/catalogs/sysdig/<tenant>/` (sysdig-1.1), one member per file:
+
+```json
+{
+  "meta": { "taken": "2026-12-10T09:30:00Z", "tenant": "eu3", "url": "https://app.eu3.sysdig.com" },
+  "policies": [{ "enabled": true, "id": 12, "managed": false, "name": "Runtime", "type": "falco" }],
+  "rules": [{ "ids": [3, 4], "name": "Shell in container", "source": "syscall", "tunings": [4] }],
+  "macros": [{ "condition": "container.id != host", "name": "container" }],
+  "lists": [{ "items": ["bash", "sh"], "name": "shell_binaries" }]
+}
+```
+
+- `meta.url` never carries a user, password, query or fragment, even when `meta.json` does.
+- `policies` are sorted by `id`; `managed` is a Sysdig-managed policy. `rules` (one entry per name: its `ids`, and the `tunings` among them), `macros` and `lists` are sorted by `name`. A rule's condition is not in the snapshot.
+- A tenant without a snapshot returns an `error` naming the command to run, its tenant name quoted, and `available`, the tenants that have one:
+
+```json
+{ "error": "no Sysdig snapshot of tenant \"lab\": run opentide sync sysdig --tenant lab", "available": ["eu3"] }
+```
+
+- A file that is not what a sync writes, or a tenant name that cannot name a folder, returns an `error` naming it.
 
 ## platforms resource shape
 

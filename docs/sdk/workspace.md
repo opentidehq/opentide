@@ -103,7 +103,7 @@ A tenant in `info()["platforms"]` names the environment variables it reads and w
 
 ## Read a Sysdig tenant's snapshot
 
-`sysdig_tenants` lists the tenants that [`opentide sync sysdig`](../cli/sync.md) wrote a snapshot of, and `sysdig_snapshot` returns one, as the sync wrote it (sysdig-1.1): `meta` (`tenant`, `url`, `taken`), `policies` (`id`, `name`, `type`, `managed`, `enabled`), `rules` (per name: `ids`, `tunings`, `source`), `macros` (`name`, `condition`) and `lists` (`name`, `items`). It is `None` for a tenant without one. A file that is not what a sync writes raises `OpentideError` `sysdig_snapshot_invalid`.
+`sysdig_tenants` lists the tenants that [`opentide sync sysdig`](../cli/sync.md) wrote a snapshot of (the folders that hold a `meta.json`), and `sysdig_snapshot` returns one, as the sync wrote it (sysdig-1.1): `meta` (`tenant`, `url`, `taken`; `url` without a user, password, query or fragment, even in a `meta.json` that has them), `policies` (`id`, `name`, `type`, `managed`, `enabled`), `rules` (per name: `ids`, `tunings`, `source`), `macros` (`name`, `condition`) and `lists` (`name`, `items`). It is `None` for a tenant without one. A file that is not what a sync writes raises `OpentideError` `sysdig_snapshot_invalid`.
 
 ```python
 from opentide import Workspace
@@ -111,6 +111,8 @@ from opentide import Workspace
 ws = Workspace.open(".")
 for tenant in ws.sysdig_tenants():
     snapshot = ws.sysdig_snapshot(tenant)
+    if snapshot is None:  # removed since sysdig_tenants() listed it
+        continue
     custom = [policy for policy in snapshot["policies"] if not policy["managed"]]
     print(f"{tenant}: {len(custom)} custom policies, {len(snapshot['rules'])} rule names")
 ```
