@@ -1,0 +1,57 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: drift/json/tide-corpus/unsupported
+---
+args: opentide --json drift --platform sysdig
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "command": "drift",
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "findings": [
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "name": "Sysdig Falco Rule",
+      "platform": "sysdig",
+      "reason": "sysdig has no drift read-back yet: its rules are not compared (supported: false)",
+      "remote_id": null,
+      "state": "unsupported",
+      "status": "STAGING",
+      "tenant": "staging",
+      "uuid": "00000000-0000-4000-8003-0000005d1a90"
+    }
+  ],
+  "message": "No rule could be compared: 1 rule on platforms without a drift read-back",
+  "next_actions": [],
+  "ok": true,
+  "platforms": [
+    {
+      "platform": "sysdig",
+      "supported": false,
+      "tenants": [
+        "staging"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "status": "skipped",
+  "summary": {
+    "drifted": 0,
+    "in_sync": 0,
+    "inflight": 0,
+    "lingering": 0,
+    "missing": 0,
+    "not_deployed": 0,
+    "not_reached": 0,
+    "rules": 1,
+    "unreadable": 0,
+    "unsupported": 1
+  }
+}
+
+━━━ stderr · empty

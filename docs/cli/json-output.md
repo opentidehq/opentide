@@ -77,6 +77,8 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `path_exists` | 1 | `new`: the file it would write already exists; it never overwrites |
 | `path_not_writable` | 1 | `new`: the folder or the file it would write cannot be written (read-only checkout, permissions) |
 | `template_missing` | 1 | `new`: generation ran but wrote no template or schema for the family |
+| `drift_found` | 1 | `drift`: at least one rule on a tenant is not what the next deploy would leave there ([drift](./drift.md#exit-codes)); `--allow-drift` exits `0` |
+| `drift_incomplete` | 1 | `drift`: no drift was found, but some rules could not be read back |
 | `doctor_checks_failed` | 1 | `doctor`: at least one check failed. Read `checks` for which |
 | `sysdig_sync_failed` | 1 | `sync sysdig`: a tenant could not be read (refused token, unreachable, rate limited for too long, an error answer) or its snapshot written; its snapshot is left as it was. Read each row of `tenants` for its `error` |
 | `sysdig_snapshot_drift` | 1 | `sync sysdig --check`: a tenant's snapshot is missing or differs from the tenant; each drifted row of `tenants` lists the files in `changed`, and nothing is written |

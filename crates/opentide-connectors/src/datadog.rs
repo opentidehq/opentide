@@ -1156,6 +1156,45 @@ pub fn differences(compiled: &Json, stored: &Object) -> Vec<&'static str> {
         .collect()
 }
 
+/// The deploy's unchanged check (RFC §8.2): the owned properties a deploy
+/// would send because the tenant's rule (*stored*) differs, empty when the
+/// deploy skips the write. A DISABLEMENT compares `isEnabled` alone: the rule
+/// is turned off and nothing else; any other rule is [`differences`] of the
+/// compiled *body*. `opentide drift` reads the same check (`drift-1.0`).
+pub fn unchanged_check(body: &Json, disable: bool, stored: &Object) -> Vec<&'static str> {
+    if disable {
+        if stored.get("isEnabled") == Some(&Json::Bool(false)) {
+            Vec::new()
+        } else {
+            vec!["isEnabled"]
+        }
+    } else {
+        differences(body, stored)
+    }
+}
+
+/// `opentide drift`'s differences of the rule *stored* (`drift-1.0`): each
+/// property [`unchanged_check`] names, with the value the deploy compares on
+/// each side. The expected side is the compiled body with Datadog's defaults
+/// written in ([`with_defaults`]); a DISABLEMENT expects `isEnabled: false`.
+pub fn drift_differences(
+    body: &Json,
+    disable: bool,
+    stored: &Object,
+) -> Vec<crate::drift::Difference> {
+    let mut expected = match with_defaults(body) {
+        Json::Object(fields) => fields,
+        _ => Object::new(),
+    };
+    if disable {
+        expected.insert("isEnabled".into(), Json::Bool(false));
+    }
+    unchanged_check(body, disable, stored)
+        .into_iter()
+        .map(|key| crate::drift::Difference::of_member("", key, &expected, stored))
+        .collect()
+}
+
 // ---------------------------------------------------------------------------
 // Deploy.
 // ---------------------------------------------------------------------------
@@ -1390,26 +1429,21 @@ async fn run(
         return Ok(());
     }
     let version = stored.get("version").cloned().unwrap_or(Json::Null);
+    let changed = unchanged_check(&rule.body, rule.disable, &stored);
+    if changed.is_empty() {
+        outcome.done = Some((crate::connector::RULE_UNCHANGED, rule_id.clone()));
+        return Ok(());
+    }
+    outcome.changed = changed;
     let body = if rule.disable {
         // A DISABLEMENT turns the rule off and nothing else (RFC §8.2): it is
-        // neither compared nor validated, so a rule whose content Datadog
-        // would now refuse is still disabled.
-        if stored.get("isEnabled") == Some(&Json::Bool(false)) {
-            outcome.done = Some((crate::connector::RULE_UNCHANGED, rule_id.clone()));
-            return Ok(());
-        }
-        outcome.changed = vec!["isEnabled"];
+        // not validated, so a rule whose content Datadog would now refuse is
+        // still disabled.
         let mut body = Object::new();
         body.insert("isEnabled".into(), Json::Bool(false));
         body.insert("version".into(), version);
         body
     } else {
-        let changed = differences(&rule.body, &stored);
-        if changed.is_empty() {
-            outcome.done = Some((crate::connector::RULE_UNCHANGED, rule_id.clone()));
-            return Ok(());
-        }
-        outcome.changed = changed;
         outcome.calls.push("POST validation");
         if let Err(failure) = session.validate_rule(&rule.body).await {
             outcome.failure = Some(rule_failure(failure)?);
@@ -2212,6 +2246,37 @@ impl Platform for Datadog {
 
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
         Some(self)
+    }
+
+    fn drift_reader(&self) -> Option<&dyn crate::drift::Reader> {
+        Some(self)
+    }
+}
+
+impl crate::drift::Reader for Datadog {
+    /// `GET /security_monitoring/rules/{id}`, the read a deploy makes before
+    /// it updates, compared by the deploy's own check
+    /// ([`unchanged_check`]). A rule the read finds gone (`404`,
+    /// `isDeleted`) is missing; a DELETION finds it lingering.
+    fn read<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::drift::Request,
+    ) -> BoxFuture<'a, Result<crate::drift::Drift, ConnectorError>> {
+        Box::pin(async move {
+            let tenant = cx.tenant.label.tenant.clone();
+            let session = self.connected(cx)?;
+            let held = session
+                .get_rule(&request.rule_id)
+                .await
+                .map_err(|failure| connector_error(failure, &tenant, "read the rule"))?;
+            let disable = request.expect == crate::drift::Expect::Disabled;
+            Ok(crate::drift::Drift::of(
+                request.expect,
+                held.as_ref(),
+                |stored| drift_differences(&request.body, disable, stored),
+            ))
+        })
     }
 }
 

@@ -77,6 +77,10 @@ else
 fi
 ```
 
+## Drift
+
+[`opentide drift`](./drift.md#exit-codes) exits `1` with `drift_found` when a tenant is out of step with the repository (`--allow-drift` exits `0`), and with `drift_incomplete` when nothing drifted but some rules could not be read. A run that could compare nothing (every platform `unsupported`) exits `0` with `status: skipped`.
+
 ## Share
 
 [`opentide share`](./share.md) keeps `0` and `1`, and adds two codes. `2` on share means every object failure was authentication or connectivity (`share_unreachable`). `3` means the run both succeeded and failed (`share_partial`). Skipped objects are not failures. The global `2` usage error still applies to unknown flags, unknown `--type` values and a `--target` that names no configured block.
@@ -92,6 +96,7 @@ fi
 
 - [`validate`](./validate.md) — `--strict` and object/query checks.
 - [`deploy`](./deploy.md) — deployment errors and warnings.
+- [`drift`](./drift.md) — drift between the tenants and the repository.
 - [`share`](./share.md) — MISP push, preview, status, and retract.
 - [JSON output](./json-output.md) — the document every command prints, and `failure.code`.
 - [CI/CD](../usage/workflows/ci-cd.md) — pipelines that gate on these codes.

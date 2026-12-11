@@ -1950,3 +1950,204 @@ async fn a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
     );
     assert_eq!(received[0].url.query(), None);
 }
+
+// ---------------------------------------------------------------------------
+// `opentide drift` (drift-1.0): the read-back and its parity with deploy.
+// ---------------------------------------------------------------------------
+
+/// The specifications' drift fixtures for Datadog (`fixtures/drift/datadog/`).
+fn drift_fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/specifications/drift/datadog")
+}
+
+fn drift_json(name: &str) -> Json {
+    serde_json::from_str(&std::fs::read_to_string(drift_fixtures().join(name)).unwrap()).unwrap()
+}
+
+/// One fixture case: its name, action, held body, state and differences.
+struct DriftCase {
+    name: String,
+    action: String,
+    held: Option<Json>,
+    state: String,
+    differences: Vec<(String, String)>,
+}
+
+fn drift_cases() -> Vec<DriftCase> {
+    let expected = drift_json("expected.json");
+    let text = |value: &Json, key: &str| value.get(key).and_then(Json::as_str).unwrap().to_owned();
+    expected
+        .get("cases")
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .map(|case| DriftCase {
+            name: text(case, "name"),
+            action: text(case, "action"),
+            held: case.get("held").and_then(Json::as_str).map(drift_json),
+            state: text(case, "state"),
+            differences: case
+                .get("differences")
+                .and_then(Json::as_array)
+                .unwrap()
+                .iter()
+                .map(|found| (text(found, "path"), text(found, "kind")))
+                .collect(),
+        })
+        .collect()
+}
+
+fn expect_of(action: &str) -> opentide_connectors::drift::Expect {
+    use opentide_connectors::drift::Expect;
+    match action {
+        "disable" => Expect::Disabled,
+        "delete" => Expect::Absent,
+        _ => Expect::Enabled,
+    }
+}
+
+impl Stand {
+    /// Answers `GET /rules/{id}` with *held*, or `404` when there is none.
+    async fn holds(&self, held: Option<&Json>) {
+        let answer = match held {
+            Some(rule) => ResponseTemplate::new(200).set_body_json(as_json(rule)),
+            None => ResponseTemplate::new(404)
+                .set_body_json(serde_json::json!({"errors": ["Not found"]})),
+        };
+        Mock::given(method("GET"))
+            .and(path(format!("{RULES}/{ID}")))
+            .respond_with(answer)
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Reads the rule back as `opentide drift` does.
+    async fn drift(&self, case: &DriftCase) -> opentide_connectors::drift::Drift {
+        let connector = Datadog::with_clock(Arc::clone(&self.clock) as Arc<dyn Clock>);
+        let request = opentide_connectors::drift::Request {
+            rule_id: ID.to_owned(),
+            expect: expect_of(&case.action),
+            body: drift_json("compiled.json"),
+        };
+        connector
+            .drift_reader()
+            .unwrap()
+            .read(self.cx(), &request)
+            .await
+            .unwrap()
+    }
+}
+
+/// Each held body of the specifications' fixtures yields exactly its state
+/// and differences, and only `GET`s are sent (drift-1.0: read-only).
+#[tokio::test]
+async fn each_drift_fixture_yields_its_state_and_differences_reading_only() {
+    for case in drift_cases() {
+        let stand = Stand::start().await;
+        stand.holds(case.held.as_ref()).await;
+        stand.no_writes().await;
+        let drift = stand.drift(&case).await;
+        assert_eq!(drift.state.name(), case.state, "{}", case.name);
+        let found: Vec<(String, String)> = drift
+            .differences
+            .iter()
+            .map(|difference| (difference.path.clone(), difference.kind.name().to_owned()))
+            .collect();
+        assert_eq!(found, case.differences, "{}", case.name);
+        let verbs: Vec<String> = stand
+            .server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| request.method.to_string())
+            .collect();
+        assert_eq!(verbs, ["GET"], "{}", case.name);
+    }
+}
+
+/// Parity (drift-1.0): on every fixture whose rule is held, a deploy skips the
+/// write exactly when drift finds the rule in sync, and an update sends the
+/// properties drift reports.
+#[tokio::test]
+async fn drift_is_in_sync_exactly_when_the_deploy_sends_nothing() {
+    for case in drift_cases() {
+        let Some(held) = case.held.as_ref() else {
+            continue;
+        };
+        if case.action == "delete" {
+            continue;
+        }
+        let stand = Stand::start().await;
+        stand.holds(Some(held)).await;
+        stand
+            .validation(
+                204,
+                u64::from(case.action == "update" && case.state != "in_sync"),
+            )
+            .await;
+        Mock::given(method("PUT"))
+            .and(path(format!("{RULES}/{ID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(as_json(held)))
+            .mount(&stand.server)
+            .await;
+        let deploy = RuleDeploy {
+            action: Action::Update(ID.to_owned()),
+            body: drift_json("compiled.json"),
+            disable: case.action == "disable",
+            recreate_refusal: None,
+        };
+        let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
+        let skipped = outcome.done == Some(("rule_unchanged", ID.to_owned()));
+        assert_eq!(skipped, case.state == "in_sync", "{}", case.name);
+        let paths: Vec<&str> = case
+            .differences
+            .iter()
+            .map(|(path, _)| path.as_str())
+            .collect();
+        assert_eq!(outcome.changed, paths, "{}", case.name);
+    }
+}
+
+/// A refused read is the connector's error, which `opentide drift` reports
+/// `unreadable`; a tenant nothing answers is `not_reached`.
+#[tokio::test]
+async fn a_refused_read_is_an_error_never_a_verdict() {
+    let stand = Stand::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{RULES}/{ID}")))
+        .respond_with(
+            ResponseTemplate::new(403).set_body_json(serde_json::json!({"errors": ["Forbidden"]})),
+        )
+        .mount(&stand.server)
+        .await;
+    let case = DriftCase {
+        name: "refused".into(),
+        action: "update".into(),
+        held: None,
+        state: String::new(),
+        differences: Vec::new(),
+    };
+    let connector = Datadog::with_clock(Arc::clone(&stand.clock) as Arc<dyn Clock>);
+    let request = opentide_connectors::drift::Request {
+        rule_id: ID.to_owned(),
+        expect: expect_of(&case.action),
+        body: drift_json("compiled.json"),
+    };
+    let error = connector
+        .drift_reader()
+        .unwrap()
+        .read(stand.cx(), &request)
+        .await
+        .unwrap_err();
+    assert!(!opentide_connectors::drift::not_reached(&error), "{error}");
+    assert!(error.to_string().contains("HTTP 403"), "{error}");
+    let silent = Stand::unreachable().await;
+    let error = connector
+        .drift_reader()
+        .unwrap()
+        .read(silent.cx(), &request)
+        .await
+        .unwrap_err();
+    assert!(opentide_connectors::drift::not_reached(&error), "{error}");
+}

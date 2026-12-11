@@ -1,0 +1,57 @@
+{
+  "name": "Console login without MFA",
+  "isEnabled": false,
+  "queries": [
+    {
+      "name": "a",
+      "query": "source:cloudtrail @evt.name:ConsoleLogin @additionalEventData.MFAUsed:No",
+      "dataSource": "logs",
+      "aggregation": "count",
+      "groupByFields": [
+        "@usr.name"
+      ],
+      "distinctFields": [],
+      "hasOptionalGroupByFields": false
+    }
+  ],
+  "cases": [
+    {
+      "name": "",
+      "status": "high",
+      "condition": "a > 0",
+      "notifications": [
+        "@slack-soc"
+      ]
+    }
+  ],
+  "options": {
+    "detectionMethod": "threshold",
+    "evaluationWindow": 300,
+    "keepAlive": 3600,
+    "maxSignalDuration": 86400,
+    "decreaseCriticalityBasedOnEnv": false
+  },
+  "hasExtendedTitle": false,
+  "message": "## Goal\nA console login without MFA.",
+  "tags": [
+    "source:cloudtrail",
+    "security:attack",
+    "opentide_uuid:7f1c2a40-0c4e-4b1a-9d6e-2f0a3c5e8b71"
+  ],
+  "id": "abc-123-def",
+  "version": 3,
+  "createdAt": 1765400000000,
+  "creationAuthorId": 42,
+  "creator": {
+    "handle": "someone@example.org",
+    "name": "Someone"
+  },
+  "isDefault": false,
+  "isDeleted": false,
+  "isDeprecated": false,
+  "defaultTags": [],
+  "filters": [],
+  "type": "log_detection",
+  "groupSignalsBy": [],
+  "thirdPartyCases": []
+}

@@ -1354,6 +1354,11 @@ pub trait Platform: Send + Sync {
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
         None
     }
+    /// Its read-back of a deployed rule (`opentide drift`); `None` where
+    /// none is implemented: drift reports its rules `unsupported`.
+    fn drift_reader(&self) -> Option<&dyn crate::drift::Reader> {
+        None
+    }
     /// Its check of a rule's configuration block; `None` for a built-in
     /// platform, whose block the schema checks.
     fn configuration_check(&self) -> Option<&dyn ConfigurationCheck> {

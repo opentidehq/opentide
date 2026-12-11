@@ -20,6 +20,7 @@ pub mod deploy_state;
 pub(crate) mod doctor;
 pub(crate) mod doctor_gitlab;
 pub mod doctor_network;
+pub mod drift;
 pub(crate) mod explain;
 pub mod extract;
 pub(crate) mod findings;

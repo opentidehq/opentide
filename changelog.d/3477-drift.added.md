@@ -1,0 +1,5 @@
+- **`opentide drift` reports the rules a tenant holds that are not what the next deploy would leave there** ([#3477](https://github.com/opentidehq/opentide/issues/3477), specifications [drift-1.0](https://github.com/opentidehq/specifications/blob/main/specs/drift.md)). It reads each rule back by the id deployment state records and compares it with the deploy's own unchanged check, so a rule is `in_sync` exactly when a deploy would send it nothing. It never writes to a tenant.
+  - States: `in_sync`, `drifted` (with each path that differs and both values, cut at 240 characters), `missing`, `lingering`, `not_deployed`, `unreadable`, `not_reached` and `unsupported`; a rule that was not compared is never in sync.
+  - Datadog is read back first; the other platforms report `unsupported`.
+  - `--strategy`, `--platform` and `--tenant` narrow the run; `--format markdown` writes a report ready to be an issue's body, `--format json` the report alone, `--output` a file.
+  - Exits `1` with `drift_found` on drift (`--allow-drift`: `0`), and with `drift_incomplete` when nothing drifted but some rules could not be read.

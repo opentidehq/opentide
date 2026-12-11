@@ -64,6 +64,7 @@ Author:
 
 Ship:
   deploy    Deploy rules to platform tenants
+  drift     Compare each tenant's rules with the repository and report drift
   share     Publish objects to intelligence platforms
 
 Workspace:

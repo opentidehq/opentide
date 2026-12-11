@@ -1,5 +1,6 @@
-//! The commands that ship rules: `deploy`, with and without `--dry-run`, and
-//! `share` with its subcommands.
+//! The commands that ship rules: `deploy`, with and without `--dry-run`,
+//! `drift`, its read-only check of the tenants, and `share` with its
+//! subcommands.
 
 use super::Run;
 use super::dispatch::Line;
@@ -26,6 +27,10 @@ impl Run<'_> {
     ) -> std::io::Result<Option<i32>> {
         match command {
             RootCommand::Deploy(deploy) => self.run_deploy(deploy, out, err).map(Some),
+            RootCommand::Drift(args) => {
+                let report = self.drift(args);
+                self.emit_report(&report, out, err).map(Some)
+            }
             RootCommand::Share(share) => {
                 match self.share(share, &line.matches, &line.words.join(" ")) {
                     Ok(report) => self.emit_report(&report, out, err),
@@ -35,6 +40,30 @@ impl Run<'_> {
             }
             _ => Ok(None),
         }
+    }
+
+    /// `opentide drift` (drift-1.0), from its parsed arguments.
+    fn drift(&self, args: &crate::tree::DriftArgs) -> crate::commands::Report {
+        let interrupt = self.host.interrupt.clone();
+        let interrupted = || interrupt.requested();
+        crate::commands::drift::run(
+            &crate::commands::drift::Args {
+                strategies: args.strategy.clone(),
+                platforms: args.platform.iter().map(|value| value.0.clone()).collect(),
+                tenants: args.tenants.clone(),
+                format: args.format.clone(),
+                output: args.output.clone(),
+                allow_drift: args.allow_drift,
+            },
+            &crate::commands::drift::Context {
+                repo: self.globals.repo.as_deref(),
+                env: self.env,
+                cwd: &self.cwd,
+                proxy: self.globals.proxy.as_deref(),
+                version: &self.host.version,
+                interrupted: &interrupted,
+            },
+        )
     }
 
     /// `opentide deploy --dry-run`, from its parsed arguments.

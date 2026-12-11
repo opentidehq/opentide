@@ -1,0 +1,174 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: drift/json/deploy-bodies/unbound-and-unreached
+---
+args: opentide --json drift
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "command": "drift",
+  "duration_ms": 0,
+  "error": "6 rules out of step with the repository",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "drift_found",
+    "crash_log": null,
+    "message": "6 rules out of step with the repository",
+    "suggestion": null
+  },
+  "findings": [
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "name": "Datadog differs by tenant",
+      "platform": "datadog",
+      "reason": "deployment state records no id for the rule on this tenant: it was never deployed, or its state was lost (a deploy would create it, possibly beside a copy the tenant already has)",
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000001"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "name": "Datadog new value",
+      "platform": "datadog",
+      "reason": "deployment state records no id for the rule on this tenant: it was never deployed, or its state was lost (a deploy would create it, possibly beside a copy the tenant already has)",
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000004"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "name": "Datadog ordered condition",
+      "platform": "datadog",
+      "reason": "deployment state records no id for the rule on this tenant: it was never deployed, or its state was lost (a deploy would create it, possibly beside a copy the tenant already has)",
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000005"
+    },
+    {
+      "differences": [],
+      "expect": "disabled",
+      "inflight": null,
+      "name": "Datadog disabled on one tenant",
+      "platform": "datadog",
+      "reason": "datadog tenant 'eu' setup: api_key names the environment variable DATADOG_EU_API_KEY, which is unset",
+      "remote_id": "abc-123-eu",
+      "state": "not_reached",
+      "status": "DISABLED",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000002"
+    },
+    {
+      "differences": [],
+      "expect": "absent",
+      "inflight": null,
+      "name": "Datadog removed",
+      "platform": "datadog",
+      "reason": "datadog tenant 'eu' setup: api_key names the environment variable DATADOG_EU_API_KEY, which is unset",
+      "remote_id": "abc-456-eu",
+      "state": "not_reached",
+      "status": "REMOVED",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000003"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "name": "Datadog differs by tenant",
+      "platform": "datadog",
+      "reason": "deployment state records no id for the rule on this tenant: it was never deployed, or its state was lost (a deploy would create it, possibly beside a copy the tenant already has)",
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000001"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "name": "Datadog new value",
+      "platform": "datadog",
+      "reason": "deployment state records no id for the rule on this tenant: it was never deployed, or its state was lost (a deploy would create it, possibly beside a copy the tenant already has)",
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000004"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "name": "Datadog ordered condition",
+      "platform": "datadog",
+      "reason": "deployment state records no id for the rule on this tenant: it was never deployed, or its state was lost (a deploy would create it, possibly beside a copy the tenant already has)",
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000005"
+    },
+    {
+      "differences": [],
+      "expect": "absent",
+      "inflight": null,
+      "name": "Datadog removed",
+      "platform": "datadog",
+      "reason": "datadog tenant 'us' setup: api_key names the environment variable DATADOG_US_API_KEY, which is unset",
+      "remote_id": "abc-456-us",
+      "state": "not_reached",
+      "status": "REMOVED",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000003"
+    }
+  ],
+  "message": "6 rules out of step with the repository",
+  "next_actions": [
+    {
+      "command": "opentide --json deploy --strategy RELEASE --all --dry-run",
+      "reason": "preview what a deploy would put back on the tenants out of step"
+    }
+  ],
+  "ok": true,
+  "platforms": [
+    {
+      "platform": "datadog",
+      "supported": true,
+      "tenants": [
+        "eu",
+        "us"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "status": "issues",
+  "summary": {
+    "drifted": 0,
+    "in_sync": 0,
+    "inflight": 0,
+    "lingering": 0,
+    "missing": 0,
+    "not_deployed": 6,
+    "not_reached": 3,
+    "rules": 9,
+    "unreadable": 0,
+    "unsupported": 0
+  }
+}
+
+━━━ stderr · empty

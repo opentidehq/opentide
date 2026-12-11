@@ -1,0 +1,155 @@
+{
+  "platform": "datadog",
+  "compiled": "compiled.json",
+  "cases": [
+    {
+      "name": "server",
+      "about": "What Datadog writes itself (id, version, creator, createdAt, defaultTags, isDefault) is not an owned property, never compared.",
+      "action": "update",
+      "held": "held/server.json",
+      "state": "in_sync",
+      "differences": []
+    },
+    {
+      "name": "tenant_owned",
+      "about": "filters and thirdPartyCases are the tenant's: not owned, never a difference.",
+      "action": "update",
+      "held": "held/tenant_owned.json",
+      "state": "in_sync",
+      "differences": []
+    },
+    {
+      "name": "default",
+      "about": "Datadog leaves out an option equal to its default (decreaseCriticalityBasedOnEnv false), and adds hasOptionalGroupByFields false and groupSignalsBy []: absent equals default.",
+      "action": "update",
+      "held": "held/default.json",
+      "state": "in_sync",
+      "differences": []
+    },
+    {
+      "name": "sets",
+      "about": "Tags compare as a set: their order is Datadog's.",
+      "action": "update",
+      "held": "held/sets.json",
+      "state": "in_sync",
+      "differences": []
+    },
+    {
+      "name": "trim_end",
+      "about": "A string's trailing whitespace is Datadog's.",
+      "action": "update",
+      "held": "held/trim_end.json",
+      "state": "in_sync",
+      "differences": []
+    },
+    {
+      "name": "numbers",
+      "about": "Numbers compare by value: 300 = 300.0.",
+      "action": "update",
+      "held": "held/numbers.json",
+      "state": "in_sync",
+      "differences": []
+    },
+    {
+      "name": "disabled",
+      "about": "Turned off in the console.",
+      "action": "update",
+      "held": "held/disabled.json",
+      "state": "drifted",
+      "differences": [
+        {
+          "path": "isEnabled",
+          "kind": "changed"
+        }
+      ]
+    },
+    {
+      "name": "edited",
+      "about": "The query edited and a tag removed in the console: each owned property that differs.",
+      "action": "update",
+      "held": "held/edited.json",
+      "state": "drifted",
+      "differences": [
+        {
+          "path": "queries",
+          "kind": "changed"
+        },
+        {
+          "path": "tags",
+          "kind": "changed"
+        }
+      ]
+    },
+    {
+      "name": "group_signals",
+      "about": "A signal grouping set in the UI: the deploy sends groupSignalsBy [] and would clear it.",
+      "action": "update",
+      "held": "held/group_signals.json",
+      "state": "drifted",
+      "differences": [
+        {
+          "path": "groupSignalsBy",
+          "kind": "changed"
+        }
+      ]
+    },
+    {
+      "name": "message_removed",
+      "about": "An owned property sent and not held.",
+      "action": "update",
+      "held": "held/message_removed.json",
+      "state": "drifted",
+      "differences": [
+        {
+          "path": "message",
+          "kind": "missing"
+        }
+      ]
+    },
+    {
+      "name": "gone",
+      "about": "The id in deployment state reads as 404 (or isDeleted).",
+      "action": "update",
+      "held": null,
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "name": "disable_held_off",
+      "about": "A DISABLEMENT compares isEnabled alone: the rule is off, whatever else it holds.",
+      "action": "disable",
+      "held": "held/disable_held_off.json",
+      "state": "in_sync",
+      "differences": []
+    },
+    {
+      "name": "disable_held_on",
+      "about": "A DISABLEMENT whose rule is still on.",
+      "action": "disable",
+      "held": "held/disable_held_on.json",
+      "state": "drifted",
+      "differences": [
+        {
+          "path": "isEnabled",
+          "kind": "changed"
+        }
+      ]
+    },
+    {
+      "name": "delete_gone",
+      "about": "A DELETION whose rule is gone.",
+      "action": "delete",
+      "held": null,
+      "state": "in_sync",
+      "differences": []
+    },
+    {
+      "name": "delete_held",
+      "about": "A DELETION whose rule is still there.",
+      "action": "delete",
+      "held": "held/delete_held.json",
+      "state": "lingering",
+      "differences": []
+    }
+  ]
+}

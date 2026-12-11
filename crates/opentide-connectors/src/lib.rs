@@ -38,6 +38,7 @@ pub mod crowdstrike;
 pub mod datadog;
 pub mod deadline;
 pub mod deploy;
+pub mod drift;
 pub mod elastic;
 pub mod entra;
 pub mod env;

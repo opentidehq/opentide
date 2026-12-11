@@ -13206,6 +13206,126 @@ exit: 0
     {
       "arguments": [],
       "deprecated": false,
+      "example": "opentide drift",
+      "group": false,
+      "help": "Compare each tenant's rules with the repository and report drift\n\nEvery rule the repository deploys is compiled for each tenant it reaches, as\ndeploy --dry-run compiles it, then read back from the tenant and compared\nby the deploy's own unchanged check. A rule is in sync when the next deploy\nwould send it nothing. Nothing is written to a tenant. Exits 1 when a rule\ndrifted, or could not be read; platforms without a read-back are reported\nunsupported, never in sync.",
+      "name": "drift",
+      "options": [
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--strategy"
+          ],
+          "help": "Read only the tenants that accept this strategy (repeatable): PREVIEW (staging) or RELEASE (production). Default: both",
+          "is_flag": false,
+          "multiple": true,
+          "name": "strategy",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": [
+            "sentinel",
+            "microsoft_defender",
+            "splunk",
+            "sentinel_one",
+            "crowdstrike",
+            "harfanglab",
+            "carbon_black_cloud",
+            "elastic",
+            "sysdig",
+            "bitdefender",
+            "graylog",
+            "exabeam",
+            "google_secops",
+            "datadog"
+          ],
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--platform"
+          ],
+          "help": "Only this platform (repeatable): sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
+          "is_flag": false,
+          "multiple": true,
+          "name": "platform",
+          "required": false,
+          "secondary_flags": [],
+          "type": "choice"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--tenant"
+          ],
+          "help": "Only this tenant, by name (repeatable)",
+          "is_flag": false,
+          "multiple": true,
+          "name": "tenants",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--format"
+          ],
+          "help": "Report format: text, markdown (an issue's body) or json (the report alone)",
+          "is_flag": false,
+          "multiple": false,
+          "name": "format",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--output"
+          ],
+          "help": "Write the --format report to this file instead of stdout; with --json the envelope stays on stdout",
+          "is_flag": false,
+          "multiple": false,
+          "name": "output",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--allow-drift"
+          ],
+          "help": "Report drift and exit 0 (a rule that could not be read still exits 1)",
+          "is_flag": true,
+          "multiple": false,
+          "name": "allow_drift",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        }
+      ],
+      "output_schema": null,
+      "path": "drift",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Compare each tenant's rules with the repository and report drift"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
       "example": "opentide share --dry-run",
       "group": true,
       "help": "Publish objects to intelligence platforms",
@@ -16529,14 +16649,14 @@ exit: 0
       "type": "boolean"
     }
   ],
-  "message": "61 commands",
+  "message": "62 commands",
   "next_actions": [],
   "ok": true,
   "program": "opentide",
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "commands": 61,
+    "commands": 62,
     "groups": 16
   },
   "version": "0.28.1"

@@ -1,0 +1,41 @@
+{
+  "name": "Console login without MFA",
+  "type": "log_detection",
+  "isEnabled": true,
+  "queries": [
+    {
+      "name": "a",
+      "query": "source:cloudtrail @evt.name:ConsoleLogin @additionalEventData.MFAUsed:No",
+      "dataSource": "logs",
+      "aggregation": "count",
+      "groupByFields": [
+        "@usr.name"
+      ],
+      "distinctFields": []
+    }
+  ],
+  "cases": [
+    {
+      "name": "",
+      "status": "high",
+      "condition": "a > 0",
+      "notifications": [
+        "@slack-soc"
+      ]
+    }
+  ],
+  "options": {
+    "detectionMethod": "threshold",
+    "evaluationWindow": 300,
+    "keepAlive": 3600,
+    "maxSignalDuration": 86400,
+    "decreaseCriticalityBasedOnEnv": false
+  },
+  "hasExtendedTitle": false,
+  "message": "## Goal\nA console login without MFA.",
+  "tags": [
+    "source:cloudtrail",
+    "security:attack",
+    "opentide_uuid:7f1c2a40-0c4e-4b1a-9d6e-2f0a3c5e8b71"
+  ]
+}

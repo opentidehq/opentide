@@ -2229,6 +2229,44 @@ variant = "typo-choice"
 args = ["deploy", "--strategy", "PREVEW", "--dry-run"]
 fixtures = ["tide-corpus"]
 
+# drift-1.0 (#3477): `opentide drift` reads each rule back and reports what is
+# not what the next deploy would leave. Without credentials nothing is read:
+# a rule deployment state does not bind on Datadog is `not_deployed`, a bound
+# one on a tenant whose keys are unset `not_reached`; drift wins, exit 1.
+[[case]]
+command = "drift"
+variant = "unbound-and-unreached"
+args = ["drift"]
+fixtures = ["deploy-bodies"]
+
+# The Markdown report written to --output, the envelope on stdout (the form CI
+# uses), one strategy's tenants.
+[[case]]
+command = "drift"
+variant = "markdown-output"
+args = ["drift", "--strategy", "RELEASE", "--format", "markdown", "--output", "opentide-reports/drift.md"]
+fixtures = ["deploy-bodies"]
+
+# A platform without a read-back is `unsupported`, never in sync: nothing is
+# compared, so the run is skipped and exits 0.
+[[case]]
+command = "drift"
+variant = "unsupported"
+args = ["drift", "--platform", "sysdig"]
+fixtures = ["tide-corpus"]
+
+[[case]]
+command = "drift"
+variant = "bad-format"
+args = ["drift", "--format", "yaml"]
+fixtures = ["deploy-bodies"]
+
+[[case]]
+command = "drift"
+variant = "typo-strategy"
+args = ["drift", "--strategy", "PREVEW"]
+fixtures = ["deploy-bodies"]
+
 # Tenant-contacting: recorded as its failure without tenants.
 [[case]]
 command = "deploy"

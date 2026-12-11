@@ -641,6 +641,50 @@ pub struct MigrateVocabScopeArgs {
     pub force: bool,
 }
 
+/// `opentide drift` (drift-1.0).
+#[derive(Debug, Args)]
+pub struct DriftArgs {
+    #[arg(
+        long = "strategy",
+        help = "Read only the tenants that accept this strategy (repeatable): PREVIEW (staging) or RELEASE (production). Default: both",
+        action = clap::ArgAction::Append,
+        value_name = "STRATEGY"
+    )]
+    pub strategy: Vec<String>,
+    #[arg(
+        long = "platform",
+        help = "Only this platform (repeatable): sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
+        action = clap::ArgAction::Append,
+        value_name = "PLATFORM",
+        value_parser = PlatformName
+    )]
+    pub platform: Vec<PlatformValue>,
+    #[arg(
+        long = "tenant",
+        help = "Only this tenant, by name (repeatable)",
+        action = clap::ArgAction::Append,
+        value_name = "NAME"
+    )]
+    pub tenants: Vec<String>,
+    #[arg(
+        long = "format",
+        help = "Report format: text, markdown (an issue's body) or json (the report alone)",
+        value_name = "FORMAT"
+    )]
+    pub format: Option<String>,
+    #[arg(
+        long = "output",
+        help = "Write the --format report to this file instead of stdout; with --json the envelope stays on stdout",
+        value_name = "FILE"
+    )]
+    pub output: Option<String>,
+    #[arg(
+        long = "allow-drift",
+        help = "Report drift and exit 0 (a rule that could not be read still exits 1)"
+    )]
+    pub allow_drift: bool,
+}
+
 /// `opentide doctor`.
 #[derive(Debug, Args)]
 pub struct DoctorArgs {
@@ -1874,6 +1918,13 @@ pub enum RootCommand {
         subcommand_value_name = "COMMAND"
     )]
     Deploy(DeployArgs),
+    #[command(
+        name = "drift",
+        about = "Compare each tenant's rules with the repository and report drift",
+        long_about = "Compare each tenant's rules with the repository and report drift\n\nEvery rule the repository deploys is compiled for each tenant it reaches, as\ndeploy --dry-run compiles it, then read back from the tenant and compared\nby the deploy's own unchanged check. A rule is in sync when the next deploy\nwould send it nothing. Nothing is written to a tenant. Exits 1 when a rule\ndrifted, or could not be read; platforms without a read-back are reported\nunsupported, never in sync.",
+        after_help = "Examples:\n  $ opentide drift\n  $ opentide drift --strategy RELEASE --platform datadog --tenant prod\n  $ opentide --json drift --format markdown --output opentide-reports/drift.md"
+    )]
+    Drift(DriftArgs),
     #[command(
         name = "share",
         about = "Publish objects to intelligence platforms",
