@@ -329,8 +329,12 @@ exit: 0
       "meaning": "A condition mixes `&&` and `||` without parentheses, and Datadog does not document their precedence in a condition."
     },
     {
+      "code": "datadog_create_confirmed",
+      "meaning": "A Datadog create went unconfirmed, and the org's rules held the rule it made: its id is recorded."
+    },
+    {
       "code": "datadog_create_unconfirmed",
-      "meaning": "A Datadog create got no answer, or a server error, so it may or may not have happened."
+      "meaning": "A Datadog create got no answer, or a server error, and deploy could not find out whether it happened."
     },
     {
       "code": "datadog_curly_quote",
@@ -415,6 +419,10 @@ exit: 0
     {
       "code": "datadog_rule_default",
       "meaning": "The id a deployment state names is a Datadog default rule, which opentide never changes."
+    },
+    {
+      "code": "datadog_rule_duplicated",
+      "meaning": "A Datadog create went unconfirmed, and more than one of the org's rules holds the rule's uuid tag."
     },
     {
       "code": "datadog_rule_invalid",
@@ -2281,13 +2289,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "567 diagnostic codes",
+  "message": "569 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 567
+    "codes": 569
   }
 }
 

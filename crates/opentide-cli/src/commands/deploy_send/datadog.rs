@@ -71,7 +71,9 @@ impl Sender<'_, '_> {
             return Ok(());
         }
         connection.mark_opened();
-        self.run_tenant(
+        // Up to four rules' requests at once (#3415), each rule reported in
+        // plan order.
+        self.run_tenant_at_once(
             platform,
             &tenant,
             &connection,
@@ -79,28 +81,26 @@ impl Sender<'_, '_> {
             planned,
             log,
             false,
-            &mut |sender, _, log, (rule, action)| sender.datadog_prepare(batch, rule, action, log),
+            &mut |sender, _, _, (rule, action)| sender.datadog_prepare(batch, rule, action),
+            opentide_connectors::datadog::RULES_AT_ONCE,
         )
     }
 
-    /// One Datadog rule's request: compiled for the tenant. The rule is
-    /// reported when it has none.
+    /// One Datadog rule's request: compiled for the tenant. A rule that has
+    /// none is reported in its turn ([`Prep::Report`]), after the rules
+    /// before it that are still on the wire.
     fn datadog_prepare(
         &mut self,
         batch: &Batch,
         rule: &opentide_compile::Rule,
         action: &Planned,
-        log: &mut DeployLog<'_>,
     ) -> Result<Prep, Raised> {
         let platform = opentide_compile::datadog::PLATFORM;
         let tenant = batch.tenant.name.clone();
         let result = RuleResult::new(platform, Some(&tenant), &rule.uuid, &rule.name);
         let strategy = match self.strategy_of(rule, platform) {
             Ok(strategy) => strategy,
-            Err(raised) => {
-                self.close(log, result, Err(raised))?;
-                return Ok(Prep::Next);
-            }
+            Err(raised) => return Ok(Prep::Report(Box::new((result, raised)))),
         };
         // The dry run's compile ([`Compiler`]), so it shows this body. A
         // disable is compiled without the tenant there (RFC §8.2).
@@ -114,8 +114,7 @@ impl Sender<'_, '_> {
             Ok(request) => request,
             Err(error) => {
                 let raised = Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name));
-                self.close(log, result, Err(raised))?;
-                return Ok(Prep::Next);
+                return Ok(Prep::Report(Box::new((result, raised))));
             }
         };
         let refusal = self.recreate_refusal(&rule.uuid, platform, &tenant);

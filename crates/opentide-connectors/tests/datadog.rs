@@ -1108,6 +1108,58 @@ async fn a_429_waits_out_the_reset_and_sends_the_same_request_again() {
     );
 }
 
+/// #3415: rules deployed at once each wait out their own `429` and send
+/// the same request again; the others are not held back, and the run's
+/// listings are shared.
+#[tokio::test]
+async fn rules_deployed_at_once_each_wait_out_their_own_rate_limit() {
+    let stand = Stand::start().await;
+    stand.validation(204, 2).await;
+    let limited = rule(Action::Create);
+    let mut other = rule(Action::Create);
+    if let Json::Object(body) = &mut other.body {
+        body.insert("name".into(), Json::Str("Other".to_owned()));
+    }
+    Mock::given(method("POST"))
+        .and(path(RULES))
+        .and(body_partial_json(serde_json::json!({"name": "Other"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json({
+            let mut rule = stored(1);
+            rule["id"] = "other-id".into();
+            rule
+        }))
+        .expect(1)
+        .with_priority(1)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(429).insert_header("X-RateLimit-Reset", "4"))
+        .up_to_n_times(1)
+        .with_priority(2)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(200).set_body_json(stored(1)))
+        .expect(1)
+        .with_priority(3)
+        .mount(&stand.server)
+        .await;
+    let listings = datadog::Listings::default();
+    let first = stand.session();
+    let second = stand.session();
+    let (limited, other) = tokio::join!(
+        datadog::deploy_rule_with(&first, &limited, &listings),
+        datadog::deploy_rule_with(&second, &other, &listings),
+    );
+    let (limited, other) = (limited.unwrap(), other.unwrap());
+    assert_eq!(limited.state, IdChange::Record(ID.to_owned()));
+    assert_eq!(other.state, IdChange::Record("other-id".to_owned()));
+    assert_eq!(stand.slept(), [Duration::from_secs(4)]);
+    assert_eq!(stand.requests("POST", RULES).await.len(), 3);
+}
+
 #[tokio::test]
 async fn a_long_or_endless_rate_limit_fails_the_rule() {
     // A reset more than 120 seconds away is not waited for.

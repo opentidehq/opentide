@@ -23,6 +23,7 @@ mod isolate;
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use opentide_cassette::{Cassette, Mode, Proxy, Redaction};
 use opentide_cli::commands::deploy_send::{Args, Context, Lines, Sent, run};
@@ -2281,6 +2282,240 @@ fn only_a_bare_all_notes_the_deprecated_blocks_it_leaves_out() {
     };
     assert_eq!(noted(None), 1);
     assert_eq!(noted(Some(false)), 0);
+}
+
+/// #3415: a tenant's Datadog rules go four at a time. The creates of the
+/// first four are on the wire together and answer in reverse; the fifth is
+/// sent only once all four answered; the rows, their log lines and the ids
+/// recorded follow the plan's order whatever order the answers came in.
+#[test]
+fn datadog_sends_four_rules_at_once_and_reports_them_in_plan_order() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, env) = datadog_stand(&server);
+    let names = ["R1", "R2", "R3", "R4", "R5", "R6"];
+    let rules: Vec<(String, String)> = names
+        .iter()
+        .enumerate()
+        .map(|(at, name)| {
+            let uuid = format!("00000000-0000-4000-8099-0000000000e{at}");
+            (
+                format!("{at}.yaml"),
+                rule(name, &uuid, &format!("{name}."), DATADOG_BLOCK),
+            )
+        })
+        .collect();
+    let files: Vec<(&str, String)> = rules
+        .iter()
+        .map(|(file, text)| (file.as_str(), text.clone()))
+        .collect();
+    let ws = workspace("datadog", "eu", &setup, &files);
+    // When each create arrived, and how long its answer took.
+    let received: Arc<Mutex<Vec<(std::time::Instant, Duration)>>> = Arc::default();
+    let seen = Arc::clone(&received);
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(6)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules"))
+            .respond_with(move |request: &wiremock::Request| {
+                let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                let name = stored["name"].as_str().unwrap().to_owned();
+                let at: u64 = name[1..].parse().unwrap();
+                // R1 answers last in its window, R4 first.
+                let delay = Duration::from_millis(if at <= 4 { (5 - at) * 250 } else { 100 });
+                seen.lock()
+                    .unwrap()
+                    .push((std::time::Instant::now(), delay));
+                stored["id"] = format!("id-{name}").into();
+                stored["version"] = 1.into();
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(stored)
+                    .set_delay(delay)
+            })
+            .expect(6)
+            .mount(&server)
+            .await;
+    });
+    let buffer = Buffer::default();
+    let args = Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        all: true,
+        platform: Some("datadog".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let (sent, lines) = deploy_into(
+        ws.path(),
+        &args,
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+        &buffer,
+    );
+    rt.block_on(server.verify());
+    // At most four creates were ever on the wire at once, and four were.
+    let spans = on_the_wire(&received.lock().unwrap());
+    assert_eq!(most_at_once(&spans), 4, "{spans:?}");
+    // The fifth went only after the slowest of the first four answered.
+    assert!(
+        spans[4].0 >= spans[0].0 + Duration::from_millis(1000),
+        "{spans:?}"
+    );
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let order: Vec<&str> = results
+        .iter()
+        .map(|row| row.get("name").and_then(Json::as_str).unwrap())
+        .collect();
+    assert_eq!(order, names);
+    for row in results {
+        let name = row.get("name").and_then(Json::as_str).unwrap();
+        assert_eq!(
+            row.get("external_id").and_then(Json::as_str),
+            Some(format!("id-{name}").as_str()),
+            "{row:?}"
+        );
+    }
+    let printed: Vec<usize> = names
+        .iter()
+        .map(|name| lines.find(&format!("{name} ")).unwrap_or(usize::MAX))
+        .collect();
+    let mut sorted = printed.clone();
+    sorted.sort_unstable();
+    assert_eq!(printed, sorted, "{lines}");
+    assert!(!printed.contains(&usize::MAX), "{lines}");
+}
+
+/// When each request was on the wire, from its arrival and how long its
+/// answer took, in order of arrival.
+fn on_the_wire(
+    received: &[(std::time::Instant, Duration)],
+) -> Vec<(std::time::Instant, std::time::Instant)> {
+    let mut spans: Vec<_> = received
+        .iter()
+        .map(|(at, delay)| (*at, *at + *delay))
+        .collect();
+    spans.sort();
+    spans
+}
+
+/// The most requests of *spans* on the wire at one time.
+fn most_at_once(spans: &[(std::time::Instant, std::time::Instant)]) -> usize {
+    spans
+        .iter()
+        .map(|(start, _)| {
+            spans
+                .iter()
+                .filter(|(from, to)| from <= start && start < to)
+                .count()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// #3415: a Datadog rule that fails before it is sent (its compile for the
+/// tenant fails) is reported in its turn, between the rules sent at once
+/// around it.
+#[test]
+fn a_datadog_rule_that_fails_before_it_is_sent_is_reported_in_its_turn() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, env) = datadog_stand(&server);
+    // An alias the tenant's notifications do not hold: the compile for the
+    // tenant fails, before any request.
+    let broken = DATADOG_BLOCK.replace("notify: [soc]", "notify: [nobody]");
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[
+            (
+                "a.yaml",
+                rule(
+                    "First",
+                    "00000000-0000-4000-8099-0000000000f1",
+                    "First.",
+                    DATADOG_BLOCK,
+                ),
+            ),
+            (
+                "b.yaml",
+                rule(
+                    "Broken",
+                    "00000000-0000-4000-8099-0000000000f2",
+                    "Broken.",
+                    &broken,
+                ),
+            ),
+            (
+                "c.yaml",
+                rule(
+                    "Third",
+                    "00000000-0000-4000-8099-0000000000f3",
+                    "Third.",
+                    DATADOG_BLOCK,
+                ),
+            ),
+        ],
+    );
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules"))
+            .respond_with(|request: &wiremock::Request| {
+                let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                let first = stored["name"] == "First";
+                stored["id"] = format!("id-{}", stored["name"].as_str().unwrap()).into();
+                stored["version"] = 1.into();
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(stored)
+                    .set_delay(Duration::from_millis(if first { 300 } else { 0 }))
+            })
+            .expect(2)
+            .mount(&server)
+            .await;
+    });
+    let (sent, _) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let rows: Vec<(&str, &str)> = results
+        .iter()
+        .map(|row| {
+            (
+                row.get("name").and_then(Json::as_str).unwrap(),
+                row.get("status").and_then(Json::as_str).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("First", "deployed"),
+            ("Broken", "failed"),
+            ("Third", "deployed")
+        ],
+        "{results:?}"
+    );
 }
 
 /// An Exabeam rule the tenant lost, while git ignores deployment state: it

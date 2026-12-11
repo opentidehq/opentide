@@ -371,6 +371,8 @@ A Splunk schedule opentide draws (a `frequency` with no `custom_time`) takes its
 
 A Datadog rule is read with a `GET` by its stored id before it is written, and updated only when a property opentide writes differs from the compiled body: its name, whether it is enabled, its queries, cases, options, message, tags (as a set), signal grouping and title setting. Properties Datadog adds (`id`, `version`, `defaultTags`, …) and defaults it fills in for a property the body leaves out are not differences. An unchanged rule is sent nothing and its row's `action` is `unchanged`.
 
+A tenant's Datadog rules are deployed four at a time: the requests of up to four rules are on the wire together, and the rows of those four are printed, and their ids recorded, in plan order once all four answered. Every other platform sends one rule at a time. A Datadog create that gets no answer, or a `5xx`, is looked for among the org's custom rules by its `opentide_uuid:<uuid>` tag before the rule fails: none, the create is sent once more; one, its id is recorded and the row is `created`, with the warning `datadog_create_confirmed`; more than one, the rule fails `datadog_rule_duplicated`, naming them. A listing that fails keeps the rule `datadog_create_unconfirmed`.
+
 The other platforms still write each selected rule, each for its own reason:
 
 | Platform | Why it is rewritten |

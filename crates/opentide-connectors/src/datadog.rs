@@ -156,6 +156,9 @@ pub const CREATE_UNCONFIRMED: &str = "datadog_create_unconfirmed";
 pub const CREATE_CONFIRMED: &str = "datadog_create_confirmed";
 /// More than one rule of the org holds the rule's `opentide_uuid` tag.
 pub const RULE_DUPLICATED: &str = "datadog_rule_duplicated";
+/// The rules of one tenant deployed at once (#3415): their requests go
+/// together, and each rule is reported in plan order.
+pub const RULES_AT_ONCE: usize = 4;
 /// The rules a page of the org's listing asks for: Datadog's largest page.
 pub const LISTING_PAGE: usize = 100;
 /// The most pages of the org's listing read: a listing longer than
@@ -935,8 +938,11 @@ fn listed(rule: Json) -> Option<Listed> {
 #[derive(Debug, Default)]
 pub struct Listings {
     ticks: std::sync::atomic::AtomicU64,
-    taken: std::sync::Mutex<std::collections::BTreeMap<String, (u64, Arc<Vec<Listed>>)>>,
+    taken: std::sync::Mutex<Taken>,
 }
+
+/// The listings kept, by tenant: the tick each began at, and its rules.
+type Taken = std::collections::BTreeMap<String, (u64, Arc<Vec<Listed>>)>;
 
 impl Listings {
     /// The next tick: a create sent, or a listing begun.
@@ -946,10 +952,7 @@ impl Listings {
             .saturating_add(1)
     }
 
-    fn taken(
-        &self,
-    ) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, (u64, Arc<Vec<Listed>>)>>
-    {
+    fn taken(&self) -> std::sync::MutexGuard<'_, Taken> {
         self.taken
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
