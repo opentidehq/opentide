@@ -111,7 +111,7 @@ All proven by `compiler.json` (each operator against `CHARBUF`, `BYTEBUF`, `BOOL
 | `IPNET`, `IPV4NET`, `IPV6NET` | `address/len`, IPv4 mask 0–32 | yes; IPv6 mask 0–128 |
 | `CHARBUF`, `FSPATH`, `FSRELPATH`, `BYTEBUF` | anything without a NUL byte | yes |
 | `regex` | the pattern compiles | yes, with an RE2-compatible engine (Rust `regex`) |
-| `evt.type` values | a name of the event table or a syscall name (`unknown event type`) | yes, error |
+| `evt.type` values | a name of the event table or a syscall name (`unknown event type`) | yes, error; a warning in a Sysdig block, where the agent may know events libsinsp lacks |
 
 ## Transformers
 
@@ -187,4 +187,4 @@ Counts agree with all 15 warnings of `compiler.json`.
 - A port given as a service name is a warning: whether it resolves depends on the agent host's `/etc/services`.
 - Not reported: unused macros and lists (`LOAD_UNUSED_*`), `skip-if-unknown-filter`, `warn_evttypes`: the block has no keys for them.
 - Fields the Sysdig agent adds beyond libsinsp and the published plugins are unknown: an error, as on Falco OSS.
-- **Documented differences from Falco OSS**, the only ones the oracle allows: an undefined macro or list, and a tuning of a rule the default rules do not have. Falco OSS refuses them; on a Sysdig tenant either may be one Sysdig manages, so the engine warns (`falco_unknown_macro`, `falco_unknown_list`, `falco_unknown_rule`).
+- **Documented differences from Falco OSS**, the only ones the oracle allows: an undefined macro or list, a tuning of a rule the default rules do not have, and an event type libsinsp's table lacks. Falco OSS refuses them; on a Sysdig tenant the first three may be ones Sysdig manages and the event one the Sysdig agent knows, so the engine warns (`falco_unknown_macro`, `falco_unknown_list`, `falco_unknown_rule`, `falco_unknown_event`).
