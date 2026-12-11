@@ -1,0 +1,15 @@
+{
+  "object_uuid": "00000000-0000-4000-8003-000000000305",
+  "platforms": {
+    "sysdig": {
+      "eu3": {
+        "append": false,
+        "id": "5130",
+        "kind": "list",
+        "name": "ci_images_before",
+        "version": 1
+      }
+    }
+  },
+  "schema": "deployment.state::1.0"
+}

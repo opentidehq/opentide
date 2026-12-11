@@ -604,7 +604,12 @@ pub(crate) fn reported(run: &Run, workspace: &Workspace) -> Vec<Json> {
             } else {
                 Vec::new()
             };
-            Some(item.row(action, &referrers))
+            // As a rule's `retirable` row: it is not retired yet.
+            let mut row = item.row(action, &referrers);
+            if let Json::Object(members) = &mut row {
+                members.take("retired");
+            }
+            Some(row)
         })
         .collect()
 }

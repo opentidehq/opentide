@@ -137,6 +137,7 @@ pub const FIXTURES: &[&str] = &[
     "defender-output",
     "deploy-tenants",
     "deploy-bodies",
+    "deploy-falco-definitions",
     "deploy-tenants-sysdig",
     "deploy-push",
     "deploy-push-production",
@@ -226,6 +227,10 @@ pub fn fixture(name: &str, ws: &Path) {
         "defender-output" => copy_tree(&repo().join("tests/golden/fixtures/defender-output"), ws),
         "deploy-tenants" => copy_tree(&repo().join("tests/golden/fixtures/deploy-tenants"), ws),
         "deploy-bodies" => copy_tree(&repo().join("tests/golden/fixtures/deploy-bodies"), ws),
+        "deploy-falco-definitions" => copy_tree(
+            &repo().join("tests/golden/fixtures/deploy-falco-definitions"),
+            ws,
+        ),
         // Every platform but Sysdig disabled (UC-4.4c): a deploy without
         // --platform sends to Sysdig's stand-in alone.
         "deploy-tenants-sysdig" => {

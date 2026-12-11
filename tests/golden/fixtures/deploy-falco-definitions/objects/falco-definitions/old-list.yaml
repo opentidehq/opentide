@@ -1,0 +1,19 @@
+name: A list nobody names any more
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000304
+  schema: falco::1.0
+  version: 1
+  created: '2026-12-11'
+  modified: '2026-12-11'
+  tlp: clear
+  author: Detection Engineering
+description: |
+  Why this definition exists.
+falco:
+  list: old_images
+  items: [registry.example.com/old]
+configurations:
+  sysdig:
+    enabled: true
+    status: REMOVED
+    tenants: [eu3]

@@ -1,0 +1,15 @@
+{
+  "object_uuid": "00000000-0000-4000-8003-000000000303",
+  "platforms": {
+    "sysdig": {
+      "eu3": {
+        "append": true,
+        "id": "7302",
+        "kind": "macro",
+        "name": "user_known_write_below_etc_activities",
+        "version": 2
+      }
+    }
+  },
+  "schema": "deployment.state::1.0"
+}

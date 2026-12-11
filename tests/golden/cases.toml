@@ -284,6 +284,11 @@ source = "tests/golden/fixtures/deploy-tenants"
 about = "`deploy-tenants` whose Sysdig bindings record the rules under earlier names: Sysdig keeps a rule's name on update, so a deploy replaces both, and the dry run's rows carry `replaces` and `replaces_name` (#3509)"
 edits = [{ path = ".opentide/states/deployment/00000000-0000-4000-8047-000000000032.json", find = "\"name\": \"Sysdig rule the tenant lost\"", replace = "\"name\": \"Sysdig rule before its rename\"" }, { path = ".opentide/states/deployment/00000000-0000-4000-8047-000000000033.json", find = "\"name\": \"Sysdig rule to disable the tenant lost\"", replace = "\"name\": \"Sysdig rule to disable before its rename\"" }]
 
+[fixtures.deploy-falco-definitions]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-falco-definitions"
+about = "a Sysdig workspace with two tenants and `falco::1.0` definitions in every state: a list to update, an append to create on one tenant, an append and a base whose status deletes them, a list renamed since the deployment state recorded it, and a shard whose object is gone (#3457)"
+
 [fixtures.deploy-defender-read-refused]
 kind = "copy"
 source = "tests/golden/fixtures/deploy-tenants"
@@ -2375,6 +2380,32 @@ command = "deploy"
 variant = "dry-run-sysdig-replace"
 args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-sysdig-renamed"]
+
+# #3457: the dry run shows one row per definition and tenant (`create`,
+# `update`, `replace`, `delete`, `retirable`) with its `kind` and `append`,
+# the orphan shard of a deleted object in `retirable`, and sends nothing.
+[[case]]
+command = "deploy"
+variant = "dry-run-falco-definitions"
+args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-falco-definitions"]
+
+# #3457: a run that retires definitions shows the base its object asks to
+# delete as a `retire` row; `--prune` shows the orphan's append as a `delete`.
+[[case]]
+command = "deploy"
+variant = "dry-run-falco-definitions-retire"
+args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "RELEASE", "--all", "--prune", "--retire-definitions", "--keep-deprecated"]
+fixtures = ["deploy-falco-definitions"]
+
+# #3457: `--retire-definitions` reads the whole workspace for what names a
+# base, so a run narrowed by `--uuid`, or one that is not a RELEASE run, is a
+# usage error (exit 2).
+[[case]]
+command = "deploy"
+variant = "retire-definitions-not-release"
+args = ["deploy", "--dry-run", "--strategy", "PREVIEW", "--retire-definitions", "--all"]
+fixtures = ["deploy-falco-definitions"]
 
 # #1657: retiring a Splunk rule also deletes the saved searches an earlier
 # name of it left, which only the tenant knows: a dry run that plans only a

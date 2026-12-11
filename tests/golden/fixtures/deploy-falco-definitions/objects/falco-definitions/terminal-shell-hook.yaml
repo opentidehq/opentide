@@ -1,0 +1,22 @@
+name: CI shells in build containers
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000302
+  schema: falco::1.0
+  version: 1
+  created: '2026-12-11'
+  modified: '2026-12-11'
+  tlp: clear
+  author: Detection Engineering
+description: |
+  Why this definition exists.
+falco:
+  macro: user_expected_terminal_shell_in_container_conditions
+  append: true
+  condition: >
+    or (proc.pname in (ci_runners)
+    and container.image.repository startswith registry.example.com/ci/)
+configurations:
+  sysdig:
+    enabled: true
+    status: PRODUCTION
+    tenants: [eu3]
