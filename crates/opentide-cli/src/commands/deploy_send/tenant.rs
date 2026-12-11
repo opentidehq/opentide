@@ -122,10 +122,9 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
             return false;
         }
         let named = opentide_compile::datadog::referenced_rules(rule.rule());
-        !named.is_empty()
-            && window
-                .iter()
-                .any(|before| named.iter().any(|uuid| *uuid == before.rule().uuid))
+        window
+            .iter()
+            .any(|before| named.iter().any(|uuid| *uuid == before.rule().uuid))
     }
 
     fn prepare(&mut self, rule: &R) -> Result<Prepare, Raised> {
