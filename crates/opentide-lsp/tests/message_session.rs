@@ -789,11 +789,11 @@ configurations:
     assert_eq!(at("sentinel_lookback"), [line("lookback:")], "{found:#?}");
 }
 
-/// A Microsoft Defender block past the limits Microsoft documents (#1890):
-/// the editor shows the alert's advisories (`validate`'s) and a continuous
-/// rule's NRT finding (the query's analysis), where each is broken.
+/// A Microsoft Defender block past the limits Graph enforces (#1890, #3500):
+/// the editor shows the alert's errors (`validate`'s) and a continuous
+/// rule's NRT warning (the query's analysis), where each is broken.
 #[test]
-fn a_defender_block_past_its_documented_limits_is_shown() {
+fn a_defender_block_past_its_limits_is_shown() {
     let mut session = start(Value::Null);
     let details = (1..=21)
         .map(|n| format!("        Detail{n}: Column{n}\n"))
@@ -832,12 +832,12 @@ configurations:
         &text,
     );
     let line_of = |needle: &str| text.lines().position(|l| l.contains(needle)).unwrap();
-    let at = |code: &str| -> Vec<(u64, u64)> {
+    let at = |code: &str, severity: u64| -> Vec<(u64, u64)> {
         found
             .iter()
             .filter(|d| d["code"] == code)
             .map(|d| {
-                assert_eq!(d["severity"], 2, "{d}");
+                assert_eq!(d["severity"], severity, "{d}");
                 (
                     d["range"]["start"]["line"].as_u64().unwrap(),
                     d["range"]["start"]["character"].as_u64().unwrap(),
@@ -847,12 +847,12 @@ configurations:
     };
     let line = |needle: &str| u64::try_from(line_of(needle)).unwrap();
     assert_eq!(
-        at("microsoft_defender_nrt_query"),
+        at("microsoft_defender_nrt_query", 2),
         [(line("// servers only"), 6)],
         "{found:#?}"
     );
     assert_eq!(
-        at("microsoft_defender_placeholder_limit")
+        at("microsoft_defender_placeholder_limit", 1)
             .into_iter()
             .map(|(line, _)| line)
             .collect::<Vec<_>>(),
@@ -860,7 +860,7 @@ configurations:
         "{found:#?}"
     );
     assert_eq!(
-        at("microsoft_defender_custom_details_limit")
+        at("microsoft_defender_custom_details_limit", 1)
             .into_iter()
             .map(|(line, _)| line)
             .collect::<Vec<_>>(),
@@ -938,10 +938,10 @@ configurations:
     assert!(labels.contains(&"registry"), "{labels:?}");
 }
 
-/// #1884: a Microsoft Defender entity mapping Graph refuses is shown as the
-/// author types, as `validate` reports it: an error on the mapping that
-/// names the missing field, and the impacted-asset warning on an account
-/// mapped by name alone. With its key, the error goes.
+/// #1884, #3500: a Microsoft Defender entity mapping Graph refuses is shown
+/// as the author types, as `validate` reports it: an error on a mapping of
+/// more than four fields, and the impacted-asset warning on an account
+/// mapped by name alone. Split in two, the error goes.
 #[test]
 fn a_defender_entity_mapping_graph_refuses_is_shown_as_you_type() {
     let mut session = start(Value::Null);
@@ -967,10 +967,14 @@ configurations:
       accounts:
         - upn: InitiatingProcessAccountUpn
         - name: AccountName
-      registry_values:
+      hosts:
 ";
     let uri = "objects/rules/defender.yaml";
-    let text = format!("{head}        - value_name: RegistryValueName\n");
+    let text = format!(
+        "{head}        - device_id: DeviceId\n          name: DeviceName\n          dns_domain: \
+         DeviceDnsDomain\n          netbios_name: DeviceNetBiosName\n          nt_domain: \
+         DeviceNtDomain\n"
+    );
     let found = open(&mut session, uri, "opentide-yaml", &text);
     let line = |needle: &str| text.lines().position(|l| l.contains(needle)).unwrap();
     let error = found
@@ -980,11 +984,11 @@ configurations:
     assert_eq!(error["severity"], 1, "an error: {error}");
     assert_eq!(
         error["range"]["start"]["line"],
-        line("- value_name: RegistryValueName"),
+        line("- device_id: DeviceId"),
         "{error}"
     );
     let message = error["message"].as_str().unwrap();
-    assert!(message.contains("RegKey"), "{message}");
+    assert!(message.contains("5 fields"), "{message}");
     let warning = found
         .iter()
         .find(|d| d["code"] == "microsoft_defender_impacted_asset_identifier")
@@ -996,8 +1000,11 @@ configurations:
         "{warning}"
     );
 
-    let keyed =
-        format!("{head}        - key: RegistryKey\n          value_name: RegistryValueName\n");
+    let keyed = format!(
+        "{head}        - device_id: DeviceId\n          name: DeviceName\n          dns_domain: \
+         DeviceDnsDomain\n        - netbios_name: DeviceNetBiosName\n          nt_domain: \
+         DeviceNtDomain\n"
+    );
     let replies = send(
         &mut session,
         json!({

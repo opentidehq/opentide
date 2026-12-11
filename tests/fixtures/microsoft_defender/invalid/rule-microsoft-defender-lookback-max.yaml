@@ -1,0 +1,25 @@
+# A lookback of 31 days, over the 30 Graph accepts. Expected constraint code: microsoft_defender_lookback.
+name: Microsoft Defender invalid block (rule-microsoft-defender-lookback-max.yaml)
+metadata:
+  uuid: b1a7c679-912f-4c09-9891-18eb201eee81
+  schema: rule::1.0
+  version: 1
+  created: "2026-11-24"
+  modified: "2026-11-24"
+  tlp: clear
+description: |
+  Invalid Microsoft Defender block fixture.
+response:
+  alert_severity: Medium
+configurations:
+  microsoft_defender:
+    enabled: true
+    schema: platform::microsoft_defender::1.0
+    status: STAGING
+    query: DeviceProcessEvents | take 1
+    schedule:
+      frequency: 1H
+      lookback: 31D
+    entities:
+      hosts:
+        - device_id: DeviceId

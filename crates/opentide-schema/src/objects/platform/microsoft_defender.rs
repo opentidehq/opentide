@@ -45,7 +45,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 
-pub use checks::{CONSTRAINT_CODES, Finding, block_codes, block_findings};
+pub use checks::{
+    CONSTRAINT_CODES, CUSTOM_DETAILS_LIMIT, Finding, PLACEHOLDER_LIMIT, block_codes, block_findings,
+};
 
 /// The platform's key under `configurations`.
 pub const PLATFORM: &str = "microsoft_defender";
@@ -61,29 +63,16 @@ pub const NO_ENTITIES: &str = opentide_core::codes::MICROSOFT_DEFENDER_NO_ENTITI
 pub const IMPACTED_ASSET_IDENTIFIER: &str =
     opentide_core::codes::MICROSOFT_DEFENDER_IMPACTED_ASSET_IDENTIFIER;
 
-/// The advisory of `alert.custom_details` past Defender's documented limits
-/// ([`MAX_CUSTOM_DETAILS`], [`MAX_CUSTOM_DETAILS_BYTES`]).
-pub const CUSTOM_DETAILS_LIMIT: &str =
-    opentide_core::codes::MICROSOFT_DEFENDER_CUSTOM_DETAILS_LIMIT;
-
-/// The advisory of an alert title or description that references more
-/// columns than Defender documents ([`MAX_PLACEHOLDER_COLUMNS`]).
-pub const PLACEHOLDER_LIMIT: &str = opentide_core::codes::MICROSOFT_DEFENDER_PLACEHOLDER_LIMIT;
-
 /// Every advisory [`advisories`] reports.
-pub const ADVISORY_CODES: [&str; 4] = [
-    NO_ENTITIES,
-    IMPACTED_ASSET_IDENTIFIER,
-    CUSTOM_DETAILS_LIMIT,
-    PLACEHOLDER_LIMIT,
-];
+pub const ADVISORY_CODES: [&str; 2] = [NO_ENTITIES, IMPACTED_ASSET_IDENTIFIER];
 
 /// The most custom details a rule takes. Microsoft's custom detection docs
 /// (<https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules>,
 /// "Add custom details", read 2026-11-26): "Each rule is limited to up to 20
-/// key-value pairs of custom details." Whether Graph refuses a 21st is not
-/// documented (microsoft-defender-tenant-test.md, step 9), so it is an
-/// advisory.
+/// key-value pairs of custom details." Graph refuses a 21st when it creates
+/// the rule (observed 2026-12-11: "customDetails cannot contain more than 20
+/// entries (received 21)."), so more is an error
+/// (`microsoft_defender_custom_details_limit`).
 pub const MAX_CUSTOM_DETAILS: usize = 20;
 
 /// The most bytes an alert's custom details may hold, names and values
@@ -98,7 +87,22 @@ pub const MAX_CUSTOM_DETAILS_BYTES: usize = 4096;
 /// The most columns `alert.title` or `alert.description` may reference as
 /// `{{Column}}`. The same docs ("Create a dynamic alert title and
 /// description"): "You can reference up to three columns in each field."
+/// Graph refuses a fourth when it enables the rule (observed 2026-12-11:
+/// "Dynamic properties in alertTitle and alertDescription must not exceed 3
+/// fields."), so more is an error (`microsoft_defender_placeholder_limit`).
 pub const MAX_PLACEHOLDER_COLUMNS: usize = 3;
+
+/// The most identifier fields one entity mapping sets. Graph refuses more
+/// when it enables the rule (observed 2026-12-11 for 5, 6 and 7 fields:
+/// "Entity 'Machine' must be mapped with between 1 and 4 identifiers, but has
+/// 5."; `'User'` for accounts), `microsoft_defender_entity_identifier`.
+pub const MAX_ENTITY_IDENTIFIERS: usize = 4;
+
+/// The longest `schedule.lookback`, in hours: 30 days, 43,200 minutes. Graph
+/// refuses a longer one when it enables the rule (observed 2026-12-11: `P31D`
+/// at `PT1H` was created and refused at its enable, "Lookback must be between
+/// 5 and 43200 minutes"), `microsoft_defender_lookback`.
+pub const MAX_LOOKBACK_HOURS: u64 = 30 * 24;
 
 /// One entity kind or automated action: its key in the block, its Graph
 /// name, and its fields, each the block's key and the Graph property it is
@@ -253,6 +257,9 @@ pub enum Evidence {
     Observed,
     /// Microsoft's documentation states it; the reference is the page.
     Documented,
+    /// Graph was seen to accept a mapping that sets less than the kind's
+    /// identifiers (the reference quotes the probe): nothing is required.
+    Accepted,
     /// The kind has one field, which every mapping names already
     /// (`microsoft_defender_entity_mapping`): nothing more to require.
     OneField,
@@ -279,7 +286,8 @@ pub struct Source {
 /// What Graph requires of one entity kind's mapping beyond naming one of its
 /// fields, and, for an impacted asset, the fields Defender identifies the
 /// asset by. The checks read it: `microsoft_defender_entity_identifier`
-/// (an error) for a missing required field,
+/// (an error) for a missing required field (none is now) or a mapping of more
+/// than [`MAX_ENTITY_IDENTIFIERS`] fields (which no row is needed for),
 /// `microsoft_defender_impacted_asset_identifier` (a warning) for an asset
 /// mapping that sets none of its identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -313,7 +321,7 @@ pub struct AssetIdentifier {
 }
 
 /// The date the identifier rules were last checked against their sources.
-pub const IDENTIFIERS_CHECKED: &str = "2026-11-26";
+pub const IDENTIFIERS_CHECKED: &str = "2026-12-11";
 
 /// Microsoft's custom detection rules page: the result columns the rule
 /// wizard maps to an impacted device, mailbox or user by itself, each "a
@@ -392,7 +400,8 @@ const fn one_field(kind: &'static str) -> Identifiers {
 /// The identifier rules of the seventeen kinds, in [`ENTITY_KINDS`]' order
 /// (microsoft-defender-1.0, `entities`). A rule is enforced only when its
 /// source is [`Evidence::Observed`] or [`Evidence::Documented`]: an error
-/// that blocks a deploy Graph would accept is worse than a missed one.
+/// that blocks a deploy Graph would accept is worse than a missed one. No
+/// kind has one now.
 pub const ENTITY_IDENTIFIERS: [Identifiers; 17] = [
     Identifiers {
         kind: "hosts",
@@ -426,15 +435,16 @@ pub const ENTITY_IDENTIFIERS: [Identifiers; 17] = [
     unprobed("dns"),
     Identifiers {
         kind: "registry_values",
-        required: &[("key", "RegKey")],
+        required: &[],
         source: Source {
-            evidence: Evidence::Observed,
+            evidence: Evidence::Accepted,
             reference: "Graph beta detectionRules, a rule whose registryValues mapping sets \
-                        valueNameColumn and no keyColumn, refused at deploy on a production \
-                        tenant: \"HTTP 400 · Entity mapping for type 'RegistryValue' does not include a required \
-                        identifier. Supported identifiers: RegKey | Name\" (opentide#1884); \
-                        Microsoft Sentinel's entity reference agrees: a registry value's strong \
-                        identifier is Key + Name, Name without Key is weak \
+                        valueNameColumn and no keyColumn, created (201) and enabled (200) on a \
+                        production tenant on 2026-12-11; an earlier probe was refused: \
+                        \"HTTP 400 · Entity mapping for type 'RegistryValue' does not include a \
+                        required identifier. Supported identifiers: RegKey | Name\" \
+                        (opentide#1884). The newer probe holds (opentide#3500); Microsoft \
+                        Sentinel's entity reference still calls Name without Key weak \
                         (https://learn.microsoft.com/en-us/azure/sentinel/entities-reference)",
             checked: IDENTIFIERS_CHECKED,
         },
@@ -1428,8 +1438,7 @@ platform_block! {
 /// mapping that sets none of its asset's identifiers. A block whose
 /// `entities` breaks a constraint earns no `no_entities`, and a mapping that
 /// is not a mapping of its kind's fields no asset advisory: the constraint's
-/// finding says more. Then the limits of Microsoft's custom detection docs
-/// (`limit_advisories`).
+/// finding says more.
 pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
     let Some(block) = rule
         .get("configurations")
@@ -1440,7 +1449,6 @@ pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
     };
     let mut found = no_entities(block);
     found.extend(impacted_assets(block));
-    found.extend(limit_advisories(block));
     found
 }
 
@@ -1554,83 +1562,6 @@ fn no_entities(block: Node<'_>) -> Vec<super::Advisory> {
                   cannot be triaged or acted on by entity"
             .to_owned(),
     }]
-}
-
-/// The limits Microsoft's custom detection docs set on the alert, each a
-/// warning: Graph's reaction past them is not documented, and the rule
-/// may deploy.
-///
-/// - `microsoft_defender_custom_details_limit` on `alert.custom_details`
-///   with more than [`MAX_CUSTOM_DETAILS`] details, or whose names alone
-///   exceed [`MAX_CUSTOM_DETAILS_BYTES`]: Defender drops every detail from
-///   the alert.
-/// - `microsoft_defender_placeholder_limit` on `alert.title` or
-///   `alert.description` referencing more than [`MAX_PLACEHOLDER_COLUMNS`]
-///   distinct columns as `{{Column}}`.
-///
-/// A value of the wrong shape earns none: a constraint reports it.
-fn limit_advisories(block: Node<'_>) -> Vec<super::Advisory> {
-    let mut found = Vec::new();
-    let Some(alert) = block.get("alert") else {
-        return found;
-    };
-    let at = |field: &str| -> Vec<String> {
-        ["configurations", PLATFORM, "alert", field]
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
-    };
-    if let Some(Value::Map(details)) = alert.get("custom_details").map(Node::value) {
-        let names: usize = details
-            .iter()
-            .filter_map(|entry| entry.key.as_str())
-            .map(str::len)
-            .sum();
-        let message = if details.len() > MAX_CUSTOM_DETAILS {
-            Some(format!(
-                "alert.custom_details has {} details; Defender documents at most \
-                 {MAX_CUSTOM_DETAILS} per rule",
-                details.len()
-            ))
-        } else if names > MAX_CUSTOM_DETAILS_BYTES {
-            Some(format!(
-                "alert.custom_details' names alone are {names} bytes; Defender drops every \
-                 custom detail from an alert whose details and values exceed 4 KB"
-            ))
-        } else {
-            None
-        };
-        if let Some(message) = message {
-            found.push(super::Advisory {
-                code: CUSTOM_DETAILS_LIMIT,
-                field_path: at("custom_details"),
-                message,
-            });
-        }
-    }
-    for field in ["title", "description"] {
-        let Some(text) = alert.get(field).and_then(|node| node.as_str()) else {
-            continue;
-        };
-        let columns = placeholder_columns(text);
-        if columns.len() > MAX_PLACEHOLDER_COLUMNS {
-            found.push(super::Advisory {
-                code: PLACEHOLDER_LIMIT,
-                field_path: at(field),
-                message: format!(
-                    "alert.{field} references {} columns ({}); Defender documents at most \
-                     {MAX_PLACEHOLDER_COLUMNS} per field",
-                    columns.len(),
-                    columns
-                        .iter()
-                        .map(|column| format!("{{{{{column}}}}}"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            });
-        }
-    }
-    found
 }
 
 /// A `{{Column}}` placeholder: an identifier between the braces, with no

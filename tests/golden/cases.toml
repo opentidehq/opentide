@@ -106,13 +106,13 @@ edits = [{ path = "objects/rules/rule-0006-crowdstrike-deploy-only.yaml", find =
 [fixtures.tide-corpus-defender-entity-identifier]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
-about = "tide-corpus whose Defender rule maps #1884's entities: a registry value without its `key`, which Graph refuses at deploy (`microsoft_defender_entity_identifier`, an error at `entities.registry_values.0`), and beside the issue's account by UPN an account by name alone (`microsoft_defender_impacted_asset_identifier`, a warning). Its query ends without the `project` the base corpus has, so the columns those entities name are the table's and #1885's output checks report nothing"
-edits = [{ path = "objects/rules/rule-0002-defender-kql.yaml", find = "    entities:\n      hosts:\n        - device_id: DeviceId\n", replace = "    entities:\n      accounts:\n        - upn: InitiatingProcessAccountUpn\n        - name: AccountName\n      registry_values:\n        - value_name: RegistryValueName   # no key\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "      | take 1\n      | project Timestamp, DeviceId, ReportId\n", replace = "      | take 1\n" }]
+about = "tide-corpus whose Defender rule maps a device with five identifier fields, which Graph refuses when it enables the rule (`microsoft_defender_entity_identifier`, an error at `entities.hosts.0`, #3500), and beside #1884's account by UPN an account by name alone (`microsoft_defender_impacted_asset_identifier`, a warning). Its query ends without the `project` the base corpus has, so the columns those entities name are the table's and #1885's output checks report nothing"
+edits = [{ path = "objects/rules/rule-0002-defender-kql.yaml", find = "    entities:\n      hosts:\n        - device_id: DeviceId\n", replace = "    entities:\n      accounts:\n        - upn: InitiatingProcessAccountUpn\n        - name: AccountName\n      hosts:\n        - device_id: DeviceId\n          name: DeviceName\n          dns_domain: DeviceDnsDomain\n          netbios_name: DeviceNetBiosName\n          nt_domain: DeviceNtDomain\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "      | take 1\n      | project Timestamp, DeviceId, ReportId\n", replace = "      | take 1\n" }]
 
 [fixtures.tide-corpus-defender-limits]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
-about = "tide-corpus with its Microsoft Defender rule past limits Microsoft's custom detection docs set (#1890): four `{{Column}}` columns in `alert.title` (`microsoft_defender_placeholder_limit`, validate's and lint's) and `frequency: NRT` on a query with a comment (`microsoft_defender_nrt_query`, lint's); the query projects the four columns, so #1885's output checks find nothing"
+about = "tide-corpus with its Microsoft Defender rule past limits Graph enforces (#1890, #3500): four `{{Column}}` columns in `alert.title` (`microsoft_defender_placeholder_limit`, an error, validate's and lint's) and `frequency: NRT` on a query with a comment (`microsoft_defender_nrt_query`, lint's); the query projects the four columns, so #1885's output checks find nothing"
 edits = [{ path = "objects/rules/rule-0002-defender-kql.yaml", find = "      title: Defender KQL Rule\n", replace = "      title: '{{DeviceName}} ran {{FileName}} as {{AccountName}} from {{FolderPath}}'\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "      frequency: 1H\n", replace = "      frequency: NRT\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "    query: |\n      DeviceProcessEvents\n", replace = "    query: |\n      // one device\n      DeviceProcessEvents\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "      | project Timestamp, DeviceId, ReportId\n", replace = "      | project Timestamp, DeviceId, ReportId, DeviceName, FileName, AccountName, FolderPath\n" }]
 
 [fixtures.tide-corpus-harfanglab-sigma]
@@ -277,6 +277,12 @@ kind = "copy"
 source = "tests/golden/fixtures/deploy-tenants"
 about = "deploy-tenants with every platform but Sysdig disabled: a deploy without --platform sends to the workspace's enabled platforms, Sysdig's stand-in alone, so the `golden/deploy-sysdig` cassette serves it (UC-4.4c)"
 edits = [{ path = ".opentide/configurations/platforms/carbon_black_cloud.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/crowdstrike.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/microsoft_defender.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/elastic.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/harfanglab.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/sentinel.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/sentinel_one.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/splunk.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }]
+
+[fixtures.deploy-sysdig-renamed]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` whose Sysdig bindings record the rules under earlier names: Sysdig keeps a rule's name on update, so a deploy replaces both, and the dry run's rows carry `replaces` and `replaces_name` (#3509)"
+edits = [{ path = ".opentide/states/deployment/00000000-0000-4000-8047-000000000032.json", find = "\"name\": \"Sysdig rule the tenant lost\"", replace = "\"name\": \"Sysdig rule before its rename\"" }, { path = ".opentide/states/deployment/00000000-0000-4000-8047-000000000033.json", find = "\"name\": \"Sysdig rule to disable the tenant lost\"", replace = "\"name\": \"Sysdig rule to disable before its rename\"" }]
 
 [fixtures.deploy-defender-read-refused]
 kind = "copy"
@@ -2360,6 +2366,15 @@ fixtures = ["deploy-tenants"]
 normalise = ["live-frames"]
 env = { SPLUNK_TOKEN = "golden-stand-in-credential" }
 cassette = "golden/deploy-splunk"
+
+# #3509: a Sysdig rule whose name differs from its binding's is replaced by
+# a deploy; the dry run's row says so, with the rule it retires (`replaces`,
+# `replaces_name`), for an update and for a disable.
+[[case]]
+command = "deploy"
+variant = "dry-run-sysdig-replace"
+args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-sysdig-renamed"]
 
 # #1657: retiring a Splunk rule also deletes the saved searches an earlier
 # name of it left, which only the tenant knows: a dry run that plans only a

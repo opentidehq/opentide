@@ -81,7 +81,9 @@
             {
               "deviceIdColumn": "DeviceId",
               "nameColumn": "DeviceName",
-              "dnsDomainColumn": "DeviceDnsDomain",
+              "dnsDomainColumn": "DeviceDnsDomain"
+            },
+            {
               "netBiosNameColumn": "DeviceNetBiosName",
               "ntDomainColumn": "DeviceNtDomain"
             }
@@ -91,7 +93,9 @@
               "aadUserIdColumn": "AccountObjectId",
               "sidColumn": "AccountSid",
               "upnColumn": "AccountUpn",
-              "upnSuffixColumn": "AccountUpnSuffix",
+              "upnSuffixColumn": "AccountUpnSuffix"
+            },
+            {
               "nameColumn": "AccountName",
               "ntDomainColumn": "AccountDomain",
               "dnsDomainColumn": "AccountDnsDomain"
