@@ -111,7 +111,7 @@ name = "syscall"
 upstream = "syscall"
 extends = true
 description = "Linux system calls, as a Sysdig agent captures them: libsinsp's fields and the agent's own (proc.hash.*, fd.hash.*, dns.*, fim.*, syslog.*)."
-provenance = "GET /api/settings/falco/filters?eventSource=syscall (Sysdig Secure SaaS, EU3, 2026-12-10): 302 entries served, 302 distinct names"
+provenance = "GET /api/settings/falco/filters?eventSource=syscall (Sysdig Secure SaaS, EU3, 2026-12-10): 302 entries served, 302 distinct names; Sysdig validates its rules with linux agent 14.8.2"
 fields = [
   "connect.domains",
   "container.cni.json",
@@ -420,7 +420,7 @@ fields = [
 [[sources]]
 name = "windows"
 description = "Windows events, as Sysdig's Windows agent captures them: libsinsp's process, file, user and container fields, and the agent's own."
-provenance = "GET /api/settings/falco/filters?eventSource=windows (Sysdig Secure SaaS, EU3, 2026-12-10): 154 entries served, 154 distinct names"
+provenance = "GET /api/settings/falco/filters?eventSource=windows (Sysdig Secure SaaS, EU3, 2026-12-10): 154 entries served, 154 distinct names; Sysdig validates its rules with windows agent 1.3.0"
 fields = [
   "container.cni.json",
   "container.duration",
@@ -866,7 +866,7 @@ fields = [
 name = "k8s_audit"
 upstream = "k8s_audit"
 description = "Kubernetes audit events, as Sysdig Secure reads them."
-provenance = "GET /api/settings/falco/filters?eventSource=k8s_audit (Sysdig Secure SaaS, EU3, 2026-12-10): 81 entries served, 81 distinct names"
+provenance = "GET /api/settings/falco/filters?eventSource=k8s_audit (Sysdig Secure SaaS, EU3, 2026-12-10): 81 entries served, 81 distinct names; Sysdig validates its rules with linux agent 14.8.2"
 fields = [
   "evt.asynctype",
   "evt.datetime",
@@ -955,7 +955,7 @@ fields = [
 name = "okta"
 upstream = "okta"
 description = "Okta System Log events, as Sysdig Secure reads them."
-provenance = "GET /api/settings/falco/filters?eventSource=okta (Sysdig Secure SaaS, EU3, 2026-12-10): 70 entries served, 70 distinct names"
+provenance = "GET /api/settings/falco/filters?eventSource=okta (Sysdig Secure SaaS, EU3, 2026-12-10): 70 entries served, 70 distinct names; Sysdig validates its rules with falcocloud 0.1.5"
 fields = [
   "evt.asynctype",
   "evt.datetime",
@@ -1033,7 +1033,7 @@ fields = [
 name = "github"
 upstream = "github"
 description = "GitHub webhook events, as Sysdig Secure reads them."
-provenance = "GET /api/settings/falco/filters?eventSource=github (Sysdig Secure SaaS, EU3, 2026-12-10): 41 entries served, 41 distinct names"
+provenance = "GET /api/settings/falco/filters?eventSource=github (Sysdig Secure SaaS, EU3, 2026-12-10): 41 entries served, 41 distinct names; Sysdig validates its rules with falcocloud 0.1.5"
 fields = [
   "evt.asynctype",
   "evt.datetime",

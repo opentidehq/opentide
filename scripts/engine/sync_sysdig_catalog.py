@@ -100,6 +100,21 @@ SOURCES: list[tuple[str, str | None, str]] = [
     ("github", "github", "GitHub webhook events, as Sysdig Secure reads them."),
 ]
 
+# The engine Sysdig validates a source's rules with on create, from the
+# version its refusals name ("Validation failed: linux 14.8.2. Reason:
+# filter_check called with nonexistent field ..."), seen on EU3 on 2026-12-10
+# and 2026-12-11 with scratch rules. A field outside the served list fails
+# there as a typo does (k8s_audit, okta and github probed), which is why the
+# catalogue holds exactly the served names. A source with no probe yet names
+# none.
+VALIDATORS: dict[str, str] = {
+    "syscall": "linux agent 14.8.2",
+    "k8s_audit": "linux agent 14.8.2",
+    "windows": "windows agent 1.3.0",
+    "okta": "falcocloud 0.1.5",
+    "github": "falcocloud 0.1.5",
+}
+
 # Fields a source's page of Sysdig's Falco reference library documents that the
 # tenant's field reference does not serve (it serves 5 for azure_platformlogs and 6
 # for gcp_auditlog). Names, and the argument a field takes, only: no description.
@@ -331,6 +346,8 @@ def render(cache: Path) -> str:
         provenance = f"GET {ENDPOINT}{name} ({REGION}, {RETRIEVED}): {counts}"
         if name in DOCS:
             provenance += f"; with the fields of {DOCS[name][0]} ({RETRIEVED})"
+        if name in VALIDATORS:
+            provenance += f"; Sysdig validates its rules with {VALIDATORS[name]}"
         out.append(f"provenance = {toml_str(provenance)}")
         out.append("fields = [")
         out.extend(f"  {toml_str(entry['name'])}," for entry in entries)
