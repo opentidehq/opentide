@@ -929,6 +929,10 @@ exit: 0
       "meaning": "A list is used where its expansion breaks the condition: as a macro, or as a single value; a list belongs inside a value list, `in (name)`."
     },
     {
+      "code": "falco_modifier_unsupported",
+      "meaning": "An operator modifier (`anyof`, `allof`, `oneof`) in a Sysdig rule: none of Sysdig's validators parses one, so Sysdig refuses the rule. Write `in (...)`, or expand the comparison with `or` or `and`."
+    },
+    {
       "code": "falco_newer_syntax",
       "meaning": "Syntax that only recent libsinsp releases parse (operator modifiers, `join`, `concat`, `getopt`, transformer arguments); an older Falco or Sysdig agent refuses the rule."
     },
@@ -2289,13 +2293,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "569 diagnostic codes",
+  "message": "570 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 569
+    "codes": 570
   }
 }
 

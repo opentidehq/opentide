@@ -99,8 +99,11 @@ struct Check {
     no_transformer: bool,
     /// The field, when the check is one (not a literal or a multivalue transformer).
     field: Option<String>,
-    /// A plain field name: `evt.type`, `evt.around`, for the event checks.
+    /// A plain field name, with no argument: `evt.type`, for the event check.
     plain: Option<String>,
+    /// The catalogue field the check reads, with or without an argument
+    /// (`evt.around` for `evt.around[T]`).
+    name: Option<String>,
 }
 
 const NUMERIC: &[&str] = &[
@@ -137,6 +140,20 @@ const STRING_TYPES: &[&str] = &["CHARBUF", "FSPATH", "FSRELPATH"];
 const LIST_TYPES: &[&str] = &[
     "CHARBUF", "UINT64", "RELTIME", "ABSTIME", "BOOL", "IPADDR", "IPNET",
 ];
+
+/// Why Sysdig refuses `base modifier (...)`, and what to write instead: none
+/// of Sysdig's validators (the Linux agent's libsinsp, falcocloud) parses an
+/// operator modifier (EU3, 2026-12-11: `unexpected token after 'anyof'`).
+fn modifier_message(base: &str, modifier: &str) -> String {
+    let instead = match (base, modifier) {
+        ("=" | "==", "anyof" | "oneof") => "write `in (...)`".to_string(),
+        (_, "allof") => format!("expand it as `(field {base} a and field {base} b)`"),
+        _ => format!("expand it as `(field {base} a or field {base} b)`"),
+    };
+    format!(
+        "Sysdig does not parse the `{modifier}` operator modifier and refuses the rule: {instead}"
+    )
+}
 
 /// `(op, modifier)` from a parsed operator (`= anyof`, `contains`).
 fn split_op(op: &str) -> (&str, Option<&str>) {
@@ -977,6 +994,15 @@ impl<'c> Compiler<'c> {
                 right,
                 ..
             } => {
+                if self.sysdig
+                    && let (base, Some(modifier)) = split_op(op)
+                {
+                    self.error(
+                        codes::FALCO_MODIFIER_UNSUPPORTED,
+                        modifier_message(base, modifier),
+                        *op_span,
+                    );
+                }
                 let Some(check) = self.extract(left) else {
                     return;
                 };
@@ -1144,8 +1170,11 @@ impl<'c> Compiler<'c> {
                     span,
                 );
             }
-            match check.plain.as_deref() {
-                Some("evt.type") => self.event_value(&value, span),
+            if check.plain.as_deref() == Some("evt.type") {
+                self.event_value(&value, span);
+            }
+            // `evt.around` always takes its argument (`evt.around[T]`).
+            match check.name.as_deref() {
                 Some("evt.around") if base != "=" => {
                     self.error(
                         codes::FALCO_OPERATOR_TYPE,
@@ -1311,6 +1340,7 @@ impl<'c> Compiler<'c> {
                     no_transformer: r.field.no_transformer,
                     field: Some(full),
                     plain: (arg.is_none()).then(|| r.field.name.clone()),
+                    name: Some(r.field.name.clone()),
                 })
             }
             Err(FieldError::Argument(message)) => {
@@ -1365,6 +1395,7 @@ impl<'c> Compiler<'c> {
             no_transformer: false,
             field: None,
             plain: None,
+            name: None,
         })
     }
 
@@ -1491,6 +1522,7 @@ fn literal(list: bool) -> Check {
         no_transformer: false,
         field: None,
         plain: None,
+        name: None,
     }
 }
 
@@ -1560,22 +1592,25 @@ pub fn regex_simplifiable(v: &str) -> Option<String> {
 /// Syntax only recent libsinsp releases parse, with the release that added
 /// it: operator modifiers, `join`, `concat`, `getopt`, and a field argument on
 /// a transformer. An older Falco or Sysdig agent refuses the rule.
-pub fn newer_syntax(expr: &Expr, out: &mut Vec<(Span, String)>) {
+///
+/// `modifiers` false leaves operator modifiers out: a Sysdig block refuses
+/// them outright (`falco_modifier_unsupported`).
+pub fn newer_syntax(expr: &Expr, modifiers: bool, out: &mut Vec<(Span, String)>) {
     fn needs(out: &mut Vec<(Span, String)>, span: Span, what: &str, version: &str) {
         out.push((
             span,
             format!("{what} needs libsinsp {version} or later: an older Falco or Sysdig agent refuses the rule"),
         ));
     }
-    fn walk(e: &Expr, out: &mut Vec<(Span, String)>) {
+    fn walk(e: &Expr, modifiers: bool, out: &mut Vec<(Span, String)>) {
         match e {
             Expr::And(c, _) | Expr::Or(c, _) | Expr::TransformerList(c, _) => {
                 for x in c {
-                    walk(x, out);
+                    walk(x, modifiers, out);
                 }
             }
-            Expr::Not(c, _) => walk(c, out),
-            Expr::Unary { left, .. } => walk(left, out),
+            Expr::Not(c, _) => walk(c, modifiers, out),
+            Expr::Unary { left, .. } => walk(left, modifiers, out),
             Expr::Binary {
                 left,
                 op,
@@ -1583,7 +1618,7 @@ pub fn newer_syntax(expr: &Expr, out: &mut Vec<(Span, String)>) {
                 right,
                 ..
             } => {
-                if let Some((_, modifier)) = op.split_once(' ') {
+                if modifiers && let Some((_, modifier)) = op.split_once(' ') {
                     needs(
                         out,
                         *op_span,
@@ -1591,8 +1626,8 @@ pub fn newer_syntax(expr: &Expr, out: &mut Vec<(Span, String)>) {
                         "0.25.0",
                     );
                 }
-                walk(left, out);
-                walk(right, out);
+                walk(left, modifiers, out);
+                walk(right, modifiers, out);
             }
             Expr::Transformer {
                 name,
@@ -1609,13 +1644,13 @@ pub fn newer_syntax(expr: &Expr, out: &mut Vec<(Span, String)>) {
                     needs(out, *span, "a field argument on a transformer", "0.25.0");
                 }
                 for x in values {
-                    walk(x, out);
+                    walk(x, modifiers, out);
                 }
             }
             _ => {}
         }
     }
-    walk(expr, out);
+    walk(expr, modifiers, out);
 }
 
 /// Falco's rule-loader warning on a `<NA>` comparison of `ka.` and `jevt.`

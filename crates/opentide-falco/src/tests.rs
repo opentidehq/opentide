@@ -1750,3 +1750,107 @@ fn a_sysdig_rule_on_its_own_is_checked_as_its_block_checks_it() {
     );
     assert_ne!(sysdig_fields, completed(&setting("", Profile::Rule)));
 }
+
+/// No Sysdig validator parses an operator modifier (EU3, 2026-12-11: the
+/// Linux agent's libsinsp and falcocloud both answer `unexpected token after
+/// 'anyof'`, on every source and field): under a Sysdig block it is
+/// `falco_modifier_unsupported`, with what to write instead, and no version
+/// note. Plain Falco keeps the note.
+#[test]
+fn a_sysdig_block_refuses_every_operator_modifier() {
+    use opentide_core::Severity;
+    let cases = [
+        (
+            "syscall",
+            "evt.type = connect and fd.cnet = anyof (10.0.0.0/8)",
+            "write `in (...)`",
+        ),
+        (
+            "syscall",
+            "evt.type = execve and proc.name == oneof (a, b)",
+            "write `in (...)`",
+        ),
+        (
+            "syscall",
+            "evt.type = execve and proc.name startswith allof (a, b)",
+            "and field startswith b",
+        ),
+        (
+            "syscall",
+            "evt.type = execve and proc.name contains oneof (a, b)",
+            "or field contains b",
+        ),
+        (
+            "k8s_audit",
+            "ka.verb = anyof (create, delete)",
+            "write `in (...)`",
+        ),
+        ("okta", "okta.evt.type != anyof (a, b)", "or field != b"),
+    ];
+    for (source, text, instead) in cases {
+        let found = crate::analyze_with(text, &sysdig_source(source)).diagnostics;
+        let hit = found
+            .iter()
+            .find(|d| d.code == codes::FALCO_MODIFIER_UNSUPPORTED)
+            .unwrap_or_else(|| panic!("{text}: {found:?}"));
+        assert_eq!(hit.severity, Severity::Error);
+        assert!(hit.message.contains(instead), "{text}: {}", hit.message);
+        // The operator, where the modifier is: the word before it.
+        let modifier = ["anyof", "allof", "oneof"]
+            .iter()
+            .find_map(|m| text.find(&format!(" {m} ")))
+            .unwrap_or(0);
+        let op = text
+            .get(..modifier)
+            .and_then(|t| t.rfind(' '))
+            .map_or(0, |i| i + 1);
+        assert_eq!(hit.range.start.character as usize, op, "{text}");
+        assert!(
+            !found.iter().any(|d| d.code == codes::FALCO_NEWER_SYNTAX),
+            "{text}: {found:?}"
+        );
+        let plain = codes_of(
+            text,
+            &Context {
+                source: Some(source.into()),
+                ..Context::default()
+            },
+        );
+        assert!(
+            !plain.contains(&codes::FALCO_MODIFIER_UNSUPPORTED.to_string()),
+            "{text}"
+        );
+        assert!(
+            plain.contains(&codes::FALCO_NEWER_SYNTAX.to_string()),
+            "{text}: {plain:?}"
+        );
+    }
+    // `in (...)` is what Sysdig takes.
+    assert!(
+        errors_of(
+            "evt.type = connect and fd.cnet in (10.0.0.0/8)",
+            &sysdig_ctx()
+        )
+        .is_empty()
+    );
+}
+
+/// libsinsp's `evt.around` takes only `=` (`sinsp_filtercheck_event.cpp`:
+/// "evt.around supports only '=' comparison operator"), and the field always
+/// has its argument: `evt.around[T] != D` is refused, in plain Falco as on
+/// Sysdig (EU3, 2026-12-11: `'!=' operator not supported for field
+/// 'evt.around'`).
+#[test]
+fn evt_around_takes_only_equals_with_its_argument() {
+    for ctx in [Context::default(), sysdig_ctx()] {
+        for op in ["!=", ">", "<="] {
+            let text = format!("evt.around[1404996934793590564] {op} 1000");
+            assert_eq!(
+                errors_of(&text, &ctx),
+                vec![codes::FALCO_OPERATOR_TYPE],
+                "{text}"
+            );
+        }
+        assert!(errors_of("evt.around[1404996934793590564] = 1000", &ctx).is_empty());
+    }
+}

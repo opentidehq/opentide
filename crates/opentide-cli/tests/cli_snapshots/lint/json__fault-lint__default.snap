@@ -30,12 +30,12 @@ findings: 205
   eql_nested_comment | warning | objects/rules/covert-spray-rule-0499.yaml | 80 | 21
   microsoft_defender_unprojected_output | info | objects/rules/covert-tunnel-rule-0151.yaml | 60 | 9
   microsoft_defender_unprojected_output | info | objects/rules/covert-tunnel-rule-0410.yaml | 60 | 9
-  falco_transformer_as_value | warning | objects/rules/covert-tunnel-rule-0507.yaml | 43 | 39
+  falco_regex_simple | warning | objects/rules/covert-tunnel-rule-0507.yaml | 43 | 43
   microsoft_defender_unprojected_output | info | objects/rules/covert-tunnel-rule-0550.yaml | 85 | 9
   microsoft_defender_unprojected_output | info | objects/rules/elevated-downgrade-rule-0340.yaml | 59 | 9
   kql_where_not_first | warning | objects/rules/elevated-dropper-rule-0225.yaml | 53 | 9
   falco_deprecated_field | warning | objects/rules/elevated-exfiltration-rule-0434.yaml | 48 | 27
-  falco_unknown_rule | warning | objects/rules/elevated-exfiltration-rule-0555.yaml | 64 | 21
+  falco_exception | warning | objects/rules/elevated-exfiltration-rule-0555.yaml | 80 | 9
   microsoft_defender_unprojected_output | info | objects/rules/elevated-harvest-rule-0592.yaml | 70 | 9
   microsoft_defender_unprojected_output | info | objects/rules/elevated-implant-rule-0088.yaml | 69 | 9
   microsoft_defender_unprojected_output | info | objects/rules/elevated-implant-rule-0578.yaml | 63 | 9
@@ -45,19 +45,19 @@ findings: 205
   microsoft_defender_unprojected_output | info | objects/rules/elevated-tunnel-rule-0445.yaml | 52 | 9
   microsoft_defender_unprojected_output | info | objects/rules/encoded-beacon-rule-0422.yaml | 40 | 9
   eql_maxspan_lookback | warning | objects/rules/encoded-beacon-rule-0422.yaml | 59 | 29
-  falco_unknown_macro | warning | objects/rules/encoded-beacon-rule-0527.yaml | 60 | 27
-  falco_regex_simple | warning | objects/rules/encoded-downgrade-rule-0485.yaml | 38 | 43
+  falco_unknown_list | warning | objects/rules/encoded-beacon-rule-0527.yaml | 60 | 40
+  falco_no_evttype | warning | objects/rules/encoded-downgrade-rule-0485.yaml | 38 | 7
   microsoft_defender_unprojected_output | info | objects/rules/encoded-downgrade-rule-0487.yaml | 55 | 9
   microsoft_defender_unprojected_output | info | objects/rules/encoded-downgrade-rule-0562.yaml | 46 | 9
   eql_runs_ignored | warning | objects/rules/encoded-downgrade-rule-0562.yaml | 62 | 53
   microsoft_defender_unprojected_output | info | objects/rules/encoded-dropper-rule-0347.yaml | 48 | 9
-  falco_unknown_list | warning | objects/rules/encoded-exfiltration-rule-0513.yaml | 44 | 40
+  falco_transformer_as_value | warning | objects/rules/encoded-exfiltration-rule-0513.yaml | 44 | 39
   microsoft_defender_unprojected_output | info | objects/rules/encoded-exfiltration-rule-0683.yaml | 72 | 9
   lucene_unescaped_slash | warning | objects/rules/encoded-harvest-rule-0386.yaml | 55 | 17
   microsoft_defender_unprojected_output | info | objects/rules/encoded-injection-rule-0074.yaml | 67 | 9
   spl_empty_stage | warning | objects/rules/encoded-injection-rule-0129.yaml | 34 | 27
   kql_table_not_declared | warning | objects/rules/encoded-injection-rule-0253.yaml | 49 | 7
-  sysdig_list_self_reference | warning | objects/rules/encoded-injection-rule-0611.yaml | 53 | 9
+  falco_unsafe_na_check | warning | objects/rules/encoded-injection-rule-0611.yaml | 50 | 22
   microsoft_defender_unprojected_output | info | objects/rules/encoded-relay-rule-0548.yaml | 41 | 9
   microsoft_defender_unprojected_output | info | objects/rules/encoded-spray-rule-0158.yaml | 60 | 9
   microsoft_defender_unprojected_output | info | objects/rules/encoded-tunnel-rule-0431.yaml | 56 | 9
@@ -93,7 +93,6 @@ findings: 205
   microsoft_defender_unprojected_output | info | objects/rules/lateral-relay-rule-0305.yaml | 67 | 9
   lucene_elasticsearch_only | warning | objects/rules/lateral-spray-rule-0033.yaml | 55 | 7
   microsoft_defender_unprojected_output | info | objects/rules/lateral-spray-rule-0193.yaml | 57 | 9
-  falco_no_evttype | warning | objects/rules/lateral-spray-rule-0471.yaml | 41 | 7
   microsoft_defender_unprojected_output | info | objects/rules/lateral-tunnel-rule-0326.yaml | 71 | 9
   microsoft_defender_unprojected_output | info | objects/rules/persistent-beacon-rule-0004.yaml | 65 | 9
   esql_expression_depth | warning | objects/rules/persistent-beacon-rule-0247.yaml | 75 | 349
@@ -104,6 +103,7 @@ findings: 205
   kuery_free_text | info | objects/rules/persistent-harvest-rule-0148.yaml | 64 | 7
   lucene_lowercase_operator | warning | objects/rules/persistent-harvest-rule-0246.yaml | 41 | 28
   falco_field_as_value | warning | objects/rules/persistent-implant-rule-0443.yaml | 47 | 39
+  falco_unknown_rule | warning | objects/rules/persistent-injection-rule-0583.yaml | 68 | 21
   kql_deprecated_operator | warning | objects/rules/persistent-loader-rule-0166.yaml | 99 | 24
   microsoft_defender_unprojected_output | info | objects/rules/persistent-pivot-rule-0613.yaml | 52 | 9
   microsoft_defender_unprojected_output | info | objects/rules/persistent-relay-rule-0478.yaml | 62 | 9
@@ -135,6 +135,7 @@ findings: 205
   eql_expression_depth | warning | objects/rules/rapid-tunnel-rule-0359.yaml | 81 | 271
   microsoft_defender_unprojected_output | info | objects/rules/rapid-tunnel-rule-0486.yaml | 58 | 9
   microsoft_defender_unprojected_output | info | objects/rules/rapid-tunnel-rule-0534.yaml | 51 | 9
+  sysdig_list_self_reference | warning | objects/rules/rapid-tunnel-rule-0625.yaml | 50 | 9
   microsoft_defender_unprojected_output | info | objects/rules/remote-beacon-rule-0100.yaml | 53 | 9
   microsoft_defender_unprojected_output | info | objects/rules/remote-downgrade-rule-0319.yaml | 73 | 9
   microsoft_defender_unprojected_output | info | objects/rules/remote-dropper-rule-0380.yaml | 48 | 9
@@ -149,7 +150,7 @@ findings: 205
   microsoft_defender_unprojected_output | info | objects/rules/remote-tunnel-rule-0072.yaml | 36 | 9
   microsoft_defender_unprojected_output | info | objects/rules/renamed-1.yaml | 74 | 9
   microsoft_defender_unprojected_output | info | objects/rules/rogue-exfiltration-rule-0282.yaml | 40 | 9
-  falco_exception | warning | objects/rules/rogue-exfiltration-rule-0541.yaml | 75 | 9
+  falco_unknown_macro | warning | objects/rules/rogue-exfiltration-rule-0541.yaml | 50 | 27
   microsoft_defender_unprojected_output | info | objects/rules/rogue-harvest-rule-0067.yaml | 65 | 9
   microsoft_defender_unprojected_output | info | objects/rules/rogue-harvest-rule-0473.yaml | 74 | 9
   microsoft_defender_unprojected_output | info | objects/rules/rogue-injection-rule-0109.yaml | 66 | 9
@@ -173,7 +174,7 @@ findings: 205
   microsoft_defender_unprojected_output | info | objects/rules/scheduled-dropper-rule-0660.yaml | 48 | 9
   eql_until_term | warning | objects/rules/scheduled-harvest-rule-0569.yaml | 60 | 77
   kql_render_not_valid | warning | objects/rules/scheduled-implant-rule-0183.yaml | 56 | 9
-  falco_newer_syntax | warning | objects/rules/scheduled-implant-rule-0457.yaml | 39 | 37
+  falco_newer_syntax | warning | objects/rules/scheduled-implant-rule-0457.yaml | 39 | 27
   microsoft_defender_unprojected_output | info | objects/rules/scheduled-loader-rule-0520.yaml | 60 | 9
   microsoft_defender_unprojected_output | info | objects/rules/scheduled-pivot-rule-0599.yaml | 58 | 9
   microsoft_defender_unprojected_output | info | objects/rules/scheduled-pivot-rule-0618.yaml | 60 | 9
@@ -190,7 +191,6 @@ findings: 205
   microsoft_defender_unprojected_output | info | objects/rules/silent-implant-rule-0464.yaml | 51 | 9
   kuery_quoted_wildcard | info | objects/rules/silent-injection-rule-0275.yaml | 62 | 20
   microsoft_defender_unprojected_output | info | objects/rules/silent-injection-rule-0492.yaml | 56 | 9
-  falco_unsafe_na_check | warning | objects/rules/silent-loader-rule-0597.yaml | 59 | 22
   microsoft_defender_unprojected_output | info | objects/rules/silent-pivot-rule-0214.yaml | 57 | 9
   lucene_bare_term | info | objects/rules/silent-pivot-rule-0316.yaml | 39 | 20
   lucene_range_operator | warning | objects/rules/silent-pivot-rule-0316.yaml | 39 | 18

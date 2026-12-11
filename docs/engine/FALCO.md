@@ -82,7 +82,7 @@ Both harnesses were checked to fail when the engine is wrong (a reordered list-o
 | `icontains`, `startswith`, `endswith`, `glob`, `iglob`, `pmatch`, `regex` | string (`startswith`, `endswith` also buffer) | yes |
 | `bcontains`, `bstartswith` | buffer; values are an even number of hex digits | yes |
 | `in`, `intersects` | every non-list type; the only operators (with `exists`) for list fields; list fields only for `CHARBUF`, `UINT64`, `RELTIME`, `ABSTIME`, `BOOL`, `IPADDR`, `IPNET` | yes |
-| modifiers `oneof`, `anyof`, `allof` | after string operators; on IP fields only with `=`, `!=` | yes; `falco_newer_syntax` (libs 0.25.0) |
+| modifiers `oneof`, `anyof`, `allof` | after string operators; on IP fields only with `=`, `!=` | yes; `falco_newer_syntax` (libs 0.25.0). In a Sysdig block, `falco_modifier_unsupported`: none of Sysdig's validators parses a modifier (EU3, 2026-12-11), so write `in (...)` or expand with `or`/`and` |
 
 All proven by `compiler.json` (each operator against `CHARBUF`, `BYTEBUF`, `BOOL`, numeric, `IPADDR`, `IPNET`, list fields) and `compile.rs` `operators_values_and_transformers`.
 

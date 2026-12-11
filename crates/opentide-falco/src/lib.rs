@@ -269,6 +269,7 @@ pub const CODES: &[(&str, Severity)] = &[
     (codes::FALCO_UNSAFE_NA_CHECK, Severity::Warning),
     (codes::FALCO_NO_EVTTYPE, Severity::Warning),
     (codes::FALCO_NEWER_SYNTAX, Severity::Warning),
+    (codes::FALCO_MODIFIER_UNSUPPORTED, Severity::Error),
 ];
 
 /// Whether `source` parses without an error: the parse alone, with no

@@ -282,7 +282,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     }
 
     let mut newer = Vec::new();
-    compile::newer_syntax(ast, &mut newer);
+    compile::newer_syntax(ast, !ctx.sysdig, &mut newer);
     for (span, message) in newer {
         out.push(Diagnostic::warning(
             codes::FALCO_NEWER_SYNTAX,
