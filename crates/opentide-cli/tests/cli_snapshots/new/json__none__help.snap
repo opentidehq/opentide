@@ -16,6 +16,7 @@ Commands:
   threat     Scaffold a threat
   objective  Scaffold a detection objective
   rule       Scaffold a detection rule
+  falco      Scaffold a Falco macro or list (draft)
 
 Options:
       --help

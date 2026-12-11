@@ -1521,6 +1521,18 @@ pub struct NewThreatArgs {
     pub path: Option<String>,
 }
 
+/// `opentide new falco`.
+#[derive(Debug, Args)]
+pub struct NewFalcoArgs {
+    #[arg(long = "name", help = "Object name; the filename is its slug")]
+    pub name: Option<String>,
+    #[arg(
+        long = "path",
+        help = "File to write, or a folder to write it in (default: the family's objects folder)"
+    )]
+    pub path: Option<String>,
+}
+
 /// `opentide info`.
 #[derive(Debug, Args)]
 pub struct InfoArgs {
@@ -2375,6 +2387,13 @@ pub enum NewCommand {
         after_help = "Examples:\n  $ opentide new rule --name \"Suspicious LSASS Access\" --platform sentinel --objective <objective-uuid>"
     )]
     Rule(NewRuleArgs),
+    #[command(
+        name = "falco",
+        about = "Scaffold a Falco macro or list (draft)",
+        long_about = "Scaffold an organisation's Falco macro or list (falco::1.0, draft), deployed to Sysdig as an entry of its own.",
+        after_help = "Examples:\n  $ opentide new falco --name \"CI runner processes\""
+    )]
+    Falco(NewFalcoArgs),
 }
 
 /// The subcommands of `opentide validate`.

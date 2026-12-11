@@ -139,6 +139,14 @@ pub const ELASTIC_ADVISORY_CODES: [&str; 5] = [
     "technique_not_enterprise",
 ];
 
+/// A Falco definition's object constraints (`falco::1.0`, draft), which
+/// `opentide validate`'s `schema` check reports.
+pub const FALCO_DEFINITION_CODES: [&str; 3] = [
+    "falco_definition_kind",
+    "falco_definition_name",
+    "falco_definition_platform",
+];
+
 /// The engine's advisories on a Sysdig rule block (`SYSDIG_ADVISORY_CODES`).
 pub const SYSDIG_ADVISORY_CODES: [&str; 1] = ["sysdig_list_self_reference"];
 
@@ -316,58 +324,67 @@ fn query_example(code: &str) -> &'static str {
 /// A page for an analysis-engine code, from the engine's sentence.
 fn engine_page(code: &str) -> Option<Page> {
     let sentence = opentide_core::codes::describe(code)?;
-    let (where_, example, fix) =
-        if let Some((language, url)) = crate::render::codeframe::engine_reference(code) {
-            let article = if language.starts_with(['A', 'E', 'I', 'O', 'U']) {
-                "an"
-            } else {
-                "a"
-            };
-            (
-                query_reported_by(code, article, language),
-                query_example(code),
-                format!(
-                    "Change the query where the frame points, then run `opentide validate query` \
+    let (where_, example, fix) = if FALCO_DEFINITION_CODES.contains(&code) {
+        (
+            "Reported by `opentide validate` (its `schema` check) on a Falco definition's file \
+             (`falco::1.0`, draft, under `objects/falco-definitions/`), as an error. An editor \
+             running `opentide lsp start` shows what `opentide validate` reports on the object."
+                .to_owned(),
+            "opentide validate --type falco",
+            "Change the definition where the frame points, then run `opentide validate` again."
+                .to_owned(),
+        )
+    } else if let Some((language, url)) = crate::render::codeframe::engine_reference(code) {
+        let article = if language.starts_with(['A', 'E', 'I', 'O', 'U']) {
+            "an"
+        } else {
+            "a"
+        };
+        (
+            query_reported_by(code, article, language),
+            query_example(code),
+            format!(
+                "Change the query where the frame points, then run `opentide validate query` \
                  (`--file` for one rule or query file) or `opentide lint --check queries` \
                  again. The [{language} reference]({url}) describes the syntax and the \
                  commands the engine checks against."
-                ),
-            )
-        } else if ELASTIC_ADVISORY_CODES.contains(&code) {
-            (
-                "Reported by the analysis engine on an Elastic rule block (elastic-1.0): \
+            ),
+        )
+    } else if ELASTIC_ADVISORY_CODES.contains(&code) {
+        (
+            "Reported by the analysis engine on an Elastic rule block (elastic-1.0): \
              `opentide lint` (its `queries` check) and an editor running `opentide lsp start` \
              show it, and `opentide validate query --platform elastic --live` checks the same \
              settings."
-                    .to_owned(),
-                "opentide lint --check queries",
-                "Change the block's setting the frame points at, then run \
+                .to_owned(),
+            "opentide lint --check queries",
+            "Change the block's setting the frame points at, then run \
              `opentide lint --check queries` again."
-                    .to_owned(),
-            )
-        } else if SYSDIG_ADVISORY_CODES.contains(&code) {
-            (
-                "Reported by the analysis engine on a Sysdig rule block (sysdig-1.0): \
+                .to_owned(),
+        )
+    } else if SYSDIG_ADVISORY_CODES.contains(&code) {
+        (
+            "Reported by the analysis engine on a Sysdig rule block (sysdig-1.0): \
              `opentide lint` (its `queries` check) and an editor running `opentide lsp start` \
              show it. It is an advisory: Falco loads the rule, and `opentide validate` does \
              not fail on it."
-                    .to_owned(),
-                "opentide lint --check queries",
-                "Change the block's macros or lists where the frame points, then run \
+                .to_owned(),
+            "opentide lint --check queries",
+            "Change the block's macros or lists where the frame points, then run \
              `opentide lint --check queries` again."
-                    .to_owned(),
-            )
-        } else {
-            (
-                "Reported by the analysis engine for an object file: an editor running \
+                .to_owned(),
+        )
+    } else {
+        (
+            "Reported by the analysis engine for an object file: an editor running \
              `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the \
              authority for objects and name the same problem with their own code."
-                    .to_owned(),
-                "opentide validate",
-                "Change the file where the frame points, then run `opentide validate` again."
-                    .to_owned(),
-            )
-        };
+                .to_owned(),
+            "opentide validate",
+            "Change the file where the frame points, then run `opentide validate` again."
+                .to_owned(),
+        )
+    };
     let where_ = ENGINE_REPORTED_BY
         .iter()
         .find(|(name, _)| *name == code)
@@ -607,6 +624,35 @@ mod tests {
             crate::commands::explain::render_markdown(&crlf.markdown, &terminal),
             crate::commands::explain::render_markdown(&lf.markdown, &terminal)
         );
+    }
+
+    #[test]
+    fn a_falco_definition_code_has_the_validate_page() {
+        for code in FALCO_DEFINITION_CODES {
+            let page = page(code).unwrap();
+            assert!(
+                page.markdown
+                    .contains("on a Falco definition's file (`falco::1.0`, draft"),
+                "{}",
+                page.markdown
+            );
+            assert!(
+                page.markdown
+                    .contains("```text\nopentide validate --type falco\n```"),
+                "{}",
+                page.markdown
+            );
+            assert!(
+                page.markdown.contains(
+                    "Change the definition where the frame points, then run `opentide validate` again."
+                ),
+                "{}",
+                page.markdown
+            );
+        }
+        // `falco_append_condition` is the engine's rule-tuning code: not this page.
+        let append = page("falco_append_condition").unwrap();
+        assert!(!append.markdown.contains("on a Falco definition's file"));
     }
 
     #[test]

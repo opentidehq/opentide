@@ -11906,7 +11906,8 @@ exit: 0
       "subcommands": [
         "threat",
         "objective",
-        "rule"
+        "rule",
+        "falco"
       ],
       "summary": "Scaffold a threat, objective or rule from its template"
     },
@@ -12131,6 +12132,51 @@ exit: 0
       "runs_alone": true,
       "subcommands": [],
       "summary": "Scaffold a detection rule"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
+      "example": "opentide new falco --name \"CI runner processes\"",
+      "group": false,
+      "help": "Scaffold an organisation's Falco macro or list (falco::1.0, draft), deployed to Sysdig as an entry of its own.",
+      "name": "falco",
+      "options": [
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--name"
+          ],
+          "help": "Object name; the filename is its slug",
+          "is_flag": false,
+          "multiple": false,
+          "name": "name",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--path"
+          ],
+          "help": "File to write, or a folder to write it in (default: the family's objects folder)",
+          "is_flag": false,
+          "multiple": false,
+          "name": "path",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        }
+      ],
+      "output_schema": null,
+      "path": "new falco",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Scaffold a Falco macro or list (draft)"
     },
     {
       "arguments": [
@@ -16509,14 +16555,14 @@ exit: 0
       "type": "boolean"
     }
   ],
-  "message": "61 commands",
+  "message": "62 commands",
   "next_actions": [],
   "ok": true,
   "program": "opentide",
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "commands": 61,
+    "commands": 62,
     "groups": 16
   },
   "version": "0.28.1"

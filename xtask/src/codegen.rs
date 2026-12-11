@@ -79,7 +79,8 @@ pub const EDITOR_TEMPLATES: &str = "data/catalogs/tide/templates";
 /// The object templates the language server compiles in: what `opentide
 /// generate templates` writes for the bundled configuration, by file name
 /// (#814).
-pub const EDITOR_TEMPLATE_NAMES: [&str; 3] = [
+pub const EDITOR_TEMPLATE_NAMES: [&str; 4] = [
+    "falco.1.0.template.yaml",
     "objective.1.0.template.yaml",
     "rule.1.0.template.yaml",
     "threat.1.0.template.yaml",
@@ -570,6 +571,7 @@ mod tests {
         assert_eq!(
             schemas,
             [
+                "falco.1.0.schema.json",
                 "objective.1.0.schema.json",
                 "rule.1.0.schema.json",
                 "rule.1.1.schema.json",

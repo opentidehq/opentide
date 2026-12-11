@@ -15,6 +15,7 @@ exit: 0
 ␛[1m  threat         Scaffold a threat␛[0m
 ␛[1m  objective      Scaffold a detection objective␛[0m
 ␛[1m  rule           Scaffold a detection rule␛[0m
+␛[1m  falco          Scaffold a Falco macro or list (draft)␛[0m
 ␛[1mgenerate         Generate schemas, templates, docs and exports␛[0m
 ␛[1m  explorer       Write the explorer bundle and search index␛[0m
 ␛[1m  docs           Generate markdown documentation for detection objects␛[0m
@@ -67,6 +68,6 @@ exit: 0
 ␛[1mlsp              Serve the language server for editors␛[0m
 ␛[1m  start          Serve LSP on stdio until the editor closes stdin␛[0m
 ␛[1mserve            Run CLI commands in one warm process, for editors␛[0m
-␛[1m✓␛[0m 61 commands
+␛[1m✓␛[0m 62 commands
 
 ━━━ stderr · empty

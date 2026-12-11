@@ -1055,7 +1055,7 @@ fn framework_a_bare_help_group_prints_its_help_to_a_person() {
     let new = dispatched("--json new", &[], false);
     assert!(
         new.stdout
-            .contains("\"error\":\"missing command: choose from threat, objective, rule\"")
+            .contains("\"error\":\"missing command: choose from threat, objective, rule, falco\"")
     );
     let agent = dispatched("mcp", &[("AI_AGENT", "a")], false);
     assert!(agent.stdout.is_empty());

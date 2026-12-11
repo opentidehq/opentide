@@ -4,6 +4,7 @@
 //! workspace, `/`-separated; the host writes the files.
 
 use crate::configuration::lint::parse_lint_config;
+use crate::objects::falco::FalcoDefinitionV1_0;
 use crate::objects::objective::ObjectiveV1_0;
 use crate::objects::platform::{
     BitdefenderConfig, CarbonBlackConfig, CrowdstrikeConfig, DatadogConfig, ElasticConfig,
@@ -21,8 +22,10 @@ use super::router::{router, schema_artifact_name, template_artifact_name};
 use super::snippets::{core_snippet, platform_snippet};
 use super::template::{Options, TemplateError, render};
 
-/// The Tide object families (`CORE_OBJECT_TYPES`).
-pub const CORE_OBJECT_TYPES: [&str; 3] = ["threat", "objective", "rule"];
+/// The Tide object families (`CORE_OBJECT_TYPES`). `falco` (draft) is an
+/// organisation's Falco macros and lists: no object names it by UUID, so it
+/// has no object vocabulary ([`crate::vocab::OBJECT_TYPES`]).
+pub const CORE_OBJECT_TYPES: [&str; 4] = ["threat", "objective", "rule", "falco"];
 
 /// Folder under the templates directory that holds the platform templates.
 pub const PLATFORM_TEMPLATES_DIR: &str = "platforms";
@@ -58,6 +61,7 @@ pub fn object_template(
         "rule::1.1" => render::<RuleV1_1>(options)?,
         "threat::1.0" => render::<ThreatVectorV1_0>(options)?,
         "objective::1.0" => render::<ObjectiveV1_0>(options)?,
+        "falco::1.0" => render::<FalcoDefinitionV1_0>(options)?,
         _ => return Ok(None),
     }))
 }
@@ -683,7 +687,13 @@ enabled = true
             .collect();
         assert_eq!(
             ids,
-            ["objective::1.0", "rule::1.0", "rule::1.1", "threat::1.0"]
+            [
+                "falco::1.0",
+                "objective::1.0",
+                "rule::1.0",
+                "rule::1.1",
+                "threat::1.0"
+            ]
         );
     }
 
@@ -766,7 +776,7 @@ enabled = true
                 .map(|(id, path)| (id.to_string(), path))
                 .collect()
         };
-        let pairs = |items: [(&str, &str); 4]| -> Vec<(String, String)> {
+        let pairs = |items: [(&str, &str); 5]| -> Vec<(String, String)> {
             items
                 .iter()
                 .map(|(id, path)| ((*id).to_owned(), (*path).to_owned()))
@@ -776,6 +786,7 @@ enabled = true
         assert_eq!(
             named(schema_paths(tree.node())),
             pairs([
+                ("falco::1.0", "sch/falco.1.0.schema.json"),
                 ("objective::1.0", "sch/objective.1.0.schema.json"),
                 ("rule::1.0", "sch/r10.json"),
                 ("rule::1.1", "sch/rule.1.1.schema.json"),
@@ -789,6 +800,7 @@ enabled = true
         assert_eq!(
             named(schema_paths(tree.node())),
             pairs([
+                ("falco::1.0", ".opentide/schemas/falco.1.0.schema.json"),
                 (
                     "objective::1.0",
                     ".opentide/schemas/objective.1.0.schema.json"
@@ -821,6 +833,7 @@ enabled = true
         assert_eq!(
             paths(&artifacts),
             [
+                "sch/falco.1.0.schema.json",
                 "sch/objective.1.0.schema.json",
                 "sch/r10.json",
                 "sch/rule.1.1.schema.json",
@@ -829,11 +842,11 @@ enabled = true
             ]
         );
         assert_eq!(
-            artifacts[4].text,
+            artifacts[5].text,
             super::super::schema::editor_text(&super::super::schema::visibility_schema())
         );
         assert_eq!(
-            artifacts[1].text,
+            artifacts[2].text,
             super::super::schema::editor_text(
                 &super::super::schema::revision_schema("rule::1.0", &sources).unwrap()
             )

@@ -19,20 +19,35 @@ use crate::FromNode;
 use crate::objects::metadata::{ObjectMetadata, ObjectReferences};
 use crate::pins::Pins;
 
-/// The spec's object constraint codes, as opentide names them.
+/// The spec's object constraint codes, as opentide names them
+/// (`opentide_core::codes`).
 pub mod codes {
-    /// `falco` holds exactly one of `macro` and `list`; a macro has a
-    /// non-blank `condition` and no `items`; a list has `items` and no
-    /// `condition`; an appended list adds at least one item.
-    pub const FALCO_DEFINITION_KIND: &str = "falco_definition_kind";
-    /// The name is `[A-Za-z_][A-Za-z0-9_]*` and not a Falco operator or
-    /// keyword.
-    pub const FALCO_DEFINITION_NAME: &str = "falco_definition_name";
-    /// An appended macro's condition starts with the word `and` or `or`
-    /// (the code opentide's engine reports for a rule tuning).
-    pub const FALCO_APPEND_CONDITION: &str = "falco_append_condition";
-    /// `configurations` holds only `sysdig`, with a `status`.
-    pub const FALCO_DEFINITION_PLATFORM: &str = "falco_definition_platform";
+    pub use opentide_core::codes::{
+        FALCO_APPEND_CONDITION, FALCO_DEFINITION_KIND, FALCO_DEFINITION_NAME,
+        FALCO_DEFINITION_PLATFORM,
+    };
+}
+
+/// One object constraint a definition breaks: its code, the field it is at
+/// and a message for people.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FalcoFinding {
+    /// The constraint's code ([`codes`]).
+    pub code: &'static str,
+    /// The serialised path of the field the finding is at.
+    pub field_path: Vec<&'static str>,
+    /// What is wrong, and how to fix it.
+    pub message: String,
+}
+
+impl FalcoFinding {
+    fn new(code: &'static str, field_path: &[&'static str], message: String) -> Self {
+        Self {
+            code,
+            field_path: field_path.to_vec(),
+            message,
+        }
+    }
 }
 
 /// One item of a list: Falco's loader takes text and numbers alike.
@@ -66,13 +81,17 @@ impl FalcoItem {
 #[from_node(model = "FalcoBody")]
 pub struct FalcoBody {
     /// The macro's name (Sysdig's `name` on `/api/secure/falco/macros`).
+    /// Serialised as `macro`; `macro_name` in Rust and Python, where
+    /// `macro` is reserved.
     #[serde(rename = "macro", default, skip_serializing_if = "Option::is_none")]
     #[garde(skip)]
-    pub r#macro: Option<String>,
+    pub macro_name: Option<String>,
     /// The list's name (Sysdig's `name` on `/api/secure/falco/lists`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Serialised as `list`; `list_name` in Rust and Python, where `list`
+    /// would shadow the builtin in the stubs.
+    #[serde(rename = "list", default, skip_serializing_if = "Option::is_none")]
     #[garde(skip)]
-    pub list: Option<String>,
+    pub list_name: Option<String>,
     /// `true` adds this entry to the definition of that name; `false`
     /// defines it.
     #[serde(default)]
@@ -112,7 +131,7 @@ impl FalcoKind {
 impl FalcoBody {
     /// The kind and name, when exactly one of `macro` and `list` is set.
     pub fn named(&self) -> Option<(FalcoKind, &str)> {
-        match (&self.r#macro, &self.list) {
+        match (&self.macro_name, &self.list_name) {
             (Some(name), None) => Some((FalcoKind::Macro, name)),
             (None, Some(name)) => Some((FalcoKind::List, name)),
             _ => None,
@@ -209,21 +228,30 @@ impl FalcoDefinitionV1_0 {
     /// The revision's schema identifier.
     pub const SCHEMA_IDENTIFIER: &'static str = "falco::1.0";
 
-    /// The object constraint codes the definition breaks, by the spec's
-    /// Constraints table. `falco_definition_platform` beyond a blank
-    /// `status` (another platform, another key) is the conversion's: the
-    /// model is closed.
-    pub fn codes(&self) -> BTreeSet<&'static str> {
-        let mut found = BTreeSet::new();
+    /// The object constraints the definition breaks, by the spec's
+    /// Constraints table, each at its field. `falco_definition_platform`
+    /// beyond a blank `status` (another platform, another key) is the
+    /// conversion's: the model is closed.
+    pub fn findings(&self) -> Vec<FalcoFinding> {
+        let mut found = Vec::new();
         let body = &self.falco;
         let condition = body.condition.as_deref().map(str::trim);
         match body.named() {
-            None => {
-                found.insert(codes::FALCO_DEFINITION_KIND);
-            }
+            None => found.push(FalcoFinding::new(
+                codes::FALCO_DEFINITION_KIND,
+                &["falco"],
+                "a Falco definition sets exactly one of `macro` and `list`".to_owned(),
+            )),
             Some((kind, name)) => {
                 if !opentide_core::falco::definition_name_ok(name) {
-                    found.insert(codes::FALCO_DEFINITION_NAME);
+                    found.push(FalcoFinding::new(
+                        codes::FALCO_DEFINITION_NAME,
+                        &["falco", kind.as_str()],
+                        format!(
+                            "`{name}` is not a Falco name: `[A-Za-z_][A-Za-z0-9_]*`, and no \
+                             operator or keyword"
+                        ),
+                    ));
                 }
                 let kind_ok = match kind {
                     FalcoKind::Macro => {
@@ -238,21 +266,50 @@ impl FalcoDefinitionV1_0 {
                     }
                 };
                 if !kind_ok {
-                    found.insert(codes::FALCO_DEFINITION_KIND);
+                    let message = match kind {
+                        FalcoKind::Macro => "a macro has a non-blank `condition` and no `items`",
+                        FalcoKind::List if body.append => {
+                            "an appended list has `items`, at least one, and no `condition`"
+                        }
+                        FalcoKind::List => "a list has `items` and no `condition`",
+                    };
+                    found.push(FalcoFinding::new(
+                        codes::FALCO_DEFINITION_KIND,
+                        &["falco"],
+                        message.to_owned(),
+                    ));
                 }
                 if kind == FalcoKind::Macro
                     && body.append
                     && let Some(text) = condition.filter(|text| !text.is_empty())
                     && !starts_with_join(text)
                 {
-                    found.insert(codes::FALCO_APPEND_CONDITION);
+                    found.push(FalcoFinding::new(
+                        codes::FALCO_APPEND_CONDITION,
+                        &["falco", "condition"],
+                        "an appended macro's condition starts with `and` or `or`: Sysdig joins \
+                         it to the base's with a single space"
+                            .to_owned(),
+                    ));
                 }
             }
         }
         if self.configurations.sysdig.status.trim().is_empty() {
-            found.insert(codes::FALCO_DEFINITION_PLATFORM);
+            found.push(FalcoFinding::new(
+                codes::FALCO_DEFINITION_PLATFORM,
+                &["configurations", "sysdig", "status"],
+                "`configurations.sysdig.status` is required".to_owned(),
+            ));
         }
         found
+    }
+
+    /// The codes of [`Self::findings`].
+    pub fn codes(&self) -> BTreeSet<&'static str> {
+        self.findings()
+            .into_iter()
+            .map(|finding| finding.code)
+            .collect()
     }
 }
 
@@ -445,6 +502,90 @@ configurations:
                 .codes()
                 .contains(codes::FALCO_DEFINITION_PLATFORM)
         );
+    }
+
+    #[test]
+    fn each_finding_is_at_its_field_with_its_message() {
+        let at = |definition: &FalcoDefinitionV1_0| {
+            definition
+                .findings()
+                .into_iter()
+                .map(|finding| (finding.code, finding.field_path.join("."), finding.message))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            at(&with_falco("  condition: x\n")),
+            [(
+                codes::FALCO_DEFINITION_KIND,
+                "falco".to_owned(),
+                "a Falco definition sets exactly one of `macro` and `list`".to_owned()
+            )]
+        );
+        assert_eq!(
+            at(&with_falco("  macro: my-macro\n  items: [a]\n")),
+            [
+                (
+                    codes::FALCO_DEFINITION_NAME,
+                    "falco.macro".to_owned(),
+                    "`my-macro` is not a Falco name: `[A-Za-z_][A-Za-z0-9_]*`, and no operator \
+                     or keyword"
+                        .to_owned()
+                ),
+                (
+                    codes::FALCO_DEFINITION_KIND,
+                    "falco".to_owned(),
+                    "a macro has a non-blank `condition` and no `items`".to_owned()
+                ),
+            ]
+        );
+        assert_eq!(
+            at(&with_falco("  list: l-1\n  condition: x\n")),
+            [
+                (
+                    codes::FALCO_DEFINITION_NAME,
+                    "falco.list".to_owned(),
+                    "`l-1` is not a Falco name: `[A-Za-z_][A-Za-z0-9_]*`, and no operator or \
+                     keyword"
+                        .to_owned()
+                ),
+                (
+                    codes::FALCO_DEFINITION_KIND,
+                    "falco".to_owned(),
+                    "a list has `items` and no `condition`".to_owned()
+                ),
+            ]
+        );
+        assert_eq!(
+            at(&with_falco("  list: l\n  append: true\n  items: []\n")),
+            [(
+                codes::FALCO_DEFINITION_KIND,
+                "falco".to_owned(),
+                "an appended list has `items`, at least one, and no `condition`".to_owned()
+            )]
+        );
+        assert_eq!(
+            at(&with_falco(
+                "  macro: m\n  append: true\n  condition: x = 1\n"
+            )),
+            [(
+                codes::FALCO_APPEND_CONDITION,
+                "falco.condition".to_owned(),
+                "an appended macro's condition starts with `and` or `or`: Sysdig joins it to \
+                 the base's with a single space"
+                    .to_owned()
+            )]
+        );
+        let blank = read(&LIST.replace("status: PRODUCTION", "status: ' '"));
+        assert_eq!(
+            at(&blank),
+            [(
+                codes::FALCO_DEFINITION_PLATFORM,
+                "configurations.sysdig.status".to_owned(),
+                "`configurations.sysdig.status` is required".to_owned()
+            )]
+        );
+        assert_eq!(FalcoKind::Macro.as_str(), "macro");
+        assert_eq!(FalcoKind::List.as_str(), "list");
     }
 
     #[test]

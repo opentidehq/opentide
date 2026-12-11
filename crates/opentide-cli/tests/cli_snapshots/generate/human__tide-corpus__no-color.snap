@@ -6,14 +6,14 @@ args: opentide --no-color generate
 exit: 0
 
 ━━━ stdout
-␛[1m✓␛[0m Generated 41 files in <SECONDS> · 6 phases
+␛[1m✓␛[0m Generated 43 files in <SECONDS> · 6 phases
 
 ━━━ stderr
 ␛[1m✓␛[0m docs␛[2m · ␛[0m16 files␛[2m · ␛[0m<SECONDS>␛[2m · ␛[0mdocs/
 ␛[1m✓␛[0m exports␛[2m · ␛[0m3 files␛[2m · ␛[0m<SECONDS>␛[2m · ␛[0m.opentide/exports/
 ␛[1m✓␛[0m vocabularies␛[2m · ␛[0m0 files␛[2m · ␛[0m<SECONDS>
-␛[1m✓␛[0m templates␛[2m · ␛[0m13 files␛[2m · ␛[0m<SECONDS>␛[2m · ␛[0m.opentide/templates/
-␛[1m✓␛[0m schemas␛[2m · ␛[0m8 files␛[2m · ␛[0m<SECONDS>␛[2m · ␛[0m.opentide/
+␛[1m✓␛[0m templates␛[2m · ␛[0m14 files␛[2m · ␛[0m<SECONDS>␛[2m · ␛[0m.opentide/templates/
+␛[1m✓␛[0m schemas␛[2m · ␛[0m9 files␛[2m · ␛[0m<SECONDS>␛[2m · ␛[0m.opentide/
 ␛[1m✓␛[0m snippets␛[2m · ␛[0m1 file␛[2m · ␛[0m<SECONDS>␛[2m · ␛[0m.vscode/
 
 ━━━ ws/.opentide/exports/attack-navigator.json · created 0644
@@ -32,6 +32,8 @@ exit: 0
 
 ━━━ ws/.opentide/lsp/catalogs/generated/fields.json · created 0644
 
+━━━ ws/.opentide/schemas/falco.1.0.schema.json · created 0644
+
 ━━━ ws/.opentide/schemas/objective.1.0.schema.json · created 0644
 
 ━━━ ws/.opentide/schemas/opentide.schema.json · created 0644
@@ -43,6 +45,8 @@ exit: 0
 ━━━ ws/.opentide/schemas/threat.1.0.schema.json · created 0644
 
 ━━━ ws/.opentide/schemas/visibility.1.0.schema.json · created 0644
+
+━━━ ws/.opentide/templates/falco.1.0.template.yaml · created 0644
 
 ━━━ ws/.opentide/templates/objective.1.0.template.yaml · created 0644
 

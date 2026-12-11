@@ -389,17 +389,24 @@ FALCO = {
 def test_a_falco_definition_validates_reads_and_dumps():
     definition = m.FalcoDefinition.model_validate(FALCO)
     assert type(definition.falco) is m.FalcoBody
-    # `macro` is a Python keyword only in Rust: the attribute keeps its name.
-    assert definition.falco.list == "ci_runners" and definition.falco.macro is None
+    # `list` and `macro` are serialised names: the attributes are `list_name` and
+    # `macro_name`, so `list` never shadows the builtin.
+    assert definition.falco.list_name == "ci_runners" and definition.falco.macro_name is None
     assert definition.falco.items == ["gitlab-runner", 8080]
     assert definition.falco.append is False
     sysdig = definition.configurations.sysdig
     assert type(sysdig) is m.FalcoSysdig
     assert (sysdig.status, sysdig.enabled, sysdig.tenants) == ("PRODUCTION", False, ["eu"])
     by_alias = definition.model_dump(by_alias=True, exclude_none=True)
-    assert by_alias["falco"] == {"list": "ci_runners", "append": False, "items": ["gitlab-runner", 8080]}
+    assert by_alias["falco"] == {
+        "list": "ci_runners",
+        "append": False,
+        "items": ["gitlab-runner", 8080],
+    }
     assert m.FalcoDefinition.model_validate(by_alias) == definition
     # Closed: a rule key under `sysdig`, or another platform, is refused.
-    sysdig_policies = dict(FALCO, configurations={"sysdig": {"status": "PRODUCTION", "policies": [1]}})
+    sysdig_policies = dict(
+        FALCO, configurations={"sysdig": {"status": "PRODUCTION", "policies": [1]}}
+    )
     assert fails(m.FalcoDefinition, sysdig_policies).errors()
     assert fails(m.FalcoDefinition, dict(FALCO, configurations={"elastic": {}})).errors()

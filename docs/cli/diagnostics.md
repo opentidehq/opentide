@@ -236,6 +236,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`external_id_in_rule`](#external_id_in_rule) | A rule still carries a vendor rule id key, which belongs in deployment state. |
 | [`external_id_shape`](#external_id_shape) | A vendor rule id in deployment state has the wrong form. |
 | [`falco_append_condition`](#falco_append_condition) | A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not. |
+| [`falco_definition_kind`](#falco_definition_kind) | A Falco definition holds exactly one of `macro` and `list`: a macro with a non-blank `condition` and no `items`, a list with `items` and no `condition`; an appended list adds at least one item. |
+| [`falco_definition_name`](#falco_definition_name) | A Falco definition's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword. |
+| [`falco_definition_platform`](#falco_definition_platform) | A Falco definition deploys to Sysdig only: `configurations` holds `sysdig`, with a `status` and no keys but `enabled`, `status`, `tenants` and `flags`. |
 | [`falco_deprecated_field`](#falco_deprecated_field) | A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the value it used to. |
 | [`falco_exception`](#falco_exception) | A rule exception Falco refuses: comparison operators, field and value counts, or a value the field's type cannot hold. |
 | [`falco_field_argument`](#falco_field_argument) | A known Falco field is used with an argument it refuses, or without one it requires (libsinsp's field rules: `proc.aname[N]` takes an index, `evt.arg.NAME` an event argument). |
@@ -4504,6 +4507,54 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
+
+## falco_definition_kind
+
+A Falco definition holds exactly one of `macro` and `list`: a macro with a non-blank `condition` and no `items`, a list with `items` and no `condition`; an appended list adds at least one item.
+
+Reported by `opentide validate` (its `schema` check) on a Falco definition's file (`falco::1.0`, draft, under `objects/falco-definitions/`), as an error. An editor running `opentide lsp start` shows what `opentide validate` reports on the object.
+
+### Example
+
+```text
+opentide validate --type falco
+```
+
+### How to fix
+
+Change the definition where the frame points, then run `opentide validate` again.
+
+## falco_definition_name
+
+A Falco definition's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword.
+
+Reported by `opentide validate` (its `schema` check) on a Falco definition's file (`falco::1.0`, draft, under `objects/falco-definitions/`), as an error. An editor running `opentide lsp start` shows what `opentide validate` reports on the object.
+
+### Example
+
+```text
+opentide validate --type falco
+```
+
+### How to fix
+
+Change the definition where the frame points, then run `opentide validate` again.
+
+## falco_definition_platform
+
+A Falco definition deploys to Sysdig only: `configurations` holds `sysdig`, with a `status` and no keys but `enabled`, `status`, `tenants` and `flags`.
+
+Reported by `opentide validate` (its `schema` check) on a Falco definition's file (`falco::1.0`, draft, under `objects/falco-definitions/`), as an error. An editor running `opentide lsp start` shows what `opentide validate` reports on the object.
+
+### Example
+
+```text
+opentide validate --type falco
+```
+
+### How to fix
+
+Change the definition where the frame points, then run `opentide validate` again.
 
 ## falco_deprecated_field
 

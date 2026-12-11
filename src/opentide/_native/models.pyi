@@ -6279,14 +6279,18 @@ class FalcoBody:
         A list's items, in order; with `append`, at least one.
         """
     @property
-    def list(self, /) -> str | None:
+    def list_name(self, /) -> str | None:
         """
         The list's name (Sysdig's `name` on `/api/secure/falco/lists`).
+        Serialised as `list`; `list_name` in Rust and Python, where `list`
+        would shadow the builtin in the stubs.
         """
     @property
-    def macro(self, /) -> str | None:
+    def macro_name(self, /) -> str | None:
         """
         The macro's name (Sysdig's `name` on `/api/secure/falco/macros`).
+        Serialised as `macro`; `macro_name` in Rust and Python, where
+        `macro` is reserved.
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> FalcoBody:
         """

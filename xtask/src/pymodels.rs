@@ -350,9 +350,6 @@ const KEYWORDS: &[&str] = &[
     "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return",
     "self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where",
     "while", "async", "await", "dyn",
-    // Reserved for future use: `falco::1.0`'s `macro` is one.
-    "abstract", "become", "box", "do", "final", "macro", "override", "priv", "try", "typeof",
-    "unsized", "virtual", "yield",
 ];
 
 /// A Rust identifier written as source (`r#type`).

@@ -905,6 +905,18 @@ exit: 0
       "meaning": "A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not."
     },
     {
+      "code": "falco_definition_kind",
+      "meaning": "A Falco definition holds exactly one of `macro` and `list`: a macro with a non-blank `condition` and no `items`, a list with `items` and no `condition`; an appended list adds at least one item."
+    },
+    {
+      "code": "falco_definition_name",
+      "meaning": "A Falco definition's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword."
+    },
+    {
+      "code": "falco_definition_platform",
+      "meaning": "A Falco definition deploys to Sysdig only: `configurations` holds `sysdig`, with a `status` and no keys but `enabled`, `status`, `tenants` and `flags`."
+    },
+    {
       "code": "falco_deprecated_field",
       "meaning": "A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the value it used to."
     },
@@ -2289,13 +2301,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "569 diagnostic codes",
+  "message": "572 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 569
+    "codes": 572
   }
 }
 

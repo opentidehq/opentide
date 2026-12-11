@@ -1,0 +1,40 @@
+name: 
+
+metadata:
+  uuid: 
+  schema: falco::1.0
+  version: 
+  created: YYYY-MM-DD
+  modified: YYYY-MM-DD
+  tlp: 
+  author: 
+  #contributors:
+    #- 
+  organisation:
+    uuid: 
+    name: 
+description: |
+  ...
+falco:
+  #macro: 
+  #list: 
+  #append: false
+  #condition: |
+    #...
+  #items:
+    #- 3
+configurations:
+  sysdig:
+    #enabled: false
+    status: 
+    #tenants:
+      #- 
+    #flags:
+      #- 
+#references:
+  #public:
+    #1: 
+  #internal:
+    #key: 
+  #reports:
+    #- 

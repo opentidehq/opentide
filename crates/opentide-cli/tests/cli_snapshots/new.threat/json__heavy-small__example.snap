@@ -35,6 +35,8 @@ status: completed x1
 
 ━━━ ws/.opentide/schemas/ · created 0755
 
+━━━ ws/.opentide/schemas/falco.1.0.schema.json · created 0644
+
 ━━━ ws/.opentide/schemas/objective.1.0.schema.json · created 0644
 
 ━━━ ws/.opentide/schemas/opentide.schema.json · created 0644
@@ -48,6 +50,8 @@ status: completed x1
 ━━━ ws/.opentide/schemas/visibility.1.0.schema.json · created 0644
 
 ━━━ ws/.opentide/templates/ · created 0755
+
+━━━ ws/.opentide/templates/falco.1.0.template.yaml · created 0644
 
 ━━━ ws/.opentide/templates/objective.1.0.template.yaml · created 0644
 

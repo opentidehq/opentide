@@ -27,8 +27,12 @@ fn required_metadata_renders_live_only_inside_metadata() {
 }
 
 fn object_schemas() -> Vec<(String, Value)> {
-    use crate::objects::{objective, platform, rule, threat};
+    use crate::objects::{falco, objective, platform, rule, threat};
     let mut schemas = vec![
+        (
+            "FalcoDefinition",
+            schemars::schema_for!(falco::FalcoDefinitionV1_0),
+        ),
         ("DetectionRule", schemars::schema_for!(rule::RuleV1_0)),
         ("DetectionRule_v1_1", schemars::schema_for!(rule::RuleV1_1)),
         (
