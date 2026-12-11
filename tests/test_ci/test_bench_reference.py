@@ -1,9 +1,10 @@
 """scripts/ci/bench_reference.py: the benchmarks' reference (bench.yml).
 
-The benchmarks run in ci.yml's nightly (bench.yml called, its jobs named
-``Benchmarks / Benchmarks (<engine>)``) and in bench.yml run alone; the
-reference is the newest successful run of either on the base branch, on the
-same CPU. gh is a fake that answers from the runs below.
+The benchmarks run in the nightly (nightly.yml calls bench.yml, its jobs named
+``Benchmarks / Benchmarks (<engine>)``; before 2026-12, ci.yml's nightly called
+nightly.yml) and in bench.yml run alone; the reference is the newest successful
+run of any of them on the base branch, on the same CPU. gh is a fake that
+answers from the runs below.
 """
 
 from __future__ import annotations
@@ -80,7 +81,22 @@ class FakeGh:
         raise AssertionError(args)
 
 
+def nightly(at: str, conclusion: str = "success", cpu: str | None = CPU) -> dict[str, Any]:
+    return {
+        "workflow": "nightly.yml",
+        "event": "schedule",
+        "at": at,
+        "cpu": cpu,
+        "jobs": [
+            {"name": "Benchmarks / Benchmarks (rust)", "conclusion": conclusion},
+            # Another job's success never stands for the benchmark's.
+            {"name": "Engine tests (windows-latest)", "conclusion": "success"},
+        ],
+    }
+
+
 def ci_nightly(at: str, conclusion: str = "success", cpu: str | None = CPU) -> dict[str, Any]:
+    """A night before nightly.yml had its own schedule: ci.yml's run."""
     return {
         "workflow": "ci.yml",
         "event": "workflow_dispatch",
@@ -135,6 +151,9 @@ def test_the_newest_of_either_workflow_wins(tmp_path: Path) -> None:
     assert find(tmp_path, runs)[0] == "2"
     runs["4"] = ci_nightly("2026-11-15T01:15:00Z")
     assert find(tmp_path / "again", runs)[0] == "4"
+    # The first night of nightly.yml's own schedule follows ci.yml's last.
+    runs["5"] = nightly("2026-12-11T01:15:00Z")
+    assert find(tmp_path / "split", runs)[0] == "5"
 
 
 def test_a_failed_job_another_cpu_a_lost_artifact_this_run_or_a_pr_is_never_the_reference(
@@ -174,10 +193,10 @@ def test_a_run_whose_jobs_cannot_be_listed_is_skipped(tmp_path: Path) -> None:
 
 
 def test_the_workflows_agree_with_the_names_it_looks_for() -> None:
-    """ci.yml's `nightly` job calls nightly.yml's `benchmarks` (`Benchmarks`), which
-    calls bench.yml, whose job is `Benchmarks (rust)`: `Nightly / Benchmarks /
-    Benchmarks (rust)` in ci.yml's run. The python engine (the oracle) is frozen:
-    bench.yml measures the rust one alone, held to the base branch's last result."""
+    """nightly.yml's `benchmarks` (`Benchmarks`) calls bench.yml, whose job is
+    `Benchmarks (rust)`: `Benchmarks / Benchmarks (rust)` in the nightly's run. The python
+    engine (the oracle) is frozen: bench.yml measures the rust one alone, held to the base
+    branch's last result."""
     import yaml
 
     workflows = Path(__file__).resolve().parents[2] / ".github" / "workflows"
@@ -186,12 +205,11 @@ def test_the_workflows_agree_with_the_names_it_looks_for() -> None:
         jobs = yaml.safe_load((workflows / path).read_text(encoding="utf-8"))["jobs"]
         return next(job for job in jobs.values() if job.get("uses") == uses)
 
-    nightly = caller("ci.yml", "./.github/workflows/nightly.yml")
     benchmarks = caller("nightly.yml", "./.github/workflows/bench.yml")
     bench = yaml.safe_load((workflows / "bench.yml").read_text(encoding="utf-8"))
     job = bench["jobs"]["bench"]
     assert job["name"] == "Benchmarks (rust)"
-    name = f"{nightly['name']} / {benchmarks['name']} / {job['name']}"
+    name = f"{benchmarks['name']} / {job['name']}"
     assert bench_reference.is_bench_job(name, "rust")
     assert bench_reference.is_bench_job("Benchmarks (rust)", "rust")
     assert not bench_reference.is_bench_job("Benchmarks", "rust")
@@ -206,4 +224,7 @@ def test_the_workflows_agree_with_the_names_it_looks_for() -> None:
     assert "scripts/ci/bench_reference.py" in "\n".join(
         str(step.get("run", "")) for step in job["steps"]
     )
-    assert set(bench_reference.WORKFLOWS) == {"ci.yml", "bench.yml"}
+    assert set(bench_reference.WORKFLOWS) == {"nightly.yml", "bench.yml", "ci.yml"}
+    # The nightly runs on its own schedule; the events the reference reads include it.
+    on = yaml.safe_load((workflows / "nightly.yml").read_text(encoding="utf-8"))[True]
+    assert "schedule" in on and "schedule" in bench_reference.EVENTS

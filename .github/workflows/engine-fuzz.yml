@@ -6,7 +6,7 @@ name: Engine fuzz
 # --minutes M --plateau-minutes P`, minimises the corpus (`cmin`) and triages
 # the crashes (`triage --json`); `merge` carries the corpus to the next night
 # and `report` opens one issue per new crash signature. nightly.yml's `fuzz` job
-# calls this workflow, so a failure here is the nightly's and `nightly-report`
+# calls this workflow, so a failure here is the nightly's and its `report`
 # files it; Run workflow runs it alone (`minutes` for every target, `targets`
 # to choose them). Never on a pull request or a push: nothing here gates a merge.
 #
@@ -34,7 +34,7 @@ name: Engine fuzz
 # so the nightly; the artifact is uploaded all the same.
 #
 # The weekly deep run and the bug-history benchmark (#2782) are fuzz-weekly.yml's
-# schedule (Sundays; a workflow ci.yml calls has none of its own), or Run workflow
+# schedule (Sundays; a workflow nightly.yml calls has none of its own), or Run workflow
 # here with `mode` weekly. The plan then takes
 # six `deep` targets of this week's row of xtask/fuzz.toml's `[weekly] rotation`
 # (4 cores for 4 hours, never cut short) and `session`, `serve` and `mcp` (2
