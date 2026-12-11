@@ -533,18 +533,7 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
         Ok(batches) => batches,
         Err(message) => return Live::of(failed(Some(platform), &message, ExitCode::Failure)),
     };
-    let reach = Reach {
-        runs: &runs,
-        tenants: batches
-            .iter()
-            .map(|batch| {
-                (
-                    batch.tenant.name.clone(),
-                    queries_sent(platform, &batch.rules),
-                )
-            })
-            .collect(),
-    };
+    let reach = Reach::of(&runs, platform, &batches);
     if reach.tenants.is_empty() {
         let reaches_any = runs != strategy::DEPLOYABLE.to_vec()
             && batches_reach_any(platform, uuids, &tables, args.wide, workspace, &compile_cx);
@@ -800,7 +789,24 @@ struct Reach<'a> {
     tenants: Vec<(String, usize)>,
 }
 
-impl Reach<'_> {
+impl<'a> Reach<'a> {
+    /// The tenants of `batches`, each with the queries its check sends
+    /// ([`queries_sent`]).
+    fn of(runs: &'a RunStrategies, platform: &str, batches: &[Batch]) -> Self {
+        Self {
+            runs,
+            tenants: batches
+                .iter()
+                .map(|batch| {
+                    (
+                        batch.tenant.name.clone(),
+                        queries_sent(platform, &batch.rules),
+                    )
+                })
+                .collect(),
+        }
+    }
+
     /// The queries sent, over every tenant.
     fn queries(&self) -> usize {
         self.tenants.iter().map(|(_, count)| count).sum()

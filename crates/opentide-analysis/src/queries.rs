@@ -1229,27 +1229,16 @@ mod tests {
                 "*:x service:web and status:error\n",
             )
             .unwrap();
-        let shown: Vec<(&str, &str, &str, Option<usize>, Option<usize>)> = found
-            .iter()
-            .map(|finding| {
-                (
-                    finding.code(),
-                    finding.severity(),
-                    finding.path(),
-                    finding.entry.line,
-                    finding.entry.column,
-                )
-            })
-            .collect();
+        let [finding] = found.as_slice() else {
+            panic!("{found:?}")
+        };
         assert_eq!(
-            shown,
-            [(
-                "datadog_lowercase_operator",
-                "warning",
-                "h.datadog",
-                Some(1),
-                Some(17)
-            )]
+            (finding.code(), finding.severity(), finding.path()),
+            ("datadog_lowercase_operator", "warning", "h.datadog")
+        );
+        assert_eq!(
+            (finding.entry.line, finding.entry.column),
+            (Some(1), Some(17))
         );
         // An unclosed group is an error: validate's, not lint's.
         assert!(
