@@ -830,6 +830,11 @@ jobs:
           fi
           body="$(printf 'The nightly on %s (%s) failed: %s\n\n%s\n' "${REF}" "${SHA:0:12}" "${RUN_URL}" "${failed}")"
           echo "${body}" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${REF}" != "development" ]]; then
+            # A Run workflow from another branch reports in its summary only: the issue is
+            # development's.
+            exit 1
+          fi
           gh label create nightly-failure --color B60205 --description "The nightly CI run failed" 2>/dev/null || true
           issue="$(gh issue list --label nightly-failure --state open --limit 1 --json number --jq '.[0].number // empty')"
           if [[ -n "${issue}" ]]; then

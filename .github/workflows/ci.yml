@@ -509,8 +509,12 @@ jobs:
       SCCACHE_CACHE_SIZE: 2G
       SCCACHE_IDLE_TIMEOUT: "0"
     steps:
+      # The commit `python` checks out (the pull request's head, for its coverage): a wheel built
+      # from the merge commit held the base's newer code under the head's tests, and failed them
+      # when the base moved (a model version bump, 2026-12).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Set up Rust

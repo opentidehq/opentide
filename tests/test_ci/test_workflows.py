@@ -555,7 +555,7 @@ def test_the_release_check_runs_on_release_pull_requests_only() -> None:
     # The Python matrix runs on the pipeline's wheel: nothing else builds one.
     matrix = jobs["python-matrix"]
     assert matrix["needs"] == "release"
-    assert matrix["if"] == "${{ !cancelled() && needs.release.result != 'skipped' }}"
+    assert matrix["if"] == "${{ !cancelled() && needs.release.result == 'success' }}"
     downloads = [s for s in matrix["steps"] if "download-artifact" in str(s.get("uses", ""))]
     assert [s["with"]["name"] for s in downloads] == ["wheels-linux-x64"]
 
@@ -1158,3 +1158,27 @@ def test_the_npm_pack_check_installs_every_package_it_packs() -> None:
     )
     installed = set(step["run"].split("for p in ", 1)[1].split(";", 1)[0].split())
     assert listed <= installed, listed - installed
+
+
+def test_the_wheel_is_built_from_the_commit_the_python_tests_check_out() -> None:
+    """`python` tests the head (its coverage maps to the diff): a wheel of the merge commit held
+    the base's newer code under the head's tests and failed them when the base moved."""
+    jobs = ci_jobs()
+
+    def ref(job_id: str) -> str | None:
+        checkout = next(
+            s for s in jobs[job_id]["steps"] if "actions/checkout" in str(s.get("uses", ""))
+        )
+        return (checkout.get("with") or {}).get("ref")
+
+    assert (
+        ref("native") == ref("python") == "${{ github.event.pull_request.head.sha || github.sha }}"
+    )
+
+
+def test_a_nightly_off_development_never_writes_to_the_issue() -> None:
+    """Run workflow from a feature branch reports in its summary; the issue is development's."""
+    report = load(WORKFLOWS / "nightly.yml")["jobs"]["report"]
+    script = report["steps"][0]["run"]
+    guard = script.index('if [[ "${REF}" != "development" ]]; then')
+    assert guard < script.index("gh issue comment") and guard < script.index("gh issue create")

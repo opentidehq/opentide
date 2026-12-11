@@ -82,7 +82,7 @@ jobs:
     # Whatever else in the pipeline failed (a smoke cell on another OS): this
     # needs only the Linux wheel, and the download fails when it was not built.
     # Skipped with the pipeline (a pull request that is no release's).
-    if: ${{ !cancelled() && needs.release.result != 'skipped' }}
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
