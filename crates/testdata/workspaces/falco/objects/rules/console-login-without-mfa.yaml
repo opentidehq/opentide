@@ -1,6 +1,7 @@
 # Converted from the Falco cloudtrail rule "Console Login Without MFA"
 # (falcosecurity/plugins, plugins/cloudtrail/rules/aws_cloudtrail_rules.yaml,
-# Apache-2.0). Unmodified.
+# Apache-2.0). Unmodified, but for the source's name: Sysdig's
+# `awscloudtrail` for the plugin's `aws_cloudtrail`.
 name: Console Login Without MFA
 metadata:
   uuid: 20eaa01e-8457-4f9a-8b88-9c26b9dfc949
@@ -24,7 +25,7 @@ configurations:
     enabled: true
     schema: platform::sysdig::1.0
     status: PRODUCTION
-    source: aws_cloudtrail
+    source: awscloudtrail
     condition: >
       ct.name="ConsoleLogin" and not ct.error exists and ct.user.identitytype!="AssumedRole"
       and json.value[/responseElements/ConsoleLogin]="Success"

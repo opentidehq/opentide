@@ -2,7 +2,7 @@
 //! (`sysdig_list_self_reference`, a warning `opentide lint` reports).
 //!
 //! The block's constraints (`sysdig_rule_shape`, `sysdig_priority`,
-//! `sysdig_source`, `sysdig_exception_shape`, the definition and list codes)
+//! `sysdig_source_unknown`, `sysdig_exception_shape`, the definition and list codes)
 //! are opentide-schema's `SysdigConfig` model, which `opentide validate`
 //! runs and the language server publishes: this crate walked them a second
 //! time until UC-1.4/UC-2.6 ([#810](https://github.com/opentidehq/opentide/issues/810),
