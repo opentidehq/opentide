@@ -1,0 +1,2 @@
+#### `opentide-analysis`
+- **A Datadog third-party rule's case `query` is checked as the search syntax, and a scheduled rule's own calculated fields are not flagged** ([opentide#3414](https://github.com/opentidehq/opentide/issues/3414)). `cases[].query` is highlighted and checked under the `rule` profile; `datadog_calculated_field_in_rule` no longer fires on a `#name` the block's `calculated_fields` defines under a `schedule`.

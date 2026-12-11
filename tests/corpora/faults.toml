@@ -2099,6 +2099,20 @@ ops = [
 ]
 
 [[kind]]
+id = "falco-bare-list-operand"
+codes = ["falco_bare_list_operand"]
+severity = "error"
+command = ["validate"]
+target = { family = "rule", platform = "sysdig" }
+ops = [
+    { op = "set", path = "configurations.sysdig.condition", value = "ka.verb in create\n" },
+    { op = "set", path = "configurations.sysdig.source", value = "k8s_audit" },
+    { op = "delete", path = "configurations.sysdig.output" },
+]
+isolated = true
+note = "Sysdig's k8s_audit validator refuses a list operator with a bare right side (#3494, live on EU3); 0.28.1 predates the code; isolated so the combined workspace the goldens record stays as it was"
+
+[[kind]]
 id = "sysdig-list-self-reference"
 codes = ["sysdig_list_self_reference"]
 severity = "warning"

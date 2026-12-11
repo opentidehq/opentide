@@ -84,6 +84,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`credentials`](#credentials) | Per configured tenant, whether every `$VARIABLE` its setup names is set. |
 | [`crowdstrike_unsupported`](#crowdstrike_unsupported) | Retired in engine 0.12.0; CrowdStrike queries are now checked as CQL: see the `cql_*` codes. |
 | [`cve_lookup_unavailable`](#cve_lookup_unavailable) | A threat lists CVE identifiers, but Vulnerability-Lookup could not be reached to check them. |
+| [`datadog_calculated_field`](#datadog_calculated_field) | A Datadog calculated field is set on a rule with no `schedule`, has no `name` or `expression`, or shares its name with another. |
 | [`datadog_calculated_field_in_rule`](#datadog_calculated_field_in_rule) | A detection rule's query names a calculated field (`#name`): real-time detection rules have none, so the clause never matches. |
 | [`datadog_case_name`](#datadog_case_name) | A Datadog rule with more than one case leaves a case unnamed, or names two cases alike. |
 | [`datadog_cidr`](#datadog_cidr) | A Datadog `CIDR()` call does not name an `@attribute` first, has no block, or has an argument that is not an IPv4 or IPv6 CIDR block. |
@@ -119,6 +120,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_rule_invalid`](#datadog_rule_invalid) | Datadog refused the rule: its validation, or a write, answered `400`. |
 | [`datadog_rule_missing`](#datadog_rule_missing) | The rule a deployment state names no longer exists on the Datadog tenant. |
 | [`datadog_rule_recreated`](#datadog_rule_recreated) | The rule a deployment state names was gone, and deploy created it again. |
+| [`datadog_rule_reference`](#datadog_rule_reference) | A Datadog signals query's `rules` names no rule of the workspace with a `datadog` block, the rule itself, or a rule with no Datadog id on the tenant; or `rules` is on a query that is not `from: signals`. |
+| [`datadog_schedule`](#datadog_schedule) | A Datadog schedule's `rrule` is not an RFC 5545 recurrence rule, its `timezone` is not an IANA time zone, or its `start` is not `YYYY-MM-DDThh:mm:ss`. |
+| [`datadog_sequence`](#datadog_sequence) | A Datadog sequence has fewer than two or more than ten steps, a step named twice, a step condition over an unknown query, a query in no step, or a step after the first without `within`. |
 | [`datadog_severity`](#datadog_severity) | A case severity is not one of Datadog's five statuses. |
 | [`datadog_signal_group_by`](#datadog_signal_group_by) | A `signal.group_by` field is in no query's `group_by`. |
 | [`datadog_site`](#datadog_site) | A tenant's `site` is not a Datadog site, and no `api_url` is set. |
@@ -127,6 +131,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_tag`](#datadog_tag) | A tag Datadog would refuse. |
 | [`datadog_tenant_unauthorized`](#datadog_tenant_unauthorized) | Datadog refused the tenant's API or application key. |
 | [`datadog_tenant_unreachable`](#datadog_tenant_unreachable) | The Datadog tenant did not answer. |
+| [`datadog_third_party`](#datadog_third_party) | A Datadog third-party rule's query sets more than `query` and `group_by`, a case has no `query`, or a case of another method has one. |
 | [`datadog_unescaped_colon`](#datadog_unescaped_colon) | A Datadog search value holds an unescaped `:`, which Datadog refuses: only a field's `:` stands unescaped; escape it (`\:`). |
 | [`datadog_unescaped_special`](#datadog_unescaped_special) | A Datadog search term holds an unescaped `!`, or a value starts with an unescaped `-`, which Datadog reads as an exclusion: escape it with `\`. |
 | [`datadog_unknown_attribute`](#datadog_unknown_attribute) | A Datadog search field is a dotted bare key, searched as a tag, where an `@attribute` was probably meant. |
@@ -238,6 +243,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`external_id_in_rule`](#external_id_in_rule) | A rule still carries a vendor rule id key, which belongs in deployment state. |
 | [`external_id_shape`](#external_id_shape) | A vendor rule id in deployment state has the wrong form. |
 | [`falco_append_condition`](#falco_append_condition) | A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not. |
+| [`falco_bare_list_operand`](#falco_bare_list_operand) | In a Sysdig rule of source `k8s_audit`, `in`, `intersects` or `pmatch` takes a bare word or list name instead of a list in parentheses: libsinsp accepts it, but Sysdig's `k8s_audit` validator refuses the rule at deploy. Write `in (create)`. |
 | [`falco_definition_kind`](#falco_definition_kind) | A Falco definition holds exactly one of `macro` and `list`: a macro with a non-blank `condition` and no `items`, a list with `items` and no `condition`; an appended list adds at least one item. |
 | [`falco_definition_name`](#falco_definition_name) | A Falco definition's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword. |
 | [`falco_definition_platform`](#falco_definition_platform) | A Falco definition deploys to Sysdig only: `configurations` holds `sysdig`, with a `status` and no keys but `enabled`, `status`, `tenants` and `flags`. |
@@ -1895,6 +1901,26 @@ threat:
 
 Check network access to https://vulnerability.circl.lu (or the configured lookup URL and any proxy), then run `opentide validate --check cve` again. The identifiers themselves were not judged: the check failed open.
 
+## datadog_calculated_field
+
+A Datadog calculated field is set on a rule with no `schedule`, has no `name` or `expression`, or shares its name with another.
+
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). `calculated_fields` defines fields computed from each log (`expression: lower(@domain)`), which the queries read as `#name`. Datadog takes them on scheduled rules only ("Calculated fields are only allowed for Cloud SIEM scheduled rules"), and checks each expression when the rule is sent.
+
+### Example
+
+```yaml
+configurations:
+  datadog:
+    calculated_fields:
+      - name: dom
+        expression: lower(@domain)
+```
+
+### How to fix
+
+Add a `schedule` to the block, or remove `calculated_fields` and search the attribute itself.
+
 ## datadog_calculated_field_in_rule
 
 A detection rule's query names a calculated field (`#name`): real-time detection rules have none, so the clause never matches.
@@ -2257,7 +2283,7 @@ Spell the conditional or helper as the page does, or, if the text is meant to sh
 
 `detection.method` is not a detection method of `platform::datadog::1.0`.
 
-Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). 1.0 takes `threshold`, `new_value`, `anomaly` and `impossible_travel`, written in lower case. Datadog no longer accepts new `signal_correlation` rules, and sequence rules, which correlate other rules' signals, wait for 1.x.
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). The block takes `threshold`, `new_value`, `anomaly`, `impossible_travel`, `third_party` and `sequence`, written in lower case. `hardcoded` is the method of Datadog's own built-in rules: Datadog refuses to create one ("Cannot create rule with type log_detection & detection method hardcoded"), so no block can deploy it. Datadog no longer accepts new `signal_correlation` rules: to count other rules' signals, write a query `from: signals`, with `rules` naming them.
 
 ### Example
 
@@ -2265,12 +2291,12 @@ Severity: error. Reported by `opentide validate` on a `datadog` block (`platform
 configurations:
   datadog:
     detection:
-      method: sequence
+      method: hardcoded
 ```
 
 ### How to fix
 
-Use one of the four methods. To count another rule's signals, write a query `from: signals`.
+Use one of the six methods. To rebuild a built-in rule, write its query as a `threshold` rule.
 
 ## datadog_mixed_boolean
 
@@ -2535,6 +2561,70 @@ datadog_rule_recreated: Datadog rule abc-def-ghi no longer exists on the tenant;
 
 Commit the updated `.opentide/states/deployment/` shard. If the rule was deleted on purpose, set the block's status to a DELETION status instead.
 
+## datadog_rule_reference
+
+A Datadog signals query's `rules` names no rule of the workspace with a `datadog` block, the rule itself, or a rule with no Datadog id on the tenant; or `rules` is on a query that is not `from: signals`.
+
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`), and by `opentide deploy` and `validate query --live` for the tenant they reach. A query `from: signals` counts other rules' signals; `rules` lists those rules by their UUID, and opentide sends the ids Datadog gave them on the tenant (`@workflow.rule.id`). Deploy sends the rules named first, in one run, and reads each id from the deployment state: a rule not yet deployed to the tenant is refused before any request. A dry run with no tenant shows each id as `<rule:UUID>`.
+
+### Example
+
+```yaml
+configurations:
+  datadog:
+    queries:
+      - name: brute_force
+        from: signals
+        rules: [00000000-0000-4000-8003-000000000999]
+```
+
+### How to fix
+
+Name a rule of the workspace that has a `datadog` block, and deploy it to the tenant first (or in the same run).
+
+## datadog_schedule
+
+A Datadog schedule's `rrule` is not an RFC 5545 recurrence rule, its `timezone` is not an IANA time zone, or its `start` is not `YYYY-MM-DDThh:mm:ss`.
+
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). A block with `schedule` is a scheduled rule: Datadog runs its queries on the recurrence `rrule` (`FREQ=HOURLY`, `FREQ=MINUTELY;INTERVAL=5`, `FREQ=DAILY;BYHOUR=6`), in `timezone`, from `start` if given. Datadog refuses an `rrule` it cannot read and a `timezone` it does not know (`Europe/Paris`, `UTC`).
+
+### Example
+
+```yaml
+configurations:
+  datadog:
+    schedule:
+      rrule: EVERY HOUR
+      timezone: Paris
+```
+
+### How to fix
+
+Write the recurrence in RFC 5545 form (`rrule: FREQ=HOURLY`) and an IANA zone name (`timezone: Europe/Paris`).
+
+## datadog_sequence
+
+A Datadog sequence has fewer than two or more than ten steps, a step named twice, a step condition over an unknown query, a query in no step, or a step after the first without `within`.
+
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). Under `detection.method: sequence`, `detection.steps` lists the steps in the order they must happen: each has a unique `name`, a `condition` over the block's queries (`failed > 5`), and a `window`; every step after the first has `within`, the time the step may follow the one before it. Datadog takes two to ten steps, each window and each `within` under one day, and refuses a step it cannot place. The cases' conditions name steps, not queries.
+
+### Example
+
+```yaml
+configurations:
+  datadog:
+    detection:
+      method: sequence
+      steps:
+        - name: failures
+          condition: failed > 5
+          window: 10m
+```
+
+### How to fix
+
+Add the step that must follow, with `within`: `- {name: success, condition: ok > 0, window: 5m, within: 30m}`.
+
 ## datadog_severity
 
 A case severity is not one of Datadog's five statuses.
@@ -2681,6 +2771,32 @@ datadog_tenant_unreachable: Cannot reach datadog tenant 'datadog-eu' at https://
 ### How to fix
 
 Check the tenant's `site` or `api_url`, the network and the proxy, then deploy again.
+
+## datadog_third_party
+
+A Datadog third-party rule's query sets more than `query` and `group_by`, a case has no `query`, or a case of another method has one.
+
+Severity: error. Reported by `opentide validate` on a `datadog` block (`platform::datadog::1.0`). Under `detection.method: third_party`, each query is a root query: the logs the rule turns into signals, with only `query` and `group_by`. Each case matches those logs with a `query` of its own and sets the signal's `severity`; a case takes no `condition`. The logs no case matches raise a signal of `detection.default_severity`, which is required. Under any other method a case has a `condition` and no `query`.
+
+### Example
+
+```yaml
+configurations:
+  datadog:
+    queries:
+      - query: source:guardduty
+        group_by: ["@detail.id"]
+    detection:
+      method: third_party
+      default_severity: info
+    cases:
+      - severity: high
+        condition: a > 0
+```
+
+### How to fix
+
+Give each case a `query` in place of its `condition` (`query: "@detail.severity:>7"`), and keep only `query` and `group_by` on the root queries.
 
 ## datadog_unescaped_colon
 
@@ -4547,6 +4663,22 @@ Write the id the platform returned. Defender and SentinelOne ids are canonical d
 ## falco_append_condition
 
 A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not.
+
+Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
+
+## falco_bare_list_operand
+
+In a Sysdig rule of source `k8s_audit`, `in`, `intersects` or `pmatch` takes a bare word or list name instead of a list in parentheses: libsinsp accepts it, but Sysdig's `k8s_audit` validator refuses the rule at deploy. Write `in (create)`.
 
 Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -9142,7 +9274,7 @@ Change the file where the frame points, then run `opentide validate` again.
 
 Some of a Sysdig rule's writes landed and some did not.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Diagnostics). A deploy writes a rule in steps: create or update the rule, then join or leave each policy. When a later step fails, the earlier ones stay on the tenant: a rule created but in no policy, or updated but not joined. A token the tenant refuses, or a tenant that stops answering, after a write landed is reported here too, its `cause` `sysdig_tenant_unauthorized` or `sysdig_tenant_unreachable`, so the write is not lost from the report; the tenant stops at its next rule. The message lists what was applied and what was not, and the failure's `cause` field is the code of the step that failed (`sysdig_policy_write_conflict`, `sysdig_request_failed`, ...). A rule created keeps its id in deployment state, so the next deploy finishes the steps that did not land.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Diagnostics). A deploy writes a rule in steps: create or update the rule, then join or leave each policy. When a later step fails, the earlier ones stay on the tenant: a rule created but in no policy, updated but not joined, or a replacement stopped before its delete. A replacement (Sysdig keeps a rule's name on update, so a renamed rule, or one that becomes a tuning or stops being one, is created anew) adds what it still has to do to the message; until its old rule is deleted, deployment state records it as `replaces`, the old rule keeps running in the policies that still hold it, and the next deploy finishes the replacement before anything else. A token the tenant refuses, or a tenant that stops answering, after a write landed is reported here too, its `cause` `sysdig_tenant_unauthorized` or `sysdig_tenant_unreachable`, so the write is not lost from the report; the tenant stops at its next rule. The message lists what was applied and what was not, and the failure's `cause` field is the code of the step that failed (`sysdig_policy_write_conflict`, `sysdig_request_failed`, ...). A rule created keeps its id in deployment state, so the next deploy finishes the steps that did not land.
 
 ### Example
 
@@ -9381,7 +9513,7 @@ Name a policy the tenant has: completion in `policies` lists the policies of the
 
 A runtime policy holds the Sysdig rule, but deployment state does not record it and the block does not name it: deploy leaves it alone.
 
-Severity: warning. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Reconcile). Deployment state records, per rule and tenant, the policies deploy put the rule in. Every deploy joins each policy the block (or the tenant) wants, leaves each recorded policy no longer wanted, and records the wanted ones. A policy that holds the rule and is in neither set was joined by hand in the Sysdig Secure console: deploy never takes a rule out of a policy it did not put it in, so the rule keeps running there. For a disabled rule (a `DISABLEMENT` status), the warning says the rule is still active in those policies. The warning names each policy by id and name. A delete or a prune does not report it: it takes the rule out of every policy that holds it.
+Severity: warning. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Reconcile). Deployment state records, per rule and tenant, the policies deploy put the rule in. Every deploy joins each policy the block (or the tenant) wants, leaves each recorded policy no longer wanted, and records the wanted ones. A policy that holds the rule and is in neither set was joined by hand in the Sysdig Secure console: deploy never takes a rule out of a policy it did not put it in, so the rule keeps running there. For a disabled rule (a `DISABLEMENT` status), the warning says the rule is still active in those policies. The warning names each policy by id and name. A delete or a prune does not report it: it takes the rule out of every policy that holds it. A replacement (a renamed rule, which Sysdig cannot rename) takes the old rule out of every policy that holds it so that it can delete it, and adds the new rule only to the wanted policies: it reports each such policy, whose membership is not carried to the new name.
 
 ### Example
 
@@ -9461,7 +9593,7 @@ Read Sysdig's message, then deploy again.
 
 Sysdig refused to delete a rule because a runtime policy still holds it.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block with a `DELETION` status, and by `opentide deploy --prune` for a rule whose file is gone (sysdig-1.1, Delete and prune). Sysdig refuses to delete a rule a policy holds (`400`, `still being used by policies`), so before the delete, deploy takes the rule out of every policy whose rule names hold it, recorded in deployment state or not, from the policy listing it read at the start of the tenant's run. A policy that joined the rule after that listing (someone in the console, Terraform, another deploy) still holds it, and the delete is refused. The rule stays on the tenant and its id stays in deployment state.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block with a `DELETION` status, by `opentide deploy --prune` for a rule whose file is gone, and as the `cause` of [`sysdig_deploy_partial`](#sysdig_deploy_partial) when a replacement retires a renamed rule's old one (sysdig-1.1, Delete and prune, Replacement). Sysdig refuses to delete a rule a policy holds (`400`, `still being used by policies`), so before the delete, deploy takes the rule out of every policy whose rule names hold it, recorded in deployment state or not, from the policy listing it read at the start of the tenant's run. A policy that joined the rule after that listing (someone in the console, Terraform, another deploy) still holds it, and the delete is refused. The rule stays on the tenant and its id stays in deployment state; in a replacement, the old rule stays pending (`replaces`), and the next deploy retires it again.
 
 ### Example
 
@@ -9525,7 +9657,7 @@ Change the file where the frame points, then run `opentide validate` again.
 
 Sysdig answered a rule update without applying it.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.0`). Deploy reads the rule and sends the update with the version it read. Sysdig answers `200` to an update whose version is no longer the rule's and keeps the rule as it was, so deploy checks the answer: it must carry a higher version and the rule sent, compared as sysdig-1.1 normalises it: text with trailing white space ignored, `tags` as a set, a missing `source` as `syscall`, `priority` without case, exceptions with Falco's defaults, and Sysdig's own additions left out. An answer without them, or a `409`, fails the rule rather than report it updated. Sysdig also keeps a rule's name: an update that renames a rule is reported here.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.0`). Deploy reads the rule and sends the update with the version it read. Sysdig answers `200` to an update whose version is no longer the rule's and keeps the rule as it was, so deploy checks the answer: it must carry a higher version and the rule sent, compared as sysdig-1.1 normalises it: text with trailing white space ignored, `tags` as a set, a missing `source` as `syscall`, `priority` without case, exceptions with Falco's defaults, and Sysdig's own additions left out. An answer without them, or a `409`, fails the rule rather than report it updated. Sysdig also keeps a rule's name on update, so a renamed rule is never updated: deploy replaces it ([`sysdig_deploy_partial`](#sysdig_deploy_partial)).
 
 ### Example
 
@@ -9535,7 +9667,7 @@ sysdig_rule_write_dropped: update rule 10188574: the tenant answered HTTP 200 wi
 
 ### How to fix
 
-Deploy again: the next deploy reads the rule's current version. If it keeps failing, something else changes the rule between the read and the write (the console, Terraform, another deploy); stop it first. A renamed block's rule is kept under its old name on Sysdig.
+Deploy again: the next deploy reads the rule's current version. If it keeps failing, something else changes the rule between the read and the write (the console, Terraform, another deploy); stop it first.
 
 ## sysdig_snapshot_drift
 

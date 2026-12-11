@@ -4182,6 +4182,8 @@ pub mod codes {
             => "A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not.";
         FALCO_UNKNOWN_RULE = "falco_unknown_rule" suggests Replacement
             => "A tuning (`append_to_rule`) names a rule the Falco default rules do not define: Falco refuses the append, and on Sysdig the tenant must have that rule.";
+        FALCO_BARE_LIST_OPERAND = "falco_bare_list_operand" suggests Step
+            => "In a Sysdig rule of source `k8s_audit`, `in`, `intersects` or `pmatch` takes a bare word or list name instead of a list in parentheses: libsinsp accepts it, but Sysdig's `k8s_audit` validator refuses the rule at deploy. Write `in (create)`.";
         // Sysdig block constraint codes (sysdig-1.0, Constraints), as opentide names them.
         SYSDIG_RULE_SHAPE = "sysdig_rule_shape"
             => "A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both.";
@@ -4680,7 +4682,7 @@ pub mod codes {
             => "A bare word follows `OR` right after a field clause (`@a:x OR y`): it is searched as free text, not as a value of the field; write `@a:(x OR y)`.";
         // Datadog block constraint codes and the advisory (rfc-datadog-cloud-siem, §5.9).
         DATADOG_METHOD_UNSUPPORTED = "datadog_method_unsupported"
-            => "A Datadog detection method is not threshold, new_value, anomaly or impossible_travel.";
+            => "A Datadog detection method is not threshold, new_value, anomaly, impossible_travel, third_party or sequence (`hardcoded` is Datadog's own and cannot be created).";
         DATADOG_DURATION = "datadog_duration"
             => "A Datadog duration is not one of the values its key accepts (a window, a bucket, a learning period, forget_after).";
         DATADOG_WINDOW_ORDER = "datadog_window_order"
@@ -4701,6 +4703,16 @@ pub mod codes {
             => "A Datadog rule with more than one case leaves a case unnamed, or names two cases alike.";
         DATADOG_TAG = "datadog_tag"
             => "A Datadog tag would be refused: a character outside ASCII letters, digits and _ - : . /, a first character that is not a letter or a digit, a trailing :, or longer than 200 characters.";
+        DATADOG_THIRD_PARTY = "datadog_third_party"
+            => "A Datadog third-party rule's query sets more than query and group_by, a case has no query, or a case of another method has one.";
+        DATADOG_SEQUENCE = "datadog_sequence"
+            => "A Datadog sequence has fewer than two or more than ten steps, a step named twice, a step condition over an unknown query, a query in no step, or a step after the first without within.";
+        DATADOG_SCHEDULE = "datadog_schedule"
+            => "A Datadog schedule's rrule is not an RFC 5545 recurrence rule, its timezone is not an IANA time zone, or its start is not YYYY-MM-DDThh:mm:ss.";
+        DATADOG_CALCULATED_FIELD = "datadog_calculated_field"
+            => "A Datadog calculated field is set on a rule with no schedule, has no name or expression, or shares its name with another.";
+        DATADOG_RULE_REFERENCE = "datadog_rule_reference"
+            => "A Datadog signals query's rules names no rule of the workspace with a datadog block, the rule itself, or a rule with no Datadog id on the tenant; or rules is on a query that is not from: signals.";
         DATADOG_CONDITION_MIXED = "datadog_condition_mixed"
             => "A Datadog case condition mixes && and || in one group without parentheses, whose precedence Datadog does not document.";
         DATADOG_MESSAGE_TEMPLATE = "datadog_message_template"

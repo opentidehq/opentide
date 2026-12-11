@@ -1,0 +1,80 @@
+{
+  "method": "POST",
+  "path": "/api/v2/security_monitoring/rules",
+  "body": {
+    "name": "Okta brute force, then a successful login, in sequence",
+    "type": "log_detection",
+    "isEnabled": true,
+    "queries": [
+      {
+        "name": "failed_logins",
+        "query": "source:okta @evt.name:user.session.start @evt.outcome:FAILURE",
+        "dataSource": "logs",
+        "aggregation": "count",
+        "groupByFields": [
+          "@usr.email"
+        ],
+        "distinctFields": []
+      },
+      {
+        "name": "logins",
+        "query": "source:okta @evt.name:user.session.start @evt.outcome:SUCCESS",
+        "dataSource": "logs",
+        "aggregation": "count",
+        "groupByFields": [
+          "@usr.email"
+        ],
+        "distinctFields": []
+      }
+    ],
+    "cases": [
+      {
+        "name": "",
+        "status": "high",
+        "condition": "login > 0",
+        "notifications": []
+      }
+    ],
+    "options": {
+      "detectionMethod": "sequence_detection",
+      "evaluationWindow": 0,
+      "keepAlive": 3600,
+      "maxSignalDuration": 86400,
+      "decreaseCriticalityBasedOnEnv": false,
+      "sequenceDetectionOptions": {
+        "steps": [
+          {
+            "name": "brute_force",
+            "condition": "failed_logins > 10",
+            "evaluationWindow": 3600
+          },
+          {
+            "name": "login",
+            "condition": "logins > 0",
+            "evaluationWindow": 3600
+          }
+        ],
+        "stepTransitions": [
+          {
+            "parent": "brute_force",
+            "child": "login",
+            "evaluationWindow": 7200
+          }
+        ]
+      }
+    },
+    "groupSignalsBy": [
+      "@usr.email"
+    ],
+    "hasExtendedTitle": false,
+    "message": "## Goal\nMany failed Okta logins for a user, then, within two hours, a successful\nlogin for the same user.\n\n## Strategy\n- Query `failed_logins` searches logs: `source:okta @evt.name:user.session.start @evt.outcome:FAILURE`\n- Query `logins` searches logs: `source:okta @evt.name:user.session.start @evt.outcome:SUCCESS`\n- Detection method: sequence.\n- Step `brute_force`: `failed_logins > 10` over 1h.\n- Step `login`: `logins > 0` over 1h, within 2h of `brute_force`.\n- A case: `login > 0`",
+    "tags": [
+      "source:okta",
+      "tactic:ta0006-credential-access",
+      "technique:t1110-brute-force",
+      "security:attack",
+      "opentide_uuid:00000000-0000-4000-8003-000000000141",
+      "managed-by:opentide"
+    ]
+  }
+}

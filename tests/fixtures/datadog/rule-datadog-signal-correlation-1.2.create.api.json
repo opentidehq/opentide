@@ -1,0 +1,58 @@
+{
+  "method": "POST",
+  "path": "/api/v2/security_monitoring/rules",
+  "body": {
+    "name": "Okta brute force signal, then a sequence signal for the same user",
+    "type": "log_detection",
+    "isEnabled": true,
+    "queries": [
+      {
+        "name": "brute_force",
+        "query": "@workflow.rule.id:(q7x-2mf-k9d)",
+        "dataSource": "security_signals",
+        "aggregation": "count",
+        "groupByFields": [
+          "@usr.email"
+        ],
+        "distinctFields": []
+      },
+      {
+        "name": "takeover",
+        "query": "@workflow.rule.id:(k2p-8vn-4cx) (@status:(high OR critical))",
+        "dataSource": "security_signals",
+        "aggregation": "count",
+        "groupByFields": [
+          "@usr.email"
+        ],
+        "distinctFields": []
+      }
+    ],
+    "cases": [
+      {
+        "name": "",
+        "status": "critical",
+        "condition": "brute_force > 0 THEN takeover > 0",
+        "notifications": []
+      }
+    ],
+    "options": {
+      "detectionMethod": "threshold",
+      "evaluationWindow": 3600,
+      "keepAlive": 3600,
+      "maxSignalDuration": 86400,
+      "decreaseCriticalityBasedOnEnv": false
+    },
+    "groupSignalsBy": [
+      "@usr.email"
+    ],
+    "hasExtendedTitle": false,
+    "message": "## Goal\nThe Okta brute force rule fires for a user, then the brute-force-then-login\nsequence fires for the same user within the hour.\n\n## Strategy\n- Query `brute_force` searches signals: `*`\n- Query `takeover` searches signals: `@status:(high OR critical)`\n- Detection method: threshold, over a 1h window.\n- A case: `brute_force > 0 THEN takeover > 0`",
+    "tags": [
+      "tactic:ta0006-credential-access",
+      "technique:t1110-brute-force",
+      "security:attack",
+      "opentide_uuid:00000000-0000-4000-8003-000000000143",
+      "managed-by:opentide"
+    ]
+  }
+}

@@ -781,7 +781,7 @@ fn an_update_joins_under_the_block_s_name() {
         serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
     )
     .with_policies(Some(vec!["101".to_owned()]))
-    .with_recorded(Some(Recorded::new("Old name", [])));
+    .with_recorded(Some(Recorded::new("Old name", Vec::new())));
     through_deployer(&stand, "", request).unwrap();
     assert_eq!(stand.holding(NAME), [101]);
     assert_eq!(stand.holding("Old name"), Vec::<i64>::new());
@@ -921,22 +921,13 @@ fn a_tuning_s_binding_says_it_is_one() {
     assert_eq!(tuned.policies, Vec::<i64>::new());
 }
 
-/// A block that became a tuning, or stopped being one, needs a replacement
-/// (#3449): until then its update fails before any write, either way.
+/// A block that became a tuning, or stopped being one, as the binding says
+/// (not the tenant's copy), is replaced (#3449): the replacement's create is
+/// sent, either way, where the stopgap refused before any write.
+/// `sysdig_replace.rs` holds the whole sequence.
 #[test]
-fn an_update_flipping_tuning_is_refused_before_any_write() {
-    for (bound, block, says) in [
-        (
-            true,
-            false,
-            "records it as a tuning, and the block now makes it a rule",
-        ),
-        (
-            false,
-            true,
-            "records it as a rule, and the block now makes it a tuning",
-        ),
-    ] {
+fn an_update_flipping_tuning_is_a_replacement() {
+    for (bound, block) in [(true, false), (false, true)] {
         let stand = Stand::new(&[(101, &[NAME])]);
         let mut update = rule(
             update(),
@@ -944,15 +935,10 @@ fn an_update_flipping_tuning_is_refused_before_any_write() {
             Some(Recorded::new(NAME, []).with_tuning(bound)),
         );
         update.tuning = block;
-        let (outcomes, requests) = deploy(&stand, &[update]);
-        let failure = outcomes[0].failure.as_ref().unwrap();
-        assert!(failure.message.contains(says), "{}", failure.message);
+        let (_, requests) = deploy(&stand, &[update]);
         assert!(
-            failure.message.contains("nothing was changed"),
-            "{}",
-            failure.message
+            requests.contains(&"POST /api/secure/rules".to_owned()),
+            "{bound} -> {block}: {requests:?}"
         );
-        assert_eq!(requests, Vec::<String>::new(), "{bound} -> {block}");
-        assert_eq!(stand.holding(NAME), [101]);
     }
 }

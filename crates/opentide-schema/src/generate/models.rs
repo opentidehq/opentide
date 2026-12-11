@@ -320,9 +320,12 @@ fn models_cloud_siem() -> Vec<Model> {
         google_secops::GoogleSecopsSchedule,
         google_secops::GoogleSecopsConfig,
         datadog::DatadogQuery,
+        datadog::DatadogStep,
         datadog::DatadogDetection,
         datadog::DatadogCase,
         datadog::DatadogSignal,
+        datadog::DatadogSchedule,
+        datadog::DatadogCalculatedField,
         datadog::DatadogConfig,
     ]
 }

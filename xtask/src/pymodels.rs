@@ -275,9 +275,12 @@ fn models_remaining_platforms() -> Vec<Described> {
         opentide_schema::objects::platform::google_secops::GoogleSecopsSchedule,
         opentide_schema::objects::platform::google_secops::GoogleSecopsConfig[Platform],
         opentide_schema::objects::platform::datadog::DatadogQuery,
+        opentide_schema::objects::platform::datadog::DatadogStep,
         opentide_schema::objects::platform::datadog::DatadogDetection,
         opentide_schema::objects::platform::datadog::DatadogCase,
         opentide_schema::objects::platform::datadog::DatadogSignal,
+        opentide_schema::objects::platform::datadog::DatadogSchedule,
+        opentide_schema::objects::platform::datadog::DatadogCalculatedField,
         opentide_schema::objects::platform::datadog::DatadogConfig[Platform],
     ]
 }

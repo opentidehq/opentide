@@ -1,0 +1,6 @@
+- **Datadog blocks take third-party, sequence and scheduled rules, and queries that count named rules' signals** ([#3414](https://github.com/opentidehq/opentide/issues/3414)). The `datadog` block (specification 1.2) now covers every rule form Datadog lets you create.
+  - `detection.method: third_party`: root queries, cases that each take a `query` and a `severity`, `detection.default_severity` for the logs no case matches, optional `signal_title` and `default_notify`
+  - `detection.method: sequence`: `detection.steps`, two to ten, each with a `name`, a `condition` over the queries, a `window` and, after the first, `within`; the cases' conditions name steps
+  - `schedule` (`rrule`, `timezone`, `start`) runs a rule on a recurrence, and `calculated_fields` define the `#name` fields its queries read
+  - `rules` on a query `from: signals` names other rules of the workspace by UUID; deploy sends them first and filters on the ids Datadog gave them
+  - New codes: `datadog_third_party`, `datadog_sequence`, `datadog_schedule`, `datadog_calculated_field` and `datadog_rule_reference`

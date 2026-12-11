@@ -1455,14 +1455,14 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
         "ssl = true\nurl = \"https://sysdig-tenant.invalid/\"\napi_token = \
          \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"p7\"]\n",
         &[
-            ("a.yaml", lost, block("DISABLED"), "42"),
+            ("a.yaml", lost, block("DISABLED"), "99"),
             ("b.yaml", denied, block("STAGING"), "401"),
             ("c.yaml", after, block("STAGING"), "402"),
         ],
     );
-    // Rule 42 is gone (404); the token may not read rule 401 (403), which
+    // Rule 99 is gone (404); the token may not read rule 401 (403), which
     // stops the tenant: rule 402 is never sent.
-    let (proxy, env, _ca) = replay("sysdig/deploy", &[19, 33], "SYSDIG_SECURE_API_TOKEN");
+    let (proxy, env, _ca) = replay("sysdig/deploy", &[36, 43], "SYSDIG_SECURE_API_TOKEN");
     let (sent, _) = deploy(
         ws.path(),
         "sysdig",
@@ -2336,6 +2336,181 @@ fn datadog_records_a_created_rule_and_leaves_an_unchanged_one_alone() {
         Some("unchanged"),
         "{results:?}"
     );
+}
+
+/// A Datadog block whose signals query names rule `named` (datadog-1.2).
+fn datadog_signals_block(named: &str) -> String {
+    format!(
+        "  datadog:\n    schema: platform::datadog::1.0\n    status: PRODUCTION\n    queries:\n      \
+         - name: seen\n        from: signals\n        rules: [{named}]\n        query: \"*\"\n    \
+         detection:\n      window: 1h\n    cases:\n      - condition: seen > 0\n"
+    )
+}
+
+/// A rule whose `from: signals` query names another rule of the run
+/// (datadog-1.2): the rule named deploys first, though its file comes
+/// later, and the query filters on the id its create recorded. The two
+/// would share a window of four (#3415): the rule naming the other waits for
+/// the next one, so it is compiled once that id is in deployment state.
+#[test]
+fn datadog_deploys_a_named_rule_first_and_filters_on_its_id() {
+    use wiremock::matchers::{body_partial_json, method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, env) = datadog_stand(&server);
+    let named = "00000000-0000-4000-8099-0000000000e1";
+    let naming = "00000000-0000-4000-8099-0000000000e2";
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[
+            (
+                "a.yaml",
+                rule(
+                    "Correlated",
+                    naming,
+                    "Correlated.",
+                    &datadog_signals_block(named),
+                ),
+            ),
+            (
+                "b.yaml",
+                rule("Failed logins", named, "Failed logins.", DATADOG_BLOCK),
+            ),
+        ],
+    );
+    let order: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
+    let kept = std::sync::Arc::clone(&order);
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(2)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules"))
+            .and(body_partial_json(serde_json::json!({
+                "name": "Correlated",
+                "queries": [{"query": "@workflow.rule.id:(id-named)", "dataSource": "security_signals"}],
+            })))
+            .respond_with({
+                let kept = std::sync::Arc::clone(&kept);
+                move |request: &wiremock::Request| {
+                    kept.lock().unwrap().push("Correlated".to_owned());
+                    let mut stored: serde_json::Value =
+                        serde_json::from_slice(&request.body).unwrap();
+                    stored["id"] = "id-naming".into();
+                    stored["version"] = 1.into();
+                    wiremock::ResponseTemplate::new(200).set_body_json(stored)
+                }
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules"))
+            .and(body_partial_json(serde_json::json!({"name": "Failed logins"})))
+            .respond_with(move |request: &wiremock::Request| {
+                kept.lock().unwrap().push("Failed logins".to_owned());
+                let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                stored["id"] = "id-named".into();
+                stored["version"] = 1.into();
+                wiremock::ResponseTemplate::new(200).set_body_json(stored)
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+    let (sent, _) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    assert!(
+        rows(&sent).iter().all(|(status, _)| status == "deployed"),
+        "{:?}",
+        rows(&sent)
+    );
+    assert_eq!(*order.lock().unwrap(), ["Failed logins", "Correlated"]);
+}
+
+/// A rule whose `from: signals` query names a rule with no id on the
+/// tenant (its create failed) is refused with `datadog_rule_reference`
+/// before any request of its own.
+#[test]
+fn datadog_refuses_a_rule_naming_one_with_no_id_before_any_request() {
+    use wiremock::matchers::{body_partial_json, method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, env) = datadog_stand(&server);
+    let named = "00000000-0000-4000-8099-0000000000e3";
+    let naming = "00000000-0000-4000-8099-0000000000e4";
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[
+            (
+                "a.yaml",
+                rule(
+                    "Correlated",
+                    naming,
+                    "Correlated.",
+                    &datadog_signals_block(named),
+                ),
+            ),
+            (
+                "b.yaml",
+                rule("Failed logins", named, "Failed logins.", DATADOG_BLOCK),
+            ),
+        ],
+    );
+    rt.block_on(async {
+        // Only the named rule is validated and sent; Datadog refuses it.
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .and(body_partial_json(
+                serde_json::json!({"name": "Failed logins"}),
+            ))
+            .respond_with(
+                wiremock::ResponseTemplate::new(400)
+                    .set_body_json(serde_json::json!({"errors": ["refused"]})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(body_partial_json(serde_json::json!({"name": "Correlated"})))
+            .respond_with(wiremock::ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+    });
+    let (sent, _) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    let rows = rows(&sent);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let refused = rows
+        .iter()
+        .find(|(_, error)| {
+            error
+                .as_deref()
+                .is_some_and(|e| e.contains("datadog_rule_reference"))
+        })
+        .unwrap_or_else(|| panic!("{rows:?}"));
+    assert_eq!(refused.0, "failed");
+    assert!(refused.1.as_deref().unwrap().contains(named), "{refused:?}");
 }
 
 /// A Datadog rule the tenant lost is created again (#3415): its row says
@@ -9952,7 +10127,7 @@ impl Deployer for StandIn {
         if let (true, Some(id)) = (self.id == "sysdig", id) {
             outcome = outcome.with_sysdig(opentide_workspace::state::sysdig::SysdigBinding::new(
                 id,
-                opentide_workspace::state::sysdig::Recorded::new("Stand-in rule", []),
+                opentide_workspace::state::sysdig::Recorded::new("Stand-in rule", Vec::new()),
             ));
         }
         deploying(async move { Ok(outcome) })
@@ -10080,7 +10255,7 @@ fn the_registrys_deployer_sends_the_rules_of_the_platforms_that_made_their_own()
 /// whose name a policy holds is refused its delete (`400`, `still being used
 /// by policies`), as Sysdig refuses it.
 #[derive(Clone)]
-struct SysdigPolicies(Arc<Mutex<(Json, Json)>>);
+struct SysdigPolicies(Arc<Mutex<(Json, Json)>>, Arc<Mutex<u32>>);
 
 impl SysdigPolicies {
     /// Rule 42, named *name*, and *policies* (`(id, rule names)`).
@@ -10100,7 +10275,21 @@ impl SysdigPolicies {
             })
             .collect();
         let policies = Json::parse(&format!("{{{}}}", listed.join(", "))).unwrap();
-        Self(Arc::new(Mutex::new((rules, policies))))
+        Self(Arc::new(Mutex::new((rules, policies))), Arc::default())
+    }
+
+    /// Answers the next *times* rule deletes `500`.
+    fn fail_deletes(&self, times: u32) {
+        *self.1.lock().unwrap() = times;
+    }
+
+    /// The ids of the rules held.
+    fn rules(&self) -> Vec<String> {
+        let held = self.0.lock().unwrap();
+        let Json::Object(rules) = &held.0 else {
+            return Vec::new();
+        };
+        rules.keys().cloned().collect()
     }
 
     /// The ids of the policies holding *name*.
@@ -10158,12 +10347,47 @@ impl wiremock::Respond for SysdigPolicies {
             policies.insert(id.to_owned(), taken.clone());
             return answer(&taken);
         }
+        if path == "/api/secure/rules" && request.method.as_str() == "POST" {
+            // A create (#3449): the next id, the body as sent.
+            let id = rules
+                .keys()
+                .filter_map(|id| id.parse::<i64>().ok())
+                .max()
+                .unwrap_or(41)
+                + 1;
+            let mut created = body();
+            if let Json::Object(created) = &mut created {
+                created.insert("id".into(), Json::Int(id));
+                created.insert("version".into(), Json::Int(1));
+            }
+            rules.insert(id.to_string(), created.clone());
+            return answer(&created);
+        }
+        if path == "/api/secure/rules/groups" {
+            // The rule-name lookup (#3451): the rules with exactly that name.
+            let name = request
+                .url
+                .query_pairs()
+                .find(|(key, _)| key == "name")
+                .map(|(_, value)| value.into_owned())
+                .unwrap_or_default();
+            let named: Vec<Json> = rules
+                .values()
+                .filter(|rule| rule.get("name").and_then(Json::as_str) == Some(name.as_str()))
+                .cloned()
+                .collect();
+            return answer(&Json::Array(named));
+        }
         if let Some(id) = path.strip_prefix("/api/secure/rules/") {
             let Some(rule) = rules.get(id).cloned() else {
                 return ResponseTemplate::new(404);
             };
             return match request.method.as_str() {
                 "GET" => answer(&rule),
+                "DELETE" if *self.1.lock().unwrap() > 0 => {
+                    *self.1.lock().unwrap() -= 1;
+                    ResponseTemplate::new(500).set_body_string(r#"{"message": "boom"}"#)
+                }
                 "DELETE" => {
                     let name = rule.get("name").cloned();
                     let holds = policies.values().any(|policy| {
@@ -10290,6 +10514,79 @@ fn sysdig_a_rule_moved_to_another_policy_leaves_the_one_state_records() {
     assert!(
         shard.contains(
             "\"lab\": {\n        \"id\": \"42\",\n        \"name\": \"Recorded rule\",\n        \
+             \"policies\": [\n          102\n        ]\n      }"
+        ),
+        "{shard}"
+    );
+}
+
+/// #3449 through `opentide deploy`: the block renamed its rule, so rule 42
+/// (`Old rule`) is replaced. The old rule's delete fails: the rule is a
+/// partial deploy, and the shard holds the new rule 43 with rule 42 pending
+/// (`replaces`, `replaces_name`). The next deploy finishes it: rule 42 is
+/// deleted and the shard drops `replaces`.
+#[test]
+fn sysdig_a_renamed_rule_is_replaced_and_a_partial_replacement_finished() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+    stand.fail_deletes(1);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000305";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, _) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let first = rows(&sent);
+    assert_eq!(first[0].0, "failed");
+    let error = first[0].1.as_deref().unwrap_or_default();
+    assert!(
+        error.starts_with(
+            "sysdig_deploy_partial: applied: rule 43 created, joined policy 102 ('policy 102'), \
+             left policy 102 ('policy 102'); not applied (sysdig_request_failed): delete rule \
+             42: HTTP 500: boom; the replacement still has to delete rule 42"
+        ),
+        "{error}"
+    );
+    assert_ne!(sent.result.exit, ExitCode::Success);
+    // The new rule runs; the old one runs nowhere, and is still pending.
+    assert_eq!(stand.holding("Recorded rule"), ["102"]);
+    assert_eq!(stand.holding("Old rule"), Vec::<String>::new());
+    assert_eq!(stand.rules(), ["42", "43"]);
+    let shard = shard_of(ws.path(), uuid);
+    assert!(
+        shard.contains(
+            "\"lab\": {\n        \"id\": \"43\",\n        \"name\": \"Recorded rule\",\n        \
+             \"policies\": [\n          102\n        ],\n        \"replaces\": \"42\",\n        \
+             \"replaces_name\": \"Old rule\"\n      }"
+        ),
+        "{shard}"
+    );
+
+    // The next deploy finishes the replacement.
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.rules(), ["43"]);
+    assert_eq!(stand.holding("Recorded rule"), ["102"]);
+    let shard = shard_of(ws.path(), uuid);
+    assert!(
+        shard.contains(
+            "\"lab\": {\n        \"id\": \"43\",\n        \"name\": \"Recorded rule\",\n        \
              \"policies\": [\n          102\n        ]\n      }"
         ),
         "{shard}"

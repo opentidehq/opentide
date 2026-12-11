@@ -1532,6 +1532,8 @@ configurations:
         #new_value:
           #- 
         #location: 
+        #rules:
+          #- 
     #detection:
       #method: threshold
       #window: 5m
@@ -1542,9 +1544,20 @@ configurations:
       #tolerance: 3
       #baseline_user_locations: false
       #detect_ip_transitions: false
+      #signal_title: 
+      #default_severity: info
+      #default_notify:
+        #- 
+      #steps:
+        #- name: 
+          #condition: 
+          #window: 1m
+          #within: 1m
     #cases:
       #- condition: 
         #name: 
+        #query: |
+          #...
         #severity: info
         #notify:
           #- 
@@ -1559,6 +1572,13 @@ configurations:
       #...
     #tags:
       #- 
+    #schedule:
+      #rrule: "FREQ=HOURLY;INTERVAL=1"
+      #timezone: UTC
+      #start: 
+    #calculated_fields:
+      #- name: 
+        #expression: 
 
 ━━━ ws/.opentide/templates/rule.1.1.template.yaml · created 0644
 name: 
@@ -2378,6 +2398,8 @@ configurations:
         #new_value:
           #- 
         #location: 
+        #rules:
+          #- 
     #detection:
       #method: threshold
       #window: 5m
@@ -2388,9 +2410,20 @@ configurations:
       #tolerance: 3
       #baseline_user_locations: false
       #detect_ip_transitions: false
+      #signal_title: 
+      #default_severity: info
+      #default_notify:
+        #- 
+      #steps:
+        #- name: 
+          #condition: 
+          #window: 1m
+          #within: 1m
     #cases:
       #- condition: 
         #name: 
+        #query: |
+          #...
         #severity: info
         #notify:
           #- 
@@ -2405,6 +2438,13 @@ configurations:
       #...
     #tags:
       #- 
+    #schedule:
+      #rrule: "FREQ=HOURLY;INTERVAL=1"
+      #timezone: UTC
+      #start: 
+    #calculated_fields:
+      #- name: 
+        #expression: 
 
 ━━━ ws/.opentide/templates/threat.1.0.template.yaml · created 0644
 name: 
@@ -3410,6 +3450,8 @@ threat:
             "        #new_value:",
             "          #- ",
             "        #location: ",
+            "        #rules:",
+            "          #- ",
             "    #detection:",
             "      #method: threshold",
             "      #window: 5m",
@@ -3420,9 +3462,20 @@ threat:
             "      #tolerance: 3",
             "      #baseline_user_locations: false",
             "      #detect_ip_transitions: false",
+            "      #signal_title: ",
+            "      #default_severity: info",
+            "      #default_notify:",
+            "        #- ",
+            "      #steps:",
+            "        #- name: ",
+            "          #condition: ",
+            "          #window: 1m",
+            "          #within: 1m",
             "    #cases:",
             "      #- condition: ",
             "        #name: ",
+            "        #query: |",
+            "          #...",
             "        #severity: info",
             "        #notify:",
             "          #- ",
@@ -3436,7 +3489,14 @@ threat:
             "    #message: |",
             "      #...",
             "    #tags:",
-            "      #- "
+            "      #- ",
+            "    #schedule:",
+            "      #rrule: \"FREQ=HOURLY;INTERVAL=1\"",
+            "      #timezone: UTC",
+            "      #start: ",
+            "    #calculated_fields:",
+            "      #- name: ",
+            "        #expression: "
         ]
     },
     "falco Template": {

@@ -946,6 +946,59 @@ fn exabeam_names(
     out
 }
 
+/// `datadog_rule_reference`: each rule in scope whose Datadog block's
+/// `from: signals` query names, under `rules`, a UUID that is no rule of the
+/// workspace, a rule with no `datadog` block, or the rule itself.
+fn datadog_rule_references(index: &Index, work: &[Subject<'_>]) -> Vec<Diagnostic> {
+    use opentide_schema::objects::platform::datadog::{RULE_REFERENCE, rule_references};
+    let mut out = Vec::new();
+    for subject in work.iter().filter(|subject| subject.family == "rule") {
+        let Some(root) = subject.document.root_node() else {
+            continue;
+        };
+        for (query, item, uuid) in rule_references(root) {
+            let problem = if uuid.eq_ignore_ascii_case(subject.uuid) {
+                format!("{uuid} is this rule: a rule counts the signals of others")
+            } else {
+                match index.get("rule", &uuid) {
+                    None => format!("{uuid} names no rule of the workspace"),
+                    Some(named) => {
+                        let has_block = named
+                            .root()
+                            .and_then(|root| root.get("configurations"))
+                            .and_then(|configurations| configurations.get("datadog"))
+                            .is_some();
+                        if has_block {
+                            continue;
+                        }
+                        format!(
+                            "rule {uuid} has no datadog block: it raises no Datadog signals to count"
+                        )
+                    }
+                }
+            };
+            let mut diagnostic = Diagnostic::error(RULE_REFERENCE, problem)
+                .object(subject.uuid, "rule")
+                .file(subject.path)
+                .at([
+                    "configurations".to_owned(),
+                    "datadog".to_owned(),
+                    "queries".to_owned(),
+                    query.to_string(),
+                    "rules".to_owned(),
+                    item.to_string(),
+                ])
+                .suggest(Some(
+                    "Name the UUID of another rule of the workspace that has a datadog block"
+                        .to_owned(),
+                ));
+            diagnostic.yaml_line = subject.document.locator().yaml_line(&diagnostic.field_path);
+            out.push(diagnostic);
+        }
+    }
+    out
+}
+
 /// `google_secops_name_duplicate`: each rule in scope whose enabled Google
 /// SecOps block resolves to the YARA-L rule name of another rule's, compared
 /// case-insensitively (`advisories::NameTable`, kept in `groups`).
@@ -2045,6 +2098,7 @@ impl<'a> Run<'a> {
             warnings.extend(title_duplicates(index, groups, work));
             issues.extend(exabeam_names(index, groups, work, &displaced));
             issues.extend(name_duplicates(index, groups, work));
+            issues.extend(datadog_rule_references(index, work));
         }
     }
 
