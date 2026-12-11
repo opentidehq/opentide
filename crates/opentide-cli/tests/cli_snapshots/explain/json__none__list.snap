@@ -1953,8 +1953,16 @@ exit: 0
       "meaning": "A new Sysdig rule joins no runtime policy."
     },
     {
+      "code": "sysdig_policy_type",
+      "meaning": "A policy in a Sysdig block's `policies` has a type that does not fit the block's `source`."
+    },
+    {
       "code": "sysdig_policy_type_mismatch",
       "meaning": "A runtime policy a Sysdig rule should join has a type that does not run the rule's source."
+    },
+    {
+      "code": "sysdig_policy_unknown",
+      "meaning": "A policy id in a Sysdig block's `policies` is not in a tenant's snapshot."
     },
     {
       "code": "sysdig_policy_write_conflict",
@@ -2353,13 +2361,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "585 diagnostic codes",
+  "message": "587 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 585
+    "codes": 587
   }
 }
 
