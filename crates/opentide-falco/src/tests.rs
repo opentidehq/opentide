@@ -3116,3 +3116,111 @@ fn workspace_definitions_are_read_by_kind_and_name() {
         [codes::FALCO_UNKNOWN_MACRO]
     );
 }
+
+/// #3493, falco-1.0: hover on a name a workspace definition has shows its
+/// text (bases, then appends), the files, and the tenants it does not
+/// deploy to; completion offers the definitions that deploy to the rule's
+/// tenants, before the snapshot's and the defaults' names, which the
+/// workspace's names hide.
+#[test]
+fn workspace_definitions_have_hover_and_completion() {
+    use opentide_core::sysdig::DefinitionKind::{List, Macro};
+    let mut append = workspace_definition(Macro, "ws_macro", None);
+    append.append = true;
+    append.condition = "or proc.name = sh".to_owned();
+    append.path = "objects/falco-definitions/ws-macro-append.yaml".to_owned();
+    // The append is listed first; the base still comes first in the text.
+    let defs = vec![
+        append,
+        workspace_definition(Macro, "ws_macro", None),
+        workspace_definition(List, "ws_ips", Some(&["eu3"])),
+        workspace_definition(Macro, "spawned_process", Some(&[])),
+    ];
+    let ctx = with_definitions(defs.clone(), Vec::new(), Some(&["eu3"]));
+    let text = "ws_macro and fd.sip in (ws_ips)";
+    let at = |needle: &str| text.find(needle).unwrap() + 1;
+    assert_eq!(
+        hover(text, at("ws_macro"), &ctx).as_deref(),
+        Some(
+            "**`ws_macro`** (macro, workspace definition)\n\n```falco\nevt.type = execve or proc.name = sh\n```\n\n\
+             Defined in `objects/falco-definitions/ws-macro-append.yaml`, `objects/falco-definitions/ws_macro.yaml`."
+        )
+    );
+    assert_eq!(
+        hover(text, at("ws_ips"), &ctx).as_deref(),
+        Some(
+            "**`ws_ips`** (list, workspace definition)\n\n`10.0.0.1, 10.0.0.2`\n\n\
+             Defined in `objects/falco-definitions/ws_ips.yaml`."
+        )
+    );
+    let us2 = with_definitions(defs.clone(), Vec::new(), Some(&["us2"]));
+    assert!(
+        hover(text, at("ws_ips"), &us2)
+            .unwrap()
+            .ends_with("It does not deploy to tenant `us2`: Sysdig has no `ws_ips` there."),
+    );
+    assert!(
+        hover("spawned_process", 1, &ctx).unwrap().ends_with(
+            "It does not deploy to tenant `eu3`: Sysdig has no `spawned_process` there."
+        )
+    );
+    // Without known tenants, one that deploys nowhere says so.
+    let anywhere = with_definitions(
+        vec![workspace_definition(Macro, "spawned_process", Some(&[]))],
+        Vec::new(),
+        None,
+    );
+    assert!(
+        hover("spawned_process", 1, &anywhere)
+            .unwrap()
+            .ends_with("It deploys to no tenant: not enabled, or its status deploys nothing.")
+    );
+    // Completion: the deployed definitions; `spawned_process` is the
+    // workspace's (not deployed), so neither it nor the default is offered.
+    let macros: Vec<(String, Option<String>, Option<String>)> =
+        offered(&ctx, "proc.name = x and ", "macro");
+    assert!(
+        macros.contains(&(
+            "ws_macro".to_owned(),
+            Some("macro (workspace definition)".to_owned()),
+            Some("evt.type = execve or proc.name = sh".to_owned())
+        )),
+        "{macros:?}"
+    );
+    assert!(!macros.iter().any(|(label, ..)| label == "spawned_process"));
+    assert_eq!(
+        offered(&ctx, "fd.sip in (ws_", "variable"),
+        [(
+            "ws_ips".to_owned(),
+            Some("list (workspace definition)".to_owned()),
+            Some("10.0.0.1, 10.0.0.2".to_owned())
+        )]
+    );
+    assert!(offered(&us2, "fd.sip in (ws_", "variable").is_empty());
+    // A snapshot's name the workspace defines is the workspace's.
+    let snap = with_definitions(
+        defs,
+        vec![(
+            "eu3",
+            defining(
+                &[("ws_macro", "proc.name = tenant")],
+                &[("ws_ips", &["9.9.9.9"])],
+            ),
+        )],
+        None,
+    );
+    let offered_macros = offered(&snap, "proc.name = x and ws_", "macro");
+    assert_eq!(offered_macros.len(), 1, "{offered_macros:?}");
+    assert_eq!(
+        offered_macros[0].1.as_deref(),
+        Some("macro (workspace definition)")
+    );
+    assert!(
+        hover("ws_macro", 1, &snap)
+            .unwrap()
+            .contains("workspace definition")
+    );
+    let lists = offered(&snap, "fd.sip in (ws_", "variable");
+    assert_eq!(lists.len(), 1, "{lists:?}");
+    assert_eq!(lists[0].1.as_deref(), Some("list (workspace definition)"));
+}

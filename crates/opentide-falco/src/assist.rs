@@ -6,6 +6,7 @@ use crate::cst::parse_memo;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::{Catalog, Context, FALCO_DOCS, Field, MODIFIABLE, compile, cut, expr};
 use opentide_core::CompletionItem;
+use opentide_core::sysdig::{Definition, DefinitionKind};
 use rowan::{NodeOrToken, TextSize};
 
 // ---------------------------------------------------------------------------
@@ -128,6 +129,16 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
                     "**`{word}`** (list, this block)\n\n`{}`",
                     items.join(", ")
                 ));
+            }
+            // The workspace's `falco::1.0` definitions come before the
+            // snapshot (falco-1.0, Resolution).
+            if kind == "identifier"
+                && let Some(shown) = workspace_hover(word, DefinitionKind::Macro, ctx)
+            {
+                return Some(shown);
+            }
+            if let Some(shown) = workspace_hover(word, DefinitionKind::List, ctx) {
+                return Some(shown);
             }
             if ctx.snapshotted() {
                 // With a snapshot, the tenants' definitions, never the
@@ -310,6 +321,106 @@ fn tenant_item(
     item
 }
 
+/// The text the workspace's definitions of `name` give it, as Sysdig joins
+/// a name's entries: the bases first, then the appends, each in workspace
+/// order; a macro's conditions joined with a space, a list's items with
+/// `, `.
+fn workspace_text(ctx: &Context, kind: DefinitionKind, name: &str) -> String {
+    let definitions: Vec<&Definition> = ctx.workspace_definitions(kind, name).collect();
+    let ordered = definitions
+        .iter()
+        .filter(|d| !d.append)
+        .chain(definitions.iter().filter(|d| d.append));
+    match kind {
+        DefinitionKind::Macro => ordered
+            .map(|d| d.condition.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        DefinitionKind::List => ordered
+            .flat_map(|d| d.items.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
+}
+
+/// Hover of the workspace macro or list `word` (falco-1.0): its text, the
+/// files that define it, and the tenants the rule reaches that it does not
+/// deploy to. `None` when no workspace definition has the name.
+fn workspace_hover(word: &str, kind: DefinitionKind, ctx: &Context) -> Option<String> {
+    let files: Vec<String> = ctx
+        .workspace_definitions(kind, word)
+        .map(|d| format!("`{}`", d.path))
+        .collect();
+    if files.is_empty() {
+        return None;
+    }
+    let text = workspace_text(ctx, kind, word);
+    let (what, shown) = match kind {
+        DefinitionKind::Macro => ("macro", format!("```falco\n{text}\n```")),
+        DefinitionKind::List => ("list", format!("`{text}`")),
+    };
+    let mut out = format!(
+        "**`{word}`** ({what}, workspace definition)\n\n{shown}\n\nDefined in {}.",
+        files.join(", ")
+    );
+    let verdict = match kind {
+        DefinitionKind::Macro => ctx.workspace_macro(word),
+        DefinitionKind::List => ctx.workspace_list(word),
+    };
+    if let crate::WorkspaceName::NotDeployed(tenants) = verdict {
+        out.push_str("\n\n");
+        out.push_str(&if tenants.is_empty() {
+            "It deploys to no tenant: not enabled, or its status deploys nothing.".to_owned()
+        } else {
+            format!(
+                "It does not deploy to {}: Sysdig has no `{word}` there.",
+                crate::tenants_shown(&tenants)
+            )
+        });
+    }
+    Some(out)
+}
+
+/// The completion items of the workspace's definitions of `kind` that
+/// deploy to the rule's tenants, without those the block defines, sorted.
+fn workspace_items(ctx: &Context, kind: DefinitionKind) -> Vec<CompletionItem> {
+    let names: std::collections::BTreeSet<&str> = ctx
+        .definitions
+        .iter()
+        .filter(|d| d.kind == kind)
+        .map(|d| d.name.as_str())
+        .filter(|name| match kind {
+            DefinitionKind::Macro => {
+                !ctx.macros.contains_key(*name)
+                    && ctx.workspace_macro(name) == crate::WorkspaceName::Deployed
+            }
+            DefinitionKind::List => {
+                !ctx.lists.contains_key(*name)
+                    && ctx.workspace_list(name) == crate::WorkspaceName::Deployed
+            }
+        })
+        .collect();
+    let (kind_name, what) = match kind {
+        DefinitionKind::Macro => ("macro", "macro"),
+        DefinitionKind::List => ("variable", "list"),
+    };
+    names
+        .into_iter()
+        .map(|name| {
+            let mut item = CompletionItem::new(name.to_owned(), kind_name);
+            item.detail = Some(format!("{what} (workspace definition)"));
+            item.documentation = Some(workspace_text(ctx, kind, name));
+            item
+        })
+        .collect()
+}
+
+/// A workspace definition has `name` ([`Context::workspace_definitions`]):
+/// the snapshot's and the defaults' entries of the name are not offered.
+fn in_workspace(ctx: &Context, kind: DefinitionKind, name: &str) -> bool {
+    ctx.workspace_definitions(kind, name).next().is_some()
+}
+
 /// The names of the tenant macros (`lists` false) or lists that every
 /// snapshotted tenant defines, sorted, without those the block defines.
 fn tenant_names(ctx: &Context, lists: bool) -> std::collections::BTreeSet<&str> {
@@ -324,9 +435,13 @@ fn tenant_names(ctx: &Context, lists: bool) -> std::collections::BTreeSet<&str> 
         })
         .filter(|name| {
             if lists {
-                !ctx.lists.contains_key(*name) && ctx.lacking_list(name).is_empty()
+                !ctx.lists.contains_key(*name)
+                    && !in_workspace(ctx, DefinitionKind::List, name)
+                    && ctx.lacking_list(name).is_empty()
             } else {
-                !ctx.macros.contains_key(*name) && ctx.lacking_macro(name).is_empty()
+                !ctx.macros.contains_key(*name)
+                    && !in_workspace(ctx, DefinitionKind::Macro, name)
+                    && ctx.lacking_macro(name).is_empty()
             }
         })
         .collect()
@@ -692,6 +807,7 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
                 item.documentation = Some(condition.clone());
                 items.push(item);
             }
+            items.extend(workspace_items(ctx, DefinitionKind::Macro));
             for name in tenant_names(ctx, false) {
                 let definitions: Vec<(String, Vec<&str>)> = ctx
                     .tenant_macro(name)
@@ -702,7 +818,10 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
             }
             for (name, m) in &catalog.macros {
                 // With a snapshot, the bundled defaults are not offered.
-                if ctx.macros.contains_key(name) || ctx.snapshotted() {
+                if ctx.macros.contains_key(name)
+                    || ctx.snapshotted()
+                    || in_workspace(ctx, DefinitionKind::Macro, name)
+                {
                     continue;
                 }
                 let mut item = CompletionItem::new(name.clone(), "macro");
@@ -728,6 +847,7 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
                 item.detail = Some("list (this block)".into());
                 items.push(item);
             }
+            items.extend(workspace_items(ctx, DefinitionKind::List));
             for name in tenant_names(ctx, true) {
                 let definitions: Vec<(String, Vec<&str>)> = ctx
                     .tenant_list(name)
@@ -737,7 +857,10 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
                 items.push(tenant_item(name, "variable", "list", &definitions));
             }
             for (name, l) in &catalog.lists {
-                if ctx.lists.contains_key(name) || ctx.snapshotted() {
+                if ctx.lists.contains_key(name)
+                    || ctx.snapshotted()
+                    || in_workspace(ctx, DefinitionKind::List, name)
+                {
                     continue;
                 }
                 let mut item = CompletionItem::new(name.clone(), "variable");
