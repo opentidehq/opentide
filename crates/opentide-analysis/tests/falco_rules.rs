@@ -411,6 +411,25 @@ fn faults_are_reported_where_they_are_written() {
     }
 }
 
+/// #3494: in a Sysdig `k8s_audit` rule, a list operator with a bare right
+/// side is the error Sysdig's validator would give at deploy, on the word.
+#[test]
+fn a_bare_list_operand_in_a_k8s_audit_rule_is_an_error() {
+    let file = "attach-or-exec-into-a-pod.yaml";
+    let text = rule(file).replacen(
+        "ka.target.subresource in (exec,attach)",
+        "ka.target.subresource in exec",
+        1,
+    );
+    let found = falco_codes(&format!("objects/rules/{file}"), &text);
+    assert_eq!(
+        found,
+        [(codes::FALCO_BARE_LIST_OPERAND.to_owned(), "exec".to_owned())]
+    );
+    // In parentheses, as the fixture writes it, the rule is clean.
+    assert!(falco_codes(&format!("objects/rules/{file}"), &rule(file)).is_empty());
+}
+
 /// #3446: an `awscloudtrail` rule's fields are the ones Sysdig serves for
 /// it, so a typo is reported where it is written.
 #[test]
