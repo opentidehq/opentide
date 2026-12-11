@@ -1961,6 +1961,10 @@ exit: 0
       "meaning": "An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`)."
     },
     {
+      "code": "sysdig_falco_not_deployed",
+      "meaning": "A rule names a workspace Falco definition that does not deploy to the rule's tenant: its `tenants`, `enabled` or status leaves that tenant out, so the name is undefined there."
+    },
+    {
       "code": "sysdig_list_in_value",
       "meaning": "A block list name appears in an exception value where Falco's expansion would not produce a value list."
     },
@@ -2413,13 +2417,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "600 diagnostic codes",
+  "message": "601 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 600
+    "codes": 601
   }
 }
 

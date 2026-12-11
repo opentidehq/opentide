@@ -500,6 +500,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_definition_order`](#sysdig_definition_order) | A block macro uses itself or a macro defined after it: Falco gives a macro no view of itself or later macros, and refuses it as an undefined macro. |
 | [`sysdig_deploy_partial`](#sysdig_deploy_partial) | Some of a Sysdig rule's writes landed and some did not. |
 | [`sysdig_exception_shape`](#sysdig_exception_shape) | An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`). |
+| [`sysdig_falco_not_deployed`](#sysdig_falco_not_deployed) | A rule names a workspace Falco definition that does not deploy to the rule's tenant: its `tenants`, `enabled` or status leaves that tenant out, so the name is undefined there. |
 | [`sysdig_list_in_value`](#sysdig_list_in_value) | A block list name appears in an exception value where Falco's expansion would not produce a value list. |
 | [`sysdig_list_self_reference`](#sysdig_list_self_reference) | A block list names itself as one of its items, so its own name stays in the expanded condition. |
 | [`sysdig_policy_disabled`](#sysdig_policy_disabled) | A policy a Sysdig rule joins is disabled on the tenant. |
@@ -9306,6 +9307,22 @@ Fix what the cause names, then deploy again: the rule is updated (or left as it 
 An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`).
 
 Named by `opentide validate`: the Sysdig block's model check reports a `schema_validation` finding on the object whose message lists the codes it broke (`SysdigConfig validation failed with code(s): ...`), and an editor running `opentide lsp start` shows that finding. The analysis engine reported it a second time until UC-2.6; `opentide validate` is the one authority for the block's constraints.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sysdig_falco_not_deployed
+
+A rule names a workspace Falco definition that does not deploy to the rule's tenant: its `tenants`, `enabled` or status leaves that tenant out, so the name is undefined there.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
 
 ### Example
 
