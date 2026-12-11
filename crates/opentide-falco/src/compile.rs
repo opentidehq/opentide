@@ -876,6 +876,9 @@ pub struct Compiler<'c> {
     /// the tenant's lists, which Sysdig expands before the agent compiles,
     /// and findings name sources as Sysdig does.
     pub sysdig: bool,
+    /// The snapshotted tenants the rule deploys to ([`crate::Context::tenants`]):
+    /// a tenant list's name in a value list is then known, or an error.
+    pub tenants: Vec<(String, std::sync::Arc<opentide_core::sysdig::TenantNames>)>,
     pub findings: Vec<Finding>,
 }
 
@@ -886,6 +889,7 @@ impl<'c> Compiler<'c> {
             source: source.to_string(),
             check_fields: catalog.source(source).is_some(),
             sysdig: false,
+            tenants: Vec::new(),
             findings: Vec::new(),
         }
     }
@@ -1048,6 +1052,28 @@ impl<'c> Compiler<'c> {
                 && is_list_name(&value)
                 && !matches!(parse_value(&value, &check.ty.name), Ok(None))
             {
+                // With a snapshot the tenants' lists are known: a list each
+                // of them defines is no value to check, and one some lack
+                // is an error naming them (sysdig-1.1 1.7).
+                if !self.tenants.is_empty() {
+                    let lacking: Vec<&str> = self
+                        .tenants
+                        .iter()
+                        .filter(|(_, names)| !names.lists.contains_key(&value))
+                        .map(|(tenant, _)| tenant.as_str())
+                        .collect();
+                    if in_list && !lacking.is_empty() {
+                        self.error(
+                            codes::FALCO_UNKNOWN_LIST,
+                            format!(
+                                "`{value}` is not a list of this block nor of the snapshot of {}: it is compared as the value '{value}'",
+                                crate::tenants_shown(&lacking)
+                            ),
+                            span,
+                        );
+                    }
+                    continue;
+                }
                 if in_list {
                     self.warn(
                         codes::FALCO_UNKNOWN_LIST,

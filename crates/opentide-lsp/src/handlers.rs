@@ -784,6 +784,9 @@ fn initialized(session: &mut Session) {
         "**/objects".to_string(),
         "**/objects/**".to_string(),
         "**/.opentide/configurations/**/*.toml".to_string(),
+        // The Sysdig tenant snapshots `opentide sync sysdig` writes, which a
+        // Sysdig block's names resolve against (#3493).
+        "**/.opentide/catalogs/sysdig/**".to_string(),
         // The deployment state shards `validate` checks, at any depth: it
         // reports a shard in a folder below `deployment/` too.
         "**/.opentide/states/deployment/**".to_string(),
@@ -1149,6 +1152,14 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
             everything = true;
         } else if normalized.contains(".opentide/configurations/") {
             configuration_changed(session, &path);
+            everything = true;
+        } else if normalized.contains(".opentide/catalogs/sysdig/") {
+            // A sync changed a tenant's snapshot: a Sysdig block's names
+            // resolve against it (#3493).
+            if let Some(root) = session.root_for(&path).and_then(|i| session.roots.get(i)) {
+                root.drop_sysdig();
+            }
+            session.touch();
             everything = true;
         }
     }

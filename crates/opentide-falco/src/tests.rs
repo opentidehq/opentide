@@ -1574,3 +1574,106 @@ fn a_sysdig_rule_on_its_own_is_checked_as_its_block_checks_it() {
     );
     assert_ne!(sysdig_fields, completed(&setting("", Profile::Rule)));
 }
+
+/// A tenant's names as its snapshot holds them (#3493).
+fn tenant(
+    macros: &[&str],
+    lists: &[(&str, &[&str])],
+    rules: &[&str],
+) -> std::sync::Arc<opentide_core::sysdig::TenantNames> {
+    std::sync::Arc::new(opentide_core::sysdig::TenantNames {
+        macros: macros.iter().map(|m| (*m).to_owned()).collect(),
+        lists: lists
+            .iter()
+            .map(|(name, items)| {
+                (
+                    (*name).to_owned(),
+                    items.iter().map(|i| (*i).to_owned()).collect(),
+                )
+            })
+            .collect(),
+        rules: rules.iter().map(|r| (*r).to_owned()).collect(),
+    })
+}
+
+/// #3493 (c), sysdig-1.1 1.7: with a snapshot, a bare name resolves against
+/// the block and every snapshotted tenant the rule deploys to, never the
+/// bundled defaults, and one a tenant lacks is an error naming it.
+#[test]
+fn with_a_snapshot_names_resolve_against_the_tenants_only() {
+    let with = |tenants: Vec<(&str, std::sync::Arc<opentide_core::sysdig::TenantNames>)>| Context {
+        sysdig: true,
+        macro_condition: true,
+        tenants: tenants
+            .into_iter()
+            .map(|(t, n)| (t.to_owned(), n))
+            .collect(),
+        ..Context::default()
+    };
+    let eu3 = tenant(
+        &["my_tenant_macro"],
+        &[("c2_servers", &["10.0.0.1"])],
+        &["My rule"],
+    );
+    let us2 = tenant(&["spawned_process"], &[], &[]);
+    // A tenant macro is known; a bundled default the tenant lacks is not.
+    let one = with(vec![("eu3", std::sync::Arc::clone(&eu3))]);
+    assert!(codes_of("my_tenant_macro and proc.name = bash", &one).is_empty());
+    let d = analyze_with("spawned_process and proc.name = bash", &one).diagnostics;
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].code, codes::FALCO_UNKNOWN_MACRO);
+    assert_eq!(d[0].severity, Severity::Error);
+    assert!(d[0].message.contains("tenant `eu3`"), "{}", d[0].message);
+    // The suggestion is drawn from the tenant's macros.
+    let d = analyze_with("my_tenant_macr and proc.name = bash", &one).diagnostics;
+    assert_eq!(d[0].suggestion.as_deref(), Some("my_tenant_macro"));
+    // Every tenant must have it: the message names those that lack it.
+    let two = with(vec![("eu3", std::sync::Arc::clone(&eu3)), ("us2", us2)]);
+    let d = analyze_with("my_tenant_macro and proc.name = bash", &two).diagnostics;
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(
+        d[0].message.contains("tenant `us2`") && !d[0].message.contains("eu3"),
+        "{}",
+        d[0].message
+    );
+    let d = analyze_with("nope_macro and proc.name = bash", &two).diagnostics;
+    assert!(
+        d[0].message.contains("tenants `eu3`, `us2`"),
+        "{}",
+        d[0].message
+    );
+    // A tenant list in a value list is known; one the tenant lacks is an
+    // error, as a bare right-hand side or inside a list.
+    assert!(codes_of("fd.sip in (c2_servers)", &one).is_empty());
+    let d = analyze_with("fd.sip in (other_servers)", &one).diagnostics;
+    assert_eq!(
+        (d[0].code.as_str(), d[0].severity),
+        (codes::FALCO_UNKNOWN_LIST, Severity::Error),
+        "{d:?}"
+    );
+    let d = analyze_with("proc.name in nope_list", &one).diagnostics;
+    assert_eq!(
+        (d[0].code.as_str(), d[0].severity),
+        (codes::FALCO_UNKNOWN_LIST, Severity::Error),
+        "{d:?}"
+    );
+    assert!(d[0].message.contains("tenant `eu3`"), "{}", d[0].message);
+    // A bare right-hand side naming a one-item tenant list expands to its
+    // item; a tenant list used as a macro is misplaced.
+    assert!(codes_of("fd.sip in c2_servers", &one).is_empty());
+    assert_eq!(codes_of("c2_servers", &one), [codes::FALCO_MISPLACED_LIST]);
+    // A default macro the tenant lacks gets a suggestion from the tenant's
+    // macros: with a snapshot, being a Falco default is no excuse.
+    let near = with(vec![("eu3", tenant(&["spawned_proc"], &[], &[]))]);
+    let d = analyze_with("spawned_process and proc.name = bash", &near).diagnostics;
+    assert_eq!(d[0].suggestion.as_deref(), Some("spawned_proc"), "{d:?}");
+    // The block's own definitions still come first.
+    let mut block = with(vec![("eu3", eu3)]);
+    block.macros.insert("mine".into(), "proc.name = x".into());
+    assert!(codes_of("mine and proc.name = bash", &block).is_empty());
+    // Without a snapshot: the bundled defaults, and warnings, as before.
+    let none = with(Vec::new());
+    assert!(codes_of("spawned_process and proc.name = bash", &none).is_empty());
+    let d = analyze_with("nope_macro and proc.name = bash", &none).diagnostics;
+    assert_eq!(d[0].severity, Severity::Warning);
+}

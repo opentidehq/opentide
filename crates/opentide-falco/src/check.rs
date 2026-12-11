@@ -226,6 +226,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     let catalog = Catalog::cached();
     let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
     compiler.sysdig = ctx.sysdig;
+    compiler.tenants.clone_from(&ctx.tenants);
     compiler.condition(ast);
     for f in compiler.findings {
         let mut d = match f.level {
@@ -246,16 +247,32 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
             continue;
         }
         if !ctx.is_macro(&name) {
-            let mut d = Diagnostic::warning(
-                codes::FALCO_UNKNOWN_MACRO,
-                format!(
-                    "`{name}` is not a macro of this block or of the Falco default rules; the tenant must define it"
-                ),
-                range(text, to_text(place(span))),
-            );
+            let at = range(text, to_text(place(span)));
+            let mut d = if ctx.snapshotted() {
+                // With a snapshot, the tenant's macros are known: one it
+                // lacks is a rule Sysdig refuses (sysdig-1.1 1.7).
+                Diagnostic::error(
+                    codes::FALCO_UNKNOWN_MACRO,
+                    format!(
+                        "`{name}` is not a macro of this block nor of the snapshot of {}: Sysdig refuses a rule that names a macro its tenant lacks",
+                        crate::tenants_shown(&ctx.lacking_macro(&name))
+                    ),
+                    at,
+                )
+            } else {
+                Diagnostic::warning(
+                    codes::FALCO_UNKNOWN_MACRO,
+                    format!(
+                        "`{name}` is not a macro of this block or of the Falco default rules; the tenant must define it"
+                    ),
+                    at,
+                )
+            };
             // A name the default rules define for another source is not a
             // typo: the macro is only missing from this source.
-            let elsewhere = catalog.macros.contains_key(&name);
+            // With a snapshot, a default macro is no excuse: it is the
+            // tenant's macros that the rule can name.
+            let elsewhere = !ctx.snapshotted() && catalog.macros.contains_key(&name);
             if !elsewhere && let Some(near) = macro_near_miss(catalog, ctx, &name) {
                 d = d.with_suggestion(near);
             }
@@ -272,13 +289,25 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         if ctx.is_list(&name) {
             continue;
         }
-        out.push(Diagnostic::warning(
-            codes::FALCO_UNKNOWN_LIST,
-            format!(
-                "`{name}` is not a list of this block or of the Falco default rules: it is compared as the single value '{name}'"
-            ),
-            range(text, to_text((span.start, span.end))),
-        ));
+        let at = range(text, to_text((span.start, span.end)));
+        out.push(if ctx.snapshotted() {
+            Diagnostic::error(
+                codes::FALCO_UNKNOWN_LIST,
+                format!(
+                    "`{name}` is not a list of this block nor of the snapshot of {}: it is compared as the single value '{name}'",
+                    crate::tenants_shown(&ctx.lacking_list(&name))
+                ),
+                at,
+            )
+        } else {
+            Diagnostic::warning(
+                codes::FALCO_UNKNOWN_LIST,
+                format!(
+                    "`{name}` is not a list of this block or of the Falco default rules: it is compared as the single value '{name}'"
+                ),
+                at,
+            )
+        });
     }
 
     let mut newer = Vec::new();
@@ -479,6 +508,16 @@ pub fn near_miss<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> O
 fn macro_near_miss(catalog: &'static Catalog, ctx: &Context, name: &str) -> Option<String> {
     type Prepared = (Vec<&'static str>, opentide_core::suggest::Candidates);
     static PREPARED: std::sync::OnceLock<Prepared> = std::sync::OnceLock::new();
+    if ctx.snapshotted() {
+        // The block's and the tenants' macros: the defaults are not
+        // consulted with a snapshot (sysdig-1.1 1.7).
+        let names = ctx.macros.keys().map(String::as_str).chain(
+            ctx.tenants
+                .iter()
+                .flat_map(|(_, names)| names.macros.iter().map(String::as_str)),
+        );
+        return near_miss(name, names);
+    }
     if !ctx.macros.is_empty() || !std::ptr::eq(catalog, Catalog::cached()) {
         let names = ctx
             .macros
@@ -570,6 +609,7 @@ pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
         for (expr, consumed) in compile::output_prefixes(rest) {
             let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
             compiler.sysdig = ctx.sysdig;
+            compiler.tenants.clone_from(&ctx.tenants);
             let ok = compiler.output_token(&expr);
             if ok {
                 for f in compiler

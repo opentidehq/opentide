@@ -118,6 +118,15 @@ pub(crate) struct Root {
     pub visibility: Option<String>,
     /// Whether this root's catalog may have changed (#198).
     catalog: CatalogState,
+    /// The root's snapshotted Sysdig tenants (`.opentide/catalogs/sysdig/`),
+    /// read on the first request that needs them (sysdig-1.1 1.7, #3493):
+    /// `Some(None)` when no tenant has a snapshot. Dropped when a file there
+    /// changes, or every batch when no watcher reports changes.
+    #[expect(
+        clippy::option_option,
+        reason = "None: not read yet; Some(None): read, no snapshot; Some(Some(tenants)): read"
+    )]
+    sysdig: RefCell<Option<Option<Arc<opentide_core::sysdig::Tenants>>>>,
     /// The last `visibility.toml` text that parsed: a buffer that is not
     /// TOML yet (mid-edit) keeps these declarations.
     #[expect(
@@ -156,6 +165,26 @@ struct ClosedMemo {
 }
 
 impl Root {
+    /// A file under `.opentide/catalogs/sysdig/` changed: the tenants are
+    /// read again on the next request.
+    pub(crate) fn drop_sysdig(&self) {
+        self.sysdig.borrow_mut().take();
+    }
+
+    /// The root's snapshotted Sysdig tenants, read once ([`Root::sysdig`]).
+    fn sysdig_tenants(&self) -> Option<Arc<opentide_core::sysdig::Tenants>> {
+        if let Some(read) = self.sysdig.borrow().as_ref() {
+            return read.clone();
+        }
+        let tenants = opentide_workspace::catalogs::sysdig::tenant_names(
+            &opentide_workspace::OsFs,
+            &self.path,
+        );
+        let read = (!tenants.is_empty()).then(|| Arc::new(tenants));
+        *self.sysdig.borrow_mut() = Some(read.clone());
+        read
+    }
+
     pub(crate) fn new(path: PathBuf) -> Self {
         Self {
             path,
@@ -165,6 +194,7 @@ impl Root {
             base: RefCell::default(),
             visibility: None,
             catalog: CatalogState::default(),
+            sysdig: RefCell::default(),
             good_visibility: RefCell::default(),
             disk_visibility: RefCell::default(),
             checks: RefCell::default(),
@@ -1262,6 +1292,12 @@ impl WorkspaceHost for SessionHost<'_> {
     fn indexed_objects(&self) -> Option<Arc<[IndexedObject]>> {
         Some(self.indexed().0)
     }
+
+    fn sysdig_tenants(&self) -> Option<Arc<opentide_core::sysdig::Tenants>> {
+        self.root
+            .and_then(|i| self.session.roots.get(i))
+            .and_then(Root::sysdig_tenants)
+    }
 }
 
 impl SessionHost<'_> {
@@ -1440,6 +1476,10 @@ impl Session {
             && r.checked.get() != self.batch.get()
         {
             r.checked.set(self.batch.get());
+            if !self.caps.watch_files {
+                // Nothing reports a sync: the snapshots are read again.
+                r.drop_sysdig();
+            }
             let mut disk = r.disk.borrow_mut();
             if !disk.loaded || !self.caps.watch_files {
                 let first = !disk.loaded;
@@ -3332,6 +3372,45 @@ mod tests {
         Arc, CatalogSightings, DiskObjects, HashMap, Ordering, Root, Session, Sighting,
         VISIBILITY_CONFIGURATION, glob_path, path_key, root_key,
     };
+
+    /// #3493 (c): a root reads its Sysdig snapshots once, and again after
+    /// a change under `.opentide/catalogs/sysdig/` drops them.
+    #[test]
+    fn a_roots_sysdig_snapshots_are_read_once_until_dropped() {
+        let dir = std::env::temp_dir().join(format!(
+            "opentide-lsp-sysdig-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tenant = dir.join(".opentide/catalogs/sysdig/eu3");
+        std::fs::create_dir_all(&tenant).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(tenant.join(name), text).unwrap();
+        write(
+            "meta.json",
+            r#"{"taken": "t", "tenant": "eu3", "url": "https://sysdig.invalid"}"#,
+        );
+        for name in ["policies.json", "rules.json", "lists.json"] {
+            write(name, "[]");
+        }
+        write("macros.json", r#"[{"condition": "x", "name": "first"}]"#);
+        let root = Root::new(dir.clone());
+        let macros = |root: &Root| -> Vec<String> {
+            root.sysdig_tenants()
+                .map(|t| t["eu3"].macros.iter().cloned().collect())
+                .unwrap_or_default()
+        };
+        assert_eq!(macros(&root), ["first"]);
+        write("macros.json", r#"[{"condition": "x", "name": "second"}]"#);
+        // Kept until a change is reported.
+        assert_eq!(macros(&root), ["first"]);
+        root.drop_sysdig();
+        assert_eq!(macros(&root), ["second"]);
+        std::fs::remove_dir_all(dir.join(".opentide")).unwrap();
+        root.drop_sysdig();
+        assert!(root.sysdig_tenants().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_folder_is_a_glob_that_matches_it_and_nothing_else() {

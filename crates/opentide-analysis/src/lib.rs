@@ -83,6 +83,17 @@ pub trait WorkspaceHost {
             .find(|(path, _)| is_elastic_configuration(path))
             .map(|(_, text)| text)
     }
+
+    /// The workspace's snapshotted Sysdig tenants, each with what its
+    /// committed snapshot defines (`opentide sync sysdig`, read by
+    /// `opentide_workspace::catalogs::sysdig::tenant_names`). A Sysdig
+    /// block's names then resolve against the snapshots of the tenants it
+    /// deploys to, and one they lack is an error (sysdig-1.1 1.7, #3493).
+    /// `None` (the default): no snapshot, the bundled Falco defaults, and
+    /// warnings.
+    fn sysdig_tenants(&self) -> Option<std::sync::Arc<opentide_core::sysdig::Tenants>> {
+        None
+    }
 }
 
 /// Whether `path` is the Elastic platform configuration
@@ -185,11 +196,14 @@ pub fn analyze(host: &dyn WorkspaceHost, request: AnalyzeRequest) -> AnalyzeResp
             }
         }
         LanguageId::TideYaml => {
-            let r: TideAnalyzeResult = crate::tide::analyze(crate::tide::AnalyzeInput {
-                path: &request.uri,
-                source: &request.text,
-                elastic_tenants: &elastic_tenants(host),
-            });
+            let r: TideAnalyzeResult =
+                crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {
+                    crate::tide::analyze(crate::tide::AnalyzeInput {
+                        path: &request.uri,
+                        source: &request.text,
+                        elastic_tenants: &elastic_tenants(host),
+                    })
+                });
             AnalyzeResponse {
                 diagnostics: r.diagnostics,
                 tokens: r.tokens,
@@ -257,17 +271,19 @@ pub fn analyze_queries(host: &dyn WorkspaceHost, text: &str) -> Vec<QueryReport>
     // Ranges are those of the text after a byte-order mark, as an editor shows them.
     let text = opentide_core::strip_bom(text);
     let lines = opentide_core::LineIndex::new(text);
-    crate::tide::analyze_queries(text, &elastic_tenants(host))
-        .into_iter()
-        .map(|query| QueryReport {
-            placeholder: crate::tide::is_placeholder_query(text, &query.query),
-            language: query.query.language,
-            platform: query.query.platform,
-            field_path: query.query.field_path,
-            range: lines.range(query.query.host_span),
-            diagnostics: query.diagnostics,
-        })
-        .collect()
+    crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {
+        crate::tide::analyze_queries(text, &elastic_tenants(host))
+    })
+    .into_iter()
+    .map(|query| QueryReport {
+        placeholder: crate::tide::is_placeholder_query(text, &query.query),
+        language: query.query.language,
+        platform: query.query.platform,
+        field_path: query.query.field_path,
+        range: lines.range(query.query.host_span),
+        diagnostics: query.diagnostics,
+    })
+    .collect()
 }
 
 /// What the Tide object `text`'s platform blocks say, apart from the queries
@@ -280,7 +296,9 @@ pub fn analyze_queries(host: &dyn WorkspaceHost, text: &str) -> Vec<QueryReport>
 /// server, which publishes `validate`'s and `lint`'s findings, does not
 /// report a block fault twice (UC-2.6, #821).
 pub fn analyze_blocks(host: &dyn WorkspaceHost, text: &str) -> Vec<Diagnostic> {
-    crate::tide::block_diagnostics(text, &workspace_index(host))
+    crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {
+        crate::tide::block_diagnostics(text, &workspace_index(host))
+    })
 }
 
 /// [`analyze_blocks`] on `document`, the host's parse of `text` after its
@@ -291,7 +309,9 @@ pub fn analyze_blocks_parsed(
     text: &str,
     document: &opentide_core::node::Document,
 ) -> Vec<Diagnostic> {
-    crate::tide::block_diagnostics_parsed(text, document, &workspace_index(host))
+    crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {
+        crate::tide::block_diagnostics_parsed(text, document, &workspace_index(host))
+    })
 }
 
 /// [`analyze`] of the Tide object `text` ([`LanguageId::TideYaml`]) at
@@ -303,14 +323,16 @@ pub fn analyze_tide_parsed(
     text: &str,
     document: &opentide_core::node::Document,
 ) -> AnalyzeResponse {
-    let r = crate::tide::analyze_parsed(
-        crate::tide::AnalyzeInput {
-            path: uri,
-            source: text,
-            elastic_tenants: &elastic_tenants(host),
-        },
-        document,
-    );
+    let r = crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {
+        crate::tide::analyze_parsed(
+            crate::tide::AnalyzeInput {
+                path: uri,
+                source: text,
+                elastic_tenants: &elastic_tenants(host),
+            },
+            document,
+        )
+    });
     AnalyzeResponse {
         diagnostics: r.diagnostics,
         tokens: r.tokens,

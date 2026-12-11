@@ -324,6 +324,36 @@ fn read_file<T: for<'de> Deserialize<'de>>(
         })
 }
 
+impl Snapshot {
+    /// What the tenant defines, by name: what a rule deployed to it can name
+    /// (sysdig-1.1 1.7, #3493).
+    pub fn names(&self) -> opentide_core::sysdig::TenantNames {
+        opentide_core::sysdig::TenantNames {
+            macros: self.macros.iter().map(|m| m.name.clone()).collect(),
+            lists: self
+                .lists
+                .iter()
+                .map(|l| (l.name.clone(), l.items.clone()))
+                .collect(),
+            rules: self.rules.iter().map(|r| r.name.clone()).collect(),
+        }
+    }
+}
+
+/// Every tenant with a committed snapshot in the workspace at `root`, with
+/// what its snapshot defines ([`Snapshot::names`]). A snapshot that cannot be
+/// read is left out: its tenant's names then resolve as without one, and
+/// `opentide sync sysdig --check` and the SDK report the file.
+pub fn tenant_names(fs: &dyn FileSystem, root: &Path) -> opentide_core::sysdig::Tenants {
+    tenants(fs, root)
+        .into_iter()
+        .filter_map(|tenant| match read(fs, root, &tenant) {
+            Ok(Some((snapshot, _))) => Some((tenant, std::sync::Arc::new(snapshot.names()))),
+            _ => None,
+        })
+        .collect()
+}
+
 /// `tenant`'s snapshot in the workspace at `root`, `None` when it has none
 /// (no `meta.json`).
 ///
@@ -552,6 +582,22 @@ mod tests {
             read(&fs, root, "../x"),
             Err(SnapshotError::Name(_))
         ));
+    }
+
+    /// #3493: what each snapshotted tenant defines, by name; a snapshot
+    /// that does not read is left out.
+    #[test]
+    fn tenant_names_hold_each_snapshots_macros_lists_and_rules() {
+        let root = Path::new("/ws");
+        let fs = written(&snapshot(), "eu3");
+        fs.write(folder(root, "broken").join(META_FILE), "{");
+        let names = tenant_names(&fs, root);
+        assert_eq!(names.keys().collect::<Vec<_>>(), ["eu3"]);
+        let eu3 = &names["eu3"];
+        assert_eq!(eu3.macros.iter().collect::<Vec<_>>(), ["m", "z"]);
+        assert_eq!(eu3.lists["l"], ["z", "a"]);
+        assert_eq!(eu3.rules.iter().collect::<Vec<_>>(), ["a", "b"]);
+        assert!(tenant_names(&MemoryFs::new(), root).is_empty());
     }
 
     #[test]

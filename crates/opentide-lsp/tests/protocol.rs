@@ -357,6 +357,7 @@ fn files_changed_on_disk_reach_the_open_documents() {
             "**/objects",
             "**/objects/**",
             "**/.opentide/configurations/**/*.toml",
+            "**/.opentide/catalogs/sysdig/**",
             "**/.opentide/states/deployment/**",
             "**/.opentide/states",
             "**/.opentide/states/deployment",

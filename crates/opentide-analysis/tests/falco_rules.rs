@@ -571,3 +571,114 @@ fn the_condition_is_highlighted_in_the_object() {
     let list_token = tokens.iter().find(|t| t.span.start == list).expect("list");
     assert_eq!(list_token.capture, "variable");
 }
+
+/// A host with the files of [`MemoryWorkspace`] and snapshotted Sysdig
+/// tenants (#3493).
+struct Snapshotted {
+    files: MemoryWorkspace,
+    tenants: std::sync::Arc<opentide_core::sysdig::Tenants>,
+}
+
+impl opentide_analysis::WorkspaceHost for Snapshotted {
+    fn document(&self, uri: &str) -> Option<String> {
+        opentide_analysis::WorkspaceHost::document(&self.files, uri)
+    }
+    fn documents(&self) -> Vec<(String, String)> {
+        opentide_analysis::WorkspaceHost::documents(&self.files)
+    }
+    fn sysdig_tenants(&self) -> Option<std::sync::Arc<opentide_core::sysdig::Tenants>> {
+        Some(std::sync::Arc::clone(&self.tenants))
+    }
+}
+
+/// The `falco_*` findings with a level, through `analyze` and
+/// `analyze_blocks`, of `text` on a host with `tenants`.
+fn snapshotted_codes(
+    text: &str,
+    tenants: &[(&str, opentide_core::sysdig::TenantNames)],
+) -> Vec<(String, opentide_analysis::Severity, String)> {
+    let path = "objects/rules/r.yaml";
+    let host = Snapshotted {
+        files: MemoryWorkspace {
+            files: vec![(path.into(), text.into())],
+        },
+        tenants: std::sync::Arc::new(
+            tenants
+                .iter()
+                .map(|(t, n)| ((*t).to_owned(), std::sync::Arc::new(n.clone())))
+                .collect(),
+        ),
+    };
+    analyze(
+        &host,
+        AnalyzeRequest {
+            uri: path.into(),
+            language: LanguageId::TideYaml,
+            text: text.into(),
+        },
+    )
+    .diagnostics
+    .into_iter()
+    .chain(analyze_blocks(&host, text))
+    .filter(|d| d.code.starts_with("falco_"))
+    .map(|d| (d.code, d.severity, d.message))
+    .collect()
+}
+
+/// #3493 (c), sysdig-1.1 1.7: with a committed snapshot, a Sysdig block's
+/// names resolve against the snapshots of the tenants it deploys to (its
+/// `tenants`, else every snapshotted one), never the bundled defaults.
+#[test]
+fn a_snapshot_resolves_a_blocks_names_against_its_tenants() {
+    let names = |macros: &[&str], rules: &[&str]| opentide_core::sysdig::TenantNames {
+        macros: macros.iter().map(|m| (*m).to_owned()).collect(),
+        rules: rules.iter().map(|r| (*r).to_owned()).collect(),
+        ..Default::default()
+    };
+    let file = "terminal-shell-in-container.yaml";
+    let text = rule(file);
+    // The converted rule names Falco default macros: on a tenant whose
+    // snapshot has them it is clean, on one that lacks one it is an error.
+    let all_macros: Vec<&str> = opentide_falco::Catalog::cached()
+        .macros
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert!(snapshotted_codes(&text, &[("eu3", names(&all_macros, &[]))]).is_empty());
+    let found = snapshotted_codes(&text, &[("eu3", names(&[], &[]))]);
+    assert!(!found.is_empty());
+    assert!(
+        found.iter().all(
+            |(code, severity, message)| code == codes::FALCO_UNKNOWN_MACRO
+                && *severity == opentide_analysis::Severity::Error
+                && message.contains("tenant `eu3`")
+        ),
+        "{found:?}"
+    );
+    // The block's `tenants` picks the snapshots: a tenant it does not
+    // deploy to is not asked.
+    let pinned = text.replacen("  sysdig:\n", "  sysdig:\n    tenants: [eu3]\n", 1);
+    assert_ne!(pinned, text, "the fixture has a sysdig block");
+    assert!(
+        snapshotted_codes(
+            &pinned,
+            &[("eu3", names(&all_macros, &[])), ("us2", names(&[], &[]))]
+        )
+        .is_empty()
+    );
+    // A tuning's `append_to_rule` must be a rule of the snapshot.
+    let tuning = rule("terminal-shell-in-container-ci-runners-excluded.yaml");
+    let on = |rules: &[&str]| {
+        snapshotted_codes(&tuning, &[("eu3", names(&all_macros, rules))])
+            .into_iter()
+            .filter(|(code, ..)| code == codes::FALCO_UNKNOWN_RULE)
+            .collect::<Vec<_>>()
+    };
+    assert!(on(&["Terminal shell in container"]).is_empty());
+    let missing = on(&["Terminal shell in containers"]);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(missing[0].1, opentide_analysis::Severity::Error);
+    assert!(missing[0].2.contains("tenant `eu3`"), "{}", missing[0].2);
+    // Without a snapshot: unchanged.
+    assert!(snapshotted_codes(&text, &[]).is_empty());
+}

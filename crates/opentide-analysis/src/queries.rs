@@ -244,6 +244,10 @@ pub struct Profiles {
     /// The workspace's Graylog tenants ([`GRAYLOG_CONFIGURATION`]); none when
     /// the file is missing or is not TOML (the configuration check reports it).
     pub graylog_tenants: Vec<ConfiguredTenant>,
+    /// The workspace's snapshotted Sysdig tenants (`opentide sync sysdig`),
+    /// which a Sysdig block's names resolve against (sysdig-1.1 1.7, #3493);
+    /// `None` when no tenant has one.
+    pub sysdig_tenants: Option<std::sync::Arc<opentide_core::sysdig::Tenants>>,
 }
 
 /// Why a workspace file that sets a profile could not be read
@@ -300,11 +304,16 @@ impl Profiles {
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
+        let sysdig_tenants = root
+            .map(|root| opentide_workspace::catalogs::sysdig::tenant_names(fs, root))
+            .filter(|tenants| !tenants.is_empty())
+            .map(std::sync::Arc::new);
         Self {
             host: MemoryWorkspace { files },
             datasets,
             visibility_problem,
             graylog_tenants,
+            sysdig_tenants,
         }
     }
 
@@ -314,9 +323,11 @@ impl Profiles {
         let text = universal_newlines(text);
         let lines = LineStarts::new(&text);
         let styles = crate::tide::ShownStyles::new(&text);
-        let reports = self
-            .datasets
-            .scope(|| crate::analyze_queries(&self.host, &text));
+        let reports = self.datasets.scope(|| {
+            crate::tide::with_sysdig_tenants(self.sysdig_tenants.clone(), || {
+                crate::analyze_queries(&self.host, &text)
+            })
+        });
         let mut checked: Vec<CheckedQuery> = reports
             .into_iter()
             .map(|report| {
@@ -406,17 +417,19 @@ impl Profiles {
         let lines = LineStarts::new(&text);
         let styles = crate::tide::ShownStyles::new(&text);
         let (response, blocks) = self.datasets.scope(|| {
-            (
-                crate::analyze(
-                    &self.host,
-                    crate::AnalyzeRequest {
-                        uri: path.to_string_lossy().into_owned(),
-                        language: crate::LanguageId::TideYaml,
-                        text: text.clone().into_owned(),
-                    },
-                ),
-                crate::analyze_blocks(&self.host, &text),
-            )
+            crate::tide::with_sysdig_tenants(self.sysdig_tenants.clone(), || {
+                (
+                    crate::analyze(
+                        &self.host,
+                        crate::AnalyzeRequest {
+                            uri: path.to_string_lossy().into_owned(),
+                            language: crate::LanguageId::TideYaml,
+                            text: text.clone().into_owned(),
+                        },
+                    ),
+                    crate::analyze_blocks(&self.host, &text),
+                )
+            })
         });
         response
             .diagnostics
@@ -439,10 +452,12 @@ impl Profiles {
         let styles = crate::tide::ShownStyles::new(text);
         // The workspace's datasets, on the thread of lint's job (#1142).
         let (response, blocks) = self.datasets.scope(|| {
-            (
-                crate::analyze_tide_parsed(&self.host, &path.to_string_lossy(), text, document),
-                crate::analyze_blocks_parsed(&self.host, text, document),
-            )
+            crate::tide::with_sysdig_tenants(self.sysdig_tenants.clone(), || {
+                (
+                    crate::analyze_tide_parsed(&self.host, &path.to_string_lossy(), text, document),
+                    crate::analyze_blocks_parsed(&self.host, text, document),
+                )
+            })
         });
         response
             .diagnostics
@@ -1293,6 +1308,7 @@ mod tests {
             datasets: crate::Datasets::of_workspace(None).unwrap(),
             visibility_problem: None,
             graylog_tenants: Vec::new(),
+            sysdig_tenants: None,
         };
         let queries = profiles.check_object(text);
         assert_eq!(queries.len(), 2, "{queries:?}");
@@ -1333,6 +1349,7 @@ mod tests {
             datasets: crate::Datasets::of_workspace(None).unwrap(),
             visibility_problem: None,
             graylog_tenants: Vec::new(),
+            sysdig_tenants: None,
         };
         let queries = profiles.check_object(text);
         let rule = queries
@@ -1761,6 +1778,7 @@ mod tests {
             datasets: crate::Datasets::of_workspace(visibility).unwrap(),
             visibility_problem: None,
             graylog_tenants: Vec::new(),
+            sysdig_tenants: None,
         };
         let workspace = profiles(Some(&declares("Declared_CL")));
         let objects: Vec<String> = (0..64)
@@ -1816,6 +1834,81 @@ mod tests {
             .install(|| crate::declared_datasets().declares("sentinel"));
         assert!(crate::declared_datasets().declares("sentinel"));
         assert!(!on_the_pool);
+    }
+
+    /// #3493 (c): the profiles read the workspace's committed Sysdig
+    /// snapshots, and a Sysdig rule's condition then resolves its macros
+    /// against them: one the tenant lacks is an error.
+    #[test]
+    fn a_committed_snapshot_makes_an_unknown_macro_an_error() {
+        let fs = opentide_workspace::MemoryFs::new();
+        let snapshot = "/ws/.opentide/catalogs/sysdig/eu3";
+        fs.write(
+            format!("{snapshot}/meta.json"),
+            r#"{"taken": "t", "tenant": "eu3", "url": "https://sysdig.invalid"}"#,
+        );
+        fs.write(format!("{snapshot}/policies.json"), "[]");
+        fs.write(format!("{snapshot}/rules.json"), "[]");
+        fs.write(format!("{snapshot}/lists.json"), "[]");
+        fs.write(
+            format!("{snapshot}/macros.json"),
+            r#"[{"condition": "evt.type = execve", "name": "tenant_spawn"}]"#,
+        );
+        let profiles = Profiles::install(&fs, Some(Path::new("/ws")));
+        assert_eq!(
+            profiles
+                .sysdig_tenants
+                .as_ref()
+                .map(|t| t.keys().cloned().collect::<Vec<_>>()),
+            Some(vec!["eu3".to_owned()])
+        );
+        let rule = |condition: &str| {
+            format!(
+                "name: R\nconfigurations:\n  sysdig:\n    status: DESIGN\n    source: syscall\n    condition: {condition}\n"
+            )
+        };
+        let codes = |profiles: &Profiles, condition: &str| -> Vec<(String, EngineSeverity)> {
+            profiles
+                .check_object(&rule(condition))
+                .into_iter()
+                .flat_map(|query| query.findings)
+                .map(|finding| (finding.code, finding.severity))
+                .collect()
+        };
+        assert_eq!(codes(&profiles, "tenant_spawn and proc.name = bash"), []);
+        assert_eq!(
+            codes(&profiles, "spawned_process and proc.name = bash"),
+            [("falco_unknown_macro".to_owned(), EngineSeverity::Error)]
+        );
+        // A block fault (`append_to_rule`) on lint's path, which reads the
+        // host's parse: the snapshot's rules are the ones asked.
+        let tuning = "name: R\nconfigurations:\n  sysdig:\n    status: DESIGN\n    append_to_rule: Not a tenant rule\n    condition: and proc.name = bash\n";
+        let document = opentide_core::node::load(tuning).expect("the tuning parses");
+        let unknown_rule = |profiles: &Profiles| -> Vec<(String, EngineSeverity)> {
+            let path = Path::new("/ws/objects/rules/r.yaml");
+            let only = |findings: Vec<Finding>| -> Vec<(String, EngineSeverity)> {
+                findings
+                    .into_iter()
+                    .filter(|finding| finding.code == "falco_unknown_rule")
+                    .map(|finding| (finding.code, finding.severity))
+                    .collect()
+            };
+            let parsed = only(profiles.check_parsed(path, tuning, &document));
+            assert_eq!(parsed, only(profiles.check_file(path, tuning)));
+            parsed
+        };
+        assert_eq!(
+            unknown_rule(&profiles),
+            [("falco_unknown_rule".to_owned(), EngineSeverity::Error)]
+        );
+        // Without a snapshot, the bundled default is known.
+        let none = Profiles::install(&opentide_workspace::MemoryFs::new(), Some(Path::new("/ws")));
+        assert!(none.sysdig_tenants.is_none());
+        assert!(codes(&none, "spawned_process and proc.name = bash").is_empty());
+        assert_eq!(
+            unknown_rule(&none),
+            [("falco_unknown_rule".to_owned(), EngineSeverity::Warning)]
+        );
     }
 
     /// #1950: why the declared datasets could not be read is a typed error

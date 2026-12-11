@@ -423,11 +423,19 @@ pub(crate) fn misplaced_lists(
     (!out.is_empty()).then_some(out)
 }
 
+/// How many items the list `name` expands to: the block's or the default
+/// one's, else a tenant's (#3493), the first snapshot that has it.
 fn list_len(ctx: &Context, name: &str) -> usize {
     lists_in_order(ctx)
         .iter()
         .find(|(n, _)| n == name)
-        .map_or(0, |(_, items)| items.len())
+        .map(|(_, items)| items.len())
+        .or_else(|| {
+            ctx.tenants
+                .iter()
+                .find_map(|(_, names)| names.lists.get(name).map(Vec::len))
+        })
+        .unwrap_or(0)
 }
 
 /// The bare names in check positions of *text* (the macros it uses), after the
