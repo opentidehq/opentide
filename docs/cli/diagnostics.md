@@ -490,6 +490,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_exception_shape`](#sysdig_exception_shape) | An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`). |
 | [`sysdig_list_in_value`](#sysdig_list_in_value) | A block list name appears in an exception value where Falco's expansion would not produce a value list. |
 | [`sysdig_list_self_reference`](#sysdig_list_self_reference) | A block list names itself as one of its items, so its own name stays in the expanded condition. |
+| [`sysdig_policy_id`](#sysdig_policy_id) | An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice. |
+| [`sysdig_policy_required`](#sysdig_policy_required) | A new Sysdig rule joins no runtime policy. |
 | [`sysdig_policy_write_conflict`](#sysdig_policy_write_conflict) | A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either. |
 | [`sysdig_priority`](#sysdig_priority) | `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively. |
 | [`sysdig_rate_limited`](#sysdig_rate_limited) | Sysdig's rate limit held after the waits a deploy allows. |
@@ -9113,6 +9115,46 @@ Remove the item, or name the other list you meant. To extend a list with another
       - name: shells
         items: [bash, zsh, more_shells]   # deploys as proc.name in ( bash, zsh, fish, ksh )
 ```
+
+## sysdig_policy_id
+
+An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`), at the item of `configurations.sysdig.policies`, and shown by an editor running `opentide lsp start`. A Sysdig policy id is an integer of at least 1; a policy name, a quoted number (`'101'`), a boolean, a fraction, zero or a negative number is none, and an id named twice joins the rule to the policy once.
+
+### Example
+
+```yaml
+configurations:
+  sysdig:
+    status: STAGING
+    condition: spawned_process and container and proc.name = sh
+    policies: [101, 101, 0, opentide managed detections]
+```
+
+### How to fix
+
+Name each policy once, by its Sysdig id: `policies: [101]`. The Sysdig Secure console and API show each policy's id.
+
+## sysdig_policy_required
+
+A new Sysdig rule joins no runtime policy.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`) whose `configurations.sysdig.policies` is an empty list, and shown by an editor running `opentide lsp start`. Sysdig runs only the rules a policy holds, so a rule in no policy never alerts. A block's `policies` replaces the tenant's, so an empty list does not mean "the tenant's": leave `policies` out to take them. A tuning (`append_to_rule`) joins no policy and is exempt.
+
+### Example
+
+```yaml
+configurations:
+  sysdig:
+    status: STAGING
+    condition: spawned_process and container and proc.name = sh
+    policies: []
+```
+
+### How to fix
+
+Name at least one Sysdig policy id (`policies: [101]`), or leave `policies` out so the rule joins the tenant's policies.
 
 ## sysdig_policy_write_conflict
 

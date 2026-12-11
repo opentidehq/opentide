@@ -4484,7 +4484,7 @@ fn a_sysdig_deploy_sends_the_body_its_dry_run_shows() {
     });
     let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
                  spawned_process and proc.name = \"é😀\" and m and proc.pname in (l)\n    \
-                 tags: [container]\n    policies: [\"Blöck 😀\"]\n    macros:\n      - name: m\n        \
+                 tags: [container]\n    policies: [7]  # Blöck 😀\n    macros:\n      - name: m\n        \
                  condition: proc.exe = base\n    lists:\n      - name: l\n        items: [bash]\n    \
                  exceptions:\n      - name: e\n        fields: proc.name\n        values: [sh]\n";
     let ws = workspace(
@@ -4556,7 +4556,7 @@ fn a_sysdig_deploy_sends_the_body_its_dry_run_shows() {
     assert_eq!(entry.get("tenant").and_then(Json::as_str), Some("lab"));
     assert_eq!(
         entry.get("policies").map(Json::to_compact).as_deref(),
-        Some(r#"["Blöck 😀"]"#)
+        Some("[7]")
     );
 }
 

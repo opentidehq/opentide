@@ -4174,6 +4174,10 @@ pub mod codes {
             => "`source` is not an event source Sysdig runs (`awscloudtrail`, not the upstream plugin's `aws_cloudtrail`): Sysdig stores such a rule but never validates nor runs it.";
         SYSDIG_SOURCE_MANAGED_ONLY = "sysdig_source_managed_only"
             => "`source` is one only Sysdig-managed policies hold (`observation`): Sysdig refuses a custom rule of it.";
+        SYSDIG_POLICY_ID = "sysdig_policy_id"
+            => "An item of `policies` is not a Sysdig policy id (an integer of at least 1), or an id is named twice.";
+        SYSDIG_POLICY_REQUIRED = "sysdig_policy_required"
+            => "A new Sysdig rule joins no policy: `policies` is empty, or neither the block nor the tenant names one; Sysdig runs only the rules a policy holds.";
         SYSDIG_EXCEPTION_SHAPE = "sysdig_exception_shape"
             => "An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`).";
         SYSDIG_DEFINITION_NAME = "sysdig_definition_name"

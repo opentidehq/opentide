@@ -1921,6 +1921,14 @@ exit: 0
       "meaning": "A block list names itself as one of its items, so its own name stays in the expanded condition."
     },
     {
+      "code": "sysdig_policy_id",
+      "meaning": "An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice."
+    },
+    {
+      "code": "sysdig_policy_required",
+      "meaning": "A new Sysdig rule joins no runtime policy."
+    },
+    {
       "code": "sysdig_policy_write_conflict",
       "meaning": "A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either."
     },
@@ -2297,13 +2305,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "571 diagnostic codes",
+  "message": "573 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 571
+    "codes": 573
   }
 }
 

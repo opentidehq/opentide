@@ -387,8 +387,10 @@ def test_a_deploy_returns_the_warnings_it_raised() -> None:
     )
 
 
-@pytest.mark.parametrize("policies", [["Default policy"], []])
-def test_a_deploy_takes_the_rules_policies(connection: Connection, policies: list[str]) -> None:
+@pytest.mark.parametrize("policies", [[101], ["101"], []])
+def test_a_deploy_takes_the_rules_policies(
+    connection: Connection, policies: list[int | str]
+) -> None:
     """``policies`` is Sysdig's: another platform's deploy takes it and sends it nowhere."""
     body = json.dumps({"data": {"name": "Example", "queryType": "events"}}).encode()
     outcome = run(
@@ -397,6 +399,15 @@ def test_a_deploy_takes_the_rules_policies(connection: Connection, policies: lis
     assert isinstance(outcome, DeployOutcome)
     assert outcome.operation == "create"
     assert outcome.remote_id is not None
+
+
+def test_a_policy_is_an_integer_or_text_and_never_a_boolean(connection: Connection) -> None:
+    """sysdig-1.1: a plan entry's ``policies`` are integers; a boolean is refused."""
+    body = json.dumps({"data": {"name": "Example", "queryType": "events"}}).encode()
+    with pytest.raises(TypeError, match="not a boolean"):
+        run(connection.deploy("1", "create", body, policies=[True]))  # ty: ignore[invalid-argument-type]  # the refusal under test
+    with pytest.raises(TypeError, match="an integer or decimal text"):
+        run(connection.deploy("1", "create", body, policies=[1.5]))  # ty: ignore[invalid-argument-type]  # the refusal under test
 
 
 def test_a_delete_takes_no_body(connection: Connection) -> None:

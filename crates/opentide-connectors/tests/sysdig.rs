@@ -86,6 +86,9 @@ fn step(action: Action, status: &str, name: Option<&str>, policies: &[&str]) -> 
         tuning: falco.tuning,
         disable: strategy == StatusStrategy::Disablement,
         policies: policies.iter().map(|policy| (*policy).to_owned()).collect(),
+        // The cassette's policy, by name, as a tenant setup names it until
+        // #3447 (2/2).
+        tenant_names: true,
         recreate_refusal: None,
     }
 }
@@ -505,8 +508,7 @@ fn sysdig_a_rule_created_then_refused_keeps_its_id_and_a_refused_token_fails_the
             http: &http,
             cancel: &cancel,
         };
-        let request = DeployRequest::new("", Operation::Create, body.clone())
-            .with_policies(Some(vec![POLICY.to_owned()]));
+        let request = DeployRequest::new("", Operation::Create, body.clone()).with_policy_ids([7]);
         block_on(async { sysdig::Sysdig::default().deploy(cx, &request).await })
             .unwrap()
             .unwrap_err()
@@ -1636,4 +1638,41 @@ fn sysdig_a_join_enables_the_rule_in_the_policy() {
             {"ruleName": "Sysdig Falco Rule", "enabled": true}
         ])
     );
+}
+
+/// #3447: a block's policy ids travel as decimal text and are found by id
+/// in the run's one listing; any other text (`007`, a name) is
+/// `sysdig_policy_id`, refused before any request.
+#[test]
+fn sysdig_a_policy_is_found_by_its_id_and_a_malformed_id_is_refused() {
+    let stand = Stand::new(&["Other rule"]);
+    let by_id = create().with_policies(Some(vec!["7".to_owned()]));
+    let (outcomes, _, _) = run_on(&stand, vec![by_id]);
+    assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
+    assert_eq!(
+        stand.rule_names(),
+        serde_json::json!(["Other rule", "Sysdig Falco Rule"])
+    );
+
+    let stand = Stand::new(&["Other rule"]);
+    let absent = create().with_policies(Some(vec!["8".to_owned()]));
+    let (outcomes, _, _) = run_on(&stand, vec![absent]);
+    let error = outcomes[0].as_ref().unwrap_err();
+    assert!(
+        error
+            .failure
+            .message
+            .starts_with("sysdig_policy_missing: no runtime policy with id 8"),
+        "{}",
+        error.failure.message
+    );
+
+    for refused in ["007", POLICY] {
+        let stand = Stand::new(&["Other rule"]);
+        let malformed = create().with_policies(Some(vec![refused.to_owned()]));
+        let (outcomes, requests, _) = run_on(&stand, vec![malformed]);
+        let error = outcomes[0].as_ref().unwrap_err();
+        assert_eq!(error.failure.code, sysdig::POLICY_ID, "{refused}");
+        assert!(requests.is_empty(), "{:?}", sent(&requests));
+    }
 }
