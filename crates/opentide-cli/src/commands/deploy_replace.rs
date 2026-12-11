@@ -185,17 +185,23 @@ fn bindings(
 
 /// A real run's `changes` (#3509): each Sysdig row a deploy replaces, with
 /// the rule it replaces, decided before anything is sent from the bindings
-/// and each block's compiled name and kind ([`block_identity`]).
+/// and each block's compiled name and kind ([`block_identity`]), the tenant's
+/// `[[modifiers]]` applied.
 pub(crate) fn sent_replacements(
     changes: Vec<Json>,
     workspace: &opentide_workspace::Workspace,
+    config: &opentide_compile::config::Config,
 ) -> Vec<Json> {
-    let index = workspace.index();
-    let identity = |uuid: &str, _: &str| {
-        let data = Json::from_node(index.get("rule", uuid)?.root()?);
-        let rule_name = data.get("name").and_then(Json::as_str).unwrap_or(uuid);
-        let block = data.get("configurations")?.get(PLATFORM)?;
-        Some(block_identity(rule_name, block))
+    let key = opentide_schema::platforms::PlatformKey::new(PLATFORM);
+    let modifiers = opentide_compile::modifiers::of_platform(config, &key);
+    // The block as the tenant is sent it, its `[[modifiers]]` applied, as
+    // the dry run's tenant-compiled body reads it.
+    let identity = |uuid: &str, tenant: &str| {
+        let rule = super::validate_live::rule_of(workspace, uuid)?;
+        let sent =
+            opentide_compile::modifiers::rule_for_tenant(modifiers, &key, &rule, tenant).ok()?;
+        let rule_name = sent.data.get("name").and_then(Json::as_str).unwrap_or(uuid);
+        Some(block_identity(rule_name, sent.block(PLATFORM)?))
     };
     let binding = bindings(workspace);
     replaced_rows(&changes, &identity, &binding).unwrap_or(changes)

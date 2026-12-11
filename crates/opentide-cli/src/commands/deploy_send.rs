@@ -471,6 +471,7 @@ fn deploy(
     let replacing = super::deploy_replace::sent_replacements(
         changes.iter().map(plan::Change::to_json).collect(),
         workspace,
+        &owned.config,
     );
     let tenant_count = tenant_count(&targets, &found);
     let started = Instant::now();

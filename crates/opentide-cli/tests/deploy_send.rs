@@ -10608,6 +10608,50 @@ fn sysdig_a_renamed_rule_is_replaced_and_a_partial_replacement_finished() {
     );
 }
 
+/// #3509: a real run reads the rule as the tenant is sent it, its
+/// `[[modifiers]]` applied, as the dry run does: `lab`'s modifier renames the
+/// rule bound under its file's name, so the run replaces it.
+#[test]
+fn sysdig_a_rule_a_tenants_modifier_renames_is_replaced() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Recorded rule", &[(102, &["Recorded rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000306";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Recorded rule", "policies": [102]}"#,
+    );
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let mut toml = std::fs::read_to_string(&config).unwrap();
+    toml.push_str(
+        "\n[[modifiers]]\nname = \"lab\"\n[modifiers.conditions]\ntenants = [\"lab\"]\n\
+         [modifiers.set]\nname = \"Lab rule\"\n",
+    );
+    std::fs::write(&config, toml).unwrap();
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let Json::Array(changes) = value(&sent, "changes") else {
+        panic!("no changes: {err}")
+    };
+    assert_eq!(changes[0].get("replaces"), Some(&Json::str("42")), "{err}");
+    assert_eq!(
+        changes[0].get("replaces_name"),
+        Some(&Json::str("Recorded rule"))
+    );
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.holding("Lab rule"), ["102"]);
+}
+
 /// T6 through `opentide deploy`: a disable leaves the recorded policy and
 /// the desired one, and the shard records none.
 #[test]
