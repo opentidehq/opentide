@@ -631,7 +631,10 @@ fn snapshotted_codes(
 #[test]
 fn a_snapshot_resolves_a_blocks_names_against_its_tenants() {
     let names = |macros: &[&str], rules: &[&str]| opentide_core::sysdig::TenantNames {
-        macros: macros.iter().map(|m| (*m).to_owned()).collect(),
+        macros: macros
+            .iter()
+            .map(|m| ((*m).to_owned(), "evt.type = execve".to_owned()))
+            .collect(),
         rules: rules.iter().map(|r| (*r).to_owned()).collect(),
         ..Default::default()
     };
@@ -681,4 +684,56 @@ fn a_snapshot_resolves_a_blocks_names_against_its_tenants() {
     assert!(missing[0].2.contains("tenant `eu3`"), "{}", missing[0].2);
     // Without a snapshot: unchanged.
     assert!(snapshotted_codes(&text, &[]).is_empty());
+}
+
+/// #3493 (c): hover and completion in a Sysdig block's condition read the
+/// host's snapshots: a tenant macro shows its condition, and completion
+/// offers the tenant's macros instead of the bundled defaults.
+#[test]
+fn hover_and_completion_read_the_hosts_snapshots() {
+    let text = "name: R\nconfigurations:\n  sysdig:\n    source: syscall\n    condition: tenant_spawn and proc.name = bash\n";
+    let mut names = opentide_core::sysdig::TenantNames::default();
+    names
+        .macros
+        .insert("tenant_spawn".to_owned(), "evt.type = execve".to_owned());
+    let host = Snapshotted {
+        files: MemoryWorkspace { files: Vec::new() },
+        tenants: std::sync::Arc::new(
+            [("eu3".to_owned(), std::sync::Arc::new(names))]
+                .into_iter()
+                .collect(),
+        ),
+    };
+    let none = MemoryWorkspace { files: Vec::new() };
+    let at = text.find("tenant_spawn").unwrap() + 1;
+    assert_eq!(
+        opentide_analysis::hover(&host, LanguageId::TideYaml, text, at).as_deref(),
+        Some(
+            "**`tenant_spawn`** (macro, snapshot of tenant `eu3`)\n\n```falco\nevt.type = execve\n```"
+        )
+    );
+    assert_eq!(
+        opentide_analysis::hover(&none, LanguageId::TideYaml, text, at),
+        None
+    );
+    // Completing a macro after `and `: the tenant's, not the defaults'.
+    let typed = text.replacen(" and proc.name = bash", " and ", 1);
+    let end = typed.trim_end_matches('\n').len();
+    let macros = |host: &dyn opentide_analysis::WorkspaceHost| -> Vec<String> {
+        opentide_analysis::completions(host, LanguageId::TideYaml, &typed, end)
+            .into_iter()
+            .filter(|item| item.kind == "macro")
+            .map(|item| item.label)
+            .collect()
+    };
+    assert_eq!(macros(&host), ["tenant_spawn"]);
+    let defaults = macros(&none);
+    assert!(
+        defaults.iter().any(|m| m == "spawned_process"),
+        "{defaults:?}"
+    );
+    assert!(
+        !defaults.iter().any(|m| m == "tenant_spawn"),
+        "{defaults:?}"
+    );
 }

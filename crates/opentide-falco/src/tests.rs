@@ -1582,7 +1582,10 @@ fn tenant(
     rules: &[&str],
 ) -> std::sync::Arc<opentide_core::sysdig::TenantNames> {
     std::sync::Arc::new(opentide_core::sysdig::TenantNames {
-        macros: macros.iter().map(|m| (*m).to_owned()).collect(),
+        macros: macros
+            .iter()
+            .map(|m| ((*m).to_owned(), "evt.type = execve".to_owned()))
+            .collect(),
         lists: lists
             .iter()
             .map(|(name, items)| {
@@ -1676,4 +1679,218 @@ fn with_a_snapshot_names_resolve_against_the_tenants_only() {
     assert!(codes_of("spawned_process and proc.name = bash", &none).is_empty());
     let d = analyze_with("nope_macro and proc.name = bash", &none).diagnostics;
     assert_eq!(d[0].severity, Severity::Warning);
+}
+
+/// A tenant's snapshot with these macros (name, condition) and lists.
+fn defining(
+    macros: &[(&str, &str)],
+    lists: &[(&str, &[&str])],
+) -> std::sync::Arc<opentide_core::sysdig::TenantNames> {
+    std::sync::Arc::new(opentide_core::sysdig::TenantNames {
+        macros: macros
+            .iter()
+            .map(|(name, condition)| ((*name).to_owned(), (*condition).to_owned()))
+            .collect(),
+        lists: lists
+            .iter()
+            .map(|(name, items)| {
+                (
+                    (*name).to_owned(),
+                    items.iter().map(|i| (*i).to_owned()).collect(),
+                )
+            })
+            .collect(),
+        rules: std::collections::BTreeSet::new(),
+    })
+}
+
+/// A Sysdig context deployed to these snapshotted tenants.
+fn on_tenants(tenants: Vec<(&str, std::sync::Arc<opentide_core::sysdig::TenantNames>)>) -> Context {
+    Context {
+        sysdig: true,
+        tenants: tenants
+            .into_iter()
+            .map(|(tenant, names)| (tenant.to_owned(), names))
+            .collect(),
+        ..Context::default()
+    }
+}
+
+/// Tenant `eu3` defines `tenant_spawn`, `shared` and `tenant_bins`;
+/// tenant `us2` defines `shared` differently and the same `tenant_bins`.
+fn eu3_and_us2() -> (Context, Context) {
+    let eu3 = defining(
+        &[
+            ("tenant_spawn", "evt.type = execve"),
+            ("shared", "proc.name = a"),
+        ],
+        &[("tenant_bins", &["bash", "sh"])],
+    );
+    let us2 = defining(
+        &[("shared", "proc.name = b")],
+        &[("tenant_bins", &["bash", "sh"])],
+    );
+    (
+        on_tenants(vec![("eu3", std::sync::Arc::clone(&eu3))]),
+        on_tenants(vec![("eu3", eu3), ("us2", us2)]),
+    )
+}
+
+/// #3493 (c), sysdig-1.1 1.7: with a snapshot, hover shows what each
+/// tenant's snapshot defines, and which tenants lack it, never the bundled
+/// defaults.
+#[test]
+fn with_a_snapshot_hover_shows_each_tenants_definition() {
+    let (one, two) = eu3_and_us2();
+    let text = "tenant_spawn and shared and proc.name in (tenant_bins, shell_binaries)";
+    let at = |needle: &str| text.find(needle).unwrap() + 1;
+    assert_eq!(
+        hover(text, at("tenant_spawn"), &one).as_deref(),
+        Some(
+            "**`tenant_spawn`** (macro, snapshot of tenant `eu3`)\n\n```falco\nevt.type = execve\n```"
+        )
+    );
+    assert_eq!(
+        hover(text, at("tenant_bins"), &one).as_deref(),
+        Some("**`tenant_bins`** (list, snapshot of tenant `eu3`)\n\n`bash, sh`")
+    );
+    // A bundled default the snapshot lacks has no hover; an event name
+    // still has one.
+    assert_eq!(hover(text, at("shell_binaries"), &one), None);
+    assert!(
+        hover("evt.type = execve", 12, &one)
+            .unwrap()
+            .contains("event")
+    );
+    assert_eq!(
+        hover(text, at("tenant_spawn"), &two).as_deref(),
+        Some(
+            "**`tenant_spawn`** (macro, snapshot of tenant `eu3`)\n\n```falco\nevt.type = execve\n```\n\n\
+             Not in the snapshot of tenant `us2`: Sysdig refuses the rule there."
+        )
+    );
+    assert_eq!(
+        hover(text, at("shared"), &two).as_deref(),
+        Some(
+            "**`shared`** (macro, defined differently by the tenants)\n\n\
+             In the snapshot of tenant `eu3`:\n\n```falco\nproc.name = a\n```\n\n\
+             In the snapshot of tenant `us2`:\n\n```falco\nproc.name = b\n```"
+        )
+    );
+    assert_eq!(
+        hover(text, at("tenant_bins"), &two).as_deref(),
+        Some("**`tenant_bins`** (list, snapshot of tenants `eu3`, `us2`)\n\n`bash, sh`")
+    );
+    // A block's own macro wins.
+    let mut block = on_tenants(vec![("eu3", defining(&[("shared", "proc.name = a")], &[]))]);
+    block
+        .macros
+        .insert("shared".to_owned(), "proc.name = mine".to_owned());
+    assert_eq!(
+        hover("shared", 1, &block).as_deref(),
+        Some("**`shared`** (macro, this block)\n\n```falco\nproc.name = mine\n```")
+    );
+    // Without a snapshot: the bundled defaults.
+    let none = Context {
+        sysdig: true,
+        ..Context::default()
+    };
+    assert!(
+        hover(text, at("shell_binaries"), &none)
+            .unwrap()
+            .contains("Falco default rules")
+    );
+}
+
+/// What completion offers of `kind` at the end of `text`: label, detail and
+/// documentation.
+fn offered(ctx: &Context, text: &str, kind: &str) -> Vec<(String, Option<String>, Option<String>)> {
+    completions(text, text.len(), ctx)
+        .into_iter()
+        .filter(|i| i.kind == kind)
+        .map(|i| (i.label, i.detail, i.documentation))
+        .collect()
+}
+
+/// #3493 (c), sysdig-1.1 1.7: with a snapshot, completion offers the
+/// macros and lists every tenant defines, never the bundled defaults; a
+/// block's own comes first.
+#[test]
+fn with_a_snapshot_completion_offers_what_every_tenant_defines() {
+    let (one, two) = eu3_and_us2();
+    assert_eq!(
+        offered(&two, "proc.name = x and ", "macro"),
+        [(
+            "shared".to_owned(),
+            Some("macro (defined differently by the tenants)".to_owned()),
+            Some("tenant `eu3`: proc.name = a\ntenant `us2`: proc.name = b".to_owned())
+        )]
+    );
+    assert_eq!(
+        offered(&one, "proc.name = x and ", "macro"),
+        [
+            (
+                "shared".to_owned(),
+                Some("macro (snapshot of tenant `eu3`)".to_owned()),
+                Some("proc.name = a".to_owned())
+            ),
+            (
+                "tenant_spawn".to_owned(),
+                Some("macro (snapshot of tenant `eu3`)".to_owned()),
+                Some("evt.type = execve".to_owned())
+            ),
+        ]
+    );
+    assert_eq!(
+        offered(&two, "proc.name in (", "variable"),
+        [(
+            "tenant_bins".to_owned(),
+            Some("list (snapshot of tenants `eu3`, `us2`)".to_owned()),
+            Some("bash, sh".to_owned())
+        )]
+    );
+    // A list one tenant lacks is not offered, and a block list hides the
+    // tenants' list of its name.
+    let partial = on_tenants(vec![
+        (
+            "eu3",
+            defining(&[], &[("eu3_only", &["a"]), ("both", &["b"])]),
+        ),
+        ("us2", defining(&[], &[("both", &["b"])])),
+    ]);
+    let labels = |ctx: &Context| -> Vec<String> {
+        offered(ctx, "proc.name in (", "variable")
+            .into_iter()
+            .map(|(label, detail, _)| format!("{label}: {}", detail.unwrap_or_default()))
+            .collect()
+    };
+    assert_eq!(
+        labels(&partial),
+        ["both: list (snapshot of tenants `eu3`, `us2`)"]
+    );
+    let mut own = partial.clone();
+    own.lists.insert("both".to_owned(), vec!["mine".to_owned()]);
+    assert_eq!(labels(&own), ["both: list (this block)"]);
+    let mut block = on_tenants(vec![("eu3", defining(&[("shared", "proc.name = a")], &[]))]);
+    block
+        .macros
+        .insert("shared".to_owned(), "proc.name = mine".to_owned());
+    let mine = offered(&block, "proc.name = x and ", "macro");
+    assert_eq!(mine.len(), 1, "{mine:?}");
+    assert_eq!(mine[0].1.as_deref(), Some("macro (this block)"));
+    // Without a snapshot: the bundled defaults.
+    let none = Context {
+        sysdig: true,
+        ..Context::default()
+    };
+    assert!(
+        offered(&none, "proc.name = x and spawned_p", "macro")
+            .iter()
+            .any(|(label, ..)| label == "spawned_process")
+    );
+    assert!(
+        offered(&none, "proc.name in (shell_b", "variable")
+            .iter()
+            .any(|(label, ..)| label == "shell_binaries")
+    );
 }

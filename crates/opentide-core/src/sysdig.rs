@@ -230,8 +230,8 @@ pub fn judge(name: &str) -> Verdict {
 /// only: the bundled Falco defaults are not consulted (sysdig-1.1 1.7).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TenantNames {
-    /// The macros' names.
-    pub macros: std::collections::BTreeSet<String>,
+    /// The macros, by name, with their conditions.
+    pub macros: std::collections::BTreeMap<String, String>,
     /// The lists, by name, with their items in the tenant's order.
     pub lists: std::collections::BTreeMap<String, Vec<String>>,
     /// The rules' names.

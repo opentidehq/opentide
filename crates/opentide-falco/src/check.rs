@@ -514,7 +514,7 @@ fn macro_near_miss(catalog: &'static Catalog, ctx: &Context, name: &str) -> Opti
         let names = ctx.macros.keys().map(String::as_str).chain(
             ctx.tenants
                 .iter()
-                .flat_map(|(_, names)| names.macros.iter().map(String::as_str)),
+                .flat_map(|(_, names)| names.macros.keys().map(String::as_str)),
         );
         return near_miss(name, names);
     }

@@ -329,7 +329,11 @@ impl Snapshot {
     /// (sysdig-1.1 1.7, #3493).
     pub fn names(&self) -> opentide_core::sysdig::TenantNames {
         opentide_core::sysdig::TenantNames {
-            macros: self.macros.iter().map(|m| m.name.clone()).collect(),
+            macros: self
+                .macros
+                .iter()
+                .map(|m| (m.name.clone(), m.condition.clone()))
+                .collect(),
             lists: self
                 .lists
                 .iter()
@@ -594,7 +598,12 @@ mod tests {
         let names = tenant_names(&fs, root);
         assert_eq!(names.keys().collect::<Vec<_>>(), ["eu3"]);
         let eu3 = &names["eu3"];
-        assert_eq!(eu3.macros.iter().collect::<Vec<_>>(), ["m", "z"]);
+        let macros: Vec<(&str, &str)> = eu3
+            .macros
+            .iter()
+            .map(|(name, condition)| (name.as_str(), condition.as_str()))
+            .collect();
+        assert_eq!(macros, [("m", "x"), ("z", "y")]);
         assert_eq!(eu3.lists["l"], ["z", "a"]);
         assert_eq!(eu3.rules.iter().collect::<Vec<_>>(), ["a", "b"]);
         assert!(tenant_names(&MemoryFs::new(), root).is_empty());

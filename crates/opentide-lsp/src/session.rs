@@ -3397,7 +3397,7 @@ mod tests {
         let root = Root::new(dir.clone());
         let macros = |root: &Root| -> Vec<String> {
             root.sysdig_tenants()
-                .map(|t| t["eu3"].macros.iter().cloned().collect())
+                .map(|t| t["eu3"].macros.keys().cloned().collect())
                 .unwrap_or_default()
         };
         assert_eq!(macros(&root), ["first"]);

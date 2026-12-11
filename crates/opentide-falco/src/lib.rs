@@ -185,7 +185,7 @@ impl Context {
     pub fn lacking_macro(&self, name: &str) -> Vec<&str> {
         self.tenants
             .iter()
-            .filter(|(_, names)| !names.macros.contains(name))
+            .filter(|(_, names)| !names.macros.contains_key(name))
             .map(|(tenant, _)| tenant.as_str())
             .collect()
     }
@@ -197,6 +197,37 @@ impl Context {
             .filter(|(_, names)| !names.lists.contains_key(name))
             .map(|(tenant, _)| tenant.as_str())
             .collect()
+    }
+
+    /// What the snapshotted tenants define as the macro `name`: each
+    /// distinct condition, with the tenants that give it, in tenant order.
+    /// Empty when no tenant defines it.
+    pub fn tenant_macro(&self, name: &str) -> Vec<(&str, Vec<&str>)> {
+        self.tenant_definitions(|names| names.macros.get(name).map(String::as_str))
+    }
+
+    /// What the snapshotted tenants define as the list `name`: each
+    /// distinct list of items, with the tenants that give it, in tenant
+    /// order. Empty when no tenant defines it.
+    pub fn tenant_list(&self, name: &str) -> Vec<(&[String], Vec<&str>)> {
+        self.tenant_definitions(|names| names.lists.get(name).map(Vec::as_slice))
+    }
+
+    fn tenant_definitions<'a, T: PartialEq + ?Sized>(
+        &'a self,
+        get: impl Fn(&'a opentide_core::sysdig::TenantNames) -> Option<&'a T>,
+    ) -> Vec<(&'a T, Vec<&'a str>)> {
+        let mut out: Vec<(&T, Vec<&str>)> = Vec::new();
+        for (tenant, names) in &self.tenants {
+            let Some(definition) = get(names) else {
+                continue;
+            };
+            match out.iter_mut().find(|(seen, _)| *seen == definition) {
+                Some((_, tenants)) => tenants.push(tenant),
+                None => out.push((definition, vec![tenant.as_str()])),
+            }
+        }
+        out
     }
 
     /// The source is one the catalogue knows, so its fields can be checked.

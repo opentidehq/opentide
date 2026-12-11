@@ -128,6 +128,21 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
                     items.join(", ")
                 ));
             }
+            if ctx.snapshotted() {
+                // With a snapshot, the tenants' definitions, never the
+                // bundled defaults (sysdig-1.1 1.7).
+                if kind == "identifier"
+                    && let Some(shown) = tenant_hover(word, "macro", ctx)
+                {
+                    return Some(shown);
+                }
+                if let Some(shown) = tenant_hover(word, "list", ctx) {
+                    return Some(shown);
+                }
+                return catalog
+                    .event(word)
+                    .map(|kind| format!("**`{word}`** (Falco {kind} event)"));
+            }
             if kind == "identifier"
                 && let Some(m) = catalog.macros.get(word)
             {
@@ -155,6 +170,120 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
             .find(|(k, _)| *k == word)
             .map(|(k, d)| format!("**`{k}`** (Falco)\n\n{d}\n\n[Falco docs]({FALCO_DOCS})")),
     }
+}
+
+/// Hover of the tenant macro or list (`what`) `word`: each distinct
+/// definition with the tenants whose snapshot gives it, then the tenants
+/// whose snapshot lacks it. `None` when no tenant defines it.
+fn tenant_hover(word: &str, what: &str, ctx: &Context) -> Option<String> {
+    let shown = |definition: String| -> String {
+        if what == "macro" {
+            format!("```falco\n{definition}\n```")
+        } else {
+            format!("`{definition}`")
+        }
+    };
+    let definitions: Vec<(String, Vec<&str>)> = if what == "macro" {
+        ctx.tenant_macro(word)
+            .into_iter()
+            .map(|(condition, tenants)| (condition.to_owned(), tenants))
+            .collect()
+    } else {
+        ctx.tenant_list(word)
+            .into_iter()
+            .map(|(items, tenants)| (items.join(", "), tenants))
+            .collect()
+    };
+    let lacking = if what == "macro" {
+        ctx.lacking_macro(word)
+    } else {
+        ctx.lacking_list(word)
+    };
+    let mut out = match definitions.as_slice() {
+        [] => return None,
+        [(definition, tenants)] => format!(
+            "**`{word}`** ({what}, snapshot of {})\n\n{}",
+            crate::tenants_shown(tenants),
+            shown(definition.clone())
+        ),
+        _ => {
+            let parts: Vec<String> = definitions
+                .iter()
+                .map(|(definition, tenants)| {
+                    format!(
+                        "In the snapshot of {}:\n\n{}",
+                        crate::tenants_shown(tenants),
+                        shown(definition.clone())
+                    )
+                })
+                .collect();
+            format!(
+                "**`{word}`** ({what}, defined differently by the tenants)\n\n{}",
+                parts.join("\n\n")
+            )
+        }
+    };
+    if !lacking.is_empty() {
+        out.push_str(&format!(
+            "\n\nNot in the snapshot of {}: Sysdig refuses the rule there.",
+            crate::tenants_shown(&lacking)
+        ));
+    }
+    Some(out)
+}
+
+/// A completion item's detail and documentation for the tenant macro or
+/// list `name` that every snapshotted tenant defines, from `definitions`
+/// ([`Context::tenant_macro`], [`Context::tenant_list`]).
+fn tenant_item(
+    name: &str,
+    kind: &str,
+    what: &str,
+    definitions: &[(String, Vec<&str>)],
+) -> CompletionItem {
+    let mut item = CompletionItem::new(name.to_owned(), kind);
+    match definitions {
+        [(definition, tenants)] => {
+            item.detail = Some(format!(
+                "{what} (snapshot of {})",
+                crate::tenants_shown(tenants)
+            ));
+            item.documentation = Some(definition.clone());
+        }
+        _ => {
+            item.detail = Some(format!("{what} (defined differently by the tenants)"));
+            let parts: Vec<String> = definitions
+                .iter()
+                .map(|(definition, tenants)| {
+                    format!("{}: {definition}", crate::tenants_shown(tenants))
+                })
+                .collect();
+            item.documentation = Some(parts.join("\n"));
+        }
+    }
+    item
+}
+
+/// The names of the tenant macros (`lists` false) or lists that every
+/// snapshotted tenant defines, sorted, without those the block defines.
+fn tenant_names(ctx: &Context, lists: bool) -> std::collections::BTreeSet<&str> {
+    ctx.tenants
+        .iter()
+        .flat_map(|(_, names)| {
+            if lists {
+                names.lists.keys().map(String::as_str).collect::<Vec<_>>()
+            } else {
+                names.macros.keys().map(String::as_str).collect()
+            }
+        })
+        .filter(|name| {
+            if lists {
+                !ctx.lists.contains_key(*name) && ctx.lacking_list(name).is_empty()
+            } else {
+                !ctx.macros.contains_key(*name) && ctx.lacking_macro(name).is_empty()
+            }
+        })
+        .collect()
 }
 
 /// The differing definitions later default rules files give a name, for hover.
@@ -509,8 +638,17 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
                 item.documentation = Some(condition.clone());
                 items.push(item);
             }
+            for name in tenant_names(ctx, false) {
+                let definitions: Vec<(String, Vec<&str>)> = ctx
+                    .tenant_macro(name)
+                    .into_iter()
+                    .map(|(condition, tenants)| (condition.to_owned(), tenants))
+                    .collect();
+                items.push(tenant_item(name, "macro", "macro", &definitions));
+            }
             for (name, m) in &catalog.macros {
-                if ctx.macros.contains_key(name) {
+                // With a snapshot, the bundled defaults are not offered.
+                if ctx.macros.contains_key(name) || ctx.snapshotted() {
                     continue;
                 }
                 let mut item = CompletionItem::new(name.clone(), "macro");
@@ -536,8 +674,16 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
                 item.detail = Some("list (this block)".into());
                 items.push(item);
             }
+            for name in tenant_names(ctx, true) {
+                let definitions: Vec<(String, Vec<&str>)> = ctx
+                    .tenant_list(name)
+                    .into_iter()
+                    .map(|(items, tenants)| (items.join(", "), tenants))
+                    .collect();
+                items.push(tenant_item(name, "variable", "list", &definitions));
+            }
             for (name, l) in &catalog.lists {
-                if ctx.lists.contains_key(name) {
+                if ctx.lists.contains_key(name) || ctx.snapshotted() {
                     continue;
                 }
                 let mut item = CompletionItem::new(name.clone(), "variable");

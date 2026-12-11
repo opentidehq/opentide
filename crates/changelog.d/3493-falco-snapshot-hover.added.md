@@ -1,0 +1,2 @@
+#### `opentide-falco`
+- **Hover and completion read the snapshotted tenants** ([#3493](https://github.com/opentidehq/opentide/issues/3493)). With `Context::tenants` set, `hover` shows a bare macro's condition or a list's items as each tenant's snapshot defines them, and names the tenants that lack it. `completions` offers the macros and lists every tenant defines, not the bundled defaults. `Context::tenant_macro` and `Context::tenant_list` group the tenants by definition. `opentide_core::sysdig::TenantNames::macros` now maps each macro's name to its condition.

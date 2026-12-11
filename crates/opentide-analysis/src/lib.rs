@@ -824,7 +824,10 @@ pub fn hover(
             let (text, offset) = opentide_core::strip_bom_at(text, offset);
             if let Some((inj, inner)) = crate::tide::injection_at_offset(text, offset) {
                 if inj.language == LanguageId::Falco {
-                    let ctx = crate::tide::falco_context(text, &inj.field_path);
+                    // The snapshotted tenants' macros and lists (#3493 (c)).
+                    let ctx = crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {
+                        crate::tide::falco_context(text, &inj.field_path)
+                    });
                     return opentide_falco::hover(&inj.inner, inner, &ctx);
                 }
                 return query_hover(inj.language, &inj.inner, inner, &inj.platform);
@@ -880,7 +883,9 @@ pub fn completions(
             let (text, offset) = opentide_core::strip_bom_at(text, offset);
             if let Some((inj, inner, typed)) = crate::tide::injection_typed_at(text, offset) {
                 if inj.language == LanguageId::Falco {
-                    let ctx = crate::tide::falco_context(text, &inj.field_path);
+                    let ctx = crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {
+                        crate::tide::falco_context(text, &inj.field_path)
+                    });
                     // Blanks typed after the scalar's end, which YAML drops:
                     // they tell completion a new word starts.
                     let mut query = inj.inner.clone();
