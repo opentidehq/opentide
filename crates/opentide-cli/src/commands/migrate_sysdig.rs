@@ -677,7 +677,9 @@ mod tests {
         assert!(written.contains("- 101  # Runtime"), "{written}");
         let requests = rt.block_on(server.received_requests()).unwrap();
         assert!(
-            requests.iter().all(|request| request.method.as_str() == "GET"),
+            requests
+                .iter()
+                .all(|request| request.method.as_str() == "GET"),
             "{requests:?}"
         );
     }
@@ -704,8 +706,14 @@ mod tests {
             live: true,
             force: false,
         };
-        assert_eq!(report(&migration, &args).outcome_kind, Some(OutcomeKind::Plan));
-        let applied = Args { apply: true, ..args };
+        assert_eq!(
+            report(&migration, &args).outcome_kind,
+            Some(OutcomeKind::Plan)
+        );
+        let applied = Args {
+            apply: true,
+            ..args
+        };
         assert_eq!(report(&migration, &applied).outcome_kind, None);
     }
 }
