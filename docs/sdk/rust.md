@@ -136,6 +136,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+### A Sysdig tenant's snapshot
+
+`Workspace::sysdig_tenants` lists the tenants that [`opentide sync sysdig`](../cli/sync.md) wrote a snapshot of, and `Workspace::sysdig_snapshot` reads one: `opentide::sysdig::SysdigSnapshot`, its `meta` (its `url` without a user, password, query or fragment, even when `meta.json` has them) and its `snapshot` (`policies`, `rules`, `macros`, `lists`), `None` for a tenant without one. A file that is not what a sync writes is `Error::Configuration` with the code `sysdig_snapshot_invalid`.
+
+```rust no_run
+use opentide::{Options, Workspace};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let ws = Workspace::open("path/to/workspace", &Options::default())?;
+    for tenant in ws.sysdig_tenants() {
+        if let Some(synced) = ws.sysdig_snapshot(&tenant)? {
+            let custom = synced.snapshot.policies.iter().filter(|policy| !policy.managed).count();
+            println!("{tenant}: {custom} custom policies, taken {}", synced.meta.taken);
+        }
+    }
+    Ok(())
+}
+```
+
 ## Plan a deploy
 
 `deploy_plan` is `opentide deploy --dry-run`: the rules a strategy selects, the tenants each reaches and the requests a real run would send (each rule's `api_request`, as [`deploy --dry-run`](../cli/deploy.md#payloads) shows it). Nothing is sent and nothing is written. The plan is a `Document`: its text keeps the command line's key order, and its value is a `serde_json::Value` to read fields from. `DeployPlanOptions::environment` is where the tenants' `$NAME` credentials are looked up to say which are unset, as `ConnectOptions::environment` names the one a connection reads, and `Workspace::info_in` reports each variable in it; without one, the process's. `crates/opentide/examples/deploy_plan.rs`:
