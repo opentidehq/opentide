@@ -108,6 +108,10 @@ fn models_objects_and_first_platforms() -> Vec<Described> {
     opentide_schema::objects::metadata::ObjectMetadata,
     opentide_schema::objects::metadata::RuleMetadata,
     opentide_schema::objects::metadata::ObjectReferences,
+    opentide_schema::objects::falco::FalcoBody,
+    opentide_schema::objects::falco::FalcoSysdig,
+    opentide_schema::objects::falco::FalcoConfigurations,
+    opentide_schema::objects::falco::FalcoDefinitionV1_0 [Inherent],
     opentide_schema::objects::objective::SignalData,
     opentide_schema::objects::objective::ExternalDetector,
     opentide_schema::objects::objective::DetectionExample,
@@ -312,6 +316,7 @@ fn leaves() -> Vec<Leaf> {
     opentide_schema::objects::platform::bitdefender::Severity => Some("hint::STR"),
     opentide_schema::objects::metadata::Version => Some("type_hint_union!(hint::STR, hint::INT)"),
     opentide_schema::objects::threat::Killchain => Some("type_hint_union!(hint::STR, hint::STRS)"),
+    opentide_schema::objects::falco::FalcoItem => Some("type_hint_union!(hint::INT, hint::STR)"),
     opentide_schema::objects::platform::sysdig::OneOrMany => Some("type_hint_union!(hint::STR, hint::STRS)"),
     opentide_schema::objects::platform::graylog::StringOrList => Some("type_hint_union!(hint::STR, hint::STRS)"),
     opentide_schema::objects::platform::elastic::JobId => Some("type_hint_union!(hint::STR, hint::STRS)"),
@@ -345,6 +350,9 @@ const KEYWORDS: &[&str] = &[
     "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return",
     "self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where",
     "while", "async", "await", "dyn",
+    // Reserved for future use: `falco::1.0`'s `macro` is one.
+    "abstract", "become", "box", "do", "final", "macro", "override", "priv", "try", "typeof",
+    "unsized", "virtual", "yield",
 ];
 
 /// A Rust identifier written as source (`r#type`).

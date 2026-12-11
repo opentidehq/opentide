@@ -270,7 +270,11 @@ fn entry_ids(definitions: &[Definition]) -> (Vec<i64>, Vec<i64>, Vec<i64>) {
                 .collect(),
         )
     };
-    (of(|_| true), of(Definition::appends), of(Definition::managed))
+    (
+        of(|_| true),
+        of(Definition::appends),
+        of(Definition::managed),
+    )
 }
 
 /// The tenant's window as its last answer gave it.

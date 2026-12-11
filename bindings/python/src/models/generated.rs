@@ -26,6 +26,7 @@ use super::lift::plain;
 use super::methods::py_model;
 
 plain! {
+    schema::objects::falco::FalcoItem => type_hint_union!(hint::INT, hint::STR),
     schema::objects::metadata::Version => type_hint_union!(hint::STR, hint::INT),
     schema::objects::platform::bitdefender::CriterionValue => type_hint_union!(hint::STR, hint::INT),
     schema::objects::platform::bitdefender::ScanType => hint::STR,
@@ -125,6 +126,58 @@ py_model! {
         public: Option<BTreeMap<i64,String>> = "Public reference IDs to URLs (YAML int keys coerced on load).",
         internal: Option<IndexMap<String,String>> = "Internal reference keys to URLs.",
         reports: Option<Vec<String>> = "Report links.",
+    }
+}
+
+py_model! {
+    FalcoBody = schema::objects::falco::FalcoBody, "FalcoBody", "The definition (`falco`): a macro or a list, a base or an append.";
+    identifier = ;
+    schema_alias = ;
+    rule = ;
+    fields {
+        r#macro: Option<String> = "The macro's name (Sysdig's `name` on `/api/secure/falco/macros`).",
+        list: Option<String> = "The list's name (Sysdig's `name` on `/api/secure/falco/lists`).",
+        append: bool = "`true` adds this entry to the definition of that name; `false`\ndefines it.",
+        condition: Option<String> = "A macro's Falco condition; with `append`, starting with `and` or\n`or`. Sent as written, lines joined with single spaces.",
+        items: Option<Vec<schema::objects::falco::FalcoItem>> = "A list's items, in order; with `append`, at least one.",
+    }
+}
+
+py_model! {
+    FalcoSysdig = schema::objects::falco::FalcoSysdig, "FalcoSysdig", "`configurations.sysdig`: where and how the definition deploys.";
+    identifier = ;
+    schema_alias = ;
+    rule = ;
+    fields {
+        enabled: bool = "When `true`, the block is active for deploy.",
+        status: String = "Deployment status, from the statuses in `deployment.toml`. A\n`DISABLEMENT` or `DELETION` status deletes an append and makes a base\nretirable.",
+        tenants: Option<Vec<String>> = "The tenants it deploys to; every Sysdig tenant when absent.",
+        flags: Option<Vec<String>> = "Platform flags.",
+    }
+}
+
+py_model! {
+    FalcoConfigurations = schema::objects::falco::FalcoConfigurations, "FalcoConfigurations", "`configurations`: `sysdig` only.";
+    identifier = ;
+    schema_alias = ;
+    rule = ;
+    fields {
+        sysdig: schema::objects::falco::FalcoSysdig = "The Sysdig deployment of the definition.",
+    }
+}
+
+py_model! {
+    FalcoDefinitionV1_0 = schema::objects::falco::FalcoDefinitionV1_0, "FalcoDefinition", "A Falco macro or list an organisation owns (`falco::1.0`, draft).";
+    identifier = schema::objects::falco::FalcoDefinitionV1_0::SCHEMA_IDENTIFIER;
+    schema_alias = ;
+    rule = ;
+    fields {
+        name: String = "A title for people; not the Falco name.",
+        metadata: schema::objects::metadata::ObjectMetadata = "Object metadata: identifier, schema, version, dates and TLP.",
+        description: String = "Why the definition exists: the behaviour, the owner, the review\ndate. Not sent to Sysdig.",
+        falco: schema::objects::falco::FalcoBody = "The macro or list.",
+        configurations: schema::objects::falco::FalcoConfigurations = "Where it deploys: `sysdig` only.",
+        references: Option<schema::objects::metadata::ObjectReferences> = "External and internal references.",
     }
 }
 
@@ -2367,6 +2420,14 @@ pub mod models {
     use super::ExabeamThreshold;
     #[pymodule_export]
     use super::ExternalDetector;
+    #[pymodule_export]
+    use super::FalcoBody;
+    #[pymodule_export]
+    use super::FalcoConfigurations;
+    #[pymodule_export]
+    use super::FalcoDefinitionV1_0;
+    #[pymodule_export]
+    use super::FalcoSysdig;
     #[pymodule_export]
     use super::GoogleSecopsConfig;
     #[pymodule_export]
