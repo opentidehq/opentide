@@ -385,6 +385,7 @@ fn finish(
     owned: &Owned,
 ) {
     with_retirements(dry, args, cx, workspace, owned);
+    super::deploy_replace::with_replacements(dry, workspace);
     with_bulk(dry, args, cx, owned);
     super::deploy_read::with_stored(dry, cx, owned);
 }
@@ -859,6 +860,12 @@ fn row_style(action: &str) -> (&'static str, &'static str, Style) {
     match action {
         "create" => ("+", "create", AnsiColor::Green.on_default().bold()),
         "update" => ("~", "update", AnsiColor::Yellow.on_default().bold()),
+        // A Sysdig rule renamed, or whose kind changed (#3509).
+        "replace" => (
+            "~",
+            "replace (rename)",
+            AnsiColor::Yellow.on_default().bold(),
+        ),
         "disable" => (
             glyphs::DISABLE,
             "disable",
@@ -922,12 +929,17 @@ fn plan_header(result: &Json, summary: &Object) -> Text {
     header
 }
 
-/// One change as the cells of its row: action, name, short UUID, status.
-fn plan_row(row: &Json) -> Vec<Text> {
+/// One change as the cells of its row: action, name, short UUID, status;
+/// *payloads* name a replaced Sysdig rule's new name (#3509).
+fn plan_row(row: &Json, payloads: Option<&Json>) -> Vec<Text> {
     let (bold, dim) = (Style::new().bold(), Style::new().dimmed());
     // A rule a dry run read (#3437) shows what a real run would do.
-    let action = row.get("outcome").or_else(|| row.get("action"));
-    let (mut glyph, mut label, mut style) = row_style(&json_text(action));
+    let mut action = json_text(row.get("outcome").or_else(|| row.get("action")));
+    let replace = super::deploy_replace::replace_note(row, payloads);
+    if replace.is_some() && action == "update" {
+        action = "replace".to_owned();
+    }
+    let (mut glyph, mut label, mut style) = row_style(&action);
     if row.get("fails") == Some(&Json::Bool(true)) {
         // Its frame prints below; the row must not promise a create.
         (glyph, label, style) = (
@@ -957,6 +969,13 @@ fn plan_row(row: &Json) -> Vec<Text> {
         }
         status.push_str(&format!("changes {}", paths.join(", ")));
     }
+    // The rule a Sysdig replacement retires (#3509).
+    if let Some(replace) = replace {
+        if !status.is_empty() {
+            status.push_str(&format!(" {} ", glyphs::SEPARATOR));
+        }
+        status.push_str(&replace);
+    }
     vec![
         Text::styled(&format!("{glyph} {label}"), &style),
         Text::styled(&name, &bold),
@@ -969,9 +988,10 @@ fn plan_row(row: &Json) -> Vec<Text> {
 fn plan_platform(
     platform: &str,
     rows: &[&Json],
-    tenants: Option<&Json>,
+    result: &Json,
     lines: &mut Vec<(Text, Option<usize>)>,
 ) {
+    let tenants = result.get("tenants");
     let (bold, dim) = (Style::new().bold(), Style::new().dimmed());
     let separator = format!(" {} ", glyphs::SEPARATOR);
     let mut names: Vec<String> = rows
@@ -1011,7 +1031,8 @@ fn plan_platform(
             line.append(tenant, &bold);
             lines.push((line, Some(6)));
         }
-        let cells: Vec<Vec<Text>> = members.iter().map(|row| plan_row(row)).collect();
+        let payloads = result.get("payloads");
+        let cells: Vec<Vec<Text>> = members.iter().map(|row| plan_row(row, payloads)).collect();
         let indent = if tenant.is_some() { 4 } else { 2 };
         for line in columns(&cells, 2, indent, &[]) {
             lines.push((line, None));
@@ -1036,9 +1057,8 @@ fn plan_view(result: &Json, summary: &Object) -> Vec<(Text, Option<usize>)> {
             None => platforms.push((platform, vec![change])),
         }
     }
-    let tenants = result.get("tenants");
     for (platform, rows) in &platforms {
-        plan_platform(platform, rows, tenants, &mut lines);
+        plan_platform(platform, rows, result, &mut lines);
     }
     lines.push((Text::default(), Some(4)));
     lines
@@ -1119,6 +1139,71 @@ mod tests {
                 "create or update",
                 AnsiColor::Green.on_default().bold()
             )
+        );
+    }
+
+    /// The plain text of a change's row cells.
+    fn row_cells(row: &str, payloads: Option<&Json>) -> Vec<String> {
+        let row = Json::parse(row).unwrap_or(Json::Null);
+        plan_row(&row, payloads)
+            .iter()
+            .map(Text::as_plain)
+            .collect()
+    }
+
+    /// #3509: a Sysdig update that replaces its rule reads `replace
+    /// (rename)`, its status the old and the new name; a disable keeps its
+    /// label; a row that replaces nothing is unchanged.
+    #[test]
+    fn a_replaced_sysdig_rule_reads_replace_rename() {
+        const UUID: &str = "00000000-0000-4000-8047-000000000032";
+        let payloads = Json::parse(&format!(
+            r#"{{"sysdig":[{{"uuid":"{UUID}","bodies":{{"lab":{{"name":"New","details":{{"append":false}}}}}}}}]}}"#
+        ))
+        .ok();
+        let row = |action: &str, replaces: &str| {
+            format!(
+                r#"{{"action":"{action}","name":"Rule","platform":"sysdig","status":"STAGING","tenant":"lab","uuid":"{UUID}"{replaces}}}"#
+            )
+        };
+        let replaced = r#","replaces":"98","replaces_name":"Old""#;
+        assert_eq!(
+            row_style("replace"),
+            (
+                "~",
+                "replace (rename)",
+                AnsiColor::Yellow.on_default().bold()
+            )
+        );
+        assert_eq!(
+            row_cells(&row("update", replaced), payloads.as_ref()),
+            [
+                "~ replace (rename)",
+                "Rule",
+                "…000000000032",
+                "status STAGING · replaces 'Old' with 'New'"
+            ]
+        );
+        assert_eq!(
+            row_cells(&row("disable", replaced), payloads.as_ref()),
+            [
+                &format!("{} disable", glyphs::DISABLE),
+                "Rule",
+                "…000000000032",
+                "status STAGING · replaces 'Old' with 'New'"
+            ]
+        );
+        assert_eq!(
+            row_cells(&row("update", ""), payloads.as_ref()),
+            ["~ update", "Rule", "…000000000032", "status STAGING"]
+        );
+        // With no status, the note alone.
+        let bare = format!(
+            r#"{{"action":"update","platform":"sysdig","tenant":"lab","uuid":"{UUID}"{replaced}}}"#
+        );
+        assert_eq!(
+            row_cells(&bare, payloads.as_ref())[3],
+            "replaces 'Old' with 'New'"
         );
     }
 
