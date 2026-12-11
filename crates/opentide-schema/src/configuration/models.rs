@@ -1447,16 +1447,13 @@ fn sysdig_tenant_policies_schema(generator: &mut schemars::SchemaGenerator) -> s
 pub fn sysdig_tenant_policies(node: Node<'_>, cx: &mut Context) -> Option<SysdigTenantPolicies> {
     // A configuration is TOML, which has no null: an absent `policies` is
     // the field's default, and anything else not a table is refused.
-    let entries = match node.value() {
-        Value::Map(entries) => entries,
-        _ => {
-            tenant_policies_error(
-                cx,
-                "policies is a table of policy types, each an array of { id, name }",
-                node,
-            );
-            return None;
-        }
+    let Value::Map(entries) = node.value() else {
+        tenant_policies_error(
+            cx,
+            "policies is a table of policy types, each an array of { id, name }",
+            node,
+        );
+        return None;
     };
     let mut policies = SysdigTenantPolicies::new();
     let mut valid = true;

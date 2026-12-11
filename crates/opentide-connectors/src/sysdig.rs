@@ -1462,7 +1462,7 @@ async fn recreate(
 
 /// A policy a request or a tenant setup names: a Sysdig policy id
 /// (sysdig-1.1). The preflight ([`preflight`]) reads policies this way.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PolicyRef {
     /// A Sysdig policy id.
     Id(i64),

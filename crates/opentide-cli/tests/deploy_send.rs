@@ -1528,7 +1528,7 @@ fn sysdig_records_a_rule_created_before_its_policies_failed() {
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 8, name = \"managed\" }}] }}\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7, name = \"managed\" }}] }}\n",
             server.uri()
         ),
         &[("a.yaml", rule("Created rule", uuid, "Created.", block))],
@@ -1620,7 +1620,7 @@ fn sysdig_records_a_rule_created_before_its_token_was_refused() {
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"managed\"]\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7, name = \"managed\" }}] }}\n",
             server.uri()
         ),
         &[
@@ -2015,6 +2015,7 @@ fn sysdig_a_stale_tenant_policy_label_is_a_warning_and_the_rule_joins_by_id() {
             .mount(&server)
             .await;
         serve_policy_seven(&server, Some(1)).await;
+        mount_name_free(&server).await;
     });
     let uuid = "00000000-0000-4000-8099-0000000000b7";
     let block = "  sysdig:\n    schema: platform::sysdig::1.1\n    status: STAGING\n    condition: \
@@ -2110,6 +2111,7 @@ fn every_row_of_the_results_has_its_rule_event() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(mount_name_free(&server));
+    rt.block_on(serve_policy_seven(&server, None));
     rt.block_on(
         wiremock::Mock::given(method("POST"))
             .and(path("/api/secure/rules"))
