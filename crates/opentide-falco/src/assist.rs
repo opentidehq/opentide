@@ -171,17 +171,20 @@ fn also_defined(also: &[String]) -> String {
 
 fn field_hover(name: &str, ctx: &Context) -> Option<String> {
     let catalog = Catalog::cached();
-    let field = match catalog.lookup(name, &ctx.field_source()) {
+    // The catalogue key the field resolves against (`k8s_audit+sysdig` in a
+    // Sysdig block); the block's own name for the source is shown.
+    let key = ctx.field_source();
+    let field = match catalog.lookup(name, &key) {
         Lookup::Known(f) | Lookup::OtherSource(f) => f,
         Lookup::Unknown => return None,
     };
     let catalog_ref: &Catalog = catalog;
     let sources = if crate::check::agent_only(field, ctx.sysdig) {
         "a Sysdig agent only (not Falco)".to_string()
-    } else if catalog.sysdig.contains_key(ctx.source()) && catalog.applies(field, ctx.source()) {
+    } else if catalog.sysdig.contains_key(key.as_ref()) && catalog.applies(field, &key) {
         // Sysdig's name for the source, which the block writes.
         ctx.source().to_string()
-    } else if crate::check::serves_upstream(catalog_ref, ctx.source(), field) {
+    } else if crate::check::serves_upstream(catalog_ref, &key, field) {
         format!(
             "{} (Sysdig does not serve it for `{}`)",
             crate::check::field_sources(field, false).join(", "),
