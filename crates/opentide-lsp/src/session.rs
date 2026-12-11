@@ -2732,7 +2732,14 @@ impl Session {
                     .any(|key| key.starts_with(&prefix))
             }
         };
-        let issues = configuration_issues(&path, &doc.text, &open, &read, &is_dir);
+        let mut issues = configuration_issues(&path, &doc.text, &open, &read, &is_dir);
+        // The tenants' policies against their snapshots (#3453).
+        if opentide_analysis::sysdig_setup::is_sysdig_configuration(&path) {
+            issues.extend(opentide_analysis::sysdig_setup::issues(
+                &doc.text,
+                &self.sysdig_policies(doc.root),
+            ));
+        }
         place_configuration_issues(&doc.text, issues)
     }
 
