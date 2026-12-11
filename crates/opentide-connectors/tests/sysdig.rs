@@ -681,6 +681,150 @@ fn sysdig_a_token_refused_after_a_create_keeps_the_created_id() {
     }
 }
 
+/// Sysdig refuses a policy join of a rule its type does not run with `400
+/// refers to a rule that does not exist` (sysdig-1.1, Error bodies): that is
+/// `sysdig_policy_type_mismatch`, here the cause of a partial deploy since the
+/// rule was created; any other refusal of the policy write is not.
+#[test]
+fn sysdig_a_policy_join_sysdig_refuses_as_unknown_is_a_type_mismatch() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    use wiremock::matchers::{method, path};
+    for (status, message, cause) in [
+        (
+            400_u16,
+            "Policy refers to a rule that does not exist: Sysdig Falco Rule",
+            sysdig::POLICY_TYPE_MISMATCH,
+        ),
+        (
+            400,
+            "The field 'version' is invalid",
+            sysdig::REQUEST_FAILED,
+        ),
+        (
+            422,
+            "Policy refers to a rule that does not exist: Sysdig Falco Rule",
+            sysdig::REQUEST_FAILED,
+        ),
+    ] {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(wiremock::MockServer::start());
+        rt.block_on(async {
+            wiremock::Mock::given(method("GET"))
+                .and(path("/api/v2/policies"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(
+                    r#"[{"id": 7, "name": "opentide managed detections", "type": "falco"}]"#,
+                ))
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("GET"))
+                .and(path("/api/secure/rules/groups"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("POST"))
+                .and(path("/api/secure/rules"))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(201).set_body_string(r#"{"id": 43}"#),
+                )
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("GET"))
+                .and(path("/api/v2/policies/7"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(
+                    r#"{"id": 7, "name": "opentide managed detections", "type": "falco", "version": 3, "ruleNames": []}"#,
+                ))
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("PUT"))
+                .and(path("/api/v2/policies/7"))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(status)
+                        .set_body_string(format!(r#"{{"message": "{message}"}}"#)),
+                )
+                .mount(&server)
+                .await;
+        });
+        let (tenant, http) = local(&server);
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let (_, body, _) = compiled("STAGING", None);
+        let request = DeployRequest::new("", Operation::Create, body)
+            .with_policies(Some(vec!["7".to_owned()]));
+        let error = block_on(async { sysdig::Sysdig::default().deploy(cx, &request).await })
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            error.failure.code,
+            sysdig::DEPLOY_PARTIAL,
+            "{status} {message}"
+        );
+        assert_eq!(
+            error.failure.field("cause"),
+            Some(cause),
+            "{status} {message}"
+        );
+        assert_eq!(error.failure.status, Some(status));
+        if cause == sysdig::POLICY_TYPE_MISMATCH {
+            assert!(
+                error.failure.message.ends_with(
+                    "update policy 'opentide managed detections': HTTP 400: Policy refers to a \
+                     rule that does not exist: Sysdig Falco Rule: the rule's source does not \
+                     join this policy's type, or the rule was deleted meanwhile; the next deploy \
+                     finishes it"
+                ),
+                "{}",
+                error.failure.message
+            );
+        }
+    }
+}
+
+/// A tenant that cannot be reached stops with `sysdig_tenant_unreachable`
+/// (sysdig-1.1, Failure handling), before anything is written.
+#[test]
+fn sysdig_an_unreachable_tenant_is_sysdig_tenant_unreachable() {
+    use opentide_connectors::connector::{DeployRequest, DeployScope, Operation};
+    // A port nothing listens on: the connection is refused at once.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n"
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        "sysdig",
+        "staging",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &sysdig::http_defaults(),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let (_, body, _) = compiled("STAGING", None);
+    let request =
+        DeployRequest::new("", Operation::Create, body).with_policies(Some(vec!["7".to_owned()]));
+    let error = block_on(async { sysdig::Sysdig::default().deploy(cx, &request).await })
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.scope, DeployScope::Tenant);
+    assert_eq!(error.failure.code, sysdig::TENANT_UNREACHABLE);
+    assert_eq!(error.partial, None);
+}
+
 /// A token refused before anything was written fails the tenant, with
 /// nothing to record.
 #[test]
