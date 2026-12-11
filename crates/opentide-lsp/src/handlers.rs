@@ -1216,6 +1216,9 @@ fn layered_roots_changed(session: &Session, path: &str, skip: &[usize]) -> bool 
 fn configuration_changed(session: &Session, path: &str) {
     session.touch();
     if let Some(root) = session.root_for(path).and_then(|i| session.roots.get(i)) {
+        // The configured Sysdig tenants a rule that names none reaches are
+        // read with the `falco::1.0` definitions.
+        root.drop_falco();
         root.checks.borrow_mut().changed([PathBuf::from(path)]);
     }
 }

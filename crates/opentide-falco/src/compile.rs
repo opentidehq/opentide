@@ -950,8 +950,8 @@ pub struct Compiler<'c> {
     pub tenants: Vec<(String, std::sync::Arc<opentide_core::sysdig::TenantNames>)>,
     /// The workspace's definitions ([`crate::Context::definitions`]): a list
     /// one of them defines for the rule's tenants is known.
-    pub definitions: std::sync::Arc<[opentide_core::sysdig::Definition]>,
-    /// The tenants the rule reaches ([`crate::Context::reached`]); `None`:
+    pub definitions: Option<std::sync::Arc<[opentide_core::sysdig::Definition]>>,
+    /// The tenants the rule reaches (`Context::reached`); `None`:
     /// every tenant.
     pub reached: Option<Vec<String>>,
     pub findings: Vec<Finding>,
@@ -965,7 +965,7 @@ impl<'c> Compiler<'c> {
             check_fields: catalog.source(source).is_some(),
             sysdig: false,
             tenants: Vec::new(),
-            definitions: std::sync::Arc::from([]),
+            definitions: None,
             reached: None,
             findings: Vec::new(),
         }
@@ -1167,7 +1167,8 @@ impl<'c> Compiler<'c> {
             .as_ref()
             .map(|r| r.iter().map(String::as_str).collect());
         let lacking: Vec<String> = match crate::workspace_verdict(
-            &self.definitions,
+            self.definitions.as_deref().unwrap_or_default(),
+            &self.tenants,
             opentide_core::sysdig::DefinitionKind::List,
             value,
             reached,

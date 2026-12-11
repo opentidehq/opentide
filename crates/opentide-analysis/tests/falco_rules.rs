@@ -826,7 +826,7 @@ fn hover_and_completion_read_the_hosts_snapshots() {
 }
 
 /// A host with workspace `falco::1.0` definitions (#3493).
-struct Defined(std::sync::Arc<[opentide_core::sysdig::Definition]>);
+struct Defined(std::sync::Arc<opentide_core::sysdig::FalcoWorkspace>);
 
 impl opentide_analysis::WorkspaceHost for Defined {
     fn document(&self, _uri: &str) -> Option<String> {
@@ -835,7 +835,7 @@ impl opentide_analysis::WorkspaceHost for Defined {
     fn documents(&self) -> Vec<(String, String)> {
         Vec::new()
     }
-    fn falco_definitions(&self) -> Option<std::sync::Arc<[opentide_core::sysdig::Definition]>> {
+    fn falco_definitions(&self) -> Option<std::sync::Arc<opentide_core::sysdig::FalcoWorkspace>> {
         Some(std::sync::Arc::clone(&self.0))
     }
 }
@@ -845,8 +845,9 @@ impl opentide_analysis::WorkspaceHost for Defined {
 #[test]
 fn hover_and_completion_read_the_hosts_definitions() {
     let text = "name: R\nconfigurations:\n  sysdig:\n    source: syscall\n    condition: ws_macro and proc.name = bash\n";
-    let host = Defined(std::sync::Arc::from(vec![
-        opentide_core::sysdig::Definition {
+    let host = Defined(std::sync::Arc::new(opentide_core::sysdig::FalcoWorkspace {
+        tenants: Vec::new(),
+        definitions: std::sync::Arc::from(vec![opentide_core::sysdig::Definition {
             kind: opentide_core::sysdig::DefinitionKind::Macro,
             name: "ws_macro".to_owned(),
             append: false,
@@ -854,8 +855,8 @@ fn hover_and_completion_read_the_hosts_definitions() {
             items: Vec::new(),
             tenants: None,
             path: "objects/falco-definitions/ws-macro.yaml".to_owned(),
-        },
-    ]));
+        }]),
+    }));
     let at = text.find("ws_macro").unwrap() + 1;
     assert_eq!(
         opentide_analysis::hover(&host, LanguageId::TideYaml, text, at).as_deref(),

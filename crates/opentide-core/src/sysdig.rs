@@ -275,6 +275,19 @@ pub struct Definition {
     pub path: String,
 }
 
+/// What a Sysdig rule's names resolve against in the workspace beside the
+/// snapshots: the `falco::1.0` definitions, and the Sysdig tenants the
+/// workspace configures (`platforms/sysdig.toml`), which a rule that names no
+/// `tenants` reaches.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FalcoWorkspace {
+    /// The definitions, in workspace order (sorted by file path): appends to
+    /// a name are joined in this order.
+    pub definitions: std::sync::Arc<[Definition]>,
+    /// The configured Sysdig tenants' names, in the configuration's order.
+    pub tenants: Vec<String>,
+}
+
 impl Definition {
     /// The definition deploys to `tenant`.
     #[must_use]

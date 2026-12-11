@@ -250,7 +250,7 @@ pub struct Profiles {
     /// The workspace's `falco::1.0` definitions, which a Sysdig block's
     /// names resolve against before the snapshot (falco-1.0, #3493);
     /// `None` when there are none.
-    pub falco_definitions: Option<std::sync::Arc<[opentide_core::sysdig::Definition]>>,
+    pub falco_definitions: Option<std::sync::Arc<opentide_core::sysdig::FalcoWorkspace>>,
 }
 
 /// Why a workspace file that sets a profile could not be read
@@ -316,9 +316,9 @@ impl Profiles {
             .filter(|tenants| !tenants.is_empty())
             .map(std::sync::Arc::new);
         let falco_definitions = root
-            .map(|root| opentide_workspace::catalogs::falco::definitions(fs, root))
-            .filter(|definitions| !definitions.is_empty())
-            .map(std::sync::Arc::from);
+            .map(|root| opentide_workspace::catalogs::falco::workspace(fs, root))
+            .filter(|workspace| !workspace.definitions.is_empty())
+            .map(std::sync::Arc::new);
         Self {
             host: MemoryWorkspace { files },
             datasets,
@@ -1984,7 +1984,10 @@ mod tests {
         };
         let profiles = Profiles::install(&fs, Some(Path::new("/ws")));
         assert_eq!(
-            profiles.falco_definitions.as_ref().map(|d| d.len()),
+            profiles
+                .falco_definitions
+                .as_ref()
+                .map(|d| d.definitions.len()),
             Some(1)
         );
         assert_eq!(codes(&profiles, &rule("")), []);

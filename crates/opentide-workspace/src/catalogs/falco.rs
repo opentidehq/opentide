@@ -6,12 +6,17 @@
 //! Each definition file directly in the `falco` object folder
 //! (`paths.objects.falco`, `objects/falco-definitions/` by default) is read
 //! and checked against its model. One that does not read, or does not
-//! check, is left out: `opentide validate` reports it on its own file.
+//! check, is left out (`opentide validate` reports it on its own file). A
+//! file in a subfolder is not read, as everywhere else: an object is a file
+//! directly in its family's folder (`discover`, workspace 1.3), and a nested
+//! one is only listed. The files are sorted by name, and that is the order
+//! in which a name's appends are joined: the base's text, then each append's
+//! in file order. Deploy must follow it.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use opentide_core::sysdig::{Definition, DefinitionKind};
+use opentide_core::sysdig::{Definition, DefinitionKind, FalcoWorkspace};
 use opentide_schema::objects::falco::{FalcoDefinitionV1_0, FalcoKind};
 use opentide_schema::revisions::dispatch::{self, TideObject};
 
@@ -26,8 +31,9 @@ const DEFAULT_FOLDER: &str = "objects/falco-definitions";
 /// `DISABLEMENT`, `DELETION`) leaves it off every tenant.
 const DEPLOYING: [&str; 3] = ["PREVIEW", "RELEASE", "UNIVERSAL"];
 
-/// Every definition of the workspace at `root`, in file order.
-pub fn definitions(fs: &dyn FileSystem, root: &Path) -> Vec<Definition> {
+/// The workspace at `root`: its definitions, in file order, and the Sysdig
+/// tenants its configuration names.
+pub fn workspace(fs: &dyn FileSystem, root: &Path) -> FalcoWorkspace {
     let roots = Roots {
         repo: root.to_path_buf(),
         workspace: root.to_path_buf(),
@@ -43,9 +49,49 @@ pub fn definitions(fs: &dyn FileSystem, root: &Path) -> Vec<Definition> {
         .as_ref()
         .map(|c| crate::catalogue::status_strategies(c.resolved.get("deployment")))
         .unwrap_or_default();
-    let Ok(mut entries) = fs.read_dir(&folder) else {
+    let tenants = configuration
+        .as_ref()
+        .map(|c| configured_tenants(c.resolved.platforms()))
+        .unwrap_or_default();
+    let definitions = match fs.read_dir(&folder) {
+        Ok(entries) => read_definitions(fs, root, &folder, entries, &strategies),
+        Err(_) => Vec::new(),
+    };
+    FalcoWorkspace {
+        definitions: definitions.into(),
+        tenants,
+    }
+}
+
+/// The names of the `[[tenants]]` of `platforms/sysdig.toml`, in order: the
+/// tenants a rule that names none reaches.
+fn configured_tenants(platforms: Option<opentide_schema::tree::Node<'_>>) -> Vec<String> {
+    let Some(opentide_schema::tree::Value::Seq(tenants)) = platforms
+        .and_then(|p| p.get("sysdig"))
+        .and_then(|s| s.get("tenants"))
+        .map(opentide_schema::tree::Node::value)
+    else {
         return Vec::new();
     };
+    let mut out: Vec<String> = Vec::new();
+    for name in tenants
+        .iter()
+        .filter_map(|t| t.get("name")?.as_str().map(str::to_owned))
+    {
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+fn read_definitions(
+    fs: &dyn FileSystem,
+    root: &Path,
+    folder: &Path,
+    mut entries: Vec<crate::fs::DirEntry>,
+    strategies: &HashMap<String, String>,
+) -> Vec<Definition> {
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     entries
         .into_iter()
@@ -57,7 +103,7 @@ pub fn definitions(fs: &dyn FileSystem, root: &Path) -> Vec<Definition> {
             let shown = path
                 .strip_prefix(root)
                 .map_or_else(|_| path.to_string_lossy().into_owned(), crate::index::posix);
-            definition(fs, &path, shown, &strategies)
+            definition(fs, &path, shown, strategies)
         })
         .collect()
 }
@@ -170,7 +216,7 @@ mod tests {
             "    enabled: true\n    status: PRODUCTION\n",
         );
         fs.write("/ws/objects/falco-definitions/notes.txt", text);
-        let read = definitions(&fs, Path::new("/ws"));
+        let read = workspace(&fs, Path::new("/ws")).definitions;
         let shown: Vec<(&str, Option<Vec<String>>, &str)> = read
             .iter()
             .map(|d| (d.name.as_str(), d.tenants.clone(), d.path.as_str()))
@@ -200,6 +246,27 @@ mod tests {
         assert_eq!(read[0].condition, "evt.type = execve");
         assert_eq!(read[1].kind, DefinitionKind::List);
         assert_eq!(read[1].items, ["10.0.0.1", "7"]);
-        assert!(definitions(&MemoryFs::new(), Path::new("/ws")).is_empty());
+        assert!(
+            workspace(&MemoryFs::new(), Path::new("/ws"))
+                .definitions
+                .is_empty()
+        );
+    }
+
+    /// A rule that names no `tenants` reaches the tenants of
+    /// `platforms/sysdig.toml`, by name, in order, once each.
+    #[test]
+    fn the_configured_sysdig_tenants_are_read_with_the_definitions() {
+        let fs = MemoryFs::new();
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            "enabled = true\n[[tenants]]\nname = \"eu3\"\n[[tenants]]\nname = \"us2\"\n[[tenants]]\nname = \"eu3\"\n",
+        );
+        assert_eq!(workspace(&fs, Path::new("/ws")).tenants, ["eu3", "us2"]);
+        assert!(
+            workspace(&MemoryFs::new(), Path::new("/ws"))
+                .tenants
+                .is_empty()
+        );
     }
 }

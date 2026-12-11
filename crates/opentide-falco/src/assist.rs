@@ -323,14 +323,17 @@ fn tenant_item(
 
 /// The text the workspace's definitions of `name` give it, as Sysdig joins
 /// a name's entries: the bases first, then the appends, each in workspace
-/// order; a macro's conditions joined with a space, a list's items with
-/// `, `.
+/// order (the files sorted by name, which deploy must follow too); a macro's
+/// conditions joined with a space, a list's items with `, `.
 fn workspace_text(ctx: &Context, kind: DefinitionKind, name: &str) -> String {
     let definitions: Vec<&Definition> = ctx.workspace_definitions(kind, name).collect();
-    let ordered = definitions
-        .iter()
-        .filter(|d| !d.append)
-        .chain(definitions.iter().filter(|d| d.append));
+    // The base, then the appends that deploy to a tenant the rule reaches,
+    // in workspace order.
+    let ordered = definitions.iter().filter(|d| !d.append).chain(
+        definitions
+            .iter()
+            .filter(|d| d.append && ctx.workspace_reaches(d)),
+    );
     match kind {
         DefinitionKind::Macro => ordered
             .map(|d| d.condition.as_str())
@@ -385,7 +388,7 @@ fn workspace_hover(word: &str, kind: DefinitionKind, ctx: &Context) -> Option<St
 /// deploy to the rule's tenants, without those the block defines, sorted.
 fn workspace_items(ctx: &Context, kind: DefinitionKind) -> Vec<CompletionItem> {
     let names: std::collections::BTreeSet<&str> = ctx
-        .definitions
+        .definitions()
         .iter()
         .filter(|d| d.kind == kind)
         .map(|d| d.name.as_str())
@@ -415,10 +418,11 @@ fn workspace_items(ctx: &Context, kind: DefinitionKind) -> Vec<CompletionItem> {
         .collect()
 }
 
-/// A workspace definition has `name` ([`Context::workspace_definitions`]):
-/// the snapshot's and the defaults' entries of the name are not offered.
+/// The workspace defines `name`: a definition that is no append has it
+/// ([`Context::workspace_definitions`]), so the snapshot's and the defaults'
+/// entries of the name are not offered. An append alone defines nothing.
 fn in_workspace(ctx: &Context, kind: DefinitionKind, name: &str) -> bool {
-    ctx.workspace_definitions(kind, name).next().is_some()
+    ctx.workspace_definitions(kind, name).any(|d| !d.append)
 }
 
 /// The names of the tenant macros (`lists` false) or lists that every

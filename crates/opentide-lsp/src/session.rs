@@ -136,7 +136,7 @@ pub(crate) struct Root {
         clippy::option_option,
         reason = "None: not read yet; Some(None): read, no definitions; Some(Some(definitions)): read"
     )]
-    falco: RefCell<Option<Option<Arc<[opentide_core::sysdig::Definition]>>>>,
+    falco: RefCell<Option<Option<Arc<opentide_core::sysdig::FalcoWorkspace>>>>,
     /// The last `visibility.toml` text that parsed: a buffer that is not
     /// TOML yet (mid-edit) keeps these declarations.
     #[expect(
@@ -198,7 +198,7 @@ impl Root {
             .unwrap_or_default();
         let was = self.falco.borrow().as_ref().is_some_and(|read| {
             read.as_ref()
-                .is_some_and(|definitions| definitions.iter().any(|d| d.path == relative))
+                .is_some_and(|workspace| workspace.definitions.iter().any(|d| d.path == relative))
         });
         self.drop_falco();
         let is = std::fs::read_to_string(path).is_ok_and(|text| text.contains("falco::1.0"));
@@ -206,14 +206,14 @@ impl Root {
     }
 
     /// The root's `falco::1.0` definitions, read once ([`Root::falco`]).
-    fn falco_definitions(&self) -> Option<Arc<[opentide_core::sysdig::Definition]>> {
+    fn falco_definitions(&self) -> Option<Arc<opentide_core::sysdig::FalcoWorkspace>> {
         if let Some(read) = self.falco.borrow().as_ref() {
             return read.clone();
         }
-        let definitions =
-            opentide_workspace::catalogs::falco::definitions(&opentide_workspace::OsFs, &self.path);
-        let read: Option<Arc<[opentide_core::sysdig::Definition]>> =
-            (!definitions.is_empty()).then(|| Arc::from(definitions));
+        let workspace =
+            opentide_workspace::catalogs::falco::workspace(&opentide_workspace::OsFs, &self.path);
+        let read: Option<Arc<opentide_core::sysdig::FalcoWorkspace>> =
+            (!workspace.definitions.is_empty()).then(|| Arc::new(workspace));
         *self.falco.borrow_mut() = Some(read.clone());
         read
     }
@@ -1361,7 +1361,7 @@ impl WorkspaceHost for SessionHost<'_> {
             .and_then(|root| root.sysdig_tenants(|message| self.session.log_warning(message)))
     }
 
-    fn falco_definitions(&self) -> Option<Arc<[opentide_core::sysdig::Definition]>> {
+    fn falco_definitions(&self) -> Option<Arc<opentide_core::sysdig::FalcoWorkspace>> {
         self.root
             .and_then(|i| self.session.roots.get(i))
             .and_then(Root::falco_definitions)
