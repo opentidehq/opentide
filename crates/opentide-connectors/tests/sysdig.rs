@@ -32,9 +32,8 @@ const UUID: &str = "00000000-0000-4000-8003-0000005d1a90";
 /// The tenant's policy, by id as a request names it, and its name.
 const POLICY: &str = "7";
 const POLICY_NAME: &str = "opentide managed detections";
-/// The tenant setup naming `POLICY` for the `falco` type.
-const TENANT_POLICIES: &str =
-    "policies = { falco = [{ id = 7, name = \"opentide managed detections\" }] }";
+/// The tenant setup listing `POLICY`, a `falco` policy on the tenant.
+const TENANT_POLICIES: &str = "policies = [{ id = 7, name = \"opentide managed detections\" }]";
 const SETUP: &str = r#"
 ssl = true
 url = "https://sysdig-tenant.invalid/"
@@ -92,6 +91,7 @@ fn step(action: Action, status: &str, name: Option<&str>, policies: &[&str]) -> 
         tuning: falco.tuning,
         disable: strategy == StatusStrategy::Disablement,
         policies: policies.iter().map(|policy| (*policy).to_owned()).collect(),
+        by_type: None,
         recorded: None,
         recreate_refusal: None,
     }
@@ -2091,9 +2091,10 @@ fn sysdig_a_policy_already_holding_the_rule_is_not_written() {
     assert_eq!(
         sent(&requests),
         [
-            "GET /api/secure/rules/42",
-            // Preflight, before the update.
+            // The run's one listing, read when the tenant begins: its
+            // listed policies are checked, and the rule's are chosen by type.
             "GET /api/v2/policies",
+            "GET /api/secure/rules/42",
             "PUT /api/secure/rules/42",
             "GET /api/v2/policies/7",
         ]
@@ -2123,8 +2124,8 @@ fn sysdig_a_rule_update_the_tenant_drops_is_reported() {
     assert_eq!(
         sent(&requests),
         [
-            "GET /api/secure/rules/42",
             "GET /api/v2/policies",
+            "GET /api/secure/rules/42",
             "PUT /api/secure/rules/42"
         ]
     );
@@ -2275,8 +2276,8 @@ fn sysdig_an_unchanged_rule_is_sent_no_put() {
     assert_eq!(
         sent(&requests),
         [
-            "GET /api/secure/rules/42",
             "GET /api/v2/policies",
+            "GET /api/secure/rules/42",
             "GET /api/v2/policies/7",
             "PUT /api/v2/policies/7",
             "GET /api/v2/policies/7",
@@ -2296,7 +2297,7 @@ fn sysdig_a_gateway_answer_resends_a_get_and_never_a_post() {
     assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
     assert_eq!(
         sent(&requests)[..2],
-        ["GET /api/secure/rules/42", "GET /api/secure/rules/42"]
+        ["GET /api/v2/policies", "GET /api/v2/policies"]
     );
     assert_eq!(slept, [std::time::Duration::from_millis(500)]);
 
@@ -2337,14 +2338,26 @@ fn sysdig_a_gateway_answer_resends_a_get_and_never_a_post() {
 #[test]
 fn sysdig_a_read_a_gateway_keeps_refusing_fails_as_the_request() {
     let stand = Stand::new(&["Other rule"]);
-    stand.hold_rule(42, 7);
     stand.arm(|held| held.gateway = vec![("GET", 4)]);
-    let (outcomes, requests, slept) = run_on(&stand, vec![update_of("STAGING", None)]);
-    let error = outcomes[0].as_ref().unwrap_err();
+    let (rt, server) = stand.serve();
+    let (tenant, http) = local_with(&server, TENANT_POLICIES);
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let clock = Arc::new(Recorded::default());
+    let platform = sysdig::Sysdig::with_clock(clock.clone());
+    // The tenant's listing is read as the run begins: the tenant fails with
+    // the gateway's answer.
+    let error = block_on(platform.deployer().unwrap().begin(cx))
+        .unwrap()
+        .unwrap_err();
     assert_eq!(error.failure.code, sysdig::REQUEST_FAILED);
     assert_eq!(error.failure.status, Some(503));
-    assert_eq!(requests.len(), 4);
-    assert_eq!(slept.len(), 3);
+    assert_eq!(rt.block_on(server.received_requests()).unwrap().len(), 4);
+    assert_eq!(clock.slept.lock().unwrap().len(), 3);
 }
 
 /// A client prints its tenant and its policy listing, never its token.
@@ -2450,28 +2463,35 @@ fn sysdig_a_policy_is_found_by_its_id_and_a_malformed_id_is_refused() {
         let (outcomes, requests, _) = run_on(&stand, vec![malformed]);
         let error = outcomes[0].as_ref().unwrap_err();
         assert_eq!(error.failure.code, sysdig::POLICY_ID, "{refused}");
-        assert!(requests.is_empty(), "{:?}", sent(&requests));
+        // Only the run's listing is read: nothing is written.
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.method.as_str() == "GET"),
+            "{:?}",
+            sent(&requests)
+        );
     }
 }
 
-/// sysdig-1.1, Policy resolution: a request that names no policies takes
-/// the tenant setup's for the policy type of the rule's source (`falco` for
-/// `syscall`), never another type's; with none of that type, a create or an
-/// update would join no policy and is refused before any request
-/// (`sysdig_policy_required`), as one that names none (`Some([])`) is. A
-/// disable is not: it leaves its policies.
+/// sysdig-1.1, Policy resolution: a request that names no policies takes the
+/// tenant setup's listed policies whose type on the tenant is the policy type
+/// of the rule's source (`falco` for `syscall`), never another type's; with
+/// none of that type, a create or an update would join no policy and is
+/// refused before any write (`sysdig_policy_required`), as one that names
+/// none (`Some([])`) is. A disable is not: it leaves its policies.
 #[test]
-fn sysdig_a_rule_takes_the_tenants_policies_of_its_sources_type() {
-    let other_type = "policies = { awscloudtrail = [{ id = 7, name = \"opentide managed \
-                      detections\" }] }";
+fn sysdig_a_rule_takes_the_tenants_listed_policies_of_its_sources_type() {
+    let listed = "policies = [{ id = 7, name = \"opentide managed detections\" }]";
     for request in [
         create(),
         update_of("STAGING", None),
         create().with_policies(Some(Vec::new())),
     ] {
         let stand = Stand::new(&["Other rule"]);
+        stand.arm(|held| held.policy["type"] = "awscloudtrail".into());
         stand.hold_rule(42, 7);
-        let (outcomes, requests, _) = run_on_with(&stand, other_type, vec![request]);
+        let (outcomes, requests, _) = run_on_with(&stand, listed, vec![request]);
         let error = outcomes[0].as_ref().unwrap_err();
         assert_eq!(error.failure.code, sysdig::POLICY_REQUIRED);
         assert!(
@@ -2481,24 +2501,132 @@ fn sysdig_a_rule_takes_the_tenants_policies_of_its_sources_type() {
             "{}",
             error.failure.message
         );
-        assert!(requests.is_empty(), "{:#?}", sent(&requests));
+        // Only reads: no rule or policy is written.
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.method.as_str() == "GET"),
+            "{:#?}",
+            sent(&requests)
+        );
         assert_eq!(stand.rule_names(), serde_json::json!(["Other rule"]));
     }
     let stand = Stand::new(&[]);
+    stand.arm(|held| held.policy["type"] = "awscloudtrail".into());
     stand.hold_rule(42, 7);
-    let (outcomes, _, _) = run_on_with(&stand, other_type, vec![update_of("DISABLED", None)]);
+    let (outcomes, _, _) = run_on_with(&stand, listed, vec![update_of("DISABLED", None)]);
     assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
+}
 
-    let stand = Stand::new(&["Other rule"]);
-    let both = "policies = { awscloudtrail = [{ id = 8 }], falco = [{ id = 7, name = \
-                \"opentide managed detections\" }] }";
-    let (outcomes, _, _) = run_on_with(&stand, both, vec![create()]);
-    let outcome = outcomes[0].as_ref().unwrap();
+/// `Prober::audit` (`doctor --live`): a listed policy the tenant lacks is a
+/// finding even when no rule needs a type, and a rule's source with no listed
+/// policy of its type is `sysdig_policy_required` even when the setup lists
+/// none to audit.
+#[test]
+fn sysdig_the_setup_audit_reports_a_missing_policy_and_a_source_without_one() {
+    let audited = |setup: &str, sources: &[String]| -> Vec<(String, bool)> {
+        let stand = Stand::new(&["Other rule"]);
+        let (_rt, server) = stand.serve();
+        let (tenant, http) = local_with(&server, setup);
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let platform = sysdig::Sysdig::default();
+        block_on(platform.prober().unwrap().audit(cx, sources))
+            .unwrap()
+            .unwrap()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|finding| (finding.code.to_owned(), finding.error))
+            .collect()
+    };
+    let syscall = ["syscall".to_owned()];
+    // Policy 9 is not on the tenant; no rule asks for a type.
     assert_eq!(
-        stand.rule_names(),
-        serde_json::json!(["Other rule", "Sysdig Falco Rule"])
+        audited("policies = [{ id = 9 }]", &[]),
+        [("sysdig_policy_missing".to_owned(), true)]
     );
-    assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+    // Nothing listed, a syscall rule: it joins none.
+    assert_eq!(
+        audited("", &syscall),
+        [("sysdig_policy_required".to_owned(), true)]
+    );
+    // Policy 7 is a falco policy on the tenant: a syscall rule joins it.
+    assert!(audited(TENANT_POLICIES, &syscall).is_empty());
+    assert!(audited("", &[]).is_empty());
+}
+
+/// A listed policy that is disabled on the tenant is the warning
+/// `sysdig_policy_disabled` once a tenant run, not once a rule.
+#[test]
+fn sysdig_a_disabled_listed_policy_is_warned_once_a_tenant_run() {
+    let stand = Stand::new(&["Other rule"]);
+    stand.arm(|held| held.policy["enabled"] = false.into());
+    stand.hold_rule(42, 7);
+    let (outcomes, _, _) = run_on(
+        &stand,
+        vec![update_of("STAGING", None), update_of("STAGING", None)],
+    );
+    let counted: Vec<usize> = outcomes
+        .iter()
+        .map(|outcome| {
+            outcome
+                .as_ref()
+                .unwrap()
+                .warnings
+                .iter()
+                .filter(|warning| warning.code == sysdig::POLICY_DISABLED)
+                .count()
+        })
+        .collect();
+    assert_eq!(counted, [1, 0]);
+}
+
+/// sysdig-1.1, Tenant policy checks: a policy the tenant setup lists that the
+/// tenant lacks (`sysdig_policy_missing`) or that Sysdig manages
+/// (`sysdig_policy_managed`) is the tenant's fault, reported once, before the
+/// first rule write: the tenant fails and nothing is written.
+#[test]
+fn sysdig_a_listed_policy_the_tenant_lacks_fails_the_tenant_before_any_write() {
+    let stand = Stand::new(&["Other rule"]);
+    let both = "policies = [{ id = 8 }, { id = 7, name = \"opentide managed detections\" }]";
+    let (rt, server) = stand.serve();
+    let (tenant, http) = local_with(&server, both);
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let platform = sysdig::Sysdig::default();
+    let error = block_on(platform.deployer().unwrap().begin(cx))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.failure.code, "sysdig_policy_missing");
+    assert_eq!(
+        error.scope,
+        opentide_connectors::connector::DeployScope::Tenant
+    );
+    assert!(
+        error
+            .failure
+            .message
+            .contains("policy 8 is not on the tenant"),
+        "{}",
+        error.failure.message
+    );
+    let requests = rt.block_on(server.received_requests()).unwrap();
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.method.as_str() == "GET"),
+        "{:?}",
+        sent(&requests)
+    );
+    assert_eq!(stand.rule_names(), serde_json::json!(["Other rule"]));
 }
 
 /// sysdig-1.1, Tenant setup: a tenant setup label that is not the tenant's
@@ -2508,7 +2636,7 @@ fn sysdig_a_rule_takes_the_tenants_policies_of_its_sources_type() {
 #[test]
 fn sysdig_a_tenant_policy_renamed_on_the_tenant_is_a_warning() {
     let stand = Stand::new(&["Other rule"]);
-    let stale = "policies = { falco = [{ id = 7, name = \"old label\" }] }";
+    let stale = "policies = [{ id = 7, name = \"old label\", description = \"ignored\" }]";
     let (outcomes, _, _) = run_on_with(&stand, stale, vec![create()]);
     let outcome = outcomes[0].as_ref().unwrap();
     assert_eq!(

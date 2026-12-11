@@ -241,6 +241,19 @@ pub struct TenantNames {
 /// Every snapshotted tenant's [`TenantNames`], by tenant name.
 pub type Tenants = std::collections::BTreeMap<String, std::sync::Arc<TenantNames>>;
 
+/// Every snapshotted tenant's policy types (`opentide sync sysdig`): each
+/// policy id to its type, by tenant name.
+pub type PolicyTypes = std::collections::BTreeMap<String, std::collections::BTreeMap<i64, String>>;
+
+/// Whether a tenant policy of type `held` is one a rule of `source` joins
+/// (sysdig-1.1, Policy resolution): `held` is the policy type of the
+/// source (`syscall` joins `falco`, any other source its own name). A source
+/// Sysdig does not run joins none.
+#[must_use]
+pub fn joins(source: &str, held: &str) -> bool {
+    policy_type(source) == Some(held)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,6 +282,16 @@ mod tests {
             assert!(self::source(alias).is_none(), "{alias} is no source");
             assert!(self::source(target).is_some(), "{target} is one");
         }
+    }
+
+    #[test]
+    fn a_rule_joins_a_policy_of_its_sources_type_only() {
+        assert!(joins("syscall", "falco"));
+        assert!(!joins("syscall", "awscloudtrail"));
+        assert!(joins("awscloudtrail", "awscloudtrail"));
+        assert!(!joins("awscloudtrail", "falco"));
+        assert!(!joins("aws_cloudtrail", "aws_cloudtrail"), "no such source");
+        assert!(!joins("syscall", ""));
     }
 
     #[test]

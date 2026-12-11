@@ -662,9 +662,11 @@ fn body_of(
 /// ([`compile_body`]) and the policies the block names ([`block_policies`]),
 /// from one read of the block. On a tenant, a rule whose status joins
 /// policies (every strategy but `DISABLEMENT`) and that is not a tuning
-/// must join one: the block's, else the tenant's for its source's policy
-/// type ([`tenant_policies`]); with neither it is `sysdig_policy_required`
-/// (sysdig-1.1, Policy resolution).
+/// must join one: the block's, else the tenant's listed policies whose type
+/// is the one its source joins ([`policies_required`]); with neither it is
+/// `sysdig_policy_required` (sysdig-1.1, Policy resolution), reported here
+/// only where the snapshot gives the types, as a live deploy reads them from
+/// the tenant at the first request.
 pub fn compile_deployment(
     cx: &Context<'_>,
     rule: &Rule,
@@ -681,10 +683,14 @@ pub fn compile_deployment(
 }
 
 /// sysdig-1.1, Policy resolution: whether the rule would join a policy on
-/// `tenant`, its block's or else the tenant's for its source's type; a
-/// tuning and a rule to disable join none and pass. `sysdig_policy_required`
-/// when it would join none. `validate` asks it of each tenant a rule
-/// reaches.
+/// `tenant`, its block's or else the tenant's listed policies whose type is
+/// the one its source joins, the type read from the tenant's snapshot
+/// ([`Context::sysdig_policy_types`]); a tuning and a rule to disable join
+/// none and pass. `sysdig_policy_required` when it would join none: a tenant
+/// that lists no policy at all, certain without a snapshot, or none of whose
+/// listed policies has the type. Without a snapshot of the tenant the types
+/// are not guessed, and it passes: the types are the tenant's to say, and
+/// are never guessed. `validate` asks it of each tenant a rule reaches.
 ///
 /// # Errors
 ///
@@ -711,21 +717,57 @@ fn joins_a_policy(
         return Ok(());
     }
     let source = config.source.as_deref().unwrap_or(DEFAULT_SOURCE);
-    if tenant_policies(tenant, source).is_empty() {
-        return Err(policy_required(tenant, source));
+    let Some(kind) = opentide_core::sysdig::policy_type(source) else {
+        // A source Sysdig does not run is the model's finding.
+        return Ok(());
+    };
+    let listed = listed_policies(tenant);
+    // A tenant that lists no policy at all is the certain case: no rule
+    // joins one, with no snapshot to say.
+    if listed.is_empty() {
+        return Err(policy_required(tenant, source, kind, false));
     }
-    Ok(())
+    let Some(types) = cx.sysdig_policy_types.get(deploy::tenant_name(tenant)) else {
+        return Ok(());
+    };
+    let joined = listed
+        .into_iter()
+        .any(|id| types.get(&id).is_some_and(|held| held == kind));
+    if joined {
+        Ok(())
+    } else {
+        Err(policy_required(tenant, source, kind, true))
+    }
 }
 
-/// The Sysdig policy ids the tenant setup names for the policy type of
-/// `source` (`[tenants.setup.policies]`, sysdig-1.1): a rule whose block
-/// names no `policies` joins these. None for a source Sysdig does not run.
-pub fn tenant_policies(tenant: &Tenant, source: &str) -> Vec<i64> {
-    let Some(kind) = opentide_core::sysdig::policy_type(source) else {
-        return Vec::new();
-    };
+/// The event sources of the workspace's Sysdig rules that join the tenant's
+/// listed policies by type (sysdig-1.1, Policy resolution): the sources of
+/// each rule whose block names no `policies`, is no tuning and has a status
+/// a deploy puts in policies. Sorted, each once; a rule whose block does not
+/// read adds none (`validate` reports it). `opentide doctor --live` asks
+/// each tenant for a policy of the type of each (`sysdig_policy_required`).
+pub fn policy_sources(cx: &Context<'_>, rules: &[Rule]) -> Vec<String> {
+    let sources: std::collections::BTreeSet<String> = rules
+        .iter()
+        .filter(|rule| rule.block(PLATFORM).is_some())
+        .filter_map(|rule| {
+            let config = config_of(rule).ok()?;
+            let deploys = matches!(
+                status_strategy(cx, &config).ok()?,
+                StatusStrategy::Preview | StatusStrategy::Release | StatusStrategy::Universal
+            );
+            let joins = deploys && config.append_to_rule.is_none() && config.policies.is_none();
+            joins.then(|| config.source.unwrap_or_else(|| DEFAULT_SOURCE.to_owned()))
+        })
+        .collect();
+    sources.into_iter().collect()
+}
+
+/// The Sysdig policy ids the tenant setup lists (`[[tenants.setup.policies]]`,
+/// sysdig-1.1), in file order: the policies a rule whose block names no
+/// `policies` joins, those of them whose type on the tenant is its source's.
+pub fn listed_policies(tenant: &Tenant) -> Vec<i64> {
     deploy::setup(tenant, "policies")
-        .and_then(|policies| policies.get(kind))
         .and_then(Json::as_array)
         .map(|items| {
             items
@@ -737,20 +779,23 @@ pub fn tenant_policies(tenant: &Tenant, source: &str) -> Vec<i64> {
 }
 
 /// `sysdig_policy_required`: a rule of `source` that would join no policy
-/// on `tenant`.
-fn policy_required(tenant: &Tenant, source: &str) -> CompileError {
-    let kind = opentide_core::sysdig::policy_type(source).unwrap_or("falco");
+/// on `tenant`, none of whose listed policies has the type `kind`.
+fn policy_required(tenant: &Tenant, source: &str, kind: &str, typed: bool) -> CompileError {
+    let why = if typed {
+        format!("the tenant lists none of type {kind} (its source is {source}) in its snapshot")
+    } else {
+        "the tenant lists no policy".to_owned()
+    };
     CompileError::new(
         CompileCode::SysdigPolicyRequired,
         format!(
-            "tenant {:?}: the rule joins no Sysdig policy: its block names no policies, and the \
-             tenant names none of type {kind} (its source is {source}); Sysdig runs only the \
-             rules a policy holds",
+            "tenant {:?}: the rule joins no Sysdig policy: its block names no policies, and \
+             {why}; Sysdig runs only the rules a policy holds",
             deploy::tenant_name(tenant)
         ),
         Some(
-            "name a policy id in the block's policies, or add one to the tenant's \
-             [tenants.setup.policies] under its type",
+            "name a policy id in the block's policies, or list a policy of that type in the \
+             tenant's [[tenants.setup.policies]] (opentide sync sysdig refreshes the snapshot)",
         ),
     )
     .at(&["configurations", PLATFORM, "policies"])

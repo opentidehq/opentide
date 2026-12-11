@@ -1971,6 +1971,124 @@ impl<'a> Run<'a> {
                 warnings.push(diagnostic);
             }
         }
+        for diagnostic in self.sysdig_tenant_policies() {
+            if diagnostic.is_error() {
+                issues.push(diagnostic);
+            } else {
+                warnings.push(diagnostic);
+            }
+        }
+    }
+
+    /// sysdig-1.1, Tenant policy checks, offline: each policy a Sysdig
+    /// tenant's `[[tenants.setup.policies]]` lists, against that tenant's
+    /// committed snapshot (`opentide sync sysdig`), once per tenant and
+    /// policy, never per rule. One the snapshot lacks is a warning
+    /// (`sysdig_policy_missing`: the snapshot may predate it); a
+    /// Sysdig-managed one an error (`sysdig_policy_managed`); a disabled one
+    /// or a `name` label that is not the tenant's name a warning. A tenant
+    /// without a snapshot is not checked.
+    fn sysdig_tenant_policies(&self) -> Vec<Diagnostic> {
+        use opentide_core::codes;
+        let Some(tenants) = self
+            .ws
+            .configuration()
+            .resolved
+            .get("platforms")
+            .and_then(|platforms| platforms.get("sysdig"))
+            .and_then(|sysdig| sysdig.get("tenants"))
+            .and_then(Node::items)
+        else {
+            return Vec::new();
+        };
+        let file = self
+            .root
+            .join(".opentide/configurations/platforms/sysdig.toml");
+        let file = self.fs.is_file(&file).then_some(file);
+        let mut found = Vec::new();
+        for (tenant_index, tenant) in tenants.iter().enumerate() {
+            let Some(name) = tenant.get("name").and_then(Node::as_str) else {
+                continue;
+            };
+            let Some(listed) = tenant
+                .get("setup")
+                .and_then(|setup| setup.get("policies"))
+                .and_then(Node::items)
+            else {
+                continue;
+            };
+            let Ok(Some(snapshot)) = crate::catalogs::sysdig::policies(self.fs, self.root, name)
+            else {
+                continue;
+            };
+            for (index, entry) in listed.iter().enumerate() {
+                let Some(Value::Int(id)) = entry.get("id").map(|id| id.value()) else {
+                    continue;
+                };
+                let at = |key: &str| {
+                    vec![
+                        "tenants".to_owned(),
+                        tenant_index.to_string(),
+                        "setup".to_owned(),
+                        "policies".to_owned(),
+                        index.to_string(),
+                        key.to_owned(),
+                    ]
+                };
+                let mut push = |code: &str, severity: Severity, key: &str, message: String| {
+                    let mut diagnostic = Diagnostic::new(code, severity, message)
+                        .object("", "configuration")
+                        .at(at(key));
+                    diagnostic.file_path.clone_from(&file);
+                    found.push(diagnostic);
+                };
+                let Some(policy) = snapshot.iter().find(|policy| policy.id == id) else {
+                    push(
+                        codes::SYSDIG_POLICY_MISSING,
+                        Severity::Warning,
+                        "id",
+                        format!(
+                            "tenant `{name}`: policy {id} is not in its snapshot (it may predate the policy: run `opentide sync sysdig`)"
+                        ),
+                    );
+                    continue;
+                };
+                if policy.managed {
+                    push(
+                        codes::SYSDIG_POLICY_MANAGED,
+                        Severity::Error,
+                        "id",
+                        format!(
+                            "tenant `{name}`: policy {id} is Sysdig-managed and takes no custom rule"
+                        ),
+                    );
+                }
+                if !policy.enabled {
+                    push(
+                        codes::SYSDIG_POLICY_DISABLED,
+                        Severity::Warning,
+                        "id",
+                        format!(
+                            "tenant `{name}`: policy {id} is disabled: a rule joins it but raises no event there until it is enabled"
+                        ),
+                    );
+                }
+                if let Some(label) = entry.get("name").and_then(Node::as_str)
+                    && label != policy.name
+                {
+                    push(
+                        codes::SYSDIG_POLICY_RENAMED,
+                        Severity::Warning,
+                        "name",
+                        format!(
+                            "tenant `{name}`: policy {id} is named `{}` on the tenant, not `{label}`: the name is only a label",
+                            policy.name
+                        ),
+                    );
+                }
+            }
+        }
+        found
     }
 
     /// The platforms the workspace enables, for the rules' checks, and the
@@ -3388,7 +3506,7 @@ mod tests {
         ("harfanglab_yara_section_header", "schema_validation"),
         ("harfanglab_yara_import", "schema_validation"),
         ("harfanglab_yara_rule_name", "schema_validation"),
-        // A Sysdig tenant's `[tenants.setup.policies]`: the `configuration`
+        // A Sysdig tenant's `[[tenants.setup.policies]]`: the `configuration`
         // check's finding, and deploy's warning on a label the tenant names
         // otherwise (#3447).
         ("sysdig_tenant_policies", "configuration"),

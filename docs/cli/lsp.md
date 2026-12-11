@@ -55,11 +55,12 @@ With a snapshot, the macros and lists a block's `condition` and `exceptions` nam
 
 A rule is checked against its snapshotted tenants only: one of its `tenants` without a snapshot adds nothing, so a name in the other tenants' snapshots is clean for it too. With no `tenants` key, every tenant with a snapshot folder counts, a folder left behind for a tenant no longer configured included.
 
-In `.opentide/configurations/platforms/sysdig.toml`, each tenant's `[tenants.setup.policies]` is read against that tenant's own snapshot (by its `name`), by id:
+In `.opentide/configurations/platforms/sysdig.toml`, each tenant's `[[tenants.setup.policies]]` (or its inline `policies = [...]`) is read against that tenant's own snapshot (by its `name`), by id:
 
-- **Diagnostics:** at an entry's `id`, a policy whose type is not its key (`sysdig_policy_type_mismatch`: `falco = [{ id = 201 }]` for an `awscloudtrail` policy) and a Sysdig-managed policy (`sysdig_policy_managed`) are errors; an id the snapshot does not have (`sysdig_policy_missing`) and a disabled policy (`sysdig_policy_disabled`) are warnings. At its `name`, a label the tenant names otherwise is the warning [`sysdig_policy_renamed`](./diagnostics.md#sysdig_policy_renamed), which deploy also gives.
+- **Diagnostics:** at an entry's `id`, a Sysdig-managed policy (`sysdig_policy_managed`) is an error; an id the snapshot does not have (`sysdig_policy_missing`) and a disabled policy (`sysdig_policy_disabled`) are warnings. At its `name`, a label the tenant names otherwise is the warning [`sysdig_policy_renamed`](./diagnostics.md#sysdig_policy_renamed), which deploy also gives; `description` is never compared. A listed policy's type is the tenant's, so no type is checked there.
 - **Hover** over an `id` shows the policy's name, type and state on the tenant.
-- **Completion** in a type's array (`falco = [`, or after an entry) lists the tenant's custom policies of that type not listed yet, `<name> · <type> · <id>`, found by name or id, and inserts `{ id = 104, name = "Spare" }`.
+- **Completion** inside `policies = [` lists the tenant's custom policies not listed yet, of every type, `<name> · <type> · <id>`, found by name or id, and inserts `{ id = 104, name = "Spare" }`. On the `id = ` of a `[[tenants.setup.policies]]` table it lists the same and inserts the id, with a `name = "…"` line below it when the table has none.
+- A rule whose block names no `policies` joins the policies its tenant lists whose type is its source's: with a snapshot giving the types, one that lists none is [`sysdig_policy_required`](./diagnostics.md#sysdig_policy_required) at the block's `status`, and without a snapshot the editor says nothing.
 
 A tenant without a snapshot is not checked.
 

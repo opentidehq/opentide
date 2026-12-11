@@ -524,7 +524,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_source_managed_only`](#sysdig_source_managed_only) | The Sysdig block's `source` is one only Sysdig-managed policies hold. |
 | [`sysdig_source_unknown`](#sysdig_source_unknown) | The Sysdig block's `source` is not an event source Sysdig runs. |
 | [`sysdig_sync_failed`](#sysdig_sync_failed) | A Sysdig tenant's snapshot could not be read from the tenant, or written into the workspace. |
-| [`sysdig_tenant_policies`](#sysdig_tenant_policies) | A Sysdig tenant's `policies` is not a table of policy types, each an array of `{ id, name }`. |
+| [`sysdig_tenant_policies`](#sysdig_tenant_policies) | A Sysdig tenant's `policies` is not a flat list of `{ id, name, description }` tables. |
 | [`sysdig_tenant_unauthorized`](#sysdig_tenant_unauthorized) | A Sysdig tenant refused the API token. |
 | [`sysdig_tenant_unreachable`](#sysdig_tenant_unreachable) | A Sysdig tenant could not be reached. |
 | [`sysdig_tuning_keys`](#sysdig_tuning_keys) | A tuning (`append_to_rule`) inherits `output`, `priority`, `policies`, `source`, and `name` from the rule it tunes, so it must not set them. |
@@ -9432,13 +9432,14 @@ Find the policy's id in Sysdig Secure (Policies > Runtime Policies; the id is in
 
 A runtime policy has another name on the tenant than its label in the tenant setup.
 
-Severity: warning. Reported by `opentide deploy`, once a tenant run, for a rule that joins the tenant setup's policies (its block names none), when the run read the tenant's policies; and by `opentide doctor --live` (its `tenant_setup` check) on a `sysdig` tenant (sysdig-1.1, Tenant setup). A tenant setup names each policy by its `id`, keyed by policy type; the `name` beside it is only a label for readers of the file. Deploy addresses the policy by id, so a rename in the Sysdig Secure console changes nothing it does; the warning only says the label is out of date, or was written wrong. An editor running `opentide lsp start` shows it too, at the entry's `name` in `sysdig.toml`, from the tenant's snapshot (`opentide sync sysdig`).
+Severity: warning. Reported by `opentide deploy`, once a tenant run, for a rule that joins the tenant setup's listed policies (its block names none), when the run read the tenant's policies; and by `opentide doctor --live` (its `tenant_setup` check) on a `sysdig` tenant (sysdig-1.1, Tenant setup). A tenant setup names each policy by its `id`; the `name` beside it is only a label for readers of the file (its `description` is never compared). Deploy addresses the policy by id, so a rename in the Sysdig Secure console changes nothing it does; the warning only says the label is out of date, or was written wrong. An editor running `opentide lsp start` shows it too, at the entry's `name` in `sysdig.toml`, from the tenant's snapshot (`opentide sync sysdig`).
 
 ### Example
 
 ```toml
-[tenants.setup.policies]
-falco = [{ id = 101, name = "opentide runtime detections" }]   # Sysdig now calls 101 "Runtime detections"
+[[tenants.setup.policies]]
+id = 101
+name = "opentide runtime detections"   # Sysdig now calls 101 "Runtime detections"
 ```
 
 ### How to fix
@@ -9449,7 +9450,7 @@ Change the label in the tenant setup to the policy's name on the tenant, or leav
 
 A new Sysdig rule joins no runtime policy.
 
-Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`) whose `configurations.sysdig.policies` is an empty list, and shown by an editor running `opentide lsp start`. With a tenant configured, `opentide validate`'s compile check, `opentide deploy --dry-run` and `opentide deploy` also report it, before any write, for a rule whose block names no `policies` on a tenant whose `[tenants.setup.policies]` names none of the type its source joins (`falco` for `syscall`); a rule to disable (status `DISABLEMENT`) is exempt. Sysdig runs only the rules a policy holds, so a rule in no policy never alerts. A block's `policies` replaces the tenant's, so an empty list does not mean "the tenant's": leave `policies` out to take them. A tuning (`append_to_rule`) joins no policy and is exempt. `opentide deploy` neither creates such a rule nor takes it out of the policies it is in.
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`) whose `configurations.sysdig.policies` is an empty list, and shown by an editor running `opentide lsp start`. A rule whose block names no `policies` joins the policies the tenant lists in `[[tenants.setup.policies]]` whose type is the one its source joins (`falco` for `syscall`, any other source its own name), the type being the tenant's own. `opentide deploy` reports it before any write for the rule when the tenant's policy listing has no listed policy of that type, `opentide deploy --dry-run` and `opentide doctor --live` likewise (the dry run from the tenant's snapshot, `opentide sync sysdig`). `opentide validate`'s compile check, `opentide lint` and an editor running `opentide lsp start` report it only when a snapshot gives the tenant's policy types, apart from the certain case of a tenant that lists no policy at all, which `validate` reports without one. A rule to disable (status `DISABLEMENT`) is exempt. Sysdig runs only the rules a policy holds, so a rule in no policy never alerts. A block's `policies` replaces the tenant's, so an empty list does not mean "the tenant's": leave `policies` out to take them. A tuning (`append_to_rule`) joins no policy and is exempt. `opentide deploy` neither creates such a rule nor takes it out of the policies it is in.
 
 ### Example
 
@@ -9463,18 +9464,19 @@ configurations:
 
 ### How to fix
 
-Name at least one Sysdig policy id (`policies: [101]`), or leave `policies` out so the rule joins the tenant's policies, and give each tenant a policy of the source's type:
+Name at least one Sysdig policy id (`policies: [101]`), or leave `policies` out so the rule joins the tenant's policies, and list in each tenant a policy of the source's type:
 
 ```toml
-[tenants.setup.policies]
-falco = [{ id = 101, name = "opentide runtime detections" }]
+[[tenants.setup.policies]]
+id = 101
+name = "opentide runtime detections"
 ```
 
 ## sysdig_policy_type_mismatch
 
 A runtime policy a Sysdig rule should join has a type that does not run the rule's source.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before any write for the rule, and by `opentide doctor --live` (its `tenant_setup` check). A Sysdig policy runs only rules of the sources its type holds: a `syscall` rule joins a `falco` policy, an `awscloudtrail` rule an `awscloudtrail` policy, and every other source the policy type of its own name (the source registry of sysdig-1.1). `awscloudtrail_stateful` and `malware` policies hold no Falco rule at all. Sysdig itself refuses such a join with `400 refers to a rule that does not exist`, which deploy reports under this code too: that message also means the rule was deleted meanwhile. An editor running `opentide lsp start` reports it from the tenants' snapshots (`opentide sync sysdig`): at a rule's `configurations.sysdig.policies` item whose policy's type does not fit the block's `source`, and at a `[tenants.setup.policies]` entry listed under another type than its own.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before any write for the rule, and by `opentide doctor --live` (its `tenant_setup` check). A Sysdig policy runs only rules of the sources its type holds: a `syscall` rule joins a `falco` policy, an `awscloudtrail` rule an `awscloudtrail` policy, and every other source the policy type of its own name (the source registry of sysdig-1.1). `awscloudtrail_stateful` and `malware` policies hold no Falco rule at all. Sysdig itself refuses such a join with `400 refers to a rule that does not exist`, which deploy reports under this code too: that message also means the rule was deleted meanwhile. An editor running `opentide lsp start` reports it from the tenants' snapshots (`opentide sync sysdig`): at a rule's `configurations.sysdig.policies` item whose policy's type does not fit the block's `source`.
 
 ### Example
 
@@ -9484,7 +9486,7 @@ sysdig_policy_type_mismatch: preflight on tenant sysdig-eu3: policy 102 ('openti
 
 ### How to fix
 
-Name a policy of the type the block's `source` joins, or correct the `source`. In the tenant setup, put each policy under the key of its own type.
+Name a policy of the type the block's `source` joins, or correct the `source`. It concerns a block's own `policies` only: a policy the tenant setup lists is joined only by the rules whose source has its type, and a rule of another type simply does not join it.
 
 ## sysdig_policy_unrecorded
 
@@ -9743,27 +9745,39 @@ Read the row's `error`. For a refused token, check `api_token` in `.opentide/con
 
 ## sysdig_tenant_policies
 
-A Sysdig tenant's `policies` is not a table of policy types, each an array of `{ id, name }`.
+A Sysdig tenant's `policies` is not a flat list of `{ id, name, description }` tables.
 
-Severity: error. Reported by `opentide validate` (its `configuration` check) on `.opentide/configurations/platforms/sysdig.toml`, at the value it concerns. sysdig-1.1 keys a tenant's policies by the policy type a rule's source joins (`falco` for `syscall`), because Sysdig names are unique only per type. Each key is one of the ten types a custom rule may join (`falco`, `awscloudtrail`, `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `github`, `guardduty`, `k8s_audit`, `okta`, `windows`); each policy is a table with an integer `id` of at least 1, distinct within its type, and an optional `name`, a label for readers. A list of policy names, the sysdig-1.0 form, is this error too.
+Severity: error. Reported by `opentide validate` (its `configuration` check) on `.opentide/configurations/platforms/sysdig.toml`, at the value it concerns. A tenant lists the runtime policies a custom rule may join, one `[[tenants.setup.policies]]` table each (an inline array is read the same): an integer `id` of at least 1, distinct within the tenant, and optional string `name` and `description`, labels for readers of the file. The policy's type is the tenant's, not the file's: a rule whose block names no `policies` joins the listed policies whose type is the one its source joins. The table keyed by policy type of earlier releases (`falco = [{ id = 101 }]`), a list of policy names (the sysdig-1.0 form) and any other key of a policy are this error too.
 
 ### Example
 
 ```toml
-[tenants.setup.policies]
-falco = [{ id = 101 }, { id = 101 }]      # an id twice
-# policies = ["opentide runtime detections"] (names, the 1.0 form) is refused too
-malware = [{ id = 7 }]                    # no custom rule joins a malware policy
+[[tenants.setup.policies]]
+id = 101
+[[tenants.setup.policies]]
+id = 101                                  # an id twice
+[[tenants.setup.policies]]
+name = "no id"                            # id is required
+```
+
+```toml
+[tenants.setup.policies]                  # keyed by policy type: replaced by the list
+falco = [{ id = 101 }]
 ```
 
 ### How to fix
 
-Name each policy once, under the type of the sources whose rules should join it:
+List each policy once, without its type:
 
 ```toml
-[tenants.setup.policies]
-falco = [{ id = 101, name = "opentide runtime detections" }]
-awscloudtrail = [{ id = 102, name = "opentide AWS detections" }]
+[[tenants.setup.policies]]
+id = 101
+name = "opentide runtime detections"
+description = "Custom syscall detections"
+
+[[tenants.setup.policies]]
+id = 102
+name = "opentide AWS detections"
 ```
 
 ## sysdig_tenant_unauthorized

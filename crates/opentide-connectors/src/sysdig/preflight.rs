@@ -250,13 +250,9 @@ pub(super) fn check_name(
     })
 }
 
-/// One policy a tenant setup names: the policy type it is keyed under, when
-/// the setup says, the policy, and its label.
+/// One policy a tenant setup lists, and its `name` label.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetupPolicy {
-    /// The policy type it is keyed under (`falco`); `None` for a setup that
-    /// lists its policies without a type.
-    pub kind: Option<String>,
     /// The policy.
     pub policy: PolicyRef,
     /// The label the setup gives it (`name`), if any.
@@ -267,11 +263,11 @@ pub struct SetupPolicy {
 pub use crate::connector::SetupFinding as Finding;
 
 /// What `opentide doctor --live` finds of a tenant setup's *policies* on the
-/// tenant's *listed* policies (sysdig-1.1, Tenant setup): each exists, has
-/// the type it is keyed under (or, listed without one, a type a custom rule
-/// can join), is not Sysdig-managed, is enabled (else the warning
-/// [`POLICY_DISABLED`]), and carries its label's name (else the warning
-/// [`POLICY_RENAMED`]). Empty: every policy passed.
+/// tenant's *listed* policies (sysdig-1.1, Tenant setup): each exists, is not
+/// Sysdig-managed, is enabled (else the warning [`POLICY_DISABLED`]), and
+/// carries its `name` label (else the warning [`POLICY_RENAMED`]). A policy
+/// of any type passes: a rule joins it only when its source has that type.
+/// Empty: every policy passed.
 pub fn audit(listed: &[Object], policies: &[SetupPolicy]) -> Vec<Finding> {
     let mut found = Vec::new();
     for entry in policies {
@@ -287,21 +283,6 @@ pub fn audit(listed: &[Object], policies: &[SetupPolicy]) -> Vec<Finding> {
             ));
             continue;
         };
-        let held = kind(policy);
-        let fits = entry.kind.as_deref().map_or_else(
-            || opentide_core::sysdig::is_target(held),
-            |kind| kind == held,
-        );
-        if !fits {
-            let wanted = entry.kind.as_deref().map_or_else(
-                || "which is no type a custom rule can join".to_owned(),
-                |kind| format!("not the '{kind}' it is keyed under"),
-            );
-            found.push(error(
-                POLICY_TYPE_MISMATCH,
-                format!("{} is a '{held}' policy, {wanted}", shown(policy)),
-            ));
-        }
         if switched_off(policy) {
             found.push(Finding {
                 code: POLICY_DISABLED,
@@ -566,7 +547,6 @@ mod tests {
         let found = audit(
             &listed,
             &[SetupPolicy {
-                kind: None,
                 policy: PolicyRef::Id(1),
                 label: None,
             }],
@@ -587,67 +567,37 @@ mod tests {
     #[test]
     fn a_tenant_setup_is_audited_policy_by_policy() {
         let listed = listed();
-        let entry = |kind: Option<&str>, id: i64, label: Option<&str>| SetupPolicy {
-            kind: kind.map(str::to_owned),
+        let entry = |id: i64, label: Option<&str>| SetupPolicy {
             policy: PolicyRef::Id(id),
             label: label.map(str::to_owned),
         };
-        assert_eq!(
-            audit(&listed, &[entry(Some("falco"), 101, Some("runtime"))]),
-            []
-        );
-        assert_eq!(audit(&listed, &[entry(None, 101, None)]), []);
+        assert_eq!(audit(&listed, &[entry(101, Some("runtime"))]), []);
+        assert_eq!(audit(&listed, &[entry(101, None)]), []);
         let codes = |entries: &[SetupPolicy]| -> Vec<(&str, bool)> {
             audit(&listed, entries)
                 .into_iter()
                 .map(|finding| (finding.code, finding.error))
                 .collect()
         };
+        assert_eq!(codes(&[entry(999, None)]), [(POLICY_MISSING, true)]);
+        // A listed policy of any type passes: no rule joins it unless its
+        // source has that type.
+        assert_eq!(codes(&[entry(102, None)]), []);
+        assert_eq!(codes(&[entry(105, None)]), []);
         assert_eq!(
-            codes(&[entry(Some("falco"), 999, None)]),
-            [(POLICY_MISSING, true)]
-        );
-        assert_eq!(
-            codes(&[entry(Some("falco"), 102, None)]),
-            [(POLICY_TYPE_MISMATCH, true)]
-        );
-        assert_eq!(
-            codes(&[entry(None, 105, None)]),
-            [(POLICY_TYPE_MISMATCH, true)]
-        );
-        assert_eq!(codes(&[entry(None, 102, None)]), []);
-        assert_eq!(
-            codes(&[entry(
-                Some("falco"),
-                103,
-                Some("Sysdig Runtime Threat Detection")
-            )]),
+            codes(&[entry(103, Some("Sysdig Runtime Threat Detection"))]),
             [(POLICY_MANAGED, true)]
         );
         assert_eq!(
-            codes(&[entry(Some("awscloudtrail"), 103, Some("x"))]),
-            [
-                (POLICY_TYPE_MISMATCH, true),
-                (POLICY_MANAGED, true),
-                (POLICY_RENAMED, false)
-            ]
+            codes(&[entry(103, Some("x"))]),
+            [(POLICY_MANAGED, true), (POLICY_RENAMED, false)]
         );
-        let renamed = audit(&listed, &[entry(Some("falco"), 101, Some("old name"))]);
+        let renamed = audit(&listed, &[entry(101, Some("old name"))]);
         assert_eq!(
             renamed[0].message,
             "policy 101 is named 'runtime' on the tenant, labelled 'old name' in the tenant setup"
         );
-        let mismatch = audit(&listed, &[entry(Some("falco"), 102, None)]);
-        assert_eq!(
-            mismatch[0].message,
-            "policy 102 ('cloud') is a 'awscloudtrail' policy, not the 'falco' it is keyed under"
-        );
-        let untyped = audit(&listed, &[entry(None, 105, None)]);
-        assert_eq!(
-            untyped[0].message,
-            "policy 105 ('malware') is a 'malware' policy, which is no type a custom rule can join"
-        );
-        let missing = audit(&listed, &[entry(None, 999, None), entry(None, 101, None)]);
+        let missing = audit(&listed, &[entry(999, None), entry(101, None)]);
         assert_eq!(missing.len(), 1, "every entry is checked");
         assert_eq!(missing[0].message, "policy 999 is not on the tenant");
     }

@@ -50,6 +50,11 @@ impl CompileCheck for Compilers {
         let Ok(owned) = Owned::new(&Vocabularies::bundled(), &ws.configuration().resolved) else {
             return rules.iter().map(|_| Vec::new()).collect();
         };
+        // The tenants' policy types, where a snapshot gives them
+        // (`sysdig_policy_required` is silent without one).
+        let owned = owned.with_sysdig_policy_types(
+            opentide_workspace::catalogs::sysdig::policy_types(ws.fs().as_ref(), ws.root()),
+        );
         let cx = owned.context(ws.index());
         // Two HarfangLab rules of one YARA name refuse together (#3267): a
         // finding only a pass over all of the rules gives.
@@ -125,7 +130,9 @@ pub fn failures(
 /// policies are resolved on every tenant it reaches (as a deploy of its
 /// status routes it, [`plan::rule_tenants`]), with that tenant's modifiers,
 /// and a rule that would join none is `sysdig_policy_required`, once per
-/// such tenant. The offline compile has no tenant, so it cannot say.
+/// such tenant, where the tenant's snapshot gives the policy types. The
+/// offline compile has no tenant, and a tenant without a snapshot has no
+/// types to say: both stay silent.
 fn sysdig_policies(cx: &Context<'_>, rule: &Rule) -> Vec<CompileFailure> {
     let key = PlatformKey::from(PlatformId::Sysdig);
     let Some(block) = rule.block(PlatformId::Sysdig.as_str()) else {
