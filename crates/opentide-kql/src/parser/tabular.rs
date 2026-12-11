@@ -329,6 +329,7 @@ fn parse_kv(p: &mut P<'_>) -> K {
 /// `top n by x`.
 fn top_operator(p: &mut P<'_>) -> K {
     p.bump();
+    hint_options(p);
     // `top by x`: the count is missing, not a column named `by`.
     if p.at(K::BY_KW) {
         p.expected("an expression");
@@ -521,7 +522,12 @@ fn graph_mark_components(p: &mut P<'_>) -> K {
 
 /// An operator that is a keyword and an optional expression.
 fn keyword_operator(p: &mut P<'_>) -> K {
+    let getschema = p.current() == K::GETSCHEMA_KW;
     p.bump();
+    // `getschema kind=csl`: its one option.
+    if getschema && at_named_option(p, &["kind"]) {
+        option_after_name(p, K::OPERATOR_OPTION);
+    }
     if expr::at_expr_start(p) {
         expr::expr(p);
     }
@@ -531,6 +537,7 @@ fn keyword_operator(p: &mut P<'_>) -> K {
 /// `sort by` and `order by`.
 fn sort_operator(p: &mut P<'_>) -> K {
     p.bump();
+    hint_options(p);
     p.eat(K::BY_KW);
     list(p, sort_item);
     K::SORT_OPERATOR

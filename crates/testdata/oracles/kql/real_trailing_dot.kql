@@ -1,0 +1,1 @@
+print a = 1., b = 1.e3, c = 2.E-1, d = 10. | where a between (1..10) and b between (1. .. 1000.) and d > 2. | extend r = range(1., 3., 1.)
