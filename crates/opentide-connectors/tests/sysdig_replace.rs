@@ -280,6 +280,13 @@ fn update(id: &str, name: &str, policies: &[&str]) -> RuleDeploy {
     }
 }
 
+/// *rule*, bound to a tuning named *name* (deployment-state 1.15: the
+/// binding, not the tenant, says the rule is a tuning).
+fn bound_to_tuning(mut rule: RuleDeploy, name: &str) -> RuleDeploy {
+    rule.recorded = Some(Recorded::new(name, Vec::new()).with_tuning(true));
+    rule
+}
+
 /// *rule*, recorded in *policies* and finishing the replacement of rule
 /// 42, `OLD`.
 fn replacing(mut rule: RuleDeploy, policies: &[i64]) -> RuleDeploy {
@@ -876,6 +883,7 @@ fn sysdig_a_renamed_tuning_is_replaced_without_a_name_check_or_policies() {
     let mut rule = update("42", NEW, &["7"]);
     rule.tuning = true;
     rule.body = serde_json::to_vec(&body(NEW, true)).unwrap();
+    let rule = bound_to_tuning(rule, OLD);
     let (outcome, sent) = deploy(&stand, &rule);
     assert_eq!(outcome.failure, None);
     assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
@@ -1102,7 +1110,7 @@ fn sysdig_a_replacement_finished_before_a_failure_is_dropped_from_the_binding() 
 fn sysdig_a_tuning_that_becomes_a_rule_is_replaced_without_leaving_policies() {
     let stand = Stand::new(&[OLD], &[]);
     stand.hold(42, OLD, true);
-    let (outcome, sent) = deploy(&stand, &update("42", OLD, &["7"]));
+    let (outcome, sent) = deploy(&stand, &bound_to_tuning(update("42", OLD, &["7"]), OLD));
     assert_eq!(outcome.failure, None, "{sent:?}");
     assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
     assert_eq!(outcome.replaces, None);
@@ -1120,7 +1128,7 @@ fn sysdig_a_tuning_that_becomes_a_rule_is_replaced_without_leaving_policies() {
 fn sysdig_a_tuning_that_becomes_a_rule_of_a_taken_name_changes_nothing() {
     let stand = Stand::new(&[OLD], &[]);
     stand.hold(42, OLD, true).hold(10, OLD, false);
-    let (outcome, sent) = deploy(&stand, &update("42", OLD, &["7"]));
+    let (outcome, sent) = deploy(&stand, &bound_to_tuning(update("42", OLD, &["7"]), OLD));
     assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(outcome.failure.unwrap().code, sysdig::RULE_NAME_TAKEN);
     assert!(
@@ -1165,6 +1173,7 @@ fn sysdig_a_pending_replacement_of_a_tuning_leaves_no_policy() {
         r#"{"message":"boom"}"#,
         1,
     );
+    let rule = bound_to_tuning(rule, OLD);
     let (outcome, _) = deploy(&stand, &rule);
     let pending = Replaced::new("42", OLD).with_tuning(true);
     assert_eq!(outcome.replaces, Some(pending.clone()));
@@ -1177,7 +1186,11 @@ fn sysdig_a_pending_replacement_of_a_tuning_leaves_no_policy() {
     let mut next = update("43", NEW, &["7"]);
     next.tuning = true;
     next.body = serde_json::to_vec(&body(NEW, true)).unwrap();
-    next.recorded = Some(Recorded::new(NEW, Vec::new()).replacing(Some(pending)));
+    next.recorded = Some(
+        Recorded::new(NEW, Vec::new())
+            .with_tuning(true)
+            .replacing(Some(pending)),
+    );
     let (outcome, sent) = deploy(&stand, &next);
     assert_eq!(outcome.failure, None, "{sent:?}");
     assert_eq!(outcome.replaces, None);
@@ -1281,13 +1294,18 @@ fn sysdig_a_finished_replacement_with_no_join_drops_replaces_from_the_binding() 
     sent_body["details"]["condition"]["condition"] = "and proc.name != bash".into();
     rule.body = serde_json::to_vec(&sent_body).unwrap();
     rule.recorded = Some(
-        Recorded::new(NEW, Vec::new()).replacing(Some(Replaced::new("42", OLD).with_tuning(true))),
+        Recorded::new(NEW, Vec::new())
+            .with_tuning(true)
+            .replacing(Some(Replaced::new("42", OLD).with_tuning(true))),
     );
     let (outcome, _) = deploy(&stand, &rule);
     assert_eq!(outcome.failure.unwrap().code, sysdig::REQUEST_FAILED);
     assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(outcome.replaces, None);
-    assert_eq!(outcome.binding, Some(Recorded::new(NEW, Vec::new())));
+    assert_eq!(
+        outcome.binding,
+        Some(Recorded::new(NEW, Vec::new()).with_tuning(true))
+    );
     assert_eq!(stand.rules(), [43]);
 }
 

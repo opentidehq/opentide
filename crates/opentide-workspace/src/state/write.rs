@@ -254,6 +254,7 @@ mod tests {
                 name: "Shell".to_owned(),
                 policies: policies.to_vec(),
                 replaces: None,
+                tuning: false,
             },
         }
     }
