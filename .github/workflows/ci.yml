@@ -7,9 +7,9 @@ run-name: >-
   && format('CI on {0}: {1}', github.ref_name, github.event.head_commit.message)
   || '' }}
 
-# One workflow, four tiers (.github/AGENTS.md, "What runs where";
-# tests/test_ci/test_workflows.py). `changes` decides which, and what each
-# run checks (scripts/ci/changes.py):
+# The checks of a change: a pull request's, a merge queue's and a push's
+# (.github/AGENTS.md, "What runs where"; tests/test_ci/test_workflows.py).
+# `changes` decides what each run checks (scripts/ci/changes.py):
 #
 # - The PR gate, on a pull request into development or train/*, and on a
 #   merge queue's group (`merge_group`: the queued pull request on top of
@@ -20,21 +20,22 @@ run-name: >-
 #   specialised job (Node, WASI, TextMate, GitLab CI lint,
 #   the facade's semver checks, cargo deny, docs) runs only when its
 #   paths change. One required check, `PR gate`, passes when every job that
-#   was needed passed and every other was skipped.
-# - A push to a base branch, and Run workflow (scope `full`): the same jobs
-#   with every path filter on, Linux only. This keeps the trunk fully checked.
-# - A release pull request (into development from release/*, or labelled
-#   `release`), and Run workflow (scope `release`):
-#   the gate plus every package on every target, an install smoke test of
-#   each on its OS, the publish dry run and the docs.
-# - The nightly (schedule, and Run workflow with scope `nightly`): everything
-#   above, plus `nightly` (nightly.yml: macOS and Windows, SDK conformance,
-#   coverage, the benchmarks, the vendor-parser oracles, the fuzz targets,
-#   the Elastic sweep, the LSP clients, the mutation testing of the night's
-#   new code) and the Windows CLI smoke on the
-#   release build's wheel. It never gates; a failure opens or updates one
-#   issue labelled `nightly-failure`. Python 3.11-3.15 and the full E2E set
-#   (`python-matrix`) run on release pull requests and the nightly.
+#   was needed passed and every other was skipped. A release pull request
+#   (into development from release/*, or labelled `release`) runs every job.
+# - A push to a base branch, and Run workflow: the same jobs with every path
+#   filter on, Linux only. This keeps the trunk fully checked.
+#
+# Each workflow has one cadence, and this one calls no other: a called
+# workflow's jobs are drawn in every run's graph, even skipped. The rest:
+#
+# - release-check.yml: a release pull request's packages, every one on every
+#   target through release-pipeline.yml, installed on its OS, and Python
+#   3.11-3.15 with the full E2E set;
+# - nightly.yml: the nightly (schedule), which never gates: macOS and
+#   Windows, SDK conformance, coverage, the benchmarks, the vendor-parser
+#   oracles, the fuzz targets, the mutation testing, and release-check.yml's
+#   build with the Windows CLI smoke on its wheel;
+# - publish.yml: the release train.
 #
 # Byte-for-byte comparison with the frozen Python CLI is no requirement
 # anywhere: the command line's behaviour is held by Rust-owned snapshots
@@ -50,7 +51,8 @@ on:
   # Every base: development, a train/*, or the branch below a stacked pull
   # request.
   pull_request:
-    # `labeled`: labelling a pull request `release` runs the release tier.
+    # `labeled`: a label CI reads (`release`, `semver-breaking`,
+    # `fuzz-floor-lowered`) changes what the run checks.
     types: [opened, synchronize, reopened, labeled]
   # The merge queue (#2028): GitHub builds each queued pull request on top of the ones ahead of
   # it and runs `PR gate` on that commit before merging, so a green pull request never has to be
@@ -58,24 +60,18 @@ on:
   # "The merge queue").
   merge_group:
     types: [checks_requested]
+  # The push's jobs on any branch; the packages are release-check.yml's Run
+  # workflow, the nightly nightly.yml's.
   workflow_dispatch:
     inputs:
-      scope:
-        description: "full: the push's jobs (Linux, everything); release: plus every package and smoke test; nightly: the nightly set"
-        type: choice
-        options: [full, release, nightly]
-        default: full
       fuzz-base:
-        description: "A revision to diff against: runs the PR tier of the fuzzing (fuzz-pr-*) on this branch's change since it, as a pull request's run does. The rest of the push's jobs run too (scope above)"
+        description: "A revision to diff against: runs the PR tier of the fuzzing (fuzz-pr-*) on this branch's change since it, as a pull request's run does. The rest of the push's jobs run too"
         type: string
         default: ""
-  schedule:
-    # Nightly on the default branch (development).
-    - cron: "11 1 * * *"
 
 concurrency:
   # A pull request's new push cancels its stale run; every other run (a push
-  # to a base branch, the nightly, Run workflow) has a group of its own, its
+  # to a base branch, Run workflow) has a group of its own, its
   # run id, so none cancel another and each push to a base branch gets a
   # complete run (tests/test_ci/test_workflows.py). So does a `labeled` event
   # for a label CI does not read (a bot labelling a pull request it just
@@ -95,13 +91,15 @@ env:
 # Compiler caches (tests/test_ci/test_workflows.py): sccache (RUSTC_WRAPPER)
 # in .sccache/, restored by .github/actions/rust-setup (`cache:`) and saved by
 # .github/actions/sccache-save, kept by actions/cache under
-# `sccache-<family>-<hash of rust-toolchain.toml>-<ISO week>`, restored with the
-# family and toolchain as restore-keys and saved by exactly one job when the
-# key missed (once a week): from a push or Run workflow (the nightly, for the
-# nightly's families), and from a pull request only when it found no copy of
-# the family at all (its base branch has none yet: a new family or
-# toolchain), so that its next push is warm. sccache is content-addressed, so a copy a few days old still
-# serves every crate that did not change. Linux only.
+# `sccache-<family>-<hash of rust-toolchain.toml>-<ISO week>-<run>` and
+# restored by prefix (this week's newest copy, else the family's newest), saved
+# by exactly one job: from a push or Run workflow (nightly.yml, for the
+# nightly's families) when it found no copy of this week or the one it found
+# went stale (its Rust hit rate under 60% over at least 100 misses: a
+# Cargo.lock change), and from a pull request only when it found no copy
+# of the family at all (its base branch has none yet: a new family or
+# toolchain), so that its next push is warm. sccache is content-addressed, so a
+# copy a few days old still serves every crate that did not change. Linux only.
 #
 #   build           `build`: the tests, xtask and the language server
 #   native          `native`: the `_native` extension
@@ -110,17 +108,15 @@ env:
 #   wiring          `wiring`: xtask's language_wiring test
 #   fuzz-smoke      `fuzz-smoke`: the fuzzing engine's instrumented build, xtask
 #   engine-check    `engine-lint`: the workspace's clippy and rustdoc
-#   engine-variants `engine-lint-variants`: clippy without `terminal`, on
-#                   wasm32 and on opentide-schema's `stubs`
+#   engine-variants `engine-lint-variants`: clippy without `terminal`
+#   engine-wasm     `engine-lint-wasm`: clippy on wasm32 and with `stubs`
 #   wasm            `wasm`: the browser module, the WASI server and command line
 #   facade-semver-Linux, facade-reexports-Linux
 #                   the two facade jobs that build rustdoc JSON (`cargo rustdoc
 #                   --all-features` builds each package's dependencies again)
 #   full-set-Linux  `node`, the other `facade-*` jobs and the nightly's Linux Rust jobs:
-#                   `conformance` saves it, by the nightly and on pushes to
-#                   development
+#                   nightly.yml's `conformance` saves it
 #
-# The nightly's jobs live in nightly.yml, which restores full-set-Linux too.
 # macOS and Windows build without a compiler cache: theirs crowded the Linux
 # families out of the 10 GB (#841).
 
@@ -141,11 +137,9 @@ jobs:
       contents: read
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
-      release: ${{ steps.plan.outputs.release }}
       crates: ${{ steps.plan.outputs.crates }}
-      packages: ${{ steps.plan.outputs.packages }}
-      features: ${{ steps.plan.outputs.features }}
-      filter: ${{ steps.plan.outputs.filter }}
+      shards: ${{ steps.plan.outputs.shards }}
+      profile: ${{ steps.plan.outputs.profile }}
       native: ${{ steps.plan.outputs.native }}
       rust: ${{ steps.plan.outputs.rust }}
       python: ${{ steps.plan.outputs.python }}
@@ -181,7 +175,6 @@ jobs:
         id: plan
         env:
           EVENT: ${{ github.event_name }}
-          SCOPE: ${{ inputs.scope }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           BASE_REF: ${{ github.base_ref || github.event.merge_group.base_ref }}
@@ -192,8 +185,7 @@ jobs:
         run: python3 scripts/ci/changes.py
 
   # Each step when its inputs change: ruff, ty (on the checked-in stubs of
-  # `_native`: no Rust build) when a Python file does (twine checks the sdist
-  # in the release tier);
+  # `_native`: no Rust build) when a Python file does;
   # actionlint and the CI contracts (tests/test_ci) when a workflow or they do;
   # the skills; the engine's invariant scripts when a crate does.
   lint:
@@ -342,15 +334,14 @@ jobs:
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
   engine-lint-variants:
-    name: Engine lint (features, WebAssembly targets)
+    name: Engine lint (features)
     needs: changes
     # What engine-lint's workspace-wide run cannot see: opentide-cli without
-    # its `terminal` feature, the WebAssembly targets and opentide-schema's
-    # `stubs` feature and wasm32 build. Its own job and compiler cache family
-    # (`engine-variants`), beside engine-lint. The wasm32 clippy alone when
-    # only build-wasm.sh or what the `wasm` job reads changed (`wasm` without
-    # `rust`).
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.wasm == 'true'
+    # its `terminal` feature. Its own job and compiler cache family
+    # (`engine-variants`), beside engine-lint and engine-lint-wasm: the three
+    # steps ran one after another in one job (median 7.9 min, p90 12.2 in the
+    # week to 2026-12-11); apart, each fits the gate's ten minutes.
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -379,14 +370,53 @@ jobs:
       # opentide-cli as xtask and the WASI build compile it, without its
       # `terminal` feature: engine-lint's workspace-wide run unifies it on.
       - name: clippy without the terminal feature
-        if: needs.changes.outputs.rust == 'true'
         run: cargo clippy --package opentide-cli --no-default-features --locked -- -D warnings
 
       # A build without the terminal prompts (the wheel's, the WASI module's) at a terminal
       # behaves as with none: it asks nothing and refuses nothing for want of prompts (#1743).
       - name: the build without the terminal feature, at a terminal
-        if: needs.changes.outputs.rust == 'true'
         run: cargo test --package opentide-cli --no-default-features --test no_terminal_prompts --locked
+
+      - name: Save the compiler cache
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/sccache-save
+        with:
+          key: ${{ steps.sccache.outputs.key }}
+          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
+
+  engine-lint-wasm:
+    name: Engine lint (WebAssembly targets, stubs)
+    needs: changes
+    # What engine-lint's workspace-wide run cannot see: the WebAssembly
+    # targets, opentide-schema's wasm32 build and the binding's `stubs`
+    # feature. Its own job and compiler cache family (`engine-wasm`), beside
+    # engine-lint-variants. The wasm32 clippy alone when only build-wasm.sh
+    # or what the `wasm` job reads changed (`wasm` without `rust`).
+    if: needs.changes.outputs.wasm == 'true' || contains(format(' {0} ', needs.changes.outputs.crates), ' opentide-schema ') || contains(format(' {0} ', needs.changes.outputs.crates), ' opentide-native ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: "-Dwarnings"
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 3G
+      SCCACHE_IDLE_TIMEOUT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The release rust-toolchain.toml pins, with the rustfmt and clippy it lists.
+      - name: Set up Rust
+        id: sccache
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: engine-wasm
 
       # The code only wasm32 compiles (opentide-wasm's, the wasip1 paths of
       # opentide-lsp and opentide-cli), which the native clippy never sees:
@@ -460,7 +490,7 @@ jobs:
   native:
     name: Build the opentide wheel
     needs: changes
-    if: needs.changes.outputs.native == 'true' || needs.changes.outputs.mode == 'nightly'
+    if: needs.changes.outputs.native == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -479,8 +509,12 @@ jobs:
       SCCACHE_CACHE_SIZE: 2G
       SCCACHE_IDLE_TIMEOUT: "0"
     steps:
+      # The commit `python` checks out (the pull request's head, for its coverage): a wheel built
+      # from the merge commit held the base's newer code under the head's tests, and failed them
+      # when the base moved (a model version bump, 2026-12).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Set up Rust
@@ -528,7 +562,7 @@ jobs:
   # UC-5.2b): xtask builds it with PyO3's introspection data, as Python 3.11
   # (the abi3 floor) sees it, and fails when a committed stub differs. When
   # the binding, opentide-schema, the facade, the stubs or the generator
-  # change (`stubs`: scripts/ci/changes.py), and on every push and nightly.
+  # change (`stubs`: scripts/ci/changes.py), and on every push.
   # A job of its own, not a step of `native`: the Python jobs wait for
   # `native`, and this build (xtask, then the extension in the develop
   # profile) took 8 minutes cold (#1141's regression). Its own compiler cache:
@@ -656,6 +690,9 @@ jobs:
   # ADR 0014, docs/engine/THROUGHPUT.md): when a crate the analysis depends on,
   # the bench, the budgets or the command change. Instructions, not time: a
   # shared runner's time varies by more than any regression worth catching.
+  # Not in `gate` since 2026-12: median 9.3 min, p90 12.8 in the week to 2026-12-11, and 15.1
+  # on this layout's second run, every other job done by 8.9. It still runs on the pull request
+  # and fails visibly there, and the nightly's `throughput-drift` reads every push's counts.
   throughput:
     name: Throughput (instructions)
     needs: changes
@@ -728,22 +765,33 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
-  # The gate's one build of the tests, and the Rust tests run where they were
-  # built: the affected crates' tests, xtask and the language server with one
-  # compiler cache; the generated-artifact and layer checks; the tests
-  # (`cargo nextest run`), the doctests and opentide-schema's compile-fail
-  # cases. No test archive: moving one to test jobs cost more than the
-  # partitions saved (measured on a leaf change, 2026-11-14: a 1.5 GB archive,
-  # 18 s to pack, 15-33 s to download and 41 s to extract per partition,
-  # against 42-48 s of tests each).
-  build:
-    name: Build and Rust tests
+  # The Rust tests, built and run where they were built, in up to six jobs
+  # on a pull request (`shards`: scripts/ci/changes.py packs the affected
+  # crates by weight, scripts/ci/shard-weights.json) and one on a push (the
+  # whole workspace, every test: profile `ci`, which saves the compiler cache
+  # the shards restore). Each job builds its crates' tests with the anchors and
+  # runs them under the `pr` profile (.config/nextest.toml: the slow tests are
+  # the push's and the nightly's), then the checks of the binaries it built
+  # (xtask, the language server) and its crates' doctests. Sharding the build,
+  # not only the tests: sccache caches no test binary, and the test targets'
+  # compiles were 60% of a warm build. One job took a median of 24 minutes
+  # (2026-12-09 to 11: 9.6 to build, 17 to test); six take about seven
+  # minutes on the whole workspace, replayed from that week's timings. No test
+  # archive: the whole workspace's is 4.1 GB, about five minutes per job to
+  # move and extract (#1141 measured 1.5 GB in 2026-11).
+  rust-tests:
+    name: Rust tests (${{ matrix.shard.name }})
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.shards != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # A push's one job runs every test of the workspace.
+    timeout-minutes: 60
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.shards) }}
     env:
       # mold links the test binaries, the build's longest step warm.
       RUSTFLAGS: "-Dwarnings -Clink-arg=-fuse-ld=mold"
@@ -763,11 +811,13 @@ jobs:
       SCCACHE_DIR: ${{ github.workspace }}/.sccache
       SCCACHE_CACHE_SIZE: 3G
       SCCACHE_IDLE_TIMEOUT: "0"
-      PACKAGES: ${{ needs.changes.outputs.packages }}
-      FEATURES: ${{ needs.changes.outputs.features }}
-      # The affected crates' tests: the build also compiles the anchors
+      # This job's crates, which it tests; it also compiles the anchors
       # (scripts/ci/changes.py, ANCHORS), whose tests run only when affected.
-      FILTER: ${{ needs.changes.outputs.filter }}
+      CRATES: ${{ matrix.shard.crates }}
+      PACKAGES: ${{ matrix.shard.packages }}
+      FEATURES: ${{ matrix.shard.features }}
+      FILTER: ${{ matrix.shard.filter }}
+      PROFILE: ${{ needs.changes.outputs.profile }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -803,8 +853,6 @@ jobs:
       # Building them again without those features recompiled for minutes.
       - name: Which checks the build can run
         id: bins
-        env:
-          CRATES: ${{ needs.changes.outputs.crates }}
         run: |
           for bin in xtask opentide-lsp; do
             if [[ -x "target/debug/${bin}" ]]; then found=true; else found=false; fi
@@ -852,10 +900,66 @@ jobs:
         if: steps.bins.outputs.opentide-lsp == 'true'
         run: target/debug/opentide-lsp generate-highlights --check
 
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # The tests, the doctests and the compile-fail cases write under a
+      # temporary folder, never in the checkout (#931); noted after the
+      # specifications' checkout.
+      - name: Note the checkout's state
+        run: git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-before"
+
+      # The CLI's snapshot cases on the generated workspaces (`fault`,
+      # `heavy-small`, UC-0.6): xtask writes them, which the crate's tests
+      # cannot; the tests fail without them when the variable is set.
+      # A Linux gate by design: the nightly `engine-test-os` (macOS, Windows)
+      # runs `cli_snapshots` without these workspaces, so the 34 generated
+      # cases print "skipped" there. Writing them costs minutes
+      # of debug-build CPU per OS for output the snapshots (Linux's) already
+      # hold.
+      - name: Generated workspaces for the CLI snapshots
+        run: |
+          # xtask is built with opentide-cli (changes.py, TOGETHER).
+          if [[ " ${CRATES} " == *" opentide-cli "* ]]; then
+            out="$RUNNER_TEMP/generated-workspaces"
+            target/debug/xtask corpus faults --out "$out/fault"
+            target/debug/xtask corpus generate --seed 1 --threats 30 --objectives 30 --rules 50 --out "$out/heavy-small"
+            echo "OPENTIDE_REPLAY_FIXTURES=fault=$out/fault,heavy-small=$out/heavy-small" >> "$GITHUB_ENV"
+            echo "OPENTIDE_SNAPSHOT_REQUIRE_GENERATED=1" >> "$GITHUB_ENV"
+          fi
+
+      # The compile-fail cases run below, when their inputs change.
+      - name: cargo nextest
+        env:
+          OPENTIDE_PYTHON: python
+          # Twice the runner's four cores: many tests wait on the processes and
+          # servers they start (#1141, a one-line opentide-yara change: 85 s at
+          # eight threads; 90-120 s at four, by the runner's CPU).
+          NEXTEST_TEST_THREADS: "8"
+          # The nightly's mutants shards cap each test's address space at this
+          # (nightly.yml, `mutants`): a test that cannot run under it fails here.
+          MUTANTS_TEST_AS_MB: "2048"
+        run: |
+          read -ra pkg_args <<< "${PACKAGES}"
+          read -ra feature_args <<< "${FEATURES}"
+          cargo nextest run --locked --profile "${PROFILE}" "${pkg_args[@]}" "${feature_args[@]}" \
+            --no-tests=pass -E "${FILTER}"
+
+      # nextest runs no doctests.
+      - name: Doctests
+        run: |
+          read -ra pkg_args <<< "${PACKAGES}"
+          read -ra feature_args <<< "${FEATURES}"
+          cargo test --locked --doc "${pkg_args[@]}" "${feature_args[@]}"
+
       # The vocabulary bundle and pins against the specifications repository,
       # and the models' field descriptions against its field tables: when
       # their inputs change (`vocab`, `fields`: scripts/ci/changes.py), and on
-      # every push and nightly.
+      # every push.
       - name: Checkout specifications
         if: steps.bins.outputs.xtask == 'true' && (needs.changes.outputs.vocab == 'true' || needs.changes.outputs.fields == 'true')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -884,63 +988,6 @@ jobs:
       # uv for the tests that provision a tool with it (nothing is synced),
       # and the Python the test that compares with difflib runs
       # (OPENTIDE_PYTHON): after the build, which reads PYO3_PYTHON only.
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      # The tests, the doctests and the compile-fail cases write under a
-      # temporary folder, never in the checkout (#931); noted after the
-      # specifications' checkout.
-      - name: Note the checkout's state
-        run: git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-before"
-
-      # The CLI's snapshot cases on the generated workspaces (`fault`,
-      # `heavy-small`, UC-0.6): xtask writes them, which the crate's tests
-      # cannot; the tests fail without them when the variable is set.
-      # A Linux gate by design: the nightly `engine-test-os` (macOS, Windows)
-      # runs `cli_snapshots` without these workspaces, so the 34 generated
-      # cases print "skipped" there. Writing them costs minutes
-      # of debug-build CPU per OS for output the snapshots (Linux's) already
-      # hold.
-      - name: Generated workspaces for the CLI snapshots
-        run: |
-          read -ra pkg_args <<< "${PACKAGES}"
-          if [[ " ${pkg_args[*]} " == *" opentide-cli "* || " ${pkg_args[*]} " == *" --workspace "* ]]; then
-            [[ -x target/debug/xtask ]] || cargo build --locked -p xtask
-            out="$RUNNER_TEMP/generated-workspaces"
-            target/debug/xtask corpus faults --out "$out/fault"
-            target/debug/xtask corpus generate --seed 1 --threats 30 --objectives 30 --rules 50 --out "$out/heavy-small"
-            echo "OPENTIDE_REPLAY_FIXTURES=fault=$out/fault,heavy-small=$out/heavy-small" >> "$GITHUB_ENV"
-            echo "OPENTIDE_SNAPSHOT_REQUIRE_GENERATED=1" >> "$GITHUB_ENV"
-          fi
-
-      # The compile-fail cases run below, when their inputs change.
-      - name: cargo nextest (profile ci)
-        env:
-          OPENTIDE_PYTHON: python
-          # Twice the runner's four cores: many tests wait on the processes and
-          # servers they start (#1141, a one-line opentide-yara change: 85 s at
-          # eight threads; 90-120 s at four, by the runner's CPU).
-          NEXTEST_TEST_THREADS: "8"
-          # The nightly's mutants shards cap each test's address space at this
-          # (nightly.yml, `mutants`): a test that cannot run under it fails here.
-          MUTANTS_TEST_AS_MB: "2048"
-        run: |
-          read -ra pkg_args <<< "${PACKAGES}"
-          read -ra feature_args <<< "${FEATURES}"
-          cargo nextest run --locked --profile ci "${pkg_args[@]}" "${feature_args[@]}" \
-            --no-tests=pass -E "${FILTER}"
-
-      # nextest runs no doctests.
-      - name: Doctests
-        run: |
-          read -ra pkg_args <<< "${PACKAGES}"
-          read -ra feature_args <<< "${FEATURES}"
-          cargo test --locked --doc "${pkg_args[@]}" "${feature_args[@]}"
-
       - name: The checks and tests left the checkout as they found it
         run: |
           git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-after"
@@ -949,14 +996,15 @@ jobs:
             exit 1
           fi
 
+      # On a push too: scripts/ci/shard_weights.py reads it, with the timings.
       - name: Upload the JUnit report
-        if: failure()
+        if: failure() || github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # A report for reading, not a gate.
         continue-on-error: true
         with:
-          name: nextest-junit
-          path: target/nextest/ci/junit.xml
+          name: nextest-junit-${{ strategy.job-index }}
+          path: target/nextest/${{ env.PROFILE }}/junit.xml
           retention-days: 14
 
       - name: Upload the build's timings
@@ -964,7 +1012,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
-          name: cargo-timings
+          name: cargo-timings-${{ strategy.job-index }}
           path: target/cargo-timings/cargo-timing.html
           retention-days: 7
 
@@ -973,7 +1021,9 @@ jobs:
         uses: ./.github/actions/sccache-save
         with:
           key: ${{ steps.sccache.outputs.key }}
-          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
+          # One job saves: a push's only one, or a pull request's first when its
+          # base has no copy of the family.
+          save: ${{ job.status == 'success' && strategy.job-index == 0 && steps.sccache.outputs.save == 'true' }}
 
   # The Python package as a package (Python is the packaging layer): its
   # surface (the SDK, the models, the plugin API, the console script) and the
@@ -982,9 +1032,9 @@ jobs:
   # request only when the Python surface changes (src/opentide, the binding,
   # the facade's API, pyproject, uv.lock, tests/ but test_ci and
   # the wheel-less docs tests): a Rust-only change builds no wheel and runs no
-  # pytest, the Rust tests cover it. Every push runs it; a release pull
-  # request and the nightly add Python 3.11-3.13 and 3.15 and the `full_set`
-  # E2E tests.
+  # pytest, the Rust tests cover it. Every push runs it; release-check.yml
+  # (a release pull request and the nightly) adds Python 3.11-3.13 and 3.15
+  # and the `full_set` E2E tests.
   python:
     name: Python (3.14, package and E2E, coverage)
     needs: [changes, native]
@@ -1141,7 +1191,7 @@ jobs:
   docs:
     name: Docs
     needs: changes
-    if: needs.changes.outputs.docs == 'true' || needs.changes.outputs.release == 'true'
+    if: needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1185,7 +1235,7 @@ jobs:
   # tree the site would hold back fails the pull request that brings it. The
   # steps are the website AGENTS.md's ("Upstream checks"); the checks are
   # listed there and nowhere here. When docs/ or a crate's Cargo.toml changes
-  # (`website` in scripts/ci/changes.py), on every push and the nightly.
+  # (`website` in scripts/ci/changes.py), and on every push.
   website:
     name: Website docs sync
     needs: changes
@@ -1709,27 +1759,22 @@ jobs:
         run: npm test
 
 
-  # Every WebAssembly artifact in one job and one compiler cache:
-  # scripts/engine/build-wasm.sh builds the browser module (opentide-wasm,
-  # wasm-bindgen), the WASI language server and the WASI command line, the
-  # one module the VS Code extension runs (ADR 0007's amendment), whose
-  # deflated size is held to the .vsix's 15 MiB; then tenant commands through
-  # that module with @opentide/wasi-host performing their requests from the
-  # cassettes, and the npm packages build and pack. When the parser layer, a
-  # query-language crate, the WebAssembly crate, a WASI shim or the scripts
-  # change (the `wasm` area of changes.py: a C dependency gained and the
-  # stack a deep parse needs show only here), and on every push and
-  # nightly. The native language server and command line, and the TypeScript
-  # client's tests against the native, worker and WASI servers, only when
-  # packages/ or the browser module change (`ts_packages`) and on every push and nightly: they check
-  # the client, not the parser. The WebAssembly targets' clippy is
-  # `engine-lint-variants`'s.
+  # The WebAssembly artifacts, in three jobs that run side by side, each with its own compiler
+  # cache: one job built them one after another until 2026-12 (on a push, the browser module
+  # 3.4 min, the WASI server 3.3, the WASI command line 5.8, the native servers 5.7; median
+  # 12.0 min, p90 17.4, on the pull requests of the week to 2026-12-11). When the parser layer, a
+  # query-language crate, the WebAssembly crate, a WASI shim or the scripts change (the `wasm`
+  # area of changes.py: a C dependency gained and the stack a deep parse needs show only here),
+  # and on every push. The WebAssembly targets' clippy is `engine-lint-wasm`'s.
+  #
+  # This one: scripts/engine/build-wasm.sh's browser module (opentide-wasm, wasm-bindgen) and WASI
+  # language server, each smoke-tested, and the npm packages build and pack.
   wasm:
-    name: WebAssembly (browser, WASI, npm packages)
+    name: WebAssembly (browser, WASI server, npm packages)
     needs: changes
     if: needs.changes.outputs.wasm == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     permissions:
       contents: read
     env:
@@ -1746,10 +1791,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The `wasm` family: the wasm32 compiles, which no other family holds
-      # (the full set's is native), saved from a push to a base branch.
-      # wasm-bindgen is the prebuilt release; its version must match the
-      # wasm-bindgen crate in Cargo.lock.
       - name: Set up Rust
         id: sccache
         uses: ./.github/actions/rust-setup
@@ -1762,20 +1803,61 @@ jobs:
         with:
           node-version: "22"
 
-      # The browser module and the WASI language server (smoke-tested; pure
-      # Rust, no C toolchain), then the command line (wasi-sdk, for ring's C),
-      # which fails over its budget; the sizes go to the step summary.
-      - name: The WebAssembly modules (browser, WASI server, WASI command line)
-        run: bash scripts/engine/build-wasm.sh browser wasi cli
+      - name: The WebAssembly modules (browser, WASI server)
+        run: bash scripts/engine/build-wasm.sh browser wasi
 
-      # Tenant commands under `opentide serve` in Node's WASI, every request
-      # made by @opentide/wasi-host's FetchHost and answered from the golden
-      # cassettes (no network in the module; the extension host performs the
-      # requests); and `opentide mcp start` answering a client that waits for
-      # each answer before its next request, and, with OPENTIDE_FETCH=stdio,
-      # making its tenant requests through McpFetchBridge; and `opentide lsp
-      # start` answering a workspace pull under Node's poll_oneoff and VS
-      # Code's (wasi-run.mjs --poll-oneoff=vscode).
+      - name: npm packages build and pack
+        run: |
+          for p in lsp-client lsp-worker wasi-host; do (cd "packages/$p" && npm ci); done
+          node scripts/engine/check-npm-packs.mjs
+
+      - name: Save the compiler cache
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/sccache-save
+        with:
+          key: ${{ steps.sccache.outputs.key }}
+          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
+
+  # The WASI command line, the one module the VS Code extension runs (ADR 0007's amendment),
+  # whose deflated size is held to the .vsix's 15 MiB; then `serve`, `mcp start` and `lsp start`
+  # through that module with @opentide/wasi-host performing their requests from the cassettes.
+  wasm-cli:
+    name: WebAssembly (WASI command line)
+    needs: changes
+    if: needs.changes.outputs.wasm == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      # build-wasm.sh adds its link arguments to these flags.
+      RUSTFLAGS: "-Dwarnings"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 3G
+      # The server stays up for the whole job: its statistics are the run's.
+      SCCACHE_IDLE_TIMEOUT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        id: sccache
+        uses: ./.github/actions/rust-setup
+        with:
+          targets: wasm32-wasip1
+          tools: sccache@0.19.0
+          cache: wasm-cli
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: The WASI command line
+        run: bash scripts/engine/build-wasm.sh cli
+
       - name: opentide serve, mcp start and lsp start, in the WASI module
         env:
           OPENTIDE_WASI_CLI: target/wasm32-wasip1/wasi/opentide.wasm
@@ -1783,36 +1865,75 @@ jobs:
           (cd packages/wasi-host && npm ci)
           node --experimental-strip-types --test --test-name-pattern='^(serve|mcp|lsp) \(wasi\)' packages/wasi-host/src/index.test.ts
 
-      - name: npm packages build and pack
+      - name: Save the compiler cache
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/sccache-save
+        with:
+          key: ${{ steps.sccache.outputs.key }}
+          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
+
+  # The TypeScript clients' tests against the native, worker and WASI servers, only when
+  # packages/ or the browser module change (`ts_packages`) and on every push: they check the
+  # client, not the parser. The native servers build in a target directory of their own, at the
+  # same time as the two modules: the release profile's link-time optimisation leaves cores idle.
+  ts-packages:
+    name: TypeScript clients (native, worker, WASI)
+    needs: changes
+    if: needs.changes.outputs.ts_packages == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      # build-wasm.sh adds its link arguments to these flags.
+      RUSTFLAGS: "-Dwarnings"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 3G
+      # The server stays up for the whole job: its statistics are the run's.
+      SCCACHE_IDLE_TIMEOUT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        id: sccache
+        uses: ./.github/actions/rust-setup
+        with:
+          targets: wasm32-unknown-unknown wasm32-wasip1
+          tools: sccache@0.19.0,wasm-bindgen@0.2.130
+          cache: ts-packages
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: The WebAssembly modules (browser, WASI server) and the native servers
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
-          for p in lsp-client lsp-worker; do (cd "packages/$p" && npm ci); done
-          node scripts/engine/check-npm-packs.mjs
+          CARGO_TARGET_DIR=target/native cargo build --locked -p opentide-lsp -p opentide-cli &
+          native=$!
+          bash scripts/engine/build-wasm.sh browser wasi
+          wait "${native}"
 
-      - name: Native language server and command line
-        if: needs.changes.outputs.ts_packages == 'true'
-        run: cargo build --locked -p opentide-lsp -p opentide-cli
-
-      # The extension host's half of `opentide/fetch` (W2): its HTTP stack on
-      # the loopback, the protocol, and `opentide serve` running tenant
-      # commands whose requests the host answers from the golden cassettes.
       - name: wasi-host (opentide/fetch against opentide serve)
-        if: needs.changes.outputs.ts_packages == 'true'
         env:
-          OPENTIDE_BIN: target/debug/opentide-cli
-        run: node --experimental-strip-types --test packages/wasi-host/src/index.test.ts
+          OPENTIDE_BIN: target/native/debug/opentide-cli
+        run: |
+          (cd packages/wasi-host && npm ci)
+          node --experimental-strip-types --test packages/wasi-host/src/index.test.ts
 
-      # node:wasi's path_open is a V8 fast API call whose allocation can start
-      # a GC inside the call, which segfaults node 22 once the WASI instances
-      # hold enough memory; plain calls do not.
       - name: lsp-client (stdio, worker, wasi)
-        if: needs.changes.outputs.ts_packages == 'true'
         env:
-          OPENTIDE_LSP_BIN: target/debug/opentide-lsp
+          OPENTIDE_LSP_BIN: target/native/debug/opentide-lsp
           OPENTIDE_WASI_BIN: target/wasm32-wasip1/wasi-lsp/opentide-lsp.wasm
           OPENTIDE_WASM_GLUE: target/wasm-bindgen/opentide_wasm.js
-        run: >-
-          node --no-turbo-fast-api-calls --experimental-strip-types
-          --test packages/lsp-client/src/index.test.ts
+        run: |
+          for p in lsp-client lsp-worker; do (cd "packages/$p" && npm ci); done
+          node --no-turbo-fast-api-calls --experimental-strip-types --test packages/lsp-client/src/index.test.ts
 
       - name: Save the compiler cache
         if: ${{ !cancelled() }}
@@ -1940,16 +2061,18 @@ jobs:
   # builds crates/opentide-fuzz-engine with SanitizerCoverage on the crates under
   # test, then solves the built-in `magic` target (two constants behind
   # `arbitrary` draws, which only comparison tracing finds) from a fixed seed
-  # within 60 s, and runs `kql` for 30 s without a crash. When the engine, the
-  # command that builds it or the toolchain change (`fuzz`: scripts/ci/changes.py;
-  # the hooks and the wrapper's flags are rustc's interface), and on every push
-  # and nightly. sccache is the build's outer cache: xtask, the compiler
+  # within 60 s, and runs `kql` for 30 s without a crash. On every push and Run
+  # workflow, not on a pull request (below), so a change to the engine, the
+  # command that builds it or the toolchain is caught on its merge.
+  # sccache is the build's outer cache: xtask, the compiler
   # wrapper, runs it itself, because sccache cannot cache a call that goes
   # through cargo's workspace wrapper (xtask/src/fuzz/wrapper.rs).
   fuzz-smoke:
     name: Fuzz engine smoke
     needs: changes
-    if: needs.changes.outputs.fuzz == 'true'
+    # A push and Run workflow: on a pull request its median was 9.5 minutes (p90 14), past the
+    # gate's ten-minute budget (2026-12).
+    if: needs.changes.outputs.fuzz == 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -2030,8 +2153,11 @@ jobs:
   # artifacts (.github/AGENTS.md, "PR fuzzing").
   fuzz-pr-select:
     name: Fuzz selection
-    # Every pull request, or Run workflow with `fuzz-base` (#2978). A push, the merge queue and the
-    # nightly skip it, and a skipped need passes `gate`.
+    # Every pull request, or Run workflow with `fuzz-base` (#2978). A push and the merge queue
+    # skip it. Not in `gate` since 2026-12: each of its six shards builds the engine for 6.6 of
+    # its 9.8 minutes (p90 11.9), past the gate's ten-minute budget. It still reports on the
+    # pull request (in the week to 2026-12-11 it was the only failing job three times), and the
+    # nightly fuzzes every target for ten minutes (engine-fuzz.yml).
     # Not for a label CI does not read: this job needs no other, so it names that itself.
     if: >-
       (github.event_name == 'pull_request'
@@ -2284,251 +2410,6 @@ jobs:
         run: cargo deny --config deny.toml --manifest-path scripts/engine/oracles/datadog/Cargo.toml --locked check advisories
 
   # ---------------------------------------------------------------------------
-  # The release tier: a release pull request, Run workflow with scope
-  # `release`, and the nightly (the packages only). Every package on every
-  # target, then each installed on its OS as a user installs it.
-  # ---------------------------------------------------------------------------
-
-  # Everything a release ships, through the one release pipeline publish.yml
-  # runs too (release-pipeline.yml: build, assemble, smoke, the antivirus
-  # gate, the registry placeholders rehearsed), on every OS, at a development
-  # version of the workspace's (PyPI X.Y.Z.devN, npm X.Y.Z-dev.N), kept 14
-  # days as this run's artifacts (docs/internal/publishing.md, "Testing a
-  # build without publishing").
-  release:
-    name: Release pipeline
-    needs: changes
-    if: needs.changes.outputs.release == 'true' || needs.changes.outputs.mode == 'nightly'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/release-pipeline.yml
-    with:
-      revision: ${{ github.sha }}
-      retention-days: 14
-      # The antivirus gate is the release tier's (a release pull request, the
-      # `release` label, Run workflow with scope `release`), not the nightly's.
-      av-gate: ${{ needs.changes.outputs.release == 'true' }}
-
-  # The other supported Pythons (3.11, the oldest, to 3.13, and 3.15), on
-  # `native`'s abi3 wheel (`python`'s run without coverage), one after
-  # another in one job, then the E2E tests too slow for every pull request, marked
-  # `full_set` (the platform plugin on opentide installed from its wheel,
-  # UC-4.5c, #835), on 3.14. Release pull requests and the nightly. Each
-  # Python's run is a log group of its own and a failed one an error
-  # annotation naming it; the job fails when any did.
-  python-matrix:
-    name: Python 3.11-3.15 and the full E2E set
-    needs: [changes, native]
-    if: needs.changes.outputs.mode == 'nightly' || needs.changes.outputs.release == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    env:
-      # opentide is the build's wheel: `uv run` builds nothing, and the
-      # tests that install opentide's wheel take it.
-      UV_NO_SYNC: "1"
-      OPENTIDE_TEST_WHEELHOUSE: ${{ github.workspace }}/.native
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: |
-            3.11
-            3.12
-            3.13
-            3.15
-            ${{ env.COVERAGE_PYTHON }}
-          # The newest supported Python before its final release, if one is
-          # not out yet: a final release, when there is one, is still chosen.
-          allow-prereleases: true
-      # cargo for the tests that read the workspace's metadata; the full set's
-      # tests build wheels of their own.
-      - name: Set up Rust
-        uses: ./.github/actions/rust-setup
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: native
-          path: .native
-      # The tests import opentide from src/ (tests/conftest.py), as from an
-      # editable install: the wheel's module goes beside the sources. abi3:
-      # one module for every Python.
-      - name: The build's extension beside the sources
-        run: unzip -j -o .native/opentide-*.whl 'opentide/_native.abi3.so' -d src/opentide
-      # One environment per Python (UV_PROJECT_ENVIRONMENT), each with the
-      # dependencies and the build's wheel.
-      - name: Pytest on Python 3.11 to 3.13 and 3.15
-        run: |
-          set -uo pipefail
-          failed=()
-          for version in 3.11 3.12 3.13 3.15; do
-            echo "::group::Python ${version}"
-            export UV_PROJECT_ENVIRONMENT="${RUNNER_TEMP}/venv-${version}"
-            if uv sync --python "${version}" --group dev --no-install-project \
-              && uv pip install --python "${UV_PROJECT_ENVIRONMENT}/bin/python" --no-deps .native/opentide-*.whl \
-              && uv run --python "${version}" pytest tests/ --ignore=tests/test_ci --no-cov -q -n 4 \
-                -m "not full_set and not gitlab_ci_lint"; then
-              echo "::endgroup::"
-            else
-              echo "::endgroup::"
-              echo "::error title=Python ${version}::the suite failed on Python ${version} (its log group above)"
-              failed+=("${version}")
-            fi
-          done
-          if (( ${#failed[@]} )); then
-            echo "Failed on Python ${failed[*]}" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-      - name: E2E pytest (full set, ${{ env.COVERAGE_PYTHON }})
-        if: ${{ !cancelled() }}
-        env:
-          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv-${{ env.COVERAGE_PYTHON }}
-        run: |
-          uv sync --python "${COVERAGE_PYTHON}" --group dev --no-install-project
-          uv pip install --python "${UV_PROJECT_ENVIRONMENT}/bin/python" --no-deps .native/opentide-*.whl
-          uv run --python "${COVERAGE_PYTHON}" pytest tests/ -m full_set -q --no-cov
-
-  # ---------------------------------------------------------------------------
-  # The nightly set: never on a pull request or a push, so it never gates.
-  # ---------------------------------------------------------------------------
-
-  # Every nightly job that needs nothing from this run (nightly.yml): the
-  # engine tests on macOS and Windows, SDK conformance on three OSes, the
-  # Elastic sweep, lsp parity, the LSP clients, coverage, the budgeted
-  # benchmarks, the vendor-parser oracles, the fuzz targets and the mutation
-  # testing of the night's new code.
-  nightly:
-    name: Nightly
-    needs: changes
-    if: needs.changes.outputs.mode == 'nightly'
-    permissions:
-      contents: read
-      # bench.yml reads the base branch's last result (gh run list, download).
-      actions: read
-      # nightly.yml's `mutants-report` files the night's new surviving mutants;
-      # every other job there holds read permissions only.
-      issues: write
-    uses: ./.github/workflows/nightly.yml
-    with:
-      features: ${{ needs.changes.outputs.features }}
-    # oracle.yml's Carbon Black Cloud tenant: those three only.
-    secrets:
-      OPENTIDE_CBC_URL: ${{ secrets.OPENTIDE_CBC_URL }}
-      OPENTIDE_CBC_ORG_KEY: ${{ secrets.OPENTIDE_CBC_ORG_KEY }}
-      OPENTIDE_CBC_TOKEN: ${{ secrets.OPENTIDE_CBC_TOKEN }}
-
-  # The console script on Windows (the only `spawn` platform): the launcher
-  # and redirect smoke and Ctrl-C (opentide._cli:main, UC-3.8b, #960: a
-  # CTRL_BREAK_EVENT to `serve` in a process group of its own; SIGTERM is
-  # POSIX's), on the windows-x64 wheel `release` built (release-pipeline.yml's
-  # `wheels-windows-x64`): nothing compiles here (`uv sync` built the engine
-  # cold, about 13 minutes). Whatever else in `release` failed: the download
-  # fails when the wheel was not built. Serial: two small test files.
-  cli-windows-smoke:
-    name: CLI Windows smoke
-    needs: [changes, release]
-    if: always() && needs.changes.outputs.mode == 'nightly'
-    runs-on: windows-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    env:
-      # opentide is the release build's wheel: `uv run` builds nothing.
-      UV_NO_SYNC: "1"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ env.COVERAGE_PYTHON }}
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: wheels-windows-x64
-          path: .wheel
-
-      # The dependencies, then opentide from the release build's wheel; its
-      # extension also goes beside the sources, which the tests import
-      # (tests/conftest.py).
-      - name: Install dependencies and the release build's wheel
-        shell: bash
-        run: |
-          set -euo pipefail
-          uv sync --python "${COVERAGE_PYTHON}" --group dev --no-install-project
-          uv pip install --no-deps .wheel/opentide-*.whl
-          uv run python - <<'PY'
-          import glob
-          import zipfile
-
-          (wheel,) = glob.glob(".wheel/opentide-*.whl")
-          with zipfile.ZipFile(wheel) as archive:
-              (module,) = (n for n in archive.namelist() if n.startswith("opentide/_native.") and n.endswith(".pyd"))
-              with open(f"src/{module}", "wb") as out:
-                  out.write(archive.read(module))
-              print(f"{wheel}: {module}")
-          PY
-
-      - name: Console launcher and redirect smoke
-        run: >-
-          uv run pytest tests/test_cli/e2e/test_console_script_smoke.py
-          -m cli_smoke -q --no-cov
-
-      - name: Ctrl-C through the console script
-        run: >-
-          uv run pytest tests/test_cli/e2e/test_launcher_signals_e2e.py
-          -m cli_smoke -q --no-cov
-
-  # opentidehq/vscode-extension pins the highlights zip, the browser build and
-  # THIRD-PARTY-LICENSES.html of an engine release (pins.json): its own grammar
-  # and engine scripts, at a pinned commit, must accept this run's assets as
-  # they would a release of this repository.
-  engine-release-consumers:
-    name: Engine release assets in vscode-extension
-    needs: [changes, release]
-    # Whatever else in `release` failed (a smoke cell, the crates' licence
-    # scan): this needs only its engine assets, and the download fails when
-    # they were not built.
-    if: always() && needs.changes.outputs.mode == 'nightly'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: opentidehq/vscode-extension
-          ref: 3c12cfa24e6a1f5526c563789f1f54ece12e4b55
-          path: vscode-extension
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-assets
-          path: release-assets
-      - name: vscode-extension's grammar and engine scripts accept the assets
-        run: >-
-          node scripts/engine/check-vscode-extension.mjs
-          vscode-extension release-assets "$(python3 scripts/engine/release.py tag)"
-
-  # ---------------------------------------------------------------------------
   # The one required check.
   # ---------------------------------------------------------------------------
 
@@ -2546,14 +2427,14 @@ jobs:
     needs:
       - stubs
       - wiring
-      - throughput
       - changes
       - lint
       - engine-lint
       - engine-lint-variants
+      - engine-lint-wasm
       - engine-lint-cross
       - native
-      - build
+      - rust-tests
       - python
       - gitlab-ci-lint
       - docs
@@ -2565,14 +2446,12 @@ jobs:
       - facade-reexports
       - node
       - wasm
+      - wasm-cli
+      - ts-packages
       - textmate
       - verify
       - fuzz-smoke
-      - fuzz-pr-select
-      - fuzz-pr
       - deny
-      - release
-      - python-matrix
     # Not `always()`: that also runs the gate in a run that concurrency cancelled
     # (a newer push, or a label event, on the same pull request), where every
     # need reads `cancelled` and the gate reported `failure` beside the live
@@ -2626,58 +2505,3 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python3 scripts/ci/pr_mutants.py
-
-  # The nightly's one issue: on a failure, open (or comment on) the issue
-  # labelled `nightly-failure`, with the failing jobs. A nightly that passed on
-  # the base branch closes it, with the run that passed (#2584 stayed open for
-  # days after its last failure: only a person could close it).
-  nightly-report:
-    name: Nightly report
-    needs:
-      - changes
-      - gate
-      - nightly
-      - cli-windows-smoke
-      - engine-release-consumers
-    if: always() && needs.changes.outputs.mode == 'nightly'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      issues: write
-    steps:
-      - name: Open or update the nightly-failure issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          REF: ${{ github.ref_name }}
-          SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          failed="$(gh api --paginate "repos/${GH_REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
-            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | "- [\(.name)](\(.html_url)): \(.conclusion)"')"
-          if [[ -z "${failed}" ]]; then
-            echo "The nightly passed."
-            if [[ "${REF}" == "development" ]]; then
-              # Only the issue this job opened: one a person retitled to track
-              # something else stays open.
-              issue="$(gh issue list --label nightly-failure --state open --limit 1 --json number,title \
-                --jq '.[0] | select(.title == "Nightly CI failure") | .number // empty')"
-              if [[ -n "${issue}" ]]; then
-                gh issue close "${issue}" --reason completed \
-                  --comment "$(printf 'The nightly on %s (%s) passed: %s\n' "${REF}" "${SHA:0:12}" "${RUN_URL}")"
-              fi
-            fi
-            exit 0
-          fi
-          body="$(printf 'The nightly on %s (%s) failed: %s\n\n%s\n' "${REF}" "${SHA:0:12}" "${RUN_URL}" "${failed}")"
-          echo "${body}" >> "$GITHUB_STEP_SUMMARY"
-          gh label create nightly-failure --color B60205 --description "The nightly CI run failed" 2>/dev/null || true
-          issue="$(gh issue list --label nightly-failure --state open --limit 1 --json number --jq '.[0].number // empty')"
-          if [[ -n "${issue}" ]]; then
-            gh issue comment "${issue}" --body "${body}"
-          else
-            gh issue create --title "Nightly CI failure" --label nightly-failure --body "${body}"
-          fi

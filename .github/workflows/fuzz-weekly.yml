@@ -2,12 +2,12 @@ name: Fuzz weekly
 
 # The weekly deep run and the bug-history benchmark (#2782): engine-fuzz.yml in
 # its `weekly` mode. The schedule is here and not in engine-fuzz.yml because
-# ci.yml's nightly calls that workflow, and what the nightly calls has no
+# nightly.yml calls that workflow, and what the nightly calls has no
 # schedule of its own (tests/test_ci/test_workflows.py). Run workflow takes the
 # same short budgets as engine-fuzz.yml's. Never on a pull request or a push.
 on:
   schedule:
-    # Sundays, after the night's own run (ci.yml's 01:11) has finished.
+    # Sundays, after the night's own run (nightly.yml's 01:11) has finished.
     - cron: "23 6 * * 0"
   workflow_dispatch:
     inputs:
