@@ -403,13 +403,17 @@ pub(crate) fn order(items: Vec<Item>, retire: bool) -> Vec<Item> {
             .filter(|item| item.tenant == tenant)
             .cloned()
             .collect();
+        // Writes first, bases before appends; removals after, appends before
+        // the bases they hang on.
         mine.sort_by(|a, b| {
-            (!a.writes(), a.key.kind, a.key.append, &a.key.name).cmp(&(
-                !b.writes(),
-                b.key.kind,
-                b.key.append,
-                &b.key.name,
-            ))
+            let rank = |item: &Item| {
+                (
+                    !item.writes(),
+                    item.key.kind,
+                    item.key.append == item.writes(),
+                )
+            };
+            (rank(a), &a.key.name).cmp(&(rank(b), &b.key.name))
         });
         // A base written earlier in the run is what an append needs; a base
         // retired in it counts as absent.
@@ -734,6 +738,22 @@ mod tests {
 
     fn names(items: &[Item]) -> Vec<String> {
         items.iter().map(Item::id).collect()
+    }
+
+    #[test]
+    fn removals_go_after_writes_and_an_append_before_its_base() {
+        let ordered = order(
+            vec![
+                removes("hook", Kind::Macro, false),
+                removes("hook", Kind::Macro, true),
+                writes("fresh", Kind::List, false, "a"),
+            ],
+            true,
+        );
+        assert_eq!(
+            names(&ordered),
+            ["list/fresh", "macro/hook/append", "macro/hook"]
+        );
     }
 
     #[test]

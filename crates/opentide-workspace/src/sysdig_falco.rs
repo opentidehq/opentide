@@ -24,6 +24,9 @@ pub const STATE_DIR: &str = ".opentide/states/sysdig-falco";
 /// The state file's `schema`.
 pub const STATE_SCHEMA: &str = "sysdig.falco.state::1.0";
 
+/// A byte range of `sysdig-falco.toml`.
+pub type Span = std::ops::Range<usize>;
+
 /// A macro or a list. Ordered as the state file sorts them: `list`, `macro`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
@@ -80,6 +83,14 @@ pub struct Entry {
     pub append: bool,
     /// `false` reads the entry as absent.
     pub enabled: bool,
+    /// The bytes of its table header (`[[lists]]` or `[[macros]]`).
+    pub span: Span,
+    /// The bytes of its `name` value.
+    pub name_span: Span,
+    /// The bytes of its `condition` or `items` value.
+    pub body_span: Span,
+    /// The bytes of its `tenants` value.
+    pub tenants_span: Span,
 }
 
 impl Entry {
@@ -134,13 +145,17 @@ pub struct Issue {
     pub code: &'static str,
     /// What is wrong.
     pub message: String,
+    /// The bytes of the file it points at: the offending key or value, or the
+    /// entry's table when there is no finer place.
+    pub span: Span,
 }
 
 impl Issue {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    fn new(code: &'static str, message: impl Into<String>, span: &Span) -> Self {
         Self {
             code,
             message: message.into(),
+            span: span.clone(),
         }
     }
 }
@@ -181,9 +196,9 @@ impl Read {
 #[serde(deny_unknown_fields)]
 struct File {
     #[serde(default)]
-    lists: Vec<RawList>,
+    lists: Vec<toml::Spanned<RawList>>,
     #[serde(default)]
-    macros: Vec<RawMacro>,
+    macros: Vec<toml::Spanned<RawMacro>>,
 }
 
 #[derive(Deserialize)]
@@ -197,10 +212,10 @@ enum RawItem {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawList {
-    name: String,
-    tenants: Vec<String>,
+    name: toml::Spanned<String>,
+    tenants: toml::Spanned<Vec<String>>,
     description: Option<String>,
-    items: Vec<RawItem>,
+    items: toml::Spanned<Vec<RawItem>>,
     #[serde(default)]
     append: bool,
     #[serde(default = "yes")]
@@ -210,10 +225,10 @@ struct RawList {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawMacro {
-    name: String,
-    tenants: Vec<String>,
+    name: toml::Spanned<String>,
+    tenants: toml::Spanned<Vec<String>>,
     description: Option<String>,
-    condition: String,
+    condition: toml::Spanned<String>,
     #[serde(default)]
     append: bool,
     #[serde(default = "yes")]
@@ -287,26 +302,42 @@ pub fn read(fs: &dyn FileSystem, root: &Path, sysdig_tenants: &[String]) -> Read
         return Read::default();
     };
     let mut found = Read::default();
-    let parsed = String::from_utf8(bytes)
-        .map_err(|error| error.to_string())
-        .and_then(|text| toml::from_str::<File>(&text).map_err(|error| error.message().to_owned()));
-    let file = match parsed {
-        Ok(file) => file,
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text,
         Err(error) => {
             found.issues.push(Issue::new(
                 "sysdig_falco_config",
                 format!("{FILE}: {error}"),
+                &(0..0),
             ));
             return found;
         }
     };
-    for list in file.lists {
+    let file = match toml::from_str::<File>(&text) {
+        Ok(file) => file,
+        Err(error) => {
+            found.issues.push(Issue::new(
+                "sysdig_falco_config",
+                format!("{FILE}: {}", error.message()),
+                &error.span().unwrap_or(0..0),
+            ));
+            return found;
+        }
+    };
+    for table in file.lists {
+        let span = table.span();
+        let list = table.into_inner();
         found.entries.push(Entry {
-            name: list.name,
-            tenants: list.tenants,
+            name_span: list.name.span(),
+            tenants_span: list.tenants.span(),
+            body_span: list.items.span(),
+            span,
+            name: list.name.into_inner(),
+            tenants: list.tenants.into_inner(),
             description: list.description,
             body: Body::Items(
                 list.items
+                    .into_inner()
                     .into_iter()
                     .map(|item| match item {
                         RawItem::Text(text) => text,
@@ -319,12 +350,18 @@ pub fn read(fs: &dyn FileSystem, root: &Path, sysdig_tenants: &[String]) -> Read
             enabled: list.enabled,
         });
     }
-    for item in file.macros {
+    for table in file.macros {
+        let span = table.span();
+        let item = table.into_inner();
         found.entries.push(Entry {
-            name: item.name,
-            tenants: item.tenants,
+            name_span: item.name.span(),
+            tenants_span: item.tenants.span(),
+            body_span: item.condition.span(),
+            span,
+            name: item.name.into_inner(),
+            tenants: item.tenants.into_inner(),
             description: item.description,
-            body: Body::Condition(join_lines(&item.condition)),
+            body: Body::Condition(join_lines(item.condition.get_ref())),
             append: item.append,
             enabled: item.enabled,
         });
@@ -350,16 +387,19 @@ fn check(entries: &[Entry], sysdig_tenants: &[String], issues: &mut Vec<Issue>) 
             issues.push(Issue::new(
                 "sysdig_falco_config",
                 format!("the {label} names no tenant: `tenants` is non-empty"),
+                &entry.tenants_span,
             ));
         }
         match &entry.body {
             Body::Condition(condition) if condition.trim().is_empty() => issues.push(Issue::new(
                 "sysdig_falco_config",
                 format!("the {label} has a blank `condition`"),
+                &entry.body_span,
             )),
             Body::Items(items) if entry.append && items.is_empty() => issues.push(Issue::new(
                 "sysdig_falco_config",
                 format!("the appended {label} adds no item"),
+                &entry.body_span,
             )),
             _ => {}
         }
@@ -368,6 +408,7 @@ fn check(entries: &[Entry], sysdig_tenants: &[String], issues: &mut Vec<Issue>) 
                 issues.push(Issue::new(
                     "sysdig_falco_tenant",
                     format!("the {label} names tenant '{tenant}', which is no Sysdig tenant of platforms/sysdig.toml"),
+                    &entry.tenants_span,
                 ));
             }
         }
@@ -378,6 +419,7 @@ fn check(entries: &[Entry], sysdig_tenants: &[String], issues: &mut Vec<Issue>) 
                     "'{}' is not a Falco identifier (`[A-Za-z_][A-Za-z0-9_]*`) or is an operator or keyword",
                     entry.name
                 ),
+                &entry.name_span,
             ));
         }
         if let (true, Body::Condition(condition)) = (entry.append, &entry.body) {
@@ -388,6 +430,7 @@ fn check(entries: &[Entry], sysdig_tenants: &[String], issues: &mut Vec<Issue>) 
                     format!(
                         "the appended {label}'s condition starts with 'and' or 'or', not '{first}'"
                     ),
+                    &entry.body_span,
                 ));
             }
         }
@@ -399,12 +442,16 @@ fn check(entries: &[Entry], sysdig_tenants: &[String], issues: &mut Vec<Issue>) 
 /// Among the enabled entries, a key appears at most once per tenant, and a
 /// macro and a list do not share a name on a tenant.
 fn duplicates(entries: &[Entry], issues: &mut Vec<Issue>) {
-    let mut seen: BTreeMap<(&str, Key), usize> = BTreeMap::new();
+    let mut seen: BTreeMap<(&str, Key), (usize, Span)> = BTreeMap::new();
     let mut kinds: BTreeMap<(&str, &str), Kind> = BTreeMap::new();
     let mut told: BTreeSet<String> = BTreeSet::new();
     for entry in entries.iter().filter(|entry| entry.enabled) {
         for tenant in &entry.tenants {
-            *seen.entry((tenant, entry.key())).or_default() += 1;
+            let held = seen
+                .entry((tenant, entry.key()))
+                .or_insert((0, entry.name_span.clone()));
+            held.0 += 1;
+            held.1.clone_from(&entry.name_span);
             let clash = kinds
                 .insert((tenant, &entry.name), entry.kind())
                 .is_some_and(|other| other != entry.kind());
@@ -415,11 +462,12 @@ fn duplicates(entries: &[Entry], issues: &mut Vec<Issue>) {
                         "'{}' is both a macro and a list on tenant '{tenant}'",
                         entry.name
                     ),
+                    &entry.name_span,
                 ));
             }
         }
     }
-    for ((tenant, key), count) in seen {
+    for ((tenant, key), (count, span)) in seen {
         if count > 1 {
             issues.push(Issue::new(
                 "sysdig_falco_duplicate",
@@ -434,6 +482,7 @@ fn duplicates(entries: &[Entry], issues: &mut Vec<Issue>) {
                         ""
                     }
                 ),
+                &span,
             ));
         }
     }
@@ -466,6 +515,10 @@ fn cycles(entries: &[Entry], issues: &mut Vec<Issue>) {
                 issues.push(Issue::new(
                     "falco_definition_cycle",
                     format!("the entries on tenant '{tenant}' name each other in a cycle through '{start}'"),
+                    &mine
+                        .iter()
+                        .find(|entry| entry.name == start)
+                        .map_or(0..0, |entry| entry.name_span.clone()),
                 ));
                 break;
             }
@@ -669,17 +722,20 @@ pub fn load_state(fs: &dyn FileSystem, root: &Path, tenant: &str) -> Result<Stat
         }
         let here = (entry.kind.clone(), entry.name.clone(), entry.append);
         if let Some(before) = &previous {
-            if *before == here {
-                return Err(shape(
-                    &path,
-                    &format!("holds {} '{}' twice", entry.kind, entry.name),
-                ));
-            }
-            if *before > here {
-                return Err(shape(
-                    &path,
-                    "is not sorted by kind, name, then append (false first)",
-                ));
+            match before.cmp(&here) {
+                std::cmp::Ordering::Equal => {
+                    return Err(shape(
+                        &path,
+                        &format!("holds {} '{}' twice", entry.kind, entry.name),
+                    ));
+                }
+                std::cmp::Ordering::Greater => {
+                    return Err(shape(
+                        &path,
+                        "is not sorted by kind, name, then append (false first)",
+                    ));
+                }
+                std::cmp::Ordering::Less => {}
             }
         }
         previous = Some(here);
@@ -711,10 +767,8 @@ fn is_name_pattern(name: &str) -> bool {
 pub fn save_state(fs: &dyn WriteFs, root: &Path, state: &State) -> io::Result<()> {
     let path = state_path(root, &state.tenant);
     if state.entries.is_empty() {
-        return match fs.remove_durable(&path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            other => other,
-        };
+        // Both filesystems accept a file that is already gone.
+        return fs.remove_durable(&path);
     }
     let mut text = serde_json::to_string_pretty(state).map_err(io::Error::other)?;
     text.push('\n');
@@ -734,6 +788,88 @@ mod tests {
 
     fn codes(read: &Read) -> Vec<&'static str> {
         read.issues.iter().map(|issue| issue.code).collect()
+    }
+
+    #[test]
+    fn state_names_follow_the_falco_identifier_pattern() {
+        for (name, valid) in [
+            ("a", true),
+            ("_x1", true),
+            ("Z9_", true),
+            ("", false),
+            ("9a", false),
+            ("-a", false),
+            ("a-b", false),
+            ("a b", false),
+        ] {
+            assert_eq!(is_name_pattern(name), valid, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn removing_a_state_entry_keeps_the_others() {
+        let key = |name: &str| Key {
+            kind: Kind::List,
+            name: name.into(),
+            append: false,
+        };
+        let mut state = State::empty("eu3");
+        state.put(StateEntry::new(&key("a"), "1", None));
+        state.put(StateEntry::new(&key("b"), "2", None));
+        assert_eq!(state.remove(&key("b")).map(|e| e.id), Some("2".to_owned()));
+        assert!(state.get(&key("a")).is_some());
+        assert!(state.get(&key("b")).is_none());
+        assert!(state.remove(&key("c")).is_none());
+        assert!(state.get(&key("a")).is_some());
+    }
+
+    #[test]
+    fn cycles_are_found_per_tenant_and_self_or_unknown_names_are_not_cycles() {
+        let one = |extra: &str| codes(&config(extra));
+        let cyc = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"b\"\n[[macros]]\nname = \"b\"\ntenants = [\"eu3\"]\ncondition = \"a\"\n";
+        assert_eq!(one(cyc), ["falco_definition_cycle"]);
+        let split = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"b\"\n[[macros]]\nname = \"b\"\ntenants = [\"us2\"]\ncondition = \"a\"\n";
+        assert!(one(split).is_empty());
+        let selfish = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"a and x\"\n";
+        assert!(one(selfish).is_empty());
+        let chain = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"b\"\n[[macros]]\nname = \"b\"\ntenants = [\"eu3\"]\ncondition = \"c\"\n[[macros]]\nname = \"c\"\ntenants = [\"eu3\"]\ncondition = \"x\"\n";
+        assert!(one(chain).is_empty());
+        let disabled = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"b\"\n[[macros]]\nname = \"b\"\ntenants = [\"eu3\"]\ncondition = \"a\"\nenabled = false\n";
+        assert!(one(disabled).is_empty());
+        let longer = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"b\"\n[[macros]]\nname = \"b\"\ntenants = [\"eu3\"]\ncondition = \"c\"\n[[macros]]\nname = \"c\"\ntenants = [\"eu3\"]\ncondition = \"a\"\n";
+        assert_eq!(one(longer), ["falco_definition_cycle"]);
+    }
+
+    #[test]
+    fn an_empty_list_is_an_issue_only_when_it_appends() {
+        let list = |append: bool| {
+            config(&format!(
+                "[[lists]]\nname = \"a\"\ntenants = [\"eu3\"]\nitems = []\nappend = {append}\n"
+            ))
+        };
+        assert!(codes(&list(false)).is_empty());
+        assert_eq!(codes(&list(true)), ["sysdig_falco_config"]);
+    }
+
+    #[test]
+    fn spans_point_at_the_text_they_name() {
+        let text = "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\"]\nitems = [\"a\"]\n\n[[macros]]\nname = \"user_hook\"\ntenants = [\"nope\"]\ncondition = \"proc.name = x\"\n";
+        let at = |span: &Span| text.get(span.clone()).unwrap_or("<out of range>");
+        let read = config(text);
+        let list = &read.entries[0];
+        assert_eq!(at(&list.span), "[[lists]]");
+        assert_eq!(at(&list.name_span), "\"ci_runners\"");
+        assert_eq!(at(&list.tenants_span), "[\"eu3\"]");
+        assert_eq!(at(&list.body_span), "[\"a\"]");
+        let mac = &read.entries[1];
+        assert_eq!(at(&mac.span), "[[macros]]");
+        assert_eq!(at(&mac.body_span), "\"proc.name = x\"");
+        let issue = read
+            .issues
+            .iter()
+            .find(|issue| issue.code == "sysdig_falco_tenant")
+            .expect("a tenant issue");
+        assert_eq!(at(&issue.span), "[\"nope\"]");
     }
 
     #[test]
