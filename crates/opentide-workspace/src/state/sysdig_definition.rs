@@ -322,6 +322,7 @@ impl Shard {
 mod tests {
     use super::*;
     use crate::MemoryFs;
+    use crate::fs::FileSystem as _;
     use std::path::Path;
 
     const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
@@ -411,8 +412,7 @@ mod tests {
             let fs = MemoryFs::new();
             let path = Path::new("/ws/.opentide/states/deployment")
                 .join("00000000-0000-4000-8003-000000000013.json");
-            crate::fs::FileSystem::write(
-                &fs,
+            fs.write(
                 &path,
                 format!(
                     r#"{{"object_uuid": "00000000-0000-4000-8003-000000000013", "platforms": {platforms}, "schema": "deployment.state::1.0"}}"#
