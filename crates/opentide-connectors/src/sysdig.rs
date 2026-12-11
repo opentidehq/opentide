@@ -1282,7 +1282,7 @@ async fn run(
             // delete or a prune of an unfinished replacement leaves no rule
             // running (sysdig-1.1, Delete and prune).
             if let Some(old) = outcome.replaces.clone() {
-                retire(client, &old.id, &old.name, rule.tuning).await?;
+                retire(client, &old.id, &old.name, old.tuning).await?;
                 outcome.replaces = None;
             }
             retire(client, rule_id, &rule.name, rule.tuning).await?;
@@ -1317,9 +1317,13 @@ async fn run(
         return Ok(());
     }
     // Sysdig keeps a rule's name on update (a `PUT` with a new name answers
-    // `200` and keeps the old one), so a rename is a replacement.
-    if held != rule.name {
-        return replace(client, rule, rule_id, &held, outcome).await;
+    // `200` and keeps the old one), so a rename is a replacement; so is a
+    // block that becomes a tuning or stops being one (sysdig-1.1 1.8). The
+    // rule held is a tuning when the tenant's copy appends.
+    let held_tuning = identity(Some(&remote)).1;
+    if held != rule.name || held_tuning != rule.tuning {
+        let old = Replaced::new(rule_id.as_str(), held).with_tuning(held_tuning);
+        return replace(client, rule, old, outcome).await;
     }
     let mut body: Json = serde_json::from_slice(&rule.body).map_err(|error| {
         ApiError::request(
@@ -1470,9 +1474,9 @@ async fn replacement_targets(
 
 /// The steps that retire *old*: leave its policies (not for a tuning, whose
 /// policies hold the tuned rule), then delete it.
-fn retire_steps(rule: &RuleDeploy, old: &Replaced) -> Vec<String> {
+fn retire_steps(old: &Replaced) -> Vec<String> {
     let mut steps = Vec::new();
-    if !rule.tuning {
+    if !old.tuning {
         steps.push(format!(
             "remove '{}' from the policies that hold it",
             old.name
@@ -1493,21 +1497,21 @@ fn retire_steps(rule: &RuleDeploy, old: &Replaced) -> Vec<String> {
 async fn replace(
     client: &Client<'_>,
     rule: &RuleDeploy,
-    old_id: &str,
-    old_name: &str,
+    old: Replaced,
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     let what = format!(
-        "replace rule {old_id} ('{old_name}') with a rule named '{}'",
-        rule.name
+        "replace rule {} ('{}') with a rule named '{}'",
+        old.id, old.name, rule.name
     );
     // Preflight, before any write. A tuning shares its base rule's name,
     // which is no clash.
     if !rule.tuning {
-        client.check_name_free(&rule.name, &[old_id]).await?;
+        client
+            .check_name_free(&rule.name, &[old.id.as_str()])
+            .await?;
     }
     let targets = replacement_targets(client, rule).await?;
-    let old = Replaced::new(old_id, old_name);
     let new_id = create_rule_id(client, rule).await?;
     // Recorded at once, in no policy, the old rule pending: a step that
     // fails leaves a binding the next deploy finishes from.
@@ -1518,7 +1522,7 @@ async fn replace(
         .iter()
         .map(|(id, name)| format!("add rule {new_id} to policy '{name}' ({id})"))
         .collect();
-    todo.extend(retire_steps(rule, &old));
+    todo.extend(retire_steps(&old));
     let mut steps = Steps::new(what, todo);
     steps.done.push(format!("create rule {new_id}"));
     switch(
@@ -1547,7 +1551,7 @@ async fn finish(
         "finish replacing rule {} ('{}') with the rule named '{name}'",
         old.id, old.name
     );
-    let mut steps = Steps::new(what.clone(), retire_steps(rule, &old));
+    let mut steps = Steps::new(what.clone(), retire_steps(&old));
     let targets = replacement_targets(client, rule)
         .await
         .map_err(|failure| steps.partial(failure))?;
@@ -1555,7 +1559,7 @@ async fn finish(
         .iter()
         .map(|(id, policy)| format!("add '{name}' to policy '{policy}' ({id})"))
         .collect();
-    todo.extend(retire_steps(rule, &old));
+    todo.extend(retire_steps(&old));
     steps = Steps::new(what, todo);
     switch(
         client, rule, name, &targets, &old, &mut steps, false, outcome,
@@ -1602,8 +1606,9 @@ async fn switch(
 }
 
 /// A replacement's retire of *old* ([`retire`]'s steps, each marked in
-/// *steps*): out of every listed policy that holds its name (not for a
-/// tuning), then deleted. A policy neither recorded for the block nor
+/// *steps*): out of every listed policy that holds its name (not when the
+/// old rule is a tuning, as the binding's `replaces_tuning` says), then
+/// deleted. A policy neither recorded for the block nor
 /// desired held the old rule by hand: its membership is not carried to the
 /// rule named *new*, and is reported with [`POLICY_UNRECORDED`].
 async fn retire_replaced(
@@ -1614,7 +1619,7 @@ async fn retire_replaced(
     steps: &mut Steps,
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
-    if !rule.tuning {
+    if !old.tuning {
         let wanted = policy_refs(policies(rule))?;
         let recorded = rule
             .recorded

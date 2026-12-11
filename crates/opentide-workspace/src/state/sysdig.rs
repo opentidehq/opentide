@@ -22,7 +22,14 @@ use super::shard::{ExternalId, Shard, StateError, normalise_external_id, tenant_
 pub const PLATFORM: &str = "sysdig";
 
 /// The keys a binding object may hold.
-const KEYS: [&str; 5] = ["id", "name", "policies", "replaces", "replaces_name"];
+const KEYS: [&str; 6] = [
+    "id",
+    "name",
+    "policies",
+    "replaces",
+    "replaces_name",
+    "replaces_tuning",
+];
 
 /// The rule a replacement is retiring (sysdig-1.1, Replacement), until it is
 /// deleted. Built with [`Replaced::new`].
@@ -33,6 +40,9 @@ pub struct Replaced {
     pub id: String,
     /// Its name, recorded at the replacement's create.
     pub name: String,
+    /// Whether it is a tuning (`replaces_tuning`): its name is the tuned
+    /// rule's, so retiring it leaves no policy (sysdig-1.1 1.8).
+    pub tuning: bool,
 }
 
 /// What a Sysdig binding records beside the rule id. Built with
@@ -66,7 +76,15 @@ impl Replaced {
         Self {
             id: id.into(),
             name: name.into(),
+            tuning: false,
         }
+    }
+
+    /// The same rule, a tuning when *tuning* ([`Replaced::tuning`]).
+    #[must_use]
+    pub fn with_tuning(mut self, tuning: bool) -> Self {
+        self.tuning = tuning;
+        self
     }
 }
 
@@ -119,8 +137,8 @@ pub fn read(value: &Value) -> Result<(String, Recorded), String> {
     };
     if let Some(key) = object.keys().find(|key| !KEYS.contains(&key.as_str())) {
         return Err(format!(
-            "has key {key:?}; a Sysdig binding holds only id, name, policies, replaces and \
-             replaces_name"
+            "has key {key:?}; a Sysdig binding holds only id, name, policies, replaces, \
+             replaces_name and replaces_tuning"
         ));
     }
     let Some(Value::String(id)) = object.get("id") else {
@@ -145,6 +163,9 @@ pub fn read(value: &Value) -> Result<(String, Recorded), String> {
     }
     policies.sort_unstable();
     let replaces = match (object.get("replaces"), object.get("replaces_name")) {
+        (None, None) if object.contains_key("replaces_tuning") => {
+            return Err("has replaces_tuning without replaces".into());
+        }
         (None, None) => None,
         (Some(Value::String(replaced)), Some(replaced_name)) => {
             if let Err(error) = normalise_external_id(PLATFORM, &ExternalId::Text(replaced.clone()))
@@ -154,6 +175,7 @@ pub fn read(value: &Value) -> Result<(String, Recorded), String> {
             Some(Replaced {
                 id: replaced.clone(),
                 name: named(Some(replaced_name), "replaces_name")?,
+                tuning: replaces_tuning(object.get("replaces_tuning"))?,
             })
         }
         (Some(Value::String(_)), None) => return Err("has replaces without replaces_name".into()),
@@ -173,6 +195,19 @@ pub fn read(value: &Value) -> Result<(String, Recorded), String> {
             replaces,
         },
     ))
+}
+
+/// `replaces_tuning`: absent is false, and it is written only as `true`
+/// (deployment-state 1.15).
+fn replaces_tuning(value: Option<&Value>) -> Result<bool, String> {
+    match value {
+        None => Ok(false),
+        Some(Value::Bool(true)) => Ok(true),
+        Some(Value::Bool(false)) => Err(
+            "has replaces_tuning false; it is written only as true, and absent means false".into(),
+        ),
+        Some(other) => Err(format!("replaces_tuning is {}, not true", kind(other))),
+    }
 }
 
 /// The non-blank string at *key*.
@@ -213,6 +248,9 @@ pub fn object(id: &str, recorded: &Recorded) -> Value {
     if let Some(replaced) = &recorded.replaces {
         object.insert("replaces".into(), replaced.id.clone().into());
         object.insert("replaces_name".into(), replaced.name.clone().into());
+        if replaced.tuning {
+            object.insert("replaces_tuning".into(), Value::Bool(true));
+        }
     }
     Value::Object(object)
 }
@@ -465,10 +503,7 @@ mod tests {
         assert_eq!(
             pending.sysdig_recorded("eu3"),
             Some(Recorded {
-                replaces: Some(Replaced {
-                    id: "8".into(),
-                    name: "Old".into(),
-                }),
+                replaces: Some(Replaced::new("8", "Old")),
                 ..recorded("New", &[7])
             })
         );
@@ -488,10 +523,7 @@ mod tests {
         let replacing = |replaced: &str| SysdigBinding {
             id: "9".into(),
             recorded: Recorded {
-                replaces: Some(Replaced {
-                    id: replaced.into(),
-                    name: "Old".into(),
-                }),
+                replaces: Some(Replaced::new(replaced, "Old")),
                 ..recorded("New", &[])
             },
         };
@@ -507,6 +539,55 @@ mod tests {
             text.contains(r#""replaces": "8""#) && text.contains(r#""replaces_name": "Old""#),
             "{text}"
         );
+    }
+
+    /// `replaces_tuning` is read and written only as `true`, and only with
+    /// `replaces` (deployment-state 1.15).
+    #[test]
+    fn replaces_tuning_is_true_or_absent() {
+        let fs = MemoryFs::new();
+        let tuning = shard_with(
+            &fs,
+            r#"{"id": "9", "name": "New", "policies": [], "replaces": "8", "replaces_name": "Old", "replaces_tuning": true}"#,
+        )
+        .unwrap();
+        let replaced = Replaced::new("8", "Old").with_tuning(true);
+        assert_eq!(
+            tuning.sysdig_recorded("eu3"),
+            Some(recorded("New", &[]).replacing(Some(replaced.clone())))
+        );
+        for (binding, says) in [
+            (
+                r#"{"id": "9", "name": "New", "policies": [], "replaces": "8", "replaces_name": "Old", "replaces_tuning": false}"#,
+                "replaces_tuning false",
+            ),
+            (
+                r#"{"id": "9", "name": "New", "policies": [], "replaces": "8", "replaces_name": "Old", "replaces_tuning": "yes"}"#,
+                "replaces_tuning is a string",
+            ),
+            (
+                r#"{"id": "9", "name": "New", "policies": [], "replaces_tuning": true}"#,
+                "replaces_tuning without replaces",
+            ),
+        ] {
+            let refused = shard_with(&fs, binding).unwrap_err();
+            assert_eq!(refused.code, "deployment_state_shape", "{binding}");
+            assert!(
+                refused.message.contains(says),
+                "{binding}: {}",
+                refused.message
+            );
+        }
+        // Written only when it holds.
+        let written = |tuning: bool| {
+            object(
+                "9",
+                &recorded("New", &[])
+                    .replacing(Some(Replaced::new("8", "Old").with_tuning(tuning))),
+            )
+        };
+        assert_eq!(written(true)["replaces_tuning"], serde_json::json!(true));
+        assert!(written(false).get("replaces_tuning").is_none());
     }
 
     #[test]
@@ -550,10 +631,7 @@ mod tests {
             recorded,
         };
         let replaced = |id: &str, name: &str| Recorded {
-            replaces: Some(Replaced {
-                id: id.into(),
-                name: name.into(),
-            }),
+            replaces: Some(Replaced::new(id, name)),
             ..recorded("n", &[])
         };
         let shape = "deployment_state_shape";

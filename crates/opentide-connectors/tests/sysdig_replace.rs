@@ -982,3 +982,102 @@ fn sysdig_a_replacement_finished_before_a_failure_is_dropped_from_the_binding() 
     assert_eq!(outcome.binding, bound(&[7]));
     assert_eq!(stand.rules(), [43]);
 }
+
+/// A tuning of `OLD` that becomes a rule of its own under the same name
+/// (sysdig-1.1 1.8): a replacement, whose retire leaves no policy, since the
+/// policies that hold the name now hold the new rule.
+#[test]
+fn sysdig_a_tuning_that_becomes_a_rule_is_replaced_without_leaving_policies() {
+    let stand = Stand::new(&[OLD], &[]);
+    stand.hold(42, OLD, true);
+    let (outcome, sent) = deploy(&stand, &update("42", OLD, &["7"]));
+    assert_eq!(outcome.failure, None, "{sent:?}");
+    assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
+    assert_eq!(outcome.replaces, None);
+    assert_eq!(stand.names(7), json!([OLD]), "the new rule's name stays");
+    assert_eq!(stand.rules(), [43]);
+    assert!(
+        !sent.iter().any(|line| line == "PUT /api/v2/policies/7"),
+        "the name was already in the policy: {sent:?}"
+    );
+}
+
+/// The same flip, with the tuned rule still on the tenant: its name is
+/// taken, and nothing changes.
+#[test]
+fn sysdig_a_tuning_that_becomes_a_rule_of_a_taken_name_changes_nothing() {
+    let stand = Stand::new(&[OLD], &[]);
+    stand.hold(42, OLD, true).hold(10, OLD, false);
+    let (outcome, sent) = deploy(&stand, &update("42", OLD, &["7"]));
+    assert_eq!(outcome.state, IdChange::Keep);
+    assert_eq!(outcome.failure.unwrap().code, sysdig::RULE_NAME_TAKEN);
+    assert!(
+        !sent.iter().any(|line| line.starts_with("POST")),
+        "{sent:?}"
+    );
+    assert_eq!(stand.rules(), [10, 42]);
+}
+
+/// A rule that becomes a tuning of another name: a replacement. The new
+/// tuning joins no policy and its name is not checked; the old rule leaves
+/// its policies, then is deleted.
+#[test]
+fn sysdig_a_rule_that_becomes_a_tuning_is_replaced() {
+    let stand = Stand::new(&[OLD, NEW], &[]);
+    stand.hold(42, OLD, false).hold(10, NEW, false);
+    let mut rule = update("42", NEW, &["7"]);
+    rule.tuning = true;
+    rule.body = serde_json::to_vec(&body(NEW, true)).unwrap();
+    let (outcome, sent) = deploy(&stand, &rule);
+    assert_eq!(outcome.failure, None, "{sent:?}");
+    assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
+    assert!(!sent.contains(&LOOKUP.to_owned()), "{sent:?}");
+    assert_eq!(stand.names(7), json!([NEW]));
+    assert_eq!(stand.rules(), [10, 43]);
+}
+
+/// A replacement of a tuning that stops after the create records the old
+/// rule as a tuning (`replaces_tuning`), and the next deploy retires it
+/// without leaving the policies that hold its name.
+#[test]
+fn sysdig_a_pending_replacement_of_a_tuning_leaves_no_policy() {
+    let stand = Stand::new(&[OLD], &[]);
+    stand.hold(42, OLD, true).hold(10, OLD, false);
+    let mut rule = update("42", NEW, &["7"]);
+    rule.tuning = true;
+    rule.body = serde_json::to_vec(&body(NEW, true)).unwrap();
+    stand.fail(
+        "DELETE",
+        "/api/secure/rules/42",
+        500,
+        r#"{"message":"boom"}"#,
+        1,
+    );
+    let (outcome, _) = deploy(&stand, &rule);
+    let pending = Replaced::new("42", OLD).with_tuning(true);
+    assert_eq!(outcome.replaces, Some(pending.clone()));
+    assert_eq!(
+        outcome.binding.as_ref().unwrap().replaces,
+        Some(pending.clone())
+    );
+
+    // The next deploy: the tuning 43 named NEW, rule 42 pending as a tuning.
+    let mut next = update("43", NEW, &["7"]);
+    next.tuning = true;
+    next.body = serde_json::to_vec(&body(NEW, true)).unwrap();
+    next.recorded = Some(Recorded::new(NEW, Vec::new()).replacing(Some(pending)));
+    let (outcome, sent) = deploy(&stand, &next);
+    assert_eq!(outcome.failure, None, "{sent:?}");
+    assert_eq!(outcome.replaces, None);
+    assert!(
+        sent.contains(&"DELETE /api/secure/rules/42".to_owned()),
+        "{sent:?}"
+    );
+    assert!(
+        !sent
+            .iter()
+            .any(|line| line.starts_with("PUT /api/v2/policies")),
+        "a tuning's name is the tuned rule's: {sent:?}"
+    );
+    assert_eq!(stand.names(7), json!([OLD]));
+}

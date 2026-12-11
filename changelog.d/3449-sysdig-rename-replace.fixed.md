@@ -2,3 +2,4 @@
   - Before any write, the new name must be free on the tenant (`sysdig_rule_name_taken`; a tuning of that name is no clash).
   - A step that fails after the create is `sysdig_deploy_partial`, naming the steps done and not done; the old rule keeps running, and the next deploy finishes the replacement before anything else.
   - A policy that held the old rule by hand is left, and named with the warning `sysdig_policy_unrecorded`: the new rule is not added to it. A delete Sysdig refuses because a policy took the rule meanwhile is `sysdig_rule_in_use`.
+  - A block that becomes a tuning (`append_to_rule`), or stops being one, is replaced the same way. Deployment state records `replaces_tuning: true` while the rule being retired is a tuning, so its retire takes no policy away from the rule it tuned.
