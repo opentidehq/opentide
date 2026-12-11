@@ -121,8 +121,16 @@ pub(crate) fn block_tenants(block: Node<'_>) -> Vec<(String, Arc<TenantNames>)> 
                         .filter_map(|t| t.as_str().map(str::to_owned))
                         .collect()
                 });
+        // A rule that names no tenants reaches the tenants the workspace
+        // configures: the snapshot of another is no tenant of the rule.
+        let configured = scoped_workspace()
+            .map(|w| w.tenants.clone())
+            .unwrap_or_default();
         all.iter()
-            .filter(|(tenant, _)| named.as_ref().is_none_or(|named| named.contains(*tenant)))
+            .filter(|(tenant, _)| match &named {
+                Some(named) => named.contains(*tenant),
+                None => configured.is_empty() || configured.contains(*tenant),
+            })
             .map(|(tenant, names)| (tenant.clone(), Arc::clone(names)))
             .collect()
     })

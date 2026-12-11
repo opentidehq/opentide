@@ -930,7 +930,7 @@ exit: 0
     },
     {
       "code": "falco_append_condition",
-      "meaning": "A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not."
+      "meaning": "An appended condition has to start with `and` or `or`; a new rule's condition must not."
     },
     {
       "code": "falco_bare_list_operand",
@@ -938,11 +938,11 @@ exit: 0
     },
     {
       "code": "falco_definition_cycle",
-      "meaning": "On a Sysdig tenant, the entries of `platforms/sysdig-falco.toml` name each other in a cycle (macros through their conditions, lists through their items), so no order deploys them."
+      "meaning": "Entries of `platforms/sysdig-falco.toml` name each other in a cycle on a tenant."
     },
     {
       "code": "falco_definition_name",
-      "meaning": "A Falco macro's or list's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword."
+      "meaning": "A Falco macro's or list's name is not a Falco identifier."
     },
     {
       "code": "falco_deprecated_field",
@@ -1966,11 +1966,11 @@ exit: 0
     },
     {
       "code": "sysdig_falco_config",
-      "meaning": "An entry of `platforms/sysdig-falco.toml` has a shape the file does not allow: an unknown key, a missing or mistyped `name`, `tenants`, `condition` or `items`, an empty `tenants`, a macro with `items`, a list with `condition`, or an appended list with no items."
+      "meaning": "`platforms/sysdig-falco.toml` has a shape the file does not allow."
     },
     {
       "code": "sysdig_falco_duplicate",
-      "meaning": "Two enabled entries of `platforms/sysdig-falco.toml` share a kind, name, append and tenant: a name has one base and one append per tenant, and a variant for another tenant lists that tenant only."
+      "meaning": "Two enabled entries of `platforms/sysdig-falco.toml` are one entry on a tenant."
     },
     {
       "code": "sysdig_falco_failed",
@@ -1990,7 +1990,7 @@ exit: 0
     },
     {
       "code": "sysdig_falco_not_deployed",
-      "meaning": "A rule names a macro or list that `platforms/sysdig-falco.toml` defines for other tenants but not for one the rule reaches (and that tenant's snapshot or the Falco defaults lack), so the name is undefined there."
+      "meaning": "A Sysdig rule names a macro or list that `platforms/sysdig-falco.toml` defines for other tenants, not for one the rule reaches."
     },
     {
       "code": "sysdig_falco_overwritten",
@@ -2010,7 +2010,7 @@ exit: 0
     },
     {
       "code": "sysdig_falco_tenant",
-      "meaning": "An entry of `platforms/sysdig-falco.toml` names a tenant that `platforms/sysdig.toml` does not configure."
+      "meaning": "An entry of `platforms/sysdig-falco.toml` names a tenant that is not a Sysdig tenant of `platforms/sysdig.toml`."
     },
     {
       "code": "sysdig_falco_unverified",

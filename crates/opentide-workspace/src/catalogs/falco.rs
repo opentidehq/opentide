@@ -23,16 +23,24 @@ pub const FILE: &str = sysdig_falco::FILE;
 
 /// The workspace at `root`: its Falco entries, in file order, and the Sysdig
 /// tenants its configuration names (which a rule that names none reaches).
-pub fn workspace(fs: &dyn FileSystem, root: &Path) -> FalcoWorkspace {
+///
+/// # Errors
+///
+/// The workspace's configuration cannot be used ([`crate::config::ConfigError`]):
+/// every command stops on it, and no name is then judged against entries or
+/// tenants it could not read.
+pub fn workspace(
+    fs: &dyn FileSystem,
+    root: &Path,
+) -> Result<FalcoWorkspace, crate::config::ConfigError> {
     let roots = Roots {
         repo: root.to_path_buf(),
         workspace: root.to_path_buf(),
         tide_workspace: false,
         ceilings: Vec::new(),
     };
-    let tenants = crate::config::load(fs, &roots)
-        .map(|configuration| configured_sysdig_tenants(configuration.resolved.tree.node()))
-        .unwrap_or_default();
+    let configuration = crate::config::load(fs, &roots)?;
+    let tenants = configured_sysdig_tenants(configuration.resolved.tree.node());
     let read = sysdig_falco::read(fs, root, &tenants);
     let definitions: Vec<Definition> = read
         .entries
@@ -40,10 +48,10 @@ pub fn workspace(fs: &dyn FileSystem, root: &Path) -> FalcoWorkspace {
         .filter(|entry| entry.enabled)
         .map(definition)
         .collect();
-    FalcoWorkspace {
+    Ok(FalcoWorkspace {
         definitions: definitions.into(),
         tenants,
-    }
+    })
 }
 
 /// An entry as name resolution reads it.
@@ -107,7 +115,7 @@ items = ["a"]
 enabled = false
 "#,
         );
-        let read = workspace(&fs, Path::new("/ws"));
+        let read = workspace(&fs, Path::new("/ws")).unwrap();
         assert_eq!(read.tenants, ["eu3", "us2"]);
         let shown: Vec<(&str, DefinitionKind, &[String])> = read
             .definitions
@@ -137,13 +145,27 @@ enabled = false
     fn no_file_no_definitions() {
         let fs = MemoryFs::new();
         fs.write("/ws/.opentide/configurations/platforms/sysdig.toml", SYSDIG);
-        let read = workspace(&fs, Path::new("/ws"));
+        let read = workspace(&fs, Path::new("/ws")).unwrap();
         assert!(read.definitions.is_empty());
         assert_eq!(read.tenants, ["eu3", "us2"]);
         assert!(
             workspace(&MemoryFs::new(), Path::new("/ws"))
+                .unwrap()
                 .tenants
                 .is_empty()
         );
+    }
+
+    /// A configuration that cannot be used is an error, not "no tenants":
+    /// no name is then judged against what could not be read.
+    #[test]
+    fn a_configuration_that_cannot_be_used_is_an_error() {
+        let fs = fs_with("");
+        fs.write(
+            "/ws/.opentide/configurations/deployment.toml",
+            "[[statuses
+",
+        );
+        assert!(workspace(&fs, Path::new("/ws")).is_err());
     }
 }

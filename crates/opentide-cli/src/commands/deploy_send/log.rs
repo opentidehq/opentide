@@ -43,7 +43,7 @@ pub(super) struct RuleResult {
     /// a lost rule's created again (#3455). On the row, so a CI log keeps it
     /// whatever happens to the job.
     pub(super) external_id: Option<String>,
-    /// What a `falco::1.0` definition's row adds (#3457): `macro` or `list`,
+    /// What a `sysdig-falco.toml` entry's row adds (#3457): `macro` or `list`,
     /// whether it appends, and the names a retirable base still has.
     pub(super) definition: Option<Definition>,
     started: Instant,

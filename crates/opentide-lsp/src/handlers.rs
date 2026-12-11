@@ -791,6 +791,11 @@ fn initialized(session: &mut Session) {
         // event, for the folder (a branch switch).
         "**/.opentide/states".to_string(),
         "**/.opentide/states/deployment".to_string(),
+        // The Falco entries deploy recorded per tenant, whose ids say which
+        // of a snapshot's appends the file's entries already account for
+        // (sysdig-falco 1.0), and their folder.
+        "**/.opentide/states/sysdig-falco/**".to_string(),
+        "**/.opentide/states/sysdig-falco".to_string(),
         // The Sysdig tenants' snapshots `opentide sync sysdig` writes, which
         // a rule's `policies` is completed and checked against (#3453) and a
         // Sysdig block's names resolve against (#3493), and their folders: a
@@ -1132,7 +1137,12 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
                     ScopeKind::Objects => {
                         session.touch_object();
                     }
-                    ScopeKind::Configuration => session.touch(),
+                    ScopeKind::Configuration => {
+                        // The Falco entries and the Sysdig tenants it names
+                        // are configuration.
+                        session.roots[root].drop_falco();
+                        session.touch();
+                    }
                 }
             }
             // A folder that is one root's layer can be another root's own
@@ -1147,6 +1157,9 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
                 }
                 session.touch();
             }
+            everything = true;
+        } else if is_falco_state(&normalized) {
+            falco_state_changed(session, &path);
             everything = true;
         } else if crate::checks::is_state_shard(&normalized) {
             // Only `validate` reads a deployment state shard: the findings
@@ -1173,6 +1186,24 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
     if everything {
         session.mark_all();
     }
+}
+
+/// A tenant's Falco state file changed: the ids deploy recorded say which
+/// appends of a snapshot are the file's already, so every open Sysdig rule's
+/// names resolve against them again.
+fn falco_state_changed(session: &Session, path: &str) {
+    if let Some(root) = session.root_for(path).and_then(|i| session.roots.get(i)) {
+        root.drop_sysdig();
+        root.drop_falco();
+    }
+    session.touch();
+}
+
+/// Whether `path` (with `/` separators) is a tenant's Falco state file or the
+/// folder holding them (`.opentide/states/sysdig-falco/`).
+fn is_falco_state(path: &str) -> bool {
+    path.ends_with("/.opentide/states/sysdig-falco")
+        || path.contains("/.opentide/states/sysdig-falco/")
 }
 
 /// Whether `path` (with `/` separators) is a Sysdig tenant's snapshot or a
@@ -1207,7 +1238,7 @@ fn configuration_changed(session: &Session, path: &str) {
     session.touch();
     if let Some(root) = session.root_for(path).and_then(|i| session.roots.get(i)) {
         // The configured Sysdig tenants a rule that names none reaches are
-        // read with the `falco::1.0` definitions.
+        // read with the `sysdig-falco.toml` entries.
         root.drop_falco();
         root.checks.borrow_mut().changed([PathBuf::from(path)]);
     }
@@ -3396,6 +3427,19 @@ fn handle_custom_highlight(params: custom::TextParams) -> Result<Value, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tenant's Falco state file, and its folder, are what the Falco
+    /// resolution watches; the deployment shards and the snapshots are not.
+    #[test]
+    fn a_falco_state_file_is_told_from_the_other_state() {
+        assert!(is_falco_state("/w/.opentide/states/sysdig-falco/eu3.json"));
+        assert!(is_falco_state("/w/.opentide/states/sysdig-falco"));
+        assert!(!is_falco_state("/w/.opentide/states/deployment/a.json"));
+        assert!(!is_falco_state("/w/.opentide/states/sysdig-falco2/a.json"));
+        assert!(!is_falco_state(
+            "/w/.opentide/catalogs/sysdig/eu3/meta.json"
+        ));
+    }
 
     /// An item that inserts its own text replaces the value typed: after a
     /// flow list's `[` or `,` and blanks, a block list's `- `, else the word.

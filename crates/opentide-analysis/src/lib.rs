@@ -98,11 +98,11 @@ pub trait WorkspaceHost {
         None
     }
 
-    /// The workspace's `sysdig-falco.toml` entries (`objects/falco-definitions/`,
+    /// The workspace's `sysdig-falco.toml` entries (`.opentide/configurations/platforms/sysdig-falco.toml`,
     /// read by `opentide_workspace::catalogs::falco::workspace`): a Sysdig
     /// block's bare names resolve against them after the block, before the
     /// snapshot, and one that does not deploy to the rule's tenant is
-    /// `sysdig_falco_not_deployed` (falco-1.0, #3493). `None` (the default):
+    /// `sysdig_falco_not_deployed` (sysdig-1.1 1.13, #3493). `None` (the default):
     /// none.
     fn falco_definitions(&self) -> Option<std::sync::Arc<opentide_core::sysdig::FalcoWorkspace>> {
         None
