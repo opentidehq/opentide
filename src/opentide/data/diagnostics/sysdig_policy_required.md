@@ -2,7 +2,7 @@
 
 A new Sysdig rule joins no runtime policy.
 
-Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`) whose `configurations.sysdig.policies` is an empty list, and shown by an editor running `opentide lsp start`. Sysdig runs only the rules a policy holds, so a rule in no policy never alerts. A block's `policies` replaces the tenant's, so an empty list does not mean "the tenant's": leave `policies` out to take them. A tuning (`append_to_rule`) joins no policy and is exempt.
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`) whose `configurations.sysdig.policies` is an empty list, and shown by an editor running `opentide lsp start`. Sysdig runs only the rules a policy holds, so a rule in no policy never alerts. A block's `policies` replaces the tenant's, so an empty list does not mean "the tenant's": leave `policies` out to take them. A tuning (`append_to_rule`) joins no policy and is exempt. `opentide deploy` also fails a rule to run with this code, before any write, when neither its block nor the tenant's setup names a policy (#3448): it neither creates the rule nor takes it out of the policies it is in.
 
 ## Example
 

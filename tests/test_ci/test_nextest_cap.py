@@ -36,8 +36,16 @@ def test_the_pull_requests_run_has_the_nightlys_cap() -> None:
         step
         for job in ci["jobs"].values()
         for step in job.get("steps", [])
-        if "--profile ci" in str(step.get("run", "")) and "nextest" in str(step.get("run", ""))
+        if "--profile" in str(step.get("run", "")) and "nextest run" in str(step.get("run", ""))
     ]
-    assert runs, "no ci job runs nextest's ci profile"
+    assert runs, "no ci job runs nextest"
     for step in runs:
         assert step["env"]["MUTANTS_TEST_AS_MB"] == cap, step.get("name")
+
+
+def test_the_pull_requests_profile_is_the_ci_profile_less_the_slow_tests() -> None:
+    """`pr` inherits `ci`'s wrappers (the cap) and only filters the tests."""
+    config = tomllib.loads((ROOT / ".config" / "nextest.toml").read_text(encoding="utf-8"))
+    pr = config["profile"]["pr"]
+    assert pr["inherits"] == "ci"
+    assert set(pr) == {"inherits", "default-filter"}

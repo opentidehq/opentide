@@ -2859,13 +2859,21 @@ pub fn state_ids(
         if !opentide_workspace::state::stores_ids(name) {
             return None;
         }
+        let sysdig = name == opentide_workspace::state::sysdig::PLATFORM;
         let mut ids = IndexMap::new();
         for (key, id) in tenants.as_object()? {
-            let id = id.as_str()?;
+            let id = if sysdig {
+                // A Sysdig binding is an object (the rule id, its name and
+                // policies, #3448), read as the workspace reads it.
+                let value = serde_json::to_value(id).ok()?;
+                opentide_workspace::state::sysdig::read(&value).ok()?.0
+            } else {
+                id.as_str()?.to_owned()
+            };
             if key.trim().is_empty() || key.trim() != key {
                 return None;
             }
-            ids.insert(key.clone(), id.to_owned());
+            ids.insert(key.clone(), id);
         }
         found.insert(name.clone(), ids);
     }
@@ -4106,6 +4114,34 @@ mod tests {
         // Another spelling of the same rule's shard makes the state unusable.
         fs.write(format!("{dir}/{}.JSON", uuid.to_uppercase()), shard);
         assert_eq!(state_id(&fs, root, uuid, "crowdstrike", "t"), None);
+    }
+
+    /// A Sysdig binding is the object deploy writes: its rule id is the one
+    /// the plan reads; a bare id makes the shard unusable (#3448).
+    #[test]
+    fn a_sysdig_binding_s_id_is_read_from_its_object() {
+        let fs = opentide_workspace::MemoryFs::new();
+        let uuid = "0000000a-0000-4000-8000-00000000000c";
+        let path = format!("/ws/.opentide/states/deployment/{uuid}.json");
+        let shard = |binding: &str| {
+            format!(
+                "{{\"schema\": \"deployment.state::1.0\", \"object_uuid\": \"{uuid}\", \
+                 \"platforms\": {{\"sysdig\": {{\"t\": {binding}}}}}}}"
+            )
+        };
+        let root = Path::new("/ws");
+        fs.write(
+            &path,
+            shard(r#"{"id": "42", "name": "Shell", "policies": [7]}"#),
+        );
+        assert_eq!(
+            state_id(&fs, root, uuid, "sysdig", "t").as_deref(),
+            Some("42")
+        );
+        fs.write(&path, shard(r#""42""#));
+        assert_eq!(state_id(&fs, root, uuid, "sysdig", "t"), None);
+        fs.write(&path, shard(r#"{"id": "42", "policies": [7]}"#));
+        assert_eq!(state_id(&fs, root, uuid, "sysdig", "t"), None);
     }
 
     /// The compiler's JSON reading of "enabled" agrees with the model's rule,

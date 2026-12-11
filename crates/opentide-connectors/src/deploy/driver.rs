@@ -4,9 +4,9 @@
 //! through the workspace's [`WriteFs`]. The host renders the [`Driven`]
 //! result (log lines, result rows, exit codes) and reads nothing else.
 //!
-//! [`apply_state`] is the only caller of `record_created` and
-//! `record_deleted`: a platform's sender cannot write an id the outcome did
-//! not settle on.
+//! [`apply_state`] and [`apply_binding`] are the only callers of
+//! `record_created`, `record_deleted` and `record_sysdig`: a platform's
+//! sender cannot write an id the outcome did not settle on.
 //!
 //! Like [`outcome`](super::outcome) this is internal to the command line and
 //! the tenant driver, with no stability promise.
@@ -15,7 +15,8 @@ use std::path::Path;
 
 use opentide_workspace::fs::WriteFs;
 use opentide_workspace::state::shard::{ExternalId, StateError};
-use opentide_workspace::state::{record_created, record_deleted};
+use opentide_workspace::state::sysdig::SysdigBinding;
+use opentide_workspace::state::{record_created, record_deleted, record_sysdig};
 
 use super::outcome::{Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle};
 use crate::connector::{
@@ -109,6 +110,44 @@ pub fn apply_state(target: &StateTarget<'_>, change: &StateChange) -> Option<Sta
     }
 }
 
+/// Applies *change* with the Sysdig *binding* the deploy left (#3448): a
+/// forget forgets; an id recorded, kept or left as it was is written as the
+/// binding, in the object form, so the policies a failed deploy joined or
+/// left are recorded too. The effect is [`StateEffect::Recorded`] only for a
+/// new id; a binding that only changed its policies says nothing.
+#[must_use]
+pub fn apply_binding(
+    target: &StateTarget<'_>,
+    change: &StateChange,
+    binding: &SysdigBinding,
+) -> Option<StateEffect> {
+    match change {
+        StateChange::Forget | StateChange::NoId | StateChange::NotANumber(_) => {
+            apply_state(target, change)
+        }
+        StateChange::Record(_) | StateChange::Keep | StateChange::None => {
+            match record_sysdig(target.fs, target.root, target.uuid, target.tenant, binding) {
+                Ok(stored) => matches!(change, StateChange::Record(_))
+                    .then_some(StateEffect::Recorded(stored)),
+                Err(error) => Some(StateEffect::Refused(error)),
+            }
+        }
+    }
+}
+
+/// The Sysdig binding *outcome* carries: a deploy's, or a failed one's
+/// partial.
+fn binding_of(outcome: &RuleOutcome) -> Option<&SysdigBinding> {
+    match outcome {
+        RuleOutcome::Done { done, .. } => done.sysdig.as_ref(),
+        RuleOutcome::RuleFailed { error, .. } | RuleOutcome::Refused { error, .. } => error
+            .partial
+            .as_deref()
+            .and_then(|partial| partial.sysdig.as_ref()),
+        RuleOutcome::Absent(_) | RuleOutcome::TenantFailed(_) | RuleOutcome::Interrupted(_) => None,
+    }
+}
+
 /// Settles *deployed* under *plan* and writes the state change it makes.
 #[must_use]
 pub fn drive(
@@ -117,7 +156,10 @@ pub fn drive(
     target: &StateTarget<'_>,
 ) -> Driven {
     let outcome = settle(deployed, plan);
-    let effect = apply_state(target, outcome.state());
+    let effect = match binding_of(&outcome) {
+        Some(binding) => apply_binding(target, outcome.state(), binding),
+        None => apply_state(target, outcome.state()),
+    };
     Driven { outcome, effect }
 }
 

@@ -48,4 +48,18 @@ exclude_globs = [
 # `paths::prefix_of` reads a Windows prefix, which std parses only on Windows (a Unix build has
 # none to read: `C:\a` is a file name there), so its mutants are unobservable on the Linux
 # nightly; `a_windows_path_has_its_prefix_read_by_std` holds it on Windows.
-exclude_re = ["replace prefix_of -> ", "in prefix_of$"]
+#
+# Two comparisons are equivalent at their boundary and pinned by file and line, so the
+# exclusion lapses when the line changes (the nightly mutates only changed lines):
+# - `gaps` (opentide-fuzz-engine, engine.rs:205), `from < end` -> `<=`: a piece that
+#   starts exactly at `end` pushes `(at, end - at)`, which the tail's `if at < end`
+#   pushes anyway, and `at` moving past `end` changes nothing after it (#3488).
+# - `chomped` (opentide-analysis, tide/yara.rs:137), `start > last` -> `>=`: `start` is
+#   a line start and `last` the source byte of the text's last byte, which sits on an
+#   indented content line, so a line start never equals it (#3488).
+exclude_re = [
+    "replace prefix_of -> ",
+    "in prefix_of$",
+    "opentide-fuzz-engine/src/engine\\.rs:205:\\d+: replace < with <= in gaps$",
+    "opentide-analysis/src/tide/yara\\.rs:137:\\d+: replace > with >= in chomped$",
+]

@@ -158,6 +158,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._answer(200, RULES[rule_id])
                 return
             if method == "DELETE":
+                held = any(RULES[rule_id]["name"] in policy["ruleNames"] for policy in POLICIES)
+                if held and not RULES[rule_id].get("details", {}).get("append"):
+                    self._answer(400, {"message": "Rule is still being used by policies"})
+                    return
                 del RULES[rule_id]
                 self._answer(204)
                 return
