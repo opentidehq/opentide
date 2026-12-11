@@ -817,7 +817,7 @@ py_model! {
     rule = ;
     fields {
         frequency: String = "`NRT`, `<n>H`, or `<n>D`, `n` a positive integer without a leading zero.",
-        lookback: Option<String> = "**Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency.",
+        lookback: Option<String> = "**Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency;\nan update then sends the one Defender applies, when it has one (Request body).",
     }
 }
 
@@ -832,7 +832,7 @@ py_model! {
         severity: Option<String> = "`Informational`, `Low`, `Medium`, `High`, or `Critical`, sent lower-cased; `Critical` is\nsent as `high`.",
         recommendation: Option<String> = "Recommended actions text. Not sent when unset. No Graph constraint.",
         techniques: Option<Vec<String>> = "MITRE ATT&CK technique or sub-technique ids (`T1528`, `T1059.001`). An empty list counts\nas unset. Left out, the techniques of the rule's objective are used. Sent grouped by\ntactic (ATT&CK).",
-        custom_details: Option<IndexMap<String,String>> = "Alert custom details: detail name to result column. Not sent when unset.",
+        custom_details: Option<IndexMap<String,String>> = "Alert custom details: detail name to result column. Unset: not sent on create, `{}` on update.",
         grouping: Option<schema::objects::platform::microsoft_defender::DefenderGrouping> = "**Beta-only.** `alert_per_event` (sent as `alertPerEvent`) or `single_alert`\n(`singleAlert`). `single_alert` groups the events of one run into one alert; it does not\nmerge alerts across runs. Omitted, Defender creates one alert per event.",
     }
 }

@@ -488,6 +488,15 @@ secrets = ["SYSDIG_SECURE_API_TOKEN"]
 cwd = "repo"
 
 [[scenario]]
+name = "golden/sync-sysdig"
+description = "sync sysdig on Sysdig's stand-in, the golden cases' cassette, recorded with the Rust CLI: the policies, the rules' summaries and the one rule name two rules share, the macros' and lists' summaries and their one name each (#3452); GETs only."
+client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json sync sysdig"]
+tenant = ["{python}", "tests/cassettes/sysdig/tenant.py"]
+routes = ["sysdig-tenant.invalid"]
+secrets = ["SYSDIG_SECURE_API_TOKEN"]
+cwd = "repo"
+
+[[scenario]]
 name = "golden/deploy-elastic"
 description = "deploy on Elastic's stand-in, the golden cases' cassette: create a rule, update one (its remote fields kept), refuse to modify a prebuilt one, delete a retired one Kibana does not hold."
 client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec {oracle}/opentide --repo \"$HOME/ws\" --json deploy --platform elastic --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]

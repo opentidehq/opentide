@@ -1125,7 +1125,8 @@ pub struct DefenderSchedule {
     /// `NRT`, `<n>H`, or `<n>D`, `n` a positive integer without a leading zero.
     #[schemars(extend("examples" = ["1H", "NRT", "1D"]))]
     pub frequency: String,
-    /// **Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency.
+    /// **Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency;
+    /// an update then sends the one Defender applies, when it has one (Request body).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lookback: Option<String>,
 }
@@ -1157,7 +1158,7 @@ pub struct DefenderAlert {
     /// tactic (ATT&CK).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub techniques: Option<Vec<String>>,
-    /// Alert custom details: detail name to result column. Not sent when unset.
+    /// Alert custom details: detail name to result column. Unset: not sent on create, `{}` on update.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_details: Option<IndexMap<String, String>>,
     /// **Beta-only.** `alert_per_event` (sent as `alertPerEvent`) or `single_alert`

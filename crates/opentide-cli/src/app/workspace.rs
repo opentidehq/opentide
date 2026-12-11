@@ -1,9 +1,9 @@
-//! The workspace commands: `setup`, `doctor`, `migrate` and `tui`.
+//! The workspace commands: `setup`, `doctor`, `migrate`, `sync` and `tui`.
 
 use super::Run;
 use super::dispatch::Line;
 use crate::mode::Mode;
-use crate::tree::{DoctorArgs, MigrateArgs, MigrateCommand, RootCommand};
+use crate::tree::{DoctorArgs, MigrateArgs, MigrateCommand, RootCommand, SyncArgs, SyncCommand};
 use std::io::Write;
 
 impl Run<'_> {
@@ -27,10 +27,31 @@ impl Run<'_> {
                 self.env,
                 &self.cwd,
             ),
+            RootCommand::Sync(SyncArgs {
+                command: Some(SyncCommand::Sysdig(args)),
+            }) => self.sync_sysdig(args),
             RootCommand::Tui(_) => return self.run_tui(out, err).map(Some),
             _ => return Ok(None),
         };
         self.emit_report(&report, out, err).map(Some)
+    }
+
+    /// `opentide sync sysdig`, from its parsed arguments (#3452).
+    fn sync_sysdig(&self, args: &crate::tree::SyncSysdigArgs) -> crate::commands::Report {
+        let interrupt = self.host.interrupt.clone();
+        let interrupted = move || interrupt.requested();
+        crate::commands::sync::run(
+            &args.into(),
+            &crate::commands::sync::Context {
+                repo: self.globals.repo.as_deref(),
+                env: self.env,
+                cwd: &self.cwd,
+                proxy: self.globals.proxy.as_deref(),
+                interrupted: &interrupted,
+                now: jiff::Timestamp::now(),
+                text: self.mode != Mode::Json,
+            },
+        )
     }
 
     /// `opentide doctor`, from its parsed arguments.

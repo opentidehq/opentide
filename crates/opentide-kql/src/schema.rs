@@ -1171,6 +1171,8 @@ pub(crate) fn primary_type(primary: &Primary<'_>, input: &Schema) -> Option<Stri
                 "toint" => "int",
                 "tolong" | "strlen" | "array_length" => "long",
                 "todouble" | "toreal" => "real",
+                "todecimal" => "decimal",
+                "toguid" => "guid",
                 "tobool" | "toboolean" | "isempty" | "isnotempty" | "isnull" | "isnotnull" => {
                     "bool"
                 }
@@ -1178,10 +1180,9 @@ pub(crate) fn primary_type(primary: &Primary<'_>, input: &Schema) -> Option<Stri
                 "count" | "countif" | "dcount" | "dcountif" => "long",
                 "make_set" | "make_list" | "make_bag" | "make_set_if" | "make_list_if" => "dynamic",
                 "avg" | "avgif" | "stdev" | "variance" => "real",
-                "totimespan" => "timespan",
-                "todynamic" | "parse_json" | "pack" | "bag_pack" | "pack_array" | "split" => {
-                    "dynamic"
-                }
+                "totimespan" | "totime" => "timespan",
+                "todynamic" | "toobject" | "parse_json" | "pack" | "bag_pack" | "pack_array"
+                | "split" => "dynamic",
                 _ => return None,
             };
             Some(t.into())
