@@ -508,7 +508,12 @@ fn deploy(
     // A workspace with a `sysdig-falco.toml` has entries to deploy even when
     // no rule file changed (#3457); one without plans and sends what it did
     // before.
-    let falco = deploy_definitions::file_present(workspace);
+    // Only a full run reconciles the file; a narrowed one writes what its
+    // rules name and has nothing to send when no rule changed.
+    let falco = deploy_definitions::file_present(workspace)
+        && runs.contains(&StatusStrategy::Release)
+        && args.uuids.is_empty()
+        && args.files.is_empty();
     let deployment = deployment(
         args,
         &reads,

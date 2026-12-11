@@ -722,17 +722,20 @@ pub fn load_state(fs: &dyn FileSystem, root: &Path, tenant: &str) -> Result<Stat
         }
         let here = (entry.kind.clone(), entry.name.clone(), entry.append);
         if let Some(before) = &previous {
-            if *before == here {
-                return Err(shape(
-                    &path,
-                    &format!("holds {} '{}' twice", entry.kind, entry.name),
-                ));
-            }
-            if *before > here {
-                return Err(shape(
-                    &path,
-                    "is not sorted by kind, name, then append (false first)",
-                ));
+            match before.cmp(&here) {
+                std::cmp::Ordering::Equal => {
+                    return Err(shape(
+                        &path,
+                        &format!("holds {} '{}' twice", entry.kind, entry.name),
+                    ));
+                }
+                std::cmp::Ordering::Greater => {
+                    return Err(shape(
+                        &path,
+                        "is not sorted by kind, name, then append (false first)",
+                    ));
+                }
+                std::cmp::Ordering::Less => {}
             }
         }
         previous = Some(here);
@@ -764,10 +767,8 @@ fn is_name_pattern(name: &str) -> bool {
 pub fn save_state(fs: &dyn WriteFs, root: &Path, state: &State) -> io::Result<()> {
     let path = state_path(root, &state.tenant);
     if state.entries.is_empty() {
-        return match fs.remove_durable(&path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            other => other,
-        };
+        // Both filesystems accept a file that is already gone.
+        return fs.remove_durable(&path);
     }
     let mut text = serde_json::to_string_pretty(state).map_err(io::Error::other)?;
     text.push('\n');
@@ -787,6 +788,67 @@ mod tests {
 
     fn codes(read: &Read) -> Vec<&'static str> {
         read.issues.iter().map(|issue| issue.code).collect()
+    }
+
+    #[test]
+    fn state_names_follow_the_falco_identifier_pattern() {
+        for (name, valid) in [
+            ("a", true),
+            ("_x1", true),
+            ("Z9_", true),
+            ("", false),
+            ("9a", false),
+            ("-a", false),
+            ("a-b", false),
+            ("a b", false),
+        ] {
+            assert_eq!(is_name_pattern(name), valid, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn removing_a_state_entry_keeps_the_others() {
+        let key = |name: &str| Key {
+            kind: Kind::List,
+            name: name.into(),
+            append: false,
+        };
+        let mut state = State::empty("eu3");
+        state.put(StateEntry::new(&key("a"), "1", None));
+        state.put(StateEntry::new(&key("b"), "2", None));
+        assert_eq!(state.remove(&key("b")).map(|e| e.id), Some("2".to_owned()));
+        assert!(state.get(&key("a")).is_some());
+        assert!(state.get(&key("b")).is_none());
+        assert!(state.remove(&key("c")).is_none());
+        assert!(state.get(&key("a")).is_some());
+    }
+
+    #[test]
+    fn cycles_are_found_per_tenant_and_self_or_unknown_names_are_not_cycles() {
+        let one = |extra: &str| codes(&config(extra));
+        let cyc = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"b\"\n[[macros]]\nname = \"b\"\ntenants = [\"eu3\"]\ncondition = \"a\"\n";
+        assert_eq!(one(cyc), ["falco_definition_cycle"]);
+        let split = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"b\"\n[[macros]]\nname = \"b\"\ntenants = [\"us2\"]\ncondition = \"a\"\n";
+        assert!(one(split).is_empty());
+        let selfish = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"a and x\"\n";
+        assert!(one(selfish).is_empty());
+        let chain = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"b\"\n[[macros]]\nname = \"b\"\ntenants = [\"eu3\"]\ncondition = \"c\"\n[[macros]]\nname = \"c\"\ntenants = [\"eu3\"]\ncondition = \"x\"\n";
+        assert!(one(chain).is_empty());
+        let disabled = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"b\"\n[[macros]]\nname = \"b\"\ntenants = [\"eu3\"]\ncondition = \"a\"\nenabled = false\n";
+        assert!(one(disabled).is_empty());
+        let longer = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"b\"\n[[macros]]\nname = \"b\"\ntenants = [\"eu3\"]\ncondition = \"c\"\n[[macros]]\nname = \"c\"\ntenants = [\"eu3\"]\ncondition = \"a\"\n";
+        assert_eq!(one(longer), ["falco_definition_cycle"]);
+    }
+
+    #[test]
+    fn an_empty_list_is_an_issue_only_when_it_appends() {
+        let list = |append: bool| {
+            config(&format!(
+                "[[lists]]\nname = \"a\"\ntenants = [\"eu3\"]\nitems = []\nappend = {append}\n"
+            ))
+        };
+        assert!(codes(&list(false)).is_empty());
+        assert_eq!(codes(&list(true)), ["sysdig_falco_config"]);
     }
 
     #[test]
