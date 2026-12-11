@@ -1134,6 +1134,11 @@ def test_the_rust_tests_run_in_the_shards_changes_plans() -> None:
     assert '-E "${FILTER}"' in nextest["run"]
     save = next(s for s in job["steps"] if s.get("name") == "Save the compiler cache")
     assert "strategy.job-index == 0" in save["with"]["save"]
+    # Saved right after the build passed: the tests (24 minutes on a push) and a failed
+    # test or check neither delay nor hold back the refresh.
+    names = [s.get("name") for s in job["steps"]]
+    assert names.index("Save the compiler cache") == names.index("Build the Rust tests") + 1
+    assert "if" not in save
     outputs = jobs["changes"]["outputs"]
     assert {"shards", "profile"} <= set(outputs)
     assert not {"packages", "features", "filter"} & set(outputs)

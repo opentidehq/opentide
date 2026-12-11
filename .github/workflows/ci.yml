@@ -847,6 +847,19 @@ jobs:
           read -ra feature_args <<< "${FEATURES}"
           cargo nextest run --no-run --locked "${pkg_args[@]}" "${feature_args[@]}" --timings
 
+      # Right after the build, which is the job's every compile: a push's tests
+      # take 24 minutes more (2026-12), and a save at the job's end also waited
+      # for them to pass, so a failed test or specifications check (development's
+      # vocabulary drift, 2026-12) kept a stale copy for the next pull requests.
+      # sccache's entries are content-addressed: a build that passed is worth
+      # keeping whatever its tests say. One job saves: a push's only one, or a
+      # pull request's first when its base has no copy of the family.
+      - name: Save the compiler cache
+        uses: ./.github/actions/sccache-save
+        with:
+          key: ${{ steps.sccache.outputs.key }}
+          save: ${{ strategy.job-index == 0 && steps.sccache.outputs.save == 'true' }}
+
       # The tests' build left the binaries its tests run in target/debug,
       # with the tests' features: xtask and the language server when they are
       # affected (a change that reaches neither changes nothing they check).
@@ -1016,15 +1029,6 @@ jobs:
           name: cargo-timings-${{ strategy.job-index }}
           path: target/cargo-timings/cargo-timing.html
           retention-days: 7
-
-      - name: Save the compiler cache
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/sccache-save
-        with:
-          key: ${{ steps.sccache.outputs.key }}
-          # One job saves: a push's only one, or a pull request's first when its
-          # base has no copy of the family.
-          save: ${{ job.status == 'success' && strategy.job-index == 0 && steps.sccache.outputs.save == 'true' }}
 
   # The Python package as a package (Python is the packaging layer): its
   # surface (the SDK, the models, the plugin API, the console script) and the

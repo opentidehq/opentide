@@ -122,6 +122,12 @@ pub struct Context {
     /// hover name a source as Sysdig does (`awscloudtrail`). `false`: plain
     /// Falco (a raw `.falco` file).
     pub sysdig: bool,
+    /// The snapshotted tenants the rule deploys to, each with what its
+    /// committed snapshot defines (sysdig-1.1 1.7, #3493). Not empty: a bare
+    /// name resolves against the block and every one of them, never the
+    /// bundled Falco defaults, and one that a tenant lacks is an error that
+    /// names it. Empty (no snapshot): the bundled defaults, and a warning.
+    pub tenants: Vec<(String, std::sync::Arc<opentide_core::sysdig::TenantNames>)>,
 }
 
 impl Context {
@@ -147,15 +153,96 @@ impl Context {
     /// A source the catalogue does not know (a plugin's) is not judged: any
     /// default macro may be the one it uses.
     fn is_macro(&self, name: &str) -> bool {
-        self.macros.contains_key(name)
-            || Catalog::cached()
-                .macros
-                .get(name)
-                .is_some_and(|m| !self.known_source() || m.source == self.source())
+        if self.macros.contains_key(name) {
+            return true;
+        }
+        if self.snapshotted() {
+            return self.lacking_macro(name).is_empty();
+        }
+        Catalog::cached()
+            .macros
+            .get(name)
+            .is_some_and(|m| !self.known_source() || m.source == self.source())
     }
 
     fn is_list(&self, name: &str) -> bool {
-        self.lists.contains_key(name) || Catalog::cached().lists.contains_key(name)
+        if self.lists.contains_key(name) {
+            return true;
+        }
+        if self.snapshotted() {
+            return self.lacking_list(name).is_empty();
+        }
+        Catalog::cached().lists.contains_key(name)
+    }
+
+    /// With a snapshot, a name among a list operator's values in
+    /// parentheses that reads as a list, one of the bundled defaults or of
+    /// some tenant, but that the block or some tenant lacks: that tenant
+    /// compares it as the value itself (sysdig-1.1 1.7). Without a snapshot
+    /// a name in parentheses is a value.
+    pub(crate) fn unknown_listed(&self, name: &str) -> bool {
+        self.snapshotted()
+            && !self.is_list(name)
+            && (Catalog::cached().lists.contains_key(name)
+                || self
+                    .tenants
+                    .iter()
+                    .any(|(_, names)| names.lists.contains_key(name)))
+    }
+
+    /// Some tenant the rule deploys to has a committed snapshot
+    /// ([`Context::tenants`]).
+    pub fn snapshotted(&self) -> bool {
+        !self.tenants.is_empty()
+    }
+
+    /// The snapshotted tenants whose snapshot defines no macro `name`.
+    pub fn lacking_macro(&self, name: &str) -> Vec<&str> {
+        self.tenants
+            .iter()
+            .filter(|(_, names)| !names.macros.contains_key(name))
+            .map(|(tenant, _)| tenant.as_str())
+            .collect()
+    }
+
+    /// The snapshotted tenants whose snapshot defines no list `name`.
+    pub fn lacking_list(&self, name: &str) -> Vec<&str> {
+        self.tenants
+            .iter()
+            .filter(|(_, names)| !names.lists.contains_key(name))
+            .map(|(tenant, _)| tenant.as_str())
+            .collect()
+    }
+
+    /// What the snapshotted tenants define as the macro `name`: each
+    /// distinct condition, with the tenants that give it, in tenant order.
+    /// Empty when no tenant defines it.
+    pub fn tenant_macro(&self, name: &str) -> Vec<(&str, Vec<&str>)> {
+        self.tenant_definitions(|names| names.macros.get(name).map(String::as_str))
+    }
+
+    /// What the snapshotted tenants define as the list `name`: each
+    /// distinct list of items, with the tenants that give it, in tenant
+    /// order. Empty when no tenant defines it.
+    pub fn tenant_list(&self, name: &str) -> Vec<(&[String], Vec<&str>)> {
+        self.tenant_definitions(|names| names.lists.get(name).map(Vec::as_slice))
+    }
+
+    fn tenant_definitions<'a, T: PartialEq + ?Sized>(
+        &'a self,
+        get: impl Fn(&'a opentide_core::sysdig::TenantNames) -> Option<&'a T>,
+    ) -> Vec<(&'a T, Vec<&'a str>)> {
+        let mut out: Vec<(&T, Vec<&str>)> = Vec::new();
+        for (tenant, names) in &self.tenants {
+            let Some(definition) = get(names) else {
+                continue;
+            };
+            match out.iter_mut().find(|(seen, _)| *seen == definition) {
+                Some((_, tenants)) => tenants.push(tenant),
+                None => out.push((definition, vec![tenant.as_str()])),
+            }
+        }
+        out
     }
 
     /// The source is one the catalogue knows, so its fields can be checked.
@@ -222,6 +309,17 @@ fn setting_context(setting: &opentide_highlight::Setting<'_>) -> Context {
         }
     } else {
         Context::default()
+    }
+}
+
+/// Tenants as a finding names them: `` tenant `eu3` `` or
+/// `` tenants `eu3`, `us2` ``.
+pub fn tenants_shown(tenants: &[&str]) -> String {
+    let names: Vec<String> = tenants.iter().map(|t| format!("`{t}`")).collect();
+    if names.len() == 1 {
+        format!("tenant {}", names[0])
+    } else {
+        format!("tenants {}", names.join(", "))
     }
 }
 
