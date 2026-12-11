@@ -223,6 +223,24 @@ pub fn judge(name: &str) -> Verdict {
     }
 }
 
+/// What a Sysdig tenant defines, by name, as its committed snapshot holds it
+/// (`opentide sync sysdig`, sysdig-1.1 "Tenant snapshot"): what a rule
+/// deployed to the tenant can name (opentidehq/opentide#3493, part c).
+/// With a snapshot, a bare name resolves against the rule's block and this
+/// only: the bundled Falco defaults are not consulted (sysdig-1.1 1.7).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TenantNames {
+    /// The macros, by name, with their conditions.
+    pub macros: std::collections::BTreeMap<String, String>,
+    /// The lists, by name, with their items in the tenant's order.
+    pub lists: std::collections::BTreeMap<String, Vec<String>>,
+    /// The rules' names.
+    pub rules: std::collections::BTreeSet<String>,
+}
+
+/// Every snapshotted tenant's [`TenantNames`], by tenant name.
+pub type Tenants = std::collections::BTreeMap<String, std::sync::Arc<TenantNames>>;
+
 #[cfg(test)]
 mod tests {
     use super::*;

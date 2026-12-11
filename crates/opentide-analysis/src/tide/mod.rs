@@ -52,7 +52,7 @@ use std::sync::Arc;
 use yaml::YamlNode;
 
 pub use elastic::{ElasticTenant, duration_millis, elastic_query_language, elastic_tenants};
-pub use falco::falco_context;
+pub use falco::{falco_context, with_sysdig_tenants};
 pub use field_tokens::{FieldSyntax, platform_field_syntax};
 pub use injection::hunt_query_language;
 pub use intel::{

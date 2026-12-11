@@ -3,7 +3,7 @@ source: crates/opentide-cli/tests/common/snapshot.rs
 description: validate/json/tide-corpus-sysdig-upstream-source/fix-sysdig-upstream-source
 ---
 args: opentide --json validate --fix
-exit: 0
+exit: 1
 
 ━━━ stdout · json, 1 lines
 {
@@ -22,7 +22,7 @@ exit: 0
     },
     "schema": {
       "check": "schema",
-      "status": "passed"
+      "status": "failed"
     },
     "uuid-format": {
       "check": "uuid-format",
@@ -31,8 +31,15 @@ exit: 0
   },
   "command": "validate",
   "duration_ms": 0,
-  "exit_code": 0,
-  "failure": null,
+  "error": "Validation failed",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "issues_found",
+    "crash_log": null,
+    "message": "Validation failed",
+    "suggestion": null
+  },
   "fixed": [
     {
       "after": "awscloudtrail",
@@ -42,12 +49,48 @@ exit: 0
       "path": "objects/rules/rule-0013-sysdig-falco.yaml"
     }
   ],
-  "message": "Validation passed",
-  "next_actions": [],
-  "ok": true,
+  "message": "Validation failed",
+  "next_actions": [
+    {
+      "command": "opentide --json explain sysdig_policy_required",
+      "reason": "how to fix it"
+    },
+    {
+      "command": "opentide --json validate",
+      "reason": "check again"
+    }
+  ],
+  "ok": false,
   "report": {
-    "issues": [],
-    "ok": true,
+    "issues": [
+      {
+        "code": "sysdig_policy_required",
+        "column": 3,
+        "context": {
+          "platform": "sysdig"
+        },
+        "end_column": 9,
+        "end_line": 24,
+        "explain": "opentide explain sysdig_policy_required",
+        "field_path": [
+          "configurations",
+          "sysdig",
+          "policies"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0013-sysdig-falco.yaml",
+        "fix": null,
+        "help": "name a policy id in the block's policies, or add one to the tenant's [tenants.setup.policies] under its type",
+        "line": 24,
+        "message": "tenant \"staging\": the rule joins no Sysdig policy: its block names no policies, and the tenant names none of type awscloudtrail (its source is awscloudtrail); Sysdig runs only the rules a policy holds",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-0000005d1a90",
+        "path": "objects/rules/rule-0013-sysdig-falco.yaml",
+        "severity": "error",
+        "suggestion": "name a policy id in the block's policies, or add one to the tenant's [tenants.setup.policies] under its type",
+        "yaml_line": 23
+      }
+    ],
+    "ok": false,
     "stats": {
       "id_workers": "<CORES>",
       "object_workers": "<CORES>",
@@ -60,10 +103,10 @@ exit: 0
     "warnings": []
   },
   "schema_version": 1,
-  "status": "passed",
+  "status": "failed",
   "summary": {
-    "errors": 0,
-    "files": 0,
+    "errors": 1,
+    "files": 1,
     "fixable": 0,
     "fixed": 1,
     "objects": 12,

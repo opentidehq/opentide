@@ -55,7 +55,7 @@ fn rule(uuid: &str, platform: &str, extra: &str) -> String {
 
 const SYSDIG: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"one\"\n\
     description = \"d\"\n[tenants.setup]\nssl = true\nurl = \"https://s.example.org\"\n\
-    api_token = \"$SYSDIG_TOKEN\"\n";
+    api_token = \"$SYSDIG_TOKEN\"\npolicies = { falco = [{ id = 7 }] }\n";
 
 /// A fresh workspace: Sysdig with one tenant, a rule that compiles and one
 /// that cannot (`priority: urgent`).

@@ -39,12 +39,14 @@ pub fn describe_error(kind: ErrorKind, message: &str) -> String {
     }
 }
 
-/// The finding code of an error kind: `missing_field`, `unknown_key`, or
+/// The finding code of an error kind: `missing_field`, `unknown_key`, a
+/// constraint's own code (Sysdig's `sysdig_tenant_policies`), or
 /// `schema_validation`.
 pub fn code_of(kind: ErrorKind) -> &'static str {
     match kind {
         ErrorKind::Missing => super::codes::MISSING_FIELD,
         ErrorKind::UnknownKey => super::codes::UNKNOWN_KEY,
+        ErrorKind::Constraint(code) => code,
         _ => super::codes::SCHEMA_VALIDATION,
     }
 }
