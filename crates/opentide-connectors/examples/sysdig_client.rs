@@ -42,8 +42,8 @@ type Failed = Box<dyn Error>;
 /// The tide corpus's Sysdig rule.
 const RULE: &str = "tests/fixtures/tide_corpus/current/objects/rules/rule-0013-sysdig-falco.yaml";
 const UUID: &str = "00000000-0000-4000-8003-0000005d1a90";
-/// The tenant's runtime policy.
-const POLICY: &str = "opentide managed detections";
+/// The tenant's runtime policy, by its id ("opentide managed detections").
+const POLICY: &str = "7";
 /// The scenario's tenant.
 const SETUP: &str = "ssl = true\nurl = \"https://sysdig-tenant.invalid/\"\n\
                      api_token = \"$SYSDIG_SECURE_API_TOKEN\"\n";
@@ -96,9 +96,6 @@ fn step(
         disable: strategy == StatusStrategy::Disablement,
         policies: policies.iter().map(|policy| (*policy).to_owned()).collect(),
         recorded: None,
-        // The cassette's policy, by name, as a tenant setup names it until
-        // #3447 (2/2).
-        tenant_names: true,
         recreate_refusal: None,
     })
 }
@@ -149,7 +146,7 @@ fn main() -> Result<(), Failed> {
         step(update("43"), "STAGING", None, &[POLICY])?,
         step(update("99"), "DISABLED", None, &[POLICY])?,
         step(Action::Create, "STAGING", None, &[POLICY])?,
-        step(Action::Create, "STAGING", None, &[POLICY, "No such policy"])?,
+        step(Action::Create, "STAGING", None, &[POLICY, "99"])?,
         step(Action::Create, "STAGING", Some("Rejected rule"), &[POLICY])?,
         step(update("401"), "STAGING", None, &[POLICY])?,
     ];

@@ -275,7 +275,6 @@ fn update(id: &str, name: &str, policies: &[&str]) -> RuleDeploy {
         disable: false,
         policies: policies.iter().map(|policy| (*policy).to_owned()).collect(),
         recorded: None,
-        tenant_names: false,
         recreate_refusal: None,
     }
 }

@@ -2049,6 +2049,10 @@ exit: 0
       "meaning": "A Sysdig tenant's snapshot could not be read from the tenant, or written into the workspace."
     },
     {
+      "code": "sysdig_tenant_policies",
+      "meaning": "A Sysdig tenant's `policies` is not a table of policy types, each an array of `{ id, name }`."
+    },
+    {
       "code": "sysdig_tenant_unauthorized",
       "meaning": "A Sysdig tenant refused the API token."
     },
@@ -2393,13 +2397,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "595 diagnostic codes",
+  "message": "596 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 595
+    "codes": 596
   }
 }
 

@@ -512,6 +512,25 @@ fn walk(node: &toml::Value, env: &Env, found: &mut Found, tenant: bool) {
     }
 }
 
+/// `platforms/sysdig.toml` without each tenant's `[tenants.setup.policies]`:
+/// policy ids and labels, which rule blocks commit and deploy prints, not
+/// the tenant's identity (#3447). Another platform's `policies` is walked.
+fn without_sysdig_policies(document: &mut toml::Value) {
+    let Some(tenants) = document
+        .get_mut("tenants")
+        .and_then(toml::Value::as_array_mut)
+    else {
+        return;
+    };
+    for tenant in tenants {
+        if let Some(setup) = tenant.get_mut("setup").and_then(toml::Value::as_table_mut)
+            && setup.get("policies").is_some_and(toml::Value::is_table)
+        {
+            setup.remove("policies");
+        }
+    }
+}
+
 /// A redactor for this environment and these workspaces' tenants and sharing
 /// destinations.
 pub fn workspace_redactor(workspaces: &[PathBuf], env: &Env) -> Redactor {
@@ -541,9 +560,12 @@ pub fn workspace_redactor(workspaces: &[PathBuf], env: &Env) -> Redactor {
                 continue;
             }
             seen.push(resolved);
-            let Some(document) = read_toml(&path) else {
+            let Some(mut document) = read_toml(&path) else {
                 continue;
             };
+            if path.file_stem().is_some_and(|stem| stem == "sysdig") {
+                without_sysdig_policies(&mut document);
+            }
             walk(&document, env, &mut found, destinations);
         }
     }
@@ -879,6 +901,58 @@ mod tests {
             redactor.redact("4242424 777 1234567890 lab"),
             "4242424 777 *** ***"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A Sysdig tenant's `[tenants.setup.policies]` holds policy ids and
+    /// labels, which deploy prints in its warnings: none is hidden, while the
+    /// tenant's own name, host and identifying keys still are (#3447).
+    #[test]
+    fn a_sysdig_tenants_policy_ids_and_labels_stay_readable() {
+        let dir = std::env::temp_dir().join(format!(
+            "opentide-cli-redact-policies-{}",
+            std::process::id()
+        ));
+        let platforms = dir.join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(
+            platforms.join("sysdig.toml"),
+            "[[tenants]]\nname = \"eu3-lab\"\n[tenants.setup]\nurl = \"https://eu3.sysdig.example\"\n\
+             account_id = 1234567890\n[tenants.setup.policies]\nfalco = [{ id = 10150401, name = \
+             \"runtime detections\" }]\n",
+        )
+        .unwrap();
+        let redactor = workspace_redactor(std::slice::from_ref(&dir), &Env::default());
+        assert_eq!(
+            redactor.redact("policy 10150401 'runtime detections' eu3.sysdig.example 1234567890"),
+            "policy 10150401 'runtime detections' *** ***"
+        );
+        assert!(
+            !redactor
+                .names
+                .iter()
+                .any(|name| name == "runtime detections")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Another platform's `policies` table under a tenant is still read for
+    /// what identifies the tenant: only Sysdig's is skipped.
+    #[test]
+    fn another_platforms_policies_table_is_still_read() {
+        let dir = std::env::temp_dir().join(format!(
+            "opentide-cli-redact-other-policies-{}",
+            std::process::id()
+        ));
+        let platforms = dir.join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(
+            platforms.join("splunk.toml"),
+            "[[tenants]]\nname = \"lab\"\n[tenants.setup.policies]\naccount_id = 1234567890\n",
+        )
+        .unwrap();
+        let redactor = workspace_redactor(std::slice::from_ref(&dir), &Env::default());
+        assert_eq!(redactor.redact("1234567890"), "***");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

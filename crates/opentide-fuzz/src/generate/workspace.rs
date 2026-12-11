@@ -803,7 +803,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("workspace.rs"),
-            0x2473_9c7f_5851_9012,
+            0xd168_e89c_b451_098d,
             |written| {
                 for seed in 0..300 {
                     written.add(&drawn(&spread(seed)));
