@@ -192,7 +192,7 @@ fn a_datadog_send_resolves_the_rules_it_names_and_a_disable_needs_none() {
     .into_iter()
     .collect();
     let tenant_name = table.name.clone();
-    let send = datadog_request(
+    let created = datadog_request(
         &cx,
         &rule,
         &table,
@@ -204,8 +204,8 @@ fn a_datadog_send_resolves_the_rules_it_names_and_a_disable_needs_none() {
         },
     )
     .unwrap();
-    let sent = body(&send);
-    assert_eq!(sent["queries"][0]["query"], "@workflow.rule.id:(id-a)");
+    let payload = body(&created);
+    assert_eq!(payload["queries"][0]["query"], "@workflow.rule.id:(id-a)");
     let none = opentide_compile::datadog::RuleIds::new();
     let disable = datadog_request(
         &cx,

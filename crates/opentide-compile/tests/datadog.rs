@@ -846,6 +846,10 @@ fn the_1_2_forms_compile_to_the_spec_s_requests() {
 /// `<rule:UUID>`; a deploy whose tenant records no id for one fails with
 /// `datadog_rule_reference`, naming both rules and the tenant.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "each path of a reference: resolved, missing, named, two in one query"
+)]
 fn rule_references_resolve_or_fail() {
     let text = fixture("rule-datadog-signal-correlation-1.2.yaml");
     let dry = body(&text, StatusStrategy::Release, None);
