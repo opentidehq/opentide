@@ -839,6 +839,23 @@ mod tests {
     }
 
     #[test]
+    fn hover_needs_both_a_snapshot_and_the_policies_list() {
+        // No snapshot: nothing to say, even over a policy id.
+        let source = rule("    policies:\n      - 101\n");
+        let offset = source.find("101").unwrap() + 1;
+        let cursor = crate::tide::yaml_path::yaml_cursor(&source, offset);
+        assert!(in_policies(&cursor));
+        assert!(hover(&source, offset, &cursor, &[]).is_none());
+        // A snapshot, but a number outside `policies` (the YAML does not
+        // parse, so the digits around the cursor would be read).
+        let typing = "name: r7\nconfigurations:\n  sysdig:\n    policies: [101, \n";
+        let offset = typing.find("r7").unwrap() + 1;
+        let cursor = crate::tide::yaml_path::yaml_cursor(typing, offset);
+        assert!(!in_policies(&cursor));
+        assert!(hover(typing, offset, &cursor, &tenants()).is_none());
+    }
+
+    #[test]
     fn hover_names_the_policy_and_its_state_per_tenant() {
         let source = rule("    policies:\n      - 101  # Runtime\n      - 999\n");
         let md = hover_at(&source, "101").unwrap();
