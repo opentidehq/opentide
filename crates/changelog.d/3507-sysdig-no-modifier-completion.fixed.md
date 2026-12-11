@@ -1,0 +1,2 @@
+#### `opentide-falco`
+- **Completion no longer offers operator modifiers in a Sysdig block** ([#3507](https://github.com/opentidehq/opentide/issues/3507)). Sysdig refuses `= anyof`, `startswith oneof`, `contains allof` and every other modified operator on every source (`falco_modifier_unsupported`), yet the editor still suggested them. A Sysdig block now gets the plain operators only, and the hover on `anyof`, `oneof` or `allof` there says Sysdig refuses it and what to write instead. Plain Falco is unchanged.

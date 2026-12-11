@@ -153,8 +153,28 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
         _ => KEYWORDS
             .iter()
             .find(|(k, _)| *k == word)
-            .map(|(k, d)| format!("**`{k}`** (Falco)\n\n{d}\n\n[Falco docs]({FALCO_DOCS})")),
+            .map(|(k, d)| keyword_hover(k, d, ctx)),
     }
+}
+
+/// A keyword's hover. In a Sysdig block an operator modifier says Sysdig
+/// refuses it (`falco_modifier_unsupported`) in place of the libsinsp
+/// release that added it.
+fn keyword_hover(k: &str, doc: &str, ctx: &Context) -> String {
+    if ctx.sysdig && expr::MODIFIERS.contains(&k) {
+        let what = doc.split(" Needs libsinsp").next().unwrap_or(doc);
+        // What to write instead, as `falco_modifier_unsupported` says it.
+        let instead = if k == "allof" {
+            "expand it as `(field op a and field op b)`".to_string()
+        } else {
+            format!("write `in (...)` for `= {k}`, or expand it as `(field op a or field op b)`")
+        };
+        return format!(
+            "**`{k}`** (Falco)\n\n{what}\n\nSysdig refuses the `{k}` modifier on every source \
+             (`falco_modifier_unsupported`): {instead}.\n\n[Falco docs]({FALCO_DOCS})"
+        );
+    }
+    format!("**`{k}`** (Falco)\n\n{doc}\n\n[Falco docs]({FALCO_DOCS})")
 }
 
 /// The differing definitions later default rules files give a name, for hover.
@@ -414,8 +434,10 @@ fn field_item(field: &Field) -> CompletionItem {
 }
 
 /// The comparison operators a field's type accepts, with their modified forms
-/// (libsinsp's `flt_is_comparable`).
-fn operator_items(field: Option<&Field>) -> Vec<CompletionItem> {
+/// (libsinsp's `flt_is_comparable`). `modifiers` false leaves the modified
+/// forms (`= anyof`, `startswith oneof`) out: a Sysdig block refuses every one
+/// of them (`falco_modifier_unsupported`).
+fn operator_items(field: Option<&Field>, modifiers: bool) -> Vec<CompletionItem> {
     let mut items = Vec::new();
     let doc = |op: &str| {
         KEYWORDS
@@ -431,6 +453,9 @@ fn operator_items(field: Option<&Field>) -> Vec<CompletionItem> {
         let mut item = CompletionItem::new(*op, "operator");
         item.documentation = doc(op);
         items.push(item);
+    }
+    if !modifiers {
+        return items;
     }
     for op in expr::OPERATORS {
         for m in expr::MODIFIERS {
@@ -527,7 +552,7 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
         }
         Spot::Operator(at) => {
             let field = resolve_field(&toks, at, ctx);
-            items.extend(operator_items(field));
+            items.extend(operator_items(field, !ctx.sysdig));
         }
         Spot::Value(at) => {
             let field = resolve_field(&toks, at, ctx);

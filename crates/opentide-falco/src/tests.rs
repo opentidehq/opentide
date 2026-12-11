@@ -1970,6 +1970,111 @@ fn a_sysdig_block_refuses_every_operator_modifier() {
     );
 }
 
+/// #3507: a Sysdig block refuses every operator modifier, so completion
+/// leaves the modified operators out there, on every source and after a
+/// transformer too; the plain operators stay. Plain Falco still offers them.
+#[test]
+fn a_sysdig_block_completes_no_operator_modifier() {
+    let labels = |text: &str, ctx: &Context| -> Vec<String> {
+        completions(text, text.len(), ctx)
+            .into_iter()
+            .map(|i| i.label)
+            .collect()
+    };
+    let modified = |l: &[String]| -> Vec<String> {
+        l.iter()
+            .filter(|op| {
+                op.split_once(' ')
+                    .is_some_and(|(_, m)| crate::expr::MODIFIERS.contains(&m))
+            })
+            .cloned()
+            .collect()
+    };
+    for (source, text) in [
+        ("syscall", "proc.name "),
+        ("syscall", "evt.type = execve and fd.cnet "),
+        ("syscall", "tolower(proc.name) "),
+        ("k8s_audit", "ka.verb "),
+        ("okta", "okta.evt.type "),
+    ] {
+        let sysdig = labels(text, &sysdig_source(source));
+        assert!(modified(&sysdig).is_empty(), "{source}: {text}: {sysdig:?}");
+        assert!(sysdig.iter().any(|l| l == "="), "{text}: {sysdig:?}");
+        assert!(sysdig.iter().any(|l| l == "in"), "{text}: {sysdig:?}");
+        let plain = labels(
+            text,
+            &Context {
+                source: Some(source.into()),
+                ..Context::default()
+            },
+        );
+        assert!(
+            plain.iter().any(|l| l == "= anyof"),
+            "{source}: {text}: {plain:?}"
+        );
+        // Plain Falco offers the same operators and the modified ones besides.
+        let unmodified: Vec<&String> = plain
+            .iter()
+            .filter(|l| !modified(&plain).contains(l))
+            .collect();
+        assert_eq!(unmodified, sysdig.iter().collect::<Vec<_>>(), "{text}");
+    }
+    let ops = labels("proc.name ", &sysdig_source("syscall"));
+    assert!(ops.iter().any(|l| l == "startswith"), "{ops:?}");
+    let plain = labels("proc.name ", &Context::default());
+    for op in ["startswith anyof", "= oneof", "contains allof"] {
+        assert!(plain.iter().any(|l| l == op), "{op} in {plain:?}");
+    }
+}
+
+/// #3507: the hover on a modifier in a Sysdig block says Sysdig refuses it
+/// on every source, with what to write instead, and drops the libsinsp
+/// release; plain Falco keeps the release, and other keywords are unchanged.
+#[test]
+fn a_modifier_hover_in_a_sysdig_block_says_sysdig_refuses_it() {
+    let sysdig = sysdig_source("syscall");
+    let plain = Context::default();
+    for (m, instead) in [
+        (
+            "anyof",
+            "write `in (...)` for `= anyof`, or expand it as `(field op a or field op b)`",
+        ),
+        (
+            "oneof",
+            "write `in (...)` for `= oneof`, or expand it as `(field op a or field op b)`",
+        ),
+        ("allof", "expand it as `(field op a and field op b)`"),
+    ] {
+        let text = format!("proc.name startswith {m} (a, b)");
+        let at = text.find(m).unwrap_or(0) + 1;
+        let refused = hover(&text, at, &sysdig).unwrap_or_default();
+        assert!(
+            refused.starts_with(&format!("**`{m}`** (Falco)\n\nModifier: ")),
+            "{refused}"
+        );
+        assert!(
+            refused.contains(&format!(
+                "Sysdig refuses the `{m}` modifier on every source (`falco_modifier_unsupported`): {instead}."
+            )),
+            "{refused}"
+        );
+        assert!(!refused.contains("libsinsp"), "{refused}");
+        assert!(
+            refused.ends_with(&format!("[Falco docs]({FALCO_DOCS})")),
+            "{refused}"
+        );
+        let falco = hover(&text, at, &plain).unwrap_or_default();
+        assert!(falco.contains("Needs libsinsp 0.25.0 or later."), "{falco}");
+        assert!(!falco.contains("Sysdig"), "{falco}");
+    }
+    // A keyword other than a modifier reads the same in a Sysdig block.
+    let text = "proc.name startswith a";
+    let at = text.find("startswith").unwrap_or(0) + 1;
+    assert_eq!(hover(text, at, &sysdig), hover(text, at, &plain));
+    let text = "getopt(proc.args, \"t:\")[t] = x";
+    assert_eq!(hover(text, 1, &sysdig), hover(text, 1, &plain));
+}
+
 /// libsinsp's `evt.around` takes only `=` (`sinsp_filtercheck_event.cpp`:
 /// "evt.around supports only '=' comparison operator"), and the field always
 /// has its argument: `evt.around[T] != D` is refused, in plain Falco as on
