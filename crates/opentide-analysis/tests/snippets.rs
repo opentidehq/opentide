@@ -23,6 +23,7 @@ fn each_snippet_is_the_generated_template() {
         ("rule", "rule.1.0.template.yaml"),
         ("objective", "objective.1.0.template.yaml"),
         ("threat", "threat.1.0.template.yaml"),
+        ("falco", "falco.1.0.template.yaml"),
     ] {
         let template = generated
             .iter()
