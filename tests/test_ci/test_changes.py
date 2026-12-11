@@ -1,13 +1,15 @@
 """scripts/ci/changes.py: what a CI run checks (ci.yml's `changes` job).
 
 A pull request is checked where it changed; shared configuration and any path
-no rule knows mark everything (fail open); a push, Run workflow and the
-nightly mark everything. The workspace is synthetic (cargo metadata's shape).
+no rule knows mark everything (fail open); a push and Run workflow mark
+everything. The workspace is synthetic (cargo metadata's shape).
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
+import math
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -189,6 +191,16 @@ def plan(*paths: str) -> dict[str, str]:
     return changes.plan_for_paths(paths, dirs, rdeps).outputs(dirs)
 
 
+def shards(outputs: dict[str, str]) -> list[dict[str, str]]:
+    """`rust-tests`' matrix."""
+    return json.loads(outputs["shards"])
+
+
+def filters(outputs: dict[str, str]) -> str:
+    """The nextest filters of every shard, joined."""
+    return " | ".join(shard["filter"] for shard in shards(outputs))
+
+
 def on(outputs: dict[str, str]) -> set[str]:
     return {key for key, value in outputs.items() if value == "true"}
 
@@ -208,7 +220,7 @@ def test_a_legal_file_alone_runs_the_licence_scan_and_no_other_rust_job(path: st
     assert on(outputs) == {"licence"}
     assert outputs["rust"] == "false"
     assert outputs["crates"] == ""
-    assert outputs["packages"] == ""
+    assert shards(outputs) == []
 
 
 def test_documentation_cannot_reach_a_package_so_it_runs_no_licence_scan() -> None:
@@ -222,7 +234,7 @@ def test_the_fuzz_classes_run_the_harness_test_that_holds_them() -> None:
     dependency of the harness: the file marks the harness too."""
     outputs = plan("xtask/fuzz.toml")
     assert {"xtask", "opentide-fuzz"} <= set(outputs["crates"].split())
-    assert "package(=opentide-fuzz)" in outputs["filter"]
+    assert "package(=opentide-fuzz)" in filters(outputs)
 
 
 def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
@@ -243,16 +255,17 @@ def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
         "verify",
         "wiring",
     }
-    assert outputs["filter"].count("package(=") == len(ABOVE_PARSE)
+    assert filters(outputs).count("package(=") == len(ABOVE_PARSE)
     # The anchors are built, so the third-party features resolve as on the
     # push that saved the compiler cache; only the affected crates' tests run.
     outputs = plan("crates/opentide-kuery/src/lib.rs")
     assert set(outputs["crates"].split()) == ABOVE_KUERY
-    built = set(outputs["packages"].replace("-p ", "").split())
-    assert built == ABOVE_KUERY | set(changes.ANCHORS)
-    assert "opentide-connectors" not in outputs["filter"]
-    assert "opentide-workspace" not in outputs["filter"]
-    assert outputs["filter"].count("package(=") == len(ABOVE_KUERY)
+    for shard in shards(outputs):
+        built = set(shard["packages"].replace("-p ", "").split())
+        assert built == set(shard["crates"].split()) | set(changes.ANCHORS)
+    assert "opentide-connectors" not in filters(outputs)
+    assert "opentide-workspace" not in filters(outputs)
+    assert filters(outputs).count("package(=") == len(ABOVE_KUERY)
     # A test-only dependency counts.
     assert "xtask" in plan("crates/opentide-schema/src/lib.rs")["crates"].split()
 
@@ -424,7 +437,7 @@ def test_the_wheel_roots_are_the_real_workspace_packages() -> None:
 )
 def test_shared_configuration_and_unknown_paths_mark_everything(path: str) -> None:
     outputs = plan(path)
-    assert outputs["packages"] == "--workspace"
+    assert {c for shard in shards(outputs) for c in shard["crates"].split()} == set(CRATES)
     expected = {"rust", "python", "node", "wasm", "ts_packages", "docs", "deny", "facade"}
     assert expected <= on(outputs)
 
@@ -465,7 +478,6 @@ def test_a_merge_group_is_checked_where_it_changed_like_a_pull_request(
     result: Any = changes.plan_run(env, metadata())
     assert seen == [("aaa", "bbb")]
     assert result.mode == "pr"
-    assert result.release is False
     dirs, _ = changes.workspace_graph(metadata())
     assert on(result.outputs(dirs)) == {"docs", "website"}
 
@@ -488,21 +500,22 @@ def test_a_merge_group_whose_change_git_cannot_read_checks_everything(
     assert set(result.crates) == set(MEMBERS)
 
 
-@pytest.mark.parametrize(
-    ("event", "scope", "mode"),
-    [
-        ("push", "", "full"),
-        ("schedule", "", "nightly"),
-        ("workflow_dispatch", "nightly", "nightly"),
-    ],
-)
-def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: str) -> None:
-    result: Any = changes.plan_run({"EVENT": event, "SCOPE": scope}, metadata())
-    assert result.mode == mode
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
+def test_pushes_and_run_workflow_check_everything(event: str) -> None:
+    result: Any = changes.plan_run({"EVENT": event}, metadata())
+    assert result.mode == "full"
     assert set(result.crates) == set(MEMBERS)
     dirs, _ = changes.workspace_graph(metadata())
     outputs = result.outputs(dirs)
     assert {outputs[check] for check in changes.CHECKS} == {"true"}
+
+
+def test_the_nightlys_features_are_a_full_runs() -> None:
+    """nightly.yml's engine tests build with what a push's `build` builds with."""
+    full: Any = changes.plan_run({"EVENT": "push"}, metadata())
+    dirs, _ = changes.workspace_graph(metadata())
+    (shard,) = json.loads(full.outputs(dirs)["shards"])
+    assert changes.all_features(metadata()) == shard["features"]
 
 
 @pytest.mark.parametrize(
@@ -693,7 +706,7 @@ def test_a_release_pull_request_proves_every_verified_crate(
         "LABELS": "[]",
     }
     result: Any = changes.plan_run(env, metadata())
-    assert result.release is True
+    assert set(result.crates) == set(MEMBERS)
     dirs, _ = changes.workspace_graph(metadata())
     outputs = result.outputs(dirs)
     assert outputs["verify"] == "true"
@@ -819,3 +832,69 @@ def test_a_change_with_no_rust_in_it_does_not(path: str) -> None:
 )
 def test_a_lock_outside_the_workspace_that_deny_reads_runs_deny(path: str) -> None:
     assert plan(path)["deny"] == "true"
+
+
+def test_a_push_tests_the_whole_workspace_in_one_job_under_the_ci_profile() -> None:
+    """A push saves the compiler cache the pull requests' shards restore, from one build of
+    the whole workspace, and runs the slow tests the `pr` profile leaves out."""
+    full: Any = changes.plan_run({"EVENT": "push"}, metadata())
+    dirs, _ = changes.workspace_graph(metadata())
+    outputs = full.outputs(dirs)
+    (shard,) = shards(outputs)
+    assert shard["packages"] == "--workspace"
+    assert shard["filter"] == "all()"
+    assert outputs["profile"] == "ci"
+
+
+def test_a_pull_request_runs_the_pr_profile() -> None:
+    assert plan("crates/opentide-parse/src/lib.rs")["profile"] == "pr"
+
+
+def test_every_affected_crate_is_tested_in_exactly_one_shard() -> None:
+    outputs = plan("Cargo.lock")
+    tested_crates = [c for shard in shards(outputs) for c in shard["crates"].split()]
+    assert sorted(tested_crates) == sorted(CRATES)
+    assert len(shards(outputs)) == min(changes.SHARDS, len(CRATES))
+    for index, shard in enumerate(shards(outputs), 1):
+        assert shard["name"] == f"{index}/{len(shards(outputs))}"
+        assert shard["filter"] == " | ".join(f"package(={c})" for c in shard["crates"].split())
+
+
+def test_shards_keep_together_crates_in_one_shard_and_balance_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    weights = {"opentide-cli": 3.0, "xtask": 1.0, "a": 2.0, "b": 2.0, "c": 1.0, "d": 1.0}
+    monkeypatch.setattr(changes, "WEIGHTS", weights)
+    monkeypatch.setattr(changes, "SHARDS", 3)
+    result = changes.shard_crates(weights)
+    assert sorted(result) == [["a", "c"], ["b", "d"], ["opentide-cli", "xtask"]]
+
+
+def test_a_light_change_is_one_shard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A shard costs its setup and the dependencies' build: a change lighter than
+    SHARD_MINUTES runs in one job, not one per crate."""
+    monkeypatch.setattr(changes, "WEIGHTS", {"a": 0.2, "b": 0.3, "c": 0.4})
+    assert changes.shard_crates(["a", "b", "c"]) == [["a", "b", "c"]]
+    assert changes.shard_crates([]) == []
+
+
+def test_a_crate_without_a_weight_counts_as_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(changes, "WEIGHTS", {})
+    monkeypatch.setattr(changes, "SHARDS", 6)
+    crates = [f"c{i}" for i in range(10)]
+    expected = math.ceil(len(crates) * changes.DEFAULT_WEIGHT / changes.SHARD_MINUTES)
+    assert len(changes.shard_crates(crates)) == expected
+
+
+def test_the_shard_weights_name_only_workspace_crates() -> None:
+    """A renamed or removed crate leaves a stale weight: regenerate the file
+    (scripts/ci/shard_weights.py)."""
+    root = Path(__file__).resolve().parents[2]
+    members = {
+        line.split('"')[1]
+        for manifest in root.glob("*/**/Cargo.toml")
+        if "target" not in manifest.parts and "node_modules" not in manifest.parts
+        for line in manifest.read_text(encoding="utf-8").splitlines()[:5]
+        if line.startswith("name = ")
+    }
+    assert set(changes.WEIGHTS) <= members

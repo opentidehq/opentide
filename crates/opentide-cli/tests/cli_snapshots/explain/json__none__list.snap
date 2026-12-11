@@ -297,6 +297,10 @@ exit: 0
       "meaning": "A threat lists CVE identifiers, but Vulnerability-Lookup could not be reached to check them."
     },
     {
+      "code": "datadog_calculated_field",
+      "meaning": "A Datadog calculated field is set on a rule with no `schedule`, has no `name` or `expression`, or shares its name with another."
+    },
+    {
       "code": "datadog_calculated_field_in_rule",
       "meaning": "A detection rule's query names a calculated field (`#name`): real-time detection rules have none, so the clause never matches."
     },
@@ -437,6 +441,18 @@ exit: 0
       "meaning": "The rule a deployment state names was gone, and deploy created it again."
     },
     {
+      "code": "datadog_rule_reference",
+      "meaning": "A Datadog signals query's `rules` names no rule of the workspace with a `datadog` block, the rule itself, or a rule with no Datadog id on the tenant; or `rules` is on a query that is not `from: signals`."
+    },
+    {
+      "code": "datadog_schedule",
+      "meaning": "A Datadog schedule's `rrule` is not an RFC 5545 recurrence rule, its `timezone` is not an IANA time zone, or its `start` is not `YYYY-MM-DDThh:mm:ss`."
+    },
+    {
+      "code": "datadog_sequence",
+      "meaning": "A Datadog sequence has fewer than two or more than ten steps, a step named twice, a step condition over an unknown query, a query in no step, or a step after the first without `within`."
+    },
+    {
       "code": "datadog_severity",
       "meaning": "A case severity is not one of Datadog's five statuses."
     },
@@ -467,6 +483,10 @@ exit: 0
     {
       "code": "datadog_tenant_unreachable",
       "meaning": "The Datadog tenant did not answer."
+    },
+    {
+      "code": "datadog_third_party",
+      "meaning": "A Datadog third-party rule's query sets more than `query` and `group_by`, a case has no `query`, or a case of another method has one."
     },
     {
       "code": "datadog_unescaped_colon",
@@ -913,6 +933,10 @@ exit: 0
       "meaning": "A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not."
     },
     {
+      "code": "falco_bare_list_operand",
+      "meaning": "In a Sysdig rule of source `k8s_audit`, `in`, `intersects` or `pmatch` takes a bare word or list name instead of a list in parentheses: libsinsp accepts it, but Sysdig's `k8s_audit` validator refuses the rule at deploy. Write `in (create)`."
+    },
+    {
       "code": "falco_deprecated_field",
       "meaning": "A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the value it used to."
     },
@@ -986,11 +1010,11 @@ exit: 0
     },
     {
       "code": "falco_unknown_list",
-      "meaning": "The name after a list operator, without parentheses, is not a list of the block or of the Falco default rules, so it is compared as a single value."
+      "meaning": "The name after a list operator, without parentheses, is not a list of the block or of the Falco default rules, so it is compared as a single value. With a committed Sysdig snapshot (`opentide sync sysdig`) a list name, bare or inside parentheses, must be a list of the block or of each tenant's snapshot, and one a tenant lacks is an error that names it."
     },
     {
       "code": "falco_unknown_macro",
-      "meaning": "The name is not a macro of the block or of the Falco default rules; the tenant may define it, as Sysdig does for its managed macros."
+      "meaning": "The name is not a macro of the block or of the Falco default rules; the tenant may define it, as Sysdig does for its managed macros. With a committed Sysdig snapshot (`opentide sync sysdig`) the name must be a macro of the block or of each tenant's snapshot, and one a tenant lacks is an error that names it."
     },
     {
       "code": "falco_unknown_rule",
@@ -1562,11 +1586,11 @@ exit: 0
     },
     {
       "code": "microsoft_defender_custom_details_limit",
-      "meaning": "A Microsoft Defender block's `alert.custom_details` is past the limits Microsoft documents."
+      "meaning": "A Microsoft Defender block's `alert.custom_details` is past the limits Graph and Microsoft set."
     },
     {
       "code": "microsoft_defender_entity_identifier",
-      "meaning": "A Microsoft Defender entity mapping lacks an identifier Graph requires of its kind."
+      "meaning": "A Microsoft Defender entity mapping sets more than the four identifier fields Graph accepts."
     },
     {
       "code": "microsoft_defender_entity_kind",
@@ -1598,7 +1622,7 @@ exit: 0
     },
     {
       "code": "microsoft_defender_lookback",
-      "meaning": "A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, or is shorter than its frequency."
+      "meaning": "A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, is shorter than its frequency, or is over 30 days."
     },
     {
       "code": "microsoft_defender_no_entities",
@@ -1610,7 +1634,7 @@ exit: 0
     },
     {
       "code": "microsoft_defender_placeholder_limit",
-      "meaning": "A Microsoft Defender alert title or description references more than three columns."
+      "meaning": "A Microsoft Defender alert title or description references more than the three columns Graph accepts."
     },
     {
       "code": "microsoft_defender_required_columns",
@@ -1642,7 +1666,7 @@ exit: 0
     },
     {
       "code": "microsoft_defender_xdr_schedule",
-      "meaning": "A Microsoft Defender rule whose query reads Defender XDR data has a `schedule.frequency` Defender does not run it at, or a `schedule.lookback` Defender does not take."
+      "meaning": "Retired in opentide 1.3.0; Graph accepts a frequency or lookback outside the ones Microsoft documents, so nothing reports one (microsoft-defender-1.0 1.6)."
     },
     {
       "code": "missing_author",
@@ -1969,6 +1993,10 @@ exit: 0
       "meaning": "A policy id in a Sysdig block's `policies` is not in a tenant's snapshot."
     },
     {
+      "code": "sysdig_policy_unrecorded",
+      "meaning": "A runtime policy holds the Sysdig rule, but deployment state does not record it and the block does not name it: deploy leaves it alone."
+    },
+    {
       "code": "sysdig_policy_write_conflict",
       "meaning": "A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either."
     },
@@ -1983,6 +2011,10 @@ exit: 0
     {
       "code": "sysdig_request_failed",
       "meaning": "A Sysdig request failed for a reason no other Sysdig code names."
+    },
+    {
+      "code": "sysdig_rule_in_use",
+      "meaning": "Sysdig refused to delete a rule because a runtime policy still holds it."
     },
     {
       "code": "sysdig_rule_invalid",
@@ -2019,6 +2051,10 @@ exit: 0
     {
       "code": "sysdig_sync_failed",
       "meaning": "A Sysdig tenant's snapshot could not be read from the tenant, or written into the workspace."
+    },
+    {
+      "code": "sysdig_tenant_policies",
+      "meaning": "A Sysdig tenant's `policies` is not a table of policy types, each an array of `{ id, name }`."
     },
     {
       "code": "sysdig_tenant_unauthorized",
@@ -2365,13 +2401,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "588 diagnostic codes",
+  "message": "597 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 588
+    "codes": 597
   }
 }
 

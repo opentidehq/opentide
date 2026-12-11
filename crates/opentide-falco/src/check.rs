@@ -9,8 +9,9 @@ use crate::catalog::Lookup;
 use crate::event_types::EventCodes;
 use crate::highlight::{self, Element};
 use crate::loader::{
-    TUNED, collect_identifiers, collect_list_identifiers, expand_in_ast, expand_lists,
-    leading_bool_op, misplaced_lists,
+    BARE_OPERAND_REFUSED_SOURCE, TUNED, collect_bare_list_operands, collect_identifiers,
+    collect_list_identifiers, collect_listed_names, expand_in_ast, expand_lists, leading_bool_op,
+    misplaced_lists,
 };
 use crate::{AnalyzeResult, Catalog, Context, compile, cst, cut, expr, lower};
 use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range};
@@ -172,6 +173,30 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         return out;
     }
 
+    // Sysdig's validator for `k8s_audit` refuses a list operator whose right
+    // side is not a list in parentheses (#3494): a deploy error, so an
+    // error here, with the parenthesised list as the fix. Judged on the text
+    // before expansion, where a block list's bare name is still written.
+    let mut bare = Vec::new();
+    if ctx.sysdig
+        && ctx.source() == BARE_OPERAND_REFUSED_SOURCE
+        && let Ok(original) = &original
+    {
+        collect_bare_list_operands(original, &mut bare);
+    }
+    for (op, value, span) in &bare {
+        out.push(
+            Diagnostic::error(
+                codes::FALCO_BARE_LIST_OPERAND,
+                format!(
+                    "Sysdig refuses `{op} {value}` in a `k8s_audit` rule: put the list in parentheses, `{op} ({value})`"
+                ),
+                range(text, to_text((span.start, span.end))),
+            )
+            .with_suggestion(format!("({value})")),
+        );
+    }
+
     let expanded = expand_lists(&full, ctx);
     // Falco parses the text after expansion. When no list expanded, that is
     // the text already read; where the lists' items only stand in for their
@@ -226,6 +251,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     let catalog = Catalog::cached();
     let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
     compiler.sysdig = ctx.sysdig;
+    compiler.tenants.clone_from(&ctx.tenants);
     compiler.condition(ast);
     for f in compiler.findings {
         let mut d = match f.level {
@@ -246,16 +272,32 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
             continue;
         }
         if !ctx.is_macro(&name) {
-            let mut d = Diagnostic::warning(
-                codes::FALCO_UNKNOWN_MACRO,
-                format!(
-                    "`{name}` is not a macro of this block or of the Falco default rules; the tenant must define it"
-                ),
-                range(text, to_text(place(span))),
-            );
+            let at = range(text, to_text(place(span)));
+            let mut d = if ctx.snapshotted() {
+                // With a snapshot, the tenant's macros are known: one it
+                // lacks is a rule Sysdig refuses (sysdig-1.1 1.7).
+                Diagnostic::error(
+                    codes::FALCO_UNKNOWN_MACRO,
+                    format!(
+                        "`{name}` is not a macro of this block nor of the snapshot of {}: Sysdig refuses a rule that names a macro its tenant lacks",
+                        crate::tenants_shown(&ctx.lacking_macro(&name))
+                    ),
+                    at,
+                )
+            } else {
+                Diagnostic::warning(
+                    codes::FALCO_UNKNOWN_MACRO,
+                    format!(
+                        "`{name}` is not a macro of this block or of the Falco default rules; the tenant must define it"
+                    ),
+                    at,
+                )
+            };
             // A name the default rules define for another source is not a
             // typo: the macro is only missing from this source.
-            let elsewhere = catalog.macros.contains_key(&name);
+            // With a snapshot, a default macro is no excuse: it is the
+            // tenant's macros that the rule can name.
+            let elsewhere = !ctx.snapshotted() && catalog.macros.contains_key(&name);
             if !elsewhere && let Some(near) = macro_near_miss(catalog, ctx, &name) {
                 d = d.with_suggestion(near);
             }
@@ -269,15 +311,58 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         collect_list_identifiers(original, &mut list_values);
     }
     for (name, span) in list_values {
-        if ctx.is_list(&name) {
+        // Already an error where Sysdig refuses the bare name.
+        if ctx.is_list(&name) || bare.iter().any(|(_, _, at)| *at == span) {
             continue;
         }
-        out.push(Diagnostic::warning(
+        let at = range(text, to_text((span.start, span.end)));
+        out.push(if ctx.snapshotted() {
+            Diagnostic::error(
+                codes::FALCO_UNKNOWN_LIST,
+                format!(
+                    "`{name}` is not a list of this block nor of the snapshot of {}: it is compared as the single value '{name}'",
+                    crate::tenants_shown(&ctx.lacking_list(&name))
+                ),
+                at,
+            )
+        } else {
+            Diagnostic::warning(
+                codes::FALCO_UNKNOWN_LIST,
+                format!(
+                    "`{name}` is not a list of this block or of the Falco default rules: it is compared as the single value '{name}'"
+                ),
+                at,
+            )
+        });
+    }
+
+    // With a snapshot, a list name in parentheses some tenant lacks: the
+    // compiler reports one on a typed field already.
+    // Without a snapshot a name in parentheses is a value: nothing to collect.
+    let mut listed = Vec::new();
+    if ctx.snapshotted()
+        && let Ok(original) = &original
+    {
+        collect_listed_names(original, &full, &mut listed);
+    }
+    for (name, span) in listed {
+        if !ctx.unknown_listed(&name) {
+            continue;
+        }
+        let at = range(text, to_text((span.start, span.end)));
+        if out
+            .iter()
+            .any(|d| d.code == codes::FALCO_UNKNOWN_LIST && d.range == at)
+        {
+            continue;
+        }
+        out.push(Diagnostic::error(
             codes::FALCO_UNKNOWN_LIST,
             format!(
-                "`{name}` is not a list of this block or of the Falco default rules: it is compared as the single value '{name}'"
+                "`{name}` is not a list of this block nor of the snapshot of {}: it is compared as the value '{name}'",
+                crate::tenants_shown(&ctx.lacking_list(&name))
             ),
-            range(text, to_text((span.start, span.end))),
+            at,
         ));
     }
 
@@ -507,6 +592,16 @@ pub fn near_miss<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> O
 fn macro_near_miss(catalog: &'static Catalog, ctx: &Context, name: &str) -> Option<String> {
     type Prepared = (Vec<&'static str>, opentide_core::suggest::Candidates);
     static PREPARED: std::sync::OnceLock<Prepared> = std::sync::OnceLock::new();
+    if ctx.snapshotted() {
+        // The block's and the tenants' macros: the defaults are not
+        // consulted with a snapshot (sysdig-1.1 1.7).
+        let names = ctx.macros.keys().map(String::as_str).chain(
+            ctx.tenants
+                .iter()
+                .flat_map(|(_, names)| names.macros.keys().map(String::as_str)),
+        );
+        return near_miss(name, names);
+    }
     if !ctx.macros.is_empty() || !std::ptr::eq(catalog, Catalog::cached()) {
         let names = ctx
             .macros
@@ -598,6 +693,7 @@ pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
         for (expr, consumed) in compile::output_prefixes(rest) {
             let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
             compiler.sysdig = ctx.sysdig;
+            compiler.tenants.clone_from(&ctx.tenants);
             let ok = compiler.output_token(&expr);
             if ok {
                 for f in compiler

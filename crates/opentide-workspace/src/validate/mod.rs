@@ -205,9 +205,7 @@ pub const VALIDATION_CODES: &[&str] = &[
     "invalid_uuid",
     "invalid_value",
     "max_tlp_unknown",
-    "microsoft_defender_custom_details_limit",
     "microsoft_defender_impacted_asset_identifier",
-    "microsoft_defender_placeholder_limit",
     "missing_field",
     "missing_uuid",
     "modifier_invalid",
@@ -543,22 +541,13 @@ pub struct Summary {
     pub fixable: usize,
 }
 
-/// Warning codes `--strict` reports without failing:
-/// `platform_not_enabled`, and Microsoft Defender's advisories that wait on
-/// a tenant probe (`docs/internal/microsoft-defender-tenant-test.md`):
-/// `microsoft_defender_impacted_asset_identifier`, whose rule is Microsoft's
-/// advice rather than something Graph is known to refuse (check 11), and
-/// `microsoft_defender_custom_details_limit` and
-/// `microsoft_defender_placeholder_limit`, limits Microsoft documents without
-/// saying what Graph does past them (check 9, #1890).
+/// Warning codes `--strict` reports without failing: `platform_not_enabled`.
+/// Microsoft Defender's advisories (`microsoft_defender_no_entities`,
+/// `microsoft_defender_impacted_asset_identifier`) fail it as any warning
+/// does (microsoft-defender-1.0, Advisories, 1.6; #3500).
 ///
 /// A slice, not an array, so a code made exempt does not change its type.
-pub const STRICT_EXEMPT_WARNINGS: &[&str] = &[
-    "platform_not_enabled",
-    opentide_core::codes::MICROSOFT_DEFENDER_IMPACTED_ASSET_IDENTIFIER,
-    opentide_core::codes::MICROSOFT_DEFENDER_CUSTOM_DETAILS_LIMIT,
-    opentide_core::codes::MICROSOFT_DEFENDER_PLACEHOLDER_LIMIT,
-];
+pub const STRICT_EXEMPT_WARNINGS: &[&str] = &["platform_not_enabled"];
 
 /// The object families `validate --type` takes.
 pub const OBJECT_TYPES: [&str; 3] = ["rule", "threat", "objective"];
@@ -930,6 +919,59 @@ fn exabeam_names(
             diagnostic = diagnostic.with("value", value);
         }
         out.push(diagnostic);
+    }
+    out
+}
+
+/// `datadog_rule_reference`: each rule in scope whose Datadog block's
+/// `from: signals` query names, under `rules`, a UUID that is no rule of the
+/// workspace, a rule with no `datadog` block, or the rule itself.
+fn datadog_rule_references(index: &Index, work: &[Subject<'_>]) -> Vec<Diagnostic> {
+    use opentide_schema::objects::platform::datadog::{RULE_REFERENCE, rule_references};
+    let mut out = Vec::new();
+    for subject in work.iter().filter(|subject| subject.family == "rule") {
+        let Some(root) = subject.document.root_node() else {
+            continue;
+        };
+        for (query, item, uuid) in rule_references(root) {
+            let problem = if uuid.eq_ignore_ascii_case(subject.uuid) {
+                format!("{uuid} is this rule: a rule counts the signals of others")
+            } else {
+                match index.get("rule", &uuid) {
+                    None => format!("{uuid} names no rule of the workspace"),
+                    Some(named) => {
+                        let has_block = named
+                            .root()
+                            .and_then(|root| root.get("configurations"))
+                            .and_then(|configurations| configurations.get("datadog"))
+                            .is_some();
+                        if has_block {
+                            continue;
+                        }
+                        format!(
+                            "rule {uuid} has no datadog block: it raises no Datadog signals to count"
+                        )
+                    }
+                }
+            };
+            let mut diagnostic = Diagnostic::error(RULE_REFERENCE, problem)
+                .object(subject.uuid, "rule")
+                .file(subject.path)
+                .at([
+                    "configurations".to_owned(),
+                    "datadog".to_owned(),
+                    "queries".to_owned(),
+                    query.to_string(),
+                    "rules".to_owned(),
+                    item.to_string(),
+                ])
+                .suggest(Some(
+                    "Name the UUID of another rule of the workspace that has a datadog block"
+                        .to_owned(),
+                ));
+            diagnostic.yaml_line = subject.document.locator().yaml_line(&diagnostic.field_path);
+            out.push(diagnostic);
+        }
     }
     out
 }
@@ -2033,6 +2075,7 @@ impl<'a> Run<'a> {
             warnings.extend(title_duplicates(index, groups, work));
             issues.extend(exabeam_names(index, groups, work, &displaced));
             issues.extend(name_duplicates(index, groups, work));
+            issues.extend(datadog_rule_references(index, work));
         }
     }
 
@@ -3242,9 +3285,6 @@ mod tests {
         ("microsoft_defender_unprojected_output", "engine"),
         // Microsoft's documented NRT restrictions (#1890): lint's advisory.
         ("microsoft_defender_nrt_query", "engine"),
-        // The fixed frequencies and lookback of a rule on Defender XDR data
-        // (#1890): lint's advisory.
-        ("microsoft_defender_xdr_schedule", "engine"),
         ("graylog_leading_wildcard", "engine"),
         ("graylog_regex_unsupported", "engine"),
         ("graylog_regex_operator", "engine"),
@@ -3336,6 +3376,11 @@ mod tests {
         ("harfanglab_yara_section_header", "schema_validation"),
         ("harfanglab_yara_import", "schema_validation"),
         ("harfanglab_yara_rule_name", "schema_validation"),
+        // A Sysdig tenant's `[tenants.setup.policies]`: the `configuration`
+        // check's finding, and deploy's warning on a label the tenant names
+        // otherwise (#3447).
+        ("sysdig_tenant_policies", "configuration"),
+        ("sysdig_policy_renamed", "deploy"),
     ];
 
     /// Every platform's code in `opentide_core::codes::ALL` (named

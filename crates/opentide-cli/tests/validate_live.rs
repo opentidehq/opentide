@@ -1971,6 +1971,99 @@ fn datadog_workspace(server: &wiremock::MockServer) -> tempfile::TempDir {
     )
 }
 
+/// A Datadog rule whose `from: signals` query names another rule is checked
+/// with the id deployment state records for it on the tenant (datadog-1.2);
+/// with none recorded, the rule fails with `datadog_rule_reference` and
+/// nothing is sent for it.
+#[test]
+fn a_datadog_rule_naming_another_is_checked_with_its_recorded_id() {
+    use wiremock::matchers::{body_partial_json, method, path};
+    const NAMED: &str = "00000000-0000-4000-8099-0000000000f1";
+    const NAMING: &str = "00000000-0000-4000-8099-0000000000f2";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let ws = workspace(
+        "datadog",
+        &format!(
+            "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \"$DD_APP_KEY\"\n\
+             api_url = \"{}/\"\n",
+            server.uri()
+        ),
+        &[
+            (
+                "a.yaml",
+                rule(
+                    "Correlated",
+                    NAMING,
+                    &format!(
+                        "  datadog:\n    status: STAGING\n    queries:\n      - name: seen\n        \
+                         from: signals\n        rules: [{NAMED}]\n        query: \"*\"\n    \
+                         cases:\n      - condition: seen > 0\n"
+                    ),
+                ),
+            ),
+            (
+                "b.yaml",
+                rule(
+                    "Failed logins",
+                    NAMED,
+                    "  datadog:\n    status: STAGING\n    queries:\n      - query: source:okta\n    \
+                     cases:\n      - condition: a > 5\n",
+                ),
+            ),
+        ],
+    );
+    let states = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&states).unwrap();
+    std::fs::write(
+        states.join(format!("{NAMED}.json")),
+        serde_json::json!({
+            "schema": "deployment.state::1.0",
+            "object_uuid": NAMED,
+            "platforms": {"datadog": {"lab": "id-named"}},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    // No file: every rule of the workspace is checked.
+    let check = || datadog_files(ws.path(), &[]);
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .and(body_partial_json(serde_json::json!({
+                "name": "Correlated",
+                "queries": [{"query": "@workflow.rule.id:(id-named)"}],
+            })))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .and(body_partial_json(
+                serde_json::json!({"name": "Failed logins"}),
+            ))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(2)
+            .mount(&server)
+            .await;
+    });
+    let passed = check();
+    assert_eq!(passed.result.exit, ExitCode::Success, "{:?}", passed.result);
+    // Nothing recorded: the naming rule fails, and only the other is sent.
+    std::fs::remove_file(states.join(format!("{NAMED}.json"))).unwrap();
+    let failed = check();
+    rt.block_on(server.verify());
+    assert_eq!(failed.result.exit, ExitCode::Failure);
+    let rejected = value(&failed, "rejected").to_text();
+    assert!(rejected.contains(NAMING), "{rejected}");
+    assert!(
+        rejected.contains("no Datadog id on tenant lab"),
+        "{rejected}"
+    );
+    assert!(rejected.contains("datadog_rule_reference"), "{rejected}");
+}
+
 /// A `.datadog` file is checked as a search on the tenant's Logs Search
 /// (#3416, RFC rfc-datadog-cloud-siem §8.2): one event over the minute
 /// before now; a search Datadog answers with a 400 is rejected with

@@ -1,0 +1,38 @@
+name: Amazon GuardDuty findings on EC2 instances
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000140
+  schema: rule::1.0
+  version: 1
+  created: "2026-12-11"
+  modified: "2026-12-11"
+  tlp: clear
+  author: Detection Engineering
+description: |
+  Every Amazon GuardDuty finding on an EC2 instance becomes a signal, its
+  severity taken from GuardDuty's own score.
+response:
+  alert_severity: Medium
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: PRODUCTION
+    queries:
+      - query: source:guardduty @detail.resource.resourceType:Instance
+        group_by: ["@detail.resource.instanceDetails.instanceId"]
+    detection:
+      method: third_party
+      window: 30m
+      signal_title: "GuardDuty finding - {{@title}}"
+      default_severity: low
+      default_notify: [soc]
+    cases:
+      - name: critical finding
+        query: "@detail.severity:[9.0 TO 10.0]"
+        severity: critical
+        notify: [soc]
+      - name: high finding
+        query: "@detail.severity:[7.0 TO 8.9]"
+        severity: high
+    signal:
+      keep_alive: 30m
+    tags: ["security:threat-intel"]

@@ -1,0 +1,60 @@
+{
+  "method": "POST",
+  "path": "/api/v2/security_monitoring/rules",
+  "body": {
+    "name": "Many distinct DNS names under one domain",
+    "type": "log_detection",
+    "isEnabled": true,
+    "queries": [
+      {
+        "name": "hostnames",
+        "query": "source:route53 #domain:*.*",
+        "dataSource": "logs",
+        "aggregation": "cardinality",
+        "groupByFields": [
+          "@network.client.ip",
+          "#domain"
+        ],
+        "distinctFields": [
+          "@dns.question.name"
+        ]
+      }
+    ],
+    "cases": [
+      {
+        "name": "",
+        "status": "medium",
+        "condition": "hostnames > 500",
+        "notifications": []
+      }
+    ],
+    "options": {
+      "detectionMethod": "threshold",
+      "evaluationWindow": 3600,
+      "keepAlive": 3600,
+      "maxSignalDuration": 86400,
+      "decreaseCriticalityBasedOnEnv": false
+    },
+    "schedulingOptions": {
+      "rrule": "FREQ=HOURLY;INTERVAL=1",
+      "timezone": "Europe/Brussels",
+      "start": "2027-01-04T00:00:00"
+    },
+    "calculatedFields": [
+      {
+        "name": "domain",
+        "expression": "lower(@dns.question.name)"
+      }
+    ],
+    "hasExtendedTitle": false,
+    "message": "## Goal\nOne client resolves more than five hundred distinct names under one\ndomain in an hour: a sign of DNS tunnelling. Runs every hour.\n\n## Strategy\n- Query `hostnames` searches logs: `source:route53 #domain:*.*`\n- Detection method: threshold, over a 1h window.\n- Runs on the schedule `FREQ=HOURLY;INTERVAL=1` (Europe/Brussels).\n- A case: `hostnames > 500`",
+    "tags": [
+      "source:route53",
+      "tactic:ta0011-command-and-control",
+      "technique:t1071-application-layer-protocol",
+      "security:attack",
+      "opentide_uuid:00000000-0000-4000-8003-000000000142",
+      "managed-by:opentide"
+    ]
+  }
+}

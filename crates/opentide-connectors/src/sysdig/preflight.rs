@@ -80,21 +80,20 @@ pub(super) fn managed(policy: &Object) -> bool {
             .is_some_and(|template| template != 0)
 }
 
-/// The listed policy *wanted* names: by id, else by name; the last listed
-/// wins, as [`super::named`] finds it.
+/// The listed policy *wanted* names, by id; the last listed wins, as
+/// [`super::named`] finds it.
 pub(super) fn find<'p>(listed: &'p [Object], wanted: &PolicyRef) -> Option<&'p Object> {
-    listed.iter().rev().find(|held| match wanted {
-        PolicyRef::Id(id) => held.get("id").and_then(Json::as_i64) == Some(*id),
-        PolicyRef::Name(name) => held.get("name").and_then(Json::as_str) == Some(name),
-    })
+    let PolicyRef::Id(id) = wanted;
+    listed
+        .iter()
+        .rev()
+        .find(|held| held.get("id").and_then(Json::as_i64) == Some(*id))
 }
 
-/// *wanted*, for a message: `policy 101` or `policy 'Name'`.
+/// *wanted*, for a message: `policy 101`.
 fn described(wanted: &PolicyRef) -> String {
-    match wanted {
-        PolicyRef::Id(id) => format!("policy {id}"),
-        PolicyRef::Name(name) => format!("policy '{name}'"),
-    }
+    let PolicyRef::Id(id) = wanted;
+    format!("policy {id}")
 }
 
 /// A listed policy, for a message: `policy 101 ('Name')`.
@@ -448,24 +447,25 @@ mod tests {
     }
 
     #[test]
-    fn a_policy_is_found_by_id_or_name_the_last_listed_winning() {
+    fn a_policy_is_found_by_id_the_last_listed_winning() {
         let mut listed = listed();
         listed.push(policy(201, "runtime", "awscloudtrail", false, 0));
-        let by_name = find(&listed, &PolicyRef::Name("runtime".into()));
-        assert_eq!(
-            by_name.and_then(|p| p.get("id")).and_then(Json::as_i64),
-            Some(201)
-        );
+        listed.push(policy(201, "runtime again", "awscloudtrail", false, 0));
         let by_id = find(&listed, &PolicyRef::Id(101));
         assert_eq!(
             by_id.and_then(|p| p.get("name")).and_then(Json::as_str),
             Some("runtime")
         );
-        assert!(find(&listed, &PolicyRef::Name("nope".into())).is_none());
+        let last = find(&listed, &PolicyRef::Id(201));
+        assert_eq!(
+            last.and_then(|p| p.get("name")).and_then(Json::as_str),
+            Some("runtime again")
+        );
+        assert!(find(&listed, &PolicyRef::Id(999)).is_none());
         assert_eq!(
             code(check_policies(
                 &listed,
-                &[PolicyRef::Name("nope".into())],
+                &[PolicyRef::Id(999)],
                 "syscall",
                 "t"
             )),

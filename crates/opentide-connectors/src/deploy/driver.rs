@@ -4,9 +4,9 @@
 //! through the workspace's [`WriteFs`]. The host renders the [`Driven`]
 //! result (log lines, result rows, exit codes) and reads nothing else.
 //!
-//! [`apply_state`] is the only caller of `record_created` and
-//! `record_deleted`: a platform's sender cannot write an id the outcome did
-//! not settle on.
+//! [`apply_state`] and [`apply_binding`] are the only callers of
+//! `record_created`, `record_deleted` and `record_sysdig`: a platform's
+//! sender cannot write an id the outcome did not settle on.
 //!
 //! Like [`outcome`](super::outcome) this is internal to the command line and
 //! the tenant driver, with no stability promise.
@@ -15,7 +15,8 @@ use std::path::Path;
 
 use opentide_workspace::fs::WriteFs;
 use opentide_workspace::state::shard::{ExternalId, StateError};
-use opentide_workspace::state::{record_created, record_deleted};
+use opentide_workspace::state::sysdig::SysdigBinding;
+use opentide_workspace::state::{record_created, record_deleted, record_sysdig};
 
 use super::outcome::{Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle};
 use crate::connector::{
@@ -109,6 +110,44 @@ pub fn apply_state(target: &StateTarget<'_>, change: &StateChange) -> Option<Sta
     }
 }
 
+/// Applies *change* with the Sysdig *binding* the deploy left (#3448): a
+/// forget forgets; an id recorded, kept or left as it was is written as the
+/// binding, in the object form, so the policies a failed deploy joined or
+/// left are recorded too. The effect is [`StateEffect::Recorded`] only for a
+/// new id; a binding that only changed its policies says nothing.
+#[must_use]
+pub fn apply_binding(
+    target: &StateTarget<'_>,
+    change: &StateChange,
+    binding: &SysdigBinding,
+) -> Option<StateEffect> {
+    match change {
+        StateChange::Forget | StateChange::NoId | StateChange::NotANumber(_) => {
+            apply_state(target, change)
+        }
+        StateChange::Record(_) | StateChange::Keep | StateChange::None => {
+            match record_sysdig(target.fs, target.root, target.uuid, target.tenant, binding) {
+                Ok(stored) => matches!(change, StateChange::Record(_))
+                    .then_some(StateEffect::Recorded(stored)),
+                Err(error) => Some(StateEffect::Refused(error)),
+            }
+        }
+    }
+}
+
+/// The Sysdig binding *outcome* carries: a deploy's, or a failed one's
+/// partial.
+fn binding_of(outcome: &RuleOutcome) -> Option<&SysdigBinding> {
+    match outcome {
+        RuleOutcome::Done { done, .. } => done.sysdig.as_ref(),
+        RuleOutcome::RuleFailed { error, .. } | RuleOutcome::Refused { error, .. } => error
+            .partial
+            .as_deref()
+            .and_then(|partial| partial.sysdig.as_ref()),
+        RuleOutcome::Absent(_) | RuleOutcome::TenantFailed(_) | RuleOutcome::Interrupted(_) => None,
+    }
+}
+
 /// Settles *deployed* under *plan* and writes the state change it makes.
 #[must_use]
 pub fn drive(
@@ -117,7 +156,10 @@ pub fn drive(
     target: &StateTarget<'_>,
 ) -> Driven {
     let outcome = settle(deployed, plan);
-    let effect = apply_state(target, outcome.state());
+    let effect = match binding_of(&outcome) {
+        Some(binding) => apply_binding(target, outcome.state(), binding),
+        None => apply_state(target, outcome.state()),
+    };
     Driven { outcome, effect }
 }
 
@@ -194,6 +236,15 @@ pub trait TenantHost {
     /// at once with it ([`drive_tenant_at_once`]), again before it ends:
     /// what those rules sent is then theirs.
     fn begin(&mut self, rule: &Self::Rule);
+    /// Whether *rule* must wait for the rules already in its window
+    /// (*window*, in plan order) to end before it is prepared, because its
+    /// [`prepare`](Self::prepare) reads what they write (a Datadog rule whose
+    /// query names a rule created in the same run reads the id that rule
+    /// records). A rule that waits opens the next window. By default no rule
+    /// waits.
+    fn waits_for(&mut self, _rule: &Self::Rule, _window: &[&Self::Rule]) -> bool {
+        false
+    }
     /// Builds the rule's request, or reports why it has none.
     ///
     /// # Errors
@@ -246,7 +297,9 @@ pub fn drive_tenant<H: TenantHost>(
 /// ready (or the rules end), the requests go together
 /// ([`TenantHost::send_all`]), and each rule is settled, its state written
 /// and rendered in plan order, before the next window is prepared. With a
-/// width of 1 it is [`drive_tenant`].
+/// width of 1 it is [`drive_tenant`]. A rule the host says waits for its
+/// window ([`TenantHost::waits_for`]) is held for the next one, so it is
+/// prepared after their state is written.
 ///
 /// A host that reports a rule in [`TenantHost::prepare`] ([`Prepare::Next`],
 /// [`Prepare::Stop`]) reports it before the rules prepared ahead of it in its
@@ -269,15 +322,24 @@ pub fn drive_tenant_at_once<H: TenantHost>(
 ) -> Result<(), H::Error> {
     let width = width.max(1);
     let mut rules = rules.into_iter();
+    // A rule that waited for the window before it opens the next one.
+    let mut held: Option<H::Rule> = None;
     loop {
         let mut window: Vec<(H::Rule, Option<Box<Prepared>>)> = Vec::new();
         let mut sends = 0;
         let mut last = false;
         while sends < width {
-            let Some(rule) = rules.next() else {
+            let Some(rule) = held.take().or_else(|| rules.next()) else {
                 last = true;
                 break;
             };
+            if !window.is_empty() {
+                let before: Vec<&H::Rule> = window.iter().map(|(rule, _)| rule).collect();
+                if host.waits_for(&rule, &before) {
+                    held = Some(rule);
+                    break;
+                }
+            }
             host.begin(&rule);
             match host.prepare(&rule)? {
                 Prepare::Next => {}
@@ -440,6 +502,9 @@ mod tests {
         answers: Vec<Result<DeployOutcome, DeployError>>,
         stop_on: Option<usize>,
         raise_on: Option<usize>,
+        /// (rule, the rule it reads): it waits while that one is in its
+        /// window.
+        reads: Vec<(usize, usize)>,
     }
 
     impl TenantHost for Script {
@@ -447,6 +512,11 @@ mod tests {
         type Error = String;
         fn begin(&mut self, rule: &usize) {
             self.calls.push(format!("begin {rule}"));
+        }
+        fn waits_for(&mut self, rule: &usize, window: &[&usize]) -> bool {
+            self.reads
+                .iter()
+                .any(|(reader, read)| reader == rule && window.contains(&read))
         }
         fn prepare(&mut self, rule: &usize) -> Result<Prepare, String> {
             self.calls.push(format!("prepare {rule}"));
@@ -513,6 +583,7 @@ mod tests {
             ],
             stop_on,
             raise_on: None,
+            reads: Vec::new(),
         }
     }
 
@@ -553,6 +624,39 @@ mod tests {
                 "prepare 3",
                 "send 1",
                 "ended 3 true",
+            ]
+        );
+    }
+
+    /// A rule that reads what a rule in its window writes is prepared only
+    /// after that rule ended and its state was written: it opens the next
+    /// window, and the window before it is sent short.
+    #[test]
+    fn a_rule_that_reads_a_rule_in_its_window_waits_for_the_next() {
+        let mut host = script(None);
+        host.answers = vec![deleted(), deleted(), deleted(), deleted()];
+        host.reads = vec![(3, 1), (4, 6)];
+        let root = host.root.clone();
+        drive_tenant_at_once([1, 2, 3, 4], &mut host, &OsFs, &root, 4).unwrap();
+        assert_eq!(
+            host.calls,
+            [
+                "begin 1",
+                "prepare 1",
+                "begin 2",
+                "prepare 2",
+                "send 2",
+                "ended 1 true",
+                "begin 2",
+                "ended 2 true",
+                "begin 3",
+                "prepare 3",
+                "begin 4",
+                "prepare 4",
+                "send 2",
+                "ended 3 true",
+                "begin 4",
+                "ended 4 true",
             ]
         );
     }

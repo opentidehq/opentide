@@ -15,7 +15,8 @@ use opentide_compile::bitdefender::{
 };
 use opentide_compile::deploy::Action;
 use opentide_compile::strategy::StatusStrategy;
-use opentide_compile::{Json, Owned, Rule};
+use opentide_compile::{Json, Owned, Rule, preview};
+use opentide_schema::platforms::PlatformKey;
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 use serde_json::{Value, json};
@@ -681,4 +682,37 @@ fn a_block_the_model_refuses_fails_at_its_field() {
             "{field}: {error}"
         );
     }
+}
+
+/// The preview of a rule the run sends to no tenant (`preview_on`; `preview` shows a dump) is its create request with the target aliases
+/// named as unresolved, never an empty entry (#3488: `bitdefender_preview` replaced by
+/// `Default::default()` survived).
+#[test]
+fn the_preview_without_a_tenant_names_the_request_and_the_unresolved_targets() {
+    let text = block_rule(
+        &json!({"targets": {"endpoint_tags": ["tier0-servers"]}}),
+        &json!({}),
+    );
+    let shown = with_rule(text, UUID, |cx, rule| {
+        data(&preview::preview_on(
+            cx,
+            &PlatformKey::new("bitdefender"),
+            rule,
+            &[],
+        ))
+    });
+    assert_eq!(shown["uuid"], UUID, "{shown}");
+    assert_eq!(shown["name"], "Encoded PowerShell");
+    assert!(shown["api_request"].is_object(), "{shown}");
+    assert_eq!(
+        shown["unresolved"]["targets"],
+        json!({"endpoint_tags": ["tier0-servers"]}),
+        "{shown}"
+    );
+    assert!(
+        shown["unresolved"]["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("no bitdefender tenant")),
+        "{shown}"
+    );
 }

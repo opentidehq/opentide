@@ -61,10 +61,9 @@ class Connection:
         warnings}`, as
         JSON. *policies* are Sysdig's runtime policies for the rule, Sysdig
         policy ids as integers or decimal text (a plan entry's `policies`);
-        `None` takes the tenant's. Before any write, a policy name, or numeric
-        text that is not an id's canonical form, fails the rule with
-        `sysdig_policy_id`. A `delete` takes no *body*;
-        the other operations need one (`usage_invalid_value`).
+        `None` takes the tenant's for the rule's source. A policy name fails
+        the rule with `sysdig_policy_id`. A `delete` takes no *body*; the
+        other operations need one (`usage_invalid_value`).
         """
     @staticmethod
     def open(tenant: TenantConfig, *, environment: SupportsGetItem[int, tuple[str, str]] | None = None, proxy: str | None = None, timeout: SupportsFloat | SupportsIndex | None = None) -> Connection:

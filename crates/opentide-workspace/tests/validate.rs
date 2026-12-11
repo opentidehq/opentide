@@ -503,11 +503,11 @@ mod validate {
         );
     }
 
-    /// #1884: an account mapped by name alone is a warning `--strict` reports
-    /// without failing, as `platform_not_enabled` is: Microsoft advises a
-    /// strong identifier, and nothing says Graph refuses the mapping.
+    /// #1884: an account mapped by name alone is a warning, and `--strict`
+    /// fails on it as on any other warning (microsoft-defender-1.0 1.6,
+    /// #3500); only `platform_not_enabled` is exempt.
     #[test]
-    fn a_defender_asset_without_a_strong_identifier_warns_without_failing_strict() {
+    fn a_defender_asset_without_a_strong_identifier_warns_and_fails_strict() {
         let fs = workspace();
         fs.write(
             "/ws/objects/rules/a.yaml",
@@ -539,68 +539,59 @@ mod validate {
             ]
         );
         assert!(
-            validation.report.warnings.iter().all(|warning| {
-                opentide_workspace::validate::STRICT_EXEMPT_WARNINGS
-                    .contains(&warning.code.as_str())
-            }),
-            "{:?}",
-            validation.report.warnings
+            validation.warned,
+            "microsoft_defender_impacted_asset_identifier fails --strict"
         );
         assert!(
-            !validation.warned,
-            "microsoft_defender_impacted_asset_identifier is exempt from --strict"
+            !opentide_workspace::validate::STRICT_EXEMPT_WARNINGS
+                .contains(&"microsoft_defender_impacted_asset_identifier")
         );
     }
 
-    /// #1890: the limits Microsoft's custom detection docs set on an alert
-    /// are warnings `--strict` reports without failing until a tenant
-    /// check says what Graph does past them.
+    /// #3500: the limits Graph enforces on an alert are errors at the keys
+    /// they are on, with or without `--strict`, and fail the run.
     #[test]
-    fn defender_documented_limits_warn_without_failing_strict() {
-        let fs = workspace();
-        let details = (1..=21)
-            .map(|n| format!("        Detail{n}: Column{n}\n"))
-            .collect::<Vec<_>>()
-            .concat();
-        fs.write(
-            "/ws/objects/rules/a.yaml",
-            format!(
-                "{}configurations:\n  microsoft_defender:\n    status: X\n    query: Q\n    \
-                 schedule:\n      frequency: 1H\n    entities:\n      hosts:\n        - \
-                 device_id: DeviceId\n    alert:\n      title: '{{{{A}}}} {{{{B}}}} {{{{C}}}} \
-                 {{{{D}}}}'\n      custom_details:\n{details}",
-                rule(U1, "A")
-            ),
-        );
-        let validation = run(
-            &fs,
-            &Options {
-                strict: true,
-                ..Options::default()
-            },
-        );
-        let path = |warning: &Diagnostic| warning.field_path.join(".");
-        let details = with_code(&validation, "microsoft_defender_custom_details_limit");
-        assert_eq!(details.len(), 1, "{:?}", all(&validation));
-        assert_eq!(
-            path(details[0]),
-            "configurations.microsoft_defender.alert.custom_details"
-        );
-        let columns = with_code(&validation, "microsoft_defender_placeholder_limit");
-        assert_eq!(columns.len(), 1, "{:?}", all(&validation));
-        assert_eq!(
-            path(columns[0]),
-            "configurations.microsoft_defender.alert.title"
-        );
-        assert!(
-            validation.report.warnings.iter().all(|warning| {
-                opentide_workspace::validate::STRICT_EXEMPT_WARNINGS
-                    .contains(&warning.code.as_str())
-            }),
-            "{:?}",
-            validation.report.warnings
-        );
-        assert!(!validation.warned, "the limits are exempt from --strict");
+    fn defender_alert_limits_are_errors_that_fail_validation() {
+        for strict in [false, true] {
+            let fs = workspace();
+            let details = (1..=21)
+                .map(|n| format!("        Detail{n}: Column{n}\n"))
+                .collect::<Vec<_>>()
+                .concat();
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                format!(
+                    "{}configurations:\n  microsoft_defender:\n    status: X\n    query: Q\n    \
+                     schedule:\n      frequency: 1H\n    entities:\n      hosts:\n        - \
+                     device_id: DeviceId\n    alert:\n      title: '{{{{A}}}} {{{{B}}}} {{{{C}}}} \
+                     {{{{D}}}}'\n      custom_details:\n{details}",
+                    rule(U1, "A")
+                ),
+            );
+            let validation = run(
+                &fs,
+                &Options {
+                    strict,
+                    ..Options::default()
+                },
+            );
+            let path = |error: &Diagnostic| error.field_path.join(".");
+            let details = with_code(&validation, "microsoft_defender_custom_details_limit");
+            assert_eq!(details.len(), 1, "{:?}", all(&validation));
+            assert_eq!(details[0].severity, Severity::Error);
+            assert_eq!(
+                path(details[0]),
+                "configurations.microsoft_defender.alert.custom_details"
+            );
+            let columns = with_code(&validation, "microsoft_defender_placeholder_limit");
+            assert_eq!(columns.len(), 1, "{:?}", all(&validation));
+            assert_eq!(columns[0].severity, Severity::Error);
+            assert_eq!(
+                path(columns[0]),
+                "configurations.microsoft_defender.alert.title"
+            );
+            assert!(validation.failed, "{:?}", all(&validation));
+        }
     }
 
     /// Sentinel's documented scheduled-rule bounds (#1916): frequency and
@@ -2821,6 +2812,69 @@ mod validate {
             rule_with(U2, "B", "exabeam", &block("SAME", false)),
         );
         assert!(on(&run(&fs, &Options::default()), "exabeam_name_duplicate").is_empty());
+    }
+
+    /// A Datadog signals query's `rules` name other rules of the workspace
+    /// that have a `datadog` block: an unknown UUID, a rule with no such
+    /// block, and the rule itself are `datadog_rule_reference` errors on the
+    /// item; a rule with a block is not.
+    #[test]
+    fn datadog_rules_name_other_rules_with_a_datadog_block() {
+        const UNKNOWN: &str = "44444444-4444-4444-8444-444444444444";
+        let fs = workspace();
+        let signals = |rules: &[&str]| {
+            format!(
+                "    status: PRODUCTION\n    queries:\n      - name: seen\n        \
+                 from: signals\n        rules: [{}]\n        query: \"*\"\n    \
+                 detection:\n      window: 1h\n    cases:\n      - condition: seen > 0\n",
+                rules.join(", ")
+            )
+        };
+        let logs = "    status: PRODUCTION\n    queries:\n      - name: seen\n        \
+                    query: \"@evt.name:login\"\n    detection:\n      window: 1h\n    \
+                    cases:\n      - condition: seen > 0\n";
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            rule_with(U1, "A", "datadog", &signals(&[U2, U3, UNKNOWN, U1])),
+        );
+        fs.write(
+            "/ws/objects/rules/b.yaml",
+            rule_with(U2, "B", "datadog", logs),
+        );
+        fs.write(
+            "/ws/objects/rules/c.yaml",
+            rule_with(U3, "C", "exabeam", "    enabled: true\n    name: C\n"),
+        );
+        let validation = run(&fs, &Options::default());
+        let mut found: Vec<(String, String)> = with_code(&validation, "datadog_rule_reference")
+            .iter()
+            .map(|d| (d.field_path.join("."), d.message.clone()))
+            .collect();
+        found.sort();
+        let at = |item: usize| format!("configurations.datadog.queries.0.rules.{item}");
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert_eq!(found[0].0, at(1));
+        assert!(
+            found[0].1.contains("has no datadog block"),
+            "{}",
+            found[0].1
+        );
+        assert_eq!(found[1].0, at(2));
+        assert!(found[1].1.contains("names no rule"), "{}", found[1].1);
+        assert_eq!(found[2].0, at(3));
+        assert!(found[2].1.contains("is this rule"), "{}", found[2].1);
+        for finding in with_code(&validation, "datadog_rule_reference") {
+            assert_eq!(finding.object_uuid, U1);
+            assert!(finding.yaml_line.is_some());
+        }
+        assert_eq!(status(&validation, Check::Schema), "failed");
+        // Every name resolving, nothing is reported.
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            rule_with(U1, "A", "datadog", &signals(&[U2])),
+        );
+        let clean = run(&fs, &Options::default());
+        assert!(with_code(&clean, "datadog_rule_reference").is_empty());
     }
 
     /// #2317: a rule file that a later file with its UUID displaced has the

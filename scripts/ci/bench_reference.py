@@ -1,9 +1,8 @@
 """Find the benchmarks' reference: the base branch's last result (bench.yml).
 
-The benchmarks run in two workflows: ci.yml's nightly calls nightly.yml (its
-`nightly` job), which calls bench.yml (its `benchmarks` job), so the job is
-named ``Nightly / Benchmarks / Benchmarks (<engine>)`` and the run and its
-artifacts belong to ci.yml; and Run workflow on bench.yml
+The benchmarks run in two workflows: nightly.yml calls bench.yml (its
+`benchmarks` job), so the job is named ``Benchmarks / Benchmarks (<engine>)``
+and the run and its artifacts belong to nightly.yml; and Run workflow on bench.yml
 runs it alone (``Benchmarks (<engine>)``). The reference is the newest run of
 either on the base branch whose job for this engine succeeded on this run's
 CPU model: GitHub's runners of one class come on several CPU generations, and
@@ -34,8 +33,10 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-#: The workflows whose runs can hold benchmark results.
-WORKFLOWS = ("ci.yml", "bench.yml")
+#: The workflows whose runs can hold benchmark results. ci.yml's: the nights
+#: before nightly.yml had its own schedule (2026-12), whose results stay the
+#: reference until a newer night's replaces them.
+WORKFLOWS = ("nightly.yml", "bench.yml", "ci.yml")
 #: Runs that measure the branch as it is (never a pull request's). A push runs
 #: no benchmarks, and on a busy branch its runs would crowd the nightly out of
 #: the newest LIMIT: each event is listed on its own.

@@ -107,7 +107,9 @@ class OpentideError(Exception):
         partial: DeployOutcome | None = None,
         more_failures: Sequence[OpentideError] = (),
     ) -> None:
-        super().__init__(f"{code}: {message}")
+        # A connector's message may already lead with its code
+        # (``sysdig_policy_id: policy '0' ...``): it is not said twice.
+        super().__init__(message if message.startswith(f"{code}: ") else f"{code}: {message}")
         self.code = code
         self.message = message
         self.detail = detail
@@ -816,10 +818,9 @@ class Connection:
 
         *policies* are a Sysdig rule's runtime policies, Sysdig policy ids as
         integers or decimal text (the plan entry's ``policies``, which a
-        block that names its own carries); ``None`` takes the tenant's, as
-        ``opentide deploy`` does. Before any write, a policy name, or numeric
-        text that is not an id's canonical form, fails the rule with
-        ``sysdig_policy_id``.
+        block that names its own carries); ``None`` takes the tenant's for
+        the rule's source, as ``opentide deploy`` does. A policy name fails
+        the rule with ``sysdig_policy_id`` before any write.
 
         A whole deploy run (the plan, the deployment state, the retirements) is
         ``Workspace.run_json(["deploy", ...])``; this deploys one compiled rule.

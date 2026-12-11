@@ -65,9 +65,9 @@ impl Ran {
 
 const SYSDIG: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"one\"\n\
     description = \"d\"\n[tenants.setup]\nssl = true\nurl = \"https://s.example.org\"\n\
-    api_token = \"$SYSDIG_TOKEN\"\n\n[[tenants]]\nname = \"two\"\ndescription = \"d\"\n\
+    api_token = \"$SYSDIG_TOKEN\"\npolicies = { falco = [{ id = 7 }] }\n\n[[tenants]]\nname = \"two\"\ndescription = \"d\"\n\
     strategies = [\"RELEASE\"]\n[tenants.setup]\nssl = true\nurl = \"https://t.example.org\"\n\
-    api_token = \"$SYSDIG_TOKEN\"\n";
+    api_token = \"$SYSDIG_TOKEN\"\npolicies = { falco = [{ id = 7 }] }\n";
 
 /// The uuid of the rule numbered `n`.
 fn uuid(n: usize) -> String {
@@ -329,7 +329,7 @@ fn all_does_not_exempt_the_retirements_of_prune() {
         std::fs::write(
             path,
             format!(
-                "{{\"object_uuid\": \"{}\", \"platforms\": {{\"sysdig\": {{\"one\": \"{n}\"}}}}, \
+                "{{\"object_uuid\": \"{}\", \"platforms\": {{\"sysdig\": {{\"one\": {{\"id\": \"{n}\", \"name\": \"Rule {n}\", \"policies\": []}}}}}}, \
                  \"schema\": \"deployment.state::1.0\"}}\n",
                 uuid(n)
             ),

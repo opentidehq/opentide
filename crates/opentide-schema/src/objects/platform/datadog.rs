@@ -103,8 +103,46 @@ pub const TAG_LIMIT: usize = 200;
 /// The characters a tag holds besides ASCII letters and digits.
 pub const TAG_PUNCTUATION: &str = "_-:./";
 
-/// The detection methods of 1.0, as written.
-pub const METHODS: [&str; 4] = ["threshold", "new_value", "anomaly", "impossible_travel"];
+/// The detection methods, as written (`sequence` is Datadog's
+/// `sequence_detection`).
+pub const METHODS: [&str; 6] = [
+    "threshold",
+    "new_value",
+    "anomaly",
+    "impossible_travel",
+    "third_party",
+    "sequence",
+];
+/// The method Datadog keeps for its own rules and creates for no one else
+/// ("Cannot create rule with type log_detection & detection method
+/// hardcoded").
+pub const HARDCODED: &str = "hardcoded";
+/// The fewest and most steps a sequence has ("Must be at least 2 steps";
+/// "Too many queries (10 max allowed)").
+pub const SEQUENCE_STEPS: (usize, usize) = (2, 10);
+/// The keys a third-party root query sets.
+pub const ROOT_QUERY_KEYS: [&str; 2] = ["query", "group_by"];
+/// `schedule.rrule`'s frequencies (RFC 5545).
+pub const RRULE_FREQUENCIES: [&str; 7] = [
+    "SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY",
+];
+/// The keys of an RFC 5545 recurrence rule.
+pub const RRULE_KEYS: [&str; 14] = [
+    "FREQ",
+    "UNTIL",
+    "COUNT",
+    "INTERVAL",
+    "BYSECOND",
+    "BYMINUTE",
+    "BYHOUR",
+    "BYDAY",
+    "BYMONTHDAY",
+    "BYYEARDAY",
+    "BYWEEKNO",
+    "BYMONTH",
+    "BYSETPOS",
+    "WKST",
+];
 /// A case's severities: Datadog's five statuses.
 pub const SEVERITIES: [&str; 5] = ["info", "low", "medium", "high", "critical"];
 /// `queries[].from`'s values.
@@ -113,7 +151,7 @@ pub const SOURCES: [&str; 4] = ["logs", "audit", "events", "signals"];
 pub const MEASURES: [&str; 4] = ["count_distinct", "sum", "max", "new_value"];
 /// The `detection` keys each method takes (`method` and `window` are
 /// everyone's).
-pub const METHOD_KEYS: [(&str, &[&str]); 4] = [
+pub const METHOD_KEYS: [(&str, &[&str]); 6] = [
     ("threshold", &[]),
     (
         "new_value",
@@ -128,9 +166,14 @@ pub const METHOD_KEYS: [(&str, &[&str]); 4] = [
             "detect_ip_transitions",
         ],
     ),
+    (
+        "third_party",
+        &["signal_title", "default_severity", "default_notify"],
+    ),
+    ("sequence", &["steps"]),
 ];
 /// Every method-specific `detection` key.
-const METHOD_OPTIONS: [&str; 7] = [
+const METHOD_OPTIONS: [&str; 11] = [
     "learning",
     "learning_threshold",
     "forget_after",
@@ -138,6 +181,10 @@ const METHOD_OPTIONS: [&str; 7] = [
     "tolerance",
     "baseline_user_locations",
     "detect_ip_transitions",
+    "signal_title",
+    "default_severity",
+    "default_notify",
+    "steps",
 ];
 
 /// The default `detection.method`.
@@ -153,10 +200,11 @@ pub const DEFAULT_MAX_DURATION: &str = "1d";
 pub const DEFAULT_NEW_VALUE_LEARNING: &str = "1d";
 
 /// What each constraint code says (RFC §5.9).
-pub const CODE_MESSAGES: [(&str, &str); 11] = [
+pub const CODE_MESSAGES: [(&str, &str); 16] = [
     (
         "datadog_method_unsupported",
-        "detection.method is threshold, new_value, anomaly or impossible_travel",
+        "detection.method is threshold, new_value, anomaly, impossible_travel, third_party or \
+         sequence",
     ),
     ("datadog_duration", "not a duration this key accepts"),
     (
@@ -201,11 +249,41 @@ pub const CODE_MESSAGES: [(&str, &str); 11] = [
         "a tag starts with a letter or a digit, holds only ASCII letters, digits and _ - : . /, \
          does not end with :, and is at most 200 characters",
     ),
+    (
+        "datadog_third_party",
+        "under third_party, a query sets only query and group_by and every case has a query; \
+         under any other method, no case has a query",
+    ),
+    (
+        "datadog_sequence",
+        "a sequence has two to ten steps, each named once, its condition over the queries, \
+         every query in some step, and within on every step but the first",
+    ),
+    (
+        "datadog_schedule",
+        "schedule.rrule is an RFC 5545 recurrence rule, schedule.timezone an IANA time zone, \
+         schedule.start YYYY-MM-DDThh:mm:ss",
+    ),
+    (
+        "datadog_calculated_field",
+        "calculated_fields go with a schedule, each with a unique name and an expression",
+    ),
+    (
+        "datadog_rule_reference",
+        "rules goes with from: signals and lists the UUIDs of other rules with a datadog block, \
+         each once",
+    ),
 ];
 
 /// The deploy-time code a notification alias the tenant does not define
 /// gives (RFC §5.9; the compiler's, with a tenant).
 pub const NOTIFICATION_ALIAS: &str = "datadog_notification_alias";
+
+/// The code of a `rules` UUID that names no rule of the workspace with a
+/// `datadog` block, or the rule itself (workspace validation), or a rule with
+/// no Datadog id on the tenant (deploy and `--live`); and of the block's own
+/// check of `rules` ([`block_findings`]).
+pub const RULE_REFERENCE: &str = "datadog_rule_reference";
 
 /// Every code [`block_findings`] reports.
 pub fn constraint_codes() -> impl Iterator<Item = &'static str> {
@@ -231,6 +309,8 @@ literal_enum! {
         NewValue = "new_value",
         Anomaly = "anomaly",
         ImpossibleTravel = "impossible_travel",
+        ThirdParty = "third_party",
+        Sequence = "sequence",
     }
 }
 
@@ -316,6 +396,31 @@ fn duration_text(node: Node<'_>, cx: &mut Context) -> Option<Option<String>> {
     }
 }
 
+/// A required duration in the conversion: a string, or the number `0` read
+/// as `"0"`.
+fn required_duration(node: Node<'_>, cx: &mut Context) -> Option<String> {
+    match node.value() {
+        Value::Int(0) => Some("0".to_owned()),
+        _ => String::from_node(node, cx),
+    }
+}
+
+/// A step's `window` and `within`: a window value other than `0`.
+fn step_window_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let values: Vec<&str> = WINDOWS
+        .iter()
+        .map(|(text, _)| *text)
+        .filter(|text| *text != "0")
+        .collect();
+    schemars::json_schema!({"type": "string", "enum": values})
+}
+
+/// An optional step `within`.
+fn optional_step_window_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let window = step_window_schema(generator);
+    schemars::json_schema!({"anyOf": [window, {"type": "null"}]})
+}
+
 model! {
     /// One search over a data source (`DatadogQuery`).
     DatadogQuery = "DatadogQuery" {
@@ -357,19 +462,79 @@ model! {
         /// events of a user. Default: `@network.client.geoip`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub location: Option<String>,
+        /// `from: signals` only: the UUIDs of other opentide rules whose signals the query counts.
+        /// Deploy matches their Datadog ids.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub rules: Option<Vec<String>>,
+    }
+}
+
+model! {
+    /// One step of a sequence (`DatadogStep`).
+    DatadogStep = "DatadogStep" {
+        /// What case conditions call the step: `[a-z][a-z0-9_]*`, unique among the steps.
+        #[schemars(extend("tide.template.required" = true))]
+        pub name: String,
+        /// Comparisons of query names, in the condition grammar, with whole numbers: `failed > 5`.
+        #[schemars(extend("tide.template.required" = true))]
+        pub condition: String,
+        /// The window the step's condition is tested over: `1m` to `1d`, a `detection.window` value
+        /// other than `0`.
+        #[schemars(extend("tide.template.required" = true))]
+        #[schemars(schema_with = "step_window_schema")]
+        #[from_node(with = "required_duration")]
+        pub window: String,
+        /// Every step but the first: how soon after the step before it this one must match, `1m` to
+        /// `1d`. Not set on the first step.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(schema_with = "optional_step_window_schema")]
+        #[from_node(with = "duration_text")]
+        pub within: Option<String>,
+    }
+}
+
+model! {
+    /// When a scheduled rule runs (`DatadogSchedule`).
+    DatadogSchedule = "DatadogSchedule" {
+        /// When the rule runs: an RFC 5545 recurrence rule without its `RRULE:` prefix, in upper case:
+        /// `FREQ=HOURLY;INTERVAL=1`.
+        #[schemars(extend("tide.template.required" = true, "examples" = ["FREQ=HOURLY;INTERVAL=1"]))]
+        pub rrule: String,
+        /// The IANA time zone the rule's times are read in: `UTC`, `Europe/Brussels`.
+        #[schemars(extend("tide.template.required" = true, "examples" = ["UTC"]))]
+        pub timezone: String,
+        /// The first run, local time in `timezone`, as `YYYY-MM-DDThh:mm:ss`. With `start`, runs are at
+        /// least 30 minutes apart.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub start: Option<String>,
+    }
+}
+
+model! {
+    /// A field computed from each event of a scheduled rule (`DatadogCalculatedField`).
+    DatadogCalculatedField = "DatadogCalculatedField" {
+        /// What queries call the field, as `#name` in a search or in `group_by`: a letter, then letters,
+        /// digits, `_`, `.`, or `-`; unique in the block.
+        #[schemars(extend("tide.template.required" = true))]
+        pub name: String,
+        /// How the field is computed from the event, in Datadog's calculated field syntax:
+        /// `lower(@network.client.host)`.
+        #[schemars(extend("tide.template.required" = true))]
+        pub expression: String,
     }
 }
 
 model! {
     /// How the queries become a match (`DatadogDetection`).
     DatadogDetection = "DatadogDetection" {
-        /// `threshold`, `new_value`, `anomaly`, or `impossible_travel`. Default: `threshold`.
+        /// `threshold`, `new_value`, `anomaly`, `impossible_travel`, `third_party`, or `sequence`. Default:
+        /// `threshold`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(schema_with = "crate::objects::platform::optional_literal::<DatadogMethod>")]
         pub method: Option<DatadogMethod>,
         /// The sliding window the cases are tested over: `0`, `1m`, `5m`, `10m`, `15m`, `30m`, `1h`,
         /// `2h`, `3h`, `6h`, `12h`, or `1d`. Default: `5m`. `anomaly`: `30m` only, the window Datadog
-        /// stores. Not set with `new_value`, which has no window.
+        /// stores. Not set with `new_value` or `sequence`, which have none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(schema_with = "window_schema")]
         #[from_node(with = "duration_text")]
@@ -402,6 +567,20 @@ model! {
         /// `impossible_travel` only: detect transitions between IP addresses of the same user.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub detect_ip_transitions: Option<bool>,
+        /// `third_party` only: the signal's title, with template variables such as `{{@title}}`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub signal_title: Option<String>,
+        /// `third_party` only: the severity of a finding no case matches. Default: from
+        /// `response.alert_severity`, else `info`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(schema_with = "crate::objects::platform::optional_literal::<DatadogSeverity>")]
+        pub default_severity: Option<DatadogSeverity>,
+        /// `third_party` only: who is notified of a finding no case matches, as a case's `notify`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub default_notify: Option<Vec<String>>,
+        /// `sequence` only: two to ten steps, in the order they must match.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub steps: Option<Vec<DatadogStep>>,
     }
 }
 
@@ -410,14 +589,21 @@ model! {
     DatadogCase = "DatadogCase" {
         /// Comparisons of query names with whole numbers or other queries, joined by `&&` or `||`, grouped
         /// by parentheses, two conditions ordered by `THEN`: `failed > 10 && success > 0`. Required with
-        /// `threshold`; under `anomaly`, the number is a percentile (0.95, 0.99, 0.995, or 0.999); none
-        /// with `new_value`.
+        /// `threshold` and `sequence` (whose conditions name steps); under `anomaly`, the number is a
+        /// percentile (0.95, 0.99, 0.995, or 0.999); none with `new_value`, `impossible_travel`, or
+        /// `third_party`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(extend("tide.template.required" = true))]
         pub condition: Option<String>,
-        /// The case's name. Required, and unique, when the block has more than one case.
+        /// The case's name. Required, and unique, when the block has more than one case, but under
+        /// `third_party`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub name: Option<String>,
+        /// `third_party` only, required there: the findings of the root queries this case takes, in the
+        /// Datadog search syntax.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(extend("tide.template.multiline" = true))]
+        pub query: Option<String>,
         /// `info`, `low`, `medium`, `high`, or `critical`. Default: from `response.alert_severity`, else
         /// `info`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -540,6 +726,12 @@ platform_block! {
         /// rule; signals show them in lower case.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub tags: Option<Vec<String>>,
+        /// Run the rule on a schedule instead of in real time. Default: real time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub schedule: Option<DatadogSchedule>,
+        /// Fields computed from each event, which the queries read as `#name`. Scheduled rules only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub calculated_fields: Option<Vec<DatadogCalculatedField>>,
     }
 }
 
@@ -759,8 +951,449 @@ fn query_findings(block: Node<'_>, method: Option<&str>) -> Vec<Finding> {
             ));
         }
         measure_findings(query, &at, method, &mut findings);
+        if method == Some("third_party") {
+            for name in keys(query) {
+                if !ROOT_QUERY_KEYS.contains(&name) {
+                    findings.push(Finding::new(
+                        "datadog_third_party",
+                        path(&at, name),
+                        format!(
+                            "under third_party, a query is a root query: query and group_by \
+                             only, not {name}"
+                        ),
+                    ));
+                }
+            }
+        }
+        rules_findings(query, &at, &mut findings);
     }
     findings
+}
+
+/// The rules a rule's Datadog block names: for each well-formed UUID under
+/// a `from: signals` query's `rules`, the query's index, the item's index
+/// and the UUID. `root` is the rule's document; the block's own findings
+/// report the rest.
+pub fn rule_references(root: Node<'_>) -> Vec<(usize, usize, String)> {
+    let block = table_field(table_field(Some(root), "configurations"), "datadog");
+    let mut out = Vec::new();
+    for (query_index, query) in items(table_field(block, "queries")).iter().enumerate() {
+        if text(table_field(Some(query), "from")) != Some("signals") {
+            continue;
+        }
+        for (item_index, item) in items(table_field(Some(query), "rules")).iter().enumerate() {
+            if let Some(uuid) = text(Some(item)).filter(|uuid| canonical_uuid(uuid)) {
+                out.push((query_index, item_index, uuid.to_owned()));
+            }
+        }
+    }
+    out
+}
+
+/// Whether `text` is a UUID in its canonical, lower-case form.
+fn canonical_uuid(text: &str) -> bool {
+    let groups: Vec<&str> = text.split('-').collect();
+    groups.len() == 5
+        && groups.iter().zip([8, 4, 4, 4, 12]).all(|(group, length)| {
+            group.len() == length
+                && group
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+}
+
+/// `rules` goes with `from: signals`, lists UUIDs, each once.
+fn rules_findings(query: Node<'_>, at: &[PathSegment], findings: &mut Vec<Finding>) {
+    let Some(rules) = field(query, "rules") else {
+        return;
+    };
+    let rules_path = path(at, "rules");
+    if text(field(query, "from")) != Some("signals") {
+        findings.push(Finding::new(
+            "datadog_rule_reference",
+            rules_path,
+            "rules names the rules whose signals the query counts, and goes with from: signals",
+        ));
+        return;
+    }
+    let listed = items(Some(rules));
+    if rules.items().is_none() || listed.is_empty() {
+        findings.push(Finding::new(
+            "datadog_rule_reference",
+            rules_path,
+            "rules lists one or more rule UUIDs",
+        ));
+        return;
+    }
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for (index, item) in listed.iter().enumerate() {
+        let problem = match text(Some(item)) {
+            Some(uuid) if !canonical_uuid(uuid) => Some(format!(
+                "{} is not a rule UUID (lower case, as metadata.uuid)",
+                repr::quote(uuid)
+            )),
+            Some(uuid) if !seen.insert(uuid) => {
+                Some(format!("{} is listed twice", repr::quote(uuid)))
+            }
+            Some(_) => None,
+            None => Some(format!("{} is not a rule UUID", repr::node(item))),
+        };
+        if let Some(problem) = problem {
+            let mut item_path = rules_path.clone();
+            item_path.push(PathSegment::Index(index));
+            findings.push(Finding::new("datadog_rule_reference", item_path, problem));
+        }
+    }
+}
+
+/// The step names of a sequence, as written (the strings among them).
+pub fn step_names(block: Node<'_>) -> Vec<String> {
+    items(table_field(field(block, "detection"), "steps"))
+        .iter()
+        .filter_map(|step| text(table_field(Some(step), "name")).map(str::to_owned))
+        .collect()
+}
+
+/// A step's condition: a finding's message when it does not parse, names
+/// what is not a query, or compares with a decimal; else the names it reads.
+fn step_condition(source: Option<&str>, names: &[String]) -> Result<Vec<String>, String> {
+    let source =
+        source.ok_or_else(|| "a step's condition is a string, such as a > 5".to_owned())?;
+    let parsed = condition::parse(source)
+        .map_err(|error| format!("the condition does not parse: {}", error.message))?;
+    let mut read = Vec::new();
+    for comparison in &parsed.comparisons {
+        for name in comparison.names() {
+            if !names.iter().any(|known| known == name) {
+                return Err(format!(
+                    "{} names no query: the queries are {}",
+                    repr::quote(name),
+                    names.join(", ")
+                ));
+            }
+            read.push(name.to_owned());
+        }
+        if let condition::Operand::Number { text, .. } = &comparison.right
+            && text.contains('.')
+        {
+            return Err(format!(
+                "a step compares {} with a whole number: Datadog refuses {text}",
+                comparison.query
+            ));
+        }
+    }
+    Ok(read)
+}
+
+/// The steps of a sequence: two to ten, names unique, conditions over the
+/// queries, durations, `within` on every step but the first, and every
+/// query in some step.
+fn sequence_findings(block: Node<'_>) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let Some(steps) = table_field(field(block, "detection"), "steps") else {
+        return findings;
+    };
+    let at = vec![key("detection"), key("steps")];
+    let listed = items(Some(steps));
+    if steps.items().is_none() || !(SEQUENCE_STEPS.0..=SEQUENCE_STEPS.1).contains(&listed.len()) {
+        findings.push(Finding::new(
+            "datadog_sequence",
+            at.clone(),
+            format!(
+                "a sequence has {} to {} steps, not {}",
+                SEQUENCE_STEPS.0,
+                SEQUENCE_STEPS.1,
+                listed.len()
+            ),
+        ));
+    }
+    let names = query_names(block);
+    let mut stepped: BTreeSet<String> = BTreeSet::new();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for (index, step) in listed.iter().enumerate() {
+        if !matches!(step.value(), Value::Map(_)) {
+            continue;
+        }
+        let step_at = {
+            let mut step_at = at.clone();
+            step_at.push(PathSegment::Index(index));
+            step_at
+        };
+        if let Some(name) = field(step, "name") {
+            findings.extend(step_name_finding(name, &step_at, &mut seen));
+        }
+        if let Some(written) = field(step, "condition") {
+            match step_condition(text(Some(written)), &names) {
+                Ok(read) => stepped.extend(read),
+                Err(message) => findings.push(Finding::new(
+                    "datadog_sequence",
+                    path(&step_at, "condition"),
+                    message,
+                )),
+            }
+        }
+        for name in ["window", "within"] {
+            if let Some(value) = field(step, name)
+                && window_text(Some(value))
+                    .and_then(window_seconds)
+                    .is_none_or(|seconds| seconds == 0)
+            {
+                findings.push(duration_finding(
+                    path(&step_at, name),
+                    format!(
+                        "a step's {name} is 1m to 1d, a detection.window value other than 0, \
+                         not {}",
+                        repr::node(value)
+                    ),
+                ));
+            }
+        }
+        match (index, field(step, "within")) {
+            (0, Some(_)) => findings.push(Finding::new(
+                "datadog_sequence",
+                path(&step_at, "within"),
+                "the first step follows no step: remove within",
+            )),
+            (1.., None) => findings.push(Finding::new(
+                "datadog_sequence",
+                step_at,
+                "every step after the first sets within: how soon after the step before it \
+                 this one must match",
+            )),
+            _ => {}
+        }
+    }
+    unstepped_queries(block, &names, &stepped, &mut findings);
+    findings
+}
+
+/// A step's name: a query name's form, and unique among the steps.
+fn step_name_finding<'n>(
+    name: Node<'n>,
+    at: &[PathSegment],
+    seen: &mut BTreeSet<&'n str>,
+) -> Option<Finding> {
+    let message = match text(Some(name)) {
+        Some(written) if condition::query_name(written) && seen.insert(written) => return None,
+        Some(written) if condition::query_name(written) => {
+            format!("two steps go by the name {}", repr::quote(written))
+        }
+        _ => format!(
+            "{} is not a step name: [a-z][a-z0-9_]*, such as brute_force",
+            repr::node(name)
+        ),
+    };
+    Some(Finding::new("datadog_sequence", path(at, "name"), message))
+}
+
+/// Every query of a sequence is in some step's condition.
+fn unstepped_queries(
+    block: Node<'_>,
+    names: &[String],
+    stepped: &BTreeSet<String>,
+    findings: &mut Vec<Finding>,
+) {
+    for (index, (query, name)) in items(field(block, "queries")).iter().zip(names).enumerate() {
+        if !stepped.contains(name) {
+            let at = vec![key("queries"), PathSegment::Index(index)];
+            findings.push(Finding::new(
+                "datadog_sequence",
+                if table_field(Some(query), "name").is_some() {
+                    path(&at, "name")
+                } else {
+                    at
+                },
+                format!(
+                    "no step's condition uses the query {}: Datadog requires every query in a \
+                     step",
+                    repr::quote(name)
+                ),
+            ));
+        }
+    }
+}
+
+/// Why Datadog would refuse a recurrence rule, if it would: RFC 5545's
+/// `KEY=VALUE` parts in upper case joined by `;`, one `FREQ`, each key
+/// once, `INTERVAL` and `COUNT` positive, and runs 30 minutes apart with a
+/// `start`.
+pub fn rrule_problem(rrule: &str, start: bool) -> Option<String> {
+    let mut parts: Vec<(&str, &str)> = Vec::new();
+    for part in rrule.split(';') {
+        let well_formed = part.split_once('=').filter(|(name, value)| {
+            !value.is_empty()
+                && RRULE_KEYS.contains(name)
+                && !parts.iter().any(|(seen, _)| seen == name)
+                && *value == value.to_uppercase()
+        });
+        match well_formed {
+            Some(pair) => parts.push(pair),
+            None => {
+                return Some(format!(
+                    "{} is not a KEY=VALUE part of an RFC 5545 recurrence rule, in upper case, \
+                     each key once (no RRULE: prefix), such as FREQ=HOURLY;INTERVAL=1",
+                    repr::quote(part)
+                ));
+            }
+        }
+    }
+    let value = |name: &str| {
+        parts
+            .iter()
+            .find(|(seen, _)| *seen == name)
+            .map(|(_, value)| *value)
+    };
+    let Some(frequency) = value("FREQ").filter(|freq| RRULE_FREQUENCIES.contains(freq)) else {
+        return Some(format!(
+            "a recurrence rule has a FREQ: {}",
+            RRULE_FREQUENCIES.join(", ")
+        ));
+    };
+    for name in ["INTERVAL", "COUNT"] {
+        if let Some(number) = value(name)
+            && (!number.bytes().all(|byte| byte.is_ascii_digit()) || number.starts_with('0'))
+        {
+            return Some(format!("{name} is a positive whole number, not {number}"));
+        }
+    }
+    let interval: u64 = value("INTERVAL").map_or(Some(1), |text| text.parse().ok())?;
+    let too_often = match frequency {
+        "SECONDLY" => interval < 1800,
+        "MINUTELY" => interval < 30,
+        _ => false,
+    };
+    (start && too_often).then(|| {
+        format!(
+            "with start, Datadog runs a rule at least thirty minutes apart, and \
+             FREQ={frequency};INTERVAL={interval} is more often"
+        )
+    })
+}
+
+/// Whether `start` is a date and time, `YYYY-MM-DDThh:mm:ss`, with no offset.
+fn start_ok(start: &str) -> bool {
+    start.len() == 19
+        && start.as_bytes().get(10) == Some(&b'T')
+        && start.parse::<jiff::civil::DateTime>().is_ok()
+}
+
+/// `schedule` and `calculated_fields`.
+fn schedule_findings(block: Node<'_>) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let schedule = field(block, "schedule").filter(|node| matches!(node.value(), Value::Map(_)));
+    if let Some(schedule) = schedule {
+        let at = vec![key("schedule")];
+        let start = field(schedule, "start");
+        if let Some(rrule) = field(schedule, "rrule") {
+            let problem = match text(Some(rrule)) {
+                Some(rrule) => rrule_problem(rrule, start.is_some()),
+                None => Some(format!(
+                    "{} is not a recurrence rule, such as FREQ=HOURLY;INTERVAL=1",
+                    repr::node(rrule)
+                )),
+            };
+            if let Some(problem) = problem {
+                findings.push(Finding::new(
+                    "datadog_schedule",
+                    path(&at, "rrule"),
+                    problem,
+                ));
+            }
+        }
+        if let Some(zone) = field(schedule, "timezone")
+            && !text(Some(zone)).is_some_and(super::graylog::cron::timezone_ok)
+        {
+            findings.push(Finding::new(
+                "datadog_schedule",
+                path(&at, "timezone"),
+                format!(
+                    "{} is not an IANA time zone, such as UTC or Europe/Brussels",
+                    repr::node(zone)
+                ),
+            ));
+        }
+        if let Some(start) = start
+            && !text(Some(start)).is_some_and(start_ok)
+        {
+            findings.push(Finding::new(
+                "datadog_schedule",
+                path(&at, "start"),
+                format!(
+                    "start is a local date and time, YYYY-MM-DDThh:mm:ss, with no offset, not {}",
+                    repr::node(start)
+                ),
+            ));
+        }
+    }
+    let Some(fields) = field(block, "calculated_fields") else {
+        return findings;
+    };
+    let at = vec![key("calculated_fields")];
+    if field(block, "schedule").is_none() {
+        findings.push(Finding::new(
+            "datadog_calculated_field",
+            at.clone(),
+            "calculated fields go with a schedule: Datadog allows them on scheduled rules only",
+        ));
+    }
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for (index, item) in items(Some(fields)).iter().enumerate() {
+        if !matches!(item.value(), Value::Map(_)) {
+            continue;
+        }
+        let mut item_at = at.clone();
+        item_at.push(PathSegment::Index(index));
+        if let Some(name) = field(item, "name") {
+            match text(Some(name)) {
+                Some(written) if calculated_field_name(written) && seen.insert(written) => {}
+                Some(written) if calculated_field_name(written) => findings.push(Finding::new(
+                    "datadog_calculated_field",
+                    path(&item_at, "name"),
+                    format!(
+                        "two calculated fields go by the name {}",
+                        repr::quote(written)
+                    ),
+                )),
+                _ => findings.push(Finding::new(
+                    "datadog_calculated_field",
+                    path(&item_at, "name"),
+                    format!(
+                        "{} is not a calculated field name: a letter, then letters, digits, _, \
+                         . or -",
+                        repr::node(name)
+                    ),
+                )),
+            }
+        }
+        if let Some(expression) = field(item, "expression")
+            && text(Some(expression)).is_none_or(|expression| expression.trim().is_empty())
+        {
+            findings.push(Finding::new(
+                "datadog_calculated_field",
+                path(&item_at, "expression"),
+                "a calculated field's expression is not blank, such as lower(@network.client.host)",
+            ));
+        }
+    }
+    findings
+}
+
+/// Whether `name` is a calculated field's name: a letter, then letters,
+/// digits, `_`, `.`, or `-`.
+pub fn calculated_field_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic())
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'))
+}
+
+/// The names a block's `calculated_fields` define.
+pub fn calculated_field_names(block: Node<'_>) -> Vec<String> {
+    items(field(block, "calculated_fields"))
+        .iter()
+        .filter_map(|item| text(table_field(Some(item), "name")).map(str::to_owned))
+        .collect()
 }
 
 /// The checks of a query's measure: at most one, the one its method takes,
@@ -923,6 +1556,26 @@ fn method_option_findings(
         }
     }
     match method {
+        "sequence" if field(detection, "steps").is_none() => findings.push(Finding::new(
+            "datadog_detection_option",
+            at.to_vec(),
+            "method: sequence needs steps: two to ten, in the order they must match",
+        )),
+        "third_party" => {
+            if let Some(severity) = field(detection, "default_severity")
+                && !text(Some(severity)).is_some_and(|severity| SEVERITIES.contains(&severity))
+            {
+                findings.push(Finding::new(
+                    "datadog_severity",
+                    path(at, "default_severity"),
+                    format!(
+                        "{} is not a Datadog severity: {} (lower case)",
+                        repr::node(severity),
+                        SEVERITIES.join(", ")
+                    ),
+                ));
+            }
+        }
         "new_value" => new_value_option_findings(detection, at, findings),
         "anomaly" => anomaly_option_findings(detection, at, findings),
         "impossible_travel" => {
@@ -1045,19 +1698,23 @@ fn method_window(
 ) -> Option<i64> {
     let written = field(detection, "window");
     match (method, written) {
-        (Some("new_value"), Some(window)) => {
+        (Some(method @ ("new_value" | "sequence")), Some(window)) => {
             findings.push(Finding::new(
                 "datadog_detection_option",
                 path(at, "window"),
                 format!(
-                    "method: new_value has no window, and Datadog refuses one on a new value \
-                     rule: remove window ({})",
-                    repr::node(window)
+                    "method: {method} has no window: remove window ({}){}",
+                    repr::node(window),
+                    if method == "sequence" {
+                        "; each step has its own"
+                    } else {
+                        ", which Datadog refuses on a new value rule"
+                    }
                 ),
             ));
             None
         }
-        (Some("new_value"), None) => None,
+        (Some("new_value" | "sequence"), None) => None,
         (Some("anomaly"), Some(window)) => {
             let seconds = window_key(detection, at, "window", findings);
             if seconds.is_some() && seconds != window_seconds(ANOMALY_WINDOW) {
@@ -1089,15 +1746,21 @@ fn detection_findings(block: Node<'_>, method: Option<&str>) -> (Vec<Finding>, O
     if let Some(written) = field(detection, "method")
         && method.is_none()
     {
+        let message = if text(Some(written)) == Some(HARDCODED) {
+            "hardcoded rules are Datadog's own, and Datadog creates none for anyone else \
+             (\"Cannot create rule with type log_detection & detection method hardcoded\")"
+                .to_owned()
+        } else {
+            format!(
+                "{} is not a detection method of platform::datadog::1.0: {}",
+                repr::node(written),
+                METHODS.join(", ")
+            )
+        };
         findings.push(Finding::new(
             "datadog_method_unsupported",
             path(&at, "method"),
-            format!(
-                "{} is not a detection method of platform::datadog::1.0: {} (sequence rules wait \
-                 for 1.x)",
-                repr::node(written),
-                METHODS.join(", ")
-            ),
+            message,
         ));
     }
     let window = method_window(detection, &at, method, &mut findings);
@@ -1280,11 +1943,16 @@ fn comparison_findings(
         for name in comparison.names() {
             if !names.iter().any(|known| known == name) {
                 known_names = false;
+                let what = if method == Some("sequence") {
+                    "step"
+                } else {
+                    "query"
+                };
                 findings.push(Finding::new(
                     "datadog_condition",
                     at.to_vec(),
                     format!(
-                        "{} names no query: the queries are {}",
+                        "{} names no {what}: the {what}s are {}",
                         repr::quote(name),
                         names.join(", ")
                     ),
@@ -1324,7 +1992,7 @@ fn comparison_findings(
                     ));
                 }
             }
-            Some("threshold") => {
+            Some(method @ ("threshold" | "sequence")) => {
                 if let Some((text, _)) = number
                     && text.contains('.')
                 {
@@ -1332,7 +2000,7 @@ fn comparison_findings(
                         "datadog_condition",
                         at.to_vec(),
                         format!(
-                            "under threshold, {} is compared with a whole number: Datadog \
+                            "under {method}, {} is compared with a whole number: Datadog \
                              refuses {text}",
                             comparison.query
                         ),
@@ -1349,10 +2017,11 @@ fn comparison_findings(
 /// refused ("Case name cannot be empty when there are multiple cases"), and
 /// so is a repeated one ("Case name must be unique"). One case may go
 /// unnamed.
-fn case_name_findings(block: Node<'_>) -> Vec<Finding> {
+fn case_name_findings(block: Node<'_>, method: Option<&str>) -> Vec<Finding> {
     let cases = items(field(block, "cases"));
     let mut findings = Vec::new();
-    if cases.len() < 2 {
+    // Datadog takes third-party cases unnamed or alike.
+    if cases.len() < 2 || method == Some("third_party") {
         return findings;
     }
     let mut seen: BTreeSet<&str> = BTreeSet::new();
@@ -1390,9 +2059,49 @@ fn case_name_findings(block: Node<'_>) -> Vec<Finding> {
     findings
 }
 
+/// A case's severity: one of Datadog's, in lower case.
+fn severity_findings(case: Node<'_>, at: &[PathSegment], findings: &mut Vec<Finding>) {
+    if let Some(severity) = field(case, "severity")
+        && !text(Some(severity)).is_some_and(|severity| SEVERITIES.contains(&severity))
+    {
+        findings.push(Finding::new(
+            "datadog_severity",
+            path(at, "severity"),
+            format!(
+                "{} is not a Datadog severity: {} (lower case)",
+                repr::node(severity),
+                SEVERITIES.join(", ")
+            ),
+        ));
+    }
+}
+
+/// A case without a condition, under a method that needs one on every case.
+fn missing_condition(method: Option<&str>, at: &[PathSegment]) -> Option<Finding> {
+    let method @ ("threshold" | "sequence") = method? else {
+        return None;
+    };
+    Some(Finding::new(
+        "datadog_condition",
+        at.to_vec(),
+        format!(
+            "method: {method} needs a condition on every case, such as {}",
+            if method == "sequence" {
+                "login > 0, over the steps"
+            } else {
+                "a > 5"
+            }
+        ),
+    ))
+}
+
 fn case_findings(block: Node<'_>, method: Option<&str>, window: Option<i64>) -> Vec<Finding> {
-    let names = query_names(block);
-    let mut findings = case_name_findings(block);
+    let names = if method == Some("sequence") {
+        step_names(block)
+    } else {
+        query_names(block)
+    };
+    let mut findings = case_name_findings(block, method);
     let mut used: BTreeSet<String> = BTreeSet::new();
     let mut every_condition_read = true;
     let mut any_condition = false;
@@ -1401,35 +2110,18 @@ fn case_findings(block: Node<'_>, method: Option<&str>, window: Option<i64>) -> 
         if !matches!(case.value(), Value::Map(_)) {
             continue;
         }
-        if let Some(severity) = field(case, "severity")
-            && !text(Some(severity)).is_some_and(|severity| SEVERITIES.contains(&severity))
-        {
-            findings.push(Finding::new(
-                "datadog_severity",
-                path(&at, "severity"),
-                format!(
-                    "{} is not a Datadog severity: {} (lower case)",
-                    repr::node(severity),
-                    SEVERITIES.join(", ")
-                ),
-            ));
-        }
+        severity_findings(case, &at, &mut findings);
+        case_query_findings(case, &at, method, &mut findings);
         let condition_path = path(&at, "condition");
         let Some(written) = field(case, "condition") else {
-            if method == Some("threshold") {
-                findings.push(Finding::new(
-                    "datadog_condition",
-                    at.clone(),
-                    "method: threshold needs a condition on every case, such as a > 5",
-                ));
-            }
+            findings.extend(missing_condition(method, &at));
             continue;
         };
-        if let Some(method @ ("new_value" | "impossible_travel")) = method {
-            let signal = if method == "new_value" {
-                "a new value"
-            } else {
-                "the travel"
+        if let Some(method @ ("new_value" | "impossible_travel" | "third_party")) = method {
+            let signal = match method {
+                "new_value" => "a new value",
+                "impossible_travel" => "the travel",
+                _ => "a finding its query takes",
             };
             findings.push(Finding::new(
                 "datadog_condition",
@@ -1486,6 +2178,39 @@ fn case_findings(block: Node<'_>, method: Option<&str>, window: Option<i64>) -> 
         unused_query_findings(block, &names, &used, &mut findings);
     }
     findings
+}
+
+/// A case's `query`: required, and not blank, under `third_party`; set
+/// under no other method.
+fn case_query_findings(
+    case: Node<'_>,
+    at: &[PathSegment],
+    method: Option<&str>,
+    findings: &mut Vec<Finding>,
+) {
+    let query = field(case, "query");
+    match method {
+        Some("third_party") if text(query).is_none_or(|query| query.trim().is_empty()) => {
+            findings.push(Finding::new(
+                "datadog_third_party",
+                if query.is_some() {
+                    path(at, "query")
+                } else {
+                    at.to_vec()
+                },
+                "under third_party, every case has a query: the findings of the root queries \
+                 it takes, such as @severity:high",
+            ));
+        }
+        Some(method) if method != "third_party" && query.is_some() => {
+            findings.push(Finding::new(
+                "datadog_third_party",
+                path(at, "query"),
+                format!("a case's query goes with method: third_party, not {method}"),
+            ));
+        }
+        _ => {}
+    }
 }
 
 /// Datadog requires every query in at least one case's condition: a
@@ -1547,9 +2272,13 @@ pub fn block_findings(block: Node<'_>) -> Vec<Finding> {
     let method = method_of(block);
     let (mut findings, window) = detection_findings(block, method);
     findings.extend(query_findings(block, method));
+    if method == Some("sequence") {
+        findings.extend(sequence_findings(block));
+    }
     findings.extend(case_findings(block, method, window));
     findings.extend(signal_findings(block, window, method));
     findings.extend(tag_findings(block));
+    findings.extend(schedule_findings(block));
     findings
 }
 

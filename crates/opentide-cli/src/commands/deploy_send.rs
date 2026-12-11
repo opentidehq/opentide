@@ -466,6 +466,13 @@ fn deploy(
         order.entry(platform).or_default();
     }
     bulk_guard(args, cx, &owned, &changes)?;
+    // The Sysdig rules the run replaces, read before it sends anything and
+    // writes the bindings (#3509).
+    let replacing = super::deploy_replace::sent_replacements(
+        changes.iter().map(plan::Change::to_json).collect(),
+        workspace,
+        &owned.config,
+    );
     let tenant_count = tenant_count(&targets, &found);
     let started = Instant::now();
     header(cx, &runs, order.len(), tenant_count, &changes);
@@ -482,7 +489,7 @@ fn deploy(
         deployed,
         plan: plan_payload,
         strategies: names(&runs),
-        changes: Json::Array(changes.iter().map(|change| change.to_json()).collect()),
+        changes: Json::Array(replacing),
         results: Json::Array(results.iter().map(RuleResult::to_json).collect()),
         summary: run_summary(&results, order.len(), tenant_count, seconds),
     };

@@ -56,11 +56,14 @@ pub struct Tenant {
     pub setup: BTreeMap<String, Credential>,
     /// The variables read the 0.21.0 way, to warn about once.
     pub legacy_variables: Vec<String>,
-    /// The setup's lists of strings (Elastic's `index`, Sysdig's
-    /// `policies`), as written: they name no credential.
+    /// The setup's lists of strings (Elastic's `index`), as written: they
+    /// name no credential. A table of arrays of `{ id, name }` (Sysdig's
+    /// `policies`) is here per entry, as `policies.<entry>`: its ids as
+    /// text.
     pub lists: BTreeMap<String, Vec<String>>,
     /// The setup's tables of strings (Graylog's `stream_ids`), as written,
-    /// in file order: they name no credential.
+    /// in file order: they name no credential. A table of arrays of `{ id,
+    /// name }` is here per entry, as `policies.<entry>`: each id's label.
     pub tables: BTreeMap<String, Vec<(String, String)>>,
 }
 
@@ -118,6 +121,29 @@ impl Tenant {
                         .filter_map(|item| item.as_str().map(str::to_owned))
                         .collect();
                     lists.insert(key.clone(), texts);
+                    continue;
+                }
+                Json::Object(entries) if entries.values().any(|item| item.as_array().is_some()) => {
+                    // A table of arrays of `{ id, name }` (Sysdig's
+                    // `[tenants.setup.policies]`): per entry, the ids as
+                    // text under `key.entry` in `lists`, and each id's label
+                    // under the same key in `tables`.
+                    for (entry, items) in entries {
+                        let items = items.as_array().map(Vec::as_slice).unwrap_or_default();
+                        let ids = items
+                            .iter()
+                            .filter_map(|item| item.get("id").map(Json::to_text))
+                            .collect();
+                        let labels = items
+                            .iter()
+                            .filter_map(|item| {
+                                let name = item.get("name")?.as_str()?;
+                                Some((item.get("id")?.to_text(), name.to_owned()))
+                            })
+                            .collect();
+                        lists.insert(format!("{key}.{entry}"), ids);
+                        tables.insert(format!("{key}.{entry}"), labels);
+                    }
                     continue;
                 }
                 Json::Object(entries) => {
@@ -352,6 +378,39 @@ mod tests {
             Some("https://api.loganalytics.io")
         );
         assert_eq!(default_host(PlatformId::Elastic), None);
+    }
+
+    /// A table of arrays of `{ id, name }` (Sysdig's `policies`) is kept per
+    /// entry: its ids as text in `lists`, each labelled id in `tables`,
+    /// under `key.entry`; a table of strings stays one table.
+    #[test]
+    fn a_table_of_id_arrays_is_kept_per_entry() {
+        let setup: Object = toml::from_str(
+            "url = \"https://s\"\npolicies = { falco = [{ id = 7, name = \"runtime\" }, \
+             { id = 9 }], okta = [] }\nstream_ids = { a = \"1\" }\n",
+        )
+        .unwrap();
+        let tenant = Tenant::from_setup(
+            "sysdig",
+            "lab",
+            &setup,
+            &Environment::from_pairs([("UNUSED", "")]),
+            Mode::Counting,
+            &HttpSettings::default(),
+        )
+        .unwrap();
+        assert_eq!(tenant.list("policies.falco"), ["7", "9"]);
+        assert_eq!(
+            tenant.table("policies.falco"),
+            [("7".to_owned(), "runtime".to_owned())]
+        );
+        assert!(tenant.list("policies.okta").is_empty());
+        assert!(tenant.list("policies").is_empty());
+        assert!(tenant.table("policies").is_empty());
+        assert_eq!(
+            tenant.table("stream_ids"),
+            [("a".to_owned(), "1".to_owned())]
+        );
     }
 
     /// Each way a tenant's `ssl` is refused says what it always said: the

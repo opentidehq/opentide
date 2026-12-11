@@ -55,7 +55,7 @@ fn rule(uuid: &str, platform: &str, extra: &str) -> String {
 
 const SYSDIG: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"one\"\n\
     description = \"d\"\n[tenants.setup]\nssl = true\nurl = \"https://s.example.org\"\n\
-    api_token = \"$SYSDIG_TOKEN\"\n";
+    api_token = \"$SYSDIG_TOKEN\"\npolicies = { falco = [{ id = 7 }] }\n";
 
 /// A fresh workspace: Sysdig with one tenant, a rule that compiles and one
 /// that cannot (`priority: urgent`).
@@ -679,5 +679,117 @@ fn a_rule_without_a_status_logs_the_recorded_event_as_json_under_json() {
         "{}",
         plain.stderr
     );
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+/// The deploy state of [`GOOD`] on Sysdig's tenant `one`: rule `41`,
+/// deployed under the name *name*.
+fn bind_good(ws: &Path, name: &str) {
+    bind_good_as(ws, name, "");
+}
+
+/// [`bind_good`], with *extra* members in the binding (`, "tuning": true`).
+fn bind_good_as(ws: &Path, name: &str, extra: &str) {
+    let dir = ws.join(".opentide/states/deployment");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("{GOOD}.json")),
+        format!(
+            "{{\"object_uuid\": \"{GOOD}\", \"platforms\": {{\"sysdig\": {{\"one\": \
+             {{\"id\": \"41\", \"name\": \"{name}\", \"policies\": []{extra}}}}}}}, \
+             \"schema\": \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// #3509: Sysdig keeps a rule's name on update, so a deploy replaces a rule
+/// whose name differs from its binding's; the dry run says so, with the old
+/// and the new name, and `--json` names the rule it retires; a binding
+/// under the block's own name is an update.
+#[test]
+fn a_dry_run_shows_a_renamed_sysdig_rule_as_a_replacement() {
+    let ws = workspace();
+    bind_good(&ws, "Old name");
+    let args = [
+        "deploy",
+        "--strategy",
+        "PREVIEW",
+        "--uuid",
+        GOOD,
+        "--dry-run",
+    ];
+    let ran = deploy(&ws, &args, &[("SYSDIG_TOKEN", "set".to_owned())]);
+    assert_eq!(ran.exit_code, 0, "{}{}", ran.stdout, ran.stderr);
+    assert!(
+        ran.stdout.contains(
+            "~ replace (rename)  Rule b2  …0000000000b2  status STAGING · replaces 'Old name' \
+             with 'Rule b2'\n"
+        ),
+        "{}",
+        ran.stdout
+    );
+    assert!(
+        ran.stdout
+            .contains("Plan: 0 to create, 1 to update, 0 to disable, 0 to delete\n"),
+        "{}",
+        ran.stdout
+    );
+    let json = deploy(
+        &ws,
+        &[&["--json"], &args[..]].concat(),
+        &[("SYSDIG_TOKEN", "set".to_owned())],
+    );
+    let document = Json::parse(&json.stdout).unwrap();
+    let Some(Json::Array(changes)) = document.get("changes") else {
+        panic!("{}", json.stdout);
+    };
+    assert_eq!(changes.len(), 1, "{}", json.stdout);
+    assert_eq!(changes[0].get("action"), Some(&Json::str("update")));
+    assert_eq!(changes[0].get("replaces"), Some(&Json::str("41")));
+    assert_eq!(
+        changes[0].get("replaces_name"),
+        Some(&Json::str("Old name"))
+    );
+    // Bound under the block's own name: an update, with no `replaces`.
+    bind_good(&ws, "Rule b2");
+    let ran = deploy(&ws, &args, &[("SYSDIG_TOKEN", "set".to_owned())]);
+    assert!(
+        ran.stdout
+            .contains("~ update  Rule b2  …0000000000b2  status STAGING\n"),
+        "{}",
+        ran.stdout
+    );
+    let json = deploy(
+        &ws,
+        &[&["--json"], &args[..]].concat(),
+        &[("SYSDIG_TOKEN", "set".to_owned())],
+    );
+    let document = Json::parse(&json.stdout).unwrap();
+    let Some(Json::Array(changes)) = document.get("changes") else {
+        panic!("{}", json.stdout);
+    };
+    assert_eq!(changes[0].get("action"), Some(&Json::str("update")));
+    assert_eq!(changes[0].get("replaces"), None, "{}", json.stdout);
+    assert_eq!(changes[0].get("replaces_name"), None, "{}", json.stdout);
+    // Bound as a tuning under the same name: the block stopped being one, so
+    // the rule is replaced.
+    bind_good_as(&ws, "Rule b2", ", \"tuning\": true");
+    let json = deploy(
+        &ws,
+        &[&["--json"], &args[..]].concat(),
+        &[("SYSDIG_TOKEN", "set".to_owned())],
+    );
+    let document = Json::parse(&json.stdout).unwrap();
+    let Some(Json::Array(changes)) = document.get("changes") else {
+        panic!("{}", json.stdout);
+    };
+    assert_eq!(
+        changes[0].get("replaces"),
+        Some(&Json::str("41")),
+        "{}",
+        json.stdout
+    );
+    assert_eq!(changes[0].get("replaces_name"), Some(&Json::str("Rule b2")));
     let _ = std::fs::remove_dir_all(&ws);
 }
