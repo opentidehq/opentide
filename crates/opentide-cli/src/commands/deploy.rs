@@ -408,8 +408,8 @@ fn finish(
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
 ) {
-    let shards = with_retirements(dry, args, cx, workspace, owned);
-    with_definitions(dry, args, &shards, workspace, owned);
+    with_retirements(dry, args, cx, workspace, owned);
+    with_definitions(dry, args, workspace, owned);
     super::deploy_replace::with_replacements(dry, workspace);
     with_bulk(dry, args, cx, owned);
     super::deploy_read::with_stored(dry, cx, owned);
@@ -502,11 +502,11 @@ fn with_retirements(
     cx: &Context<'_>,
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
-) -> Vec<super::deploy_state::Shard> {
+) {
     if !dry.outcome.ok() {
-        return Vec::new();
+        return;
     }
-    let found = retirements(args, cx, workspace, owned);
+    let found = &retirements(args, cx, workspace, owned);
     dry.warnings.extend(found.warnings.iter().cloned());
     // What `--prune` would retire, sent nowhere.
     if let Some(retirable) = found.retirable_json() {
@@ -518,7 +518,7 @@ fn with_retirements(
         }
     }
     if found.retirements.is_empty() {
-        return found.definition_shards;
+        return;
     }
     let rows: Vec<Json> = found
         .retirements
@@ -531,16 +531,14 @@ fn with_retirements(
         .map(super::deploy_retire::Retirement::change)
         .collect();
     append_changes(dry, rows, counted);
-    found.definition_shards
 }
 
-/// The Falco definitions in the plan (#3457): one row per definition and
-/// tenant in `changes`, the ones a run writes or deletes counted in the
-/// tally, and the orphans `--prune` would delete in `retirable`.
+/// The entries of `sysdig-falco.toml` in the plan (#3457): one row per entry
+/// and tenant in `changes`, the ones a run writes or deletes counted in the
+/// tally. A file that breaks a constraint fails the plan, as a run would stop.
 fn with_definitions(
     dry: &mut DryRun,
     args: &Args,
-    shards: &[super::deploy_state::Shard],
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
 ) {
@@ -554,50 +552,48 @@ fn with_definitions(
     ) else {
         return;
     };
-    let selecting = !args.uuids.is_empty() || !args.files.is_empty();
-    let mut run = super::deploy_definitions::plan(&super::deploy_definitions::Search {
+    // The rules the plan sends to each Sysdig tenant: what a narrowed run's
+    // entries are named by.
+    let mut rules: indexmap::IndexMap<String, Vec<String>> = indexmap::IndexMap::new();
+    if let Some(Json::Object(tenants)) = dry
+        .result
+        .get("tenants")
+        .and_then(|platforms| platforms.get(super::deploy_definitions::PLATFORM))
+    {
+        for (tenant, uuids) in tenants {
+            if let Json::Array(uuids) = uuids {
+                rules.insert(
+                    tenant.clone(),
+                    uuids
+                        .iter()
+                        .filter_map(Json::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                );
+            }
+        }
+    }
+    let run = super::deploy_definitions::plan(&super::deploy_definitions::Search {
         workspace,
         owned,
         runs: &runs,
-        wide: args.wide,
         platform: args.platform.as_deref(),
         retire: args.retire_definitions,
-        prune: args.prune,
-        shards,
+        selecting: !args.uuids.is_empty() || !args.files.is_empty(),
+        rules: &rules,
     });
-    if selecting {
-        let uuids: Vec<String> = args
-            .uuids
+    if let Some(issue) = run.issues.first() {
+        let message = run
+            .issues
             .iter()
-            .map(|uuid| opentide_compile::rule::canonical_uuid(uuid))
-            .collect();
-        run.items.retain(|item| {
-            uuids.contains(&item.uuid)
-                || args
-                    .files
-                    .iter()
-                    .any(|file| !item.path.is_empty() && file.trim_start_matches("./") == item.path)
-        });
-    }
-    dry.warnings.extend(run.warnings.iter().cloned());
-    if run.is_empty() {
+            .map(|issue| format!("{}: {}", issue.code, issue.message))
+            .collect::<Vec<_>>()
+            .join("; ");
+        *dry = failed_with(issue.code, message);
         return;
     }
-    // Orphans `--prune` would delete: reported, sent nowhere.
-    let reported = super::deploy_definitions::reported(&run, workspace);
-    if !reported.is_empty() {
-        let mut retirable: Vec<Json> = match dry.result.get("retirable") {
-            Some(Json::Array(items)) => items.clone(),
-            _ => Vec::new(),
-        };
-        retirable.extend(reported);
-        let retirable = Json::Array(retirable);
-        dry.outcome
-            .data
-            .insert("retirable".to_owned(), retirable.clone());
-        if let Json::Object(members) = &mut dry.result {
-            members.insert("retirable".to_owned(), retirable);
-        }
+    if run.is_empty() {
+        return;
     }
     let rows = super::deploy_definitions::rows(&run, workspace);
     if rows.is_empty() {

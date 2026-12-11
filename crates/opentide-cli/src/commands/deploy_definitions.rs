@@ -1,94 +1,91 @@
-//! `falco::1.0` definitions in `opentide deploy` (falco-1.0, "Deploy to
-//! Sysdig", RFC 0029, #3457): which definitions a run deploys to which Sysdig
-//! tenants, in what order, what each does, and the rows the dry run and
-//! `--json` show for them.
+//! The Falco macros and lists of `sysdig-falco.toml` in `opentide deploy`
+//! (sysdig-falco-1.0, RFC 0029, #3457): which entries a run writes to which
+//! Sysdig tenants, in what order, what each does, and the rows the dry run
+//! and `--json` show for them.
 //!
-//! The plan is made once, offline, from the workspace and deployment state:
+//! The plan is made once, offline, from the file, the tenants' state files
+//! and the run:
 //!
-//! - a definition deploys to the tenants its block names (every Sysdig tenant
-//!   when it names none), as a rule's block does (`plan::rule_tenants`);
-//! - its status's strategy decides what the run does: `PREVIEW`, `RELEASE`
-//!   and `UNIVERSAL` create or update (a changed name, kind or append flag is
-//!   a replacement), `DISABLEMENT` and `DELETION` delete an append and only
-//!   report a base retirable (`Item::action`);
-//! - an object whose file is gone is an orphan: its shard, found by
-//!   `--all`, is treated as `DELETION`;
-//! - per tenant, lists go before macros, bases before their appends, and a
-//!   definition after the workspace definitions it names (`order`).
+//! - **A full run** (it includes `RELEASE` and is not narrowed with `--uuid`
+//!   or `--file`) reconciles each tenant it opens with the file: an enabled
+//!   entry is created or updated, and an entry the state file records that the
+//!   file no longer holds for the tenant is deleted (an append) or reported
+//!   retirable (a base), after the rules.
+//! - **A narrowed run** writes only the entries the rules it selects name on
+//!   the tenant, transitively, and never deletes or retires.
+//! - Per tenant, lists go before macros, bases before their appends, and an
+//!   entry after the entries it names ([`order`]).
 //!
-//! The run's sends are [`super::deploy_send`]'s `definitions` methods.
+//! The run's sends are `deploy_send`'s `definitions` methods.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
+use indexmap::IndexMap;
 use opentide_compile::Json as CJson;
 use opentide_compile::Owned;
 use opentide_compile::plan::{self, Change, Tenant};
-use opentide_compile::strategy::{self, StatusStrategy};
-use opentide_connectors::sysdig::{Content, identifiers};
+use opentide_compile::strategy::StatusStrategy;
+use opentide_connectors::sysdig::Content;
 use opentide_schema::platforms::PlatformKey;
-use opentide_workspace::falco_deploy::{self, Body, DeployDefinition};
-use opentide_workspace::state::sysdig_definition::{DefinitionBinding, EntryKind};
+use opentide_workspace::sysdig_falco::{
+    self, Body, Entry, Issue, Key, Kind, StateEntry, identifiers,
+};
 use opentide_workspace::{OsFs, Workspace};
 
-use super::deploy_state::Shard;
 use crate::json::Json;
 
-/// The platform definitions deploy to.
+/// The platform entries deploy to.
 pub(crate) const PLATFORM: &str = "sysdig";
 
-/// One definition on one tenant: what the run does with it.
+/// One entry's key on one tenant: what the run does with it.
 #[derive(Clone, Debug)]
 pub(crate) struct Item {
-    /// The object's canonical UUID: its shard.
-    pub uuid: String,
-    /// The Falco name.
-    pub name: String,
-    /// A macro or a list.
-    pub kind: EntryKind,
-    /// Whether it appends to a base.
-    pub append: bool,
-    /// What it holds; `None` for an orphan, whose object is gone.
-    pub content: Option<Content>,
-    /// The object's file, workspace-relative; empty for an orphan.
-    pub path: String,
-    /// The block's status (the one its file last had, for an orphan: none).
-    pub status: String,
-    /// What the status maps to; an orphan is `DELETION`.
-    pub strategy: StatusStrategy,
     /// The tenant.
     pub tenant: String,
-    /// What deployment state records for the entry.
-    pub recorded: Option<DefinitionBinding>,
-    /// A workspace base of this name is created or updated earlier on this
-    /// tenant.
+    /// Kind, name and append flag.
+    pub key: Key,
+    /// The file's enabled entry for the tenant; `None` for an entry the
+    /// state file records and the file no longer holds.
+    pub want: Option<Entry>,
+    /// What the tenant's state file records for the key.
+    pub recorded: Option<StateEntry>,
+    /// A base of this name is written earlier on this tenant.
     pub base_in_run: bool,
-    /// The object's file is gone.
-    pub orphan: bool,
+    /// The base of this name is retired on this tenant in this run.
+    pub base_retiring: bool,
 }
 
 impl Item {
-    /// Whether the run writes the entry (create, update, replace) rather than
-    /// deletes it.
+    /// Whether the run writes the entry (create, update) rather than removes
+    /// it.
     pub(crate) fn writes(&self) -> bool {
-        !self.orphan && !strategy::retiring(self.strategy)
+        self.want.is_some()
     }
 
-    /// What the plan says the run does: `create`, `update` or `replace` for a
-    /// definition that deploys; `delete` for an append that goes; `retirable`
-    /// for a base that stays, `retire` for one a run that retires definitions
-    /// deletes; `None` for an entry to delete that deployment state does not
-    /// record (nothing to do).
+    /// The key as a row names it: `list/ci_runners`, `macro/hook/append`.
+    pub(crate) fn id(&self) -> String {
+        format!(
+            "{}/{}{}",
+            self.key.kind.as_str(),
+            self.key.name,
+            if self.key.append { "/append" } else { "" }
+        )
+    }
+
+    /// What the plan says the run does: `create` or `update` for an entry of
+    /// the file; `delete` for an append that left it, `retirable` or, when
+    /// the run retires definitions, `retire` for a base that did; `None` for
+    /// nothing to do.
     pub(crate) fn action(&self, retire: bool) -> Option<&'static str> {
         if self.writes() {
-            let Some(bound) = &self.recorded else {
-                return Some("create");
-            };
-            let changed =
-                bound.name != self.name || bound.kind != self.kind || bound.append != self.append;
-            return Some(if changed { "replace" } else { "update" });
+            return Some(if self.recorded.is_some() {
+                "update"
+            } else {
+                "create"
+            });
         }
-        let bound = self.recorded.as_ref()?;
-        Some(if bound.append {
+        self.recorded.as_ref()?;
+        Some(if self.key.append {
             "delete"
         } else if retire {
             "retire"
@@ -100,7 +97,7 @@ impl Item {
     /// The plan's change row, for a plan that counts what it writes.
     pub(crate) fn change(&self, retire: bool) -> Option<Change> {
         let action = match self.action(retire)? {
-            "create" | "replace" => "create",
+            "create" => "create",
             "update" => "update",
             "delete" | "retire" => "delete",
             _ => return None,
@@ -108,82 +105,67 @@ impl Item {
         Some(Change {
             platform: PLATFORM.to_owned(),
             tenant: Some(self.tenant.clone()),
-            uuid: self.uuid.clone(),
-            name: self.name.clone(),
-            status: self.status.clone(),
+            uuid: self.id(),
+            name: self.key.name.clone(),
+            status: String::new(),
             action,
             fails: false,
-            retired: self.orphan,
+            retired: false,
         })
     }
 
-    /// The row a dry run and `--json` show for the definition on the tenant
-    /// (falco-1.0, "Plan, dry run, and `--json`").
+    /// The row a dry run and `--json` show for the entry on the tenant
+    /// (sysdig-falco-1.0, "Plan, dry run, and `--json`").
     pub(crate) fn row(&self, action: &str, referrers: &[String]) -> Json {
         let mut members = vec![
             ("platform", Json::str(PLATFORM)),
             ("tenant", Json::str(&self.tenant)),
-            ("uuid", Json::str(&self.uuid)),
-            ("name", Json::str(&self.name)),
-            ("status", Json::str(&self.status)),
+            ("id", Json::str(self.id())),
+            ("name", Json::str(&self.key.name)),
             ("action", Json::str(action)),
-            ("kind", Json::str(self.kind.as_str())),
-            ("append", Json::Bool(self.append)),
+            ("kind", Json::str(self.key.kind.as_str())),
+            ("append", Json::Bool(self.key.append)),
         ];
-        if let (Some(bound), "replace") = (&self.recorded, action) {
-            members.push(("replaces", Json::str(&bound.id)));
-            members.push(("replaces_name", Json::str(&bound.name)));
-        }
         if action == "retirable" || action == "retire" {
             members.push((
                 "referrers",
                 Json::Array(referrers.iter().map(Json::str).collect()),
             ));
         }
-        if self.orphan {
-            members.push(("retired", Json::Bool(true)));
-        }
         Json::object(members)
     }
 
-    /// The names its content reads: what a definition after it needs.
+    /// The names its text reads: what an entry after it needs.
     fn reads(&self) -> Vec<String> {
-        match &self.content {
-            Some(Content::Condition(text)) => identifiers(text),
-            Some(Content::Items(items)) => {
-                items.iter().flat_map(|item| identifiers(item)).collect()
-            }
-            None => Vec::new(),
-        }
+        self.want.as_ref().map(Entry::reads).unwrap_or_default()
     }
 }
 
-/// What a run does with the workspace's definitions.
+/// What a run does with the file's entries.
 #[derive(Debug, Default)]
 pub(crate) struct Run {
-    /// Each definition on each tenant, per tenant in the order they are
-    /// written.
+    /// Each entry on each tenant, per tenant in the order they are sent:
+    /// writes first, then what left the file.
     pub items: Vec<Item>,
     /// `--retire-definitions`.
     pub retire: bool,
-    /// `--prune`: the definitions whose object is gone are deleted, not only
-    /// reported.
-    pub prune: bool,
-    /// What the plan says of definitions it left out or could not read.
-    pub warnings: Vec<String>,
-    /// The names of the definitions that failed on each tenant: a rule that
-    /// names one is held back for the run (falco-1.0, "Ordering").
+    /// The file's own entries, all tenants (what a referrer check reads).
+    pub file: Vec<Entry>,
+    /// What the file breaks: deploy sends nothing for Sysdig while any stands.
+    pub issues: Vec<Issue>,
+    /// The names of the entries that failed on each tenant: a rule that names
+    /// one is held back for the run (sysdig-falco-1.0, "Ordering").
     held: std::sync::Mutex<BTreeMap<String, BTreeSet<String>>>,
 }
 
 impl Run {
-    /// Whether the run has no definition: the plan, and every number of it,
-    /// is a rules-only plan's.
+    /// Whether the run has no entry: its plan, and every number of it, is a
+    /// rules-only plan's.
     pub(crate) fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 
-    /// The tenants the definitions reach, in order, each once.
+    /// The tenants the entries reach, in order, each once.
     pub(crate) fn tenants(&self) -> Vec<&str> {
         let mut seen: Vec<&str> = Vec::new();
         for item in &self.items {
@@ -194,21 +176,15 @@ impl Run {
         seen
     }
 
-    /// The definitions of *tenant*, in the order they are written.
+    /// The entries of *tenant*, in the order they are sent.
     pub(crate) fn of<'a>(&'a self, tenant: &'a str) -> impl Iterator<Item = &'a Item> + 'a {
         self.items.iter().filter(move |item| item.tenant == tenant)
-    }
-
-    /// Whether the run sends *item*: an orphan's delete is `--prune`'s.
-    pub(crate) fn sends(&self, item: &Item) -> bool {
-        !item.orphan || self.prune
     }
 
     /// The plan's change rows: what the run writes or deletes.
     pub(crate) fn changes(&self) -> Vec<Change> {
         self.items
             .iter()
-            .filter(|item| self.sends(item))
             .filter_map(|item| item.change(self.retire))
             .collect()
     }
@@ -223,8 +199,8 @@ impl Run {
             .insert(name.to_owned());
     }
 
-    /// The definition that failed on *tenant* that *text* (a rule's compiled
-    /// body) names, if any.
+    /// The entry that failed on *tenant* that *text* (a rule's compiled body)
+    /// names, if any.
     pub(crate) fn holding(&self, tenant: &str, text: &str) -> Option<String> {
         let held = self
             .held
@@ -235,6 +211,27 @@ impl Run {
             .into_iter()
             .find(|word| names.contains(word))
     }
+
+    /// The state entries of the appends to the base *item* on its tenant: the
+    /// ids Sysdig deletes with it.
+    pub(crate) fn appends_of(&self, item: &Item, state: &sysdig_falco::State) -> Vec<StateEntry> {
+        state
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.append && entry.name == item.key.name && entry.kind == item.key.kind.as_str()
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+/// Whether the workspace has a `sysdig-falco.toml`.
+pub(crate) fn file_present(workspace: &Workspace) -> bool {
+    workspace
+        .fs()
+        .read(&workspace.root().join(sysdig_falco::FILE))
+        .is_ok()
 }
 
 /// What the plan reads.
@@ -245,25 +242,21 @@ pub(crate) struct Search<'a> {
     pub owned: &'a Owned,
     /// The run's strategies.
     pub runs: &'a [StatusStrategy],
-    /// `--wide`.
-    pub wide: bool,
     /// `--platform`.
     pub platform: Option<&'a str>,
     /// `--retire-definitions`.
     pub retire: bool,
-    /// `--prune`.
-    pub prune: bool,
-    /// The shards of definitions whose object may be gone, which the rules'
-    /// retirement search found (`--all` reads every shard; a run that does
-    /// not passes none).
-    pub shards: &'a [Shard],
+    /// `--uuid` or `--file` narrowed the run.
+    pub selecting: bool,
+    /// The rules the run sends to Sysdig, by tenant: what a narrowed run's
+    /// entries are named by.
+    pub rules: &'a IndexMap<String, Vec<String>>,
 }
 
-/// The run's definitions.
+/// The run's entries.
 pub(crate) fn plan(search: &Search<'_>) -> Run {
     let mut run = Run {
         retire: search.retire,
-        prune: search.prune,
         ..Run::default()
     };
     if search.platform.is_some_and(|only| only != PLATFORM) {
@@ -277,134 +270,126 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
     {
         return run;
     }
-    let root = workspace.root();
-    let folder = workspace.configuration().folder("falco");
-    let read = falco_deploy::read_all(workspace.fs().as_ref(), root, folder);
     let tenants: Vec<Tenant> = plan::tenants(config, &PlatformKey::new(PLATFORM))
         .iter()
         .map(Tenant::from_config)
         .collect();
+    let names: Vec<String> = tenants.iter().map(|tenant| tenant.name.clone()).collect();
+    let root = workspace.root();
+    let read = sysdig_falco::read(workspace.fs().as_ref(), root, &names);
+    run.issues = read.issues.clone();
+    if !run.issues.is_empty() {
+        return run;
+    }
+    let full = search.runs.contains(&StatusStrategy::Release) && !search.selecting;
+    run.file = read.entries.clone();
     let mut items: Vec<Item> = Vec::new();
-    let present: HashSet<&str> = read
-        .definitions
-        .iter()
-        .map(|definition| definition.uuid.as_str())
-        .collect();
-    for definition in &read.definitions {
-        if !definition.enabled {
+    for tenant in &tenants {
+        let state = sysdig_falco::load_state(workspace.fs().as_ref(), root, &tenant.name);
+        let Ok(state) = state else {
+            // An unreadable state file: the run reports it when it opens the
+            // tenant (`deployment_state_shape`).
+            continue;
+        };
+        let opened = if full {
+            tenant
+                .strategies
+                .iter()
+                .any(|held| search.runs.contains(held))
+        } else {
+            search.rules.contains_key(&tenant.name)
+        };
+        if !opened {
             continue;
         }
-        let strategy = match search.owned.statuses.strategy(&definition.status) {
-            Ok(strategy) => strategy,
-            Err(error) => {
-                run.warnings.push(format!(
-                    "{}: {error}; the definition is not deployed",
-                    definition.path
-                ));
+        let file: Vec<&Entry> = read.on(&tenant.name).collect();
+        if file.is_empty() && state.entries.is_empty() {
+            continue;
+        }
+        let named: Option<BTreeSet<String>> = (!full).then(|| {
+            named_by_rules(
+                workspace,
+                search
+                    .rules
+                    .get(&tenant.name)
+                    .map_or(&[][..], Vec::as_slice),
+                &file,
+            )
+        });
+        for entry in &file {
+            if named
+                .as_ref()
+                .is_some_and(|named| !named.contains(&entry.name))
+            {
                 continue;
             }
-        };
-        if !search
-            .runs
-            .iter()
-            .any(|run| strategy::deploys(strategy, *run))
-        {
-            continue;
+            let key = entry.key();
+            items.push(Item {
+                tenant: tenant.name.clone(),
+                recorded: state.get(&key).cloned(),
+                key,
+                want: Some((*entry).clone()),
+                base_in_run: false,
+                base_retiring: false,
+            });
         }
-        let shard = Shard::load(&OsFs, root, &definition.uuid).ok();
-        let block = tenants_block(definition);
-        for tenant in plan::rule_tenants(&tenants, &block, strategy, search.runs, search.wide) {
-            items.push(item_of(definition, strategy, &tenant.name, shard.as_ref()));
+        if full {
+            for recorded in &state.entries {
+                let Some(key) = recorded.key() else { continue };
+                if file.iter().any(|entry| entry.key() == key) {
+                    continue;
+                }
+                items.push(Item {
+                    tenant: tenant.name.clone(),
+                    key,
+                    want: None,
+                    recorded: Some(recorded.clone()),
+                    base_in_run: false,
+                    base_retiring: false,
+                });
+            }
         }
     }
-    if !search.shards.is_empty() {
-        if read.unread.is_empty() {
-            orphans(search.shards, &tenants, &present, &mut items);
-        } else {
-            run.warnings.push(format!(
-                "{} in the Falco definitions folder could not be read, so deploy cannot tell a \
-                 deleted definition from an unreadable one: no definition is retired; fix the \
-                 files (opentide validate shows where)",
-                plan::plural(read.unread.len(), "object file")
-            ));
-        }
-    }
-    run.items = order(items);
+    run.items = order(items, search.retire);
     run
 }
 
-/// The block `rule_tenants` reads: only its `tenants`.
-fn tenants_block(definition: &DeployDefinition) -> CJson {
-    match &definition.tenants {
-        Some(tenants) => CJson::object([(
-            "tenants",
-            CJson::Array(tenants.iter().map(CJson::str).collect()),
-        )]),
-        None => CJson::object::<&str>([]),
-    }
-}
-
-fn item_of(
-    definition: &DeployDefinition,
-    strategy: StatusStrategy,
-    tenant: &str,
-    shard: Option<&Shard>,
-) -> Item {
-    let (kind, content) = match &definition.body {
-        Body::Condition(condition) => (EntryKind::Macro, Content::Condition(condition.clone())),
-        Body::Items(items) => (EntryKind::List, Content::Items(items.clone())),
-    };
-    Item {
-        uuid: definition.uuid.clone(),
-        name: definition.name.clone(),
-        kind,
-        append: definition.append,
-        content: Some(content),
-        path: definition.path.clone(),
-        status: definition.status.clone(),
-        strategy,
-        tenant: tenant.to_owned(),
-        recorded: shard.and_then(|shard| shard.sysdig_definition(tenant)),
-        base_in_run: false,
-        orphan: false,
-    }
-}
-
-/// The shards of definitions whose object is gone: each is a `DELETION` on
-/// the tenants it records.
-fn orphans(shards: &[Shard], tenants: &[Tenant], present: &HashSet<&str>, items: &mut Vec<Item>) {
-    for shard in shards {
-        let uuid = &shard.object_uuid;
-        if present.contains(uuid.as_str()) {
+/// The names the rules of *uuids* name on a tenant, and, transitively, the
+/// names the entries of *file* that carry them name.
+fn named_by_rules(workspace: &Workspace, uuids: &[String], file: &[&Entry]) -> BTreeSet<String> {
+    let index = workspace.index();
+    let mut named: BTreeSet<String> = BTreeSet::new();
+    for uuid in uuids {
+        let Some(root) = index.get("rule", uuid).and_then(|object| object.root()) else {
             continue;
+        };
+        let data = CJson::from_node(root);
+        if let Some(block) = data
+            .get("configurations")
+            .and_then(|configurations| configurations.get(PLATFORM))
+        {
+            named.extend(identifiers(&block.to_compact()));
         }
-        for tenant in tenants {
-            let Some(bound) = shard.sysdig_definition(&tenant.name) else {
-                continue;
-            };
-            items.push(Item {
-                uuid: uuid.clone(),
-                name: bound.name.clone(),
-                kind: bound.kind,
-                append: bound.append,
-                content: None,
-                path: String::new(),
-                status: String::new(),
-                strategy: StatusStrategy::Deletion,
-                tenant: tenant.name.clone(),
-                recorded: Some(bound),
-                base_in_run: false,
-                orphan: true,
-            });
+    }
+    loop {
+        let before = named.len();
+        let more: Vec<String> = file
+            .iter()
+            .filter(|entry| named.contains(&entry.name))
+            .flat_map(|entry| entry.reads())
+            .collect();
+        named.extend(more);
+        if named.len() == before {
+            return named;
         }
     }
 }
 
-/// *items* in the order a tenant's run writes them (falco-1.0, "Ordering"):
-/// per tenant, lists before macros, bases before appends, then by file; a
-/// definition after the workspace definitions its content names. Deletes
-/// follow the writes, and the run sends them after the rules.
-pub(crate) fn order(items: Vec<Item>) -> Vec<Item> {
+/// *items* in the order a tenant's run sends them (sysdig-falco-1.0,
+/// "Ordering"): per tenant the writes, lists before macros, bases before
+/// appends, then by name, each after the entries its text names; then what
+/// left the file.
+pub(crate) fn order(items: Vec<Item>, retire: bool) -> Vec<Item> {
     let mut tenants: Vec<String> = Vec::new();
     for item in &items {
         if !tenants.contains(&item.tenant) {
@@ -419,34 +404,43 @@ pub(crate) fn order(items: Vec<Item>) -> Vec<Item> {
             .cloned()
             .collect();
         mine.sort_by(|a, b| {
-            (!a.writes(), a.kind == EntryKind::Macro, a.append, &a.path).cmp(&(
+            (!a.writes(), a.key.kind, a.key.append, &a.key.name).cmp(&(
                 !b.writes(),
-                b.kind == EntryKind::Macro,
-                b.append,
-                &b.path,
+                b.key.kind,
+                b.key.append,
+                &b.key.name,
             ))
         });
-        // A base created or updated earlier in the run: what an append needs.
-        let bases: BTreeSet<(EntryKind, String)> = mine
+        // A base written earlier in the run is what an append needs; a base
+        // retired in it counts as absent.
+        let written: BTreeSet<(Kind, String)> = mine
             .iter()
-            .filter(|item| item.writes() && !item.append)
-            .map(|item| (item.kind, item.name.clone()))
+            .filter(|item| item.writes() && !item.key.append)
+            .map(|item| (item.key.kind, item.key.name.clone()))
+            .collect();
+        let retiring: BTreeSet<(Kind, String)> = mine
+            .iter()
+            .filter(|item| retire && !item.writes() && !item.key.append)
+            .map(|item| (item.key.kind, item.key.name.clone()))
             .collect();
         for item in &mut mine {
-            item.base_in_run =
-                item.writes() && item.append && bases.contains(&(item.kind, item.name.clone()));
+            let base = (item.key.kind, item.key.name.clone());
+            if item.writes() && item.key.append {
+                item.base_in_run = written.contains(&base);
+                item.base_retiring = retiring.contains(&base) && !item.base_in_run;
+            }
         }
         ordered.extend(after_what_they_name(mine));
     }
     ordered
 }
 
-/// *items* with each definition after the writes of the definitions it names.
+/// *items* with each entry after the writes of the entries it names.
 fn after_what_they_name(items: Vec<Item>) -> Vec<Item> {
     let mut by_name: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (at, item) in items.iter().enumerate() {
         if item.writes() {
-            by_name.entry(item.name.as_str()).or_default().push(at);
+            by_name.entry(item.key.name.as_str()).or_default().push(at);
         }
     }
     let mut emitted = vec![false; items.len()];
@@ -467,7 +461,7 @@ fn after_what_they_name(items: Vec<Item>) -> Vec<Item> {
         if items[at].writes() {
             for read in items[at].reads() {
                 for &needed in by_name.get(read.as_str()).into_iter().flatten() {
-                    if items[needed].name != items[at].name {
+                    if items[needed].key.name != items[at].key.name {
                         visit(needed, items, by_name, emitted, visiting, out);
                     }
                 }
@@ -485,16 +479,15 @@ fn after_what_they_name(items: Vec<Item>) -> Vec<Item> {
 }
 
 /// What still names the base *item* on its tenant, for a run that retires it
-/// and for the `referrers` of a retirable base (falco-1.0, "Retiring a base",
-/// check 3), as far as the workspace and the committed snapshot show: the
-/// rules whose Sysdig block names it, the other definitions that name it or
-/// append to it, and the snapshot's macros that name it. Console rules are
-/// not seen.
+/// and for the `referrers` of a retirable base (sysdig-falco-1.0, "Retiring a
+/// base", check 3), as far as the workspace and the committed snapshot show:
+/// the rules whose Sysdig block names it, the file's other entries for the
+/// tenant that name it or append to it, and the snapshot's macros that name
+/// it. Console rules are not seen.
 pub(crate) fn referrers(item: &Item, run: &Run, workspace: &Workspace) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    let name = item.name.as_str();
-    let index = workspace.index();
-    for rule in index.rules() {
+    let name = item.key.name.as_str();
+    for rule in workspace.index().rules() {
         let Some(root) = rule.root() else { continue };
         let data = CJson::from_node(root);
         let Some(block) = data
@@ -514,14 +507,20 @@ pub(crate) fn referrers(item: &Item, run: &Run, workspace: &Workspace) -> Vec<St
             found.push(format!("rule {} ({title})", rule.uuid));
         }
     }
-    for other in run.of(&item.tenant) {
-        if other.uuid == item.uuid || !other.writes() {
+    for entry in &run.file {
+        if !entry.enabled || !entry.tenants.iter().any(|named| *named == item.tenant) {
             continue;
         }
-        if (other.append && other.name == item.name && other.kind == item.kind)
-            || other.reads().iter().any(|word| word == name)
+        if (entry.append && entry.name == name && entry.kind() == item.key.kind)
+            || entry.reads().iter().any(|word| word == name)
         {
-            found.push(format!("definition {}", other.path));
+            found.push(format!(
+                "{} '{}'{} of {}",
+                entry.kind().as_str(),
+                entry.name,
+                if entry.append { " (append)" } else { "" },
+                sysdig_falco::FILE
+            ));
         }
     }
     if let Ok(Some((snapshot, _))) = opentide_workspace::catalogs::sysdig::read(
@@ -530,7 +529,7 @@ pub(crate) fn referrers(item: &Item, run: &Run, workspace: &Workspace) -> Vec<St
         &item.tenant,
     ) {
         for entry in &snapshot.macros {
-            if entry.name != item.name
+            if entry.name != name
                 && identifiers(&entry.condition)
                     .iter()
                     .any(|word| word == name)
@@ -556,14 +555,19 @@ pub(crate) fn has_snapshot(workspace: &Workspace, tenant: &str) -> bool {
     )
 }
 
-/// The rows the dry run and `--json` show: one per definition and tenant
-/// that has an action.
+/// The rows the dry run and `--json` show: one per entry and tenant that has
+/// an action. A dry run reads `unchanged` from the snapshot: a base the
+/// snapshot holds as the state file's id alone, with the text the file has.
 pub(crate) fn rows(run: &Run, workspace: &Workspace) -> Vec<Json> {
     run.items
         .iter()
-        .filter(|item| run.sends(item))
         .filter_map(|item| {
             let action = item.action(run.retire)?;
+            let action = if action == "update" && unchanged_in_snapshot(item, workspace) {
+                "unchanged"
+            } else {
+                action
+            };
             let referrers = if action == "retirable" || action == "retire" {
                 referrers(item, run, workspace)
             } else {
@@ -574,231 +578,274 @@ pub(crate) fn rows(run: &Run, workspace: &Workspace) -> Vec<Json> {
         .collect()
 }
 
-/// *rows* (the plan's `changes`) with each definition's change replaced by
-/// its own row ([`rows`]).
+fn unchanged_in_snapshot(item: &Item, workspace: &Workspace) -> bool {
+    let (Some(want), Some(recorded)) = (&item.want, &item.recorded) else {
+        return false;
+    };
+    if item.key.append {
+        return false;
+    }
+    let Ok(Some((snapshot, _))) = opentide_workspace::catalogs::sysdig::read(
+        workspace.fs().as_ref(),
+        workspace.root(),
+        &item.tenant,
+    ) else {
+        return false;
+    };
+    let id: Option<i64> = recorded.id.parse().ok();
+    match &want.body {
+        Body::Condition(text) => snapshot.macros.iter().any(|held| {
+            held.name == item.key.name
+                && Some(held.ids.as_slice()) == id.as_ref().map(std::slice::from_ref)
+                && held.condition.trim_end() == text.trim_end()
+        }),
+        Body::Items(items) => snapshot.lists.iter().any(|held| {
+            held.name == item.key.name
+                && Some(held.ids.as_slice()) == id.as_ref().map(std::slice::from_ref)
+                && held.items == *items
+        }),
+    }
+}
+
+/// The content of the entry as the connector sends it.
+pub(crate) fn content(entry: &Entry) -> Content {
+    match &entry.body {
+        Body::Condition(text) => Content::Condition(text.clone()),
+        Body::Items(items) => Content::Items(items.clone()),
+    }
+}
+
+/// The state files of the tenants of *run*, written as they stand.
+pub(crate) fn state_of(workspace: &Workspace, tenant: &str) -> sysdig_falco::State {
+    sysdig_falco::load_state(workspace.fs().as_ref(), workspace.root(), tenant)
+        .unwrap_or_else(|_| sysdig_falco::State::empty(tenant))
+}
+
+/// Records *change* to the state file of *tenant*.
+///
+/// # Errors
+///
+/// The file cannot be read or written.
+pub(crate) fn record(
+    workspace: &Workspace,
+    tenant: &str,
+    key: &Key,
+    change: &opentide_connectors::sysdig::BindingChange,
+) -> Result<Option<String>, String> {
+    use opentide_connectors::sysdig::BindingChange;
+    if matches!(change, BindingChange::Keep) {
+        return Ok(None);
+    }
+    let root = workspace.root();
+    let mut state = sysdig_falco::load_state(&OsFs, root, tenant)
+        .map_err(|error| format!("{}: {}", error.code, error.message))?;
+    let mut recorded = None;
+    match change {
+        BindingChange::Keep => {}
+        BindingChange::Record(entry) => {
+            let fresh = state.get(key).map(|held| held.id.as_str()) != Some(entry.id.as_str());
+            if fresh {
+                recorded = Some(entry.id.clone());
+            }
+            state.put(entry.clone());
+        }
+        BindingChange::Forget => {
+            state.remove(key);
+        }
+    }
+    sysdig_falco::save_state(&OsFs, root, &state).map_err(|error| {
+        format!(
+            "deployment_state_write_failed: the Sysdig Falco state of tenant {tenant} could not \
+             be written ({error}); record the entry in {} by hand before the next deploy",
+            sysdig_falco::state_path(root, tenant).display()
+        )
+    })?;
+    Ok(recorded)
+}
+
+/// *rows* (the plan's `changes`) with each entry's change replaced by its own
+/// row ([`rows`]).
 pub(crate) fn replace_rows(rows: &mut Vec<Json>, run: &Run, workspace: &Workspace) {
     if run.is_empty() {
         return;
     }
+    let own: BTreeSet<String> = run.items.iter().map(Item::id).collect();
     rows.retain(|row| {
         !(row.get("platform").and_then(Json::as_str) == Some(PLATFORM)
-            && run
-                .items
-                .iter()
-                .any(|item| row.get("uuid").and_then(Json::as_str) == Some(item.uuid.as_str())))
+            && row
+                .get("uuid")
+                .and_then(Json::as_str)
+                .is_some_and(|uuid| own.contains(uuid)))
     });
     rows.extend(self::rows(run, workspace));
-}
-
-/// The rows of the orphans a run without `--prune` only reports
-/// (`retirable`, deployment 1.7): `delete` for an append, `retirable` for a
-/// base, each with the referrers a base has.
-pub(crate) fn reported(run: &Run, workspace: &Workspace) -> Vec<Json> {
-    run.items
-        .iter()
-        .filter(|item| item.orphan && !run.prune)
-        .filter_map(|item| {
-            let action = item.action(false)?;
-            let referrers = if action == "retirable" {
-                referrers(item, run, workspace)
-            } else {
-                Vec::new()
-            };
-            // As a rule's `retirable` row: it is not retired yet.
-            let mut row = item.row(action, &referrers);
-            if let Json::Object(members) = &mut row {
-                members.take("retired");
-            }
-            Some(row)
-        })
-        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn item(
-        name: &str,
-        kind: EntryKind,
-        append: bool,
-        content: Option<Content>,
-        path: &str,
-    ) -> Item {
+    /// An entry on tenant `eu3`, built as the file's reader builds one
+    /// (`Entry` is non-exhaustive).
+    fn entry(name: &str, kind: Kind, append: bool, text: &str) -> Entry {
+        let table = match kind {
+            Kind::Macro => format!(
+                "[[macros]]\nname = \"{name}\"\ntenants = [\"eu3\"]\ncondition = \"{text}\"\nappend = {append}\n"
+            ),
+            Kind::List => {
+                let items: Vec<&str> = text.split(',').collect();
+                format!(
+                    "[[lists]]\nname = \"{name}\"\ntenants = [\"eu3\"]\nitems = {items:?}\nappend = {append}\n"
+                )
+            }
+        };
+        let fs = opentide_workspace::MemoryFs::new();
+        fs.write(format!("/x/{}", sysdig_falco::FILE), table);
+        sysdig_falco::read(&fs, std::path::Path::new("/x"), &["eu3".to_owned()])
+            .entries
+            .remove(0)
+    }
+
+    fn item(want: Option<Entry>, key: Key, recorded: Option<StateEntry>) -> Item {
         Item {
-            uuid: format!("00000000-0000-4000-8003-{:012}", path.len()),
-            name: name.to_owned(),
-            kind,
-            append,
-            content,
-            path: path.to_owned(),
-            status: "PRODUCTION".to_owned(),
-            strategy: StatusStrategy::Release,
             tenant: "eu3".to_owned(),
-            recorded: None,
+            key,
+            want,
+            recorded,
             base_in_run: false,
-            orphan: false,
+            base_retiring: false,
         }
     }
 
-    fn names(items: &[Item]) -> Vec<&str> {
-        items.iter().map(|item| item.path.as_str()).collect()
+    fn writes(name: &str, kind: Kind, append: bool, text: &str) -> Item {
+        let wanted = entry(name, kind, append, text);
+        let key = wanted.key();
+        item(Some(wanted), key, None)
+    }
+
+    fn removes(name: &str, kind: Kind, append: bool) -> Item {
+        let key = Key {
+            kind,
+            name: name.to_owned(),
+            append,
+        };
+        let recorded = StateEntry::new(&key, "7", Some(1));
+        item(None, key, Some(recorded))
+    }
+
+    fn names(items: &[Item]) -> Vec<String> {
+        items.iter().map(Item::id).collect()
     }
 
     #[test]
     fn lists_go_before_macros_and_bases_before_their_appends() {
-        let ordered = order(vec![
-            item(
-                "hook",
-                EntryKind::Macro,
-                true,
-                Some(Content::Condition("or a".into())),
-                "a-append",
-            ),
-            item(
-                "hook",
-                EntryKind::Macro,
-                false,
-                Some(Content::Condition("b".into())),
-                "b-base",
-            ),
-            item(
-                "ips",
-                EntryKind::List,
-                false,
-                Some(Content::Items(vec!["1".into()])),
-                "c-list",
-            ),
-        ]);
-        assert_eq!(names(&ordered), ["c-list", "b-base", "a-append"]);
+        let ordered = order(
+            vec![
+                writes("hook", Kind::Macro, true, "or a"),
+                writes("hook", Kind::Macro, false, "b"),
+                writes("ips", Kind::List, false, "1"),
+            ],
+            false,
+        );
+        assert_eq!(
+            names(&ordered),
+            ["list/ips", "macro/hook", "macro/hook/append"]
+        );
         assert!(ordered[2].base_in_run, "an append sees the base in the run");
         assert!(!ordered[1].base_in_run);
     }
 
     #[test]
-    fn a_definition_follows_the_definitions_it_names() {
-        let ordered = order(vec![
-            item(
-                "a_macro",
-                EntryKind::Macro,
-                false,
-                Some(Content::Condition("b_macro and c".into())),
-                "1",
-            ),
-            item(
-                "b_macro",
-                EntryKind::Macro,
-                false,
-                Some(Content::Condition("proc.name in (a_list)".into())),
-                "2",
-            ),
-            item(
-                "a_list",
-                EntryKind::List,
-                false,
-                Some(Content::Items(vec!["x".into(), "b_list".into()])),
-                "3",
-            ),
-            item(
-                "b_list",
-                EntryKind::List,
-                false,
-                Some(Content::Items(vec!["y".into()])),
-                "4",
-            ),
-        ]);
-        assert_eq!(names(&ordered), ["4", "3", "2", "1"]);
-    }
-
-    #[test]
-    fn a_cycle_does_not_loop() {
-        let ordered = order(vec![
-            item(
-                "a",
-                EntryKind::Macro,
-                false,
-                Some(Content::Condition("b".into())),
-                "1",
-            ),
-            item(
-                "b",
-                EntryKind::Macro,
-                false,
-                Some(Content::Condition("a".into())),
-                "2",
-            ),
-        ]);
-        assert_eq!(ordered.len(), 2);
-    }
-
-    #[test]
-    fn deletes_follow_the_writes() {
-        let mut gone = item("old", EntryKind::List, true, None, "0");
-        gone.strategy = StatusStrategy::Deletion;
-        let ordered = order(vec![
-            gone,
-            item(
-                "ips",
-                EntryKind::List,
-                false,
-                Some(Content::Items(vec![])),
-                "1",
-            ),
-        ]);
-        assert_eq!(names(&ordered), ["1", "0"]);
-    }
-
-    #[test]
-    fn the_action_is_what_the_strategy_and_the_binding_say() {
-        let bound = |append: bool| {
-            DefinitionBinding::new("7", "x", EntryKind::List, append).with_version(Some(1))
-        };
-        let mut writes = item(
-            "x",
-            EntryKind::List,
+    fn an_entry_follows_the_entries_it_names() {
+        let ordered = order(
+            vec![
+                writes("a_macro", Kind::Macro, false, "b_macro and c"),
+                writes("b_macro", Kind::Macro, false, "proc.name in (a_list)"),
+                writes("a_list", Kind::List, false, "x,b_list"),
+                writes("b_list", Kind::List, false, "y"),
+            ],
             false,
-            Some(Content::Items(vec![])),
-            "p",
         );
-        assert_eq!(writes.action(false), Some("create"));
-        writes.recorded = Some(bound(false));
-        assert_eq!(writes.action(false), Some("update"));
-        writes.recorded = Some(bound(true));
         assert_eq!(
-            writes.action(false),
-            Some("replace"),
-            "the append flag changed"
+            names(&ordered),
+            [
+                "list/b_list",
+                "list/a_list",
+                "macro/b_macro",
+                "macro/a_macro"
+            ]
         );
-        writes.recorded = Some(DefinitionBinding::new("7", "old", EntryKind::List, false));
-        assert_eq!(writes.action(false), Some("replace"), "renamed");
-        // A status that deletes: an append goes, a base waits, or retires.
-        let mut gone = writes.clone();
-        gone.strategy = StatusStrategy::Deletion;
-        gone.recorded = Some(bound(true));
-        assert_eq!(gone.action(false), Some("delete"));
-        gone.recorded = Some(bound(false));
-        assert_eq!(gone.action(false), Some("retirable"));
-        assert_eq!(gone.action(true), Some("retire"));
-        gone.recorded = None;
-        assert_eq!(gone.action(true), None, "nothing is recorded to delete");
+    }
+
+    #[test]
+    fn a_cycle_does_not_loop_and_removals_follow_the_writes() {
+        let ordered = order(
+            vec![
+                removes("old", Kind::List, true),
+                writes("a", Kind::Macro, false, "b"),
+                writes("b", Kind::Macro, false, "a"),
+            ],
+            false,
+        );
+        assert_eq!(ordered.len(), 3);
+        assert_eq!(ordered[2].id(), "list/old/append");
+    }
+
+    #[test]
+    fn a_base_retired_in_the_run_counts_as_absent_to_its_appends() {
+        let ordered = order(
+            vec![
+                removes("hook", Kind::Macro, false),
+                writes("hook", Kind::Macro, true, "or a"),
+            ],
+            true,
+        );
+        assert!(ordered[0].base_retiring, "{ordered:?}");
+        // Without a retire, the base stays, and the append has its base.
+        let ordered = order(
+            vec![
+                removes("hook", Kind::Macro, false),
+                writes("hook", Kind::Macro, true, "or a"),
+            ],
+            false,
+        );
+        assert!(!ordered[0].base_retiring);
+    }
+
+    #[test]
+    fn the_action_is_what_the_file_and_the_state_say() {
+        let mut item = writes("x", Kind::List, false, "1");
+        assert_eq!(item.action(false), Some("create"));
+        item.recorded = Some(StateEntry::new(&item.key, "7", Some(1)));
+        assert_eq!(item.action(false), Some("update"));
+        // An entry that left the file: an append goes, a base waits or retires.
+        assert_eq!(removes("x", Kind::List, true).action(false), Some("delete"));
+        assert_eq!(
+            removes("x", Kind::List, false).action(false),
+            Some("retirable")
+        );
+        assert_eq!(removes("x", Kind::List, false).action(true), Some("retire"));
+        let mut nothing = removes("x", Kind::List, false);
+        nothing.recorded = None;
+        assert_eq!(nothing.action(true), None);
         // A retirable base is no change of the plan.
-        gone.recorded = Some(bound(false));
-        assert!(gone.change(false).is_none());
+        assert!(removes("x", Kind::List, false).change(false).is_none());
         assert_eq!(
-            gone.change(true).map(|change| change.action),
+            removes("x", Kind::List, false)
+                .change(true)
+                .map(|c| c.action),
             Some("delete")
         );
     }
 
     #[test]
     fn a_row_says_kind_append_and_the_referrers_of_a_retirable_base() {
-        let mut base = item("x", EntryKind::List, false, None, "p");
-        base.strategy = StatusStrategy::Deletion;
-        base.recorded = Some(DefinitionBinding::new("7", "x", EntryKind::List, false));
+        let base = removes("x", Kind::List, false);
         let row = base.row("retirable", &["rule 1 (Shell)".to_owned()]);
         assert_eq!(
             row.to_compact(),
-            r#"{"platform":"sysdig","tenant":"eu3","uuid":"00000000-0000-4000-8003-000000000001","name":"x","status":"PRODUCTION","action":"retirable","kind":"list","append":false,"referrers":["rule 1 (Shell)"]}"#
+            r#"{"platform":"sysdig","tenant":"eu3","id":"list/x","name":"x","action":"retirable","kind":"list","append":false,"referrers":["rule 1 (Shell)"]}"#
         );
+        let append = removes("hook", Kind::Macro, true);
+        assert_eq!(append.id(), "macro/hook/append");
     }
 }

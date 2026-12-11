@@ -1,10 +1,11 @@
-//! `opentide deploy` of the workspace's `falco::1.0` definitions (falco-1.0,
-//! "Deploy to Sysdig", RFC 0029, #3457) through the command line, against a
-//! stand-in Sysdig tenant (wiremock): the order of a tenant's run (definitions
-//! before the rules that name them, deletes after), the state each leaves, a
-//! failed definition holding back its rules, `--prune` leaving a rule's
-//! retirement alone, and `--retire-definitions`. The connector's own rules
-//! (what each request is, what each answer means) are `opentide-connectors`'
+//! `opentide deploy` of the Falco macros and lists of `sysdig-falco.toml`
+//! (sysdig-falco-1.0, RFC 0029, #3457) through the command line, against a
+//! stand-in Sysdig tenant (wiremock): the order of a tenant's run (entries
+//! before the rules that name them, deletes after), the state file each run
+//! leaves, an entry that fails holding back its rules, a narrowed run that
+//! writes only what its rules name and deletes nothing, a file that breaks a
+//! constraint, and `--retire-definitions`. The connector's own rules (what
+//! each request is, what each answer means) are `opentide-connectors`'
 //! `sysdig_definitions` tests.
 
 #![cfg(unix)]
@@ -23,8 +24,6 @@ use serde_json::{Value, json};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const TOKEN: &str = "sysdig-stand-in-token-0123";
-const LIST: &str = "00000000-0000-4000-8003-000000000201";
-const APPEND: &str = "00000000-0000-4000-8003-000000000202";
 const RULE: &str = "00000000-0000-4000-8099-000000000203";
 
 #[derive(Clone, Default)]
@@ -222,31 +221,25 @@ impl wiremock::Respond for Tenant {
     }
 }
 
-/// A definition file.
-fn definition(uuid: &str, falco: &str, status: &str) -> String {
-    format!(
-        "name: A definition\nmetadata:\n  uuid: {uuid}\n  schema: falco::1.0\n  version: 1\n  \
-         created: '2026-12-11'\n  modified: '2026-12-11'\n  tlp: clear\n  author: SecOps\n\
-         description: Why.\nfalco:\n{falco}configurations:\n  sysdig:\n    enabled: true\n    \
-         status: {status}\n"
-    )
-}
+/// `sysdig-falco.toml`'s list `ci_runners` on tenant `eu3`.
+const CI_RUNNERS: &str =
+    "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\"]\nitems = [\"gitlab-runner\"]\n";
 
 /// A tuning rule that names `ci_runners`: it joins no policy, so it needs
 /// only the rule's own create.
-fn tuning_rule() -> String {
+fn tuning_rule(status: &str) -> String {
     format!(
         "name: Tune the shell rule\nmetadata:\n  uuid: {RULE}\n  schema: rule::1.0\n  version: 1\n  \
          created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: Tunes it.\n\
          response:\n  alert_severity: High\nconfigurations:\n  sysdig:\n    \
-         schema: platform::sysdig::1.0\n    status: PRODUCTION\n    append_to_rule: Terminal shell in container\n    \
+         schema: platform::sysdig::1.0\n    status: {status}\n    append_to_rule: Terminal shell in container\n    \
          condition: and not proc.name in (ci_runners)\n"
     )
 }
 
-/// A workspace with one Sysdig tenant, `files` of the definitions folder and
-/// `rules` of the rules folder.
-fn workspace(url: &str, files: &[(&str, String)], rules: &[(&str, String)]) -> tempfile::TempDir {
+/// A workspace with one Sysdig tenant, `eu3`, the file `falco` (when not
+/// empty) and `rules` of the rules folder.
+fn workspace(url: &str, falco: &str, rules: &[(&str, String)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let platforms = dir.path().join(".opentide/configurations/platforms");
     std::fs::create_dir_all(&platforms).unwrap();
@@ -258,16 +251,34 @@ fn workspace(url: &str, files: &[(&str, String)], rules: &[(&str, String)]) -> t
         ),
     )
     .unwrap();
-    for (folder, items) in [
-        ("objects/falco-definitions", files),
-        ("objects/rules", rules),
-    ] {
-        std::fs::create_dir_all(dir.path().join(folder)).unwrap();
-        for (name, text) in items {
-            std::fs::write(dir.path().join(folder).join(name), text).unwrap();
-        }
+    if !falco.is_empty() {
+        std::fs::write(platforms.join("sysdig-falco.toml"), falco).unwrap();
+    }
+    std::fs::create_dir_all(dir.path().join("objects/rules")).unwrap();
+    for (name, text) in rules {
+        std::fs::write(dir.path().join("objects/rules").join(name), text).unwrap();
     }
     dir
+}
+
+/// The tenant's state file as the workspace holds it.
+fn state(ws: &Path) -> Option<Value> {
+    let text = std::fs::read_to_string(ws.join(".opentide/states/sysdig-falco/eu3.json")).ok()?;
+    Some(serde_json::from_str(&text).unwrap())
+}
+
+/// Records *entries* as the tenant's state file.
+fn record(ws: &Path, entries: &[Value]) {
+    let folder = ws.join(".opentide/states/sysdig-falco");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("eu3.json"),
+        serde_json::to_string_pretty(&json!({
+            "entries": entries, "schema": "sysdig.falco.state::1.0", "tenant": "eu3"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
 }
 
 fn serve(tenant: &Tenant) -> (tokio::runtime::Runtime, MockServer) {
@@ -287,15 +298,6 @@ fn sent(rt: &tokio::runtime::Runtime, server: &MockServer) -> Vec<String> {
         .iter()
         .map(|request| format!("{} {}", request.method, request.url.path()))
         .collect()
-}
-
-fn shard(ws: &Path, uuid: &str) -> Option<Value> {
-    let text = std::fs::read_to_string(
-        ws.join(".opentide/states/deployment")
-            .join(format!("{uuid}.json")),
-    )
-    .ok()?;
-    Some(serde_json::from_str(&text).unwrap())
 }
 
 const RUN: [&str; 8] = [
@@ -332,48 +334,49 @@ fn text<'a>(row: &'a Json, key: &str) -> &'a str {
     row.get(key).and_then(Json::as_str).unwrap_or_default()
 }
 
+fn at(requests: &[String], needle: &str) -> usize {
+    requests
+        .iter()
+        .position(|line| line == needle)
+        .unwrap_or_else(|| panic!("{needle} not in {requests:?}"))
+}
+
 #[test]
-fn a_definition_is_deployed_before_the_rule_that_names_it_and_recorded_in_state() {
+fn an_entry_is_deployed_before_the_rule_that_names_it_and_recorded_in_the_state_file() {
     let tenant = Tenant::new();
     let (rt, server) = serve(&tenant);
     let ws = workspace(
         &server.uri(),
-        &[(
-            "ci.yaml",
-            definition(
-                LIST,
-                "  list: ci_runners\n  items: [gitlab-runner]\n",
-                "PRODUCTION",
-            ),
-        )],
-        &[("shell.yaml", tuning_rule())],
+        CI_RUNNERS,
+        &[("shell.yaml", tuning_rule("PRODUCTION"))],
     );
     let (code, document, err) = json_run(ws.path(), &[]);
     assert_eq!(code, 0, "{document:?}\n{err}");
     let requests = sent(&rt, &server);
-    let at = |needle: &str| requests.iter().position(|line| line == needle).unwrap();
     assert!(
-        at("POST /api/secure/falco/lists") < at("POST /api/secure/rules"),
+        at(&requests, "POST /api/secure/falco/lists") < at(&requests, "POST /api/secure/rules"),
         "{requests:?}"
     );
     assert_eq!(tenant.ids("list"), [7000]);
-    // The binding, in the definition's own shard.
+    // The id and version, in the tenant's own state file, canonical.
     assert_eq!(
-        shard(ws.path(), LIST).unwrap()["platforms"]["sysdig"]["eu3"],
-        json!({"id": "7000", "name": "ci_runners", "kind": "list", "append": false, "version": 1})
+        std::fs::read_to_string(ws.path().join(".opentide/states/sysdig-falco/eu3.json")).unwrap(),
+        "{\n  \"entries\": [\n    {\n      \"append\": false,\n      \"id\": \"7000\",\n      \"kind\": \"list\",\n      \"name\": \"ci_runners\",\n      \"version\": 1\n    }\n  ],\n  \"schema\": \"sysdig.falco.state::1.0\",\n  \"tenant\": \"eu3\"\n}\n"
     );
-    // One row per definition and tenant, in `results` and in `changes`.
+    // One row per entry and tenant, in `results` and in `changes`.
     let results = rows(&document, "results");
-    let row = results.iter().find(|row| text(row, "id") == LIST).unwrap();
+    let row = results
+        .iter()
+        .find(|row| text(row, "name") == "ci_runners")
+        .unwrap();
     assert_eq!(text(row, "action"), "create");
-    assert_eq!(text(row, "name"), "ci_runners");
     assert_eq!(text(row, "kind"), "list");
     assert_eq!(row.get("append"), Some(&Json::Bool(false)));
     assert_eq!(text(row, "external_id"), "7000");
     let changes = rows(&document, "changes");
     let change = changes
         .iter()
-        .find(|row| text(row, "uuid") == LIST)
+        .find(|row| text(row, "name") == "ci_runners")
         .unwrap();
     assert_eq!(text(change, "action"), "create");
     assert_eq!(text(change, "kind"), "list");
@@ -383,18 +386,7 @@ fn a_definition_is_deployed_before_the_rule_that_names_it_and_recorded_in_state(
 fn a_second_deploy_writes_nothing() {
     let tenant = Tenant::new();
     let (rt, server) = serve(&tenant);
-    let ws = workspace(
-        &server.uri(),
-        &[(
-            "ci.yaml",
-            definition(
-                LIST,
-                "  list: ci_runners\n  items: [gitlab-runner]\n",
-                "PRODUCTION",
-            ),
-        )],
-        &[],
-    );
+    let ws = workspace(&server.uri(), CI_RUNNERS, &[]);
     assert_eq!(json_run(ws.path(), &[]).0, 0);
     let before = sent(&rt, &server).len();
     let (code, document, _) = json_run(ws.path(), &[]);
@@ -402,26 +394,22 @@ fn a_second_deploy_writes_nothing() {
     let later: Vec<String> = sent(&rt, &server).split_off(before);
     assert_eq!(later, ["GET /api/secure/falco/lists/7000"]);
     let results = rows(&document, "results");
-    let row = results.iter().find(|row| text(row, "id") == LIST).unwrap();
+    let row = results
+        .iter()
+        .find(|row| text(row, "name") == "ci_runners")
+        .unwrap();
     assert_eq!(text(row, "action"), "unchanged");
 }
 
 #[test]
-fn a_failed_definition_holds_back_the_rules_that_name_it() {
+fn an_entry_that_fails_holds_back_the_rules_that_name_it() {
     let tenant = Tenant::new();
     tenant.fail("POST", "/api/secure/falco/lists", 400);
     let (rt, server) = serve(&tenant);
     let ws = workspace(
         &server.uri(),
-        &[(
-            "ci.yaml",
-            definition(
-                LIST,
-                "  list: ci_runners\n  items: [gitlab-runner]\n",
-                "PRODUCTION",
-            ),
-        )],
-        &[("shell.yaml", tuning_rule())],
+        CI_RUNNERS,
+        &[("shell.yaml", tuning_rule("PRODUCTION"))],
     );
     let (code, document, _) = json_run(ws.path(), &[]);
     assert_eq!(code, 1);
@@ -432,17 +420,20 @@ fn a_failed_definition_holds_back_the_rules_that_name_it() {
         "the rule is not sent"
     );
     let results = rows(&document, "results");
-    let definition = results.iter().find(|row| text(row, "id") == LIST).unwrap();
-    assert_eq!(text(definition, "status"), "failed");
-    assert!(text(definition, "error").starts_with("sysdig_falco_failed:"));
+    let entry = results
+        .iter()
+        .find(|row| text(row, "name") == "ci_runners")
+        .unwrap();
+    assert_eq!(text(entry, "status"), "failed");
+    assert!(text(entry, "error").starts_with("sysdig_falco_failed:"));
     let rule = results.iter().find(|row| text(row, "id") == RULE).unwrap();
     assert_eq!(text(rule, "status"), "failed");
     assert!(text(rule, "error").contains("sysdig_falco_failed"));
-    assert!(shard(ws.path(), LIST).is_none());
+    assert!(state(ws.path()).is_none());
 }
 
 #[test]
-fn an_append_to_delete_goes_after_the_rules_and_a_base_stays_retirable() {
+fn what_left_the_file_goes_after_the_rules_an_append_deleted_and_a_base_retirable() {
     let tenant = Tenant::new();
     tenant.hold(
         "macro",
@@ -456,143 +447,152 @@ fn an_append_to_delete_goes_after_the_rules_and_a_base_stays_retirable() {
     let (rt, server) = serve(&tenant);
     let ws = workspace(
         &server.uri(),
-        &[
-            (
-                "a.yaml",
-                definition(
-                    APPEND,
-                    "  macro: hook\n  append: true\n  condition: or a\n",
-                    "REMOVED",
-                ),
-            ),
-            (
-                "b.yaml",
-                definition(LIST, "  list: gone_list\n  items: [x]\n", "REMOVED"),
-            ),
-        ],
-        &[("shell.yaml", tuning_rule())],
+        CI_RUNNERS,
+        &[("shell.yaml", tuning_rule("PRODUCTION"))],
     );
-    for (uuid, id, name, kind, append) in [
-        (APPEND, "12", "hook", "macro", true),
-        (LIST, "13", "gone_list", "list", false),
-    ] {
-        let states = ws.path().join(".opentide/states/deployment");
-        std::fs::create_dir_all(&states).unwrap();
-        std::fs::write(
-            states.join(format!("{uuid}.json")),
-            serde_json::to_string(&json!({
-                "object_uuid": uuid, "schema": "deployment.state::1.0",
-                "platforms": {"sysdig": {"eu3": {"id": id, "name": name, "kind": kind,
-                                                   "append": append, "version": 1}}}
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-    }
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "13", "kind": "list", "name": "gone_list", "version": 1}),
+            json!({"append": true, "id": "12", "kind": "macro", "name": "hook", "version": 1}),
+        ],
+    );
     let (code, document, err) = json_run(ws.path(), &[]);
     assert_eq!(code, 0, "{document:?}\n{err}");
     let requests = sent(&rt, &server);
-    let at = |needle: &str| requests.iter().position(|line| line == needle).unwrap();
     assert!(
-        at("POST /api/secure/rules") < at("DELETE /api/secure/falco/macros/12"),
+        at(&requests, "POST /api/secure/rules")
+            < at(&requests, "DELETE /api/secure/falco/macros/12"),
         "{requests:?}"
     );
     assert_eq!(tenant.ids("macro"), [11], "the append went");
-    assert_eq!(tenant.ids("list"), [13], "the base stays");
-    assert!(shard(ws.path(), APPEND).is_none());
-    assert!(shard(ws.path(), LIST).is_some(), "its binding is kept");
+    assert_eq!(tenant.ids("list"), [13, 7000], "the base stays");
+    // Its state entry is kept, the append's is removed, the new one recorded.
+    let held = state(ws.path()).unwrap();
+    let names: Vec<&str> = held["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["ci_runners", "gone_list"]);
     let results = rows(&document, "results");
-    let base = results.iter().find(|row| text(row, "id") == LIST).unwrap();
+    let base = results
+        .iter()
+        .find(|row| text(row, "name") == "gone_list")
+        .unwrap();
     assert_eq!(text(base, "action"), "retirable");
     assert_eq!(base.get("referrers"), Some(&Json::Array(Vec::new())));
+    let append = results
+        .iter()
+        .find(|row| text(row, "name") == "hook")
+        .unwrap();
+    assert_eq!(text(append, "action"), "delete");
+    assert_eq!(append.get("retired"), Some(&Json::Bool(true)));
 }
 
 #[test]
-fn prune_deletes_an_orphan_append_and_never_the_rule_of_that_id() {
+fn a_narrowed_run_writes_only_what_its_rules_name_and_deletes_nothing() {
     let tenant = Tenant::new();
-    tenant.hold(
-        "macro",
-        11,
-        "hook",
-        false,
-        json!({"condition": "(never_true)"}),
-    );
-    tenant.hold("macro", 7001, "hook", true, json!({"condition": "or a"}));
+    tenant.hold("macro", 12, "hook", true, json!({"condition": "or a"}));
     let (rt, server) = serve(&tenant);
-    // A rule 7001 exists too: a retirement that read the definition's shard
-    // as a rule's would delete it.
-    tenant
-        .0
-        .lock()
-        .unwrap()
-        .rules
-        .insert(7001, json!({"id": 7001, "name": "Other"}));
-    let ws = workspace(&server.uri(), &[], &[("shell.yaml", tuning_rule())]);
-    let states = ws.path().join(".opentide/states/deployment");
-    std::fs::create_dir_all(&states).unwrap();
-    std::fs::write(
-        states.join(format!("{APPEND}.json")),
-        serde_json::to_string(&json!({
-            "object_uuid": APPEND, "schema": "deployment.state::1.0",
-            "platforms": {"sysdig": {"eu3": {"id": "7001", "name": "hook", "kind": "macro",
-                                               "append": true, "version": 1}}}
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    let (code, document, err) = json_run(ws.path(), &["--prune"]);
-    assert_eq!(code, 0, "{document:?}\n{err}");
+    let file = format!(
+        "{CI_RUNNERS}\n[[lists]]\nname = \"unrelated\"\ntenants = [\"eu3\"]\nitems = [\"y\"]\n"
+    );
+    let ws = workspace(
+        &server.uri(),
+        &file,
+        &[("shell.yaml", tuning_rule("STAGING"))],
+    );
+    record(
+        ws.path(),
+        &[json!({"append": true, "id": "12", "kind": "macro", "name": "hook", "version": 1})],
+    );
+    // A PREVIEW run is narrowed: it writes the list its rule names, not the
+    // other, and deletes no append.
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--all",
+        ],
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
     let requests = sent(&rt, &server);
-    assert!(
-        requests.contains(&"DELETE /api/secure/falco/macros/7001".to_owned()),
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|line| line.starts_with("POST /api/secure/falco"))
+            .count(),
+        1,
         "{requests:?}"
     );
+    assert_eq!(tenant.ids("list"), [7000]);
     assert!(
-        !requests.contains(&"DELETE /api/secure/rules/7001".to_owned()),
-        "a definition's shard is not a rule's: {requests:?}"
+        !requests.iter().any(|line| line.starts_with("DELETE")),
+        "{requests:?}"
     );
-    assert!(tenant.0.lock().unwrap().rules.contains_key(&7001));
-    assert!(shard(ws.path(), APPEND).is_none());
-    // Without --prune the orphan is only reported.
+    let held = state(ws.path()).unwrap();
+    assert_eq!(
+        held["entries"].as_array().unwrap().len(),
+        2,
+        "the append stays recorded"
+    );
+}
+
+#[test]
+fn a_file_that_breaks_a_constraint_stops_every_send_for_sysdig() {
     let tenant = Tenant::new();
-    tenant.hold(
-        "macro",
-        11,
-        "hook",
-        false,
-        json!({"condition": "(never_true)"}),
-    );
-    tenant.hold("macro", 7001, "hook", true, json!({"condition": "or a"}));
     let (rt, server) = serve(&tenant);
-    let ws = workspace(&server.uri(), &[], &[("shell.yaml", tuning_rule())]);
-    let states = ws.path().join(".opentide/states/deployment");
-    std::fs::create_dir_all(&states).unwrap();
-    std::fs::write(
-        states.join(format!("{APPEND}.json")),
-        serde_json::to_string(&json!({
-            "object_uuid": APPEND, "schema": "deployment.state::1.0",
-            "platforms": {"sysdig": {"eu3": {"id": "7001", "name": "hook", "kind": "macro",
-                                               "append": true, "version": 1}}}
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    let (code, document, _) = json_run(ws.path(), &[]);
-    assert_eq!(code, 0);
-    assert!(
-        !sent(&rt, &server)
-            .iter()
-            .any(|line| line.starts_with("DELETE"))
+    let ws = workspace(
+        &server.uri(),
+        "[[lists]]\nname = \"and\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\n",
+        &[("shell.yaml", tuning_rule("PRODUCTION"))],
     );
-    let retirable = rows(&document, "retirable");
-    assert_eq!(retirable.len(), 1, "{document:?}");
-    assert_eq!(text(retirable[0], "action"), "delete");
-    assert_eq!(text(retirable[0], "kind"), "macro");
+    let (code, out, _) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--all",
+        ],
+    );
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("falco_definition_name"), "{out}");
+    assert!(
+        sent(&rt, &server).is_empty(),
+        "nothing is sent while the file stands"
+    );
+    // A dry run says so too.
+    let (code, out, _) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--dry-run",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--all",
+        ],
+    );
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("falco_definition_name"), "{out}");
 }
 
 #[test]
 fn retire_definitions_needs_an_unnarrowed_release_run() {
-    let ws = workspace("https://sysdig.invalid", &[], &[]);
+    let ws = workspace("https://sysdig.invalid", "", &[]);
     for argv in [
         vec![
             "deploy",
@@ -616,45 +616,36 @@ fn retire_definitions_needs_an_unnarrowed_release_run() {
 }
 
 #[test]
-fn a_base_is_retired_only_with_a_snapshot_and_nothing_naming_it() {
+fn a_base_that_left_the_file_is_retired_only_with_a_snapshot_and_nothing_naming_it() {
     let tenant = Tenant::new();
     tenant.hold("list", 13, "gone_list", false, json!({"items": ["x"]}));
+    tenant.hold("list", 14, "gone_list", true, json!({"items": ["z"]}));
     let (rt, server) = serve(&tenant);
-    let ws = workspace(
-        &server.uri(),
-        &[(
-            "b.yaml",
-            definition(LIST, "  list: gone_list\n  items: [x]\n", "REMOVED"),
-        )],
-        &[],
+    let ws = workspace(&server.uri(), CI_RUNNERS, &[]);
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "13", "kind": "list", "name": "gone_list", "version": 1}),
+            json!({"append": true, "id": "14", "kind": "list", "name": "gone_list", "version": 1}),
+        ],
     );
-    let states = ws.path().join(".opentide/states/deployment");
-    std::fs::create_dir_all(&states).unwrap();
-    std::fs::write(
-        states.join(format!("{LIST}.json")),
-        serde_json::to_string(&json!({
-            "object_uuid": LIST, "schema": "deployment.state::1.0",
-            "platforms": {"sysdig": {"eu3": {"id": "13", "name": "gone_list", "kind": "list",
-                                               "append": false, "version": 1}}}
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    // No committed snapshot: refused, nothing sent.
+    // No committed snapshot: refused, nothing deleted.
     let (code, document, _) = json_run(ws.path(), &["--retire-definitions"]);
     assert_eq!(code, 1, "{document:?}");
     let results = rows(&document, "results");
-    let row = results.iter().find(|row| text(row, "id") == LIST).unwrap();
+    let row = results
+        .iter()
+        .find(|row| {
+            text(row, "name") == "gone_list" && row.get("append") == Some(&Json::Bool(false))
+        })
+        .unwrap();
     assert!(
         text(row, "error").starts_with("sysdig_falco_unverified:"),
         "{row:?}"
     );
-    assert!(
-        !sent(&rt, &server)
-            .iter()
-            .any(|line| line.starts_with("DELETE"))
-    );
-    // With a snapshot that names nothing: retired.
+    assert!(tenant.ids("list").contains(&13));
+    // With a snapshot that names nothing: the base goes, its append with it,
+    // and both state entries.
     let folder = ws.path().join(".opentide/catalogs/sysdig/eu3");
     std::fs::create_dir_all(&folder).unwrap();
     for (file, body) in [
@@ -667,42 +658,35 @@ fn a_base_is_retired_only_with_a_snapshot_and_nothing_naming_it() {
         ("macros.json", "[]"),
         (
             "lists.json",
-            r#"[{"appends":[],"ids":[13],"items":["x"],"managed":[],"name":"gone_list"}]"#,
+            r#"[{"appends":[14],"ids":[13,14],"items":["x","z"],"managed":[],"name":"gone_list"}]"#,
         ),
     ] {
         std::fs::write(folder.join(file), body).unwrap();
     }
     let (code, document, err) = json_run(ws.path(), &["--retire-definitions"]);
     assert_eq!(code, 0, "{document:?}\n{err}");
-    assert!(tenant.ids("list").is_empty());
-    assert!(shard(ws.path(), LIST).is_none());
+    let requests = sent(&rt, &server);
+    // The append was deleted first, the base after; the base's read found
+    // none that is not the state file's.
+    assert!(
+        at(&requests, "DELETE /api/secure/falco/lists/14")
+            < at(&requests, "DELETE /api/secure/falco/lists/13")
+    );
+    assert!(!tenant.ids("list").contains(&13));
+    let held = state(ws.path()).unwrap();
+    assert_eq!(held["entries"].as_array().unwrap().len(), 1, "{held}");
     let results = rows(&document, "results");
-    let row = results.iter().find(|row| text(row, "id") == LIST).unwrap();
-    assert_eq!(text(row, "action"), "retire");
+    assert!(results.iter().any(|row| text(row, "action") == "retire"));
 }
 
 #[test]
-fn the_dry_run_shows_one_row_per_definition_and_tenant_and_sends_nothing() {
+fn the_dry_run_shows_one_row_per_entry_and_tenant_and_sends_nothing() {
     let tenant = Tenant::new();
     let (rt, server) = serve(&tenant);
-    let ws = workspace(
-        &server.uri(),
-        &[
-            (
-                "a.yaml",
-                definition(
-                    APPEND,
-                    "  macro: hook\n  append: true\n  condition: or a\n",
-                    "PRODUCTION",
-                ),
-            ),
-            (
-                "b.yaml",
-                definition(LIST, "  list: ci_runners\n  items: [x]\n", "PRODUCTION"),
-            ),
-        ],
-        &[],
+    let file = format!(
+        "{CI_RUNNERS}\n[[macros]]\nname = \"hook\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"or a\"\n"
     );
+    let ws = workspace(&server.uri(), &file, &[]);
     let (code, out, err) = cli(
         ws.path(),
         &[
@@ -722,14 +706,14 @@ fn the_dry_run_shows_one_row_per_definition_and_tenant_and_sends_nothing() {
     assert_eq!(changes.len(), 2, "{document:?}");
     let list = changes
         .iter()
-        .find(|row| text(row, "uuid") == LIST)
+        .find(|row| text(row, "name") == "ci_runners")
         .unwrap();
     assert_eq!(text(list, "action"), "create");
     assert_eq!(text(list, "kind"), "list");
     assert_eq!(list.get("append"), Some(&Json::Bool(false)));
     let append = changes
         .iter()
-        .find(|row| text(row, "uuid") == APPEND)
+        .find(|row| text(row, "name") == "hook")
         .unwrap();
     assert_eq!(append.get("append"), Some(&Json::Bool(true)));
     assert!(sent(&rt, &server).is_empty(), "a dry run sends nothing");

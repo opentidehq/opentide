@@ -64,8 +64,7 @@ impl Sender<'_, '_> {
         let Some(connection) = self.open_or_fail(PLATFORM, batch, log, deployer)? else {
             return Ok(());
         };
-        let applied = self.definitions_apply(batch, &connection, log)?;
-        if applied.stopped {
+        if self.definitions_apply(batch, &connection, log)? {
             return Ok(());
         }
         // The run's policy listing: the tenant's policies are listed once,
@@ -92,7 +91,7 @@ impl Sender<'_, '_> {
         {
             return Ok(());
         }
-        self.definitions_finish(batch, &connection, &applied, log)
+        self.definitions_finish(batch, &connection, log)
     }
 
     /// One Sysdig rule's request: compiled for the tenant, with its runtime

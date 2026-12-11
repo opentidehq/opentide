@@ -1,1 +1,0 @@
-- **`opentide deploy --prune` never retires a Falco definition's shard as a rule** ([#3457](https://github.com/opentidehq/opentide/issues/3457)). A `falco::1.0` definition's shard holds a macro's or list's Sysdig id, not a rule's; the rules' retirement skips it, so a macro id that is also a rule id deletes no rule.

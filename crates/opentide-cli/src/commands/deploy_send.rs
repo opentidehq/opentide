@@ -414,56 +414,38 @@ pub fn retire_definitions_refusal(
     }
 }
 
-/// The workspace's `falco::1.0` definitions this run deploys to Sysdig
+/// The entries of `sysdig-falco.toml` this run deploys to Sysdig
 /// ([`deploy_definitions::plan`]), with the plan's warnings added to
-/// *plan_warnings*. `--uuid` and `--file` name rules: a run narrowed by them
-/// deploys no definition that they do not name.
+/// *plan_warnings*. A run narrowed by `--uuid` or `--file` writes only the
+/// entries its rules name, so it needs the rules' tenants first
+/// ([`sysdig_rules`]); one that stands on a broken file sends nothing for
+/// Sysdig.
 fn falco_definitions(
     args: &Args,
     workspace: &Workspace,
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
-    shards: &[deploy_state::Shard],
-    plan_warnings: &mut Vec<String>,
-    retirable: &mut Option<Json>,
-) -> deploy_definitions::Run {
-    let mut run = deploy_definitions::plan(&deploy_definitions::Search {
+    rules: &IndexMap<String, Vec<String>>,
+) -> Result<deploy_definitions::Run, Box<CommandResult>> {
+    let run = deploy_definitions::plan(&deploy_definitions::Search {
         workspace,
         owned,
         runs,
-        wide: args.wide,
         platform: args.platform.as_deref(),
         retire: args.retire_definitions,
-        prune: args.prune,
-        shards,
+        selecting: !args.uuids.is_empty() || !args.files.is_empty(),
+        rules,
     });
-    if !args.uuids.is_empty() || !args.files.is_empty() {
-        let uuids: Vec<String> = args
-            .uuids
+    if let Some(issue) = run.issues.first() {
+        let message = run
+            .issues
             .iter()
-            .map(|uuid| opentide_compile::rule::canonical_uuid(uuid))
-            .collect();
-        run.items.retain(|item| {
-            uuids.contains(&item.uuid)
-                || args
-                    .files
-                    .iter()
-                    .any(|file| !item.path.is_empty() && file.trim_start_matches("./") == item.path)
-        });
+            .map(|issue| format!("{}: {}", issue.code, issue.message))
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(Box::new(refusal(issue.code.to_owned(), &message, None)));
     }
-    plan_warnings.extend(run.warnings.iter().cloned());
-    // The orphans `--prune` would delete, reported beside the rules'
-    // (deployment 1.7).
-    let reported = deploy_definitions::reported(&run, workspace);
-    if !reported.is_empty() {
-        let mut listed = match retirable.take() {
-            Some(Json::Array(items)) => items,
-            _ => Vec::new(),
-        };
-        listed.extend(reported);
-        *retirable = Some(Json::Array(listed));
-    }
-    run
+    Ok(run)
 }
 
 /// A run that would change more rules on a tenant than `max_changed_rules`
@@ -522,28 +504,26 @@ fn deploy(
         plan_skipped,
     )?;
     let found = retirements(args, cx, workspace, &owned, plan_warnings, retirable);
-    // The workspace's Falco definitions (#3457): a run with none plans and
-    // sends what it did before.
-    let definitions = falco_definitions(
-        args,
-        workspace,
-        &owned,
-        &runs,
-        &found.definition_shards,
-        plan_warnings,
-        retirable,
-    );
     let refused = !selection.refused.is_empty();
+    // A workspace with a `sysdig-falco.toml` has entries to deploy even when
+    // no rule file changed (#3457); one without plans and sends what it did
+    // before.
+    let falco = deploy_definitions::file_present(workspace);
     let deployment = deployment(
         args,
         &reads,
         &selection,
         &runs,
-        !found.retirements.is_empty() || !definitions.is_empty(),
+        !found.retirements.is_empty() || falco,
     )?;
     let plan_payload = plan_payload(&deployment);
     tenantless(args, &owned, &deployment, refused, &plan_payload)?;
     let (targets, unrouted) = targets(args, cx, workspace, &owned, &runs, &deployment);
+    let sysdig_rules = targets
+        .get(deploy_definitions::PLATFORM)
+        .cloned()
+        .unwrap_or_default();
+    let definitions = falco_definitions(args, workspace, &owned, &runs, &sysdig_rules)?;
     let mut changes = plan_changes(workspace, &owned, &deployment, &targets);
     changes.extend(
         found

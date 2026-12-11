@@ -123,10 +123,6 @@ pub struct Found {
     pub warnings: Vec<String>,
     /// Without `--prune`: what `--prune` would retire, sent nowhere.
     pub retirable: Vec<Retirement>,
-    /// The shards no rule file holds that bind a `falco::1.0` definition's
-    /// macro or list, not a rule (#3457): `--all` read them with the rules'
-    /// shards, and `deploy_definitions` retires them.
-    pub definition_shards: Vec<deploy_state::Shard>,
 }
 
 impl Found {
@@ -226,9 +222,7 @@ pub fn find(search: &Search<'_>) -> Found {
                 }
                 return found;
             }
-            let (orphans, definitions) = state_orphans(&root, &present);
-            found.definition_shards = definitions;
-            orphans
+            state_orphans(&root, &present)
         }
         Mode::Selected => Vec::new(),
     };
@@ -356,36 +350,22 @@ fn deleted_orphans(
     orphans
 }
 
-/// The deployment state shards whose rule no file holds, and apart from them
-/// those that bind a `falco::1.0` definition's macro or list: its id is not
-/// a rule's, and retiring it as a rule would delete the rule of that number
-/// (#3457).
-fn state_orphans(
-    root: &Path,
-    present: &HashSet<String>,
-) -> (Vec<Orphan>, Vec<deploy_state::Shard>) {
-    let mut orphans = Vec::new();
-    let mut definitions = Vec::new();
-    for uuid in deploy_state::recorded_uuids(&OsFs, root)
+/// The deployment state shards whose rule no file holds.
+fn state_orphans(root: &Path, present: &HashSet<String>) -> Vec<Orphan> {
+    deploy_state::recorded_uuids(&OsFs, root)
         .into_iter()
         .filter(|uuid| !present.contains(uuid))
-    {
-        let Ok(shard) = deploy_state::Shard::load(&OsFs, root, &uuid) else {
-            continue;
-        };
-        if shard.is_definition_shard() {
-            definitions.push(shard);
-            continue;
-        }
-        orphans.push(Orphan {
-            name: uuid.clone(),
-            description: String::new(),
-            blocks: None,
-            uuid,
-            shard: Some(shard),
-        });
-    }
-    (orphans, definitions)
+        .filter_map(|uuid| {
+            let shard = deploy_state::Shard::load(&OsFs, root, &uuid).ok()?;
+            Some(Orphan {
+                name: uuid.clone(),
+                description: String::new(),
+                blocks: None,
+                uuid,
+                shard: Some(shard),
+            })
+        })
+        .collect()
 }
 
 /// Each tenant `orphan` is on, and what retiring it there sends.
