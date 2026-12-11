@@ -44,13 +44,24 @@ SNAPSHOT = {
         {
             "appends": [8],
             "condition": "container.id != host",
+            "entries": [
+                {"condition": "container.id != host", "id": 7},
+                {"condition": "", "id": 8},
+            ],
             "ids": [7, 8],
             "managed": [7],
             "name": "container",
         }
     ],
     "lists.json": [
-        {"appends": [], "ids": [9], "items": ["bash", "sh"], "managed": [], "name": "shells"}
+        {
+            "appends": [],
+            "entries": [{"id": 9, "items": ["bash", "sh"]}],
+            "ids": [9],
+            "items": ["bash", "sh"],
+            "managed": [],
+            "name": "shells",
+        }
     ],
 }
 
@@ -79,7 +90,7 @@ def test_a_snapshot_taken_before_entry_ids_reads_with_empty_lists(tmp_path: Path
     _write(root, "eu3", older)
     snapshot = Workspace.open(root).sysdig_snapshot("eu3")
     assert snapshot is not None
-    empty = {"appends": [], "ids": [], "managed": []}
+    empty = {"appends": [], "entries": [], "ids": [], "managed": []}
     assert snapshot["macros"] == [{**older["macros.json"][0], **empty}]
     assert snapshot["lists"] == [{**older["lists.json"][0], **empty}]
 
