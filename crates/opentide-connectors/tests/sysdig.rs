@@ -596,6 +596,119 @@ fn sysdig_a_rule_created_then_refused_keeps_its_id_and_a_refused_token_fails_the
     assert_eq!(refused.partial, None);
 }
 
+/// A create Sysdig takes, then a refused token on the policy join (the
+/// #3449 session's find): the rule is on the tenant, so its id is kept, and
+/// the rule fails as a partial deploy whose cause is the tenant's code, not
+/// as the tenant with the id dropped.
+#[test]
+fn sysdig_a_token_refused_after_a_create_keeps_the_created_id() {
+    use opentide_connectors::connector::{DeployRequest, DeployScope, Operation};
+    use wiremock::matchers::{method, path};
+    for status in [401_u16, 403] {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(wiremock::MockServer::start());
+        rt.block_on(async {
+            wiremock::Mock::given(method("GET"))
+                .and(path("/api/v2/policies"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(
+                    r#"[{"id": 7, "name": "opentide managed detections", "type": "falco"}]"#,
+                ))
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("GET"))
+                .and(path("/api/secure/rules/groups"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("POST"))
+                .and(path("/api/secure/rules"))
+                .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(r#"{"id": 43}"#))
+                // Once through the generic deployer, once through the rule API.
+                .expect(2)
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("GET"))
+                .and(path("/api/v2/policies/7"))
+                .respond_with(wiremock::ResponseTemplate::new(status).set_body_string("no"))
+                .mount(&server)
+                .await;
+        });
+        let (tenant, http) = local(&server);
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let (_, body, _) = compiled("STAGING", None);
+        let request = DeployRequest::new("", Operation::Create, body)
+            .with_policies(Some(vec!["7".to_owned()]));
+        let error = block_on(async { sysdig::Sysdig::default().deploy(cx, &request).await })
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.scope, DeployScope::Rule, "{status}");
+        assert_eq!(error.failure.code, sysdig::DEPLOY_PARTIAL, "{status}");
+        assert_eq!(
+            error.failure.field("cause"),
+            Some(sysdig::TENANT_UNAUTHORIZED),
+            "{status}"
+        );
+        assert!(
+            error.failure.message.starts_with(
+                "applied: rule 43 created; not applied (sysdig_tenant_unauthorized): "
+            ),
+            "{}",
+            error.failure.message
+        );
+        assert_eq!(
+            error
+                .partial
+                .as_deref()
+                .and_then(|partial| partial.remote_id.as_deref()),
+            Some("43"),
+            "the created rule's id reaches deployment state"
+        );
+        // Through the rule API too: the outcome, not the tenant's error.
+        let outcome = block_on(async {
+            deploy_rule(cx, &step(Action::Create, "STAGING", None, &["7"])).await
+        });
+        let outcome = outcome.unwrap().unwrap();
+        assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
+        assert_eq!(
+            outcome.failure.map(|failure| failure.code),
+            Some(sysdig::TENANT_UNAUTHORIZED)
+        );
+    }
+}
+
+/// A token refused before anything was written fails the tenant, with
+/// nothing to record.
+#[test]
+fn sysdig_a_token_refused_before_any_write_fails_the_tenant() {
+    use wiremock::matchers::method;
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(method("GET"))
+            .respond_with(wiremock::ResponseTemplate::new(401).set_body_string("no"))
+            .mount(&server),
+    );
+    let (tenant, http) = local(&server);
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let refused =
+        block_on(async { deploy_rule(cx, &step(Action::Create, "STAGING", None, &["7"])).await })
+            .unwrap();
+    assert!(
+        matches!(refused, Err(ConnectorError::Refused { .. })),
+        "{refused:?}"
+    );
+}
+
 /// The cassette's first step: the preflight (the policies listed, the name
 /// looked up), the create, the policy read by id, written to take the rule,
 /// and read back.

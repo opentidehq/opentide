@@ -1557,6 +1557,101 @@ fn sysdig_records_a_rule_created_before_its_policies_failed() {
     assert!(state.contains("\"lab\": \"43\""), "{state}");
 }
 
+/// A Sysdig rule created, then its token refused on the policy join (found
+/// by the #3449 session): the created rule's id is still recorded, so the
+/// next deploy updates it rather than fail on its own name; the rule fails
+/// as a partial deploy, and the refused token stops the tenant at the next
+/// rule's first request.
+#[test]
+fn sysdig_records_a_rule_created_before_its_token_was_refused() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string(r#"[{"id": 7, "name": "managed", "type": "falco"}]"#),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/groups"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/secure/rules"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(r#"{"id": 43}"#))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // From the policy read on, the token is refused.
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies/7"))
+            .respond_with(wiremock::ResponseTemplate::new(401).set_body_string("expired"))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/42"))
+            .respond_with(wiremock::ResponseTemplate::new(401).set_body_string("expired"))
+            .mount(&server)
+            .await;
+    });
+    let created = "00000000-0000-4000-8099-00000000008b";
+    let next = "00000000-0000-4000-8099-00000000008c";
+    let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
+                 spawned_process and container\n    tags: [container]\n";
+    let ws = workspace(
+        "sysdig",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"7\"]\n",
+            server.uri()
+        ),
+        &[
+            ("a.yaml", rule("Created rule", created, "Created.", block)),
+            ("b.yaml", rule("Next rule", next, "Next.", block)),
+        ],
+    );
+    let states = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&states).unwrap();
+    std::fs::write(
+        states.join(format!("{next}.json")),
+        format!(
+            "{{\"object_uuid\": \"{next}\", \"platforms\": {{\"sysdig\": {{\"lab\": \
+             \"42\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, _) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    let rows = rows(&sent);
+    assert_eq!(rows[0].0, "failed", "{rows:?}");
+    assert!(
+        rows[0].1.as_deref().unwrap_or_default().starts_with(
+            "sysdig_deploy_partial: applied: rule 43 created; not applied \
+                 (sysdig_tenant_unauthorized): "
+        ),
+        "{rows:?}"
+    );
+    assert_eq!(rows[1].0, "failed", "{rows:?}");
+    assert!(
+        shard_of(ws.path(), created).contains("\"lab\": \"43\""),
+        "{}",
+        shard_of(ws.path(), created)
+    );
+}
+
 /// One deploy of [`sysdig_reports_a_lost_rule_created_again_as_a_create_with_its_reason_and_id`]:
 /// a fresh workspace whose rule's recorded id on tenant `eu3-production` is
 /// 42. The exit code, stdout, stderr and the rule's shard afterwards.

@@ -1202,6 +1202,17 @@ impl Client<'_> {
                 outcome.failure = Some(error);
                 Ok(outcome)
             }
+            // The tenant failed after a create: the rule is on the tenant,
+            // so its id is kept, as the rule's failure (a partial deploy);
+            // the tenant stops at the next rule's first request.
+            Err(Failure::Tenant(error)) if matches!(outcome.state, IdChange::Record(_)) => {
+                outcome.failure = Some(ApiError {
+                    code: tenant_code(&error).unwrap_or(REQUEST_FAILED),
+                    status: None,
+                    message: error.to_string(),
+                });
+                Ok(outcome)
+            }
             Err(Failure::Tenant(error)) => Err(error),
         }
     }
@@ -1746,7 +1757,10 @@ impl Deployer for Sysdig {
     /// for a write that did not land), or the refusal's code; its [`DeployError::partial`] keeps the id of a
     /// rule created before the failure (its policies refused) and the
     /// warnings raised (`sysdig_rule_recreated` before a refused recreate).
-    /// Refused credentials or an unreachable tenant fail the tenant.
+    /// Refused credentials or an unreachable tenant fail the tenant, except
+    /// after a create: the rule is on the tenant, so it fails as a
+    /// [`DEPLOY_PARTIAL`] whose `cause` is the tenant's code, keeping its id
+    /// (the next rule's request stops the tenant).
     fn deploy<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -1890,15 +1904,7 @@ pub const TENANT_UNREACHABLE: &str = crate::tenant_codes::SYSDIG.unreachable;
 /// or the connector error's own code. Each of its rules would fail the same
 /// way.
 fn tenant_failure(error: ConnectorError) -> DeployError {
-    let code = match &error {
-        ConnectorError::Refused { .. } | ConnectorError::Authentication { .. } => {
-            Some(TENANT_UNAUTHORIZED)
-        }
-        ConnectorError::Unreachable { .. } | ConnectorError::Timeout { .. } => {
-            Some(TENANT_UNREACHABLE)
-        }
-        _ => None,
-    };
+    let code = tenant_code(&error);
     let mut failed = DeployError::from(error);
     failed.scope = DeployScope::Tenant;
     if let Some(code) = code {
@@ -1920,6 +1926,21 @@ fn rule_failure((error, cause): (ApiError, Option<&'static str>), tenant: &str) 
         failure = failure.with_status(status);
     }
     DeployError::rule(failure)
+}
+
+/// The Sysdig code of a tenant's failure: [`TENANT_UNAUTHORIZED`] for a
+/// refused token, [`TENANT_UNREACHABLE`] for a tenant that could not be
+/// reached; `None` keeps the connector error's own.
+fn tenant_code(error: &ConnectorError) -> Option<&'static str> {
+    match error {
+        ConnectorError::Refused { .. } | ConnectorError::Authentication { .. } => {
+            Some(TENANT_UNAUTHORIZED)
+        }
+        ConnectorError::Unreachable { .. } | ConnectorError::Timeout { .. } => {
+            Some(TENANT_UNREACHABLE)
+        }
+        _ => None,
+    }
 }
 
 /// *failure* as a partial deploy ([`DEPLOY_PARTIAL`]) when some of the rule's
