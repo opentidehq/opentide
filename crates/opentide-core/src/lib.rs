@@ -4190,6 +4190,10 @@ pub mod codes {
             => "A block list name appears in an exception value where Falco's expansion would not produce a value list.";
         SYSDIG_LIST_SELF_REFERENCE = "sysdig_list_self_reference"
             => "A block list names itself: Falco keeps the name as a literal item, which on Sysdig resolves against a tenant list of that name, not this one.";
+        // A desired policy switched off on the tenant (#3451's preflight and
+        // doctor --live; the editor's snapshot check, #3453, reports it too).
+        SYSDIG_POLICY_DISABLED = "sysdig_policy_disabled"
+            => "A policy is disabled on a tenant: the rule deploys into it but raises no event there until the policy is enabled.";
 
         // --- Bitdefender GravityZone (YARA profile).
         // Bitdefender GravityZone block codes (bitdefender-1.0, Constraints and
