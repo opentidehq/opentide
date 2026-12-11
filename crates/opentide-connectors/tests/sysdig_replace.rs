@@ -13,11 +13,12 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use opentide_connectors::Platform as _;
-use opentide_connectors::connector::{DeployRequest, Operation, Replaced, TenantContext};
+use opentide_connectors::connector::{DeployRequest, Operation, TenantContext};
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::sysdig::{
     self, Action, IdChange, RuleDeploy, RuleOutcome, Warning, deploy_rule,
 };
+use opentide_workspace::state::sysdig::{Recorded, Replaced};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -268,15 +269,34 @@ fn update(id: &str, name: &str, policies: &[&str]) -> RuleDeploy {
         tuning: false,
         disable: false,
         policies: policies.iter().map(|policy| (*policy).to_owned()).collect(),
+        recorded: None,
         recreate_refusal: None,
-        replaces: None,
     }
 }
 
-/// *rule*, finishing the replacement of rule 42, `OLD`.
-fn replacing(mut rule: RuleDeploy) -> RuleDeploy {
-    rule.replaces = Some(old());
+/// *rule*, recorded in *policies* and finishing the replacement of rule
+/// 42, `OLD`.
+fn replacing(mut rule: RuleDeploy, policies: &[i64]) -> RuleDeploy {
+    rule.recorded = Some(pending(policies));
     rule
+}
+
+/// The binding of `NEW` in *policies*, rule 42 pending.
+fn pending(policies: &[i64]) -> Recorded {
+    Recorded {
+        name: NEW.to_owned(),
+        policies: policies.to_vec(),
+        replaces: Some(old()),
+    }
+}
+
+/// The binding of `NEW` in *policies*, nothing pending.
+fn bound(policies: &[i64]) -> Option<Recorded> {
+    Some(Recorded {
+        name: NEW.to_owned(),
+        policies: policies.to_vec(),
+        replaces: None,
+    })
 }
 
 fn old() -> Replaced {
@@ -390,6 +410,7 @@ fn sysdig_a_rename_creates_the_new_rule_joins_its_policies_then_retires_the_old_
         outcome,
         RuleOutcome {
             state: IdChange::Record("43".to_owned()),
+            binding: bound(&[7]),
             warnings: vec![unrecorded_nine()],
             failure: None,
             replaces: None,
@@ -551,6 +572,11 @@ fn sysdig_a_rename_whose_create_fails_changes_nothing() {
 fn assert_partial(outcome: &RuleOutcome, message: &str) {
     assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
     assert_eq!(outcome.replaces, Some(old()));
+    assert_eq!(
+        outcome.binding.as_ref().unwrap().replaces,
+        Some(old()),
+        "the binding keeps the old rule pending"
+    );
     let failure = outcome.failure.as_ref().unwrap();
     assert_eq!(failure.code, sysdig::DEPLOY_PARTIAL);
     assert_eq!(failure.message, message);
@@ -644,8 +670,8 @@ fn sysdig_a_delete_refused_for_a_policy_that_joined_meanwhile_is_in_use() {
              43 to policy 'policy 7' (7), remove '{OLD}' from the policies that hold it; not \
              done: delete rule 42; the next deploy finishes the replacement: \
              sysdig_rule_in_use: delete rule 42: a policy still holds the rule (HTTP 400: Rule \
-             42 is Still Being Used By Policies: 11): a policy joined it after the policies \
-             were listed; deploy again"
+             42 is Still Being Used By Policies: 11): it joined the rule after the policies \
+             were read; deploy again"
         ),
     );
     // Another `400` on a delete is the request's failure.
@@ -674,11 +700,12 @@ fn sysdig_the_next_deploy_finishes_a_pending_replacement() {
     // policies 7 and 9.
     let stand = Stand::new(&[OLD, NEW], &[OLD]);
     stand.hold(42, OLD, false).hold(43, NEW, false);
-    let (outcome, sent) = deploy(&stand, &replacing(update("43", NEW, &["7"])));
+    let (outcome, sent) = deploy(&stand, &replacing(update("43", NEW, &["7"]), &[7]));
     assert_eq!(
         outcome,
         RuleOutcome {
             state: IdChange::Keep,
+            binding: bound(&[7]),
             warnings: vec![unrecorded_nine()],
             failure: None,
             replaces: None,
@@ -706,7 +733,7 @@ fn sysdig_a_pending_replacement_retires_nothing_until_its_join_lands() {
     let stand = Stand::new(&[OLD], &[]);
     stand.hold(42, OLD, false).hold(43, NEW, false);
     stand.fail("PUT", "/api/v2/policies/7", 500, r#"{"message":"boom"}"#, 1);
-    let (outcome, sent) = deploy(&stand, &replacing(update("43", NEW, &["7"])));
+    let (outcome, sent) = deploy(&stand, &replacing(update("43", NEW, &["7"]), &[]));
     assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(outcome.replaces, Some(old()));
     let failure = outcome.failure.unwrap();
@@ -726,7 +753,7 @@ fn sysdig_a_pending_replacement_retires_nothing_until_its_join_lands() {
     // A desired policy gone: nothing is done either.
     let stand = Stand::new(&[OLD], &[]);
     stand.hold(42, OLD, false).hold(43, NEW, false);
-    let (outcome, _) = deploy(&stand, &replacing(update("43", NEW, &["8"])));
+    let (outcome, _) = deploy(&stand, &replacing(update("43", NEW, &["8"]), &[]));
     assert_eq!(outcome.replaces, Some(old()));
     let message = outcome.failure.unwrap().message;
     assert!(
@@ -746,7 +773,7 @@ fn sysdig_a_pending_replacement_whose_old_rule_is_gone_is_finished() {
     // and a policy gone counts as left.
     let stand = Stand::new(&[NEW], &[]);
     stand.hold(43, NEW, false);
-    let (outcome, _) = deploy(&stand, &replacing(update("43", NEW, &["7"])));
+    let (outcome, _) = deploy(&stand, &replacing(update("43", NEW, &["7"]), &[7]));
     assert_eq!(outcome.failure, None);
     assert_eq!(outcome.replaces, None);
     assert!(outcome.warnings.is_empty());
@@ -781,7 +808,7 @@ fn sysdig_a_policy_deleted_meanwhile_counts_as_left() {
 fn sysdig_a_replacement_whose_new_rule_is_gone_creates_it_again_then_retires_the_old_one() {
     let stand = Stand::new(&[OLD], &[]);
     stand.hold(42, OLD, false);
-    let (outcome, _) = deploy(&stand, &replacing(update("43", NEW, &["7"])));
+    let (outcome, _) = deploy(&stand, &replacing(update("43", NEW, &["7"]), &[7]));
     assert_eq!(outcome.failure, None);
     assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
     assert_eq!(outcome.replaces, None);
@@ -791,7 +818,7 @@ fn sysdig_a_replacement_whose_new_rule_is_gone_creates_it_again_then_retires_the
     // To disable: the old rule is retired, the binding forgotten.
     let stand = Stand::new(&[OLD], &[]);
     stand.hold(42, OLD, false);
-    let mut disabled = replacing(update("43", NEW, &["7"]));
+    let mut disabled = replacing(update("43", NEW, &["7"]), &[]);
     disabled.disable = true;
     let (outcome, _) = deploy(&stand, &disabled);
     assert_eq!(outcome.failure, None);
@@ -843,7 +870,7 @@ fn sysdig_a_renamed_rule_to_disable_joins_nothing_and_retires_the_old_one() {
 fn sysdig_a_delete_retires_a_pending_replacement_first() {
     let stand = Stand::new(&[OLD, NEW], &[OLD]);
     stand.hold(42, OLD, false).hold(43, NEW, false);
-    let mut rule = replacing(update("43", NEW, &["7"]));
+    let mut rule = replacing(update("43", NEW, &["7"]), &[7]);
     rule.action = Action::Delete("43".to_owned());
     let (outcome, sent) = deploy(&stand, &rule);
     assert_eq!(outcome.failure, None);
@@ -904,7 +931,7 @@ fn sysdig_the_generic_deployer_replaces_a_renamed_rule_and_finishes_a_pending_on
         serde_json::to_vec(&body(NEW, false)).unwrap(),
     )
     .with_policies(Some(vec!["7".to_owned()]))
-    .replacing(old());
+    .with_recorded(Some(pending(&[7])));
     let (done, _) = deploy_with(&stand, |cx| {
         block_on(deployer.deploy(cx, &request)).unwrap()
     });

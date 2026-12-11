@@ -492,11 +492,11 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_policy_id`](#sysdig_policy_id) | An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice. |
 | [`sysdig_policy_name`](#sysdig_policy_name) | A Sysdig policy is given by its name, where sysdig-1.1 names a policy by its integer id. |
 | [`sysdig_policy_required`](#sysdig_policy_required) | A new Sysdig rule joins no runtime policy. |
-| [`sysdig_policy_unrecorded`](#sysdig_policy_unrecorded) | A runtime policy holds the Sysdig rule though deploy did not add it there. |
+| [`sysdig_policy_unrecorded`](#sysdig_policy_unrecorded) | A runtime policy holds the Sysdig rule, but deployment state does not record it and the block does not name it: deploy leaves it alone. |
 | [`sysdig_policy_write_conflict`](#sysdig_policy_write_conflict) | A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either. |
 | [`sysdig_priority`](#sysdig_priority) | `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively. |
 | [`sysdig_rate_limited`](#sysdig_rate_limited) | Sysdig's rate limit held after the waits a deploy allows. |
-| [`sysdig_rule_in_use`](#sysdig_rule_in_use) | Sysdig refused to delete a rule a runtime policy still holds. |
+| [`sysdig_rule_in_use`](#sysdig_rule_in_use) | Sysdig refused to delete a rule because a runtime policy still holds it. |
 | [`sysdig_rule_name_taken`](#sysdig_rule_name_taken) | Another Sysdig rule already has the name a renamed rule needs. |
 | [`sysdig_rule_shape`](#sysdig_rule_shape) | A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both. |
 | [`sysdig_rule_write_dropped`](#sysdig_rule_write_dropped) | Sysdig answered a rule update without applying it. |
@@ -9163,19 +9163,19 @@ Name at least one Sysdig policy id (`policies: [101]`), or leave `policies` out 
 
 ## sysdig_policy_unrecorded
 
-A runtime policy holds the Sysdig rule though deploy did not add it there.
+A runtime policy holds the Sysdig rule, but deployment state does not record it and the block does not name it: deploy leaves it alone.
 
-Severity: warning. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`) when a policy holds the rule by hand (or from an earlier opentide) and is not one of the block's policies. A replacement (a renamed rule) takes the old rule out of every policy that holds it so that it can delete it, but adds the new rule only to the block's policies: a membership deploy did not make is not carried to the new name, and the warning names each such policy.
+Severity: warning. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Reconcile). Deployment state records, per rule and tenant, the policies deploy put the rule in. Every deploy joins each policy the block (or the tenant) wants, leaves each recorded policy no longer wanted, and records the wanted ones. A policy that holds the rule and is in neither set was joined by hand in the Sysdig Secure console, or by an opentide release before 1.3.0, which recorded no policies: deploy never takes a rule out of a policy it did not put it in, so the rule keeps running there. For a disabled rule (a `DISABLEMENT` status), the warning says the rule is still active in those policies. The warning names each policy by id and name. A delete or a prune does not report it: it takes the rule out of every policy that holds it. A replacement (a renamed rule, which Sysdig cannot rename) takes the old rule out of every policy that holds it so that it can delete it, and adds the new rule only to the wanted policies: it reports each such policy, whose membership is not carried to the new name.
 
 ### Example
 
 ```text illustrative
-sysdig_policy_unrecorded: policy 'SOC on-call' (10105712) held the old rule 'Terminal shell in container', which deployment state does not record for this block: the rule 'Terminal shell in a container' was not added to it
+sysdig_policy_unrecorded: the rule is also in policies deployment state does not record, which deploy leaves alone: 10150201 ('Legacy runtime policy')
 ```
 
 ### How to fix
 
-If the rule should run in that policy, add the policy's id to the block's `policies` (or the tenant's) and deploy again; otherwise nothing is needed.
+If the rule belongs in that policy, add its id to the block's `policies` (or the tenant's): the next deploy records it, and a later change of `policies` that drops it takes the rule out. If it does not, remove the rule from the policy in the Sysdig Secure console. A rule first deployed by an earlier opentide reports every policy it was in other than the wanted ones, once; the next deploy records the wanted ones.
 
 ## sysdig_policy_write_conflict
 
@@ -9227,19 +9227,19 @@ Deploy again later, or deploy fewer rules in one run. Other clients that share t
 
 ## sysdig_rule_in_use
 
-Sysdig refused to delete a rule a runtime policy still holds.
+Sysdig refused to delete a rule because a runtime policy still holds it.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`). Sysdig refuses to delete a rule that a policy holds (`400`, `still being used by policies`), so deploy first takes the rule out of every policy of the tenant's policy list that holds it, then deletes it. The refusal means a policy took the rule after deploy listed the policies. Deployment state is kept as it was before that delete, so the next deploy tries again.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block with a `DELETION` status, and by `opentide deploy --prune` for a rule whose file is gone (sysdig-1.1, Delete and prune). Sysdig refuses to delete a rule a policy holds (`400`, `still being used by policies`), so before the delete, deploy takes the rule out of every policy whose rule names hold it, recorded in deployment state or not, from the policy listing it read at the start of the tenant's run. A policy that joined the rule after that listing (someone in the console, Terraform, another deploy) still holds it, and the delete is refused. The rule stays on the tenant and its id stays in deployment state.
 
 ### Example
 
 ```text illustrative
-sysdig_rule_in_use: delete rule 10188574: a policy still holds the rule (HTTP 400: Rule is still being used by policies): a policy joined it after the policies were listed; deploy again
+sysdig_rule_in_use: delete rule 10188564: a policy still holds the rule (HTTP 400: Rule is still being used by policies: Runtime policy): it joined the rule after the policies were read; deploy again
 ```
 
 ### How to fix
 
-Deploy again: the next run lists the policies afresh and takes the rule out of the one that joined it. If it keeps failing, something adds the rule back to a policy (the console, Terraform, another deploy); stop it first.
+Deploy again: the next run lists the policies afresh and takes the rule out of the one that joined it. If it keeps failing, something keeps adding the rule to a policy; stop it first.
 
 ## sysdig_rule_name_taken
 

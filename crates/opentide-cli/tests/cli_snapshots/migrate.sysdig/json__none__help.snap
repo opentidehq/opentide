@@ -1,0 +1,37 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: migrate.sysdig/json/none/help
+---
+args: opentide --json migrate sysdig --help
+exit: 0
+
+━━━ stdout
+Rewrite the rules' Sysdig blocks for sysdig-1.1: `schema` 1.0 becomes 1.1,
+`source: aws_cloudtrail` becomes `awscloudtrail`, and with --live each policy
+name becomes its Sysdig policy id, the name kept as a comment. A name is
+resolved by name and by the policy type of the block's source on every tenant
+the block deploys to; a name with no match, two matches, or different ids on
+two tenants leaves the file unchanged. Never writes to a tenant. Exits 2 when
+anything is left for a human.
+
+Usage: opentide migrate sysdig [OPTIONS]
+
+Options:
+      --apply
+          Rewrite the objects (default: dry-run report)
+
+      --live
+          Resolve policy names to ids on the Sysdig tenants (reads only)
+
+      --force
+          Exit 0 even when policy names are left unresolved
+
+      --help
+          Print help
+
+Examples:
+  $ opentide migrate sysdig
+  $ opentide migrate sysdig --live
+  $ opentide migrate sysdig --live --apply
+
+━━━ stderr · empty

@@ -23,6 +23,7 @@ use opentide_connectors::sysdig::{
 };
 use opentide_connectors::{ConnectorError, Platform};
 use opentide_schema::vocab::Vocabularies;
+use opentide_workspace::state::sysdig::Recorded as Binding;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 use tokio_util::sync::CancellationToken;
 
@@ -86,7 +87,28 @@ fn step(action: Action, status: &str, name: Option<&str>, policies: &[&str]) -> 
         tuning: falco.tuning,
         disable: strategy == StatusStrategy::Disablement,
         policies: policies.iter().map(|policy| (*policy).to_owned()).collect(),
+        recorded: None,
         recreate_refusal: None,
+    }
+}
+
+/// A clean outcome of the corpus rule, recording it in *policies*
+/// (resolved from the policy named, whose id is 7 on the tenant).
+fn ok(state: IdChange, policies: Option<&[i64]>) -> RuleOutcome {
+    ok_named("Sysdig Falco Rule", state, policies)
+}
+
+/// [`ok`] for the rule named *name*.
+fn ok_named(name: &str, state: IdChange, policies: Option<&[i64]>) -> RuleOutcome {
+    RuleOutcome {
+        state,
+        binding: policies.map(|policies| Binding {
+            name: name.to_owned(),
+            policies: policies.to_vec(),
+            replaces: None,
+        }),
+        warnings: Vec::new(),
+        failure: None,
         replaces: None,
     }
 }
@@ -121,18 +143,13 @@ fn sysdig_deploy_sends_the_documented_requests() {
         cancel: &cancel,
     };
     let deploy = |rule: RuleDeploy| block_on(async { deploy_rule(cx, &rule).await }).unwrap();
-    let ok = |state: IdChange| RuleOutcome {
-        state,
-        warnings: Vec::new(),
-        failure: None,
-        replaces: None,
-    };
-    let renamed = Some("Sysdig Falco Rule (renamed)");
+    let renamed_name = "Sysdig Falco Rule (renamed)";
+    let renamed = Some(renamed_name);
 
     // Created, recorded, then added to the tenant's policy.
     assert_eq!(
         deploy(step(Action::Create, "STAGING", None, &[POLICY])).unwrap(),
-        ok(IdChange::Record("42".to_owned()))
+        ok(IdChange::Record("42".to_owned()), Some(&[7]))
     );
     // Updated (its output changed) with the version the tenant holds;
     // already in the policy.
@@ -144,19 +161,19 @@ fn sysdig_deploy_sends_the_documented_requests() {
             &[POLICY]
         )))
         .unwrap(),
-        ok(IdChange::Keep)
+        ok(IdChange::Keep, Some(&[7]))
     );
     // Renamed: Sysdig keeps a rule's name on update, so the rule is
     // replaced (#3449): the new name checked free, rule 43 created and added
     // to the policy, then rule 42 taken out of it and deleted.
     assert_eq!(
         deploy(step(update("42"), "STAGING", renamed, &[POLICY])).unwrap(),
-        ok(IdChange::Record("43".to_owned()))
+        ok_named(renamed_name, IdChange::Record("43".to_owned()), Some(&[7]))
     );
     // Disabled: out of the policy.
     assert_eq!(
         deploy(step(update("43"), "DISABLED", renamed, &[POLICY])).unwrap(),
-        ok(IdChange::Keep)
+        ok_named(renamed_name, IdChange::Keep, Some(&[]))
     );
     // Deleted: forgotten.
     assert_eq!(
@@ -167,7 +184,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
             &[POLICY]
         ))
         .unwrap(),
-        ok(IdChange::Forget)
+        ok(IdChange::Forget, None)
     );
     // The recorded rule is gone: created again, with a warning.
     let recreated = deploy(step(update("43"), "STAGING", None, &[POLICY])).unwrap();
@@ -176,8 +193,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
         recreated.warnings,
         [Warning {
             event: "sysdig_rule_recreated",
-            detail: "the recorded rule no longer exists on the tenant; creating it again"
-                .to_owned(),
+            detail: "the recorded rule no longer exists on the tenant; creating it again".into(),
         }]
     );
     assert_eq!(recreated.failure, None);

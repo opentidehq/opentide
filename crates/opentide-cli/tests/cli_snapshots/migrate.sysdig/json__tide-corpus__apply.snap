@@ -1,0 +1,71 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: migrate.sysdig/json/tide-corpus/apply
+---
+args: opentide --json migrate sysdig --apply
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "applied": true,
+  "blocked_files": {},
+  "changed_files": [
+    "objects/rules/rule-0013-sysdig-falco.yaml"
+  ],
+  "command": "migrate sysdig",
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failed_files": {},
+  "failure": null,
+  "live": false,
+  "message": "Rewrote 1 file · 12 scanned",
+  "next_actions": [],
+  "ok": true,
+  "policies": {},
+  "scanned": 12,
+  "schema_version": 1,
+  "status": "completed",
+  "summary": {
+    "blocked": 0,
+    "files": 1,
+    "scanned": 12
+  }
+}
+
+━━━ stderr · empty
+
+━━━ ws/objects/rules/rule-0013-sysdig-falco.yaml · modified 0644
+name: Sysdig Falco Rule
+
+metadata:
+  uuid: 00000000-0000-4000-8003-0000005d1a90
+  schema: rule::1.0
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+
+description: |
+  Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in
+  a container.
+status: STAGING
+severity: Medium
+techniques:
+  - T1059.004
+detection_model: 00000000-0000-4000-8002-000000000001
+
+response:
+  alert_severity: Medium
+
+configurations:
+  sysdig:
+    enabled: true
+    schema: platform::sysdig::1.1
+    status: STAGING
+    condition: >
+      spawned_process and container
+      and proc.name in (corpus_shells)
+    lists:
+      - name: corpus_shells
+        items: [bash, sh, zsh]
+    tags: [container, shell]

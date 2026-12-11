@@ -17,9 +17,10 @@ use crate::fs::{EntryKind, FileSystem};
 
 pub mod migrate;
 pub mod shard;
+pub mod sysdig;
 mod write;
 
-pub use write::{record_created, record_deleted};
+pub use write::{record_created, record_deleted, record_sysdig};
 
 /// The `schema` a shard declares.
 pub const SCHEMA_ID: &str = "deployment.state::1.0";
@@ -92,8 +93,14 @@ fn parse(stem: &str, text: &str) -> Option<Vec<Binding>> {
             return None;
         }
         for (tenant, id) in tenants {
-            let serde_json::Value::String(id) = id else {
-                return None;
+            let id = if platform == sysdig::PLATFORM {
+                // A Sysdig binding is an object, or the bare id of sysdig-1.0.
+                sysdig::read(&id).ok()?.0
+            } else {
+                let serde_json::Value::String(id) = id else {
+                    return None;
+                };
+                id
             };
             if tenant.trim().is_empty()
                 || tenant != tenant.trim()
@@ -179,6 +186,34 @@ mod tests {
     use crate::MemoryFs;
 
     const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+
+    /// The catalogue lists a Sysdig binding in either form by its rule id,
+    /// and skips a shard whose binding object is out of shape (#3448).
+    #[test]
+    fn a_sysdig_binding_lists_by_its_id_in_either_form() {
+        let fs = MemoryFs::new();
+        let dir = Path::new("/ws/.opentide/states/deployment");
+        let other = "1b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+        fs.write(
+            dir.join(format!("{UUID}.json")),
+            format!(
+                r#"{{"schema": "deployment.state::1.0", "object_uuid": "{UUID}", "platforms": {{"sysdig": {{"eu": {{"id": "20482", "name": "Shell", "policies": [7]}}, "us": "5"}}}}}}"#
+            ),
+        );
+        fs.write(
+            dir.join(format!("{other}.json")),
+            format!(
+                r#"{{"schema": "deployment.state::1.0", "object_uuid": "{other}", "platforms": {{"sysdig": {{"eu": {{"id": "1", "policies": [7]}}}}}}}}"#
+            ),
+        );
+        let found = bindings(&fs, Path::new("/ws"));
+        let ids: Vec<(&str, &str)> = found[UUID]
+            .iter()
+            .map(|binding| (binding.tenant.as_str(), binding.rule_id.as_str()))
+            .collect();
+        assert_eq!(ids, [("eu", "20482"), ("us", "5")]);
+        assert!(!found.contains_key(other));
+    }
 
     #[test]
     fn a_shard_with_any_part_refused_is_skipped_whole() {

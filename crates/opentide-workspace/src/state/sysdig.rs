@@ -1,0 +1,496 @@
+//! Sysdig's bindings (deployment-state 1.13, sysdig-1.1 "Deployment state",
+//! #3448): a Sysdig rule runs only through a policy, and deploy reconciles the
+//! rule's policy membership against what it added before, so the binding
+//! records more than the id.
+//!
+//! The object form is `{"id", "name", "policies", "replaces"?,
+//! "replaces_name"?}`: the rule id, its name as deployed, the policy ids
+//! deploy recorded (ascending, distinct), and the rule a replacement is
+//! retiring. The bare id string sysdig-1.0 wrote still reads, as name and
+//! policies unknown ([`Shard::sysdig_recorded`] answers `None`); every write
+//! is the object form ([`Shard::set_sysdig`]).
+//!
+//! The shard keeps each tenant's object beside the id its verified map holds
+//! ([`Shard::sysdig`]); an object whose `id` is not the tenant's id is stale
+//! (the id was set again without it) and is neither read nor written.
+
+use serde_json::{Map, Value};
+
+use super::shard::{ExternalId, Shard, StateError, normalise_external_id, tenant_key};
+
+/// The platform's identifier.
+pub const PLATFORM: &str = "sysdig";
+
+/// The keys a binding object may hold.
+const KEYS: [&str; 5] = ["id", "name", "policies", "replaces", "replaces_name"];
+
+/// The rule a replacement is retiring (sysdig-1.1, Replacement), until it is
+/// deleted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replaced {
+    /// Its id, a canonical decimal integer.
+    pub id: String,
+    /// Its name, recorded at the replacement's create.
+    pub name: String,
+}
+
+/// What a Sysdig binding records beside the rule id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recorded {
+    /// The rule's name as deployed (a tuning's `append_to_rule`).
+    pub name: String,
+    /// The policies deploy recorded as desired and that still hold the rule,
+    /// ascending and distinct: empty for a tuning and for a disabled rule.
+    pub policies: Vec<i64>,
+    /// The rule a replacement is retiring.
+    pub replaces: Option<Replaced>,
+}
+
+/// A whole Sysdig binding, as a deploy records it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SysdigBinding {
+    /// The Sysdig rule id, a canonical decimal integer.
+    pub id: String,
+    /// What it records beside the id.
+    pub recorded: Recorded,
+}
+
+/// A binding's value as a shard holds it: its id, and what the object form
+/// records (`None` for the bare id string sysdig-1.0 wrote). The id's shape
+/// is the caller's to check, as for every platform's id.
+///
+/// # Errors
+///
+/// Why *value* is no Sysdig binding, as the end of a sentence that names it:
+/// `"is a number, not ..."`, `"has key \"x\"; ..."`.
+pub fn read(value: &Value) -> Result<(String, Option<Recorded>), String> {
+    let object = match value {
+        Value::String(id) => return Ok((id.clone(), None)),
+        Value::Object(object) => object,
+        other => {
+            return Err(format!(
+                "is {}, not a string or a Sysdig binding object",
+                kind(other)
+            ));
+        }
+    };
+    if let Some(key) = object.keys().find(|key| !KEYS.contains(&key.as_str())) {
+        return Err(format!(
+            "has key {key:?}; a Sysdig binding holds only id, name, policies, replaces and \
+             replaces_name"
+        ));
+    }
+    let Some(Value::String(id)) = object.get("id") else {
+        return Err("has no string id".to_owned());
+    };
+    let name = named(object.get("name"), "name")?;
+    let Some(Value::Array(items)) = object.get("policies") else {
+        return Err("has no policies array".to_owned());
+    };
+    let mut policies = Vec::with_capacity(items.len());
+    for item in items {
+        match item.as_i64().filter(|policy| *policy >= 1) {
+            Some(policy) if !policies.contains(&policy) => policies.push(policy),
+            Some(policy) => return Err(format!("lists policy {policy} twice")),
+            None => {
+                return Err(format!(
+                    "lists policy {item}, which is not a Sysdig policy id (an integer of at \
+                     least 1)"
+                ));
+            }
+        }
+    }
+    policies.sort_unstable();
+    let replaces = match (object.get("replaces"), object.get("replaces_name")) {
+        (None, None) => None,
+        (Some(Value::String(replaced)), Some(replaced_name)) => {
+            if let Err(error) = normalise_external_id(PLATFORM, &ExternalId::Text(replaced.clone()))
+            {
+                return Err(format!("replaces: {}", error.message));
+            }
+            Some(Replaced {
+                id: replaced.clone(),
+                name: named(Some(replaced_name), "replaces_name")?,
+            })
+        }
+        (Some(Value::String(_)), None) => return Err("has replaces without replaces_name".into()),
+        (None, Some(_)) => return Err("has replaces_name without replaces".into()),
+        (Some(other), _) => return Err(format!("replaces is {}, not a string", kind(other))),
+    };
+    Ok((
+        id.clone(),
+        Some(Recorded {
+            name,
+            policies,
+            replaces,
+        }),
+    ))
+}
+
+/// The non-blank string at *key*.
+fn named(value: Option<&Value>, key: &str) -> Result<String, String> {
+    match value {
+        Some(Value::String(text)) if !text.trim().is_empty() => Ok(text.clone()),
+        Some(Value::String(_)) => Err(format!("has a blank {key}")),
+        _ => Err(format!("has no string {key}")),
+    }
+}
+
+/// What a JSON value is, as a message names it.
+fn kind(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "an array",
+        Value::Object(_) => "an object",
+    }
+}
+
+/// The object form of the binding *id* and *recorded*: `policies` ascending
+/// and distinct, `replaces` and `replaces_name` only for a replacement.
+#[must_use]
+pub fn object(id: &str, recorded: &Recorded) -> Value {
+    let mut policies = recorded.policies.clone();
+    policies.sort_unstable();
+    policies.dedup();
+    let mut object = Map::new();
+    object.insert("id".into(), id.into());
+    object.insert("name".into(), recorded.name.clone().into());
+    object.insert(
+        "policies".into(),
+        Value::Array(policies.into_iter().map(Value::from).collect()),
+    );
+    if let Some(replaced) = &recorded.replaces {
+        object.insert("replaces".into(), replaced.id.clone().into());
+        object.insert("replaces_name".into(), replaced.name.clone().into());
+    }
+    Value::Object(object)
+}
+
+/// `deployment_state_shape`: a binding a deploy would write is not one.
+fn refused(tenant: &str, problem: &str) -> StateError {
+    StateError::new(
+        "deployment_state_shape",
+        format!(
+            "the {PLATFORM} binding for tenant {:?} {problem}",
+            tenant.trim()
+        ),
+    )
+}
+
+impl Shard {
+    /// What the tenant's Sysdig binding records beside its id: `None` when
+    /// there is no binding, or it is the bare id sysdig-1.0 wrote (name and
+    /// policies unknown).
+    #[must_use]
+    pub fn sysdig_recorded(&self, tenant: &str) -> Option<Recorded> {
+        let id = self.get(PLATFORM, tenant)?;
+        let value = self.sysdig.get(tenant_key(tenant))?;
+        match read(value) {
+            Ok((held, recorded)) if held == id => recorded,
+            _ => None,
+        }
+    }
+
+    /// The tenant's Sysdig binding, whole, when it is in the object form.
+    #[must_use]
+    pub fn sysdig_binding(&self, tenant: &str) -> Option<SysdigBinding> {
+        let recorded = self.sysdig_recorded(tenant)?;
+        Some(SysdigBinding {
+            id: self.get(PLATFORM, tenant)?.to_owned(),
+            recorded,
+        })
+    }
+
+    /// Binds the tenant's Sysdig rule as *binding* says, in the object form;
+    /// the id as stored.
+    ///
+    /// # Errors
+    ///
+    /// The id is not a canonical decimal integer, the name is blank, a
+    /// policy is below 1, or the rule replaced is not one
+    /// (`deployment_state_shape`); the shard is left as it was.
+    pub fn set_sysdig(
+        &mut self,
+        tenant: &str,
+        binding: &SysdigBinding,
+    ) -> Result<String, StateError> {
+        let recorded = &binding.recorded;
+        if recorded.name.trim().is_empty() {
+            return Err(refused(tenant, "has a blank name"));
+        }
+        if let Some(policy) = recorded.policies.iter().find(|policy| **policy < 1) {
+            return Err(refused(
+                tenant,
+                &format!("lists policy {policy}, which is not a Sysdig policy id"),
+            ));
+        }
+        if let Some(replaced) = &recorded.replaces {
+            if replaced.name.trim().is_empty() {
+                return Err(refused(tenant, "has a blank replaces_name"));
+            }
+            normalise_external_id(PLATFORM, &ExternalId::Text(replaced.id.clone()))
+                .map_err(|error| refused(tenant, &format!("replaces: {}", error.message)))?;
+        }
+        let stored = self.set(PLATFORM, tenant, &ExternalId::Text(binding.id.clone()))?;
+        self.sysdig
+            .insert(tenant_key(tenant).to_owned(), object(&stored, recorded));
+        Ok(stored)
+    }
+
+    /// The tenant's binding as the file writes it: the object form when the
+    /// shard holds one for *id*, else the bare id (a sysdig-1.0 binding no
+    /// deploy rewrote yet, or another platform's id).
+    pub(crate) fn binding_json(&self, platform: &str, tenant: &str, id: &str) -> Value {
+        if platform == PLATFORM
+            && let Some(value) = self.sysdig.get(tenant)
+            && matches!(read(value), Ok((held, Some(_))) if held == id)
+        {
+            return value.clone();
+        }
+        Value::String(id.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::MemoryFs;
+    use crate::fs::FileSystem;
+    use std::path::Path;
+
+    const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+
+    fn recorded(name: &str, policies: &[i64]) -> Recorded {
+        Recorded {
+            name: name.to_owned(),
+            policies: policies.to_vec(),
+            replaces: None,
+        }
+    }
+
+    fn shard_with(fs: &MemoryFs, sysdig: &str) -> Result<Shard, StateError> {
+        let path = Path::new("/ws/.opentide/states/deployment").join(format!("{UUID}.json"));
+        fs.write(
+            &path,
+            format!(
+                r#"{{"schema": "deployment.state::1.0", "object_uuid": "{UUID}", "platforms": {{"sysdig": {{"eu3": {sysdig}}}}}}}"#
+            ),
+        );
+        Shard::load(fs, Path::new("/ws"), UUID)
+    }
+
+    #[test]
+    fn the_object_form_reads_with_its_policies_ascending() {
+        let fs = MemoryFs::new();
+        let shard = shard_with(
+            &fs,
+            r#"{"id": "20482", "name": "Shell (opentide)", "policies": [103, 7]}"#,
+        )
+        .unwrap();
+        assert_eq!(shard.get(PLATFORM, " eu3 "), Some("20482"));
+        assert_eq!(
+            shard.sysdig_recorded("eu3"),
+            Some(recorded("Shell (opentide)", &[7, 103]))
+        );
+        assert_eq!(
+            shard.sysdig_binding("eu3").map(|binding| binding.id),
+            Some("20482".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_bare_id_sysdig_1_0_wrote_reads_as_policies_unknown() {
+        let fs = MemoryFs::new();
+        let shard = shard_with(&fs, r#""20482""#).unwrap();
+        assert_eq!(shard.get(PLATFORM, "eu3"), Some("20482"));
+        assert_eq!(shard.sysdig_recorded("eu3"), None);
+        assert_eq!(shard.sysdig_binding("eu3"), None);
+        // Written back unchanged: only a deploy rewrites it.
+        assert!(shard.render().unwrap().contains(r#""eu3": "20482""#));
+    }
+
+    #[test]
+    fn a_binding_object_out_of_shape_refuses_the_shard() {
+        for (body, says) in [
+            (
+                r#"{"id": "1", "name": "n", "policies": [], "extra": 1}"#,
+                r#"key "extra""#,
+            ),
+            (r#"{"name": "n", "policies": []}"#, "no string id"),
+            (r#"{"id": 1, "name": "n", "policies": []}"#, "no string id"),
+            (
+                r#"{"id": "01", "name": "n", "policies": []}"#,
+                "canonical decimal",
+            ),
+            (r#"{"id": "1", "policies": []}"#, "no string name"),
+            (r#"{"id": "1", "name": " ", "policies": []}"#, "blank name"),
+            (r#"{"id": "1", "name": "n"}"#, "no policies array"),
+            (r#"{"id": "1", "name": "n", "policies": [0]}"#, "policy 0"),
+            (
+                r#"{"id": "1", "name": "n", "policies": ["7"]}"#,
+                r#"policy "7""#,
+            ),
+            (
+                r#"{"id": "1", "name": "n", "policies": [1.5]}"#,
+                "policy 1.5",
+            ),
+            (
+                r#"{"id": "1", "name": "n", "policies": [7, 7]}"#,
+                "policy 7 twice",
+            ),
+            (
+                r#"{"id": "1", "name": "n", "policies": [], "replaces": "2"}"#,
+                "without replaces_name",
+            ),
+            (
+                r#"{"id": "1", "name": "n", "policies": [], "replaces_name": "m"}"#,
+                "without replaces",
+            ),
+            (
+                r#"{"id": "1", "name": "n", "policies": [], "replaces": 2, "replaces_name": "m"}"#,
+                "replaces is a number",
+            ),
+            (
+                r#"{"id": "1", "name": "n", "policies": [], "replaces": "x", "replaces_name": "m"}"#,
+                "replaces: ",
+            ),
+            (
+                r#"{"id": "1", "name": "n", "policies": [], "replaces": "2", "replaces_name": ""}"#,
+                "blank replaces_name",
+            ),
+            ("[]", "is an array, not a string or a Sysdig binding object"),
+            ("7", "is a number"),
+        ] {
+            let fs = MemoryFs::new();
+            let error = shard_with(&fs, body).unwrap_err();
+            assert_eq!(error.code, "deployment_state_shape", "{body}");
+            assert!(error.message.contains(says), "{body}: {}", error.message);
+            assert!(
+                error.message.contains("platforms.sysdig.eu3"),
+                "{}",
+                error.message
+            );
+        }
+    }
+
+    #[test]
+    fn a_replacement_reads_and_writes_both_its_keys() {
+        let fs = MemoryFs::new();
+        let shard = shard_with(
+            &fs,
+            r#"{"id": "9", "name": "New", "policies": [], "replaces": "8", "replaces_name": "Old"}"#,
+        )
+        .unwrap();
+        let replaced = Replaced {
+            id: "8".into(),
+            name: "Old".into(),
+        };
+        assert_eq!(
+            shard.sysdig_recorded("eu3").and_then(|held| held.replaces),
+            Some(replaced)
+        );
+        let text = shard.render().unwrap();
+        assert!(text.contains(r#""replaces": "8","#), "{text}");
+        assert!(text.contains(r#""replaces_name": "Old""#), "{text}");
+    }
+
+    #[test]
+    fn a_write_is_the_object_form_with_sorted_keys_and_ascending_policies() {
+        let fs = MemoryFs::new();
+        let mut shard = shard_with(&fs, r#""5""#).unwrap();
+        let stored = shard
+            .set_sysdig(
+                " eu3",
+                &SysdigBinding {
+                    id: "20482".into(),
+                    recorded: recorded("Shell", &[103, 7, 103]),
+                },
+            )
+            .unwrap();
+        assert_eq!(stored, "20482");
+        shard.save(&fs).unwrap();
+        let text = String::from_utf8(fs.read(&shard.path).unwrap()).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                "{{\n  \"object_uuid\": \"{UUID}\",\n  \"platforms\": {{\n    \"sysdig\": {{\n      \
+                 \"eu3\": {{\n        \"id\": \"20482\",\n        \"name\": \"Shell\",\n        \
+                 \"policies\": [\n          7,\n          103\n        ]\n      }}\n    }}\n  }},\n  \
+                 \"schema\": \"deployment.state::1.0\"\n}}\n"
+            )
+        );
+        let again = Shard::load(&fs, Path::new("/ws"), UUID).unwrap();
+        assert_eq!(
+            again.sysdig_recorded("eu3"),
+            Some(recorded("Shell", &[7, 103]))
+        );
+    }
+
+    #[test]
+    fn a_write_out_of_shape_changes_nothing() {
+        let fs = MemoryFs::new();
+        let shard = shard_with(&fs, r#"{"id": "5", "name": "n", "policies": [1]}"#).unwrap();
+        let binding = |id: &str, recorded: Recorded| SysdigBinding {
+            id: id.to_owned(),
+            recorded,
+        };
+        let replaced = |id: &str, name: &str| Recorded {
+            replaces: Some(Replaced {
+                id: id.into(),
+                name: name.into(),
+            }),
+            ..recorded("n", &[])
+        };
+        let shape = "deployment_state_shape";
+        for (bad, code, says) in [
+            (binding("6", recorded(" ", &[])), shape, "blank name"),
+            (binding("6", recorded("n", &[0])), shape, "policy 0"),
+            (
+                binding("6", replaced("7", "")),
+                shape,
+                "blank replaces_name",
+            ),
+            (binding("6", replaced("07", "m")), shape, "replaces: "),
+            (
+                binding("x", recorded("n", &[])),
+                "external_id_shape",
+                "canonical decimal",
+            ),
+        ] {
+            let mut changed = shard.clone();
+            let error = changed.set_sysdig("eu3", &bad).unwrap_err();
+            assert_eq!(error.code, code);
+            assert!(error.message.contains(says), "{}", error.message);
+            assert_eq!(changed, shard);
+        }
+    }
+
+    #[test]
+    fn an_object_left_for_an_id_set_again_is_stale() {
+        let fs = MemoryFs::new();
+        let mut shard = shard_with(&fs, r#"{"id": "5", "name": "n", "policies": [1]}"#).unwrap();
+        shard
+            .set(PLATFORM, "eu3", &ExternalId::Text("6".into()))
+            .unwrap();
+        assert_eq!(shard.sysdig_recorded("eu3"), None);
+        assert!(shard.render().unwrap().contains(r#""eu3": "6""#));
+    }
+
+    #[test]
+    fn another_platforms_id_is_written_bare() {
+        let fs = MemoryFs::new();
+        let mut shard = shard_with(&fs, r#"{"id": "5", "name": "n", "policies": [1]}"#).unwrap();
+        // A same-named tenant of another platform never takes Sysdig's object.
+        shard
+            .set("sentinel_one", "eu3", &ExternalId::Text("5".into()))
+            .unwrap();
+        assert_eq!(
+            shard.binding_json("sentinel_one", "eu3", "5"),
+            Value::String("5".into())
+        );
+        assert!(shard.binding_json(PLATFORM, "eu3", "5").is_object());
+    }
+}

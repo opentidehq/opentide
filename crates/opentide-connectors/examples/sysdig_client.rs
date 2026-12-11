@@ -94,8 +94,8 @@ fn step(
         tuning: falco.tuning,
         disable: strategy == StatusStrategy::Disablement,
         policies: policies.iter().map(|policy| (*policy).to_owned()).collect(),
+        recorded: None,
         recreate_refusal: None,
-        replaces: None,
     })
 }
 

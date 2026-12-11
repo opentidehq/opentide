@@ -94,11 +94,15 @@ impl Sender<'_, '_> {
             let Some(connection) = self.open_or_fail(platform, &batch, log, deployer)? else {
                 continue;
             };
+            // Sysdig: one policy listing for the tenant's retirements (#3448).
+            let listing = opentide_connectors::sysdig::tenant_state();
             for (retirement, rule_id, body, state) in sendable {
                 let mut result = row(retirement);
                 connection.rule_begins();
                 let request = DeployRequest::new(rule_id.clone(), Operation::Delete, body.clone())
                     .at(self.cx.now);
+                let request =
+                    self.sysdig_retirement(platform, retirement, state, &listing, request);
                 let outcome = self.retire_rule(
                     platform,
                     tenant,
@@ -118,6 +122,26 @@ impl Sender<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// *request* for a Sysdig retirement: on the tenant's one policy
+    /// *listing*, with the name and policies the rule's binding records
+    /// (`state`: deployment state holds it). Another platform's as it is.
+    fn sysdig_retirement(
+        &self,
+        platform: &str,
+        retirement: &super::deploy_retire::Retirement,
+        state: bool,
+        listing: &opentide_connectors::connector::TenantState,
+        request: DeployRequest,
+    ) -> DeployRequest {
+        if PlatformId::parse(platform) != Some(PlatformId::Sysdig) {
+            return request;
+        }
+        let recorded = state
+            .then(|| self.sysdig_recorded(&retirement.uuid, &retirement.tenant))
+            .flatten();
+        request.with_state(listing.clone()).with_recorded(recorded)
     }
 
     /// One retirement's delete on an open tenant: a recorded id is forgotten

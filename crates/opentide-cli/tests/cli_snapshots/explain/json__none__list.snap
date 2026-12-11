@@ -1901,10 +1901,6 @@ exit: 0
       "meaning": "A block macro uses itself or a macro defined after it: Falco gives a macro no view of itself or later macros, and refuses it as an undefined macro."
     },
     {
-      "code": "sysdig_deploy_partial",
-      "meaning": "A Sysdig rule's replacement stopped after its new rule was created; the next deploy finishes it."
-    },
-    {
       "code": "sysdig_exception_shape",
       "meaning": "An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`)."
     },
@@ -1930,7 +1926,7 @@ exit: 0
     },
     {
       "code": "sysdig_policy_unrecorded",
-      "meaning": "A runtime policy holds the Sysdig rule though deploy did not add it there."
+      "meaning": "A runtime policy holds the Sysdig rule, but deployment state does not record it and the block does not name it: deploy leaves it alone."
     },
     {
       "code": "sysdig_policy_write_conflict",
@@ -1946,11 +1942,7 @@ exit: 0
     },
     {
       "code": "sysdig_rule_in_use",
-      "meaning": "Sysdig refused to delete a rule a runtime policy still holds."
-    },
-    {
-      "code": "sysdig_rule_name_taken",
-      "meaning": "Another Sysdig rule already has the name a renamed rule needs."
+      "meaning": "Sysdig refused to delete a rule because a runtime policy still holds it."
     },
     {
       "code": "sysdig_rule_shape",
@@ -2309,13 +2301,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "574 diagnostic codes",
+  "message": "572 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 574
+    "codes": 572
   }
 }
 
