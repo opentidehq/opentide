@@ -72,6 +72,9 @@ pub struct Args {
     /// `--prune`: the plan shows the rules whose file is gone, retired
     /// (#1713).
     pub prune: bool,
+    /// `--retire-definitions`: the plan shows the Falco bases it would
+    /// delete (#3457).
+    pub retire_definitions: bool,
     /// `--allow-bulk`.
     pub allow_bulk: bool,
 }
@@ -87,6 +90,7 @@ impl From<&crate::tree::DeployArgs> for Args {
             plan: args.plan.clone(),
             skip_promotion: args.skip_promotion,
             prune: args.prune,
+            retire_definitions: args.retire_definitions,
             allow_bulk: args.allow_bulk,
             wide: args.wide,
             keep_deprecated: args.keep_deprecated.get(),
@@ -445,8 +449,22 @@ fn prune_refused(args: &Args, owned: &Owned) -> Option<DryRun> {
         "--strategy",
     )
     .ok()?;
-    let message = super::deploy_send::prune_refusal(args.prune, &runs, &args.uuids, &args.files)?;
-    Some(refused(message.to_owned(), code::USAGE_ERROR, "--prune"))
+    if let Some(message) =
+        super::deploy_send::prune_refusal(args.prune, &runs, &args.uuids, &args.files)
+    {
+        return Some(refused(message.to_owned(), code::USAGE_ERROR, "--prune"));
+    }
+    let message = super::deploy_send::retire_definitions_refusal(
+        args.retire_definitions,
+        &runs,
+        &args.uuids,
+        &args.files,
+    )?;
+    Some(refused(
+        message.to_owned(),
+        code::USAGE_ERROR,
+        "--retire-definitions",
+    ))
 }
 
 /// The rules deployed earlier whose file is gone (#1713).

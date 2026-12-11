@@ -159,6 +159,9 @@ pub struct Args {
     pub persist_state_externally: bool,
     /// `--prune`: retire the rules whose file is gone (#1713).
     pub prune: bool,
+    /// `--retire-definitions`: delete the Falco bases whose object asks for
+    /// it (#3457).
+    pub retire_definitions: bool,
     /// `--allow-bulk`.
     pub allow_bulk: bool,
 }
@@ -380,6 +383,30 @@ pub fn prune_refusal(
         )
     } else if !runs.contains(&StatusStrategy::Release) {
         Some("--prune retires rules, which only a --strategy RELEASE run does")
+    } else {
+        None
+    }
+}
+
+/// Why `--retire-definitions` cannot run with these arguments (#3457,
+/// deployment 1.7): as `--prune`, it reads the whole workspace to find what
+/// names a base, so it needs a `RELEASE` run that is not narrowed.
+pub fn retire_definitions_refusal(
+    retire: bool,
+    runs: &[StatusStrategy],
+    uuids: &[String],
+    files: &[String],
+) -> Option<&'static str> {
+    if !retire {
+        None
+    } else if !uuids.is_empty() || !files.is_empty() {
+        Some(
+            "--retire-definitions checks every rule and definition of the workspace for a \
+             reference to the base it deletes; --uuid and --file narrow the run. Pass one or the \
+             other",
+        )
+    } else if !runs.contains(&StatusStrategy::Release) {
+        Some("--retire-definitions deletes Falco bases, which only a --strategy RELEASE run does")
     } else {
         None
     }
