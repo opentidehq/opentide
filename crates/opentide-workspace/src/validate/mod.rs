@@ -3328,6 +3328,11 @@ mod tests {
         ("sysdig_policy_type", "editor"),
         ("sysdig_policy_managed", "editor"),
         ("sysdig_policy_disabled", "editor"),
+        // The tenant setup's policies (#3490): its model's code, from the
+        // configuration checks; a stale label, deploy's warning and the
+        // editor's (#3453).
+        ("sysdig_tenant_policies", "configuration"),
+        ("sysdig_policy_renamed", "deploy and editor"),
         ("harfanglab_rule_kind", "schema_validation"),
         ("harfanglab_yara_form", "schema_validation"),
         ("harfanglab_yara_section_header", "schema_validation"),
