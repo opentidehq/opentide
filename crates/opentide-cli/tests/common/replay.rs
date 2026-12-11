@@ -344,7 +344,8 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "tide-corpus-defender-entity-identifier"
         | "tide-corpus-defender-limits"
         | "tide-corpus-harfanglab-sigma"
-        | "tide-corpus-sysdig-upstream-source" => {
+        | "tide-corpus-sysdig-upstream-source"
+        | "tide-corpus-sysdig-names" => {
             fixture("tide-corpus", ws);
             apply_edits(name, ws);
         }

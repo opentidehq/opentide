@@ -242,6 +242,120 @@ pub fn verify(original: &node::Document, updated: &str, plan: &Plan) -> Option<S
     (before != now || old != new).then(|| "the rewrite changed more than the plan".to_owned())
 }
 
+/// A tenant of `platforms/sysdig.toml` whose setup still names its
+/// policies (the 1.0 `policies = ["Name", ...]`): its place among the
+/// `[[tenants]]`, its `name` and the names, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedTenant {
+    /// Its index among the file's `[[tenants]]`.
+    pub index: usize,
+    /// Its `name`.
+    pub name: String,
+    /// The policy names its setup lists.
+    pub names: Vec<String>,
+}
+
+/// A policy a tenant name resolved to: its type, id and name, which
+/// `[tenants.setup.policies]` keeps as the label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TenantPolicy {
+    /// Its policy type (`falco`, `awscloudtrail`, ...).
+    pub kind: String,
+    /// Its Sysdig id.
+    pub id: i64,
+    /// Its name on the tenant.
+    pub name: String,
+}
+
+/// The tenants of `text`, a `platforms/sysdig.toml`, whose setup lists its
+/// policies by name. A file that does not parse is the reason it does not.
+///
+/// # Errors
+///
+/// `text` is not TOML.
+pub fn named_tenants(text: &str) -> Result<Vec<NamedTenant>, String> {
+    let document = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|error| error.message().to_owned())?;
+    let Some(tenants) = document
+        .get("tenants")
+        .and_then(toml_edit::Item::as_array_of_tables)
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(tenants
+        .iter()
+        .enumerate()
+        .filter_map(|(index, tenant)| {
+            let listed = tenant
+                .get("setup")
+                .and_then(|setup| setup.get("policies"))
+                .and_then(toml_edit::Item::as_array)?;
+            Some(NamedTenant {
+                index,
+                name: tenant
+                    .get("name")
+                    .and_then(toml_edit::Item::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                names: listed
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_owned))
+                    .collect(),
+            })
+        })
+        .collect())
+}
+
+/// `text` with each tenant of `resolved` (by index) given its policies as
+/// sysdig-1.1 writes them: `policies` becomes a table keyed by policy type,
+/// each policy `{ id, name }`, the types in the order their first policy
+/// came. Everything else, the line's comment included, is kept.
+///
+/// # Errors
+///
+/// `text` is not TOML, or a tenant of `resolved` has no `[tenants.setup]`
+/// table holding `policies`.
+pub fn rewrite_tenants(
+    text: &str,
+    resolved: &BTreeMap<usize, Vec<TenantPolicy>>,
+) -> Result<String, String> {
+    let mut document = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|error| error.message().to_owned())?;
+    let tenants = document
+        .get_mut("tenants")
+        .and_then(toml_edit::Item::as_array_of_tables_mut)
+        .ok_or_else(|| "the file has no [[tenants]]".to_owned())?;
+    for (index, policies) in resolved {
+        let setup = tenants
+            .get_mut(*index)
+            .and_then(|tenant| tenant.get_mut("setup"))
+            .and_then(toml_edit::Item::as_table_like_mut)
+            .ok_or_else(|| format!("tenant {index} has no [tenants.setup]"))?;
+        let mut table = toml_edit::InlineTable::new();
+        for policy in policies {
+            let mut entry = toml_edit::InlineTable::new();
+            entry.insert("id", policy.id.into());
+            entry.insert("name", policy.name.as_str().into());
+            let listed = table
+                .entry(&policy.kind)
+                .or_insert_with(|| toml_edit::Array::new().into());
+            if let Some(listed) = listed.as_array_mut() {
+                listed.push(entry);
+            }
+        }
+        let mut value = toml_edit::Value::InlineTable(table);
+        let held = setup
+            .get_mut("policies")
+            .and_then(toml_edit::Item::as_value_mut)
+            .ok_or_else(|| format!("tenant {index}'s setup has no policies"))?;
+        *value.decor_mut() = held.decor().clone();
+        *held = value;
+    }
+    Ok(document.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,5 +546,59 @@ mod tests {
                 .unwrap()
                 .starts_with("the rewrite does not read as YAML")
         );
+    }
+
+    const TENANT_FILE: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"eu\"\n\
+                               [tenants.setup]\nurl = \"https://e\"\npolicies = [\"Runtime\", \
+                               \"AWS\"]  # ours\ntags = [\"t\"]\n\n[[tenants]]\nname = \
+                               \"us\"\n[tenants.setup]\nurl = \"https://u\"\n\
+                               policies = { falco = [{ id = 9 }] }\n";
+
+    #[test]
+    fn a_tenant_naming_its_policies_is_found_and_one_naming_ids_is_not() {
+        assert_eq!(
+            named_tenants(TENANT_FILE).unwrap(),
+            [NamedTenant {
+                index: 0,
+                name: "eu".to_owned(),
+                names: vec!["Runtime".to_owned(), "AWS".to_owned()],
+            }]
+        );
+        assert!(named_tenants("[platform]\n").unwrap().is_empty());
+        assert!(named_tenants("[[tenants]\n").is_err());
+    }
+
+    #[test]
+    fn a_tenants_names_become_policies_keyed_by_type_in_place() {
+        let policy = |kind: &str, id: i64, name: &str| TenantPolicy {
+            kind: kind.to_owned(),
+            id,
+            name: name.to_owned(),
+        };
+        let resolved = BTreeMap::from([(
+            0,
+            vec![
+                policy("falco", 101, "Runtime"),
+                policy("awscloudtrail", 102, "AWS"),
+                policy("falco", 103, "Runtime 2"),
+            ],
+        )]);
+        let updated = rewrite_tenants(TENANT_FILE, &resolved).unwrap();
+        assert_eq!(
+            updated,
+            TENANT_FILE.replace(
+                "policies = [\"Runtime\", \"AWS\"]  # ours",
+                "policies = { falco = [{ id = 101, name = \"Runtime\" }, { id = 103, name = \
+                 \"Runtime 2\" }], awscloudtrail = [{ id = 102, name = \"AWS\" }] }  # ours"
+            )
+        );
+        assert!(named_tenants(&updated).unwrap().is_empty());
+        let refused = rewrite_tenants(TENANT_FILE, &BTreeMap::from([(5, Vec::new())]));
+        assert_eq!(refused.unwrap_err(), "tenant 5 has no [tenants.setup]");
+        let refused = rewrite_tenants("[platform]\n", &resolved);
+        assert_eq!(refused.unwrap_err(), "the file has no [[tenants]]");
+        let no_policies = "[[tenants]]\nname = \"x\"\n[tenants.setup]\nurl = \"u\"\n";
+        let refused = rewrite_tenants(no_policies, &resolved);
+        assert_eq!(refused.unwrap_err(), "tenant 0's setup has no policies");
     }
 }

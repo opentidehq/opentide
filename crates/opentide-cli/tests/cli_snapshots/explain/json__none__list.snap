@@ -1922,7 +1922,7 @@ exit: 0
     },
     {
       "code": "sysdig_policy_renamed",
-      "meaning": "The tenant's name for a Sysdig policy differs from the label the tenant setup gives it; the policy is still addressed by its id."
+      "meaning": "The tenant's name for a Sysdig policy is not the label the tenant setup gives it."
     },
     {
       "code": "sysdig_policy_required",
@@ -1962,7 +1962,7 @@ exit: 0
     },
     {
       "code": "sysdig_tenant_policies",
-      "meaning": "A Sysdig tenant's `policies` is not a table of the policy types a custom rule joins, each an array of `{ id, name }` with distinct integer ids."
+      "meaning": "A Sysdig tenant's `policies` is not a table of policy types, each an array of `{ id, name }`."
     },
     {
       "code": "sysdig_tuning_keys",

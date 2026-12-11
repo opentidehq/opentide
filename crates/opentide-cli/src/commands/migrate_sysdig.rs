@@ -19,7 +19,9 @@ use std::path::Path;
 
 use indexmap::IndexMap;
 use opentide_connectors::sysdig::PolicySummary;
-use opentide_schema::migration::sysdig::{Block, Plan, block, rewrite, verify};
+use opentide_schema::migration::sysdig::{
+    Block, NamedTenant, Plan, TenantPolicy, block, named_tenants, rewrite, rewrite_tenants, verify,
+};
 
 use super::migrate::{collect_yaml, int, issues, read_document, relative};
 use super::result::ExitCode;
@@ -334,6 +336,7 @@ fn migrate(
                 .map_err(|error| format!("{}: {error}", path.display()))?;
         }
     }
+    migrate_tenant_file(root, tenants, &mut listings, apply, &mut migration)?;
     if !migration.changed_files.is_empty() {
         tracing::info!(
             applied = apply,
@@ -343,6 +346,151 @@ fn migrate(
         );
     }
     Ok(migration)
+}
+
+/// The workspace's Sysdig tenant file, relative to its root.
+const TENANT_FILE: &str = ".opentide/configurations/platforms/sysdig.toml";
+
+/// sysdig-1.1, Upgrade from 1.0: each tenant whose setup lists its policies
+/// by name gets `[tenants.setup.policies]`, keyed by type, of `{ id, name }`,
+/// each name resolved by name on that tenant's listing, its type the
+/// matched policy's own. A name with no match or with several leaves the
+/// whole file unchanged, reported for a person; offline the names are
+/// reported.
+fn migrate_tenant_file(
+    root: &Path,
+    tenants: &[SysdigTenant],
+    listings: &mut Listings<'_, '_>,
+    apply: bool,
+    migration: &mut Migration,
+) -> Result<(), String> {
+    let path = root.join(TENANT_FILE);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(());
+    };
+    let named = match named_tenants(&text) {
+        Ok(named) => named,
+        Err(reason) => {
+            migration
+                .failed_files
+                .insert(TENANT_FILE.to_owned(), format!("unreadable: {reason}"));
+            return Ok(());
+        }
+    };
+    if named.is_empty() {
+        return Ok(());
+    }
+    let mut problems = Vec::new();
+    let mut resolved = BTreeMap::new();
+    for found in &named {
+        match resolve_tenant(found, tenants, listings, &mut migration.skipped) {
+            Ok(policies) => {
+                for policy in &policies {
+                    migration.resolved.insert(policy.name.clone(), policy.id);
+                }
+                resolved.insert(found.index, policies);
+            }
+            Err(mut more) => problems.append(&mut more),
+        }
+    }
+    if !problems.is_empty() {
+        migration.blocked.insert(TENANT_FILE.to_owned(), problems);
+        return Ok(());
+    }
+    let updated = match rewrite_tenants(&text, &resolved) {
+        Ok(updated) if named_tenants(&updated).is_ok_and(|left| left.is_empty()) => updated,
+        Ok(_) => {
+            migration.failed_files.insert(
+                TENANT_FILE.to_owned(),
+                "the rewrite left a tenant naming its policies".to_owned(),
+            );
+            return Ok(());
+        }
+        Err(reason) => {
+            migration
+                .failed_files
+                .insert(TENANT_FILE.to_owned(), reason);
+            return Ok(());
+        }
+    };
+    migration.changed_files.push(TENANT_FILE.to_owned());
+    if apply {
+        opentide_workspace::fs::write_durable(&path, &updated)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// The policies a tenant's names resolve to on its listing, or what a
+/// person must decide; managed matches skipped go to `skipped`.
+fn resolve_tenant(
+    found: &NamedTenant,
+    tenants: &[SysdigTenant],
+    listings: &mut Listings<'_, '_>,
+    skipped: &mut Vec<String>,
+) -> Result<Vec<TenantPolicy>, Vec<String>> {
+    let tenant = found.name.as_str();
+    let Some(configured) = tenants.iter().find(|held| held.name == tenant) else {
+        return Err(vec![format!(
+            "tenant {tenant}: it is not a configured Sysdig tenant"
+        )]);
+    };
+    let listed = match listings.of(configured) {
+        Some(Ok(listed)) => listed,
+        Some(Err(reason)) => return Err(vec![format!("tenant {tenant}: {reason}")]),
+        None => {
+            return Err(vec![format!(
+                "tenant {tenant}: its policies {} are names; pass --live to resolve them to ids",
+                found
+                    .names
+                    .iter()
+                    .map(|name| format!("{name:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )]);
+        }
+    };
+    let mut problems = Vec::new();
+    let mut policies = Vec::new();
+    for name in &found.names {
+        let matches: Vec<&PolicySummary> = listed
+            .iter()
+            .filter(|policy| policy.name == *name && opentide_core::sysdig::is_target(&policy.kind))
+            .collect();
+        for managed in matches.iter().filter(|policy| policy.managed) {
+            skipped.push(format!(
+                "tenant {tenant}: policy {name:?} ({}) is Sysdig-managed and cannot take a custom \
+                 rule; skipped",
+                managed.id
+            ));
+        }
+        let custom: Vec<&&PolicySummary> =
+            matches.iter().filter(|policy| !policy.managed).collect();
+        match custom.as_slice() {
+            [] => problems.push(format!(
+                "tenant {tenant}: no policy named {name:?} that is not Sysdig-managed"
+            )),
+            [policy] => policies.push(TenantPolicy {
+                kind: policy.kind.clone(),
+                id: policy.id,
+                name: name.clone(),
+            }),
+            several => problems.push(format!(
+                "tenant {tenant}: {} policies are named {name:?} ({})",
+                several.len(),
+                several
+                    .iter()
+                    .map(|policy| format!("{} {}", policy.kind, policy.id))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        }
+    }
+    if problems.is_empty() {
+        Ok(policies)
+    } else {
+        Err(problems)
+    }
 }
 
 fn report(migration: &Migration, args: &Args) -> Report {
@@ -715,5 +863,86 @@ mod tests {
             ..args
         };
         assert_eq!(report(&migration, &applied).outcome_kind, None);
+    }
+
+    const TENANT_FILE_TEXT: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"eu\"\n\
+                                    [tenants.setup]\nurl = \"https://e\"\npolicies = \
+                                    [\"Runtime\", \"AWS\"]\n";
+
+    /// sysdig-1.1, Upgrade from 1.0: a tenant's names become
+    /// `[tenants.setup.policies]`, each name's type the matched policy's
+    /// own, a Sysdig-managed match skipped.
+    #[test]
+    fn live_a_tenants_policy_names_become_policies_keyed_by_type() {
+        let dir = workspace(&[(TENANT_FILE, TENANT_FILE_TEXT)]);
+        let tenants = [tenant("eu")];
+        let mut lister = listing(BTreeMap::from([(
+            "eu",
+            vec![
+                policy(101, "Runtime", "falco", false),
+                policy(102, "AWS", "awscloudtrail", false),
+                policy(5, "AWS", "awscloudtrail", true),
+                policy(6, "Runtime", "malware", false),
+            ],
+        )]));
+        let migration = migrate(dir.path(), &tenants, Some(&mut lister), true).unwrap();
+        assert_eq!(migration.changed_files, [TENANT_FILE]);
+        assert!(migration.blocked.is_empty(), "{:?}", migration.blocked);
+        assert_eq!(migration.skipped.len(), 1, "{:?}", migration.skipped);
+        let written = std::fs::read_to_string(dir.path().join(TENANT_FILE)).unwrap();
+        assert!(
+            written.contains(
+                "policies = { falco = [{ id = 101, name = \"Runtime\" }], awscloudtrail = [{ id \
+                 = 102, name = \"AWS\" }] }"
+            ),
+            "{written}"
+        );
+    }
+
+    /// A tenant name with two custom matches, or none, leaves the file as it
+    /// is, for a person; offline, its names are reported with `--live`.
+    #[test]
+    fn a_tenant_name_with_two_matches_or_none_leaves_the_file_unchanged() {
+        for (listed, expected) in [
+            (
+                vec![
+                    policy(101, "Runtime", "falco", false),
+                    policy(103, "Runtime", "k8s_audit", false),
+                    policy(102, "AWS", "awscloudtrail", false),
+                ],
+                "tenant eu: 2 policies are named \"Runtime\" (falco 101, k8s_audit 103)",
+            ),
+            (
+                vec![policy(101, "Runtime", "falco", false)],
+                "tenant eu: no policy named \"AWS\" that is not Sysdig-managed",
+            ),
+        ] {
+            let dir = workspace(&[(TENANT_FILE, TENANT_FILE_TEXT)]);
+            let mut lister = listing(BTreeMap::from([("eu", listed)]));
+            let migration = migrate(dir.path(), &[tenant("eu")], Some(&mut lister), true).unwrap();
+            assert!(migration.changed_files.is_empty());
+            assert_eq!(migration.blocked[TENANT_FILE], [expected]);
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join(TENANT_FILE)).unwrap(),
+                TENANT_FILE_TEXT
+            );
+        }
+        let dir = workspace(&[(TENANT_FILE, TENANT_FILE_TEXT)]);
+        let migration = migrate(dir.path(), &[tenant("eu")], None, true).unwrap();
+        assert_eq!(
+            migration.blocked[TENANT_FILE],
+            [
+                "tenant eu: its policies \"Runtime\", \"AWS\" are names; pass --live to resolve \
+              them to ids"
+            ]
+        );
+        let migration = migrate(dir.path(), &[], None, true).unwrap();
+        assert_eq!(
+            migration.blocked[TENANT_FILE],
+            ["tenant eu: it is not a configured Sysdig tenant"]
+        );
+        let dir = workspace(&[(TENANT_FILE, "[[tenants]\n")]);
+        let migration = migrate(dir.path(), &[], None, true).unwrap();
+        assert!(migration.failed_files[TENANT_FILE].starts_with("unreadable: "));
     }
 }

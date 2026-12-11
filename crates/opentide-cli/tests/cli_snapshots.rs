@@ -91,7 +91,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "migrate.sysdig",
             "rules.unreviewed",
         ],
-        36,
+        37,
     ),
     // `setup` and its subcommands, the skills catalogue served from its
     // cassettes.
