@@ -493,9 +493,8 @@ pub(crate) fn collect_list_identifiers(e: &expr::Expr, out: &mut Vec<(String, ex
 /// right side (#3494).
 pub(crate) const BARE_OPERAND_REFUSED_SOURCE: &str = "k8s_audit";
 
-/// A list operator (`in`, `intersects`, `pmatch`, with or without a
-/// modifier) whose right side is a bare word or name, not a list in
-/// parentheses: the operator as written and the word. Read off the text
+/// A list operator (`in`, `intersects`, `pmatch`) whose right side is a
+/// bare word or name, not a list in parentheses: the operator and the word. Read off the text
 /// before list expansion, so a block list's name counts too: Sysdig's
 /// `k8s_audit` validator refuses `ka.verb in create` and
 /// `ka.verb in my_list` alike, where libsinsp reads a value or a list
@@ -513,8 +512,7 @@ pub(crate) fn collect_bare_list_operands(
         }
         Expr::Not(c, _) => collect_bare_list_operands(c, out),
         Expr::Binary { op, right, .. } => {
-            let base = op.split(' ').next().unwrap_or_default();
-            if expr::LIST_OPERATORS.contains(&base)
+            if expr::LIST_OPERATORS.contains(&op.as_str())
                 && let Expr::Value(v, span) = &**right
             {
                 out.push((op.clone(), v.clone(), *span));

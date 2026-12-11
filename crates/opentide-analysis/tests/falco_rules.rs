@@ -430,6 +430,64 @@ fn a_bare_list_operand_in_a_k8s_audit_rule_is_an_error() {
     assert!(falco_codes(&format!("objects/rules/{file}"), &rule(file)).is_empty());
 }
 
+/// #3494: the block's own macro is expanded into the condition Sysdig
+/// validates, so a bare list operand in `macros[].condition` of a
+/// `k8s_audit` block is the same error, on the macro's word.
+#[test]
+fn a_bare_list_operand_in_a_k8s_audit_macro_is_an_error() {
+    let file = "attach-or-exec-into-a-pod.yaml";
+    let text = rule(file).replacen(
+        "    source: k8s_audit\n",
+        "    source: k8s_audit\n    macros:\n    - name: exec_verbs\n      \
+         condition: ka.verb in create\n",
+        1,
+    );
+    let found = falco_codes(&format!("objects/rules/{file}"), &text);
+    assert_eq!(
+        found,
+        [(
+            codes::FALCO_BARE_LIST_OPERAND.to_owned(),
+            "create".to_owned()
+        )]
+    );
+}
+
+/// #3494: a tuning is judged on the tuned rule's condition with it appended;
+/// the finding still lands on the tuning's own word.
+#[test]
+fn a_bare_list_operand_in_a_k8s_audit_tuning_is_reported_on_the_tuning() {
+    let file = "attach-or-exec-into-a-pod.yaml";
+    let text = rule(file)
+        .replacen(
+            "    name: Attach/Exec Pod\n",
+            "    append_to_rule: Attach/Exec Pod\n",
+            1,
+        )
+        .replacen(
+            "    condition: >\n      kevt_started and pod_subresource and (kcreate or kget)\n      \
+             and ka.target.subresource in (exec,attach) and not user_known_exec_pod_activities\n",
+            "    condition: and ka.verb in create\n",
+            1,
+        );
+    assert!(text.contains("condition: and ka.verb in create"), "{text}");
+    let found = falco_codes(&format!("objects/rules/{file}"), &text);
+    assert!(
+        found.contains(&(
+            codes::FALCO_BARE_LIST_OPERAND.to_owned(),
+            "create".to_owned()
+        )),
+        "{found:?}"
+    );
+    assert_eq!(
+        found
+            .iter()
+            .filter(|(c, _)| c == codes::FALCO_BARE_LIST_OPERAND)
+            .count(),
+        1,
+        "{found:?}"
+    );
+}
+
 /// #3446: an `awscloudtrail` rule's fields are the ones Sysdig serves for
 /// it, so a typo is reported where it is written.
 #[test]
