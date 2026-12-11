@@ -1913,14 +1913,33 @@ fn a_sysdig_block_refuses_every_operator_modifier() {
         (
             "syscall",
             "evt.type = execve and proc.name contains oneof (a, b)",
-            "or field contains b",
+            "no direct rewrite",
+        ),
+        (
+            "syscall",
+            "evt.type = execve and proc.name != oneof (a, b)",
+            "write `in (...)`",
+        ),
+        (
+            "syscall",
+            "evt.type = execve and proc.name != allof (a, b)",
+            "write `not field in (...)`",
+        ),
+        (
+            "syscall",
+            "evt.type = execve and proc.name startswith anyof (a, b)",
+            "or field startswith b",
         ),
         (
             "k8s_audit",
             "ka.verb = anyof (create, delete)",
             "write `in (...)`",
         ),
-        ("okta", "okta.evt.type != anyof (a, b)", "or field != b"),
+        (
+            "okta",
+            "okta.evt.type != anyof (a, b)",
+            "nearly always true",
+        ),
     ];
     for (source, text, instead) in cases {
         let found = crate::analyze_with(text, &sysdig_source(source)).diagnostics;
@@ -1987,6 +2006,18 @@ fn evt_around_takes_only_equals_with_its_argument() {
             );
         }
         assert!(errors_of("evt.around[1404996934793590564] = 1000", &ctx).is_empty());
+        // Once, at the operator, whatever the number of values.
+        let text = "evt.around[1404996934793590564] in (1, 2, 3)";
+        let found = crate::analyze_with(text, &ctx).diagnostics;
+        let around: Vec<_> = found
+            .iter()
+            .filter(|d| d.code == codes::FALCO_OPERATOR_TYPE)
+            .collect();
+        assert_eq!(around.len(), 1, "{found:?}");
+        assert_eq!(
+            around[0].range.start.character as usize,
+            text.find(" in ").unwrap_or(0) + 1
+        );
     }
 }
 
@@ -2007,4 +2038,68 @@ fn newer_syntax_is_found_under_not_unary_checks_and_transformers() {
             codes_of(text, &plain)
         );
     }
+}
+
+/// A modifier in a Sysdig exception's `comps` is refused as in a condition,
+/// on `comps`, and the exception is not compiled further; plain Falco takes
+/// it.
+#[test]
+fn a_sysdig_exception_refuses_a_modifier_on_comps() {
+    use crate::exceptions::{Exception, Item, Strs, check};
+    let single = Exception {
+        name: "e".into(),
+        fields: Some(Strs::One("fd.name".into())),
+        comps: Some(Strs::One("startswith oneof".into())),
+        values: vec![Item::Scalar("/etc".into()), Item::Scalar("/usr".into())],
+    };
+    let tuple = Exception {
+        name: "t".into(),
+        fields: Some(Strs::Many(vec!["proc.name".into(), "fd.name".into()])),
+        comps: Some(Strs::Many(vec!["=".into(), "startswith anyof".into()])),
+        values: vec![Item::List(vec![
+            Item::Scalar("bash".into()),
+            Item::List(vec![
+                Item::Scalar("/etc".into()),
+                Item::Scalar("/usr".into()),
+            ]),
+        ])],
+    };
+    for exception in [single, tuple] {
+        let found = check(std::slice::from_ref(&exception), &sysdig_ctx());
+        assert!(
+            found
+                .iter()
+                .any(|f| f.code == codes::FALCO_MODIFIER_UNSUPPORTED
+                    && f.key == "comps"
+                    && f.level == crate::compile::Level::Error),
+            "{}: {found:?}",
+            exception.name
+        );
+        assert!(
+            !found.iter().any(|f| f.code == codes::FALCO_EXCEPTION),
+            "{}: {found:?}",
+            exception.name
+        );
+        let plain = check(std::slice::from_ref(&exception), &Context::default());
+        assert!(plain.is_empty(), "{}: {plain:?}", exception.name);
+    }
+    // The single-field shape message offers no modifier under Sysdig.
+    let wrong = Exception {
+        name: "w".into(),
+        fields: Some(Strs::One("fd.name".into())),
+        comps: Some(Strs::One("contains".into())),
+        values: vec![Item::Scalar("/etc".into())],
+    };
+    let found = check(std::slice::from_ref(&wrong), &sysdig_ctx());
+    assert!(
+        found
+            .iter()
+            .any(|f| f.code == codes::FALCO_EXCEPTION && !f.message.contains("oneof")),
+        "{found:?}"
+    );
+    let plain = check(std::slice::from_ref(&wrong), &Context::default());
+    assert!(
+        plain.iter().any(|f| f.message.contains("startswith oneof")),
+        "{plain:?}"
+    );
 }
