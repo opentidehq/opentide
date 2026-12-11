@@ -9700,7 +9700,8 @@
           "type": [
             "array",
             "null"
-          ]
+          ],
+          "uniqueItems": true
         },
         "priority": {
           "description": "Falco priority: EMERGENCY, ALERT, CRITICAL, ERROR, WARNING, NOTICE, INFORMATIONAL, or DEBUG. Derived from response.alert_severity when omitted.",

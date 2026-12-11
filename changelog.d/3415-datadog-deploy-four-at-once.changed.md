@@ -1,0 +1,1 @@
+- **Datadog deploys a tenant's rules four at a time** ([#3415](https://github.com/opentidehq/opentide/issues/3415)). Up to four rules' requests are on the wire together; their rows are printed, and their ids recorded, in plan order once all four answered. Each request still waits out its own `429`. Every other platform sends one rule at a time.

@@ -73,7 +73,17 @@ impl Sender<'_, '_> {
                 action,
                 strategy,
             )
-            .map_err(|error| Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name)))
+            .map_err(|error| {
+                // A Sysdig code leads the row's error, as the connector's
+                // own do (`sysdig_policy_missing: …`), so a script keys on it.
+                let code = match error.code {
+                    opentide_compile::rule::CompileCode::SysdigPolicyRequired => {
+                        format!("{}: ", error.code)
+                    }
+                    _ => String::new(),
+                };
+                Raised::new(format!("Rule {} ({}): {code}{error}", rule.uuid, rule.name))
+            })
         });
         let (strategy, request) = match (strategy, built) {
             (Ok(strategy), Ok(request)) => (strategy, request),

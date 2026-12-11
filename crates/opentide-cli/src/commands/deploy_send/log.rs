@@ -366,7 +366,19 @@ impl<'l> DeployLog<'l> {
         }
         self.event(&result);
         self.print(&result);
-        self.results.push(result);
+        // A rule sent at once with one that failed its tenant (#3415) was
+        // reported not attempted when the tenant failed; what the tenant
+        // did with it takes that row's place.
+        let unreached = self.results.iter().position(|kept| {
+            kept.status == "not_attempted"
+                && kept.platform == result.platform
+                && kept.tenant == result.tenant
+                && kept.id == result.id
+        });
+        match unreached {
+            Some(at) => self.results[at] = result,
+            None => self.results.push(result),
+        }
     }
 
     /// A rule's `rule` event under `OPENTIDE_PROGRESS=json`, in every mode,
@@ -835,6 +847,51 @@ mod settle_tests {
             Some("delete")
         );
         assert_eq!(events[1].get("tenant").and_then(Json::as_str), Some("lab"));
+    }
+
+    /// A rule sent at once with one that failed its tenant (#3415): its row
+    /// takes the place of the not-attempted row the failure wrote, in place.
+    /// A row of the same rule on another platform or tenant, or of another
+    /// rule, is a row of its own, and so is a second row of a rule that was
+    /// not reported not attempted.
+    #[test]
+    fn a_row_takes_the_place_of_its_own_not_attempted_row_only() {
+        let sink = Sink::default();
+        let lines = lines(&sink);
+        let plan = LogPlan::new(&[change("a", "create")]);
+        let mut log = DeployLog::new(&lines, &plan);
+        let mut unreached = RuleResult::new("splunk", Some("lab"), "a", "Rule a");
+        unreached.status = "not_attempted";
+        log.finished(unreached);
+        log.finished(RuleResult::new("sentinel", Some("lab"), "a", "Rule a"));
+        log.finished(RuleResult::new("splunk", Some("prod"), "a", "Rule a"));
+        log.finished(RuleResult::new("splunk", Some("lab"), "b", "Rule b"));
+        assert_eq!(log.results.len(), 4);
+        log.finished(RuleResult::new("splunk", Some("lab"), "a", "Rule a"));
+        let rows: Vec<(&str, Option<&str>, &str, &str)> = log
+            .results
+            .iter()
+            .map(|result| {
+                (
+                    result.platform.as_str(),
+                    result.tenant.as_deref(),
+                    result.id.as_str(),
+                    result.status,
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("splunk", Some("lab"), "a", "deployed"),
+                ("sentinel", Some("lab"), "a", "deployed"),
+                ("splunk", Some("prod"), "a", "deployed"),
+                ("splunk", Some("lab"), "b", "deployed"),
+            ]
+        );
+        // The sentinel row was never not attempted: a second one is its own.
+        log.finished(RuleResult::new("sentinel", Some("lab"), "a", "Rule a"));
+        assert_eq!(log.results.len(), 5);
     }
 
     /// After a failed rule, the rules the platform did not report are not

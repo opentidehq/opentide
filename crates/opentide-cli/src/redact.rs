@@ -480,10 +480,6 @@ fn walk(node: &toml::Value, env: &Env, found: &mut Found, tenant: bool) {
         toml::Value::Table(table) => {
             for (key, value) in table {
                 match value {
-                    // A Sysdig tenant's `[tenants.setup.policies]`: policy ids
-                    // and labels, which rule blocks commit and deploy prints,
-                    // not the tenant's identity (#3447).
-                    toml::Value::Table(_) if tenant && key == "policies" => {}
                     toml::Value::Table(_) | toml::Value::Array(_) => {
                         walk(value, env, found, tenant || key == "tenants");
                     }
@@ -516,6 +512,25 @@ fn walk(node: &toml::Value, env: &Env, found: &mut Found, tenant: bool) {
     }
 }
 
+/// `platforms/sysdig.toml` without each tenant's `[tenants.setup.policies]`:
+/// policy ids and labels, which rule blocks commit and deploy prints, not
+/// the tenant's identity (#3447). Another platform's `policies` is walked.
+fn without_sysdig_policies(document: &mut toml::Value) {
+    let Some(tenants) = document
+        .get_mut("tenants")
+        .and_then(toml::Value::as_array_mut)
+    else {
+        return;
+    };
+    for tenant in tenants {
+        if let Some(setup) = tenant.get_mut("setup").and_then(toml::Value::as_table_mut)
+            && setup.get("policies").is_some_and(toml::Value::is_table)
+        {
+            setup.remove("policies");
+        }
+    }
+}
+
 /// A redactor for this environment and these workspaces' tenants and sharing
 /// destinations.
 pub fn workspace_redactor(workspaces: &[PathBuf], env: &Env) -> Redactor {
@@ -545,9 +560,12 @@ pub fn workspace_redactor(workspaces: &[PathBuf], env: &Env) -> Redactor {
                 continue;
             }
             seen.push(resolved);
-            let Some(document) = read_toml(&path) else {
+            let Some(mut document) = read_toml(&path) else {
                 continue;
             };
+            if path.file_stem().is_some_and(|stem| stem == "sysdig") {
+                without_sysdig_policies(&mut document);
+            }
             walk(&document, env, &mut found, destinations);
         }
     }
@@ -915,6 +933,26 @@ mod tests {
                 .iter()
                 .any(|name| name == "runtime detections")
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Another platform's `policies` table under a tenant is still read for
+    /// what identifies the tenant: only Sysdig's is skipped.
+    #[test]
+    fn another_platforms_policies_table_is_still_read() {
+        let dir = std::env::temp_dir().join(format!(
+            "opentide-cli-redact-other-policies-{}",
+            std::process::id()
+        ));
+        let platforms = dir.join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(
+            platforms.join("splunk.toml"),
+            "[[tenants]]\nname = \"lab\"\n[tenants.setup.policies]\naccount_id = 1234567890\n",
+        )
+        .unwrap();
+        let redactor = workspace_redactor(std::slice::from_ref(&dir), &Env::default());
+        assert_eq!(redactor.redact("1234567890"), "***");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

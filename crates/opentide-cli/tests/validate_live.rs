@@ -2064,6 +2064,111 @@ fn datadog_query_files_are_checked_as_searches_on_logs_search() {
     );
 }
 
+/// A Datadog rule's `system: datadog` hunts are checked on Logs Search after
+/// the rule, on the tenant the rule reaches (#3416): each is one of the
+/// rule's checks, labelled by its place in `searches`, rejected at its
+/// `query` line with Datadog's reason; another system's hunt is not sent.
+#[test]
+fn a_datadog_rules_hunts_are_checked_on_logs_search_after_the_rule() {
+    use wiremock::matchers::{body_partial_json, method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let uuid = "00000000-0000-4000-8099-0000000000d7";
+    let text = format!(
+        "name: Failed logins\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n  version: 1\n  \
+         created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: d.\n\
+         response:\n  alert_severity: High\n  procedure:\n    searches:\n      - purpose: \
+         p\n        system: splunk\n        query: index=main\n      - purpose: p\n        \
+         system: datadog\n        query: source:okta\n      - purpose: p\n        system: \
+         datadog\n        query: '@port:[443 TO *]'\nconfigurations:\n  datadog:\n    \
+         schema: platform::datadog::1.0\n    status: STAGING\n    queries:\n      - query: \
+         source:okta @evt.outcome:FAILURE\n    cases:\n      - condition: a > 5\n"
+    );
+    let ws = workspace(
+        "datadog",
+        &format!(
+            "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \"$DD_APP_KEY\"\n\
+             api_url = \"{}/\"\n",
+            server.uri()
+        ),
+        &[("a.yaml", text)],
+    );
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/logs/events/search"))
+            .and(body_partial_json(serde_json::json!({
+                "filter": {"query": "source:okta"},
+                "page": {"limit": 1},
+            })))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"data": [], "meta": {}})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/logs/events/search"))
+            .and(body_partial_json(serde_json::json!({
+                "filter": {"query": "@port:[443 TO *]"},
+            })))
+            .respond_with(wiremock::ResponseTemplate::new(400).set_body_json(
+                serde_json::json!({"errors": ["Invalid query: wildcard in a range"]}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+    let env = Env::from_pairs([("DD_API_KEY", "api"), ("DD_APP_KEY", "app")]);
+    let never = || false;
+    let live = run(
+        &Args {
+            platform: Some("datadog".to_owned()),
+            live: true,
+            ..Args::default()
+        },
+        &Context {
+            repo: Some(ws.path().to_str().unwrap()),
+            env: &env,
+            cwd: ws.path(),
+            proxy: None,
+            interrupted: &never,
+            now: now(),
+            registry: &opentide_connectors::builtin(),
+            debug: false,
+        },
+    );
+    rt.block_on(server.verify());
+    assert_eq!(live.result.exit, ExitCode::Failure, "{:?}", live.result);
+    assert_eq!(failure_code(&live), Some("query_rejected"));
+    // The rule and its two Datadog hunts.
+    assert_eq!(&value(&live, "queries_validated"), &Json::from(3_usize));
+    let Json::Array(rejected) = value(&live, "rejected") else {
+        panic!("{:?}", live.result)
+    };
+    assert_eq!(rejected.len(), 1);
+    let entry = &rejected[0];
+    assert_eq!(entry.get("rule"), Some(&Json::str(uuid)));
+    assert_eq!(entry.get("name"), Some(&Json::str("Failed logins")));
+    assert_eq!(entry.get("label"), Some(&Json::str("hunt 3")));
+    assert_eq!(entry.get("file"), Some(&Json::str("objects/rules/a.yaml")));
+    assert_eq!(entry.get("line"), Some(&Json::from(22_usize)));
+    let message = entry.get("message").unwrap().to_text();
+    assert!(
+        message.contains("Invalid query: wildcard in a range"),
+        "{message}"
+    );
+    assert_eq!(live.findings.len(), 1);
+    assert_eq!(live.findings[0].line, Some(22));
+    assert_eq!(live.findings[0].label.as_deref(), Some("hunt 3"));
+}
+
 /// A key Datadog refuses on the search fails the tenant, not the file, with
 /// what a 403 means on Datadog (#3415); a file that is not there is a usage
 /// error before any request.

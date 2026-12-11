@@ -86,7 +86,5 @@ fn constraint_codes_read_every_model_that_reports_one() {
         assert!(unique.contains(code), "{code}");
     }
     assert!(!unique.contains("unknown_key"));
-    for code in ["sysdig_tenant_policies", "sysdig_policy_name"] {
-        assert!(opentide_core::codes::ALL.contains(&code), "{code}");
-    }
+    assert!(opentide_core::codes::ALL.contains(&"sysdig_tenant_policies"));
 }

@@ -1438,28 +1438,16 @@ fn sysdig_tenant_policies_schema(generator: &mut schemars::SchemaGenerator) -> s
     })
 }
 
-/// `[tenants.setup.policies]` (sysdig-1.1, Tenant setup). The 1.0 list of
-/// names is `sysdig_policy_name`, with the hint to run `opentide migrate
-/// sysdig`; a key that is not a policy type a rule may join, an entry
-/// without an integer `id` of at least 1, an entry key other than `id` and
-/// `name`, a `name` that is not a string, or an id repeated within one type
-/// is `sysdig_tenant_policies`, at the value it concerns.
+/// `[tenants.setup.policies]` (sysdig-1.1, Tenant setup). Anything but a
+/// table of the policy types a rule may join, each an array of `{ id, name }`
+/// (a list of policy names included), a key that is not such a type, an
+/// entry without an integer `id` of at least 1, an entry key other than `id`
+/// and `name`, a `name` that is not a string, or an id repeated within one
+/// type, is `sysdig_tenant_policies`, at the value it concerns.
 pub fn sysdig_tenant_policies(node: Node<'_>, cx: &mut Context) -> Option<SysdigTenantPolicies> {
     let entries = match node.value() {
         Value::Null => return Some(SysdigTenantPolicies::new()),
         Value::Map(entries) => entries,
-        Value::Seq(_) => {
-            cx.error(
-                ErrorKind::Constraint("sysdig_policy_name"),
-                format!(
-                    "policies is a list of policy names: sysdig-1.1 keys the tenant's policies by \
-                     policy type, each {{ id, name }}; {} to resolve names to ids",
-                    crate::objects::platform::sysdig::MIGRATE_HINT
-                ),
-                node,
-            );
-            return None;
-        }
         _ => {
             tenant_policies_error(
                 cx,

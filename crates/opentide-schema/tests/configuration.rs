@@ -1609,9 +1609,9 @@ fn bitdefender_tenant_targets_set_exactly_one_list() {
 
 /// sysdig-1.1, Tenant setup: `policies` is a table of the policy types a
 /// custom rule joins, each an array of `{ id, name }` with distinct ids of
-/// at least 1, `name` a label only. The 1.0 list of names is
-/// `sysdig_policy_name`; every other shape is `sysdig_tenant_policies`, at
-/// the value it concerns, with the finding's code the constraint's own.
+/// at least 1, `name` a label only. Every other shape, a list of names
+/// included, is `sysdig_tenant_policies`, at the value it concerns, with the
+/// finding's code the constraint's own.
 #[test]
 fn sysdig_tenant_policies_are_keyed_by_policy_type() {
     use opentide_schema::configuration::models::{SysdigSetup, SysdigTenantPolicy};
@@ -1651,9 +1651,9 @@ fn sysdig_tenant_policies_refuse_every_other_shape() {
     for (policies, code, path, message) in [
         (
             "policies = [\"runtime\"]\n",
-            "sysdig_policy_name",
+            "sysdig_tenant_policies",
             &["policies"][..],
-            "run `opentide migrate sysdig`",
+            "policies is a table of policy types",
         ),
         (
             "policies = 7\n",

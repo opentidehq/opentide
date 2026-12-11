@@ -89,10 +89,9 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "new.rule",
             "new.objective",
             "migrate.vocab-scope",
-            "migrate.sysdig",
             "rules.unreviewed",
         ],
-        37,
+        32,
     ),
     // `setup` and its subcommands, the skills catalogue served from its
     // cassettes.
@@ -114,7 +113,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
         84,
     ),
     // Dry runs, and sends to tenants served from cassettes.
-    ("deploy", &["deploy", "deploy.migrate-state"], 67),
+    ("deploy", &["deploy", "deploy.migrate-state"], 71),
     // Offline, and against tenants served from cassettes.
     // The commands that read a tenant: `query`, `validate query --live` and
     // `sync sysdig` (#3452).

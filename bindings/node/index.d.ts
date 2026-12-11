@@ -235,7 +235,7 @@ export interface DeployOptions {
    * plan entry's `policies`) or decimal text; unset, the tenant's for the
    * rule's source, as `opentide deploy` takes them. A policy name, or a
    * number that is not a whole id, fails the rule with
-   * `sysdig_policy_name`.
+   * `sysdig_policy_id`.
    */
   policies?: Array<number | string>
 }

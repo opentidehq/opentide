@@ -184,14 +184,14 @@ pub struct DeployOptions<'a> {
     /// plan entry's `policies`) or decimal text; unset, the tenant's for the
     /// rule's source, as `opentide deploy` takes them. A policy name, or a
     /// number that is not a whole id, fails the rule with
-    /// `sysdig_policy_name`.
+    /// `sysdig_policy_id`.
     pub policies: Option<Vec<Either<f64, String>>>,
 }
 
 /// A policy of [`DeployOptions::policies`] as the connector reads it: a
 /// whole number as its canonical decimal text, text as it is. A number that
 /// is not whole, or not a safe integer, keeps a form the connector refuses
-/// (`sysdig_policy_name`), never a rounded id.
+/// (`sysdig_policy_id`), never a rounded id.
 fn policy_id_text(policy: Either<f64, String>) -> String {
     const SAFE: f64 = 9_007_199_254_740_991.0;
     match policy {
@@ -203,7 +203,10 @@ fn policy_id_text(policy: Either<f64, String>) -> String {
             let id = number as i64;
             id.to_string()
         }
-        Either::A(number) => number.to_string(),
+        // Rust's `Debug` keeps a fraction or an exponent (`9007199254740994.0`,
+        // `1e300`), which is never an id's canonical text: a number past
+        // 2^53 may already be rounded, so it is refused, not sent as another id.
+        Either::A(number) => format!("{number:?}"),
         Either::B(text) => text,
     }
 }
@@ -1567,8 +1570,14 @@ mod tests {
             "9007199254740991"
         );
         assert_eq!(policy_id_text(Either::A(1.5)), "1.5");
+        assert_eq!(policy_id_text(Either::A(-1.0)), "-1");
         assert_eq!(policy_id_text(Either::A(-0.0)), "0");
         assert!(policy_id_text(Either::A(1e300)).parse::<i64>().is_err());
+        // 2^53 + 2: whole, but past the safe integers, where JavaScript
+        // already rounded 2^53 + 1 to 2^53.
+        let past = policy_id_text(Either::A(9_007_199_254_740_994.0));
+        assert_eq!(past, "9007199254740994.0");
+        assert!(past.parse::<i64>().is_err());
         assert_eq!(policy_id_text(Either::A(f64::NAN)), "NaN");
         assert_eq!(policy_id_text(Either::B("007".to_owned())), "007");
     }

@@ -139,12 +139,6 @@ source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with a legacy `rule_id::<tenant>` key whose id is text on its Sysdig rule, a model that refuses unknown keys: 0.23.0's validate crashed reading the tenant as a schema version (#913)"
 edits = [{ path = "objects/rules/rule-0013-sysdig-falco.yaml", find = "\n  sysdig:\n    enabled: true\n", replace = "\n  sysdig:\n    rule_id::prod: '12'\n    enabled: true\n" }]
 
-[fixtures.tide-corpus-sysdig-names]
-kind = "tide-corpus"
-source = "tests/fixtures/tide_corpus/current"
-about = "tide-corpus with its Sysdig tenant's `policies` still the 1.0 list of names, which `migrate sysdig` offline leaves for --live (exit 2) and validate's configuration check refuses (`sysdig_policy_name`)"
-edits = [{ path = ".opentide/configurations/platforms/sysdig.toml", find = "policies = { falco = [{ id = 7, name = \"opentide managed detections\" }] }", replace = "policies = [\"opentide managed detections\"]" }]
-
 [fixtures.tide-corpus-compile-missing-field]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
@@ -283,6 +277,12 @@ kind = "copy"
 source = "tests/golden/fixtures/deploy-tenants"
 about = "deploy-tenants with every platform but Sysdig disabled: a deploy without --platform sends to the workspace's enabled platforms, Sysdig's stand-in alone, so the `golden/deploy-sysdig` cassette serves it (UC-4.4c)"
 edits = [{ path = ".opentide/configurations/platforms/carbon_black_cloud.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/crowdstrike.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/microsoft_defender.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/elastic.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/harfanglab.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/sentinel.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/sentinel_one.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/splunk.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }]
+
+[fixtures.deploy-defender-read-refused]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` whose Defender rule to create is `...0000d9`, a rule Microsoft Defender's stand-in refuses to read (GET 403): a dry run with credentials warns `microsoft_defender_rule_unread` for it and reads the others (#3437)"
+edits = [{ path = "objects/rules/microsoft-defender-a-create.yaml", find = "  uuid: 00000000-0000-4000-8047-0000000000d1\n", replace = "  uuid: 00000000-0000-4000-8047-0000000000d9\n" }]
 
 [fixtures.deploy-bad-config]
 kind = "copy"
@@ -773,12 +773,6 @@ fixtures = ["none"]
 command = "migrate vocab-scope"
 variant = "help"
 args = ["migrate", "vocab-scope", "--help"]
-fixtures = ["none"]
-
-[[case]]
-command = "migrate sysdig"
-variant = "help"
-args = ["migrate", "sysdig", "--help"]
 fixtures = ["none"]
 
 [[case]]
@@ -2268,6 +2262,37 @@ normalise = ["live-frames"]
 env = { DEFENDER_CLIENT_SECRET = "golden-stand-in-credential" }
 cassette = "golden/deploy-defender-continues"
 
+# #3437 (microsoft-defender-1.5, Dry run): a dry run with a Defender
+# tenant's credentials reads each rule it would write (GET, never a write)
+# and says what a real run would do: create (404), update with the paths
+# that differ, unchanged, absent (a DISABLEMENT the tenant lacks). A DELETION
+# is not read. Without the credentials it makes no call.
+
+[[case]]
+command = "deploy"
+variant = "dry-run-defender-read"
+args = ["deploy", "--dry-run", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-tenants"]
+modes = ["json", "plain"]
+env = { DEFENDER_CLIENT_SECRET = "golden-stand-in-credential" }
+cassette = "golden/dry-run-defender-read"
+
+# A GET the tenant refuses (403): that rule's row keeps its write, the run
+# warns `microsoft_defender_rule_unread` and still exits 0.
+[[case]]
+command = "deploy"
+variant = "dry-run-defender-read-refused"
+args = ["deploy", "--dry-run", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-defender-read-refused"]
+env = { DEFENDER_CLIENT_SECRET = "golden-stand-in-credential" }
+cassette = "golden/dry-run-defender-read-refused"
+
+[[case]]
+command = "deploy"
+variant = "dry-run-defender-offline"
+args = ["deploy", "--dry-run", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-tenants"]
+
 [[case]]
 command = "deploy"
 variant = "send-sentinel-one"
@@ -3114,27 +3139,6 @@ command = "migrate vocab-scope"
 variant = "rewrite-force"
 args = ["migrate", "vocab-scope", "--apply", "--force"]
 fixtures = ["vscode-ambiguous"]
-
-# The corpus's Sysdig block is platform::sysdig::1.0 with no policies: a
-# report, then the schema rewritten by --apply, offline (no tenant read).
-[[case]]
-command = "migrate sysdig"
-variant = "default"
-args = ["migrate", "sysdig"]
-fixtures = ["tide-corpus", "none"]
-
-[[case]]
-command = "migrate sysdig"
-variant = "apply"
-args = ["migrate", "sysdig", "--apply"]
-fixtures = ["tide-corpus"]
-
-# A tenant file still naming its policies: offline it is left for --live.
-[[case]]
-command = "migrate sysdig"
-variant = "tenant-names"
-args = ["migrate", "sysdig", "--apply"]
-fixtures = ["tide-corpus-sysdig-names"]
 
 # Human mode starts the full-screen app, whose frames depend on timing: tui --help covers it.
 [[case]]

@@ -43,8 +43,16 @@ impl<'py> FromPyObject<'_, 'py> for PolicyId {
                 "policies: a Sysdig policy id is an integer or decimal text, not a boolean",
             ));
         }
-        if let Ok(id) = item.extract::<i64>() {
-            return Ok(Self(id.to_string()));
+        if item.is_instance_of::<pyo3::types::PyInt>() {
+            return item
+                .extract::<i64>()
+                .map(|id| Self(id.to_string()))
+                .map_err(|_| {
+                    pyo3::exceptions::PyOverflowError::new_err(
+                        "policies: a Sysdig policy id is out of range: it must fit in a signed \
+                     64-bit integer",
+                    )
+                });
         }
         item.extract::<String>().map(Self).map_err(|_| {
             pyo3::exceptions::PyTypeError::new_err(
@@ -304,7 +312,7 @@ impl Connection {
     /// JSON. *policies* are Sysdig's runtime policies for the rule, Sysdig
     /// policy ids as integers or decimal text (a plan entry's `policies`);
     /// `None` takes the tenant's for the rule's source. A policy name fails
-    /// the rule with `sysdig_policy_name`. A `delete` takes no *body*; the
+    /// the rule with `sysdig_policy_id`. A `delete` takes no *body*; the
     /// other operations need one (`usage_invalid_value`).
     #[pyo3(signature = (rule_id, operation, body=None, *, policies=None))]
     fn deploy<'py>(

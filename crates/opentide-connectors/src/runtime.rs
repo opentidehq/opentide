@@ -230,6 +230,37 @@ pub fn sync_call<T: Send>(work: impl FnOnce() -> T + Send) -> std::thread::Resul
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
 }
 
+/// Every one of *futures*, polled together on the caller's task, and their
+/// outputs in the order given: a deploy's requests sent at once (#3415).
+/// Each is polled until it is ready, so one that waits (on the wire, on a
+/// rate limit's reset) holds no other back.
+pub async fn all<'a, T>(futures: Vec<crate::connector::BoxFuture<'a, T>>) -> Vec<T> {
+    let mut futures: Vec<Option<crate::connector::BoxFuture<'a, T>>> =
+        futures.into_iter().map(Some).collect();
+    let mut outputs: Vec<Option<T>> = futures.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut pending = false;
+        for (future, output) in futures.iter_mut().zip(outputs.iter_mut()) {
+            if let Some(running) = future {
+                match running.as_mut().poll(cx) {
+                    std::task::Poll::Ready(value) => {
+                        *output = Some(value);
+                        *future = None;
+                    }
+                    std::task::Poll::Pending => pending = true,
+                }
+            }
+        }
+        if pending {
+            std::task::Poll::Pending
+        } else {
+            std::task::Poll::Ready(())
+        }
+    })
+    .await;
+    outputs.into_iter().flatten().collect()
+}
+
 /// How often [`cancel_when`] checks its flag.
 const CANCEL_POLL: Duration = Duration::from_millis(50);
 
@@ -395,6 +426,25 @@ fn panic_message(failure: tokio::task::JoinError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `all` gives each output in the order given, though they end in
+    /// another, and runs them together: the second ends while the first
+    /// still waits for it.
+    #[test]
+    fn all_runs_its_futures_together_and_keeps_their_order() {
+        let (tell, told) = tokio::sync::oneshot::channel::<u8>();
+        let first: crate::connector::BoxFuture<'_, u8> =
+            Box::pin(async move { told.await.unwrap_or(0) + 1 });
+        let second: crate::connector::BoxFuture<'_, u8> = Box::pin(async move {
+            let _ = tell.send(10);
+            2
+        });
+        let outputs: Vec<u8> = block_on(all(vec![first, second])).unwrap();
+        assert_eq!(outputs, [11, 2]);
+        let none: Vec<u8> =
+            block_on(all(Vec::<crate::connector::BoxFuture<'_, u8>>::new())).unwrap();
+        assert!(none.is_empty());
+    }
 
     /// The text a caller reports is the failure's message: the strings the
     /// functions returned before the error was typed.

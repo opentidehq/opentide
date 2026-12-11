@@ -1257,7 +1257,8 @@ fn sysdig_lists_follow_falcos_load_order_over_stdio() {
             .any(|c| c.starts_with("falco_") || c.starts_with("sysdig_")),
         "{codes:?}"
     );
-    // l1 names itself: the name stays literal, so as an event it is unknown.
+    // l1 names itself: the name stays literal, so as an event it is unknown
+    // (in a Sysdig block a warning, sysdig-1.1, which the editor still shows).
     // The advisory on the item itself (`sysdig_list_self_reference`) is
     // `opentide lint`'s, and the block's constraints are `validate`'s: the
     // editor publishes no `sysdig_*` code of its own (UC-2.6, #821).
