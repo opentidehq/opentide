@@ -156,6 +156,76 @@ pub fn check_shard(
     read_shard(fs, &path, Some(&canonical)).map_err(Some)
 }
 
+/// The shard of object `object_uuid` of `family`, checked against what that
+/// family binds (deployment-state 1.16, "Sysdig definition bindings"): a
+/// `falco::1.0` definition's shard binds `sysdig` alone, each tenant a
+/// definition binding; a rule's shard holds no definition binding. `Ok` when
+/// the shard is missing, unreadable (the shard checks report that) or fits.
+///
+/// # Errors
+///
+/// `deployment_state_shape`, naming the tenant and what is wrong.
+pub fn check_family(
+    fs: &dyn FileSystem,
+    workspace: &Path,
+    object_uuid: &str,
+    family: &str,
+) -> Result<(), StateError> {
+    let Some(canonical) = canonical_uuid(object_uuid) else {
+        return Ok(());
+    };
+    let path = deployment_state_dir(workspace).join(format!("{canonical}.json"));
+    let Ok(bytes) = fs.read(&path) else {
+        return Ok(());
+    };
+    let Ok(Json::Object(payload)) = serde_json::from_slice::<Json>(&bytes) else {
+        return Ok(());
+    };
+    let Some(Json::Object(platforms)) = payload.get("platforms") else {
+        return Ok(());
+    };
+    let definition = family == "falco";
+    for (platform, tenants) in platforms {
+        if definition && platform != crate::state::sysdig::PLATFORM {
+            return Err(StateError::shape(
+                &path,
+                &format!(
+                    "platforms.{platform}: a falco::1.0 definition deploys to sysdig alone, so \
+                     its shard binds no other platform"
+                ),
+            ));
+        }
+        if platform != crate::state::sysdig::PLATFORM {
+            continue;
+        }
+        let Json::Object(tenants) = tenants else {
+            continue;
+        };
+        for (tenant, value) in tenants {
+            let held = crate::state::sysdig_definition::is_definition(value);
+            if definition && !held {
+                return Err(StateError::shape(
+                    &path,
+                    &format!(
+                        "platforms.sysdig.{tenant} is a rule's binding; a falco::1.0 \
+                         definition's holds {{\"id\", \"name\", \"kind\", \"append\"}}"
+                    ),
+                ));
+            }
+            if !definition && held {
+                return Err(StateError::shape(
+                    &path,
+                    &format!(
+                        "platforms.sysdig.{tenant} is a falco::1.0 definition's binding; a \
+                         rule's holds {{\"id\", \"name\", \"policies\"}}"
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Every unusable file under `.opentide/states/deployment/`, orphans
 /// included.
 pub fn scan(fs: &dyn FileSystem, workspace: &Path) -> Vec<StateError> {
@@ -432,6 +502,46 @@ mod tests {
         let empty = MemoryFs::new();
         assert_eq!(check_shard(&empty, Path::new("/w"), UUID), Ok(()));
         assert_eq!(check_shard(&empty, Path::new("/w"), "nope"), Err(None));
+    }
+
+    /// deployment-state 1.16: a falco::1.0 definition's shard binds `sysdig`
+    /// alone, each tenant a definition binding, and a rule's shard holds no
+    /// definition binding.
+    #[test]
+    fn a_shard_binds_what_its_family_binds() {
+        let rule = r#"{"sysdig":{"t":{"id":"5","name":"n","policies":[7]}}}"#;
+        let definition = r#"{"sysdig":{"t":{"id":"5","name":"n","kind":"list","append":false}}}"#;
+        let other = r#"{"sysdig":{"t":{"id":"5","name":"n","kind":"list","append":false}},"sentinel_one":{"t":"12"}}"#;
+        let check = |platforms: &str, family: &str| {
+            let (fs, _) = shard(&format!(
+                r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{platforms}}}"#
+            ));
+            check_family(&fs, Path::new("/w"), UUID, family)
+        };
+        assert_eq!(check(rule, "rule"), Ok(()));
+        assert_eq!(check(definition, "falco"), Ok(()));
+        let error = check(rule, "falco").unwrap_err();
+        assert_eq!(error.code, "deployment_state_shape");
+        assert!(
+            error.message.contains("is a rule's binding"),
+            "{}",
+            error.message
+        );
+        let error = check(definition, "rule").unwrap_err();
+        assert_eq!(error.code, "deployment_state_shape");
+        assert!(
+            error
+                .message
+                .contains("is a falco::1.0 definition's binding"),
+            "{}",
+            error.message
+        );
+        let error = check(other, "falco").unwrap_err();
+        assert!(error.message.contains("sysdig alone"), "{}", error.message);
+        // A rule may bind other platforms; a missing shard fits any family.
+        assert_eq!(check(r#"{"sentinel_one":{"t":"12"}}"#, "rule"), Ok(()));
+        let empty = MemoryFs::new();
+        assert_eq!(check_family(&empty, Path::new("/w"), UUID, "falco"), Ok(()));
     }
 
     #[test]

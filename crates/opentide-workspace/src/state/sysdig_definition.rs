@@ -402,6 +402,54 @@ mod tests {
         }
     }
 
+    /// The specifications' fixtures of deployment-state 1.16
+    /// (`fixtures/deployment/valid/...000000000013.json`, and the invalid
+    /// `sysdig-definition-kind`, `-replaces-kind` and `-policies`).
+    #[test]
+    fn the_specifications_fixtures_read_or_are_refused() {
+        let shard = |platforms: &str| {
+            let fs = MemoryFs::new();
+            let path = Path::new("/ws/.opentide/states/deployment")
+                .join("00000000-0000-4000-8003-000000000013.json");
+            crate::fs::FileSystem::write(
+                &fs,
+                &path,
+                format!(
+                    r#"{{"object_uuid": "00000000-0000-4000-8003-000000000013", "platforms": {platforms}, "schema": "deployment.state::1.0"}}"#
+                ),
+            );
+            Shard::load(
+                &fs,
+                Path::new("/ws"),
+                "00000000-0000-4000-8003-000000000013",
+            )
+        };
+        let valid = shard(
+            r#"{"sysdig": {
+              "sysdig-eu3": {"append": true, "id": "7301", "kind": "macro",
+                "name": "user_expected_terminal_shell_in_container_conditions", "version": 3},
+              "sysdig-us2": {"append": false, "id": "5120", "kind": "list",
+                "name": "ci_runner_images", "replaces": "5004", "replaces_kind": "list",
+                "replaces_name": "ci_images", "version": 1}}}"#,
+        )
+        .unwrap();
+        let eu3 = valid.sysdig_definition("sysdig-eu3").unwrap();
+        assert!(eu3.append && eu3.version == Some(3));
+        let us2 = valid.sysdig_definition("sysdig-us2").unwrap();
+        assert_eq!(
+            us2.replaces,
+            Some(ReplacedEntry::new("5004", "ci_images", EntryKind::List))
+        );
+        for invalid in [
+            r#"{"sysdig": {"sysdig-eu3": {"append": false, "id": "7301", "kind": "rule", "name": "ci_runner_images"}}}"#,
+            r#"{"sysdig": {"sysdig-eu3": {"append": false, "id": "5120", "kind": "list", "name": "ci_runner_images", "replaces": "5004", "replaces_name": "ci_images"}}}"#,
+            r#"{"sysdig": {"sysdig-eu3": {"append": false, "id": "5120", "kind": "list", "name": "ci_runner_images", "policies": [103]}}}"#,
+        ] {
+            let error = shard(invalid).unwrap_err();
+            assert_eq!(error.code, "deployment_state_shape", "{invalid}");
+        }
+    }
+
     #[test]
     fn a_binding_set_is_written_in_its_object_form() {
         let mut shard = Shard::load(&MemoryFs::new(), Path::new("/ws"), UUID).unwrap();
