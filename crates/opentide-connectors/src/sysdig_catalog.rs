@@ -36,7 +36,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use opentide_workspace::catalogs::sysdig::{DEFAULT_SOURCE, List, Macro, Policy, Rule, Snapshot};
+use opentide_workspace::catalogs::sysdig::{
+    DEFAULT_SOURCE, List, ListEntry, Macro, MacroEntry, Policy, Rule, Snapshot,
+};
 use serde::Deserialize;
 
 use crate::answer::Answer;
@@ -643,6 +645,14 @@ fn in_order(mut definitions: Vec<Definition>) -> Vec<Definition> {
     definitions
 }
 
+/// `definitions` by ascending id: the entries' own texts, as the snapshot's
+/// `entries` record them.
+fn by_id(definitions: &[Definition]) -> impl Iterator<Item = &Definition> {
+    let mut sorted: Vec<&Definition> = definitions.iter().collect();
+    sorted.sort_by_key(|definition| definition.id);
+    sorted.into_iter()
+}
+
 fn policy(read: PolicyIn) -> Policy {
     let mut policy = Policy::default();
     policy.id = read.id;
@@ -658,6 +668,18 @@ fn policy(read: PolicyIn) -> Policy {
 fn macro_of(name: String, definitions: Vec<Definition>) -> Macro {
     let mut read = Macro::default();
     (read.ids, read.appends, read.managed) = entry_ids(&definitions);
+    read.entries = by_id(&definitions)
+        .map(|definition| {
+            let mut entry = MacroEntry::default();
+            entry.id = definition.id;
+            entry.condition = definition
+                .condition
+                .as_ref()
+                .map(|condition| condition.condition.clone())
+                .unwrap_or_default();
+            entry
+        })
+        .collect();
     read.condition = in_order(definitions)
         .into_iter()
         .filter_map(|definition| definition.condition.map(|condition| condition.condition))
@@ -673,6 +695,18 @@ fn macro_of(name: String, definitions: Vec<Definition>) -> Macro {
 fn list_of(name: String, definitions: Vec<Definition>) -> List {
     let mut list = List::default();
     (list.ids, list.appends, list.managed) = entry_ids(&definitions);
+    list.entries = by_id(&definitions)
+        .map(|definition| {
+            let mut entry = ListEntry::default();
+            entry.id = definition.id;
+            entry.items = definition
+                .items
+                .as_ref()
+                .map(|items| items.items.clone())
+                .unwrap_or_default();
+            entry
+        })
+        .collect();
     list.items = in_order(definitions)
         .into_iter()
         .flat_map(|definition| definition.items.unwrap_or_default().items)
@@ -885,6 +919,46 @@ mod tests {
             read(r#"{"policies": [{"id": 1}], "total": 2}"#).unwrap_err(),
             "the listing holds 1 of the tenant's 2 policies"
         );
+    }
+
+    #[test]
+    fn a_macros_entries_hold_each_own_condition_by_id() {
+        let read = macro_of(
+            "m".into(),
+            vec![
+                definition(
+                    r#"{"id": 9, "name": "m", "append": true, "condition": {"condition": "and b"}}"#,
+                ),
+                definition(r#"{"id": 3, "name": "m", "condition": {"condition": "x"}}"#),
+                definition(r#"{"id": 5, "name": "m", "append": true}"#),
+            ],
+        );
+        let own: Vec<(i64, &str)> = read
+            .entries
+            .iter()
+            .map(|entry| (entry.id, entry.condition.as_str()))
+            .collect();
+        assert_eq!(own, [(3, "x"), (5, ""), (9, "and b")]);
+        assert_eq!(read.condition, "x and b");
+    }
+
+    #[test]
+    fn a_lists_entries_hold_each_own_items_by_id() {
+        let list = list_of(
+            "l".into(),
+            vec![
+                definition(r#"{"id": 8, "name": "l", "append": true, "items": {"items": ["c"]}}"#),
+                definition(r#"{"id": 2, "name": "l", "items": {"items": ["a", "b"]}}"#),
+                definition(r#"{"id": 6, "name": "l", "append": true}"#),
+            ],
+        );
+        let own: Vec<(i64, Vec<&str>)> = list
+            .entries
+            .iter()
+            .map(|entry| (entry.id, entry.items.iter().map(String::as_str).collect()))
+            .collect();
+        assert_eq!(own, [(2, vec!["a", "b"]), (6, vec![]), (8, vec!["c"])]);
+        assert_eq!(list.items, ["a", "b", "c"]);
     }
 
     #[test]

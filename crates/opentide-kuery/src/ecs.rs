@@ -1244,6 +1244,30 @@ mod tests {
         assert_eq!(read(r"a.b\uFEFF : x"), Some((false, "a.b".into(), false)));
     }
 
+    /// The parser starts a `field` node after its leading white space, so
+    /// the skip over a `Whitespace` child in `field_text` only runs on a tree
+    /// built by hand: its span must start past the white space (and past the
+    /// node's own offset), or the name read is the wrong slice (#3522).
+    #[test]
+    fn a_field_name_is_read_past_leading_whitespace_in_its_node() {
+        let mut b = rowan::GreenNodeBuilder::new();
+        b.start_node(K::SourceFile.raw());
+        b.token(K::Word.raw(), "ab");
+        b.start_node(K::Field.raw());
+        b.token(K::Whitespace.raw(), "   ");
+        b.token(K::QuotedString.raw(), "\"x.y\"");
+        b.finish_node();
+        b.finish_node();
+        let root = SyntaxNode::new_root(b.finish());
+        let source = "ab   \"x.y\"";
+        let field = root.descendants().find(|n| n.kind() == K::Field).unwrap();
+        assert_eq!(field.text_range().start(), 2.into());
+        assert_eq!(
+            field_text(&field, source),
+            Some((Cow::Borrowed("x.y"), false))
+        );
+    }
+
     fn found(query: &str) -> Vec<(String, Severity)> {
         ecs_diagnostics(query)
             .into_iter()

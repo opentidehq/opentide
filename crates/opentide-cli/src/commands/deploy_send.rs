@@ -21,6 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use super::deploy_definitions;
 use super::interrupt::watched;
 use indexmap::IndexMap;
 use opentide_compile::plan;
@@ -51,6 +52,7 @@ use opentide_schema::platforms::{PlatformId, PlatformKey};
 mod bitdefender;
 mod by_uuid;
 mod datadog;
+mod definitions;
 mod elastic;
 mod ending;
 mod exabeam;
@@ -159,6 +161,9 @@ pub struct Args {
     pub persist_state_externally: bool,
     /// `--prune`: retire the rules whose file is gone (#1713).
     pub prune: bool,
+    /// `--retire-definitions`: delete the Falco bases whose object asks for
+    /// it (#3457).
+    pub retire_definitions: bool,
     /// `--allow-bulk`.
     pub allow_bulk: bool,
 }
@@ -385,6 +390,64 @@ pub fn prune_refusal(
     }
 }
 
+/// Why `--retire-definitions` cannot run with these arguments (#3457,
+/// deployment 1.7): as `--prune`, it reads the whole workspace to find what
+/// names a base, so it needs a `RELEASE` run that is not narrowed.
+pub fn retire_definitions_refusal(
+    retire: bool,
+    runs: &[StatusStrategy],
+    uuids: &[String],
+    files: &[String],
+) -> Option<&'static str> {
+    if !retire {
+        None
+    } else if !uuids.is_empty() || !files.is_empty() {
+        Some(
+            "--retire-definitions checks every rule and definition of the workspace for a \
+             reference to the base it deletes; --uuid and --file narrow the run. Pass one or the \
+             other",
+        )
+    } else if !runs.contains(&StatusStrategy::Release) {
+        Some("--retire-definitions deletes Falco bases, which only a --strategy RELEASE run does")
+    } else {
+        None
+    }
+}
+
+/// The entries of `sysdig-falco.toml` this run deploys to Sysdig
+/// ([`deploy_definitions::plan`]), with the plan's warnings added to
+/// *plan_warnings*. A run narrowed by `--uuid` or `--file` writes only the
+/// entries its rules name, so it needs the rules' tenants first
+/// ([`sysdig_rules`]); one that stands on a broken file sends nothing for
+/// Sysdig.
+fn falco_definitions(
+    args: &Args,
+    workspace: &Workspace,
+    owned: &opentide_compile::Owned,
+    runs: &[StatusStrategy],
+    rules: &IndexMap<String, Vec<String>>,
+) -> Result<deploy_definitions::Run, Box<CommandResult>> {
+    let run = deploy_definitions::plan(&deploy_definitions::Search {
+        workspace,
+        owned,
+        runs,
+        platform: args.platform.as_deref(),
+        retire: args.retire_definitions,
+        selecting: !args.uuids.is_empty() || !args.files.is_empty(),
+        rules,
+    });
+    if let Some(issue) = run.issues.first() {
+        let message = run
+            .issues
+            .iter()
+            .map(|issue| format!("{}: {}", issue.code, issue.message))
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(Box::new(refusal(issue.code.to_owned(), &message, None)));
+    }
+    Ok(run)
+}
+
 /// A run that would change more rules on a tenant than `max_changed_rules`
 /// allows stops before it sends anything (`deploy_bulk_refused`, exit 2),
 /// unless it is asked to go on: a migration, rename or reformat that touches
@@ -442,16 +505,30 @@ fn deploy(
     )?;
     let found = retirements(args, cx, workspace, &owned, plan_warnings, retirable);
     let refused = !selection.refused.is_empty();
+    // A workspace with a `sysdig-falco.toml` has entries to deploy even when
+    // no rule file changed (#3457); one without plans and sends what it did
+    // before.
+    // Only a full run reconciles the file; a narrowed one writes what its
+    // rules name and has nothing to send when no rule changed.
+    let falco = deploy_definitions::file_present(workspace)
+        && runs.contains(&StatusStrategy::Release)
+        && args.uuids.is_empty()
+        && args.files.is_empty();
     let deployment = deployment(
         args,
         &reads,
         &selection,
         &runs,
-        !found.retirements.is_empty(),
+        !found.retirements.is_empty() || falco,
     )?;
     let plan_payload = plan_payload(&deployment);
     tenantless(args, &owned, &deployment, refused, &plan_payload)?;
     let (targets, unrouted) = targets(args, cx, workspace, &owned, &runs, &deployment);
+    let sysdig_rules = targets
+        .get(deploy_definitions::PLATFORM)
+        .cloned()
+        .unwrap_or_default();
+    let definitions = falco_definitions(args, workspace, &owned, &runs, &sysdig_rules)?;
     let mut changes = plan_changes(workspace, &owned, &deployment, &targets);
     changes.extend(
         found
@@ -459,20 +536,29 @@ fn deploy(
             .iter()
             .map(super::deploy_retire::Retirement::change),
     );
+    changes.extend(definitions.changes());
     // Each platform the run sends to: those it deploys, then those it only
     // retires on.
     let mut order: IndexMap<String, Vec<String>> = deployment.clone();
     for platform in found.platforms() {
         order.entry(platform).or_default();
     }
+    if !definitions.is_empty() {
+        order
+            .entry(deploy_definitions::PLATFORM.to_owned())
+            .or_default();
+    }
     bulk_guard(args, cx, &owned, &changes)?;
     // The Sysdig rules the run replaces, read before it sends anything and
     // writes the bindings (#3509).
-    let replacing = super::deploy_replace::sent_replacements(
+    let mut replacing = super::deploy_replace::sent_replacements(
         changes.iter().map(plan::Change::to_json).collect(),
         workspace,
         &owned.config,
     );
+    // A definition's change is its own row (falco-1.0, "Plan, dry run, and
+    // `--json`"): the plan's keys, and what it is.
+    deploy_definitions::replace_rows(&mut replacing, &definitions, workspace);
     let tenant_count = tenant_count(&targets, &found);
     let started = Instant::now();
     header(cx, &runs, order.len(), tenant_count, &changes);
@@ -481,7 +567,15 @@ fn deploy(
     let mut log = DeployLog::new(&cx.lines, &log_plan);
     log_unrouted(workspace, &unrouted, &mut log);
     let sentinel_warned = std::sync::Mutex::new(std::collections::HashSet::new());
-    let mut sender = sender(args, cx, workspace, &compile_cx, &runs, &sentinel_warned);
+    let mut sender = sender(
+        args,
+        cx,
+        workspace,
+        &compile_cx,
+        &runs,
+        &sentinel_warned,
+        &definitions,
+    );
     let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
     let seconds = started.elapsed().as_secs_f64();
     let results = log.results.clone();
@@ -546,6 +640,9 @@ struct Sender<'s, 'c> {
     sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
     environment: Environment,
     cancel: CancellationToken,
+    /// The workspace's `falco::1.0` definitions the run deploys (#3457),
+    /// shared by every tenant's sender.
+    definitions: &'s super::deploy_definitions::Run,
     /// The process's network runtime, or why it could not start: a run
     /// whose runtime does not start fails each tenant with that reason.
     runtime: Result<&'static tokio::runtime::Runtime, opentide_connectors::runtime::RuntimeError>,
@@ -618,6 +715,7 @@ impl Sender<'_, '_> {
             sentinel_warned: self.sentinel_warned,
             environment: self.environment.clone(),
             cancel: self.cancel.clone(),
+            definitions: self.definitions,
             runtime: self.runtime.clone(),
         }
     }

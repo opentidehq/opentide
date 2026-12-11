@@ -1,0 +1,22 @@
+# The organisation's Falco macros and lists: each entry names its tenants.
+[[lists]]
+name = "ci_runners"
+tenants = ["eu3", "us2"]
+description = "CI runner processes. Owner: build platform."
+items = ["gitlab-runner", "buildkite-agent"]
+
+[[macros]]
+name = "user_expected_terminal_shell_in_container_conditions"
+tenants = ["eu3"]
+description = "CI runners open an interactive shell in build containers on every job."
+append = true
+condition = """
+or (proc.pname in (ci_runners)
+and container.image.repository startswith registry.example.com/ci/)"""
+
+# Switched off: the tenant keeps no entry of it, so its base is retirable.
+[[lists]]
+name = "old_images"
+tenants = ["eu3"]
+items = ["registry.example.com/old"]
+enabled = false

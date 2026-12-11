@@ -30,8 +30,8 @@ named with `--tenant` (repeatable), `sync sysdig` writes a snapshot to
 | `meta.json` | `tenant`, `url` (scheme, host, port and path: never a user, password, query or fragment the setup's `url` holds), and `taken` (when the snapshot was taken: the sync that last changed it, UTC, RFC 3339) | |
 | `policies.json` | Each runtime policy: `id`, `name`, `type`, `managed` (Sysdig manages it: its `isDefault` is true or its `templateId` is not 0, so it cannot take custom rules), `enabled` | `id` |
 | `rules.json` | Each rule name: `name`, `source` (`syscall` when Sysdig names none), `ids` (every rule of that name), `tunings` (the ids among them that append to their base rule; a name with one id has none, as a tuning shares the name of the rule it tunes). When the rules of a name give different sources, the one with the lowest id wins. Never a rule's condition | `name` |
-| `macros.json` | Each Falco macro: `name`, `condition` (an appending definition's condition after its base's, as Falco joins them) | `name` |
-| `lists.json` | Each Falco list: `name`, `items` (in the tenant's order, an appending definition's after its base's) | `name` |
+| `macros.json` | Each Falco macro: `name`, `condition` (an appending definition's condition after its base's, as Falco joins them), `entries` (each entry's `id` and own `condition`, by ascending id; empty in a snapshot taken before this) | `name` |
+| `lists.json` | Each Falco list: `name`, `items` (in the tenant's order, an appending definition's after its base's), `entries` (each entry's `id` and own `items`, by ascending id; empty in a snapshot taken before this) | `name` |
 
 The format is the one [sysdig-1.1](/docs/specifications/specs/platforms/sysdig-1.1/#tenant-snapshot)
 specifies. Policy names are unique only within a policy type, so a policy is identified by its

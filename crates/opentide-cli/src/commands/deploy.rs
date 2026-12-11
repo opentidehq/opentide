@@ -72,6 +72,9 @@ pub struct Args {
     /// `--prune`: the plan shows the rules whose file is gone, retired
     /// (#1713).
     pub prune: bool,
+    /// `--retire-definitions`: the plan shows the Falco bases it would
+    /// delete (#3457).
+    pub retire_definitions: bool,
     /// `--allow-bulk`.
     pub allow_bulk: bool,
 }
@@ -87,6 +90,7 @@ impl From<&crate::tree::DeployArgs> for Args {
             plan: args.plan.clone(),
             skip_promotion: args.skip_promotion,
             prune: args.prune,
+            retire_definitions: args.retire_definitions,
             allow_bulk: args.allow_bulk,
             wide: args.wide,
             keep_deprecated: args.keep_deprecated.get(),
@@ -405,6 +409,7 @@ fn finish(
     owned: &Owned,
 ) {
     with_retirements(dry, args, cx, workspace, owned);
+    with_definitions(dry, args, workspace, owned);
     super::deploy_replace::with_replacements(dry, workspace);
     with_bulk(dry, args, cx, owned);
     super::deploy_read::with_stored(dry, cx, owned);
@@ -445,8 +450,22 @@ fn prune_refused(args: &Args, owned: &Owned) -> Option<DryRun> {
         "--strategy",
     )
     .ok()?;
-    let message = super::deploy_send::prune_refusal(args.prune, &runs, &args.uuids, &args.files)?;
-    Some(refused(message.to_owned(), code::USAGE_ERROR, "--prune"))
+    if let Some(message) =
+        super::deploy_send::prune_refusal(args.prune, &runs, &args.uuids, &args.files)
+    {
+        return Some(refused(message.to_owned(), code::USAGE_ERROR, "--prune"));
+    }
+    let message = super::deploy_send::retire_definitions_refusal(
+        args.retire_definitions,
+        &runs,
+        &args.uuids,
+        &args.files,
+    )?;
+    Some(refused(
+        message.to_owned(),
+        code::USAGE_ERROR,
+        "--retire-definitions",
+    ))
 }
 
 /// The rules deployed earlier whose file is gone (#1713).
@@ -506,13 +525,94 @@ fn with_retirements(
         .iter()
         .map(|retirement| retirement.change().to_json())
         .collect();
+    let counted = found
+        .retirements
+        .iter()
+        .map(super::deploy_retire::Retirement::change)
+        .collect();
+    append_changes(dry, rows, counted);
+}
+
+/// The entries of `sysdig-falco.toml` in the plan (#3457): one row per entry
+/// and tenant in `changes`, the ones a run writes or deletes counted in the
+/// tally. A file that breaks a constraint fails the plan, as a run would stop.
+fn with_definitions(
+    dry: &mut DryRun,
+    args: &Args,
+    workspace: &opentide_workspace::Workspace,
+    owned: &Owned,
+) {
+    if !dry.outcome.ok() {
+        return;
+    }
+    let Ok(runs) = opentide_compile::strategy::parse_strategies(
+        &args.strategies,
+        &owned.statuses,
+        "--strategy",
+    ) else {
+        return;
+    };
+    // The rules the plan sends to each Sysdig tenant: what a narrowed run's
+    // entries are named by.
+    let mut rules: indexmap::IndexMap<String, Vec<String>> = indexmap::IndexMap::new();
+    if let Some(Json::Object(tenants)) = dry
+        .result
+        .get("tenants")
+        .and_then(|platforms| platforms.get(super::deploy_definitions::PLATFORM))
+    {
+        for (tenant, uuids) in tenants {
+            if let Json::Array(uuids) = uuids {
+                rules.insert(
+                    tenant.clone(),
+                    uuids
+                        .iter()
+                        .filter_map(Json::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                );
+            }
+        }
+    }
+    let run = super::deploy_definitions::plan(&super::deploy_definitions::Search {
+        workspace,
+        owned,
+        runs: &runs,
+        platform: args.platform.as_deref(),
+        retire: args.retire_definitions,
+        selecting: !args.uuids.is_empty() || !args.files.is_empty(),
+        rules: &rules,
+    });
+    if let Some(issue) = run.issues.first() {
+        let message = run
+            .issues
+            .iter()
+            .map(|issue| format!("{}: {}", issue.code, issue.message))
+            .collect::<Vec<_>>()
+            .join("; ");
+        *dry = failed_with(issue.code, message);
+        return;
+    }
+    if run.is_empty() {
+        return;
+    }
+    let rows = super::deploy_definitions::rows(&run, workspace);
+    if rows.is_empty() {
+        return;
+    }
+    append_changes(dry, rows, run.changes());
+}
+
+/// *rows* added to the plan's `changes`, *counted* added to its tally: the
+/// message, the summary and a plan of these rows alone, not a skipped run.
+fn append_changes(dry: &mut DryRun, rows: Vec<Json>, counted: Vec<opentide_compile::plan::Change>) {
     let mut changes: Vec<Json> = match dry.result.get("changes") {
         Some(Json::Array(items)) => items.clone(),
         _ => Vec::new(),
     };
-    changes.extend(rows);
-    let planned: Vec<opentide_compile::plan::Change> =
+    let mut planned: Vec<opentide_compile::plan::Change> =
         changes.iter().filter_map(change_of).collect();
+    changes.extend(rows);
+    planned.extend(counted);
     let mut platforms: Vec<&str> = planned.iter().map(|c| c.platform.as_str()).collect();
     platforms.sort_unstable();
     platforms.dedup();
@@ -886,6 +986,10 @@ fn row_style(action: &str) -> (&'static str, &'static str, Style) {
             AnsiColor::Magenta.on_default().bold(),
         ),
         "delete" => ("×", "delete", AnsiColor::Red.on_default().bold()),
+        // A Falco definition's own actions (#3457).
+        "replace" => ("~", "replace", AnsiColor::Yellow.on_default().bold()),
+        "retire" => ("×", "retire", AnsiColor::Red.on_default().bold()),
+        "retirable" => (glyphs::SKIP, "retirable", Style::new().dimmed()),
         // A dry run that read the tenant (#3437).
         "unchanged" => (glyphs::OK, "unchanged", Style::new().dimmed()),
         "absent" => (glyphs::SKIP, "absent", Style::new().dimmed()),
@@ -970,6 +1074,9 @@ fn plan_row(row: &Json, payloads: Option<&Json>) -> Vec<Text> {
     };
     let mut status = match row.get("status") {
         // A rule whose file is gone (#1713).
+        _ if row.get("retired") == Some(&Json::Bool(true)) && row.get("kind").is_some() => {
+            "definition file deleted".to_owned()
+        }
         _ if row.get("retired") == Some(&Json::Bool(true)) => "rule file deleted".to_owned(),
         Some(Json::Str(status)) if !status.is_empty() => {
             format!("status {status}")

@@ -259,7 +259,84 @@ pub fn replay(root: &Path, env: &Env, state_commit: &str) -> Result<Replayed, Re
             result.written.push(path.to_owned());
         }
     }
+    replay_falco(root, &lookup, state_commit, &mut result)?;
     Ok(result)
+}
+
+/// The Sysdig Falco definitions' state files (`.opentide/states/sysdig-falco/`,
+/// deployment-state 1.16): the same replay, per entry, by (kind, name,
+/// append): an entry this run added or changed is set on the tip's file, one
+/// it removed is removed (a file left with no entry is deleted), and every
+/// entry it did not touch keeps the tip's value.
+#[expect(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "a state file is named <tenant>.json in lower case; git lists the paths as committed"
+)]
+fn replay_falco(
+    root: &Path,
+    lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    state_commit: &str,
+    result: &mut Replayed,
+) -> Result<(), ReplayError> {
+    use opentide_workspace::sysdig_falco::{self, Key, State, StateEntry};
+    let changes =
+        opentide_compile::git::commit_changes(root, lookup, state_commit, sysdig_falco::STATE_DIR)
+            .map_err(|error| ReplayError::Git(error.message()))?;
+    let entries = |bytes: Option<&[u8]>| -> IndexMap<Key, StateEntry> {
+        bytes
+            .and_then(|bytes| serde_json::from_slice::<State>(bytes).ok())
+            .map(|state| {
+                state
+                    .entries
+                    .into_iter()
+                    .filter_map(|entry| Some((entry.key()?, entry)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    for change in changes
+        .iter()
+        .filter(|change| change.path.ends_with(".json"))
+    {
+        let path = change.path.as_str();
+        let tenant = Path::new(path)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let base = entries(change.before.as_deref());
+        let ours = entries(change.after.as_deref());
+        let mut tip = sysdig_falco::load_state(&OsFs, root, &tenant).map_err(ReplayError::State)?;
+        let keys: BTreeSet<&Key> = base.keys().chain(ours.keys()).collect();
+        for key in keys {
+            if base.get(key) == ours.get(key) {
+                continue;
+            }
+            let theirs = tip.get(key).map(|entry| entry.id.clone());
+            let id = |entry: Option<&StateEntry>| entry.map(|entry| entry.id.clone());
+            if theirs != id(base.get(key)) && theirs != id(ours.get(key)) {
+                result.conflicts.push(format!(
+                    "deployment_state_conflict {path} {}/{}: kept {:?}, the default branch had {:?}",
+                    key.kind.as_str(),
+                    key.name,
+                    id(ours.get(key)),
+                    theirs
+                ));
+            }
+            match ours.get(key) {
+                Some(entry) => tip.put(entry.clone()),
+                None => {
+                    tip.remove(key);
+                }
+            }
+        }
+        sysdig_falco::save_state(&OsFs, root, &tip).map_err(ReplayError::Io)?;
+        if tip.entries.is_empty() {
+            result.removed.push(path.to_owned());
+        } else {
+            result.written.push(path.to_owned());
+        }
+    }
+    Ok(())
 }
 
 /// The command's name in its `--json` document.
@@ -404,6 +481,69 @@ mod tests {
                 .unwrap();
         assert!(text.contains("\"lab\": \"9\""), "{text}");
         assert!(text.contains("\"soc\": \"2\""), "{text}");
+    }
+
+    /// The Sysdig Falco state files replay by entry: this run's new entry is
+    /// set, its removed one is removed, the tip's other entries stay.
+    #[test]
+    fn a_falco_state_file_is_replayed_by_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = |entries: &[(&str, &str, bool, &str)]| {
+            let listed: Vec<String> = entries
+                .iter()
+                .map(|(kind, name, append, id)| {
+                    format!(
+                        "{{\"append\": {append}, \"id\": \"{id}\", \"kind\": \"{kind}\", \"name\": \"{name}\"}}"
+                    )
+                })
+                .collect();
+            let text = format!(
+                "{{\"entries\": [{}], \"schema\": \"sysdig.falco.state::1.0\", \"tenant\": \"eu3\"}}\n",
+                listed.join(",")
+            );
+            let path = root.join(".opentide/states/sysdig-falco/eu3.json");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        git_in(root, &["init", "-q"]);
+        file(&[("list", "a", false, "1"), ("macro", "m", true, "2")]);
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-qm", "base"]);
+        // This run created list `b` and removed append `m`.
+        file(&[("list", "a", false, "1"), ("list", "b", false, "3")]);
+        git_in(root, &["commit", "-qam", "ours"]);
+        // The tip: a concurrent run gave `a` another id and added list `c`.
+        file(&[
+            ("list", "a", false, "9"),
+            ("list", "c", false, "4"),
+            ("macro", "m", true, "2"),
+        ]);
+        let result = replay(root, &no_env(), "HEAD").unwrap();
+        assert_eq!(result.written, [".opentide/states/sysdig-falco/eu3.json"]);
+        assert!(result.conflicts.is_empty(), "{:?}", result.conflicts);
+        let text =
+            std::fs::read_to_string(root.join(".opentide/states/sysdig-falco/eu3.json")).unwrap();
+        let held: Vec<(String, String)> = serde_json::from_str::<serde_json::Value>(&text).unwrap()
+            ["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                (
+                    entry["name"].as_str().unwrap().to_owned(),
+                    entry["id"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            held,
+            [
+                ("a".into(), "9".into()),
+                ("b".into(), "3".into()),
+                ("c".into(), "4".into())
+            ]
+        );
     }
 
     /// A Sysdig binding whose policies alone this run changed is replayed
