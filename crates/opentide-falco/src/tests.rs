@@ -1989,3 +1989,22 @@ fn evt_around_takes_only_equals_with_its_argument() {
         assert!(errors_of("evt.around[1404996934793590564] = 1000", &ctx).is_empty());
     }
 }
+
+/// `falco_newer_syntax` finds what needs a recent libsinsp anywhere in the
+/// condition: under a `not`, on the left of a unary check, and inside a
+/// transformer.
+#[test]
+fn newer_syntax_is_found_under_not_unary_checks_and_transformers() {
+    let plain = Context::default();
+    for text in [
+        "evt.type = execve and not proc.name = anyof (a, b)",
+        "evt.type = execve and concat(proc.name, \"-\", proc.pname) exists",
+        "evt.type = execve and concat(proc.name, \"-\", proc.pname) = a-b",
+    ] {
+        assert!(
+            codes_of(text, &plain).contains(&codes::FALCO_NEWER_SYNTAX.to_string()),
+            "{text}: {:?}",
+            codes_of(text, &plain)
+        );
+    }
+}
