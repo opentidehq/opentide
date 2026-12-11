@@ -2518,6 +2518,32 @@ fn sysdig_a_rule_takes_the_tenants_listed_policies_of_its_sources_type() {
     assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
 }
 
+/// A listed policy that is disabled on the tenant is the warning
+/// `sysdig_policy_disabled` once a tenant run, not once a rule.
+#[test]
+fn sysdig_a_disabled_listed_policy_is_warned_once_a_tenant_run() {
+    let stand = Stand::new(&["Other rule"]);
+    stand.arm(|held| held.policy["enabled"] = false.into());
+    stand.hold_rule(42, 7);
+    let (outcomes, _, _) = run_on(
+        &stand,
+        vec![update_of("STAGING", None), update_of("STAGING", None)],
+    );
+    let counted: Vec<usize> = outcomes
+        .iter()
+        .map(|outcome| {
+            outcome
+                .as_ref()
+                .unwrap()
+                .warnings
+                .iter()
+                .filter(|warning| warning.code == sysdig::POLICY_DISABLED)
+                .count()
+        })
+        .collect();
+    assert_eq!(counted, [1, 0]);
+}
+
 /// sysdig-1.1, Tenant policy checks: a policy the tenant setup lists that the
 /// tenant lacks (`sysdig_policy_missing`) or that Sysdig manages
 /// (`sysdig_policy_managed`) is the tenant's fault, reported once, before the

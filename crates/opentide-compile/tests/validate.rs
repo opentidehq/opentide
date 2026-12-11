@@ -301,6 +301,20 @@ fn a_sysdig_rule_no_tenant_policy_holds_fails_validate() {
     assert!(issue.message.contains("type falco"), "{}", issue.message);
     assert!(codes(&validate(&corpus_with(&no_edit, &snapshot("falco")), None)).is_empty());
     assert!(codes(&validate(&corpus(&no_edit), None)).is_empty());
+    // A tenant that lists no policy at all is the certain case, reported
+    // with no snapshot to say.
+    let none = (
+        SYSDIG_TENANT,
+        "\n[[tenants.setup.policies]]\nid = 7\nname = \"opentide managed detections\"",
+        "",
+    );
+    let validation = validate(&corpus(&[none]), None);
+    assert_eq!(codes(&validation), ["sysdig_policy_required"]);
+    assert!(
+        !validation.report.issues[0].message.contains("snapshot"),
+        "{}",
+        validation.report.issues[0].message
+    );
     // The same tenant, taking only RELEASE: the STAGING rule never reaches it.
     let release_only = (
         SYSDIG_TENANT,

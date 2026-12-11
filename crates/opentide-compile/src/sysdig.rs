@@ -725,7 +725,7 @@ fn joins_a_policy(
     // A tenant that lists no policy at all is the certain case: no rule
     // joins one, with no snapshot to say.
     if listed.is_empty() {
-        return Err(policy_required(tenant, source, kind));
+        return Err(policy_required(tenant, source, kind, false));
     }
     let Some(types) = cx.sysdig_policy_types.get(deploy::tenant_name(tenant)) else {
         return Ok(());
@@ -736,7 +736,7 @@ fn joins_a_policy(
     if joined {
         Ok(())
     } else {
-        Err(policy_required(tenant, source, kind))
+        Err(policy_required(tenant, source, kind, true))
     }
 }
 
@@ -780,13 +780,17 @@ pub fn listed_policies(tenant: &Tenant) -> Vec<i64> {
 
 /// `sysdig_policy_required`: a rule of `source` that would join no policy
 /// on `tenant`, none of whose listed policies has the type `kind`.
-fn policy_required(tenant: &Tenant, source: &str, kind: &str) -> CompileError {
+fn policy_required(tenant: &Tenant, source: &str, kind: &str, typed: bool) -> CompileError {
+    let why = if typed {
+        format!("the tenant lists none of type {kind} (its source is {source}) in its snapshot")
+    } else {
+        "the tenant lists no policy".to_owned()
+    };
     CompileError::new(
         CompileCode::SysdigPolicyRequired,
         format!(
-            "tenant {:?}: the rule joins no Sysdig policy: its block names no policies, and the \
-             tenant lists none of type {kind} (its source is {source}) in its snapshot; Sysdig \
-             runs only the rules a policy holds",
+            "tenant {:?}: the rule joins no Sysdig policy: its block names no policies, and \
+             {why}; Sysdig runs only the rules a policy holds",
             deploy::tenant_name(tenant)
         ),
         Some(

@@ -1462,7 +1462,7 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
     );
     // Rule 99 is gone (404); the token may not read rule 401 (403), which
     // stops the tenant: rule 402 is never sent.
-    let (proxy, env, _ca) = replay("sysdig/deploy", &[36, 43], "SYSDIG_SECURE_API_TOKEN");
+    let (proxy, env, _ca) = replay("sysdig/deploy", &[37, 36, 43], "SYSDIG_SECURE_API_TOKEN");
     let (sent, _) = deploy(
         ws.path(),
         "sysdig",
@@ -2132,6 +2132,76 @@ fn sysdig_a_rule_that_would_join_no_policy_fails_its_row_by_code() {
         ),
         "{out}"
     );
+}
+
+/// sysdig-1.1, Tenant policy checks: `opentide deploy` begins the tenant, so a
+/// policy the tenant setup lists that the tenant lacks (`sysdig_policy_missing`)
+/// or that Sysdig manages (`sysdig_policy_managed`) fails the tenant once,
+/// before any write: no rule is sent, and each is not attempted.
+#[test]
+fn sysdig_a_listed_policy_the_tenant_lacks_or_manages_sends_nothing() {
+    use wiremock::matchers::{method, path};
+    for (listing, code, text) in [
+        (
+            serde_json::json!([{"id": 7, "name": "p7", "type": "falco", "version": 1, "ruleNames": []}]),
+            "sysdig_policy_missing",
+            "policy 99 is not on the tenant",
+        ),
+        (
+            serde_json::json!([
+                {"id": 7, "name": "p7", "type": "falco", "version": 1, "ruleNames": []},
+                {"id": 99, "name": "Sysdig's", "type": "falco", "isDefault": true, "templateId": 6, "version": 1, "ruleNames": []}
+            ]),
+            "sysdig_policy_managed",
+            "policy 99 ('Sysdig's') is Sysdig-managed",
+        ),
+    ] {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(wiremock::MockServer::start());
+        rt.block_on(
+            wiremock::Mock::given(method("GET"))
+                .and(path("/api/v2/policies"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(listing))
+                .mount(&server),
+        );
+        let uuid = "00000000-0000-4000-8099-0000000000b9";
+        let block = "  sysdig:\n    schema: platform::sysdig::1.1\n    status: STAGING\n    condition: \
+                     spawned_process and container\n    tags: [container]\n";
+        let ws = workspace(
+            "sysdig",
+            "lab",
+            &format!(
+                "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\
+                 policies = [{{ id = 7 }}, {{ id = 99 }}]\n",
+                server.uri()
+            ),
+            &[("a.yaml", rule("Listed rule", uuid, "Listed.", block))],
+        );
+        let (exit, out, err) = cli(
+            ws.path(),
+            &[
+                "--json",
+                "deploy",
+                "--platform",
+                "sysdig",
+                "--strategy",
+                "PREVIEW",
+                "--all",
+            ],
+            &[("SYSDIG_SECURE_API_TOKEN", "token".to_owned())],
+        );
+        assert_eq!(exit, 1, "{err}\n{out}");
+        let requests = rt.block_on(server.received_requests()).unwrap();
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.method.as_str() == "GET"),
+            "{requests:?}"
+        );
+        assert!(out.contains(code), "{code}: {out}");
+        assert!(out.contains(text), "{text}: {out}");
+        assert!(out.contains("not_attempted"), "{out}");
+    }
 }
 
 /// Under `OPENTIDE_PROGRESS=json` every row of `results` has its `rule`

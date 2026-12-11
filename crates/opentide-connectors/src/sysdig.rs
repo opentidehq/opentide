@@ -339,6 +339,9 @@ pub struct PolicyIndex {
     /// The policy ids already reported `sysdig_policy_renamed` in this run:
     /// each once a tenant run, not once a rule.
     renamed: Mutex<std::collections::BTreeSet<String>>,
+    /// The policy ids already warned `sysdig_policy_disabled` in this run:
+    /// each once a tenant run, not once a rule.
+    disabled: Mutex<std::collections::BTreeSet<String>>,
 }
 
 impl PolicyIndex {
@@ -1560,8 +1563,24 @@ async fn check_policies(
     let listed = client.listed_policies().await?;
     preflight::check_policies(&listed, wanted, &source_of(&rule.body), client.tenant())?;
     if !rule.disable {
+        // Once a tenant run for each policy, never once a rule.
+        let fresh: Vec<PolicyRef> = {
+            let mut seen = client
+                .policies
+                .disabled
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            wanted
+                .iter()
+                .filter(|policy| {
+                    let PolicyRef::Id(id) = policy;
+                    seen.insert(id.to_string())
+                })
+                .cloned()
+                .collect()
+        };
         outcome.warnings.extend(
-            preflight::disabled(&listed, wanted, client.tenant())
+            preflight::disabled(&listed, &fresh, client.tenant())
                 .into_iter()
                 .map(|detail| Warning {
                     event: POLICY_DISABLED,
