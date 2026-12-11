@@ -1,0 +1,28 @@
+# A sequence of one step: Datadog needs at least two.
+# Expected constraint code: datadog_sequence.
+name: Datadog sequence of one step
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000145
+  schema: rule::1.0
+  version: 1
+  created: "2026-12-11"
+  modified: "2026-12-11"
+  tlp: clear
+  author: Detection Engineering
+description: |
+  A sequence of one step: Datadog needs at least two.
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: STAGING
+    queries:
+      - name: failed_logins
+        query: source:okta @evt.outcome:FAILURE
+    detection:
+      method: sequence
+      steps:
+        - name: brute_force
+          condition: failed_logins > 10
+          window: 1h
+    cases:
+      - condition: brute_force > 0

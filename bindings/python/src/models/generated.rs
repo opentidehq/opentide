@@ -2130,6 +2130,20 @@ py_model! {
         max: Option<String> = "The cases compare this numeric field's maximum.",
         new_value: Option<Vec<String>> = "`method: new_value` only: one to five fields whose unseen values trigger.",
         location: Option<String> = "`method: impossible_travel` only: the field whose geolocation is compared between two\nevents of a user. Default: `@network.client.geoip`.",
+        rules: Option<Vec<String>> = "`from: signals` only: the UUIDs of other opentide rules whose signals the query counts.\nDeploy matches their Datadog ids.",
+    }
+}
+
+py_model! {
+    DatadogStep = schema::objects::platform::datadog::DatadogStep, "DatadogStep", "One step of a sequence (`DatadogStep`).";
+    identifier = ;
+    schema_alias = ;
+    rule = ;
+    fields {
+        name: String = "What case conditions call the step: `[a-z][a-z0-9_]*`, unique among the steps.",
+        condition: String = "Comparisons of query names, in the condition grammar, with whole numbers: `failed > 5`.",
+        window: String = "The window the step's condition is tested over: `1m` to `1d`, a `detection.window` value\nother than `0`.",
+        within: Option<String> = "Every step but the first: how soon after the step before it this one must match, `1m` to\n`1d`. Not set on the first step.",
     }
 }
 
@@ -2139,8 +2153,8 @@ py_model! {
     schema_alias = ;
     rule = ;
     fields {
-        method: Option<schema::objects::platform::datadog::DatadogMethod> = "`threshold`, `new_value`, `anomaly`, or `impossible_travel`. Default: `threshold`.",
-        window: Option<String> = "The sliding window the cases are tested over: `0`, `1m`, `5m`, `10m`, `15m`, `30m`, `1h`,\n`2h`, `3h`, `6h`, `12h`, or `1d`. Default: `5m`. `anomaly`: `30m` only, the window Datadog\nstores. Not set with `new_value`, which has no window.",
+        method: Option<schema::objects::platform::datadog::DatadogMethod> = "`threshold`, `new_value`, `anomaly`, `impossible_travel`, `third_party`, or `sequence`. Default:\n`threshold`.",
+        window: Option<String> = "The sliding window the cases are tested over: `0`, `1m`, `5m`, `10m`, `15m`, `30m`, `1h`,\n`2h`, `3h`, `6h`, `12h`, or `1d`. Default: `5m`. `anomaly`: `30m` only, the window Datadog\nstores. Not set with `new_value` or `sequence`, which have none.",
         learning: Option<String> = "How long Datadog learns what is normal. `new_value`: `0d` to `30d` (default `1d`).\n`anomaly`: `1h`, `6h`, `12h`, `1d`, `2d`, `7d`, or `14d`. `impossible_travel`: `1d` to `30d`,\na baseline of each user's locations.",
         learning_threshold: Option<i64> = "`new_value` only, instead of `learning`: learn until a value has been seen this many times,\n`0` or `1`.",
         forget_after: Option<String> = "`new_value` only, required: a learned value unseen for this long is new again, `1d` to `30d`,\nat least `learning`.",
@@ -2148,6 +2162,10 @@ py_model! {
         tolerance: Option<i64> = "`anomaly` only: how far above the baseline counts as anomalous, 1 to 5.",
         baseline_user_locations: Option<bool> = "`impossible_travel` only: learn each user's usual locations first. Default: `true` when\n`learning` is set (its duration), else `false`; `true` alone takes Datadog's duration.",
         detect_ip_transitions: Option<bool> = "`impossible_travel` only: detect transitions between IP addresses of the same user.",
+        signal_title: Option<String> = "`third_party` only: the signal's title, with template variables such as `{{@title}}`.",
+        default_severity: Option<schema::objects::platform::datadog::DatadogSeverity> = "`third_party` only: the severity of a finding no case matches. Default: from\n`response.alert_severity`, else `info`.",
+        default_notify: Option<Vec<String>> = "`third_party` only: who is notified of a finding no case matches, as a case's `notify`.",
+        steps: Option<Vec<schema::objects::platform::datadog::DatadogStep>> = "`sequence` only: two to ten steps, in the order they must match.",
     }
 }
 
@@ -2157,8 +2175,9 @@ py_model! {
     schema_alias = ;
     rule = ;
     fields {
-        condition: Option<String> = "Comparisons of query names with whole numbers or other queries, joined by `&&` or `||`, grouped\nby parentheses, two conditions ordered by `THEN`: `failed > 10 && success > 0`. Required with\n`threshold`; under `anomaly`, the number is a percentile (0.95, 0.99, 0.995, or 0.999); none\nwith `new_value`.",
-        name: Option<String> = "The case's name. Required, and unique, when the block has more than one case.",
+        condition: Option<String> = "Comparisons of query names with whole numbers or other queries, joined by `&&` or `||`, grouped\nby parentheses, two conditions ordered by `THEN`: `failed > 10 && success > 0`. Required with\n`threshold` and `sequence` (whose conditions name steps); under `anomaly`, the number is a\npercentile (0.95, 0.99, 0.995, or 0.999); none with `new_value`, `impossible_travel`, or\n`third_party`.",
+        name: Option<String> = "The case's name. Required, and unique, when the block has more than one case, but under\n`third_party`.",
+        query: Option<String> = "`third_party` only, required there: the findings of the root queries this case takes, in the\nDatadog search syntax.",
         severity: Option<schema::objects::platform::datadog::DatadogSeverity> = "`info`, `low`, `medium`, `high`, or `critical`. Default: from `response.alert_severity`, else\n`info`.",
         notify: Option<Vec<String>> = "Tenant notification aliases or raw `@handles`. Left out in a `PREVIEW` deploy.",
     }
@@ -2175,6 +2194,29 @@ py_model! {
         max_duration: Option<String> = "The signal closes this long after its first match: a `detection.window` value, at least the\nwindow. Default: `1d`.",
         downgrade_non_production: Option<bool> = "One severity level lower when the `env` tag starts with `staging`, `test`, or `dev`. Default:\n`false`.",
         group_in_notification_title: Option<bool> = "Notifications put the group-by values in their title. Default: `false`.",
+    }
+}
+
+py_model! {
+    DatadogSchedule = schema::objects::platform::datadog::DatadogSchedule, "DatadogSchedule", "When a scheduled rule runs (`DatadogSchedule`).";
+    identifier = ;
+    schema_alias = ;
+    rule = ;
+    fields {
+        rrule: String = "When the rule runs: an RFC 5545 recurrence rule without its `RRULE:` prefix, in upper case:\n`FREQ=HOURLY;INTERVAL=1`.",
+        timezone: String = "The IANA time zone the rule's times are read in: `UTC`, `Europe/Brussels`.",
+        start: Option<String> = "The first run, local time in `timezone`, as `YYYY-MM-DDThh:mm:ss`. With `start`, runs are at\nleast 30 minutes apart.",
+    }
+}
+
+py_model! {
+    DatadogCalculatedField = schema::objects::platform::datadog::DatadogCalculatedField, "DatadogCalculatedField", "A field computed from each event of a scheduled rule (`DatadogCalculatedField`).";
+    identifier = ;
+    schema_alias = ;
+    rule = ;
+    fields {
+        name: String = "What queries call the field, as `#name` in a search or in `group_by`: a letter, then letters,\ndigits, `_`, `.`, or `-`; unique in the block.",
+        expression: String = "How the field is computed from the event, in Datadog's calculated field syntax:\n`lower(@network.client.host)`.",
     }
 }
 
@@ -2197,6 +2239,8 @@ py_model! {
         signal: Option<schema::objects::platform::datadog::DatadogSignal> = "What happens to the signal: grouping, how long it stays open, how it reads.",
         message: Option<String> = "The signal's message: Markdown with Datadog template variables. Default: derived from the\nrule's description and response.",
         tags: Option<Vec<String>> = "Datadog tags, added to the derived ones, such as `team:identity`. Datadog keeps their case on the\nrule; signals show them in lower case.",
+        schedule: Option<schema::objects::platform::datadog::DatadogSchedule> = "Run the rule on a schedule instead of in real time. Default: real time.",
+        calculated_fields: Option<Vec<schema::objects::platform::datadog::DatadogCalculatedField>> = "Fields computed from each event, which the queries read as `#name`. Scheduled rules only.",
     }
 }
 
@@ -2228,6 +2272,8 @@ pub mod models {
     #[pymodule_export]
     use super::CrowdstrikeSchedule;
     #[pymodule_export]
+    use super::DatadogCalculatedField;
+    #[pymodule_export]
     use super::DatadogCase;
     #[pymodule_export]
     use super::DatadogConfig;
@@ -2236,7 +2282,11 @@ pub mod models {
     #[pymodule_export]
     use super::DatadogQuery;
     #[pymodule_export]
+    use super::DatadogSchedule;
+    #[pymodule_export]
     use super::DatadogSignal;
+    #[pymodule_export]
+    use super::DatadogStep;
     #[pymodule_export]
     use super::DefenderAccountMapping;
     #[pymodule_export]
