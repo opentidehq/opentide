@@ -73,9 +73,10 @@ fn lucene_9_refuses_what_only_the_last_operator_makes_too_complex_or_too_large()
 /// is not. (Found by the review of #2727, not filed.)
 #[test]
 fn lucene_9_refuses_a_repeat_by_the_size_of_its_expansion() {
-    // Not refused up front; minimizing its expansion then runs out of the
-    // check's budget, which is no verdict (#2899), not a refusal.
-    assert_eq!(check(".{10000,}", Stack::Es8), Verdict::Unchecked);
+    // Not refused up front; its expansion is built and minimized (by
+    // Hopcroft's refinement, #3487: Moore's rounds ran out of the budget,
+    // #2899), and its 10,000 states in a row are past the recursion limit.
+    assert_eq!(check(".{10000,}", Stack::Es8), Verdict::TooLarge);
     assert_eq!(check(".{10001,}", Stack::Es8), Verdict::TooComplex);
     assert_eq!(check(".{1,10000}", Stack::Es8), Verdict::TooLarge);
     assert_eq!(check(".{1,10001}", Stack::Es8), Verdict::TooComplex);

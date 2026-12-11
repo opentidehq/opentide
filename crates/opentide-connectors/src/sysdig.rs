@@ -1393,6 +1393,27 @@ async fn run(
         Action::Create => return create(client, rule, &wanted, None, &[], outcome).await,
         Action::Update(rule_id) => rule_id,
     };
+    // A block that became a tuning, or stopped being one, needs a
+    // replacement (sysdig-1.1 1.8), which #3449 makes. Until then it fails
+    // here, before any write, as a rename does.
+    if let Some(recorded) = &rule.recorded
+        && recorded.tuning != rule.tuning
+    {
+        let (was, is) = if recorded.tuning {
+            ("a tuning", "a rule")
+        } else {
+            ("a rule", "a tuning")
+        };
+        return Err(ApiError::request(
+            None,
+            format!(
+                "update rule {rule_id}: deployment state records it as {was}, and the block now \
+                 makes it {is}; that needs a replacement, which opentide does not make yet \
+                 (#3449); nothing was changed"
+            ),
+        )
+        .into());
+    }
     let Some(remote) = client.get_rule(rule_id).await? else {
         return recreate(client, rule, &wanted, rule_id, outcome).await;
     };
@@ -1557,13 +1578,15 @@ async fn create(
     // Recorded at once, in no policy: a join that fails leaves a binding the
     // next deploy updates (sysdig-1.1, Lifecycle).
     outcome.state = IdChange::Record(id);
-    outcome.binding = Some(binding(&rule.name, BTreeSet::new()));
+    outcome.binding = Some(binding(rule, BTreeSet::new()));
     reconcile(client, rule, recorded, outcome).await
 }
 
-/// The binding of the rule *name*, recorded in *held*.
-fn binding(name: &str, held: BTreeSet<i64>) -> Recorded {
-    Recorded::new(name, held.into_iter().collect::<Vec<i64>>())
+/// The binding of *rule*, recorded in *held*: a tuning's says so
+/// (deployment-state 1.15).
+fn binding(rule: &RuleDeploy, held: BTreeSet<i64>) -> Recorded {
+    Recorded::new(rule.name.clone(), held.into_iter().collect::<Vec<i64>>())
+        .with_tuning(rule.tuning)
 }
 
 /// Brings the rule's policy membership to what the block wants (sysdig-1.1,
@@ -1600,7 +1623,7 @@ async fn reconcile(
         recorded.iter().copied().collect()
     };
     let mut held = recorded.clone();
-    outcome.binding = Some(binding(&rule.name, held.clone()));
+    outcome.binding = Some(binding(rule, held.clone()));
     let leaving: BTreeSet<i64> = if rule.disable {
         recorded.union(&desired_ids).copied().collect()
     } else {
@@ -1609,7 +1632,7 @@ async fn reconcile(
                 .edit_policy(&id.to_string(), name, Edit::Join(&rule.name))
                 .await?;
             held.insert(*id);
-            outcome.binding = Some(binding(&rule.name, held.clone()));
+            outcome.binding = Some(binding(rule, held.clone()));
         }
         recorded.difference(&desired_ids).copied().collect()
     };
@@ -1624,7 +1647,7 @@ async fn reconcile(
                     .await?;
             }
             held.remove(&id);
-            outcome.binding = Some(binding(&rule.name, held.clone()));
+            outcome.binding = Some(binding(rule, held.clone()));
         }
     }
     if !rule.tuning {
@@ -2013,16 +2036,19 @@ impl Deployer for Sysdig {
         Box::pin(async move { self.open(cx).await.map(|()| tenant_state()) })
     }
 
-    /// One rule, from the compiled body alone: its name and whether it is a
-    /// tuning are read from the body (`name`, `details.append`), a
-    /// [`Operation::Disable`] disables, and the rule joins (or, disabled,
-    /// leaves) the request's runtime policies ([`DeployRequest::policies`]:
-    /// the block's), else the tenant's (its setup's `policies`), as
-    /// `opentide deploy` chooses them. A recorded rule the tenant lost is
-    /// created again and its new id returned, unless the request refuses it
-    /// ([`DeployRequest::recreate_refusal`]). A delete sent without a body
-    /// reads the rule's name from the tenant, to take it out of the
-    /// policies. A created rule's id is the [`RULE_CREATED`] event.
+    /// One rule. A create, update or disable reads its name and whether it
+    /// is a tuning from the compiled body (`name`, `details.append`); a
+    /// [`Operation::Disable`] disables. Its runtime policies are the
+    /// request's ([`DeployRequest::policies`]: the block's), else the
+    /// tenant's (its setup's `policies`), as `opentide deploy` chooses them,
+    /// reconciled against the binding ([`DeployRequest::recorded`]); an
+    /// update whose binding's `tuning` differs from the body's is refused
+    /// before any write. A recorded rule the tenant lost is created again
+    /// and its new id returned, unless the request refuses it
+    /// ([`DeployRequest::recreate_refusal`]). A delete takes the name and
+    /// whether the rule is a tuning from its binding, with no `GET`; only a
+    /// delete with neither binding nor body reads the rule. A created rule's
+    /// id is the [`RULE_CREATED`] event.
     ///
     /// A rule Sysdig refuses fails with [`REQUEST_FAILED`] and its status
     /// ([`RATE_LIMITED`], [`POLICY_WRITE_CONFLICT`] or [`RULE_WRITE_DROPPED`]
@@ -2049,25 +2075,30 @@ impl Deployer for Sysdig {
                 .clone()
                 .unwrap_or_else(|| cx.tenant.list("policies").to_vec());
             let mut body: Option<Json> = serde_json::from_slice(&request.body).ok();
-            if request.operation == Operation::Delete && identity(body.as_ref()).0.is_empty() {
-                // A delete sent without a body (a prune) reads the rule: to
-                // find the policies that hold its name, and whether it is a
-                // tuning, whose name is its base rule's.
-                body = match client.get_rule(&request.rule_id).await {
-                    Ok(body) => body,
-                    Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
-                    Err(Failure::Rule(error)) => return Err(rule_failure((error, None), tenant)),
-                };
-            }
-            let (mut name, tuning) = identity(body.as_ref());
-            if request.operation == Operation::Delete
-                && body.is_some()
-                && let Some(recorded) = &request.recorded
-            {
-                // The name it was deployed under, which a block renamed in
-                // the same change no longer gives.
-                name.clone_from(&recorded.name);
-            }
+            let delete = request.operation == Operation::Delete;
+            let (name, tuning) = match &request.recorded {
+                // A delete or a prune decides from the binding, with no
+                // `GET` (deployment-state 1.15): the name it was deployed
+                // under, which a block renamed in the same change no longer
+                // gives, and whether it is a tuning, whose name is the tuned
+                // rule's.
+                Some(recorded) if delete => (recorded.name.clone(), recorded.tuning),
+                _ => {
+                    if delete && identity(body.as_ref()).0.is_empty() {
+                        // A delete with no binding and no body (the SDK's)
+                        // reads the rule for its name and whether it is a
+                        // tuning.
+                        body = match client.get_rule(&request.rule_id).await {
+                            Ok(body) => body,
+                            Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
+                            Err(Failure::Rule(error)) => {
+                                return Err(rule_failure((error, None), tenant));
+                            }
+                        };
+                    }
+                    identity(body.as_ref())
+                }
+            };
             if name.is_empty() {
                 // No name to find in a policy: the rule is in none of them.
                 policies.clear();

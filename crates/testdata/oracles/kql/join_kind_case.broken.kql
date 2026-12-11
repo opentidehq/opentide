@@ -1,1 +1,0 @@
-SigninLogs | join kind=Inner (SigninLogs) on UserPrincipalName
