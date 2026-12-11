@@ -2328,8 +2328,8 @@ fn read_tenants(
             let (id, recorded) = super::sysdig::read(value).map_err(|problem| {
                 StateError::shape(path, &format!("platforms.{platform}.{tenant} {problem}"))
             })?;
-            let object = recorded.map(|recorded| super::sysdig::object(&id, &recorded));
-            (id, object)
+            let object = super::sysdig::object(&id, &recorded);
+            (id, Some(object))
         } else {
             let serde_json::Value::String(external_id) = value else {
                 return Err(StateError::shape(
@@ -2564,28 +2564,21 @@ impl Shard {
     ///
     /// # Errors
     ///
-    /// When the payload does not serialise: never an empty file in its place.
+    /// When the payload does not serialise, or a Sysdig id has no binding
+    /// object to write (it was set without [`Shard::set_sysdig`]): never an
+    /// empty file, or one the next read refuses, in its place.
     pub fn render(&self) -> std::io::Result<String> {
         let mut payload = self.extra.clone();
         payload.insert("schema".into(), SCHEMA_ID.into());
         payload.insert("object_uuid".into(), self.object_uuid.clone().into());
-        let platforms: serde_json::Map<String, serde_json::Value> = self
-            .platforms
-            .iter()
-            .map(|(platform, tenants)| {
-                (
-                    platform.clone(),
-                    serde_json::Value::Object(
-                        tenants
-                            .iter()
-                            .map(|(tenant, id)| {
-                                (tenant.clone(), self.binding_json(platform, tenant, id))
-                            })
-                            .collect(),
-                    ),
-                )
-            })
-            .collect();
+        let mut platforms = serde_json::Map::new();
+        for (platform, tenants) in &self.platforms {
+            let mut bindings = serde_json::Map::new();
+            for (tenant, id) in tenants {
+                bindings.insert(tenant.clone(), self.binding_json(platform, tenant, id)?);
+            }
+            platforms.insert(platform.clone(), serde_json::Value::Object(bindings));
+        }
         payload.insert("platforms".into(), serde_json::Value::Object(platforms));
         let mut text = pretty_state(&serde_json::Value::Object(payload))?;
         text.push('\n');
@@ -2809,9 +2802,9 @@ mod tests {
                 .contains("has surrounding whitespace")
         );
         assert!(
-            refused(&shard_text(r#"{"sysdig": {"t": "01"}}"#))
+            refused(&shard_text(r#"{"sentinel_one": {"t": "01"}}"#))
                 .message
-                .contains("platforms.sysdig.t: sysdig external id \"01\"")
+                .contains("platforms.sentinel_one.t: sentinel_one external id \"01\"")
         );
         assert!(
             refused(r#"{"schema": "other"}"#)
@@ -2899,7 +2892,7 @@ mod tests {
             ops in proptest::collection::vec(
                 (
                     proptest::bool::ANY,
-                    proptest::sample::select(vec!["sentinel_one", "sysdig", "crowdstrike", "acme"]),
+                    proptest::sample::select(vec!["sentinel_one", "carbon_black_cloud", "crowdstrike", "acme"]),
                     proptest::sample::select(vec!["a", " b ", "\u{e9}", "lab", "Z"]),
                     0i64..40,
                 ),
@@ -2940,7 +2933,7 @@ mod tests {
         let other = "1b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
         fs.write(
             folder.join(format!("{UUID}.json")),
-            shard_text(r#"{"sysdig": {"lab": "42"}}"#),
+            shard_text(r#"{"sentinel_one": {"lab": "42"}}"#),
         );
         fs.write(folder.join(format!("{other}.JSON")), "{ not json");
         fs.write(folder.join("notes.json"), "{}");
@@ -2948,10 +2941,10 @@ mod tests {
         uuids.sort();
         assert_eq!(recorded_uuids(&fs, Path::new("/ws")), uuids);
         assert_eq!(
-            recorded(&fs, Path::new("/ws"), "sysdig", " lab "),
+            recorded(&fs, Path::new("/ws"), "sentinel_one", " lab "),
             [UUID.to_owned()]
         );
-        assert!(recorded(&fs, Path::new("/ws"), "sysdig", "other").is_empty());
+        assert!(recorded(&fs, Path::new("/ws"), "sentinel_one", "other").is_empty());
         assert!(recorded_uuids(&fs, Path::new("/nowhere")).is_empty());
     }
 }

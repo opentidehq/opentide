@@ -135,8 +135,8 @@ pub struct DeployRequest {
     /// What deployment state records for the rule beside its id, on Sysdig
     /// (sysdig-1.1, Deployment state): the name it was deployed under and
     /// the policies deploy put it in, which it reconciles against. `None`
-    /// when the rule has no binding, or a sysdig-1.0 one (the bare id: the
-    /// desired policies are taken as recorded). Other platforms read none.
+    /// when the rule has no binding: no policy is left. Other platforms read
+    /// none.
     pub recorded: Option<opentide_workspace::state::sysdig::Recorded>,
     /// The time the deploy runs at, which a platform stamps on what it
     /// writes (Carbon Black Cloud's report `timestamp`): `None` is now. A run
@@ -366,6 +366,19 @@ impl DeployOutcome {
     #[must_use]
     pub fn sysdig(&self) -> Option<&opentide_workspace::state::sysdig::SysdigBinding> {
         self.sysdig.as_ref()
+    }
+
+    /// The same outcome leaving the Sysdig *binding*: a deployer of the
+    /// `sysdig` platform states one for each rule it creates or updates,
+    /// since deployment state records a Sysdig rule's name and policies
+    /// beside its id, and refuses to record the id alone.
+    #[must_use]
+    pub fn with_sysdig(
+        mut self,
+        binding: opentide_workspace::state::sysdig::SysdigBinding,
+    ) -> Self {
+        self.sysdig = Some(binding);
+        self
     }
 
     /// The same outcome with `warnings`.

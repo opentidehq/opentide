@@ -12,4 +12,4 @@ sysdig_policy_unrecorded: the rule is also in policies deployment state does not
 
 ## How to fix
 
-If the rule belongs in that policy, add its id to the block's `policies` (or the tenant's): the next deploy records it, and a later change of `policies` that drops it takes the rule out. If it does not, remove the rule from the policy in the Sysdig Secure console. A rule first deployed by an earlier opentide reports every policy it was in other than the wanted ones, once; the next deploy records the wanted ones.
+If the rule belongs in that policy, add its id to the block's `policies` (or the tenant's): the next deploy records it, and a later change of `policies` that drops it takes the rule out. If it does not, remove the rule from the policy in the Sysdig Secure console.

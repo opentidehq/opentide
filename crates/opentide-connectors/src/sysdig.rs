@@ -1074,8 +1074,8 @@ pub struct RuleDeploy {
     pub policies: Vec<String>,
     /// What deployment state records beside the id: the policies the rule
     /// was put in, which reconcile leaves when they are no longer desired.
-    /// `None` when unknown (a sysdig-1.0 binding): the desired policies are
-    /// taken as recorded, so nothing is left.
+    /// `None` when state records no binding: none was recorded, so nothing
+    /// is left.
     pub recorded: Option<Recorded>,
     /// Why deployment state cannot take a rule created again, when it
     /// cannot: a recorded
@@ -1222,7 +1222,7 @@ async fn run(
     let recorded = rule
         .recorded
         .as_ref()
-        .map(|recorded| recorded.policies.as_slice());
+        .map_or(&[][..], |recorded| recorded.policies.as_slice());
     reconcile(client, rule, recorded, outcome).await
 }
 
@@ -1250,7 +1250,7 @@ async fn create(
     // next deploy updates (sysdig-1.1, Lifecycle).
     outcome.state = IdChange::Record(id);
     outcome.binding = Some(binding(&rule.name, BTreeSet::new()));
-    reconcile(client, rule, Some(&[]), outcome).await
+    reconcile(client, rule, &[], outcome).await
 }
 
 /// The binding of the rule *name*, recorded in *held*.
@@ -1274,12 +1274,11 @@ fn binding(name: &str, held: BTreeSet<i64>) -> Recorded {
 /// - a policy that holds the rule and is neither recorded nor desired was
 ///   joined by hand: it is left alone and named by `sysdig_policy_unrecorded`.
 ///
-/// *recorded* `None` (a sysdig-1.0 binding) takes the desired policies as
-/// recorded, so nothing is left. A tuning joins no policy and records none.
+/// A tuning joins no policy and records none.
 async fn reconcile(
     client: &Client<'_>,
     rule: &RuleDeploy,
-    recorded: Option<&[i64]>,
+    recorded: &[i64],
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     let wanted = policies(rule);
@@ -1289,10 +1288,7 @@ async fn reconcile(
         named(client, wanted).await?
     };
     let desired_ids: BTreeSet<i64> = desired.iter().map(|(id, _)| *id).collect();
-    let recorded: BTreeSet<i64> = recorded.map_or_else(
-        || desired_ids.clone(),
-        |held| held.iter().copied().collect(),
-    );
+    let recorded: BTreeSet<i64> = recorded.iter().copied().collect();
     let mut held = recorded.clone();
     outcome.binding = Some(binding(&rule.name, held.clone()));
     let leaving: BTreeSet<i64> = if rule.disable {
@@ -1356,7 +1352,7 @@ fn holding(listed: &[Object], name: &str) -> Vec<(i64, String)> {
 }
 
 /// `sysdig_policy_unrecorded` for each listed policy that holds the rule and
-/// is not *known* (recorded or desired): joined by hand, or by sysdig-1.0.
+/// is not *known* (recorded or desired): joined by hand.
 /// Deploy leaves it alone; for a rule disabled, the rule still runs there.
 async fn unrecorded(
     client: &Client<'_>,

@@ -1357,7 +1357,8 @@ fn every_platform_without_tenants_can_be_skipped_with_skip_unconfigured() {
 }
 
 /// A workspace of `platform` whose rules each have their id `state` on the
-/// tenant `lab`: (file, uuid, block, recorded id).
+/// tenant `lab`: (file, uuid, block, recorded id); a Sysdig binding records
+/// the name `Recorded rule` in no policy.
 fn stated(platform: &str, setup: &str, rules: &[(&str, &str, String, &str)]) -> tempfile::TempDir {
     let files: Vec<(&str, String)> = rules
         .iter()
@@ -1367,10 +1368,16 @@ fn stated(platform: &str, setup: &str, rules: &[(&str, &str, String, &str)]) -> 
     let states = ws.path().join(".opentide/states/deployment");
     std::fs::create_dir_all(&states).unwrap();
     for (_, uuid, _, id) in rules {
+        // A Sysdig binding is an object: the rule's name and policies too.
+        let binding = if platform == "sysdig" {
+            format!("{{\"id\": \"{id}\", \"name\": \"Recorded rule\", \"policies\": []}}")
+        } else {
+            format!("\"{id}\"")
+        };
         std::fs::write(
             states.join(format!("{uuid}.json")),
             format!(
-                "{{\"object_uuid\": \"{uuid}\", \"platforms\": {{\"{platform}\": {{\"lab\": \"{id}\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+                "{{\"object_uuid\": \"{uuid}\", \"platforms\": {{\"{platform}\": {{\"lab\": {binding}}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
             ),
         )
         .unwrap();
@@ -1568,7 +1575,7 @@ fn sysdig_recreate_run(uri: &str, token: &str, json: bool) -> (i32, String, Stri
         states.join(format!("{uuid}.json")),
         format!(
             "{{\"object_uuid\": \"{uuid}\", \"platforms\": {{\"sysdig\": \
-             {{\"eu3-production\": \"42\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+             {{\"eu3-production\": {{\"id\": \"42\", \"name\": \"Lost rule\", \"policies\": []}}}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
         ),
     )
     .unwrap();
@@ -9113,7 +9120,20 @@ impl Deployer for StandIn {
             .unwrap()
             .push((request.rule_id.clone(), request.operation));
         let id = (request.operation != Operation::Delete).then(|| self.remote.to_owned());
-        deploying(async move { Ok(DeployOutcome::new(id, request.operation)) })
+        let mut outcome = DeployOutcome::new(id.clone(), request.operation);
+        // Deployment state records a Sysdig rule's name and policies beside
+        // its id, and refuses the id alone.
+        if let (true, Some(id)) = (self.id == "sysdig", id) {
+            outcome = outcome.with_sysdig(opentide_workspace::state::sysdig::SysdigBinding {
+                id,
+                recorded: opentide_workspace::state::sysdig::Recorded {
+                    name: "Stand-in rule".to_owned(),
+                    policies: Vec::new(),
+                    replaces: None,
+                },
+            });
+        }
+        deploying(async move { Ok(outcome) })
     }
 }
 
@@ -9225,7 +9245,12 @@ fn the_registrys_deployer_sends_the_rules_of_the_platforms_that_made_their_own()
                 .join(format!(".opentide/states/deployment/{uuid}.json")),
         )
         .unwrap();
-        assert!(shard.contains(&format!("\"lab\": \"{remote}\"")), "{shard}");
+        let bound = if platform == "sysdig" {
+            format!("\"lab\": {{\n        \"id\": \"{remote}\",")
+        } else {
+            format!("\"lab\": \"{remote}\"")
+        };
+        assert!(shard.contains(&bound), "{shard}");
     }
 }
 
@@ -9445,46 +9470,6 @@ fn sysdig_a_rule_moved_to_another_policy_leaves_the_one_state_records() {
             "\"lab\": {\n        \"id\": \"42\",\n        \"name\": \"Recorded rule\",\n        \
              \"policies\": [\n          102\n        ]\n      }"
         ),
-        "{shard}"
-    );
-}
-
-/// A binding sysdig-1.0 wrote (the bare id) still deploys: the rule joins
-/// 102 and leaves nothing, the policy that held it before is named by
-/// `sysdig_policy_unrecorded`, and the shard is rewritten in the object form.
-#[test]
-fn sysdig_a_bare_id_binding_joins_leaves_nothing_and_is_rewritten() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let stand = SysdigPolicies::new("Recorded rule", &[(101, &["Recorded rule"]), (102, &[])]);
-    let server = stand.mount(&rt);
-    let uuid = "00000000-0000-4000-8099-000000000302";
-    let ws = sysdig_bound(&server, uuid, Some("STAGING"), r#""42""#);
-    let (code, _, err) = cli(
-        ws.path(),
-        &[
-            "deploy",
-            "--platform",
-            "sysdig",
-            "--strategy",
-            "PREVIEW",
-            "--strategy",
-            "RELEASE",
-            "--all",
-        ],
-        &[("SYSDIG_SECURE_API_TOKEN", "token".to_owned())],
-    );
-    assert_eq!(code, 0, "{err}");
-    assert!(err.contains("✓ updated"), "{err}");
-    assert_eq!(stand.holding("Recorded rule"), ["101", "102"]);
-    let warned = err
-        .lines()
-        .find(|line| line.contains("Sysdig policy unrecorded"))
-        .unwrap_or_else(|| panic!("no unrecorded warning in {err}"));
-    assert!(warned.contains("101 ('policy 101')"), "{warned}");
-    let shard = shard_of(ws.path(), uuid);
-    assert!(shard.contains("\"id\": \"42\""), "{shard}");
-    assert!(
-        shard.contains("\"policies\": [\n          102\n        ]"),
         "{shard}"
     );
 }

@@ -117,9 +117,8 @@ impl Sender<'_, '_> {
     }
 
     /// What the rule's Sysdig binding on *tenant* records beside the id: its
-    /// name and policies. `None` without a binding, for a sysdig-1.0 one
-    /// (the bare id) and for a shard that does not read (planning reported
-    /// it already).
+    /// name and policies. `None` without a binding, and for a shard that
+    /// does not read (planning reported it already).
     pub(super) fn sysdig_recorded(&self, uuid: &str, tenant: &str) -> Option<Recorded> {
         super::deploy_state::Shard::load(&OsFs, self.workspace.root(), uuid)
             .ok()?

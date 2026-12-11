@@ -2,7 +2,13 @@
   "object_uuid": "00000000-0000-4000-8047-000000000032",
   "platforms": {
     "sysdig": {
-      "lab": "99"
+      "lab": {
+        "id": "99",
+        "name": "Sysdig rule the tenant lost",
+        "policies": [
+          7
+        ]
+      }
     }
   },
   "schema": "deployment.state::1.0"
