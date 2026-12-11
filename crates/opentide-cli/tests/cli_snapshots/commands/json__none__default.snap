@@ -11506,7 +11506,7 @@ exit: 0
           "flags": [
             "--from"
           ],
-          "help": "Start of the window, ISO-8601 (UTC unless it names an offset)",
+          "help": "Start of the window: ISO-8601 (UTC unless it names an offset), or relative to now (now-7d, now-15m)",
           "is_flag": false,
           "multiple": false,
           "name": "start",
@@ -11521,7 +11521,7 @@ exit: 0
           "flags": [
             "--to"
           ],
-          "help": "End of the window, ISO-8601. Default: now",
+          "help": "End of the window: ISO-8601, now, or relative to now (now-1h). Default: now",
           "is_flag": false,
           "multiple": false,
           "name": "end",
